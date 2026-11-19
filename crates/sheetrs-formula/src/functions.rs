@@ -119,6 +119,7 @@ pub(crate) fn lookup(name: &str) -> Option<Spec> {
         maps: matches!(
             name,
             "ABS"
+                | "CONCATENATE"
                 | "INT"
                 | "ISNUMBER"
                 | "ISBLANK"

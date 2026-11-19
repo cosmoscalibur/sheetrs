@@ -47,7 +47,13 @@ fn skeleton(expression: &Expr) -> String {
         Kind::Boolean(_) => "B".to_owned(),
         Kind::Error(text) => text.clone(),
         Kind::ReferenceError => "#REF!".to_owned(),
-        Kind::Reference(_) => "R".to_owned(),
+        Kind::Reference(reference) => match &reference.area {
+            sheetrs_formula::ast::Area::Range(..) => "Rrange",
+            sheetrs_formula::ast::Area::Columns(..) => "Rcolumns",
+            sheetrs_formula::ast::Area::Rows(..) => "Rrows",
+            sheetrs_formula::ast::Area::Cell(_) => "R",
+        }
+        .to_owned(),
         Kind::Name { .. } => "n".to_owned(),
         Kind::Missing => String::new(),
         Kind::Call {
@@ -66,7 +72,12 @@ fn skeleton(expression: &Expr) -> String {
         Kind::Unary(_, inner) => format!("-{}", skeleton(inner)),
         Kind::Percent(inner, _) => format!("{}%", skeleton(inner)),
         Kind::Group(inner, _) => format!("({})", skeleton(inner)),
-        Kind::Binary { left, right, .. } => format!("{}~{}", skeleton(left), skeleton(right)),
+        Kind::Binary {
+            left,
+            operator,
+            right,
+            ..
+        } => format!("{}~{operator:?}~{}", skeleton(left), skeleton(right)),
         Kind::Array(..) => "{}".to_owned(),
     }
 }
@@ -165,6 +176,8 @@ struct Tally {
     errors: BTreeMap<String, usize>,
     roots: BTreeMap<String, usize>,
     big_numbers: BTreeMap<String, usize>,
+    text_shapes: BTreeMap<String, usize>,
+    shapes: BTreeMap<String, usize>,
 }
 
 fn same_value(ours: Option<&Value>, kind: &str, value: &str) -> bool {
@@ -211,6 +224,59 @@ fn expression_at(workbook: &Workbook, sheet: usize, pos: CellPos) -> Option<Expr
     }
 }
 
+/// Reads back the text that `dump_values.py` writes with `\\`, tab and line feed escaped.
+fn unescape(text: &str) -> String {
+    let mut result = String::new();
+    let mut characters = text.chars();
+    while let Some(character) = characters.next() {
+        if character != '\\' {
+            result.push(character);
+            continue;
+        }
+        match characters.next() {
+            Some('n') => result.push('\n'),
+            Some('t') => result.push('\t'),
+            Some('r') => result.push('\r'),
+            Some(other) => result.push(other),
+            None => {}
+        }
+    }
+    result
+}
+
+/// How two texts differ, without their content: the difference of lengths and the class of the
+/// characters where they first part, a letter or a digit as such and anything else by its code.
+fn text_shape(ours: &str, theirs: &str) -> String {
+    let class = |character: Option<char>| match character {
+        None => "end".to_owned(),
+        Some(c) if c.is_ascii_digit() => "digit".to_owned(),
+        Some(c) if c.is_alphabetic() => "letter".to_owned(),
+        Some(c) => format!("U+{:04X}", u32::from(c)),
+    };
+    let mut ours_chars = ours.chars();
+    let mut theirs_chars = theirs.chars();
+    let (first_ours, first_theirs) = loop {
+        let (a, b) = (ours_chars.next(), theirs_chars.next());
+        if a != b || a.is_none() {
+            break (a, b);
+        }
+    };
+    let longer = i64::try_from(ours.chars().count()).unwrap_or(0)
+        - i64::try_from(theirs.chars().count()).unwrap_or(0);
+    let before = ours
+        .chars()
+        .zip(theirs.chars())
+        .take_while(|(a, b)| a == b)
+        .last()
+        .map(|(c, _)| c);
+    format!(
+        "after {} ours {} oracle {} (ours longer by {longer})",
+        class(before),
+        class(first_ours),
+        class(first_theirs)
+    )
+}
+
 impl Tally {
     fn add_difference(
         &mut self,
@@ -240,6 +306,16 @@ impl Tally {
             *self
                 .errors
                 .entry(format!("{} (oracle {theirs_text})", found.as_text()))
+                .or_default() += 1;
+        }
+        if let (Some(Value::Text(found)), "s") = (ours, kind) {
+            *self
+                .text_shapes
+                .entry(format!(
+                    "{} in {}",
+                    text_shape(found, value),
+                    expression_at(workbook, sheet, pos).map_or_else(String::new, |e| skeleton(&e))
+                ))
                 .or_default() += 1;
         }
         if let (Some(Value::Number(n)), "n", Ok(expected)) = (ours, kind, value.parse::<f64>()) {
@@ -304,6 +380,22 @@ impl Tally {
                 shape.chars().take(170).collect::<String>()
             );
         }
+        let mut texts: Vec<(&String, &usize)> = self.text_shapes.iter().collect();
+        texts.sort_by(|a, b| b.1.cmp(a.1));
+        for (shape, count) in texts.into_iter().take(10) {
+            println!(
+                "  text that differs: {count} x {}",
+                shape.chars().take(230).collect::<String>()
+            );
+        }
+        let mut shapes: Vec<(&String, &usize)> = self.shapes.iter().collect();
+        shapes.sort_by(|a, b| b.1.cmp(a.1));
+        for (shape, count) in shapes.into_iter().take(12) {
+            println!(
+                "  differs: {count} x {}",
+                shape.chars().take(230).collect::<String>()
+            );
+        }
         let mut functions: Vec<(&String, &usize)> = self.by_function.iter().collect();
         functions.sort_by(|a, b| b.1.cmp(a.1));
         for (function, count) in functions.into_iter().take(10) {
@@ -318,6 +410,94 @@ fn now_serial() -> Result<f64, Box<dyn std::error::Error>> {
         .duration_since(std::time::UNIX_EPOCH)?
         .as_secs_f64();
     Ok(seconds / 86_400.0 + 25_569.0)
+}
+
+/// The kinds of the oracle and the places that differ, with whether ours is an error where the
+/// oracle has a value.
+type Compared = (OracleKinds, Vec<(usize, CellPos, bool)>);
+
+type OracleKinds = std::collections::HashMap<(usize, u32, u32), String>;
+
+/// What the single cells that a formula reads are, in ours and in the oracle: the value, whether
+/// it is a formula, and the kind the oracle gives.
+fn reads_of(
+    workbook: &Workbook,
+    expression: &Expr,
+    at: (usize, &[&str]),
+    oracle: &OracleKinds,
+) -> String {
+    let (sheet, sheets) = at;
+    let reads: Vec<String> = sheetrs_formula::precedents(expression, sheets, sheet, &[])
+        .iter()
+        .filter(|area| area.rows.0 == area.rows.1 && area.columns.0 == area.columns.1)
+        .take(3)
+        .map(|area| {
+            let cell = CellPos {
+                row: area.rows.0,
+                col: area.columns.0,
+            };
+            let origin = if expression_at(workbook, area.sheets.0, cell).is_some() {
+                "formula"
+            } else {
+                "constant"
+            };
+            let value = our_value(workbook, area.sheets.0, cell);
+            let detail = match &value {
+                Some(Value::Error(found)) => found.as_text().to_owned(),
+                other => kind_of(other.as_ref()).to_owned(),
+            };
+            let theirs = oracle
+                .get(&(area.sheets.0, cell.row, cell.col))
+                .map_or("none", String::as_str);
+            format!("{detail} {origin} oracle {theirs}")
+        })
+        .collect();
+    reads.join(", ")
+}
+
+/// Compares each value of the oracle with ours, and returns the oracle kinds and the places that
+/// differ.
+fn compare_values(
+    workbook: &Workbook,
+    values: &str,
+    tally: &mut Tally,
+    different: &mut Different,
+) -> Result<Compared, Box<dyn std::error::Error>> {
+    let mut oracle = OracleKinds::new();
+    let mut places = Vec::new();
+    for line in fs::read_to_string(values)?.lines() {
+        let parts: Vec<&str> = line.splitn(5, '\t').collect();
+        let [sheet, row, column, kind, escaped] = parts.as_slice() else {
+            continue;
+        };
+        let unescaped = unescape(escaped);
+        let value = unescaped.as_str();
+        let sheet: usize = sheet.parse()?;
+        let pos = CellPos {
+            row: row.parse()?,
+            col: column.parse()?,
+        };
+        let kept = if *kind == "e" {
+            value.to_owned()
+        } else {
+            (*kind).to_owned()
+        };
+        oracle.insert((sheet, pos.row, pos.col), kept);
+        tally.compared += 1;
+        let ours = our_value(workbook, sheet, pos);
+        if same_value(ours.as_ref(), kind, value) {
+            tally.equal += 1;
+        } else {
+            tally.add_difference(workbook, (sheet, pos), ours.as_ref(), (kind, value));
+            different.add(sheet, pos);
+            places.push((
+                sheet,
+                pos,
+                matches!(ours, Some(Value::Error(_))) && *kind != "e",
+            ));
+        }
+    }
+    Ok((oracle, places))
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -335,36 +515,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let sheets: Vec<&str> = sheet_names.iter().map(String::as_str).collect();
     let mut tally = Tally::default();
     let mut different = Different::default();
-    let mut errors_that_are_numbers: Vec<(usize, CellPos)> = Vec::new();
-    for line in fs::read_to_string(values)?.lines() {
-        let parts: Vec<&str> = line.splitn(5, '\t').collect();
-        let [sheet, row, column, kind, value] = parts.as_slice() else {
-            continue;
-        };
-        let sheet: usize = sheet.parse()?;
-        let pos = CellPos {
-            row: row.parse()?,
-            col: column.parse()?,
-        };
-        tally.compared += 1;
-        let ours = our_value(&workbook, sheet, pos);
-        if same_value(ours.as_ref(), kind, value) {
-            tally.equal += 1;
-        } else {
-            tally.add_difference(&workbook, (sheet, pos), ours.as_ref(), (kind, value));
-            different.add(sheet, pos);
-            if matches!(ours, Some(Value::Error(_))) && *kind != "e" {
-                errors_that_are_numbers.push((sheet, pos));
-            }
-        }
-    }
+    let (oracle, places) = compare_values(&workbook, &values, &mut tally, &mut different)?;
     different.sort();
     let mut root_places: Vec<String> = Vec::new();
-    for (sheet, pos) in errors_that_are_numbers {
-        if reads_a_different_cell(&workbook, (sheet, pos), &sheets, &different) == Some(false)
-            && let Some(expression) = expression_at(&workbook, sheet, pos)
+    for (sheet, pos, error_for_a_value) in places {
+        let Some(expression) = expression_at(&workbook, sheet, pos) else {
+            continue;
+        };
+        let reads = reads_of(&workbook, &expression, (sheet, &sheets), &oracle);
+        *tally
+            .shapes
+            .entry(format!("{} reads {reads}", skeleton(&expression)))
+            .or_default() += 1;
+        if error_for_a_value
+            && reads_a_different_cell(&workbook, (sheet, pos), &sheets, &different) == Some(false)
         {
-            *tally.roots.entry(skeleton(&expression)).or_default() += 1;
+            *tally
+                .roots
+                .entry(format!("{} reads {reads}", skeleton(&expression)))
+                .or_default() += 1;
             root_places.push(format!("{sheet}\t{}\t{}\n", pos.row, pos.col));
         }
     }

@@ -249,6 +249,75 @@ fn an_array_formula_gives_each_of_its_cells_an_item() -> Result<(), Box<dyn StdE
 }
 
 #[test]
+fn an_empty_cell_of_an_array_result_is_zero() -> Result<(), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    put(&mut sheet, 0, 0, Value::Text("x".into()), None, false)?;
+    put(&mut sheet, 2, 0, Value::Text("y".into()), None, false)?;
+    sheet.fill_array(
+        CellPos { row: 0, col: 2 },
+        CellPos { row: 2, col: 2 },
+        "A1:A3",
+    )?;
+    sheet.finish();
+    recalculate(&mut workbook, OPTIONS)?;
+    assert_eq!(value_of(&workbook, 1, 2)?, Value::Number(0.0));
+    Ok(())
+}
+
+#[test]
+fn concatenate_maps_in_an_array_and_cuts_a_range_outside_it() -> Result<(), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    put(&mut sheet, 0, 0, Value::Text("x".into()), None, false)?;
+    put(&mut sheet, 2, 0, Value::Text("y".into()), None, false)?;
+    put(
+        &mut sheet,
+        0,
+        2,
+        Value::Empty,
+        Some("CONCATENATE(A1:A3)"),
+        true,
+    )?;
+    sheet.fill_array(
+        CellPos { row: 0, col: 4 },
+        CellPos { row: 0, col: 4 },
+        "OR(CONCATENATE(A1:A3)<>\"\")",
+    )?;
+    put(
+        &mut sheet,
+        0,
+        6,
+        Value::Empty,
+        Some("SUMPRODUCT(--(CONCATENATE(A1:A3)<>\"\"))"),
+        true,
+    )?;
+    sheet.finish();
+    recalculate(&mut workbook, OPTIONS)?;
+    // Outside an array a range is cut to the cell of the row of the formula.
+    assert_eq!(value_of(&workbook, 0, 2)?, Value::Text("x".into()));
+    assert_eq!(value_of(&workbook, 0, 4)?, Value::Bool(true));
+    assert_eq!(value_of(&workbook, 0, 6)?, Value::Number(2.0));
+    Ok(())
+}
+
+#[test]
+fn a_formula_that_gives_an_empty_cell_is_empty_for_the_formulas_that_read_it()
+-> Result<(), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    put(&mut sheet, 0, 1, Value::Empty, Some("A1"), true)?;
+    put(&mut sheet, 0, 2, Value::Empty, Some("B1<>\"\""), true)?;
+    put(&mut sheet, 0, 3, Value::Empty, Some("ISNUMBER(B1)"), true)?;
+    sheet.finish();
+    recalculate(&mut workbook, OPTIONS)?;
+    assert_eq!(value_of(&workbook, 0, 2)?, Value::Bool(false));
+    assert_eq!(value_of(&workbook, 0, 3)?, Value::Bool(false));
+    assert_eq!(value_of(&workbook, 0, 1)?, Value::Number(0.0));
+    Ok(())
+}
+
+#[test]
 fn a_lookup_reads_the_cells_until_it_finds_the_value() -> Result<(), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");

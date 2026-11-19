@@ -394,7 +394,13 @@ impl Graph {
             report.calculated += 1;
             let entry = &self.entries[id];
             for (pos, value) in cells_of(entry).into_iter().zip(values) {
-                workbook.set_result(entry.sheet, pos, &value)?;
+                // The workbook holds the 0 that an empty result shows.
+                let stored = if value == Value::Empty {
+                    Value::Number(0.0)
+                } else {
+                    value
+                };
+                workbook.set_result(entry.sheet, pos, &stored)?;
             }
         }
         Ok(report)
@@ -512,7 +518,7 @@ impl Resolution<'_> {
             resolver: Some(self),
         };
         let Some((first, last)) = entry.extent else {
-            return Some(vec![compiled.evaluate(&site)]);
+            return Some(vec![compiled.evaluate_unfilled(&site)]);
         };
         let array = compiled.evaluate_array(&site);
         let columns = array.columns.max(1);
@@ -523,12 +529,19 @@ impl Resolution<'_> {
             (0..count)
                 .map(|at| {
                     let (row, column) = (at / width, at % width);
-                    if array.values.len() == 1 {
+                    let value = if array.values.len() == 1 {
                         array.values[0].clone()
                     } else if row < rows && column < columns {
                         array.values[row * columns + column].clone()
                     } else {
                         Value::Error(sheetrs_core::ErrorKind::Na)
+                    };
+                    // An empty cell of an array of several items is 0; an array of one item is
+                    // not measured and keeps what the evaluation gave.
+                    if array.values.len() > 1 && value == Value::Empty {
+                        Value::Number(0.0)
+                    } else {
+                        value
                     }
                 })
                 .collect(),

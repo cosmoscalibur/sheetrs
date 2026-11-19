@@ -675,10 +675,21 @@ impl Compiled {
             sheet: self.sheet,
             ..*site
         };
-        match site.scalar((self.node)(site, &mut Frame::default())) {
+        match self.evaluate_unfilled(site) {
             Value::Empty => Value::Number(0.0),
             value => value,
         }
+    }
+
+    /// The value of the expression where a reference to an empty cell stays empty, as a formula
+    /// that gives one is empty for the formulas that read it.
+    #[must_use]
+    pub fn evaluate_unfilled(&self, site: &Site<'_>) -> Value {
+        let site = &Site {
+            sheet: self.sheet,
+            ..*site
+        };
+        site.scalar((self.node)(site, &mut Frame::default()))
     }
 
     /// The values of the expression as an array formula calculates them: the operators and the

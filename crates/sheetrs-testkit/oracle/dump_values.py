@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Writes the value of every formula cell of a workbook as LibreOffice calculates it on load.
+"""Writes the value of every formula cell of a workbook after LibreOffice calculates all of them.
 
 `dump_values.py <workbook> <output>` writes one line for each formula cell:
 `sheet<TAB>row<TAB>column<TAB>kind<TAB>value`, with `kind` `n` for a number, `s` for a text and `e`
-for an error, whose value is its text; the sheet is its place, and row and column count from zero.
+for an error, whose value is its text. A value escapes its backslash, tab, line feed and carriage
+return with a backslash (`n`, `t` and `r` for the last three). The sheet is its place, and row and
+column count from zero.
 """
 
 import importlib.util
@@ -21,6 +23,10 @@ oracle = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(oracle)
 
 
+def escaped(text):
+    return text.replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n").replace("\r", "\\r")
+
+
 def cells_of(ranges):
     for address in ranges.getRangeAddresses():
         yield address
@@ -33,7 +39,7 @@ def dump_sheet(index, sheet, out):
             for column in range(address.StartColumn, address.EndColumn + 1):
                 cell = sheet.getCellByPosition(column, row)
                 errors.add((row, column))
-                out.write(f"{index}\t{row}\t{column}\te\t{cell.getString()}\n")
+                out.write(f"{index}\t{row}\t{column}\te\t{escaped(cell.getString())}\n")
     for address in cells_of(sheet.queryContentCells(FORMULA_CELLS)):
         area = sheet.getCellRangeByPosition(
             address.StartColumn, address.StartRow, address.EndColumn, address.EndRow
@@ -43,10 +49,10 @@ def dump_sheet(index, sheet, out):
         for r, line in enumerate(values):
             for c, value in enumerate(line):
                 row, column = address.StartRow + r, address.StartColumn + c
-                if (row, column) in errors or not formulas[r][c].startswith("="):
+                if (row, column) in errors or not formulas[r][c].startswith(("=", "{=")):
                     continue
                 if isinstance(value, str):
-                    out.write(f"{index}\t{row}\t{column}\ts\t{value}\n")
+                    out.write(f"{index}\t{row}\t{column}\ts\t{escaped(value)}\n")
                 else:
                     out.write(f"{index}\t{row}\t{column}\tn\t{value!r}\n")
 
@@ -68,6 +74,7 @@ def main():
                 0,
                 (oracle.property_value("Hidden", True), oracle.property_value("ReadOnly", True)),
             )
+            document.calculateAll()
             with open(target, "w", encoding="utf-8") as out:
                 for index, sheet in enumerate(document.Sheets):
                     dump_sheet(index, sheet, out)
