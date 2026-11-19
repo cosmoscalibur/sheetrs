@@ -16,8 +16,6 @@ const TABLE: &str = concat!(
 /// The inputs this stage does not calculate as the oracle does, with the stage that closes each;
 /// see `docs/specs/formulas/values.md`.
 const KNOWN: &[&str] = &[
-    // A `#REF!` written alone is a name that is not found, not the error: M2.6.
-    "ROW(#REF!)",
     // The position of a value in a list that is not in order, or mixes texts and numbers, depends
     // on how the oracle halves it: M2.4.
     "HLOOKUP(\"w\",H1:K4,2,TRUE)",

@@ -25,9 +25,16 @@ const KNOWN: &[&str] = &[
     "VALUE(\"(1)\")",
 ];
 
-/// The functions of number formats and of the code page of the oracle, written with the
-/// localization: M4 for `TEXT` and `DOLLAR`, M2.7 for `CHAR`.
-const KNOWN_CALLS: &[&str] = &["TEXT(", "DOLLAR(", "CHAR("];
+/// `CHAR`, which depends on the code page of the oracle (M2.7), and the formats of dates and of
+/// letters that are not quoted, which the localization writes (M4).
+const KNOWN_CALLS: &[&str] = &[
+    "CHAR(",
+    "TEXT(43831,\"yyyy-mm-dd\")",
+    "TEXT(43831,\"dd/mm/yyyy\")",
+    "TEXT(43831,\"mmmm\")",
+    "TEXT(0.5,\"hh:mm\")",
+    "TEXT(0,\"0.00;-0.00;zero\")",
+];
 
 #[test]
 fn text_functions_calculate_as_the_oracle_does() -> Result<(), Box<dyn StdError>> {

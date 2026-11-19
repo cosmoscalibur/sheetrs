@@ -5,6 +5,7 @@ pub mod catalog;
 mod dates;
 mod deps;
 mod eval;
+mod format;
 mod functions;
 mod numbers;
 mod parse;

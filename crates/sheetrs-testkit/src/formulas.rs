@@ -50,7 +50,8 @@ pub struct Observation {
 
 /// The data of the first sheet beyond `A1:B3`, by row from the first: columns `F` and `G` hold a
 /// text, a text that is a number and a boolean, and an error, a number and a negative number; the
-/// table `H1:K4` holds numbers in `H` and `K` and texts in `I` and `J` that a lookup finds.
+/// table `H1:K4` holds numbers in `H` and `K` and texts in `I` and `J` that a lookup finds, and
+/// `L1:M9` a column of two texts and then numbers, with a number beside each.
 pub const DATA: &[&[(&str, &str)]] = &[
     &[
         ("F", "s:a"),
@@ -59,6 +60,8 @@ pub const DATA: &[&[(&str, &str)]] = &[
         ("I", "s:w"),
         ("J", "s:apple"),
         ("K", "n:1"),
+        ("L", "s:a"),
+        ("M", "n:10"),
     ],
     &[
         ("F", "s:12"),
@@ -67,6 +70,8 @@ pub const DATA: &[&[(&str, &str)]] = &[
         ("I", "s:x"),
         ("J", "s:Banana"),
         ("K", "n:2"),
+        ("L", "s:b"),
+        ("M", "n:20"),
     ],
     &[
         ("F", "b:1"),
@@ -75,8 +80,22 @@ pub const DATA: &[&[(&str, &str)]] = &[
         ("I", "s:y"),
         ("J", "s:cherry"),
         ("K", "n:3"),
+        ("L", "n:1"),
+        ("M", "n:30"),
     ],
-    &[("H", "n:40"), ("I", "s:z"), ("J", "s:apple"), ("K", "n:4")],
+    &[
+        ("H", "n:40"),
+        ("I", "s:z"),
+        ("J", "s:apple"),
+        ("K", "n:4"),
+        ("L", "n:2"),
+        ("M", "n:40"),
+    ],
+    &[("L", "n:3"), ("M", "n:50")],
+    &[("L", "n:4"), ("M", "n:60")],
+    &[("L", "n:5"), ("M", "n:70")],
+    &[("L", "n:6"), ("M", "n:80")],
+    &[("L", "n:7"), ("M", "n:90")],
 ];
 
 /// The cells of `DATA` in a row, written as XML.

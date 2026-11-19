@@ -99,6 +99,8 @@ pub(crate) fn lookup(name: &str) -> Option<Spec> {
         "COUNTIFS" => (2, MANY, |a| conditional(a, Conditional::Count)),
         "AVERAGEIFS" => (3, MANY, |a| conditional(a, Conditional::Average)),
         "IFS" => (0, MANY, ifs),
+        "TEXT" => (2, 2, text_function),
+        "DOLLAR" => (1, 2, dollar),
         "SQRT" => (1, 1, sqrt),
         "LN" => (1, 1, ln),
         "POWER" => (2, 2, power_function),
@@ -1298,9 +1300,20 @@ fn exact_match(wanted: &Value, value: &Value) -> bool {
 
 /// The index of the last value not over `wanted` in a line that is in order (or, if not
 /// `ascending`, the last not under it), found by halving the cells that hold something and
-/// reading only those it halves to.
+/// reading only those it halves to, after the leading cells of a sheet that are of the other
+/// kind than `wanted` (see the lookups in `values.md`).
 fn sorted_match(site: &Site<'_>, line: &Line, wanted: &Value, ascending: bool) -> Option<usize> {
-    let places = line.present(site);
+    let is_text = |value: &Value| matches!(value, Value::Text(_));
+    let mut places = line.present(site);
+    // The cells of a sheet start where the first one of the kind of `wanted` is, so that a
+    // header of texts above numbers is not looked at.
+    if ascending && matches!(line, Line::Cells { .. }) {
+        let header = places
+            .iter()
+            .take_while(|at| is_text(&line.value(site, **at)) != is_text(wanted))
+            .count();
+        places.drain(..header);
+    }
     let (mut low, mut high) = (1_usize, places.len());
     while low <= high {
         let middle = low + (high - low) / 2;
@@ -1318,7 +1331,6 @@ fn sorted_match(site: &Site<'_>, line: &Line, wanted: &Value, ascending: bool) -
     }
     let found = places.get(high.checked_sub(1)?).copied()?;
     // A text finds no number and a number finds no text.
-    let is_text = |value: &Value| matches!(value, Value::Text(_));
     (is_text(&line.value(site, found)) == is_text(wanted)).then_some(found)
 }
 
@@ -2298,4 +2310,51 @@ fn offset(args: &mut Args<'_, '_>) -> Operand {
 fn small_shift(args: &mut Args<'_, '_>, at: usize) -> Result<i64, Operand> {
     let value = args.number(at).map_err(error)?;
     crate::numbers::whole(value).ok_or_else(invalid)
+}
+
+/// `TEXT`: a value written with a number format.
+fn text_function(args: &mut Args<'_, '_>) -> Operand {
+    let value = args.scalar(0);
+    let format = match text(args, 1) {
+        Ok(format) => format,
+        Err(kind) => return error(kind),
+    };
+    match value {
+        Value::Error(kind) => error(kind),
+        Value::Text(source) => string(crate::format::text_with(&format, &source)),
+        other => match number_of(&other) {
+            Ok(n) => string(crate::format::number_with(&format, n)),
+            Err(kind) => error(kind),
+        },
+    }
+}
+
+/// `DOLLAR`: a number rounded to some decimals and written as an amount of dollars.
+fn dollar(args: &mut Args<'_, '_>) -> Operand {
+    let value = match args.number(0) {
+        Ok(value) => value,
+        Err(kind) => return error(kind),
+    };
+    let decimals = if args.len() > 1 {
+        match args.number(1) {
+            Ok(decimals) => decimals.floor(),
+            Err(kind) => return error(kind),
+        }
+    } else {
+        2.0
+    };
+    if decimals > 15.0 {
+        return invalid();
+    }
+    let rounded = round_to(value, decimals, Rounding::Nearest);
+    let places = crate::numbers::whole(decimals.max(0.0)).unwrap_or(0);
+    let pattern = if places > 0 {
+        format!(
+            "$#,##0.{}",
+            "0".repeat(usize::try_from(places).unwrap_or(0))
+        )
+    } else {
+        "$#,##0".to_owned()
+    };
+    string(crate::format::number_with(&pattern, rounded))
 }

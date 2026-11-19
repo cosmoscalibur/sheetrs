@@ -17,6 +17,7 @@ const TABLES: &[(&str, &str)] = &[
     ("lookup_inputs.txt", "lookup_observations.tsv"),
     ("criteria_inputs.txt", "criteria_observations.tsv"),
     ("date_inputs.txt", "date_observations.tsv"),
+    ("format_inputs.txt", "format_observations.tsv"),
 ];
 
 /// Whether a value is what a line of a table of the oracle says; a boolean is a number there.
@@ -110,9 +111,12 @@ const EXACT: &[&str] = &[
 /// the stage that closes each; a recalculation gives them the same value. Those that start with
 /// one of these are not compared.
 const IGNORED: &[&str] = &[
-    "TEXT(",
-    "DOLLAR(",
     "CHAR(",
+    "TEXT(43831,\"yyyy-mm-dd\")",
+    "TEXT(43831,\"dd/mm/yyyy\")",
+    "TEXT(43831,\"mmmm\")",
+    "TEXT(0.5,\"hh:mm\")",
+    "TEXT(0,\"0.00;-0.00;zero\")",
     "VALUE(\"",
     "\"1/2\"",
     "\"$1\"",

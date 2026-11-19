@@ -739,6 +739,8 @@ fn node(expression: &Expr, sheets: &[&str], sheet: usize) -> Node {
         Kind::Number(number) => constant(Operand::Scalar(Value::Number(*number))),
         Kind::Text(text) => constant(Operand::Scalar(Value::Text(Arc::from(text.as_str())))),
         Kind::Boolean(flag) => constant(Operand::Scalar(Value::Bool(*flag))),
+        // An error that is written alone as `#REF!` is a name that is not found.
+        Kind::Error(text) if text == "#REF!" => constant(error(ErrorKind::Name)),
         Kind::Error(text) => constant(error(ErrorKind::from_text(text))),
         Kind::ReferenceError => constant(error(ErrorKind::Ref)),
         Kind::Missing => constant(Operand::Scalar(Value::Empty)),
@@ -830,8 +832,11 @@ fn call_node(
     sheets: &[&str],
     sheet: usize,
 ) -> Node {
-    let Function::Known(name) = function else {
-        return constant(error(ErrorKind::Name));
+    let name = match function {
+        Function::Known(name) => name,
+        // A function that Excel did not know is an add-in that is not there.
+        Function::UserDefined(_) => return constant(error(ErrorKind::Other("#ADDIN?".into()))),
+        Function::Unknown(_) => return constant(error(ErrorKind::Name)),
     };
     if name == "LET" {
         return let_node(arguments, sheets, sheet);

@@ -1,0 +1,377 @@
+//! Compares what a recalculation gives with what `LibreOffice` calculates on load, and prints
+//! only counts: `compare <workbook> <values>`, where `values` is the output of
+//! `crates/sheetrs-testkit/oracle/dump_values.py` for the same workbook (which needs
+//! `LibreOffice`). The environment variable `ROOTS_OUT` names a file for the analysis of the
+//! roots of the differences. The output describes private workbooks: it is for reading in the
+//! terminal, never for the repository or an issue.
+
+use std::collections::BTreeMap;
+use std::fs::{self, File};
+
+use sheetrs_calc::{Options, recalculate};
+use sheetrs_core::{CellPos, FormulaRef, Value, ValueRef, Workbook};
+use sheetrs_formula::ast::{Expr, Function, Kind};
+use sheetrs_formula::{Context, Dialect, parse};
+
+fn first_function(expression: &Expr) -> Option<String> {
+    match &expression.kind {
+        Kind::Call {
+            function,
+            arguments,
+            ..
+        } => {
+            let own = match function {
+                Function::Known(name) | Function::UserDefined(name) | Function::Unknown(name) => {
+                    name.clone()
+                }
+            };
+            Some(
+                arguments
+                    .iter()
+                    .find_map(|argument| first_function(&argument.value))
+                    .map_or(own.clone(), |inner| format!("{own}>{inner}")),
+            )
+        }
+        Kind::Unary(_, inner) | Kind::Percent(inner, _) | Kind::Group(inner, _) => {
+            first_function(inner)
+        }
+        Kind::Binary { left, right, .. } => first_function(left).or_else(|| first_function(right)),
+        _ => None,
+    }
+}
+
+fn skeleton(expression: &Expr) -> String {
+    match &expression.kind {
+        Kind::Number(_) => "N".to_owned(),
+        Kind::Text(_) => "S".to_owned(),
+        Kind::Boolean(_) => "B".to_owned(),
+        Kind::Error(text) => text.clone(),
+        Kind::ReferenceError => "#REF!".to_owned(),
+        Kind::Reference(_) => "R".to_owned(),
+        Kind::Name { .. } => "n".to_owned(),
+        Kind::Missing => String::new(),
+        Kind::Call {
+            function,
+            arguments,
+            ..
+        } => {
+            let name = match function {
+                Function::Known(name) | Function::UserDefined(name) | Function::Unknown(name) => {
+                    name.as_str()
+                }
+            };
+            let inner: Vec<String> = arguments.iter().map(|a| skeleton(&a.value)).collect();
+            format!("{name}({})", inner.join(","))
+        }
+        Kind::Unary(_, inner) => format!("-{}", skeleton(inner)),
+        Kind::Percent(inner, _) => format!("{}%", skeleton(inner)),
+        Kind::Group(inner, _) => format!("({})", skeleton(inner)),
+        Kind::Binary { left, right, .. } => format!("{}~{}", skeleton(left), skeleton(right)),
+        Kind::Array(..) => "{}".to_owned(),
+    }
+}
+
+/// The cells that differ, by sheet and column, with their rows in order.
+#[derive(Default)]
+struct Different {
+    by_column: BTreeMap<(usize, u32), Vec<u32>>,
+}
+
+impl Different {
+    fn add(&mut self, sheet: usize, pos: CellPos) {
+        self.by_column
+            .entry((sheet, pos.col))
+            .or_default()
+            .push(pos.row);
+    }
+
+    fn sort(&mut self) {
+        for rows in self.by_column.values_mut() {
+            rows.sort_unstable();
+        }
+    }
+
+    /// Whether a cell of the rectangle is one of them.
+    fn any_in(&self, area: &sheetrs_formula::Resolved) -> bool {
+        self.by_column
+            .range((area.sheets.0, area.columns.0)..=(area.sheets.1, area.columns.1))
+            .any(|((sheet, column), rows)| {
+                (area.sheets.0..=area.sheets.1).contains(sheet)
+                    && (area.columns.0..=area.columns.1).contains(column)
+                    && rows
+                        .get(rows.partition_point(|row| *row < area.rows.0))
+                        .is_some_and(|row| *row <= area.rows.1)
+            })
+    }
+}
+
+/// Whether a formula reads a cell that differs.
+fn reads_a_different_cell(
+    workbook: &Workbook,
+    at: (usize, CellPos),
+    sheets: &[&str],
+    different: &Different,
+) -> Option<bool> {
+    let expression = expression_at(workbook, at.0, at.1)?;
+    let found = sheetrs_formula::precedents(&expression, sheets, at.0, &[]);
+    Some(found.iter().any(|area| different.any_in(area)))
+}
+
+fn our_value(workbook: &Workbook, sheet: usize, pos: CellPos) -> Option<Value> {
+    let view = workbook.sheets().nth(sheet)?;
+    let cell = view.get(pos)?;
+    Some(match cell.value {
+        ValueRef::Empty => Value::Empty,
+        ValueRef::Number(n) => Value::Number(n),
+        ValueRef::Bool(b) => Value::Bool(b),
+        ValueRef::Text(t) => Value::Text(t.into()),
+        ValueRef::Error(kind) => Value::Error(kind),
+    })
+}
+
+fn category(workbook: &Workbook, sheet: usize, pos: CellPos) -> String {
+    let names: Vec<&str> = workbook.names().iter().map(|n| n.name.as_str()).collect();
+    let Some(view) = workbook.sheets().nth(sheet) else {
+        return "no sheet".to_owned();
+    };
+    let text = match view.get(pos).and_then(|cell| cell.formula) {
+        Some(FormulaRef::Text(text)) => Some(text),
+        Some(FormulaRef::Shared { index }) => view
+            .shared_anchor(index)
+            .and_then(|anchor| view.get(anchor))
+            .and_then(|anchor| match anchor.formula {
+                Some(FormulaRef::Text(text)) => Some(text),
+                _ => None,
+            }),
+        None => None,
+    };
+    let Some(text) = text else {
+        return "no formula".to_owned();
+    };
+    match parse(text, Dialect::Ooxml, Context { names: &names }) {
+        Ok(expression) => first_function(&expression).unwrap_or_else(|| "operators".to_owned()),
+        Err(_) => "unread".to_owned(),
+    }
+}
+
+/// What the comparison counts.
+#[derive(Default)]
+struct Tally {
+    compared: usize,
+    equal: usize,
+    kinds: BTreeMap<String, usize>,
+    by_function: BTreeMap<String, usize>,
+    digits: BTreeMap<&'static str, usize>,
+    errors: BTreeMap<String, usize>,
+    roots: BTreeMap<String, usize>,
+    big_numbers: BTreeMap<String, usize>,
+}
+
+fn same_value(ours: Option<&Value>, kind: &str, value: &str) -> bool {
+    match (ours, kind) {
+        (Some(Value::Number(n)), "n") => value.parse::<f64>().is_ok_and(|expected| {
+            n.to_bits() == expected.to_bits() || (*n == 0.0 && expected == 0.0)
+        }),
+        (Some(Value::Bool(b)), "n") => value.parse::<f64>().ok() == Some(f64::from(u8::from(*b))),
+        (Some(Value::Text(t)), "s") => &**t == value,
+        (Some(Value::Error(found)), "e") => found.as_text() == value,
+        (Some(Value::Empty), "s") => value.is_empty(),
+        _ => false,
+    }
+}
+
+fn kind_of(value: Option<&Value>) -> &'static str {
+    match value {
+        Some(Value::Number(_)) => "number",
+        Some(Value::Bool(_)) => "bool",
+        Some(Value::Text(_)) => "text",
+        Some(Value::Error(_)) => "error",
+        Some(Value::Empty) => "empty",
+        None => "none",
+    }
+}
+
+fn expression_at(workbook: &Workbook, sheet: usize, pos: CellPos) -> Option<Expr> {
+    let names: Vec<&str> = workbook.names().iter().map(|n| n.name.as_str()).collect();
+    let view = workbook.sheets().nth(sheet)?;
+    match view.get(pos)?.formula? {
+        FormulaRef::Text(text) => parse(text, Dialect::Ooxml, Context { names: &names }).ok(),
+        FormulaRef::Shared { index } => {
+            let anchor = view.shared_anchor(index)?;
+            let FormulaRef::Text(text) = view.get(anchor)?.formula? else {
+                return None;
+            };
+            let base = parse(text, Dialect::Ooxml, Context { names: &names }).ok()?;
+            Some(sheetrs_formula::shift(
+                &base,
+                i64::from(pos.row) - i64::from(anchor.row),
+                i64::from(pos.col) - i64::from(anchor.col),
+            ))
+        }
+    }
+}
+
+impl Tally {
+    fn add_difference(
+        &mut self,
+        workbook: &Workbook,
+        at: (usize, CellPos),
+        ours: Option<&Value>,
+        theirs: (&str, &str),
+    ) {
+        let (sheet, pos) = at;
+        let (kind, value) = theirs;
+        let oracle_kind = match kind {
+            "n" => "number",
+            "s" => "text",
+            _ => "error",
+        };
+        let ours_kind = kind_of(ours);
+        *self
+            .kinds
+            .entry(format!("ours {ours_kind}, oracle {oracle_kind}"))
+            .or_default() += 1;
+        *self
+            .by_function
+            .entry(category(workbook, sheet, pos))
+            .or_default() += 1;
+        if let Some(Value::Error(found)) = ours {
+            let theirs_text = if kind == "e" { value } else { oracle_kind };
+            *self
+                .errors
+                .entry(format!("{} (oracle {theirs_text})", found.as_text()))
+                .or_default() += 1;
+        }
+        if let (Some(Value::Number(n)), "n", Ok(expected)) = (ours, kind, value.parse::<f64>()) {
+            let relative = ((n - expected) / expected.abs().max(f64::MIN_POSITIVE)).abs();
+            let bucket = if relative < 1e-13 {
+                "under 1e-13"
+            } else if relative < 1e-9 {
+                "under 1e-9"
+            } else if relative < 1e-3 {
+                "under 1e-3"
+            } else {
+                "more"
+            };
+            *self.digits.entry(bucket).or_default() += 1;
+            if bucket == "more"
+                && let Some(expression) = expression_at(workbook, sheet, pos)
+            {
+                let ratio = if expected == 0.0 {
+                    f64::NAN
+                } else {
+                    n / expected
+                };
+                *self
+                    .big_numbers
+                    .entry(format!("{} ratio {ratio:.3}", skeleton(&expression)))
+                    .or_default() += 1;
+            }
+        }
+    }
+
+    fn print(&self) {
+        println!(
+            "compared {}, equal {}, different {}",
+            self.compared,
+            self.equal,
+            self.compared - self.equal
+        );
+        for (kind, count) in &self.kinds {
+            println!("  {kind}: {count}");
+        }
+        for (bucket, count) in &self.digits {
+            println!("  numbers that differ by {bucket}: {count}");
+        }
+        for (error, count) in &self.errors {
+            println!("  our error {error}: {count}");
+        }
+        let mut shapes: Vec<(&String, &usize)> = self.roots.iter().collect();
+        shapes.sort_by(|a, b| b.1.cmp(a.1));
+        println!(
+            "  formulas that give an error without reading one: {}",
+            self.roots.values().sum::<usize>()
+        );
+        for (shape, count) in shapes.into_iter().take(12) {
+            println!(
+                "    {count}: {}",
+                shape.chars().take(150).collect::<String>()
+            );
+        }
+        for (shape, count) in self.big_numbers.iter().take(10) {
+            println!(
+                "  number that differs: {count} x {}",
+                shape.chars().take(170).collect::<String>()
+            );
+        }
+        let mut functions: Vec<(&String, &usize)> = self.by_function.iter().collect();
+        functions.sort_by(|a, b| b.1.cmp(a.1));
+        for (function, count) in functions.into_iter().take(10) {
+            println!("  first function {function}: {count}");
+        }
+    }
+}
+
+/// The moment now as a serial date of the date system of 1900.
+fn now_serial() -> Result<f64, Box<dyn std::error::Error>> {
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_secs_f64();
+    Ok(seconds / 86_400.0 + 25_569.0)
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut arguments = std::env::args().skip(1);
+    let (Some(path), Some(values)) = (arguments.next(), arguments.next()) else {
+        return Err("usage: compare <workbook> <values>".into());
+    };
+    let mut workbook = sheetrs_xlsx::read(File::open(path)?)?;
+    let report = recalculate(&mut workbook, Options { now: now_serial()? })?;
+    println!(
+        "formulas {}, calculated {}, circular {}, unread {}",
+        report.formulas, report.calculated, report.circular, report.unread
+    );
+    let sheet_names: Vec<String> = workbook.sheets().map(|v| v.name().to_owned()).collect();
+    let sheets: Vec<&str> = sheet_names.iter().map(String::as_str).collect();
+    let mut tally = Tally::default();
+    let mut different = Different::default();
+    let mut errors_that_are_numbers: Vec<(usize, CellPos)> = Vec::new();
+    for line in fs::read_to_string(values)?.lines() {
+        let parts: Vec<&str> = line.splitn(5, '\t').collect();
+        let [sheet, row, column, kind, value] = parts.as_slice() else {
+            continue;
+        };
+        let sheet: usize = sheet.parse()?;
+        let pos = CellPos {
+            row: row.parse()?,
+            col: column.parse()?,
+        };
+        tally.compared += 1;
+        let ours = our_value(&workbook, sheet, pos);
+        if same_value(ours.as_ref(), kind, value) {
+            tally.equal += 1;
+        } else {
+            tally.add_difference(&workbook, (sheet, pos), ours.as_ref(), (kind, value));
+            different.add(sheet, pos);
+            if matches!(ours, Some(Value::Error(_))) && *kind != "e" {
+                errors_that_are_numbers.push((sheet, pos));
+            }
+        }
+    }
+    different.sort();
+    let mut root_places: Vec<String> = Vec::new();
+    for (sheet, pos) in errors_that_are_numbers {
+        if reads_a_different_cell(&workbook, (sheet, pos), &sheets, &different) == Some(false)
+            && let Some(expression) = expression_at(&workbook, sheet, pos)
+        {
+            *tally.roots.entry(skeleton(&expression)).or_default() += 1;
+            root_places.push(format!("{sheet}\t{}\t{}\n", pos.row, pos.col));
+        }
+    }
+    // `ROOTS_OUT` names a file for the place of each formula that gives the first error.
+    if let Ok(path) = std::env::var("ROOTS_OUT") {
+        fs::write(path, root_places.concat())?;
+    }
+    tally.print();
+    Ok(())
+}

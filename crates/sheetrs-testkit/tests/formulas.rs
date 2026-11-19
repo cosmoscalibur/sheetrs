@@ -17,6 +17,7 @@ const TABLES: &[(&str, &str)] = &[
     ("criteria_inputs.txt", "criteria_observations.tsv"),
     ("date_inputs.txt", "date_observations.tsv"),
     ("date1904_inputs.txt", "date1904_observations.tsv"),
+    ("format_inputs.txt", "format_observations.tsv"),
 ];
 
 fn inputs_of(file: &str) -> Result<Vec<String>, Box<dyn StdError>> {
