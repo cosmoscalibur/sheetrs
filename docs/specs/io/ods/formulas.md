@@ -25,3 +25,15 @@ until the formula engine exists.
   and no other flag of the document that does so is known; whether one exists is not measured,
   and a workbook that asks for it in XLSX (`fullCalcOnLoad`) is loaded as any other. Closes in
   M2.6, with the closure of the private books in ODS.
+- A workbook of ODS that `LibreOffice` saved after loading an XLSX keeps the cached number of
+  part of its formulas on load: in a private book, a cache changed on purpose was kept in about
+  two of every five formulas that cache a number, by whole columns, and the rest were
+  recalculated; in a document written from scratch with a few formulas every cached number is
+  recalculated, and which of the two cases a document is was not found (not the generator, not the
+  size up to 60 000 formulas, not the order of the sheets). The reader flags every formula that
+  does not cache a text, so a formula that reads an empty cell and caches a 0 is empty for the
+  formulas that read it, where the oracle keeps the number 0 (`R<>""` is true). Closes in M2.6.
+- A formula that reads a volatile one (`NOW()`, `OFFSET`) is recalculated even with a cached
+  string, as in XLSX; a formula that reads a formula without cache is not recalculated in XLSX
+  in a document of a few formulas, but is in the private books, so the reader and the
+  recalculation keep the formulas that read a stale one as due. Closes in M2.6.
