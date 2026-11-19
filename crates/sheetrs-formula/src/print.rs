@@ -29,6 +29,22 @@ pub fn print_at(expression: &Expr, dialect: Dialect, base: Option<CellPos>) -> S
     let mut printer = Printer {
         base,
         dialect,
+        native: false,
+        out: String::new(),
+        parameters: Vec::new(),
+    };
+    printer.expression(expression);
+    printer.out
+}
+
+/// Writes `expression` in the syntax that `LibreOffice` shows a formula in: `$Sheet.A1:B2` for a
+/// reference, `,` between arguments, `~` for a union and `!` for an intersection.
+#[must_use]
+pub(crate) fn print_native(expression: &Expr) -> String {
+    let mut printer = Printer {
+        base: None,
+        dialect: Dialect::Ooxml,
+        native: true,
         out: String::new(),
         parameters: Vec::new(),
     };
@@ -37,6 +53,8 @@ pub fn print_at(expression: &Expr, dialect: Dialect, base: Option<CellPos>) -> S
 }
 
 struct Printer {
+    /// Whether the syntax is the one `LibreOffice` shows, over the grammar of `dialect`.
+    native: bool,
     /// The cell the formula is in, when the references are written in R1C1.
     base: Option<CellPos>,
     dialect: Dialect,
@@ -149,6 +167,9 @@ fn like_cell(name: &str) -> bool {
 
 impl Printer {
     fn separator(&self) -> char {
+        if self.native {
+            return ',';
+        }
         match self.dialect {
             // The oracle writes the arguments of a formula in R1C1 with `;`.
             Dialect::Ooxml if self.base.is_some() => ';',
@@ -231,6 +252,8 @@ impl Printer {
             (Binary::Greater, _) => (">", true),
             (Binary::GreaterEqual, _) => (">=", true),
             (Binary::Range, _) => (":", true),
+            (Binary::Intersection, _) if self.native => ("!", false),
+            (Binary::Union, _) if self.native => ("~", true),
             (Binary::Intersection, Dialect::Ooxml) => ("", true),
             (Binary::Intersection, Dialect::OpenFormula) => ("!", false),
             (Binary::Union, Dialect::Ooxml) => (",", true),
@@ -264,6 +287,7 @@ impl Printer {
 
     fn function_name(&mut self, function: &Function) {
         match function {
+            Function::Known(internal) if self.native => self.out.push_str(internal),
             Function::Known(internal) => {
                 let name = match self.dialect {
                     Dialect::Ooxml => catalog::to_xlsx(internal),
@@ -341,6 +365,11 @@ impl Printer {
     }
 
     fn reference(&mut self, reference: &Reference) {
+        if self.native {
+            let text = open_formula_area(reference, false);
+            self.out.push_str(&text);
+            return;
+        }
         match self.dialect {
             Dialect::Ooxml => {
                 if let Some(sheets) = &reference.sheets {
@@ -366,7 +395,7 @@ impl Printer {
             }
             Dialect::OpenFormula => {
                 self.out.push('[');
-                self.out.push_str(&open_formula_area(reference));
+                self.out.push_str(&open_formula_area(reference, true));
                 self.out.push(']');
             }
         }
@@ -384,13 +413,17 @@ fn area_text(area: Area, wrap: impl Fn(String) -> String, dotted: bool) -> Strin
 }
 
 /// The inside of the brackets of a reference in ODS.
-fn open_formula_area(reference: &Reference) -> String {
+fn open_formula_area(reference: &Reference, dotted: bool) -> String {
     let prefix = |sheet: &str| format!("${}.", quoted(sheet));
     let Some(Sheets { first, last }) = &reference.sheets else {
-        return area_text(reference.area, |part| format!(".{part}"), true);
+        return if dotted {
+            area_text(reference.area, |part| format!(".{part}"), true)
+        } else {
+            area_text(reference.area, |part| part, false)
+        };
     };
     match (last, reference.area) {
-        (None, area) => area_text(area, |part| format!("{}{part}", prefix(first)), true),
+        (None, area) => area_text(area, |part| format!("{}{part}", prefix(first)), dotted),
         (Some(last), Area::Cell(only)) => {
             format!(
                 "{}{}:{}{}",

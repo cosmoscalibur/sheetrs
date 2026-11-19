@@ -92,6 +92,28 @@ Rows of `text_observations.tsv` (inputs in `text_inputs.txt`, read by
 | A count that is negative before it is cut towards zero is `Err:502`. | `LEFT("abc",-0.5)` = `Err:502` |
 | `CONCAT` and `TEXTJOIN` exist with the prefix `_xlfn.` and are `#NAME?` without it. | `CONCAT("a")` = `#NAME?` |
 
+## References and lookups
+
+Rows of `lookup_observations.tsv` (inputs in `lookup_inputs.txt`, read by
+`lookups_calculate_as_the_oracle_does` in `sheetrs-formula`). The workbook of the oracle has the
+table `H1:K4` (numbers in `H` and `K`, texts in `I` and `J`) and the numbers `7` and `8` in `A1:B1`
+of `Hoja 2`.
+
+| Behaviour | Example |
+| --- | --- |
+| A function of fixed arity of one or none that gets more is `Err:508`, whether it takes values or references; one that takes a range (`COUNTBLANK`) or has optional parameters is `Err:504`. | `LEN(1,2)`, `COUNTBLANK(A1,B1)`, `ROW(A1,B1)` |
+| `ROW` and `COLUMN` give the position of a reference or of the formula, and of a range the positions of all its rows or columns, of which a single value takes the first. | `ROW()`, `ROW(A5:B7)` = 5, `SUM(ROW(A5:A7))` = 18, `ROW(1)` = `Err:504` |
+| `ROWS` and `COLUMNS` add up what each argument has; none is 0; a value that is not a range is `Err:504`. | `ROWS(A:A)` = 1048576, `ROWS(A1,B1)` = 2, `ROWS(5)` = `Err:504` |
+| `ISFORMULA` is true for a cell that holds a formula and for one that holds an error, which the oracle loads as a formula from XLSX; the same is assumed of the cells of an error from any other format. | `ISFORMULA(G1)` is true, `ISFORMULA(A1)` is false |
+| `FORMULA` gives the formula in the syntax of `LibreOffice`: `$'Sheet'.A1:B2` for a reference, `,` between arguments, `~` for a union and `!` for an intersection, functions by their names without prefix, `TRUE()` and numbers as `1000`. | `=SUM($'S1'.A1,$'Hoja 2'.B2)`, `=A1:B2!B1:C2`, `=1000` |
+| `INDEX` gives the cell of a range at a row and a column, the whole row or column when it is 0 or left out, and a single row takes a single index as its column; a position past the range is `#REF!` and a negative one is `Err:502`. | `INDEX(A1:B3,2,2)` = 5, `SUM(INDEX(A1:B3,0,2))` = 15, `INDEX(A1:B1,2)` = 4, `INDEX(A1:B3,4,1)` = `#REF!` |
+| `MATCH` finds the first equal value (texts without regard to case, with `*`, `?` and `~`, and a text finds the number that is written as it is), the last one not over it in a list that is in order for 1 and the last one not under it for -1; a type that is not -1, 0 or 1 once cut towards zero, a lookup value that is an error and a range of more than one row and column are `Err:504`. | `MATCH("BAN*",J1:J4,0)` = 2, `MATCH(35,H1:H4,1)` = 3, `MATCH(2,{1,2,2,3},1)` = 3, `MATCH("20",H1:H4,0)` = 2 |
+| `VLOOKUP` and `HLOOKUP` look in the first column or row as `MATCH` does and give the cell at the index; an index under 1 or over the table is `Err:502` whether the value is found or not; the last argument is exact when 0 and the default is approximate. | `VLOOKUP(25,H1:K4,2)` = `x`, `VLOOKUP(20,H1:K4,5,FALSE)` = `Err:502`, `HLOOKUP(10,H1:K4,3,FALSE)` = 30 |
+| An approximate lookup does not look at empty cells, and counts their places. | `MATCH(50,H1:H5,1)` = 4, `MATCH(5,H1:H5,1)` = `#N/A` |
+| An approximate lookup of a text in numbers, or of a number in texts, finds nothing. | `VLOOKUP("a",H1:K4,2,TRUE)`, `MATCH("2",A1:A3,1)` are `#N/A` |
+| `COUNTBLANK` counts the empty cells of a range, or of a union, empty texts included. | `COUNTBLANK(H1:K5)` = 4 |
+| `SMALL` takes the numbers and booleans of a range (the boolean of `F1:F3` is 1), a number alone, and gives `#VALUE!` for a rank under 1 or over their count; a text rank is `Err:504`. | `SMALL(A1:A3,2)` = 2, `SMALL(A1:A3,0)` = `#VALUE!`, `SMALL(A1:A3,"2")` = `Err:504` |
+
 ## The evaluator
 
 `compile` turns the tree of a formula into closures once, resolving its references then, and
@@ -105,6 +127,9 @@ only). The expression of a name is compiled each time the name is read.
 
 | Defect | Closes in | Why it waits |
 | --- | --- | --- |
+| The position of a value that an approximate lookup finds in a list that is not in order, or that mixes texts and numbers, differs in a few cases (`MATCH(3,{1,2,3,2,5},1)` is 3, `MATCH("a",{1,"a",2},1)` is 2, `MATCH(2,A1:A5,-1)` is `#N/A`, `HLOOKUP("w",H1:K4,2,TRUE)` finds the second column). | M2.4 | The halving of the oracle is fitted with the other functions that search. |
+| A lookup copies the cells of the range to compare them, `ROW` and `COLUMN` of a whole column build the vector of all its positions, a text pattern is turned to lower case for each cell compared, and `FORMULA` prints the formula again each time. | M2.5 | They wait for the index of the cells of a column and for the graph of formulas. |
+| A text lookup takes `*`, `?` and `~` as wildcards in every workbook; the oracle makes it a property of the document, which is not observed for ODS. | M4 | It is a setting of the application (see [localization](../model/l10n.md)). |
 | `TEXT` and `DOLLAR` do not exist as functions of sheetrs, and `CHAR` gives `#NAME?`: they need the number formats and the code page of the localization. | M4 for `TEXT` and `DOLLAR`, M2.7 for `CHAR` | See [localization](../model/l10n.md). |
 | `SUM(G1,#N/A)` is `#N/A` and `SUM(#N/A,G1)` too: with several errors among the arguments the one that is given depends on whether it is written in the call, in a cell or in a range (`SUM(#VALUE!,G1:G3)` is `#DIV/0!`, `SUM(G1:G3,#VALUE!)` is `#VALUE!`); the interpreter gives the first for `SUM`, `AVERAGE`, `MIN` and `MAX` and the last for `AND` and `OR`, which is what two errors written in the call give. | M2.4 | The rule is fitted when the functions that take ranges are all written. |
 | A sum whose partial result is a fraction near `1E15` loses it, and one whose result is a whole number keeps it (`SUM(1E15,0.5,-1E15)` = 0, `SUM(1E15,1,-1E15)` = 1); the interpreter cancels both. | M2.4 | The summation is fitted with the other aggregates that take ranges. |
@@ -115,7 +140,7 @@ only). The expression of a name is compiled each time the name is read.
 | `SUM`, `AVERAGE`, `MIN` and `MAX` give the first error among the cells of a range in the order of the columns; the oracle's order is not observed. | M2.4 | It is measured with a range that holds two errors. |
 | `MOD` and `ROUND` give a number when the dividend or the quotient is 2^53 or more, and the limit where `MOD` gives 0 is measured at `2^53` and `1E20` only. | M2.4 | It is measured with the other numeric functions before it is fixed. |
 | The names are looked up, parsed and compiled at each calculation. | M2.5 | The recalculation holds what each name stands for between calculations. |
-| The functions of the private books that are not yet calculated are all but `CONCATENATE`, `CONCAT`, `TEXTJOIN`, `LEFT`, `RIGHT`, `LEN`, `FIND`, `SUBSTITUTE`, `VALUE`, `LOWER`, `UPPER`, `REPLACE`, `IF`, `IFERROR`, `AND`, `OR`, `ISBLANK`, `ISNUMBER`, `SUM`, `MIN`, `MAX`, `AVERAGE`, `COUNT`, `ABS`, `INT`, `ROUND`, `ROUNDUP`, `ROUNDDOWN`, `TRUNC`, `MOD`, `TRUE` and `FALSE`; a call to another one is `#NAME?`. | M2.4 | The rest are written in batches by their frequency in the private books, each against its own table. |
+| The functions of the private books that are not yet calculated are all but `ROW`, `COLUMN`, `ROWS`, `COLUMNS`, `ISFORMULA`, `FORMULA`, `INDEX`, `MATCH`, `VLOOKUP`, `HLOOKUP`, `COUNTBLANK`, `SMALL`, `CONCATENATE`, `CONCAT`, `TEXTJOIN`, `LEFT`, `RIGHT`, `LEN`, `FIND`, `SUBSTITUTE`, `VALUE`, `LOWER`, `UPPER`, `REPLACE`, `IF`, `IFERROR`, `AND`, `OR`, `ISBLANK`, `ISNUMBER`, `SUM`, `MIN`, `MAX`, `AVERAGE`, `COUNT`, `ABS`, `INT`, `ROUND`, `ROUNDUP`, `ROUNDDOWN`, `TRUNC`, `MOD`, `TRUE` and `FALSE`; a call to another one is `#NAME?`. | M2.4 | The rest are written in batches by their frequency in the private books, each against its own table. |
 | A difference between one and two times `2^-48` of the operand is zero for operands near a power of ten (`1+4E-15-1`, `1+4E-15=1`) and is kept for others (`2+...`, `1.5+...`); the interpreter keeps it for all. | M2.4 | The rule is measured with the algorithm of `SUM`, which uses the same limit, before it is fitted to both cases. |
 | A text read as a number (by an operator or by `VALUE`) does not take dates, times, currency, thousands separators or accounting negatives (`"1/2"`, `"1:30"`, `"$1"`, `"1,000"`, `"(1)"`), and the order of texts with accents is not the one of the collation of the locale. | M4 | They depend on the locale and the date system; see [localization](../model/l10n.md). |
 | The expression of a defined name is read in the grammar of the workbook and evaluated where the formula is; its relative references are not moved from the base cell. | M2.5 | Names are calculated with the graph of cells that depend on them. |

@@ -6,6 +6,7 @@ mod eval;
 mod functions;
 mod parse;
 mod print;
+use print::print_native;
 mod resolve;
 mod shift;
 

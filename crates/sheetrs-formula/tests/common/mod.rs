@@ -11,7 +11,20 @@ use sheetrs_formula::{Context, Dialect, Site, evaluate, parse};
 /// The column of the formulas in the workbook of the oracle.
 pub const FORMULA_COLUMN: u32 = 3;
 
-pub fn workbook() -> Result<Workbook, Box<dyn StdError>> {
+/// The value that a line of a table of the oracle stands for.
+fn observed_value(observed: &str) -> Value {
+    match observed.split_once(':') {
+        Some(("n", text)) => text.parse().map_or(Value::Empty, Value::Number),
+        Some(("s", text)) => Value::Text(text.replace("\\n", "\n").into()),
+        Some(("e", rest)) => Value::Error(sheetrs_core::ErrorKind::from_text(
+            rest.split_once(':').map_or(rest, |(_, text)| text),
+        )),
+        _ => Value::Empty,
+    }
+}
+
+/// The workbook of the oracle, with `formulas` (input and observation) in column `D`.
+pub fn workbook(formulas: &[(&str, &str)]) -> Result<Workbook, Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     for row in 0..3_u32 {
@@ -26,39 +39,64 @@ pub fn workbook() -> Result<Workbook, Box<dyn StdError>> {
             )?;
         }
     }
-    // `F1:G3` hold a text, a text that is a number, a boolean, an error, a number and a negative
-    // number, as in the workbook of the oracle.
-    for (row, column, value) in [
-        (0, 5, Value::Text("a".into())),
-        (1, 5, Value::Text("12".into())),
-        (2, 5, Value::Bool(true)),
-        (0, 6, Value::Error(sheetrs_core::ErrorKind::DivZero)),
-        (1, 6, Value::Number(2.5)),
-        (2, 6, Value::Number(-7.0)),
-    ] {
+    // The data of the workbook of the oracle beyond `A1:B3`.
+    for (row, cells) in sheetrs_testkit::formulas::DATA.iter().enumerate() {
+        for (letter, cell) in *cells {
+            let (kind, content) = cell.split_once(':').unwrap_or_default();
+            let value = match kind {
+                "s" => Value::Text(content.into()),
+                "e" => Value::Error(sheetrs_core::ErrorKind::from_text(content)),
+                "b" => Value::Bool(content == "1"),
+                _ => Value::Number(content.parse()?),
+            };
+            let column = u32::from(letter.as_bytes()[0] - b'A');
+            sheet.set(
+                CellPos {
+                    row: u32::try_from(row)?,
+                    col: column,
+                },
+                &Cell {
+                    value,
+                    formula: None,
+                    stale: false,
+                },
+            )?;
+        }
+    }
+    // The formulas of the table are in column `D`, one in each row, with the value the oracle
+    // calculated for them.
+    for (row, (input, observed)) in formulas.iter().enumerate() {
         sheet.set(
-            CellPos { row, col: column },
+            CellPos {
+                row: u32::try_from(row)?,
+                col: FORMULA_COLUMN,
+            },
             &Cell {
-                value,
+                value: observed_value(observed),
+                formula: Some(sheetrs_core::Formula::Text((*input).to_owned())),
+                stale: false,
+            },
+        )?;
+    }
+    sheet.finish();
+    let mut second = workbook.sheet_builder("Hoja 2");
+    for (column, number) in [(0, 7.0), (1, 8.0)] {
+        second.set(
+            CellPos {
+                row: 0,
+                col: column,
+            },
+            &Cell {
+                value: Value::Number(number),
                 formula: None,
                 stale: false,
             },
         )?;
     }
-    // `D5` holds the formula `--1` in the workbook of the oracle; the cell holds its result.
-    sheet.set(
-        CellPos {
-            row: 4,
-            col: FORMULA_COLUMN,
-        },
-        &Cell {
-            value: Value::Number(1.0),
-            formula: None,
-            stale: false,
-        },
-    )?;
-    sheet.finish();
-    workbook.sheet_builder("Hoja 2").finish();
+    second.finish();
+    for name in sheetrs_testkit::formulas::EXTRA_SHEETS {
+        workbook.sheet_builder(*name).finish();
+    }
     workbook.define_name(NamedExpression {
         name: "N1".to_owned(),
         scope: None,
@@ -97,15 +135,23 @@ pub fn differences(
     unread: &[&str],
     ods_differs: &[&str],
 ) -> Result<Vec<String>, Box<dyn StdError>> {
-    let workbook = workbook()?;
     let table = fs::read_to_string(table)?;
     let inputs = fs::read_to_string(inputs)?;
+    let inputs: Vec<&str> = inputs.lines().filter(|l| !l.trim().is_empty()).collect();
+    let observations: Vec<&str> = table
+        .lines()
+        .map(|line| line.rsplit('\t').next().unwrap_or_default())
+        .collect();
+    let pairs: Vec<(&str, &str)> = inputs
+        .iter()
+        .copied()
+        .zip(observations.iter().copied())
+        .collect();
+    let workbook = workbook(&pairs)?;
     let names = ["N1"];
     let mut differences = Vec::new();
     let mut not_read = Vec::new();
-    let inputs: Vec<&str> = inputs.lines().filter(|l| !l.trim().is_empty()).collect();
-    for (index, (input, line)) in inputs.into_iter().zip(table.lines()).enumerate() {
-        let observed = line.rsplit('\t').next().unwrap_or_default();
+    for (index, (input, observed)) in pairs.iter().copied().enumerate() {
         if known.contains(&input) || known_calls.iter().any(|call| input.starts_with(call)) {
             continue;
         }

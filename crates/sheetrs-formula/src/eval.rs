@@ -74,6 +74,48 @@ impl Site<'_> {
             .map_or(Value::Empty, |cell| owned(cell.value))
     }
 
+    /// Whether a cell holds a formula.
+    pub(crate) fn holds_formula(&self, sheet: usize, row: u32, column: u32) -> bool {
+        self.workbook
+            .sheets()
+            .nth(sheet)
+            .and_then(|view| view.get(CellPos { row, col: column }))
+            .is_some_and(|cell| cell.formula.is_some())
+    }
+
+    /// The text of the formula of a cell, in the syntax `LibreOffice` shows; `None` for a cell that
+    /// holds no formula or whose formula is not read.
+    pub(crate) fn formula_text(&self, sheet: usize, row: u32, column: u32) -> Option<String> {
+        let view = self.workbook.sheets().nth(sheet)?;
+        let cell = view.get(CellPos { row, col: column })?;
+        let (text, rows, columns) = match cell.formula? {
+            sheetrs_core::FormulaRef::Text(text) => (text, 0, 0),
+            sheetrs_core::FormulaRef::Shared { index } => {
+                let anchor = view.shared_anchor(index)?;
+                let sheetrs_core::FormulaRef::Text(text) = view.get(anchor)?.formula? else {
+                    return None;
+                };
+                (
+                    text,
+                    i64::from(row) - i64::from(anchor.row),
+                    i64::from(column) - i64::from(anchor.col),
+                )
+            }
+        };
+        let names: Vec<&str> = self
+            .workbook
+            .names()
+            .iter()
+            .map(|n| n.name.as_str())
+            .collect();
+        let expression = parse(text, self.dialect(), Context { names: &names }).ok()?;
+        Some(crate::print_native(&crate::shift(
+            &expression,
+            rows,
+            columns,
+        )))
+    }
+
     fn dialect(&self) -> Dialect {
         match self.workbook.formula_grammar() {
             FormulaGrammar::OpenFormula => Dialect::OpenFormula,
@@ -403,7 +445,7 @@ fn arithmetic(op: Binary, a: &Value, b: &Value) -> Result<f64, ErrorKind> {
 }
 
 /// How two values order: numbers (booleans are numbers) before texts.
-fn compare(a: &Value, b: &Value) -> std::cmp::Ordering {
+pub(crate) fn compare(a: &Value, b: &Value) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     match (a, b) {
         (Value::Text(x), Value::Text(y)) => compare_text(x, y),

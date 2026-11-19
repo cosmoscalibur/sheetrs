@@ -18,9 +18,8 @@ use crate::oracle;
 
 const MAIN: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const RELATIONSHIPS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-/// The column of the first sheet that holds the formulas; the cells `A1:B3` hold numbers, `F1:F3`
-/// a text, a text that is a number and a boolean, and `G1:G3` an error, a number and a negative
-/// number.
+/// The column of the first sheet that holds the formulas; the cells `A1:B3` hold numbers, and the
+/// data beyond them are in `DATA`.
 const FORMULA_COLUMN: &str = "D";
 
 /// The sheets of the workbook besides `S1` and `Hoja 2`, whose names show when a sheet name is
@@ -47,14 +46,53 @@ pub struct Observation {
     pub value: String,
 }
 
-/// The cells of columns `F` and `G` of a row from 1 to 3: a text, a text that is a number and a
-/// boolean, and an error, a number and a negative number.
-fn extra_cells(row: usize) -> &'static str {
-    match row {
-        1 => r#"<c r="F1" t="inlineStr"><is><t>a</t></is></c><c r="G1" t="e"><v>#DIV/0!</v></c>"#,
-        2 => r#"<c r="F2" t="inlineStr"><is><t>12</t></is></c><c r="G2"><v>2.5</v></c>"#,
-        _ => r#"<c r="F3" t="b"><v>1</v></c><c r="G3"><v>-7</v></c>"#,
+/// The data of the first sheet beyond `A1:B3`, by row from the first: columns `F` and `G` hold a
+/// text, a text that is a number and a boolean, and an error, a number and a negative number; the
+/// table `H1:K4` holds numbers in `H` and `K` and texts in `I` and `J` that a lookup finds.
+pub const DATA: &[&[(&str, &str)]] = &[
+    &[
+        ("F", "s:a"),
+        ("G", "e:#DIV/0!"),
+        ("H", "n:10"),
+        ("I", "s:w"),
+        ("J", "s:apple"),
+        ("K", "n:1"),
+    ],
+    &[
+        ("F", "s:12"),
+        ("G", "n:2.5"),
+        ("H", "n:20"),
+        ("I", "s:x"),
+        ("J", "s:Banana"),
+        ("K", "n:2"),
+    ],
+    &[
+        ("F", "b:1"),
+        ("G", "n:-7"),
+        ("H", "n:30"),
+        ("I", "s:y"),
+        ("J", "s:cherry"),
+        ("K", "n:3"),
+    ],
+    &[("H", "n:40"), ("I", "s:z"), ("J", "s:apple"), ("K", "n:4")],
+];
+
+/// The cells of `DATA` in a row, written as XML.
+fn extra_cells(row: usize) -> String {
+    let mut cells = String::new();
+    for (column, cell) in DATA.get(row - 1).copied().unwrap_or_default() {
+        let (kind, content) = cell.split_once(':').unwrap_or_default();
+        let _ = match kind {
+            "s" => write!(
+                cells,
+                r#"<c r="{column}{row}" t="inlineStr"><is><t>{content}</t></is></c>"#
+            ),
+            "e" => write!(cells, r#"<c r="{column}{row}" t="e"><v>{content}</v></c>"#),
+            "b" => write!(cells, r#"<c r="{column}{row}" t="b"><v>{content}</v></c>"#),
+            _ => write!(cells, r#"<c r="{column}{row}"><v>{content}</v></c>"#),
+        };
     }
+    cells
 }
 
 fn escape(text: &str) -> String {
@@ -90,9 +128,7 @@ fn rows_xml(formulas: &[String]) -> String {
             r#"<c r="{FORMULA_COLUMN}{row}"><f>{}</f></c>"#,
             escape(formula)
         );
-        if row <= 3 {
-            rows.push_str(extra_cells(row));
-        }
+        rows.push_str(&extra_cells(row));
         rows.push_str("</row>");
     }
     rows

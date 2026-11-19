@@ -4,86 +4,66 @@ use std::error::Error as StdError;
 use std::fs;
 
 const DIR: &str = env!("CARGO_TARGET_TMPDIR");
-const INPUTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/data/formula_inputs.txt");
-const TABLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/data/formula_observations.tsv");
 
-#[test]
-#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn the_table_of_formula_observations_is_current_over_the_oracle() -> Result<(), Box<dyn StdError>> {
-    let inputs: Vec<String> = fs::read_to_string(INPUTS)?
+const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/data");
+
+/// The tables of observations: the name of the file of inputs and of the table of each.
+const TABLES: &[(&str, &str)] = &[
+    ("formula_inputs.txt", "formula_observations.tsv"),
+    ("eval_inputs.txt", "eval_observations.tsv"),
+    ("call_inputs.txt", "call_observations.tsv"),
+    ("text_inputs.txt", "text_observations.tsv"),
+    ("lookup_inputs.txt", "lookup_observations.tsv"),
+];
+
+fn inputs_of(file: &str) -> Result<Vec<String>, Box<dyn StdError>> {
+    Ok(fs::read_to_string(format!("{DATA}/{file}"))?
         .lines()
         .filter(|line| !line.trim().is_empty())
         .map(str::to_owned)
-        .collect();
-    let observed =
-        sheetrs_testkit::formulas::table(&sheetrs_testkit::formulas::observe(DIR, &inputs)?);
-    let stored = fs::read_to_string(TABLE)?;
-    let differences: Vec<String> = observed
-        .lines()
-        .zip(stored.lines())
-        .filter(|(now, before)| now != before)
-        .map(|(now, before)| format!("oracle {now:?}, table {before:?}"))
-        .collect();
-    assert!(differences.is_empty(), "\n{}", differences.join("\n"));
-    assert_eq!(observed.lines().count(), stored.lines().count());
-    Ok(())
+        .collect())
 }
-
-#[test]
-fn every_input_has_a_line_in_the_table() -> Result<(), Box<dyn StdError>> {
-    let inputs = fs::read_to_string(INPUTS)?;
-    let table = fs::read_to_string(TABLE)?;
-    let heads: Vec<&str> = table
-        .lines()
-        .map(|line| line.split('\t').next().unwrap_or_default())
-        .collect();
-    let wanted: Vec<&str> = inputs
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .collect();
-    assert_eq!(heads, wanted);
-    Ok(())
-}
-
-const EVAL_INPUTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/data/eval_inputs.txt");
-const EVAL_TABLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/data/eval_observations.tsv");
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn the_table_of_operator_observations_is_current_over_the_oracle() -> Result<(), Box<dyn StdError>>
-{
-    let inputs: Vec<String> = fs::read_to_string(EVAL_INPUTS)?
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .map(str::to_owned)
-        .collect();
-    let observed =
-        sheetrs_testkit::formulas::table(&sheetrs_testkit::formulas::observe(DIR, &inputs)?);
-    let stored = fs::read_to_string(EVAL_TABLE)?;
-    let differences: Vec<String> = observed
-        .lines()
-        .zip(stored.lines())
-        .filter(|(now, before)| now.rsplit('\t').next() != before.rsplit('\t').next())
-        .map(|(now, before)| format!("oracle {now:?}, table {before:?}"))
-        .collect();
+fn the_tables_of_observations_are_current_over_the_oracle() -> Result<(), Box<dyn StdError>> {
+    let mut differences = Vec::new();
+    for (inputs, table) in TABLES {
+        let observed = sheetrs_testkit::formulas::table(&sheetrs_testkit::formulas::observe(
+            DIR,
+            &inputs_of(inputs)?,
+        )?);
+        let stored = fs::read_to_string(format!("{DATA}/{table}"))?;
+        // The first table keeps the text saved in XLSX and ODS too; the others only the values.
+        let compare_whole_line = *table == "formula_observations.tsv";
+        for (now, before) in observed.lines().zip(stored.lines()) {
+            let same = if compare_whole_line {
+                now == before
+            } else {
+                now.rsplit('\t').next() == before.rsplit('\t').next()
+            };
+            if !same {
+                differences.push(format!("{table}: oracle {now:?}, table {before:?}"));
+            }
+        }
+        if observed.lines().count() != stored.lines().count() {
+            differences.push(format!("{table}: the number of lines differs"));
+        }
+    }
     assert!(differences.is_empty(), "\n{}", differences.join("\n"));
-    assert_eq!(observed.lines().count(), stored.lines().count());
     Ok(())
 }
 
 #[test]
-fn every_operator_input_has_a_line_in_the_table() -> Result<(), Box<dyn StdError>> {
-    let inputs = fs::read_to_string(EVAL_INPUTS)?;
-    let table = fs::read_to_string(EVAL_TABLE)?;
-    let heads: Vec<&str> = table
-        .lines()
-        .map(|line| line.split('\t').next().unwrap_or_default())
-        .collect();
-    let wanted: Vec<&str> = inputs
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .collect();
-    assert_eq!(heads, wanted);
+fn every_input_has_a_line_in_its_table() -> Result<(), Box<dyn StdError>> {
+    for (inputs, table) in TABLES {
+        let stored = fs::read_to_string(format!("{DATA}/{table}"))?;
+        let heads: Vec<&str> = stored
+            .lines()
+            .map(|line| line.split('\t').next().unwrap_or_default())
+            .collect();
+        assert_eq!(heads, inputs_of(inputs)?, "{table}");
+    }
     Ok(())
 }
 
@@ -91,11 +71,7 @@ fn every_operator_input_has_a_line_in_the_table() -> Result<(), Box<dyn StdError
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
 fn operators_calculate_alike_when_the_workbook_is_loaded_from_ods() -> Result<(), Box<dyn StdError>>
 {
-    let inputs: Vec<String> = fs::read_to_string(EVAL_INPUTS)?
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .map(str::to_owned)
-        .collect();
+    let inputs = inputs_of("eval_inputs.txt")?;
     let from_xlsx = sheetrs_testkit::formulas::observe(DIR, &inputs)?;
     let from_ods = sheetrs_testkit::formulas::observe_from_ods(DIR, inputs.len())?;
     let differences: Vec<&str> = from_xlsx
@@ -110,88 +86,5 @@ fn operators_calculate_alike_when_the_workbook_is_loaded_from_ods() -> Result<()
         differences,
         ["123456789.123456789-123456789", "N1+1", "A1:#REF!"]
     );
-    Ok(())
-}
-
-const CALL_INPUTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/data/call_inputs.txt");
-const CALL_TABLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/data/call_observations.tsv");
-
-#[test]
-#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn the_table_of_function_observations_is_current_over_the_oracle() -> Result<(), Box<dyn StdError>>
-{
-    let inputs: Vec<String> = fs::read_to_string(CALL_INPUTS)?
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .map(str::to_owned)
-        .collect();
-    let observed =
-        sheetrs_testkit::formulas::table(&sheetrs_testkit::formulas::observe(DIR, &inputs)?);
-    let stored = fs::read_to_string(CALL_TABLE)?;
-    let differences: Vec<String> = observed
-        .lines()
-        .zip(stored.lines())
-        .filter(|(now, before)| now.rsplit('\t').next() != before.rsplit('\t').next())
-        .map(|(now, before)| format!("oracle {now:?}, table {before:?}"))
-        .collect();
-    assert!(differences.is_empty(), "\n{}", differences.join("\n"));
-    assert_eq!(observed.lines().count(), stored.lines().count());
-    Ok(())
-}
-
-#[test]
-fn every_function_input_has_a_line_in_the_table() -> Result<(), Box<dyn StdError>> {
-    let inputs = fs::read_to_string(CALL_INPUTS)?;
-    let table = fs::read_to_string(CALL_TABLE)?;
-    let heads: Vec<&str> = table
-        .lines()
-        .map(|line| line.split('\t').next().unwrap_or_default())
-        .collect();
-    let wanted: Vec<&str> = inputs
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .collect();
-    assert_eq!(heads, wanted);
-    Ok(())
-}
-
-const TEXT_INPUTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/data/text_inputs.txt");
-const TEXT_TABLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/data/text_observations.tsv");
-
-#[test]
-#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn the_table_of_text_observations_is_current_over_the_oracle() -> Result<(), Box<dyn StdError>> {
-    let inputs: Vec<String> = fs::read_to_string(TEXT_INPUTS)?
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .map(str::to_owned)
-        .collect();
-    let observed =
-        sheetrs_testkit::formulas::table(&sheetrs_testkit::formulas::observe(DIR, &inputs)?);
-    let stored = fs::read_to_string(TEXT_TABLE)?;
-    let differences: Vec<String> = observed
-        .lines()
-        .zip(stored.lines())
-        .filter(|(now, before)| now.rsplit('\t').next() != before.rsplit('\t').next())
-        .map(|(now, before)| format!("oracle {now:?}, table {before:?}"))
-        .collect();
-    assert!(differences.is_empty(), "\n{}", differences.join("\n"));
-    assert_eq!(observed.lines().count(), stored.lines().count());
-    Ok(())
-}
-
-#[test]
-fn every_text_input_has_a_line_in_the_table() -> Result<(), Box<dyn StdError>> {
-    let inputs = fs::read_to_string(TEXT_INPUTS)?;
-    let table = fs::read_to_string(TEXT_TABLE)?;
-    let heads: Vec<&str> = table
-        .lines()
-        .map(|line| line.split('\t').next().unwrap_or_default())
-        .collect();
-    let wanted: Vec<&str> = inputs
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .collect();
-    assert_eq!(heads, wanted);
     Ok(())
 }
