@@ -114,6 +114,24 @@ of `Hoja 2`.
 | `COUNTBLANK` counts the empty cells of a range, or of a union, empty texts included. | `COUNTBLANK(H1:K5)` = 4 |
 | `SMALL` takes the numbers and booleans of a range (the boolean of `F1:F3` is 1), a number alone, and gives `#VALUE!` for a rank under 1 or over their count; a text rank is `Err:504`. | `SMALL(A1:A3,2)` = 2, `SMALL(A1:A3,0)` = `#VALUE!`, `SMALL(A1:A3,"2")` = `Err:504` |
 
+## Criteria, arrays and conditions
+
+Rows of `criteria_observations.tsv` (inputs in `criteria_inputs.txt`, read by
+`conditional_functions_calculate_as_the_oracle_does` in `sheetrs-formula`).
+
+| Behaviour | Example |
+| --- | --- |
+| Inside `SUMPRODUCT` the operators and the functions that take values (those marked `maps` in `functions.rs`) work item by item on a range or an array, and a rectangle of one row meets one of one column in a rectangle of both; a range of several sheets is `Err:504`. | `SUMPRODUCT(A1:A3*2)` = 12, `SUMPRODUCT({1,2,3}*A1:A3)` = 36, `SUMPRODUCT(--ISNUMBER(F1:F3))` = 1, `SUMPRODUCT(MOD(A1:A3,B1:B3))` |
+| `SUMPRODUCT` multiplies the items at the same place of its arguments, which must have the same size (`#VALUE!` if not); a boolean is 0 or 1, and a text or an empty cell is 0; an error is the result. | `SUMPRODUCT(A1:A3,B1:B3,H1:H3)` = 780, `SUMPRODUCT(A1:A3,B1:B2)` = `#VALUE!`, `SUMPRODUCT(F1:F3)` = 1 |
+| A criterion of `COUNTIF` is a value, or a text with an operator (`<>`, `<=`, `>=`, `=`, `<`, `>`) before what it is compared with; the value is a number (which also finds the text that was written as it, and the boolean), a text with the wildcards `*`, `?` and `~` (which is also matched against the text of a number), an error, or nothing. | `COUNTIF(A1:A3,">1")` = 2, `COUNTIF(F1:F3,"12")` = 1, `COUNTIF(F1:F3,12)` = 0, `COUNTIF(A1:A3,"2*")` = 1 |
+| `<>` picks the cells that are not equal, the empty ones too, and a criterion with nothing after `=` picks the empty ones; a number is not found by a text that has a space before the operator. | `COUNTIF(C1:C3,"<>0")` = 3, `COUNTIF(C1:C3,"")` = 3, `COUNTIF(A1:A3," >1")` = 0 |
+| An order (`<`, `>`) compares numbers with numbers and texts with texts and picks nothing of the other kind. | `COUNTIF(J1:J4,">b")` = 2, `COUNTIF(A1:A3,">a")` = 0 |
+| `COUNTIF` of a value that is not a range is `Err:504`; a criterion that is an error is that error; inside `SUMPRODUCT` a criterion that is a range, of `COUNTIF`, `SUMIF`, `SUMIFS`, `COUNTIFS` or `AVERAGEIFS`, gives a result for each of its items. | `COUNTIF(1,1)`, `SUMPRODUCT(1/COUNTIF(J1:J4,J1:J4))` = 3 |
+| `SUMIF` adds the cells of the sum range at the places of the range that the criterion picks, counted from the first cell of the sum range, whatever its size; with no sum range it adds the range. An error in an added cell is the result. | `SUMIF(A1:A3,">1",B2)` = 6, `SUMIF(J1:J4,"apple",K1:K2)` = 5 |
+| `SUMIFS`, `COUNTIFS` and `AVERAGEIFS` pick the places that all the criteria pick; the ranges must have the same size (`Err:502` if not); an odd number of arguments in the pairs is `Err:511`; no place for `AVERAGEIFS` is `#DIV/0!`. | `SUMIFS(K1:K4,J1:J3,"apple")` = `Err:502`, `COUNTIFS(J1:J4)` = `Err:511` |
+| `IFS` gives the value after the first condition that is true, which is a number or a text that is a number; none is `#N/A`; one argument is `Err:511`; a value that is left out is `Err:518`. | `_xlfn.IFS(FALSE,1,TRUE,2)` = 2, `_xlfn.IFS(FALSE,1)` = `#N/A`, `_xlfn.IFS("1",5)` = 5 |
+| `LET` binds names, which mind their case, to the values before them, and gives the last argument; a first argument that is not a name binds nothing; the number of arguments is odd and at least 3 (`Err:511` if not). | `_xlfn.LET(x,2,y,3,x*y)` = 6, `_xlfn.LET(X,1,x)` = `#NAME?`, `_xlfn.LET(1,2,3)` = 3 |
+
 ## The evaluator
 
 `compile` turns the tree of a formula into closures once, resolving its references then, and
@@ -140,7 +158,7 @@ only). The expression of a name is compiled each time the name is read.
 | `SUM`, `AVERAGE`, `MIN` and `MAX` give the first error among the cells of a range in the order of the columns; the oracle's order is not observed. | M2.4 | It is measured with a range that holds two errors. |
 | `MOD` and `ROUND` give a number when the dividend or the quotient is 2^53 or more, and the limit where `MOD` gives 0 is measured at `2^53` and `1E20` only. | M2.4 | It is measured with the other numeric functions before it is fixed. |
 | The names are looked up, parsed and compiled at each calculation. | M2.5 | The recalculation holds what each name stands for between calculations. |
-| The functions of the private books that are not yet calculated are all but `ROW`, `COLUMN`, `ROWS`, `COLUMNS`, `ISFORMULA`, `FORMULA`, `INDEX`, `MATCH`, `VLOOKUP`, `HLOOKUP`, `COUNTBLANK`, `SMALL`, `CONCATENATE`, `CONCAT`, `TEXTJOIN`, `LEFT`, `RIGHT`, `LEN`, `FIND`, `SUBSTITUTE`, `VALUE`, `LOWER`, `UPPER`, `REPLACE`, `IF`, `IFERROR`, `AND`, `OR`, `ISBLANK`, `ISNUMBER`, `SUM`, `MIN`, `MAX`, `AVERAGE`, `COUNT`, `ABS`, `INT`, `ROUND`, `ROUNDUP`, `ROUNDDOWN`, `TRUNC`, `MOD`, `TRUE` and `FALSE`; a call to another one is `#NAME?`. | M2.4 | The rest are written in batches by their frequency in the private books, each against its own table. |
+| The functions of the private books that `lookup` in `functions.rs` does not list are `#NAME?`: the dates (`MONTH`, `YEAR`, `DATE`, `DAYS360`, `TODAY`, `NOW`), the information functions (`ISERROR`, `ISNA`, `NOT`, `N`, `SQRT`), `UNIQUE` and the rest of the catalog. | M2.4 for those of the private books, M2.7 for the catalog | They are written in batches by their frequency in the private books, each against its own table. |
 | A difference between one and two times `2^-48` of the operand is zero for operands near a power of ten (`1+4E-15-1`, `1+4E-15=1`) and is kept for others (`2+...`, `1.5+...`); the interpreter keeps it for all. | M2.4 | The rule is measured with the algorithm of `SUM`, which uses the same limit, before it is fitted to both cases. |
 | A text read as a number (by an operator or by `VALUE`) does not take dates, times, currency, thousands separators or accounting negatives (`"1/2"`, `"1:30"`, `"$1"`, `"1,000"`, `"(1)"`), and the order of texts with accents is not the one of the collation of the locale. | M4 | They depend on the locale and the date system; see [localization](../model/l10n.md). |
 | The expression of a defined name is read in the grammar of the workbook and evaluated where the formula is; its relative references are not moved from the base cell. | M2.5 | Names are calculated with the graph of cells that depend on them. |

@@ -3,8 +3,8 @@
 use sheetrs_core::{ErrorKind, Value, ValueRef};
 
 use crate::eval::{
-    Array, Node, Operand, Site, add, approx_equal, error, number_of, owned, same, text_number,
-    text_of,
+    Array, Frame, Grid, Node, Operand, Site, add, approx_equal, constant, error, grid_of,
+    number_of, ordered_values, same, stretch, text_number, text_of,
 };
 use crate::resolve::Resolved;
 
@@ -13,6 +13,9 @@ use crate::resolve::Resolved;
 pub(crate) struct Spec {
     pub(crate) min: usize,
     pub(crate) max: usize,
+    /// Whether the function, in an array, is calculated for each item of an argument that is a
+    /// rectangle.
+    maps: bool,
     /// Whether an extra argument of a function of one parameter is reported as a parenthesis;
     /// `COUNTBLANK`, which takes a range, reports it as a list of parameters.
     parenthesis_when_alone: bool,
@@ -24,7 +27,9 @@ pub(crate) struct Args<'a, 'b> {
     pub(crate) site: &'a Site<'b>,
     pub(crate) nodes: &'a [Node],
     pub(crate) missing: &'a [bool],
-    pub(crate) trail: &'a mut Vec<usize>,
+    /// Values that stand for arguments, which are not calculated; empty when none does.
+    pub(crate) fixed: &'a [Option<Value>],
+    pub(crate) frame: &'a mut Frame,
 }
 
 const MANY: usize = usize::MAX;
@@ -87,11 +92,39 @@ pub(crate) fn lookup(name: &str) -> Option<Spec> {
         "HLOOKUP" => (3, 4, |a| table_lookup(a, false)),
         "COUNTBLANK" => (1, 1, countblank),
         "SMALL" => (2, 2, small),
+        "SUMPRODUCT" => (1, MANY, sumproduct),
+        "COUNTIF" => (2, 2, countif),
+        "SUMIF" => (2, 3, sumif),
+        "SUMIFS" => (3, MANY, |a| conditional(a, Conditional::Sum)),
+        "COUNTIFS" => (2, MANY, |a| conditional(a, Conditional::Count)),
+        "AVERAGEIFS" => (3, MANY, |a| conditional(a, Conditional::Average)),
+        "IFS" => (0, MANY, ifs),
         _ => return None,
     };
     Some(Spec {
         min,
         max,
+        maps: matches!(
+            name,
+            "ABS"
+                | "INT"
+                | "ISNUMBER"
+                | "ISBLANK"
+                | "ROUND"
+                | "ROUNDUP"
+                | "ROUNDDOWN"
+                | "TRUNC"
+                | "MOD"
+                | "LEFT"
+                | "RIGHT"
+                | "LEN"
+                | "LOWER"
+                | "UPPER"
+                | "VALUE"
+                | "FIND"
+                | "SUBSTITUTE"
+                | "REPLACE"
+        ),
         parenthesis_when_alone: name != "COUNTBLANK",
         run,
     })
@@ -113,7 +146,85 @@ pub(crate) fn call(spec: &Spec, args: &mut Args<'_, '_>) -> Operand {
         };
         return error(ErrorKind::Other(code.into()));
     }
+    if args.frame.array
+        && spec.maps
+        && let Some(result) = map_call(spec, args)
+    {
+        return result;
+    }
     (spec.run)(args)
+}
+
+/// Whether an operand is a range of several sheets, which a calculation item by item rejects.
+fn spans_sheets(operand: &Operand) -> bool {
+    matches!(operand, Operand::Area(area) if area.sheets.0 != area.sheets.1)
+}
+
+/// Calculates a call item by item where an argument is a rectangle of more than one value.
+fn map_call(spec: &Spec, args: &mut Args<'_, '_>) -> Option<Operand> {
+    let operands: Vec<Operand> = (0..args.len())
+        .map(|at| {
+            if args.missing[at] {
+                Operand::Scalar(Value::Empty)
+            } else {
+                args.operand(at)
+            }
+        })
+        .collect();
+    if operands.iter().any(spans_sheets) {
+        return Some(parameter_error());
+    }
+    let grids: Vec<Option<Grid>> = operands
+        .iter()
+        .map(|operand| grid_of(args.site, operand))
+        .collect();
+    if grids.iter().all(Option::is_none) {
+        return None;
+    }
+    let (mut rows, mut columns) = (1, 1);
+    for grid in grids.iter().flatten() {
+        match (stretch(rows, grid.rows), stretch(columns, grid.columns)) {
+            (Some(r), Some(c)) => (rows, columns) = (r, c),
+            _ => return Some(error(ErrorKind::Value)),
+        }
+    }
+    let singles: Vec<Value> = operands
+        .iter()
+        .zip(&grids)
+        .map(|(operand, grid)| match grid {
+            Some(_) => Value::Empty,
+            None => args.site.scalar(operand.clone()),
+        })
+        .collect();
+    let mut values = Vec::with_capacity(rows * columns);
+    for row in 0..rows {
+        for column in 0..columns {
+            let nodes: Vec<Node> = grids
+                .iter()
+                .zip(&singles)
+                .map(|(grid, single)| {
+                    let value = grid.as_ref().map_or_else(
+                        || single.clone(),
+                        |grid| {
+                            grid.values[(row % grid.rows) * grid.columns + column % grid.columns]
+                                .clone()
+                        },
+                    );
+                    constant(Operand::Scalar(value))
+                })
+                .collect();
+            let mut inner = Args {
+                site: args.site,
+                nodes: &nodes,
+                missing: args.missing,
+                fixed: &[],
+                frame: &mut Frame::default(),
+            };
+            let operand = (spec.run)(&mut inner);
+            values.push(args.site.scalar(operand));
+        }
+    }
+    Some(Operand::Array(Array { columns, values }))
 }
 
 impl Args<'_, '_> {
@@ -122,7 +233,10 @@ impl Args<'_, '_> {
     }
 
     fn operand(&mut self, at: usize) -> Operand {
-        (self.nodes[at])(self.site, self.trail)
+        if let Some(Some(value)) = self.fixed.get(at) {
+            return Operand::Scalar(value.clone());
+        }
+        (self.nodes[at])(self.site, self.frame)
     }
 
     /// The value of an argument; a missing one is 0.
@@ -340,6 +454,10 @@ fn summarize(args: &mut Args<'_, '_>, on_text: &ErrorKind) -> Summary {
     summary
 }
 
+fn count_as_float(count: usize) -> f64 {
+    f64::from(u32::try_from(count).unwrap_or(u32::MAX))
+}
+
 fn finite(value: f64) -> Operand {
     if value.is_finite() {
         number(value)
@@ -516,33 +634,6 @@ fn invalid() -> Operand {
 
 fn string(text: String) -> Operand {
     Operand::Scalar(Value::Text(text.into()))
-}
-
-/// The values of an area, row by row; every position when `dense`, otherwise only the cells that
-/// hold something.
-fn ordered_values(site: &Site<'_>, area: Resolved, dense: bool) -> Vec<Value> {
-    let mut found = Vec::new();
-    for sheet in area.sheets.0..=area.sheets.1 {
-        if dense {
-            for row in area.rows.0..=area.rows.1 {
-                for column in area.columns.0..=area.columns.1 {
-                    found.push(site.cell_value(sheet, row, column));
-                }
-            }
-        } else if let Some(view) = site.workbook.sheets().nth(sheet) {
-            let mut cells: Vec<(u32, u32, Value)> = view
-                .cells_by_column()
-                .filter(|(pos, _)| {
-                    (area.rows.0..=area.rows.1).contains(&pos.row)
-                        && (area.columns.0..=area.columns.1).contains(&pos.col)
-                })
-                .map(|(pos, cell)| (pos.row, pos.col, owned(cell.value)))
-                .collect();
-            cells.sort_by_key(|(row, column, _)| (*row, *column));
-            found.extend(cells.into_iter().map(|(_, _, value)| value));
-        }
-    }
-    found
 }
 
 /// The values the arguments from `first` stand for, a rectangle row by row.
@@ -897,7 +988,7 @@ fn formula(args: &mut Args<'_, '_>) -> Operand {
 }
 
 /// The rows and columns a rectangle of values has.
-struct Grid {
+struct Size {
     rows: usize,
     columns: usize,
 }
@@ -932,7 +1023,7 @@ fn index(args: &mut Args<'_, '_>) -> Operand {
 
 /// The row and column an `INDEX` asks for in a rectangle of the size `grid`; a row alone in a
 /// single row is the column.
-fn index_cell(grid: &Grid, row: usize, column: usize, only_row: bool) -> (usize, usize) {
+fn index_cell(grid: &Size, row: usize, column: usize, only_row: bool) -> (usize, usize) {
     if only_row && grid.rows == 1 {
         (1, row)
     } else {
@@ -941,7 +1032,7 @@ fn index_cell(grid: &Grid, row: usize, column: usize, only_row: bool) -> (usize,
 }
 
 fn pick_area(area: Resolved, row: usize, column: usize, only_row: bool) -> Operand {
-    let grid = Grid {
+    let grid = Size {
         rows: usize::try_from(area.rows.1 - area.rows.0 + 1).unwrap_or(usize::MAX),
         columns: usize::try_from(area.columns.1 - area.columns.0 + 1).unwrap_or(usize::MAX),
     };
@@ -966,7 +1057,7 @@ fn pick_area(area: Resolved, row: usize, column: usize, only_row: bool) -> Opera
 
 fn pick_array(array: &Array, row: usize, column: usize, only_row: bool) -> Operand {
     let columns = array.columns.max(1);
-    let grid = Grid {
+    let grid = Size {
         rows: array.values.len() / columns,
         columns,
     };
@@ -1239,4 +1330,577 @@ fn small(args: &mut Args<'_, '_>) -> Operand {
         return error(ErrorKind::Value);
     }
     number(numbers[whole(rank) - 1])
+}
+
+/// The numbers of a rectangle of values for `SUMPRODUCT`: a boolean is 0 or 1 and a text or an
+/// empty cell is 0.
+fn product_item(value: &Value) -> Result<f64, ErrorKind> {
+    match value {
+        Value::Number(n) => Ok(*n),
+        Value::Bool(flag) => Ok(f64::from(u8::from(*flag))),
+        Value::Empty | Value::Text(_) => Ok(0.0),
+        Value::Error(kind) => Err(kind.clone()),
+    }
+}
+
+fn sumproduct(args: &mut Args<'_, '_>) -> Operand {
+    let before = std::mem::replace(&mut args.frame.array, true);
+    let operands: Vec<Operand> = (0..args.len())
+        .map(|at| {
+            if args.missing[at] {
+                Operand::Scalar(Value::Empty)
+            } else {
+                args.operand(at)
+            }
+        })
+        .collect();
+    args.frame.array = before;
+    if operands.iter().any(spans_sheets) {
+        return parameter_error();
+    }
+    let grids: Vec<Grid> = operands
+        .iter()
+        .map(|operand| {
+            grid_of(args.site, operand).unwrap_or_else(|| Grid {
+                rows: 1,
+                columns: 1,
+                values: vec![args.site.scalar(operand.clone())],
+            })
+        })
+        .collect();
+    let Some(first) = grids.first() else {
+        return error(ErrorKind::Value);
+    };
+    if grids
+        .iter()
+        .any(|grid| grid.rows != first.rows || grid.columns != first.columns)
+    {
+        return error(ErrorKind::Value);
+    }
+    let mut total = 0.0;
+    for at in 0..first.values.len() {
+        let mut product = 1.0;
+        for grid in &grids {
+            match product_item(&grid.values[at]) {
+                Ok(n) => product *= n,
+                Err(kind) => return error(kind),
+            }
+        }
+        total = add(total, product);
+    }
+    if total.is_finite() {
+        number(total)
+    } else {
+        error(ErrorKind::Num)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Comparison {
+    Equal,
+    NotEqual,
+    Less,
+    LessEqual,
+    Greater,
+    GreaterEqual,
+}
+
+/// What a criterion of `COUNTIF` and its relatives asks of a cell.
+enum Target {
+    /// A number, and the text it was written as when it was written as a text.
+    Number(f64, Option<String>),
+    /// A text, which may have wildcards.
+    Text(String),
+    /// An empty cell or an empty text.
+    Blank,
+    Error(ErrorKind),
+}
+
+struct Criterion {
+    comparison: Comparison,
+    target: Target,
+}
+
+impl Criterion {
+    fn of(value: &Value) -> Result<Self, ErrorKind> {
+        let equal = |target| Self {
+            comparison: Comparison::Equal,
+            target,
+        };
+        match value {
+            Value::Error(kind) => Err(kind.clone()),
+            Value::Number(n) => Ok(equal(Target::Number(*n, None))),
+            Value::Bool(flag) => Ok(equal(Target::Number(f64::from(u8::from(*flag)), None))),
+            Value::Empty => Ok(equal(Target::Number(0.0, None))),
+            Value::Text(text) => Ok(Self::of_text(text)),
+        }
+    }
+
+    fn of_text(text: &str) -> Self {
+        let (comparison, rest) = ["<>", "<=", ">=", "=", "<", ">"]
+            .iter()
+            .find_map(|prefix| text.strip_prefix(prefix).map(|rest| (*prefix, rest)))
+            .map_or((Comparison::Equal, text), |(prefix, rest)| {
+                let comparison = match prefix {
+                    "<>" => Comparison::NotEqual,
+                    "<=" => Comparison::LessEqual,
+                    ">=" => Comparison::GreaterEqual,
+                    "<" => Comparison::Less,
+                    ">" => Comparison::Greater,
+                    _ => Comparison::Equal,
+                };
+                (comparison, rest)
+            });
+        let target = if rest.is_empty() {
+            Target::Blank
+        } else if let Some(n) = text_number(rest) {
+            Target::Number(n, Some(rest.to_owned()))
+        } else if rest.starts_with('#')
+            && ErrorKind::from_text(rest) != ErrorKind::Other(rest.into())
+        {
+            Target::Error(ErrorKind::from_text(rest))
+        } else {
+            Target::Text(rest.to_owned())
+        };
+        Self { comparison, target }
+    }
+
+    /// Whether an empty cell is one the criterion picks.
+    fn picks_empty(&self) -> bool {
+        match (&self.target, self.comparison) {
+            (Target::Blank, comparison) => comparison == Comparison::Equal,
+            (_, comparison) => comparison == Comparison::NotEqual,
+        }
+    }
+
+    /// Whether a cell that holds something is one the criterion picks.
+    fn picks(&self, cell: &Value) -> bool {
+        let equal = self.is_equal(cell);
+        match self.comparison {
+            Comparison::Equal => equal,
+            Comparison::NotEqual => !equal,
+            _ => self.ordered(cell),
+        }
+    }
+
+    fn is_equal(&self, cell: &Value) -> bool {
+        match (&self.target, cell) {
+            (Target::Blank, Value::Text(text)) => text.is_empty(),
+            (Target::Number(n, _), Value::Number(x)) => same(*x, *n),
+            (Target::Number(n, _), Value::Bool(flag)) => same(f64::from(u8::from(*flag)), *n),
+            (Target::Number(_, Some(written)), Value::Text(text)) => {
+                text.eq_ignore_ascii_case(written)
+            }
+            (Target::Text(pattern), Value::Text(text)) => wildcard_matches(pattern, text),
+            (Target::Text(pattern), Value::Number(x)) => {
+                wildcard_matches(pattern, &text_of(&Value::Number(*x)))
+            }
+            (Target::Error(kind), Value::Error(found)) => kind == found,
+            _ => false,
+        }
+    }
+
+    fn ordered(&self, cell: &Value) -> bool {
+        use std::cmp::Ordering;
+        let ordering = match (&self.target, cell) {
+            (Target::Number(n, _), Value::Number(x)) => x.partial_cmp(n),
+            (Target::Number(n, _), Value::Bool(flag)) => f64::from(u8::from(*flag)).partial_cmp(n),
+            (Target::Text(pattern), Value::Text(text)) => {
+                Some(text.to_lowercase().cmp(&pattern.to_lowercase()))
+            }
+            _ => None,
+        };
+        match (self.comparison, ordering) {
+            (Comparison::Less, Some(o)) => o == Ordering::Less,
+            (Comparison::LessEqual, Some(o)) => o != Ordering::Greater,
+            (Comparison::Greater, Some(o)) => o == Ordering::Greater,
+            (Comparison::GreaterEqual, Some(o)) => o != Ordering::Less,
+            _ => false,
+        }
+    }
+}
+
+/// The cells of a range argument that hold something, with their place in it, and its size.
+struct Source {
+    area: Option<Resolved>,
+    rows: usize,
+    columns: usize,
+    cells: Vec<(usize, usize, Value)>,
+}
+
+/// The cells of an area that hold something, with their place in it.
+fn area_source(site: &Site<'_>, area: Resolved) -> Source {
+    let rows = usize::try_from(area.rows.1 - area.rows.0 + 1).unwrap_or(usize::MAX);
+    let columns = usize::try_from(area.columns.1 - area.columns.0 + 1).unwrap_or(usize::MAX);
+    let mut cells = Vec::new();
+    for sheet in area.sheets.0..=area.sheets.1 {
+        if let Some(view) = site.workbook.sheets().nth(sheet) {
+            for (pos, cell) in view.cells_by_column() {
+                if (area.rows.0..=area.rows.1).contains(&pos.row)
+                    && (area.columns.0..=area.columns.1).contains(&pos.col)
+                {
+                    cells.push((
+                        usize::try_from(pos.row - area.rows.0).unwrap_or(usize::MAX),
+                        usize::try_from(pos.col - area.columns.0).unwrap_or(usize::MAX),
+                        crate::eval::owned(cell.value),
+                    ));
+                }
+            }
+        }
+    }
+    Source {
+        area: Some(area),
+        rows,
+        columns,
+        cells,
+    }
+}
+
+fn source_of(args: &mut Args<'_, '_>, at: usize) -> Result<Source, Operand> {
+    if args.missing[at] {
+        return Err(parameter_error());
+    }
+    match args.operand(at) {
+        Operand::Area(area) => Ok(area_source(args.site, area)),
+        Operand::Array(array) => {
+            let columns = array.columns.max(1);
+            let rows = array.values.len() / columns;
+            let cells = array
+                .values
+                .into_iter()
+                .enumerate()
+                .filter(|(_, value)| !matches!(value, Value::Empty))
+                .map(|(at, value)| (at / columns, at % columns, value))
+                .collect();
+            Ok(Source {
+                area: None,
+                rows,
+                columns,
+                cells,
+            })
+        }
+        Operand::Scalar(Value::Error(kind)) => Err(error(kind)),
+        Operand::Scalar(_) | Operand::Areas(_) => Err(parameter_error()),
+    }
+}
+
+/// The items of an array that hold something, with their place in it.
+fn array_source(array: Array) -> Source {
+    let columns = array.columns.max(1);
+    let rows = array.values.len() / columns;
+    let cells = array
+        .values
+        .into_iter()
+        .enumerate()
+        .filter(|(_, value)| !matches!(value, Value::Empty))
+        .map(|(at, value)| (at / columns, at % columns, value))
+        .collect();
+    Source {
+        area: None,
+        rows,
+        columns,
+        cells,
+    }
+}
+
+impl Source {
+    /// How many cells a criterion picks.
+    fn picked_count(&self, criterion: &Criterion) -> usize {
+        let held = self
+            .cells
+            .iter()
+            .filter(|(_, _, value)| !matches!(value, Value::Empty))
+            .count();
+        let mut count = self
+            .cells
+            .iter()
+            .filter(|(_, _, value)| criterion.picks(value))
+            .count();
+        if criterion.picks_empty() {
+            count += (self.rows * self.columns).saturating_sub(held);
+        }
+        count
+    }
+
+    /// The places of the cells a criterion picks.
+    fn picked(&self, criterion: &Criterion) -> Vec<(usize, usize)> {
+        let mut found: Vec<(usize, usize)> = self
+            .cells
+            .iter()
+            .filter(|(_, _, value)| criterion.picks(value))
+            .map(|(row, column, _)| (*row, *column))
+            .collect();
+        if criterion.picks_empty() {
+            let held: std::collections::HashSet<(usize, usize)> = self
+                .cells
+                .iter()
+                .filter(|(_, _, value)| !matches!(value, Value::Empty))
+                .map(|(row, column, _)| (*row, *column))
+                .collect();
+            for row in 0..self.rows {
+                for column in 0..self.columns {
+                    if !held.contains(&(row, column)) {
+                        found.push((row, column));
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    /// The value at a place of a range of the size of this source that starts at its first cell.
+    fn value_at(&self, site: &Site<'_>, row: usize, column: usize) -> Value {
+        match self.area {
+            Some(area) => site.cell_value(
+                area.sheets.0,
+                area.rows.0 + u32::try_from(row).unwrap_or(u32::MAX),
+                area.columns.0 + u32::try_from(column).unwrap_or(u32::MAX),
+            ),
+            None => self
+                .cells
+                .iter()
+                .find(|(r, c, _)| *r == row && *c == column)
+                .map_or(Value::Empty, |(_, _, value)| value.clone()),
+        }
+    }
+}
+
+fn countif(args: &mut Args<'_, '_>) -> Operand {
+    if let Some(result) = with_criteria_items(args, &[1], countif) {
+        return result;
+    }
+    let sources = match args.operand(0) {
+        Operand::Areas(areas) => areas
+            .into_iter()
+            .map(|area| area_source(args.site, area))
+            .collect(),
+        Operand::Area(area) => vec![area_source(args.site, area)],
+        Operand::Array(array) => vec![array_source(array)],
+        Operand::Scalar(Value::Error(kind)) => return error(kind),
+        Operand::Scalar(_) => return parameter_error(),
+    };
+    match Criterion::of(&args.scalar(1)) {
+        Ok(criterion) => count_result(
+            sources
+                .iter()
+                .map(|source| source.picked_count(&criterion))
+                .sum(),
+        ),
+        Err(kind) => error(kind),
+    }
+}
+
+/// Calculates a call once for each item of the arguments at `positions` that are rectangles, in
+/// an array, with those arguments standing for the item; `None` when none is a rectangle.
+fn with_criteria_items(args: &mut Args<'_, '_>, positions: &[usize], run: Run) -> Option<Operand> {
+    if !args.frame.array {
+        return None;
+    }
+    let present: Vec<usize> = positions
+        .iter()
+        .copied()
+        .filter(|at| *at < args.len() && !args.missing[*at])
+        .collect();
+    let operands: Vec<(usize, Operand)> = present
+        .into_iter()
+        .map(|at| (at, args.operand(at)))
+        .collect();
+    let grids: Vec<(usize, Option<Grid>)> = operands
+        .iter()
+        .map(|(at, operand)| (*at, grid_of(args.site, operand)))
+        .collect();
+    if grids.iter().all(|(_, grid)| grid.is_none()) {
+        return None;
+    }
+    let (mut rows, mut columns) = (1, 1);
+    for (_, grid) in &grids {
+        let Some(grid) = grid else { continue };
+        match (stretch(rows, grid.rows), stretch(columns, grid.columns)) {
+            (Some(r), Some(c)) => (rows, columns) = (r, c),
+            _ => return Some(error(ErrorKind::Value)),
+        }
+    }
+    let mut values = Vec::with_capacity(rows * columns);
+    for row in 0..rows {
+        for column in 0..columns {
+            let mut fixed: Vec<Option<Value>> = vec![None; args.len()];
+            for ((at, operand), (_, grid)) in operands.iter().zip(&grids) {
+                fixed[*at] = Some(match grid {
+                    Some(grid) => grid.item(row, column).clone(),
+                    None => args.site.scalar(operand.clone()),
+                });
+            }
+            let mut inner = Args {
+                site: args.site,
+                nodes: args.nodes,
+                missing: args.missing,
+                fixed: &fixed,
+                frame: &mut Frame::default(),
+            };
+            let operand = run(&mut inner);
+            values.push(args.site.scalar(operand));
+        }
+    }
+    Some(Operand::Array(Array { columns, values }))
+}
+
+/// The cells the pairs of ranges and criteria from `first` pick together, as places in the
+/// ranges, which must have the size of `size`; the error of a call that cannot be calculated.
+fn picked_by_pairs(
+    args: &mut Args<'_, '_>,
+    first: usize,
+    mut size: Option<(usize, usize)>,
+) -> Result<Vec<(usize, usize)>, Operand> {
+    let mut common: Option<std::collections::HashSet<(usize, usize)>> = None;
+    let mut at = first;
+    while at + 1 < args.len() {
+        let source = source_of(args, at)?;
+        if *size.get_or_insert((source.rows, source.columns)) != (source.rows, source.columns) {
+            return Err(invalid());
+        }
+        let criterion = match Criterion::of(&args.scalar(at + 1)) {
+            Ok(criterion) => criterion,
+            Err(kind) => return Err(error(kind)),
+        };
+        let picked: std::collections::HashSet<(usize, usize)> =
+            source.picked(&criterion).into_iter().collect();
+        common = Some(match common {
+            Some(held) => held.intersection(&picked).copied().collect(),
+            None => picked,
+        });
+        at += 2;
+    }
+    let mut places: Vec<(usize, usize)> = common.unwrap_or_default().into_iter().collect();
+    places.sort_unstable();
+    Ok(places)
+}
+
+/// The numbers at some places of a range: a boolean is 0 or 1, a text 0, and an error stops.
+fn numbers_at(
+    source: &Source,
+    site: &Site<'_>,
+    places: &[(usize, usize)],
+    skip_non_numbers: bool,
+) -> Result<Vec<f64>, ErrorKind> {
+    let mut found = Vec::new();
+    for (row, column) in places {
+        match source.value_at(site, *row, *column) {
+            Value::Number(n) => found.push(n),
+            Value::Bool(flag) => found.push(f64::from(u8::from(flag))),
+            Value::Error(kind) => return Err(kind),
+            Value::Empty | Value::Text(_) if skip_non_numbers => {}
+            Value::Empty | Value::Text(_) => found.push(0.0),
+        }
+    }
+    Ok(found)
+}
+
+fn sumif(args: &mut Args<'_, '_>) -> Operand {
+    if let Some(result) = with_criteria_items(args, &[1], sumif) {
+        return result;
+    }
+    let range = match source_of(args, 0) {
+        Ok(source) => source,
+        Err(failure) => return failure,
+    };
+    let criterion = match Criterion::of(&args.scalar(1)) {
+        Ok(criterion) => criterion,
+        Err(kind) => return error(kind),
+    };
+    let own_sum_range;
+    let sum_range = if args.len() > 2 {
+        match source_of(args, 2) {
+            Ok(source) => {
+                own_sum_range = source;
+                &own_sum_range
+            }
+            Err(failure) => return failure,
+        }
+    } else {
+        &range
+    };
+    let mut places = range.picked(&criterion);
+    places.sort_unstable();
+    match numbers_at(sum_range, args.site, &places, false) {
+        Ok(values) => finite(values.iter().fold(0.0, |total, value| add(total, *value))),
+        Err(kind) => error(kind),
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Conditional {
+    Sum,
+    Count,
+    Average,
+}
+
+fn conditional(args: &mut Args<'_, '_>, kind: Conditional) -> Operand {
+    let counting = matches!(kind, Conditional::Count);
+    let first_pair = usize::from(!counting);
+    let criteria: Vec<usize> = (first_pair + 1..args.len()).step_by(2).collect();
+    let run: Run = match kind {
+        Conditional::Sum => |a| conditional(a, Conditional::Sum),
+        Conditional::Count => |a| conditional(a, Conditional::Count),
+        Conditional::Average => |a| conditional(a, Conditional::Average),
+    };
+    if let Some(result) = with_criteria_items(args, &criteria, run) {
+        return result;
+    }
+    if !(args.len() - first_pair).is_multiple_of(2) {
+        return error(ErrorKind::Other(MISSING_ARGUMENT.into()));
+    }
+    let values = if counting {
+        None
+    } else {
+        match source_of(args, 0) {
+            Ok(source) => Some(source),
+            Err(failure) => return failure,
+        }
+    };
+    let size = values.as_ref().map(|source| (source.rows, source.columns));
+    let places = match picked_by_pairs(args, first_pair, size) {
+        Ok(places) => places,
+        Err(failure) => return failure,
+    };
+    let Some(values) = values else {
+        return count_result(places.len());
+    };
+    match numbers_at(
+        &values,
+        args.site,
+        &places,
+        matches!(kind, Conditional::Average),
+    ) {
+        Err(kind) => error(kind),
+        Ok(found) => match kind {
+            Conditional::Average if found.is_empty() => error(ErrorKind::DivZero),
+            Conditional::Average => {
+                let total = found.iter().fold(0.0, |total, value| add(total, *value));
+                finite(total / count_as_float(found.len()))
+            }
+            _ => finite(found.iter().fold(0.0, |total, value| add(total, *value))),
+        },
+    }
+}
+
+fn ifs(args: &mut Args<'_, '_>) -> Operand {
+    if args.len() == 0 {
+        return error(ErrorKind::Na);
+    }
+    if args.len() == 1 {
+        return error(ErrorKind::Other(MISSING_ARGUMENT.into()));
+    }
+    for at in (0..args.len() - 1).step_by(2) {
+        match args.number(at) {
+            Err(kind) => return error(kind),
+            Ok(n) if !same(n, 0.0) => {
+                if args.missing[at + 1] {
+                    return error(ErrorKind::Other(MISSING_FIRST_ARGUMENT.into()));
+                }
+                return args.operand(at + 1);
+            }
+            Ok(_) => {}
+        }
+    }
+    error(ErrorKind::Na)
 }

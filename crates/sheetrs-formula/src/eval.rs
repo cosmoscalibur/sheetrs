@@ -29,6 +29,16 @@ pub struct Site<'a> {
     pub cell: CellPos,
 }
 
+/// What a calculation carries from node to node: the names being expanded, which tell a cycle,
+/// and whether the operators work on every item of a rectangle.
+#[derive(Debug, Default)]
+pub(crate) struct Frame {
+    pub(crate) trail: Vec<usize>,
+    pub(crate) array: bool,
+    /// The names that `LET` binds, with what they stand for, the innermost last.
+    pub(crate) bindings: Vec<(String, Operand)>,
+}
+
 /// A rectangle of values written in an expression, row by row.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Array {
@@ -172,7 +182,11 @@ pub(crate) fn assemble(rows: Vec<Vec<Value>>) -> Operand {
     Operand::Array(Array { columns, values })
 }
 
-fn name(text: &str, site: &Site<'_>, trail: &mut Vec<usize>) -> Operand {
+fn name(text: &str, site: &Site<'_>, frame: &mut Frame) -> Operand {
+    // The names of a `LET` do mind their case.
+    if let Some((_, bound)) = frame.bindings.iter().rev().find(|(bound, _)| bound == text) {
+        return bound.clone();
+    }
     let names = site.workbook.names();
     let defined: Vec<(&str, Option<usize>)> = names
         .iter()
@@ -181,7 +195,7 @@ fn name(text: &str, site: &Site<'_>, trail: &mut Vec<usize>) -> Operand {
     let Some(found) = find_name(text, site.sheet, &defined) else {
         return error(ErrorKind::Name);
     };
-    if trail.contains(&found) {
+    if frame.trail.contains(&found) {
         return error(ErrorKind::Other("Err:522".into()));
     }
     let Ok(expression) = parse(
@@ -195,9 +209,12 @@ fn name(text: &str, site: &Site<'_>, trail: &mut Vec<usize>) -> Operand {
     };
     let sheets: Vec<&str> = site.workbook.sheets().map(|view| view.name()).collect();
     let body = node(&expression, &sheets, site.sheet);
-    trail.push(found);
-    let result = body(site, trail);
-    trail.pop();
+    // The body of a name does not see the names that a `LET` of the formula binds.
+    let bound = std::mem::take(&mut frame.bindings);
+    frame.trail.push(found);
+    let result = body(site, frame);
+    frame.trail.pop();
+    frame.bindings = bound;
     result
 }
 
@@ -218,8 +235,9 @@ fn unary_value(unary: Unary, value: Value) -> Value {
     }
 }
 
-/// The result of an operator on its two operands.
-fn combine(op: Binary, first: Operand, second: Operand, site: &Site<'_>) -> Operand {
+/// The result of an operator on its two operands; where `array` is set, an operand that is a
+/// rectangle of more than one value makes the result a rectangle, an item for each.
+fn combine(op: Binary, first: Operand, second: Operand, site: &Site<'_>, array: bool) -> Operand {
     match op {
         Binary::Intersection => return intersection(&first, &second),
         Binary::Union => return union(&first, &second),
@@ -229,26 +247,161 @@ fn combine(op: Binary, first: Operand, second: Operand, site: &Site<'_>) -> Oper
     if matches!(first, Operand::Areas(_)) || matches!(second, Operand::Areas(_)) {
         return error(ErrorKind::Other("Err:504".into()));
     }
+    if array && let Some(result) = broadcast(&first, &second, site, |a, b| combine_values(op, a, b))
+    {
+        return result;
+    }
     let (a, b) = (site.scalar(first), site.scalar(second));
-    if let Value::Error(kind) = &a {
-        return error(kind.clone());
+    Operand::Scalar(combine_values(op, &a, &b))
+}
+
+/// The result of an operator on two values; the first error of them is the result.
+fn combine_values(op: Binary, a: &Value, b: &Value) -> Value {
+    if let Value::Error(kind) = a {
+        return Value::Error(kind.clone());
     }
-    if let Value::Error(kind) = &b {
-        return error(kind.clone());
+    if let Value::Error(kind) = b {
+        return Value::Error(kind.clone());
     }
-    Operand::Scalar(match op {
-        Binary::Concat => Value::Text(Arc::from(format!("{}{}", text_of(&a), text_of(&b)))),
-        Binary::Equal => Value::Bool(compare(&a, &b).is_eq()),
-        Binary::NotEqual => Value::Bool(compare(&a, &b).is_ne()),
-        Binary::Less => Value::Bool(compare(&a, &b).is_lt()),
-        Binary::LessEqual => Value::Bool(compare(&a, &b).is_le()),
-        Binary::Greater => Value::Bool(compare(&a, &b).is_gt()),
-        Binary::GreaterEqual => Value::Bool(compare(&a, &b).is_ge()),
-        _ => match arithmetic(op, &a, &b) {
+    match op {
+        Binary::Concat => Value::Text(Arc::from(format!("{}{}", text_of(a), text_of(b)))),
+        Binary::Equal => Value::Bool(compare(a, b).is_eq()),
+        Binary::NotEqual => Value::Bool(compare(a, b).is_ne()),
+        Binary::Less => Value::Bool(compare(a, b).is_lt()),
+        Binary::LessEqual => Value::Bool(compare(a, b).is_le()),
+        Binary::Greater => Value::Bool(compare(a, b).is_gt()),
+        Binary::GreaterEqual => Value::Bool(compare(a, b).is_ge()),
+        _ => match arithmetic(op, a, b) {
             Ok(number) => Value::Number(number),
             Err(kind) => Value::Error(kind),
         },
-    })
+    }
+}
+
+/// A rectangle of values, row by row.
+pub(crate) struct Grid {
+    pub(crate) rows: usize,
+    pub(crate) columns: usize,
+    pub(crate) values: Vec<Value>,
+}
+
+impl Grid {
+    pub(crate) fn item(&self, row: usize, column: usize) -> &Value {
+        let row = if self.rows == 1 { 0 } else { row };
+        let column = if self.columns == 1 { 0 } else { column };
+        &self.values[row * self.columns + column]
+    }
+}
+
+/// The values an operand stands for as a rectangle, when it is one of more than one value.
+pub(crate) fn grid_of(site: &Site<'_>, operand: &Operand) -> Option<Grid> {
+    match operand {
+        Operand::Area(area) if area.sheets.0 == area.sheets.1 => {
+            let rows = usize::try_from(area.rows.1 - area.rows.0 + 1).ok()?;
+            let columns = usize::try_from(area.columns.1 - area.columns.0 + 1).ok()?;
+            (rows * columns > 1).then(|| Grid {
+                rows,
+                columns,
+                values: ordered_values(site, *area, true),
+            })
+        }
+        Operand::Array(array) => {
+            let columns = array.columns.max(1);
+            (array.values.len() > 1).then(|| Grid {
+                rows: array.values.len() / columns,
+                columns,
+                values: array.values.clone(),
+            })
+        }
+        Operand::Area(_) | Operand::Scalar(_) | Operand::Areas(_) => None,
+    }
+}
+
+/// The size of a dimension where two rectangles meet: a single item stretches to the other.
+pub(crate) fn stretch(a: usize, b: usize) -> Option<usize> {
+    if a == b || b == 1 {
+        Some(a)
+    } else if a == 1 {
+        Some(b)
+    } else {
+        None
+    }
+}
+
+/// Applies `apply` to the items of two operands as rectangles; `None` when neither is more than
+/// one value.
+pub(crate) fn broadcast(
+    first: &Operand,
+    second: &Operand,
+    site: &Site<'_>,
+    apply: impl Fn(&Value, &Value) -> Value,
+) -> Option<Operand> {
+    let (left, right) = (grid_of(site, first), grid_of(site, second));
+    if left.is_none() && right.is_none() {
+        return None;
+    }
+    let single = |operand: &Operand| Grid {
+        rows: 1,
+        columns: 1,
+        values: vec![site.scalar(operand.clone())],
+    };
+    let (left, right) = (
+        left.unwrap_or_else(|| single(first)),
+        right.unwrap_or_else(|| single(second)),
+    );
+    let (Some(rows), Some(columns)) = (
+        stretch(left.rows, right.rows),
+        stretch(left.columns, right.columns),
+    ) else {
+        return Some(error(ErrorKind::Value));
+    };
+    let mut values = Vec::with_capacity(rows * columns);
+    for row in 0..rows {
+        for column in 0..columns {
+            values.push(apply(left.item(row, column), right.item(row, column)));
+        }
+    }
+    Some(Operand::Array(Array { columns, values }))
+}
+
+/// Applies `apply` to the items of an operand that is a rectangle of more than one value.
+pub(crate) fn map_items(
+    operand: &Operand,
+    site: &Site<'_>,
+    apply: impl Fn(&Value) -> Value,
+) -> Option<Operand> {
+    let grid = grid_of(site, operand)?;
+    Some(Operand::Array(Array {
+        columns: grid.columns,
+        values: grid.values.iter().map(apply).collect(),
+    }))
+}
+
+/// The values of an area, row by row; every position when `dense`, otherwise only the cells that
+/// hold something.
+pub(crate) fn ordered_values(site: &Site<'_>, area: Resolved, dense: bool) -> Vec<Value> {
+    let mut found = Vec::new();
+    for sheet in area.sheets.0..=area.sheets.1 {
+        if dense {
+            for row in area.rows.0..=area.rows.1 {
+                for column in area.columns.0..=area.columns.1 {
+                    found.push(site.cell_value(sheet, row, column));
+                }
+            }
+        } else if let Some(view) = site.workbook.sheets().nth(sheet) {
+            let mut cells: Vec<(u32, u32, Value)> = view
+                .cells_by_column()
+                .filter(|(pos, _)| {
+                    (area.rows.0..=area.rows.1).contains(&pos.row)
+                        && (area.columns.0..=area.columns.1).contains(&pos.col)
+                })
+                .map(|(pos, cell)| (pos.row, pos.col, owned(cell.value)))
+                .collect();
+            cells.sort_by_key(|(row, column, _)| (*row, *column));
+            found.extend(cells.into_iter().map(|(_, _, value)| value));
+        }
+    }
+    found
 }
 
 fn rectangle(operand: &Operand) -> Option<Vec<Resolved>> {
@@ -468,7 +621,7 @@ fn compare_text(a: &str, b: &str) -> std::cmp::Ordering {
     a.to_lowercase().cmp(&b.to_lowercase())
 }
 
-pub(crate) type Node = Box<dyn Fn(&Site<'_>, &mut Vec<usize>) -> Operand>;
+pub(crate) type Node = Box<dyn Fn(&Site<'_>, &mut Frame) -> Operand>;
 
 /// An expression made into closures: the tree is walked and the references are resolved once, in
 /// [`compile`]. It calculates what [`evaluate`] does, in the sheet it was compiled for.
@@ -485,7 +638,7 @@ impl Compiled {
             sheet: self.sheet,
             ..*site
         };
-        match site.scalar((self.node)(site, &mut Vec::new())) {
+        match site.scalar((self.node)(site, &mut Frame::default())) {
             Value::Empty => Value::Number(0.0),
             value => value,
         }
@@ -527,7 +680,7 @@ fn node(expression: &Expr, sheets: &[&str], sheet: usize) -> Node {
         ),
         Kind::Name { text, .. } => {
             let text = text.clone();
-            Box::new(move |site, trail| name(&text, site, trail))
+            Box::new(move |site, frame| name(&text, site, frame))
         }
         Kind::Group(inner, _) => node(inner, sheets, sheet),
         Kind::Array(rows, _) => {
@@ -539,13 +692,13 @@ fn node(expression: &Expr, sheets: &[&str], sheet: usize) -> Node {
                         .collect()
                 })
                 .collect();
-            Box::new(move |site, trail| {
+            Box::new(move |site, frame| {
                 assemble(
                     rows.iter()
                         .map(|row| {
                             row.iter()
                                 .map(|item| {
-                                    let operand = item(site, trail);
+                                    let operand = item(site, frame);
                                     site.scalar(operand)
                                 })
                                 .collect()
@@ -556,16 +709,27 @@ fn node(expression: &Expr, sheets: &[&str], sheet: usize) -> Node {
         }
         Kind::Unary(unary, inner) => {
             let (unary, inner) = (*unary, node(inner, sheets, sheet));
-            Box::new(move |site, trail| {
-                let value = site.scalar(inner(site, trail));
-                Operand::Scalar(unary_value(unary, value))
+            Box::new(move |site, frame| {
+                let operand = inner(site, frame);
+                if frame.array
+                    && let Some(result) =
+                        map_items(&operand, site, |value| unary_value(unary, value.clone()))
+                {
+                    return result;
+                }
+                Operand::Scalar(unary_value(unary, site.scalar(operand)))
             })
         }
         Kind::Percent(inner, _) => {
             let inner = node(inner, sheets, sheet);
-            Box::new(move |site, trail| {
-                let value = site.scalar(inner(site, trail));
-                Operand::Scalar(percent_value(&value))
+            Box::new(move |site, frame| {
+                let operand = inner(site, frame);
+                if frame.array
+                    && let Some(result) = map_items(&operand, site, percent_value)
+                {
+                    return result;
+                }
+                Operand::Scalar(percent_value(&site.scalar(operand)))
             })
         }
         Kind::Binary {
@@ -579,10 +743,10 @@ fn node(expression: &Expr, sheets: &[&str], sheet: usize) -> Node {
                 node(left, sheets, sheet),
                 node(right, sheets, sheet),
             );
-            Box::new(move |site, trail| {
-                let first = left(site, trail);
-                let second = right(site, trail);
-                combine(op, first, second, site)
+            Box::new(move |site, frame| {
+                let first = left(site, frame);
+                let second = right(site, frame);
+                combine(op, first, second, site, frame.array)
             })
         }
         Kind::Call {
@@ -602,6 +766,9 @@ fn call_node(
     let Function::Known(name) = function else {
         return constant(error(ErrorKind::Name));
     };
+    if name == "LET" {
+        return let_node(arguments, sheets, sheet);
+    }
     let Some(spec) = crate::functions::lookup(name) else {
         return constant(error(ErrorKind::Name));
     };
@@ -613,15 +780,48 @@ fn call_node(
         .iter()
         .map(|argument| matches!(argument.value.kind, Kind::Missing))
         .collect();
-    Box::new(move |site, trail| {
+    Box::new(move |site, frame| {
         crate::functions::call(
             &spec,
             &mut crate::functions::Args {
                 site,
                 nodes: &nodes,
                 missing: &missing,
-                trail,
+                fixed: &[],
+                frame,
             },
         )
+    })
+}
+
+/// `LET`: the names and the values bound to them, then the expression that uses them. A first
+/// argument of a pair that is not a name binds nothing.
+fn let_node(arguments: &[crate::ast::Argument], sheets: &[&str], sheet: usize) -> Node {
+    let count = arguments.len();
+    if count < 3 || count.is_multiple_of(2) {
+        return constant(error(ErrorKind::Other("Err:511".into())));
+    }
+    let bindings: Vec<(Option<String>, Node)> = arguments[..count - 1]
+        .chunks(2)
+        .map(|pair| {
+            let name = match &pair[0].value.kind {
+                Kind::Name { text, .. } => Some(text.clone()),
+                _ => None,
+            };
+            (name, node(&pair[1].value, sheets, sheet))
+        })
+        .collect();
+    let body = node(&arguments[count - 1].value, sheets, sheet);
+    Box::new(move |site, frame| {
+        let outer = frame.bindings.len();
+        for (name, value) in &bindings {
+            let operand = value(site, frame);
+            if let Some(name) = name {
+                frame.bindings.push((name.clone(), operand));
+            }
+        }
+        let result = body(site, frame);
+        frame.bindings.truncate(outer);
+        result
     })
 }

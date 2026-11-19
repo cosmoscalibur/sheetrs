@@ -1,6 +1,8 @@
 //! Counts the functions the formulas of XLSX workbooks call:
-//! `function_census <workbook>...` prints, for each function, the number of workbooks that call it
-//! and the number of cells whose formula calls it, separated by tabs, most used first.
+//! `function_census [--inside <FUNCTION>] <workbook>...` prints, for each function, the number of
+//! workbooks that call it and the number of cells whose formula calls it, separated by tabs, most
+//! used first. With `--inside`, it counts the functions and operators that appear in the arguments
+//! of that function instead.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
@@ -9,7 +11,7 @@ use sheetrs_core::{FormulaRef, Workbook};
 use sheetrs_formula::ast::{Expr, Function, Kind};
 use sheetrs_formula::{Context, Dialect, parse};
 
-fn walk(expression: &Expr, found: &mut BTreeSet<String>) {
+fn walk(expression: &Expr, found: &mut BTreeSet<String>, inside: Option<&str>, within: bool) {
     match &expression.kind {
         Kind::Call {
             function,
@@ -21,22 +23,51 @@ fn walk(expression: &Expr, found: &mut BTreeSet<String>) {
                 Function::UserDefined(name) => format!("(user) {name}"),
                 Function::Unknown(name) => format!("(unknown) {name}"),
             };
-            found.insert(name);
+            let entering = inside.is_some_and(|wanted| wanted == name);
+            if inside.is_none() {
+                found.insert(name);
+            } else if within {
+                found.insert(format!("call {name}"));
+            }
             for argument in arguments {
-                walk(&argument.value, found);
+                walk(&argument.value, found, inside, within || entering);
             }
         }
         Kind::Unary(_, inner) | Kind::Percent(inner, _) | Kind::Group(inner, _) => {
-            walk(inner, found);
+            if inside.is_some() && within {
+                found.insert(
+                    match expression.kind {
+                        Kind::Unary(..) => "unary",
+                        Kind::Percent(..) => "percent",
+                        _ => "group",
+                    }
+                    .to_owned(),
+                );
+            }
+            walk(inner, found, inside, within);
         }
-        Kind::Binary { left, right, .. } => {
-            walk(left, found);
-            walk(right, found);
+        Kind::Binary {
+            left,
+            right,
+            operator,
+            ..
+        } => {
+            if inside.is_some() && within {
+                found.insert(format!("operator {operator:?}"));
+            }
+            walk(left, found, inside, within);
+            walk(right, found, inside, within);
         }
         Kind::Array(rows, _) => {
             for (item, _) in rows.iter().flatten() {
-                walk(item, found);
+                walk(item, found, inside, within);
             }
+        }
+        Kind::Reference(_) if inside.is_some() && within => {
+            found.insert("reference".to_owned());
+        }
+        Kind::Name { .. } if inside.is_some() && within => {
+            found.insert("name".to_owned());
         }
         _ => {}
     }
@@ -46,7 +77,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut books: BTreeMap<String, usize> = BTreeMap::new();
     let mut cells: BTreeMap<String, usize> = BTreeMap::new();
     let mut unread = 0_usize;
-    for path in std::env::args().skip(1) {
+    let mut arguments: Vec<String> = std::env::args().skip(1).collect();
+    let inside = if arguments.first().map(String::as_str) == Some("--inside") {
+        arguments.remove(0);
+        if arguments.is_empty() {
+            return Err("--inside needs the name of a function".into());
+        }
+        Some(arguments.remove(0))
+    } else {
+        None
+    };
+    for path in arguments {
         let workbook: Workbook = sheetrs_xlsx::read(File::open(path)?)?;
         let names: Vec<&str> = workbook.names().iter().map(|n| n.name.as_str()).collect();
         let context = Context { names: &names };
@@ -73,7 +114,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         for (text, count) in per_text {
             let mut found = BTreeSet::new();
             match parse(text, Dialect::Ooxml, context) {
-                Ok(expression) => walk(&expression, &mut found),
+                Ok(expression) => walk(&expression, &mut found, inside.as_deref(), false),
                 Err(_) => unread += count,
             }
             for name in found {
