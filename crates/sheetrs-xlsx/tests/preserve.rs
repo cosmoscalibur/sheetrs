@@ -218,18 +218,24 @@ fn a_sheet_part_without_cells_is_written_as_one_document_over_xlsx() -> Result<(
 }
 
 #[test]
-fn names_in_another_grammar_are_refused_over_xlsx() {
+fn names_in_the_grammar_of_ods_are_translated_over_xlsx() -> Result<(), Box<dyn StdError>> {
     let mut workbook = sheetrs_core::Workbook::new();
     workbook.set_formula_grammar(sheetrs_core::FormulaGrammar::OpenFormula);
     workbook.sheet_builder("S1").finish();
     workbook.define_name_replacing(sheetrs_core::NamedExpression {
         name: "N".to_owned(),
         scope: None,
-        expression: "$S1.$A$1".to_owned(),
+        expression: "$S1.$A$1:.$B$2".to_owned(),
         hidden: false,
     });
-    let mut bytes = Cursor::new(Vec::new());
-    assert!(sheetrs_xlsx::write(&workbook, &mut bytes).is_err());
+    let parts = written(&workbook)?;
+    let text = parts.get("xl/workbook.xml").ok_or("workbook")?;
+    assert!(
+        text.contains("<definedName name=\"N\">&apos;S1&apos;!$A$1:$B$2</definedName>")
+            || text.contains("'S1'!$A$1:$B$2"),
+        "{text}"
+    );
+    Ok(())
 }
 
 #[test]

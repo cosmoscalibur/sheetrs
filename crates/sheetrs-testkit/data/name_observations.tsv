@@ -1,0 +1,25 @@
+S1!$B$3	'S1'!$B$3	range:$'S1'.$B$3
+S1!$B$3:$C$4	'S1'!$B$3:$C$4	range:$'S1'.$B$3:.$C$4
+'Hoja 2'!$A$1:$B$1	'Hoja 2'!$A$1:$B$1	range:$'Hoja 2'.$A$1:.$B$1
+S1!A1	'S1'!A1	range:$'S1'.A1
+S1!$A:$A	'S1'!$A:$A	range:$'S1'.$A:.$A
+S1!$1:$1	'S1'!$1:$1	range:$'S1'.$1:.$1
+Sheet1!$A$1	Sheet1!$A$1	range:$Sheet1.$A$1
+Sheet1!$A$1:$B$2	Sheet1!$A$1:$B$2	range:$Sheet1.$A$1:.$B$2
+Hoja1!$A$1:$B$2	Hoja1!$A$1:$B$2	range:$Hoja1.$A$1:.$B$2
+SUM(S1!$A$1:$A$3)*2	SUM('S1'!$A$1:$A$3)*2	expression:SUM([$'S1'.$A$1:.$A$3])*2
+S1!$A$1+1	'S1'!$A$1+1	expression:[$'S1'.$A$1]+1
+1+2	1+2	expression:1+2
+"abc"	"abc"	expression:"abc"
+TRUE	TRUE()	expression:TRUE()
+#REF!	#ref!	expression:#ref!
+S1!#REF!	#REF!	range:#REF!
+'Hoja 2'!#REF!	#REF!	range:#REF!
+Nm_0+1	Nm_0+1	expression:Nm_0+1
+S1:'Hoja 2'!$A$1	'S1:Hoja 2'!$A$1	range:$'S1'.$A$1:$'Hoja 2'.$A$1
+OFFSET(S1!$A$1,1,1)	OFFSET('S1'!$A$1,1,1)	expression:OFFSET([$'S1'.$A$1];1;1)
+{1,2;3,4}	{1,2;3,4}	expression:{1;2|3;4}
+(S1!$A$1:$A$3,S1!$C$1)	('S1'!$A$1:$A$3,'S1'!$C$1)	expression:([$'S1'.$A$1:.$A$3]~[$'S1'.$C$1])
+_xlfn.CONCAT("a","b")	_xlfn.CONCAT("a","b")	expression:COM.MICROSOFT.CONCAT("a";"b")
+S1!A1:A1	'S1'!A1	range:$'S1'.A1:.A1
+S1!$A$1:$B$2 S1!$B$1:$C$2	'S1'!$A$1:$B$2 'S1'!$B$1:$C$2	expression:[$'S1'.$A$1:.$B$2]![$'S1'.$B$1:.$C$2]

@@ -130,3 +130,81 @@ fn formulas_read_from_ods_are_written_to_xlsx_as_the_oracle_saved_them()
     assert_eq!(saved.len(), rows.len());
     Ok(())
 }
+
+const NAME_TABLE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../sheetrs-testkit/data/name_observations.tsv"
+);
+
+/// An expression, and the text the oracle saved it as in XLSX and in ODS.
+fn name_rows() -> Result<Vec<Row>, Box<dyn StdError>> {
+    let mut rows = Vec::new();
+    for line in fs::read_to_string(NAME_TABLE)?.lines() {
+        let fields: Vec<&str> = line.split('\t').collect();
+        let [input, xlsx, ods] = fields.as_slice() else {
+            continue;
+        };
+        rows.push(((*input).to_owned(), (*xlsx).to_owned(), (*ods).to_owned()));
+    }
+    Ok(rows)
+}
+
+#[test]
+fn names_read_from_xlsx_are_written_to_ods_as_the_oracle_saved_them()
+-> Result<(), Box<dyn StdError>> {
+    let rows = name_rows()?;
+    let names: Vec<(String, String)> = rows
+        .iter()
+        .enumerate()
+        .map(|(index, (input, ..))| (format!("Nm_{index}"), input.clone()))
+        .collect();
+    let defined: Vec<(&str, &str)> = names
+        .iter()
+        .map(|(n, e)| (n.as_str(), e.as_str()))
+        .collect();
+    let workbook = sheetrs_xlsx::read(Cursor::new(sheetrs_testkit::formulas::package(
+        &[],
+        &defined,
+    )?))?;
+    let mut written = Cursor::new(Vec::new());
+    sheetrs_ods::write(&workbook, &mut written)?;
+    let content = part(written.into_inner(), "content.xml")?;
+    let mut saved = std::collections::BTreeMap::new();
+    for element in content.split("<table:named-").skip(1) {
+        let attributes = element.split("/>").next().unwrap_or_default();
+        let value = |name: &str| {
+            attributes
+                .split(&format!("{name}=\""))
+                .nth(1)
+                .and_then(|rest| rest.split('"').next())
+                .map(unescape)
+        };
+        let (Some(name), range, expression) = (
+            value("table:name"),
+            value("table:cell-range-address"),
+            value("table:expression"),
+        ) else {
+            continue;
+        };
+        saved.insert(
+            name,
+            range.map_or_else(
+                || format!("expression:{}", expression.unwrap_or_default()),
+                |range| format!("range:{range}"),
+            ),
+        );
+    }
+    let differences: Vec<String> = rows
+        .iter()
+        .enumerate()
+        .filter(|(index, (_, _, ods))| saved.get(&format!("Nm_{index}")) != Some(ods))
+        .map(|(index, (input, _, ods))| {
+            format!(
+                "{input:?}: oracle {ods:?}, written {:?}",
+                saved.get(&format!("Nm_{index}"))
+            )
+        })
+        .collect();
+    assert!(differences.is_empty(), "\n{}", differences.join("\n"));
+    Ok(())
+}

@@ -2274,17 +2274,27 @@ fn stored_content(bytes: Vec<u8>) -> Result<String, Box<dyn StdError>> {
     Ok(text)
 }
 
-/// Names in another grammar are refused, as formulas are.
+/// The names of a workbook in the grammar of XLSX are written as ODS saves them.
 #[test]
-fn names_in_another_grammar_are_refused_over_ods() {
+fn names_in_the_grammar_of_xlsx_are_translated_over_ods() -> Result<(), Box<dyn StdError>> {
     let mut workbook = sheetrs_core::Workbook::new();
     workbook.sheet_builder("S1").finish();
-    workbook.define_name_replacing(sheetrs_core::NamedExpression {
-        name: "N".to_owned(),
-        scope: None,
-        expression: "S1!$A$1".to_owned(),
-        hidden: false,
-    });
+    for (name, expression) in [("Area", "S1!$A$1:$B$2"), ("Twice", "SUM(S1!$A$1)*2")] {
+        workbook.define_name_replacing(sheetrs_core::NamedExpression {
+            name: name.to_owned(),
+            scope: None,
+            expression: expression.to_owned(),
+            hidden: false,
+        });
+    }
     let mut bytes = std::io::Cursor::new(Vec::new());
-    assert!(sheetrs_ods::write(&workbook, &mut bytes).is_err());
+    sheetrs_ods::write(&workbook, &mut bytes)?;
+    let content = stored_content(bytes.into_inner())?;
+    assert!(
+        content.contains(r#"table:cell-range-address="$&apos;S1&apos;.$A$1:.$B$2""#)
+            || content.contains(r#"table:cell-range-address="$'S1'.$A$1:.$B$2""#),
+        "{content}"
+    );
+    assert!(content.contains("SUM([$'S1'.$A$1])*2"), "{content}");
+    Ok(())
 }

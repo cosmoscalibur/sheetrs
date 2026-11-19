@@ -28,6 +28,14 @@ in `sheetrs-testkit` checks against the oracle.
 | `#REF!` written alone is a name that is not found; written after a sheet it is the error. | `#REF!` → `#ref!`, `S1!#REF!` → `#REF!` |
 | A formula that cannot be parsed is saved as it was written. | `1+` → `1+` |
 
+## Defined names
+
+The expression of a name is written like a formula. In ODS a name that is a reference and nothing
+else is saved as a range, with its address without brackets and its sheet quoted only when it
+has to be; any other is saved as an expression with the text of a formula; the base cell of
+either is `A1` of the first sheet. The table is `name_observations.tsv`, and the contract is
+`names_are_written_as_the_oracle_saved_them` in `sheetrs-formula`.
+
 ## Private workbooks
 
 Rounds of the private books (the two `dump` and a sample of the others) compare the text this
@@ -50,6 +58,5 @@ saves them (`sheetrs-xlsx/tests/convert.rs`).
 | `MIN()` is saved in XLSX with an argument that is an error, which depends on the arity of the function. | M2.4 | The arity of the functions is written with them. |
 | A formula that cannot be read is written as it was written in the other format, where the oracle writes what it made of it (`SUM(1;2)` → `SUM(1\|2)`, `A1:` → `[.A1]:`). | M2.4 | It depends on how each function reads the text of an argument it cannot place. |
 | The names of the functions in XLSX and ODS come from the oracle for the 531 functions it lists; the case of a function that exists under two names, and the spelling of a name that is a function and also a cell, are not observed. | M2.7 | They are measured with the catalog of the 26.8 family. |
-| The names that a workbook defines are not translated between grammars. | M2.2 | See [writing XLSX](../io/xlsx/write.md). |
 | `#REF!` written alone is saved as `#REF!` by `LibreOffice` in 26 cells of a workbook that it had saved itself, and as `#ref!` in the observations; the difference between the two is not found. | M2.2 | References and `#REF!` are the stage that reads them. |
 | A one-cell range across sheets, and a name followed by `:` and a reference (`INPUTS:Sheet!A1:B2`, which the oracle writes without the name), are not written as the oracle writes them. | M2.2 | They are references. |

@@ -7,7 +7,7 @@ mod print;
 mod shift;
 
 pub use parse::{Context, Error, parse};
-pub use print::{Dialect, print};
+pub use print::{Dialect, print, sheet_name};
 pub use shift::shift;
 
 /// The prefix of a formula in ODS.
@@ -39,4 +39,54 @@ pub fn translate(
         Dialect::Ooxml => written,
         Dialect::OpenFormula => format!("{ODS_PREFIX}{written}"),
     })
+}
+
+/// The expression of a defined name, written in a grammar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NameText {
+    /// The expression, without `of:=`. In ODS, the address of a range has no brackets.
+    pub text: String,
+    /// Whether the name is a range (a reference and nothing else): ODS saves it as a range with
+    /// an address and not as an expression.
+    pub is_range: bool,
+}
+
+/// Whether the text of a name in ODS is the address of a range: `$Sheet.A1:.B2` or `#REF!`.
+fn is_address(text: &str) -> bool {
+    text == "#REF!" || (text.starts_with('$') && !text.contains(['(', '[', '+', '&', ';']))
+}
+
+/// Writes the expression `text` of a name, which is in the grammar `from`, in the grammar `to`.
+/// A name in ODS that is a range holds an address, which is read as the reference it is.
+/// The text that cannot be read is returned as it is.
+#[must_use]
+pub fn translate_name(text: &str, from: Dialect, to: Dialect, context: Context<'_>) -> NameText {
+    let parsed = if from == Dialect::OpenFormula && is_address(text) {
+        parse(&format!("[{text}]"), from, context)
+    } else {
+        parse(text, from, context)
+    };
+    let Ok(expression) = parsed else {
+        return NameText {
+            text: text.to_owned(),
+            is_range: false,
+        };
+    };
+    let range = matches!(
+        expression.kind,
+        ast::Kind::Reference(_) | ast::Kind::ReferenceError
+    ) && expression.before.is_empty();
+    let written = print(&expression, to);
+    let text = match (to, range) {
+        (Dialect::OpenFormula, true) => written
+            .strip_prefix('[')
+            .and_then(|rest| rest.strip_suffix(']'))
+            .unwrap_or(&written)
+            .to_owned(),
+        _ => written,
+    };
+    NameText {
+        text,
+        is_range: range,
+    }
 }

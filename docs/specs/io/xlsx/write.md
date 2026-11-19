@@ -19,6 +19,5 @@ What the writer keeps from the package a workbook was read from is in [opaque co
 
 | Defect | Closes in | Why it waits |
 | --- | --- | --- |
-| A workbook whose names are in another grammar than OOXML is refused with `Error::Unsupported`; its formulas are translated. | M2.2 | The expression of a name is a reference or a formula in the grammar of its format, and its translation is the one of references that M2.2 builds. |
 | Number formats and styles of workbooks that were not read from an XLSX package are not written: the minimal package has one default style. | Not scheduled: needs a decision. | The model holds no styles; they only travel as opaque content. |
 | A formula that `LibreOffice` calculates again when it loads is written with the result the workbook holds, which is the cached one: `LibreOffice` writes the one it calculated, which differs from the cached one in the last digit in a small share of the cells of the private sets, and so do the cells that depend on them, directly or not, which `LibreOffice` calculates again too. | M2 | The result is what the formula engine of M2 calculates. |

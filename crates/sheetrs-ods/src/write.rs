@@ -46,6 +46,23 @@ impl Translator {
         sheetrs_formula::Context { names }
     }
 
+    /// The expression of a name in the grammar of ODS, and whether it is a range.
+    fn name(&self, expression: &str) -> (String, bool) {
+        let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
+        match self.from {
+            FormulaGrammar::Ooxml => {
+                let found = sheetrs_formula::translate_name(
+                    expression,
+                    sheetrs_formula::Dialect::Ooxml,
+                    sheetrs_formula::Dialect::OpenFormula,
+                    Self::context(&names),
+                );
+                (found.text, found.is_range)
+            }
+            _ => (expression.to_owned(), is_range_address(expression)),
+        }
+    }
+
     fn text<'a>(&self, text: &'a str) -> Result<Cow<'a, str>, Error> {
         let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
         match self.from {
@@ -110,9 +127,9 @@ impl Translator {
 /// [`Error::Unsupported`] when the workbook has formulas that are not in the grammar of ODS,
 /// and [`Error::Zip`] or [`Error::Io`] when the package cannot be written.
 pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(), Error> {
-    if workbook.formula_grammar() != FormulaGrammar::OpenFormula && !workbook.names().is_empty() {
+    if workbook.formula_grammar() == FormulaGrammar::Native && !workbook.names().is_empty() {
         return Err(Error::Unsupported(
-            "a name is not in the grammar of ODS".to_owned(),
+            "a name is not in a grammar that is read".to_owned(),
         ));
     }
     let mut archive = ZipWriter::new(destination);
@@ -176,10 +193,10 @@ fn write_content<W: Write>(destination: &mut W, workbook: &Workbook) -> Result<(
         }
         out.push('>');
         write_rows(destination, &mut out, sheet, &translator)?;
-        out.push_str(&names(workbook.names(), Some(index), workbook));
+        out.push_str(&names(workbook.names(), Some(index), workbook, &translator));
         out.push_str("</table:table>");
     }
-    out.push_str(&names(workbook.names(), None, workbook));
+    out.push_str(&names(workbook.names(), None, workbook, &translator));
     out.push_str("</office:spreadsheet></office:body></office:document-content>");
     destination.write_all(out.as_bytes())?;
     Ok(())
@@ -478,15 +495,21 @@ fn push_attribute(out: &mut String, text: &str) {
 /// The `table:named-expressions` element of the names in `scope`, or nothing when there are none.
 /// A name whose expression is the address of a range is a named range; any other is a named
 /// expression.
-fn names(all: &[NamedExpression], scope: Option<usize>, workbook: &Workbook) -> String {
+fn names(
+    all: &[NamedExpression],
+    scope: Option<usize>,
+    workbook: &Workbook,
+    translator: &Translator,
+) -> String {
     let mut out = String::new();
     let base = workbook.sheets().next().map_or_else(
         || "$Sheet1.$A$1".to_owned(),
-        |sheet| format!("${}.$A$1", sheet.name()),
+        |sheet| format!("${}.$A$1", sheetrs_formula::sheet_name(sheet.name())),
     );
     for name in all.iter().filter(|name| name.scope == scope) {
         let mut element = String::new();
-        let kind = if is_range_address(&name.expression) {
+        let (expression, is_range) = translator.name(&name.expression);
+        let kind = if is_range {
             "table:named-range"
         } else {
             "table:named-expression"
@@ -501,7 +524,7 @@ fn names(all: &[NamedExpression], scope: Option<usize>, workbook: &Workbook) -> 
         element.push_str(r#"" table:base-cell-address=""#);
         push_attribute(&mut element, &base);
         let _ = write!(element, r#"" {attribute}=""#);
-        push_attribute(&mut element, &name.expression);
+        push_attribute(&mut element, &expression);
         element.push_str(r#""/>"#);
         out.push_str(&element);
     }

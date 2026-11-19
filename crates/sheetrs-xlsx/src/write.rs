@@ -46,9 +46,9 @@ pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(),
             "XLSX counts dates from 1899-12-30 or from 1904-01-01".to_owned(),
         ));
     }
-    if workbook.formula_grammar() != FormulaGrammar::Ooxml && !workbook.names().is_empty() {
+    if workbook.formula_grammar() == FormulaGrammar::Native && !workbook.names().is_empty() {
         return Err(Error::Unsupported(
-            "a name is not in the grammar of XLSX".to_owned(),
+            "a name is not in a grammar that is read".to_owned(),
         ));
     }
     let package = workbook
@@ -83,7 +83,7 @@ pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(),
             &mut archive,
             options,
             "xl/workbook.xml",
-            &framed_workbook(workbook, package),
+            &framed_workbook(workbook, package, &translator),
         )?;
         for sheet in workbook.sheets() {
             let Some(opaque) = sheet.opaque() else {
@@ -115,7 +115,7 @@ pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(),
             &mut archive,
             options,
             "xl/workbook.xml",
-            &workbook_part(workbook),
+            &workbook_part(workbook, &translator),
         )?;
         part(
             &mut archive,
@@ -141,7 +141,11 @@ pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(),
 
 /// The workbook part of a package: its own text around the list of sheets, which comes from
 /// the model.
-fn framed_workbook(workbook: &Workbook, package: &OpaquePackage) -> String {
+fn framed_workbook(
+    workbook: &Workbook,
+    package: &OpaquePackage,
+    translator: &Translator,
+) -> String {
     let mut out = String::from_utf8_lossy(&package.frame.head).into_owned();
     out.push_str("<sheets>");
     for sheet in workbook.sheets() {
@@ -161,14 +165,24 @@ fn framed_workbook(workbook: &Workbook, package: &OpaquePackage) -> String {
     }
     out.push_str("</sheets>");
     let tail = String::from_utf8_lossy(&package.frame.tail);
-    out.push_str(&with_defined_names(&tail, workbook, &package.defined_names));
+    out.push_str(&with_defined_names(
+        &tail,
+        workbook,
+        &package.defined_names,
+        translator,
+    ));
     out
 }
 
 /// The tail of the workbook part with its `definedNames` element, which is added when there is
 /// none, written from the names of the model and the `unread` elements of the package.
-fn with_defined_names(tail: &str, workbook: &Workbook, unread: &[String]) -> String {
-    let element = defined_names_element(workbook, unread);
+fn with_defined_names(
+    tail: &str,
+    workbook: &Workbook,
+    unread: &[String],
+    translator: &Translator,
+) -> String {
+    let element = defined_names_element(workbook, unread, translator);
     if let Some(start) = tail.find("<definedNames") {
         let end = if tail.get(start..).is_some_and(|rest| {
             rest.find('>')
@@ -205,7 +219,11 @@ fn with_defined_names(tail: &str, workbook: &Workbook, unread: &[String]) -> Str
 }
 
 /// The `definedNames` element, or nothing when there are no names.
-fn defined_names_element(workbook: &Workbook, unread: &[String]) -> String {
+fn defined_names_element(
+    workbook: &Workbook,
+    unread: &[String],
+    translator: &Translator,
+) -> String {
     if workbook.names().is_empty() && unread.is_empty() {
         return String::new();
     }
@@ -231,7 +249,7 @@ fn defined_names_element(workbook: &Workbook, unread: &[String]) -> String {
             out.push_str(r#" hidden="1""#);
         }
         out.push('>');
-        push_text(&mut out, &name.expression);
+        push_text(&mut out, &translator.name(&name.expression));
         out.push_str("</definedName>");
     }
     for element in unread {
@@ -294,7 +312,7 @@ fn workbook_relationships(sheets: usize) -> String {
 }
 
 /// The workbook part: the date system, the sheet the workbook opens on, and the sheets.
-fn workbook_part(workbook: &Workbook) -> String {
+fn workbook_part(workbook: &Workbook, translator: &Translator) -> String {
     let mut out = format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="{MAIN_NAMESPACE}" xmlns:r="{RELATIONSHIPS_NAMESPACE}">"#
     );
@@ -323,7 +341,7 @@ fn workbook_part(workbook: &Workbook) -> String {
         let _ = write!(out, r#"" sheetId="{number}"{state} r:id="rId{number}"/>"#);
     }
     out.push_str("</sheets>");
-    out.push_str(&defined_names_element(workbook, &[]));
+    out.push_str(&defined_names_element(workbook, &[], translator));
     out.push_str("</workbook>");
     out
 }
@@ -440,6 +458,24 @@ impl Translator {
                 .iter()
                 .map(|name| name.name.clone())
                 .collect(),
+        }
+    }
+
+    /// The expression of a name, in the grammar of XLSX.
+    fn name(&self, expression: &str) -> String {
+        let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
+        let context = sheetrs_formula::Context { names: &names };
+        match self.from {
+            FormulaGrammar::OpenFormula => {
+                sheetrs_formula::translate_name(
+                    expression,
+                    sheetrs_formula::Dialect::OpenFormula,
+                    sheetrs_formula::Dialect::Ooxml,
+                    context,
+                )
+                .text
+            }
+            _ => expression.to_owned(),
         }
     }
 

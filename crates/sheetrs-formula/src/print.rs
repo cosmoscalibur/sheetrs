@@ -92,6 +92,12 @@ fn needs_quotes(name: &str) -> bool {
     cell || position || upper == "TRUE" || upper == "FALSE"
 }
 
+/// The name of a sheet as it is written in a reference: quoted when it needs to be.
+#[must_use]
+pub fn sheet_name(name: &str) -> String {
+    quoted(name)
+}
+
 fn quoted(name: &str) -> String {
     if needs_quotes(name) {
         format!("'{}'", name.replace('\'', "''"))

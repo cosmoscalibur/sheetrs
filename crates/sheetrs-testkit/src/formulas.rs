@@ -322,3 +322,133 @@ pub fn table(observations: &[Observation]) -> String {
     }
     text
 }
+
+/// What the oracle did with one defined name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NameObservation {
+    /// The expression as it was given, in the grammar of XLSX.
+    pub input: String,
+    /// The expression as the oracle saved it in XLSX.
+    pub xlsx: Option<String>,
+    /// The text the oracle saved in ODS: `range:` and the address of a range, or `expression:`
+    /// and the expression of a name that is not a range.
+    pub ods: Option<String>,
+}
+
+fn attribute(attributes: &str, name: &str) -> Option<String> {
+    attributes
+        .split(&format!("{name}=\""))
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .map(unescape)
+}
+
+/// Observes how the oracle saves `expressions` as the definitions of names, writing its files in
+/// `dir`. The name that has the expression at index `i` is `Nm_i`.
+///
+/// # Errors
+///
+/// When the oracle cannot run or its files cannot be read.
+pub fn observe_names(
+    dir: &str,
+    expressions: &[String],
+) -> Result<Vec<NameObservation>, Box<dyn StdError>> {
+    let defined: Vec<(String, &str)> = expressions
+        .iter()
+        .enumerate()
+        .map(|(index, expression)| (format!("Nm_{index}"), expression.as_str()))
+        .collect();
+    let pairs: Vec<(&str, &str)> = defined
+        .iter()
+        .map(|(name, expression)| (name.as_str(), *expression))
+        .collect();
+    let (source, xlsx, ods) = (
+        format!("{dir}/names_in.xlsx"),
+        format!("{dir}/names_out.xlsx"),
+        format!("{dir}/names_out.ods"),
+    );
+    fs::write(&source, package(&[], &pairs)?)?;
+    let case = Case {
+        name: "names".to_owned(),
+        sheets: vec![SheetSpec {
+            name: "Dummy".to_owned(),
+            cells: BTreeMap::new(),
+        }],
+        ops: vec![
+            Op::Open {
+                path: source,
+                filter: None,
+            },
+            Op::SaveAs {
+                format: Format::Xlsx,
+                path: xlsx.clone(),
+                filter_options: None,
+            },
+            Op::SaveAs {
+                format: Format::Ods,
+                path: ods.clone(),
+                filter_options: None,
+            },
+        ],
+        reads: vec![Read {
+            sheet: "S1".to_owned(),
+            range: "A1:A1".to_owned(),
+        }],
+    };
+    oracle::run(&[case])?.into_observed()?;
+    let workbook = part(&fs::read(&xlsx)?, "xl/workbook.xml")?;
+    let mut saved_xlsx = BTreeMap::new();
+    for element in workbook.split("<definedName ").skip(1) {
+        let (attributes, rest) = element.split_once('>').unwrap_or((element, ""));
+        if let Some(name) = attribute(attributes, "name") {
+            let text = rest.split("</definedName>").next().unwrap_or_default();
+            saved_xlsx.insert(name, unescape(text));
+        }
+    }
+    let content = part(&fs::read(&ods)?, "content.xml")?;
+    let mut saved_ods = BTreeMap::new();
+    for element in content.split("<table:named-").skip(1) {
+        let attributes = element.split("/>").next().unwrap_or_default();
+        let Some(name) = attribute(attributes, "table:name") else {
+            continue;
+        };
+        let text = match (
+            attribute(attributes, "table:cell-range-address"),
+            attribute(attributes, "table:expression"),
+        ) {
+            (Some(range), _) => format!("range:{range}"),
+            (None, Some(expression)) => format!("expression:{expression}"),
+            _ => continue,
+        };
+        saved_ods.insert(name, text);
+    }
+    Ok(expressions
+        .iter()
+        .enumerate()
+        .map(|(index, input)| {
+            let name = format!("Nm_{index}");
+            NameObservation {
+                input: input.clone(),
+                xlsx: saved_xlsx.get(&name).cloned(),
+                ods: saved_ods.get(&name).cloned(),
+            }
+        })
+        .collect())
+}
+
+/// The observations of names as the lines of a table: the input, the XLSX text and the ODS text,
+/// separated by tabs, with `-` for a text that was not saved.
+#[must_use]
+pub fn name_table(observations: &[NameObservation]) -> String {
+    let mut text = String::new();
+    for observation in observations {
+        let _ = writeln!(
+            text,
+            "{}\t{}\t{}",
+            observation.input,
+            observation.xlsx.as_deref().unwrap_or("-"),
+            observation.ods.as_deref().unwrap_or("-")
+        );
+    }
+    text
+}
