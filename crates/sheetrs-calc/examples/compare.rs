@@ -43,7 +43,27 @@ fn first_function(expression: &Expr) -> Option<String> {
 fn skeleton(expression: &Expr) -> String {
     match &expression.kind {
         Kind::Number(_) => "N".to_owned(),
-        Kind::Text(_) => "S".to_owned(),
+        Kind::Text(text) => {
+            let special = text.chars().any(|c| "*?~<>=".contains(c));
+            if special {
+                let mut shape = String::from("S:");
+                for c in text.chars() {
+                    let class = if c.is_alphabetic() {
+                        'a'
+                    } else if c.is_ascii_digit() {
+                        '9'
+                    } else {
+                        c
+                    };
+                    if !(shape.ends_with(class) && matches!(class, 'a' | '9')) {
+                        shape.push(class);
+                    }
+                }
+                shape
+            } else {
+                "S".to_owned()
+            }
+        }
         Kind::Boolean(_) => "B".to_owned(),
         Kind::Error(text) => text.clone(),
         Kind::ReferenceError => "#REF!".to_owned(),
@@ -195,7 +215,7 @@ fn same_value(ours: Option<&Value>, kind: &str, value: &str) -> bool {
 
 fn kind_of(value: Option<&Value>) -> &'static str {
     match value {
-        Some(Value::Number(_)) => "number",
+        Some(Value::Number(_) | Value::EmptyResult) => "number",
         Some(Value::Bool(_)) => "bool",
         Some(Value::Text(_)) => "text",
         Some(Value::Error(_)) => "error",
@@ -365,7 +385,7 @@ impl Tally {
         let mut shapes: Vec<(&String, &usize)> = self.roots.iter().collect();
         shapes.sort_by(|a, b| b.1.cmp(a.1));
         println!(
-            "  formulas that give an error without reading one: {}",
+            "  formulas that differ without reading a cell that differs: {}",
             self.roots.values().sum::<usize>()
         );
         for (shape, count) in shapes.into_iter().take(12) {
@@ -412,9 +432,8 @@ fn now_serial() -> Result<f64, Box<dyn std::error::Error>> {
     Ok(seconds / 86_400.0 + 25_569.0)
 }
 
-/// The kinds of the oracle and the places that differ, with whether ours is an error where the
-/// oracle has a value.
-type Compared = (OracleKinds, Vec<(usize, CellPos, bool)>);
+/// The kinds of the oracle and the places that differ.
+type Compared = (OracleKinds, Vec<(usize, CellPos)>);
 
 type OracleKinds = std::collections::HashMap<(usize, u32, u32), String>;
 
@@ -448,7 +467,7 @@ fn reads_of(
             };
             let theirs = oracle
                 .get(&(area.sheets.0, cell.row, cell.col))
-                .map_or("none", String::as_str);
+                .map_or("none", |kept| kept.split(' ').next().unwrap_or("none"));
             format!("{detail} {origin} oracle {theirs}")
         })
         .collect();
@@ -477,10 +496,10 @@ fn compare_values(
             row: row.parse()?,
             col: column.parse()?,
         };
-        let kept = if *kind == "e" {
-            value.to_owned()
-        } else {
-            (*kind).to_owned()
+        let kept = match *kind {
+            "e" => value.to_owned(),
+            "n" => format!("n {value}"),
+            other => other.to_owned(),
         };
         oracle.insert((sheet, pos.row, pos.col), kept);
         tally.compared += 1;
@@ -490,11 +509,7 @@ fn compare_values(
         } else {
             tally.add_difference(workbook, (sheet, pos), ours.as_ref(), (kind, value));
             different.add(sheet, pos);
-            places.push((
-                sheet,
-                pos,
-                matches!(ours, Some(Value::Error(_))) && *kind != "e",
-            ));
+            places.push((sheet, pos));
         }
     }
     Ok((oracle, places))
@@ -506,7 +521,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("usage: compare <workbook> <values>".into());
     };
     let mut workbook = sheetrs_xlsx::read(File::open(path)?)?;
-    let report = recalculate(&mut workbook, Options { now: now_serial()? })?;
+    let report = recalculate(
+        &mut workbook,
+        Options {
+            now: now_serial()?,
+            all: std::env::var("ALL").is_ok(),
+        },
+    )?;
     println!(
         "formulas {}, calculated {}, circular {}, unread {}",
         report.formulas, report.calculated, report.circular, report.unread
@@ -518,21 +539,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (oracle, places) = compare_values(&workbook, &values, &mut tally, &mut different)?;
     different.sort();
     let mut root_places: Vec<String> = Vec::new();
-    for (sheet, pos, error_for_a_value) in places {
+    for (sheet, pos) in places {
         let Some(expression) = expression_at(&workbook, sheet, pos) else {
             continue;
         };
         let reads = reads_of(&workbook, &expression, (sheet, &sheets), &oracle);
+        let ratio = match (
+            our_value(&workbook, sheet, pos),
+            oracle.get(&(sheet, pos.row, pos.col)),
+        ) {
+            (Some(Value::Number(n)), Some(kept)) if kept.starts_with("n ") => {
+                kept[2..].parse::<f64>().map_or(String::new(), |expected| {
+                    if n.fract() == 0.0 && expected.fract() == 0.0 && n.abs() < 100.0 {
+                        format!(" ours {n} oracle {expected}")
+                    } else {
+                        format!(" ratio {:.4}", n / expected)
+                    }
+                })
+            }
+            _ => String::new(),
+        };
         *tally
             .shapes
             .entry(format!("{} reads {reads}", skeleton(&expression)))
             .or_default() += 1;
-        if error_for_a_value
-            && reads_a_different_cell(&workbook, (sheet, pos), &sheets, &different) == Some(false)
-        {
+        if reads_a_different_cell(&workbook, (sheet, pos), &sheets, &different) == Some(false) {
             *tally
                 .roots
-                .entry(format!("{} reads {reads}", skeleton(&expression)))
+                .entry(format!("{} reads {reads}{ratio}", skeleton(&expression)))
                 .or_default() += 1;
             root_places.push(format!("{sheet}\t{}\t{}\n", pos.row, pos.col));
         }

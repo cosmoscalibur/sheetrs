@@ -501,7 +501,7 @@ fn spanning(first: Operand, second: Operand) -> Operand {
 /// The number a value stands for in arithmetic.
 pub(crate) fn number_of(value: &Value) -> Result<f64, ErrorKind> {
     match value {
-        Value::Empty => Ok(0.0),
+        Value::Empty | Value::EmptyResult => Ok(0.0),
         Value::Number(number) => Ok(*number),
         Value::Bool(flag) => Ok(f64::from(u8::from(*flag))),
         Value::Text(text) => text_number(text).ok_or(ErrorKind::Value),
@@ -552,6 +552,7 @@ pub(crate) fn text_number(text: &str) -> Option<f64> {
 pub(crate) fn text_of(value: &Value) -> String {
     match value {
         Value::Empty | Value::Error(_) => String::new(),
+        Value::EmptyResult => "0".to_owned(),
         Value::Number(number) if same(*number, 0.0) => "0".to_owned(),
         Value::Number(number) => crate::print::number(*number),
         Value::Bool(flag) => if *flag { "1" } else { "0" }.to_owned(),
@@ -639,8 +640,8 @@ pub(crate) fn compare(a: &Value, b: &Value) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     match (a, b) {
         (Value::Text(x), Value::Text(y)) => compare_text(x, y),
-        (Value::Text(x), Value::Empty) => compare_text(x, ""),
-        (Value::Empty, Value::Text(y)) => compare_text("", y),
+        (Value::Text(x), Value::Empty | Value::EmptyResult) => compare_text(x, ""),
+        (Value::Empty | Value::EmptyResult, Value::Text(y)) => compare_text("", y),
         (Value::Text(_), _) => Ordering::Greater,
         (_, Value::Text(_)) => Ordering::Less,
         _ => {

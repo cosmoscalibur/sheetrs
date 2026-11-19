@@ -301,6 +301,7 @@ enum Item<'a> {
 fn as_ref(value: &Value) -> ValueRef<'_> {
     match value {
         Value::Empty => ValueRef::Empty,
+        Value::EmptyResult => ValueRef::Number(0.0),
         Value::Number(number) => ValueRef::Number(*number),
         Value::Bool(flag) => ValueRef::Bool(*flag),
         Value::Text(text) => ValueRef::Text(text),
@@ -382,7 +383,7 @@ fn logical(args: &mut Args<'_, '_>, all: bool) -> Operand {
                 error_found = Some(kind.clone());
                 None
             }
-            Item::Direct(Value::Empty) => Some(false),
+            Item::Direct(Value::Empty | Value::EmptyResult) => Some(false),
             Item::Direct(Value::Text(_)) => {
                 error_found = Some(ErrorKind::Value);
                 None
@@ -462,7 +463,7 @@ fn summarize(args: &mut Args<'_, '_>, on_text: &ErrorKind) -> Summary {
         let outcome = match item {
             Item::Direct(Value::Number(n)) => Ok(Some(*n)),
             Item::Direct(Value::Bool(b)) => Ok(Some(f64::from(u8::from(*b)))),
-            Item::Direct(Value::Empty) => Ok(Some(0.0)),
+            Item::Direct(Value::Empty | Value::EmptyResult) => Ok(Some(0.0)),
             Item::Direct(Value::Text(_)) => Err(on_text.clone()),
             Item::Direct(Value::Error(kind)) => Err(kind.clone()),
             Item::Cell(ValueRef::Number(n)) => Ok(Some(n)),
@@ -529,7 +530,7 @@ fn count(args: &mut Args<'_, '_>) -> Operand {
     let mut counted = 0.0;
     args.walk(|item| {
         let is_number = match item {
-            Item::Direct(Value::Number(_) | Value::Bool(_) | Value::Empty)
+            Item::Direct(Value::Number(_) | Value::Bool(_) | Value::Empty | Value::EmptyResult)
             | Item::Cell(ValueRef::Number(_) | ValueRef::Bool(_)) => true,
             Item::Direct(Value::Text(text)) => text_number(text).is_some(),
             Item::Direct(Value::Error(_)) | Item::Cell(_) => false,
@@ -1469,7 +1470,7 @@ fn small(args: &mut Args<'_, '_>) -> Operand {
     let rank = match args.scalar(1) {
         Value::Number(n) => n,
         Value::Bool(flag) => f64::from(u8::from(flag)),
-        Value::Empty => 0.0,
+        Value::Empty | Value::EmptyResult => 0.0,
         Value::Error(kind) => return error(kind),
         Value::Text(_) => return parameter_error(),
     };
@@ -1493,7 +1494,7 @@ fn small(args: &mut Args<'_, '_>) -> Operand {
             Value::Error(kind) => {
                 error_found.get_or_insert(kind);
             }
-            Value::Empty | Value::Text(_) => {}
+            Value::Empty | Value::EmptyResult | Value::Text(_) => {}
         }
     }
     if let Some(kind) = error_found {
@@ -1512,7 +1513,7 @@ fn product_item(value: &Value) -> Result<f64, ErrorKind> {
     match value {
         Value::Number(n) => Ok(*n),
         Value::Bool(flag) => Ok(f64::from(u8::from(*flag))),
-        Value::Empty | Value::Text(_) => Ok(0.0),
+        Value::Empty | Value::EmptyResult | Value::Text(_) => Ok(0.0),
         Value::Error(kind) => Err(kind.clone()),
     }
 }
@@ -1605,7 +1606,7 @@ impl Criterion {
             Value::Error(kind) => Err(kind.clone()),
             Value::Number(n) => Ok(equal(Target::Number(*n, None))),
             Value::Bool(flag) => Ok(equal(Target::Number(f64::from(u8::from(*flag)), None))),
-            Value::Empty => Ok(equal(Target::Number(0.0, None))),
+            Value::Empty | Value::EmptyResult => Ok(equal(Target::Number(0.0, None))),
             Value::Text(text) => Ok(Self::of_text(text)),
         }
     }
@@ -1989,8 +1990,8 @@ fn numbers_at(
             Value::Number(n) => found.push(n),
             Value::Bool(flag) => found.push(f64::from(u8::from(flag))),
             Value::Error(kind) => return Err(kind),
-            Value::Empty | Value::Text(_) if skip_non_numbers => {}
-            Value::Empty | Value::Text(_) => found.push(0.0),
+            Value::Empty | Value::EmptyResult | Value::Text(_) if skip_non_numbers => {}
+            Value::Empty | Value::EmptyResult | Value::Text(_) => found.push(0.0),
         }
     }
     Ok(found)

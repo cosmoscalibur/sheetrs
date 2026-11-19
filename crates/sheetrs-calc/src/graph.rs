@@ -314,7 +314,11 @@ impl Graph {
     /// Calculates the formulas that are due, each when another reads it or in turn, and puts
     /// their results in the workbook.
     pub(crate) fn run(&self, workbook: &mut Workbook, options: Options) -> Result<Report, Error> {
-        let due = self.due();
+        let due = if options.all {
+            vec![true; self.entries.len()]
+        } else {
+            self.due()
+        };
         let sheets: Vec<String> = workbook
             .sheets()
             .map(|view| view.name().to_owned())
@@ -394,13 +398,7 @@ impl Graph {
             report.calculated += 1;
             let entry = &self.entries[id];
             for (pos, value) in cells_of(entry).into_iter().zip(values) {
-                // The workbook holds the 0 that an empty result shows.
-                let stored = if value == Value::Empty {
-                    Value::Number(0.0)
-                } else {
-                    value
-                };
-                workbook.set_result(entry.sheet, pos, &stored)?;
+                workbook.set_result(entry.sheet, pos, &value)?;
             }
         }
         Ok(report)
@@ -518,7 +516,10 @@ impl Resolution<'_> {
             resolver: Some(self),
         };
         let Some((first, last)) = entry.extent else {
-            return Some(vec![compiled.evaluate_unfilled(&site)]);
+            return Some(vec![match compiled.evaluate_unfilled(&site) {
+                Value::Empty => Value::EmptyResult,
+                value => value,
+            }]);
         };
         let array = compiled.evaluate_array(&site);
         let columns = array.columns.max(1);
@@ -536,10 +537,10 @@ impl Resolution<'_> {
                     } else {
                         Value::Error(sheetrs_core::ErrorKind::Na)
                     };
-                    // An empty cell of an array of several items is 0; an array of one item is
-                    // not measured and keeps what the evaluation gave.
+                    // An empty cell of an array of several items is an empty result; an array of
+                    // one item is not measured and keeps what the evaluation gave.
                     if array.values.len() > 1 && value == Value::Empty {
-                        Value::Number(0.0)
+                        Value::EmptyResult
                     } else {
                         value
                     }

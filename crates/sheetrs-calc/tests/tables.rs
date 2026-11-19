@@ -56,7 +56,13 @@ fn the_formulas_of_the_tables_are_calculated_in_the_order_they_read_each_other()
             .zip(observed.iter().copied())
             .collect();
         let mut workbook = sheetrs_testkit::formulas::fixture(&pairs, DateSystem::Date1900, false)?;
-        recalculate(&mut workbook, Options { now: 46_000.5 })?;
+        recalculate(
+            &mut workbook,
+            Options {
+                now: 46_000.5,
+                all: false,
+            },
+        )?;
         let sheet = workbook.sheets().next().ok_or("no sheet")?;
         let mut differences = Vec::new();
         for (row, (input, observed)) in pairs.iter().enumerate() {

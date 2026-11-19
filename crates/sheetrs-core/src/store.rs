@@ -772,6 +772,7 @@ impl<'a> SheetBuilder<'a> {
         let value = match &cell.value {
             Value::Empty => ValueRef::Empty,
             Value::Number(number) => ValueRef::Number(*number),
+            Value::EmptyResult => ValueRef::Number(0.0),
             Value::Bool(flag) => ValueRef::Bool(*flag),
             Value::Text(text) => ValueRef::Text(text),
             Value::Error(kind) => ValueRef::Error(kind.clone()),

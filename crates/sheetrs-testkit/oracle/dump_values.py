@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Writes the value of every formula cell of a workbook after LibreOffice calculates all of them.
+"""Writes the value of every formula cell of a workbook as LibreOffice has it after opening it, or
+after it calculates all of them with the third argument `all`.
 
-`dump_values.py <workbook> <output>` writes one line for each formula cell:
+`dump_values.py <workbook> <output> [all]` writes one line for each formula cell:
 `sheet<TAB>row<TAB>column<TAB>kind<TAB>value`, with `kind` `n` for a number, `s` for a text and `e`
 for an error, whose value is its text. A value escapes its backslash, tab, line feed and carriage
 return with a backslash (`n`, `t` and `r` for the last three). The sheet is its place, and row and
@@ -74,7 +75,8 @@ def main():
                 0,
                 (oracle.property_value("Hidden", True), oracle.property_value("ReadOnly", True)),
             )
-            document.calculateAll()
+            if len(sys.argv) > 3 and sys.argv[3] == "all":
+                document.calculateAll()
             with open(target, "w", encoding="utf-8") as out:
                 for index, sheet in enumerate(document.Sheets):
                     dump_sheet(index, sheet, out)

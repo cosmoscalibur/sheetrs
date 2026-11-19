@@ -14,6 +14,9 @@ pub struct Options {
     /// The moment of the calculation, as a serial date of the date system of the workbook with
     /// the time as its fraction, which `TODAY` and `NOW` give.
     pub now: f64,
+    /// Whether every formula is calculated, as a forced calculation does, instead of the stale
+    /// formulas and those that read them, which is what opening a workbook calculates.
+    pub all: bool,
 }
 
 /// Why a recalculation did not finish.

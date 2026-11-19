@@ -13,7 +13,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut workbook = sheetrs_xlsx::read(File::open(path)?)?;
     let read = started.elapsed();
     let started = Instant::now();
-    let report = recalculate(&mut workbook, Options { now: 46_000.5 })?;
+    let report = recalculate(
+        &mut workbook,
+        Options {
+            now: 46_000.5,
+            all: false,
+        },
+    )?;
     println!(
         "read {read:?}, recalculated {:?}, formulas {}, stale {}, calculated {}, circular {}, unread {}",
         started.elapsed(),

@@ -72,6 +72,9 @@ pub enum Value {
     Text(Arc<str>),
     /// An error value.
     Error(ErrorKind),
+    /// The result of a formula that is a reference to an empty cell: it shows 0, is empty in
+    /// comparisons and in the tests of a type, and is 0 in the rest. A workbook holds the 0.
+    EmptyResult,
 }
 
 /// The formula of a cell.
@@ -238,6 +241,7 @@ impl Workbook {
         let borrowed = match value {
             Value::Empty => ValueRef::Empty,
             Value::Number(number) => ValueRef::Number(*number),
+            Value::EmptyResult => ValueRef::Number(0.0),
             Value::Bool(flag) => ValueRef::Bool(*flag),
             Value::Text(text) => ValueRef::Text(text),
             Value::Error(kind) => ValueRef::Error(kind.clone()),

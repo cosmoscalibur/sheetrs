@@ -5,7 +5,10 @@ use std::error::Error as StdError;
 use sheetrs_calc::{Options, recalculate};
 use sheetrs_core::{Cell, CellPos, ErrorKind, Formula, Value, ValueRef, Workbook};
 
-const OPTIONS: Options = Options { now: 46_000.5 };
+const OPTIONS: Options = Options {
+    now: 46_000.5,
+    all: false,
+};
 
 fn put(
     sheet: &mut sheetrs_core::SheetBuilder<'_>,
@@ -309,10 +312,14 @@ fn a_formula_that_gives_an_empty_cell_is_empty_for_the_formulas_that_read_it()
     put(&mut sheet, 0, 1, Value::Empty, Some("A1"), true)?;
     put(&mut sheet, 0, 2, Value::Empty, Some("B1<>\"\""), true)?;
     put(&mut sheet, 0, 3, Value::Empty, Some("ISNUMBER(B1)"), true)?;
+    put(&mut sheet, 0, 4, Value::Empty, Some("B1&\"x\""), true)?;
+    put(&mut sheet, 0, 5, Value::Empty, Some("LEN(B1)"), true)?;
     sheet.finish();
     recalculate(&mut workbook, OPTIONS)?;
     assert_eq!(value_of(&workbook, 0, 2)?, Value::Bool(false));
     assert_eq!(value_of(&workbook, 0, 3)?, Value::Bool(false));
+    assert_eq!(value_of(&workbook, 0, 4)?, Value::Text("0x".into()));
+    assert_eq!(value_of(&workbook, 0, 5)?, Value::Number(1.0));
     assert_eq!(value_of(&workbook, 0, 1)?, Value::Number(0.0));
     Ok(())
 }

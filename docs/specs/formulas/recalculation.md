@@ -9,6 +9,7 @@ results of the model.
 | Behaviour | Test |
 | --- | --- |
 | The formulas that are flagged stale are calculated again, and so are the formulas that read them, directly or through others; the other formulas keep the value the workbook holds. | `stale_cells_and_those_that_read_them_are_calculated_and_the_rest_keep_their_value` in `sheetrs-calc` |
+| With `Options::all` every formula is calculated, as a forced calculation of the oracle does (`calculateAll`); without it, as when the oracle opens a workbook, only the stale formulas and those that read them. | `the_formulas_of_the_tables_are_calculated_in_the_order_they_read_each_other` and `recalculate.rs` in `sheetrs-calc`, and `compare` with `ALL=1` on private books |
 | The readers flag as stale the formulas that `LibreOffice` calculates on load, among them the volatile ones (`TODAY`, `NOW`, `OFFSET`, `INDIRECT`), which reach cells that the formula does not name; the recalculation does not decide volatility. | [xlsx formulas](../io/xlsx/formulas.md) |
 | A formula is calculated when another reads it, or in turn, so each formula reads the results of those it reads. | `a_range_is_read_after_every_formula_in_it` and `a_range_of_sheets_is_read_after_the_formulas_in_it` in `sheetrs-calc` |
 | A formula that reads itself, directly or through others, is `Err:522`, and what reads it gets that error. | `formulas_that_read_themselves_are_a_circular_reference` in `sheetrs-calc` |
