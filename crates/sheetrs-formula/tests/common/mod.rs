@@ -31,7 +31,7 @@ pub fn same(value: &Value, observed: &str) -> bool {
                 && n.is_sign_negative() == o.is_sign_negative()
         }),
         (Value::Bool(flag), Some(("n", text))) => number(text) == Some(f64::from(u8::from(*flag))),
-        (Value::Text(t), Some(("s", text))) => &**t == text,
+        (Value::Text(t), Some(("s", text))) => **t == text.replace("\\n", "\n"),
         (Value::Error(kind), Some(("e", rest))) => rest
             .split_once(':')
             .is_some_and(|(_, e)| e == kind.as_text()),

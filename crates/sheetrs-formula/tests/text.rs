@@ -25,10 +25,8 @@ const KNOWN: &[&str] = &[
     "VALUE(\"(1)\")",
 ];
 
-/// `CHAR`, which depends on the code page of the oracle (M2.7), and the formats of dates and of
-/// letters that are not quoted, which the localization writes (M4).
+/// The formats of dates and of letters that are not quoted, which the localization writes (M4).
 const KNOWN_CALLS: &[&str] = &[
-    "CHAR(",
     "TEXT(43831,\"yyyy-mm-dd\")",
     "TEXT(43831,\"dd/mm/yyyy\")",
     "TEXT(43831,\"mmmm\")",

@@ -1,5 +1,7 @@
 //! The functions of the catalog, each written once as the node a call is compiled to.
 
+use std::collections::{HashMap, HashSet};
+
 use sheetrs_core::{ErrorKind, Value, ValueRef};
 
 use crate::eval::{
@@ -68,6 +70,8 @@ pub(crate) fn lookup(name: &str) -> Option<Spec> {
         "ROUNDUP" => (1, 2, |a| round_with(a, Rounding::AwayFromZero)),
         "ROUNDDOWN" | "TRUNC" => (1, 2, |a| round_with(a, Rounding::TowardZero)),
         "MOD" => (2, 2, modulo),
+        "CHAR" => (1, 1, character),
+        "UNIQUE" => (1, 3, unique),
         "CONCATENATE" => (0, MANY, concatenate),
         "CONCAT" => (0, MANY, concat),
         "TEXTJOIN" => (3, MANY, textjoin),
@@ -119,6 +123,7 @@ pub(crate) fn lookup(name: &str) -> Option<Spec> {
         maps: matches!(
             name,
             "ABS"
+                | "CHAR"
                 | "CONCATENATE"
                 | "INT"
                 | "ISNUMBER"
@@ -684,6 +689,129 @@ fn joined_values(args: &mut Args<'_, '_>, first: usize, dense: bool) -> Vec<Valu
         }
     }
     values
+}
+
+/// What the oracle gives for `CHAR` of a code from 128 to 255 on Linux with a UTF-8 locale.
+const LONE_BYTE: char = '\u{FFFD}';
+
+/// `CHAR`: the character of a code from 0 to 127, and [`LONE_BYTE`] for a code up to 255; the
+/// decimals are cut before the code is checked against that range.
+fn character(args: &mut Args<'_, '_>) -> Operand {
+    let code = match args.number(0) {
+        Ok(code) => code,
+        Err(kind) => return error(kind),
+    };
+    let Some(code) = crate::numbers::whole(code).and_then(|code| u8::try_from(code).ok()) else {
+        return invalid();
+    };
+    let character = if code < 128 {
+        char::from(code)
+    } else {
+        LONE_BYTE
+    };
+    string(character.to_string())
+}
+
+/// What makes two values the same item for `UNIQUE`: texts that differ only in case are one, and
+/// so are a number, the boolean that is that number and the text that writes it.
+#[derive(PartialEq, Eq, Hash)]
+enum Identity {
+    Empty,
+    Error(String),
+    Item(String),
+}
+
+fn identity(value: &Value) -> Identity {
+    match value {
+        Value::Empty => Identity::Empty,
+        Value::Error(kind) => Identity::Error(kind.as_text().to_owned()),
+        Value::Text(text) => Identity::Item(text.to_lowercase()),
+        other => Identity::Item(text_of(other)),
+    }
+}
+
+/// `UNIQUE`: the rows of a rectangle, or its columns, without the repeated ones, or only the ones
+/// that are not repeated. A single value written in the call is not a rectangle.
+fn unique(args: &mut Args<'_, '_>) -> Operand {
+    let (rows, columns, values) = match args.operand(0) {
+        Operand::Area(area) if area.sheets.0 == area.sheets.1 => {
+            let size =
+                |span: (u32, u32)| usize::try_from(span.1 - span.0 + 1).unwrap_or(usize::MAX);
+            (
+                size(area.rows),
+                size(area.columns),
+                ordered_values(args.site, area, true),
+            )
+        }
+        Operand::Array(array) => {
+            let columns = array.columns.max(1);
+            (array.values.len() / columns, columns, array.values)
+        }
+        Operand::Area(_) => return error(ErrorKind::Value),
+        Operand::Scalar(Value::Error(kind)) => return error(kind),
+        Operand::Scalar(_) | Operand::Areas(_) => return parameter_error(),
+    };
+    let mut flags = [false; 2];
+    for (at, flag) in flags.iter_mut().enumerate() {
+        if args.len() > at + 1 {
+            match args.number(at + 1) {
+                Ok(number) => *flag = !same(number, 0.0),
+                Err(kind) => return error(kind),
+            }
+        }
+    }
+    let [by_column, exactly_once] = flags;
+    let (lines, length) = if by_column {
+        (columns, rows)
+    } else {
+        (rows, columns)
+    };
+    let item = |line: usize, at: usize| {
+        if by_column {
+            &values[at * columns + line]
+        } else {
+            &values[line * columns + at]
+        }
+    };
+    let keys: Vec<Vec<Identity>> = (0..lines)
+        .map(|line| (0..length).map(|at| identity(item(line, at))).collect())
+        .collect();
+    let mut counts: HashMap<&Vec<Identity>, usize> = HashMap::new();
+    if exactly_once {
+        for key in &keys {
+            *counts.entry(key).or_default() += 1;
+        }
+    }
+    let mut seen = HashSet::new();
+    let chosen: Vec<usize> = (0..lines)
+        .filter(|&line| {
+            let key = &keys[line];
+            if exactly_once {
+                counts[key] == 1
+            } else {
+                seen.insert(key)
+            }
+        })
+        .collect();
+    if chosen.is_empty() {
+        return error(ErrorKind::Na);
+    }
+    let result: Vec<Value> = if by_column {
+        (0..length)
+            .flat_map(|at| chosen.iter().map(move |&line| (line, at)))
+            .map(|(line, at)| item(line, at).clone())
+            .collect()
+    } else {
+        chosen
+            .iter()
+            .flat_map(|&line| (0..length).map(move |at| (line, at)))
+            .map(|(line, at)| item(line, at).clone())
+            .collect()
+    };
+    Operand::Array(Array {
+        columns: if by_column { chosen.len() } else { columns },
+        values: result,
+    })
 }
 
 fn concatenate(args: &mut Args<'_, '_>) -> Operand {

@@ -23,7 +23,6 @@ const KNOWN: &[&str] = &[
     "MATCH(2,A1:A5,-1)",
     "MATCH(\"a\",{1,\"a\",2},1)",
     // Functions of the next batches.
-    "CHAR(1,2)",
     "NOT(1,2)",
     "ISERROR(1,2)",
     "ISNA(1,2)",
