@@ -12,7 +12,7 @@ use sheetrs_formula::{
 use crate::{Error, Options, circular, dialect};
 
 /// What a recalculation did.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Report {
     /// The formulas of the workbook; an array formula counts once.
     pub formulas: usize,
@@ -24,6 +24,10 @@ pub struct Report {
     pub circular: usize,
     /// The formulas whose text is not read, which keep their value.
     pub unread: usize,
+    /// The sheet and the cell of each formula that reads itself.
+    pub circular_at: Vec<(usize, CellPos)>,
+    /// The first loops that were found, each as the formulas that read the next in turn.
+    pub loops: Vec<Vec<(usize, CellPos)>>,
 }
 
 /// A formula, which is in one cell or in the cells of an array.
@@ -340,6 +344,7 @@ impl Graph {
                         looped: RefCell::new(vec![false; self.entries.len()]),
                         stack: RefCell::new(Vec::new()),
                         too_long: std::cell::Cell::new(false),
+                        loops: RefCell::new(Vec::new()),
                     };
                     for (id, is_due) in due.iter().enumerate() {
                         if *is_due {
@@ -350,6 +355,7 @@ impl Graph {
                         (
                             resolution.results.into_inner(),
                             resolution.looped.into_inner(),
+                            resolution.loops.into_inner(),
                         )
                     })
                 })
@@ -359,7 +365,7 @@ impl Graph {
                 Err(panic) => std::panic::resume_unwind(panic),
             }
         })?;
-        let Some((results, looped)) = finished else {
+        let Some((results, looped, loops)) = finished else {
             return Err(Error::ChainTooLong);
         };
         let mut report = Report {
@@ -368,6 +374,20 @@ impl Graph {
             calculated: 0,
             circular: looped.iter().filter(|looped| **looped).count(),
             unread: self.unread,
+            loops: loops
+                .into_iter()
+                .map(|ids| {
+                    ids.into_iter()
+                        .map(|id| (self.entries[id].sheet, self.entries[id].pos))
+                        .collect()
+                })
+                .collect(),
+            circular_at: looped
+                .iter()
+                .enumerate()
+                .filter(|(_, looped)| **looped)
+                .map(|(id, _)| (self.entries[id].sheet, self.entries[id].pos))
+                .collect(),
         };
         for (id, values) in results.into_iter().enumerate() {
             let Some(values) = values else { continue };
@@ -383,6 +403,9 @@ impl Graph {
 
 /// How much stack the calculation has: a formula that reads another is calculated inside it.
 const CALCULATION_STACK: usize = 2 << 30;
+
+/// How many loops are kept, to show how formulas read themselves.
+const FIRST_LOOPS: usize = 5;
 
 /// The most formulas that read each other in a row that the calculation follows, which fit the
 /// stack with room, and more than the rows of a column.
@@ -420,6 +443,8 @@ struct Resolution<'a> {
     stack: RefCell<Vec<usize>>,
     /// Whether a chain of formulas was longer than the calculation follows.
     too_long: std::cell::Cell<bool>,
+    /// The first loops found, as the formulas on the stack from the one that is read again.
+    loops: RefCell<Vec<Vec<usize>>>,
 }
 
 impl std::fmt::Debug for Resolution<'_> {
@@ -440,6 +465,10 @@ impl Resolution<'_> {
                 let mut looped = self.looped.borrow_mut();
                 for open in &stack[from..] {
                     looped[*open] = true;
+                }
+                let mut loops = self.loops.borrow_mut();
+                if loops.len() < FIRST_LOOPS {
+                    loops.push(stack[from..].to_vec());
                 }
                 return;
             }

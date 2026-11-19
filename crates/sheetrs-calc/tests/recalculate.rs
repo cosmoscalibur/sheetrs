@@ -247,3 +247,74 @@ fn an_array_formula_gives_each_of_its_cells_an_item() -> Result<(), Box<dyn StdE
     assert_eq!(value_of(&workbook, 1, 4)?, Value::Number(7.0));
     Ok(())
 }
+
+#[test]
+fn a_lookup_reads_the_cells_until_it_finds_the_value() -> Result<(), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    // `A1` looks in the row `A2:C2` for a value that is found in `A2`, and `C2` reads `A1`.
+    put(
+        &mut sheet,
+        0,
+        0,
+        Value::Empty,
+        Some("HLOOKUP(1,A2:C2,1,FALSE)"),
+        true,
+    )?;
+    put(&mut sheet, 1, 0, Value::Number(1.0), None, false)?;
+    put(&mut sheet, 1, 1, Value::Number(2.0), None, false)?;
+    put(&mut sheet, 1, 2, Value::Empty, Some("A1+1"), true)?;
+    // `A4` finds its value in the cells before the one that reads it.
+    put(
+        &mut sheet,
+        3,
+        0,
+        Value::Empty,
+        Some("MATCH(2,B4:D4,0)"),
+        true,
+    )?;
+    put(&mut sheet, 3, 1, Value::Number(2.0), None, false)?;
+    put(&mut sheet, 3, 3, Value::Empty, Some("A4+1"), true)?;
+    sheet.finish();
+    let report = recalculate(&mut workbook, OPTIONS)?;
+    assert_eq!(value_of(&workbook, 0, 0)?, Value::Number(1.0));
+    assert_eq!(value_of(&workbook, 1, 2)?, Value::Number(2.0));
+    assert_eq!(value_of(&workbook, 3, 0)?, Value::Number(1.0));
+    assert_eq!(report.circular, 0);
+    Ok(())
+}
+
+#[test]
+fn a_conditional_sum_reads_only_the_cells_that_the_criteria_pick() -> Result<(), Box<dyn StdError>>
+{
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    // `C1` sums the cells of `B1:B3` where `A1:A3` is 1, and `B3`, which is not picked, reads `C1`.
+    put(
+        &mut sheet,
+        0,
+        2,
+        Value::Empty,
+        Some("SUMIF(A1:A3,1,B1:B3)"),
+        true,
+    )?;
+    for (row, number) in [1.0, 2.0, 2.0].into_iter().enumerate() {
+        put(
+            &mut sheet,
+            u32::try_from(row)?,
+            0,
+            Value::Number(number),
+            None,
+            false,
+        )?;
+    }
+    put(&mut sheet, 0, 1, Value::Number(10.0), None, false)?;
+    put(&mut sheet, 1, 1, Value::Number(20.0), None, false)?;
+    put(&mut sheet, 2, 1, Value::Empty, Some("C1+1"), true)?;
+    sheet.finish();
+    let report = recalculate(&mut workbook, OPTIONS)?;
+    assert_eq!(value_of(&workbook, 0, 2)?, Value::Number(10.0));
+    assert_eq!(value_of(&workbook, 2, 1)?, Value::Number(11.0));
+    assert_eq!(report.circular, 0);
+    Ok(())
+}

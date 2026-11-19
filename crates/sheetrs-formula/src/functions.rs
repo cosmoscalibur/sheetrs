@@ -1135,22 +1135,116 @@ fn wildcard_matches(pattern: &str, text: &str) -> bool {
     go(&lowered_pattern, &lowered_text)
 }
 
-/// The values a lookup argument stands for, when it is a row or a column.
-fn lookup_list(args: &mut Args<'_, '_>, at: usize) -> Option<Vec<Value>> {
+/// A row or a column of cells that a lookup looks at one by one, so that it reads only the cells
+/// it needs.
+enum Line {
+    /// The cells from the first one, as many as the length, down a column or along a row.
+    Cells {
+        sheet: usize,
+        row: u32,
+        column: u32,
+        vertical: bool,
+        length: usize,
+    },
+    Values(Vec<Value>),
+}
+
+impl Line {
+    /// The indexes of the cells that hold something, without reading their values.
+    fn present(&self, site: &Site<'_>) -> Vec<usize> {
+        match self {
+            Self::Values(values) => (0..values.len())
+                .filter(|at| !matches!(values[*at], Value::Empty))
+                .collect(),
+            Self::Cells {
+                sheet,
+                row,
+                column,
+                vertical,
+                length,
+            } => {
+                let last = u32::try_from(length.saturating_sub(1)).unwrap_or(u32::MAX);
+                let (end_row, end_column) = if *vertical {
+                    (row.saturating_add(last), *column)
+                } else {
+                    (*row, column.saturating_add(last))
+                };
+                let Some(view) = site.workbook.sheets().nth(*sheet) else {
+                    return Vec::new();
+                };
+                view.cells_in(
+                    sheetrs_core::CellPos {
+                        row: *row,
+                        col: *column,
+                    },
+                    sheetrs_core::CellPos {
+                        row: end_row,
+                        col: end_column,
+                    },
+                )
+                .filter_map(|(pos, _)| {
+                    let offset = if *vertical {
+                        pos.row - row
+                    } else {
+                        pos.col - column
+                    };
+                    usize::try_from(offset).ok()
+                })
+                .collect()
+            }
+        }
+    }
+
+    /// The value of the cell at `index`.
+    fn value(&self, site: &Site<'_>, index: usize) -> Value {
+        match self {
+            Self::Values(values) => values[index].clone(),
+            Self::Cells {
+                sheet,
+                row,
+                column,
+                vertical,
+                ..
+            } => {
+                let offset = u32::try_from(index).unwrap_or(u32::MAX);
+                if *vertical {
+                    site.cell_value(*sheet, row.saturating_add(offset), *column)
+                } else {
+                    site.cell_value(*sheet, *row, column.saturating_add(offset))
+                }
+            }
+        }
+    }
+}
+
+/// The row or column that a lookup argument stands for, when it is one.
+fn lookup_line(args: &mut Args<'_, '_>, at: usize) -> Option<Line> {
     match args.operand(at) {
         Operand::Area(area) => {
             if area.rows.0 != area.rows.1 && area.columns.0 != area.columns.1 {
                 return None;
             }
-            Some(ordered_values(args.site, area, true))
+            let vertical = area.rows.0 != area.rows.1;
+            let span = if vertical {
+                area.rows.1 - area.rows.0
+            } else {
+                area.columns.1 - area.columns.0
+            };
+            Some(Line::Cells {
+                sheet: area.sheets.0,
+                row: area.rows.0,
+                column: area.columns.0,
+                vertical,
+                length: usize::try_from(span).ok()? + 1,
+            })
         }
         Operand::Array(array) => {
             if array.columns > 1 && array.values.len() > array.columns {
                 return None;
             }
-            Some(array.values)
+            Some(Line::Values(array.values))
         }
-        Operand::Scalar(value) => Some(vec![value]),
+        Operand::Scalar(value) => Some(Line::Values(vec![value])),
         Operand::Areas(_) => None,
     }
 }
@@ -1165,20 +1259,26 @@ fn matching(args: &mut Args<'_, '_>) -> Operand {
     } else {
         1.0
     };
-    let Some(list) = lookup_list(args, 1) else {
+    let Some(line) = lookup_line(args, 1) else {
         return parameter_error();
     };
     if matches!(wanted, Value::Error(_)) || kind.abs() > 1.0 {
         return parameter_error();
     }
     let found = if same(kind, 0.0) {
-        list.iter()
-            .position(|value| exact_match(&wanted, value))
-            .map(|at| at + 1)
+        first_equal(args.site, &line, &wanted)
     } else {
-        sorted_match(&wanted, &list, kind > 0.0)
+        sorted_match(args.site, &line, &wanted, kind > 0.0)
     };
-    found.map_or_else(|| error(ErrorKind::Na), count_result)
+    found.map_or_else(|| error(ErrorKind::Na), |at| count_result(at + 1))
+}
+
+/// The index of the first cell of the line that holds what `wanted` finds, reading cells until
+/// it is found.
+fn first_equal(site: &Site<'_>, line: &Line, wanted: &Value) -> Option<usize> {
+    line.present(site)
+        .into_iter()
+        .find(|at| exact_match(wanted, &line.value(site, *at)))
 }
 
 fn exact_match(wanted: &Value, value: &Value) -> bool {
@@ -1196,24 +1296,15 @@ fn exact_match(wanted: &Value, value: &Value) -> bool {
     }
 }
 
-/// The place of the last value not over `wanted` in a list that is in order (or, if not
-/// `ascending`, the last not under it), found by halving the list; empty cells are not looked at.
-fn sorted_match(wanted: &Value, list: &[Value], ascending: bool) -> Option<usize> {
-    // A text finds no number and a number finds no text.
-    let is_text = |value: &Value| matches!(value, Value::Text(_));
-    let places: Vec<usize> = (1..=list.len())
-        .filter(|place| !matches!(list[place - 1], Value::Empty))
-        .collect();
-    if !places
-        .iter()
-        .any(|place| is_text(&list[place - 1]) == is_text(wanted))
-    {
-        return None;
-    }
+/// The index of the last value not over `wanted` in a line that is in order (or, if not
+/// `ascending`, the last not under it), found by halving the cells that hold something and
+/// reading only those it halves to.
+fn sorted_match(site: &Site<'_>, line: &Line, wanted: &Value, ascending: bool) -> Option<usize> {
+    let places = line.present(site);
     let (mut low, mut high) = (1_usize, places.len());
     while low <= high {
         let middle = low + (high - low) / 2;
-        let ordering = crate::eval::compare(&list[places[middle - 1] - 1], wanted);
+        let ordering = crate::eval::compare(&line.value(site, places[middle - 1]), wanted);
         let goes_on = if ascending {
             ordering.is_le()
         } else {
@@ -1225,18 +1316,67 @@ fn sorted_match(wanted: &Value, list: &[Value], ascending: bool) -> Option<usize
             high = middle - 1;
         }
     }
-    (high > 0).then(|| places[high - 1])
+    let found = places.get(high.checked_sub(1)?).copied()?;
+    // A text finds no number and a number finds no text.
+    let is_text = |value: &Value| matches!(value, Value::Text(_));
+    (is_text(&line.value(site, found)) == is_text(wanted)).then_some(found)
 }
 
-/// The cells of a table argument row by row, and its number of columns.
-fn table_grid(args: &mut Args<'_, '_>, at: usize) -> Option<(Vec<Value>, usize)> {
-    match args.operand(at) {
-        Operand::Area(area) => {
-            let columns = usize::try_from(area.columns.1 - area.columns.0 + 1).ok()?;
-            Some((ordered_values(args.site, area, true), columns))
+/// The cells of the table that `VLOOKUP` and `HLOOKUP` look in.
+enum Table {
+    Area(Resolved),
+    Array(Array),
+}
+
+impl Table {
+    fn rows(&self) -> usize {
+        match self {
+            Self::Area(area) => usize::try_from(area.rows.1 - area.rows.0 + 1).unwrap_or(0),
+            Self::Array(array) => array.values.len() / array.columns.max(1),
         }
-        Operand::Array(array) => Some((array.values, array.columns.max(1))),
-        _ => None,
+    }
+
+    fn columns(&self) -> usize {
+        match self {
+            Self::Area(area) => usize::try_from(area.columns.1 - area.columns.0 + 1).unwrap_or(0),
+            Self::Array(array) => array.columns.max(1),
+        }
+    }
+
+    /// The first column, or the first row, which holds the values that are looked up.
+    fn keys(&self, vertical: bool) -> Line {
+        match self {
+            Self::Area(area) => Line::Cells {
+                sheet: area.sheets.0,
+                row: area.rows.0,
+                column: area.columns.0,
+                vertical,
+                length: if vertical {
+                    self.rows()
+                } else {
+                    self.columns()
+                },
+            },
+            Self::Array(array) => {
+                let columns = self.columns();
+                Line::Values(if vertical {
+                    array.values.iter().step_by(columns).cloned().collect()
+                } else {
+                    array.values[..columns].to_vec()
+                })
+            }
+        }
+    }
+
+    fn cell(&self, site: &Site<'_>, row: usize, column: usize) -> Value {
+        match self {
+            Self::Area(area) => site.cell_value(
+                area.sheets.0,
+                area.rows.0 + u32::try_from(row).unwrap_or(u32::MAX),
+                area.columns.0 + u32::try_from(column).unwrap_or(u32::MAX),
+            ),
+            Self::Array(array) => array.values[row * self.columns() + column].clone(),
+        }
     }
 }
 
@@ -1247,18 +1387,23 @@ fn table_lookup(args: &mut Args<'_, '_>, vertical: bool) -> Operand {
     if matches!(wanted, Value::Error(_)) {
         return parameter_error();
     }
-    let Some((cells, columns)) = table_grid(args, 1) else {
-        return error(ErrorKind::Na);
+    let table = match args.operand(1) {
+        Operand::Area(area) => Table::Area(area),
+        Operand::Array(array) => Table::Array(array),
+        _ => return error(ErrorKind::Na),
     };
-    if cells.is_empty() {
+    if table.rows() == 0 || table.columns() == 0 {
         return error(ErrorKind::Na);
     }
-    let rows = cells.len() / columns;
     let index = match args.number(2) {
         Ok(n) => n.trunc(),
         Err(kind) => return error(kind),
     };
-    let size = if vertical { columns } else { rows };
+    let size = if vertical {
+        table.columns()
+    } else {
+        table.rows()
+    };
     if index < 1.0 || whole(index) > size {
         return invalid();
     }
@@ -1270,26 +1415,18 @@ fn table_lookup(args: &mut Args<'_, '_>, vertical: bool) -> Operand {
     } else {
         false
     };
-    let keys: Vec<Value> = if vertical {
-        cells.iter().step_by(columns).cloned().collect()
-    } else {
-        cells[..columns].to_vec()
-    };
+    let keys = table.keys(vertical);
     let found = if exact {
-        keys.iter().position(|key| exact_match(&wanted, key))
+        first_equal(args.site, &keys, &wanted)
     } else {
-        sorted_match(&wanted, &keys, true).map(|at| at - 1)
+        sorted_match(args.site, &keys, &wanted, true)
     };
     let line = whole(index) - 1;
     found.map_or_else(
         || error(ErrorKind::Na),
         |at| {
-            let cell = if vertical {
-                at * columns + line
-            } else {
-                line * columns + at
-            };
-            Operand::Scalar(cells[cell].clone())
+            let (row, column) = if vertical { (at, line) } else { (line, at) };
+            Operand::Scalar(table.cell(args.site, row, column))
         },
     )
 }
@@ -1587,6 +1724,26 @@ fn area_source(site: &Site<'_>, area: Resolved) -> Source {
     }
 }
 
+/// The range of values that some cells of are read, which is not looked at cell by cell: only the
+/// cells that are picked are read, so that a formula that depends on the others does not wait
+/// for them.
+fn value_source(args: &mut Args<'_, '_>, at: usize) -> Result<Source, Operand> {
+    if args.missing[at] {
+        return Err(parameter_error());
+    }
+    match args.operand(at) {
+        Operand::Area(area) => Ok(Source {
+            area: Some(area),
+            rows: usize::try_from(area.rows.1 - area.rows.0 + 1).unwrap_or(usize::MAX),
+            columns: usize::try_from(area.columns.1 - area.columns.0 + 1).unwrap_or(usize::MAX),
+            cells: Vec::new(),
+        }),
+        Operand::Array(array) => Ok(array_source(array)),
+        Operand::Scalar(Value::Error(kind)) => Err(error(kind)),
+        Operand::Scalar(_) | Operand::Areas(_) => Err(parameter_error()),
+    }
+}
+
 fn source_of(args: &mut Args<'_, '_>, at: usize) -> Result<Source, Operand> {
     if args.missing[at] {
         return Err(parameter_error());
@@ -1840,7 +1997,7 @@ fn sumif(args: &mut Args<'_, '_>) -> Operand {
     };
     let own_sum_range;
     let sum_range = if args.len() > 2 {
-        match source_of(args, 2) {
+        match value_source(args, 2) {
             Ok(source) => {
                 own_sum_range = source;
                 &own_sum_range
@@ -1883,7 +2040,7 @@ fn conditional(args: &mut Args<'_, '_>, kind: Conditional) -> Operand {
     let values = if counting {
         None
     } else {
-        match source_of(args, 0) {
+        match value_source(args, 0) {
             Ok(source) => Some(source),
             Err(failure) => return failure,
         }
