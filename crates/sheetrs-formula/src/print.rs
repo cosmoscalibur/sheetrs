@@ -118,7 +118,7 @@ fn quoted(name: &str) -> String {
 
 /// The text of a number: 15 significant digits, in full from `1E-14` to below 2^53 and with an
 /// exponent of three digits outside.
-fn number(value: f64) -> String {
+pub(crate) fn number(value: f64) -> String {
     let Some(found) = sheetrs_io::fifteen_digits(value) else {
         return if value.is_nan() {
             "NAN".to_owned()

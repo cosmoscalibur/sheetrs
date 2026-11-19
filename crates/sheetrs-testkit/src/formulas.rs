@@ -305,6 +305,40 @@ pub fn observe(dir: &str, inputs: &[String]) -> Result<Vec<Observation>, Box<dyn
         .collect())
 }
 
+/// What the oracle calculates for `inputs` when it loads the workbook that it saved as ODS from
+/// them, in the same form as [`Observation::value`]. [`observe`] must have run in `dir` first.
+///
+/// # Errors
+///
+/// When the oracle cannot run.
+pub fn observe_from_ods(dir: &str, count: usize) -> Result<Vec<String>, Box<dyn StdError>> {
+    let case = Case {
+        name: "formulas_ods".to_owned(),
+        sheets: vec![SheetSpec {
+            name: "Dummy".to_owned(),
+            cells: BTreeMap::new(),
+        }],
+        ops: vec![Op::Open {
+            path: format!("{dir}/formulas_out.ods"),
+            filter: None,
+        }],
+        reads: vec![Read {
+            sheet: "S1".to_owned(),
+            range: format!("{FORMULA_COLUMN}1:{FORMULA_COLUMN}{}", count.max(1)),
+        }],
+    };
+    let observed = oracle::run(&[case])?.into_observed()?;
+    let values = &observed.first().ok_or("no observation")?.reads[0].cells;
+    Ok((0..count)
+        .map(|index| {
+            values
+                .get(index)
+                .and_then(|row| row.first())
+                .map_or_else(|| "empty".to_owned(), describe)
+        })
+        .collect())
+}
+
 /// The observations as the lines of a table: the input, the XLSX text, the ODS text and the value,
 /// separated by tabs, with `-` for a text that was not saved.
 #[must_use]
