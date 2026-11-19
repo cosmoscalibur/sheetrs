@@ -12,6 +12,7 @@ and not fixed. Every such difference is a defect.
 | [`io/xlsx/`](io/xlsx/) | `sheetrs-xlsx` | Values, workbook, cell placement, formulas and writing of XLSX |
 | [`io/ods/`](io/ods/) | `sheetrs-ods` | Values, workbook, cell placement and formulas of ODS |
 | [`io/csv/`](io/csv/) | `sheetrs-csv` | Fields and dates of delimited text |
+| [`formulas/`](formulas/) | `sheetrs-testkit` and the formula crates | The text of formulas and what they calculate |
 | [`ops/`](ops/) | `sheetrs-testkit` and the planner | Operations applied to a workbook |
 
 A page belongs to the lowest area whose crate owns the behaviour: a limit of the store is a

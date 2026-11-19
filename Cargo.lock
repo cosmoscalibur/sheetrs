@@ -619,6 +619,7 @@ dependencies = [
  "serde_json",
  "sheetrs-core",
  "thiserror",
+ "zip",
 ]
 
 [[package]]
