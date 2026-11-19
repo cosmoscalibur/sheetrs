@@ -21,6 +21,13 @@ const RELATIONSHIPS: &str = "http://schemas.openxmlformats.org/officeDocument/20
 /// The column of the first sheet that holds the formulas; the cells `A1:B3` hold numbers.
 const FORMULA_COLUMN: &str = "D";
 
+/// The sheets of the workbook besides `S1` and `Hoja 2`, whose names show when a sheet name is
+/// quoted.
+pub const EXTRA_SHEETS: &[&str] = &[
+    "Sheet1", "Hoja1", "A_B", "a.b", "1abc", "é", "TRUE", "R1C1", "R1", "RC", "Sheet-1",
+    "my sheet", "a'b", "_x", "x_", "XFE1", "A1048577", "x+y", "12", "R", "C", "a1b", "FALSE",
+];
+
 /// The names the workbook defines, as (name, expression).
 pub const NAMES: &[(&str, &str)] = &[("N1", "S1!$B$3"), ("rng", "'Hoja 2'!$A$1:$B$1")];
 
@@ -52,7 +59,16 @@ fn unescape(text: &str) -> String {
         .replace("&amp;", "&")
 }
 
-fn package(formulas: &[String]) -> Result<Vec<u8>, Box<dyn StdError>> {
+/// The package of the workbook that holds `formulas`, in the grammar of XLSX, one in each row of the
+/// fourth column of the first sheet, with the names `defined`, as (name, expression).
+///
+/// # Errors
+///
+/// When the package cannot be written.
+pub fn package(
+    formulas: &[String],
+    defined: &[(&str, &str)],
+) -> Result<Vec<u8>, Box<dyn StdError>> {
     let mut rows = String::new();
     for (index, formula) in formulas.iter().enumerate() {
         let row = index + 1;
@@ -72,18 +88,32 @@ fn package(formulas: &[String]) -> Result<Vec<u8>, Box<dyn StdError>> {
         );
     }
     let mut names = String::new();
-    for (name, expression) in NAMES {
+    for (name, expression) in defined {
         let _ = write!(
             names,
             r#"<definedName name="{name}">{}</definedName>"#,
             escape(expression)
         );
     }
-    let overrides: String = (1..=2).fold(String::new(), |mut text, number| {
+    let total = 2 + EXTRA_SHEETS.len();
+    let overrides: String = (1..=total).fold(String::new(), |mut text, number| {
         let _ = write!(text, r#"<Override PartName="/xl/worksheets/sheet{number}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>"#);
         text
     });
-    let relationship = |number: u32| {
+    let extra: String =
+        EXTRA_SHEETS
+            .iter()
+            .enumerate()
+            .fold(String::new(), |mut text, (index, name)| {
+                let number = index + 3;
+                let _ = write!(
+                    text,
+                    r#"<sheet name="{}" sheetId="{number}" r:id="rId{number}"/>"#,
+                    escape(name).replace('"', "&quot;")
+                );
+                text
+            });
+    let relationship = |number: usize| {
         format!(
             r#"<Relationship Id="rId{number}" Type="{RELATIONSHIPS}/worksheet" Target="worksheets/sheet{number}.xml"/>"#
         )
@@ -104,15 +134,14 @@ fn package(formulas: &[String]) -> Result<Vec<u8>, Box<dyn StdError>> {
         (
             "xl/workbook.xml",
             format!(
-                r#"<workbook xmlns="{MAIN}" xmlns:r="{RELATIONSHIPS}"><sheets><sheet name="S1" sheetId="1" r:id="rId1"/><sheet name="Hoja 2" sheetId="2" r:id="rId2"/></sheets><definedNames>{names}</definedNames></workbook>"#
+                r#"<workbook xmlns="{MAIN}" xmlns:r="{RELATIONSHIPS}"><sheets><sheet name="S1" sheetId="1" r:id="rId1"/><sheet name="Hoja 2" sheetId="2" r:id="rId2"/>{extra}</sheets><definedNames>{names}</definedNames></workbook>"#
             ),
         ),
         (
             "xl/_rels/workbook.xml.rels",
             format!(
-                r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{}{}</Relationships>"#,
-                relationship(1),
-                relationship(2)
+                r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{}</Relationships>"#,
+                (1..=total).map(relationship).collect::<String>()
             ),
         ),
         (
@@ -128,6 +157,12 @@ fn package(formulas: &[String]) -> Result<Vec<u8>, Box<dyn StdError>> {
     ];
     let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    for number in 3..=total {
+        writer.start_file(format!("xl/worksheets/sheet{number}.xml"), options)?;
+        writer.write_all(
+            format!(r#"<worksheet xmlns="{MAIN}"><sheetData/></worksheet>"#).as_bytes(),
+        )?;
+    }
     for (name, text) in parts {
         writer.start_file(name, options)?;
         writer.write_all(text.as_bytes())?;
@@ -223,7 +258,7 @@ pub fn observe(dir: &str, inputs: &[String]) -> Result<Vec<Observation>, Box<dyn
         format!("{dir}/formulas_out.xlsx"),
         format!("{dir}/formulas_out.ods"),
     );
-    fs::write(&source, package(inputs)?)?;
+    fs::write(&source, package(inputs, NAMES)?)?;
     let case = Case {
         name: "formulas".to_owned(),
         sheets: vec![SheetSpec {

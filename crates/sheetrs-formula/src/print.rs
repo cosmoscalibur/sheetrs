@@ -1,0 +1,404 @@
+//! Writing a formula in the grammar of XLSX or in that of ODS.
+
+use std::fmt::Write as _;
+
+use sheetrs_core::AxisRef;
+
+use crate::ast::{Area, Argument, Binary, Cell, Expr, Function, Kind, Reference, Sheets, Unary};
+use crate::catalog;
+
+/// The grammar a formula is written in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dialect {
+    /// XLSX: `Sheet!A1`, `,` between arguments.
+    Ooxml,
+    /// ODS, without its `of:=` prefix: `[$Sheet.A1]`, `;` between arguments.
+    OpenFormula,
+}
+
+/// Writes `expression` in `dialect`.
+#[must_use]
+pub fn print(expression: &Expr, dialect: Dialect) -> String {
+    let mut printer = Printer {
+        dialect,
+        out: String::new(),
+        parameters: Vec::new(),
+    };
+    printer.expression(expression);
+    printer.out
+}
+
+struct Printer {
+    dialect: Dialect,
+    out: String,
+    /// The names that `LET` binds, which are written with the prefix `_xlpm.`.
+    parameters: Vec<String>,
+}
+
+fn column_letters(index: u32) -> String {
+    let mut letters = Vec::new();
+    let mut rest = index + 1;
+    while rest > 0 {
+        let digit = u8::try_from((rest - 1) % 26).unwrap_or(0);
+        letters.push(b'A' + digit);
+        rest = (rest - 1) / 26;
+    }
+    letters.reverse();
+    String::from_utf8_lossy(&letters).into_owned()
+}
+
+fn column(axis: AxisRef) -> String {
+    format!(
+        "{}{}",
+        if axis.absolute { "$" } else { "" },
+        column_letters(axis.index)
+    )
+}
+
+fn row(axis: AxisRef) -> String {
+    format!("{}{}", if axis.absolute { "$" } else { "" }, axis.index + 1)
+}
+
+fn cell(cell: Cell) -> String {
+    format!("{}{}", column(cell.col), row(cell.row))
+}
+
+/// Whether a sheet name has to be quoted: unless it is made of letters, digits and underscores
+/// and starts with a letter or an underscore, and is not an address of a cell, a position in
+/// the other style of references, or a boolean.
+fn needs_quotes(name: &str) -> bool {
+    let mut characters = name.chars();
+    let plain = characters
+        .next()
+        .is_some_and(|first| first.is_alphabetic() || first == '_')
+        && name.chars().all(|c| c.is_alphanumeric() || c == '_');
+    if !plain {
+        return true;
+    }
+    let upper = name.to_ascii_uppercase();
+    let letters = upper.bytes().take_while(u8::is_ascii_alphabetic).count();
+    let digits = &upper[letters..];
+    let cell = (1..=3).contains(&letters)
+        && !digits.is_empty()
+        && digits.bytes().all(|byte| byte.is_ascii_digit())
+        && sheetrs_core::CellRef::from_a1(&upper).is_ok();
+    let numbered = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    let position = upper.strip_prefix('R').is_some_and(|rest| {
+        numbered(rest)
+            || rest
+                .split_once('C')
+                .is_some_and(|(row, column)| numbered(row) && numbered(column))
+    }) || upper.strip_prefix('C').is_some_and(numbered);
+    cell || position || upper == "TRUE" || upper == "FALSE"
+}
+
+fn quoted(name: &str) -> String {
+    if needs_quotes(name) {
+        format!("'{}'", name.replace('\'', "''"))
+    } else {
+        name.to_owned()
+    }
+}
+
+/// The text of a number: 15 significant digits, in full from `1E-14` to below 2^53 and with an
+/// exponent of three digits outside.
+fn number(value: f64) -> String {
+    let Some(found) = sheetrs_io::fifteen_digits(value) else {
+        return if value.is_nan() {
+            "NAN".to_owned()
+        } else if value.is_infinite() {
+            "INF".to_owned()
+        } else if value.is_sign_negative() {
+            "-0".to_owned()
+        } else {
+            "0".to_owned()
+        };
+    };
+    let exact = value.abs() < 9_007_199_254_740_992.0;
+    if (-14..=15).contains(&found.exponent) && exact {
+        found.plain(value)
+    } else {
+        found.scientific(3)
+    }
+}
+
+/// Whether a name is spelled like a cell address, which a defined name cannot be written as.
+fn like_cell(name: &str) -> bool {
+    let letters = name.bytes().take_while(u8::is_ascii_alphabetic).count();
+    letters > 0
+        && letters <= 3
+        && name.len() > letters
+        && name[letters..].bytes().all(|byte| byte.is_ascii_digit())
+}
+
+impl Printer {
+    fn separator(&self) -> char {
+        match self.dialect {
+            Dialect::Ooxml => ',',
+            Dialect::OpenFormula => ';',
+        }
+    }
+
+    fn expression(&mut self, expression: &Expr) {
+        self.out.push_str(&expression.before);
+        self.kind(&expression.kind);
+    }
+
+    fn kind(&mut self, kind: &Kind) {
+        match kind {
+            Kind::Number(value) => self.out.push_str(&number(*value)),
+            Kind::Text(text) => {
+                let _ = write!(self.out, "\"{}\"", text.replace('"', "\"\""));
+            }
+            Kind::Boolean(value) => self.out.push_str(if *value { "TRUE()" } else { "FALSE()" }),
+            // An error that is written alone is a name that is not found.
+            Kind::Error(text) if text == "#REF!" => self.out.push_str("#ref!"),
+            Kind::Error(text) => self.out.push_str(text),
+            Kind::ReferenceError => self.out.push_str(match self.dialect {
+                Dialect::Ooxml => "#REF!",
+                Dialect::OpenFormula => "[#REF!]",
+            }),
+            Kind::Reference(reference) => self.reference(reference),
+            Kind::Name { text, defined } => self.name(text, *defined),
+            Kind::Call {
+                function,
+                arguments,
+                close_before,
+            } => self.call(function, arguments, close_before),
+            Kind::Unary(operator, operand) => {
+                self.out.push(match operator {
+                    Unary::Negate => '-',
+                    Unary::Plus => '+',
+                });
+                self.expression(operand);
+            }
+            Kind::Percent(operand, before) => {
+                self.expression(operand);
+                self.out.push_str(before);
+                self.out.push('%');
+            }
+            Kind::Binary {
+                left,
+                operator,
+                operator_before,
+                right,
+            } => {
+                self.expression(left);
+                self.binary(*operator, operator_before);
+                self.expression(right);
+            }
+            Kind::Group(inner, close_before) => {
+                self.out.push('(');
+                self.expression(inner);
+                self.out.push_str(close_before);
+                self.out.push(')');
+            }
+            Kind::Array(rows, close_before) => self.array(rows, close_before),
+            Kind::Missing => {}
+        }
+    }
+
+    fn binary(&mut self, operator: Binary, before: &str) {
+        let (text, keep_space) = match (operator, self.dialect) {
+            (Binary::Add, _) => ("+", true),
+            (Binary::Subtract, _) => ("-", true),
+            (Binary::Multiply, _) => ("*", true),
+            (Binary::Divide, _) => ("/", true),
+            (Binary::Power, _) => ("^", true),
+            (Binary::Concat, _) => ("&", true),
+            (Binary::Equal, _) => ("=", true),
+            (Binary::NotEqual, _) => ("<>", true),
+            (Binary::Less, _) => ("<", true),
+            (Binary::LessEqual, _) => ("<=", true),
+            (Binary::Greater, _) => (">", true),
+            (Binary::GreaterEqual, _) => (">=", true),
+            (Binary::Range, _) => (":", true),
+            (Binary::Intersection, Dialect::Ooxml) => ("", true),
+            (Binary::Intersection, Dialect::OpenFormula) => ("!", false),
+            (Binary::Union, Dialect::Ooxml) => (",", true),
+            (Binary::Union, Dialect::OpenFormula) => ("~", true),
+        };
+        if keep_space {
+            self.out.push_str(before);
+            // Two references with nothing between them are one intersection to the eye.
+            if operator == Binary::Intersection && before.is_empty() {
+                self.out.push(' ');
+            }
+        }
+        self.out.push_str(text);
+    }
+
+    fn name(&mut self, text: &str, defined: bool) {
+        if self
+            .parameters
+            .iter()
+            .any(|parameter| parameter.eq_ignore_ascii_case(text))
+        {
+            let _ = write!(self.out, "_xlpm.{text}");
+        } else if !defined {
+            self.out.push_str(&text.to_lowercase());
+        } else if like_cell(text) {
+            let _ = write!(self.out, "_{text}");
+        } else {
+            self.out.push_str(text);
+        }
+    }
+
+    fn function_name(&mut self, function: &Function) {
+        match function {
+            Function::Known(internal) => {
+                let name = match self.dialect {
+                    Dialect::Ooxml => catalog::to_xlsx(internal),
+                    Dialect::OpenFormula => catalog::to_ods(internal),
+                };
+                self.out.push_str(name.unwrap_or(internal));
+            }
+            // A function that Excel did not know: ODS keeps what it names.
+            Function::UserDefined(name) => {
+                let (prefix, bare) = name.split_once('.').unwrap_or(("", name));
+                match self.dialect {
+                    Dialect::Ooxml => {
+                        let _ = write!(
+                            self.out,
+                            "{}.{}",
+                            prefix.to_ascii_lowercase(),
+                            bare.to_ascii_uppercase()
+                        );
+                    }
+                    Dialect::OpenFormula => self.out.push_str(&bare.to_ascii_uppercase()),
+                }
+            }
+            Function::Unknown(name) => self.out.push_str(&name.to_lowercase()),
+        }
+    }
+
+    fn call(&mut self, function: &Function, arguments: &[Argument], close_before: &str) {
+        let binds = matches!(function, Function::Known(internal) if internal == "LET");
+        let outer = self.parameters.len();
+        if binds {
+            // The names of a `LET` are the arguments in the odd places, but the last.
+            for (index, argument) in arguments.iter().enumerate() {
+                if index % 2 == 0
+                    && index + 1 < arguments.len()
+                    && let Kind::Name { text, .. } = &argument.value.kind
+                {
+                    self.parameters.push(text.clone());
+                }
+            }
+        }
+        self.function_name(function);
+        self.out.push('(');
+        for (index, argument) in arguments.iter().enumerate() {
+            self.expression(&argument.value);
+            self.out.push_str(&argument.separator_before);
+            if index + 1 < arguments.len() {
+                self.out.push(self.separator());
+            }
+        }
+        self.out.push_str(close_before);
+        self.out.push(')');
+        self.parameters.truncate(outer);
+    }
+
+    fn array(&mut self, rows: &[Vec<(Expr, String)>], close_before: &str) {
+        let (columns, line) = match self.dialect {
+            Dialect::Ooxml => (',', ';'),
+            Dialect::OpenFormula => (';', '|'),
+        };
+        self.out.push('{');
+        for (row_index, row) in rows.iter().enumerate() {
+            for (item_index, (item, before)) in row.iter().enumerate() {
+                self.expression(item);
+                self.out.push_str(before);
+                if item_index + 1 < row.len() {
+                    self.out.push(columns);
+                }
+            }
+            if row_index + 1 < rows.len() {
+                self.out.push(line);
+            }
+        }
+        self.out.push_str(close_before);
+        self.out.push('}');
+    }
+
+    fn reference(&mut self, reference: &Reference) {
+        match self.dialect {
+            Dialect::Ooxml => {
+                if let Some(sheets) = &reference.sheets {
+                    let name = match &sheets.last {
+                        Some(last) if needs_quotes(&sheets.first) || needs_quotes(last) => {
+                            format!("'{}:{}'", sheets.first, last)
+                        }
+                        Some(last) => format!("{}:{}", sheets.first, last),
+                        None => quoted(&sheets.first),
+                    };
+                    self.out.push_str(&name);
+                    self.out.push('!');
+                }
+                // XLSX writes a range of one cell as that cell.
+                let area = match reference.area {
+                    Area::Range(first, last) if first == last => Area::Cell(first),
+                    other => other,
+                };
+                self.out.push_str(&area_text(area, |part| part, false));
+            }
+            Dialect::OpenFormula => {
+                self.out.push('[');
+                self.out.push_str(&open_formula_area(reference));
+                self.out.push(']');
+            }
+        }
+    }
+}
+
+fn area_text(area: Area, wrap: impl Fn(String) -> String, dotted: bool) -> String {
+    let dot = if dotted { "." } else { "" };
+    match area {
+        Area::Cell(first) => wrap(cell(first)),
+        Area::Range(first, last) => format!("{}:{dot}{}", wrap(cell(first)), cell(last)),
+        Area::Columns(first, last) => format!("{}:{dot}{}", wrap(column(first)), column(last)),
+        Area::Rows(first, last) => format!("{}:{dot}{}", wrap(row(first)), row(last)),
+    }
+}
+
+/// The inside of the brackets of a reference in ODS.
+fn open_formula_area(reference: &Reference) -> String {
+    let prefix = |sheet: &str| format!("${}.", quoted(sheet));
+    let Some(Sheets { first, last }) = &reference.sheets else {
+        return area_text(reference.area, |part| format!(".{part}"), true);
+    };
+    match (last, reference.area) {
+        (None, area) => area_text(area, |part| format!("{}{part}", prefix(first)), true),
+        (Some(last), Area::Cell(only)) => {
+            format!(
+                "{}{}:{}{}",
+                prefix(first),
+                cell(only),
+                prefix(last),
+                cell(only)
+            )
+        }
+        (Some(last), Area::Range(from, to)) => {
+            format!(
+                "{}{}:{}{}",
+                prefix(first),
+                cell(from),
+                prefix(last),
+                cell(to)
+            )
+        }
+        (Some(last), Area::Columns(from, to)) => {
+            format!(
+                "{}{}:{}{}",
+                prefix(first),
+                column(from),
+                prefix(last),
+                column(to)
+            )
+        }
+        (Some(last), Area::Rows(from, to)) => {
+            format!("{}{}:{}{}", prefix(first), row(from), prefix(last), row(to))
+        }
+    }
+}

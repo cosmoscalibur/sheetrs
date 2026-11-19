@@ -7,6 +7,7 @@
 mod number;
 mod text;
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io::{Seek, Write};
@@ -69,7 +70,7 @@ pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(),
     let mut archive = ZipWriter::new(destination);
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
     let mut strings = StringTable::default();
-    let grammar = workbook.formula_grammar();
+    let translator = Translator::new(workbook);
     if let Some(package) = package {
         // The content types come first, where readers look for them.
         let mut parts: Vec<_> = package.parts.iter().collect();
@@ -93,7 +94,7 @@ pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(),
             write_sheet(
                 &mut archive,
                 sheet,
-                grammar,
+                &translator,
                 &mut strings,
                 Some((opaque, inline)),
             )?;
@@ -125,7 +126,7 @@ pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(),
         part(&mut archive, options, "xl/styles.xml", STYLES)?;
         for (index, sheet) in workbook.sheets().enumerate() {
             archive.start_file(format!("xl/worksheets/sheet{}.xml", index + 1), options)?;
-            write_sheet(&mut archive, sheet, grammar, &mut strings, None)?;
+            write_sheet(&mut archive, sheet, &translator, &mut strings, None)?;
         }
         part(
             &mut archive,
@@ -423,14 +424,55 @@ fn shared_groups(sheet: SheetView<'_>) -> SharedGroups {
 /// inline because the package has no shared strings.
 type Framing<'a> = Option<(&'a SheetOpaque, bool)>;
 
+/// Writes the formulas of a workbook in the grammar of XLSX, whichever grammar they are in.
+struct Translator {
+    from: FormulaGrammar,
+    /// The names the workbook defines, which stand in the place of a reference with their spelling.
+    names: Vec<String>,
+}
+
+impl Translator {
+    fn new(workbook: &Workbook) -> Self {
+        Self {
+            from: workbook.formula_grammar(),
+            names: workbook
+                .names()
+                .iter()
+                .map(|name| name.name.clone())
+                .collect(),
+        }
+    }
+
+    fn text<'a>(&self, text: &'a str) -> Result<Cow<'a, str>, Error> {
+        let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
+        let context = sheetrs_formula::Context { names: &names };
+        match self.from {
+            FormulaGrammar::Ooxml => Ok(Cow::Borrowed(text)),
+            FormulaGrammar::OpenFormula => sheetrs_formula::translate(
+                text,
+                sheetrs_formula::Dialect::OpenFormula,
+                sheetrs_formula::Dialect::Ooxml,
+                context,
+            )
+            .map(Cow::Owned)
+            .map_err(|_| {
+                Error::Unsupported("a formula is in a grammar that is not read".to_owned())
+            }),
+            FormulaGrammar::Native => Err(Error::Unsupported(
+                "a formula is not in the grammar of XLSX".to_owned(),
+            )),
+        }
+    }
+}
+
 /// What writing the cells of one sheet needs to know about it.
 struct CellContext<'a> {
+    translator: &'a Translator,
     sheet: SheetView<'a>,
     shared: SharedGroups,
     /// The cells inside an array formula that hold the text it filled them with: the formula
     /// of the array covers them, so they are written without one.
     array_members: HashSet<CellPos>,
-    grammar: FormulaGrammar,
     inline: bool,
 }
 
@@ -438,7 +480,7 @@ struct CellContext<'a> {
 fn write_sheet<W: Write>(
     destination: &mut W,
     sheet: SheetView<'_>,
-    grammar: FormulaGrammar,
+    translator: &Translator,
     strings: &mut StringTable,
     framing: Framing<'_>,
 ) -> Result<(), Error> {
@@ -450,7 +492,7 @@ fn write_sheet<W: Write>(
             SharedGroups::default()
         },
         array_members: sheet.array_members(),
-        grammar,
+        translator,
         inline: framing.is_some_and(|(_, inline)| inline),
     };
     let mut out = sheet_head(sheet, framing);
@@ -637,12 +679,7 @@ fn write_cell(
     };
     let _ = write!(out, r#"<c r="{}"{style_attribute}{kind}>"#, address(pos));
     if let Some(formula) = &formula {
-        if context.grammar != FormulaGrammar::Ooxml {
-            return Err(Error::Unsupported(
-                "a formula is not in the grammar of XLSX".to_owned(),
-            ));
-        }
-        write_formula(out, context.sheet, pos, formula, &context.shared);
+        write_formula(out, context, pos, formula)?;
     }
     match &cell.value {
         ValueRef::Empty => {}
@@ -690,11 +727,11 @@ fn error_text(kind: &ErrorKind) -> &str {
 
 fn write_formula(
     out: &mut String,
-    sheet: SheetView<'_>,
+    context: &CellContext<'_>,
     pos: CellPos,
     formula: &FormulaRef<'_>,
-    extents: &SharedGroups,
-) {
+) -> Result<(), Error> {
+    let (sheet, extents) = (context.sheet, &context.shared);
     match formula {
         FormulaRef::Shared { index } => {
             let _ = write!(out, r#"<f t="shared" si="{index}"/>"#);
@@ -726,10 +763,11 @@ fn write_formula(
             } else {
                 out.push_str("<f>");
             }
-            push_text(out, text);
+            push_text(out, &context.translator.text(text)?);
             out.push_str("</f>");
         }
     }
+    Ok(())
 }
 
 #[cfg(test)]

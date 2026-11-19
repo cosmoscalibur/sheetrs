@@ -3,6 +3,7 @@
 //! A workbook is written as `LibreOffice` writes it: every table with its cells in row order,
 //! repeated rows and cells for the gaps, and the names of the workbook after the tables.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io::{Cursor, Seek, Write};
@@ -22,6 +23,80 @@ const MIME_TYPE: &str = "application/vnd.oasis.opendocument.spreadsheet";
 const FLUSH_BYTES: usize = 1 << 16;
 /// The name of the style that hides a table.
 const HIDDEN_STYLE: &str = "ta_hidden";
+
+/// Writes the formulas of a workbook in the grammar of ODS, whichever grammar they are in.
+struct Translator {
+    from: FormulaGrammar,
+    names: Vec<String>,
+}
+
+impl Translator {
+    fn new(workbook: &Workbook) -> Self {
+        Self {
+            from: workbook.formula_grammar(),
+            names: workbook
+                .names()
+                .iter()
+                .map(|name| name.name.clone())
+                .collect(),
+        }
+    }
+
+    fn context<'a>(names: &'a [&'a str]) -> sheetrs_formula::Context<'a> {
+        sheetrs_formula::Context { names }
+    }
+
+    fn text<'a>(&self, text: &'a str) -> Result<Cow<'a, str>, Error> {
+        let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
+        match self.from {
+            FormulaGrammar::OpenFormula => Ok(Cow::Borrowed(text)),
+            FormulaGrammar::Ooxml => sheetrs_formula::translate(
+                text,
+                sheetrs_formula::Dialect::Ooxml,
+                sheetrs_formula::Dialect::OpenFormula,
+                Self::context(&names),
+            )
+            .map(Cow::Owned)
+            .map_err(|_| Error::Unsupported("a formula cannot be read".to_owned())),
+            FormulaGrammar::Native => Err(Error::Unsupported(
+                "a formula is not in the grammar of ODS".to_owned(),
+            )),
+        }
+    }
+
+    /// The formula of the cell at `at`, which holds the formula of the group whose first cell is
+    /// `anchor`, with the text `anchor_text`.
+    fn shared(
+        &self,
+        anchor_text: &str,
+        anchor: CellPos,
+        at: CellPos,
+    ) -> Result<Cow<'static, str>, Error> {
+        let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
+        match self.from {
+            FormulaGrammar::Ooxml => {
+                let expression = sheetrs_formula::parse(
+                    anchor_text,
+                    sheetrs_formula::Dialect::Ooxml,
+                    Self::context(&names),
+                )
+                .map_err(|_| Error::Unsupported("a formula cannot be read".to_owned()))?;
+                let moved = sheetrs_formula::shift(
+                    &expression,
+                    i64::from(at.row) - i64::from(anchor.row),
+                    i64::from(at.col) - i64::from(anchor.col),
+                );
+                Ok(Cow::Owned(format!(
+                    "of:={}",
+                    sheetrs_formula::print(&moved, sheetrs_formula::Dialect::OpenFormula)
+                )))
+            }
+            _ => Err(Error::Unsupported(
+                "a group of formulas is not in the grammar of ODS".to_owned(),
+            )),
+        }
+    }
+}
 
 /// Writes `workbook` to `destination` as an ODS package.
 ///
@@ -81,6 +156,7 @@ fn manifest() -> String {
 }
 
 fn write_content<W: Write>(destination: &mut W, workbook: &Workbook) -> Result<(), Error> {
+    let translator = Translator::new(workbook);
     let mut out = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?><office:document-content {NAMESPACES} office:version="1.3">"#
     );
@@ -99,7 +175,7 @@ fn write_content<W: Write>(destination: &mut W, workbook: &Workbook) -> Result<(
             let _ = write!(out, r#" table:style-name="{HIDDEN_STYLE}""#);
         }
         out.push('>');
-        write_rows(destination, &mut out, sheet, workbook.formula_grammar())?;
+        write_rows(destination, &mut out, sheet, &translator)?;
         out.push_str(&names(workbook.names(), Some(index), workbook));
         out.push_str("</table:table>");
     }
@@ -147,7 +223,7 @@ fn write_rows<W: Write>(
     destination: &mut W,
     out: &mut String,
     sheet: SheetView<'_>,
-    grammar: FormulaGrammar,
+    translator: &Translator,
 ) -> Result<(), Error> {
     let members = sheet.array_members();
     let areas: HashMap<CellPos, (u32, u32)> = sheet
@@ -184,7 +260,15 @@ fn write_rows<W: Write>(
         }
         next_col = pos.col + 1;
         let matrix = areas.get(&pos).copied();
-        write_cell(out, sheet, &cell, grammar, matrix, members.contains(&pos))?;
+        write_cell(
+            out,
+            sheet,
+            translator,
+            pos,
+            &cell,
+            matrix,
+            members.contains(&pos),
+        )?;
         if out.len() >= FLUSH_BYTES {
             destination.write_all(out.as_bytes())?;
             out.clear();
@@ -199,27 +283,31 @@ fn write_rows<W: Write>(
 fn write_cell(
     out: &mut String,
     sheet: SheetView<'_>,
+    translator: &Translator,
+    pos: CellPos,
     cell: &CellView<'_>,
-    grammar: FormulaGrammar,
     matrix: Option<(u32, u32)>,
     covered: bool,
 ) -> Result<(), Error> {
     let text = match cell.formula {
         None => None,
-        Some(FormulaRef::Text(text)) => Some(text),
-        Some(FormulaRef::Shared { index }) => sheet
-            .shared_anchor(index)
-            .and_then(|anchor| sheet.get(anchor))
-            .and_then(|anchor| match anchor.formula {
-                Some(FormulaRef::Text(text)) => Some(text),
+        Some(FormulaRef::Text(text)) => Some(translator.text(text)?),
+        Some(FormulaRef::Shared { index }) => {
+            let anchor = sheet.shared_anchor(index);
+            let anchor_text =
+                anchor
+                    .and_then(|anchor| sheet.get(anchor))
+                    .and_then(|view| match view.formula {
+                        Some(FormulaRef::Text(text)) => Some(text),
+                        _ => None,
+                    });
+            match (anchor, anchor_text) {
+                (Some(anchor), Some(text)) => Some(translator.shared(text, anchor, pos)?),
                 _ => None,
-            }),
+            }
+        }
     };
-    if text.is_some() && grammar != FormulaGrammar::OpenFormula {
-        return Err(Error::Unsupported(
-            "a formula is not in the grammar of ODS".to_owned(),
-        ));
-    }
+    let text = text.as_deref();
     let value = &cell.value;
     // The formula of a matrix is in its first cell, and the other cells it covers have none.
     let element = if covered {

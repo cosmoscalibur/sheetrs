@@ -11,6 +11,7 @@ authors.workspace = true
 [dependencies]
 sheetrs-core.workspace = true
 sheetrs-io.workspace = true
+sheetrs-formula.workspace = true
 quick-xml.workspace = true
 thiserror.workspace = true
 zip.workspace = true
@@ -18,6 +19,7 @@ zip.workspace = true
 [dev-dependencies]
 dhat.workspace = true
 sheetrs-testkit.workspace = true
+sheetrs-ods = { path = "../sheetrs-ods" }
 
 [lints]
 workspace = true

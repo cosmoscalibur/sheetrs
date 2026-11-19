@@ -1,0 +1,19 @@
+[package]
+name = "sheetrs-formula"
+description = "Parser, tree and printer of spreadsheet formulas"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+sheetrs-core.workspace = true
+sheetrs-io.workspace = true
+
+[dev-dependencies]
+sheetrs-testkit.workspace = true
+
+[lints]
+workspace = true

@@ -593,6 +593,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "sheetrs-formula"
+version = "0.5.0"
+dependencies = [
+ "sheetrs-core",
+ "sheetrs-io",
+ "sheetrs-testkit",
+]
+
+[[package]]
 name = "sheetrs-io"
 version = "0.5.0"
 dependencies = [
@@ -605,6 +614,7 @@ version = "0.5.0"
 dependencies = [
  "quick-xml",
  "sheetrs-core",
+ "sheetrs-formula",
  "sheetrs-io",
  "sheetrs-testkit",
  "thiserror",
@@ -629,7 +639,9 @@ dependencies = [
  "dhat",
  "quick-xml",
  "sheetrs-core",
+ "sheetrs-formula",
  "sheetrs-io",
+ "sheetrs-ods",
  "sheetrs-testkit",
  "thiserror",
  "zip",
