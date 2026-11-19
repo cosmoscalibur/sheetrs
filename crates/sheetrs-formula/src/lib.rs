@@ -3,6 +3,7 @@
 pub mod ast;
 pub mod catalog;
 mod dates;
+mod deps;
 mod eval;
 mod functions;
 mod numbers;
@@ -12,7 +13,8 @@ use print::print_native;
 mod resolve;
 mod shift;
 
-pub use eval::{Compiled, Site, compile, evaluate};
+pub use deps::{Defined, precedents};
+pub use eval::{Array, Compiled, Resolver, Site, compile, evaluate};
 pub use parse::{Context, Error, parse, parse_at};
 pub use print::{Dialect, print, print_at, sheet_name};
 pub use resolve::{Resolved, find_name, resolve};

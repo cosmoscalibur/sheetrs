@@ -1,0 +1,249 @@
+//! A recalculation calculates what it has to, in the order it has to.
+
+use std::error::Error as StdError;
+
+use sheetrs_calc::{Options, recalculate};
+use sheetrs_core::{Cell, CellPos, ErrorKind, Formula, Value, ValueRef, Workbook};
+
+const OPTIONS: Options = Options { now: 46_000.5 };
+
+fn put(
+    sheet: &mut sheetrs_core::SheetBuilder<'_>,
+    row: u32,
+    col: u32,
+    value: Value,
+    formula: Option<&str>,
+    stale: bool,
+) -> Result<(), Box<dyn StdError>> {
+    sheet.set(
+        CellPos { row, col },
+        &Cell {
+            value,
+            formula: formula.map(|text| Formula::Text(text.to_owned())),
+            stale,
+        },
+    )?;
+    Ok(())
+}
+
+fn value_of(workbook: &Workbook, row: u32, col: u32) -> Result<Value, Box<dyn StdError>> {
+    let sheet = workbook.sheets().next().ok_or("no sheet")?;
+    let cell = sheet.get(CellPos { row, col }).ok_or("no cell")?;
+    Ok(match cell.value {
+        ValueRef::Empty => Value::Empty,
+        ValueRef::Number(n) => Value::Number(n),
+        ValueRef::Bool(b) => Value::Bool(b),
+        ValueRef::Text(t) => Value::Text(t.into()),
+        ValueRef::Error(kind) => Value::Error(kind),
+    })
+}
+
+#[test]
+fn stale_cells_and_those_that_read_them_are_calculated_and_the_rest_keep_their_value()
+-> Result<(), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    put(&mut sheet, 0, 0, Value::Number(1.0), None, false)?;
+    // `B1` is stale, `C1` reads it and `D1` reads `C1`, in the reverse order of the columns.
+    put(&mut sheet, 0, 1, Value::Number(-1.0), Some("A1+1"), true)?;
+    put(&mut sheet, 0, 2, Value::Number(-2.0), Some("B1*2"), false)?;
+    put(&mut sheet, 0, 3, Value::Number(-3.0), Some("C1+100"), false)?;
+    // `E1` reads only the constant, and is trusted.
+    put(&mut sheet, 0, 4, Value::Number(-4.0), Some("A1+10"), false)?;
+    sheet.finish();
+    let report = recalculate(&mut workbook, OPTIONS)?;
+    assert_eq!(value_of(&workbook, 0, 1)?, Value::Number(2.0));
+    assert_eq!(value_of(&workbook, 0, 2)?, Value::Number(4.0));
+    assert_eq!(value_of(&workbook, 0, 3)?, Value::Number(104.0));
+    assert_eq!(value_of(&workbook, 0, 4)?, Value::Number(-4.0));
+    assert_eq!(
+        (report.formulas, report.stale, report.calculated),
+        (4, 1, 3)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_range_is_read_after_every_formula_in_it() -> Result<(), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    // `A1` reads the range under it, whose cells are calculated in the order of the rows.
+    put(&mut sheet, 0, 0, Value::Empty, Some("SUM(A2:A4)"), true)?;
+    put(&mut sheet, 1, 0, Value::Empty, Some("A3+1"), true)?;
+    put(&mut sheet, 2, 0, Value::Empty, Some("A4+1"), true)?;
+    put(&mut sheet, 3, 0, Value::Empty, Some("1"), true)?;
+    sheet.finish();
+    recalculate(&mut workbook, OPTIONS)?;
+    assert_eq!(value_of(&workbook, 0, 0)?, Value::Number(6.0));
+    Ok(())
+}
+
+#[test]
+fn formulas_that_read_themselves_are_a_circular_reference() -> Result<(), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    put(&mut sheet, 0, 0, Value::Empty, Some("B1+1"), true)?;
+    put(&mut sheet, 0, 1, Value::Empty, Some("A1+1"), true)?;
+    put(&mut sheet, 0, 2, Value::Empty, Some("C1+1"), true)?;
+    put(&mut sheet, 0, 3, Value::Empty, Some("A1+1"), true)?;
+    put(&mut sheet, 0, 4, Value::Empty, Some("1+1"), true)?;
+    sheet.finish();
+    let report = recalculate(&mut workbook, OPTIONS)?;
+    let circular = Value::Error(ErrorKind::Other("Err:522".into()));
+    for col in 0..3 {
+        assert_eq!(value_of(&workbook, 0, col)?, circular);
+    }
+    // What reads a circular reference is the error, and what does not is a number.
+    assert_eq!(value_of(&workbook, 0, 3)?, circular);
+    assert_eq!(value_of(&workbook, 0, 4)?, Value::Number(2.0));
+    assert_eq!(report.circular, 3);
+    Ok(())
+}
+
+#[test]
+fn a_formula_whose_text_is_not_read_keeps_its_value() -> Result<(), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    put(&mut sheet, 0, 0, Value::Number(5.0), Some("1+"), true)?;
+    sheet.finish();
+    let report = recalculate(&mut workbook, OPTIONS)?;
+    assert_eq!(value_of(&workbook, 0, 0)?, Value::Number(5.0));
+    assert_eq!(report.unread, 1);
+    Ok(())
+}
+
+#[test]
+fn a_long_chain_of_formulas_is_calculated() -> Result<(), Box<dyn StdError>> {
+    let rows: u32 = 100_000;
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    put(&mut sheet, 0, 0, Value::Number(1.0), None, false)?;
+    for row in 1..rows {
+        put(
+            &mut sheet,
+            row,
+            0,
+            Value::Empty,
+            Some(&format!("A{row}+1")),
+            true,
+        )?;
+    }
+    sheet.finish();
+    recalculate(&mut workbook, OPTIONS)?;
+    assert_eq!(
+        value_of(&workbook, rows - 1, 0)?,
+        Value::Number(f64::from(rows))
+    );
+    Ok(())
+}
+
+#[test]
+fn a_branch_that_would_read_itself_and_is_not_taken_is_not_circular()
+-> Result<(), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    put(&mut sheet, 0, 0, Value::Empty, Some("IF(1,5,B1)"), true)?;
+    put(&mut sheet, 0, 1, Value::Empty, Some("A1+1"), true)?;
+    sheet.finish();
+    let report = recalculate(&mut workbook, OPTIONS)?;
+    assert_eq!(value_of(&workbook, 0, 0)?, Value::Number(5.0));
+    assert_eq!(value_of(&workbook, 0, 1)?, Value::Number(6.0));
+    assert_eq!(report.circular, 0);
+    Ok(())
+}
+
+#[test]
+fn formulas_that_read_each_other_are_calculated_again_when_one_is_stale()
+-> Result<(), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    put(
+        &mut sheet,
+        0,
+        0,
+        Value::Number(-1.0),
+        Some("IF(1,7,B1)"),
+        false,
+    )?;
+    put(&mut sheet, 0, 1, Value::Number(-1.0), Some("A1+1"), true)?;
+    sheet.finish();
+    recalculate(&mut workbook, OPTIONS)?;
+    assert_eq!(value_of(&workbook, 0, 0)?, Value::Number(7.0));
+    assert_eq!(value_of(&workbook, 0, 1)?, Value::Number(8.0));
+    Ok(())
+}
+
+#[test]
+fn a_formula_that_reads_a_name_reads_what_the_name_stands_for() -> Result<(), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    workbook.define_name(sheetrs_core::NamedExpression {
+        name: "Base".to_owned(),
+        scope: None,
+        expression: "S1!$A$2".to_owned(),
+        hidden: false,
+    });
+    let mut sheet = workbook.sheet_builder("S1");
+    put(&mut sheet, 0, 0, Value::Number(-1.0), Some("Base*2"), false)?;
+    put(&mut sheet, 1, 0, Value::Number(-1.0), Some("3+4"), true)?;
+    sheet.finish();
+    recalculate(&mut workbook, OPTIONS)?;
+    assert_eq!(value_of(&workbook, 0, 0)?, Value::Number(14.0));
+    Ok(())
+}
+
+#[test]
+fn a_range_of_sheets_is_read_after_the_formulas_in_it() -> Result<(), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut first = workbook.sheet_builder("S1");
+    put(
+        &mut first,
+        0,
+        0,
+        Value::Number(-1.0),
+        Some("SUM(S1:S2!A2)"),
+        false,
+    )?;
+    put(&mut first, 1, 0, Value::Number(1.0), None, false)?;
+    first.finish();
+    let mut second = workbook.sheet_builder("S2");
+    put(&mut second, 1, 0, Value::Number(-1.0), Some("10+10"), true)?;
+    second.finish();
+    recalculate(&mut workbook, OPTIONS)?;
+    assert_eq!(value_of(&workbook, 0, 0)?, Value::Number(21.0));
+    Ok(())
+}
+
+#[test]
+fn an_array_formula_gives_each_of_its_cells_an_item() -> Result<(), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    for (row, number) in [1.0, 2.0, 3.0].into_iter().enumerate() {
+        put(
+            &mut sheet,
+            u32::try_from(row)?,
+            0,
+            Value::Number(number),
+            None,
+            false,
+        )?;
+    }
+    sheet.fill_array(
+        CellPos { row: 0, col: 2 },
+        CellPos { row: 3, col: 2 },
+        "A1:A3*2",
+    )?;
+    sheet.fill_array(CellPos { row: 0, col: 4 }, CellPos { row: 1, col: 4 }, "7")?;
+    sheet.finish();
+    recalculate(&mut workbook, OPTIONS)?;
+    for (row, expected) in [
+        (0, Value::Number(2.0)),
+        (1, Value::Number(4.0)),
+        (2, Value::Number(6.0)),
+    ] {
+        assert_eq!(value_of(&workbook, row, 2)?, expected);
+    }
+    // A result smaller than the array leaves `#N/A`, and a single value is in every cell.
+    assert_eq!(value_of(&workbook, 3, 2)?, Value::Error(ErrorKind::Na));
+    assert_eq!(value_of(&workbook, 1, 4)?, Value::Number(7.0));
+    Ok(())
+}

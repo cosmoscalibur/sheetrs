@@ -308,12 +308,26 @@ fn as_ref(value: &Value) -> ValueRef<'_> {
 /// Hands the cells of `area` that hold something to `visit`, column by column.
 fn each_cell(site: &Site<'_>, area: Resolved, visit: &mut impl FnMut(Item<'_>)) {
     let count = area.sheets.1 - area.sheets.0 + 1;
-    for view in site.workbook.sheets().skip(area.sheets.0).take(count) {
-        for (pos, cell) in view.cells_by_column() {
-            if (area.rows.0..=area.rows.1).contains(&pos.row)
-                && (area.columns.0..=area.columns.1).contains(&pos.col)
-            {
-                visit(Item::Cell(cell.value));
+    for (offset, view) in site
+        .workbook
+        .sheets()
+        .skip(area.sheets.0)
+        .take(count)
+        .enumerate()
+    {
+        let sheet = area.sheets.0 + offset;
+        let first = sheetrs_core::CellPos {
+            row: area.rows.0,
+            col: area.columns.0,
+        };
+        let last = sheetrs_core::CellPos {
+            row: area.rows.1,
+            col: area.columns.1,
+        };
+        for (pos, cell) in view.cells_in(first, last) {
+            match site.resolved(sheet, pos, &cell) {
+                Some(value) => visit(Item::Cell(as_ref(&value))),
+                None => visit(Item::Cell(cell.value)),
             }
         }
     }
@@ -1545,16 +1559,23 @@ fn area_source(site: &Site<'_>, area: Resolved) -> Source {
     let mut cells = Vec::new();
     for sheet in area.sheets.0..=area.sheets.1 {
         if let Some(view) = site.workbook.sheets().nth(sheet) {
-            for (pos, cell) in view.cells_by_column() {
-                if (area.rows.0..=area.rows.1).contains(&pos.row)
-                    && (area.columns.0..=area.columns.1).contains(&pos.col)
-                {
-                    cells.push((
-                        usize::try_from(pos.row - area.rows.0).unwrap_or(usize::MAX),
-                        usize::try_from(pos.col - area.columns.0).unwrap_or(usize::MAX),
-                        crate::eval::owned(cell.value),
-                    ));
-                }
+            let first = sheetrs_core::CellPos {
+                row: area.rows.0,
+                col: area.columns.0,
+            };
+            let last = sheetrs_core::CellPos {
+                row: area.rows.1,
+                col: area.columns.1,
+            };
+            for (pos, cell) in view.cells_in(first, last) {
+                let value = site
+                    .resolved(sheet, pos, &cell)
+                    .unwrap_or_else(|| crate::eval::owned(cell.value));
+                cells.push((
+                    usize::try_from(pos.row - area.rows.0).unwrap_or(usize::MAX),
+                    usize::try_from(pos.col - area.columns.0).unwrap_or(usize::MAX),
+                    value,
+                ));
             }
         }
     }

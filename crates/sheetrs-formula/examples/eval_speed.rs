@@ -33,6 +33,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         sheet: 0,
         cell: CellPos { row: 5, col: 3 },
         now: 46_000.5,
+        resolver: None,
     };
     let compiled = compile(&expression, &["S1"], 0);
     let started = Instant::now();

@@ -94,6 +94,7 @@ fn names_that_refer_to_themselves_are_a_cycle_and_long_chains_are_not()
         sheet: 0,
         cell: CellPos { row: 0, col: 0 },
         now: common::NOW,
+        resolver: None,
     };
     let value = |text: &str| -> Result<Value, Box<dyn StdError>> {
         Ok(evaluate(

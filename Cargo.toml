@@ -11,6 +11,7 @@ repository = "https://github.com/cosmoscalibur/sheetrs"
 authors = ["Edward Villegas-Pulgarin"]
 
 [workspace.dependencies]
+sheetrs-calc = { path = "crates/sheetrs-calc" }
 sheetrs-core = { path = "crates/sheetrs-core" }
 sheetrs-formula = { path = "crates/sheetrs-formula" }
 sheetrs-io = { path = "crates/sheetrs-io" }

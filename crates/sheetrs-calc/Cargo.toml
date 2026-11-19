@@ -1,0 +1,20 @@
+[package]
+name = "sheetrs-calc"
+description = "Recalculation of the formulas of a workbook"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+sheetrs-core.workspace = true
+sheetrs-formula.workspace = true
+
+[dev-dependencies]
+sheetrs-testkit.workspace = true
+sheetrs-xlsx = { path = "../sheetrs-xlsx" }
+
+[lints]
+workspace = true

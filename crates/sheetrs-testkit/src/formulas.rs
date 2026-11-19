@@ -13,6 +13,8 @@ use std::io::{Cursor, Read as _, Write as _};
 use zip::write::{SimpleFileOptions, ZipWriter};
 use zip::{CompressionMethod, ZipArchive};
 
+use sheetrs_core::{Cell, CellPos, DateSystem, NamedExpression, Value, Workbook};
+
 use crate::case::{Case, CellValue, Format, Op, Read, SheetSpec};
 use crate::oracle;
 
@@ -574,4 +576,115 @@ pub fn name_table(observations: &[NameObservation]) -> String {
         );
     }
     text
+}
+
+/// The value that a line of a table of the oracle stands for.
+pub fn observed_value(observed: &str) -> Value {
+    match observed.split_once(':') {
+        Some(("n", text)) => text.parse().map_or(Value::Empty, Value::Number),
+        Some(("s", text)) => Value::Text(text.replace("\\n", "\n").into()),
+        Some(("e", rest)) => Value::Error(sheetrs_core::ErrorKind::from_text(
+            rest.split_once(':').map_or(rest, |(_, text)| text),
+        )),
+        _ => Value::Empty,
+    }
+}
+
+/// The workbook the oracle calculates in, as a model: the data of its sheets, its names and
+/// `formulas` (input and observation) in column `D`, one in each row. The formulas hold the value
+/// the oracle observed for them when `calculated` is set; otherwise they are flagged stale and
+/// hold a text that no formula gives.
+///
+/// # Errors
+///
+/// When a cell does not fit the model.
+pub fn fixture(
+    formulas: &[(&str, &str)],
+    system: DateSystem,
+    calculated: bool,
+) -> Result<Workbook, Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    workbook.set_date_system(system);
+    let mut sheet = workbook.sheet_builder("S1");
+    for row in 0..3_u32 {
+        for (column, base) in [(0_u32, 1.0), (1, 4.0)] {
+            sheet.set(
+                CellPos { row, col: column },
+                &Cell {
+                    value: Value::Number(base + f64::from(row)),
+                    formula: None,
+                    stale: false,
+                },
+            )?;
+        }
+    }
+    // The data of the workbook of the oracle beyond `A1:B3`.
+    for (row, cells) in DATA.iter().enumerate() {
+        for (letter, cell) in *cells {
+            let (kind, content) = cell.split_once(':').unwrap_or_default();
+            let value = match kind {
+                "s" => Value::Text(content.into()),
+                "e" => Value::Error(sheetrs_core::ErrorKind::from_text(content)),
+                "b" => Value::Bool(content == "1"),
+                _ => Value::Number(content.parse()?),
+            };
+            let column = u32::from(letter.as_bytes()[0] - b'A');
+            sheet.set(
+                CellPos {
+                    row: u32::try_from(row)?,
+                    col: column,
+                },
+                &Cell {
+                    value,
+                    formula: None,
+                    stale: false,
+                },
+            )?;
+        }
+    }
+    // The formulas of the table are in column `D`, one in each row, with the value the oracle
+    // calculated for them.
+    for (row, (input, observed)) in formulas.iter().enumerate() {
+        sheet.set(
+            CellPos {
+                row: u32::try_from(row)?,
+                col: 3,
+            },
+            &Cell {
+                value: if calculated {
+                    observed_value(observed)
+                } else {
+                    Value::Text("not calculated".into())
+                },
+                formula: Some(sheetrs_core::Formula::Text((*input).to_owned())),
+                stale: !calculated,
+            },
+        )?;
+    }
+    sheet.finish();
+    let mut second = workbook.sheet_builder("Hoja 2");
+    for (column, number) in [(0, 7.0), (1, 8.0)] {
+        second.set(
+            CellPos {
+                row: 0,
+                col: column,
+            },
+            &Cell {
+                value: Value::Number(number),
+                formula: None,
+                stale: false,
+            },
+        )?;
+    }
+    second.finish();
+    for name in EXTRA_SHEETS {
+        workbook.sheet_builder(*name).finish();
+    }
+    workbook.define_name(NamedExpression {
+        name: "N1".to_owned(),
+        scope: None,
+        expression: "S1!$B$3".to_owned(),
+        hidden: false,
+    });
+    Ok(workbook)
 }

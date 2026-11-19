@@ -9,6 +9,7 @@ the printer and the evaluator are checked against, with or without the oracle.
 | Page | Covers |
 | --- | --- |
 | [text](text.md) | How a formula is read and written in XLSX and in ODS |
+| [recalculation](recalculation.md) | What is calculated again in a workbook, and in what order |
 | [values](values.md) | What a formula calculates: coercions, comparisons, rounding and errors |
 
 The functions to calculate are chosen by their use in the private workbooks, counted with

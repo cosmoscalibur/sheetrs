@@ -1,0 +1,534 @@
+//! The formulas of a workbook, the cells they read, and the calculation of those that are due.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+use sheetrs_core::{CellPos, FormulaRef, SheetView, Value, Workbook};
+use sheetrs_formula::ast::Expr;
+use sheetrs_formula::{
+    Context, Defined, Resolved, Resolver, Site, compile, parse, precedents, shift,
+};
+
+use crate::{Error, Options, circular, dialect};
+
+/// What a recalculation did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Report {
+    /// The formulas of the workbook; an array formula counts once.
+    pub formulas: usize,
+    /// The formulas that were flagged stale.
+    pub stale: usize,
+    /// The formulas that were calculated again: the stale ones and those that depend on them.
+    pub calculated: usize,
+    /// The formulas that read themselves, directly or through others.
+    pub circular: usize,
+    /// The formulas whose text is not read, which keep their value.
+    pub unread: usize,
+}
+
+/// A formula, which is in one cell or in the cells of an array.
+struct Entry {
+    sheet: usize,
+    pos: CellPos,
+    /// The first and last cell of the array that the formula fills.
+    extent: Option<(CellPos, CellPos)>,
+    stale: bool,
+    /// Where its precedents are among the rectangles of the graph.
+    precedents: (usize, usize),
+}
+
+pub(crate) struct Graph {
+    entries: Vec<Entry>,
+    areas: Vec<Resolved>,
+    /// The cells that hold a formula, as their keys and the formula they hold, in order.
+    index: Vec<(u64, u32)>,
+    unread: usize,
+}
+
+/// The place of a cell as a number that orders by sheet, column and row.
+fn key(sheet: usize, col: u32, row: u32) -> u64 {
+    (u64::try_from(sheet).unwrap_or(u64::MAX) << 40) | (u64::from(col) << 20) | u64::from(row)
+}
+
+/// Reads the text of the formulas of a workbook.
+struct Reader<'a> {
+    dialect: sheetrs_formula::Dialect,
+    names: &'a [&'a str],
+    /// The formulas that the cells of a shared group take, before they are shifted, by group.
+    groups: HashMap<(usize, u32), Option<Expr>>,
+}
+
+impl<'a> Reader<'a> {
+    fn new(dialect: sheetrs_formula::Dialect, names: &'a [&'a str]) -> Self {
+        Self {
+            dialect,
+            names,
+            groups: HashMap::new(),
+        }
+    }
+
+    fn read(
+        &mut self,
+        view: &SheetView<'_>,
+        sheet: usize,
+        pos: CellPos,
+        formula: FormulaRef<'_>,
+    ) -> Option<Expr> {
+        let context = Context { names: self.names };
+        match formula {
+            FormulaRef::Text(text) => parse(text, self.dialect, context).ok(),
+            FormulaRef::Shared { index } => {
+                let anchor = view.shared_anchor(index)?;
+                let base = self.groups.entry((sheet, index)).or_insert_with(|| {
+                    let FormulaRef::Text(text) = view.get(anchor)?.formula? else {
+                        return None;
+                    };
+                    parse(text, self.dialect, context).ok()
+                });
+                Some(shift(
+                    base.as_ref()?,
+                    i64::from(pos.row) - i64::from(anchor.row),
+                    i64::from(pos.col) - i64::from(anchor.col),
+                ))
+            }
+        }
+    }
+}
+
+impl Graph {
+    pub(crate) fn of(workbook: &Workbook) -> Self {
+        let sheets: Vec<&str> = workbook.sheets().map(|view| view.name()).collect();
+        let owned: Vec<&str> = workbook
+            .names()
+            .iter()
+            .map(|name| name.name.as_str())
+            .collect();
+        let mut reader = Reader::new(dialect(workbook), &owned);
+        let defined: Vec<Defined> = workbook
+            .names()
+            .iter()
+            .filter_map(|name| {
+                Some(Defined {
+                    name: name.name.clone(),
+                    scope: name.scope,
+                    expression: parse(
+                        &name.expression,
+                        reader.dialect,
+                        Context {
+                            names: reader.names,
+                        },
+                    )
+                    .ok()?,
+                })
+            })
+            .collect();
+        let mut graph = Self {
+            entries: Vec::new(),
+            areas: Vec::new(),
+            index: Vec::new(),
+            unread: 0,
+        };
+        for (sheet, view) in workbook.sheets().enumerate() {
+            graph.add_sheet(&view, sheet, &sheets, &defined, &mut reader);
+        }
+        graph.index.sort_unstable();
+        graph
+    }
+
+    fn add_sheet(
+        &mut self,
+        view: &SheetView<'_>,
+        sheet: usize,
+        sheets: &[&str],
+        defined: &[Defined],
+        reader: &mut Reader<'_>,
+    ) {
+        let members = view.array_members();
+        let mut anchors: HashMap<CellPos, usize> = HashMap::new();
+        let areas = view.array_areas();
+        for (pos, cell) in view.cells_by_column() {
+            let Some(formula) = cell.formula else {
+                continue;
+            };
+            if members.contains(&pos) {
+                continue;
+            }
+            let id = self.entries.len();
+            let extent = areas.iter().copied().find(|(first, _)| *first == pos);
+            let start = self.areas.len();
+            match reader.read(view, sheet, pos, formula) {
+                Some(expression) => {
+                    self.areas
+                        .extend(precedents(&expression, sheets, sheet, defined));
+                }
+                None => self.unread += 1,
+            }
+            self.entries.push(Entry {
+                sheet,
+                pos,
+                extent,
+                stale: cell.stale,
+                precedents: (start, self.areas.len()),
+            });
+            let id32 = u32::try_from(id).unwrap_or(u32::MAX);
+            self.index.push((key(sheet, pos.col, pos.row), id32));
+            if extent.is_some() {
+                anchors.insert(pos, id);
+            }
+        }
+        for member in members {
+            let Some((first, _)) = areas.iter().find(|(first, last)| {
+                (first.row..=last.row).contains(&member.row)
+                    && (first.col..=last.col).contains(&member.col)
+            }) else {
+                continue;
+            };
+            let Some(id) = anchors.get(first).copied() else {
+                continue;
+            };
+            if view.get(member).is_some_and(|cell| cell.stale) {
+                self.entries[id].stale = true;
+            }
+            let id32 = u32::try_from(id).unwrap_or(u32::MAX);
+            self.index.push((key(sheet, member.col, member.row), id32));
+        }
+    }
+
+    /// The formula that holds the cell at `pos`.
+    fn find(&self, sheet: usize, pos: CellPos) -> Option<usize> {
+        let wanted = key(sheet, pos.col, pos.row);
+        let at = self
+            .index
+            .binary_search_by_key(&wanted, |(found, _)| *found)
+            .ok()?;
+        usize::try_from(self.index[at].1).ok()
+    }
+
+    /// The formulas that hold a cell of the rectangle.
+    fn inside(&self, area: &Resolved) -> impl Iterator<Item = u32> + '_ {
+        let (rows, columns, sheets) = (area.rows, area.columns, area.sheets);
+        (sheets.0..=sheets.1).flat_map(move |sheet| {
+            (columns.0..=columns.1).flat_map(move |col| {
+                let low = key(sheet, col, rows.0);
+                let high = key(sheet, col, rows.1);
+                let start = self.index.partition_point(|(found, _)| *found < low);
+                let end = self.index.partition_point(|(found, _)| *found <= high);
+                self.index[start..end].iter().map(|(_, id)| *id)
+            })
+        })
+    }
+
+    /// The formulas that a formula reads, each once.
+    fn reads(&self, id: usize) -> Vec<usize> {
+        let (start, end) = self.entries[id].precedents;
+        let mut reads: Vec<usize> = self.areas[start..end]
+            .iter()
+            .flat_map(|area| self.inside(area))
+            .filter_map(|read| usize::try_from(read).ok())
+            .collect();
+        reads.sort_unstable();
+        reads.dedup();
+        reads
+    }
+
+    /// The formulas that are due: the stale ones and those that read them, directly or not. A
+    /// group of formulas that read each other is due when any of them is.
+    fn due(&self) -> Vec<bool> {
+        struct Visit {
+            id: usize,
+            reads: Vec<usize>,
+            next: usize,
+            low: usize,
+        }
+        let count = self.entries.len();
+        let unvisited = usize::MAX;
+        let mut number = vec![unvisited; count];
+        let mut done = vec![false; count];
+        let mut due = vec![false; count];
+        let mut counter = 0;
+        let mut open: Vec<usize> = Vec::new();
+        for start in 0..count {
+            if number[start] != unvisited {
+                continue;
+            }
+            number[start] = counter;
+            counter += 1;
+            open.push(start);
+            let mut stack = vec![Visit {
+                id: start,
+                reads: self.reads(start),
+                next: 0,
+                low: number[start],
+            }];
+            while let Some(top) = stack.last_mut() {
+                if let Some(read) = top.reads.get(top.next).copied() {
+                    top.next += 1;
+                    if number[read] == unvisited {
+                        number[read] = counter;
+                        counter += 1;
+                        open.push(read);
+                        stack.push(Visit {
+                            id: read,
+                            reads: self.reads(read),
+                            next: 0,
+                            low: number[read],
+                        });
+                    } else if !done[read] {
+                        top.low = top.low.min(number[read]);
+                    }
+                    continue;
+                }
+                let Some(finished) = stack.pop() else { break };
+                if let Some(parent) = stack.last_mut() {
+                    parent.low = parent.low.min(finished.low);
+                }
+                if finished.low != number[finished.id] {
+                    continue;
+                }
+                // `finished` leads a group of formulas that read each other.
+                let first = open
+                    .iter()
+                    .rposition(|member| *member == finished.id)
+                    .unwrap_or(0);
+                let group: Vec<usize> = open.split_off(first);
+                let is_due = group.iter().any(|member| {
+                    self.entries[*member].stale
+                        || self
+                            .reads(*member)
+                            .iter()
+                            .any(|read| !group.contains(read) && due[*read])
+                });
+                for member in group {
+                    done[member] = true;
+                    due[member] = is_due;
+                }
+            }
+        }
+        due
+    }
+
+    /// Calculates the formulas that are due, each when another reads it or in turn, and puts
+    /// their results in the workbook.
+    pub(crate) fn run(&self, workbook: &mut Workbook, options: Options) -> Result<Report, Error> {
+        let due = self.due();
+        let sheets: Vec<String> = workbook
+            .sheets()
+            .map(|view| view.name().to_owned())
+            .collect();
+        let names: Vec<String> = workbook
+            .names()
+            .iter()
+            .map(|name| name.name.clone())
+            .collect();
+        let sheet_names: Vec<&str> = sheets.iter().map(String::as_str).collect();
+        let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        let source: &Workbook = workbook;
+        // A chain of formulas that read each other is calculated one inside the other.
+        let finished = std::thread::scope(|scope| -> Result<_, Error> {
+            let handle = std::thread::Builder::new()
+                .stack_size(CALCULATION_STACK)
+                .spawn_scoped(scope, || {
+                    let resolution = Resolution {
+                        graph: self,
+                        workbook: source,
+                        sheets: &sheet_names,
+                        options,
+                        due: &due,
+                        reader: RefCell::new(Reader::new(dialect(source), &name_refs)),
+                        states: RefCell::new(vec![State::Waiting; self.entries.len()]),
+                        results: RefCell::new(vec![None; self.entries.len()]),
+                        looped: RefCell::new(vec![false; self.entries.len()]),
+                        stack: RefCell::new(Vec::new()),
+                        too_long: std::cell::Cell::new(false),
+                    };
+                    for (id, is_due) in due.iter().enumerate() {
+                        if *is_due {
+                            resolution.ensure(id);
+                        }
+                    }
+                    (!resolution.too_long.get()).then(|| {
+                        (
+                            resolution.results.into_inner(),
+                            resolution.looped.into_inner(),
+                        )
+                    })
+                })
+                .map_err(Error::Thread)?;
+            match handle.join() {
+                Ok(finished) => Ok(finished),
+                Err(panic) => std::panic::resume_unwind(panic),
+            }
+        })?;
+        let Some((results, looped)) = finished else {
+            return Err(Error::ChainTooLong);
+        };
+        let mut report = Report {
+            formulas: self.entries.len(),
+            stale: self.entries.iter().filter(|entry| entry.stale).count(),
+            calculated: 0,
+            circular: looped.iter().filter(|looped| **looped).count(),
+            unread: self.unread,
+        };
+        for (id, values) in results.into_iter().enumerate() {
+            let Some(values) = values else { continue };
+            report.calculated += 1;
+            let entry = &self.entries[id];
+            for (pos, value) in cells_of(entry).into_iter().zip(values) {
+                workbook.set_result(entry.sheet, pos, &value)?;
+            }
+        }
+        Ok(report)
+    }
+}
+
+/// How much stack the calculation has: a formula that reads another is calculated inside it.
+const CALCULATION_STACK: usize = 2 << 30;
+
+/// The most formulas that read each other in a row that the calculation follows, which fit the
+/// stack with room, and more than the rows of a column.
+const LONGEST_CHAIN: usize = 1_100_000;
+
+/// The cells a formula fills: its own, or those of its array.
+fn cells_of(entry: &Entry) -> Vec<CellPos> {
+    match entry.extent {
+        None => vec![entry.pos],
+        Some((first, last)) => (first.row..=last.row)
+            .flat_map(|row| (first.col..=last.col).map(move |col| CellPos { row, col }))
+            .collect(),
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum State {
+    Waiting,
+    Calculating,
+    Done,
+}
+
+/// The calculation in progress: what each formula that is due has given, and the formulas being
+/// calculated, which is how a formula that reads itself is found.
+struct Resolution<'a> {
+    graph: &'a Graph,
+    workbook: &'a Workbook,
+    sheets: &'a [&'a str],
+    options: Options,
+    due: &'a [bool],
+    reader: RefCell<Reader<'a>>,
+    states: RefCell<Vec<State>>,
+    results: RefCell<Vec<Option<Vec<Value>>>>,
+    looped: RefCell<Vec<bool>>,
+    stack: RefCell<Vec<usize>>,
+    /// Whether a chain of formulas was longer than the calculation follows.
+    too_long: std::cell::Cell<bool>,
+}
+
+impl std::fmt::Debug for Resolution<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Resolution")
+    }
+}
+
+impl Resolution<'_> {
+    /// Calculates a formula that is due, unless it is being calculated or already was.
+    fn ensure(&self, id: usize) {
+        match self.states.borrow()[id] {
+            State::Done => return,
+            State::Calculating => {
+                // The formulas from this one to the last being calculated read themselves.
+                let stack = self.stack.borrow();
+                let from = stack.iter().rposition(|open| *open == id).unwrap_or(0);
+                let mut looped = self.looped.borrow_mut();
+                for open in &stack[from..] {
+                    looped[*open] = true;
+                }
+                return;
+            }
+            State::Waiting => {}
+        }
+        if self.stack.borrow().len() >= LONGEST_CHAIN {
+            self.too_long.set(true);
+            return;
+        }
+        self.states.borrow_mut()[id] = State::Calculating;
+        self.stack.borrow_mut().push(id);
+        let entry = &self.graph.entries[id];
+        let calculated = self.calculate(entry);
+        self.stack.borrow_mut().pop();
+        let mut values = calculated.unwrap_or_default();
+        if self.looped.borrow()[id] {
+            values = vec![circular(); cells_of(entry).len()];
+        }
+        self.results.borrow_mut()[id] = if values.is_empty() {
+            None
+        } else {
+            Some(values)
+        };
+        self.states.borrow_mut()[id] = State::Done;
+    }
+
+    /// The values of a formula, one for each of its cells; `None` when its text is not read.
+    fn calculate(&self, entry: &Entry) -> Option<Vec<Value>> {
+        let view = self.workbook.sheets().nth(entry.sheet)?;
+        let formula = view.get(entry.pos)?.formula?;
+        let expression = self
+            .reader
+            .borrow_mut()
+            .read(&view, entry.sheet, entry.pos, formula)?;
+        let compiled = compile(&expression, self.sheets, entry.sheet);
+        let site = Site {
+            workbook: self.workbook,
+            sheet: entry.sheet,
+            cell: entry.pos,
+            now: self.options.now,
+            resolver: Some(self),
+        };
+        let Some((first, last)) = entry.extent else {
+            return Some(vec![compiled.evaluate(&site)]);
+        };
+        let array = compiled.evaluate_array(&site);
+        let columns = array.columns.max(1);
+        let rows = array.values.len() / columns;
+        let width = usize::try_from(last.col - first.col + 1).unwrap_or(usize::MAX);
+        let count = cells_of(entry).len();
+        Some(
+            (0..count)
+                .map(|at| {
+                    let (row, column) = (at / width, at % width);
+                    if array.values.len() == 1 {
+                        array.values[0].clone()
+                    } else if row < rows && column < columns {
+                        array.values[row * columns + column].clone()
+                    } else {
+                        Value::Error(sheetrs_core::ErrorKind::Na)
+                    }
+                })
+                .collect(),
+        )
+    }
+}
+
+impl Resolver for Resolution<'_> {
+    fn resolve(&self, sheet: usize, pos: CellPos) -> Option<Value> {
+        let id = self.graph.find(sheet, pos)?;
+        if !self.due[id] {
+            return None;
+        }
+        self.ensure(id);
+        let entry = &self.graph.entries[id];
+        let results = self.results.borrow();
+        let Some(values) = results[id].as_ref() else {
+            // It is being calculated, or its text is not read.
+            return (self.states.borrow()[id] == State::Calculating).then(circular);
+        };
+        let at = match entry.extent {
+            None => 0,
+            Some((first, last)) => {
+                let width = usize::try_from(last.col - first.col + 1).ok()?;
+                let row = usize::try_from(pos.row.checked_sub(first.row)?).ok()?;
+                let column = usize::try_from(pos.col.checked_sub(first.col)?).ok()?;
+                row * width + column
+            }
+        };
+        values.get(at).cloned()
+    }
+}

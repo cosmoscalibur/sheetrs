@@ -18,6 +18,14 @@ const ROOT_TOLERANCE: f64 = 1e-12;
 /// result of a subtraction that small is zero.
 const EQUAL_UNDER: f64 = 1.0 / (16_777_216.0 * 16_777_216.0);
 
+/// Gives the value of a formula cell that is not calculated yet, calculating it, or says the cell
+/// keeps the value the workbook holds.
+pub trait Resolver: std::fmt::Debug {
+    /// The value of the formula cell at `pos` of the sheet at index `sheet`, or `None` when the
+    /// value in the workbook stands.
+    fn resolve(&self, sheet: usize, pos: CellPos) -> Option<Value>;
+}
+
 /// The place where a formula is calculated: the workbook, and the sheet and cell that hold it.
 #[derive(Debug, Clone, Copy)]
 pub struct Site<'a> {
@@ -30,6 +38,8 @@ pub struct Site<'a> {
     /// The moment of the calculation, as a serial date of the date system of the workbook with
     /// the time as its fraction, which `TODAY` and `NOW` give.
     pub now: f64,
+    /// Where the value of a formula cell comes from when it is not the one in the workbook.
+    pub resolver: Option<&'a dyn Resolver>,
 }
 
 /// What a calculation carries from node to node: the names being expanded, which tell a cycle,
@@ -80,11 +90,26 @@ pub(crate) fn owned(value: ValueRef<'_>) -> Value {
 
 impl Site<'_> {
     pub(crate) fn cell_value(&self, sheet: usize, row: u32, column: u32) -> Value {
+        let pos = CellPos { row, col: column };
         self.workbook
             .sheets()
             .nth(sheet)
-            .and_then(|view| view.get(CellPos { row, col: column }))
-            .map_or(Value::Empty, |cell| owned(cell.value))
+            .and_then(|view| view.get(pos))
+            .map_or(Value::Empty, |cell| {
+                self.resolved(sheet, pos, &cell)
+                    .unwrap_or_else(|| owned(cell.value))
+            })
+    }
+
+    /// The value of a cell that holds a formula, when it is not the one in the workbook.
+    pub(crate) fn resolved(
+        &self,
+        sheet: usize,
+        pos: CellPos,
+        cell: &sheetrs_core::CellView<'_>,
+    ) -> Option<Value> {
+        cell.formula?;
+        self.resolver?.resolve(sheet, pos)
     }
 
     /// Whether a cell holds a formula.
@@ -392,13 +417,22 @@ pub(crate) fn ordered_values(site: &Site<'_>, area: Resolved, dense: bool) -> Ve
                 }
             }
         } else if let Some(view) = site.workbook.sheets().nth(sheet) {
+            let first = CellPos {
+                row: area.rows.0,
+                col: area.columns.0,
+            };
+            let last = CellPos {
+                row: area.rows.1,
+                col: area.columns.1,
+            };
             let mut cells: Vec<(u32, u32, Value)> = view
-                .cells_by_column()
-                .filter(|(pos, _)| {
-                    (area.rows.0..=area.rows.1).contains(&pos.row)
-                        && (area.columns.0..=area.columns.1).contains(&pos.col)
+                .cells_in(first, last)
+                .map(|(pos, cell)| {
+                    let value = site
+                        .resolved(sheet, pos, &cell)
+                        .unwrap_or_else(|| owned(cell.value));
+                    (pos.row, pos.col, value)
                 })
-                .map(|(pos, cell)| (pos.row, pos.col, owned(cell.value)))
                 .collect();
             cells.sort_by_key(|(row, column, _)| (*row, *column));
             found.extend(cells.into_iter().map(|(_, _, value)| value));
@@ -644,6 +678,36 @@ impl Compiled {
         match site.scalar((self.node)(site, &mut Frame::default())) {
             Value::Empty => Value::Number(0.0),
             value => value,
+        }
+    }
+
+    /// The values of the expression as an array formula calculates them: the operators and the
+    /// functions of values work item by item, and a result that is a single value is an array
+    /// of one.
+    #[must_use]
+    pub fn evaluate_array(&self, site: &Site<'_>) -> Array {
+        let site = &Site {
+            sheet: self.sheet,
+            ..*site
+        };
+        let mut frame = Frame {
+            array: true,
+            ..Frame::default()
+        };
+        let operand = (self.node)(site, &mut frame);
+        if let Some(grid) = grid_of(site, &operand) {
+            return Array {
+                columns: grid.columns,
+                values: grid.values,
+            };
+        }
+        let value = match site.scalar(operand) {
+            Value::Empty => Value::Number(0.0),
+            value => value,
+        };
+        Array {
+            columns: 1,
+            values: vec![value],
         }
     }
 }

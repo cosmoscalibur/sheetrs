@@ -2,8 +2,9 @@
 
 use std::sync::Arc;
 
+use crate::CellPos;
 use crate::opaque::OpaquePackage;
-use crate::store::{Sheet, SheetBuilder, SheetView, Tables};
+use crate::store::{LimitError, Sheet, SheetBuilder, SheetView, Tables, ValueRef};
 
 /// A spreadsheet error value, identified by the text a file stores for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -220,6 +221,31 @@ impl Workbook {
     /// Starts a sheet called `name`; it joins the workbook when the builder is finished.
     pub fn sheet_builder(&mut self, name: impl Into<String>) -> SheetBuilder<'_> {
         SheetBuilder::new(self, name.into())
+    }
+
+    /// Replaces the value of the cell at `pos` of the sheet at index `sheet`, which stops being
+    /// stale. Returns `false` when there is no such cell.
+    ///
+    /// # Errors
+    ///
+    /// [`LimitError`] when the value does not fit the tables of the workbook.
+    pub fn set_result(
+        &mut self,
+        sheet: usize,
+        pos: CellPos,
+        value: &Value,
+    ) -> Result<bool, LimitError> {
+        let borrowed = match value {
+            Value::Empty => ValueRef::Empty,
+            Value::Number(number) => ValueRef::Number(*number),
+            Value::Bool(flag) => ValueRef::Bool(*flag),
+            Value::Text(text) => ValueRef::Text(text),
+            Value::Error(kind) => ValueRef::Error(kind.clone()),
+        };
+        match self.sheets.get_mut(sheet) {
+            Some(found) => found.set_result(&mut self.tables, pos, &borrowed),
+            None => Ok(false),
+        }
     }
 
     /// How the workbook counts serial dates.

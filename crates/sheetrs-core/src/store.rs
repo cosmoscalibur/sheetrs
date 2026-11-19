@@ -667,6 +667,30 @@ impl Sheet {
         self.set_encoded(pos, (tag, cell.1, cell.2));
     }
 
+    /// Replaces the value of the cell of a finished sheet at `pos` and clears its stale mark;
+    /// `false` when the sheet has no cell there.
+    pub(crate) fn set_result(
+        &mut self,
+        tables: &mut Tables,
+        pos: CellPos,
+        value: &ValueRef<'_>,
+    ) -> Result<bool, LimitError> {
+        let Ok(column) = self
+            .columns
+            .binary_search_by_key(&pos.col, |(number, _)| *number)
+        else {
+            return Ok(false);
+        };
+        let column = &mut self.columns[column].1;
+        let Ok(row) = column.rows.binary_search(&pos.row) else {
+            return Ok(false);
+        };
+        let (kind, payload) = tables.encode_value(value)?;
+        column.tags[row] = (column.tags[row] & !KIND_MASK & !STALE_BIT) | kind;
+        column.payloads[row] = payload;
+        Ok(true)
+    }
+
     /// The cell of a finished sheet at `pos`, as its column and index in the channels.
     fn find(&self, pos: CellPos) -> Option<(&Column, usize)> {
         let column = self.column(pos.col)?;
@@ -1168,6 +1192,31 @@ impl<'a> SheetView<'a> {
             }
         }
         members
+    }
+
+    /// The non-empty cells in the rectangle from `first` to `last`, column by column, each column
+    /// from the top. It looks only at the columns of the rectangle and, in each, at the rows that
+    /// are in it.
+    pub fn cells_in(
+        &self,
+        first: CellPos,
+        last: CellPos,
+    ) -> impl Iterator<Item = (CellPos, CellView<'a>)> + use<'a> {
+        let tables = self.tables;
+        let columns = &self.sheet.columns;
+        let start = columns.partition_point(|(number, _)| *number < first.col);
+        let end = columns.partition_point(|(number, _)| *number <= last.col);
+        columns[start..end].iter().flat_map(move |(col, column)| {
+            let from = column.rows.partition_point(|row| *row < first.row);
+            let to = column.rows.partition_point(|row| *row <= last.row);
+            (from..to).map(move |index| {
+                let pos = CellPos {
+                    row: column.rows[index],
+                    col: *col,
+                };
+                (pos, view_at(tables, column, index))
+            })
+        })
     }
 
     /// The non-empty cells column by column, each column from the top.
