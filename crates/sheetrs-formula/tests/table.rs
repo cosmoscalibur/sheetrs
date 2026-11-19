@@ -101,3 +101,72 @@ fn formulas_saved_in_ods_are_read_and_written_in_both_grammars() -> Result<(), B
     assert!(differences.is_empty(), "\n{}", differences.join("\n"));
     Ok(())
 }
+
+const R1C1_TABLE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../sheetrs-testkit/data/r1c1_observations.tsv"
+);
+
+/// The cell that `base` names, such as `D5`, as a position.
+fn position(base: &str) -> Result<sheetrs_core::CellPos, Box<dyn StdError>> {
+    let cell = sheetrs_core::CellRef::from_a1(base)?;
+    Ok(sheetrs_core::CellPos {
+        row: cell.row.index,
+        col: cell.col.index,
+    })
+}
+
+#[test]
+fn references_go_from_a1_to_r1c1_and_back_as_the_oracle_does() -> Result<(), Box<dyn StdError>> {
+    let table = fs::read_to_string(R1C1_TABLE)?;
+    let mut differences = Vec::new();
+    for line in table.lines() {
+        let fields: Vec<&str> = line.split('\t').collect();
+        let [base, a1, r1c1, expected_back] = fields.as_slice() else {
+            return Err(format!("not a row: {line:?}").into());
+        };
+        // The oracle reads a name, a sheet or a text that is not a reference in a way that is
+        // not the one of a reference.
+        if a1.contains('\'') || a1.starts_with('R') {
+            continue;
+        }
+        let base = position(base)?;
+        let context = Context::default();
+        let expression = parse(a1, Dialect::Ooxml, context)?;
+        let written = sheetrs_formula::print_at(&expression, Dialect::Ooxml, Some(base));
+        if written != *r1c1 {
+            differences.push(format!(
+                "to r1c1 {a1:?}: oracle {r1c1:?}, written {written:?}"
+            ));
+        }
+        let back = sheetrs_formula::parse_at(&written, Dialect::Ooxml, context, Some(base))?;
+        let again = print(&back, Dialect::Ooxml);
+        if again != *expected_back {
+            differences.push(format!(
+                "back {written:?}: expected {expected_back:?}, written {again:?}"
+            ));
+        }
+    }
+    assert!(differences.is_empty(), "\n{}", differences.join("\n"));
+    Ok(())
+}
+
+#[test]
+fn references_with_a_sheet_go_through_r1c1_and_back() -> Result<(), Box<dyn StdError>> {
+    let base = position("D5")?;
+    let context = Context::default();
+    for a1 in ["'Hoja 2'!A1", "S1!$A$1:B2", "S1:S3!C4", "SUM(S1!A:A,1)"] {
+        let expression = parse(a1, Dialect::Ooxml, context).map_err(|e| format!("a1 {a1}: {e}"))?;
+        let written = sheetrs_formula::print_at(&expression, Dialect::Ooxml, Some(base));
+        let back = sheetrs_formula::parse_at(&written, Dialect::Ooxml, context, Some(base))
+            .map_err(|e| format!("r1c1 {written}: {e}"))?;
+        assert_eq!(
+            print(&back, Dialect::Ooxml),
+            print(&expression, Dialect::Ooxml),
+            "{written}"
+        );
+    }
+    // A shift that leaves the sheet is not read as a reference.
+    assert!(sheetrs_formula::parse_at("R[-10]C", Dialect::Ooxml, context, Some(base)).is_err());
+    Ok(())
+}

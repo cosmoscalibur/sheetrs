@@ -36,6 +36,18 @@ has to be; any other is saved as an expression with the text of a formula; the b
 either is `A1` of the first sheet. The table is `name_observations.tsv`, and the contract is
 `names_are_written_as_the_oracle_saved_them` in `sheetrs-formula`.
 
+## References in the style `R1C1`
+
+The same reference is read and written as `A1` text or as `R1C1` text relative to a base cell: `R[1]C[-1]`
+is the cell one row below and one column before the base, `R1C1` is absolute, and `RC` is the base
+itself; the arguments of a call are separated by `;`, as the oracle writes them. Whole rows and columns are `R2:R4` and `C1:C3`. The table is `r1c1_observations.tsv`
+(`references_go_from_a1_to_r1c1_and_back_as_the_oracle_does` in `sheetrs-formula`).
+
+A reference is resolved against a workbook by `resolve`: the sheets it names (or the sheet of the
+formula) become positions, and its ends are ordered whichever way they were written; whole rows and
+columns cover the full extent of the sheet. `find_name` looks a name up in the sheet of the formula
+before the workbook, without regard to case.
+
 ## Private workbooks
 
 Rounds of the private books (the two `dump` and a sample of the others) compare the text this
@@ -58,5 +70,10 @@ saves them (`sheetrs-xlsx/tests/convert.rs`).
 | `MIN()` is saved in XLSX with an argument that is an error, which depends on the arity of the function. | M2.4 | The arity of the functions is written with them. |
 | A formula that cannot be read is written as it was written in the other format, where the oracle writes what it made of it (`SUM(1;2)` → `SUM(1\|2)`, `A1:` → `[.A1]:`). | M2.4 | It depends on how each function reads the text of an argument it cannot place. |
 | The names of the functions in XLSX and ODS come from the oracle for the 531 functions it lists; the case of a function that exists under two names, and the spelling of a name that is a function and also a cell, are not observed. | M2.7 | They are measured with the catalog of the 26.8 family. |
-| `#REF!` written alone is saved as `#REF!` by `LibreOffice` in 26 cells of a workbook that it had saved itself, and as `#ref!` in the observations; the difference between the two is not found. | M2.2 | References and `#REF!` are the stage that reads them. |
-| A one-cell range across sheets, and a name followed by `:` and a reference (`INPUTS:Sheet!A1:B2`, which the oracle writes without the name), are not written as the oracle writes them. | M2.2 | They are references. |
+| `#REF!` written alone is saved as `#REF!` by `LibreOffice` in 26 cells of a workbook that it had saved itself, and as `#ref!` in the observations; the difference between the two is not found. | M2.6 | It only shows in private books, and the closure of those is where its cause is measured. |
+| A one-cell range across sheets, and a name followed by `:` and a reference (`INPUTS:Sheet!A1:B2`, which the oracle writes without the name), are not written as the oracle writes them. | M2.6 | Both are rare in the private books; they are measured with the rounds of the closure. |
+| The separators and the `R`/`C` letters of the `R1C1` style depend on the language and the configuration of the application, and are those of `en_US` only. | M4 | Localization is the stage that holds them (see [l10n](../model/l10n.md)). |
+| External-link caches (`[1]Sheet!A1`) and structured references (`Table[Column]`) are not read. | M2.5 | None of the private books of the M1 rounds has an external link or a table part; they only matter when a formula is calculated. |
+| A reference in R1C1 whose shift leaves the sheet (`R[-10]C` from `D5`) is not read; the oracle is not observed on it, and the observations go from A1 to R1C1 only. | M2.6 | It needs observations of R1C1 text read by the oracle, which the private books do not call for. |
+| `print_at` writes a base cell only in the XLSX grammar; the OpenFormula grammar ignores it when printing and applies it when reading. | M4 | R1C1 belongs to the configuration of the application that M4 holds. |
+| An expression of a name with a comma at its top level (a union) is not parsed. | M2.6 | It is not found in the private books of the M1 rounds. |

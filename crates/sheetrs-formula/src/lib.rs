@@ -4,10 +4,12 @@ pub mod ast;
 pub mod catalog;
 mod parse;
 mod print;
+mod resolve;
 mod shift;
 
-pub use parse::{Context, Error, parse};
-pub use print::{Dialect, print, sheet_name};
+pub use parse::{Context, Error, parse, parse_at};
+pub use print::{Dialect, print, print_at, sheet_name};
+pub use resolve::{Resolved, find_name, resolve};
 pub use shift::shift;
 
 /// The prefix of a formula in ODS.

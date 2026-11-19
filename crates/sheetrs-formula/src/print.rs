@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use sheetrs_core::AxisRef;
+use sheetrs_core::{AxisRef, CellPos};
 
 use crate::ast::{Area, Argument, Binary, Cell, Expr, Function, Kind, Reference, Sheets, Unary};
 use crate::catalog;
@@ -19,7 +19,15 @@ pub enum Dialect {
 /// Writes `expression` in `dialect`.
 #[must_use]
 pub fn print(expression: &Expr, dialect: Dialect) -> String {
+    print_at(expression, dialect, None)
+}
+
+/// Writes `expression` in `dialect`; with a `base`, the references are written in R1C1,
+/// relative to that cell.
+#[must_use]
+pub fn print_at(expression: &Expr, dialect: Dialect, base: Option<CellPos>) -> String {
     let mut printer = Printer {
+        base,
         dialect,
         out: String::new(),
         parameters: Vec::new(),
@@ -29,6 +37,8 @@ pub fn print(expression: &Expr, dialect: Dialect) -> String {
 }
 
 struct Printer {
+    /// The cell the formula is in, when the references are written in R1C1.
+    base: Option<CellPos>,
     dialect: Dialect,
     out: String,
     /// The names that `LET` binds, which are written with the prefix `_xlpm.`.
@@ -140,6 +150,8 @@ fn like_cell(name: &str) -> bool {
 impl Printer {
     fn separator(&self) -> char {
         match self.dialect {
+            // The oracle writes the arguments of a formula in R1C1 with `;`.
+            Dialect::Ooxml if self.base.is_some() => ';',
             Dialect::Ooxml => ',',
             Dialect::OpenFormula => ';',
         }
@@ -347,7 +359,10 @@ impl Printer {
                     Area::Range(first, last) if first == last => Area::Cell(first),
                     other => other,
                 };
-                self.out.push_str(&area_text(area, |part| part, false));
+                match self.base {
+                    Some(base) => self.out.push_str(&r1c1_area(area, base)),
+                    None => self.out.push_str(&area_text(area, |part| part, false)),
+                }
             }
             Dialect::OpenFormula => {
                 self.out.push('[');
@@ -406,5 +421,46 @@ fn open_formula_area(reference: &Reference) -> String {
         (Some(last), Area::Rows(from, to)) => {
             format!("{}{}:{}{}", prefix(first), row(from), prefix(last), row(to))
         }
+    }
+}
+
+/// The axis in R1C1: `R5` when it is fixed, `R[-1]` or `R` when it is relative to `base`.
+fn r1c1_axis(letter: char, axis: AxisRef, base: u32) -> String {
+    if axis.absolute {
+        return format!("{letter}{}", axis.index + 1);
+    }
+    match i64::from(axis.index) - i64::from(base) {
+        0 => letter.to_string(),
+        delta => format!("{letter}[{delta}]"),
+    }
+}
+
+fn r1c1_cell(cell: Cell, base: CellPos) -> String {
+    format!(
+        "{}{}",
+        r1c1_axis('R', cell.row, base.row),
+        r1c1_axis('C', cell.col, base.col)
+    )
+}
+
+/// The cells of a reference in R1C1, relative to `base`.
+fn r1c1_area(area: Area, base: CellPos) -> String {
+    match area {
+        Area::Cell(cell) => r1c1_cell(cell, base),
+        Area::Range(first, last) => {
+            format!("{}:{}", r1c1_cell(first, base), r1c1_cell(last, base))
+        }
+        Area::Columns(first, last) if first == last => r1c1_axis('C', first, base.col),
+        Area::Columns(first, last) => format!(
+            "{}:{}",
+            r1c1_axis('C', first, base.col),
+            r1c1_axis('C', last, base.col)
+        ),
+        Area::Rows(first, last) if first == last => r1c1_axis('R', first, base.row),
+        Area::Rows(first, last) => format!(
+            "{}:{}",
+            r1c1_axis('R', first, base.row),
+            r1c1_axis('R', last, base.row)
+        ),
     }
 }

@@ -1,6 +1,6 @@
 //! Reading a formula in the grammar of XLSX or in that of ODS.
 
-use sheetrs_core::{AxisRef, MAX_COLS, MAX_ROWS};
+use sheetrs_core::{AxisRef, CellPos, MAX_COLS, MAX_ROWS};
 
 use crate::ast::{Area, Argument, Binary, Cell, Expr, Function, Kind, Reference, Sheets, Unary};
 use crate::catalog;
@@ -9,6 +9,14 @@ use crate::print::Dialect;
 /// A formula that cannot be read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Error;
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("the text is not a formula")
+    }
+}
+
+impl std::error::Error for Error {}
 
 /// What the parser needs to know about the workbook the formula is in.
 #[derive(Debug, Clone, Copy, Default)]
@@ -26,6 +34,8 @@ struct Parser<'a> {
     at: usize,
     context: Context<'a>,
     dialect: Dialect,
+    /// The cell the formula is in, when its references are written relative to it (R1C1).
+    base: Option<CellPos>,
     /// The name in `LibreOffice` of a function, from its name in the grammar being read.
     resolve: fn(&str) -> Option<&'static str>,
 }
@@ -36,8 +46,24 @@ struct Parser<'a> {
 ///
 /// [`Error`] when the text is not a formula.
 pub fn parse(text: &str, dialect: Dialect, context: Context<'_>) -> Result<Expr, Error> {
+    parse_at(text, dialect, context, None)
+}
+
+/// Reads `text` like [`parse`]; with a `base`, a reference may be written in R1C1 (`R[-1]C[2]`)
+/// relative to that cell, as the formula of that cell.
+///
+/// # Errors
+///
+/// [`Error`] when the text is not a formula.
+pub fn parse_at(
+    text: &str,
+    dialect: Dialect,
+    context: Context<'_>,
+    base: Option<CellPos>,
+) -> Result<Expr, Error> {
     let text = text.strip_prefix('=').unwrap_or(text);
     let mut parser = Parser {
+        base,
         chars: text.chars().collect(),
         at: 0,
         context,
@@ -191,6 +217,16 @@ impl Parser<'_> {
         let Some(character) = self.peek() else {
             return Err(Error);
         };
+        if self.base.is_some() && matches!(character, 'R' | 'r' | 'C' | 'c') {
+            let mark = self.at;
+            if let Some(area) = self.r1c1_area() {
+                return Ok(Expr {
+                    before: String::new(),
+                    kind: Kind::Reference(Reference { sheets: None, area }),
+                });
+            }
+            self.at = mark;
+        }
         let kind = match character {
             '(' => self.group()?,
             '"' => Kind::Text(self.text()?),
@@ -207,6 +243,115 @@ impl Parser<'_> {
             before: String::new(),
             kind,
         })
+    }
+
+    /// The `[-1]`, the digits or nothing that follows `R` or `C` in R1C1, as an axis; `None` when
+    /// the text there is not one.
+    fn r1c1_axis(&mut self, base: u32, limit: u32) -> Option<AxisRef> {
+        let relative = |delta: i64| {
+            let index = i64::from(base) + delta;
+            u32::try_from(index)
+                .ok()
+                .filter(|index| *index < limit)
+                .map(|index| AxisRef {
+                    index,
+                    absolute: false,
+                })
+        };
+        match self.peek() {
+            Some('[') => {
+                let start = self.at + 1;
+                let mut end = start;
+                while self
+                    .chars
+                    .get(end)
+                    .is_some_and(|c| c.is_ascii_digit() || *c == '-' || *c == '+')
+                {
+                    end += 1;
+                }
+                if self.chars.get(end) != Some(&']') {
+                    return None;
+                }
+                let delta: i64 = self.chars[start..end]
+                    .iter()
+                    .collect::<String>()
+                    .parse()
+                    .ok()?;
+                self.at = end + 1;
+                relative(delta)
+            }
+            Some(digit) if digit.is_ascii_digit() => {
+                let start = self.at;
+                while self.peek().is_some_and(|c| c.is_ascii_digit()) {
+                    self.at += 1;
+                }
+                let number: u32 = self.chars[start..self.at]
+                    .iter()
+                    .collect::<String>()
+                    .parse()
+                    .ok()?;
+                (1..=limit).contains(&number).then(|| AxisRef {
+                    index: number - 1,
+                    absolute: true,
+                })
+            }
+            _ => relative(0),
+        }
+    }
+
+    /// One end of a reference in R1C1: a cell, or a row or a column alone.
+    fn r1c1_part(&mut self) -> Option<Part> {
+        let base = self.base?;
+        let mark = self.at;
+        let mut row = None;
+        let mut column = None;
+        if matches!(self.peek(), Some('R' | 'r')) {
+            self.at += 1;
+            row = Some(self.r1c1_axis(base.row, MAX_ROWS)?);
+        }
+        if matches!(self.peek(), Some('C' | 'c')) {
+            self.at += 1;
+            column = Some(self.r1c1_axis(base.col, MAX_COLS)?);
+        }
+        // The reference does not run into a longer word.
+        if self.at == mark
+            || self
+                .peek()
+                .is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '('))
+        {
+            self.at = mark;
+            return None;
+        }
+        Some(match (row, column) {
+            (Some(row), Some(col)) => Part::Cell(Cell { col, row }),
+            (Some(row), None) => Part::Row(row),
+            (None, Some(col)) => Part::Column(col),
+            (None, None) => return None,
+        })
+    }
+
+    fn r1c1_area(&mut self) -> Option<Area> {
+        let mark = self.at;
+        let first = self.r1c1_part()?;
+        let area = if self.peek() == Some(':') {
+            self.at += 1;
+            match (first, self.r1c1_part()) {
+                (Part::Cell(from), Some(Part::Cell(to))) => Area::Range(from, to),
+                (Part::Row(from), Some(Part::Row(to))) => Area::Rows(from, to),
+                (Part::Column(from), Some(Part::Column(to))) => Area::Columns(from, to),
+                _ => {
+                    self.at = mark;
+                    return None;
+                }
+            }
+        } else {
+            match first {
+                Part::Cell(cell) => Area::Cell(cell),
+                Part::Row(row) => Area::Rows(row, row),
+                Part::Column(column) => Area::Columns(column, column),
+            }
+        };
+        Some(area)
     }
 
     fn group(&mut self) -> Result<Kind, Error> {
@@ -361,7 +506,7 @@ impl Parser<'_> {
                 _ => Err(Error),
             };
         }
-        let area = self.area()?;
+        let area = self.sheet_area()?;
         // `S1!A1:'Hoja 2'!B2` is a range from a cell of one sheet to a cell of another.
         if let (Area::Cell(first), None, Some(':')) = (area, &sheets.last, self.peek()) {
             let mark = self.at;
@@ -381,6 +526,18 @@ impl Parser<'_> {
             sheets: Some(sheets),
             area,
         }))
+    }
+
+    /// The area after a sheet name: in R1C1 when the text is read from a base cell, else in A1.
+    fn sheet_area(&mut self) -> Result<Area, Error> {
+        if self.base.is_some() {
+            let mark = self.at;
+            if let Some(area) = self.r1c1_area() {
+                return Ok(area);
+            }
+            self.at = mark;
+        }
+        self.area()
     }
 
     /// A sheet name, quoted or not.
@@ -640,6 +797,8 @@ impl Parser<'_> {
 
     fn argument_separator(&self) -> char {
         match self.dialect {
+            // The oracle writes the arguments of a formula in R1C1 with `;`.
+            Dialect::Ooxml if self.base.is_some() => ';',
             Dialect::Ooxml => ',',
             Dialect::OpenFormula => ';',
         }
