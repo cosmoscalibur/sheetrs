@@ -3,6 +3,7 @@
 pub mod ast;
 pub mod catalog;
 mod eval;
+mod functions;
 mod parse;
 mod print;
 mod resolve;

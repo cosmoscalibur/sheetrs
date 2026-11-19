@@ -18,7 +18,9 @@ use crate::oracle;
 
 const MAIN: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const RELATIONSHIPS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-/// The column of the first sheet that holds the formulas; the cells `A1:B3` hold numbers.
+/// The column of the first sheet that holds the formulas; the cells `A1:B3` hold numbers, `F1:F3`
+/// a text, a text that is a number and a boolean, and `G1:G3` an error, a number and a negative
+/// number.
 const FORMULA_COLUMN: &str = "D";
 
 /// The sheets of the workbook besides `S1` and `Hoja 2`, whose names show when a sheet name is
@@ -45,6 +47,16 @@ pub struct Observation {
     pub value: String,
 }
 
+/// The cells of columns `F` and `G` of a row from 1 to 3: a text, a text that is a number and a
+/// boolean, and an error, a number and a negative number.
+fn extra_cells(row: usize) -> &'static str {
+    match row {
+        1 => r#"<c r="F1" t="inlineStr"><is><t>a</t></is></c><c r="G1" t="e"><v>#DIV/0!</v></c>"#,
+        2 => r#"<c r="F2" t="inlineStr"><is><t>12</t></is></c><c r="G2"><v>2.5</v></c>"#,
+        _ => r#"<c r="F3" t="b"><v>1</v></c><c r="G3"><v>-7</v></c>"#,
+    }
+}
+
 fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -59,16 +71,8 @@ fn unescape(text: &str) -> String {
         .replace("&amp;", "&")
 }
 
-/// The package of the workbook that holds `formulas`, in the grammar of XLSX, one in each row of the
-/// fourth column of the first sheet, with the names `defined`, as (name, expression).
-///
-/// # Errors
-///
-/// When the package cannot be written.
-pub fn package(
-    formulas: &[String],
-    defined: &[(&str, &str)],
-) -> Result<Vec<u8>, Box<dyn StdError>> {
+/// The rows of the first sheet: the formulas in column `D` and the data of the first three rows.
+fn rows_xml(formulas: &[String]) -> String {
     let mut rows = String::new();
     for (index, formula) in formulas.iter().enumerate() {
         let row = index + 1;
@@ -83,10 +87,28 @@ pub fn package(
         }
         let _ = write!(
             rows,
-            r#"<c r="{FORMULA_COLUMN}{row}"><f>{}</f></c></row>"#,
+            r#"<c r="{FORMULA_COLUMN}{row}"><f>{}</f></c>"#,
             escape(formula)
         );
+        if row <= 3 {
+            rows.push_str(extra_cells(row));
+        }
+        rows.push_str("</row>");
     }
+    rows
+}
+
+/// The package of the workbook that holds `formulas`, in the grammar of XLSX, one in each row of the
+/// fourth column of the first sheet, with the names `defined`, as (name, expression).
+///
+/// # Errors
+///
+/// When the package cannot be written.
+pub fn package(
+    formulas: &[String],
+    defined: &[(&str, &str)],
+) -> Result<Vec<u8>, Box<dyn StdError>> {
+    let rows = rows_xml(formulas);
     let mut names = String::new();
     for (name, expression) in defined {
         let _ = write!(

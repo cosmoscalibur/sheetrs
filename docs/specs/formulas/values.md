@@ -48,6 +48,30 @@ interpreter of `sheetrs-formula` reproduces.
 | A union in an operation is `Err:504` and a union alone is `#VALUE!`; a constant array gives its first item; a name gives what its expression gives. | `(A1,A2)+1`, `(A1,A2)`, `{1,2;3,4}&""` = `1`, `N1+1` = 7 |
 | A rectangle where a value is wanted gives the cell of its row or column that is in the row or column of the formula, and `#VALUE!` when there is none; the intersection of two ranges is `#NULL!` when they do not meet. | `A1:A2+1` = `#VALUE!` from a row outside, `A1 A2` = `#NULL!`, `A1:A2 A2:A3` = `A2` |
 
+## Functions
+
+Rows of `call_observations.tsv` (inputs in `call_inputs.txt`, read by
+`functions_calculate_as_the_oracle_does` in `sheetrs-formula`, which also reads each input in the
+grammar of ODS). The workbook of the oracle has numbers in `A1:B3`, a text, a text that is a
+number and a boolean in `F1:F3`, and an error, a number and a negative number in `G1:G3`.
+
+| Behaviour | Example |
+| --- | --- |
+| A call with too few arguments is `Err:511`; one with too many is `Err:508` when the function takes one argument and `Err:504` when it takes more. | `ABS()`, `ABS(1,2)`, `ROUND(1,2,3)` |
+| `SUM`, `AVERAGE`, `MIN` and `MAX` take the numbers and booleans of the cells and of an array and ignore their texts and empty cells; a missing argument is 0; a text written in the call is `#VALUE!` (`Err:504` for `MIN` and `MAX`); the result of an addition that cancels is 0 as in an operator. | `SUM(F1:F3)` = 1, `SUM("1")` = `#VALUE!`, `SUM(,1)` = 1, `MIN("1")` = `Err:504`, `SUM(0.1,0.2,-0.3)` = 0 |
+| `MIN` and `MAX` of nothing is 0, `AVERAGE` of nothing is `#DIV/0!`, and the later of two equal numbers is the result. | `MIN(C1:C3)` = 0, `MAX(0,-0)` = -0 |
+| `COUNT` counts numbers, booleans, missing arguments and a text written in the call that is a number; it does not count errors. | `COUNT("1")` = 1, `COUNT(,)` = 2, `COUNT(G1:G3)` = 2 |
+| `AND` and `OR` take numbers and booleans, ignore texts and empty cells of a range, give `#VALUE!` for a text written in the call or when there is no logical value, and give the last error of their arguments. | `AND(F1:F3)`, `AND(C1:C3)` = `#VALUE!`, `AND(#DIV/0!,#N/A)` = `#N/A` |
+| `IFERROR` gives the first argument unless it is an error, then the second; a missing second one is 0 and a missing first one is `Err:518`. | `IFERROR(1/0,)` = 0, `IFERROR(,1)` = `Err:518` |
+| `ISNUMBER` is true for a boolean; `ISBLANK` is true for an empty cell, stored or not, and false for a text of no characters. | `ISNUMBER(TRUE)`, `ISBLANK(C1)`, `ISBLANK("")` |
+| `INT`, `TRUNC`, `ROUNDUP` and `ROUNDDOWN` take a number as the 15 digits it is written with before they cut it; `ROUND` rounds half away from zero when the scaled number is equal to a half within `2^-48`, and keeps ties as a double holds them otherwise. | `INT(2.9999999999999996)` = 3, `TRUNC(1E15+0.5)` = `1E15`, `ROUND(1.005,2)` = 1.01, `ROUND(2^52+0.5,0)` = `2^52` |
+| The digits of a rounding are cut to a whole number; a scale that overflows leaves the number as it is for positive digits and gives 0 for negative ones. | `ROUND(1.5,0.9)` = 2, `ROUND(123.456,400)` = 123.456, `ROUND(123.456,-400)` = 0, `ROUNDUP(5,-308)` = `1E308` |
+| The error of two that is given depends on the function: the first argument's for `ROUND`, `ROUNDUP`, `ROUNDDOWN`, `SUM`, `MIN` and `AVERAGE` and the last argument's for `MOD`, `AND` and `OR`. | `ROUND(#DIV/0!,#VALUE!)` = `#DIV/0!`, `MOD(#DIV/0!,#VALUE!)` = `#VALUE!` |
+| An argument that is empty because a branch of `IF` left it so is 0 in `SUM`, `AVERAGE`, `MIN`, `MAX` and `AND`, and is counted by `COUNT`; a reference to an empty cell is none of them. | `SUM(IF(1,,2))` = 0, `COUNT(IF(1,,2))` = 1, `AND(IF(1,C1,2))` = `#VALUE!` |
+| `COUNT` counts a text written in the call when it reads as a number, whatever form (`"TRUE"`, `" 1"`, `"5%"`, `"1e2"`), and no text of an array. | `COUNT("5%")` = 1, `COUNT({"1"})` = 0 |
+| `TRUE` and `FALSE` take no argument: `TRUE(1)` is `Err:508`. | `TRUE(,)` = `Err:508` |
+| `MOD` has the sign of the divisor, is `+0` for a zero remainder, is 0 for a remainder that is a divisor within `2^-48` and when the dividend or the quotient is `2^53` or more, and `#DIV/0!` for a divisor of 0. | `MOD(-5,3)` = 1, `MOD(0.3,0.1)` = 0, `MOD(2^53,3)` = 0, `MOD(5,0)` = `#DIV/0!` |
+
 ## The evaluator
 
 `compile` turns the tree of a formula into closures once, resolving its references then, and
@@ -61,8 +85,14 @@ only). The expression of a name is compiled each time the name is read.
 
 | Defect | Closes in | Why it waits |
 | --- | --- | --- |
+| `SUM(G1,#N/A)` is `#N/A` and `SUM(#N/A,G1)` too: with several errors among the arguments the one that is given depends on whether it is written in the call, in a cell or in a range (`SUM(#VALUE!,G1:G3)` is `#DIV/0!`, `SUM(G1:G3,#VALUE!)` is `#VALUE!`); the interpreter gives the first for `SUM`, `AVERAGE`, `MIN` and `MAX` and the last for `AND` and `OR`, which is what two errors written in the call give. | M2.4 | The rule is fitted when the functions that take ranges are all written. |
+| A sum whose partial result is a fraction near `1E15` loses it, and one whose result is a whole number keeps it (`SUM(1E15,0.5,-1E15)` = 0, `SUM(1E15,1,-1E15)` = 1); the interpreter cancels both. | M2.4 | The summation is fitted with the other aggregates that take ranges. |
+| A function that does not exist, with arguments that are constants, inside another call is a missing operator (`IFERROR(NOSUCH(1),3)` = `Err:509`); the interpreter gives `#NAME?` inside it. | M2.6 | It depends on where the parser of the oracle stops, like the other codes of `Err:5xx`. |
+| A range is read by walking every cell of its sheets, so a call costs the cells of the sheet and not those of the range. | M2.5 | The recalculation needs an index of the cells of a column that the store does not offer yet. |
+| `SUM`, `AVERAGE`, `MIN` and `MAX` give the first error among the cells of a range in the order of the columns; the oracle's order is not observed. | M2.4 | It is measured with a range that holds two errors. |
+| `MOD` and `ROUND` give a number when the dividend or the quotient is 2^53 or more, and the limit where `MOD` gives 0 is measured at `2^53` and `1E20` only. | M2.4 | It is measured with the other numeric functions before it is fixed. |
 | The names are looked up, parsed and compiled at each calculation. | M2.5 | The recalculation holds what each name stands for between calculations. |
-| The operators are calculated; the functions are not, apart from `IF`, and no formula of `formula_observations.tsv` that calls another one is evaluated. | M2.4 | They are the stage that calculates functions and reads that table as its contract. |
+| The functions of the private books that are not yet calculated are all but `IF`, `IFERROR`, `AND`, `OR`, `ISBLANK`, `ISNUMBER`, `SUM`, `MIN`, `MAX`, `AVERAGE`, `COUNT`, `ABS`, `INT`, `ROUND`, `ROUNDUP`, `ROUNDDOWN`, `TRUNC`, `MOD`, `TRUE` and `FALSE`; a call to another one is `#NAME?`. | M2.4 | The rest are written in batches by their frequency in the private books, each against its own table. |
 | A difference between one and two times `2^-48` of the operand is zero for operands near a power of ten (`1+4E-15-1`, `1+4E-15=1`) and is kept for others (`2+...`, `1.5+...`); the interpreter keeps it for all. | M2.4 | The rule is measured with the algorithm of `SUM`, which uses the same limit, before it is fitted to both cases. |
 | A text read as a number does not take dates, times, currency, thousands separators or accounting negatives (`"1/2"`, `"1:30"`, `"$1"`, `"1,000"`, `"(1)"`), and the order of texts with accents is not the one of the collation of the locale. | M4 | They depend on the locale and the date system; see [localization](../model/l10n.md). |
 | The expression of a defined name is read in the grammar of the workbook and evaluated where the formula is; its relative references are not moved from the base cell. | M2.5 | Names are calculated with the graph of cells that depend on them. |

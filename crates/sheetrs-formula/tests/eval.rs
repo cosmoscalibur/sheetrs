@@ -3,7 +3,10 @@
 use std::error::Error as StdError;
 use std::fs;
 
-use sheetrs_core::{Cell, CellPos, NamedExpression, Value, Workbook};
+use sheetrs_core::{CellPos, NamedExpression, Value, Workbook};
+
+mod common;
+use common::{FORMULA_COLUMN, same, workbook};
 use sheetrs_formula::{Context, Dialect, Site, evaluate, parse};
 
 const INPUTS: &str = concat!(
@@ -14,9 +17,6 @@ const TABLE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../sheetrs-testkit/data/eval_observations.tsv"
 );
-
-/// The column of the formulas in the workbook of the oracle.
-const FORMULA_COLUMN: u32 = 3;
 
 /// What the table holds for these inputs and the interpreter does not calculate alike, with the
 /// stage that closes each; see `docs/specs/formulas/values.md`.
@@ -55,60 +55,6 @@ const ODS_DIFFERS: &[&str] = &[
 const UNPARSED: &[&str] = &[
     "1+", "1+*2", ")", "1 2", "1,2", "\"a", "#REF! A1", "A1 #REF!", "A1:#REF!",
 ];
-
-fn workbook() -> Result<Workbook, Box<dyn StdError>> {
-    let mut workbook = Workbook::new();
-    let mut sheet = workbook.sheet_builder("S1");
-    for row in 0..3_u32 {
-        for (column, base) in [(0_u32, 1.0), (1, 4.0)] {
-            sheet.set(
-                CellPos { row, col: column },
-                &Cell {
-                    value: Value::Number(base + f64::from(row)),
-                    formula: None,
-                    stale: false,
-                },
-            )?;
-        }
-    }
-    // `D5` holds the formula `--1` in the workbook of the oracle; the cell holds its result.
-    sheet.set(
-        CellPos {
-            row: 4,
-            col: FORMULA_COLUMN,
-        },
-        &Cell {
-            value: Value::Number(1.0),
-            formula: None,
-            stale: false,
-        },
-    )?;
-    sheet.finish();
-    workbook.sheet_builder("Hoja 2").finish();
-    workbook.define_name(NamedExpression {
-        name: "N1".to_owned(),
-        scope: None,
-        expression: "S1!$B$3".to_owned(),
-        hidden: false,
-    });
-    Ok(workbook)
-}
-
-/// What the oracle reports for a boolean is a number, so a boolean matches `n:0` and `n:1`.
-fn same(value: &Value, observed: &str) -> bool {
-    let number = |text: &str| text.parse::<f64>().ok();
-    match (value, observed.split_once(':')) {
-        (Value::Number(n), Some(("n", text))) => number(text)
-            .and_then(|o| n.partial_cmp(&o))
-            .is_some_and(std::cmp::Ordering::is_eq),
-        (Value::Bool(flag), Some(("n", text))) => number(text) == Some(f64::from(u8::from(*flag))),
-        (Value::Text(t), Some(("s", text))) => &**t == text,
-        (Value::Error(kind), Some(("e", rest))) => rest
-            .split_once(':')
-            .is_some_and(|(_, e)| e == kind.as_text()),
-        _ => false,
-    }
-}
 
 #[test]
 fn operators_calculate_as_the_oracle_does() -> Result<(), Box<dyn StdError>> {

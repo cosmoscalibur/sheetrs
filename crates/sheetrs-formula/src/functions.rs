@@ -1,0 +1,449 @@
+//! The functions of the catalog, each written once as the node a call is compiled to.
+
+use sheetrs_core::{ErrorKind, Value, ValueRef};
+
+use crate::eval::{Node, Operand, Site, add, approx_equal, error, number_of, same, text_number};
+use crate::resolve::Resolved;
+
+/// A function: how many arguments it takes and what it calculates.
+#[derive(Clone, Copy)]
+pub(crate) struct Spec {
+    pub(crate) min: usize,
+    pub(crate) max: usize,
+    run: fn(&mut Args<'_, '_>) -> Operand,
+}
+
+/// The arguments of a call, calculated when a function asks for them.
+pub(crate) struct Args<'a, 'b> {
+    pub(crate) site: &'a Site<'b>,
+    pub(crate) nodes: &'a [Node],
+    pub(crate) missing: &'a [bool],
+    pub(crate) trail: &'a mut Vec<usize>,
+}
+
+const MANY: usize = usize::MAX;
+
+/// The errors of a call that cannot be calculated, as the oracle names them.
+const MISSING_ARGUMENT: &str = "Err:511";
+const EXTRA_ARGUMENT_IN_PAIR: &str = "Err:504";
+const EXTRA_ARGUMENT_ALONE: &str = "Err:508";
+const MISSING_FIRST_ARGUMENT: &str = "Err:518";
+/// What `MIN` and `MAX` give for a text written in the call.
+const TEXT_IN_PARAMETERS: &str = "Err:504";
+
+type Run = fn(&mut Args<'_, '_>) -> Operand;
+
+/// The function called `name` in the catalog, when it is calculated.
+pub(crate) fn lookup(name: &str) -> Option<Spec> {
+    let (min, max, run): (usize, usize, Run) = match name {
+        "IF" => (1, 3, if_),
+        "TRUE" => (0, 0, |_| boolean(true)),
+        "FALSE" => (0, 0, |_| boolean(false)),
+        "IFERROR" => (2, 2, iferror),
+        "AND" => (1, MANY, and),
+        "OR" => (1, MANY, or),
+        "ISBLANK" => (1, 1, isblank),
+        "ISNUMBER" => (1, 1, isnumber),
+        "SUM" => (0, MANY, sum),
+        "MIN" => (1, MANY, min),
+        "MAX" => (1, MANY, max),
+        "AVERAGE" => (0, MANY, average),
+        "COUNT" => (0, MANY, count),
+        "ABS" => (1, 1, |a| unary_number(a, f64::abs)),
+        "INT" => (1, 1, |a| unary_number(a, |x| snap(x).floor())),
+        "ROUND" => (1, 2, |a| round_with(a, Rounding::Nearest)),
+        "ROUNDUP" => (1, 2, |a| round_with(a, Rounding::AwayFromZero)),
+        "ROUNDDOWN" | "TRUNC" => (1, 2, |a| round_with(a, Rounding::TowardZero)),
+        "MOD" => (2, 2, modulo),
+        _ => return None,
+    };
+    Some(Spec { min, max, run })
+}
+
+/// Calculates a call, or the error of a call with the wrong number of arguments.
+pub(crate) fn call(spec: &Spec, args: &mut Args<'_, '_>) -> Operand {
+    let count = args.nodes.len();
+    if count < spec.min {
+        return error(ErrorKind::Other(MISSING_ARGUMENT.into()));
+    }
+    if count > spec.max {
+        // A function of one parameter reports the extra argument as a parenthesis.
+        let code = if spec.max <= 1 {
+            EXTRA_ARGUMENT_ALONE
+        } else {
+            EXTRA_ARGUMENT_IN_PAIR
+        };
+        return error(ErrorKind::Other(code.into()));
+    }
+    (spec.run)(args)
+}
+
+impl Args<'_, '_> {
+    fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    fn operand(&mut self, at: usize) -> Operand {
+        (self.nodes[at])(self.site, self.trail)
+    }
+
+    /// The value of an argument; a missing one is 0.
+    fn scalar(&mut self, at: usize) -> Value {
+        if self.missing[at] {
+            return Value::Number(0.0);
+        }
+        let operand = self.operand(at);
+        self.site.scalar(operand)
+    }
+
+    fn number(&mut self, at: usize) -> Result<f64, ErrorKind> {
+        number_of(&self.scalar(at))
+    }
+
+    /// Hands every value the arguments stand for to `visit`, in order: a value written in the
+    /// call comes as [`Item::Direct`], and the cells of a reference or the items of an array as
+    /// [`Item::Cell`]. A missing argument is the number 0.
+    fn walk(&mut self, mut visit: impl FnMut(Item<'_>)) {
+        for at in 0..self.len() {
+            if self.missing[at] {
+                visit(Item::Direct(&Value::Number(0.0)));
+                continue;
+            }
+            match self.operand(at) {
+                Operand::Scalar(value) => visit(Item::Direct(&value)),
+                Operand::Area(area) => each_cell(self.site, area, &mut visit),
+                Operand::Areas(areas) => {
+                    for area in areas {
+                        each_cell(self.site, area, &mut visit);
+                    }
+                }
+                Operand::Array(array) => {
+                    for value in &array.values {
+                        visit(Item::Cell(as_ref(value)));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A value an argument stands for.
+enum Item<'a> {
+    Direct(&'a Value),
+    Cell(ValueRef<'a>),
+}
+
+fn as_ref(value: &Value) -> ValueRef<'_> {
+    match value {
+        Value::Empty => ValueRef::Empty,
+        Value::Number(number) => ValueRef::Number(*number),
+        Value::Bool(flag) => ValueRef::Bool(*flag),
+        Value::Text(text) => ValueRef::Text(text),
+        Value::Error(kind) => ValueRef::Error(kind.clone()),
+    }
+}
+
+/// Hands the cells of `area` that hold something to `visit`, column by column.
+fn each_cell(site: &Site<'_>, area: Resolved, visit: &mut impl FnMut(Item<'_>)) {
+    let count = area.sheets.1 - area.sheets.0 + 1;
+    for view in site.workbook.sheets().skip(area.sheets.0).take(count) {
+        for (pos, cell) in view.cells_by_column() {
+            if (area.rows.0..=area.rows.1).contains(&pos.row)
+                && (area.columns.0..=area.columns.1).contains(&pos.col)
+            {
+                visit(Item::Cell(cell.value));
+            }
+        }
+    }
+}
+
+fn boolean(flag: bool) -> Operand {
+    Operand::Scalar(Value::Bool(flag))
+}
+
+fn number(value: f64) -> Operand {
+    Operand::Scalar(Value::Number(value))
+}
+
+fn if_(args: &mut Args<'_, '_>) -> Operand {
+    let condition = match args.number(0) {
+        Ok(number) => !same(number, 0.0),
+        Err(kind) => return error(kind),
+    };
+    let at = if condition { 1 } else { 2 };
+    if at < args.len() {
+        args.operand(at)
+    } else {
+        boolean(condition)
+    }
+}
+
+fn iferror(args: &mut Args<'_, '_>) -> Operand {
+    if args.missing[0] {
+        return error(ErrorKind::Other(MISSING_FIRST_ARGUMENT.into()));
+    }
+    let first = args.operand(0);
+    match args.site.scalar(first.clone()) {
+        Value::Error(_) if args.missing[1] => number(0.0),
+        Value::Error(_) => args.operand(1),
+        _ => first,
+    }
+}
+
+/// `AND` and `OR`: the logical values of the arguments, and the last error among them.
+fn logical(args: &mut Args<'_, '_>, all: bool) -> Operand {
+    let mut error_found = None;
+    let mut seen = false;
+    let mut result = all;
+    args.walk(|item| {
+        let flag = match item {
+            Item::Direct(Value::Number(n)) => Some(!same(*n, 0.0)),
+            Item::Direct(Value::Bool(b)) => Some(*b),
+            Item::Direct(Value::Error(kind)) => {
+                error_found = Some(kind.clone());
+                None
+            }
+            Item::Direct(Value::Empty) => Some(false),
+            Item::Direct(Value::Text(_)) => {
+                error_found = Some(ErrorKind::Value);
+                None
+            }
+            Item::Cell(ValueRef::Number(n)) => Some(!same(n, 0.0)),
+            Item::Cell(ValueRef::Bool(b)) => Some(b),
+            Item::Cell(ValueRef::Error(kind)) => {
+                error_found = Some(kind);
+                None
+            }
+            Item::Cell(ValueRef::Empty | ValueRef::Text(_)) => None,
+        };
+        if let Some(flag) = flag {
+            seen = true;
+            result = if all { result && flag } else { result || flag };
+        }
+    });
+    match error_found {
+        Some(kind) => error(kind),
+        None if seen => boolean(result),
+        None => error(ErrorKind::Value),
+    }
+}
+
+fn and(args: &mut Args<'_, '_>) -> Operand {
+    logical(args, true)
+}
+
+fn or(args: &mut Args<'_, '_>) -> Operand {
+    logical(args, false)
+}
+
+fn isblank(args: &mut Args<'_, '_>) -> Operand {
+    let operand = args.operand(0);
+    boolean(matches!(args.site.scalar(operand), Value::Empty))
+}
+
+fn isnumber(args: &mut Args<'_, '_>) -> Operand {
+    let value = args.scalar(0);
+    boolean(matches!(value, Value::Number(_) | Value::Bool(_)))
+}
+
+/// What the numbers of the arguments of an aggregate add up to, folded in one pass.
+struct Summary {
+    count: f64,
+    total: f64,
+    smallest: f64,
+    largest: f64,
+    error: Option<ErrorKind>,
+}
+
+impl Summary {
+    fn take(&mut self, value: f64) {
+        self.total = add(self.total, value);
+        // The later of two equal numbers is kept, so that `-0` after `0` is the result.
+        if self.count < 1.0 || value <= self.smallest {
+            self.smallest = value;
+        }
+        if self.count < 1.0 || value >= self.largest {
+            self.largest = value;
+        }
+        self.count += 1.0;
+    }
+}
+
+/// Folds the numbers the arguments of an aggregate stand for; `on_text` is the error of a text
+/// written in the call, and the first error stops the result.
+fn summarize(args: &mut Args<'_, '_>, on_text: &ErrorKind) -> Summary {
+    let mut summary = Summary {
+        count: 0.0,
+        total: 0.0,
+        smallest: 0.0,
+        largest: 0.0,
+        error: None,
+    };
+    args.walk(|item| {
+        let outcome = match item {
+            Item::Direct(Value::Number(n)) => Ok(Some(*n)),
+            Item::Direct(Value::Bool(b)) => Ok(Some(f64::from(u8::from(*b)))),
+            Item::Direct(Value::Empty) => Ok(Some(0.0)),
+            Item::Direct(Value::Text(_)) => Err(on_text.clone()),
+            Item::Direct(Value::Error(kind)) => Err(kind.clone()),
+            Item::Cell(ValueRef::Number(n)) => Ok(Some(n)),
+            Item::Cell(ValueRef::Bool(b)) => Ok(Some(f64::from(u8::from(b)))),
+            Item::Cell(ValueRef::Empty | ValueRef::Text(_)) => Ok(None),
+            Item::Cell(ValueRef::Error(kind)) => Err(kind),
+        };
+        match outcome {
+            Ok(Some(n)) => summary.take(n),
+            Ok(None) => {}
+            Err(kind) => {
+                summary.error.get_or_insert(kind);
+            }
+        }
+    });
+    summary
+}
+
+fn finite(value: f64) -> Operand {
+    if value.is_finite() {
+        number(value)
+    } else {
+        error(ErrorKind::Num)
+    }
+}
+
+fn sum(args: &mut Args<'_, '_>) -> Operand {
+    let summary = summarize(args, &ErrorKind::Value);
+    summary.error.map_or_else(|| finite(summary.total), error)
+}
+
+fn average(args: &mut Args<'_, '_>) -> Operand {
+    let summary = summarize(args, &ErrorKind::Value);
+    match summary.error {
+        Some(kind) => error(kind),
+        None if summary.count < 1.0 => error(ErrorKind::DivZero),
+        None if summary.total.is_finite() => number(summary.total / summary.count),
+        None => error(ErrorKind::Num),
+    }
+}
+
+fn extreme(args: &mut Args<'_, '_>, smallest: bool) -> Operand {
+    let summary = summarize(args, &ErrorKind::Other(TEXT_IN_PARAMETERS.into()));
+    match summary.error {
+        Some(kind) => error(kind),
+        None if smallest => number(summary.smallest),
+        None => number(summary.largest),
+    }
+}
+
+fn min(args: &mut Args<'_, '_>) -> Operand {
+    extreme(args, true)
+}
+
+fn max(args: &mut Args<'_, '_>) -> Operand {
+    extreme(args, false)
+}
+
+fn count(args: &mut Args<'_, '_>) -> Operand {
+    let mut counted = 0.0;
+    args.walk(|item| {
+        let is_number = match item {
+            Item::Direct(Value::Number(_) | Value::Bool(_) | Value::Empty)
+            | Item::Cell(ValueRef::Number(_) | ValueRef::Bool(_)) => true,
+            Item::Direct(Value::Text(text)) => text_number(text).is_some(),
+            Item::Direct(Value::Error(_)) | Item::Cell(_) => false,
+        };
+        if is_number {
+            counted += 1.0;
+        }
+    });
+    number(counted)
+}
+
+fn unary_number(args: &mut Args<'_, '_>, apply: fn(f64) -> f64) -> Operand {
+    match args.number(0) {
+        Ok(value) => number(apply(value)),
+        Err(kind) => error(kind),
+    }
+}
+
+/// The number written with 15 significant digits, which is what a calculation of a whole number
+/// keeps of it.
+fn snap(value: f64) -> f64 {
+    format!("{value:.14e}").parse().unwrap_or(value)
+}
+
+#[derive(Clone, Copy)]
+enum Rounding {
+    Nearest,
+    AwayFromZero,
+    TowardZero,
+}
+
+fn round_with(args: &mut Args<'_, '_>, mode: Rounding) -> Operand {
+    let value = args.number(0);
+    let digits = if args.len() > 1 {
+        args.number(1)
+    } else {
+        Ok(0.0)
+    };
+    match (value, digits) {
+        (Ok(value), Ok(digits)) => number(round_to(value, digits.trunc(), mode)),
+        (Err(kind), _) | (_, Err(kind)) => error(kind),
+    }
+}
+
+fn round_to(value: f64, digits: f64, mode: Rounding) -> f64 {
+    if digits >= 0.0 {
+        let scale = 10_f64.powf(digits);
+        let scaled = value * scale;
+        if !scaled.is_finite() {
+            return value;
+        }
+        let result = round_scaled(scaled, mode) / scale;
+        if result.is_finite() { result } else { value }
+    } else {
+        let scale = 10_f64.powf(-digits);
+        if !scale.is_finite() {
+            return 0.0;
+        }
+        round_scaled(value / scale, mode) * scale
+    }
+}
+
+fn round_scaled(scaled: f64, mode: Rounding) -> f64 {
+    let magnitude = scaled.abs();
+    match mode {
+        Rounding::Nearest => {
+            let half = magnitude.floor() + 0.5;
+            let fraction = magnitude - magnitude.floor();
+            let up = fraction >= 0.5 || (fraction > 0.0 && approx_equal(magnitude, half));
+            (magnitude.floor() + if up { 1.0 } else { 0.0 }).copysign(scaled)
+        }
+        Rounding::AwayFromZero => snap(magnitude).ceil().copysign(scaled),
+        Rounding::TowardZero => snap(magnitude).floor().copysign(scaled),
+    }
+}
+
+fn modulo(args: &mut Args<'_, '_>) -> Operand {
+    let (dividend, divisor) = (args.number(0), args.number(1));
+    let (a, b) = match (dividend, divisor) {
+        (_, Err(kind)) | (Err(kind), _) => return error(kind),
+        (Ok(a), Ok(b)) => (a, b),
+    };
+    if same(b, 0.0) {
+        return error(ErrorKind::DivZero);
+    }
+    if a.abs() >= 9_007_199_254_740_992.0 || (a / b).abs() >= 9_007_199_254_740_992.0 {
+        return number(0.0);
+    }
+    let mut remainder = a % b;
+    if !same(remainder, 0.0) && (remainder < 0.0) != (b < 0.0) {
+        remainder += b;
+    }
+    number(
+        if same(remainder, 0.0) || approx_equal(remainder.abs(), b.abs()) {
+            0.0
+        } else {
+            remainder
+        },
+    )
+}

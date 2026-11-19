@@ -51,11 +51,11 @@ pub enum Operand {
     Array(Array),
 }
 
-fn error(kind: ErrorKind) -> Operand {
+pub(crate) fn error(kind: ErrorKind) -> Operand {
     Operand::Scalar(Value::Error(kind))
 }
 
-fn owned(value: ValueRef<'_>) -> Value {
+pub(crate) fn owned(value: ValueRef<'_>) -> Value {
     match value {
         ValueRef::Empty => Value::Empty,
         ValueRef::Number(number) => Value::Number(number),
@@ -66,7 +66,7 @@ fn owned(value: ValueRef<'_>) -> Value {
 }
 
 impl Site<'_> {
-    fn cell_value(&self, sheet: usize, row: u32, column: u32) -> Value {
+    pub(crate) fn cell_value(&self, sheet: usize, row: u32, column: u32) -> Value {
         self.workbook
             .sheets()
             .nth(sheet)
@@ -83,7 +83,7 @@ impl Site<'_> {
 
     /// The value a single cell or a row or column of cells has where the formula is, by implicit
     /// intersection; any other rectangle has none.
-    fn intersect_here(&self, area: Resolved) -> Value {
+    pub(crate) fn intersect_here(&self, area: Resolved) -> Value {
         if area.sheets.0 != area.sheets.1 {
             return Value::Error(ErrorKind::Value);
         }
@@ -109,7 +109,7 @@ impl Site<'_> {
         }
     }
 
-    fn scalar(&self, operand: Operand) -> Value {
+    pub(crate) fn scalar(&self, operand: Operand) -> Value {
         match operand {
             Operand::Scalar(value) => value,
             Operand::Area(area) => self.intersect_here(area),
@@ -120,7 +120,7 @@ impl Site<'_> {
 }
 
 /// The constant array of rows of values, whose short rows end in `#N/A`.
-fn assemble(rows: Vec<Vec<Value>>) -> Operand {
+pub(crate) fn assemble(rows: Vec<Vec<Value>>) -> Operand {
     let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
     let mut values = Vec::with_capacity(columns * rows.len());
     for mut row in rows {
@@ -174,37 +174,6 @@ fn unary_value(unary: Unary, value: Value) -> Value {
             Err(kind) => Value::Error(kind),
         },
     }
-}
-
-/// What `IF` gives: the argument that is chosen, or the condition when no argument stands for the
-/// branch that is chosen.
-enum Branch {
-    Argument(usize),
-    Flag(bool),
-}
-
-/// Chooses the branch of an `IF` with `count` arguments, whose condition is `condition`; the
-/// error of the call otherwise.
-fn if_choice(count: usize, condition: impl FnOnce() -> Value) -> Result<Branch, Operand> {
-    if count > 3 {
-        return Err(error(ErrorKind::Other("Err:504".into())));
-    }
-    if count == 0 {
-        return Err(error(ErrorKind::Other("Err:511".into())));
-    }
-    let chosen = match condition() {
-        Value::Error(kind) => return Err(error(kind)),
-        other => match number_of(&other) {
-            Ok(number) => !same(number, 0.0),
-            Err(kind) => return Err(error(kind)),
-        },
-    };
-    let at = if chosen { 1 } else { 2 };
-    Ok(if at < count {
-        Branch::Argument(at)
-    } else {
-        Branch::Flag(chosen)
-    })
 }
 
 /// The result of an operator on its two operands.
@@ -298,7 +267,7 @@ fn spanning(first: Operand, second: Operand) -> Operand {
 }
 
 /// The number a value stands for in arithmetic.
-fn number_of(value: &Value) -> Result<f64, ErrorKind> {
+pub(crate) fn number_of(value: &Value) -> Result<f64, ErrorKind> {
     match value {
         Value::Empty => Ok(0.0),
         Value::Number(number) => Ok(*number),
@@ -310,7 +279,7 @@ fn number_of(value: &Value) -> Result<f64, ErrorKind> {
 
 /// The number a text stands for: a decimal number with an optional sign, fraction and exponent
 /// and, without an exponent, a percent sign; or `TRUE` or `FALSE`.
-fn text_number(text: &str) -> Option<f64> {
+pub(crate) fn text_number(text: &str) -> Option<f64> {
     let text = text.trim();
     if text.eq_ignore_ascii_case("true") {
         return Some(1.0);
@@ -348,7 +317,7 @@ fn text_number(text: &str) -> Option<f64> {
 }
 
 /// The text a value stands for in a concatenation.
-fn text_of(value: &Value) -> String {
+pub(crate) fn text_of(value: &Value) -> String {
     match value {
         Value::Empty | Value::Error(_) => String::new(),
         Value::Number(number) if same(*number, 0.0) => "0".to_owned(),
@@ -358,12 +327,12 @@ fn text_of(value: &Value) -> String {
     }
 }
 
-fn same(a: f64, b: f64) -> bool {
+pub(crate) fn same(a: f64, b: f64) -> bool {
     a.partial_cmp(&b) == Some(std::cmp::Ordering::Equal)
 }
 
 /// Whether two numbers differ by less than a relative `2^-48`, and are not zero.
-fn approx_equal(a: f64, b: f64) -> bool {
+pub(crate) fn approx_equal(a: f64, b: f64) -> bool {
     if same(a, b) {
         return true;
     }
@@ -373,7 +342,7 @@ fn approx_equal(a: f64, b: f64) -> bool {
     (a - b).abs() < a.abs().max(b.abs()) * EQUAL_UNDER
 }
 
-fn add(a: f64, b: f64) -> f64 {
+pub(crate) fn add(a: f64, b: f64) -> f64 {
     if (a < 0.0) != (b < 0.0) && approx_equal(a.abs(), b.abs()) {
         0.0
     } else {
@@ -457,7 +426,7 @@ fn compare_text(a: &str, b: &str) -> std::cmp::Ordering {
     a.to_lowercase().cmp(&b.to_lowercase())
 }
 
-type Node = Box<dyn Fn(&Site<'_>, &mut Vec<usize>) -> Operand>;
+pub(crate) type Node = Box<dyn Fn(&Site<'_>, &mut Vec<usize>) -> Operand>;
 
 /// An expression made into closures: the tree is walked and the references are resolved once, in
 /// [`compile`]. It calculates what [`evaluate`] does, in the sheet it was compiled for.
@@ -499,7 +468,7 @@ pub fn compile(expression: &Expr, sheets: &[&str], sheet: usize) -> Compiled {
     }
 }
 
-fn constant(value: Operand) -> Node {
+pub(crate) fn constant(value: Operand) -> Node {
     Box::new(move |_, _| value.clone())
 }
 
@@ -591,27 +560,26 @@ fn call_node(
     let Function::Known(name) = function else {
         return constant(error(ErrorKind::Name));
     };
-    match name.as_str() {
-        "IF" => {
-            let arguments: Vec<Node> = arguments
-                .iter()
-                .map(|argument| node(&argument.value, sheets, sheet))
-                .collect();
-            // `if_choice` runs the condition only when the call has an argument.
-            Box::new(move |site, trail| {
-                let choice = if_choice(arguments.len(), || {
-                    let condition = arguments[0](site, trail);
-                    site.scalar(condition)
-                });
-                match choice {
-                    Ok(Branch::Argument(at)) => arguments[at](site, trail),
-                    Ok(Branch::Flag(flag)) => Operand::Scalar(Value::Bool(flag)),
-                    Err(failure) => failure,
-                }
-            })
-        }
-        "TRUE" => constant(Operand::Scalar(Value::Bool(true))),
-        "FALSE" => constant(Operand::Scalar(Value::Bool(false))),
-        _ => constant(error(ErrorKind::Name)),
-    }
+    let Some(spec) = crate::functions::lookup(name) else {
+        return constant(error(ErrorKind::Name));
+    };
+    let nodes: Vec<Node> = arguments
+        .iter()
+        .map(|argument| node(&argument.value, sheets, sheet))
+        .collect();
+    let missing: Vec<bool> = arguments
+        .iter()
+        .map(|argument| matches!(argument.value.kind, Kind::Missing))
+        .collect();
+    Box::new(move |site, trail| {
+        crate::functions::call(
+            &spec,
+            &mut crate::functions::Args {
+                site,
+                nodes: &nodes,
+                missing: &missing,
+                trail,
+            },
+        )
+    })
 }
