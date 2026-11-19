@@ -27,6 +27,9 @@ pub struct Site<'a> {
     pub sheet: usize,
     /// The cell of the formula.
     pub cell: CellPos,
+    /// The moment of the calculation, as a serial date of the date system of the workbook with
+    /// the time as its fraction, which `TODAY` and `NOW` give.
+    pub now: f64,
 }
 
 /// What a calculation carries from node to node: the names being expanded, which tell a cycle,
@@ -545,7 +548,7 @@ pub(crate) fn add(a: f64, b: f64) -> f64 {
     }
 }
 
-fn power(base: f64, exponent: f64) -> Result<f64, ErrorKind> {
+pub(crate) fn power(base: f64, exponent: f64) -> Result<f64, ErrorKind> {
     if same(base, 0.0) {
         return if same(exponent, 0.0) {
             Ok(1.0)

@@ -30,11 +30,6 @@ const KNOWN: &[&str] = &[
     "ISERROR(1,2)",
     "ISNA(1,2)",
     "N(1,2)",
-    "SQRT(1,2)",
-    "TODAY(1)",
-    "NOW(1)",
-    "YEAR(1,2)",
-    "MONTH(1,2)",
     // The names that are cell addresses are written with `_` in ODS.
     "N1",
 ];

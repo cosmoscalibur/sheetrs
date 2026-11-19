@@ -144,6 +144,19 @@ pub fn package(
     formulas: &[String],
     defined: &[(&str, &str)],
 ) -> Result<Vec<u8>, Box<dyn StdError>> {
+    package_in(formulas, defined, false)
+}
+
+/// [`package`] in the date system of 1904 when `date1904` is set.
+///
+/// # Errors
+///
+/// When the package cannot be written.
+pub fn package_in(
+    formulas: &[String],
+    defined: &[(&str, &str)],
+    date1904: bool,
+) -> Result<Vec<u8>, Box<dyn StdError>> {
     let rows = rows_xml(formulas);
     let mut names = String::new();
     for (name, expression) in defined {
@@ -153,6 +166,11 @@ pub fn package(
             escape(expression)
         );
     }
+    let properties = if date1904 {
+        r#"<workbookPr date1904="1"/>"#
+    } else {
+        ""
+    };
     let total = 2 + EXTRA_SHEETS.len();
     let overrides: String = (1..=total).fold(String::new(), |mut text, number| {
         let _ = write!(text, r#"<Override PartName="/xl/worksheets/sheet{number}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>"#);
@@ -192,7 +210,7 @@ pub fn package(
         (
             "xl/workbook.xml",
             format!(
-                r#"<workbook xmlns="{MAIN}" xmlns:r="{RELATIONSHIPS}"><sheets><sheet name="S1" sheetId="1" r:id="rId1"/><sheet name="Hoja 2" sheetId="2" r:id="rId2"/>{extra}</sheets><definedNames>{names}</definedNames></workbook>"#
+                r#"<workbook xmlns="{MAIN}" xmlns:r="{RELATIONSHIPS}">{properties}<sheets><sheet name="S1" sheetId="1" r:id="rId1"/><sheet name="Hoja 2" sheetId="2" r:id="rId2"/>{extra}</sheets><definedNames>{names}</definedNames></workbook>"#
             ),
         ),
         (
@@ -311,12 +329,25 @@ fn describe(cell: &CellValue) -> String {
 ///
 /// When the oracle cannot run or its files cannot be read.
 pub fn observe(dir: &str, inputs: &[String]) -> Result<Vec<Observation>, Box<dyn StdError>> {
+    observe_in(dir, inputs, false)
+}
+
+/// [`observe`] on a workbook in the date system of 1904 when `date1904` is set.
+///
+/// # Errors
+///
+/// When the oracle cannot run or its files cannot be read.
+pub fn observe_in(
+    dir: &str,
+    inputs: &[String],
+    date1904: bool,
+) -> Result<Vec<Observation>, Box<dyn StdError>> {
     let (source, xlsx, ods) = (
         format!("{dir}/formulas_in.xlsx"),
         format!("{dir}/formulas_out.xlsx"),
         format!("{dir}/formulas_out.ods"),
     );
-    fs::write(&source, package(inputs, NAMES)?)?;
+    fs::write(&source, package_in(inputs, NAMES, date1904)?)?;
     let case = Case {
         name: "formulas".to_owned(),
         sheets: vec![SheetSpec {

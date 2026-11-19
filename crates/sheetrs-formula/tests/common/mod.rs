@@ -5,8 +5,11 @@ use std::error::Error as StdError;
 
 use std::fs;
 
-use sheetrs_core::{Cell, CellPos, NamedExpression, Value, Workbook};
+use sheetrs_core::{Cell, CellPos, DateSystem, NamedExpression, Value, Workbook};
 use sheetrs_formula::{Context, Dialect, Site, evaluate, parse};
+
+/// The moment of the calculations of the tests, as a serial date.
+pub const NOW: f64 = 46_000.5;
 
 /// The column of the formulas in the workbook of the oracle.
 pub const FORMULA_COLUMN: u32 = 3;
@@ -24,8 +27,12 @@ fn observed_value(observed: &str) -> Value {
 }
 
 /// The workbook of the oracle, with `formulas` (input and observation) in column `D`.
-pub fn workbook(formulas: &[(&str, &str)]) -> Result<Workbook, Box<dyn StdError>> {
+pub fn workbook(
+    formulas: &[(&str, &str)],
+    system: DateSystem,
+) -> Result<Workbook, Box<dyn StdError>> {
     let mut workbook = Workbook::new();
+    workbook.set_date_system(system);
     let mut sheet = workbook.sheet_builder("S1");
     for row in 0..3_u32 {
         for (column, base) in [(0_u32, 1.0), (1, 4.0)] {
@@ -135,6 +142,27 @@ pub fn differences(
     unread: &[&str],
     ods_differs: &[&str],
 ) -> Result<Vec<String>, Box<dyn StdError>> {
+    differences_in(
+        DateSystem::Date1900,
+        inputs,
+        table,
+        known,
+        known_calls,
+        unread,
+        ods_differs,
+    )
+}
+
+/// [`differences`] on a workbook in a date system.
+pub fn differences_in(
+    system: DateSystem,
+    inputs: &str,
+    table: &str,
+    known: &[&str],
+    known_calls: &[&str],
+    unread: &[&str],
+    ods_differs: &[&str],
+) -> Result<Vec<String>, Box<dyn StdError>> {
     let table = fs::read_to_string(table)?;
     let inputs = fs::read_to_string(inputs)?;
     let inputs: Vec<&str> = inputs.lines().filter(|l| !l.trim().is_empty()).collect();
@@ -147,7 +175,7 @@ pub fn differences(
         .copied()
         .zip(observations.iter().copied())
         .collect();
-    let workbook = workbook(&pairs)?;
+    let workbook = workbook(&pairs, system)?;
     let names = ["N1"];
     let mut differences = Vec::new();
     let mut not_read = Vec::new();
@@ -166,6 +194,7 @@ pub fn differences(
                 row: u32::try_from(index)?,
                 col: FORMULA_COLUMN,
             },
+            now: NOW,
         };
         let value = evaluate(&expression, &site);
         let ods = sheetrs_formula::print(&expression, Dialect::OpenFormula);

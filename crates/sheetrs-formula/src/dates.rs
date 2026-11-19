@@ -1,0 +1,67 @@
+//! Dates as serial numbers: the proleptic Gregorian calendar, counted from the day a workbook
+//! calls serial 0.
+
+use sheetrs_core::DateSystem;
+
+/// Days from 1970-01-01 to the date `year`-`month`-`day`, which may be before it.
+pub(crate) fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let year_of_era = year.rem_euclid(400);
+    let shifted_month = (month + 9) % 12;
+    let day_of_year = (153 * shifted_month + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
+}
+
+/// The year, month and day of the date that is `days` after 1970-01-01. The year counts as the
+/// astronomical years do, with a year 0 before the year 1.
+pub(crate) fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let days = days + 719_468;
+    let era = days.div_euclid(146_097);
+    let day_of_era = days.rem_euclid(146_097);
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted_month = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
+    let month = if shifted_month < 10 {
+        shifted_month + 3
+    } else {
+        shifted_month - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    (year, month, day)
+}
+
+/// Days from 1970-01-01 to the day that a date system calls serial 0.
+pub(crate) fn zero_of(system: DateSystem) -> i64 {
+    match system {
+        DateSystem::Date1900 => days_from_civil(1899, 12, 30),
+        DateSystem::Date1904 => days_from_civil(1904, 1, 1),
+        DateSystem::Custom { zero } => zero,
+    }
+}
+
+/// Whether `day` of a month of `year` is the last day of February.
+pub(crate) fn is_last_day_of_february(year: i64, day: i64) -> bool {
+    days_from_civil(year, 3, 1) - days_from_civil(year, 2, day) == 1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn serials_are_counted_from_the_last_days_of_1899() {
+        let zero = zero_of(DateSystem::Date1900);
+        assert_eq!(civil_from_days(zero), (1899, 12, 30));
+        assert_eq!(civil_from_days(zero + 43_831), (2020, 1, 1));
+        assert_eq!(days_from_civil(2020, 1, 1) - zero, 43_831);
+        assert_eq!(civil_from_days(zero - 693_593), (1, 1, 1));
+        assert_eq!(zero_of(DateSystem::Date1904), days_from_civil(1904, 1, 1));
+        assert!(is_last_day_of_february(2020, 29));
+        assert!(!is_last_day_of_february(2020, 28));
+        assert!(is_last_day_of_february(2019, 28));
+    }
+}

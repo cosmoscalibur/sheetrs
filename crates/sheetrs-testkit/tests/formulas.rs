@@ -15,6 +15,8 @@ const TABLES: &[(&str, &str)] = &[
     ("text_inputs.txt", "text_observations.tsv"),
     ("lookup_inputs.txt", "lookup_observations.tsv"),
     ("criteria_inputs.txt", "criteria_observations.tsv"),
+    ("date_inputs.txt", "date_observations.tsv"),
+    ("date1904_inputs.txt", "date1904_observations.tsv"),
 ];
 
 fn inputs_of(file: &str) -> Result<Vec<String>, Box<dyn StdError>> {
@@ -30,9 +32,10 @@ fn inputs_of(file: &str) -> Result<Vec<String>, Box<dyn StdError>> {
 fn the_tables_of_observations_are_current_over_the_oracle() -> Result<(), Box<dyn StdError>> {
     let mut differences = Vec::new();
     for (inputs, table) in TABLES {
-        let observed = sheetrs_testkit::formulas::table(&sheetrs_testkit::formulas::observe(
+        let observed = sheetrs_testkit::formulas::table(&sheetrs_testkit::formulas::observe_in(
             DIR,
             &inputs_of(inputs)?,
+            inputs.starts_with("date1904"),
         )?);
         let stored = fs::read_to_string(format!("{DATA}/{table}"))?;
         // The first table keeps the text saved in XLSX and ODS too; the others only the values.

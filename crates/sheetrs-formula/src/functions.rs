@@ -99,6 +99,16 @@ pub(crate) fn lookup(name: &str) -> Option<Spec> {
         "COUNTIFS" => (2, MANY, |a| conditional(a, Conditional::Count)),
         "AVERAGEIFS" => (3, MANY, |a| conditional(a, Conditional::Average)),
         "IFS" => (0, MANY, ifs),
+        "SQRT" => (1, 1, sqrt),
+        "LN" => (1, 1, ln),
+        "POWER" => (2, 2, power_function),
+        "MONTH" => (1, 1, |a| date_part(a, DatePart::Month)),
+        "YEAR" => (1, 1, |a| date_part(a, DatePart::Year)),
+        "DATE" => (3, 3, date_function),
+        "DAYS360" => (2, 3, days360),
+        "TODAY" => (0, 0, |a| number(a.site.now.floor())),
+        "NOW" => (0, 0, |a| number(a.site.now)),
+        "OFFSET" => (3, 5, offset),
         _ => return None,
     };
     Some(Spec {
@@ -618,8 +628,8 @@ fn text(args: &mut Args<'_, '_>, at: usize) -> Result<String, ErrorKind> {
 /// A count of characters from a number that is cut towards zero; a number of more than a
 /// `usize` holds is the largest one.
 fn whole(value: f64) -> usize {
-    format!("{:.0}", value.max(0.0).trunc())
-        .parse()
+    crate::numbers::whole(value.max(0.0))
+        .and_then(|count| usize::try_from(count).ok())
         .unwrap_or(usize::MAX)
 }
 
@@ -1903,4 +1913,211 @@ fn ifs(args: &mut Args<'_, '_>) -> Operand {
         }
     }
     error(ErrorKind::Na)
+}
+
+/// `SQRT`: the square root of a number that is not negative.
+fn sqrt(args: &mut Args<'_, '_>) -> Operand {
+    match args.number(0) {
+        Err(kind) => error(kind),
+        Ok(value) if value < 0.0 => invalid(),
+        Ok(value) => number(value.sqrt()),
+    }
+}
+
+/// `LN`: the natural logarithm of a number over zero.
+fn ln(args: &mut Args<'_, '_>) -> Operand {
+    match args.number(0) {
+        Err(kind) => error(kind),
+        Ok(value) if value <= 0.0 => invalid(),
+        Ok(value) => number(value.ln()),
+    }
+}
+
+fn power_function(args: &mut Args<'_, '_>) -> Operand {
+    let (base, exponent) = (args.number(0), args.number(1));
+    match (base, exponent) {
+        (Err(kind), _) | (_, Err(kind)) => error(kind),
+        (Ok(base), Ok(exponent)) => crate::eval::power(base, exponent).map_or_else(error, number),
+    }
+}
+
+#[derive(Clone, Copy)]
+enum DatePart {
+    Year,
+    Month,
+}
+
+/// The days that a serial date is from 1970-01-01, and from the first day the oracle counts;
+/// `None` for a serial that is out of the range of a date.
+fn days_of(args: &Args<'_, '_>, serial: f64) -> Option<(i64, i64)> {
+    let days = crate::numbers::whole(serial.floor())?;
+    let limit = i64::from(i32::MAX);
+    if !(-limit - 1..=limit).contains(&days) {
+        return None;
+    }
+    let zero = crate::dates::zero_of(args.site.workbook.date_system());
+    let since_first_day =
+        days.checked_add(zero.checked_sub(crate::dates::days_from_civil(0, 12, 31))?)?;
+    Some((days.checked_add(zero)?, since_first_day))
+}
+
+fn date_part(args: &mut Args<'_, '_>, part: DatePart) -> Operand {
+    let serial = match args.number(0) {
+        Ok(serial) => serial,
+        Err(kind) => return error(kind),
+    };
+    let Some((days, since_first_day)) = days_of(args, serial) else {
+        return invalid();
+    };
+    let (year, month, _) = crate::dates::civil_from_days(days);
+    // The years before the year 1 are numbered from -1. A year outside the range of 16 bits is
+    // the last month of the largest year, or the first month of the smallest; a serial whose
+    // days overflow 32 bits wraps to the smallest.
+    let counted = if year <= 0 { year - 1 } else { year };
+    let (counted, month) = if since_first_day > i64::from(i32::MAX) || counted < i64::from(i16::MIN)
+    {
+        (i64::from(i16::MIN), 1)
+    } else if counted > i64::from(i16::MAX) {
+        (i64::from(i16::MAX), 12)
+    } else {
+        (counted, month)
+    };
+    let shown = match part {
+        DatePart::Month => month,
+        DatePart::Year => counted,
+    };
+    number(crate::numbers::float(shown))
+}
+
+/// A whole number from an argument, cut towards zero, within the range of 16 bits.
+fn small_whole(value: f64) -> Result<i64, Operand> {
+    crate::numbers::whole(value)
+        .filter(|whole| (i64::from(i16::MIN)..=i64::from(i16::MAX)).contains(whole))
+        .ok_or_else(invalid)
+}
+
+fn date_function(args: &mut Args<'_, '_>) -> Operand {
+    let (year, month, day) = match (args.number(0), args.number(1), args.number(2)) {
+        (Ok(year), Ok(month), Ok(day)) => (year, month, day),
+        (Err(kind), _, _) | (_, Err(kind), _) | (_, _, Err(kind)) => return error(kind),
+    };
+    let year = match crate::numbers::whole(year) {
+        Some(year) if (0..=i64::from(i16::MAX)).contains(&year) => year,
+        _ => return invalid(),
+    };
+    let (month, day) = match (small_whole(month), small_whole(day)) {
+        (Ok(month), Ok(day)) => (month, day),
+        (Err(failure), _) | (_, Err(failure)) => return failure,
+    };
+    // A year of two digits is of the 2000s under 50 and of the 1900s from it.
+    let year = match year {
+        0..=49 => year + 2000,
+        50..=99 => year + 1900,
+        _ => year,
+    };
+    let months = year * 12 + month - 1;
+    let (year, month) = (months.div_euclid(12), months.rem_euclid(12) + 1);
+    let days = crate::dates::days_from_civil(year, month, 1) + day - 1;
+    let (year, month, day) = crate::dates::civil_from_days(days);
+    // The first date is the day the Gregorian calendar began and the last is in the year 32767.
+    if (year, month, day) < (1582, 10, 15) || year > i64::from(i16::MAX) {
+        return error(ErrorKind::Value);
+    }
+    let zero = crate::dates::zero_of(args.site.workbook.date_system());
+    days.checked_sub(zero)
+        .map_or_else(invalid, |serial| number(crate::numbers::float(serial)))
+}
+
+fn days360(args: &mut Args<'_, '_>) -> Operand {
+    let (start, end) = match (args.number(0), args.number(1)) {
+        (Ok(start), Ok(end)) => (start, end),
+        (Err(kind), _) | (_, Err(kind)) => return error(kind),
+    };
+    let european = if args.len() > 2 {
+        match args.number(2) {
+            Ok(method) => !same(method, 0.0),
+            Err(kind) => return error(kind),
+        }
+    } else {
+        false
+    };
+    let (Some((start_days, _)), Some((end_days, _))) = (days_of(args, start), days_of(args, end))
+    else {
+        return invalid();
+    };
+    let ((start_year, start_month, mut start_day), (end_year, end_month, mut end_day)) = (
+        crate::dates::civil_from_days(start_days),
+        crate::dates::civil_from_days(end_days),
+    );
+    if european {
+        start_day = start_day.min(30);
+        end_day = end_day.min(30);
+    } else {
+        if start_day == 31
+            || (start_month == 2 && crate::dates::is_last_day_of_february(start_year, start_day))
+        {
+            start_day = 30;
+        }
+        if end_day == 31 && start_day >= 30 {
+            end_day = 30;
+        }
+    }
+    let days =
+        (end_year - start_year) * 360 + (end_month - start_month) * 30 + (end_day - start_day);
+    number(crate::numbers::float(days))
+}
+
+/// `OFFSET`: the reference that is `rows` and `columns` away from a reference, of its size or of
+/// the height and width given.
+fn offset(args: &mut Args<'_, '_>) -> Operand {
+    let Some(area) = area_of(args, 0) else {
+        return parameter_error();
+    };
+    let (rows, columns) = match (small_shift(args, 1), small_shift(args, 2)) {
+        (Ok(rows), Ok(columns)) => (rows, columns),
+        (Err(failure), _) | (_, Err(failure)) => return failure,
+    };
+    let size = |args: &mut Args<'_, '_>, at: usize, current: u32| -> Result<i64, Operand> {
+        if at >= args.len() || args.missing[at] {
+            return Ok(i64::from(current));
+        }
+        let value = args.number(at).map_err(error)?.trunc();
+        let parsed = format!("{value:.0}").parse::<i64>().unwrap_or(i64::MIN);
+        if parsed < 1 {
+            Err(invalid())
+        } else {
+            Ok(parsed)
+        }
+    };
+    let current_height = area.rows.1 - area.rows.0 + 1;
+    let current_width = area.columns.1 - area.columns.0 + 1;
+    let (height, width) = match (size(args, 3, current_height), size(args, 4, current_width)) {
+        (Ok(height), Ok(width)) => (height, width),
+        (Err(failure), _) | (_, Err(failure)) => return failure,
+    };
+    let (Some(first_row), Some(first_column)) = (
+        i64::from(area.rows.0).checked_add(rows),
+        i64::from(area.columns.0).checked_add(columns),
+    ) else {
+        return invalid();
+    };
+    let inside = first_row >= 0
+        && first_column >= 0
+        && first_row + height <= i64::from(sheetrs_core::MAX_ROWS)
+        && first_column + width <= i64::from(sheetrs_core::MAX_COLS);
+    if !inside {
+        return invalid();
+    }
+    let place = |value: i64| u32::try_from(value).unwrap_or(0);
+    Operand::Area(Resolved {
+        sheets: area.sheets,
+        rows: (place(first_row), place(first_row + height - 1)),
+        columns: (place(first_column), place(first_column + width - 1)),
+    })
+}
+
+/// A number of rows or columns to move by, cut towards zero; a missing one is 0.
+fn small_shift(args: &mut Args<'_, '_>, at: usize) -> Result<i64, Operand> {
+    let value = args.number(at).map_err(error)?;
+    crate::numbers::whole(value).ok_or_else(invalid)
 }

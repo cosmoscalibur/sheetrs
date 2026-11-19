@@ -132,6 +132,20 @@ Rows of `criteria_observations.tsv` (inputs in `criteria_inputs.txt`, read by
 | `IFS` gives the value after the first condition that is true, which is a number or a text that is a number; none is `#N/A`; one argument is `Err:511`; a value that is left out is `Err:518`. | `_xlfn.IFS(FALSE,1,TRUE,2)` = 2, `_xlfn.IFS(FALSE,1)` = `#N/A`, `_xlfn.IFS("1",5)` = 5 |
 | `LET` binds names, which mind their case, to the values before them, and gives the last argument; a first argument that is not a name binds nothing; the number of arguments is odd and at least 3 (`Err:511` if not). | `_xlfn.LET(x,2,y,3,x*y)` = 6, `_xlfn.LET(X,1,x)` = `#NAME?`, `_xlfn.LET(1,2,3)` = 3 |
 
+## Numbers, dates and references
+
+Rows of `date_observations.tsv` (inputs in `date_inputs.txt`, read by
+`dates_and_references_calculate_as_the_oracle_does` in `sheetrs-formula`).
+
+| Behaviour | Example |
+| --- | --- |
+| `SQRT` takes 0 and `LN` does not; the numbers that are out of their domain are `Err:502`; `POWER` is the operator `^` of two arguments. | `SQRT(-1)`, `LN(0)`, `POWER(-8,1/3)` = -2, `POWER(0,-1)` = `#NUM!` |
+| A serial date counts from 1899-12-30 and is cut towards its day; the dates before the year 1 are numbered from -1, and a year outside the range of 16 bits is its last month of the largest year or its first month of the smallest; a serial of more than 2147483647 or less than -2147483648 is `Err:502`, and one whose days from the first date overflow 32 bits (from 2146790054 in the date system of 1900) is the first month of the smallest year. The same holds in the date system of 1904, where serial 0 is 1904-01-01 (`date1904_observations.tsv`). | `YEAR(0)` = 1899, `MONTH(0)` = 12, `YEAR(-693594)` = -1, `MONTH(1E8)` = 12 |
+| `DATE` cuts its arguments towards zero, takes a year under 50 as of the 2000s and from 50 to 99 as of the 1900s, carries months and days over, and is `#VALUE!` for a date before 1582-10-15 or after the year 32767; the year is `Err:502` outside 0 to 32767 and the month and the day outside -32768 to 32767. | `DATE(20,1,1)` = 43831, `DATE(50,1,1)` = 18264, `DATE(2020,13,1)` = 44197, `DATE(1582,10,14)` = `#VALUE!`, `DATE(1582,10,15)` = -115858, `DATE(2020,1,32768)` = `Err:502` |
+| `DAYS360` counts months of 30 days from the dates cut down to their days (`DAYS360(-1.5,1)` is the day -2 to the day 1): by the US method a start on the 31st or on the last day of February is the 30th, and an end on the 31st is the 30th when the start is; by the European method both 31st are the 30th. The end of February is not changed. | `DAYS360(DATE(2020,1,31),DATE(2020,3,31))` = 60, `DAYS360(DATE(2019,2,28),DATE(2019,2,28))` = -2, `DAYS360(DATE(2021,2,28),DATE(2021,3,1),TRUE)` = 3 |
+| `TODAY` and `NOW` take no argument and are the moment of the calculation. | `TODAY(1)` = `Err:508`, `INT(NOW())=TODAY()` |
+| `OFFSET` moves a reference by rows and columns, keeping its size or taking the height and width given, which must be 1 or more; a place outside the sheet is `Err:502` and an argument that is not a reference is `Err:504`. | `OFFSET(A1,1,1)` = 5, `SUM(OFFSET(A1,0,0,3,2))` = 21, `OFFSET(A1,-1,0)` = `Err:502`, `OFFSET(1,1,1)` = `Err:504` |
+
 ## The evaluator
 
 `compile` turns the tree of a formula into closures once, resolving its references then, and
@@ -158,7 +172,7 @@ only). The expression of a name is compiled each time the name is read.
 | `SUM`, `AVERAGE`, `MIN` and `MAX` give the first error among the cells of a range in the order of the columns; the oracle's order is not observed. | M2.4 | It is measured with a range that holds two errors. |
 | `MOD` and `ROUND` give a number when the dividend or the quotient is 2^53 or more, and the limit where `MOD` gives 0 is measured at `2^53` and `1E20` only. | M2.4 | It is measured with the other numeric functions before it is fixed. |
 | The names are looked up, parsed and compiled at each calculation. | M2.5 | The recalculation holds what each name stands for between calculations. |
-| The functions of the private books that `lookup` in `functions.rs` does not list are `#NAME?`: the dates (`MONTH`, `YEAR`, `DATE`, `DAYS360`, `TODAY`, `NOW`), the information functions (`ISERROR`, `ISNA`, `NOT`, `N`, `SQRT`), `UNIQUE` and the rest of the catalog. | M2.4 for those of the private books, M2.7 for the catalog | They are written in batches by their frequency in the private books, each against its own table. |
+| The functions of the private books that `lookup` in `functions.rs` does not list are `#NAME?`: `UNIQUE`, `CHAR`, `TEXT` and `DOLLAR` and the rest of the catalog. | M2.4 for those of the private books, M2.7 for the catalog | They are written in batches by their frequency in the private books, each against its own table. |
 | A difference between one and two times `2^-48` of the operand is zero for operands near a power of ten (`1+4E-15-1`, `1+4E-15=1`) and is kept for others (`2+...`, `1.5+...`); the interpreter keeps it for all. | M2.4 | The rule is measured with the algorithm of `SUM`, which uses the same limit, before it is fitted to both cases. |
 | A text read as a number (by an operator or by `VALUE`) does not take dates, times, currency, thousands separators or accounting negatives (`"1/2"`, `"1:30"`, `"$1"`, `"1,000"`, `"(1)"`), and the order of texts with accents is not the one of the collation of the locale. | M4 | They depend on the locale and the date system; see [localization](../model/l10n.md). |
 | The expression of a defined name is read in the grammar of the workbook and evaluated where the formula is; its relative references are not moved from the base cell. | M2.5 | Names are calculated with the graph of cells that depend on them. |

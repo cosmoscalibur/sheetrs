@@ -12,6 +12,14 @@ series is promoted to stable.
 `unsafe_code` is `forbid`. A lint suppression (an `allow` attribute or a
 configuration that disables a rule) needs prior approval from the maintainer.
 
+### Numbers to integers
+
+`cast_possible_truncation` and its relatives forbid `as` between a float and an
+integer. In `sheetrs-formula`, a number from a formula becomes a whole number with
+`numbers::whole`, which cuts the decimals exactly and gives
+`None` for what does not fit, and an integer becomes a number with
+`numbers::float`. A function does not convert through text.
+
 ## Checks
 
 Checks run locally in a Linux container (Docker). The working tree is mounted
