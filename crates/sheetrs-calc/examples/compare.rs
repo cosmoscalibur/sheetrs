@@ -445,6 +445,10 @@ fn now_serial() -> Result<f64, Box<dyn std::error::Error>> {
 /// The kinds of the oracle and the places that differ.
 type Compared = (OracleKinds, Vec<(usize, CellPos)>);
 
+/// The most rows and columns after the first of a range that the summary of its cells counts.
+const SUMMARY_ROWS: u32 = 400;
+const SUMMARY_COLUMNS: u32 = 40;
+
 type OracleKinds = std::collections::HashMap<(usize, u32, u32), String>;
 
 /// What the single cells that a formula reads are, in ours and in the oracle: the value, whether
@@ -456,7 +460,35 @@ fn reads_of(
     oracle: &OracleKinds,
 ) -> String {
     let (sheet, sheets) = at;
-    let reads: Vec<String> = sheetrs_formula::precedents(expression, sheets, sheet, &[])
+    let areas = sheetrs_formula::precedents(expression, sheets, sheet, &[]);
+    let mut summary: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for area in areas
+        .iter()
+        .filter(|a| a.rows.0 != a.rows.1 || a.columns.0 != a.columns.1)
+    {
+        for row in area.rows.0..=area.rows.1.min(area.rows.0 + SUMMARY_ROWS) {
+            for col in area.columns.0..=area.columns.1.min(area.columns.0 + SUMMARY_COLUMNS) {
+                let cell = CellPos { row, col };
+                let value = our_value(workbook, area.sheets.0, cell);
+                let origin = if expression_at(workbook, area.sheets.0, cell).is_some() {
+                    "formula"
+                } else {
+                    "constant"
+                };
+                let theirs = oracle
+                    .get(&(area.sheets.0, row, col))
+                    .map_or("none", |kept| kept.split(' ').next().unwrap_or("none"));
+                *summary
+                    .entry(format!(
+                        "{} {origin} oracle {theirs}",
+                        kind_of(value.as_ref())
+                    ))
+                    .or_default() += 1;
+            }
+        }
+    }
+    let range_summary = format!("{summary:?}");
+    let reads: Vec<String> = areas
         .iter()
         .filter(|area| area.rows.0 == area.rows.1 && area.columns.0 == area.columns.1)
         .take(3)
@@ -481,7 +513,9 @@ fn reads_of(
             format!("{detail} {origin} oracle {theirs}")
         })
         .collect();
-    reads.join(", ")
+    format!("{} ranges {range_summary}", reads.join(", "))
+        .trim_start()
+        .to_owned()
 }
 
 /// Compares each value of the oracle with ours, and returns the oracle kinds and the places that

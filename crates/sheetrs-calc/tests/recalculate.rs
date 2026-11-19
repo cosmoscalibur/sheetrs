@@ -314,12 +314,19 @@ fn a_formula_that_gives_an_empty_cell_is_empty_for_the_formulas_that_read_it()
     put(&mut sheet, 0, 3, Value::Empty, Some("ISNUMBER(B1)"), true)?;
     put(&mut sheet, 0, 4, Value::Empty, Some("B1&\"x\""), true)?;
     put(&mut sheet, 0, 5, Value::Empty, Some("LEN(B1)"), true)?;
+    for (column, criterion) in [(6, "=0"), (7, "<1"), (8, "<>0"), (9, "")] {
+        let formula = format!("COUNTIF(B1,\"{criterion}\")");
+        put(&mut sheet, 0, column, Value::Empty, Some(&formula), true)?;
+    }
     sheet.finish();
     recalculate(&mut workbook, OPTIONS)?;
     assert_eq!(value_of(&workbook, 0, 2)?, Value::Bool(false));
     assert_eq!(value_of(&workbook, 0, 3)?, Value::Bool(false));
     assert_eq!(value_of(&workbook, 0, 4)?, Value::Text("0x".into()));
     assert_eq!(value_of(&workbook, 0, 5)?, Value::Number(1.0));
+    for (column, counted) in [(6, 1.0), (7, 1.0), (8, 0.0), (9, 0.0)] {
+        assert_eq!(value_of(&workbook, 0, column)?, Value::Number(counted));
+    }
     assert_eq!(value_of(&workbook, 0, 1)?, Value::Number(0.0));
     Ok(())
 }

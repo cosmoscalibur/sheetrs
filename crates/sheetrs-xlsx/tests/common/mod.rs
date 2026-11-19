@@ -40,6 +40,16 @@ pub fn single_sheet_package_with(
     shared_strings: Option<&str>,
     workbook_properties: &str,
 ) -> Result<Cursor<Vec<u8>>, Box<dyn StdError>> {
+    package_of_one_sheet(rows, shared_strings, workbook_properties, None)
+}
+
+/// A package of one sheet that names `application`, when given, as the program that saved it.
+pub fn package_of_one_sheet(
+    rows: &str,
+    shared_strings: Option<&str>,
+    workbook_properties: &str,
+    application: Option<&str>,
+) -> Result<Cursor<Vec<u8>>, Box<dyn StdError>> {
     let mut workbook_relationships = format!(
         r#"<Relationship Id="rId1" Type="{REL_NS}/worksheet" Target="worksheets/sheet1.xml"/>"#
     );
@@ -72,6 +82,17 @@ pub fn single_sheet_package_with(
         "xl/_rels/workbook.xml.rels",
         rels_xml(&workbook_relationships),
     ));
+    if let Some(name) = application {
+        content_types.push_str(
+            r#"<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>"#,
+        );
+        parts.push((
+            "docProps/app.xml",
+            format!(
+                r#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>{name}</Application></Properties>"#
+            ),
+        ));
+    }
     // The two package-level parts make the file loadable by other consumers.
     parts.push((
         "[Content_Types].xml",
@@ -82,7 +103,14 @@ pub fn single_sheet_package_with(
     parts.push((
         "_rels/.rels",
         rels_xml(&format!(
-            r#"<Relationship Id="rId1" Type="{REL_NS}/officeDocument" Target="xl/workbook.xml"/>"#
+            r#"<Relationship Id="rId1" Type="{REL_NS}/officeDocument" Target="xl/workbook.xml"/>{}"#,
+            if application.is_some() {
+                format!(
+                    r#"<Relationship Id="rId2" Type="{REL_NS}/extended-properties" Target="docProps/app.xml"/>"#
+                )
+            } else {
+                String::new()
+            }
         )),
     ));
     package(&parts)

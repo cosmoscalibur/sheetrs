@@ -7,7 +7,9 @@ use sheetrs_core::{
 use sheetrs_xlsx::{Error, read};
 
 mod common;
-use common::{package, rels_xml, single_sheet_package_with, workbook_xml, worksheet_xml};
+use common::{
+    package, package_of_one_sheet, rels_xml, single_sheet_package_with, workbook_xml, worksheet_xml,
+};
 
 type TestResult = Result<(), Box<dyn StdError>>;
 
@@ -637,5 +639,54 @@ fn boolean_and_error_cells_without_formula_carry_the_formula_they_stand_for() ->
         );
         assert_eq!(cell.stale, formula.is_some());
     }
+    Ok(())
+}
+
+#[test]
+fn cached_results_are_distrusted_when_the_workbook_caches_only_zeros() -> TestResult {
+    let zero = r#"<c r="A1"><f>1+1</f><v>0</v></c>"#;
+    let number = r#"<c r="B1"><f>1+1</f><v>7</v></c>"#;
+    let text = r#"<c r="B1" t="str"><f>"a"</f><v>kept</v></c>"#;
+    let distrusted = |cells: &str, application: Option<&str>| -> Result<bool, Box<dyn StdError>> {
+        let rows = format!(r#"<row r="1">{cells}</row>"#);
+        let workbook = match application {
+            Some(name) => read(package_of_one_sheet(&rows, None, "", Some(name))?)?,
+            None => single_sheet(&rows, None)?,
+        };
+        Ok(workbook.cached_results_distrusted())
+    };
+    assert!(distrusted(zero, None)?);
+    assert!(!distrusted(&format!("{zero}{number}"), None)?);
+    assert!(distrusted(&format!("{zero}{text}"), None)?);
+    assert!(!distrusted(
+        &format!("{zero}{text}"),
+        Some("Microsoft Excel")
+    )?);
+    assert!(!distrusted(text, Some("Microsoft Excel"))?);
+    let with_number = single_sheet(&format!(r#"<row r="1">{zero}{number}</row>"#), None)?;
+    let first = sheet_of(&with_number)?
+        .get(CellPos { row: 0, col: 0 })
+        .ok_or("A1 is missing")?;
+    assert!(!first.stale);
+    Ok(())
+}
+
+#[test]
+fn a_text_cached_by_excel_or_libreoffice_is_trusted_and_any_other_is_recalculated() -> TestResult {
+    let rows = r#"<row r="1"><c r="A1" t="str"><f>"a"</f><v>kept</v></c><c r="B1"><f>1+1</f><v>7</v></c></row>"#;
+    let text_is_stale = |application: Option<&str>| -> Result<bool, Box<dyn StdError>> {
+        let workbook = match application {
+            Some(name) => read(package_of_one_sheet(rows, None, "", Some(name))?)?,
+            None => single_sheet(rows, None)?,
+        };
+        Ok(sheet_of(&workbook)?
+            .get(CellPos { row: 0, col: 0 })
+            .ok_or("A1 is missing")?
+            .stale)
+    };
+    assert!(text_is_stale(None)?);
+    assert!(text_is_stale(Some("Other"))?);
+    assert!(!text_is_stale(Some("Microsoft Excel"))?);
+    assert!(!text_is_stale(Some("LibreOffice/26.2.5.2$Linux_X86_64"))?);
     Ok(())
 }

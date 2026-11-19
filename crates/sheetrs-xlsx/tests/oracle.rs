@@ -1682,7 +1682,7 @@ const FORMULA_CACHES: &[(&str, &str, Option<f64>, Option<bool>)] = &[
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn only_a_plain_non_zero_number_cache_is_trusted_over_xlsx() -> Result<(), Box<dyn StdError>> {
+fn a_plain_number_cache_is_trusted_over_xlsx() -> Result<(), Box<dyn StdError>> {
     let mut cases = Vec::new();
     for (index, (name, cell, _, _)) in FORMULA_CACHES.iter().enumerate() {
         let rows = format!(
@@ -1719,8 +1719,9 @@ fn only_a_plain_non_zero_number_cache_is_trusted_over_xlsx() -> Result<(), Box<d
         let cell = workbook
             .sheet("S1")
             .and_then(|sheet| sheet.get(CellPos { row: 0, col: 0 }));
+        // A workbook where no plain formula caches a non-zero number is calculated whole.
         assert_eq!(
-            cell.map(|cell| cell.stale),
+            cell.map(|cell| cell.stale || workbook.cached_results_distrusted()),
             *stale,
             "{name}: what the reader flags"
         );

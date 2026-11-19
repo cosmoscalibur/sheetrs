@@ -359,14 +359,28 @@ fn finish_cell(
     } else {
         None
     };
-    // Only the non-zero number cached by a plain formula is trusted; everything else is recalculated.
+    // Only the number cached by a plain formula is trusted, and the text that is not
+    // empty when Excel or `LibreOffice` saved the package; everything else is recalculated.
+    let cached_text = context.known_generator
+        && cell.kind.as_deref() == Some("str")
+        && matches!(&value, ValueRef::Text(text) if !text.is_empty());
+    let cached_number =
+        matches!(cell.kind.as_deref(), None | Some("n")) && matches!(&value, ValueRef::Number(_));
     let trusted = kind == Some(FormulaKind::Plain)
-        && matches!(cell.kind.as_deref(), None | Some("n"))
+        && (cached_text || cached_number)
         && !cell
             .formula
             .as_ref()
-            .is_some_and(|formula| lexical::recalculated_on_load(&formula.text))
-        && matches!(&value, ValueRef::Number(number) if number.is_nan() || number.abs() > 0.0);
+            .is_some_and(|formula| lexical::recalculated_on_load(&formula.text));
+    if trusted {
+        let zero = matches!(&value, ValueRef::Number(number) if number.abs() == 0.0);
+        let seen = if zero {
+            &context.zero_cache_seen
+        } else {
+            &context.evidence_cache_seen
+        };
+        seen.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     // An implied formula is recalculated on load like any formula that is not a plain
     // non-zero number.
     let stale = (formula.is_some() && !trusted) || implied.is_some();
@@ -427,6 +441,13 @@ fn implied_formula(
 
 /// What reading a cell value needs to know about the workbook.
 pub(crate) struct ValueContext<'a> {
+    /// Whether the package was saved by Excel or by `LibreOffice`.
+    pub known_generator: bool,
+    /// Whether a trusted plain formula caches a non-zero number or a text, in any sheet read so
+    /// far.
+    pub evidence_cache_seen: std::sync::atomic::AtomicBool,
+    /// Whether a trusted plain formula caches a zero, in any sheet read so far.
+    pub zero_cache_seen: std::sync::atomic::AtomicBool,
     pub shared_strings: &'a [Arc<str>],
     /// The shared strings that have formatting, by index.
     pub formatted_strings: &'a std::collections::HashMap<usize, String>,

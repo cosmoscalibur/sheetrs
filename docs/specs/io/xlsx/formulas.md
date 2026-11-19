@@ -6,7 +6,8 @@ Formula elements read by `sheetrs-xlsx`: types, cached results, shared groups an
 
 | Behaviour | Test |
 | --- | --- |
-| Of the cached results of formula cells only a plain formula's non-zero number is trusted on load; strings, booleans, errors, dates, zero, shared and array formulas, and missing caches are recalculated, and a data table is an empty cell. | `only_a_plain_non_zero_number_cache_is_trusted_over_xlsx` in `sheetrs-xlsx` |
+| Of the cached results of formula cells only a plain formula's number is trusted on load, and its non-empty text when the package names Excel or `LibreOffice` as the program that saved it; booleans, errors, dates, empty text, shared and array formulas, and missing caches are recalculated, and a data table is an empty cell. | `a_plain_number_cache_is_trusted_over_xlsx` and `a_text_cached_by_excel_or_libreoffice_is_trusted_and_any_other_is_recalculated` in `sheetrs-xlsx` |
+| When the plain formulas of the workbook cache zeros and no non-zero number or trusted text, the cached results of all the formulas are recalculated, which `Workbook::cached_results_distrusted` tells; a workbook that caches a text alone is trusted. The program is read from the first `<Application>` of `docProps/app.xml`, and a part that cannot be read or has a prefix on that element names none. | `cached_results_are_distrusted_when_the_workbook_caches_only_zeros` in `sheetrs-xlsx` |
 | The `t` of a formula is `normal`, `shared`, `array` or `dataTable`, written exactly; any other value, and a shared group below zero, drops the formula and keeps the cell value as a constant. The group number is an integer prefix and a shared formula without a group is an ordinary one. | `formula_types_and_shared_groups_over_xlsx` in `sheetrs-xlsx` |
 | An array formula fills every cell of its `ref` with its text, as cells to recalculate: later cells that hold a formula replace it, later constants do not, and earlier cells in the area are replaced. The `ref` has to start at the cell that holds the formula, in the grammar of the shared `ref`, or the cell is dropped with its cached value; a range whose end is a column alone or an incomplete row fills only its first row, and a reversed range counts as its normalized form. An empty text fills the area too. Areas are cut at the sheet. | `array_formulas_fill_their_area_over_xlsx` in `sheetrs-xlsx` |
 | A shared formula group is kept only when one of its anchors (a cell with formula text or a `ref`) has a `ref` that covers the anchor itself; otherwise the anchor and every dependent of the group are empty cells, a dependent whose group has no anchor included. One valid anchor keeps the whole group, whichever order the anchors come in. A member of a dropped group writes nothing: where it shared an address with another cell, in either order, that cell stays. | `formula_types_and_shared_groups_over_xlsx` in `sheetrs-xlsx` |
@@ -14,7 +15,7 @@ Formula elements read by `sheetrs-xlsx`: types, cached results, shared groups an
 
 ## Open defects
 
-- A plain formula with a non-zero number cached is flagged as trusted, but LibreOffice
+- A plain formula with a number cached is flagged as trusted, but LibreOffice
   recalculates it when its text does not compile (`<f>  </f>` is `Err:520`), when it is volatile
   (`NOW()`) and when it is circular or evaluates to an error.
 - An array formula over the whole sheet (`A1:XFD1048576`) makes LibreOffice fail to load the

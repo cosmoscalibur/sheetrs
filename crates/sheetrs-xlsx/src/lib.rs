@@ -36,6 +36,7 @@ use worksheet::{ValueContext, parse_worksheet};
 /// The most bytes of package entries that a workbook carries to write them back.
 const MAX_OPAQUE_BYTES: u64 = 1 << 29;
 const CALC_CHAIN_PART: &str = "xl/calcChain.xml";
+const APP_PROPERTIES_PART: &str = "docProps/app.xml";
 const CONTENT_TYPES_PART: &str = "[Content_Types].xml";
 const BUFFER_BYTES: usize = 64 * 1024;
 /// The most bytes of a VBA project that the reader looks at.
@@ -79,7 +80,11 @@ fn read_with_workers<R: Read + Seek>(source: R, workers: usize) -> Result<Workbo
             formatted: std::collections::HashMap::new(),
         });
 
+    let known_generator = generator_is_known(&mut archive);
     let context = ValueContext {
+        known_generator,
+        evidence_cache_seen: std::sync::atomic::AtomicBool::new(false),
+        zero_cache_seen: std::sync::atomic::AtomicBool::new(false),
         shared_strings: &shared_strings.plain,
         formatted_strings: &shared_strings.formatted,
         date_system: workbook_part.date_system,
@@ -126,6 +131,14 @@ fn read_with_workers<R: Read + Seek>(source: R, workers: usize) -> Result<Workbo
         sheet_parts.insert(part);
         sheet.finish_loaded();
     }
+    workbook.set_cached_results_distrusted(
+        context
+            .zero_cache_seen
+            .load(std::sync::atomic::Ordering::Relaxed)
+            && !context
+                .evidence_cache_seen
+                .load(std::sync::atomic::Ordering::Relaxed),
+    );
     let built_in_names = names::load_names(
         &mut workbook,
         &workbook_part.defined_names,
@@ -310,6 +323,29 @@ fn open<'a, R: Read + Seek>(
     name: &str,
 ) -> Result<BufReader<zip::read::ZipFile<'a, R>>, Error> {
     open_optional(archive, name)?.ok_or_else(|| Error::MissingPart(name.to_owned()))
+}
+
+/// Whether the package says it was saved by Excel or by `LibreOffice`, whose cached texts
+/// `LibreOffice` keeps when it loads the formulas that hold them. A part that cannot be read says
+/// nothing.
+fn generator_is_known<R: Read + Seek>(archive: &mut ZipArchive<R>) -> bool {
+    const APP_PROPERTIES_LIMIT: u64 = 64 * 1024;
+    let Ok(Some(part)) = open_optional(archive, APP_PROPERTIES_PART) else {
+        return false;
+    };
+    let mut text = String::new();
+    if part
+        .take(APP_PROPERTIES_LIMIT)
+        .read_to_string(&mut text)
+        .is_err()
+    {
+        return false;
+    }
+    text.split_once("<Application>")
+        .and_then(|(_, rest)| rest.split_once("</Application>"))
+        .is_some_and(|(name, _)| {
+            name.starts_with("Microsoft Excel") || name.starts_with("LibreOffice")
+        })
 }
 
 fn open_optional<'a, R: Read + Seek>(

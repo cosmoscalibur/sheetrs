@@ -1650,6 +1650,12 @@ impl Criterion {
 
     /// Whether a cell that holds something is one the criterion picks.
     fn picks(&self, cell: &Value) -> bool {
+        // The result of a reference to an empty cell is a 0 for the criteria.
+        let cell = if *cell == Value::EmptyResult {
+            &Value::Number(0.0)
+        } else {
+            cell
+        };
         let equal = self.is_equal(cell);
         match self.comparison {
             Comparison::Equal => equal,
