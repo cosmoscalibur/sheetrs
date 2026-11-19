@@ -1,5 +1,5 @@
 //! Compares what a recalculation gives with what `LibreOffice` calculates on load, and prints
-//! only counts: `compare <workbook> <values>`, where `values` is the output of
+//! only counts: `compare <workbook.xlsx or workbook.ods> <values>`, where `values` is the output of
 //! `crates/sheetrs-testkit/oracle/dump_values.py` for the same workbook (which needs
 //! `LibreOffice`). The environment variable `ROOTS_OUT` names a file for the analysis of the
 //! roots of the differences. The output describes private workbooks: it is for reading in the
@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::fs::{self, File};
 
 use sheetrs_calc::{Options, recalculate};
-use sheetrs_core::{CellPos, FormulaRef, Value, ValueRef, Workbook};
+use sheetrs_core::{CellPos, FormulaGrammar, FormulaRef, Value, ValueRef, Workbook};
 use sheetrs_formula::ast::{Expr, Function, Kind};
 use sheetrs_formula::{Context, Dialect, parse};
 
@@ -226,17 +226,27 @@ fn kind_of(value: Option<&Value>) -> &'static str {
 
 fn expression_at(workbook: &Workbook, sheet: usize, pos: CellPos) -> Option<Expr> {
     let names: Vec<&str> = workbook.names().iter().map(|n| n.name.as_str()).collect();
+    let dialect = match workbook.formula_grammar() {
+        FormulaGrammar::OpenFormula => Dialect::OpenFormula,
+        FormulaGrammar::Ooxml | FormulaGrammar::Native => Dialect::Ooxml,
+    };
+    let read = |text: &str| {
+        let body = match dialect {
+            Dialect::Ooxml => text,
+            Dialect::OpenFormula => text.strip_prefix("of:=")?,
+        };
+        parse(body, dialect, Context { names: &names }).ok()
+    };
     let view = workbook.sheets().nth(sheet)?;
     match view.get(pos)?.formula? {
-        FormulaRef::Text(text) => parse(text, Dialect::Ooxml, Context { names: &names }).ok(),
+        FormulaRef::Text(text) => read(text),
         FormulaRef::Shared { index } => {
             let anchor = view.shared_anchor(index)?;
             let FormulaRef::Text(text) = view.get(anchor)?.formula? else {
                 return None;
             };
-            let base = parse(text, Dialect::Ooxml, Context { names: &names }).ok()?;
             Some(sheetrs_formula::shift(
-                &base,
+                &read(text)?,
                 i64::from(pos.row) - i64::from(anchor.row),
                 i64::from(pos.col) - i64::from(anchor.col),
             ))
@@ -520,7 +530,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (Some(path), Some(values)) = (arguments.next(), arguments.next()) else {
         return Err("usage: compare <workbook> <values>".into());
     };
-    let mut workbook = sheetrs_xlsx::read(File::open(path)?)?;
+    let mut workbook = if std::path::Path::new(&path)
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("ods"))
+    {
+        sheetrs_ods::read(File::open(path)?)?
+    } else {
+        sheetrs_xlsx::read(File::open(path)?)?
+    };
     let report = recalculate(
         &mut workbook,
         Options {

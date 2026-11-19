@@ -67,16 +67,26 @@ fn is_address(text: &str) -> bool {
     text == "#REF!" || (text.starts_with('$') && !text.contains(['(', '[', '+', '&', ';']))
 }
 
+/// Reads the expression `text` of a name, which is in the grammar `dialect`; in ODS a name that is
+/// a range holds an address, which is read as the reference it is.
+///
+/// # Errors
+///
+/// [`Error`] when `text` is not an expression.
+pub fn parse_name(text: &str, dialect: Dialect, context: Context<'_>) -> Result<ast::Expr, Error> {
+    if dialect == Dialect::OpenFormula && is_address(text) {
+        parse(&format!("[{text}]"), dialect, context)
+    } else {
+        parse(text, dialect, context)
+    }
+}
+
 /// Writes the expression `text` of a name, which is in the grammar `from`, in the grammar `to`.
 /// A name in ODS that is a range holds an address, which is read as the reference it is.
 /// The text that cannot be read is returned as it is.
 #[must_use]
 pub fn translate_name(text: &str, from: Dialect, to: Dialect, context: Context<'_>) -> NameText {
-    let parsed = if from == Dialect::OpenFormula && is_address(text) {
-        parse(&format!("[{text}]"), from, context)
-    } else {
-        parse(text, from, context)
-    };
+    let parsed = parse_name(text, from, context);
     let Ok(expression) = parsed else {
         return NameText {
             text: text.to_owned(),

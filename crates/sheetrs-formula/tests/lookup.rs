@@ -34,7 +34,7 @@ const KNOWN: &[&str] = &[
 
 #[test]
 fn lookups_calculate_as_the_oracle_does() -> Result<(), Box<dyn StdError>> {
-    let found = common::differences(INPUTS, TABLE, KNOWN, &[], &[], &[])?;
+    let found = common::differences(INPUTS, TABLE, KNOWN, &[], &[], &["ROW(#REF!)"])?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
 }

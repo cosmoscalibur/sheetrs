@@ -146,7 +146,11 @@ impl Site<'_> {
             .iter()
             .map(|n| n.name.as_str())
             .collect();
-        let expression = parse(text, self.dialect(), Context { names: &names }).ok()?;
+        let body = match self.dialect() {
+            Dialect::Ooxml => text,
+            Dialect::OpenFormula => text.strip_prefix("of:=")?,
+        };
+        let expression = parse(body, self.dialect(), Context { names: &names }).ok()?;
         Some(crate::print_native(&crate::shift(
             &expression,
             rows,
@@ -226,7 +230,7 @@ fn name(text: &str, site: &Site<'_>, frame: &mut Frame) -> Operand {
     if frame.trail.contains(&found) {
         return error(ErrorKind::Other("Err:522".into()));
     }
-    let Ok(expression) = parse(
+    let Ok(expression) = crate::parse_name(
         &names[found].expression,
         site.dialect(),
         Context {
@@ -751,8 +755,15 @@ fn node(expression: &Expr, sheets: &[&str], sheet: usize) -> Node {
         Kind::Number(number) => constant(Operand::Scalar(Value::Number(*number))),
         Kind::Text(text) => constant(Operand::Scalar(Value::Text(Arc::from(text.as_str())))),
         Kind::Boolean(flag) => constant(Operand::Scalar(Value::Bool(*flag))),
-        // An error that is written alone as `#REF!` is a name that is not found.
-        Kind::Error(text) if text == "#REF!" => constant(error(ErrorKind::Name)),
+        // An error that is written alone as `#REF!` is a name that is not found in XLSX, and the
+        // error that `LibreOffice` reads back in ODS.
+        Kind::Error(text) if text == "#REF!" => Box::new(|site, _| {
+            error(if site.dialect() == Dialect::OpenFormula {
+                ErrorKind::Ref
+            } else {
+                ErrorKind::Name
+            })
+        }),
         Kind::Error(text) => constant(error(ErrorKind::from_text(text))),
         Kind::ReferenceError => constant(error(ErrorKind::Ref)),
         Kind::Missing => constant(Operand::Scalar(Value::Empty)),

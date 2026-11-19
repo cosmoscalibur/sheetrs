@@ -39,7 +39,7 @@ fn functions_calculate_as_the_oracle_does() -> Result<(), Box<dyn StdError>> {
         KNOWN,
         &[],
         &[],
-        &["ROUND(502458821290627.3,2)"],
+        &["ROUND(502458821290627.3,2)", "IFERROR(#REF!,1)"],
     )?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())

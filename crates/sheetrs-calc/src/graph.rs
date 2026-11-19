@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use sheetrs_core::{CellPos, FormulaRef, SheetView, Value, Workbook};
 use sheetrs_formula::ast::Expr;
 use sheetrs_formula::{
-    Context, Defined, Resolved, Resolver, Site, compile, parse, precedents, shift,
+    Context, Defined, Resolved, Resolver, Site, compile, parse, parse_name, precedents, shift,
 };
 
 use crate::{Error, Options, circular, dialect};
@@ -71,6 +71,18 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// The expression of the text of a formula, without the `of:=` prefix that ODS gives it.
+    fn body_in(dialect: sheetrs_formula::Dialect, text: &str) -> Option<&str> {
+        match dialect {
+            sheetrs_formula::Dialect::Ooxml => Some(text),
+            sheetrs_formula::Dialect::OpenFormula => text.strip_prefix("of:="),
+        }
+    }
+
+    fn body<'t>(&self, text: &'t str) -> Option<&'t str> {
+        Self::body_in(self.dialect, text)
+    }
+
     fn read(
         &mut self,
         view: &SheetView<'_>,
@@ -80,14 +92,14 @@ impl<'a> Reader<'a> {
     ) -> Option<Expr> {
         let context = Context { names: self.names };
         match formula {
-            FormulaRef::Text(text) => parse(text, self.dialect, context).ok(),
+            FormulaRef::Text(text) => parse(self.body(text)?, self.dialect, context).ok(),
             FormulaRef::Shared { index } => {
                 let anchor = view.shared_anchor(index)?;
                 let base = self.groups.entry((sheet, index)).or_insert_with(|| {
                     let FormulaRef::Text(text) = view.get(anchor)?.formula? else {
                         return None;
                     };
-                    parse(text, self.dialect, context).ok()
+                    parse(Self::body_in(self.dialect, text)?, self.dialect, context).ok()
                 });
                 Some(shift(
                     base.as_ref()?,
@@ -115,7 +127,7 @@ impl Graph {
                 Some(Defined {
                     name: name.name.clone(),
                     scope: name.scope,
-                    expression: parse(
+                    expression: parse_name(
                         &name.expression,
                         reader.dialect,
                         Context {
