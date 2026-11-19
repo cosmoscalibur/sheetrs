@@ -120,9 +120,6 @@ fn operators_calculate_as_the_oracle_does() -> Result<(), Box<dyn StdError>> {
     let mut unparsed = Vec::new();
     for (index, (input, line)) in inputs.lines().zip(table.lines()).enumerate() {
         let observed = line.rsplit('\t').next().unwrap_or_default();
-        if KNOWN.contains(&input) {
-            continue;
-        }
         let Ok(expression) = parse(input, Dialect::Ooxml, Context { names: &names }) else {
             unparsed.push(input);
             continue;
@@ -137,6 +134,9 @@ fn operators_calculate_as_the_oracle_does() -> Result<(), Box<dyn StdError>> {
             },
         };
         let value = evaluate(&expression, &site);
+        if KNOWN.contains(&input) {
+            continue;
+        }
         // The same formula in the grammar of ODS is calculated alike.
         if ODS_DIFFERS.contains(&input) || input.starts_with("N1") {
             // ODS writes a number with 15 digits, and a name that is a cell address with `_`,

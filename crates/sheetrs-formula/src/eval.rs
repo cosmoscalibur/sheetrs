@@ -1,6 +1,5 @@
-//! The value of an expression, calculated by walking its tree.
-//!
-//! This is the reference form of the evaluator: the contract that any faster form must keep.
+//! The value of an expression: [`compile`] makes the tree into closures, which are run for each
+//! calculation.
 
 use std::sync::Arc;
 
@@ -120,73 +119,20 @@ impl Site<'_> {
     }
 }
 
-/// The value of `expression` in a single cell: what the formula of that cell calculates.
-#[must_use]
-pub fn evaluate(expression: &Expr, site: &Site<'_>) -> Value {
-    let operand = operand(expression, site, &mut Vec::new());
-    match site.scalar(operand) {
-        Value::Empty => Value::Number(0.0),
-        value => value,
-    }
-}
-
-fn operand(expression: &Expr, site: &Site<'_>, trail: &mut Vec<usize>) -> Operand {
-    match &expression.kind {
-        Kind::Number(number) => Operand::Scalar(Value::Number(*number)),
-        Kind::Text(text) => Operand::Scalar(Value::Text(Arc::from(text.as_str()))),
-        Kind::Boolean(flag) => Operand::Scalar(Value::Bool(*flag)),
-        Kind::Error(text) => error(ErrorKind::from_text(text)),
-        Kind::ReferenceError => error(ErrorKind::Ref),
-        Kind::Missing => Operand::Scalar(Value::Empty),
-        Kind::Reference(reference) => {
-            let sheets: Vec<&str> = site.workbook.sheets().map(|view| view.name()).collect();
-            resolve(reference, &sheets, site.sheet)
-                .map_or_else(|| error(ErrorKind::Ref), Operand::Area)
-        }
-        Kind::Name { text, .. } => name(text, site, trail),
-        Kind::Group(inner, _) => operand(inner, site, trail),
-        Kind::Array(rows, _) => array(rows, site, trail),
-        Kind::Unary(unary, inner) => Operand::Scalar(unary_value(*unary, inner, site, trail)),
-        Kind::Percent(inner, _) => {
-            let value = site.scalar(operand(inner, site, trail));
-            Operand::Scalar(match number_of(&value) {
-                Ok(number) => Value::Number(number / 100.0),
-                Err(kind) => Value::Error(kind),
-            })
-        }
-        Kind::Binary {
-            left,
-            operator,
-            right,
-            ..
-        } => binary(*operator, left, right, site, trail),
-        Kind::Call {
-            function,
-            arguments,
-            ..
-        } => call(function, arguments, site, trail),
-    }
-}
-
-fn array(rows: &[Vec<(Expr, String)>], site: &Site<'_>, trail: &mut Vec<usize>) -> Operand {
+/// The constant array of rows of values, whose short rows end in `#N/A`.
+fn assemble(rows: Vec<Vec<Value>>) -> Operand {
     let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
     let mut values = Vec::with_capacity(columns * rows.len());
-    for row in rows {
-        for (item, _) in row {
-            values.push(site.scalar(operand(item, site, trail)));
-        }
-        values.resize(
-            values.len() + columns - row.len(),
-            Value::Error(ErrorKind::Na),
-        );
+    for mut row in rows {
+        row.resize(columns, Value::Error(ErrorKind::Na));
+        values.extend(row);
     }
     Operand::Array(Array { columns, values })
 }
 
 fn name(text: &str, site: &Site<'_>, trail: &mut Vec<usize>) -> Operand {
-    let defined: Vec<(&str, Option<usize>)> = site
-        .workbook
-        .names()
+    let names = site.workbook.names();
+    let defined: Vec<(&str, Option<usize>)> = names
         .iter()
         .map(|name| (name.name.as_str(), name.scope))
         .collect();
@@ -196,30 +142,31 @@ fn name(text: &str, site: &Site<'_>, trail: &mut Vec<usize>) -> Operand {
     if trail.contains(&found) {
         return error(ErrorKind::Other("Err:522".into()));
     }
-    let Some(definition) = site.workbook.names().get(found) else {
-        return error(ErrorKind::Name);
-    };
-    let names: Vec<&str> = site
-        .workbook
-        .names()
-        .iter()
-        .map(|n| n.name.as_str())
-        .collect();
     let Ok(expression) = parse(
-        &definition.expression,
+        &names[found].expression,
         site.dialect(),
-        Context { names: &names },
+        Context {
+            names: &defined.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
+        },
     ) else {
         return error(ErrorKind::Name);
     };
+    let sheets: Vec<&str> = site.workbook.sheets().map(|view| view.name()).collect();
+    let body = node(&expression, &sheets, site.sheet);
     trail.push(found);
-    let result = operand(&expression, site, trail);
+    let result = body(site, trail);
     trail.pop();
     result
 }
 
-fn unary_value(unary: Unary, inner: &Expr, site: &Site<'_>, trail: &mut Vec<usize>) -> Value {
-    let value = site.scalar(operand(inner, site, trail));
+fn percent_value(value: &Value) -> Value {
+    match number_of(value) {
+        Ok(number) => Value::Number(number / 100.0),
+        Err(kind) => Value::Error(kind),
+    }
+}
+
+fn unary_value(unary: Unary, value: Value) -> Value {
     match unary {
         Unary::Plus => value,
         Unary::Negate => match number_of(&value) {
@@ -229,51 +176,39 @@ fn unary_value(unary: Unary, inner: &Expr, site: &Site<'_>, trail: &mut Vec<usiz
     }
 }
 
-fn call(
-    function: &Function,
-    arguments: &[crate::ast::Argument],
-    site: &Site<'_>,
-    trail: &mut Vec<usize>,
-) -> Operand {
-    let Function::Known(name) = function else {
-        return error(ErrorKind::Name);
-    };
-    match name.as_str() {
-        "IF" => {
-            if arguments.len() > 3 {
-                return error(ErrorKind::Other("Err:504".into()));
-            }
-            let Some(condition) = arguments.first() else {
-                return error(ErrorKind::Other("Err:511".into()));
-            };
-            let condition = site.scalar(operand(&condition.value, site, trail));
-            let chosen = match condition {
-                Value::Error(kind) => return error(kind),
-                other => match number_of(&other) {
-                    Ok(number) => !same(number, 0.0),
-                    Err(kind) => return error(kind),
-                },
-            };
-            match arguments.get(if chosen { 1 } else { 2 }) {
-                Some(branch) => operand(&branch.value, site, trail),
-                None => Operand::Scalar(Value::Bool(chosen)),
-            }
-        }
-        "TRUE" => Operand::Scalar(Value::Bool(true)),
-        "FALSE" => Operand::Scalar(Value::Bool(false)),
-        _ => error(ErrorKind::Name),
-    }
+/// What `IF` gives: the argument that is chosen, or the condition when no argument stands for the
+/// branch that is chosen.
+enum Branch {
+    Argument(usize),
+    Flag(bool),
 }
 
-fn binary(
-    op: Binary,
-    left: &Expr,
-    right: &Expr,
-    site: &Site<'_>,
-    trail: &mut Vec<usize>,
-) -> Operand {
-    let first = operand(left, site, trail);
-    let second = operand(right, site, trail);
+/// Chooses the branch of an `IF` with `count` arguments, whose condition is `condition`; the
+/// error of the call otherwise.
+fn if_choice(count: usize, condition: impl FnOnce() -> Value) -> Result<Branch, Operand> {
+    if count > 3 {
+        return Err(error(ErrorKind::Other("Err:504".into())));
+    }
+    if count == 0 {
+        return Err(error(ErrorKind::Other("Err:511".into())));
+    }
+    let chosen = match condition() {
+        Value::Error(kind) => return Err(error(kind)),
+        other => match number_of(&other) {
+            Ok(number) => !same(number, 0.0),
+            Err(kind) => return Err(error(kind)),
+        },
+    };
+    let at = if chosen { 1 } else { 2 };
+    Ok(if at < count {
+        Branch::Argument(at)
+    } else {
+        Branch::Flag(chosen)
+    })
+}
+
+/// The result of an operator on its two operands.
+fn combine(op: Binary, first: Operand, second: Operand, site: &Site<'_>) -> Operand {
     match op {
         Binary::Intersection => return intersection(&first, &second),
         Binary::Union => return union(&first, &second),
@@ -520,4 +455,163 @@ fn compare(a: &Value, b: &Value) -> std::cmp::Ordering {
 
 fn compare_text(a: &str, b: &str) -> std::cmp::Ordering {
     a.to_lowercase().cmp(&b.to_lowercase())
+}
+
+type Node = Box<dyn Fn(&Site<'_>, &mut Vec<usize>) -> Operand>;
+
+/// An expression made into closures: the tree is walked and the references are resolved once, in
+/// [`compile`]. It calculates what [`evaluate`] does, in the sheet it was compiled for.
+pub struct Compiled {
+    node: Node,
+    sheet: usize,
+}
+
+impl Compiled {
+    /// The value of the expression in a single cell of `site`.
+    #[must_use]
+    pub fn evaluate(&self, site: &Site<'_>) -> Value {
+        let site = &Site {
+            sheet: self.sheet,
+            ..*site
+        };
+        match site.scalar((self.node)(site, &mut Vec::new())) {
+            Value::Empty => Value::Number(0.0),
+            value => value,
+        }
+    }
+}
+
+/// The value of `expression` in a single cell of `site`, compiled and run once. A formula that is
+/// calculated more than once is compiled once with [`compile`].
+#[must_use]
+pub fn evaluate(expression: &Expr, site: &Site<'_>) -> Value {
+    let sheets: Vec<&str> = site.workbook.sheets().map(|view| view.name()).collect();
+    compile(expression, &sheets, site.sheet).evaluate(site)
+}
+
+/// Compiles `expression`, which is in the sheet at `sheet` of a workbook whose sheets are called
+/// `sheets`, in order. The result is valid for as long as the sheets keep their names and places.
+#[must_use]
+pub fn compile(expression: &Expr, sheets: &[&str], sheet: usize) -> Compiled {
+    Compiled {
+        node: node(expression, sheets, sheet),
+        sheet,
+    }
+}
+
+fn constant(value: Operand) -> Node {
+    Box::new(move |_, _| value.clone())
+}
+
+fn node(expression: &Expr, sheets: &[&str], sheet: usize) -> Node {
+    match &expression.kind {
+        Kind::Number(number) => constant(Operand::Scalar(Value::Number(*number))),
+        Kind::Text(text) => constant(Operand::Scalar(Value::Text(Arc::from(text.as_str())))),
+        Kind::Boolean(flag) => constant(Operand::Scalar(Value::Bool(*flag))),
+        Kind::Error(text) => constant(error(ErrorKind::from_text(text))),
+        Kind::ReferenceError => constant(error(ErrorKind::Ref)),
+        Kind::Missing => constant(Operand::Scalar(Value::Empty)),
+        Kind::Reference(reference) => constant(
+            resolve(reference, sheets, sheet).map_or_else(|| error(ErrorKind::Ref), Operand::Area),
+        ),
+        Kind::Name { text, .. } => {
+            let text = text.clone();
+            Box::new(move |site, trail| name(&text, site, trail))
+        }
+        Kind::Group(inner, _) => node(inner, sheets, sheet),
+        Kind::Array(rows, _) => {
+            let rows: Vec<Vec<Node>> = rows
+                .iter()
+                .map(|row| {
+                    row.iter()
+                        .map(|(item, _)| node(item, sheets, sheet))
+                        .collect()
+                })
+                .collect();
+            Box::new(move |site, trail| {
+                assemble(
+                    rows.iter()
+                        .map(|row| {
+                            row.iter()
+                                .map(|item| {
+                                    let operand = item(site, trail);
+                                    site.scalar(operand)
+                                })
+                                .collect()
+                        })
+                        .collect(),
+                )
+            })
+        }
+        Kind::Unary(unary, inner) => {
+            let (unary, inner) = (*unary, node(inner, sheets, sheet));
+            Box::new(move |site, trail| {
+                let value = site.scalar(inner(site, trail));
+                Operand::Scalar(unary_value(unary, value))
+            })
+        }
+        Kind::Percent(inner, _) => {
+            let inner = node(inner, sheets, sheet);
+            Box::new(move |site, trail| {
+                let value = site.scalar(inner(site, trail));
+                Operand::Scalar(percent_value(&value))
+            })
+        }
+        Kind::Binary {
+            left,
+            operator,
+            right,
+            ..
+        } => {
+            let (op, left, right) = (
+                *operator,
+                node(left, sheets, sheet),
+                node(right, sheets, sheet),
+            );
+            Box::new(move |site, trail| {
+                let first = left(site, trail);
+                let second = right(site, trail);
+                combine(op, first, second, site)
+            })
+        }
+        Kind::Call {
+            function,
+            arguments,
+            ..
+        } => call_node(function, arguments, sheets, sheet),
+    }
+}
+
+fn call_node(
+    function: &Function,
+    arguments: &[crate::ast::Argument],
+    sheets: &[&str],
+    sheet: usize,
+) -> Node {
+    let Function::Known(name) = function else {
+        return constant(error(ErrorKind::Name));
+    };
+    match name.as_str() {
+        "IF" => {
+            let arguments: Vec<Node> = arguments
+                .iter()
+                .map(|argument| node(&argument.value, sheets, sheet))
+                .collect();
+            // `if_choice` runs the condition only when the call has an argument.
+            Box::new(move |site, trail| {
+                let choice = if_choice(arguments.len(), || {
+                    let condition = arguments[0](site, trail);
+                    site.scalar(condition)
+                });
+                match choice {
+                    Ok(Branch::Argument(at)) => arguments[at](site, trail),
+                    Ok(Branch::Flag(flag)) => Operand::Scalar(Value::Bool(flag)),
+                    Err(failure) => failure,
+                }
+            })
+        }
+        "TRUE" => constant(Operand::Scalar(Value::Bool(true))),
+        "FALSE" => constant(Operand::Scalar(Value::Bool(false))),
+        _ => constant(error(ErrorKind::Name)),
+    }
 }

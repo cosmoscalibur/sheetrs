@@ -8,7 +8,7 @@ mod print;
 mod resolve;
 mod shift;
 
-pub use eval::{Site, evaluate};
+pub use eval::{Compiled, Site, compile, evaluate};
 pub use parse::{Context, Error, parse, parse_at};
 pub use print::{Dialect, print, print_at, sheet_name};
 pub use resolve::{Resolved, find_name, resolve};

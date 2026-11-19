@@ -48,10 +48,20 @@ interpreter of `sheetrs-formula` reproduces.
 | A union in an operation is `Err:504` and a union alone is `#VALUE!`; a constant array gives its first item; a name gives what its expression gives. | `(A1,A2)+1`, `(A1,A2)`, `{1,2;3,4}&""` = `1`, `N1+1` = 7 |
 | A rectangle where a value is wanted gives the cell of its row or column that is in the row or column of the formula, and `#VALUE!` when there is none; the intersection of two ranges is `#NULL!` when they do not meet. | `A1:A2+1` = `#VALUE!` from a row outside, `A1 A2` = `#NULL!`, `A1:A2 A2:A3` = `A2` |
 
+## The evaluator
+
+`compile` turns the tree of a formula into closures once, resolving its references then, and
+`Compiled::evaluate` runs them for each calculation in a cell; `evaluate` compiles and runs once.
+Closures are the form that stays: they are what each calculation runs, so every function of the
+catalog is written once, as a node. `operators_calculate_as_the_oracle_does` checks the value of
+every input of the table that is read, and `examples/eval_speed.rs` times one formula (indicative
+only). The expression of a name is compiled each time the name is read.
+
 ## Open defects
 
 | Defect | Closes in | Why it waits |
 | --- | --- | --- |
+| The names are looked up, parsed and compiled at each calculation. | M2.5 | The recalculation holds what each name stands for between calculations. |
 | The operators are calculated; the functions are not, apart from `IF`, and no formula of `formula_observations.tsv` that calls another one is evaluated. | M2.4 | They are the stage that calculates functions and reads that table as its contract. |
 | A difference between one and two times `2^-48` of the operand is zero for operands near a power of ten (`1+4E-15-1`, `1+4E-15=1`) and is kept for others (`2+...`, `1.5+...`); the interpreter keeps it for all. | M2.4 | The rule is measured with the algorithm of `SUM`, which uses the same limit, before it is fitted to both cases. |
 | A text read as a number does not take dates, times, currency, thousands separators or accounting negatives (`"1/2"`, `"1:30"`, `"$1"`, `"1,000"`, `"(1)"`), and the order of texts with accents is not the one of the collation of the locale. | M4 | They depend on the locale and the date system; see [localization](../model/l10n.md). |
