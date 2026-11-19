@@ -2,7 +2,9 @@
 
 use sheetrs_core::{ErrorKind, Value, ValueRef};
 
-use crate::eval::{Node, Operand, Site, add, approx_equal, error, number_of, same, text_number};
+use crate::eval::{
+    Node, Operand, Site, add, approx_equal, error, number_of, owned, same, text_number, text_of,
+};
 use crate::resolve::Resolved;
 
 /// A function: how many arguments it takes and what it calculates.
@@ -25,6 +27,8 @@ const MANY: usize = usize::MAX;
 
 /// The errors of a call that cannot be calculated, as the oracle names them.
 const MISSING_ARGUMENT: &str = "Err:511";
+/// What a text function gives for an argument that is out of its range.
+const INVALID_ARGUMENT: &str = "Err:502";
 const EXTRA_ARGUMENT_IN_PAIR: &str = "Err:504";
 const EXTRA_ARGUMENT_ALONE: &str = "Err:508";
 const MISSING_FIRST_ARGUMENT: &str = "Err:518";
@@ -55,6 +59,18 @@ pub(crate) fn lookup(name: &str) -> Option<Spec> {
         "ROUNDUP" => (1, 2, |a| round_with(a, Rounding::AwayFromZero)),
         "ROUNDDOWN" | "TRUNC" => (1, 2, |a| round_with(a, Rounding::TowardZero)),
         "MOD" => (2, 2, modulo),
+        "CONCATENATE" => (0, MANY, concatenate),
+        "CONCAT" => (0, MANY, concat),
+        "TEXTJOIN" => (3, MANY, textjoin),
+        "LEFT" => (1, 2, |a| edge(a, true)),
+        "RIGHT" => (1, 2, |a| edge(a, false)),
+        "LEN" => (1, 1, len),
+        "FIND" => (2, 3, find),
+        "SUBSTITUTE" => (3, 4, substitute),
+        "VALUE" => (1, 1, value),
+        "LOWER" => (1, 1, |a| map_text(a, lower)),
+        "UPPER" => (1, 1, |a| map_text(a, upper)),
+        "REPLACE" => (4, 4, replace),
         _ => return None,
     };
     Some(Spec { min, max, run })
@@ -446,4 +462,300 @@ fn modulo(args: &mut Args<'_, '_>) -> Operand {
             remainder
         },
     )
+}
+
+/// The text of an argument: a missing one is empty, and an error is the error.
+fn text(args: &mut Args<'_, '_>, at: usize) -> Result<String, ErrorKind> {
+    if args.missing[at] {
+        return Ok(String::new());
+    }
+    match args.scalar(at) {
+        Value::Error(kind) => Err(kind),
+        other => Ok(text_of(&other)),
+    }
+}
+
+/// A count of characters from a number that is cut towards zero; a number of more than a
+/// `usize` holds is the largest one.
+fn whole(value: f64) -> usize {
+    format!("{:.0}", value.max(0.0).trunc())
+        .parse()
+        .unwrap_or(usize::MAX)
+}
+
+/// A number of characters as the number a function gives.
+fn count_result(count: usize) -> Operand {
+    number(f64::from(u32::try_from(count).unwrap_or(u32::MAX)))
+}
+
+fn invalid() -> Operand {
+    error(ErrorKind::Other(INVALID_ARGUMENT.into()))
+}
+
+fn string(text: String) -> Operand {
+    Operand::Scalar(Value::Text(text.into()))
+}
+
+/// The values of an area, row by row; every position when `dense`, otherwise only the cells that
+/// hold something.
+fn ordered_values(site: &Site<'_>, area: Resolved, dense: bool) -> Vec<Value> {
+    let mut found = Vec::new();
+    for sheet in area.sheets.0..=area.sheets.1 {
+        if dense {
+            for row in area.rows.0..=area.rows.1 {
+                for column in area.columns.0..=area.columns.1 {
+                    found.push(site.cell_value(sheet, row, column));
+                }
+            }
+        } else if let Some(view) = site.workbook.sheets().nth(sheet) {
+            let mut cells: Vec<(u32, u32, Value)> = view
+                .cells_by_column()
+                .filter(|(pos, _)| {
+                    (area.rows.0..=area.rows.1).contains(&pos.row)
+                        && (area.columns.0..=area.columns.1).contains(&pos.col)
+                })
+                .map(|(pos, cell)| (pos.row, pos.col, owned(cell.value)))
+                .collect();
+            cells.sort_by_key(|(row, column, _)| (*row, *column));
+            found.extend(cells.into_iter().map(|(_, _, value)| value));
+        }
+    }
+    found
+}
+
+/// The values the arguments from `first` stand for, a rectangle row by row.
+fn joined_values(args: &mut Args<'_, '_>, first: usize, dense: bool) -> Vec<Value> {
+    let mut values = Vec::new();
+    for at in first..args.len() {
+        if args.missing[at] {
+            values.push(Value::Empty);
+            continue;
+        }
+        match args.operand(at) {
+            Operand::Scalar(value) => values.push(value),
+            Operand::Area(area) => values.extend(ordered_values(args.site, area, dense)),
+            Operand::Areas(areas) => {
+                for area in areas {
+                    values.extend(ordered_values(args.site, area, dense));
+                }
+            }
+            Operand::Array(array) => values.extend(array.values),
+        }
+    }
+    values
+}
+
+fn concatenate(args: &mut Args<'_, '_>) -> Operand {
+    let mut joined = String::new();
+    for at in 0..args.len() {
+        match text(args, at) {
+            Ok(part) => joined.push_str(&part),
+            Err(kind) => return error(kind),
+        }
+    }
+    string(joined)
+}
+
+fn concat(args: &mut Args<'_, '_>) -> Operand {
+    let mut joined = String::new();
+    for value in joined_values(args, 0, false) {
+        match value {
+            Value::Error(kind) => return error(kind),
+            other => joined.push_str(&text_of(&other)),
+        }
+    }
+    string(joined)
+}
+
+fn textjoin(args: &mut Args<'_, '_>) -> Operand {
+    let delimiters: Vec<Value> = {
+        let operand = if args.missing[0] {
+            Operand::Scalar(Value::Text("".into()))
+        } else {
+            args.operand(0)
+        };
+        match operand {
+            Operand::Scalar(value) => vec![value],
+            Operand::Area(area) => ordered_values(args.site, area, true),
+            Operand::Areas(areas) => areas
+                .into_iter()
+                .flat_map(|area| ordered_values(args.site, area, true))
+                .collect(),
+            Operand::Array(array) => array.values,
+        }
+    };
+    let mut delimiter_texts = Vec::new();
+    for value in &delimiters {
+        match value {
+            Value::Error(kind) => return error(kind.clone()),
+            other => delimiter_texts.push(text_of(other)),
+        }
+    }
+    let skip_empty = match args.number(1) {
+        Ok(number) => !same(number, 0.0),
+        Err(kind) => return error(kind),
+    };
+    let mut parts = Vec::new();
+    for value in joined_values(args, 2, !skip_empty) {
+        match value {
+            Value::Error(kind) => return error(kind),
+            other => {
+                let part = text_of(&other);
+                if !(skip_empty && part.is_empty()) {
+                    parts.push(part);
+                }
+            }
+        }
+    }
+    let mut joined = String::new();
+    for (index, part) in parts.iter().enumerate() {
+        if index > 0 && !delimiter_texts.is_empty() {
+            joined.push_str(&delimiter_texts[(index - 1) % delimiter_texts.len()]);
+        }
+        joined.push_str(part);
+    }
+    string(joined)
+}
+
+/// A number of characters from an argument, which is `default` when the argument is not there.
+/// It is checked as it is written and cut towards zero where it is used.
+fn count_arg(args: &mut Args<'_, '_>, at: usize, default: f64) -> Result<f64, ErrorKind> {
+    if at < args.len() {
+        args.number(at)
+    } else {
+        Ok(default)
+    }
+}
+
+/// `LEFT` and `RIGHT`.
+fn edge(args: &mut Args<'_, '_>, from_start: bool) -> Operand {
+    let (source, count) = match (text(args, 0), count_arg(args, 1, 1.0)) {
+        (Ok(source), Ok(count)) => (source, count),
+        (Err(kind), _) | (_, Err(kind)) => return error(kind),
+    };
+    if count < 0.0 {
+        return invalid();
+    }
+    let characters: Vec<char> = source.chars().collect();
+    let take = characters.len().min(whole(count));
+    let picked: String = if from_start {
+        characters[..take].iter().collect()
+    } else {
+        characters[characters.len() - take..].iter().collect()
+    };
+    string(picked)
+}
+
+fn len(args: &mut Args<'_, '_>) -> Operand {
+    match text(args, 0) {
+        Ok(source) => number(f64::from(
+            u32::try_from(source.chars().count()).unwrap_or(u32::MAX),
+        )),
+        Err(kind) => error(kind),
+    }
+}
+
+fn find(args: &mut Args<'_, '_>) -> Operand {
+    let (needle, haystack, start) = match (text(args, 0), text(args, 1), count_arg(args, 2, 1.0)) {
+        (Ok(needle), Ok(haystack), Ok(start)) => (needle, haystack, start),
+        (Err(kind), _, _) | (_, Err(kind), _) | (_, _, Err(kind)) => return error(kind),
+    };
+    let characters: Vec<char> = haystack.chars().collect();
+    if needle.is_empty() || start < 1.0 {
+        return error(ErrorKind::Value);
+    }
+    let wanted: Vec<char> = needle.chars().collect();
+    let from = whole(start) - 1;
+    (from..=characters.len().saturating_sub(wanted.len()))
+        .find(|at| characters[*at..].starts_with(&wanted))
+        .map_or_else(|| error(ErrorKind::Value), |at| count_result(at + 1))
+}
+
+fn substitute(args: &mut Args<'_, '_>) -> Operand {
+    let (source, old, new) = match (text(args, 0), text(args, 1), text(args, 2)) {
+        (Ok(a), Ok(b), Ok(c)) => (a, b, c),
+        (Err(kind), _, _) | (_, Err(kind), _) | (_, _, Err(kind)) => return error(kind),
+    };
+    let instance = match count_arg(args, 3, 0.0) {
+        Ok(instance) => instance,
+        Err(kind) => return error(kind),
+    };
+    let nth = args.len() > 3;
+    if nth && instance < 1.0 {
+        return invalid();
+    }
+    if old.is_empty() {
+        return string(source);
+    }
+    let mut result = String::new();
+    let mut rest = source.as_str();
+    let wanted = whole(instance);
+    let mut seen = 0_usize;
+    while let Some(at) = rest.find(&old) {
+        seen += 1;
+        result.push_str(&rest[..at]);
+        if !nth || seen == wanted {
+            result.push_str(&new);
+        } else {
+            result.push_str(&old);
+        }
+        rest = &rest[at + old.len()..];
+    }
+    result.push_str(rest);
+    string(result)
+}
+
+fn value(args: &mut Args<'_, '_>) -> Operand {
+    match args.scalar(0) {
+        Value::Error(kind) => error(kind),
+        Value::Text(source) => text_number(&source).map_or_else(invalid, number),
+        other => match number_of(&other) {
+            Ok(n) => number(n),
+            Err(kind) => error(kind),
+        },
+    }
+}
+
+fn map_text(args: &mut Args<'_, '_>, apply: fn(&str) -> String) -> Operand {
+    text(args, 0).map_or_else(error, |source| string(apply(&source)))
+}
+
+fn lower(source: &str) -> String {
+    // The capital dotted I stays as it is; the other letters take the full mapping, with the
+    // final sigma where a word ends in one.
+    source
+        .split('\u{130}')
+        .map(str::to_lowercase)
+        .collect::<Vec<_>>()
+        .join("\u{130}")
+}
+
+fn upper(source: &str) -> String {
+    // The sharp s becomes the capital sharp s; the other letters take the full mapping.
+    source.replace('\u{DF}', "\u{1E9E}").to_uppercase()
+}
+
+fn replace(args: &mut Args<'_, '_>) -> Operand {
+    let (source, start, length, new) = match (
+        text(args, 0),
+        count_arg(args, 1, 1.0),
+        count_arg(args, 2, 0.0),
+        text(args, 3),
+    ) {
+        (Ok(source), Ok(start), Ok(length), Ok(new)) => (source, start, length, new),
+        (Err(kind), _, _, _)
+        | (_, Err(kind), _, _)
+        | (_, _, Err(kind), _)
+        | (_, _, _, Err(kind)) => return error(kind),
+    };
+    if start < 1.0 || length < 0.0 {
+        return invalid();
+    }
+    let characters: Vec<char> = source.chars().collect();
+    let from = (whole(start) - 1).min(characters.len());
+    let to = from.saturating_add(whole(length)).min(characters.len());
+    let mut result: String = characters[..from].iter().collect();
+    result.push_str(&new);
+    result.extend(&characters[to..]);
+    string(result)
 }

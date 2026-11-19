@@ -1,12 +1,9 @@
 //! The tree interpreter calculates what the oracle calculated for the operators.
 
-use std::error::Error as StdError;
-use std::fs;
-
 use sheetrs_core::{CellPos, NamedExpression, Value, Workbook};
+use std::error::Error as StdError;
 
 mod common;
-use common::{FORMULA_COLUMN, same, workbook};
 use sheetrs_formula::{Context, Dialect, Site, evaluate, parse};
 
 const INPUTS: &str = concat!(
@@ -58,54 +55,13 @@ const UNPARSED: &[&str] = &[
 
 #[test]
 fn operators_calculate_as_the_oracle_does() -> Result<(), Box<dyn StdError>> {
-    let workbook = workbook()?;
-    let table = fs::read_to_string(TABLE)?;
-    let inputs = fs::read_to_string(INPUTS)?;
-    let names = ["N1"];
-    let mut differences = Vec::new();
-    let mut unparsed = Vec::new();
-    for (index, (input, line)) in inputs.lines().zip(table.lines()).enumerate() {
-        let observed = line.rsplit('\t').next().unwrap_or_default();
-        let Ok(expression) = parse(input, Dialect::Ooxml, Context { names: &names }) else {
-            unparsed.push(input);
-            continue;
-        };
-        let site = Site {
-            workbook: &workbook,
-            sheet: 0,
-            // The formulas of the oracle are in column D, one in each row, from the first.
-            cell: CellPos {
-                row: u32::try_from(index)?,
-                col: FORMULA_COLUMN,
-            },
-        };
-        let value = evaluate(&expression, &site);
-        if KNOWN.contains(&input) {
-            continue;
-        }
-        // The same formula in the grammar of ODS is calculated alike.
-        if ODS_DIFFERS.contains(&input) || input.starts_with("N1") {
-            // ODS writes a number with 15 digits, and a name that is a cell address with `_`,
-            // so the oracle too calculates these differently when it loads the file: see
-            // `operators_calculate_alike_when_the_workbook_is_loaded_from_ods` in the testkit.
-        } else {
-            let ods = sheetrs_formula::print(&expression, Dialect::OpenFormula);
-            match parse(&ods, Dialect::OpenFormula, Context { names: &names }) {
-                Ok(again) if evaluate(&again, &site) == value => {}
-                other => differences.push(format!(
-                    "{input:?} in ODS as {ods:?}: {value:?}, then {:?}",
-                    other.map(|e| evaluate(&e, &site))
-                )),
-            }
-        }
-        if !same(&value, observed) {
-            differences.push(format!(
-                "{input:?}: oracle {observed}, calculated {value:?}"
-            ));
-        }
-    }
-    assert!(differences.is_empty(), "\n{}", differences.join("\n"));
-    assert_eq!(unparsed, UNPARSED);
+    let mut ods_differs = ODS_DIFFERS.to_vec();
+    // ODS writes a name that is a cell address with `_`, so the oracle too calculates these
+    // differently when it loads the file: see
+    // `operators_calculate_alike_when_the_workbook_is_loaded_from_ods` in the testkit.
+    ods_differs.extend(["N1+1", "N1&\"x\""]);
+    let found = common::differences(INPUTS, TABLE, KNOWN, &[], UNPARSED, &ods_differs)?;
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
 }
 

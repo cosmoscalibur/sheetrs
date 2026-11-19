@@ -1,13 +1,8 @@
 //! The functions calculate what the oracle calculated.
 
 use std::error::Error as StdError;
-use std::fs;
-
-use sheetrs_core::CellPos;
-use sheetrs_formula::{Context, Dialect, Site, evaluate, parse};
 
 mod common;
-use common::{FORMULA_COLUMN, same, workbook};
 
 const INPUTS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -37,44 +32,15 @@ const KNOWN: &[&str] = &[
 
 #[test]
 fn functions_calculate_as_the_oracle_does() -> Result<(), Box<dyn StdError>> {
-    let workbook = workbook()?;
-    let table = fs::read_to_string(TABLE)?;
-    let inputs = fs::read_to_string(INPUTS)?;
-    let names = ["N1"];
-    let mut differences = Vec::new();
-    let inputs: Vec<&str> = inputs.lines().filter(|l| !l.trim().is_empty()).collect();
-    for (index, (input, line)) in inputs.into_iter().zip(table.lines()).enumerate() {
-        let observed = line.rsplit('\t').next().unwrap_or_default();
-        if KNOWN.contains(&input) {
-            continue;
-        }
-        let Ok(expression) = parse(input, Dialect::Ooxml, Context { names: &names }) else {
-            differences.push(format!("{input:?}: not read"));
-            continue;
-        };
-        let site = Site {
-            workbook: &workbook,
-            sheet: 0,
-            cell: CellPos {
-                row: u32::try_from(index)?,
-                col: FORMULA_COLUMN,
-            },
-        };
-        let value = evaluate(&expression, &site);
-        // The same formula in the grammar of ODS is calculated alike.
-        let ods = sheetrs_formula::print(&expression, Dialect::OpenFormula);
-        match parse(&ods, Dialect::OpenFormula, Context { names: &names }) {
-            Ok(again) if evaluate(&again, &site) == value => {}
-            // ODS keeps a number with 15 digits, and this input has more.
-            _ if input == "ROUND(502458821290627.3,2)" => {}
-            _ => differences.push(format!("{input:?} in ODS as {ods:?} differs")),
-        }
-        if !same(&value, observed) {
-            differences.push(format!(
-                "{input:?}: oracle {observed}, calculated {value:?}"
-            ));
-        }
-    }
-    assert!(differences.is_empty(), "\n{}", differences.join("\n"));
+    // ODS keeps a number with 15 digits, and this input has more.
+    let found = common::differences(
+        INPUTS,
+        TABLE,
+        KNOWN,
+        &[],
+        &[],
+        &["ROUND(502458821290627.3,2)"],
+    )?;
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
 }

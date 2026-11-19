@@ -3,7 +3,10 @@
 
 use std::error::Error as StdError;
 
+use std::fs;
+
 use sheetrs_core::{Cell, CellPos, NamedExpression, Value, Workbook};
+use sheetrs_formula::{Context, Dialect, Site, evaluate, parse};
 
 /// The column of the formulas in the workbook of the oracle.
 pub const FORMULA_COLUMN: u32 = 3;
@@ -80,4 +83,59 @@ pub fn same(value: &Value, observed: &str) -> bool {
             .is_some_and(|(_, e)| e == kind.as_text()),
         _ => false,
     }
+}
+
+/// Calculates every input of a table of the oracle where the oracle did, in the grammar of XLSX and
+/// of ODS, and lists the inputs whose value is not the observed one. `known` are skipped, so are
+/// the calls of the functions in `known_calls` (`TEXT(`), the inputs that the parser does not read
+/// are exactly `unread`, and `ods_differs` are not read again in ODS.
+pub fn differences(
+    inputs: &str,
+    table: &str,
+    known: &[&str],
+    known_calls: &[&str],
+    unread: &[&str],
+    ods_differs: &[&str],
+) -> Result<Vec<String>, Box<dyn StdError>> {
+    let workbook = workbook()?;
+    let table = fs::read_to_string(table)?;
+    let inputs = fs::read_to_string(inputs)?;
+    let names = ["N1"];
+    let mut differences = Vec::new();
+    let mut not_read = Vec::new();
+    let inputs: Vec<&str> = inputs.lines().filter(|l| !l.trim().is_empty()).collect();
+    for (index, (input, line)) in inputs.into_iter().zip(table.lines()).enumerate() {
+        let observed = line.rsplit('\t').next().unwrap_or_default();
+        if known.contains(&input) || known_calls.iter().any(|call| input.starts_with(call)) {
+            continue;
+        }
+        let Ok(expression) = parse(input, Dialect::Ooxml, Context { names: &names }) else {
+            not_read.push(input);
+            continue;
+        };
+        let site = Site {
+            workbook: &workbook,
+            sheet: 0,
+            cell: CellPos {
+                row: u32::try_from(index)?,
+                col: FORMULA_COLUMN,
+            },
+        };
+        let value = evaluate(&expression, &site);
+        let ods = sheetrs_formula::print(&expression, Dialect::OpenFormula);
+        match parse(&ods, Dialect::OpenFormula, Context { names: &names }) {
+            Ok(again) if evaluate(&again, &site) == value => {}
+            _ if ods_differs.contains(&input) => {}
+            _ => differences.push(format!("{input:?} in ODS as {ods:?} differs")),
+        }
+        if !same(&value, observed) {
+            differences.push(format!(
+                "{input:?}: oracle {observed}, calculated {value:?}"
+            ));
+        }
+    }
+    if not_read != unread {
+        differences.push(format!("not read: {not_read:?}, expected {unread:?}"));
+    }
+    Ok(differences)
 }

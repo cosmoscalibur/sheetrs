@@ -72,6 +72,26 @@ number and a boolean in `F1:F3`, and an error, a number and a negative number in
 | `TRUE` and `FALSE` take no argument: `TRUE(1)` is `Err:508`. | `TRUE(,)` = `Err:508` |
 | `MOD` has the sign of the divisor, is `+0` for a zero remainder, is 0 for a remainder that is a divisor within `2^-48` and when the dividend or the quotient is `2^53` or more, and `#DIV/0!` for a divisor of 0. | `MOD(-5,3)` = 1, `MOD(0.3,0.1)` = 0, `MOD(2^53,3)` = 0, `MOD(5,0)` = `#DIV/0!` |
 
+## Text functions
+
+Rows of `text_observations.tsv` (inputs in `text_inputs.txt`, read by
+`text_functions_calculate_as_the_oracle_does` in `sheetrs-formula`).
+
+| Behaviour | Example |
+| --- | --- |
+| A text function takes the text of a number with 15 digits, of a boolean as `1` or `0`, of an empty cell as empty, and gives the error of an argument that is one. | `LEN(1/3)` = 17, `LEFT(TRUE,2)` = `1`, `LEN(C1)` = 0 |
+| Characters are counted as code points. | `LEN("😀")` = 1, `LEFT("a😀b",2)` = `a😀` |
+| `CONCATENATE` takes the value of each argument, a range of more than one cell by implicit intersection with the row of the formula (`#VALUE!` when there is none); `CONCAT` and `TEXTJOIN` join the cells of a range row by row. | `CONCAT(A1:B3)` = `142536` |
+| `TEXTJOIN` takes the delimiters of its first argument in turn; without ignoring empties the empty cells of a range are joined. | `TEXTJOIN({",",";"},TRUE,"a","b","c")` = `a,b;c`, `TEXTJOIN(",",FALSE,C1:C3)` = `,,` |
+| `LEFT` and `RIGHT` cut the count towards zero and it is `Err:502` when negative. | `LEFT("abc",1.9)` = `a`, `LEFT("abc",-1)` = `Err:502` |
+| `FIND` is case sensitive, has no wildcards, and is `#VALUE!` for an empty text, a start under 1 or past the end of the text, or when it does not find. | `FIND("","abc")`, `FIND("b","abc",5)`, `FIND("B","abc")` |
+| `SUBSTITUTE` replaces from the left without overlaps; an instance under 1 is `Err:502`; an empty text to replace leaves the text as it is. | `SUBSTITUTE("aaa","aa","b")` = `ba`, `SUBSTITUTE("abcb","b","x",0)` = `Err:502` |
+| `REPLACE` has a start under 1 or a length under 0 as `Err:502` and a start past the end appends. | `REPLACE("abcdef",7,1,"x")` = `abcdefx` |
+| `VALUE` of a text that is not a number is `Err:502`, and of a boolean its number. | `VALUE("a")`, `VALUE(TRUE)` = 1 |
+| `UPPER` makes the sharp s a capital sharp s and `LOWER` leaves the capital dotted I as it is; both use the full mapping of the other characters, and `LOWER` the final sigma. | `UPPER("ß")` = `ẞ`, `UPPER("ﬁ")` = `FI`, `LOWER("ΑΣ")` = `ας` |
+| A count that is negative before it is cut towards zero is `Err:502`. | `LEFT("abc",-0.5)` = `Err:502` |
+| `CONCAT` and `TEXTJOIN` exist with the prefix `_xlfn.` and are `#NAME?` without it. | `CONCAT("a")` = `#NAME?` |
+
 ## The evaluator
 
 `compile` turns the tree of a formula into closures once, resolving its references then, and
@@ -85,16 +105,19 @@ only). The expression of a name is compiled each time the name is read.
 
 | Defect | Closes in | Why it waits |
 | --- | --- | --- |
+| `TEXT` and `DOLLAR` do not exist as functions of sheetrs, and `CHAR` gives `#NAME?`: they need the number formats and the code page of the localization. | M4 for `TEXT` and `DOLLAR`, M2.7 for `CHAR` | See [localization](../model/l10n.md). |
 | `SUM(G1,#N/A)` is `#N/A` and `SUM(#N/A,G1)` too: with several errors among the arguments the one that is given depends on whether it is written in the call, in a cell or in a range (`SUM(#VALUE!,G1:G3)` is `#DIV/0!`, `SUM(G1:G3,#VALUE!)` is `#VALUE!`); the interpreter gives the first for `SUM`, `AVERAGE`, `MIN` and `MAX` and the last for `AND` and `OR`, which is what two errors written in the call give. | M2.4 | The rule is fitted when the functions that take ranges are all written. |
 | A sum whose partial result is a fraction near `1E15` loses it, and one whose result is a whole number keeps it (`SUM(1E15,0.5,-1E15)` = 0, `SUM(1E15,1,-1E15)` = 1); the interpreter cancels both. | M2.4 | The summation is fitted with the other aggregates that take ranges. |
 | A function that does not exist, with arguments that are constants, inside another call is a missing operator (`IFERROR(NOSUCH(1),3)` = `Err:509`); the interpreter gives `#NAME?` inside it. | M2.6 | It depends on where the parser of the oracle stops, like the other codes of `Err:5xx`. |
+| `TEXTJOIN` that keeps empty cells expands a whole column to every row of the sheet, and `CONCAT` and `TEXTJOIN` copy the cells of a range before joining them. | M2.5 | They wait for the index of the cells of a column, like the reading of ranges. |
+| The text a function joins has no limit of length, where the oracle may have one that is not observed. | M2.4 | It is measured with the last functions of the batch. |
 | A range is read by walking every cell of its sheets, so a call costs the cells of the sheet and not those of the range. | M2.5 | The recalculation needs an index of the cells of a column that the store does not offer yet. |
 | `SUM`, `AVERAGE`, `MIN` and `MAX` give the first error among the cells of a range in the order of the columns; the oracle's order is not observed. | M2.4 | It is measured with a range that holds two errors. |
 | `MOD` and `ROUND` give a number when the dividend or the quotient is 2^53 or more, and the limit where `MOD` gives 0 is measured at `2^53` and `1E20` only. | M2.4 | It is measured with the other numeric functions before it is fixed. |
 | The names are looked up, parsed and compiled at each calculation. | M2.5 | The recalculation holds what each name stands for between calculations. |
-| The functions of the private books that are not yet calculated are all but `IF`, `IFERROR`, `AND`, `OR`, `ISBLANK`, `ISNUMBER`, `SUM`, `MIN`, `MAX`, `AVERAGE`, `COUNT`, `ABS`, `INT`, `ROUND`, `ROUNDUP`, `ROUNDDOWN`, `TRUNC`, `MOD`, `TRUE` and `FALSE`; a call to another one is `#NAME?`. | M2.4 | The rest are written in batches by their frequency in the private books, each against its own table. |
+| The functions of the private books that are not yet calculated are all but `CONCATENATE`, `CONCAT`, `TEXTJOIN`, `LEFT`, `RIGHT`, `LEN`, `FIND`, `SUBSTITUTE`, `VALUE`, `LOWER`, `UPPER`, `REPLACE`, `IF`, `IFERROR`, `AND`, `OR`, `ISBLANK`, `ISNUMBER`, `SUM`, `MIN`, `MAX`, `AVERAGE`, `COUNT`, `ABS`, `INT`, `ROUND`, `ROUNDUP`, `ROUNDDOWN`, `TRUNC`, `MOD`, `TRUE` and `FALSE`; a call to another one is `#NAME?`. | M2.4 | The rest are written in batches by their frequency in the private books, each against its own table. |
 | A difference between one and two times `2^-48` of the operand is zero for operands near a power of ten (`1+4E-15-1`, `1+4E-15=1`) and is kept for others (`2+...`, `1.5+...`); the interpreter keeps it for all. | M2.4 | The rule is measured with the algorithm of `SUM`, which uses the same limit, before it is fitted to both cases. |
-| A text read as a number does not take dates, times, currency, thousands separators or accounting negatives (`"1/2"`, `"1:30"`, `"$1"`, `"1,000"`, `"(1)"`), and the order of texts with accents is not the one of the collation of the locale. | M4 | They depend on the locale and the date system; see [localization](../model/l10n.md). |
+| A text read as a number (by an operator or by `VALUE`) does not take dates, times, currency, thousands separators or accounting negatives (`"1/2"`, `"1:30"`, `"$1"`, `"1,000"`, `"(1)"`), and the order of texts with accents is not the one of the collation of the locale. | M4 | They depend on the locale and the date system; see [localization](../model/l10n.md). |
 | The expression of a defined name is read in the grammar of the workbook and evaluated where the formula is; its relative references are not moved from the base cell. | M2.5 | Names are calculated with the graph of cells that depend on them. |
 | The spaces around a text that is a number are every space of Unicode (a tab, a no-break space), the intersection, union and range of an error operand give `#VALUE!` and a name whose expression cannot be read gives `#NAME?`; the oracle is not observed on them. | M2.4 | They are measured with the functions that take texts and ranges. |
 | A formula that cannot be parsed has the error of the oracle (`Err:520`, `Err:510`, `Err:508`, `Err:509`) and is not evaluated. | M2.6 | The codes depend on where the parser stops, which the closure of the private books measures. |
