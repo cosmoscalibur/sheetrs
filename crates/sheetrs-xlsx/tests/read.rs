@@ -643,17 +643,22 @@ fn boolean_and_error_cells_without_formula_carry_the_formula_they_stand_for() ->
 }
 
 #[test]
-fn cached_results_are_distrusted_when_the_workbook_caches_only_zeros() -> TestResult {
+fn every_formula_is_stale_when_the_workbook_caches_only_zeros() -> TestResult {
     let zero = r#"<c r="A1"><f>1+1</f><v>0</v></c>"#;
     let number = r#"<c r="B1"><f>1+1</f><v>7</v></c>"#;
     let text = r#"<c r="B1" t="str"><f>"a"</f><v>kept</v></c>"#;
     let distrusted = |cells: &str, application: Option<&str>| -> Result<bool, Box<dyn StdError>> {
         let rows = format!(r#"<row r="1">{cells}</row>"#);
         let workbook = match application {
-            Some(name) => read(package_of_one_sheet(&rows, None, "", Some(name))?)?,
+            Some(name) => read(package_of_one_sheet(&rows, None, "", Some(name), "")?)?,
             None => single_sheet(&rows, None)?,
         };
-        Ok(workbook.cached_results_distrusted())
+        let sheet = sheet_of(&workbook)?;
+        let formula_cell = [0, 1]
+            .into_iter()
+            .find_map(|col| sheet.get(CellPos { row: 0, col }))
+            .ok_or("no cell")?;
+        Ok(formula_cell.stale)
     };
     assert!(distrusted(zero, None)?);
     assert!(!distrusted(&format!("{zero}{number}"), None)?);
@@ -676,7 +681,7 @@ fn a_text_cached_by_excel_or_libreoffice_is_trusted_and_any_other_is_recalculate
     let rows = r#"<row r="1"><c r="A1" t="str"><f>"a"</f><v>kept</v></c><c r="B1"><f>1+1</f><v>7</v></c></row>"#;
     let text_is_stale = |application: Option<&str>| -> Result<bool, Box<dyn StdError>> {
         let workbook = match application {
-            Some(name) => read(package_of_one_sheet(rows, None, "", Some(name))?)?,
+            Some(name) => read(package_of_one_sheet(rows, None, "", Some(name), "")?)?,
             None => single_sheet(rows, None)?,
         };
         Ok(sheet_of(&workbook)?

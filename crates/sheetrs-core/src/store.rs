@@ -691,6 +691,17 @@ impl Sheet {
         Ok(true)
     }
 
+    /// Marks every formula cell of a finished sheet stale.
+    pub(crate) fn mark_formulas_stale(&mut self) {
+        for (_, column) in &mut self.columns {
+            for (tag, slot) in column.tags.iter_mut().zip(&column.formulas) {
+                if *tag & SHARED_BIT != 0 || *slot != 0 {
+                    *tag |= STALE_BIT;
+                }
+            }
+        }
+    }
+
     /// The cell of a finished sheet at `pos`, as its column and index in the channels.
     fn find(&self, pos: CellPos) -> Option<(&Column, usize)> {
         let column = self.column(pos.col)?;

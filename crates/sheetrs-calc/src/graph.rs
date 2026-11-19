@@ -326,7 +326,7 @@ impl Graph {
     /// Calculates the formulas that are due, each when another reads it or in turn, and puts
     /// their results in the workbook.
     pub(crate) fn run(&self, workbook: &mut Workbook, options: Options) -> Result<Report, Error> {
-        let due = if options.all || workbook.cached_results_distrusted() {
+        let due = if options.all {
             vec![true; self.entries.len()]
         } else {
             self.due()

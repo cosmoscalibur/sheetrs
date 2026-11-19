@@ -40,15 +40,17 @@ pub fn single_sheet_package_with(
     shared_strings: Option<&str>,
     workbook_properties: &str,
 ) -> Result<Cursor<Vec<u8>>, Box<dyn StdError>> {
-    package_of_one_sheet(rows, shared_strings, workbook_properties, None)
+    package_of_one_sheet(rows, shared_strings, workbook_properties, None, "")
 }
 
-/// A package of one sheet that names `application`, when given, as the program that saved it.
+/// A package of one sheet that names `application`, when given, as the program that saved it, and
+/// holds `after_sheets` in its workbook part after the sheets.
 pub fn package_of_one_sheet(
     rows: &str,
     shared_strings: Option<&str>,
     workbook_properties: &str,
     application: Option<&str>,
+    after_sheets: &str,
 ) -> Result<Cursor<Vec<u8>>, Box<dyn StdError>> {
     let mut workbook_relationships = format!(
         r#"<Relationship Id="rId1" Type="{REL_NS}/worksheet" Target="worksheets/sheet1.xml"/>"#
@@ -62,7 +64,8 @@ pub fn package_of_one_sheet(
             workbook_xml(
                 r#"<sheet name="S1" sheetId="1" r:id="rId1"/>"#,
                 workbook_properties,
-            ),
+            )
+            .replace("</workbook>", &format!("{after_sheets}</workbook>")),
         ),
         ("xl/worksheets/sheet1.xml", worksheet_xml(rows)),
     ];

@@ -131,14 +131,17 @@ fn read_with_workers<R: Read + Seek>(source: R, workers: usize) -> Result<Workbo
         sheet_parts.insert(part);
         sheet.finish_loaded();
     }
-    workbook.set_cached_results_distrusted(
-        context
-            .zero_cache_seen
+    // `LibreOffice` calculates every formula of a workbook whose plain formulas cache zeros and
+    // nothing else that it trusts.
+    if context
+        .zero_cache_seen
+        .load(std::sync::atomic::Ordering::Relaxed)
+        && !context
+            .evidence_cache_seen
             .load(std::sync::atomic::Ordering::Relaxed)
-            && !context
-                .evidence_cache_seen
-                .load(std::sync::atomic::Ordering::Relaxed),
-    );
+    {
+        workbook.mark_formulas_stale();
+    }
     let built_in_names = names::load_names(
         &mut workbook,
         &workbook_part.defined_names,

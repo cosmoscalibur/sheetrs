@@ -20,3 +20,8 @@ until the formula engine exists.
 
 - A formula that does not compile (`of:=1+`), or that is volatile (`of:=NOW()`), is
   recalculated by LibreOffice even with a cached string; the reader keeps the string.
+- The attributes of `table:calculation-settings` that the format defines (null year, precision as
+  shown, regular expressions and wildcards, and others) say nothing about calculating on load,
+  and no other flag of the document that does so is known; whether one exists is not measured,
+  and a workbook that asks for it in XLSX (`fullCalcOnLoad`) is loaded as any other. Closes in
+  M2.6, with the closure of the private books in ODS.

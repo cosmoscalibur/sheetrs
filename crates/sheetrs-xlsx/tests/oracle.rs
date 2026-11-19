@@ -10,7 +10,10 @@ use sheetrs_testkit::crafted::{self, Package};
 use sheetrs_testkit::oracle;
 
 mod common;
-use common::{REL_NS, package, rels_xml, single_sheet_package_with, workbook_xml, worksheet_xml};
+use common::{
+    REL_NS, package, package_of_one_sheet, rels_xml, single_sheet_package_with, workbook_xml,
+    worksheet_xml,
+};
 
 const OUTPUT: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/oracle_read_back.xlsx");
 const CRAFTED_DIR: &str = env!("CARGO_TARGET_TMPDIR");
@@ -1719,12 +1722,58 @@ fn a_plain_number_cache_is_trusted_over_xlsx() -> Result<(), Box<dyn StdError>> 
         let cell = workbook
             .sheet("S1")
             .and_then(|sheet| sheet.get(CellPos { row: 0, col: 0 }));
-        // A workbook where no plain formula caches a non-zero number is calculated whole.
         assert_eq!(
-            cell.map(|cell| cell.stale || workbook.cached_results_distrusted()),
+            cell.map(|cell| cell.stale),
             *stale,
             "{name}: what the reader flags"
         );
+    }
+    Ok(())
+}
+
+/// What a workbook can say about calculating on load, which `LibreOffice` ignores.
+const CALCULATION_PROPERTIES: &[&str] = &[
+    r#"<calcPr fullCalcOnLoad="1"/>"#,
+    r#"<calcPr forceFullCalc="1"/>"#,
+    r#"<calcPr calcMode="manual"/>"#,
+    r#"<calcPr calcMode="manual" fullCalcOnLoad="1"/>"#,
+];
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_workbook_that_asks_for_a_full_calculation_on_load_is_loaded_as_any_other()
+-> Result<(), Box<dyn StdError>> {
+    let rows = r#"<row r="1"><c r="A1"><f>1+1</f><v>7</v></c></row>"#;
+    let mut cases = Vec::new();
+    for (index, calculation) in CALCULATION_PROPERTIES.iter().enumerate() {
+        let path = format!("{CRAFTED_DIR}/calc_{index}.xlsx");
+        fs::write(
+            &path,
+            package_of_one_sheet(rows, None, "", None, calculation)?.into_inner(),
+        )?;
+        cases.push(Case {
+            name: format!("calc_{index}"),
+            sheets: vec![spec("Dummy", &[])],
+            ops: vec![Op::Open { path, filter: None }],
+            reads: vec![Read {
+                sheet: "S1".to_owned(),
+                range: "A1".to_owned(),
+            }],
+        });
+    }
+    let observed = oracle::run(&cases)?.into_observed()?;
+    for (index, case) in observed.iter().enumerate() {
+        let shown = match &case.reads[0].cells[0][0] {
+            CellValue::Number { v, .. } => Some(*v),
+            _ => None,
+        };
+        assert_eq!(shown, Some(7.0), "{}: what the oracle shows", case.name);
+        let workbook = sheetrs_xlsx::read(File::open(format!("{CRAFTED_DIR}/calc_{index}.xlsx"))?)?;
+        let stale = workbook
+            .sheet("S1")
+            .and_then(|sheet| sheet.get(CellPos { row: 0, col: 0 }))
+            .map(|cell| cell.stale);
+        assert_eq!(stale, Some(false), "{}: what the reader flags", case.name);
     }
     Ok(())
 }

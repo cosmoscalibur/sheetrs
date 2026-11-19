@@ -189,7 +189,6 @@ pub struct Workbook {
     pub(crate) sheets: Vec<Sheet>,
     pub(crate) tables: Tables,
     date_system: DateSystem,
-    cached_results_distrusted: bool,
     grammar: FormulaGrammar,
     external_links: Vec<ExternalLink>,
     /// The targets of `external_links`, to tell a repeated one at once.
@@ -282,16 +281,11 @@ impl Workbook {
         self.grammar = grammar;
     }
 
-    /// Whether the cached results of the formulas are not to be trusted: `LibreOffice` calculates
-    /// them all again on loading a workbook where no plain formula caches a non-zero number.
-    #[must_use]
-    pub fn cached_results_distrusted(&self) -> bool {
-        self.cached_results_distrusted
-    }
-
-    /// Sets whether the cached results of the formulas are not to be trusted.
-    pub fn set_cached_results_distrusted(&mut self, distrusted: bool) {
-        self.cached_results_distrusted = distrusted;
+    /// Marks every formula of the workbook stale, so that a recalculation calculates all of them.
+    pub fn mark_formulas_stale(&mut self) {
+        for sheet in &mut self.sheets {
+            sheet.mark_formulas_stale();
+        }
     }
 
     /// Sets how the workbook counts serial dates.
