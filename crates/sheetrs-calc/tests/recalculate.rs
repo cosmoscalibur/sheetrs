@@ -401,3 +401,86 @@ fn a_conditional_sum_reads_only_the_cells_that_the_criteria_pick() -> Result<(),
     assert_eq!(report.circular, 0);
     Ok(())
 }
+
+/// What a row of the test of line breaks holds: the text as read, its length, the count of `a?b`
+/// matches in the cell, the text with an `x`, a lookup of `ab` that finds nothing, and the lengths
+/// of what `TEXTJOIN` and `CONCAT` join.
+fn line_break_row(read: &str, length: f64, count: f64) -> [Value; 7] {
+    [
+        Value::Text(read.into()),
+        Value::Number(length),
+        Value::Number(count),
+        Value::Text(format!("{read}x").into()),
+        Value::Bool(false),
+        Value::Number(length),
+        Value::Number(length),
+    ]
+}
+
+#[test]
+fn a_text_with_line_breaks_read_as_a_cell_loses_them_and_read_in_a_range_keeps_them()
+-> Result<(), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    // By row: a line feed, a carriage return, two line feeds, a trailing and a leading line feed,
+    // a tab, and a text that a formula gives with a line feed.
+    let texts = ["a\nb", "a\rb", "a\n\nb", "a\n", "\nb", "a\tb"];
+    let reads = [
+        "A{}",
+        "LEN(A{})",
+        "COUNTIF(A{0}:A{0},\"a?b\")",
+        "A{}&\"x\"",
+        "ISNUMBER(MATCH(\"ab\",A{0}:A{0},0))",
+        "LEN(_xlfn.TEXTJOIN(\",\",0,A{0}:A{0}))",
+        "LEN(_xlfn.CONCAT(A{0}:A{0}))",
+    ];
+    for row in 0..=texts.len() {
+        let number = row + 1;
+        let at = u32::try_from(row)?;
+        match texts.get(row) {
+            Some(text) => put(&mut sheet, at, 0, Value::Text((*text).into()), None, false)?,
+            None => put(
+                &mut sheet,
+                at,
+                0,
+                Value::Empty,
+                Some("\"a\"&CHAR(10)&\"b\""),
+                true,
+            )?,
+        }
+        for (column, read) in reads.iter().enumerate() {
+            let formula = read
+                .replace("{}", &number.to_string())
+                .replace("{0}", &number.to_string());
+            put(
+                &mut sheet,
+                at,
+                u32::try_from(column + 1)?,
+                Value::Empty,
+                Some(&formula),
+                true,
+            )?;
+        }
+    }
+    sheet.finish();
+    recalculate(&mut workbook, OPTIONS)?;
+    let expected = [
+        line_break_row("ab", 2.0, 1.0),
+        line_break_row("ab", 2.0, 1.0),
+        line_break_row("ab", 2.0, 0.0),
+        line_break_row("a", 1.0, 0.0),
+        line_break_row("b", 1.0, 0.0),
+        line_break_row("a\tb", 3.0, 1.0),
+        line_break_row("a\nb", 3.0, 1.0),
+    ];
+    for (row, line) in expected.iter().enumerate() {
+        for (column, value) in line.iter().enumerate() {
+            assert_eq!(
+                &value_of(&workbook, u32::try_from(row)?, u32::try_from(column + 1)?)?,
+                value,
+                "row {row}, column {column}"
+            );
+        }
+    }
+    Ok(())
+}

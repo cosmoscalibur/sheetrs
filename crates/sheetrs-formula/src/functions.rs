@@ -6,7 +6,7 @@ use sheetrs_core::{ErrorKind, Value, ValueRef};
 
 use crate::eval::{
     Array, Frame, Grid, Node, Operand, Site, add, approx_equal, constant, error, grid_of,
-    number_of, ordered_values, same, stretch, text_number, text_of,
+    number_of, ordered_values, ordered_values_read, same, stretch, text_number, text_of,
 };
 use crate::resolve::Resolved;
 
@@ -679,10 +679,10 @@ fn joined_values(args: &mut Args<'_, '_>, first: usize, dense: bool) -> Vec<Valu
         }
         match args.operand(at) {
             Operand::Scalar(value) => values.push(value),
-            Operand::Area(area) => values.extend(ordered_values(args.site, area, dense)),
+            Operand::Area(area) => values.extend(ordered_values_read(args.site, area, dense)),
             Operand::Areas(areas) => {
                 for area in areas {
-                    values.extend(ordered_values(args.site, area, dense));
+                    values.extend(ordered_values_read(args.site, area, dense));
                 }
             }
             Operand::Array(array) => values.extend(array.values),

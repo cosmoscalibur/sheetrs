@@ -188,9 +188,19 @@ impl Site<'_> {
             None
         };
         match (row, column) {
-            (Some(row), Some(column)) => self.cell_value(sheet, row, column),
+            (Some(row), Some(column)) => self.read_cell(sheet, row, column),
             _ => Value::Error(ErrorKind::Value),
         }
+    }
+
+    /// The value of a cell read by itself: a text that the cell holds as a constant loses its line
+    /// feeds and carriage returns.
+    pub(crate) fn read_cell(&self, sheet: usize, row: u32, column: u32) -> Value {
+        let value = self.cell_value(sheet, row, column);
+        if self.holds_formula(sheet, row, column) {
+            return value;
+        }
+        without_line_breaks(value)
     }
 
     pub(crate) fn scalar(&self, operand: Operand) -> Value {
@@ -409,15 +419,39 @@ pub(crate) fn map_items(
     }))
 }
 
+/// The text of `value` without line feeds and carriage returns; any other value as it is.
+fn without_line_breaks(value: Value) -> Value {
+    match value {
+        Value::Text(text) if text.contains(['\n', '\r']) => {
+            Value::Text(text.replace(['\n', '\r'], "").into())
+        }
+        other => other,
+    }
+}
+
 /// The values of an area, row by row; every position when `dense`, otherwise only the cells that
 /// hold something.
 pub(crate) fn ordered_values(site: &Site<'_>, area: Resolved, dense: bool) -> Vec<Value> {
+    collect_values(site, area, dense, false)
+}
+
+/// The values of an area as [`ordered_values`] gives them, where each cell is read as a cell by
+/// itself: see [`Site::read_cell`].
+pub(crate) fn ordered_values_read(site: &Site<'_>, area: Resolved, dense: bool) -> Vec<Value> {
+    collect_values(site, area, dense, true)
+}
+
+fn collect_values(site: &Site<'_>, area: Resolved, dense: bool, read: bool) -> Vec<Value> {
     let mut found = Vec::new();
     for sheet in area.sheets.0..=area.sheets.1 {
         if dense {
             for row in area.rows.0..=area.rows.1 {
                 for column in area.columns.0..=area.columns.1 {
-                    found.push(site.cell_value(sheet, row, column));
+                    found.push(if read {
+                        site.read_cell(sheet, row, column)
+                    } else {
+                        site.cell_value(sheet, row, column)
+                    });
                 }
             }
         } else if let Some(view) = site.workbook.sheets().nth(sheet) {
@@ -435,6 +469,11 @@ pub(crate) fn ordered_values(site: &Site<'_>, area: Resolved, dense: bool) -> Ve
                     let value = site
                         .resolved(sheet, pos, &cell)
                         .unwrap_or_else(|| owned(cell.value));
+                    let value = if read && cell.formula.is_none() {
+                        without_line_breaks(value)
+                    } else {
+                        value
+                    };
                     (pos.row, pos.col, value)
                 })
                 .collect();
