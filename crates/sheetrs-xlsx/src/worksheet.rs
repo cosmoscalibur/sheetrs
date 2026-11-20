@@ -25,6 +25,8 @@ struct PendingCell {
     formula: Option<PendingFormula>,
     /// The `s` attribute: the style of the cell.
     style: Option<u32>,
+    /// Whether the cell has a `cm` attribute, which marks the array formula it holds as dynamic.
+    dynamic: bool,
 }
 
 struct PendingFormula {
@@ -224,6 +226,7 @@ fn start_cell(
         pos,
         kind: attribute(element, "t", part)?,
         style: attribute(element, "s", part)?.and_then(|style| style.trim().parse().ok()),
+        dynamic: attribute(element, "cm", part)?.is_some(),
         value: None,
         inline_text: None,
         formula: None,
@@ -309,7 +312,7 @@ fn finish_cell(
         reference,
     }) = &cell.formula
     {
-        return load_array(pos, text, reference.as_deref(), sheet);
+        return load_array(pos, text, reference.as_deref(), cell.dynamic, sheet);
     }
     // The text or the `ref` makes the cell an anchor; the group is only kept when an anchor's
     // `ref` covers the anchor itself.
@@ -410,6 +413,7 @@ fn load_array(
     pos: CellPos,
     text: &str,
     reference: Option<&str>,
+    dynamic: bool,
     sheet: &mut SheetBuilder<'_>,
 ) -> Result<(), Error> {
     let Some(area) = reference
@@ -421,6 +425,9 @@ fn load_array(
     let (row, col) = area.end_within(MAX_ROWS, MAX_COLS);
     let row = if area.open_ended { pos.row } else { row };
     sheet.fill_array(pos, CellPos { row, col }, text)?;
+    if dynamic {
+        sheet.mark_dynamic_array(pos);
+    }
     Ok(())
 }
 

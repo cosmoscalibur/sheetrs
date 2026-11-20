@@ -112,6 +112,15 @@ impl Site<'_> {
         self.resolver?.resolve(sheet, pos)
     }
 
+    /// Whether a cell is one of those that an array formula fills.
+    pub(crate) fn in_array(&self, sheet: usize, row: u32, column: u32) -> bool {
+        self.workbook.sheets().nth(sheet).is_some_and(|view| {
+            view.array_areas().iter().any(|(first, last)| {
+                (first.row..=last.row).contains(&row) && (first.col..=last.col).contains(&column)
+            })
+        })
+    }
+
     /// Whether a cell holds a formula.
     pub(crate) fn holds_formula(&self, sheet: usize, row: u32, column: u32) -> bool {
         self.workbook

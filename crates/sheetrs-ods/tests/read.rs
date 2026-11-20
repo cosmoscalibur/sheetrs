@@ -152,3 +152,15 @@ fn a_document_that_is_cut_short_is_refused() -> TestResult {
     ));
     Ok(())
 }
+
+#[test]
+fn a_one_cell_matrix_that_caches_a_blocked_spill_is_dynamic() -> TestResult {
+    let content = document(
+        "",
+        r#"<table:table table:name="S"><table:table-row><table:table-cell table:formula="of:=[.B1:.B3]" table:number-matrix-columns-spanned="1" table:number-matrix-rows-spanned="1" office:value-type="string" office:string-value="" calcext:value-type="error"><text:p>#SPILL!</text:p></table:table-cell><table:table-cell table:formula="of:=[.B1:.B3]" table:number-matrix-columns-spanned="1" table:number-matrix-rows-spanned="1" office:value-type="float" office:value="1" calcext:value-type="float"><text:p>1</text:p></table:table-cell></table:table-row></table:table>"#,
+    );
+    let workbook = read(package_with(&content, &[])?)?;
+    let sheet = workbook.sheets().next().ok_or("no sheet")?;
+    assert_eq!(sheet.dynamic_arrays(), [at(0, 0)]);
+    Ok(())
+}

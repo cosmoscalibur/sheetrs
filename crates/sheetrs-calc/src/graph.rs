@@ -1,7 +1,7 @@
 //! The formulas of a workbook, the cells they read, and the calculation of those that are due.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use sheetrs_core::{CellPos, FormulaRef, SheetView, Value, Workbook};
 use sheetrs_formula::ast::Expr;
@@ -37,6 +37,9 @@ struct Entry {
     /// The first and last cell of the array that the formula fills.
     extent: Option<(CellPos, CellPos)>,
     stale: bool,
+    /// Whether it is an array formula of one cell that the file marks as dynamic: a result of
+    /// several items spills over the cells next to it.
+    dynamic: bool,
     /// Where its precedents are among the rectangles of the graph.
     precedents: (usize, usize),
 }
@@ -160,6 +163,7 @@ impl Graph {
         reader: &mut Reader<'_>,
     ) {
         let members = view.array_members();
+        let dynamic: HashSet<CellPos> = view.dynamic_arrays().iter().copied().collect();
         let mut anchors: HashMap<CellPos, usize> = HashMap::new();
         let areas = view.array_areas();
         for (pos, cell) in view.cells_by_column() {
@@ -184,6 +188,8 @@ impl Graph {
                 pos,
                 extent,
                 stale: cell.stale,
+                dynamic: extent
+                    .is_some_and(|(first, last)| first == last && dynamic.contains(&pos)),
                 precedents: (start, self.areas.len()),
             });
             let id32 = u32::try_from(id).unwrap_or(u32::MAX);
@@ -420,6 +426,9 @@ impl Graph {
 /// How much stack the calculation has: a formula that reads another is calculated inside it.
 const CALCULATION_STACK: usize = 2 << 30;
 
+/// The error of a dynamic array whose spill is blocked.
+const SPILL_ERROR: &str = "#SPILL!";
+
 /// How many loops are kept, to show how formulas read themselves.
 const FIRST_LOOPS: usize = 5;
 
@@ -536,6 +545,11 @@ impl Resolution<'_> {
         let array = compiled.evaluate_array(&site);
         let columns = array.columns.max(1);
         let rows = array.values.len() / columns;
+        if entry.dynamic && array.values.len() > 1 && self.spill_blocked(entry, rows, columns) {
+            return Some(vec![Value::Error(sheetrs_core::ErrorKind::Other(
+                SPILL_ERROR.into(),
+            ))]);
+        }
         let width = usize::try_from(last.col - first.col + 1).unwrap_or(usize::MAX);
         let count = cells_of(entry).len();
         Some(
@@ -559,6 +573,30 @@ impl Resolution<'_> {
                 })
                 .collect(),
         )
+    }
+}
+
+impl Resolution<'_> {
+    /// Whether a cell of the rectangle that a dynamic array of `rows` and `columns` would spill
+    /// over, other than the cell of the formula, holds a value or a formula.
+    fn spill_blocked(&self, entry: &Entry, rows: usize, columns: usize) -> bool {
+        let Some(view) = self.workbook.sheets().nth(entry.sheet) else {
+            return false;
+        };
+        let rows = u32::try_from(rows).unwrap_or(u32::MAX);
+        let columns = u32::try_from(columns).unwrap_or(u32::MAX);
+        (0..rows).any(|row| {
+            (0..columns).any(|column| {
+                let pos = CellPos {
+                    row: entry.pos.row.saturating_add(row),
+                    col: entry.pos.col.saturating_add(column),
+                };
+                pos != entry.pos
+                    && view.get(pos).is_some_and(|cell| {
+                        cell.formula.is_some() || cell.value != sheetrs_core::ValueRef::Empty
+                    })
+            })
+        })
     }
 }
 

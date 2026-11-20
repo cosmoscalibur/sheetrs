@@ -5,8 +5,8 @@ use std::collections::{HashMap, HashSet};
 use sheetrs_core::{ErrorKind, Value, ValueRef};
 
 use crate::eval::{
-    Array, Frame, Grid, Node, Operand, Site, add, approx_equal, constant, error, grid_of,
-    number_of, ordered_values, ordered_values_read, same, stretch, text_number, text_of,
+    Array, Frame, Grid, Node, Operand, Site, approx_equal, constant, error, grid_of, number_of,
+    ordered_values, ordered_values_read, same, stretch, text_number, text_of,
 };
 use crate::resolve::Resolved;
 
@@ -434,7 +434,7 @@ fn isnumber(args: &mut Args<'_, '_>) -> Operand {
 /// What the numbers of the arguments of an aggregate add up to, folded in one pass.
 struct Summary {
     count: f64,
-    total: f64,
+    sum: Sum,
     smallest: f64,
     largest: f64,
     error: Option<ErrorKind>,
@@ -442,7 +442,7 @@ struct Summary {
 
 impl Summary {
     fn take(&mut self, value: f64) {
-        self.total = add(self.total, value);
+        self.sum.push(value);
         // The later of two equal numbers is kept, so that `-0` after `0` is the result.
         if self.count < 1.0 || value <= self.smallest {
             self.smallest = value;
@@ -459,7 +459,7 @@ impl Summary {
 fn summarize(args: &mut Args<'_, '_>, on_text: &ErrorKind) -> Summary {
     let mut summary = Summary {
         count: 0.0,
-        total: 0.0,
+        sum: Sum::default(),
         smallest: 0.0,
         largest: 0.0,
         error: None,
@@ -501,7 +501,9 @@ fn finite(value: f64) -> Operand {
 
 fn sum(args: &mut Args<'_, '_>) -> Operand {
     let summary = summarize(args, &ErrorKind::Value);
-    summary.error.map_or_else(|| finite(summary.total), error)
+    summary
+        .error
+        .map_or_else(|| finite(summary.sum.result()), error)
 }
 
 fn average(args: &mut Args<'_, '_>) -> Operand {
@@ -509,8 +511,14 @@ fn average(args: &mut Args<'_, '_>) -> Operand {
     match summary.error {
         Some(kind) => error(kind),
         None if summary.count < 1.0 => error(ErrorKind::DivZero),
-        None if summary.total.is_finite() => number(summary.total / summary.count),
-        None => error(ErrorKind::Num),
+        None => {
+            let total = summary.sum.result();
+            if total.is_finite() {
+                number(total / summary.count)
+            } else {
+                error(ErrorKind::Num)
+            }
+        }
     }
 }
 
@@ -1136,10 +1144,19 @@ fn formula(args: &mut Args<'_, '_>) -> Operand {
     match single_cell(args) {
         None if several_cells => error(ErrorKind::Value),
         None => error(ErrorKind::Na),
-        Some((sheet, row, column)) => args
-            .site
-            .formula_text(sheet, row, column)
-            .map_or_else(|| error(ErrorKind::Na), |text| string(format!("={text}"))),
+        Some((sheet, row, column)) => {
+            let braced = args.site.in_array(sheet, row, column);
+            args.site.formula_text(sheet, row, column).map_or_else(
+                || error(ErrorKind::Na),
+                |text| {
+                    string(if braced {
+                        format!("{{={text}}}")
+                    } else {
+                        format!("={text}")
+                    })
+                },
+            )
+        }
     }
 }
 
@@ -1680,7 +1697,7 @@ fn sumproduct(args: &mut Args<'_, '_>) -> Operand {
     {
         return error(ErrorKind::Value);
     }
-    let mut total = 0.0;
+    let mut sum = Sum::default();
     for at in 0..first.values.len() {
         let mut product = 1.0;
         for grid in &grids {
@@ -1689,8 +1706,9 @@ fn sumproduct(args: &mut Args<'_, '_>) -> Operand {
                 Err(kind) => return error(kind),
             }
         }
-        total = add(total, product);
+        sum.push(product);
     }
+    let total = sum.result();
     if total.is_finite() {
         number(total)
     } else {
@@ -2158,7 +2176,7 @@ fn sumif(args: &mut Args<'_, '_>) -> Operand {
     let mut places = range.picked(&criterion);
     places.sort_unstable();
     match numbers_at(sum_range, args.site, &places, false) {
-        Ok(values) => finite(values.iter().fold(0.0, |total, value| add(total, *value))),
+        Ok(values) => finite(Sum::of(&values)),
         Err(kind) => error(kind),
     }
 }
@@ -2210,12 +2228,45 @@ fn conditional(args: &mut Args<'_, '_>, kind: Conditional) -> Operand {
         Err(kind) => error(kind),
         Ok(found) => match kind {
             Conditional::Average if found.is_empty() => error(ErrorKind::DivZero),
-            Conditional::Average => {
-                let total = found.iter().fold(0.0, |total, value| add(total, *value));
-                finite(total / count_as_float(found.len()))
-            }
-            _ => finite(found.iter().fold(0.0, |total, value| add(total, *value))),
+            Conditional::Average => finite(Sum::of(&found) / count_as_float(found.len())),
+            _ => finite(Sum::of(&found)),
         },
+    }
+}
+
+/// A sum that carries the error of each addition to the next, as the oracle adds numbers, and
+/// that is zero when two numbers of opposite sign are almost equal.
+#[derive(Clone, Copy, Default)]
+struct Sum {
+    total: f64,
+    carried: f64,
+}
+
+impl Sum {
+    fn push(&mut self, value: f64) {
+        if (self.total < 0.0) != (value < 0.0) && approx_equal(self.total.abs(), value.abs()) {
+            *self = Self::default();
+            return;
+        }
+        let next = self.total + value;
+        self.carried += if self.total.abs() >= value.abs() {
+            (self.total - next) + value
+        } else {
+            (value - next) + self.total
+        };
+        self.total = next;
+    }
+
+    fn result(self) -> f64 {
+        self.total + self.carried
+    }
+
+    fn of(values: &[f64]) -> f64 {
+        let mut sum = Self::default();
+        for value in values {
+            sum.push(*value);
+        }
+        sum.result()
     }
 }
 

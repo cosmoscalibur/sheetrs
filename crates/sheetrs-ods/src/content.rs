@@ -31,6 +31,8 @@ const RECALCULATED_FUNCTIONS: [&str; 11] = [
     "FORMULA",
     "DDE",
 ];
+/// The error that a dynamic array caches when its spill is blocked.
+const SPILL_ERROR: &str = "#SPILL!";
 /// The most columns an array formula may span; a greater count drops the cell.
 const MAX_MATRIX_COLUMNS: u32 = 32_767;
 /// The most cells that a table may hold, repeated ones included.
@@ -76,6 +78,8 @@ struct CellData {
     formula: Option<String>,
     stale: bool,
     matrix: Matrix,
+    /// Whether the cell caches `#SPILL!`, which is how a dynamic array that is blocked is saved.
+    spill_cached: bool,
     /// The columns the cell stands for.
     repeat: u64,
 }
@@ -451,6 +455,8 @@ fn cell_data(attrs: &Attrs, paragraphs: &[String], document: &Document) -> CellD
         scalar,
         formula,
         matrix,
+        spill_cached: attrs.calcext_type.as_deref() == Some("error")
+            && paragraphs.iter().map(String::as_str).eq([SPILL_ERROR]),
     }
 }
 
@@ -519,6 +525,9 @@ fn emit_cell(sheet: &mut SheetBuilder<'_>, pos: CellPos, cell: &CellData) -> Res
                 col: pos.col.saturating_add(columns - 1).min(MAX_COLS - 1),
             };
             sheet.fill_array(pos, last, text)?;
+            if cell.spill_cached && last == pos {
+                sheet.mark_dynamic_array(pos);
+            }
         }
         _ => {
             let value = match &cell.scalar {

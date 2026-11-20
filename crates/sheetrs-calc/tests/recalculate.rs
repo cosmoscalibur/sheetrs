@@ -252,6 +252,127 @@ fn an_array_formula_gives_each_of_its_cells_an_item() -> Result<(), Box<dyn StdE
 }
 
 #[test]
+fn the_formula_of_a_cell_of_an_array_is_written_in_braces() -> Result<(), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    put(&mut sheet, 0, 0, Value::Number(1.0), None, false)?;
+    sheet.fill_array(
+        CellPos { row: 0, col: 2 },
+        CellPos { row: 1, col: 2 },
+        "A1*2",
+    )?;
+    put(&mut sheet, 0, 4, Value::Empty, Some("A1+1"), true)?;
+    put(
+        &mut sheet,
+        0,
+        5,
+        Value::Empty,
+        Some("_xlfn.FORMULATEXT(C1)"),
+        true,
+    )?;
+    put(
+        &mut sheet,
+        1,
+        5,
+        Value::Empty,
+        Some("_xlfn.FORMULATEXT(C2)"),
+        true,
+    )?;
+    put(
+        &mut sheet,
+        2,
+        5,
+        Value::Empty,
+        Some("_xlfn.FORMULATEXT(E1)"),
+        true,
+    )?;
+    sheet.finish();
+    recalculate(&mut workbook, OPTIONS)?;
+    assert_eq!(value_of(&workbook, 0, 5)?, Value::Text("{=A1*2}".into()));
+    assert_eq!(value_of(&workbook, 1, 5)?, Value::Text("{=A1*2}".into()));
+    assert_eq!(value_of(&workbook, 2, 5)?, Value::Text("=A1+1".into()));
+    Ok(())
+}
+
+#[test]
+fn a_dynamic_array_whose_spill_is_blocked_is_an_error_and_one_that_is_not_marked_is_not()
+-> Result<(), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    for (row, number) in [1.0, 2.0, 3.0].into_iter().enumerate() {
+        put(
+            &mut sheet,
+            u32::try_from(row)?,
+            0,
+            Value::Number(number),
+            None,
+            false,
+        )?;
+    }
+    // The first array is dynamic and a constant is in the cell below it; the second one is
+    // dynamic and nothing is next to it; the third one has the constant but is not dynamic.
+    for column in [2_u32, 4, 6] {
+        let anchor = CellPos {
+            row: 0,
+            col: column,
+        };
+        sheet.fill_array(anchor, anchor, "A1:A3*2")?;
+    }
+    sheet.mark_dynamic_array(CellPos { row: 0, col: 2 });
+    sheet.mark_dynamic_array(CellPos { row: 0, col: 4 });
+    put(&mut sheet, 1, 2, Value::Number(5.0), None, false)?;
+    put(&mut sheet, 1, 6, Value::Number(5.0), None, false)?;
+    sheet.finish();
+    recalculate(&mut workbook, OPTIONS)?;
+    let spill = Value::Error(ErrorKind::Other("#SPILL!".into()));
+    assert_eq!(value_of(&workbook, 0, 2)?, spill);
+    assert_eq!(value_of(&workbook, 0, 4)?, Value::Number(2.0));
+    assert_eq!(value_of(&workbook, 0, 6)?, Value::Number(2.0));
+    Ok(())
+}
+
+#[test]
+fn the_sums_carry_the_error_of_each_addition_as_the_oracle_does() -> Result<(), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    // Ten times 0.1 add up to 0.9999999999999999 when each addition rounds on its own.
+    for row in 0..10 {
+        put(&mut sheet, row, 0, Value::Number(0.1), None, false)?;
+        put(&mut sheet, row, 1, Value::Number(1.0), None, false)?;
+    }
+    let sums = [
+        "SUM(A1:A10)",
+        "SUMIFS(A1:A10,B1:B10,1)",
+        "SUMIF(B1:B10,1,A1:A10)",
+        "AVERAGE(A1:A10)",
+        "AVERAGEIFS(A1:A10,B1:B10,1)",
+        "SUMPRODUCT(A1:A10)",
+    ];
+    for (row, formula) in sums.into_iter().enumerate() {
+        put(
+            &mut sheet,
+            u32::try_from(row)?,
+            3,
+            Value::Empty,
+            Some(formula),
+            true,
+        )?;
+    }
+    sheet.finish();
+    recalculate(&mut workbook, OPTIONS)?;
+    let expected = [1.0, 1.0, 1.0, 0.1, 0.1, 1.0];
+    for (row, number) in expected.into_iter().enumerate() {
+        assert_eq!(
+            value_of(&workbook, u32::try_from(row)?, 3)?,
+            Value::Number(number),
+            "{}",
+            sums[row]
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn an_empty_cell_of_an_array_result_is_zero() -> Result<(), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");

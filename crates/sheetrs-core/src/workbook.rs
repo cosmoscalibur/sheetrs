@@ -381,6 +381,7 @@ impl Workbook {
             for (first, last) in sheet.array_areas() {
                 (first, last).hash(&mut hasher);
             }
+            sheet.dynamic_arrays().hash(&mut hasher);
         }
         for name in &self.names {
             (&name.name, name.scope, &name.expression, name.hidden).hash(&mut hasher);

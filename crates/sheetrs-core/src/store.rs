@@ -463,6 +463,8 @@ pub(crate) struct Sheet {
     /// The areas that array formulas filled, as their first and last cells, in the order they
     /// were filled.
     arrays: Vec<(CellPos, CellPos)>,
+    /// The first cells of the array formulas that the file marks as dynamic, which spill.
+    dynamic_arrays: Vec<CellPos>,
     /// Groups with an anchor whose `ref` is valid.
     shared_valid: BTreeSet<u32>,
     /// The group of the cells that carry formula text for a shared group.
@@ -734,6 +736,7 @@ impl<'a> SheetBuilder<'a> {
                 columns: Vec::new(),
                 shared_anchors: BTreeMap::new(),
                 arrays: Vec::new(),
+                dynamic_arrays: Vec::new(),
                 shared_valid: BTreeSet::new(),
                 shared_texts: FxHashMap::default(),
                 history: FxHashMap::default(),
@@ -884,6 +887,12 @@ impl<'a> SheetBuilder<'a> {
         Ok(())
     }
 
+    /// Marks the array formula that starts at `first` as dynamic: the file says its result
+    /// spills over the cells below and to the right of it.
+    pub fn mark_dynamic_array(&mut self, first: CellPos) {
+        self.sheet.dynamic_arrays.push(first);
+    }
+
     /// Records the cell that carries the formula text of shared group `index`.
     pub fn set_shared_anchor(&mut self, index: u32, anchor: CellPos) {
         self.sheet.shared_anchors.insert(index, anchor);
@@ -937,6 +946,9 @@ impl<'a> SheetBuilder<'a> {
             self.sheet.len += added;
         }
         self.sheet.arrays.extend_from_slice(&other.sheet.arrays);
+        self.sheet
+            .dynamic_arrays
+            .extend_from_slice(&other.sheet.dynamic_arrays);
         for (index, anchor) in &other.sheet.shared_anchors {
             self.sheet.shared_anchors.insert(*index, *anchor);
         }
@@ -1179,6 +1191,12 @@ impl<'a> SheetView<'a> {
     #[must_use]
     pub fn array_areas(&self) -> &'a [(CellPos, CellPos)] {
         &self.sheet.arrays
+    }
+
+    /// The first cells of the array formulas that the file marks as dynamic.
+    #[must_use]
+    pub fn dynamic_arrays(&self) -> &'a [CellPos] {
+        &self.sheet.dynamic_arrays
     }
 
     /// The cells inside the array areas, other than the first cell of each, that still hold the

@@ -695,3 +695,12 @@ fn a_text_cached_by_excel_or_libreoffice_is_trusted_and_any_other_is_recalculate
     assert!(!text_is_stale(Some("LibreOffice/26.2.5.2$Linux_X86_64"))?);
     Ok(())
 }
+
+#[test]
+fn an_array_formula_of_one_cell_with_a_cm_attribute_is_dynamic() -> TestResult {
+    let rows = r#"<row r="1"><c r="A1" cm="1"><f t="array" ref="A1">B1:B3</f><v>0</v></c><c r="C1"><f t="array" ref="C1">B1:B3</f><v>0</v></c></row>"#;
+    let workbook = single_sheet(rows, None)?;
+    let sheet = sheet_of(&workbook)?;
+    assert_eq!(sheet.dynamic_arrays(), [CellPos { row: 0, col: 0 }]);
+    Ok(())
+}
