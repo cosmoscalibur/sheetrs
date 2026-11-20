@@ -125,10 +125,50 @@ impl Runs {
         }
     }
 
+    /// Removes the id of the rows `first..=last`.
+    pub(crate) fn clear(&mut self, first: u32, last: u32) {
+        let touched: Vec<(u32, u32, u32)> = self
+            .runs
+            .range(..=last)
+            .filter(|(_, (high, _))| *high >= first)
+            .map(|(low, (high, id))| (*low, *high, *id))
+            .collect();
+        for (low, high, id) in touched {
+            self.runs.remove(&low);
+            if low < first {
+                self.runs.insert(low, (first - 1, id));
+            }
+            if high > last {
+                self.runs.insert(last + 1, (high, id));
+            }
+        }
+    }
+
     pub(crate) fn iter(&self) -> impl Iterator<Item = (u32, u32, u32)> + '_ {
         self.runs
             .iter()
             .map(|(first, (last, id))| (*first, *last, *id))
+    }
+
+    /// Removes the rows `first..first + count` and moves the rows after them up.
+    pub(crate) fn delete(&mut self, first: u32, count: u32) {
+        let end = first + count;
+        let mut kept: BTreeMap<u32, (u32, u32)> = BTreeMap::new();
+        for (low, (high, id)) in std::mem::take(&mut self.runs) {
+            if high < first {
+                kept.insert(low, (high, id));
+            } else if low >= end {
+                kept.insert(low - count, (high - count, id));
+            } else {
+                if low < first {
+                    kept.insert(low, (first - 1, id));
+                }
+                if high >= end {
+                    kept.insert(first, (high - count, id));
+                }
+            }
+        }
+        self.runs = kept;
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -159,6 +199,12 @@ impl Appearance {
         self.rows.set(row, row, id);
     }
 
+    /// Gives the row the attributes `attributes`, whatever it had.
+    pub(crate) fn replace_row(&mut self, row: u32, attributes: &str) {
+        self.rows.clear(row, row);
+        self.set_row(row, attributes);
+    }
+
     fn row_id(&mut self, attributes: &str) -> u32 {
         if let Some(id) = self.row_ids.get(attributes) {
             return *id;
@@ -179,6 +225,49 @@ impl Appearance {
             id
         });
         self.rich.insert(pos, id);
+    }
+
+    /// Removes the rows `first..first + count` and moves the ones after them up.
+    pub(crate) fn delete_rows(&mut self, first: u32, count: u32) {
+        self.rows.delete(first, count);
+        for runs in self.styles.values_mut() {
+            runs.delete(first, count);
+        }
+        let end = first + count;
+        self.rich = std::mem::take(&mut self.rich)
+            .into_iter()
+            .filter(|(pos, _)| pos.row < first || pos.row >= end)
+            .map(|(pos, id)| {
+                let row = if pos.row >= end {
+                    pos.row - count
+                } else {
+                    pos.row
+                };
+                (CellPos { row, ..pos }, id)
+            })
+            .collect();
+    }
+
+    /// Removes the columns `first..first + count` and moves the ones after them left.
+    pub(crate) fn delete_columns(&mut self, first: u32, count: u32) {
+        let end = first + count;
+        self.styles = std::mem::take(&mut self.styles)
+            .into_iter()
+            .filter(|(col, _)| *col < first || *col >= end)
+            .map(|(col, runs)| (if col >= end { col - count } else { col }, runs))
+            .collect();
+        self.rich = std::mem::take(&mut self.rich)
+            .into_iter()
+            .filter(|(pos, _)| pos.col < first || pos.col >= end)
+            .map(|(pos, id)| {
+                let col = if pos.col >= end {
+                    pos.col - count
+                } else {
+                    pos.col
+                };
+                (CellPos { col, ..pos }, id)
+            })
+            .collect();
     }
 
     pub(crate) fn set_style(&mut self, pos: CellPos, style: u32) {

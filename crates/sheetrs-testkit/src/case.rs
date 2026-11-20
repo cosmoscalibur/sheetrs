@@ -51,6 +51,11 @@ pub enum Op {
         sheet: String,
         range: String,
     },
+    /// Hides rows, as the filter of the interface does; they are not deleted.
+    HideRows {
+        sheet: String,
+        rows: String,
+    },
     Recalculate,
     RecalculateHard,
     /// Replaces the workbook with the one loaded from `path`, like File > Open. A text file
@@ -207,6 +212,9 @@ pub struct SheetState {
     pub name: String,
     /// Whether the sheet is shown.
     pub visible: bool,
+    /// The rows of the used area that are hidden, from zero.
+    #[serde(default)]
+    pub hidden_rows: Vec<u32>,
 }
 
 /// The cells of one [`Read`], by row and then column.

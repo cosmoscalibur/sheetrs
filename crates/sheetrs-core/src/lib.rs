@@ -11,8 +11,8 @@ pub use opaque::{
     Frame, OpaquePackage, OpaquePart, PackageFormat, Pristine, SheetOpaque, StyledCells,
 };
 pub use store::{
-    AbsorbError, CellView, FormulaRef, LimitError, MAX_ARRAY_CELLS, RowMajor, SharedMember,
-    SheetBuilder, SheetView, ValueRef,
+    AbsorbError, CellView, EditError, FormulaRef, LimitError, Line, MAX_ARRAY_CELLS, RowMajor,
+    SharedMember, SheetBuilder, SheetView, ValueRef,
 };
 pub use workbook::{
     Cell, DateSystem, ErrorKind, ExternalLink, Formula, FormulaGrammar, MacroKind, MacroModule,

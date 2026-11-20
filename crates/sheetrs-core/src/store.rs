@@ -712,6 +712,235 @@ impl Sheet {
     }
 }
 
+/// Why a sheet could not be edited in place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum EditError {
+    /// The change cuts an array formula.
+    #[error("the change cuts an array formula")]
+    ArrayCut,
+    /// The sheet still has cells of shared formula groups, which are written out first.
+    #[error("the sheet has shared formulas")]
+    SharedFormulas,
+    /// There is no such sheet.
+    #[error("there is no such sheet")]
+    NoSheet,
+    /// The span of lines does not fit the coordinates.
+    #[error("the span of lines is out of range")]
+    OutOfRange,
+    /// The workbook outgrew the store.
+    #[error(transparent)]
+    Limit(#[from] LimitError),
+}
+
+/// Rows or columns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Line {
+    /// Rows.
+    Rows,
+    /// Columns.
+    Columns,
+}
+
+impl Column {
+    /// Removes the rows `first..first + count` and moves the ones after them up; returns how
+    /// many cells were removed.
+    fn delete_rows(&mut self, first: u32, count: u32) -> usize {
+        let end = first + count;
+        let before = self.rows.len();
+        let mut keep = 0;
+        for index in 0..self.rows.len() {
+            let row = self.rows[index];
+            if row >= first && row < end {
+                continue;
+            }
+            self.rows[keep] = if row >= end { row - count } else { row };
+            self.tags[keep] = self.tags[index];
+            self.payloads[keep] = self.payloads[index];
+            self.formulas[keep] = self.formulas[index];
+            keep += 1;
+        }
+        self.rows.truncate(keep);
+        self.tags.truncate(keep);
+        self.payloads.truncate(keep);
+        self.formulas.truncate(keep);
+        before - keep
+    }
+}
+
+impl Sheet {
+    /// Gives the formula of the cell at `pos`, which has to be there, the text `text`.
+    pub(crate) fn set_formula_text(
+        &mut self,
+        tables: &mut Tables,
+        pos: CellPos,
+        text: &str,
+        stale: bool,
+    ) -> Result<bool, LimitError> {
+        let Ok(column) = self
+            .columns
+            .binary_search_by_key(&pos.col, |(number, _)| *number)
+        else {
+            return Ok(false);
+        };
+        let column = &mut self.columns[column].1;
+        let Ok(row) = column.rows.binary_search(&pos.row) else {
+            return Ok(false);
+        };
+        let slot = tables.formulas.push(text)?;
+        column.formulas[row] = slot;
+        column.tags[row] = (column.tags[row] & !SHARED_BIT & !ANCHOR_BIT & !STALE_BIT)
+            | if stale { STALE_BIT } else { 0 };
+        Ok(true)
+    }
+
+    /// Forgets that the cells from `first` to `last` are the area of an array formula; their
+    /// formulas are cleared one by one.
+    pub(crate) fn remove_array(&mut self, first: CellPos, last: CellPos) {
+        self.arrays.retain(|area| *area != (first, last));
+        self.dynamic_arrays.retain(|pos| *pos != first);
+    }
+
+    pub(crate) fn replace_row_attributes(&mut self, row: u32, attributes: &str) {
+        self.appearance.replace_row(row, attributes);
+    }
+
+    pub(crate) fn opaque_mut(&mut self) -> Option<&mut crate::SheetOpaque> {
+        self.appearance.opaque.as_mut()
+    }
+
+    /// Turns the formula of the cell at `pos` into the value it caches; `false` when the sheet
+    /// has no cell there.
+    pub(crate) fn clear_formula(&mut self, pos: CellPos) -> bool {
+        let Ok(column) = self
+            .columns
+            .binary_search_by_key(&pos.col, |(number, _)| *number)
+        else {
+            return false;
+        };
+        let column = &mut self.columns[column].1;
+        let Ok(row) = column.rows.binary_search(&pos.row) else {
+            return false;
+        };
+        column.formulas[row] = 0;
+        column.tags[row] &= !SHARED_BIT & !ANCHOR_BIT & !STALE_BIT;
+        true
+    }
+
+    /// Forgets the shared formula groups, once none of the cells is a member of one; the cells
+    /// that carried the text of a group keep it as their own.
+    pub(crate) fn drop_shared_groups(&mut self) -> Result<(), EditError> {
+        let member = self
+            .columns
+            .iter()
+            .any(|(_, column)| column.tags.iter().any(|tag| tag & SHARED_BIT != 0));
+        if member {
+            return Err(EditError::SharedFormulas);
+        }
+        for (_, column) in &mut self.columns {
+            for tag in &mut column.tags {
+                *tag &= !ANCHOR_BIT;
+            }
+        }
+        self.has_shared = false;
+        self.shared_anchors.clear();
+        self.shared_valid.clear();
+        self.shared_texts = FxHashMap::default();
+        self.history = FxHashMap::default();
+        Ok(())
+    }
+
+    /// Confirms that deleting `count` rows or columns from `first` stays inside the coordinates
+    /// and cuts no array formula.
+    pub(crate) fn check_deletion(
+        &self,
+        line: Line,
+        first: u32,
+        count: u32,
+    ) -> Result<(), EditError> {
+        let end = first.checked_add(count).ok_or(EditError::OutOfRange)?;
+        let coordinate: fn(CellPos) -> u32 = match line {
+            Line::Rows => |pos| pos.row,
+            Line::Columns => |pos| pos.col,
+        };
+        if self
+            .arrays
+            .iter()
+            .any(|(a, b)| coordinate(*a) < end && coordinate(*b) >= first)
+        {
+            return Err(EditError::ArrayCut);
+        }
+        Ok(())
+    }
+
+    /// Deletes `count` rows or columns from `first` and moves the cells and what the sheet
+    /// carries after them.
+    pub(crate) fn delete_lines(
+        &mut self,
+        line: Line,
+        first: u32,
+        count: u32,
+    ) -> Result<(), EditError> {
+        if self.has_shared {
+            return Err(EditError::SharedFormulas);
+        }
+        self.check_deletion(line, first, count)?;
+        let end = first + count;
+        let coordinate: fn(CellPos) -> u32 = match line {
+            Line::Rows => |pos| pos.row,
+            Line::Columns => |pos| pos.col,
+        };
+        self.seal();
+        let moved = |pos: CellPos| -> CellPos {
+            match line {
+                Line::Rows if pos.row >= end => CellPos {
+                    row: pos.row - count,
+                    ..pos
+                },
+                Line::Columns if pos.col >= end => CellPos {
+                    col: pos.col - count,
+                    ..pos
+                },
+                _ => pos,
+            }
+        };
+        match line {
+            Line::Columns => {
+                self.columns.retain(|(col, _)| *col < first || *col >= end);
+                for (col, _) in &mut self.columns {
+                    if *col >= end {
+                        *col -= count;
+                    }
+                }
+                self.appearance.delete_columns(first, count);
+            }
+            Line::Rows => {
+                for (_, column) in &mut self.columns {
+                    column.delete_rows(first, count);
+                }
+                self.columns.retain(|(_, column)| !column.rows.is_empty());
+                self.appearance.delete_rows(first, count);
+            }
+        }
+        self.len = self
+            .columns
+            .iter()
+            .map(|(_, column)| column.rows.len())
+            .sum();
+        self.last_column = 0;
+        for (a, b) in &mut self.arrays {
+            *a = moved(*a);
+            *b = moved(*b);
+        }
+        self.dynamic_arrays = self
+            .dynamic_arrays
+            .iter()
+            .filter(|pos| coordinate(**pos) < first || coordinate(**pos) >= end)
+            .map(|pos| moved(*pos))
+            .collect();
+        Ok(())
+    }
+}
+
 /// Adds a sheet to a workbook cell by cell.
 #[derive(Debug)]
 pub struct SheetBuilder<'a> {
@@ -989,6 +1218,16 @@ impl<'a> SheetBuilder<'a> {
     pub fn finish(mut self) {
         self.sheet.seal();
         self.workbook.sheets.push(self.sheet);
+    }
+
+    /// Puts the sheet in the place of the sheet at `index`, which the workbook drops; the sheet
+    /// joins the end when there is none at `index`.
+    pub fn finish_at(mut self, index: usize) {
+        self.sheet.seal();
+        match self.workbook.sheets.get_mut(index) {
+            Some(place) => *place = self.sheet,
+            None => self.workbook.sheets.push(self.sheet),
+        }
     }
 
     /// Adds the sheet to the workbook after removing the cells of the shared groups that have

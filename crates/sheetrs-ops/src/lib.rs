@@ -1,0 +1,136 @@
+//! Operations that change the cells of a workbook, as `LibreOffice` changes them: the cells that
+//! follow a deleted row or column move, and the formulas that read them follow.
+
+mod delete;
+mod execute;
+mod frame;
+mod plan;
+mod rows;
+mod texts;
+mod values;
+
+use sheetrs_core::{CellPos, LimitError, Workbook};
+
+pub use execute::execute;
+pub use plan::{PlanError, Rules, plan};
+
+/// What an operation changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Operation {
+    /// Deletes `count` rows from `first` (from zero) in the sheet called `sheet`.
+    DeleteRows {
+        /// The name of the sheet.
+        sheet: String,
+        /// The first row deleted.
+        first: u32,
+        /// How many rows.
+        count: u32,
+    },
+    /// Deletes `count` columns from `first` (from zero) in the sheet called `sheet`.
+    DeleteColumns {
+        /// The name of the sheet.
+        sheet: String,
+        /// The first column deleted.
+        first: u32,
+        /// How many columns.
+        count: u32,
+    },
+    /// Hides rows of the sheet called `sheet`, each run as its first row (from zero) and how many
+    /// follow; the rows stay.
+    HideRows {
+        /// The name of the sheet.
+        sheet: String,
+        /// The runs of rows hidden.
+        runs: Vec<(u32, u32)>,
+    },
+    /// Replaces the formulas of the rectangle from `first` to `last` by the values they cache.
+    ToValues {
+        /// The name of the sheet.
+        sheet: String,
+        /// The first cell of the rectangle.
+        first: CellPos,
+        /// The last cell of the rectangle.
+        last: CellPos,
+    },
+}
+
+/// Why an operation could not be applied.
+#[derive(Debug)]
+pub enum Error {
+    /// The workbook has no sheet with that name.
+    NoSuchSheet(String),
+    /// A deletion cuts an array formula, which the operation does not change.
+    ArrayFormula,
+    /// A span of lines that does not fit the coordinates of a sheet.
+    OutOfRange,
+    /// A shared formula whose text cannot be read, so it cannot be written out.
+    SharedFormula,
+    /// A formula the operation replaces by its value has no calculated result.
+    NotCalculated,
+    /// The result does not fit the tables of the workbook.
+    Limit(LimitError),
+    /// The formulas could not be calculated.
+    Calculation(sheetrs_calc::Error),
+    /// The operation at that place of the plan failed.
+    Operation(usize, Box<Error>),
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoSuchSheet(name) => {
+                write!(formatter, "the workbook has no sheet called {name:?}")
+            }
+            Self::ArrayFormula => formatter.write_str("the deletion cuts an array formula"),
+            Self::OutOfRange => formatter.write_str("the span of lines is out of range"),
+            Self::SharedFormula => formatter.write_str("a shared formula cannot be read"),
+            Self::NotCalculated => formatter.write_str("a formula has no calculated result"),
+            Self::Limit(error) => {
+                write!(formatter, "the result does not fit the workbook: {error}")
+            }
+            Self::Calculation(error) => {
+                write!(formatter, "the formulas were not calculated: {error}")
+            }
+            Self::Operation(index, cause) => write!(formatter, "operation {index}: {cause}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<sheetrs_calc::Error> for Error {
+    fn from(error: sheetrs_calc::Error) -> Self {
+        Self::Calculation(error)
+    }
+}
+
+impl From<LimitError> for Error {
+    fn from(error: LimitError) -> Self {
+        Self::Limit(error)
+    }
+}
+
+/// Applies `operation` to `workbook`.
+///
+/// # Errors
+///
+/// [`Error`] when the sheet is not there, when a deletion cuts an array formula, or when a
+/// formula to replace by its value is not calculated.
+pub fn apply(workbook: &mut Workbook, operation: &Operation) -> Result<(), Error> {
+    match operation {
+        Operation::DeleteRows {
+            sheet,
+            first,
+            count,
+        } => delete::delete_span(workbook, sheet, delete::Axis::Rows, *first, *count),
+        Operation::DeleteColumns {
+            sheet,
+            first,
+            count,
+        } => delete::delete_span(workbook, sheet, delete::Axis::Columns, *first, *count),
+        Operation::HideRows { sheet, runs } => rows::hide_rows(workbook, sheet, runs),
+        Operation::ToValues { sheet, first, last } => {
+            values::to_values(workbook, sheet, *first, *last)
+        }
+    }
+}

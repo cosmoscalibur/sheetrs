@@ -74,6 +74,18 @@ def kill_office(office):
         os.killpg(office.pid, signal.SIGKILL)
 
 
+def remove_lock_files(cases):
+    """Removes the lock files that an office killed with documents open leaves beside them, which
+    make the next run fail to open those documents."""
+    for case in cases:
+        for op in case["ops"]:
+            path = op.get("path")
+            if path:
+                lock = Path(path).with_name(f".~lock.{Path(path).name}#")
+                with contextlib.suppress(FileNotFoundError):
+                    lock.unlink()
+
+
 def connect(office, pipe, log_path):
     local = uno.getComponentContext()
     resolver = local.ServiceManager.createInstanceWithContext(
@@ -221,6 +233,10 @@ def apply_op(desktop, document, dispatcher, op):
         elif kind == "delete_columns":
             start, count = column_span(sheet, op["columns"])
             sheet.Columns.removeByIndex(start, count)
+        elif kind == "hide_rows":
+            start, count = row_span(op["rows"])
+            for index in range(start, start + count):
+                sheet.Rows.getByIndex(index).IsVisible = False
         elif kind == "to_values":
             # The UI command converts the cached results, which in the UI are
             # always up to date.
@@ -324,6 +340,14 @@ def named_ranges(document):
     return sorted(found, key=lambda entry: (entry[0] or "", entry[1]))
 
 
+def hidden_rows(sheet):
+    """The rows of the used area of the sheet that are hidden, from zero."""
+    cursor = sheet.createCursor()
+    cursor.gotoEndOfUsedArea(False)
+    last = cursor.RangeAddress.EndRow
+    return [row for row in range(last + 1) if not sheet.Rows.getByIndex(row).IsVisible]
+
+
 def run_case(desktop, dispatcher, case):
     document = new_document(desktop)
     try:
@@ -337,7 +361,11 @@ def run_case(desktop, dispatcher, case):
             "basic_modules": basic_modules(document),
             "named_ranges": named_ranges(document),
             "sheets": [
-                {"name": sheet.Name, "visible": bool(sheet.IsVisible)}
+                {
+                    "name": sheet.Name,
+                    "visible": bool(sheet.IsVisible),
+                    "hidden_rows": hidden_rows(sheet),
+                }
                 for sheet in (
                     document.Sheets.getByIndex(index)
                     for index in range(document.Sheets.Count)
@@ -352,6 +380,7 @@ def run_case(desktop, dispatcher, case):
 
 def main():
     cases = json.load(sys.stdin.buffer)["cases"]
+    remove_lock_files(cases)
     pipe = f"sheetrs_oracle_{uuid.uuid4().hex}"
     with tempfile.TemporaryDirectory(prefix="sheetrs-oracle-") as work:
         work_dir = Path(work)
@@ -398,6 +427,7 @@ def main():
                 office.wait(timeout=SHUTDOWN_TIMEOUT_SECONDS)
             kill_office(office)
             office.wait()
+            remove_lock_files(cases)
 
 
 if __name__ == "__main__":

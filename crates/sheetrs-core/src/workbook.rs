@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::CellPos;
 use crate::opaque::OpaquePackage;
-use crate::store::{LimitError, Sheet, SheetBuilder, SheetView, Tables, ValueRef};
+use crate::store::{EditError, LimitError, Line, Sheet, SheetBuilder, SheetView, Tables, ValueRef};
 
 /// A spreadsheet error value, identified by the text a file stores for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -250,6 +250,157 @@ impl Workbook {
             Some(found) => found.set_result(&mut self.tables, pos, &borrowed),
             None => Ok(false),
         }
+    }
+
+    /// Gives the formula of the cell at `pos` of the sheet at index `sheet`, which has to hold a
+    /// cell, the text `text`. Returns `false` when there is no such cell.
+    ///
+    /// # Errors
+    ///
+    /// [`EditError`] when the sheet is not there or the text does not fit the tables.
+    pub fn set_formula_text(
+        &mut self,
+        sheet: usize,
+        pos: CellPos,
+        text: &str,
+        stale: bool,
+    ) -> Result<bool, EditError> {
+        let found = self.sheets.get_mut(sheet).ok_or(EditError::NoSheet)?;
+        Ok(found.set_formula_text(&mut self.tables, pos, text, stale)?)
+    }
+
+    /// Turns the formula of the cell at `pos` of the sheet at index `sheet` into the value it
+    /// caches. Returns `false` when there is no such cell.
+    ///
+    /// # Errors
+    ///
+    /// [`EditError`] when the sheet is not there.
+    pub fn clear_formula(&mut self, sheet: usize, pos: CellPos) -> Result<bool, EditError> {
+        Ok(self
+            .sheets
+            .get_mut(sheet)
+            .ok_or(EditError::NoSheet)?
+            .clear_formula(pos))
+    }
+
+    /// Marks every formula of the sheet at index `sheet` as one whose result is calculated again.
+    ///
+    /// # Errors
+    ///
+    /// [`EditError`] when the sheet is not there.
+    pub fn mark_sheet_stale(&mut self, sheet: usize) -> Result<(), EditError> {
+        self.sheets
+            .get_mut(sheet)
+            .ok_or(EditError::NoSheet)?
+            .mark_formulas_stale();
+        Ok(())
+    }
+
+    /// Confirms that [`Workbook::delete_lines`] can delete those lines of the sheet at index
+    /// `sheet`, without changing anything.
+    ///
+    /// # Errors
+    ///
+    /// [`EditError`] when the sheet is not there, the span is out of range, or it cuts an array
+    /// formula.
+    pub fn check_deletion(
+        &self,
+        sheet: usize,
+        line: Line,
+        first: u32,
+        count: u32,
+    ) -> Result<(), EditError> {
+        self.sheets
+            .get(sheet)
+            .ok_or(EditError::NoSheet)?
+            .check_deletion(line, first, count)
+    }
+
+    /// Forgets the shared formula groups of the sheet at index `sheet` once none of its cells
+    /// belongs to one.
+    ///
+    /// # Errors
+    ///
+    /// [`EditError`] when the sheet is not there or a cell still belongs to a group.
+    pub fn drop_shared_groups(&mut self, sheet: usize) -> Result<(), EditError> {
+        self.sheets
+            .get_mut(sheet)
+            .ok_or(EditError::NoSheet)?
+            .drop_shared_groups()
+    }
+
+    /// Gives the row at `row` of the sheet at index `sheet` the attributes `attributes`, as its
+    /// package writes them, whatever it had.
+    ///
+    /// # Errors
+    ///
+    /// [`EditError`] when the sheet is not there.
+    pub fn replace_row_attributes(
+        &mut self,
+        sheet: usize,
+        row: u32,
+        attributes: &str,
+    ) -> Result<(), EditError> {
+        self.sheets
+            .get_mut(sheet)
+            .ok_or(EditError::NoSheet)?
+            .replace_row_attributes(row, attributes);
+        Ok(())
+    }
+
+    /// Forgets that the cells from `first` to `last` of the sheet at index `sheet` are the area
+    /// of an array formula; the formulas of the cells stay until they are cleared.
+    ///
+    /// # Errors
+    ///
+    /// [`EditError`] when the sheet is not there.
+    pub fn remove_array(
+        &mut self,
+        sheet: usize,
+        first: CellPos,
+        last: CellPos,
+    ) -> Result<(), EditError> {
+        self.sheets
+            .get_mut(sheet)
+            .ok_or(EditError::NoSheet)?
+            .remove_array(first, last);
+        Ok(())
+    }
+
+    /// Changes what the sheet at index `sheet` carries from its package.
+    ///
+    /// # Errors
+    ///
+    /// [`EditError`] when the sheet is not there.
+    pub fn edit_sheet_opaque(
+        &mut self,
+        sheet: usize,
+        change: impl FnOnce(&mut crate::SheetOpaque),
+    ) -> Result<(), EditError> {
+        let found = self.sheets.get_mut(sheet).ok_or(EditError::NoSheet)?;
+        if let Some(opaque) = found.opaque_mut() {
+            change(opaque);
+        }
+        Ok(())
+    }
+
+    /// Deletes `count` rows or columns from `first` in the sheet at index `sheet`: the cells
+    /// that follow move up or left, with the row attributes, styles and formatted texts.
+    ///
+    /// # Errors
+    ///
+    /// [`EditError`] when the sheet has shared formulas, or the deletion cuts an array formula.
+    pub fn delete_lines(
+        &mut self,
+        sheet: usize,
+        line: Line,
+        first: u32,
+        count: u32,
+    ) -> Result<(), EditError> {
+        self.sheets
+            .get_mut(sheet)
+            .ok_or(EditError::NoSheet)?
+            .delete_lines(line, first, count)
     }
 
     /// How the workbook counts serial dates.

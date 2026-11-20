@@ -1,0 +1,111 @@
+//! The text of the formulas of a sheet, each cell on its own.
+
+use std::collections::HashMap;
+
+use sheetrs_core::{CellPos, FormulaGrammar, FormulaRef, SheetView, Workbook};
+use sheetrs_formula::ast::Expr;
+use sheetrs_formula::{Context, Dialect, parse, print, shift};
+
+use crate::Error;
+
+/// The grammar that the formulas of the workbook are written in.
+pub(crate) fn dialect(workbook: &Workbook) -> Dialect {
+    match workbook.formula_grammar() {
+        FormulaGrammar::OpenFormula => Dialect::OpenFormula,
+        FormulaGrammar::Ooxml | FormulaGrammar::Native => Dialect::Ooxml,
+    }
+}
+
+/// The text of a formula without the `of:=` that ODS gives it.
+pub(crate) fn body(dialect: Dialect, text: &str) -> Option<&str> {
+    match dialect {
+        Dialect::Ooxml => Some(text),
+        Dialect::OpenFormula => text.strip_prefix("of:="),
+    }
+}
+
+/// The text of a formula from its expression, with the prefix of its grammar.
+pub(crate) fn text_of(dialect: Dialect, expression: &Expr) -> String {
+    let written = print(expression, dialect);
+    match dialect {
+        Dialect::Ooxml => written,
+        Dialect::OpenFormula => format!("of:={written}"),
+    }
+}
+
+/// Reads the formulas of a sheet as text cell by cell, the shared ones written out.
+pub(crate) struct Reader<'a> {
+    dialect: Dialect,
+    names: &'a [&'a str],
+    groups: HashMap<u32, Option<Expr>>,
+}
+
+impl<'a> Reader<'a> {
+    pub(crate) fn new(dialect: Dialect, names: &'a [&'a str]) -> Self {
+        Self {
+            dialect,
+            names,
+            groups: HashMap::new(),
+        }
+    }
+
+    /// The text of the formula of the cell at `pos`, and whether it was shared.
+    pub(crate) fn text(
+        &mut self,
+        view: &SheetView<'_>,
+        pos: CellPos,
+        formula: FormulaRef<'_>,
+    ) -> Option<(String, bool)> {
+        match formula {
+            FormulaRef::Text(text) => Some((text.to_owned(), false)),
+            FormulaRef::Shared { index } => {
+                let anchor = view.shared_anchor(index)?;
+                let (dialect, names) = (self.dialect, self.names);
+                let base = self.groups.entry(index).or_insert_with(|| {
+                    let FormulaRef::Text(text) = view.get(anchor)?.formula? else {
+                        return None;
+                    };
+                    parse(body(dialect, text)?, dialect, Context { names }).ok()
+                });
+                let moved = shift(
+                    base.as_ref()?,
+                    i64::from(pos.row) - i64::from(anchor.row),
+                    i64::from(pos.col) - i64::from(anchor.col),
+                );
+                Some((text_of(dialect, &moved), true))
+            }
+        }
+    }
+}
+
+/// Writes out the shared formulas of the sheet at index `index` as the text of each cell, so that
+/// no cell depends on the text of another one. Nothing changes when one of them cannot be read.
+pub(crate) fn unshare(workbook: &mut Workbook, index: usize) -> Result<(), Error> {
+    let dialect = dialect(workbook);
+    let names: Vec<String> = workbook
+        .names()
+        .iter()
+        .map(|name| name.name.clone())
+        .collect();
+    let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let view = workbook
+        .sheets()
+        .nth(index)
+        .ok_or_else(|| Error::NoSuchSheet(String::new()))?;
+    let mut reader = Reader::new(dialect, &name_refs);
+    let mut members = Vec::new();
+    for (pos, cell) in view.cells_by_column() {
+        let Some(formula @ FormulaRef::Shared { .. }) = cell.formula else {
+            continue;
+        };
+        let (text, _) = reader
+            .text(&view, pos, formula)
+            .ok_or(Error::SharedFormula)?;
+        members.push((pos, text));
+    }
+    for (pos, text) in members {
+        workbook.set_formula_text(index, pos, &text, false)?;
+    }
+    workbook.drop_shared_groups(index)?;
+    Ok(())
+}

@@ -1,0 +1,406 @@
+//! The operations change a workbook as the oracle changes it.
+
+use std::collections::BTreeMap;
+
+use sheetrs_core::{Cell, CellPos, CellRef, Formula, Value, Workbook};
+use sheetrs_formula::{Context, Dialect, parse, print_native};
+use sheetrs_ops::{Operation, apply};
+use sheetrs_testkit::case::{Case, CellInput, CellValue, Op, Read, SheetSpec};
+use sheetrs_testkit::oracle;
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+fn sheet(name: &str, cells: &[(&str, CellInput)]) -> SheetSpec {
+    SheetSpec {
+        name: name.to_owned(),
+        cells: cells
+            .iter()
+            .map(|(address, content)| ((*address).to_owned(), content.clone()))
+            .collect::<BTreeMap<_, _>>(),
+    }
+}
+
+fn formula(text: &str) -> CellInput {
+    CellInput::Text(text.to_owned())
+}
+
+/// The cell at an A1 address.
+fn at(address: &str) -> Result<CellPos, Box<dyn std::error::Error>> {
+    let reference = CellRef::from_a1(address)?;
+    Ok(CellPos {
+        row: reference.row.index,
+        col: reference.col.index,
+    })
+}
+
+/// The workbook of a case, with its formulas written for XLSX and calculated by the oracle's
+/// numbers: the tests compare formulas and what the cells hold, not calculations.
+fn workbook_of(
+    case: &Case,
+    values: &[(&str, &str, f64)],
+) -> Result<Workbook, Box<dyn std::error::Error>> {
+    let mut workbook = Workbook::new();
+    for spec in &case.sheets {
+        let mut builder = workbook.sheet_builder(spec.name.clone());
+        for (address, content) in &spec.cells {
+            let pos = at(address)?;
+            let cell = match content {
+                CellInput::Number(number) => Cell {
+                    value: Value::Number(*number),
+                    formula: None,
+                    stale: false,
+                },
+                CellInput::Text(text) => match text.strip_prefix('=') {
+                    Some(body) => {
+                        let value = values
+                            .iter()
+                            .find(|(sheet, cell, _)| *sheet == spec.name && cell == address)
+                            .map_or(0.0, |(_, _, v)| *v);
+                        Cell {
+                            value: Value::Number(value),
+                            formula: Some(Formula::Text(to_xlsx(body))),
+                            stale: false,
+                        }
+                    }
+                    None => Cell {
+                        value: Value::Text(text.as_str().into()),
+                        formula: None,
+                        stale: false,
+                    },
+                },
+            };
+            builder.set(pos, &cell)?;
+        }
+        builder.finish();
+    }
+    Ok(workbook)
+}
+
+/// A formula of the UNO grammar as XLSX writes it.
+fn to_xlsx(body: &str) -> String {
+    let mut out = String::new();
+    let mut chars = body.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            ';' => out.push(','),
+            '$' if chars.peek().is_some_and(char::is_ascii_uppercase) => {
+                let mut name = String::new();
+                while let Some(next) = chars.next_if(char::is_ascii_alphanumeric) {
+                    name.push(next);
+                }
+                if chars.next_if_eq(&'.').is_some() {
+                    out.push_str(&name);
+                    out.push('!');
+                } else {
+                    out.push('$');
+                    out.push_str(&name);
+                }
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// What the cell at `pos` of `sheet` holds, as the oracle shows a cell.
+fn shown(workbook: &Workbook, sheet: &str, pos: CellPos) -> CellValue {
+    let Some(cell) = workbook
+        .sheet(sheet)
+        .and_then(|view| view.get(pos))
+        .map(|view| view.to_cell())
+    else {
+        return CellValue::Empty;
+    };
+    let text = cell.formula.as_ref().and_then(|formula| match formula {
+        Formula::Text(text) => parse(text, Dialect::Ooxml, Context::default())
+            .ok()
+            .map(|expression| format!("={}", print_native(&expression))),
+        Formula::Shared { .. } => None,
+    });
+    match cell.value {
+        Value::Number(v) => CellValue::Number { v, formula: text },
+        Value::Text(v) => CellValue::String {
+            v: v.to_string(),
+            formula: text,
+        },
+        _ => CellValue::Empty,
+    }
+}
+
+/// Runs `case` in the oracle and `operations` in the model, and lists the cells of the reads
+/// that differ.
+fn differences(
+    case: Case,
+    operations: &[Operation],
+    values: &[(&str, &str, f64)],
+) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let mut workbook = workbook_of(&case, values)?;
+    for operation in operations {
+        apply(&mut workbook, operation)?;
+    }
+    let reads: Vec<(String, String)> = case
+        .reads
+        .iter()
+        .map(|read| (read.sheet.clone(), read.range.clone()))
+        .collect();
+    let observed = oracle::run(&[case])?.into_observed()?.remove(0);
+    let mut found = Vec::new();
+    for (read, (sheet_name, range)) in observed.reads.iter().zip(&reads) {
+        let (from, to) = range.split_once(':').unwrap_or((range, range));
+        let (from, to) = (at(from)?, at(to)?);
+        for (row_offset, line) in read.cells.iter().enumerate() {
+            for (col_offset, oracle_cell) in line.iter().enumerate() {
+                let pos = CellPos {
+                    row: from.row + u32::try_from(row_offset)?,
+                    col: from.col + u32::try_from(col_offset)?,
+                };
+                let ours = shown(&workbook, sheet_name, pos);
+                let same = match (formula_of(oracle_cell), formula_of(&ours)) {
+                    (Some(a), Some(b)) => normalized(a) == normalized(b),
+                    (None, None) => values_match(oracle_cell, &ours),
+                    _ => false,
+                };
+                if !same {
+                    found.push(format!(
+                        "{sheet_name}!{pos:?}: oracle {oracle_cell:?}, ours {ours:?}"
+                    ));
+                }
+            }
+        }
+        let _ = to;
+    }
+    Ok(found)
+}
+
+/// The formula that an observed cell shows.
+fn formula_of(cell: &CellValue) -> Option<&String> {
+    match cell {
+        CellValue::Number { formula, .. }
+        | CellValue::String { formula, .. }
+        | CellValue::Error { formula, .. }
+        | CellValue::NonFinite { formula, .. } => formula.as_ref(),
+        CellValue::Empty => None,
+    }
+}
+
+/// A formula in lower case, a reference that was deleted written as `#ref!` alone.
+fn normalized(text: &str) -> String {
+    let lower = text.to_lowercase();
+    let mut out = String::new();
+    let mut rest = lower.as_str();
+    while let Some(at) = rest.find("#ref!") {
+        let before = &rest[..at];
+        let kept =
+            before.trim_end_matches(|c: char| c.is_alphanumeric() || matches!(c, '$' | '\'' | '.'));
+        out.push_str(kept);
+        out.push_str("#ref!");
+        rest = &rest[at + "#ref!".len()..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Whether two cells without formula hold the same.
+fn values_match(a: &CellValue, b: &CellValue) -> bool {
+    match (a, b) {
+        (CellValue::Number { v: a, .. }, CellValue::Number { v: b, .. }) => {
+            a.to_bits() == b.to_bits()
+        }
+        (CellValue::String { v: a, .. }, CellValue::String { v: b, .. }) => a == b,
+        (CellValue::Empty, CellValue::Empty) => true,
+        _ => false,
+    }
+}
+
+fn read(sheet: &str, range: &str) -> Read {
+    Read {
+        sheet: sheet.to_owned(),
+        range: range.to_owned(),
+    }
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn deleting_rows_moves_cells_and_rewrites_formulas() -> TestResult {
+    let case = Case {
+        name: "delete_rows".to_owned(),
+        sheets: vec![
+            sheet(
+                "S1",
+                &[
+                    ("A1", CellInput::Number(1.0)),
+                    ("A2", CellInput::Number(2.0)),
+                    ("A3", CellInput::Number(3.0)),
+                    ("A4", CellInput::Number(4.0)),
+                    ("B1", formula("=SUM(A1:A4)")),
+                    ("B2", formula("=A2+A3")),
+                    ("B4", formula("=A4*2")),
+                    ("C1", formula("=$S2.A1+$S2.A2")),
+                ],
+            ),
+            sheet(
+                "S2",
+                &[("A1", CellInput::Number(10.0)), ("A2", formula("=$S1.A3"))],
+            ),
+        ],
+        ops: vec![Op::DeleteRows {
+            sheet: "S1".to_owned(),
+            rows: "2:3".to_owned(),
+        }],
+        reads: vec![read("S1", "A1:C3"), read("S2", "A1:A2")],
+    };
+    let found = differences(
+        case,
+        &[Operation::DeleteRows {
+            sheet: "S1".to_owned(),
+            first: 1,
+            count: 2,
+        }],
+        &[],
+    )?;
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn deleting_columns_moves_cells_and_rewrites_formulas() -> TestResult {
+    let case = Case {
+        name: "delete_columns".to_owned(),
+        sheets: vec![
+            sheet(
+                "S1",
+                &[
+                    ("A1", CellInput::Number(1.0)),
+                    ("B1", CellInput::Number(2.0)),
+                    ("C1", CellInput::Number(3.0)),
+                    ("D1", CellInput::Number(4.0)),
+                    ("A2", formula("=SUM(A1:D1)")),
+                    ("B2", formula("=B1+C1")),
+                    ("D2", formula("=D1*2")),
+                    ("A3", formula("=$S2.B1")),
+                ],
+            ),
+            sheet("S2", &[("B1", formula("=$S1.D1"))]),
+        ],
+        ops: vec![Op::DeleteColumns {
+            sheet: "S1".to_owned(),
+            columns: "B:C".to_owned(),
+        }],
+        reads: vec![read("S1", "A1:C3"), read("S2", "B1")],
+    };
+    let found = differences(
+        case,
+        &[Operation::DeleteColumns {
+            sheet: "S1".to_owned(),
+            first: 1,
+            count: 2,
+        }],
+        &[],
+    )?;
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn turning_formulas_into_values_keeps_the_results_and_the_rest() -> TestResult {
+    let case = Case {
+        name: "to_values".to_owned(),
+        sheets: vec![sheet(
+            "S1",
+            &[
+                ("A1", CellInput::Number(1.0)),
+                ("A2", CellInput::Number(2.0)),
+                ("B1", formula("=A1+A2")),
+                ("B2", formula("=B1*2")),
+                ("C1", formula("=B1+1")),
+            ],
+        )],
+        ops: vec![Op::ToValues {
+            sheet: "S1".to_owned(),
+            range: "B1:B2".to_owned(),
+        }],
+        reads: vec![read("S1", "A1:C2")],
+    };
+    let found = differences(
+        case,
+        &[Operation::ToValues {
+            sheet: "S1".to_owned(),
+            first: at("B1")?,
+            last: at("B2")?,
+        }],
+        &[("S1", "B1", 3.0), ("S1", "B2", 6.0), ("S1", "C1", 4.0)],
+    )?;
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+/// The rows of the sheet that the model hides, from zero.
+fn hidden_in_model(workbook: &Workbook, sheet: &str) -> Vec<u32> {
+    let Some(view) = workbook.sheet(sheet) else {
+        return Vec::new();
+    };
+    let mut rows = Vec::new();
+    for (first, last, text) in view.row_attributes() {
+        if text.contains("hidden=\"1\"") {
+            rows.extend(first..=last);
+        }
+    }
+    rows
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn hidden_rows_stay_hidden_and_move_with_the_rows() -> TestResult {
+    let cells: Vec<(String, CellInput)> = (1..=6)
+        .map(|row| (format!("A{row}"), CellInput::Number(f64::from(row))))
+        .collect();
+    let spec = SheetSpec {
+        name: "S1".to_owned(),
+        cells: cells.into_iter().collect(),
+    };
+    let case = Case {
+        name: "hide_rows".to_owned(),
+        sheets: vec![spec],
+        ops: vec![
+            Op::HideRows {
+                sheet: "S1".to_owned(),
+                rows: "2:3".to_owned(),
+            },
+            Op::DeleteRows {
+                sheet: "S1".to_owned(),
+                rows: "1".to_owned(),
+            },
+            Op::HideRows {
+                sheet: "S1".to_owned(),
+                rows: "5".to_owned(),
+            },
+        ],
+        reads: vec![read("S1", "A1:A5")],
+    };
+    let mut workbook = workbook_of(&case, &[])?;
+    for operation in [
+        Operation::HideRows {
+            sheet: "S1".to_owned(),
+            runs: vec![(1, 2)],
+        },
+        Operation::DeleteRows {
+            sheet: "S1".to_owned(),
+            first: 0,
+            count: 1,
+        },
+        Operation::HideRows {
+            sheet: "S1".to_owned(),
+            runs: vec![(4, 1)],
+        },
+    ] {
+        apply(&mut workbook, &operation)?;
+    }
+    let observed = oracle::run(&[case])?.into_observed()?.remove(0);
+    assert_eq!(
+        observed.sheets[0].hidden_rows,
+        hidden_in_model(&workbook, "S1")
+    );
+    Ok(())
+}
