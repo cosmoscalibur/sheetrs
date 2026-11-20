@@ -905,8 +905,17 @@ fn call_node(
 ) -> Node {
     let name = match function {
         Function::Known(name) => name,
-        // A function that Excel did not know is an add-in that is not there.
-        Function::UserDefined(_) => return constant(error(ErrorKind::Other("#ADDIN?".into()))),
+        // A function that Excel did not know is an add-in that is not there in XLSX, and a name
+        // that is not found in ODS, which has no add-in for it.
+        Function::UserDefined(_) => {
+            return Box::new(|site, _| {
+                error(if site.dialect() == Dialect::OpenFormula {
+                    ErrorKind::Name
+                } else {
+                    ErrorKind::Other("#ADDIN?".into())
+                })
+            });
+        }
         Function::Unknown(_) => return constant(error(ErrorKind::Name)),
     };
     if name == "LET" {

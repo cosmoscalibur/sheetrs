@@ -434,12 +434,15 @@ impl Tally {
     }
 }
 
-/// The moment now as a serial date of the date system of 1900.
+/// The moment now as a serial date of the date system of 1900, in the time zone that the
+/// environment variable `UTC_OFFSET_HOURS` gives (UTC when it is absent), which is the one the
+/// oracle uses for its own clock.
 fn now_serial() -> Result<f64, Box<dyn std::error::Error>> {
+    let offset: f64 = std::env::var("UTC_OFFSET_HOURS").map_or(Ok(0.0), |hours| hours.parse())?;
     let seconds = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
         .as_secs_f64();
-    Ok(seconds / 86_400.0 + 25_569.0)
+    Ok((seconds + offset * 3_600.0) / 86_400.0 + 25_569.0)
 }
 
 /// The kinds of the oracle and the places that differ.
@@ -604,7 +607,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     if n.fract() == 0.0 && expected.fract() == 0.0 && n.abs() < 100.0 {
                         format!(" ours {n} oracle {expected}")
                     } else {
-                        format!(" ratio {:.4}", n / expected)
+                        format!(" relative {:.1e}", (n - expected) / expected)
                     }
                 })
             }

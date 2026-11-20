@@ -1,6 +1,6 @@
 //! The tree interpreter calculates what the oracle calculated for the operators.
 
-use sheetrs_core::{CellPos, NamedExpression, Value, Workbook};
+use sheetrs_core::{CellPos, FormulaGrammar, NamedExpression, Value, Workbook};
 use std::error::Error as StdError;
 
 mod common;
@@ -109,5 +109,37 @@ fn names_that_refer_to_themselves_are_a_cycle_and_long_chains_are_not()
         Value::Error(sheetrs_core::ErrorKind::Other("Err:522".into()))
     );
     assert_eq!(value("n40")?, Value::Number(41.0));
+    Ok(())
+}
+
+#[test]
+fn a_function_excel_did_not_know_is_an_add_in_in_xlsx_and_a_name_that_is_not_found_in_ods()
+-> Result<(), Box<dyn StdError>> {
+    let value = |grammar: FormulaGrammar, dialect: Dialect, text: &str| {
+        let mut workbook = Workbook::new();
+        workbook.sheet_builder("S1").finish();
+        workbook.set_formula_grammar(grammar);
+        let site = Site {
+            workbook: &workbook,
+            sheet: 0,
+            cell: CellPos { row: 0, col: 0 },
+            now: common::NOW,
+            resolver: None,
+        };
+        let expression = parse(text, dialect, Context { names: &[] }).map_err(|e| e.to_string())?;
+        Ok::<Value, Box<dyn StdError>>(evaluate(&expression, &site))
+    };
+    assert_eq!(
+        value(FormulaGrammar::Ooxml, Dialect::Ooxml, "_xludf.UNIQUE(1)")?,
+        Value::Error(sheetrs_core::ErrorKind::Other("#ADDIN?".into()))
+    );
+    assert_eq!(
+        value(
+            FormulaGrammar::OpenFormula,
+            Dialect::OpenFormula,
+            "FOOBAR(1)"
+        )?,
+        Value::Error(sheetrs_core::ErrorKind::Name)
+    );
     Ok(())
 }

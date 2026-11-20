@@ -14,7 +14,7 @@ use print::print_native;
 mod resolve;
 mod shift;
 
-pub use deps::{Defined, precedents};
+pub use deps::{Defined, precedents, reads};
 pub use eval::{Array, Compiled, Resolver, Site, compile, evaluate};
 pub use parse::{Context, Error, parse, parse_at};
 pub use print::{Dialect, print, print_at, sheet_name};

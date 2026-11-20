@@ -1,6 +1,6 @@
 //! Recalculation of the formulas of a workbook, as `LibreOffice` does when it loads it: the
-//! formulas that are flagged stale are calculated again, and so are those that depend on them,
-//! each after the formulas it reads.
+//! formulas that are flagged stale are calculated again, and so are the volatile ones and those that
+//! read them, each after the formulas it reads.
 
 mod graph;
 
@@ -15,7 +15,8 @@ pub struct Options {
     /// the time as its fraction, which `TODAY` and `NOW` give.
     pub now: f64,
     /// Whether every formula is calculated, as a forced calculation does, instead of the stale
-    /// formulas and those that read them, which is what opening a workbook calculates.
+    /// formulas, the volatile ones and those that read them, which is what opening a workbook
+    /// calculates.
     pub all: bool,
 }
 

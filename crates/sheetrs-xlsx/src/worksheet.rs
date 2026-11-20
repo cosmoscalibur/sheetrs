@@ -293,6 +293,16 @@ fn inline_string<R: BufRead>(reader: &mut Reader<R>, part: &str) -> Result<Strin
     }
 }
 
+/// Whether the cache of a formula of `kind` is kept on load: the number of a plain formula and the
+/// text of a plain or shared one.
+fn cache_is_trusted(kind: Option<FormulaKind>, cached_text: bool, cached_number: bool) -> bool {
+    match kind {
+        Some(FormulaKind::Plain) => cached_text || cached_number,
+        Some(FormulaKind::Shared(_)) => cached_text,
+        _ => false,
+    }
+}
+
 fn finish_cell(
     cell: &PendingCell,
     sheet: &mut SheetBuilder<'_>,
@@ -362,15 +372,15 @@ fn finish_cell(
     } else {
         None
     };
-    // Only the number cached by a plain formula is trusted, and the text that is not
-    // empty when Excel or `LibreOffice` saved the package; everything else is recalculated.
+    // Only the number cached by a plain formula is trusted, and the text that is not empty of a
+    // plain or shared formula when Excel or `LibreOffice` saved the package; everything else is
+    // recalculated.
     let cached_text = context.known_generator
         && cell.kind.as_deref() == Some("str")
         && matches!(&value, ValueRef::Text(text) if !text.is_empty());
     let cached_number =
         matches!(cell.kind.as_deref(), None | Some("n")) && matches!(&value, ValueRef::Number(_));
-    let trusted = kind == Some(FormulaKind::Plain)
-        && (cached_text || cached_number)
+    let trusted = cache_is_trusted(kind, cached_text, cached_number)
         && !cell
             .formula
             .as_ref()

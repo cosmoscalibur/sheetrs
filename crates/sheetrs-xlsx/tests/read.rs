@@ -697,6 +697,33 @@ fn a_text_cached_by_excel_or_libreoffice_is_trusted_and_any_other_is_recalculate
 }
 
 #[test]
+fn the_text_cached_by_a_shared_formula_is_trusted_and_its_number_is_recalculated() -> TestResult {
+    let rows = concat!(
+        r#"<row r="1"><c r="A1" t="str"><f t="shared" ref="A1:A2" si="0">"a"</f><v>kept</v></c>"#,
+        r#"<c r="B1"><f t="shared" ref="B1:B2" si="1">1+1</f><v>7</v></c></row>"#,
+        r#"<row r="2"><c r="A2" t="str"><f t="shared" si="0"/><v>kept</v></c>"#,
+        r#"<c r="B2"><f t="shared" si="1"/><v>7</v></c></row>"#
+    );
+    let workbook = read(package_of_one_sheet(
+        rows,
+        None,
+        "",
+        Some("Microsoft Excel"),
+        "",
+    )?)?;
+    let sheet = sheet_of(&workbook)?;
+    let stale = |row: u32, col: u32| -> Result<bool, Box<dyn StdError>> {
+        Ok(sheet
+            .get(CellPos { row, col })
+            .ok_or("a cell is missing")?
+            .stale)
+    };
+    assert!(!stale(0, 0)? && !stale(1, 0)?);
+    assert!(stale(0, 1)? && stale(1, 1)?);
+    Ok(())
+}
+
+#[test]
 fn an_array_formula_of_one_cell_with_a_cm_attribute_is_dynamic() -> TestResult {
     let rows = r#"<row r="1"><c r="A1" cm="1"><f t="array" ref="A1">B1:B3</f><v>0</v></c><c r="C1"><f t="array" ref="C1">B1:B3</f><v>0</v></c></row>"#;
     let workbook = single_sheet(rows, None)?;

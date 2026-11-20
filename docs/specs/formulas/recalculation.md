@@ -8,10 +8,10 @@ results of the model.
 
 | Behaviour | Test |
 | --- | --- |
-| The formulas that are flagged stale are calculated again, and so are the formulas that read them, directly or through others; the other formulas keep the value the workbook holds. | `stale_cells_and_those_that_read_them_are_calculated_and_the_rest_keep_their_value` in `sheetrs-calc` |
-| With `Options::all` every formula is calculated, as a forced calculation of the oracle does (`calculateAll`); without it, as when the oracle opens a workbook, only the stale formulas and those that read them. | `the_formulas_of_the_tables_are_calculated_in_the_order_they_read_each_other` and `recalculate.rs` in `sheetrs-calc`, and `compare` with `ALL=1` on private books |
+| The formulas that are flagged stale are calculated again; the other formulas keep the value the workbook holds, except those that read a volatile formula (`NOW`, `TODAY`, `RAND`, `RANDBETWEEN`, `RANDARRAY`, `OFFSET`, `INDIRECT`, `INFO`, `CELL`, `FORMULA`, `HYPERLINK`, `FILTERXML`) or one of a loop of formulas that read each other, directly or through others, which are calculated again with it. A stale formula that is not volatile does not make its readers due. | `stale_cells_are_calculated_and_those_that_read_a_volatile_one_with_them` in `sheetrs-calc`, and `compare` without `ALL` on private books |
+| With `Options::all` every formula is calculated, as a forced calculation of the oracle does (`calculateAll`); without it, as when the oracle opens a workbook, only the stale formulas and those that read a volatile one. | `the_formulas_of_the_tables_are_calculated_in_the_order_they_read_each_other` and `recalculate.rs` in `sheetrs-calc`, and `compare` with `ALL=1` on private books |
 | The formulas of an ODS workbook are read without their `of:=` prefix and its names that are ranges as addresses, and recalculate as those of XLSX do. | `compare` on the same private books saved in both formats, with `ALL=1` |
-| The readers flag as stale the formulas that `LibreOffice` calculates on load, among them the volatile ones (`TODAY`, `NOW`, `OFFSET`, `INDIRECT`), which reach cells that the formula does not name; the recalculation does not decide volatility. | [xlsx formulas](../io/xlsx/formulas.md) |
+| The readers flag as stale the formulas that `LibreOffice` calculates on load, among them the volatile ones (`TODAY`, `NOW`, `OFFSET`, `INDIRECT`), which reach cells that the formula does not name; the graph also finds the volatile functions a formula calls, directly or through the names it reads, to make its readers due. | [xlsx formulas](../io/xlsx/formulas.md) |
 | A formula is calculated when another reads it, or in turn, so each formula reads the results of those it reads. | `a_range_is_read_after_every_formula_in_it` and `a_range_of_sheets_is_read_after_the_formulas_in_it` in `sheetrs-calc` |
 | A formula that reads itself, directly or through others, is `Err:522`, and what reads it gets that error. | `formulas_that_read_themselves_are_a_circular_reference` in `sheetrs-calc` |
 | A formula with a branch that reads itself, and takes the other one, is a number: the cycle is found when the cells are read. | `a_branch_that_would_read_itself_and_is_not_taken_is_not_circular` in `sheetrs-calc` |
@@ -34,6 +34,7 @@ The time and the memory of a recalculation are measured with
 
 | Defect | Closes in | Why it waits |
 | --- | --- | --- |
+| The open of an XLSX workbook calculates again some `TEXT` formulas of a private book that the oracle keeps with the text they cached: they read a formula that the graph reaches from a volatile one or a loop through a range, which the oracle does not. | M2.7 | The graph follows the cells of a range, and the oracle's rule for the reach of a volatile formula is not measured beyond the books. |
 | The values of a recalculation are compared with those of the oracle on the private books. | M2.6 | That comparison is the closure. |
 | A formula that depends on a name whose expression is not read loses that dependency, and the report counts only the formulas whose text is not read. | M2.6 | The names that are not read are those of the closure of the private books. |
 | `ROW`, `COLUMN` and the others of their kind read the cells of a reference that is inside a group (`ROW((A1:A3))`) or is a name. | M2.6 | They are measured with the cells of the private books that use them. |

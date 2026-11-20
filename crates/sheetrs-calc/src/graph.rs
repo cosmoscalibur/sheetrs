@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use sheetrs_core::{CellPos, FormulaRef, SheetView, Value, Workbook};
 use sheetrs_formula::ast::Expr;
 use sheetrs_formula::{
-    Context, Defined, Resolved, Resolver, Site, compile, parse, parse_name, precedents, shift,
+    Context, Defined, Resolved, Resolver, Site, compile, parse, parse_name, reads, shift,
 };
 
 use crate::{Error, Options, circular, dialect};
@@ -18,7 +18,7 @@ pub struct Report {
     pub formulas: usize,
     /// The formulas that were flagged stale.
     pub stale: usize,
-    /// The formulas that were calculated again: the stale ones and those that depend on them.
+    /// The formulas that were calculated again: the stale ones, the volatile ones and those that read them.
     pub calculated: usize,
     /// The formulas that read themselves, directly or through others.
     pub circular: usize,
@@ -37,6 +37,9 @@ struct Entry {
     /// The first and last cell of the array that the formula fills.
     extent: Option<(CellPos, CellPos)>,
     stale: bool,
+    /// Whether it calls a function that is calculated again on every load, which makes the
+    /// formulas that read it due even when its result is the one it cached.
+    volatile: bool,
     /// Whether it is an array formula of one cell that the file marks as dynamic: a result of
     /// several items spills over the cells next to it.
     dynamic: bool,
@@ -176,10 +179,12 @@ impl Graph {
             let id = self.entries.len();
             let extent = areas.iter().copied().find(|(first, _)| *first == pos);
             let start = self.areas.len();
+            let mut volatile = false;
             match reader.read(view, sheet, pos, formula) {
                 Some(expression) => {
-                    self.areas
-                        .extend(precedents(&expression, sheets, sheet, defined));
+                    let (found, calls_volatile) = reads(&expression, sheets, sheet, defined);
+                    volatile = calls_volatile;
+                    self.areas.extend(found);
                 }
                 None => self.unread += 1,
             }
@@ -188,6 +193,7 @@ impl Graph {
                 pos,
                 extent,
                 stale: cell.stale,
+                volatile,
                 dynamic: extent
                     .is_some_and(|(first, last)| first == last && dynamic.contains(&pos)),
                 precedents: (start, self.areas.len()),
@@ -267,6 +273,7 @@ impl Graph {
         let mut number = vec![unvisited; count];
         let mut done = vec![false; count];
         let mut due = vec![false; count];
+        let mut dirty = vec![false; count];
         let mut counter = 0;
         let mut open: Vec<usize> = Vec::new();
         for start in 0..count {
@@ -313,15 +320,18 @@ impl Graph {
                     .rposition(|member| *member == finished.id)
                     .unwrap_or(0);
                 let group: Vec<usize> = open.split_off(first);
-                let is_due = group.iter().any(|member| {
-                    self.entries[*member].stale
-                        || self
-                            .reads(*member)
-                            .iter()
-                            .any(|read| !group.contains(read) && due[*read])
-                });
+                // The formulas that read each other reach their readers like the volatile ones.
+                let is_dirty = group.len() > 1
+                    || group.iter().any(|member| {
+                        self.entries[*member].volatile
+                            || self.reads(*member).iter().any(|read| {
+                                read == member || (!group.contains(read) && dirty[*read])
+                            })
+                    });
+                let is_due = is_dirty || group.iter().any(|member| self.entries[*member].stale);
                 for member in group {
                     done[member] = true;
+                    dirty[member] = is_dirty;
                     due[member] = is_due;
                 }
             }

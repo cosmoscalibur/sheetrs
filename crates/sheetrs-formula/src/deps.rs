@@ -24,6 +24,19 @@ pub fn precedents(
     current: usize,
     names: &[Defined],
 ) -> Vec<Resolved> {
+    reads(expression, sheets, current, names).0
+}
+
+/// The rectangles of cells that `expression` reads, as [`precedents`] lists them, and whether it
+/// calls a function that is calculated again on every load, directly or through the names it
+/// reads.
+#[must_use]
+pub fn reads(
+    expression: &Expr,
+    sheets: &[&str],
+    current: usize,
+    names: &[Defined],
+) -> (Vec<Resolved>, bool) {
     let mut found = Vec::new();
     let mut walk = Walk {
         sheets,
@@ -31,11 +44,30 @@ pub fn precedents(
         names,
         expanding: Vec::new(),
         bound: Vec::new(),
+        volatile: false,
         found: &mut found,
     };
     walk.expression(expression);
-    found
+    let volatile = walk.volatile;
+    (found, volatile)
 }
+
+/// The functions that the oracle calculates again whenever it loads the cell, and whose readers it
+/// calculates again with them, by their name in `LibreOffice`.
+const VOLATILE: [&str; 12] = [
+    "NOW",
+    "TODAY",
+    "RAND",
+    "RANDBETWEEN",
+    "RANDARRAY",
+    "OFFSET",
+    "INDIRECT",
+    "INFO",
+    "CELL",
+    "FORMULA",
+    "HYPERLINK",
+    "FILTERXML",
+];
 
 struct Walk<'a> {
     sheets: &'a [&'a str],
@@ -46,6 +78,8 @@ struct Walk<'a> {
     /// The names that a `LET` binds around the part being read, which are not names of the
     /// workbook.
     bound: Vec<String>,
+    /// Whether a function that is calculated again on every load was found.
+    volatile: bool,
     found: &'a mut Vec<Resolved>,
 }
 
@@ -64,6 +98,8 @@ impl Walk<'_> {
                 ..
             } => {
                 let binds = matches!(function, Function::Known(name) if name == "LET");
+                self.volatile |=
+                    matches!(function, Function::Known(name) if VOLATILE.contains(&name.as_str()));
                 // These functions look at where a reference is, or at its formula, and not at
                 // the values of its cells.
                 let by_position = matches!(
@@ -179,5 +215,31 @@ mod tests {
         let found = precedents(&expression, &["S1"], 0, &names);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].rows, (0, 0));
+    }
+
+    #[test]
+    fn a_formula_is_volatile_when_it_calls_a_volatile_function_or_reads_a_name_that_does() {
+        let defined = [Defined {
+            name: "Range".to_owned(),
+            scope: None,
+            expression: read("OFFSET(A1,0,0,3,1)"),
+        }];
+        let volatile = |text: &str| {
+            let context = Context { names: &["Range"] };
+            let expression = parse(text, Dialect::Ooxml, context).expect("a formula");
+            reads(&expression, &["S1"], 0, &defined).1
+        };
+        for text in [
+            "NOW()",
+            "IF(A1,1,(TODAY()))",
+            "{1,RAND()}",
+            "-INDIRECT(\"A1\")",
+            "SUM(Range)",
+        ] {
+            assert!(volatile(text), "{text}");
+        }
+        for text in ["SUM(A1:A3)", "IF(A1,1,2)", "_xludf.NOW()"] {
+            assert!(!volatile(text), "{text}");
+        }
     }
 }

@@ -42,26 +42,32 @@ fn value_of(workbook: &Workbook, row: u32, col: u32) -> Result<Value, Box<dyn St
 }
 
 #[test]
-fn stale_cells_and_those_that_read_them_are_calculated_and_the_rest_keep_their_value()
+fn stale_cells_are_calculated_and_those_that_read_a_volatile_one_with_them()
 -> Result<(), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     put(&mut sheet, 0, 0, Value::Number(1.0), None, false)?;
-    // `B1` is stale, `C1` reads it and `D1` reads `C1`, in the reverse order of the columns.
+    // `B1` is stale and `C1`, which reads it, keeps the value it holds.
     put(&mut sheet, 0, 1, Value::Number(-1.0), Some("A1+1"), true)?;
     put(&mut sheet, 0, 2, Value::Number(-2.0), Some("B1*2"), false)?;
-    put(&mut sheet, 0, 3, Value::Number(-3.0), Some("C1+100"), false)?;
-    // `E1` reads only the constant, and is trusted.
-    put(&mut sheet, 0, 4, Value::Number(-4.0), Some("A1+10"), false)?;
+    // `D1` reads only the constant, and is trusted.
+    put(&mut sheet, 0, 3, Value::Number(-4.0), Some("A1+10"), false)?;
+    // `E1` is volatile and the formulas that read it, directly or through others, are calculated
+    // in turn, in the reverse order of the columns.
+    put(&mut sheet, 0, 4, Value::Number(-5.0), Some("NOW()"), false)?;
+    put(&mut sheet, 0, 5, Value::Number(-6.0), Some("E1+1"), false)?;
+    put(&mut sheet, 0, 6, Value::Number(-7.0), Some("F1+100"), false)?;
     sheet.finish();
     let report = recalculate(&mut workbook, OPTIONS)?;
     assert_eq!(value_of(&workbook, 0, 1)?, Value::Number(2.0));
-    assert_eq!(value_of(&workbook, 0, 2)?, Value::Number(4.0));
-    assert_eq!(value_of(&workbook, 0, 3)?, Value::Number(104.0));
-    assert_eq!(value_of(&workbook, 0, 4)?, Value::Number(-4.0));
+    assert_eq!(value_of(&workbook, 0, 2)?, Value::Number(-2.0));
+    assert_eq!(value_of(&workbook, 0, 3)?, Value::Number(-4.0));
+    assert_eq!(value_of(&workbook, 0, 4)?, Value::Number(46_000.5));
+    assert_eq!(value_of(&workbook, 0, 5)?, Value::Number(46_001.5));
+    assert_eq!(value_of(&workbook, 0, 6)?, Value::Number(46_101.5));
     assert_eq!(
         (report.formulas, report.stale, report.calculated),
-        (4, 1, 3)
+        (6, 1, 4)
     );
     Ok(())
 }
@@ -166,13 +172,51 @@ fn formulas_that_read_each_other_are_calculated_again_when_one_is_stale()
         0,
         Value::Number(-1.0),
         Some("IF(1,7,B1)"),
-        false,
+        true,
     )?;
     put(&mut sheet, 0, 1, Value::Number(-1.0), Some("A1+1"), true)?;
     sheet.finish();
     recalculate(&mut workbook, OPTIONS)?;
     assert_eq!(value_of(&workbook, 0, 0)?, Value::Number(7.0));
     assert_eq!(value_of(&workbook, 0, 1)?, Value::Number(8.0));
+    Ok(())
+}
+
+#[test]
+fn the_readers_of_a_loop_of_formulas_are_calculated_with_it() -> Result<(), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    put(
+        &mut sheet,
+        0,
+        0,
+        Value::Number(-1.0),
+        Some("IF(1,7,B1)"),
+        false,
+    )?;
+    put(&mut sheet, 0, 1, Value::Number(-1.0), Some("A1+1"), false)?;
+    put(&mut sheet, 0, 2, Value::Number(-1.0), Some("B1+1"), false)?;
+    sheet.finish();
+    recalculate(&mut workbook, OPTIONS)?;
+    assert_eq!(value_of(&workbook, 0, 2)?, Value::Number(9.0));
+    Ok(())
+}
+
+#[test]
+fn a_formula_that_reads_itself_and_a_stale_one_that_reads_a_volatile_one_reach_their_readers()
+-> Result<(), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    // `A1` reads itself, `B1` reads it; `C1` is stale and reads `NOW()` in `D1`, `E1` reads `C1`.
+    put(&mut sheet, 0, 0, Value::Number(5.0), Some("A1"), false)?;
+    put(&mut sheet, 0, 1, Value::Number(-1.0), Some("A1+1"), false)?;
+    put(&mut sheet, 0, 2, Value::Number(-1.0), Some("D1+1"), true)?;
+    put(&mut sheet, 0, 3, Value::Number(-1.0), Some("NOW()"), false)?;
+    put(&mut sheet, 0, 4, Value::Number(-1.0), Some("C1+1"), false)?;
+    sheet.finish();
+    recalculate(&mut workbook, OPTIONS)?;
+    assert_ne!(value_of(&workbook, 0, 1)?, Value::Number(-1.0));
+    assert_eq!(value_of(&workbook, 0, 4)?, Value::Number(46_002.5));
     Ok(())
 }
 
@@ -186,7 +230,7 @@ fn a_formula_that_reads_a_name_reads_what_the_name_stands_for() -> Result<(), Bo
         hidden: false,
     });
     let mut sheet = workbook.sheet_builder("S1");
-    put(&mut sheet, 0, 0, Value::Number(-1.0), Some("Base*2"), false)?;
+    put(&mut sheet, 0, 0, Value::Number(-1.0), Some("Base*2"), true)?;
     put(&mut sheet, 1, 0, Value::Number(-1.0), Some("3+4"), true)?;
     sheet.finish();
     recalculate(&mut workbook, OPTIONS)?;
@@ -204,7 +248,7 @@ fn a_range_of_sheets_is_read_after_the_formulas_in_it() -> Result<(), Box<dyn St
         0,
         Value::Number(-1.0),
         Some("SUM(S1:S2!A2)"),
-        false,
+        true,
     )?;
     put(&mut first, 1, 0, Value::Number(1.0), None, false)?;
     first.finish();
