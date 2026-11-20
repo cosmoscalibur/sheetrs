@@ -183,6 +183,54 @@ fn formulas_that_read_each_other_are_calculated_again_when_one_is_stale()
 }
 
 #[test]
+fn a_text_cached_by_a_formula_that_a_stale_one_reaches_is_calculated_and_a_number_is_not()
+-> Result<(), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    put(&mut sheet, 0, 0, Value::Number(1.0), None, false)?;
+    // `B1` is stale; `C1` is a number that reads it and keeps its value; `D1` is a text that
+    // reads `C1`, so a stale formula reaches it through `C1`, and is calculated from what `C1` holds.
+    put(&mut sheet, 0, 1, Value::Number(-1.0), Some("A1+1"), true)?;
+    put(&mut sheet, 0, 2, Value::Number(-2.0), Some("B1*2"), false)?;
+    put(
+        &mut sheet,
+        0,
+        3,
+        Value::Text("old".into()),
+        Some("C1&\"x\""),
+        false,
+    )?;
+    put(&mut sheet, 0, 4, Value::Number(99.0), Some("C1+1"), false)?;
+    // `F1` is a text that a stale formula does not reach, and keeps what it cached.
+    put(
+        &mut sheet,
+        0,
+        5,
+        Value::Text("old".into()),
+        Some("A1&\"y\""),
+        false,
+    )?;
+    // `G1` is a text that reads the stale formula directly.
+    put(
+        &mut sheet,
+        0,
+        6,
+        Value::Text("old".into()),
+        Some("B1&\"z\""),
+        false,
+    )?;
+    sheet.finish();
+    recalculate(&mut workbook, OPTIONS)?;
+    assert_eq!(value_of(&workbook, 0, 1)?, Value::Number(2.0));
+    assert_eq!(value_of(&workbook, 0, 2)?, Value::Number(-2.0));
+    assert_eq!(value_of(&workbook, 0, 3)?, Value::Text("-2x".into()));
+    assert_eq!(value_of(&workbook, 0, 4)?, Value::Number(99.0));
+    assert_eq!(value_of(&workbook, 0, 5)?, Value::Text("old".into()));
+    assert_eq!(value_of(&workbook, 0, 6)?, Value::Text("2z".into()));
+    Ok(())
+}
+
+#[test]
 fn the_readers_of_a_loop_of_formulas_are_calculated_with_it() -> Result<(), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");

@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
-use sheetrs_core::{CellPos, FormulaRef, SheetView, Value, Workbook};
+use sheetrs_core::{CellPos, FormulaRef, SheetView, Value, ValueRef, Workbook};
 use sheetrs_formula::ast::Expr;
 use sheetrs_formula::{
     Context, Defined, Resolved, Resolver, Site, compile, parse, parse_name, reads, shift,
@@ -30,6 +30,26 @@ pub struct Report {
     pub loops: Vec<Vec<(usize, CellPos)>>,
 }
 
+/// What kind of value a formula cached.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Cached {
+    Text,
+    Other,
+}
+
+/// The kind of the value that the formula at `pos`, and the cells of its array if it has one,
+/// cached: text when any of them is.
+fn cached_kind(view: &SheetView<'_>, pos: CellPos, extent: Option<(CellPos, CellPos)>) -> Cached {
+    let (first, last) = extent.unwrap_or((pos, pos));
+    let is_text = (first.row..=last.row).any(|row| {
+        (first.col..=last.col).any(|col| {
+            view.get(CellPos { row, col })
+                .is_some_and(|cell| matches!(cell.value, ValueRef::Text(_)))
+        })
+    });
+    if is_text { Cached::Text } else { Cached::Other }
+}
+
 /// A formula, which is in one cell or in the cells of an array.
 struct Entry {
     sheet: usize,
@@ -40,6 +60,9 @@ struct Entry {
     /// Whether it calls a function that is calculated again on every load, which makes the
     /// formulas that read it due even when its result is the one it cached.
     volatile: bool,
+    /// The kind of the value it caches, which the rule for texts that a stale formula reaches
+    /// reads.
+    cached: Cached,
     /// Whether it is an array formula of one cell that the file marks as dynamic: a result of
     /// several items spills over the cells next to it.
     dynamic: bool,
@@ -194,6 +217,7 @@ impl Graph {
                 extent,
                 stale: cell.stale,
                 volatile,
+                cached: cached_kind(view, pos, extent),
                 dynamic: extent
                     .is_some_and(|(first, last)| first == last && dynamic.contains(&pos)),
                 precedents: (start, self.areas.len()),
@@ -259,8 +283,10 @@ impl Graph {
         reads
     }
 
-    /// The formulas that are due: the stale ones and those that read them, directly or not. A
-    /// group of formulas that read each other is due when any of them is.
+    /// The formulas that are due: the stale ones, the volatile ones and those that read them or a
+    /// loop of formulas, directly or not, and the formulas that cache a text and read a stale one,
+    /// directly or not. The last rule is fitted to what private books show of the oracle, not to a
+    /// mechanism of it. A group of formulas that read each other is due when any of them is.
     fn due(&self) -> Vec<bool> {
         struct Visit {
             id: usize,
@@ -274,6 +300,7 @@ impl Graph {
         let mut done = vec![false; count];
         let mut due = vec![false; count];
         let mut dirty = vec![false; count];
+        let mut reach = vec![false; count];
         let mut counter = 0;
         let mut open: Vec<usize> = Vec::new();
         for start in 0..count {
@@ -320,18 +347,31 @@ impl Graph {
                     .rposition(|member| *member == finished.id)
                     .unwrap_or(0);
                 let group: Vec<usize> = open.split_off(first);
+                let member_reads: Vec<Vec<usize>> =
+                    group.iter().map(|member| self.reads(*member)).collect();
                 // The formulas that read each other reach their readers like the volatile ones.
                 let is_dirty = group.len() > 1
-                    || group.iter().any(|member| {
+                    || group.iter().zip(&member_reads).any(|(member, reads)| {
                         self.entries[*member].volatile
-                            || self.reads(*member).iter().any(|read| {
+                            || reads.iter().any(|read| {
                                 read == member || (!group.contains(read) && dirty[*read])
                             })
                     });
-                let is_due = is_dirty || group.iter().any(|member| self.entries[*member].stale);
+                let reached = member_reads.iter().any(|reads| {
+                    reads
+                        .iter()
+                        .any(|read| !group.contains(read) && reach[*read])
+                });
+                let is_stale = group.iter().any(|member| self.entries[*member].stale);
+                let text_reached = reached
+                    && group
+                        .iter()
+                        .any(|member| self.entries[*member].cached == Cached::Text);
+                let is_due = is_dirty || is_stale || text_reached;
                 for member in group {
                     done[member] = true;
                     dirty[member] = is_dirty;
+                    reach[member] = is_stale || reached;
                     due[member] = is_due;
                 }
             }
@@ -604,9 +644,9 @@ impl Resolution<'_> {
                     col: entry.pos.col.saturating_add(column),
                 };
                 pos != entry.pos
-                    && view.get(pos).is_some_and(|cell| {
-                        cell.formula.is_some() || cell.value != sheetrs_core::ValueRef::Empty
-                    })
+                    && view
+                        .get(pos)
+                        .is_some_and(|cell| cell.formula.is_some() || cell.value != ValueRef::Empty)
             })
         })
     }
