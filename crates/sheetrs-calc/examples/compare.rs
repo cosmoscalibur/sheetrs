@@ -202,16 +202,15 @@ struct Tally {
     shapes: BTreeMap<String, usize>,
 }
 
-/// The relative difference under which two numbers are counted as equal, and tallied apart: the
-/// sums of the oracle are not reproduced to the last place (see `docs/specs/formulas/values.md`).
-const NUMBER_TOLERANCE: f64 = 1e-15;
-
-/// Whether `ours` is a number that differs from the oracle's by no more than `NUMBER_TOLERANCE`.
+/// Whether `ours` is a number that is the oracle's or its neighbour among the doubles, one unit of
+/// the last place: the tolerance of the project, tallied apart because the sums of the oracle are
+/// not reproduced to the last place (see `docs/specs/formulas/values.md`).
 fn within_tolerance(ours: Option<&Value>, kind: &str, value: &str) -> bool {
     match (ours, kind) {
-        (Some(Value::Number(n)), "n") => value
-            .parse::<f64>()
-            .is_ok_and(|expected| (n - expected).abs() <= expected.abs() * NUMBER_TOLERANCE),
+        (Some(Value::Number(n)), "n") => value.parse::<f64>().is_ok_and(|expected| {
+            n.is_sign_negative() == expected.is_sign_negative()
+                && n.to_bits().abs_diff(expected.to_bits()) <= 1
+        }),
         _ => false,
     }
 }

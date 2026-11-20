@@ -1,0 +1,681 @@
+//! The financial functions of the catalog: annuities, depreciation and cash flows.
+
+use sheetrs_core::{ErrorKind, Value, ValueRef};
+
+use super::{Args, Item, Operand, Run, Sum, count_as_float, each_cell, error, finite, number};
+use crate::eval::{ordered_values, same};
+
+/// The number of arguments and the calculation of the function called `name`, when it is one of
+/// these financial functions.
+pub(super) fn find(name: &str) -> Option<(usize, usize, Run)> {
+    Some(match name {
+        "PMT" => (3, 5, |a| annuity(a, Quantity::Payment)),
+        "FV" => (3, 5, |a| annuity(a, Quantity::FutureValue)),
+        "PV" => (3, 5, |a| annuity(a, Quantity::PresentValue)),
+        "NPER" => (3, 5, periods),
+        "RATE" => (3, 6, rate),
+        "IPMT" => (4, 6, |a| split_payment(a, true)),
+        "PPMT" => (4, 6, |a| split_payment(a, false)),
+        "ISPMT" => (4, 4, simple_interest),
+        "SLN" => (3, 3, straight_line),
+        "SYD" => (4, 4, sum_of_years),
+        "DDB" => (4, 5, declining_balance),
+        "DB" => (4, 5, fixed_declining_balance),
+        "IRR" => (1, 2, internal_rate),
+        "MIRR" => (3, 3, modified_rate),
+        "XNPV" => (3, 3, |a| dated_flows(a, false)),
+        "XIRR" => (2, 3, |a| dated_flows(a, true)),
+        "CUMIPMT" | "CUMIPMT_ADD" => (6, 6, |a| cumulative(a, true)),
+        "CUMPRINC" | "CUMPRINC_ADD" => (6, 6, |a| cumulative(a, false)),
+        "NPV" => (2, super::MANY, net_present_value),
+        "EFFECT" | "EFFECT_ADD" => (2, 2, |a| effect(a, true)),
+        "NOMINAL" | "NOMINAL_ADD" => (2, 2, |a| effect(a, false)),
+        "PDURATION" => (3, 3, |a| duration(a, true)),
+        "RRI" => (3, 3, |a| duration(a, false)),
+        "FVSCHEDULE" => (2, 2, schedule),
+        "DOLLARDE" => (2, 2, |a| dollar(a, true)),
+        "DOLLARFR" => (2, 2, |a| dollar(a, false)),
+        _ => return None,
+    })
+}
+
+/// Whether a wrong number of arguments of the function called `name` is reported as `Err:504`.
+pub(super) fn analysis(name: &str) -> bool {
+    matches!(name, "EFFECT_ADD" | "NOMINAL_ADD")
+}
+
+fn invalid_argument() -> ErrorKind {
+    ErrorKind::Other(super::INVALID_ARGUMENT.into())
+}
+
+/// The number at `at`, or `default` when the argument is not there.
+fn optional(args: &mut Args<'_, '_>, at: usize, default: f64) -> Result<f64, ErrorKind> {
+    if at < args.len() && !args.missing[at] {
+        args.number(at)
+    } else {
+        Ok(default)
+    }
+}
+
+/// Whether the payments fall at the start of the periods.
+fn at_start(args: &mut Args<'_, '_>, at: usize) -> Result<f64, ErrorKind> {
+    optional(args, at, 0.0).map(|kind| if same(kind, 0.0) { 0.0 } else { 1.0 })
+}
+
+#[derive(Clone, Copy)]
+enum Quantity {
+    Payment,
+    FutureValue,
+    PresentValue,
+}
+
+fn annuity(args: &mut Args<'_, '_>, quantity: Quantity) -> Operand {
+    let values: Result<[f64; 5], ErrorKind> = (|| {
+        Ok([
+            args.number(0)?,
+            args.number(1)?,
+            args.number(2)?,
+            optional(args, 3, 0.0)?,
+            at_start(args, 4)?,
+        ])
+    })();
+    let [rate, periods, first, second, kind] = match values {
+        Ok(values) => values,
+        Err(failure) => return error(failure),
+    };
+    // The arguments are (rate, periods, payment, present value, type) for `FV` and `PV`, and
+    // (rate, periods, present value, future value, type) for `PMT`.
+    let result = match quantity {
+        Quantity::Payment => {
+            let (present, future) = (first, second);
+            payment(rate, periods, present, future, kind)
+        }
+        Quantity::FutureValue => {
+            let (pmt, present) = (first, second);
+            future_value(rate, periods, pmt, present, kind)
+        }
+        Quantity::PresentValue => {
+            let (pmt, future) = (first, second);
+            present_value(rate, periods, pmt, future, kind)
+        }
+    };
+    finite(result)
+}
+
+fn payment(rate: f64, periods: f64, present: f64, future: f64, kind: f64) -> f64 {
+    if rate == 0.0 {
+        -(present + future) / periods
+    } else {
+        let exponent = periods * rate.ln_1p();
+        -(future + present * exponent.exp()) * rate / ((1.0 + rate * kind) * exponent.exp_m1())
+    }
+}
+
+fn future_value(rate: f64, periods: f64, pmt: f64, present: f64, kind: f64) -> f64 {
+    if rate == 0.0 {
+        -(present + pmt * periods)
+    } else {
+        let growth = (1.0 + rate).powf(periods);
+        -(present * growth + pmt * (1.0 + rate * kind) * (growth - 1.0) / rate)
+    }
+}
+
+fn present_value(rate: f64, periods: f64, pmt: f64, future: f64, kind: f64) -> f64 {
+    if rate == 0.0 {
+        -(future + pmt * periods)
+    } else {
+        let growth = (1.0 + rate).powf(periods);
+        -(future + pmt * (1.0 + rate * kind) * (growth - 1.0) / rate) / growth
+    }
+}
+
+fn periods(args: &mut Args<'_, '_>) -> Operand {
+    let values: Result<[f64; 5], ErrorKind> = (|| {
+        Ok([
+            args.number(0)?,
+            args.number(1)?,
+            args.number(2)?,
+            optional(args, 3, 0.0)?,
+            at_start(args, 4)?,
+        ])
+    })();
+    let [rate, pmt, present, future, kind] = match values {
+        Ok(values) => values,
+        Err(failure) => return error(failure),
+    };
+    if rate == 0.0 {
+        return finite(-(present + future) / pmt);
+    }
+    let adjusted = pmt * (1.0 + rate * kind);
+    let result = ((adjusted - future * rate) / (present * rate + adjusted)).ln() / rate.ln_1p();
+    finite(result)
+}
+
+/// The rate at which the annuity has no balance, by Newton's method.
+fn rate(args: &mut Args<'_, '_>) -> Operand {
+    let values: Result<[f64; 6], ErrorKind> = (|| {
+        Ok([
+            args.number(0)?,
+            args.number(1)?,
+            args.number(2)?,
+            optional(args, 3, 0.0)?,
+            at_start(args, 4)?,
+            optional(args, 5, 0.1)?,
+        ])
+    })();
+    let [periods, pmt, present, future, kind, guess] = match values {
+        Ok(values) => values,
+        Err(failure) => return error(failure),
+    };
+    let balance = |r: f64| future - future_value(r, periods, pmt, present, kind);
+    let mut current = guess;
+    for _ in 0..200 {
+        let step = 1e-7;
+        let value = balance(current);
+        let slope = (balance(current + step) - value) / step;
+        if slope == 0.0 || !slope.is_finite() {
+            return error(ErrorKind::Num);
+        }
+        let next = current - value / slope;
+        if (next - current).abs() < 1e-14 {
+            return finite(next);
+        }
+        current = next;
+    }
+    error(ErrorKind::Num)
+}
+
+fn split_payment(args: &mut Args<'_, '_>, interest: bool) -> Operand {
+    let values: Result<[f64; 6], ErrorKind> = (|| {
+        Ok([
+            args.number(0)?,
+            args.number(1)?,
+            args.number(2)?,
+            args.number(3)?,
+            optional(args, 4, 0.0)?,
+            at_start(args, 5)?,
+        ])
+    })();
+    let [rate, period, periods, present, future, kind] = match values {
+        Ok(values) => values,
+        Err(failure) => return error(failure),
+    };
+    if period < 1.0 || period > periods {
+        return error(invalid_argument());
+    }
+    let pmt = payment(rate, periods, present, future, kind);
+    if same(rate, 0.0) {
+        let zero = if same(kind, 1.0) {
+            0.0
+        } else {
+            -(present * rate)
+        };
+        return number(if interest { zero } else { pmt - zero });
+    }
+    let due = same(kind, 1.0);
+    let interest_paid = if due && same(period, 1.0) {
+        0.0
+    } else if due {
+        let exponent = (period - 2.0) * rate.ln_1p();
+        let balance = -(present * exponent.exp() + pmt * (1.0 + rate) * exponent.exp_m1() / rate);
+        (balance - pmt) * rate
+    } else {
+        let exponent = (period - 1.0) * rate.ln_1p();
+        -(present * exponent.exp() + pmt * exponent.exp_m1() / rate) * rate
+    };
+    finite(if interest {
+        interest_paid
+    } else {
+        pmt - interest_paid
+    })
+}
+
+fn simple_interest(args: &mut Args<'_, '_>) -> Operand {
+    match (
+        args.number(0),
+        args.number(1),
+        args.number(2),
+        args.number(3),
+    ) {
+        (Ok(rate), Ok(period), Ok(periods), Ok(present)) => {
+            finite(present * rate * (period / periods - 1.0))
+        }
+        (Err(kind), ..) | (_, Err(kind), ..) | (_, _, Err(kind), _) | (.., Err(kind)) => {
+            error(kind)
+        }
+    }
+}
+
+fn straight_line(args: &mut Args<'_, '_>) -> Operand {
+    match (args.number(0), args.number(1), args.number(2)) {
+        (Ok(cost), Ok(salvage), Ok(life)) => {
+            if life == 0.0 {
+                error(ErrorKind::DivZero)
+            } else {
+                finite((cost - salvage) / life)
+            }
+        }
+        (Err(kind), ..) | (_, Err(kind), _) | (.., Err(kind)) => error(kind),
+    }
+}
+
+fn sum_of_years(args: &mut Args<'_, '_>) -> Operand {
+    match (
+        args.number(0),
+        args.number(1),
+        args.number(2),
+        args.number(3),
+    ) {
+        (Ok(cost), Ok(salvage), Ok(life), Ok(period)) => {
+            if life <= 0.0 {
+                return error(ErrorKind::Num);
+            }
+            finite((cost - salvage) * (life - period + 1.0) * 2.0 / (life * (life + 1.0)))
+        }
+        (Err(kind), ..) | (_, Err(kind), ..) | (_, _, Err(kind), _) | (.., Err(kind)) => {
+            error(kind)
+        }
+    }
+}
+
+fn net_present_value(args: &mut Args<'_, '_>) -> Operand {
+    let rate = match args.number(0) {
+        Ok(rate) => rate,
+        Err(kind) => return error(kind),
+    };
+    let mut flows: Vec<f64> = Vec::new();
+    let mut failure: Option<ErrorKind> = None;
+    for at in 1..args.len() {
+        let operand = args.operand(at);
+        let values: Vec<(Value, bool)> = match operand {
+            Operand::Scalar(value) => vec![(value, true)],
+            Operand::Area(area) => ordered_values(args.site, area, false)
+                .into_iter()
+                .map(|value| (value, false))
+                .collect(),
+            Operand::Areas(areas) => areas
+                .into_iter()
+                .flat_map(|area| ordered_values(args.site, area, false))
+                .map(|value| (value, false))
+                .collect(),
+            Operand::Array(array) => array
+                .values
+                .into_iter()
+                .map(|value| (value, false))
+                .collect(),
+        };
+        let from_array = matches!(args.operand(at), Operand::Array(_));
+        for (value, direct) in values {
+            match value {
+                Value::Number(n) => flows.push(n),
+                Value::Bool(flag) => flows.push(f64::from(u8::from(flag))),
+                Value::Error(kind) => {
+                    failure.get_or_insert(kind);
+                }
+                Value::Text(_) if direct => {
+                    failure.get_or_insert(ErrorKind::Other(super::TEXT_IN_PARAMETERS.into()));
+                }
+                Value::Text(_) if from_array => {
+                    failure.get_or_insert(invalid_argument());
+                }
+                _ => {}
+            }
+        }
+    }
+    if let Some(kind) = failure {
+        return error(kind);
+    }
+    let terms: Vec<f64> = flows
+        .iter()
+        .enumerate()
+        .map(|(index, flow)| flow / (1.0 + rate).powf(count_as_float(index + 1)))
+        .collect();
+    finite(Sum::of(&terms))
+}
+
+fn effect(args: &mut Args<'_, '_>, effective: bool) -> Operand {
+    match (args.number(0), args.number(1)) {
+        (Ok(rate), Ok(periods)) => {
+            let periods = periods.trunc();
+            if rate <= 0.0 || periods < 1.0 {
+                return error(invalid_argument());
+            }
+            finite(if effective {
+                (1.0 + rate / periods).powf(periods) - 1.0
+            } else {
+                ((1.0 + rate).powf(1.0 / periods) - 1.0) * periods
+            })
+        }
+        (Err(kind), _) | (_, Err(kind)) => error(kind),
+    }
+}
+
+/// `PDURATION` and `RRI`.
+fn duration(args: &mut Args<'_, '_>, periods: bool) -> Operand {
+    match (args.number(0), args.number(1), args.number(2)) {
+        (Ok(first), Ok(second), Ok(third)) => {
+            if periods {
+                let (rate, present, future) = (first, second, third);
+                if rate <= 0.0 || present <= 0.0 || future <= 0.0 {
+                    return error(invalid_argument());
+                }
+                finite((future / present).ln() / rate.ln_1p())
+            } else {
+                let (count, present, future) = (first, second, third);
+                if count <= 0.0 || present == 0.0 {
+                    return error(invalid_argument());
+                }
+                if (future / present) < 0.0 {
+                    return error(ErrorKind::Num);
+                }
+                finite((future / present).powf(1.0 / count) - 1.0)
+            }
+        }
+        (Err(kind), ..) | (_, Err(kind), _) | (.., Err(kind)) => error(kind),
+    }
+}
+
+fn schedule(args: &mut Args<'_, '_>) -> Operand {
+    let principal = match args.number(0) {
+        Ok(principal) => principal,
+        Err(kind) => return error(kind),
+    };
+    let mut rates: Vec<f64> = Vec::new();
+    let mut take = |item: Item<'_>| match item {
+        Item::Direct(Value::Number(n)) => rates.push(*n),
+        Item::Cell(ValueRef::Number(n)) => rates.push(n),
+        _ => {}
+    };
+    match args.operand(1) {
+        Operand::Scalar(value) => take(Item::Direct(&value)),
+        Operand::Area(area) => each_cell(args.site, area, &mut take),
+        Operand::Areas(areas) => {
+            for area in areas {
+                each_cell(args.site, area, &mut take);
+            }
+        }
+        Operand::Array(array) => {
+            for value in &array.values {
+                take(Item::Cell(super::as_ref(value)));
+            }
+        }
+    }
+    finite(
+        rates
+            .iter()
+            .fold(principal, |total, rate| total * (1.0 + rate)),
+    )
+}
+
+fn dollar(args: &mut Args<'_, '_>, decimal: bool) -> Operand {
+    match (args.number(0), args.number(1)) {
+        (Ok(price), Ok(fraction)) => {
+            let fraction = fraction.trunc();
+            if fraction < 1.0 {
+                return error(invalid_argument());
+            }
+            let whole_part = price.trunc();
+            let rest = price - whole_part;
+            let digits = fraction.log10().ceil();
+            let scale = 10_f64.powf(digits);
+            finite(if decimal {
+                whole_part + rest * scale / fraction
+            } else {
+                whole_part + rest * fraction / scale
+            })
+        }
+        (Err(kind), _) | (_, Err(kind)) => error(kind),
+    }
+}
+
+/// The cash flows of the argument at `at`: the numbers of a range or an array.
+fn flows_of(args: &mut Args<'_, '_>, at: usize) -> Result<Vec<f64>, ErrorKind> {
+    let values: Vec<Value> = match args.operand(at) {
+        Operand::Scalar(Value::Error(kind)) => return Err(kind),
+        Operand::Scalar(value) => vec![value],
+        Operand::Area(area) => ordered_values(args.site, area, false),
+        Operand::Areas(areas) => areas
+            .into_iter()
+            .flat_map(|area| ordered_values(args.site, area, false))
+            .collect(),
+        Operand::Array(array) => array.values,
+    };
+    let mut flows = Vec::new();
+    for value in values {
+        match value {
+            Value::Number(n) => flows.push(n),
+            Value::Bool(flag) => flows.push(f64::from(u8::from(flag))),
+            Value::Error(kind) => return Err(kind),
+            _ => {}
+        }
+    }
+    Ok(flows)
+}
+
+fn declining_balance(args: &mut Args<'_, '_>) -> Operand {
+    let values: Result<[f64; 5], ErrorKind> = (|| {
+        Ok([
+            args.number(0)?,
+            args.number(1)?,
+            args.number(2)?,
+            args.number(3)?,
+            optional(args, 4, 2.0)?,
+        ])
+    })();
+    let [cost, salvage, life, period, factor] = match values {
+        Ok(values) => values,
+        Err(failure) => return error(failure),
+    };
+    if cost < 0.0
+        || salvage < 0.0
+        || salvage > cost
+        || life <= 0.0
+        || period <= 0.0
+        || period > life
+        || factor <= 0.0
+    {
+        return error(invalid_argument());
+    }
+    // The depreciation up to a period is that of the rate, with the salvage as its limit.
+    let rate = (factor / life).min(1.0);
+    let total = |until: f64| (cost * (1.0 - (1.0 - rate).powf(until))).min(cost - salvage);
+    finite(total(period) - total(period - 1.0).max(0.0))
+}
+
+fn fixed_declining_balance(args: &mut Args<'_, '_>) -> Operand {
+    let values: Result<[f64; 5], ErrorKind> = (|| {
+        Ok([
+            args.number(0)?,
+            args.number(1)?,
+            args.number(2)?,
+            args.number(3)?,
+            optional(args, 4, 12.0)?,
+        ])
+    })();
+    let [cost, salvage, life, period, month] = match values {
+        Ok(values) => values,
+        Err(failure) => return error(failure),
+    };
+    let (life, period, month) = (life.trunc(), period.trunc(), month.trunc());
+    if cost < 0.0 || salvage < 0.0 || life <= 0.0 || period <= 0.0 || !(1.0..=12.0).contains(&month)
+    {
+        return error(invalid_argument());
+    }
+    let rate = ((1.0 - (salvage / cost).powf(1.0 / life)) * 1000.0).round() / 1000.0;
+    let mut book = cost;
+    let mut paid = 0.0;
+    let mut step = 1.0;
+    while step <= period.min(life + 1.0) {
+        paid = if same(step, 1.0) {
+            book * rate * month / 12.0
+        } else if same(step, life + 1.0) {
+            book * rate * (12.0 - month) / 12.0
+        } else {
+            book * rate
+        };
+        book -= paid;
+        step += 1.0;
+    }
+    if period > life + 1.0 {
+        paid = 0.0;
+    }
+    finite(paid)
+}
+
+fn net_value(rate: f64, flows: &[f64]) -> (f64, f64) {
+    let mut value = 0.0;
+    let mut slope = 0.0;
+    for (index, flow) in flows.iter().enumerate() {
+        let exponent = count_as_float(index);
+        value += flow / (1.0 + rate).powf(exponent);
+        slope -= exponent * flow / (1.0 + rate).powf(exponent + 1.0);
+    }
+    (value, slope)
+}
+
+fn internal_rate(args: &mut Args<'_, '_>) -> Operand {
+    let flows = match flows_of(args, 0) {
+        Ok(flows) => flows,
+        Err(kind) => return error(kind),
+    };
+    let guess = match optional(args, 1, 0.1) {
+        Ok(guess) => guess,
+        Err(kind) => return error(kind),
+    };
+    let (positive, negative) = (
+        flows.iter().any(|f| *f > 0.0),
+        flows.iter().any(|f| *f < 0.0),
+    );
+    if !positive || !negative {
+        return error(ErrorKind::Other("Err:523".into()));
+    }
+    let mut rate = guess;
+    for _ in 0..50 {
+        let (value, slope) = net_value(rate, &flows);
+        let next = rate - value / slope;
+        if !next.is_finite() {
+            break;
+        }
+        if (next - rate).abs() < 1e-12 {
+            return finite(next);
+        }
+        rate = next;
+    }
+    error(ErrorKind::Other("Err:523".into()))
+}
+
+fn modified_rate(args: &mut Args<'_, '_>) -> Operand {
+    let flows = match flows_of(args, 0) {
+        Ok(flows) => flows,
+        Err(kind) => return error(kind),
+    };
+    match (args.number(1), args.number(2)) {
+        (Ok(finance), Ok(reinvest)) => {
+            let count = count_as_float(flows.len());
+            let (mut positive, mut negative) = (0.0, 0.0);
+            for (index, flow) in flows.iter().enumerate() {
+                let exponent = count_as_float(index);
+                if *flow > 0.0 {
+                    positive += flow * (1.0 + reinvest).powf(count - 1.0 - exponent);
+                } else {
+                    negative += flow / (1.0 + finance).powf(exponent);
+                }
+            }
+            if positive == 0.0 || negative == 0.0 {
+                return error(invalid_argument());
+            }
+            finite((-positive / negative).powf(1.0 / (count - 1.0)) - 1.0)
+        }
+        (Err(kind), _) | (_, Err(kind)) => error(kind),
+    }
+}
+
+fn dated_flows(args: &mut Args<'_, '_>, solve: bool) -> Operand {
+    let (rate_at, flows_at, dates_at) = if solve { (2, 0, 1) } else { (0, 1, 2) };
+    let flows = flows_of(args, flows_at);
+    let dates = flows_of(args, dates_at);
+    let rate = if solve {
+        optional(args, rate_at, 0.1)
+    } else {
+        args.number(rate_at)
+    };
+    let (flows, dates, mut rate) = match (flows, dates, rate) {
+        (Ok(flows), Ok(dates), Ok(rate)) => (flows, dates, rate),
+        (Err(kind), ..) | (_, Err(kind), _) | (.., Err(kind)) => return error(kind),
+    };
+    if flows.len() != dates.len() || flows.is_empty() || dates.iter().any(|d| *d < dates[0]) {
+        return error(invalid_argument());
+    }
+    let value = |rate: f64| -> f64 {
+        flows
+            .iter()
+            .zip(&dates)
+            .map(|(flow, date)| flow / (1.0 + rate).powf((date - dates[0]) / 365.0))
+            .sum()
+    };
+    if !solve {
+        return finite(value(rate));
+    }
+    if !flows.iter().any(|f| *f > 0.0) || !flows.iter().any(|f| *f < 0.0) {
+        return error(invalid_argument());
+    }
+    for _ in 0..100 {
+        let step = 1e-8;
+        let slope = (value(rate + step) - value(rate)) / step;
+        let next = rate - value(rate) / slope;
+        if !next.is_finite() {
+            break;
+        }
+        if (next - rate).abs() < 1e-12 {
+            return finite(next);
+        }
+        rate = next;
+    }
+    error(ErrorKind::Other("Err:523".into()))
+}
+
+fn cumulative(args: &mut Args<'_, '_>, interest: bool) -> Operand {
+    let values: Result<[f64; 6], ErrorKind> = (|| {
+        Ok([
+            args.number(0)?,
+            args.number(1)?,
+            args.number(2)?,
+            args.number(3)?,
+            args.number(4)?,
+            args.number(5)?,
+        ])
+    })();
+    let [rate, periods, present, first, last, kind] = match values {
+        Ok(values) => values,
+        Err(failure) => return error(failure),
+    };
+    let (periods, first, last) = (periods.trunc(), first.trunc(), last.trunc());
+    if rate <= 0.0
+        || periods < 1.0
+        || present <= 0.0
+        || first < 1.0
+        || last < first
+        || last > periods
+        || !(same(kind, 0.0) || same(kind, 1.0))
+    {
+        return error(invalid_argument());
+    }
+    let pmt = payment(rate, periods, present, 0.0, kind);
+    let mut total = 0.0;
+    let mut period = first;
+    while period <= last {
+        let paid = if same(kind, 1.0) && same(period, 1.0) {
+            0.0
+        } else {
+            let before = if same(kind, 1.0) {
+                period - 2.0
+            } else {
+                period - 1.0
+            };
+            future_value(rate, before, pmt, present, kind) * rate
+        };
+        total += if interest { paid } else { pmt - paid };
+        period += 1.0;
+    }
+    finite(total)
+}

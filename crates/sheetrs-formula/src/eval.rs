@@ -563,7 +563,14 @@ pub(crate) fn number_of(value: &Value) -> Result<f64, ErrorKind> {
 
 /// The number a text stands for: a decimal number with an optional sign, fraction and exponent
 /// and, without an exponent, a percent sign; or `TRUE` or `FALSE`.
+/// The number a text writes: a decimal number with a sign, an exponent or a percent sign,
+/// `TRUE` or `FALSE`, or a date or a time (see `crate::datetext`).
 pub(crate) fn text_number(text: &str) -> Option<f64> {
+    plain_text_number(text).or_else(|| crate::datetext::parse(text))
+}
+
+/// The number a text writes as a number.
+fn plain_text_number(text: &str) -> Option<f64> {
     let text = text.trim();
     if text.eq_ignore_ascii_case("true") {
         return Some(1.0);
@@ -724,6 +731,7 @@ impl Compiled {
     /// The value of the expression in a single cell of `site`.
     #[must_use]
     pub fn evaluate(&self, site: &Site<'_>) -> Value {
+        crate::datetext::use_system(site.workbook.date_system());
         let site = &Site {
             sheet: self.sheet,
             ..*site
@@ -738,6 +746,7 @@ impl Compiled {
     /// that gives one is empty for the formulas that read it.
     #[must_use]
     pub fn evaluate_unfilled(&self, site: &Site<'_>) -> Value {
+        crate::datetext::use_system(site.workbook.date_system());
         let site = &Site {
             sheet: self.sheet,
             ..*site
@@ -750,6 +759,7 @@ impl Compiled {
     /// of one.
     #[must_use]
     pub fn evaluate_array(&self, site: &Site<'_>) -> Array {
+        crate::datetext::use_system(site.workbook.date_system());
         let site = &Site {
             sheet: self.sheet,
             ..*site
@@ -823,30 +833,7 @@ fn node(expression: &Expr, sheets: &[&str], sheet: usize) -> Node {
             Box::new(move |site, frame| name(&text, site, frame))
         }
         Kind::Group(inner, _) => node(inner, sheets, sheet),
-        Kind::Array(rows, _) => {
-            let rows: Vec<Vec<Node>> = rows
-                .iter()
-                .map(|row| {
-                    row.iter()
-                        .map(|(item, _)| node(item, sheets, sheet))
-                        .collect()
-                })
-                .collect();
-            Box::new(move |site, frame| {
-                assemble(
-                    rows.iter()
-                        .map(|row| {
-                            row.iter()
-                                .map(|item| {
-                                    let operand = item(site, frame);
-                                    site.scalar(operand)
-                                })
-                                .collect()
-                        })
-                        .collect(),
-                )
-            })
-        }
+        Kind::Array(rows, _) => array_node(rows, sheets, sheet),
         Kind::Unary(unary, inner) => {
             let (unary, inner) = (*unary, node(inner, sheets, sheet));
             Box::new(move |site, frame| {
@@ -975,5 +962,38 @@ fn let_node(arguments: &[crate::ast::Argument], sheets: &[&str], sheet: usize) -
         let result = body(site, frame);
         frame.bindings.truncate(outer);
         result
+    })
+}
+
+/// The node of an inline array. An error written inside it makes the array `Err:539`.
+fn array_node(rows: &[Vec<(Expr, String)>], sheets: &[&str], sheet: usize) -> Node {
+    if rows
+        .iter()
+        .flatten()
+        .any(|(item, _)| matches!(item.kind, Kind::Error(_)))
+    {
+        return constant(error(ErrorKind::Other("Err:539".into())));
+    }
+    let rows: Vec<Vec<Node>> = rows
+        .iter()
+        .map(|row| {
+            row.iter()
+                .map(|(item, _)| node(item, sheets, sheet))
+                .collect()
+        })
+        .collect();
+    Box::new(move |site, frame| {
+        assemble(
+            rows.iter()
+                .map(|row| {
+                    row.iter()
+                        .map(|item| {
+                            let operand = item(site, frame);
+                            site.scalar(operand)
+                        })
+                        .collect()
+                })
+                .collect(),
+        )
     })
 }

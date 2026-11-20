@@ -1,8 +1,10 @@
 //! Parser, tree and printer of spreadsheet formulas.
 
+mod adjust;
 pub mod ast;
 pub mod catalog;
 mod dates;
+mod datetext;
 mod deps;
 mod eval;
 mod format;
@@ -10,14 +12,14 @@ mod functions;
 mod numbers;
 mod parse;
 mod print;
-use print::print_native;
 mod resolve;
 mod shift;
 
+pub use adjust::{Axis, Deletion, delete_span, span as span_after_deletion};
 pub use deps::{Defined, precedents, reads};
 pub use eval::{Array, Compiled, Resolver, Site, compile, evaluate};
 pub use parse::{Context, Error, parse, parse_at};
-pub use print::{Dialect, print, print_at, sheet_name};
+pub use print::{Dialect, print, print_at, print_native, sheet_name};
 pub use resolve::{Resolved, find_name, resolve};
 pub use shift::shift;
 

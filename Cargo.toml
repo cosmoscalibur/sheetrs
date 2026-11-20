@@ -19,6 +19,7 @@ sheetrs-testkit = { path = "crates/sheetrs-testkit" }
 dhat = "0.3"
 proptest = "1"
 quick-xml = "0.42"
+regex = { version = "1", default-features = false, features = ["std", "unicode"] }
 rustc-hash = "2"
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 serde = { version = "1", features = ["derive"] }

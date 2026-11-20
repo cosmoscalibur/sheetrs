@@ -1,0 +1,538 @@
+//! The complex-number functions of the catalog: numbers written as text, such as `3+4i`.
+
+use sheetrs_core::{ErrorKind, Value, ValueRef};
+
+use super::{Args, Item, Operand, Run, error, number, string};
+
+/// The number of arguments and the calculation of the function called `name`, when it is one of
+/// these complex-number functions.
+pub(super) fn find(name: &str) -> Option<(usize, usize, Run)> {
+    Some(match name {
+        "COMPLEX" => (2, 3, construct),
+        "IMREAL" => (1, 1, |a| part(a, false)),
+        "IMAGINARY" => (1, 1, |a| part(a, true)),
+        "IMABS" => (1, 1, |a| measure(a, |z| Ok(z.re.hypot(z.im)))),
+        "IMARGUMENT" => (1, 1, |a| measure(a, argument)),
+        "IMCONJUGATE" => (1, 1, |a| unary(a, |z| Ok(Complex { im: -z.im, ..z }))),
+        "IMSQRT" => (1, 1, |a| unary(a, |z| Ok(root(z)))),
+        "IMEXP" => (1, 1, |a| unary(a, |z| Ok(exponential(z)))),
+        "IMLN" => (1, 1, |a| unary(a, logarithm)),
+        "IMLOG10" => (1, 1, |a| {
+            unary(a, |z| Ok(scaled(logarithm(z)?, std::f64::consts::LN_10)))
+        }),
+        "IMLOG2" => (1, 1, |a| {
+            unary(a, |z| Ok(scaled(logarithm(z)?, std::f64::consts::LN_2)))
+        }),
+        "IMSIN" => (1, 1, |a| unary(a, |z| Ok(sine(z)))),
+        "IMCOS" => (1, 1, |a| unary(a, |z| Ok(cosine(z)))),
+        "IMTAN" => (1, 1, |a| unary(a, tangent)),
+        "IMCOT" => (1, 1, |a| unary(a, cotangent)),
+        "IMSEC" => (1, 1, |a| unary(a, |z| divide(ONE, cosine(z)))),
+        "IMCSC" => (1, 1, |a| unary(a, |z| divide(ONE, sine(z)))),
+        "IMSINH" => (1, 1, |a| unary(a, |z| Ok(hyperbolic_sine(z)))),
+        "IMCOSH" => (1, 1, |a| unary(a, |z| Ok(hyperbolic_cosine(z)))),
+        "IMSECH" => (1, 1, |a| unary(a, |z| divide(ONE, hyperbolic_cosine(z)))),
+        "IMCSCH" => (1, 1, |a| unary(a, |z| divide(ONE, hyperbolic_sine(z)))),
+        "IMDIV" => (2, 2, |a| binary(a, divide)),
+        "IMSUB" => (2, 2, |a| {
+            binary(a, |x, y| {
+                Ok(Complex {
+                    re: x.re - y.re,
+                    im: x.im - y.im,
+                    ..x
+                })
+            })
+        }),
+        "IMSUM" => (1, super::MANY, |a| fold(a, false)),
+        "IMPRODUCT" => (1, super::MANY, |a| fold(a, true)),
+        "IMPOWER" => (2, 2, power),
+        _ => return None,
+    })
+}
+
+/// Whether a wrong number of arguments of the function called `name` is reported as `Err:504`.
+pub(super) fn analysis(name: &str) -> bool {
+    find(name).is_some()
+}
+
+#[derive(Clone, Copy)]
+struct Complex {
+    re: f64,
+    im: f64,
+    /// `j` where the number was written with it.
+    suffix: char,
+}
+
+const ONE: Complex = Complex {
+    re: 1.0,
+    im: 0.0,
+    suffix: 'i',
+};
+
+fn invalid_argument() -> ErrorKind {
+    ErrorKind::Other(super::INVALID_ARGUMENT.into())
+}
+
+/// A real number that starts `text`: its length in bytes and its value.
+fn leading_number(text: &str) -> Option<(usize, f64)> {
+    let bytes = text.as_bytes();
+    let mut end = 0;
+    if matches!(bytes.first(), Some(b'+' | b'-')) {
+        end += 1;
+    }
+    let digits_from = end;
+    while bytes.get(end).is_some_and(u8::is_ascii_digit) {
+        end += 1;
+    }
+    if bytes.get(end) == Some(&b'.') {
+        end += 1;
+        while bytes.get(end).is_some_and(u8::is_ascii_digit) {
+            end += 1;
+        }
+    }
+    if end == digits_from || (end == digits_from + 1 && bytes[digits_from] == b'.') {
+        return None;
+    }
+    if matches!(bytes.get(end), Some(b'e' | b'E')) {
+        let mut at = end + 1;
+        if matches!(bytes.get(at), Some(b'+' | b'-')) {
+            at += 1;
+        }
+        let from = at;
+        while bytes.get(at).is_some_and(u8::is_ascii_digit) {
+            at += 1;
+        }
+        if at > from {
+            end = at;
+        }
+    }
+    text[..end].parse().ok().map(|value| (end, value))
+}
+
+/// The number a text writes: `a`, `bi`, `a+bi`, or `i` for a unit, with `i` or `j` as the suffix.
+fn parse(text: &str) -> Result<Complex, ErrorKind> {
+    let suffix_of = |rest: &str| match rest {
+        "i" => Some('i'),
+        "j" => Some('j'),
+        _ => None,
+    };
+    let imaginary = |text: &str| -> Option<(f64, char)> {
+        if let Some(suffix) = suffix_of(text) {
+            return Some((1.0, suffix));
+        }
+        if let Some(suffix) = text.strip_prefix(['+', '-']).and_then(suffix_of) {
+            return Some((if text.starts_with('-') { -1.0 } else { 1.0 }, suffix));
+        }
+        let (length, value) = leading_number(text)?;
+        suffix_of(&text[length..]).map(|suffix| (value, suffix))
+    };
+    let (length, first) = leading_number(text).unwrap_or((0, 0.0));
+    let rest = &text[length..];
+    let parsed = if length > 0 && rest.is_empty() {
+        Some(Complex {
+            re: first,
+            im: 0.0,
+            suffix: 'i',
+        })
+    } else if length > 0 && rest.starts_with(['+', '-']) {
+        imaginary(rest).map(|(im, suffix)| Complex {
+            re: first,
+            im,
+            suffix,
+        })
+    } else {
+        imaginary(text).map(|(im, suffix)| Complex {
+            re: 0.0,
+            im,
+            suffix,
+        })
+    };
+    parsed.ok_or_else(invalid_argument)
+}
+
+/// The number that argument `at` writes.
+fn argument_at(args: &mut Args<'_, '_>, at: usize) -> Result<Complex, ErrorKind> {
+    match args.scalar(at) {
+        Value::Number(n) => Ok(Complex {
+            re: n,
+            im: 0.0,
+            suffix: 'i',
+        }),
+        Value::Bool(flag) => Ok(Complex {
+            re: f64::from(u8::from(flag)),
+            im: 0.0,
+            suffix: 'i',
+        }),
+        Value::Text(text) => parse(&text),
+        Value::Empty | Value::EmptyResult => Err(invalid_argument()),
+        Value::Error(kind) => Err(kind),
+    }
+}
+
+/// A number with 15 significant digits, in scientific form beyond 1e15 and below 1e-5.
+fn general(value: f64) -> String {
+    if value == 0.0 {
+        return "0".to_owned();
+    }
+    let scientific = format!("{value:.14e}");
+    let (mantissa, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
+    let exponent: i32 = exponent.parse().unwrap_or(0);
+    let trim = |text: &str| -> String {
+        if text.contains('.') {
+            text.trim_end_matches('0').trim_end_matches('.').to_owned()
+        } else {
+            text.to_owned()
+        }
+    };
+    if (-4..15).contains(&exponent) {
+        let decimals = usize::try_from(14 - exponent).unwrap_or(0);
+        trim(&format!("{value:.decimals$}"))
+    } else {
+        let sign = if exponent < 0 { '-' } else { '+' };
+        format!("{}e{sign}{:02}", trim(mantissa), exponent.abs())
+    }
+}
+
+/// The text of a number: the real part, and the imaginary one with the suffix.
+fn write(z: Complex) -> Result<String, ErrorKind> {
+    if !z.re.is_finite() || !z.im.is_finite() {
+        return Err(ErrorKind::Num);
+    }
+    let (re, im) = (general(z.re), general(z.im));
+    let imaginary = match im.as_str() {
+        "1" => z.suffix.to_string(),
+        "-1" => format!("-{}", z.suffix),
+        _ => format!("{im}{}", z.suffix),
+    };
+    Ok(if im == "0" {
+        re
+    } else if re == "0" {
+        imaginary
+    } else if im.starts_with('-') {
+        format!("{re}{imaginary}")
+    } else {
+        format!("{re}+{imaginary}")
+    })
+}
+
+fn unary(args: &mut Args<'_, '_>, calculate: fn(Complex) -> Result<Complex, ErrorKind>) -> Operand {
+    let result = argument_at(args, 0).and_then(|z| {
+        calculate(z).map(|result| Complex {
+            suffix: z.suffix,
+            ..result
+        })
+    });
+    match result.and_then(write) {
+        Ok(text) => string(text),
+        Err(kind) => error(kind),
+    }
+}
+
+fn measure(args: &mut Args<'_, '_>, calculate: fn(Complex) -> Result<f64, ErrorKind>) -> Operand {
+    match argument_at(args, 0).and_then(calculate) {
+        Ok(value) => number(value),
+        Err(kind) => error(kind),
+    }
+}
+
+fn part(args: &mut Args<'_, '_>, imaginary: bool) -> Operand {
+    match argument_at(args, 0) {
+        Ok(z) => number(if imaginary { z.im } else { z.re }),
+        Err(kind) => error(kind),
+    }
+}
+
+fn binary(
+    args: &mut Args<'_, '_>,
+    calculate: fn(Complex, Complex) -> Result<Complex, ErrorKind>,
+) -> Operand {
+    match (argument_at(args, 0), argument_at(args, 1)) {
+        (Ok(x), Ok(y)) => {
+            let suffix = if x.suffix == 'j' || y.suffix == 'j' && x.im == 0.0 {
+                'j'
+            } else {
+                'i'
+            };
+            match calculate(x, y)
+                .map(|z| Complex { suffix, ..z })
+                .and_then(write)
+            {
+                Ok(text) => string(text),
+                Err(kind) => error(kind),
+            }
+        }
+        (Err(kind), _) | (_, Err(kind)) => error(kind),
+    }
+}
+
+fn argument(z: Complex) -> Result<f64, ErrorKind> {
+    if z.re == 0.0 && z.im == 0.0 {
+        Err(invalid_argument())
+    } else {
+        Ok(z.im.atan2(z.re))
+    }
+}
+
+fn root(z: Complex) -> Complex {
+    let modulus = z.re.hypot(z.im);
+    if z.re >= 0.0 {
+        let re = f64::midpoint(modulus, z.re).sqrt();
+        let im = if re == 0.0 { 0.0 } else { z.im / (2.0 * re) };
+        Complex { re, im, ..z }
+    } else {
+        let magnitude = ((modulus - z.re) / 2.0).sqrt();
+        let im = if z.im < 0.0 { -magnitude } else { magnitude };
+        Complex {
+            re: z.im.abs() / (2.0 * magnitude),
+            im,
+            ..z
+        }
+    }
+}
+
+fn exponential(z: Complex) -> Complex {
+    let scale = z.re.exp();
+    Complex {
+        re: scale * z.im.cos(),
+        im: scale * z.im.sin(),
+        ..z
+    }
+}
+
+fn logarithm(z: Complex) -> Result<Complex, ErrorKind> {
+    if z.re == 0.0 && z.im == 0.0 {
+        return Err(invalid_argument());
+    }
+    Ok(Complex {
+        re: z.re.hypot(z.im).ln(),
+        im: z.im.atan2(z.re),
+        ..z
+    })
+}
+
+fn scaled(z: Complex, divisor: f64) -> Complex {
+    Complex {
+        re: z.re / divisor,
+        im: z.im / divisor,
+        ..z
+    }
+}
+
+fn sine(z: Complex) -> Complex {
+    Complex {
+        re: z.re.sin() * z.im.cosh(),
+        im: z.re.cos() * z.im.sinh(),
+        ..z
+    }
+}
+
+fn cosine(z: Complex) -> Complex {
+    Complex {
+        re: z.re.cos() * z.im.cosh(),
+        im: -(z.re.sin() * z.im.sinh()),
+        ..z
+    }
+}
+
+fn tangent(z: Complex) -> Result<Complex, ErrorKind> {
+    if z.im == 0.0 {
+        return Ok(Complex {
+            re: z.re.tan(),
+            ..z
+        });
+    }
+    let (a, b) = (2.0 * z.re, 2.0 * z.im);
+    let denominator = 2.0 * (z.re.cos().powi(2) + z.im.sinh().powi(2));
+    if denominator == 0.0 {
+        return Err(invalid_argument());
+    }
+    Ok(Complex {
+        re: a.sin() / denominator,
+        im: b.sinh() / denominator,
+        ..z
+    })
+}
+
+fn cotangent(z: Complex) -> Result<Complex, ErrorKind> {
+    if z.im == 0.0 {
+        return if z.re.sin() == 0.0 {
+            Err(invalid_argument())
+        } else {
+            Ok(Complex {
+                re: z.re.cos() / z.re.sin(),
+                ..z
+            })
+        };
+    }
+    let (a, b) = (2.0 * z.re, 2.0 * z.im);
+    let denominator = 2.0 * (z.im.sinh().powi(2) + z.re.sin().powi(2));
+    if denominator == 0.0 {
+        return Err(invalid_argument());
+    }
+    Ok(Complex {
+        re: a.sin() / denominator,
+        im: -b.sinh() / denominator,
+        ..z
+    })
+}
+
+fn hyperbolic_sine(z: Complex) -> Complex {
+    Complex {
+        re: z.re.sinh() * z.im.cos(),
+        im: z.re.cosh() * z.im.sin(),
+        ..z
+    }
+}
+
+fn hyperbolic_cosine(z: Complex) -> Complex {
+    Complex {
+        re: z.re.cosh() * z.im.cos(),
+        im: z.re.sinh() * z.im.sin(),
+        ..z
+    }
+}
+
+fn divide(x: Complex, y: Complex) -> Result<Complex, ErrorKind> {
+    let denominator = y.re * y.re + y.im * y.im;
+    if denominator == 0.0 {
+        return Err(invalid_argument());
+    }
+    Ok(Complex {
+        re: (x.re * y.re + x.im * y.im) / denominator,
+        im: (x.im * y.re - x.re * y.im) / denominator,
+        ..x
+    })
+}
+
+fn multiply(x: Complex, y: Complex) -> Complex {
+    Complex {
+        re: x.re * y.re - x.im * y.im,
+        im: x.re * y.im + x.im * y.re,
+        ..x
+    }
+}
+
+/// `IMSUM` and `IMPRODUCT` over every value of the arguments; an empty text is left out.
+fn fold(args: &mut Args<'_, '_>, product: bool) -> Operand {
+    let mut total = if product {
+        ONE
+    } else {
+        Complex {
+            re: 0.0,
+            im: 0.0,
+            suffix: 'i',
+        }
+    };
+    let mut suffix: Option<char> = None;
+    let mut failure: Option<ErrorKind> = None;
+    args.walk(|item| {
+        let value: Result<Option<Complex>, ErrorKind> = match item {
+            Item::Direct(Value::Number(n)) => Ok(Some(Complex {
+                re: *n,
+                im: 0.0,
+                suffix: 'i',
+            })),
+            Item::Cell(ValueRef::Number(n)) => Ok(Some(Complex {
+                re: n,
+                im: 0.0,
+                suffix: 'i',
+            })),
+            Item::Direct(Value::Bool(flag)) => Ok(Some(Complex {
+                re: f64::from(u8::from(*flag)),
+                im: 0.0,
+                suffix: 'i',
+            })),
+            Item::Cell(ValueRef::Bool(flag)) => Ok(Some(Complex {
+                re: f64::from(u8::from(flag)),
+                im: 0.0,
+                suffix: 'i',
+            })),
+            Item::Direct(Value::Text(text)) => {
+                if text.is_empty() {
+                    Ok(None)
+                } else {
+                    parse(text).map(Some)
+                }
+            }
+            Item::Cell(ValueRef::Text(text)) => {
+                if text.is_empty() {
+                    Ok(None)
+                } else {
+                    parse(text).map(Some)
+                }
+            }
+            Item::Direct(Value::Error(kind)) => Err(kind.clone()),
+            Item::Cell(ValueRef::Error(kind)) => Err(kind),
+            Item::Direct(_) | Item::Cell(ValueRef::Empty) => Ok(None),
+        };
+        match value {
+            Ok(Some(z)) => {
+                if z.im != 0.0 || z.suffix == 'j' {
+                    suffix.get_or_insert(z.suffix);
+                }
+                total = if product {
+                    multiply(total, z)
+                } else {
+                    Complex {
+                        re: total.re + z.re,
+                        im: total.im + z.im,
+                        ..total
+                    }
+                };
+            }
+            Ok(None) => {}
+            Err(kind) => {
+                failure.get_or_insert(kind);
+            }
+        }
+    });
+    if let Some(kind) = failure {
+        return error(kind);
+    }
+    total.suffix = suffix.unwrap_or('i');
+    write(total).map_or_else(error, string)
+}
+
+fn power(args: &mut Args<'_, '_>) -> Operand {
+    let z = match argument_at(args, 0) {
+        Ok(z) => z,
+        Err(kind) => return error(kind),
+    };
+    let exponent = match args.number(1) {
+        Ok(exponent) => exponent,
+        Err(kind) => return error(kind),
+    };
+    if z.re == 0.0 && z.im == 0.0 {
+        return if exponent > 0.0 {
+            string("0".to_owned())
+        } else {
+            error(invalid_argument())
+        };
+    }
+    let modulus = (exponent * z.re.hypot(z.im).ln()).exp();
+    let angle = z.im.atan2(z.re) * exponent;
+    let result = Complex {
+        re: modulus * angle.cos(),
+        im: modulus * angle.sin(),
+        ..z
+    };
+    write(result).map_or_else(error, string)
+}
+
+fn construct(args: &mut Args<'_, '_>) -> Operand {
+    let (re, im) = match (args.number(0), args.number(1)) {
+        (Ok(re), Ok(im)) => (re, im),
+        (Err(kind), _) | (_, Err(kind)) => return error(kind),
+    };
+    let suffix = if args.len() > 2 {
+        match args.scalar(2) {
+            Value::Text(text) if &*text == "i" || text.is_empty() => 'i',
+            Value::Text(text) if &*text == "j" => 'j',
+            Value::Error(kind) => return error(kind),
+            _ => return error(invalid_argument()),
+        }
+    } else {
+        'i'
+    };
+    write(Complex { re, im, suffix }).map_or_else(error, string)
+}

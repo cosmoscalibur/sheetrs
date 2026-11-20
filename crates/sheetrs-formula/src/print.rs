@@ -40,7 +40,7 @@ pub fn print_at(expression: &Expr, dialect: Dialect, base: Option<CellPos>) -> S
 /// Writes `expression` in the syntax that `LibreOffice` shows a formula in: `$Sheet.A1:B2` for a
 /// reference, `,` between arguments, `~` for a union and `!` for an intersection.
 #[must_use]
-pub(crate) fn print_native(expression: &Expr) -> String {
+pub fn print_native(expression: &Expr) -> String {
     let mut printer = Printer {
         base: None,
         dialect: Dialect::Ooxml,

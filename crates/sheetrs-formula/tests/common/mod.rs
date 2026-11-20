@@ -22,13 +22,15 @@ pub fn workbook(
     sheetrs_testkit::formulas::fixture(formulas, system, true)
 }
 
-/// What the oracle reports for a boolean is a number, so a boolean matches `n:0` and `n:1`.
+/// What the oracle reports for a boolean is a number, so a boolean matches `n:0` and `n:1`. A number
+/// is the observed one or its neighbour among the doubles, the tolerance of the project.
 pub fn same(value: &Value, observed: &str) -> bool {
     let number = |text: &str| text.parse::<f64>().ok();
     match (value, observed.split_once(':')) {
         (Value::Number(n), Some(("n", text))) => number(text).is_some_and(|o| {
-            n.partial_cmp(&o).is_some_and(std::cmp::Ordering::is_eq)
-                && n.is_sign_negative() == o.is_sign_negative()
+            n.is_sign_negative() == o.is_sign_negative()
+                && (n.to_bits().abs_diff(o.to_bits()) <= 1
+                    || n.partial_cmp(&o).is_some_and(std::cmp::Ordering::is_eq))
         }),
         (Value::Bool(flag), Some(("n", text))) => number(text) == Some(f64::from(u8::from(*flag))),
         (Value::Text(t), Some(("s", text))) => **t == text.replace("\\n", "\n"),

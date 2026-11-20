@@ -1,0 +1,413 @@
+//! The functions of the catalog that look a value up in a list.
+
+use std::cmp::Ordering;
+
+use sheetrs_core::{ErrorKind, Value};
+
+use super::matrix::{Matrix, matrix_at};
+use super::{Args, MANY, Operand, Run, error, wildcard_matches};
+use crate::eval::{Array, grid_of, stretch};
+use crate::resolve::Resolved;
+
+/// What a function of `broadcast` calculates for the items of its arguments.
+type Each<'a> = dyn Fn(&mut Args<'_, '_>, &[Value]) -> Result<Value, ErrorKind> + 'a;
+
+/// The grids of the arguments that are rectangles, one for each argument.
+type Grids = Vec<Option<crate::eval::Grid>>;
+
+/// The number of arguments and the calculation of the function called `name`, when it is one of
+/// these functions.
+pub(super) fn find(name: &str) -> Option<(usize, usize, Run)> {
+    Some(match name {
+        "XLOOKUP" => (3, 6, x_lookup),
+        "XMATCH" => (2, 4, x_match),
+        "LOOKUP" => (2, 3, lookup),
+        "CHOOSE" => (1, MANY, choose),
+        _ => return None,
+    })
+}
+
+/// Whether a wrong number of arguments of the function called `name` is reported as `Err:504`.
+pub(super) fn analysis(name: &str) -> bool {
+    matches!(name, "XLOOKUP" | "XMATCH")
+}
+
+fn bad() -> ErrorKind {
+    ErrorKind::Other(super::EXTRA_ARGUMENT_IN_PAIR.into())
+}
+
+/// The order of two values: numbers and booleans, then texts without regard to case, then errors
+/// and the empty cells.
+fn order(first: &Value, second: &Value) -> Ordering {
+    let class = |value: &Value| match value {
+        Value::Number(_) | Value::Bool(_) | Value::EmptyResult => 0,
+        Value::Text(_) => 1,
+        Value::Error(_) => 2,
+        Value::Empty => 3,
+    };
+    let number = |value: &Value| match value {
+        Value::Number(n) => *n,
+        Value::Bool(flag) => f64::from(u8::from(*flag)),
+        _ => 0.0,
+    };
+    class(first)
+        .cmp(&class(second))
+        .then_with(|| match (first, second) {
+            (Value::Text(a), Value::Text(b)) => a.to_lowercase().cmp(&b.to_lowercase()),
+            _ => number(first).total_cmp(&number(second)),
+        })
+}
+
+fn equal(first: &Value, second: &Value) -> bool {
+    order(first, second) == Ordering::Equal
+}
+
+/// Where `needle` is among `list`, from the start or the end, with the match mode `0` (exactly),
+/// `-1` (or the next smaller), `1` (or the next larger) or `2` (with wildcards).
+fn linear(needle: &Value, list: &[Value], mode: i32, backwards: bool) -> Option<usize> {
+    let positions: Vec<usize> = if backwards {
+        (0..list.len()).rev().collect()
+    } else {
+        (0..list.len()).collect()
+    };
+    let hit = |value: &Value| match (mode, needle, value) {
+        (2, Value::Text(pattern), Value::Text(text)) => wildcard_matches(pattern, text),
+        _ => equal(needle, value),
+    };
+    if let Some(at) = positions.iter().copied().find(|at| hit(&list[*at])) {
+        return Some(at);
+    }
+    let wanted = match mode {
+        -1 => Ordering::Less,
+        1 => Ordering::Greater,
+        _ => return None,
+    };
+    let mut best: Option<usize> = None;
+    for at in positions {
+        if std::mem::discriminant(&list[at]) != std::mem::discriminant(needle)
+            && !(matches!(list[at], Value::Number(_) | Value::Bool(_))
+                && matches!(needle, Value::Number(_) | Value::Bool(_)))
+        {
+            continue;
+        }
+        if order(&list[at], needle) != wanted {
+            continue;
+        }
+        let better = best.is_none_or(|current| {
+            let ordering = order(&list[at], &list[current]);
+            if wanted == Ordering::Less {
+                ordering == Ordering::Greater
+            } else {
+                ordering == Ordering::Less
+            }
+        });
+        if better {
+            best = Some(at);
+        }
+    }
+    best
+}
+
+/// The same by binary search, in a list that is ascending or descending.
+fn binary(needle: &Value, list: &[Value], ascending: bool, mode: i32) -> Option<usize> {
+    let (mut low, mut high) = (0_usize, list.len());
+    while low < high {
+        let middle = low + (high - low) / 2;
+        let ordering = order(&list[middle], needle);
+        let ordering = if ascending {
+            ordering
+        } else {
+            ordering.reverse()
+        };
+        match ordering {
+            Ordering::Equal => return Some(middle),
+            Ordering::Less => low = middle + 1,
+            Ordering::Greater => high = middle,
+        }
+    }
+    // `low` is the first item after the needle, and the one before it is the last before it.
+    match (mode, ascending) {
+        (-1, true) | (1, false) => low.checked_sub(1),
+        (1, true) | (-1, false) => (low < list.len()).then_some(low),
+        _ => None,
+    }
+}
+
+/// The mode of an option argument, or `default` when it is left out or is not a number.
+fn mode_at(args: &mut Args<'_, '_>, at: usize, default: i32) -> Result<i32, ErrorKind> {
+    if at >= args.len() || args.missing[at] {
+        return Ok(default);
+    }
+    Ok(match args.scalar(at) {
+        Value::Number(n) => crate::numbers::whole(n.trunc())
+            .and_then(|n| i32::try_from(n).ok())
+            .unwrap_or(i32::MAX),
+        Value::Bool(flag) => i32::from(flag),
+        Value::Error(kind) => return Err(kind),
+        _ => default,
+    })
+}
+
+/// A list of values: a row or a column.
+fn vector_at(args: &mut Args<'_, '_>, at: usize) -> Result<Matrix, ErrorKind> {
+    let list = matrix_at(args, at)?;
+    if list.rows == 1 || list.columns == 1 {
+        Ok(list)
+    } else {
+        Err(bad())
+    }
+}
+
+/// Calculates `each` for the items of the arguments at `at`, as an array where any of them is a
+/// rectangle.
+fn broadcast(args: &mut Args<'_, '_>, at: &[usize], each: &Each) -> Operand {
+    let operands: Vec<Option<Operand>> = at
+        .iter()
+        .map(|&position| {
+            (position < args.len() && !args.missing[position]).then(|| args.operand(position))
+        })
+        .collect();
+    let grids: Grids = operands
+        .iter()
+        .map(|operand| operand.as_ref().and_then(|o| grid_of(args.site, o)))
+        .collect();
+    let (mut rows, mut columns) = (1, 1);
+    for grid in grids.iter().flatten() {
+        match (stretch(rows, grid.rows), stretch(columns, grid.columns)) {
+            (Some(r), Some(c)) => (rows, columns) = (r, c),
+            _ => return error(ErrorKind::Value),
+        }
+    }
+    let singles: Vec<Value> = operands
+        .iter()
+        .map(|operand| {
+            operand
+                .as_ref()
+                .map_or(Value::Empty, |o| args.site.scalar(o.clone()))
+        })
+        .collect();
+    let mut values = Vec::with_capacity(rows * columns);
+    for row in 0..rows {
+        for column in 0..columns {
+            let items: Vec<Value> = grids
+                .iter()
+                .zip(&singles)
+                .map(|(grid, single)| {
+                    grid.as_ref()
+                        .map_or_else(|| single.clone(), |g| g.item(row, column).clone())
+                })
+                .collect();
+            values.push(each(args, &items).unwrap_or_else(Value::Error));
+        }
+    }
+    if values.len() == 1 {
+        Operand::Scalar(values.remove(0))
+    } else {
+        Operand::Array(Array { columns, values })
+    }
+}
+
+/// What `XLOOKUP` gives for `needle`: the row or the column of the returned values at its place,
+/// as the cells of the range when they are.
+fn x_lookup_item(
+    args: &mut Args<'_, '_>,
+    needle: &Value,
+    not_found: Option<&Value>,
+) -> Result<Operand, ErrorKind> {
+    let look = vector_at(args, 1)?;
+    let returned = matrix_at(args, 2)?;
+    let match_mode = mode_at(args, 4, 0)?;
+    let search_mode = mode_at(args, 5, 1)?;
+    if !matches!(match_mode, -1..=2) || !matches!(search_mode, -2..=2) || search_mode == 0 {
+        return Err(bad());
+    }
+    let by_rows = look.columns == 1;
+    let fits = if by_rows {
+        returned.rows == look.values.len()
+    } else {
+        returned.columns == look.values.len()
+    };
+    if !fits {
+        return Err(bad());
+    }
+    let found = match search_mode {
+        2 => binary(needle, &look.values, true, match_mode),
+        -2 => binary(needle, &look.values, false, match_mode),
+        _ => linear(needle, &look.values, match_mode, search_mode == -1),
+    };
+    let Some(at) = found else {
+        return not_found
+            .map(|value| Operand::Scalar(value.clone()))
+            .ok_or(ErrorKind::Na);
+    };
+    if let Operand::Area(area) = args.operand(2)
+        && area.sheets.0 == area.sheets.1
+    {
+        let offset = u32::try_from(at).unwrap_or(0);
+        let part = if by_rows {
+            Resolved {
+                rows: (area.rows.0 + offset, area.rows.0 + offset),
+                ..area
+            }
+        } else {
+            Resolved {
+                columns: (area.columns.0 + offset, area.columns.0 + offset),
+                ..area
+            }
+        };
+        return Ok(Operand::Area(part));
+    }
+    let values: Vec<Value> = if by_rows {
+        (0..returned.columns)
+            .map(|c| returned.at(at, c).clone())
+            .collect()
+    } else {
+        (0..returned.rows)
+            .map(|r| returned.at(r, at).clone())
+            .collect()
+    };
+    Ok(if values.len() == 1 {
+        Operand::Scalar(values.into_iter().next().unwrap_or(Value::Empty))
+    } else if by_rows {
+        Operand::Array(Array {
+            columns: values.len(),
+            values,
+        })
+    } else {
+        Operand::Array(Array { columns: 1, values })
+    })
+}
+
+fn x_lookup(args: &mut Args<'_, '_>) -> Operand {
+    let before = std::mem::replace(&mut args.frame.array, true);
+    let given = args.len() > 3 && !args.missing[3];
+    let first = args.operand(0);
+    let fallback = if given { Some(args.operand(3)) } else { None };
+    let several = grid_of(args.site, &first).is_some()
+        || fallback
+            .as_ref()
+            .is_some_and(|o| grid_of(args.site, o).is_some());
+    let result = if several {
+        broadcast(args, &[0, 3], &|args, items| {
+            let operand = x_lookup_item(args, &items[0], given.then_some(&items[1]))?;
+            Ok(args.site.scalar(operand))
+        })
+    } else {
+        let needle = args.site.scalar(first);
+        let not_found = fallback.map(|o| args.site.scalar(o));
+        x_lookup_item(args, &needle, not_found.as_ref()).unwrap_or_else(error)
+    };
+    args.frame.array = before;
+    result
+}
+
+fn x_match(args: &mut Args<'_, '_>) -> Operand {
+    let before = std::mem::replace(&mut args.frame.array, true);
+    let result = if let Operand::Scalar(value) = args.operand(1) {
+        match value {
+            Value::Error(kind) => error(kind),
+            _ => error(bad()),
+        }
+    } else {
+        broadcast(args, &[0], &|args, items| {
+            let list = vector_at(args, 1)?;
+            let match_mode = mode_at(args, 2, 0)?;
+            let search_mode = mode_at(args, 3, 1)?;
+            if !matches!(match_mode, -1..=2) || !matches!(search_mode, -2..=2) || search_mode == 0 {
+                return Err(bad());
+            }
+            let found = match search_mode {
+                2 => binary(&items[0], &list.values, true, match_mode),
+                -2 => binary(&items[0], &list.values, false, match_mode),
+                _ => linear(&items[0], &list.values, match_mode, search_mode == -1),
+            };
+            found
+                .map(|at| Value::Number(f64::from(u32::try_from(at + 1).unwrap_or(u32::MAX))))
+                .ok_or(ErrorKind::Na)
+        })
+    };
+    args.frame.array = before;
+    result
+}
+
+fn lookup(args: &mut Args<'_, '_>) -> Operand {
+    let before = std::mem::replace(&mut args.frame.array, true);
+    let result = broadcast(args, &[0], &|args, items| {
+        let table = matrix_at(args, 1)?;
+        let (searched, returned): (Vec<Value>, Option<Vec<Value>>) = if args.len() > 2 {
+            let results = matrix_at(args, 2)?;
+            let searched = if table.rows >= table.columns && table.columns > 1 {
+                (0..table.rows).map(|r| table.at(r, 0).clone()).collect()
+            } else if table.rows == 1 || table.columns == 1 {
+                table.values.clone()
+            } else {
+                (0..table.columns).map(|c| table.at(0, c).clone()).collect()
+            };
+            (searched, Some(results.values))
+        } else if table.rows == 1 || table.columns == 1 {
+            (table.values.clone(), None)
+        } else if table.rows > table.columns {
+            (
+                (0..table.rows).map(|r| table.at(r, 0).clone()).collect(),
+                Some(
+                    (0..table.rows)
+                        .map(|r| table.at(r, table.columns - 1).clone())
+                        .collect(),
+                ),
+            )
+        } else {
+            (
+                (0..table.columns).map(|c| table.at(0, c).clone()).collect(),
+                Some(
+                    (0..table.columns)
+                        .map(|c| table.at(table.rows - 1, c).clone())
+                        .collect(),
+                ),
+            )
+        };
+        let at = searched
+            .partition_point(|value| order(value, &items[0]) != Ordering::Greater)
+            .checked_sub(1)
+            .ok_or(ErrorKind::Na)?;
+        let list = returned.as_ref().unwrap_or(&searched);
+        list.get(at).cloned().ok_or(ErrorKind::Na)
+    });
+    args.frame.array = before;
+    result
+}
+
+fn choose(args: &mut Args<'_, '_>) -> Operand {
+    let index = args.operand(0);
+    let count = args.len() - 1;
+    let pick = |args: &mut Args<'_, '_>, value: &Value| -> Result<Operand, ErrorKind> {
+        let n = match value {
+            Value::Error(kind) => return Err(kind.clone()),
+            other => crate::eval::number_of(other)?.trunc(),
+        };
+        if n < 1.0 || n > f64::from(u32::try_from(count).unwrap_or(u32::MAX)) {
+            return Err(ErrorKind::Other(super::INVALID_ARGUMENT.into()));
+        }
+        let at = super::whole(n);
+        Ok(if args.missing[at] {
+            Operand::Scalar(Value::Number(0.0))
+        } else {
+            args.operand(at)
+        })
+    };
+    if let Some(grid) = grid_of(args.site, &index) {
+        let mut values = Vec::with_capacity(grid.values.len());
+        for value in &grid.values {
+            values.push(match pick(args, value) {
+                Ok(operand) => args.site.scalar(operand),
+                Err(kind) => Value::Error(kind),
+            });
+        }
+        Operand::Array(Array {
+            columns: grid.columns,
+            values,
+        })
+    } else {
+        let value = args.site.scalar(index);
+        pick(args, &value).unwrap_or_else(error)
+    }
+}

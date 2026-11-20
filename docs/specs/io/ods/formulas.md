@@ -21,19 +21,19 @@ until the formula engine exists.
 
 - A formula that does not compile (`of:=1+`), or that is volatile (`of:=NOW()`), is
   recalculated by LibreOffice even with a cached string; the reader keeps the string. Closes in
-  M2.7.
+  M4.
 - The attributes of `table:calculation-settings` that the format defines (null year, precision as
   shown, regular expressions and wildcards, and others) say nothing about calculating on load,
   and no other flag of the document that does so is known; whether one exists is not measured,
   and a workbook that asks for it in XLSX (`fullCalcOnLoad`) is loaded as any other. Closes in
-  M2.7: the opening of ODS moved there from M2.6, whose closure keeps the forced calculation.
+  M4.
 - `LibreOffice` recalculates cached numbers that the reader keeps in two kinds of ODS: a book
   whose caches were changed on purpose (it kept about two of every five, by whole columns) and a
   document written from scratch with a few formulas (it recalculated all of them). Which documents
   keep their numbers was not found (not the generator, not the size up to 60 000 formulas, not the
   order of the sheets), and the reader keeps them in every document, as the books of production
-  show. A formula that reads an empty cell and caches a 0 keeps that 0. Closes in M2.7.
+  show. A formula that reads an empty cell and caches a 0 keeps that 0. Closes in M4.
 - A formula that reads a volatile one (`NOW()`, `OFFSET`) is recalculated even with a cached
   string, as in XLSX; a formula that reads a formula without cache is not recalculated in XLSX
   in a document of a few formulas, but is in the private books, so the reader and the
-  recalculation keep the formulas that read a stale one as due. Closes in M2.7.
+  recalculation keep the formulas that read a stale one as due. Closes in M4.

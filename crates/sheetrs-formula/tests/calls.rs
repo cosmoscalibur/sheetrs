@@ -19,7 +19,7 @@ const KNOWN: &[&str] = &[
     // The error that wins among several differs by the kind of argument that holds it: M2.4.
     "SUM(G1,#N/A)",
     // A function that does not exist, with arguments that are constants inside another call,
-    // is a missing operator: M2.6.
+    // is a missing operator: M4.
     "IFERROR(NOSUCH(1),3)",
     // A sum whose partial result is a fraction near 1E15 loses it and one whose result is a whole
     // number keeps it, which the interpreter does not distinguish: M2.4.

@@ -13,7 +13,7 @@ use std::io::{Cursor, Read as _, Write as _};
 use zip::write::{SimpleFileOptions, ZipWriter};
 use zip::{CompressionMethod, ZipArchive};
 
-use sheetrs_core::{Cell, CellPos, DateSystem, NamedExpression, Value, Workbook};
+use sheetrs_core::{Cell, CellPos, DateSystem, NamedExpression, SheetBuilder, Value, Workbook};
 
 use crate::case::{Case, CellValue, Format, Op, Read, SheetSpec};
 use crate::oracle;
@@ -28,7 +28,65 @@ const FORMULA_COLUMN: &str = "D";
 /// quoted.
 pub const EXTRA_SHEETS: &[&str] = &[
     "Sheet1", "Hoja1", "A_B", "a.b", "1abc", "é", "TRUE", "R1C1", "R1", "RC", "Sheet-1",
-    "my sheet", "a'b", "_x", "x_", "XFE1", "A1048577", "x+y", "12", "R", "C", "a1b", "FALSE",
+    "my sheet", "a'b", "_x", "x_", "XFE1", "A1048577", "x+y", "12", "R", "C", "a1b", "FALSE", "DB",
+];
+
+/// The cells of the last sheet, `DB`, by row as (column, cell): the table `A1:D8` and, from `F`,
+/// the criteria that the functions of a database read, each with its header on the first row.
+pub const DB_ROWS: &[&[(&str, &str)]] = &[
+    &[
+        ("A", "s:Name"),
+        ("B", "s:Qty"),
+        ("C", "s:Price"),
+        ("D", "s:Grp"),
+        ("F", "s:Qty"),
+        ("G", "s:Name"),
+        ("H", "s:Grp"),
+        ("I", "s:Name"),
+        ("J", "s:Qty"),
+        ("K", "s:Qty"),
+        ("L", "s:Qty"),
+        ("M", "s:Name"),
+        ("N", "s:Zzz"),
+        ("O", "s:Price"),
+        ("P", "s:Qty"),
+    ],
+    &[
+        ("A", "s:apple"),
+        ("B", "n:10"),
+        ("C", "n:1.5"),
+        ("D", "s:A"),
+        ("F", "s:>15"),
+        ("G", "s:apple"),
+        ("H", "s:A"),
+        ("I", "s:apple"),
+        ("J", "n:10"),
+        ("K", "s:>15"),
+        ("L", "s:<35"),
+        ("M", "s:=a*"),
+        ("N", "s:x"),
+        ("O", "s:>3"),
+        ("P", "n:20"),
+    ],
+    &[
+        ("A", "s:pear"),
+        ("B", "n:20"),
+        ("C", "n:2.5"),
+        ("D", "s:B"),
+        ("I", "s:pear"),
+        ("J", "n:60"),
+        ("P", "n:30"),
+    ],
+    &[
+        ("A", "s:apple"),
+        ("B", "n:30"),
+        ("C", "n:3.5"),
+        ("D", "s:A"),
+    ],
+    &[("A", "s:fig"), ("B", "n:40"), ("C", "n:4.5"), ("D", "s:B")],
+    &[("A", "s:kiwi"), ("B", "n:50"), ("C", "n:5.5"), ("D", "s:A")],
+    &[("A", "s:pear"), ("B", "n:60"), ("C", "n:6.5"), ("D", "s:C")],
+    &[("A", "s:apple"), ("B", "s:x"), ("D", "s:A")],
 ];
 
 /// The names the workbook defines, as (name, expression).
@@ -97,6 +155,54 @@ pub const DATA: &[&[(&str, &str)]] = &[
     &[("L", "n:6"), ("M", "n:80")],
     &[("L", "n:7"), ("M", "n:90")],
 ];
+
+/// Writes the cells of the sheet `DB` in `sheet`.
+fn fill_database(sheet: &mut SheetBuilder<'_>) -> Result<(), Box<dyn StdError>> {
+    for (row, cells) in DB_ROWS.iter().enumerate() {
+        for (letter, cell) in *cells {
+            let (kind, content) = cell.split_once(':').unwrap_or_default();
+            let value = if kind == "s" {
+                Value::Text(content.into())
+            } else {
+                Value::Number(content.parse()?)
+            };
+            sheet.set(
+                CellPos {
+                    row: u32::try_from(row)?,
+                    col: u32::from(letter.as_bytes()[0] - b'A'),
+                },
+                &Cell {
+                    value,
+                    formula: None,
+                    stale: false,
+                },
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// The rows of the sheet `DB` as XML.
+fn db_xml() -> String {
+    let mut rows = String::new();
+    for (index, cells) in DB_ROWS.iter().enumerate() {
+        let row = index + 1;
+        let _ = write!(rows, r#"<row r="{row}">"#);
+        for (column, cell) in *cells {
+            let (kind, content) = cell.split_once(':').unwrap_or_default();
+            let _ = match kind {
+                "s" => write!(
+                    rows,
+                    r#"<c r="{column}{row}" t="inlineStr"><is><t>{}</t></is></c>"#,
+                    escape(content)
+                ),
+                _ => write!(rows, r#"<c r="{column}{row}"><v>{content}</v></c>"#),
+            };
+        }
+        rows.push_str("</row>");
+    }
+    format!("<sheetData>{rows}</sheetData>")
+}
 
 /// The cells of `DATA` in a row, written as XML.
 fn extra_cells(row: usize) -> String {
@@ -256,9 +362,12 @@ pub fn package_in(
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
     for number in 3..=total {
         writer.start_file(format!("xl/worksheets/sheet{number}.xml"), options)?;
-        writer.write_all(
-            format!(r#"<worksheet xmlns="{MAIN}"><sheetData/></worksheet>"#).as_bytes(),
-        )?;
+        let data = if number == total {
+            db_xml()
+        } else {
+            "<sheetData/>".to_owned()
+        };
+        writer.write_all(format!(r#"<worksheet xmlns="{MAIN}">{data}</worksheet>"#).as_bytes())?;
     }
     for (name, text) in parts {
         writer.start_file(name, options)?;
@@ -697,7 +806,11 @@ pub fn fixture(
     }
     second.finish();
     for name in EXTRA_SHEETS {
-        workbook.sheet_builder(*name).finish();
+        let mut extra = workbook.sheet_builder(*name);
+        if *name == "DB" {
+            fill_database(&mut extra)?;
+        }
+        extra.finish();
     }
     workbook.define_name(NamedExpression {
         name: "N1".to_owned(),

@@ -2,6 +2,99 @@
 
 use std::collections::{HashMap, HashSet};
 
+mod aggregate;
+mod arrays;
+mod bessel;
+mod bonds;
+mod bytes;
+mod calendar;
+mod complex;
+mod convert;
+mod database;
+mod datetime;
+mod distributions;
+mod engineering;
+mod ets;
+mod financial;
+mod fourier;
+mod fullwidth;
+mod logic;
+mod lookups;
+mod math;
+mod matrix;
+mod options;
+mod random;
+mod reference;
+mod special;
+mod stats;
+mod text;
+mod textmore;
+mod xmlpath;
+
+/// The functions of the catalog that live in a module of their own.
+mod modules {
+    use super::{
+        Run, aggregate, arrays, bessel, bonds, bytes, calendar, complex, convert, database,
+        datetime, distributions, engineering, ets, financial, fourier, fullwidth, logic, lookups,
+        math, matrix, options, random, reference, stats, text, textmore, xmlpath,
+    };
+
+    pub(super) fn find(name: &str) -> Option<(usize, usize, Run)> {
+        logic::find(name)
+            .or_else(|| math::find(name))
+            .or_else(|| text::find(name))
+            .or_else(|| datetime::find(name))
+            .or_else(|| stats::find(name))
+            .or_else(|| engineering::find(name))
+            .or_else(|| complex::find(name))
+            .or_else(|| calendar::find(name))
+            .or_else(|| database::find(name))
+            .or_else(|| financial::find(name))
+            .or_else(|| distributions::find(name))
+            .or_else(|| matrix::find(name))
+            .or_else(|| aggregate::find(name))
+            .or_else(|| random::find(name))
+            .or_else(|| textmore::find(name))
+            .or_else(|| xmlpath::find(name))
+            .or_else(|| bytes::find(name))
+            .or_else(|| arrays::find(name))
+            .or_else(|| lookups::find(name))
+            .or_else(|| reference::find(name))
+            .or_else(|| fullwidth::find(name))
+            .or_else(|| bonds::find(name))
+            .or_else(|| convert::find(name))
+            .or_else(|| bessel::find(name))
+            .or_else(|| fourier::find(name))
+            .or_else(|| options::find(name))
+            .or_else(|| ets::find(name))
+    }
+
+    pub(super) fn maps(name: &str) -> bool {
+        logic::maps(name) || math::maps(name) || text::maps(name) || datetime::maps(name)
+    }
+
+    pub(super) fn analysis(name: &str) -> bool {
+        math::analysis(name)
+            || text::analysis(name)
+            || engineering::analysis(name)
+            || complex::analysis(name)
+            || calendar::analysis(name)
+            || financial::analysis(name)
+            || distributions::analysis(name)
+            || matrix::analysis(name)
+            || random::analysis(name)
+            || xmlpath::analysis(name)
+            || arrays::analysis(name)
+            || lookups::analysis(name)
+            || convert::analysis(name)
+            || bonds::analysis(name)
+            || options::analysis(name)
+            || ets::analysis(name)
+            || bessel::analysis(name)
+            || reference::analysis(name)
+    }
+}
+
 use sheetrs_core::{ErrorKind, Value, ValueRef};
 
 use crate::eval::{
@@ -21,6 +114,9 @@ pub(crate) struct Spec {
     /// Whether an extra argument of a function of one parameter is reported as a parenthesis;
     /// `COUNTBLANK`, which takes a range, reports it as a list of parameters.
     parenthesis_when_alone: bool,
+    /// Whether a wrong number of arguments is reported as `Err:504`, as the add-in functions of
+    /// the oracle do.
+    analysis: bool,
     run: fn(&mut Args<'_, '_>) -> Operand,
 }
 
@@ -115,35 +211,37 @@ pub(crate) fn lookup(name: &str) -> Option<Spec> {
         "TODAY" => (0, 0, |a| number(a.site.now.floor())),
         "NOW" => (0, 0, |a| number(a.site.now)),
         "OFFSET" => (3, 5, offset),
-        _ => return None,
+        _ => modules::find(name)?,
     };
     Some(Spec {
         min,
         max,
-        maps: matches!(
-            name,
-            "ABS"
-                | "CHAR"
-                | "CONCATENATE"
-                | "INT"
-                | "ISNUMBER"
-                | "ISBLANK"
-                | "ROUND"
-                | "ROUNDUP"
-                | "ROUNDDOWN"
-                | "TRUNC"
-                | "MOD"
-                | "LEFT"
-                | "RIGHT"
-                | "LEN"
-                | "LOWER"
-                | "UPPER"
-                | "VALUE"
-                | "FIND"
-                | "SUBSTITUTE"
-                | "REPLACE"
-        ),
+        maps: modules::maps(name)
+            || matches!(
+                name,
+                "ABS"
+                    | "CHAR"
+                    | "CONCATENATE"
+                    | "INT"
+                    | "ISNUMBER"
+                    | "ISBLANK"
+                    | "ROUND"
+                    | "ROUNDUP"
+                    | "ROUNDDOWN"
+                    | "TRUNC"
+                    | "MOD"
+                    | "LEFT"
+                    | "RIGHT"
+                    | "LEN"
+                    | "LOWER"
+                    | "UPPER"
+                    | "VALUE"
+                    | "FIND"
+                    | "SUBSTITUTE"
+                    | "REPLACE"
+            ),
         parenthesis_when_alone: name != "COUNTBLANK",
+        analysis: modules::analysis(name),
         run,
     })
 }
@@ -151,6 +249,9 @@ pub(crate) fn lookup(name: &str) -> Option<Spec> {
 /// Calculates a call, or the error of a call with the wrong number of arguments.
 pub(crate) fn call(spec: &Spec, args: &mut Args<'_, '_>) -> Operand {
     let count = args.nodes.len();
+    if spec.analysis && (count < spec.min || count > spec.max) {
+        return error(ErrorKind::Other(EXTRA_ARGUMENT_IN_PAIR.into()));
+    }
     if count < spec.min {
         return error(ErrorKind::Other(MISSING_ARGUMENT.into()));
     }
@@ -2181,11 +2282,46 @@ fn sumif(args: &mut Args<'_, '_>) -> Operand {
     }
 }
 
+fn averageif(args: &mut Args<'_, '_>) -> Operand {
+    if let Some(result) = with_criteria_items(args, &[1], averageif) {
+        return result;
+    }
+    let range = match source_of(args, 0) {
+        Ok(source) => source,
+        Err(failure) => return failure,
+    };
+    let criterion = match Criterion::of(&args.scalar(1)) {
+        Ok(criterion) => criterion,
+        Err(kind) => return error(kind),
+    };
+    let own_range;
+    let values = if args.len() > 2 {
+        match value_source(args, 2) {
+            Ok(source) => {
+                own_range = source;
+                &own_range
+            }
+            Err(failure) => return failure,
+        }
+    } else {
+        &range
+    };
+    let mut places = range.picked(&criterion);
+    places.sort_unstable();
+    match numbers_at(values, args.site, &places, true) {
+        Ok(found) if found.is_empty() => error(ErrorKind::DivZero),
+        Ok(found) => finite(Sum::of(&found) / count_as_float(found.len())),
+        Err(kind) => error(kind),
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Conditional {
     Sum,
     Count,
     Average,
+    Largest,
+    Smallest,
 }
 
 fn conditional(args: &mut Args<'_, '_>, kind: Conditional) -> Operand {
@@ -2196,6 +2332,8 @@ fn conditional(args: &mut Args<'_, '_>, kind: Conditional) -> Operand {
         Conditional::Sum => |a| conditional(a, Conditional::Sum),
         Conditional::Count => |a| conditional(a, Conditional::Count),
         Conditional::Average => |a| conditional(a, Conditional::Average),
+        Conditional::Largest => |a| conditional(a, Conditional::Largest),
+        Conditional::Smallest => |a| conditional(a, Conditional::Smallest),
     };
     if let Some(result) = with_criteria_items(args, &criteria, run) {
         return result;
@@ -2223,12 +2361,14 @@ fn conditional(args: &mut Args<'_, '_>, kind: Conditional) -> Operand {
         &values,
         args.site,
         &places,
-        matches!(kind, Conditional::Average),
+        !matches!(kind, Conditional::Sum),
     ) {
         Err(kind) => error(kind),
         Ok(found) => match kind {
             Conditional::Average if found.is_empty() => error(ErrorKind::DivZero),
             Conditional::Average => finite(Sum::of(&found) / count_as_float(found.len())),
+            Conditional::Largest => number(found.iter().copied().reduce(f64::max).unwrap_or(0.0)),
+            Conditional::Smallest => number(found.iter().copied().reduce(f64::min).unwrap_or(0.0)),
             _ => finite(Sum::of(&found)),
         },
     }

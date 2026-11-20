@@ -38,10 +38,19 @@ fn tables() -> &'static Tables {
                 name != "-" && bare == bare.to_ascii_uppercase()
             };
             if saved(xlsx) && saved(ods) {
-                tables
-                    .from_xlsx
-                    .entry(xlsx.to_ascii_uppercase())
-                    .or_insert(internal);
+                // Where several functions share an XLSX name, the one that ODS prefixes with
+                // `COM.MICROSOFT.` is what the name is read as, as `LibreOffice` reads it.
+                let preferred = ods.starts_with("COM.MICROSOFT.");
+                let entry = tables.from_xlsx.entry(xlsx.to_ascii_uppercase());
+                match entry {
+                    std::collections::hash_map::Entry::Vacant(slot) => {
+                        slot.insert(internal);
+                    }
+                    std::collections::hash_map::Entry::Occupied(mut slot) if preferred => {
+                        slot.insert(internal);
+                    }
+                    std::collections::hash_map::Entry::Occupied(_) => {}
+                }
                 tables
                     .from_ods
                     .entry(ods.to_ascii_uppercase())
