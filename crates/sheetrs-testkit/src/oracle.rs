@@ -6,9 +6,12 @@ use std::process::{Command, ExitStatus, Stdio};
 use serde::Deserialize;
 use thiserror::Error;
 
-use crate::case::{Case, CellInput, Observed};
+use crate::case::{Case, CellInput, Observed, Op};
 
-const SCRIPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/oracle/oracle.py");
+const SCRIPT_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/oracle");
+/// The image that holds `LibreOffice` in a locale of its own; `ci/oracle.Dockerfile` builds it, and
+/// `SHEETRS_ORACLE_IMAGE` names another one.
+const IMAGE: &str = "sheetrs-oracle:26.8";
 const EXPECTED_VERSION_PREFIX: &str = "26.8.";
 
 /// A failure while running the oracle.
@@ -68,7 +71,8 @@ impl Report {
     }
 }
 
-/// Applies the cases to `LibreOffice` in a single process with a fresh user profile.
+/// Applies the cases to `LibreOffice` in a single process with a fresh user profile, in the
+/// container of the oracle so that nothing of the machine's configuration reaches it.
 ///
 /// # Errors
 ///
@@ -77,8 +81,7 @@ impl Report {
 pub fn run(cases: &[Case]) -> Result<Report, Error> {
     ensure_finite(cases)?;
     let input = serde_json::to_vec(&serde_json::json!({ "cases": cases }))?;
-    let mut child = Command::new("python3")
-        .arg(SCRIPT)
+    let mut child = container_command(cases)?
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -105,6 +108,40 @@ pub fn run(cases: &[Case]) -> Result<Report, Error> {
     let report: Report = serde_json::from_slice(&output.stdout)?;
     ensure_version(&report.office)?;
     Ok(report)
+}
+
+/// The `docker run` that runs the oracle script as the user of the machine, with no network, the
+/// scripts read only and the directories of the files the cases open and save mounted where they
+/// are.
+fn container_command(cases: &[Case]) -> Result<Command, Error> {
+    let identity = |option: &str| -> Result<String, Error> {
+        let output = Command::new("id").arg(option).output()?;
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    };
+    let user = format!("{}:{}", identity("-u")?, identity("-g")?);
+    let image = std::env::var("SHEETRS_ORACLE_IMAGE").unwrap_or_else(|_| IMAGE.to_owned());
+    let mut command = Command::new("docker");
+    command
+        .args(["run", "--rm", "-i", "--network", "none", "--user", &user])
+        .args(["--env", "HOME=/tmp", "--env", "TMPDIR=/var/tmp"])
+        .args(["--volume", &format!("{SCRIPT_DIR}:/oracle:ro")]);
+    let mut directories: Vec<String> = cases
+        .iter()
+        .flat_map(|case| &case.ops)
+        .filter_map(|op| match op {
+            Op::Open { path, .. } | Op::SaveAs { path, .. } => std::path::Path::new(path)
+                .parent()
+                .map(|parent| parent.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .collect();
+    directories.sort();
+    directories.dedup();
+    for directory in directories {
+        command.args(["--volume", &format!("{directory}:{directory}")]);
+    }
+    command.args([&image, "python3", "/oracle/oracle.py"]);
+    Ok(command)
 }
 
 fn ensure_version(found: &str) -> Result<(), Error> {

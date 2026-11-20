@@ -35,12 +35,16 @@ It runs format, clippy and tests on Linux, and compiles the workspace for the
 ## Oracle tests
 
 Tests that need LibreOffice are marked `#[ignore]` and do not run in the local
-container or in GitHub CI. They need LibreOffice 26.8 (`soffice` on `PATH`) and
-the Python UNO bridge (`python3` able to `import uno`) on the host:
+container or in GitHub CI. LibreOffice runs in its own container, in the `C.UTF-8` locale, so that
+the machine's configuration does not reach it. The host needs Docker; build the image once:
 
 ```bash
+scripts/build-oracle-image.sh
 cargo test --workspace -- --ignored --test-threads=1
 ```
+
+`scripts/oracle-run.sh dump_values.py <workbook> <output>` runs the other scripts of
+`crates/sheetrs-testkit/oracle` in the same container. `SHEETRS_ORACLE_IMAGE` names another image.
 
 Each reader crate has its own oracle tests, named for the format they read (`..._over_xlsx`,
 `..._over_ods`, `..._over_csv`). They run one at a time because each starts a LibreOffice process.
