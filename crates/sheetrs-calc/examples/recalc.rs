@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::time::Instant;
 
-use sheetrs_calc::{Options, recalculate};
+use sheetrs_calc::{Clock, Options, recalculate};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = std::env::args().nth(1).ok_or("usage: recalc <workbook>")?;
@@ -16,7 +16,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let report = recalculate(
         &mut workbook,
         Options {
-            now: 46_000.5,
+            now: Clock::Fixed(46_000.5),
             all: false,
         },
     )?;

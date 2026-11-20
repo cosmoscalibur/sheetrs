@@ -24,8 +24,12 @@ results of the model.
 | A chain of formulas of 100000 that read each other is calculated. | `a_long_chain_of_formulas_is_calculated` in `sheetrs-calc` |
 | The formulas of the tables of the oracle, put in a workbook where they read each other, give what the oracle observed. | `the_formulas_of_the_tables_are_calculated_in_the_order_they_read_each_other` in `sheetrs-calc` |
 
-`TODAY` and `NOW` are the moment given in the options of the recalculation, as a serial date of the
-date system of the workbook.
+`TODAY` and `NOW` are the moment of `Options::now`, a `Clock`: `Fixed` is a serial date of the date
+system of the workbook, for a reproducible calculation, and `System` is the time of the system
+shown in the time zone that is set as minutes east of UTC and converted to the serial date of the
+date system of the workbook. The oracle shows the zone of the machine, so the comparison with it
+sets that zone (`UTC_OFFSET_MINUTES` in `compare`). Test:
+`the_clock_of_the_system_is_shown_in_the_time_zone_that_is_set` in `sheetrs-calc`.
 
 The time and the memory of a recalculation are measured with
 `crates/sheetrs-calc/examples/recalc.rs`.
@@ -35,6 +39,7 @@ The time and the memory of a recalculation are measured with
 | Defect | Closes in | Why it waits |
 | --- | --- | --- |
 | The open of an XLSX workbook calculates again some `TEXT` formulas of a private book that the oracle keeps with the text they cached: they read a formula that the graph reaches from a volatile one or a loop through a range, which the oracle does not. | M2.7 | The graph follows the cells of a range, and the oracle's rule for the reach of a volatile formula is not measured beyond the books. |
+| The zone of `Clock::System` is a fixed offset that the caller gives; it does not read the zone of the machine, nor follow its changes of summer time. | M4 | Reading the zone and its rules needs the time zone data of the project (an allowed source) with the locale data of [localization](../model/l10n.md). |
 | The values of a recalculation are compared with those of the oracle on the private books. | M2.6 | That comparison is the closure. |
 | A formula that depends on a name whose expression is not read loses that dependency, and the report counts only the formulas whose text is not read. | M2.6 | The names that are not read are those of the closure of the private books. |
 | `ROW`, `COLUMN` and the others of their kind read the cells of a reference that is inside a group (`ROW((A1:A3))`) or is a name. | M2.6 | They are measured with the cells of the private books that use them. |

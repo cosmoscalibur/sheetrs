@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 
-use sheetrs_calc::{Options, recalculate};
+use sheetrs_calc::{Clock, Options, recalculate};
 use sheetrs_core::{CellPos, FormulaGrammar, FormulaRef, Value, ValueRef, Workbook};
 use sheetrs_formula::ast::{Expr, Function, Kind};
 use sheetrs_formula::{Context, Dialect, parse};
@@ -200,10 +200,16 @@ struct Tally {
     shapes: BTreeMap<String, usize>,
 }
 
+/// The relative difference under which two numbers are the same for the comparison: the sums of
+/// the oracle are not reproduced to the last place (see `docs/specs/formulas/values.md`).
+const NUMBER_TOLERANCE: f64 = 1e-15;
+
 fn same_value(ours: Option<&Value>, kind: &str, value: &str) -> bool {
     match (ours, kind) {
         (Some(Value::Number(n)), "n") => value.parse::<f64>().is_ok_and(|expected| {
-            n.to_bits() == expected.to_bits() || (*n == 0.0 && expected == 0.0)
+            n.to_bits() == expected.to_bits()
+                || (*n == 0.0 && expected == 0.0)
+                || (n - expected).abs() <= expected.abs() * NUMBER_TOLERANCE
         }),
         (Some(Value::Bool(b)), "n") => value.parse::<f64>().ok() == Some(f64::from(u8::from(*b))),
         (Some(Value::Text(t)), "s") => &**t == value,
@@ -434,15 +440,13 @@ impl Tally {
     }
 }
 
-/// The moment now as a serial date of the date system of 1900, in the time zone that the
-/// environment variable `UTC_OFFSET_HOURS` gives (UTC when it is absent), which is the one the
-/// oracle uses for its own clock.
-fn now_serial() -> Result<f64, Box<dyn std::error::Error>> {
-    let offset: f64 = std::env::var("UTC_OFFSET_HOURS").map_or(Ok(0.0), |hours| hours.parse())?;
-    let seconds = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)?
-        .as_secs_f64();
-    Ok((seconds + offset * 3_600.0) / 86_400.0 + 25_569.0)
+/// The clock of the calculation: the time of the system in the zone that the environment variable
+/// `UTC_OFFSET_MINUTES` gives (UTC when it is absent), which is the one the oracle uses for its own
+/// clock.
+fn clock() -> Result<Clock, Box<dyn std::error::Error>> {
+    let utc_offset_minutes =
+        std::env::var("UTC_OFFSET_MINUTES").map_or(Ok(0), |text| text.parse())?;
+    Ok(Clock::System { utc_offset_minutes })
 }
 
 /// The kinds of the oracle and the places that differ.
@@ -578,7 +582,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let report = recalculate(
         &mut workbook,
         Options {
-            now: now_serial()?,
+            now: clock()?,
             all: std::env::var("ALL").is_ok(),
         },
     )?;

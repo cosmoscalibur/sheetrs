@@ -368,7 +368,7 @@ impl Graph {
                         graph: self,
                         workbook: source,
                         sheets: &sheet_names,
-                        options,
+                        now: options.now.serial(source.date_system()),
                         due: &due,
                         reader: RefCell::new(Reader::new(dialect(source), &name_refs)),
                         states: RefCell::new(vec![State::Waiting; self.entries.len()]),
@@ -469,7 +469,8 @@ struct Resolution<'a> {
     graph: &'a Graph,
     workbook: &'a Workbook,
     sheets: &'a [&'a str],
-    options: Options,
+    /// The moment of the calculation as a serial date of the date system of the workbook.
+    now: f64,
     due: &'a [bool],
     reader: RefCell<Reader<'a>>,
     states: RefCell<Vec<State>>,
@@ -543,7 +544,7 @@ impl Resolution<'_> {
             workbook: self.workbook,
             sheet: entry.sheet,
             cell: entry.pos,
-            now: self.options.now,
+            now: self.now,
             resolver: Some(self),
         };
         let Some((first, last)) = entry.extent else {

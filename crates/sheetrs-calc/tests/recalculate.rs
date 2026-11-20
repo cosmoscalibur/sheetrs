@@ -2,11 +2,11 @@
 
 use std::error::Error as StdError;
 
-use sheetrs_calc::{Options, recalculate};
-use sheetrs_core::{Cell, CellPos, ErrorKind, Formula, Value, ValueRef, Workbook};
+use sheetrs_calc::{Clock, Options, recalculate};
+use sheetrs_core::{Cell, CellPos, DateSystem, ErrorKind, Formula, Value, ValueRef, Workbook};
 
 const OPTIONS: Options = Options {
-    now: 46_000.5,
+    now: Clock::Fixed(46_000.5),
     all: false,
 };
 
@@ -647,5 +647,35 @@ fn a_text_with_line_breaks_read_as_a_cell_loses_them_and_read_in_a_range_keeps_t
             );
         }
     }
+    Ok(())
+}
+
+#[test]
+fn the_clock_of_the_system_is_shown_in_the_time_zone_that_is_set() -> Result<(), Box<dyn StdError>>
+{
+    let hour_of =
+        |date_system: DateSystem, utc_offset_minutes: i32| -> Result<f64, Box<dyn StdError>> {
+            let mut workbook = Workbook::new();
+            workbook.set_date_system(date_system);
+            let mut sheet = workbook.sheet_builder("S1");
+            put(&mut sheet, 0, 0, Value::Empty, Some("NOW()"), true)?;
+            sheet.finish();
+            let options = Options {
+                now: Clock::System { utc_offset_minutes },
+                all: false,
+            };
+            recalculate(&mut workbook, options)?;
+            match value_of(&workbook, 0, 0)? {
+                Value::Number(serial) => Ok(serial),
+                other => Err(format!("{other:?}").into()),
+            }
+        };
+    let utc = hour_of(DateSystem::Date1900, 0)?;
+    let west = hour_of(DateSystem::Date1900, -300)?;
+    // Five hours apart, give or take the seconds that pass between the two calls.
+    assert!((utc - west - 5.0 / 24.0).abs() < 1e-3);
+    // The date system moves the serial by the days between its zeros: 1462.
+    let system_1904 = hour_of(DateSystem::Date1904, 0)?;
+    assert!((utc - system_1904 - 1462.0).abs() < 1e-3);
     Ok(())
 }

@@ -4,7 +4,7 @@
 use std::error::Error as StdError;
 use std::fs;
 
-use sheetrs_calc::{Options, recalculate};
+use sheetrs_calc::{Clock, Options, recalculate};
 use sheetrs_core::{CellPos, DateSystem, Value, ValueRef};
 
 const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../sheetrs-testkit/data");
@@ -59,7 +59,7 @@ fn the_formulas_of_the_tables_are_calculated_in_the_order_they_read_each_other()
         recalculate(
             &mut workbook,
             Options {
-                now: 46_000.5,
+                now: Clock::Fixed(46_000.5),
                 all: false,
             },
         )?;

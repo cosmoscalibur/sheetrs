@@ -8,12 +8,50 @@ use sheetrs_core::{ErrorKind, FormulaGrammar, Value, Workbook};
 
 pub use graph::Report;
 
+/// Where the moment of a calculation comes from, which `TODAY` and `NOW` give.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Clock {
+    /// A moment given as a serial date of the date system of the workbook with the time as its
+    /// fraction, for a reproducible calculation.
+    Fixed(f64),
+    /// The time of the system, shown in the time zone `utc_offset_minutes` east of UTC, which is
+    /// a setting of the conversion and not read from the system: the oracle shows the zone of
+    /// the machine, so a comparison with it sets that zone.
+    System {
+        /// Minutes east of UTC, negative to the west.
+        utc_offset_minutes: i32,
+    },
+}
+
+impl Clock {
+    /// The moment as a serial date of `date_system`.
+    pub(crate) fn serial(self, date_system: sheetrs_core::DateSystem) -> f64 {
+        match self {
+            Self::Fixed(serial) => serial,
+            Self::System { utc_offset_minutes } => {
+                let seconds = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0.0, |elapsed| elapsed.as_secs_f64());
+                let days = (seconds + f64::from(utc_offset_minutes) * 60.0) / 86_400.0;
+                let zero = match date_system {
+                    sheetrs_core::DateSystem::Date1900 => -25_569,
+                    sheetrs_core::DateSystem::Date1904 => -24_107,
+                    // A day of a file beyond what an `i32` holds is not a date a calendar has.
+                    sheetrs_core::DateSystem::Custom { zero } => {
+                        i32::try_from(zero).unwrap_or_default()
+                    }
+                };
+                days - f64::from(zero)
+            }
+        }
+    }
+}
+
 /// What a recalculation needs besides the workbook.
 #[derive(Debug, Clone, Copy)]
 pub struct Options {
-    /// The moment of the calculation, as a serial date of the date system of the workbook with
-    /// the time as its fraction, which `TODAY` and `NOW` give.
-    pub now: f64,
+    /// The moment of the calculation.
+    pub now: Clock,
     /// Whether every formula is calculated, as a forced calculation does, instead of the stale
     /// formulas, the volatile ones and those that read them, which is what opening a workbook
     /// calculates.
