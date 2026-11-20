@@ -425,7 +425,7 @@ fn repeated(attribute: Option<&str>) -> u64 {
 }
 
 fn cell_data(attrs: &Attrs, paragraphs: &[String], document: &Document) -> CellData {
-    let (scalar, cached_text) = scalar(attrs, paragraphs, document.system);
+    let (scalar, cached) = scalar(attrs, paragraphs, document.system);
     let formula = attrs.formula.clone();
     let matrix = match (&formula, &attrs.matrix_columns, &attrs.matrix_rows) {
         (Some(_), None, None) | (None, ..) => Matrix::Absent,
@@ -448,10 +448,10 @@ fn cell_data(attrs: &Attrs, paragraphs: &[String], document: &Document) -> CellD
         } else {
             repeated(attrs.columns_repeated.as_deref())
         },
-        // Only a text cached with its cell is kept; every other result is recalculated.
-        stale: formula.as_deref().is_some_and(|text| {
-            !cached_text || sheetrs_io::calls_any(text, &RECALCULATED_FUNCTIONS)
-        }),
+        // Only a text or a number cached with its cell is kept; every other result is recalculated.
+        stale: formula
+            .as_deref()
+            .is_some_and(|text| !cached || sheetrs_io::calls_any(text, &RECALCULATED_FUNCTIONS)),
         scalar,
         formula,
         matrix,

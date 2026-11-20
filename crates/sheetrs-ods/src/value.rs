@@ -15,8 +15,8 @@ pub(crate) enum Scalar {
     Text(String),
 }
 
-/// The value of a cell, and whether it is a cached text that `LibreOffice` keeps when the cell
-/// also has a formula.
+/// The value of a cell, and whether it is a cached text or number that `LibreOffice` keeps when
+/// the cell also has a formula.
 pub(crate) fn scalar(attrs: &Attrs, paragraphs: &[String], system: DateSystem) -> (Scalar, bool) {
     // The `calcext` type overrides the `office` one, except for `error`, which is a string
     // the cell shows and has no type of its own.
@@ -27,7 +27,7 @@ pub(crate) fn scalar(attrs: &Attrs, paragraphs: &[String], system: DateSystem) -
     let stored = attrs.value.as_deref();
     match kind {
         Some("float" | "percentage" | "currency") => {
-            (Scalar::Number(stored.map_or(0.0, number)), false)
+            (Scalar::Number(stored.map_or(0.0, number)), stored.is_some())
         }
         Some("string") => string(attrs.string_value.as_deref(), paragraphs),
         Some("boolean") => (boolean(attrs.boolean_value.as_deref().or(stored)), false),

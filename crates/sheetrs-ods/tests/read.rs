@@ -78,7 +78,41 @@ fn a_cell_with_a_formula_keeps_the_text_of_its_attribute() -> TestResult {
         cell.formula,
         Some(sheetrs_core::Formula::Text("of:=SUM([.B1];2)".to_owned()))
     );
-    assert!(cell.stale);
+    assert!(!cell.stale);
+    Ok(())
+}
+
+#[test]
+fn only_the_text_and_the_numbers_cached_with_a_formula_are_kept() -> TestResult {
+    let cell_of = |attributes: &str| -> Result<bool, Box<dyn StdError>> {
+        let rows = format!(
+            r#"<table:table-row><table:table-cell table:formula="of:=1+1" {attributes}/></table:table-row>"#
+        );
+        let workbook = read(package_with(&content_xml(&rows, ""), &[])?)?;
+        Ok(workbook
+            .sheet("S1")
+            .and_then(|sheet| sheet.get(at(0, 0)))
+            .ok_or("cell")?
+            .stale)
+    };
+    assert!(!cell_of(r#"office:value-type="float" office:value="2""#)?);
+    assert!(!cell_of(
+        r#"office:value-type="percentage" office:value="2""#
+    )?);
+    assert!(!cell_of(
+        r#"office:value-type="currency" office:value="2""#
+    )?);
+    assert!(!cell_of(
+        r#"office:value-type="string" office:string-value="a""#
+    )?);
+    assert!(cell_of(
+        r#"office:value-type="boolean" office:boolean-value="true""#
+    )?);
+    assert!(cell_of(
+        r#"office:value-type="date" office:date-value="2020-01-01""#
+    )?);
+    assert!(cell_of(r#"office:value-type="float""#)?);
+    assert!(cell_of("")?);
     Ok(())
 }
 
