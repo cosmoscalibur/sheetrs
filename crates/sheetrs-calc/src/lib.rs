@@ -11,39 +11,38 @@ pub use graph::Report;
 /// Where the moment of a calculation comes from, which `TODAY` and `NOW` give.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Clock {
-    /// A moment given as a serial date of the date system of the workbook with the time as its
-    /// fraction, for a reproducible calculation.
+    /// A serial date of the date system of the workbook with the time as its fraction.
     Fixed(f64),
-    /// The time of the system, shown in the time zone `utc_offset_minutes` east of UTC, which is
-    /// a setting of the conversion and not read from the system: the oracle shows the zone of
-    /// the machine, so a comparison with it sets that zone.
+    /// The time of the system in the time zone `utc_offset_minutes` east of UTC (negative to
+    /// the west), which the caller gives.
     System {
-        /// Minutes east of UTC, negative to the west.
+        /// Minutes east of UTC.
         utc_offset_minutes: i32,
     },
 }
 
 impl Clock {
     /// The moment as a serial date of `date_system`.
-    pub(crate) fn serial(self, date_system: sheetrs_core::DateSystem) -> f64 {
-        match self {
-            Self::Fixed(serial) => serial,
-            Self::System { utc_offset_minutes } => {
-                let seconds = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0.0, |elapsed| elapsed.as_secs_f64());
-                let days = (seconds + f64::from(utc_offset_minutes) * 60.0) / 86_400.0;
-                let zero = match date_system {
-                    sheetrs_core::DateSystem::Date1900 => -25_569,
-                    sheetrs_core::DateSystem::Date1904 => -24_107,
-                    // A day of a file beyond what an `i32` holds is not a date a calendar has.
-                    sheetrs_core::DateSystem::Custom { zero } => {
-                        i32::try_from(zero).unwrap_or_default()
-                    }
-                };
-                days - f64::from(zero)
-            }
-        }
+    pub(crate) fn serial(self, date_system: sheetrs_core::DateSystem) -> Result<f64, Error> {
+        let utc_offset_minutes = match self {
+            Self::Fixed(serial) => return Ok(serial),
+            Self::System { utc_offset_minutes } => utc_offset_minutes,
+        };
+        let elapsed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| Error::Clock)?;
+        let local = i64::try_from(elapsed.as_secs())
+            .map_err(|_| Error::Clock)?
+            .checked_add(i64::from(utc_offset_minutes) * 60)
+            .ok_or(Error::Clock)?;
+        let day = date_system
+            .serial_of_epoch_day(local.div_euclid(86_400))
+            .and_then(|serial| i32::try_from(serial).ok())
+            .ok_or(Error::Clock)?;
+        let seconds = u32::try_from(local.rem_euclid(86_400)).map_err(|_| Error::Clock)?;
+        Ok(f64::from(day)
+            + f64::from(seconds) / 86_400.0
+            + f64::from(elapsed.subsec_nanos()) / 8.64e13)
     }
 }
 
@@ -67,6 +66,8 @@ pub enum Error {
     Thread(std::io::Error),
     /// A formula reads a chain of formulas longer than the calculation can follow.
     ChainTooLong,
+    /// The time of the system is before 1970, or its day is not a serial date of the workbook.
+    Clock,
 }
 
 impl std::fmt::Display for Error {
@@ -75,6 +76,9 @@ impl std::fmt::Display for Error {
             Self::Limit(error) => write!(formatter, "a result does not fit the workbook: {error}"),
             Self::Thread(error) => write!(formatter, "the calculation did not start: {error}"),
             Self::ChainTooLong => formatter.write_str("a chain of formulas is too long to follow"),
+            Self::Clock => {
+                formatter.write_str("the time of the system is not a date of the workbook")
+            }
         }
     }
 }

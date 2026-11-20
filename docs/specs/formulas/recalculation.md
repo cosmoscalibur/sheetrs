@@ -25,11 +25,16 @@ results of the model.
 | The formulas of the tables of the oracle, put in a workbook where they read each other, give what the oracle observed. | `the_formulas_of_the_tables_are_calculated_in_the_order_they_read_each_other` in `sheetrs-calc` |
 
 `TODAY` and `NOW` are the moment of `Options::now`, a `Clock`: `Fixed` is a serial date of the date
-system of the workbook, for a reproducible calculation, and `System` is the time of the system
-shown in the time zone that is set as minutes east of UTC and converted to the serial date of the
-date system of the workbook. The oracle shows the zone of the machine, so the comparison with it
-sets that zone (`UTC_OFFSET_MINUTES` in `compare`). Test:
-`the_clock_of_the_system_is_shown_in_the_time_zone_that_is_set` in `sheetrs-calc`.
+system of the workbook, and `System` is the time of the system in the time zone that the caller gives
+as minutes east of UTC, converted to a serial date of that date system. On the machine where the
+oracle was compared it gave the local time (`UTC-5`), so `compare` sets the zone with
+`UTC_OFFSET_MINUTES`. Tests: `the_clock_of_the_system_is_shown_in_the_time_zone_that_is_set`,
+`today_changes_day_with_the_time_zone` and `a_clock_that_is_not_a_date_of_the_workbook_is_an_error`
+in `sheetrs-calc`.
+
+The oracle evaluates `NOW` and `TODAY` when each cell is read, which is minutes after the file is
+loaded, so a comparison always differs on the cells that depend on them, by the time between the
+two runs; those cells are not defects.
 
 The time and the memory of a recalculation are measured with
 `crates/sheetrs-calc/examples/recalc.rs`.

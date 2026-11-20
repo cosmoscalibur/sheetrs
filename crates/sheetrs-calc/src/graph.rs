@@ -359,6 +359,7 @@ impl Graph {
         let sheet_names: Vec<&str> = sheets.iter().map(String::as_str).collect();
         let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
         let source: &Workbook = workbook;
+        let now = options.now.serial(source.date_system())?;
         // A chain of formulas that read each other is calculated one inside the other.
         let finished = std::thread::scope(|scope| -> Result<_, Error> {
             let handle = std::thread::Builder::new()
@@ -368,7 +369,7 @@ impl Graph {
                         graph: self,
                         workbook: source,
                         sheets: &sheet_names,
-                        now: options.now.serial(source.date_system()),
+                        now,
                         due: &due,
                         reader: RefCell::new(Reader::new(dialect(source), &name_refs)),
                         states: RefCell::new(vec![State::Waiting; self.entries.len()]),

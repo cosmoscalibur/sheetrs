@@ -17,7 +17,13 @@ impl DateSystem {
     /// non-existent 1900-02-29 is rejected. A year whose serial does not fit in 64 bits has none.
     #[must_use]
     pub fn serial_of_date(self, year: i64, month: u32, day: u32) -> Option<i64> {
-        let epoch_days = days_from_civil(year, month, day)?;
+        self.serial_of_epoch_day(days_from_civil(year, month, day)?)
+    }
+
+    /// The serial number of the day that is `epoch_days` days after 1970-01-01 (before it when
+    /// negative), or `None` when it does not fit in 64 bits.
+    #[must_use]
+    pub fn serial_of_epoch_day(self, epoch_days: i64) -> Option<i64> {
         epoch_days.checked_add(match self {
             Self::Date1900 => EPOCH_TO_1900_ZERO,
             Self::Date1904 => EPOCH_TO_1904_ZERO,

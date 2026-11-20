@@ -190,6 +190,8 @@ fn category(workbook: &Workbook, sheet: usize, pos: CellPos) -> String {
 struct Tally {
     compared: usize,
     equal: usize,
+    /// The numbers counted as equal that differ by no more than the tolerance.
+    tolerated: usize,
     kinds: BTreeMap<String, usize>,
     by_function: BTreeMap<String, usize>,
     digits: BTreeMap<&'static str, usize>,
@@ -200,16 +202,24 @@ struct Tally {
     shapes: BTreeMap<String, usize>,
 }
 
-/// The relative difference under which two numbers are the same for the comparison: the sums of
-/// the oracle are not reproduced to the last place (see `docs/specs/formulas/values.md`).
+/// The relative difference under which two numbers are counted as equal, and tallied apart: the
+/// sums of the oracle are not reproduced to the last place (see `docs/specs/formulas/values.md`).
 const NUMBER_TOLERANCE: f64 = 1e-15;
+
+/// Whether `ours` is a number that differs from the oracle's by no more than `NUMBER_TOLERANCE`.
+fn within_tolerance(ours: Option<&Value>, kind: &str, value: &str) -> bool {
+    match (ours, kind) {
+        (Some(Value::Number(n)), "n") => value
+            .parse::<f64>()
+            .is_ok_and(|expected| (n - expected).abs() <= expected.abs() * NUMBER_TOLERANCE),
+        _ => false,
+    }
+}
 
 fn same_value(ours: Option<&Value>, kind: &str, value: &str) -> bool {
     match (ours, kind) {
         (Some(Value::Number(n)), "n") => value.parse::<f64>().is_ok_and(|expected| {
-            n.to_bits() == expected.to_bits()
-                || (*n == 0.0 && expected == 0.0)
-                || (n - expected).abs() <= expected.abs() * NUMBER_TOLERANCE
+            n.to_bits() == expected.to_bits() || (*n == 0.0 && expected == 0.0)
         }),
         (Some(Value::Bool(b)), "n") => value.parse::<f64>().ok() == Some(f64::from(u8::from(*b))),
         (Some(Value::Text(t)), "s") => &**t == value,
@@ -389,6 +399,7 @@ impl Tally {
             self.equal,
             self.compared - self.equal
         );
+        println!("  equal within the tolerance: {}", self.tolerated);
         for (kind, count) in &self.kinds {
             println!("  {kind}: {count}");
         }
@@ -557,6 +568,9 @@ fn compare_values(
         let ours = our_value(workbook, sheet, pos);
         if same_value(ours.as_ref(), kind, value) {
             tally.equal += 1;
+        } else if within_tolerance(ours.as_ref(), kind, value) {
+            tally.equal += 1;
+            tally.tolerated += 1;
         } else {
             tally.add_difference(workbook, (sheet, pos), ours.as_ref(), (kind, value));
             different.add(sheet, pos);
