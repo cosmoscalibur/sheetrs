@@ -821,6 +821,16 @@ impl Sheet {
         self.visibility = visibility;
     }
 
+    /// A copy of the sheet called `name`, which is shown whatever the sheet is, and which has no
+    /// part of its own in a package.
+    pub(crate) fn copy_as(&self, name: &str) -> Self {
+        let mut copy = self.clone();
+        name.clone_into(&mut copy.name);
+        copy.visibility = Visibility::Visible;
+        copy.appearance.opaque = None;
+        copy
+    }
+
     pub(crate) fn replace_row_attributes(&mut self, row: u32, attributes: &str) {
         self.appearance.replace_row(row, attributes);
     }

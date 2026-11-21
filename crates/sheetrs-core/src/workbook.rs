@@ -288,6 +288,38 @@ impl Workbook {
     /// follow keep their sheet.
     pub fn add_sheet(&mut self, name: &str, position: usize) {
         self.sheet_builder(name).finish();
+        self.place_last_sheet(position);
+    }
+
+    /// Adds a copy of the sheet at index `from`, called `name`, at `position`; the sheets from
+    /// there on follow it, and the copy goes last when `position` is beyond the last. The copy is
+    /// shown, whether the sheet is or not, and has cells, formulas, shared and array formulas,
+    /// styles and rows as the sheet has them, but no part of its own in a package. The names
+    /// scoped to the sheets that follow keep their sheet; the copy has no names. Returns the index
+    /// of the copy.
+    ///
+    /// # Errors
+    ///
+    /// [`EditError`] when there is no sheet at `from`.
+    pub fn duplicate_sheet(
+        &mut self,
+        from: usize,
+        name: &str,
+        position: usize,
+    ) -> Result<usize, EditError> {
+        let copy = self
+            .sheets
+            .get(from)
+            .ok_or(EditError::NoSheet)?
+            .copy_as(name);
+        self.sheets.push(copy);
+        Ok(self.place_last_sheet(position))
+    }
+
+    /// Moves the sheet that was pushed last to `position`, or leaves it last when `position` is
+    /// beyond the last, and moves the names scoped to the sheets that follow. Returns where the
+    /// sheet is.
+    fn place_last_sheet(&mut self, position: usize) -> usize {
         let at = position.min(self.sheets.len() - 1);
         self.sheets[at..].rotate_right(1);
         for name in &mut self.names {
@@ -295,6 +327,7 @@ impl Workbook {
                 *scope += 1;
             }
         }
+        at
     }
 
     /// Moves the sheet at index `from` so that it ends at index `to`, or last when `to` is beyond

@@ -100,6 +100,14 @@ pub enum Op {
         name: String,
         position: u32,
     },
+    /// Copies a sheet to a position from zero. Without a `name` the copy is made with the name the
+    /// office gives a copy that is not named (the oracle script lets the office name it).
+    DuplicateSheet {
+        sheet: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        position: u32,
+    },
     /// Moves a sheet so that it ends at a position from zero.
     MoveSheet {
         sheet: String,

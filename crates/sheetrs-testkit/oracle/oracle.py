@@ -191,6 +191,22 @@ def text_filter_options(options):
     return ",".join(str(token) for token in tokens)
 
 
+def copy_sheet(sheets, source, name, position):
+    """Copies a sheet. copyByName always names the copy: when the name it is given is not valid or
+    is taken it raises, but the copy stays under the name the office gives a copy that is not
+    named, which is how a copy without a name is made."""
+    if name is not None:
+        sheets.copyByName(source, name, position)
+        return
+    before = set(sheets.ElementNames)
+    try:
+        sheets.copyByName(source, "/", position)
+    except Exception:
+        pass
+    if len(set(sheets.ElementNames) - before) != 1:
+        raise RuntimeError(f"the office did not leave a copy of {source!r}")
+
+
 def apply_op(desktop, document, dispatcher, op):
     """Applies one operation and returns the document that is current afterwards."""
     kind = op["op"]
@@ -222,6 +238,8 @@ def apply_op(desktop, document, dispatcher, op):
         document.Sheets.getByName(op["sheet"]).IsVisible = kind == "show_sheet"
     elif kind == "add_sheet":
         document.Sheets.insertNewByName(op["name"], op["position"])
+    elif kind == "duplicate_sheet":
+        copy_sheet(document.Sheets, op["sheet"], op.get("name"), op["position"])
     elif kind == "move_sheet":
         document.Sheets.moveByName(op["sheet"], op["position"])
     elif kind == "delete_sheet":

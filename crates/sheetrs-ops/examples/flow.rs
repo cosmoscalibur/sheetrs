@@ -108,6 +108,7 @@ fn plan_json(operations: &[Operation]) -> String {
             | Operation::AddColumns { .. }
             | Operation::ShowRows { .. }
             | Operation::AddSheet { .. }
+            | Operation::DuplicateSheet { .. }
             | Operation::MoveSheet { .. }
             | Operation::HideSheet { .. }
             | Operation::ShowSheet { .. }
@@ -175,6 +176,7 @@ fn run_timed(
             | Operation::FindReplace { .. }
             | Operation::ShowRows { .. }
             | Operation::AddSheet { .. }
+            | Operation::DuplicateSheet { .. }
             | Operation::MoveSheet { .. }
             | Operation::HideSheet { .. }
             | Operation::ShowSheet { .. }

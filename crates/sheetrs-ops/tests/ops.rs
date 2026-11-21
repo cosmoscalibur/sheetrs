@@ -2027,3 +2027,228 @@ fn the_attributes_that_fall_off_the_sheet_are_dropped_and_do_not_stop_the_insert
     assert_eq!(view.styled_cells().count(), 0);
     Ok(())
 }
+
+fn duplicate(sheet: &str, name: Option<&str>, position: usize) -> Operation {
+    Operation::DuplicateSheet {
+        sheet: sheet.to_owned(),
+        name: name.map(str::to_owned),
+        position,
+    }
+}
+
+fn named(workbook: &mut Workbook, name: &str, scope: Option<usize>, expression: &str) {
+    workbook.define_name(sheetrs_core::NamedExpression {
+        name: name.to_owned(),
+        scope,
+        expression: expression.to_owned(),
+        hidden: false,
+    });
+}
+
+#[test]
+fn a_sheet_is_copied_at_a_position_or_last_with_its_cells_formulas_and_rows() -> TestResult {
+    let mut workbook = Workbook::new();
+    let mut builder = workbook.sheet_builder("A");
+    builder.set_row_attributes(1, "hidden=\"1\" ht=\"30\"");
+    builder.set_cell_style(CellPos { row: 0, col: 0 }, 7);
+    for (row, number) in [(0, 1.0), (1, 2.0)] {
+        builder.set(
+            CellPos { row, col: 0 },
+            &Cell {
+                value: Value::Number(number),
+                formula: None,
+                stale: false,
+            },
+        )?;
+    }
+    builder.set(
+        CellPos { row: 0, col: 1 },
+        &Cell {
+            value: Value::Number(3.0),
+            formula: Some(Formula::Text("SUM(A1:A2)+A!A1".to_owned())),
+            stale: false,
+        },
+    )?;
+    builder.set_visibility(sheetrs_core::Visibility::VeryHidden);
+    builder.finish();
+    shared_sheet(&mut workbook)?;
+    apply(&mut workbook, &duplicate("A", Some("X"), 1))?;
+    apply(&mut workbook, &duplicate("S2", Some("Y"), 99))?;
+    assert_eq!(sheet_names(&workbook), ["A", "X", "S2", "Y"]);
+
+    let copy = workbook.sheet("X").ok_or("no copy")?;
+    assert_eq!(copy.visibility(), sheetrs_core::Visibility::Visible);
+    assert_eq!(
+        workbook.sheet("A").ok_or("no sheet")?.visibility(),
+        sheetrs_core::Visibility::VeryHidden
+    );
+    assert_eq!(
+        formula_text(&workbook, "X", 0, 1).as_deref(),
+        Some("SUM(A1:A2)+A!A1"),
+        "the formula keeps its text, so the reference by name is still to the original"
+    );
+    assert_eq!(copy.opaque(), None);
+    let rows: Vec<_> = copy.row_attributes().collect();
+    assert_eq!(rows.len(), 1);
+    assert_eq!((rows[0].0, rows[0].1), (1, 1));
+    assert!(rows[0].2.contains("hidden=\"1\""));
+    assert_eq!(
+        copy.styled_cells()
+            .map(|(_, style)| style)
+            .collect::<Vec<_>>(),
+        [7]
+    );
+
+    // The shared formula of the copy reads as the one of the sheet.
+    let shared = workbook.sheet("Y").ok_or("no copy")?;
+    assert_eq!(shared.shared_anchor(0), Some(CellPos { row: 0, col: 1 }));
+    assert!(matches!(
+        shared
+            .get(CellPos { row: 19, col: 1 })
+            .ok_or("no cell")?
+            .formula,
+        Some(FormulaRef::Shared { index: 0 })
+    ));
+    Ok(())
+}
+
+#[test]
+fn the_copy_of_a_sheet_has_its_names_and_those_of_the_workbook_that_name_the_sheet() -> TestResult {
+    let mut workbook = workbook_of_three()?;
+    named(&mut workbook, "own", Some(1), "B!$A$1");
+    named(&mut workbook, "other", Some(1), "C!$A$1");
+    named(&mut workbook, "shadowed", Some(1), "B!$A$3");
+    named(&mut workbook, "both", None, "B!$A$2");
+    named(&mut workbook, "elsewhere", None, "A!$A$1");
+    named(&mut workbook, "shadowed", None, "B!$A$4");
+    named(&mut workbook, "of_c", Some(2), "B!$A$1");
+    apply(&mut workbook, &duplicate("B", Some("X"), 1))?;
+    assert_eq!(sheet_names(&workbook), ["A", "X", "B", "C"]);
+    let sheets = sheet_names(&workbook);
+    let mut found: Vec<(String, String, String)> = workbook
+        .names()
+        .iter()
+        .map(|name| {
+            (
+                name.scope.map_or_else(String::new, |at| sheets[at].clone()),
+                name.name.clone(),
+                name.expression.replace('\'', ""),
+            )
+        })
+        .collect();
+    found.sort();
+    let expected: Vec<(String, String, String)> = [
+        ("", "both", "B!$A$2"),
+        ("", "elsewhere", "A!$A$1"),
+        ("", "shadowed", "B!$A$4"),
+        ("B", "other", "C!$A$1"),
+        ("B", "own", "B!$A$1"),
+        ("B", "shadowed", "B!$A$3"),
+        ("C", "of_c", "B!$A$1"),
+        ("X", "both", "X!$A$2"),
+        // C was at the place that is now B's.
+        ("X", "other", "B!$A$1"),
+        ("X", "own", "X!$A$1"),
+        ("X", "shadowed", "X!$A$3"),
+    ]
+    .map(|(scope, name, expression)| (scope.to_owned(), name.to_owned(), expression.to_owned()))
+    .into();
+    assert_eq!(found, expected);
+    Ok(())
+}
+
+#[test]
+fn every_formula_of_the_workbook_is_marked_to_calculate_after_a_copy() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(
+        &mut workbook,
+        &[
+            (0, 0, Value::Number(1.0), None, false),
+            (0, 1, Value::Number(2.0), Some("A1+1"), false),
+        ],
+    )?;
+    shared_sheet(&mut workbook)?;
+    apply(&mut workbook, &duplicate("S1", None, 0))?;
+    for sheet in ["S1", "S1_2", "S2"] {
+        let view = workbook.sheet(sheet).ok_or("no sheet")?;
+        let stale: Vec<bool> = view
+            .cells_by_column()
+            .filter(|(_, cell)| cell.formula.is_some())
+            .map(|(_, cell)| cell.stale)
+            .collect();
+        assert!(
+            !stale.is_empty() && stale.iter().all(|stale| *stale),
+            "{sheet}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_copy_without_a_name_takes_the_first_number_from_two_that_no_sheet_has() -> TestResult {
+    let mut workbook = workbook_of_three()?;
+    for name in ["b_3", "B_5"] {
+        apply(&mut workbook, &duplicate("A", Some(name), 99))?;
+    }
+    for _ in 0..3 {
+        apply(&mut workbook, &duplicate("B", None, 99))?;
+    }
+    apply(&mut workbook, &duplicate("B_2", None, 0))?;
+    assert_eq!(
+        sheet_names(&workbook),
+        ["B_2_2", "A", "B", "C", "b_3", "B_5", "B_2", "B_4", "B_6"]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_copy_that_cannot_be_made_changes_nothing() -> TestResult {
+    let mut workbook = workbook_of_three()?;
+    named(&mut workbook, "n", Some(1), "B!$A$1");
+    let before = workbook.fingerprint();
+    for (sheet, name) in [
+        ("B", Some("c")),
+        ("B", Some("B")),
+        ("B", Some("")),
+        ("B", Some("a/b")),
+        ("B", Some("'q")),
+        ("Missing", Some("Z")),
+        ("Missing", None),
+    ] {
+        let result = apply(&mut workbook, &duplicate(sheet, name, 0));
+        match (sheet, name) {
+            ("Missing", _) => assert!(matches!(result, Err(Error::NoSuchSheet(_)))),
+            (_, Some("c" | "B")) => assert!(matches!(result, Err(Error::SheetExists(_)))),
+            _ => assert!(matches!(result, Err(Error::InvalidSheetName(_)))),
+        }
+    }
+    assert_eq!(sheet_names(&workbook), ["A", "B", "C"]);
+    assert_eq!(workbook.fingerprint(), before);
+    apply(&mut workbook, &duplicate("B", Some("it's"), 0))?;
+    assert_eq!(sheet_names(&workbook).len(), 4);
+    Ok(())
+}
+
+#[test]
+fn a_plan_calculates_again_after_a_copy() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(
+        &mut workbook,
+        &[(0, 0, Value::Number(0.0), Some("1+2"), true)],
+    )?;
+    let to_values = || Operation::ToValues {
+        sheet: "S1".to_owned(),
+        first: CellPos { row: 0, col: 0 },
+        last: CellPos { row: 0, col: 0 },
+    };
+    sheetrs_ops::execute(
+        &mut workbook,
+        &[to_values(), duplicate("S1", Some("S2"), 1), to_values()],
+        sheetrs_calc::Clock::Fixed(45_000.0),
+    )?;
+    assert_eq!(
+        cell(&workbook, 0, 0).ok_or("gone")?.value,
+        Value::Number(3.0)
+    );
+    Ok(())
+}

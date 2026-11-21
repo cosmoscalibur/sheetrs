@@ -46,6 +46,7 @@ pub fn execute(workbook: &mut Workbook, operations: &[Operation], now: Clock) ->
                 | Operation::DeleteName { .. }
                 | Operation::AddName { .. }
                 | Operation::AddSheet { .. }
+                | Operation::DuplicateSheet { .. }
                 | Operation::MoveSheet { .. }
         ) {
             calculated = false;

@@ -12,6 +12,7 @@ mod functions;
 mod numbers;
 mod parse;
 mod print;
+mod rename;
 mod resolve;
 mod shift;
 
@@ -23,6 +24,7 @@ pub use deps::{Defined, precedents, reads};
 pub use eval::{Array, Compiled, Resolver, Site, compile, evaluate};
 pub use parse::{Context, Error, parse, parse_at};
 pub use print::{Dialect, print, print_at, print_native, sheet_name};
+pub use rename::map_sheets;
 pub use resolve::{Resolved, find_name, resolve};
 pub use shift::shift;
 

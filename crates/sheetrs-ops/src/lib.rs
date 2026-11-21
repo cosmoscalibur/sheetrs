@@ -140,6 +140,17 @@ pub enum Operation {
         /// Where the sheet goes.
         position: usize,
     },
+    /// Adds a copy of the sheet called `sheet` at `position` (from zero), or last when it is
+    /// beyond the last. The copy is called `name`, or, without one, as the sheet with `_` and the
+    /// first number from 2 that makes the name new.
+    DuplicateSheet {
+        /// The name of the sheet that is copied.
+        sheet: String,
+        /// The name of the copy.
+        name: Option<String>,
+        /// Where the copy goes.
+        position: usize,
+    },
     /// Moves a sheet so that it ends at `position` (from zero), or last when it is beyond the
     /// last.
     MoveSheet {
@@ -343,6 +354,11 @@ pub fn apply_in(
         Operation::DeleteName { target } => names::delete_name(workbook, target),
         Operation::HideRows { sheet, runs } => rows::hide_rows(workbook, sheet, runs),
         Operation::AddSheet { name, position } => sheets::add_sheet(workbook, name, *position),
+        Operation::DuplicateSheet {
+            sheet,
+            name,
+            position,
+        } => sheets::duplicate_sheet(workbook, sheet, name.as_deref(), *position),
         Operation::MoveSheet { sheet, position } => sheets::move_sheet(workbook, sheet, *position),
         Operation::HideSheet { sheet } => sheets::hide_sheet(workbook, sheet),
         Operation::ShowSheet { sheet } => sheets::show_sheet(workbook, sheet),

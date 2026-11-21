@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use sheetrs_core::{Cell, CellPos, CellRef, Formula, Value, Workbook};
 use sheetrs_formula::{Context, Dialect, parse, print_native};
-use sheetrs_ops::{Operation, apply};
+use sheetrs_ops::{Error, Operation, apply};
 use sheetrs_testkit::case::{Case, CellInput, CellValue, NamedRangeState, Op, Read, SheetSpec};
 use sheetrs_testkit::oracle;
 
@@ -1199,5 +1199,370 @@ fn sheets_are_added_and_moved_to_the_positions_the_oracle_gives() -> TestResult 
         .map(|view| view.name().to_owned())
         .collect();
     assert_eq!(ours, theirs);
+    Ok(())
+}
+
+/// The names of the model as the oracle lists them: scope sheet, name and expression without
+/// quotes, sorted.
+fn names_of_model(workbook: &Workbook) -> Vec<(String, String, String)> {
+    let sheets: Vec<String> = workbook
+        .sheets()
+        .map(|view| view.name().to_owned())
+        .collect();
+    let mut found: Vec<(String, String, String)> = workbook
+        .names()
+        .iter()
+        .map(|name| {
+            (
+                name.scope
+                    .map(|scope| sheets[scope].clone())
+                    .unwrap_or_default(),
+                name.name.clone(),
+                plain(&name.expression),
+            )
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// The names of the oracle in the same shape as [`names_of_model`].
+fn names_of_oracle(names: &[NamedRangeState]) -> Vec<(String, String, String)> {
+    let mut found: Vec<(String, String, String)> = names
+        .iter()
+        .map(|name| {
+            (
+                name.scope.clone().unwrap_or_default(),
+                name.name.clone(),
+                plain(&to_xlsx(&name.content.replace('\'', ""))),
+            )
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+fn define(workbook: &mut Workbook, name: &str, scope: Option<usize>, expression: &str) {
+    workbook.define_name(sheetrs_core::NamedExpression {
+        name: name.to_owned(),
+        scope,
+        expression: expression.to_owned(),
+        hidden: false,
+    });
+}
+
+fn add_name(name: &str, expression: &str, sheet: Option<&str>) -> Op {
+    Op::AddName {
+        name: name.to_owned(),
+        expression: expression.to_owned(),
+        sheet: sheet.map(str::to_owned),
+    }
+}
+
+fn sheet_names_of(workbook: &Workbook) -> Vec<String> {
+    workbook
+        .sheets()
+        .map(|view| view.name().to_owned())
+        .collect()
+}
+
+/// The sheets of the copy tests: formulas that read their own sheet, another one, a range of
+/// sheets, names of the sheet and names of the workbook.
+fn copy_sheets() -> Vec<SheetSpec> {
+    vec![
+        sheet(
+            "S1",
+            &[
+                ("A1", CellInput::Number(1.0)),
+                ("A2", CellInput::Number(2.0)),
+                ("A3", CellInput::Number(3.0)),
+                ("A4", CellInput::Text("t".to_owned())),
+                ("B1", formula("=A1")),
+                ("B2", formula("=$S1.A2")),
+                ("B3", formula("=$S2.A1")),
+                ("B4", formula("=SUM(A1:A3)")),
+                ("B5", formula("=SUM($S1.A1:A3)")),
+                ("B6", formula("=SUM($S1.A1:$S2.A1)")),
+                ("B7", formula("=SUM(GLOB)")),
+                ("B8", formula("=LOC")),
+                ("B9", formula("=INDIRECT(\"A1\")")),
+                ("B10", formula("=LOCB")),
+                ("B11", formula("=GOTHER")),
+            ],
+        ),
+        sheet(
+            "S2",
+            &[
+                ("A1", CellInput::Number(10.0)),
+                ("A2", formula("=$S1.A1")),
+                ("A3", formula("=SUM($S1.A1:A3)")),
+                ("A4", formula("=LOC")),
+            ],
+        ),
+        sheet("S3", &[("A1", formula("=SUM($S1.A1:$S2.A1)"))]),
+        sheet("S4", &[]),
+    ]
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_sheet_is_copied_with_its_cells_formulas_names_and_hidden_rows() -> TestResult {
+    for position in [0_u32, 1, 2, 4, 99] {
+        let case = Case {
+            name: "duplicate_sheet".to_owned(),
+            sheets: copy_sheets(),
+            ops: vec![
+                add_name("GLOB", "$S1.$A$1:$A$3", None),
+                add_name("GOTHER", "$S2.$A$1", None),
+                add_name("LOC", "$S1.$A$2", Some("S1")),
+                add_name("LOCB", "$S2.$A$1", Some("S1")),
+                add_name("LOC", "$S1.$A$3", Some("S2")),
+                Op::HideRows {
+                    sheet: "S1".to_owned(),
+                    rows: "3".to_owned(),
+                },
+                Op::DuplicateSheet {
+                    sheet: "S1".to_owned(),
+                    name: Some("C".to_owned()),
+                    position,
+                },
+                Op::RecalculateHard,
+            ],
+            reads: vec![
+                read("S1", "A1:B11"),
+                read("C", "A1:B11"),
+                read("S2", "A1:A4"),
+                read("S3", "A1:A1"),
+            ],
+        };
+        let (mut found, names, workbook) = compare(
+            case,
+            |workbook| {
+                define(workbook, "GLOB", None, "S1!$A$1:$A$3");
+                define(workbook, "GOTHER", None, "S2!$A$1");
+                define(workbook, "LOC", Some(0), "S1!$A$2");
+                define(workbook, "LOCB", Some(0), "S2!$A$1");
+                define(workbook, "LOC", Some(1), "S1!$A$3");
+                // The ranges of sheets are written as the model reads them.
+                for (sheet, pos) in [
+                    (0, CellPos { row: 5, col: 1 }),
+                    (2, CellPos { row: 0, col: 0 }),
+                ] {
+                    workbook
+                        .set_formula_text(sheet, pos, "SUM(S1:S2!A1)", false)
+                        .expect("the sheet is there");
+                }
+                apply(
+                    workbook,
+                    &Operation::HideRows {
+                        sheet: "S1".to_owned(),
+                        runs: vec![(2, 1)],
+                    },
+                )
+                .expect("the rows are hidden");
+            },
+            &[Operation::DuplicateSheet {
+                sheet: "S1".to_owned(),
+                name: Some("C".to_owned()),
+                position: usize::try_from(position)?,
+            }],
+            calculate,
+            &[],
+            true,
+        )?;
+        let (ours, theirs) = (names_of_model(&workbook), names_of_oracle(&names));
+        if ours != theirs {
+            found.push(format!("names: oracle {theirs:?}, ours {ours:?}"));
+        }
+        assert!(
+            found.is_empty(),
+            "position {position}\n{}",
+            found.join("\n")
+        );
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_copy_keeps_the_hidden_rows_and_is_shown_whatever_its_sheet_is() -> TestResult {
+    let operations = || {
+        [
+            Operation::HideRows {
+                sheet: "S1".to_owned(),
+                runs: vec![(1, 2)],
+            },
+            Operation::HideSheet {
+                sheet: "S1".to_owned(),
+            },
+            Operation::DuplicateSheet {
+                sheet: "S1".to_owned(),
+                name: Some("C".to_owned()),
+                position: 99,
+            },
+            Operation::DuplicateSheet {
+                sheet: "S2".to_owned(),
+                name: Some("D".to_owned()),
+                position: 0,
+            },
+        ]
+    };
+    let case = Case {
+        name: "duplicate_sheet_state".to_owned(),
+        sheets: vec![
+            sheet(
+                "S1",
+                &[
+                    ("A1", CellInput::Number(1.0)),
+                    ("A2", CellInput::Number(2.0)),
+                    ("A3", CellInput::Number(3.0)),
+                ],
+            ),
+            sheet("S2", &[("A1", CellInput::Number(1.0))]),
+        ],
+        ops: vec![
+            Op::HideRows {
+                sheet: "S1".to_owned(),
+                rows: "2:3".to_owned(),
+            },
+            Op::HideSheet {
+                sheet: "S1".to_owned(),
+            },
+            Op::DuplicateSheet {
+                sheet: "S1".to_owned(),
+                name: Some("C".to_owned()),
+                position: 99,
+            },
+            Op::DuplicateSheet {
+                sheet: "S2".to_owned(),
+                name: Some("D".to_owned()),
+                position: 0,
+            },
+        ],
+        reads: vec![],
+    };
+    let mut workbook = workbook_of(&case, &[])?;
+    for operation in operations() {
+        apply(&mut workbook, &operation)?;
+    }
+    let observed = oracle::run(&[case])?.into_observed()?.remove(0);
+    let theirs: Vec<(String, bool, Vec<u32>)> = observed
+        .sheets
+        .iter()
+        .map(|state| (state.name.clone(), state.visible, state.hidden_rows.clone()))
+        .collect();
+    let ours: Vec<(String, bool, Vec<u32>)> = workbook
+        .sheets()
+        .map(|view| {
+            (
+                view.name().to_owned(),
+                view.visibility() == sheetrs_core::Visibility::Visible,
+                hidden_in_model(&workbook, view.name()),
+            )
+        })
+        .collect();
+    assert_eq!(ours, theirs);
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_copy_without_a_name_is_numbered_as_the_oracle_numbers_it() -> TestResult {
+    let sources = ["S1", "S1", "S1", "My Sheet", "S1_2"];
+    let case = Case {
+        name: "duplicate_sheet_numbering".to_owned(),
+        sheets: vec![
+            sheet("S1", &[]),
+            sheet("My Sheet", &[]),
+            sheet("my sheet_2", &[]),
+            sheet("S1_3", &[]),
+        ],
+        ops: sources
+            .iter()
+            .map(|source| Op::DuplicateSheet {
+                sheet: (*source).to_owned(),
+                name: None,
+                position: 99,
+            })
+            .collect(),
+        reads: vec![],
+    };
+    let mut workbook = workbook_of(&case, &[])?;
+    for source in sources {
+        apply(
+            &mut workbook,
+            &Operation::DuplicateSheet {
+                sheet: source.to_owned(),
+                name: None,
+                position: 99,
+            },
+        )?;
+    }
+    let observed = oracle::run(&[case])?.into_observed()?.remove(0);
+    let theirs: Vec<String> = observed
+        .sheets
+        .iter()
+        .map(|state| state.name.clone())
+        .collect();
+    assert_eq!(sheet_names_of(&workbook), theirs);
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_copy_that_the_oracle_refuses_is_refused_with_the_error_of_its_cause() -> TestResult {
+    for (source, name, expected) in [
+        ("S1", "S2", "exists"),
+        ("S1", "s2", "exists"),
+        ("S1", "S1", "exists"),
+        ("S1", "", "invalid"),
+        ("S1", "a/b", "invalid"),
+        ("S1", "'q", "invalid"),
+        ("Missing", "Z", "missing"),
+        ("S1", "a'q", "accepted"),
+    ] {
+        let sheets = || vec![sheet("S1", &[]), sheet("S2", &[])];
+        let case = Case {
+            name: "duplicate_sheet_errors".to_owned(),
+            sheets: sheets(),
+            ops: vec![Op::DuplicateSheet {
+                sheet: source.to_owned(),
+                name: Some(name.to_owned()),
+                position: 0,
+            }],
+            reads: vec![],
+        };
+        let accepted_by_oracle = oracle::run(&[case])?.into_observed().is_ok();
+        let mut workbook = workbook_of(
+            &Case {
+                name: String::new(),
+                sheets: sheets(),
+                ops: vec![],
+                reads: vec![],
+            },
+            &[],
+        )?;
+        let result = apply(
+            &mut workbook,
+            &Operation::DuplicateSheet {
+                sheet: source.to_owned(),
+                name: Some(name.to_owned()),
+                position: 0,
+            },
+        );
+        match expected {
+            "exists" => assert!(matches!(result, Err(Error::SheetExists(_))), "{name:?}"),
+            "invalid" => assert!(
+                matches!(result, Err(Error::InvalidSheetName(_))),
+                "{name:?}"
+            ),
+            "missing" => assert!(matches!(result, Err(Error::NoSuchSheet(_))), "{name:?}"),
+            _ => assert!(result.is_ok(), "{name:?}"),
+        }
+        assert_eq!(accepted_by_oracle, expected == "accepted", "{name:?}");
+        if expected != "accepted" {
+            assert_eq!(sheet_names_of(&workbook), ["S1", "S2"], "{name:?}");
+        }
+    }
     Ok(())
 }
