@@ -123,6 +123,11 @@ fn shown(workbook: &Workbook, sheet: &str, pos: CellPos) -> CellValue {
             v: v.to_string(),
             formula: text,
         },
+        Value::Error(kind) => CellValue::Error {
+            code: 0,
+            text: kind.as_text().to_owned(),
+            formula: text,
+        },
         _ => CellValue::Empty,
     }
 }
@@ -134,10 +139,23 @@ fn differences(
     operations: &[Operation],
     values: &[(&str, &str, f64)],
 ) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    differences_with(case, |_| {}, operations, |_| {}, values)
+}
+
+/// Like [`differences`], with `setup` run on the workbook of the model before the operations.
+fn differences_with(
+    case: Case,
+    setup: impl FnOnce(&mut Workbook),
+    operations: &[Operation],
+    after: impl FnOnce(&mut Workbook),
+    values: &[(&str, &str, f64)],
+) -> Result<Vec<String>, Box<dyn std::error::Error>> {
     let mut workbook = workbook_of(&case, values)?;
+    setup(&mut workbook);
     for operation in operations {
         apply(&mut workbook, operation)?;
     }
+    after(&mut workbook);
     let reads: Vec<(String, String)> = case
         .reads
         .iter()
@@ -206,7 +224,8 @@ fn values_match(a: &CellValue, b: &CellValue) -> bool {
         (CellValue::Number { v: a, .. }, CellValue::Number { v: b, .. }) => {
             a.to_bits() == b.to_bits()
         }
-        (CellValue::String { v: a, .. }, CellValue::String { v: b, .. }) => a == b,
+        (CellValue::String { v: a, .. }, CellValue::String { v: b, .. })
+        | (CellValue::Error { text: a, .. }, CellValue::Error { text: b, .. }) => a == b,
         (CellValue::Empty, CellValue::Empty) => true,
         _ => false,
     }
@@ -402,5 +421,110 @@ fn hidden_rows_stay_hidden_and_move_with_the_rows() -> TestResult {
         observed.sheets[0].hidden_rows,
         hidden_in_model(&workbook, "S1")
     );
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn clearing_a_range_empties_its_cells_and_the_formulas_that_read_them_follow() -> TestResult {
+    let case = Case {
+        name: "clear".to_owned(),
+        sheets: vec![sheet(
+            "S1",
+            &[
+                ("A1", CellInput::Number(1.0)),
+                ("A2", CellInput::Text("x".to_owned())),
+                ("A3", formula("=A1*2")),
+                ("B1", formula("=A1+1")),
+                ("B2", formula("=COUNTA(A1:A3)")),
+                ("C1", CellInput::Number(7.0)),
+            ],
+        )],
+        ops: vec![
+            Op::Clear {
+                sheet: "S1".to_owned(),
+                range: "A1:A3".to_owned(),
+            },
+            Op::Recalculate,
+        ],
+        reads: vec![read("S1", "A1:C3")],
+    };
+    let found = differences(
+        case,
+        &[Operation::Clear {
+            target: sheetrs_ops::CellsRef {
+                sheet: "S1".to_owned(),
+                first: at("A1")?,
+                last: at("A3")?,
+            }
+            .into(),
+        }],
+        &[("S1", "A3", 2.0), ("S1", "B1", 2.0), ("S1", "B2", 3.0)],
+    )?;
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn deleting_a_name_leaves_the_formulas_that_used_it_with_the_error_of_a_name_not_defined()
+-> TestResult {
+    let sheets = || {
+        vec![sheet(
+            "S1",
+            &[
+                ("A1", CellInput::Number(1.0)),
+                ("B1", formula("=G+1")),
+                ("B2", formula("=SUM(G)")),
+            ],
+        )]
+    };
+    let name = |scope: Option<usize>| sheetrs_core::NamedExpression {
+        name: "G".to_owned(),
+        scope,
+        expression: "S1!$A$1".to_owned(),
+        hidden: false,
+    };
+    // A name of the workbook and the same name scoped to the sheet.
+    for scope in [None, Some("S1")] {
+        let case = Case {
+            name: "delete_name".to_owned(),
+            sheets: sheets(),
+            ops: vec![
+                Op::AddName {
+                    name: "G".to_owned(),
+                    expression: "$S1.$A$1".to_owned(),
+                    sheet: scope.map(str::to_owned),
+                },
+                Op::DeleteName {
+                    name: "G".to_owned(),
+                    sheet: scope.map(str::to_owned),
+                },
+                Op::Recalculate,
+            ],
+            reads: vec![read("S1", "A1:B2")],
+        };
+        let found = differences_with(
+            case,
+            |workbook| {
+                workbook.define_name(name(scope.map(|_| 0)));
+            },
+            &[Operation::DeleteName {
+                target: sheetrs_ops::NameRef {
+                    name: "G".to_owned(),
+                    sheet: scope.map(str::to_owned),
+                },
+            }],
+            |workbook| {
+                let options = sheetrs_calc::Options {
+                    now: sheetrs_calc::Clock::Fixed(45_000.0),
+                    all: false,
+                };
+                sheetrs_calc::recalculate(workbook, options).expect("the formulas calculate");
+            },
+            &[("S1", "B1", 2.0), ("S1", "B2", 1.0)],
+        )?;
+        assert!(found.is_empty(), "{scope:?}\n{}", found.join("\n"));
+    }
     Ok(())
 }

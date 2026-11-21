@@ -220,6 +220,14 @@ def apply_op(desktop, document, dispatcher, op):
         document.calculateAll()
     elif kind == "delete_sheet":
         document.Sheets.removeByName(op["sheet"])
+    elif kind in ("add_name", "delete_name"):
+        scope = document.Sheets.getByName(op["sheet"]) if op.get("sheet") else document
+        names = scope.NamedRanges
+        if kind == "delete_name":
+            names.removeByName(op["name"])
+        else:
+            origin = uno.createUnoStruct("com.sun.star.table.CellAddress")
+            names.addNewByName(op["name"], op["expression"], origin, 0)
     elif kind == "save_as":
         properties = [property_value("FilterName", SAVE_FILTERS[op["format"]])]
         if op.get("filter_options"):
@@ -246,6 +254,9 @@ def apply_op(desktop, document, dispatcher, op):
             dispatcher.executeDispatch(
                 controller.Frame, ".uno:ConvertFormulaToValue", "", 0, ()
             )
+        elif kind == "clear":
+            # VALUE | DATETIME | STRING | FORMULA: formats and notes stay.
+            sheet.getCellRangeByName(op["range"]).clearContents(1 | 2 | 4 | 16)
         else:
             raise ValueError(f"unknown operation: {kind}")
     return document

@@ -98,6 +98,9 @@ fn plan_json(operations: &[Operation]) -> String {
             Operation::DeleteRows { sheet, first, count } => format!(
                 "{{\"op\":\"delete_rows\",\"sheet\":\"{sheet}\",\"first\":{first},\"count\":{count}}}"
             ),
+            Operation::Clear { .. } | Operation::DeleteName { .. } => {
+                unreachable!("the plan of the flow has neither Clear nor DeleteName")
+            }
         })
         .collect();
     lines.join("\n") + "\n"
@@ -139,7 +142,10 @@ fn run_timed(
         apply(workbook, operation)?;
         let elapsed = started.elapsed();
         match operation {
-            Operation::DeleteRows { .. } | Operation::DeleteColumns { .. } => {
+            Operation::DeleteRows { .. }
+            | Operation::DeleteColumns { .. }
+            | Operation::Clear { .. }
+            | Operation::DeleteName { .. } => {
                 deleting += elapsed;
                 calculated = false;
             }

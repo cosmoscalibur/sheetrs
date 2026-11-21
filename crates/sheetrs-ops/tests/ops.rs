@@ -451,3 +451,258 @@ fn find_covers_lines_and_swapped_corners_and_nothing_for_empty_input() -> TestRe
     assert_eq!(found(sheet_ref(), &search("", false))?, []);
     Ok(())
 }
+
+#[test]
+fn clearing_a_range_empties_numbers_texts_and_formulas_and_keeps_the_style() -> TestResult {
+    let mut workbook = Workbook::new();
+    let mut builder = workbook.sheet_builder("S1");
+    for (row, col, value, formula) in [
+        (0, 0, Value::Number(1.0), None),
+        (1, 0, text("x"), None),
+        (2, 0, Value::Number(2.0), Some("A1*2")),
+        (0, 1, Value::Number(2.0), Some("A1+1")),
+        (0, 2, Value::Number(7.0), None),
+    ] {
+        let pos = CellPos { row, col };
+        builder.set(
+            pos,
+            &Cell {
+                value,
+                formula: formula.map(|text: &str| Formula::Text(text.to_owned())),
+                stale: false,
+            },
+        )?;
+        builder.set_cell_style(pos, 5);
+    }
+    builder.finish();
+    apply(
+        &mut workbook,
+        &Operation::Clear {
+            target: sheetrs_ops::CellsRef {
+                sheet: "S1".to_owned(),
+                first: CellPos { row: 0, col: 0 },
+                last: CellPos { row: 2, col: 0 },
+            }
+            .into(),
+        },
+    )?;
+    for row in 0..3 {
+        let emptied = cell(&workbook, row, 0).ok_or("the cell is gone")?;
+        assert_eq!(emptied.value, Value::Empty);
+        assert_eq!(emptied.formula, None);
+    }
+    let reader = cell(&workbook, 0, 1).ok_or("the cell is gone")?;
+    assert!(reader.stale, "the formula that read A1 is calculated again");
+    let styled = workbook
+        .sheet("S1")
+        .ok_or("no sheet")?
+        .styled_cells()
+        .filter(|(_, style)| *style == 5)
+        .count();
+    assert_eq!(styled, 5, "the emptied cells keep their style");
+    assert_eq!(
+        cell(&workbook, 0, 2).ok_or("the cell is gone")?.value,
+        Value::Number(7.0)
+    );
+    Ok(())
+}
+
+#[test]
+fn clearing_on_a_missing_sheet_is_reported() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
+    let clear = |sheet: &str| Operation::Clear {
+        target: sheetrs_ops::SheetRef {
+            sheet: sheet.to_owned(),
+        }
+        .into(),
+    };
+    assert!(matches!(
+        apply(&mut workbook, &clear("Other")),
+        Err(Error::NoSuchSheet(_))
+    ));
+    let cells = clear_cells(
+        "Other",
+        CellPos { row: 0, col: 0 },
+        CellPos { row: 0, col: 0 },
+    );
+    assert!(matches!(
+        apply(&mut workbook, &cells),
+        Err(Error::NoSuchSheet(_))
+    ));
+    Ok(())
+}
+
+fn clear_cells(sheet: &str, first: CellPos, last: CellPos) -> Operation {
+    Operation::Clear {
+        target: sheetrs_ops::CellsRef {
+            sheet: sheet.to_owned(),
+            first,
+            last,
+        }
+        .into(),
+    }
+}
+
+#[test]
+fn clearing_marks_the_formulas_of_other_sheets_to_calculate() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
+    let mut builder = workbook.sheet_builder("S2");
+    builder.set(
+        CellPos { row: 0, col: 0 },
+        &Cell {
+            value: Value::Number(2.0),
+            formula: Some(Formula::Text("S1!A1+1".to_owned())),
+            stale: false,
+        },
+    )?;
+    builder.finish();
+    apply(
+        &mut workbook,
+        &clear_cells("S1", CellPos { row: 0, col: 0 }, CellPos { row: 0, col: 0 }),
+    )?;
+    let reader = workbook
+        .sheet("S2")
+        .and_then(|view| view.get(CellPos { row: 0, col: 0 }))
+        .ok_or("no cell")?;
+    assert!(reader.stale);
+    Ok(())
+}
+
+#[test]
+fn clearing_an_array_formula_needs_the_whole_array() -> TestResult {
+    let mut workbook = Workbook::new();
+    let mut builder = workbook.sheet_builder("S1");
+    builder.fill_array(
+        CellPos { row: 0, col: 0 },
+        CellPos { row: 2, col: 0 },
+        "ROW(1:3)",
+    )?;
+    builder.finish();
+    let cut = apply(
+        &mut workbook,
+        &clear_cells("S1", CellPos { row: 0, col: 0 }, CellPos { row: 1, col: 0 }),
+    );
+    assert!(matches!(cut, Err(Error::ArrayFormula)));
+    apply(
+        &mut workbook,
+        &clear_cells("S1", CellPos { row: 0, col: 0 }, CellPos { row: 2, col: 0 }),
+    )?;
+    let view = workbook.sheet("S1").ok_or("no sheet")?;
+    assert_eq!(view.array_areas().len(), 0);
+    Ok(())
+}
+
+#[test]
+fn clearing_whole_lines_and_a_shared_group_leaves_the_rest_readable() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(
+        &mut workbook,
+        &[
+            (0, 0, text("x"), None, false),
+            (3, 2, text("y"), None, false),
+        ],
+    )?;
+    shared_sheet(&mut workbook)?;
+    let lines = |target: sheetrs_ops::Reference| Operation::Clear { target };
+    apply(
+        &mut workbook,
+        &lines(
+            sheetrs_ops::RowsRef {
+                sheet: "S1".to_owned(),
+                first: 0,
+                count: 1,
+            }
+            .into(),
+        ),
+    )?;
+    apply(
+        &mut workbook,
+        &lines(
+            sheetrs_ops::ColumnsRef {
+                sheet: "S1".to_owned(),
+                first: 2,
+                count: 1,
+            }
+            .into(),
+        ),
+    )?;
+    assert_eq!(cell(&workbook, 0, 0).ok_or("gone")?.value, Value::Empty);
+    assert_eq!(cell(&workbook, 3, 2).ok_or("gone")?.value, Value::Empty);
+    apply(
+        &mut workbook,
+        &clear_cells("S2", CellPos { row: 0, col: 1 }, CellPos { row: 0, col: 1 }),
+    )?;
+    assert_eq!(
+        formula_text(&workbook, "S2", 19, 1).as_deref(),
+        Some("SUM('S1'!A20:A24)")
+    );
+    Ok(())
+}
+
+fn name_of(name: &str, scope: Option<usize>) -> sheetrs_core::NamedExpression {
+    sheetrs_core::NamedExpression {
+        name: name.to_owned(),
+        scope,
+        expression: "S1!$A$1".to_owned(),
+        hidden: false,
+    }
+}
+
+#[test]
+fn deleting_a_name_removes_the_one_of_its_scope_and_marks_the_formulas_to_calculate() -> TestResult
+{
+    let mut workbook = Workbook::new();
+    put(
+        &mut workbook,
+        &[(0, 1, Value::Number(2.0), Some("G+1"), false)],
+    )?;
+    workbook.define_name(name_of("G", None));
+    workbook.define_name(name_of("G", Some(0)));
+    let target = |sheet: Option<&str>| Operation::DeleteName {
+        target: sheetrs_ops::NameRef {
+            name: "g".to_owned(),
+            sheet: sheet.map(str::to_owned),
+        },
+    };
+    apply(&mut workbook, &target(Some("S1")))?;
+    assert_eq!(workbook.names().len(), 1);
+    assert_eq!(workbook.names()[0].scope, None);
+    assert!(cell(&workbook, 0, 1).ok_or("gone")?.stale);
+    apply(&mut workbook, &target(None))?;
+    assert_eq!(workbook.names().len(), 0);
+    workbook.define_name(name_of("G", None));
+    workbook.define_name(name_of("G", Some(0)));
+    apply(&mut workbook, &target(None))?;
+    assert_eq!(workbook.names().len(), 1);
+    assert_eq!(workbook.names()[0].scope, Some(0));
+    Ok(())
+}
+
+#[test]
+fn deleting_a_name_that_is_not_there_or_in_a_missing_sheet_is_reported() {
+    let mut workbook = Workbook::new();
+    let _ = put(
+        &mut workbook,
+        &[(0, 1, Value::Number(2.0), Some("G+1"), false)],
+    );
+    let delete = |sheet: Option<&str>| Operation::DeleteName {
+        target: sheetrs_ops::NameRef {
+            name: "g".to_owned(),
+            sheet: sheet.map(str::to_owned),
+        },
+    };
+    assert!(matches!(
+        apply(&mut workbook, &delete(None)),
+        Err(Error::NoSuchName(_))
+    ));
+    assert!(matches!(
+        apply(&mut workbook, &delete(Some("Other"))),
+        Err(Error::NoSuchSheet(_))
+    ));
+    assert!(
+        !cell(&workbook, 0, 1).is_some_and(|reader| reader.stale),
+        "a refused deletion changes nothing"
+    );
+}

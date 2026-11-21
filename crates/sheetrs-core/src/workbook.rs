@@ -502,6 +502,16 @@ impl Workbook {
         self.names.push(name);
     }
 
+    /// Removes the name `name`, compared without regard to case, that belongs to `scope`. Returns
+    /// `false` when its scope has no such name.
+    pub fn remove_name(&mut self, name: &str, scope: Option<usize>) -> bool {
+        let lowered = name.to_lowercase();
+        let before = self.names.len();
+        self.names
+            .retain(|other| other.scope != scope || other.name.to_lowercase() != lowered);
+        self.names.len() != before
+    }
+
     /// A number that is the same for two workbooks that have the same sheets, cells, formulas,
     /// names and date system, and that differs, but for a collision, when they do not. It is
     /// not stable between versions.

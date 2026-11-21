@@ -1,6 +1,8 @@
 //! What an operation points at: a sheet, columns, rows, cells or a defined name.
 
-use sheetrs_core::CellPos;
+use sheetrs_core::{CellPos, MAX_COLS, MAX_ROWS};
+
+use crate::Error;
 
 /// A whole sheet.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,3 +85,61 @@ reference_from!(
     CellsRef => Cells,
     NameRef => Name,
 );
+
+/// The sheet and the corners, in order, of the rectangle that `reference` covers; `None` when it
+/// covers no cell.
+pub(crate) fn rectangle(
+    reference: &Reference,
+) -> Result<Option<(String, CellPos, CellPos)>, Error> {
+    let corners = |sheet: &str, first: CellPos, last: CellPos| {
+        Some((
+            sheet.to_owned(),
+            CellPos {
+                row: first.row.min(last.row),
+                col: first.col.min(last.col),
+            },
+            CellPos {
+                row: first.row.max(last.row),
+                col: first.col.max(last.col),
+            },
+        ))
+    };
+    match reference {
+        Reference::Sheet(sheet) => Ok(corners(
+            &sheet.sheet,
+            CellPos { row: 0, col: 0 },
+            CellPos {
+                row: MAX_ROWS - 1,
+                col: MAX_COLS - 1,
+            },
+        )),
+        Reference::Columns(columns) if columns.count > 0 => Ok(corners(
+            &columns.sheet,
+            CellPos {
+                row: 0,
+                col: columns.first,
+            },
+            CellPos {
+                row: MAX_ROWS - 1,
+                col: columns
+                    .first
+                    .saturating_add(columns.count - 1)
+                    .min(MAX_COLS - 1),
+            },
+        )),
+        Reference::Rows(rows) if rows.count > 0 => Ok(corners(
+            &rows.sheet,
+            CellPos {
+                row: rows.first,
+                col: 0,
+            },
+            CellPos {
+                row: rows.first.saturating_add(rows.count - 1).min(MAX_ROWS - 1),
+                col: MAX_COLS - 1,
+            },
+        )),
+        Reference::Columns(_) | Reference::Rows(_) => Ok(None),
+        Reference::Cells(cells) => Ok(corners(&cells.sheet, cells.first, cells.last)),
+        Reference::Name(_) => Err(Error::UnsupportedReference),
+    }
+}

@@ -21,10 +21,14 @@ pub fn execute(workbook: &mut Workbook, operations: &[Operation], now: Clock) ->
             calculated = true;
         }
         apply(workbook, operation).map_err(|cause| Error::Operation(index, Box::new(cause)))?;
-        // A deletion changes what the formulas read, so the next replacement calculates again.
+        // An operation that changes what the formulas read makes the next replacement
+        // calculate again.
         if matches!(
             operation,
-            Operation::DeleteRows { .. } | Operation::DeleteColumns { .. }
+            Operation::DeleteRows { .. }
+                | Operation::DeleteColumns { .. }
+                | Operation::Clear { .. }
+                | Operation::DeleteName { .. }
         ) {
             calculated = false;
         }

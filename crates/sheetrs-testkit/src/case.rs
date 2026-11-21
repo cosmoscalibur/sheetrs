@@ -51,6 +51,24 @@ pub enum Op {
         sheet: String,
         range: String,
     },
+    /// Defines a name for the expression, in the UNO grammar, of the workbook or of a sheet.
+    AddName {
+        name: String,
+        expression: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        sheet: Option<String>,
+    },
+    /// Removes a name of the workbook or of a sheet.
+    DeleteName {
+        name: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        sheet: Option<String>,
+    },
+    /// Empties numbers, dates, texts and formulas of the range and keeps its formats.
+    Clear {
+        sheet: String,
+        range: String,
+    },
     /// Hides rows, as the filter of the interface does; they are not deleted.
     HideRows {
         sheet: String,

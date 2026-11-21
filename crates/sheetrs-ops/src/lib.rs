@@ -1,10 +1,14 @@
 //! Operations that change the cells of a workbook, as `LibreOffice` changes them: the cells that
-//! follow a deleted row or column move, and the formulas that read them follow.
+//! follow a deleted row or column move and the formulas that read them follow, formulas become
+//! values, cells are emptied and texts are searched.
 
+mod arrays;
+mod clear;
 mod delete;
 mod execute;
 mod find;
 mod frame;
+mod names;
 mod plan;
 mod reference;
 mod rows;
@@ -47,6 +51,17 @@ pub enum Operation {
         /// The runs of rows hidden.
         runs: Vec<(u32, u32)>,
     },
+    /// Empties the numbers, dates, texts and formulas of the cells that `target` covers, and
+    /// keeps the formats; nothing moves.
+    Clear {
+        /// What is emptied.
+        target: Reference,
+    },
+    /// Removes a defined name, not the cells it points at.
+    DeleteName {
+        /// The name removed.
+        target: NameRef,
+    },
     /// Replaces the formulas of the rectangle from `first` to `last` by the values they cache.
     ToValues {
         /// The name of the sheet.
@@ -63,6 +78,8 @@ pub enum Operation {
 pub enum Error {
     /// The workbook has no sheet with that name.
     NoSuchSheet(String),
+    /// The scope of the workbook has no name called that.
+    NoSuchName(String),
     /// A deletion cuts an array formula, which the operation does not change.
     ArrayFormula,
     /// A span of lines that does not fit the coordinates of a sheet.
@@ -87,6 +104,7 @@ impl std::fmt::Display for Error {
             Self::NoSuchSheet(name) => {
                 write!(formatter, "the workbook has no sheet called {name:?}")
             }
+            Self::NoSuchName(name) => write!(formatter, "there is no name called {name:?}"),
             Self::ArrayFormula => formatter.write_str("the deletion cuts an array formula"),
             Self::OutOfRange => formatter.write_str("the span of lines is out of range"),
             Self::SharedFormula => formatter.write_str("a shared formula cannot be read"),
@@ -137,6 +155,8 @@ pub fn apply(workbook: &mut Workbook, operation: &Operation) -> Result<(), Error
             first,
             count,
         } => delete::delete_span(workbook, sheet, delete::Axis::Columns, *first, *count),
+        Operation::Clear { target } => clear::clear(workbook, target),
+        Operation::DeleteName { target } => names::delete_name(workbook, target),
         Operation::HideRows { sheet, runs } => rows::hide_rows(workbook, sheet, runs),
         Operation::ToValues { sheet, first, last } => {
             values::to_values(workbook, sheet, *first, *last)
