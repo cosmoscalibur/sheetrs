@@ -120,7 +120,9 @@ fn plan_json(operations: &[Operation]) -> String {
             | Operation::Calculate { .. }
             | Operation::CalculateAll { .. }
             | Operation::AddName { .. }
-            | Operation::DeleteName { .. } => {
+            | Operation::DeleteName { .. }
+            | Operation::RenameName { .. }
+            | Operation::RenameSheet { .. } => {
                 unreachable!("the plan of the flow has only deletions, hiding and values")
             }
         })
@@ -193,7 +195,9 @@ fn run_timed(
             | Operation::Calculate { .. }
             | Operation::CalculateAll { .. }
             | Operation::AddName { .. }
-            | Operation::DeleteName { .. } => {
+            | Operation::DeleteName { .. }
+            | Operation::RenameName { .. }
+            | Operation::RenameSheet { .. } => {
                 unreachable!("the flow has only deletions, hiding and values")
             }
         }

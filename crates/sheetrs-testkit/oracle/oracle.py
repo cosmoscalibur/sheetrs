@@ -279,6 +279,11 @@ def apply_op(desktop, document, dispatcher, op):
         copy_sheet(document.Sheets, op["sheet"], op.get("name"), op["position"])
     elif kind == "move_sheet":
         document.Sheets.moveByName(op["sheet"], op["position"])
+    elif kind == "rename_sheet":
+        document.Sheets.getByName(op["sheet"]).Name = op["name"]
+    elif kind == "rename_name":
+        scope = document.Sheets.getByName(op["sheet"]) if op.get("sheet") else document
+        scope.NamedRanges.getByName(op["name"]).setName(op["new_name"])
     elif kind == "delete_sheet":
         document.Sheets.removeByName(op["sheet"])
     elif kind in ("add_name", "delete_name"):

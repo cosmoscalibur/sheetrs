@@ -249,6 +249,68 @@ fn xml_escape(text: &str) -> String {
         .replace('>', "&gt;")
 }
 
+/// The XML `text` of a part of a sheet with the formulas it holds written again by `rewrite`,
+/// and nothing else changed.
+pub(crate) fn rewrite_formulas(text: &str, rewrite: &dyn Fn(&str) -> String) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    while let Some(open) = text[at..].find("<formula").map(|found| at + found) {
+        let Some(tag_end) = text[open..].find('>').map(|found| open + found + 1) else {
+            break;
+        };
+        let tag = &text[open..tag_end];
+        let name = tag[1..]
+            .split(|c: char| c.is_whitespace() || c == '>' || c == '/')
+            .next()
+            .unwrap_or("");
+        let close = format!("</{name}>");
+        let content_end = text[tag_end..].find(&close).map(|found| tag_end + found);
+        let (true, Some(end)) = (
+            matches!(name, "formula" | "formula1" | "formula2") && !tag.ends_with("/>"),
+            content_end,
+        ) else {
+            out.push_str(&text[at..tag_end]);
+            at = tag_end;
+            continue;
+        };
+        out.push_str(&text[at..tag_end]);
+        let original = xml_unescape(&text[tag_end..end]);
+        let rewritten = rewrite(&original);
+        if rewritten == original {
+            out.push_str(&text[tag_end..end]);
+        } else {
+            out.push_str(&xml_escape(&rewritten));
+        }
+        at = end;
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
+/// The element `element` (a start tag, its text and the end tag) with its text written again by
+/// `rewrite`.
+pub(crate) fn rewrite_element_text(element: &str, rewrite: &dyn Fn(&str) -> String) -> String {
+    let start = element.find('>').map(|found| found + 1);
+    let end = element.rfind("</");
+    let (Some(start), Some(end)) = (start, end) else {
+        return element.to_owned();
+    };
+    if start > end {
+        return element.to_owned();
+    }
+    let original = xml_unescape(&element[start..end]);
+    let rewritten = rewrite(&original);
+    if rewritten == original {
+        return element.to_owned();
+    }
+    format!(
+        "{}{}{}",
+        &element[..start],
+        xml_escape(&rewritten),
+        &element[end..]
+    )
+}
+
 /// The `count` of the lists whose elements were dropped; a `<cols>` left without columns is
 /// dropped too, as an empty one is not valid.
 fn recount(text: &str) -> String {
@@ -385,6 +447,21 @@ mod tests {
         assert_eq!(
             rows(text, 1, 1),
             r#"<hyperlinks><hyperlink ref="C2"/></hyperlinks>"#
+        );
+    }
+
+    #[test]
+    fn the_formulas_of_the_elements_are_written_again_and_the_rest_stays() {
+        let text = r"<x><formula>S1!A1&gt;0</formula><formula1>1</formula1><formula2/><other>S1</other></x>";
+        let renamed = super::rewrite_formulas(text, &|formula| formula.replace("S1", "S2"));
+        assert_eq!(
+            renamed,
+            r"<x><formula>S2!A1&gt;0</formula><formula1>1</formula1><formula2/><other>S1</other></x>"
+        );
+        let element = r#"<definedName name="n" hidden="1">S1!$A$1&amp;"&lt;"</definedName>"#;
+        assert_eq!(
+            super::rewrite_element_text(element, &|formula| formula.replace("S1", "S2")),
+            r#"<definedName name="n" hidden="1">S2!$A$1&amp;"&lt;"</definedName>"#
         );
     }
 }

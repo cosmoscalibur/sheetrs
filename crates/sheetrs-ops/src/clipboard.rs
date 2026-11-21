@@ -16,11 +16,12 @@ use sheetrs_core::{
 };
 use sheetrs_formula::ast::{self, Area, Expr, Kind, Reference as Cells, Sheets};
 use sheetrs_formula::{
-    Context, Dialect, Relocation, find_name, map_leaves, parse, parse_name, print, relocate,
-    resolve, shift as shift_formula,
+    Context, Dialect, Relocation, find_name, map_leaves, map_sheets, parse, parse_name, print,
+    relocate, resolve, shift as shift_formula,
 };
 
 use crate::reference::rectangle;
+use crate::sheets::sheet_after_rename;
 use crate::texts::{Reader, body, dialect, text_of, unshare};
 use crate::{Error, Reference, arrays};
 
@@ -260,6 +261,65 @@ pub(crate) fn cut(
     held.fingerprint = Some(workbook.structure_fingerprint());
     clipboard.put(held);
     Ok(())
+}
+
+/// Whether the clipboard holds a cut of `workbook` whose formulas still follow it: the workbook is
+/// as the cut left it.
+pub(crate) fn pending_cut(workbook: &Workbook, clipboard: &Clipboard) -> bool {
+    clipboard.held().is_some_and(|held| {
+        held.origin.workbook == workbook.identity()
+            && held.cut
+            && held.fingerprint == Some(workbook.structure_fingerprint())
+    })
+}
+
+/// Makes what the clipboard holds from `workbook` name the sheet called `old` as `new`, as a
+/// sheet renamed after the cells were taken. `intact` is [`pending_cut`] from before the rename: a
+/// cut that was followed stays followed.
+pub(crate) fn after_sheet_rename(
+    workbook: &Workbook,
+    clipboard: &Clipboard,
+    intact: bool,
+    old: &str,
+    new: &str,
+) {
+    let Some(held) = clipboard.held() else {
+        return;
+    };
+    if held.origin.workbook != workbook.identity() {
+        return;
+    }
+    let lowered = old.to_lowercase();
+    let mut origin = held.origin.clone();
+    for sheet in &mut origin.sheets {
+        *sheet = sheet_after_rename(sheet, &lowered, new);
+    }
+    let names: Vec<&str> = origin.names.iter().map(String::as_str).collect();
+    let mut block = held.block.clone();
+    for (_, cell) in &mut block.cells {
+        let Some(Formula::Text(text)) = &mut cell.formula else {
+            continue;
+        };
+        if let Some(expression) = body(origin.dialect, text)
+            .and_then(|source| parse(source, origin.dialect, Context { names: &names }).ok())
+        {
+            let renamed = map_sheets(&expression, &mut |sheet| {
+                sheet_after_rename(sheet, &lowered, new)
+            });
+            *text = text_of(origin.dialect, &renamed);
+        }
+    }
+    let fingerprint = if intact {
+        Some(workbook.structure_fingerprint())
+    } else {
+        held.fingerprint
+    };
+    clipboard.put(Held {
+        origin,
+        block,
+        fingerprint,
+        ..Held::clone(&held)
+    });
 }
 
 /// The formula text of a cell moved by `rows` and `columns`, the references that are not absolute

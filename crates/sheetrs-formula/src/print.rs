@@ -375,7 +375,11 @@ impl Printer {
                 if let Some(sheets) = &reference.sheets {
                     let name = match &sheets.last {
                         Some(last) if needs_quotes(&sheets.first) || needs_quotes(last) => {
-                            format!("'{}:{}'", sheets.first, last)
+                            format!(
+                                "'{}:{}'",
+                                sheets.first.replace('\'', "''"),
+                                last.replace('\'', "''")
+                            )
                         }
                         Some(last) => format!("{}:{}", sheets.first, last),
                         None => quoted(&sheets.first),

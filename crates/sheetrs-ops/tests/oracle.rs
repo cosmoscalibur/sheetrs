@@ -1545,6 +1545,8 @@ fn a_copy_that_the_oracle_refuses_is_refused_with_the_error_of_its_cause() -> Te
         ("S1", "", "invalid"),
         ("S1", "a/b", "invalid"),
         ("S1", "'q", "invalid"),
+        ("S1", "q'", "invalid"),
+        ("S1", "a]b", "invalid"),
         ("Missing", "Z", "missing"),
         ("S1", "a'q", "accepted"),
     ] {
@@ -3059,5 +3061,705 @@ fn the_oracle_carries_the_styles_to_the_other_document_that_the_model_leaves_beh
             color: 255,
         }]
     );
+    Ok(())
+}
+
+fn rename_sheet_op(sheet: &str, name: &str) -> Op {
+    Op::RenameSheet {
+        sheet: sheet.to_owned(),
+        name: name.to_owned(),
+    }
+}
+
+fn rename_sheet_operation(sheet: &str, name: &str) -> Operation {
+    Operation::RenameSheet {
+        sheet: sheet.to_owned(),
+        name: name.to_owned(),
+    }
+}
+
+fn rename_name_op(name: &str, sheet: Option<&str>, new_name: &str) -> Op {
+    Op::RenameName {
+        name: name.to_owned(),
+        new_name: new_name.to_owned(),
+        sheet: sheet.map(str::to_owned),
+    }
+}
+
+fn rename_name_operation(name: &str, sheet: Option<&str>, new_name: &str) -> Operation {
+    Operation::RenameName {
+        target: sheetrs_ops::NameRef {
+            name: name.to_owned(),
+            sheet: sheet.map(str::to_owned),
+        },
+        new_name: new_name.to_owned(),
+    }
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn renaming_a_sheet_rewrites_the_formulas_and_names_that_read_it_as_the_oracle_does() -> TestResult
+{
+    let sheets = || {
+        vec![
+            sheet(
+                "S1",
+                &[
+                    ("A1", CellInput::Number(1.0)),
+                    ("A2", CellInput::Number(2.0)),
+                    ("B1", CellInput::Number(5.0)),
+                ],
+            ),
+            sheet(
+                "S2",
+                &[
+                    ("A1", formula("=$S1.A1+1")),
+                    ("B1", formula("=SUM($S1.A1:B2)")),
+                    ("C1", formula("=$S1.A1&\"S1\"")),
+                    ("D1", formula("=$S3.A1+$S1.A1")),
+                    ("E1", formula("=G+L+M")),
+                    ("F1", formula("=SUM($S1.A1:$S3.A1)")),
+                ],
+            ),
+            sheet(
+                "S3",
+                &[("A1", formula("=$S1.A1*2")), ("B1", formula("=$S2.A1"))],
+            ),
+        ]
+    };
+    for new_name in ["Renamed", "O'Brien", "My Sheet", "s1"] {
+        let case = Case {
+            name: format!("rename_sheet {new_name}"),
+            sheets: sheets(),
+            ops: vec![
+                add_name("G", "$S1.$A$1:$A$2", None),
+                add_name("L", "$S1.$B$1", Some("S1")),
+                add_name("M", "$S1.$B$1", Some("S2")),
+                rename_sheet_op("S1", new_name),
+                Op::Recalculate,
+            ],
+            reads: vec![read("S2", "A1:F1"), read("S3", "A1:B1")],
+        };
+        let (found, names, workbook) = compare(
+            case,
+            |workbook| {
+                // The range of sheets is written as XLSX writes it, which the case cannot say.
+                workbook
+                    .set_formula_text(1, at("F1").expect("an address"), "SUM(S1:S3!A1)", false)
+                    .expect("the sheet is there");
+                define(workbook, "G", None, "S1!$A$1:$A$2");
+                define(workbook, "L", Some(0), "S1!$B$1");
+                define(workbook, "M", Some(1), "S1!$B$1");
+            },
+            &[rename_sheet_operation("S1", new_name)],
+            |_| {},
+            &[],
+            false,
+        )?;
+        assert!(found.is_empty(), "{new_name}\n{}", found.join("\n"));
+        assert_eq!(sheet_names_of(&workbook)[0], new_name);
+        // The grammar of the names of the oracle is read only for a name that needs no quotes.
+        if new_name == "Renamed" {
+            assert_eq!(
+                names_of_model(&workbook),
+                names_of_oracle(&names),
+                "{new_name}"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// The cells of `reads` that differ between the oracle and the model, which compares formulas and
+/// results.
+fn read_differences(
+    observed: &Observed,
+    workbook: &Workbook,
+    reads: &[(&str, &str)],
+) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let mut found = Vec::new();
+    for (read, (sheet_name, range)) in observed.reads.iter().zip(reads) {
+        let (from, _) = range.split_once(':').unwrap_or((range, range));
+        let from = at(from)?;
+        for (row_offset, line) in read.cells.iter().enumerate() {
+            for (col_offset, oracle_cell) in line.iter().enumerate() {
+                let pos = CellPos {
+                    row: from.row + u32::try_from(row_offset)?,
+                    col: from.col + u32::try_from(col_offset)?,
+                };
+                let ours = shown(workbook, sheet_name, pos);
+                let same = match (formula_of(oracle_cell), formula_of(&ours)) {
+                    (Some(a), Some(b)) => {
+                        normalized(a) == normalized(b) && values_match(oracle_cell, &ours)
+                    }
+                    (None, None) => values_match(oracle_cell, &ours),
+                    _ => false,
+                };
+                if !same {
+                    found.push(format!(
+                        "{sheet_name}!{pos:?}: oracle {oracle_cell:?}, ours {ours:?}"
+                    ));
+                }
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// Writes `workbook` as XLSX with its cached results, opens it in the oracle, which applies
+/// `ops`, and reads the same file in the model, which applies `operations` and calculates what
+/// is stale. Returns the cells of `reads` that differ and the names of the oracle and the model.
+fn opened_differences(
+    name: &str,
+    workbook: &Workbook,
+    ops: Vec<Op>,
+    operations: &[Operation],
+    reads: &[(&str, &str)],
+) -> Result<(Vec<String>, Vec<String>), Box<dyn std::error::Error>> {
+    let path = format!("{}/{name}.xlsx", env!("CARGO_TARGET_TMPDIR"));
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    sheetrs_xlsx::write(workbook, &mut bytes)?;
+    std::fs::write(&path, bytes.get_ref())?;
+    let mut all = vec![Op::Open { path, filter: None }];
+    all.extend(ops);
+    let case = Case {
+        name: name.to_owned(),
+        sheets: vec![sheet("Dummy", &[])],
+        ops: all,
+        reads: reads
+            .iter()
+            .map(|(sheet, range)| read(sheet, range))
+            .collect(),
+    };
+    let observed = oracle::run(&[case])?.into_observed()?.remove(0);
+    bytes.set_position(0);
+    let mut model = sheetrs_xlsx::read(bytes)?;
+    for operation in operations {
+        apply(&mut model, operation)?;
+    }
+    calculate(&mut model);
+    let mut found = read_differences(&observed, &model, reads)?;
+    let ours: Vec<String> = names_of_model(&model)
+        .into_iter()
+        .map(|(scope, name, expression)| format!("{scope}|{name}|{expression}"))
+        .collect();
+    let theirs: Vec<String> = names_of_oracle(&observed.named_ranges)
+        .into_iter()
+        .map(|(scope, name, expression)| format!("{scope}|{name}|{expression}"))
+        .collect();
+    if ours != theirs {
+        found.push(format!("names: oracle {theirs:?}, ours {ours:?}"));
+    }
+    Ok((found, ours))
+}
+
+/// A workbook with results that its formulas would not give, so that a formula that is calculated
+/// again shows. `names` are (name, scope, expression).
+fn stale_book(
+    sheets: Vec<SheetSpec>,
+    values: &[(&str, &str, f64)],
+    names: &[(&str, Option<usize>, &str)],
+) -> Result<Workbook, Box<dyn std::error::Error>> {
+    let case = Case {
+        name: "stale".to_owned(),
+        sheets,
+        ops: Vec::new(),
+        reads: Vec::new(),
+    };
+    let mut workbook = workbook_of(&case, values)?;
+    for (name, scope, expression) in names {
+        define(&mut workbook, name, *scope, expression);
+    }
+    Ok(workbook)
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn renaming_a_sheet_calculates_no_formula_again() -> TestResult {
+    let sheets = vec![
+        sheet("S1", &[("A1", CellInput::Number(1.0))]),
+        sheet(
+            "S2",
+            &[
+                ("A1", formula("=$S1.A1")),
+                ("B1", formula("=$S3.A1")),
+                ("C1", formula("=1+1")),
+                ("D1", formula("=$S2.A1+1")),
+            ],
+        ),
+        sheet(
+            "S3",
+            &[("A1", formula("=1+1")), ("B1", formula("=$S1.A1+$S2.A1"))],
+        ),
+    ];
+    let book = stale_book(
+        sheets,
+        &[
+            ("S2", "A1", 999.0),
+            ("S2", "B1", 888.0),
+            ("S2", "C1", 777.0),
+            ("S2", "D1", 666.0),
+            ("S3", "A1", 555.0),
+            ("S3", "B1", 444.0),
+        ],
+        &[],
+    )?;
+    let (found, _) = opened_differences(
+        "rename_sheet_stale",
+        &book,
+        vec![rename_sheet_op("S1", "R")],
+        &[rename_sheet_operation("S1", "R")],
+        &[("S2", "A1:D1"), ("S3", "A1:B1")],
+    )?;
+    assert!(found.is_empty(), "{}", found.join("\n"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_sheet_that_cannot_be_renamed_stays_as_it_is_in_the_oracle_and_is_refused_here() -> TestResult {
+    let sheets = || vec![sheet("S1", &[]), sheet("S2", &[]), sheet("S3", &[])];
+    let attempts = [
+        "", "s2", "a/b", "a[b", "a]b", "a:b", "a?b", "a*b", "a\\b", "'q", "q'",
+    ];
+    let cases: Vec<Case> = attempts
+        .iter()
+        .map(|name| Case {
+            name: format!("refused {name:?}"),
+            sheets: sheets(),
+            ops: vec![rename_sheet_op("S1", name)],
+            reads: Vec::new(),
+        })
+        .collect();
+    let observed = oracle::run(&cases)?.into_observed()?;
+    for (name, case) in attempts.iter().zip(&observed) {
+        let kept: Vec<&str> = case
+            .sheets
+            .iter()
+            .map(|state| state.name.as_str())
+            .collect();
+        assert_eq!(kept, ["S1", "S2", "S3"], "{name:?}");
+        let mut workbook = workbook_of(
+            &Case {
+                name: String::new(),
+                sheets: sheets(),
+                ops: Vec::new(),
+                reads: Vec::new(),
+            },
+            &[],
+        )?;
+        let before = workbook.fingerprint();
+        let result = apply(&mut workbook, &rename_sheet_operation("S1", name));
+        assert!(
+            matches!(
+                result,
+                Err(Error::InvalidSheetName(_) | Error::SheetExists(_))
+            ),
+            "{name:?}: {result:?}"
+        );
+        assert_eq!(workbook.fingerprint(), before, "{name:?}");
+    }
+    // A sheet that is not there is an error in both, and a name that differs from the sheet's own
+    // in case, or an apostrophe inside, is accepted by both.
+    let missing = Case {
+        name: "missing".to_owned(),
+        sheets: sheets(),
+        ops: vec![rename_sheet_op("Nope", "x")],
+        reads: Vec::new(),
+    };
+    assert!(oracle::run(&[missing])?.into_observed().is_err());
+    let accepted: Vec<Case> = [
+        "s1",
+        "O'Brien",
+        " x ",
+        "a#b",
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    ]
+    .iter()
+    .map(|name| Case {
+        name: format!("accepted {name:?}"),
+        sheets: sheets(),
+        ops: vec![rename_sheet_op("S1", name)],
+        reads: Vec::new(),
+    })
+    .collect();
+    for (name, case) in [
+        "s1",
+        "O'Brien",
+        " x ",
+        "a#b",
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    ]
+    .iter()
+    .zip(oracle::run(&accepted)?.into_observed()?)
+    {
+        assert_eq!(case.sheets[0].name, *name);
+        let mut workbook = workbook_of(
+            &Case {
+                name: String::new(),
+                sheets: sheets(),
+                ops: Vec::new(),
+                reads: Vec::new(),
+            },
+            &[],
+        )?;
+        apply(&mut workbook, &rename_sheet_operation("S1", name))?;
+        assert_eq!(sheet_names_of(&workbook)[0], *name);
+    }
+    Ok(())
+}
+
+/// The cells and names of the tests that rename a name: formulas that read names, with results
+/// that their formulas would not give, and names that read other names.
+fn name_book() -> Result<Workbook, Box<dyn std::error::Error>> {
+    let sheets = vec![
+        sheet(
+            "S1",
+            &[
+                ("A1", CellInput::Number(1.0)),
+                ("B1", CellInput::Number(5.0)),
+                ("C1", CellInput::Number(7.0)),
+                ("D1", formula("=G")),
+                ("E1", formula("=L")),
+                ("F1", formula("=GN")),
+            ],
+        ),
+        sheet(
+            "S2",
+            &[
+                ("A1", formula("=G")),
+                ("B1", formula("=L")),
+                ("C1", formula("=M")),
+                ("D1", formula("=GN")),
+                ("F1", formula("=1+1")),
+                ("G1", formula("=G+1")),
+            ],
+        ),
+    ];
+    stale_book(
+        sheets,
+        &[
+            ("S1", "D1", 901.0),
+            ("S1", "E1", 902.0),
+            ("S1", "F1", 903.0),
+            ("S2", "A1", 911.0),
+            ("S2", "B1", 912.0),
+            ("S2", "C1", 913.0),
+            ("S2", "D1", 914.0),
+            ("S2", "F1", 916.0),
+            ("S2", "G1", 917.0),
+        ],
+        &[
+            ("G", None, "S1!$A$1"),
+            ("GN", None, "G+1"),
+            ("L", None, "S1!$C$1"),
+            ("L", Some(0), "S1!$B$1"),
+            ("M", Some(1), "S2!$A$1"),
+        ],
+    )
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn renaming_a_name_leaves_the_formulas_as_text_and_calculates_again_those_that_read_a_name()
+-> TestResult {
+    let scenarios: [(&str, &str, Option<&str>, &str); 5] = [
+        ("global", "G", None, "H"),
+        ("local", "L", Some("S1"), "K"),
+        ("global_with_a_local", "L", None, "K"),
+        ("read_by_a_name", "GN", None, "GM"),
+        ("case", "G", None, "g"),
+    ];
+    for (label, name, scope, new_name) in scenarios {
+        let (found, _) = opened_differences(
+            &format!("rename_name_{label}"),
+            &name_book()?,
+            vec![rename_name_op(name, scope, new_name)],
+            &[rename_name_operation(name, scope, new_name)],
+            &[("S1", "D1:F1"), ("S2", "A1:G1")],
+        )?;
+        assert!(found.is_empty(), "{label}\n{}", found.join("\n"));
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn the_names_that_read_a_name_are_renamed_as_the_oracle_binds_them() -> TestResult {
+    let names = [
+        ("L", None, "S1!$C$1"),
+        ("L", Some(0), "S1!$B$1"),
+        ("LLX", Some(0), "L*2"),
+        ("LG", None, "L*3"),
+        ("LTX", Some(1), "L*4"),
+        ("LH", Some(2), "L*5"),
+    ];
+    for (label, scope, new_name) in [("local", Some("S1"), "K"), ("global", None, "K")] {
+        let book = stale_book(
+            vec![sheet("S1", &[]), sheet("S2", &[]), sheet("S3", &[])],
+            &[],
+            &names,
+        )?;
+        let (found, _) = opened_differences(
+            &format!("rename_name_binding_{label}"),
+            &book,
+            vec![rename_name_op("L", scope, new_name)],
+            &[rename_name_operation("L", scope, new_name)],
+            &[],
+        )?;
+        assert!(found.is_empty(), "{label}\n{}", found.join("\n"));
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_name_that_the_oracle_renames_without_checking_is_refused_here() -> TestResult {
+    let sheets = || vec![sheet("S1", &[("A1", CellInput::Number(1.0))])];
+    let setup = || {
+        vec![
+            add_name("G", "$S1.$A$1", None),
+            add_name("N", "$S1.$A$1+1", None),
+        ]
+    };
+    // The oracle accepts a name that is already there, which replaces it, and names that
+    // `AddName` refuses, and it raises for a name that is not there.
+    let mut cases = Vec::new();
+    for new_name in ["N", "n", "1x", "a b", "A1", ""] {
+        let mut ops = setup();
+        ops.push(rename_name_op("G", None, new_name));
+        cases.push(Case {
+            name: format!("accepted {new_name:?}"),
+            sheets: sheets(),
+            ops,
+            reads: Vec::new(),
+        });
+    }
+    let observed = oracle::run(&cases)?.into_observed()?;
+    for (new_name, case) in ["N", "n", "1x", "a b", "A1", ""].iter().zip(&observed) {
+        let names: Vec<&str> = case
+            .named_ranges
+            .iter()
+            .map(|state| state.name.as_str())
+            .collect();
+        assert!(names.contains(new_name), "{new_name:?}: {names:?}");
+        assert!(!names.contains(&"G"), "{new_name:?}");
+        if matches!(*new_name, "N" | "n") {
+            assert_eq!(names.len(), 1, "the name that was there is replaced");
+        }
+        // The model refuses and keeps both names.
+        let mut workbook = workbook_of(
+            &Case {
+                name: String::new(),
+                sheets: sheets(),
+                ops: Vec::new(),
+                reads: Vec::new(),
+            },
+            &[],
+        )?;
+        define(&mut workbook, "G", None, "S1!$A$1");
+        define(&mut workbook, "N", None, "S1!$A$1+1");
+        let result = apply(&mut workbook, &rename_name_operation("G", None, new_name));
+        assert!(
+            matches!(result, Err(Error::NameExists(_) | Error::InvalidName(_))),
+            "{new_name:?}: {result:?}"
+        );
+        assert_eq!(workbook.names().len(), 2);
+    }
+    let mut ops = setup();
+    ops.push(rename_name_op("Nope", None, "X"));
+    let missing = Case {
+        name: "missing".to_owned(),
+        sheets: sheets(),
+        ops,
+        reads: Vec::new(),
+    };
+    assert!(oracle::run(&[missing])?.into_observed().is_err());
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn what_was_copied_or_cut_follows_a_sheet_that_is_renamed_before_the_paste() -> TestResult {
+    let sheets = || {
+        vec![
+            sheet(
+                "S1",
+                &[
+                    ("A1", CellInput::Number(1.0)),
+                    ("A2", CellInput::Number(2.0)),
+                    ("B1", formula("=A1+$S2.A1")),
+                    ("B2", formula("=$S3.A1")),
+                ],
+            ),
+            sheet(
+                "S2",
+                &[
+                    ("A1", formula("=$S1.A1")),
+                    ("A2", formula("=$S1.A2*$S3.A1")),
+                    ("B1", CellInput::Number(3.0)),
+                ],
+            ),
+            sheet(
+                "S3",
+                &[
+                    ("A1", formula("=$S2.A1+$S1.A2")),
+                    ("B1", CellInput::Number(7.0)),
+                ],
+            ),
+        ]
+    };
+    let reads = || {
+        vec![
+            read("R1", "A1:D2"),
+            read("R2", "A1:C2"),
+            read("S3", "A1:B1"),
+        ]
+    };
+    let scenarios: [(&str, Vec<Op>, Vec<Operation>); 2] = [
+        (
+            "cut",
+            vec![
+                Op::Cut {
+                    sheet: "S1".to_owned(),
+                    range: "A1:A2".to_owned(),
+                },
+                rename_sheet_op("S2", "R2"),
+                rename_sheet_op("S1", "R1"),
+                Op::Paste {
+                    sheet: "R1".to_owned(),
+                    cell: "C1".to_owned(),
+                },
+            ],
+            vec![
+                Operation::Cut {
+                    target: cells_ref("S1", "A1", "A2")?,
+                },
+                rename_sheet_operation("S2", "R2"),
+                rename_sheet_operation("S1", "R1"),
+                Operation::Paste {
+                    target: cells_ref("R1", "C1", "C1")?,
+                },
+            ],
+        ),
+        (
+            "copy",
+            vec![
+                Op::Copy {
+                    sheet: "S1".to_owned(),
+                    range: "B1:B2".to_owned(),
+                },
+                rename_sheet_op("S2", "R2"),
+                rename_sheet_op("S1", "R1"),
+                Op::Paste {
+                    sheet: "R1".to_owned(),
+                    cell: "D1".to_owned(),
+                },
+            ],
+            vec![
+                Operation::Copy {
+                    target: cells_ref("S1", "B1", "B2")?,
+                },
+                rename_sheet_operation("S2", "R2"),
+                rename_sheet_operation("S1", "R1"),
+                Operation::Paste {
+                    target: cells_ref("R1", "D1", "D1")?,
+                },
+            ],
+        ),
+    ];
+    for (label, ops, operations) in scenarios {
+        let case = Case {
+            name: format!("rename_between_{label}"),
+            sheets: sheets(),
+            ops,
+            reads: reads(),
+        };
+        let found = differences(case, &operations, &[])?;
+        assert!(found.is_empty(), "{label}\n{}", found.join("\n"));
+    }
+    Ok(())
+}
+
+fn cells_ref(
+    sheet: &str,
+    first: &str,
+    last: &str,
+) -> Result<sheetrs_ops::Reference, Box<dyn std::error::Error>> {
+    Ok(sheetrs_ops::CellsRef {
+        sheet: sheet.to_owned(),
+        first: at(first)?,
+        last: at(last)?,
+    }
+    .into())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn renaming_a_sheet_leaves_the_text_of_indirect_and_it_reads_the_old_name_as_a_missing_sheet()
+-> TestResult {
+    let sheets = || {
+        vec![
+            sheet("S1", &[("A1", CellInput::Number(1.0))]),
+            sheet("S2", &[("A1", formula("=INDIRECT(\"S1.A1\")"))]),
+        ]
+    };
+    let case = Case {
+        name: "rename_sheet_indirect".to_owned(),
+        sheets: sheets(),
+        ops: vec![rename_sheet_op("S1", "R"), Op::Recalculate],
+        reads: vec![read("S2", "A1")],
+    };
+    let observed = oracle::run(&[case])?.into_observed()?;
+    let cell = &observed[0].reads[0].cells[0][0];
+    assert_eq!(
+        formula_of(cell).map(String::as_str),
+        Some("=INDIRECT(\"S1.A1\")")
+    );
+    assert!(
+        matches!(cell, CellValue::Error { text, .. } if text == "#REF!"),
+        "{cell:?}"
+    );
+    let mut workbook = workbook_of(
+        &Case {
+            name: String::new(),
+            sheets: sheets(),
+            ops: Vec::new(),
+            reads: Vec::new(),
+        },
+        &[],
+    )?;
+    apply(&mut workbook, &rename_sheet_operation("S1", "R"))?;
+    assert_eq!(
+        formula_of(&shown(&workbook, "S2", at("A1")?)).map(String::as_str),
+        Some("=INDIRECT(\"S1.A1\")")
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_formula_that_read_a_name_not_defined_is_calculated_again_when_a_name_takes_it() -> TestResult {
+    let sheets = vec![sheet(
+        "S1",
+        &[
+            ("A1", formula("=H")),
+            ("B1", formula("=1+1")),
+            ("C1", formula("=G")),
+        ],
+    )];
+    let book = stale_book(
+        sheets,
+        &[("S1", "A1", 5.0), ("S1", "B1", 6.0), ("S1", "C1", 7.0)],
+        &[("G", None, "1+1")],
+    )?;
+    let (found, _) = opened_differences(
+        "rename_name_takes_an_undefined_name",
+        &book,
+        vec![rename_name_op("G", None, "H")],
+        &[rename_name_operation("G", None, "H")],
+        &[("S1", "A1:C1")],
+    )?;
+    assert!(found.is_empty(), "{}", found.join("\n"));
     Ok(())
 }

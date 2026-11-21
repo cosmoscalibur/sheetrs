@@ -397,6 +397,20 @@ impl Workbook {
         Ok(())
     }
 
+    /// Gives the sheet at index `sheet` the name `name`. The names scoped to the sheet follow it;
+    /// nothing else of the workbook is rewritten.
+    ///
+    /// # Errors
+    ///
+    /// [`EditError`] when the sheet is not there.
+    pub fn rename_sheet(&mut self, sheet: usize, name: &str) -> Result<(), EditError> {
+        self.sheets
+            .get_mut(sheet)
+            .ok_or(EditError::NoSheet)?
+            .set_name(name);
+        Ok(())
+    }
+
     /// Sets whether the sheet at index `sheet` is shown.
     ///
     /// # Errors
@@ -412,6 +426,21 @@ impl Workbook {
             .ok_or(EditError::NoSheet)?
             .set_visibility(visibility);
         Ok(())
+    }
+
+    /// Marks the formula of the cell at `pos` of the sheet at index `sheet` as one whose result
+    /// is calculated again, leaving its text as it is. Returns `false` when the cell holds no
+    /// formula.
+    ///
+    /// # Errors
+    ///
+    /// [`EditError`] when the sheet is not there.
+    pub fn mark_formula_stale(&mut self, sheet: usize, pos: CellPos) -> Result<bool, EditError> {
+        Ok(self
+            .sheets
+            .get_mut(sheet)
+            .ok_or(EditError::NoSheet)?
+            .mark_formula_stale(pos))
     }
 
     /// Marks every formula of the sheet at index `sheet` as one whose result is calculated again.
@@ -684,6 +713,37 @@ impl Workbook {
         self.names
             .retain(|other| other.scope != scope || other.name.to_lowercase() != lowered);
         self.names.len() != before
+    }
+
+    /// The name `name`, compared without regard to case, that belongs to `scope`.
+    fn name_mut(&mut self, scope: Option<usize>, name: &str) -> Option<&mut NamedExpression> {
+        let lowered = name.to_lowercase();
+        self.names
+            .iter_mut()
+            .find(|other| other.scope == scope && other.name.to_lowercase() == lowered)
+    }
+
+    /// Gives the name `name`, compared without regard to case, that belongs to `scope` the name
+    /// `new_name`, in the place it has in the list. Returns `false` when its scope has no such
+    /// name.
+    pub fn rename_name(&mut self, scope: Option<usize>, name: &str, new_name: &str) -> bool {
+        self.name_mut(scope, name)
+            .map(|found| new_name.clone_into(&mut found.name))
+            .is_some()
+    }
+
+    /// Gives the name `name`, compared without regard to case, that belongs to `scope` the
+    /// expression `expression`, in the place it has in the list. Returns `false` when its scope
+    /// has no such name.
+    pub fn set_name_expression(
+        &mut self,
+        scope: Option<usize>,
+        name: &str,
+        expression: &str,
+    ) -> bool {
+        self.name_mut(scope, name)
+            .map(|found| expression.clone_into(&mut found.expression))
+            .is_some()
     }
 
     /// A number that is the same for two workbooks that have the same sheets, cells, formulas,

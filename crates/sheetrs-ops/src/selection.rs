@@ -84,6 +84,29 @@ impl Selection {
         Ok(())
     }
 
+    /// Makes the references to the sheet called `old` name it `new`, as the formulas that read it
+    /// do.
+    pub(crate) fn after_sheet_rename(&mut self, old: &str, new: &str) {
+        let renamed = |sheet: &mut String| {
+            if sheet == old {
+                new.clone_into(sheet);
+            }
+        };
+        for reference in &mut self.references {
+            match reference {
+                Reference::Sheet(found) => renamed(&mut found.sheet),
+                Reference::Columns(found) => renamed(&mut found.sheet),
+                Reference::Rows(found) => renamed(&mut found.sheet),
+                Reference::Cells(found) => renamed(&mut found.sheet),
+                Reference::Name(found) => {
+                    if let Some(sheet) = &mut found.sheet {
+                        renamed(sheet);
+                    }
+                }
+            }
+        }
+    }
+
     /// Moves the references that follow the rows (or the columns) deleted from `first` in
     /// `sheet`, cuts the ones that lose some of them and drops the ones that lose all of them,
     /// as the formulas that read the cells follow.

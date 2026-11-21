@@ -154,6 +154,18 @@ pub enum Op {
         sheet: String,
         position: u32,
     },
+    /// Renames a sheet.
+    RenameSheet {
+        sheet: String,
+        name: String,
+    },
+    /// Renames a name of the workbook or of a sheet.
+    RenameName {
+        name: String,
+        new_name: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        sheet: Option<String>,
+    },
     /// Hides a sheet; the only sheet that is shown cannot be hidden.
     HideSheet {
         sheet: String,

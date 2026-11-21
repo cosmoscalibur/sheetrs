@@ -1,10 +1,12 @@
 //! Adding, copying, moving, hiding and showing sheets.
 
 use sheetrs_core::{NamedExpression, Visibility, Workbook};
-use sheetrs_formula::{Context, map_sheets, parse_name, print};
+use sheetrs_formula::{Context, Dialect, map_sheets, parse, parse_name, print};
 
-use crate::Error;
+use crate::rewrite::{Change, rewrite_formulas};
+use crate::selection::Selection;
 use crate::texts::dialect;
+use crate::{Clipboard, Error, clipboard, frame};
 
 /// Hides the sheet called `sheet`. A sheet that is the only one shown stays shown, as in the
 /// oracle, which ignores the request without an error.
@@ -180,10 +182,13 @@ fn copied_names(
     copied
 }
 
-/// Whether `LibreOffice` accepts `name` for a sheet: not empty, without `/ [ : ? * \` and not
-/// starting with an apostrophe.
+/// Whether `LibreOffice` accepts `name` for a sheet: not empty, without `/ [ ] : ? * \` and not
+/// starting or ending with an apostrophe.
 fn is_valid_sheet_name(name: &str) -> bool {
-    !name.is_empty() && !name.starts_with('\'') && !name.contains(['/', '[', ':', '?', '*', '\\'])
+    !name.is_empty()
+        && !name.starts_with('\'')
+        && !name.ends_with('\'')
+        && !name.contains(['/', '[', ']', ':', '?', '*', '\\'])
 }
 
 /// Moves the sheet called `sheet` so that it ends at `position`, or last when `position` is
@@ -199,5 +204,156 @@ pub(crate) fn move_sheet(
         .ok_or_else(|| Error::NoSuchSheet(sheet.to_owned()))?;
     workbook.move_sheet(index, position)?;
     workbook.mark_formulas_stale();
+    Ok(())
+}
+
+/// The name that a reference to the sheet `reference` has after the sheet called `old`, in lower
+/// case, is called `name`: formulas name a sheet without regard to case.
+pub(crate) fn sheet_after_rename(reference: &str, old: &str, name: &str) -> String {
+    if reference.to_lowercase() == old {
+        name.to_owned()
+    } else {
+        reference.to_owned()
+    }
+}
+
+/// Writes again, with the new name of the sheet called `old` (in lower case), the formulas that
+/// the package of an XLSX keeps as text: the XML around the cells of every sheet and the defined
+/// names that the model does not hold.
+fn rewrite_packaged_formulas(
+    workbook: &mut Workbook,
+    name_refs: &[&str],
+    old: &str,
+    name: &str,
+) -> Result<(), Error> {
+    let rewrite_text = |formula: &str| {
+        let mention = old.replace('\'', "''");
+        if !formula.to_lowercase().contains(&mention) {
+            return formula.to_owned();
+        }
+        parse(formula, Dialect::Ooxml, Context { names: name_refs }).map_or_else(
+            |_| formula.to_owned(),
+            |expression| {
+                print(
+                    &map_sheets(&expression, &mut |reference| {
+                        sheet_after_rename(reference, old, name)
+                    }),
+                    Dialect::Ooxml,
+                )
+            },
+        )
+    };
+    let sheet_count = workbook.sheets().len();
+    for at in 0..sheet_count {
+        workbook.edit_sheet_opaque(at, |opaque| {
+            for part in [&mut opaque.frame.head, &mut opaque.frame.tail] {
+                let text = String::from_utf8_lossy(part).into_owned();
+                let rewritten = frame::rewrite_formulas(&text, &rewrite_text);
+                if rewritten != text {
+                    *part = rewritten.into_bytes();
+                }
+            }
+        })?;
+    }
+    if let Some(package) = workbook.opaque() {
+        let defined_names: Vec<String> = package
+            .defined_names
+            .iter()
+            .map(|element| frame::rewrite_element_text(element, &rewrite_text))
+            .collect();
+        if defined_names != package.defined_names {
+            let mut package = package.clone();
+            package.defined_names = defined_names;
+            workbook.set_opaque(package);
+        }
+    }
+    Ok(())
+}
+
+/// Gives the sheet called `sheet` the name `name`. Every reference to it, in the formulas of all
+/// sheets, in the names and in the formulas of the XML around the cells, reads the new name,
+/// whatever the case it was written in; the text of `INDIRECT` stays. No result is calculated
+/// again. What the clipboard and the selection hold follows the sheet. Nothing changes when the
+/// sheet cannot be renamed.
+pub(crate) fn rename_sheet(
+    workbook: &mut Workbook,
+    selection: &mut Selection,
+    held: &Clipboard,
+    sheet: &str,
+    name: &str,
+) -> Result<(), Error> {
+    let index = workbook
+        .sheets()
+        .position(|view| view.name() == sheet)
+        .ok_or_else(|| Error::NoSuchSheet(sheet.to_owned()))?;
+    if !is_valid_sheet_name(name) {
+        return Err(Error::InvalidSheetName(name.to_owned()));
+    }
+    let lowered = name.to_lowercase();
+    if workbook
+        .sheets()
+        .enumerate()
+        .any(|(other, view)| other != index && view.name().to_lowercase() == lowered)
+    {
+        return Err(Error::SheetExists(name.to_owned()));
+    }
+    if sheet == name {
+        return Ok(());
+    }
+    let pending_cut = clipboard::pending_cut(workbook, held);
+    let dialect = dialect(workbook);
+    let old = sheet.to_lowercase();
+    let mention = sheet.replace('\'', "''").to_lowercase();
+    let name_texts: Vec<String> = workbook
+        .names()
+        .iter()
+        .map(|defined| defined.name.clone())
+        .collect();
+    let name_refs: Vec<&str> = name_texts.iter().map(String::as_str).collect();
+    let renamed_names: Vec<NamedExpression> = workbook
+        .names()
+        .iter()
+        .filter(|defined| defined.expression.to_lowercase().contains(&mention))
+        .filter_map(|defined| {
+            let parsed =
+                parse_name(&defined.expression, dialect, Context { names: &name_refs }).ok()?;
+            let renamed = map_sheets(&parsed, &mut |reference| {
+                sheet_after_rename(reference, &old, name)
+            });
+            (renamed != parsed).then(|| NamedExpression {
+                expression: print(&renamed, dialect),
+                ..defined.clone()
+            })
+        })
+        .collect();
+    let backup = workbook.clone();
+    let renamed = rewrite_formulas(
+        workbook,
+        &name_refs,
+        &|text| text.to_lowercase().contains(&mention),
+        &|expression, stale| {
+            let renamed = map_sheets(expression, &mut |reference| {
+                sheet_after_rename(reference, &old, name)
+            });
+            (renamed != *expression).then_some(Change {
+                expression: renamed,
+                stale,
+            })
+        },
+    )
+    .and_then(|()| {
+        for defined in renamed_names {
+            workbook.set_name_expression(defined.scope, &defined.name, &defined.expression);
+        }
+        rewrite_packaged_formulas(workbook, &name_refs, &old, name)?;
+        Ok(workbook.rename_sheet(index, name)?)
+    });
+    if let Err(error) = renamed {
+        // A step that fails after another has written leaves the workbook as it was.
+        workbook.restore(backup);
+        return Err(error);
+    }
+    selection.after_sheet_rename(sheet, name);
+    clipboard::after_sheet_rename(workbook, held, pending_cut, sheet, name);
     Ok(())
 }

@@ -93,6 +93,17 @@ mod tests {
             print(&renamed, Dialect::Ooxml),
             "SUM(Copy!A1:A3,'Copy:S2'!B1)+A1+Other!C1"
         );
+        let apostrophe = map_sheets(&expression, &mut |sheet| {
+            if sheet == "S1" {
+                "O'Brien".to_owned()
+            } else {
+                sheet.to_owned()
+            }
+        });
+        assert_eq!(
+            print(&apostrophe, Dialect::Ooxml),
+            "SUM('O''Brien'!A1:A3,'O''Brien:S2'!B1)+A1+Other!C1"
+        );
         Ok(())
     }
 }

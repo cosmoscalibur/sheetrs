@@ -64,6 +64,7 @@ pub fn execute_with(
                 | Operation::Paste { .. }
                 | Operation::DeleteName { .. }
                 | Operation::AddName { .. }
+                | Operation::RenameName { .. }
                 | Operation::AddSheet { .. }
                 | Operation::DuplicateSheet { .. }
                 | Operation::MoveSheet { .. }

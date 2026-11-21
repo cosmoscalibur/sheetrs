@@ -14,6 +14,7 @@ mod names;
 mod plan;
 mod reference;
 mod replace;
+mod rewrite;
 mod rows;
 mod selection;
 mod sheets;
@@ -136,6 +137,13 @@ pub enum Operation {
         /// The name removed.
         target: NameRef,
     },
+    /// Gives a defined name another name; what it stands for does not change.
+    RenameName {
+        /// The name that is renamed.
+        target: NameRef,
+        /// The name it gets.
+        new_name: String,
+    },
     /// Shows rows of the sheet called `sheet` that [`Operation::HideRows`] hid, each run as its
     /// first row (from zero) and how many follow.
     ShowRows {
@@ -177,6 +185,14 @@ pub enum Operation {
         sheet: String,
         /// Where the sheet ends.
         position: usize,
+    },
+    /// Gives the sheet called `sheet` another name, and the references to it, in formulas and
+    /// names, the new one.
+    RenameSheet {
+        /// The name of the sheet.
+        sheet: String,
+        /// The name it gets.
+        name: String,
     },
     /// Hides the sheet called `sheet`; the only sheet that is shown stays shown.
     HideSheet {
@@ -415,6 +431,9 @@ pub fn apply_in(
         Operation::Paste { target } => clipboard::paste(workbook, clipboard, target),
         Operation::AddName { target, expression } => names::add_name(workbook, target, expression),
         Operation::DeleteName { target } => names::delete_name(workbook, target),
+        Operation::RenameName { target, new_name } => {
+            names::rename_name(workbook, target, new_name)
+        }
         Operation::HideRows { sheet, runs } => rows::hide_rows(workbook, sheet, runs),
         Operation::HideColumns { sheet, runs } => columns::hide_columns(workbook, sheet, runs),
         Operation::ShowColumns { sheet, runs } => columns::show_columns(workbook, sheet, runs),
@@ -425,31 +444,22 @@ pub fn apply_in(
             position,
         } => sheets::duplicate_sheet(workbook, sheet, name.as_deref(), *position),
         Operation::MoveSheet { sheet, position } => sheets::move_sheet(workbook, sheet, *position),
+        Operation::RenameSheet { sheet, name } => {
+            sheets::rename_sheet(workbook, selection, clipboard, sheet, name)
+        }
         Operation::HideSheet { sheet } => sheets::hide_sheet(workbook, sheet),
         Operation::ShowSheet { sheet } => sheets::show_sheet(workbook, sheet),
         Operation::ShowRows { sheet, runs } => rows::show_rows(workbook, sheet, runs),
-        Operation::Calculate { now } => {
-            sheetrs_calc::recalculate(
-                workbook,
-                sheetrs_calc::Options {
-                    now: *now,
-                    all: false,
-                },
-            )?;
-            Ok(())
-        }
-        Operation::CalculateAll { now } => {
-            sheetrs_calc::recalculate(
-                workbook,
-                sheetrs_calc::Options {
-                    now: *now,
-                    all: true,
-                },
-            )?;
-            Ok(())
-        }
+        Operation::Calculate { now } => calculate(workbook, *now, false),
+        Operation::CalculateAll { now } => calculate(workbook, *now, true),
         Operation::ToValues { sheet, first, last } => {
             values::to_values(workbook, sheet, *first, *last)
         }
     }
+}
+
+/// Calculates the stale formulas of `workbook`, or all of them when `all` is set.
+fn calculate(workbook: &mut Workbook, now: sheetrs_calc::Clock, all: bool) -> Result<(), Error> {
+    sheetrs_calc::recalculate(workbook, sheetrs_calc::Options { now, all })?;
+    Ok(())
 }

@@ -1426,6 +1426,8 @@ fn a_sheet_is_added_at_a_position_or_last_and_the_names_follow_their_sheets() ->
         ("", "invalid"),
         ("a/b", "invalid"),
         ("'q", "invalid"),
+        ("q'", "invalid"),
+        ("a]b", "invalid"),
     ] {
         let result = apply(&mut workbook, &add(name, 0));
         match refused {
@@ -2233,6 +2235,8 @@ fn a_copy_that_cannot_be_made_changes_nothing() -> TestResult {
         ("B", Some("")),
         ("B", Some("a/b")),
         ("B", Some("'q")),
+        ("B", Some("q'")),
+        ("B", Some("a]b")),
         ("Missing", Some("Z")),
         ("Missing", None),
     ] {
@@ -3684,5 +3688,593 @@ fn sheet_names_are_compared_without_regard_to_case() -> TestResult {
         &[copy(cell_at("s1", 0, 1)), paste(cell_at("S2", 3, 3))],
     )?;
     assert_eq!(held(&workbook, "S2", 3, 3).0, Value::Number(2.0));
+    Ok(())
+}
+
+type Cells<'a> = &'a [(u32, u32, Value, Option<&'a str>, bool)];
+
+/// A workbook whose sheets are given by name with their cells.
+fn book(sheets: &[(&str, Cells<'_>)]) -> Result<Workbook, Box<dyn std::error::Error>> {
+    let mut workbook = Workbook::new();
+    for (name, cells) in sheets {
+        let mut builder = workbook.sheet_builder(*name);
+        for (row, col, value, formula, stale) in *cells {
+            builder.set(
+                CellPos {
+                    row: *row,
+                    col: *col,
+                },
+                &Cell {
+                    value: value.clone(),
+                    formula: formula.map(|text| Formula::Text(text.to_owned())),
+                    stale: *stale,
+                },
+            )?;
+        }
+        builder.finish();
+    }
+    Ok(workbook)
+}
+
+fn rename_sheet(sheet: &str, name: &str) -> Operation {
+    Operation::RenameSheet {
+        sheet: sheet.to_owned(),
+        name: name.to_owned(),
+    }
+}
+
+fn rename_name(name: &str, sheet: Option<&str>, new_name: &str) -> Operation {
+    Operation::RenameName {
+        target: sheetrs_ops::NameRef {
+            name: name.to_owned(),
+            sheet: sheet.map(str::to_owned),
+        },
+        new_name: new_name.to_owned(),
+    }
+}
+
+fn stale_of(workbook: &Workbook, sheet: &str, row: u32, col: u32) -> Option<bool> {
+    workbook
+        .sheet(sheet)?
+        .get(CellPos { row, col })
+        .map(|cell| cell.to_cell().stale)
+}
+
+fn expression_of(workbook: &Workbook, name: &str, scope: Option<usize>) -> Option<String> {
+    workbook
+        .names()
+        .iter()
+        .find(|found| found.name == name && found.scope == scope)
+        .map(|found| found.expression.clone())
+}
+
+fn cell_in(
+    workbook: &Workbook,
+    sheet: &str,
+    row: u32,
+    col: u32,
+) -> Result<Cell, Box<dyn std::error::Error>> {
+    Ok(workbook
+        .sheet(sheet)
+        .and_then(|view| view.get(CellPos { row, col }))
+        .map(|view| view.to_cell())
+        .ok_or("no cell")?)
+}
+
+#[test]
+fn renaming_a_sheet_rewrites_the_references_to_it_in_formulas_and_names() -> TestResult {
+    let mut workbook = book(&[
+        ("S1", &[(0, 0, Value::Number(1.0), None, false)]),
+        (
+            "S2",
+            &[
+                (0, 0, Value::Number(2.0), Some("S1!A1+1"), false),
+                (0, 1, Value::Number(3.0), Some("SUM('S1'!A1:B3)"), false),
+                (0, 2, Value::Number(4.0), Some("SUM(S1:S3!A1)"), false),
+                (0, 3, Value::Number(5.0), Some("s1!A1"), false),
+                (0, 4, Value::Number(6.0), Some("INDIRECT(\"S1!A1\")"), false),
+                (0, 5, Value::Number(7.0), Some("S3!A1+S1!A1"), false),
+            ],
+        ),
+        (
+            "S3",
+            &[(0, 0, Value::Number(1.0), Some("S2!A1*S1!A1"), false)],
+        ),
+    ])?;
+    named(&mut workbook, "G", None, "S1!$A$1:$A$3");
+    named(&mut workbook, "L", Some(0), "S1!$B$1");
+    named(&mut workbook, "M", Some(1), "S1!$C$1+S3!$A$1");
+    apply(&mut workbook, &rename_sheet("S1", "My Sheet"))?;
+    assert_eq!(sheet_names(&workbook), ["My Sheet", "S2", "S3"]);
+    let read = |sheet: &str, col: u32| formula_text(&workbook, sheet, 0, col);
+    assert_eq!(read("S2", 0).as_deref(), Some("'My Sheet'!A1+1"));
+    assert_eq!(read("S2", 1).as_deref(), Some("SUM('My Sheet'!A1:B3)"));
+    assert_eq!(read("S2", 2).as_deref(), Some("SUM('My Sheet:S3'!A1)"));
+    assert_eq!(read("S2", 3).as_deref(), Some("'My Sheet'!A1"));
+    assert_eq!(
+        read("S2", 4).as_deref(),
+        Some("INDIRECT(\"S1!A1\")"),
+        "the text of INDIRECT is not a reference"
+    );
+    assert_eq!(read("S2", 5).as_deref(), Some("'S3'!A1+'My Sheet'!A1"));
+    assert_eq!(read("S3", 0).as_deref(), Some("'S2'!A1*'My Sheet'!A1"));
+    assert_eq!(
+        expression_of(&workbook, "G", None).as_deref(),
+        Some("'My Sheet'!$A$1:$A$3")
+    );
+    assert_eq!(
+        expression_of(&workbook, "L", Some(0)).as_deref(),
+        Some("'My Sheet'!$B$1"),
+        "the name keeps its sheet"
+    );
+    assert_eq!(
+        expression_of(&workbook, "M", Some(1)).as_deref(),
+        Some("'My Sheet'!$C$1+'S3'!$A$1")
+    );
+    // A name with an apostrophe is quoted by doubling it, and a name that needs no quotes has none.
+    apply(&mut workbook, &rename_sheet("My Sheet", "O'Brien"))?;
+    assert_eq!(
+        formula_text(&workbook, "S2", 0, 0).as_deref(),
+        Some("'O''Brien'!A1+1")
+    );
+    assert_eq!(
+        formula_text(&workbook, "S2", 0, 2).as_deref(),
+        Some("SUM('O''Brien:S3'!A1)"),
+        "a range of sheets quotes the apostrophe too"
+    );
+    apply(&mut workbook, &rename_sheet("O'Brien", "Plain"))?;
+    assert_eq!(
+        formula_text(&workbook, "S2", 0, 0).as_deref(),
+        Some("Plain!A1+1")
+    );
+    Ok(())
+}
+
+#[test]
+fn renaming_a_sheet_calculates_no_formula_again_and_keeps_the_marks() -> TestResult {
+    let mut workbook = book(&[
+        ("S1", &[(0, 0, Value::Number(1.0), None, false)]),
+        (
+            "S2",
+            &[
+                (0, 0, Value::Number(9.0), Some("S1!A1"), false),
+                (0, 1, Value::Number(8.0), Some("S1!A1+1"), true),
+                (0, 2, Value::Number(7.0), Some("1+1"), false),
+            ],
+        ),
+    ])?;
+    apply(&mut workbook, &rename_sheet("S1", "R"))?;
+    assert_eq!(stale_of(&workbook, "S2", 0, 0), Some(false));
+    assert_eq!(stale_of(&workbook, "S2", 0, 1), Some(true));
+    assert_eq!(stale_of(&workbook, "S2", 0, 2), Some(false));
+    assert_eq!(
+        cell_in(&workbook, "S2", 0, 0)?.value,
+        Value::Number(9.0),
+        "the cached result stays"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_sheet_that_cannot_be_renamed_is_refused_and_the_workbook_is_as_it_was() -> TestResult {
+    let mut workbook = book(&[
+        ("S1", &[(0, 0, Value::Number(1.0), None, false)]),
+        ("S2", &[(0, 0, Value::Number(2.0), Some("S1!A1"), false)]),
+    ])?;
+    let before = workbook.fingerprint();
+    for (sheet, name) in [
+        ("S1", "s2"),
+        ("S1", "S2"),
+        ("S1", ""),
+        ("S1", "a/b"),
+        ("S1", "a[b"),
+        ("S1", "a]b"),
+        ("S1", "a:b"),
+        ("S1", "a?b"),
+        ("S1", "a*b"),
+        ("S1", "a\\b"),
+        ("S1", "'q"),
+        ("S1", "q'"),
+        ("Missing", "Z"),
+        ("s1", "Z"),
+    ] {
+        let result = apply(&mut workbook, &rename_sheet(sheet, name));
+        match (sheet, name) {
+            ("Missing" | "s1", _) => assert!(matches!(result, Err(Error::NoSuchSheet(_)))),
+            (_, "s2" | "S2") => assert!(matches!(result, Err(Error::SheetExists(_)))),
+            _ => assert!(
+                matches!(result, Err(Error::InvalidSheetName(_))),
+                "{name:?}"
+            ),
+        }
+    }
+    assert_eq!(workbook.fingerprint(), before);
+    // The same name, and a name that differs from its own only in case, are accepted.
+    apply(&mut workbook, &rename_sheet("S1", "S1"))?;
+    assert_eq!(workbook.fingerprint(), before);
+    apply(&mut workbook, &rename_sheet("S1", "s1"))?;
+    assert_eq!(sheet_names(&workbook), ["s1", "S2"]);
+    assert_eq!(
+        formula_text(&workbook, "S2", 0, 0).as_deref(),
+        Some("'s1'!A1")
+    );
+    apply(&mut workbook, &rename_sheet("s1", "O'Brien"))?;
+    apply(&mut workbook, &rename_sheet("O'Brien", &"x".repeat(40)))?;
+    Ok(())
+}
+
+#[test]
+fn renaming_a_sheet_writes_out_the_shared_formulas_that_name_it() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
+    shared_sheet(&mut workbook)?;
+    apply(&mut workbook, &rename_sheet("S1", "R"))?;
+    assert_eq!(
+        formula_text(&workbook, "S2", 0, 1).as_deref(),
+        Some("SUM(R!A1:A5)")
+    );
+    assert_eq!(
+        formula_text(&workbook, "S2", 19, 1).as_deref(),
+        Some("SUM(R!A20:A24)")
+    );
+    Ok(())
+}
+
+#[test]
+fn renaming_a_sheet_follows_the_selection_and_a_plan_reads_the_new_name() -> TestResult {
+    let mut workbook = book(&[("S1", &[(0, 0, Value::Number(1.0), Some("1+1"), true)])])?;
+    let mut selection = sheetrs_ops::Selection::new();
+    let clipboard = Clipboard::new();
+    for operation in [
+        Operation::Select {
+            references: vec![cell_at("S1", 0, 0)],
+        },
+        rename_sheet("S1", "R"),
+    ] {
+        sheetrs_ops::apply_in(&mut workbook, &operation, &mut selection, &clipboard)?;
+    }
+    assert_eq!(selection.references(), [cell_at("R", 0, 0)]);
+    sheetrs_ops::execute_with(
+        &mut workbook,
+        &[rename_sheet("R", "T")],
+        sheetrs_calc::Clock::Fixed(45_000.0),
+        &clipboard,
+    )?;
+    assert_eq!(sheet_names(&workbook), ["T"]);
+    assert_eq!(cell_in(&workbook, "T", 0, 0)?.value, Value::Number(2.0));
+    Ok(())
+}
+
+#[test]
+fn renaming_a_sheet_rewrites_the_xml_around_the_cells_and_the_names_the_package_keeps() -> TestResult
+{
+    let mut workbook = book(&[
+        ("S1", &[(0, 0, Value::Number(1.0), None, false)]),
+        ("S2", &[(0, 0, Value::Number(1.0), Some("S1!A1"), false)]),
+    ])?;
+    workbook = through_xlsx(&workbook)?;
+    workbook.edit_sheet_opaque(1, |opaque| {
+        opaque.frame.tail.extend_from_slice(
+            br#"<conditionalFormatting sqref="A1"><cfRule type="expression" priority="1"><formula>S1!$A$1&gt;0</formula></cfRule></conditionalFormatting><dataValidations count="1"><dataValidation type="list" sqref="B1"><formula1>S1!$A$1:$A$3</formula1></dataValidation></dataValidations><hyperlinks><hyperlink ref="C1" location="S1!A1"/></hyperlinks>"#,
+        );
+    })?;
+    let mut package = workbook.opaque().ok_or("no package")?.clone();
+    package.defined_names.push(
+        r#"<definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">S1!$A$1:$B$3</definedName>"#
+            .to_owned(),
+    );
+    workbook.set_opaque(package);
+    apply(&mut workbook, &rename_sheet("S1", "New 1"))?;
+    let tail = workbook
+        .sheet("S2")
+        .and_then(|view| view.opaque())
+        .map(|opaque| String::from_utf8_lossy(&opaque.frame.tail).into_owned())
+        .ok_or("no part")?;
+    assert!(
+        tail.contains("<formula>'New 1'!$A$1&gt;0</formula>"),
+        "{tail}"
+    );
+    assert!(tail.contains("<formula1>'New 1'!$A$1:$A$3</formula1>"));
+    assert!(
+        tail.contains(r#"location="S1!A1""#),
+        "the location of a hyperlink is text that is not rewritten"
+    );
+    let kept = &workbook.opaque().ok_or("no package")?.defined_names;
+    assert_eq!(
+        kept,
+        &[
+            r#"<definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">'New 1'!$A$1:$B$3</definedName>"#
+        ]
+    );
+    // Written and read again, the sheet has its new name in the list of sheets and in the cells.
+    let read = through_xlsx(&workbook)?;
+    assert_eq!(sheet_names(&read), ["New 1", "S2"]);
+    assert_eq!(
+        formula_text(&read, "S2", 0, 0).as_deref(),
+        Some("'New 1'!A1")
+    );
+    Ok(())
+}
+
+#[test]
+fn a_cut_is_still_followed_after_the_sheet_is_renamed_and_a_copy_names_the_new_sheet() -> TestResult
+{
+    let mut workbook = clip_book()?;
+    let clipboard = Clipboard::new();
+    run(
+        &mut workbook,
+        &clipboard,
+        &[
+            cut(rect("S1", (0, 0), (1, 1))),
+            rename_sheet("S2", "R2"),
+            rename_sheet("S1", "R1"),
+            paste(cell_at("R1", 10, 0)),
+        ],
+    )?;
+    assert_eq!(
+        clip_formula(&workbook, "R1", 0, 4).as_deref(),
+        Some("A11+B11"),
+        "the formulas that read the cells follow them"
+    );
+    assert_eq!(
+        clip_formula(&workbook, "R2", 0, 1).as_deref(),
+        Some("'R1'!A11+'R1'!C2"),
+        "a formula of another sheet follows the cells and names the renamed sheet"
+    );
+    let mut workbook = clip_book()?;
+    let clipboard = Clipboard::new();
+    run(
+        &mut workbook,
+        &clipboard,
+        &[
+            copy(rect("S1", (1, 2), (1, 2))),
+            rename_sheet("S2", "R2"),
+            paste(cell_at("S1", 6, 6)),
+        ],
+    )?;
+    assert_eq!(
+        clip_formula(&workbook, "S1", 6, 6).as_deref(),
+        Some("'R2'!E6+1"),
+        "a copy that read S2 reads it by the name it has now"
+    );
+    Ok(())
+}
+
+#[test]
+fn renaming_a_name_renames_it_in_the_names_that_read_it_and_not_in_the_cells() -> TestResult {
+    let mut workbook = book(&[
+        (
+            "S1",
+            &[
+                (0, 0, Value::Number(1.0), None, false),
+                (0, 1, Value::Number(1.0), Some("G"), false),
+                (0, 2, Value::Number(2.0), Some("GN*2"), false),
+                (0, 3, Value::Number(3.0), Some("1+2"), false),
+                (0, 4, Value::Number(4.0), Some("A1+1"), false),
+            ],
+        ),
+        ("S2", &[(0, 0, Value::Number(1.0), Some("g+1"), false)]),
+    ])?;
+    named(&mut workbook, "G", None, "S1!$A$1");
+    named(&mut workbook, "GN", None, "G+1");
+    apply(&mut workbook, &rename_name("g", None, "H"))?;
+    assert_eq!(workbook.names()[0].name, "H", "the name keeps its place");
+    assert_eq!(workbook.names()[1].expression, "H+1");
+    assert_eq!(formula_text(&workbook, "S1", 0, 1).as_deref(), Some("G"));
+    assert_eq!(formula_text(&workbook, "S2", 0, 0).as_deref(), Some("g+1"));
+    // The formulas that read a defined name are calculated again, and the others are not.
+    assert_eq!(stale_of(&workbook, "S1", 0, 1), Some(true));
+    assert_eq!(stale_of(&workbook, "S1", 0, 2), Some(true));
+    assert_eq!(stale_of(&workbook, "S2", 0, 0), Some(true));
+    assert_eq!(stale_of(&workbook, "S1", 0, 3), Some(false));
+    assert_eq!(stale_of(&workbook, "S1", 0, 4), Some(false));
+    let options = sheetrs_calc::Options {
+        now: sheetrs_calc::Clock::Fixed(45_000.0),
+        all: false,
+    };
+    sheetrs_calc::recalculate(&mut workbook, options)?;
+    assert_eq!(
+        cell_in(&workbook, "S1", 0, 1)?.value,
+        Value::Error(ErrorKind::Name),
+        "a formula that read the old name reads a name that is not defined"
+    );
+    assert_eq!(cell_in(&workbook, "S1", 0, 2)?.value, Value::Number(4.0));
+    // The name that the formulas used, defined again, is read by them again.
+    named(&mut workbook, "G", None, "S1!$A$1+10");
+    workbook.mark_formulas_stale();
+    sheetrs_calc::recalculate(&mut workbook, options)?;
+    assert_eq!(cell_in(&workbook, "S1", 0, 1)?.value, Value::Number(11.0));
+    Ok(())
+}
+
+#[test]
+fn a_name_is_read_by_the_names_that_bind_it_as_the_oracle_binds_them() -> TestResult {
+    let build = || -> Result<Workbook, Box<dyn std::error::Error>> {
+        let mut workbook = book(&[("S1", &[]), ("S2", &[]), ("S3", &[])])?;
+        named(&mut workbook, "L", None, "S1!$C$1");
+        named(&mut workbook, "L", Some(0), "S1!$B$1");
+        named(&mut workbook, "LLX", Some(0), "L*2");
+        named(&mut workbook, "LG", None, "L*3");
+        named(&mut workbook, "LTX", Some(1), "L*4");
+        named(&mut workbook, "LH", Some(2), "L*5");
+        Ok(workbook)
+    };
+    let all = |workbook: &Workbook| {
+        ["LLX", "LG", "LTX", "LH"].map(|name| {
+            workbook
+                .names()
+                .iter()
+                .find(|found| found.name == name)
+                .map(|found| found.expression.clone())
+                .unwrap_or_default()
+        })
+    };
+    let mut workbook = build()?;
+    apply(&mut workbook, &rename_name("L", Some("S1"), "K"))?;
+    assert_eq!(all(&workbook), ["K*2", "K*3", "L*4", "L*5"]);
+    assert_eq!(
+        expression_of(&workbook, "K", Some(0)).as_deref(),
+        Some("S1!$B$1")
+    );
+    let mut workbook = build()?;
+    apply(&mut workbook, &rename_name("L", None, "K"))?;
+    assert_eq!(all(&workbook), ["L*2", "L*3", "K*4", "K*5"]);
+    assert_eq!(
+        expression_of(&workbook, "K", None).as_deref(),
+        Some("S1!$C$1")
+    );
+    Ok(())
+}
+
+#[test]
+fn a_name_that_cannot_be_renamed_is_refused_and_the_workbook_is_as_it_was() -> TestResult {
+    let mut workbook = book(&[
+        ("S1", &[(0, 0, Value::Number(1.0), Some("G"), false)]),
+        ("S2", &[]),
+    ])?;
+    named(&mut workbook, "G", None, "S1!$A$1");
+    named(&mut workbook, "N", None, "S1!$A$2");
+    named(&mut workbook, "N", Some(1), "S1!$A$3");
+    let before = workbook.fingerprint();
+    for (name, sheet, new_name) in [
+        ("G", None, "n"),
+        ("G", None, "N"),
+        ("G", None, ""),
+        ("G", None, "1x"),
+        ("G", None, "A1"),
+        ("G", None, "R1C1"),
+        ("G", None, "a b"),
+        ("G", None, "a-b"),
+        ("Missing", None, "X"),
+        ("G", Some("S2"), "X"),
+        ("G", Some("S9"), "X"),
+    ] {
+        let result = apply(&mut workbook, &rename_name(name, sheet, new_name));
+        match (name, sheet, new_name) {
+            (_, Some("S9"), _) => assert!(matches!(result, Err(Error::NoSuchSheet(_)))),
+            ("Missing", _, _) | (_, Some(_), _) => {
+                assert!(matches!(result, Err(Error::NoSuchName(_))));
+            }
+            (_, _, "n" | "N") => assert!(matches!(result, Err(Error::NameExists(_)))),
+            _ => assert!(matches!(result, Err(Error::InvalidName(_))), "{new_name:?}"),
+        }
+    }
+    assert_eq!(workbook.fingerprint(), before);
+    // The name of another scope is not a duplicate, and a change of case is a rename.
+    apply(&mut workbook, &rename_name("N", Some("S2"), "G"))?;
+    apply(&mut workbook, &rename_name("G", None, "g"))?;
+    assert_eq!(
+        workbook
+            .names()
+            .iter()
+            .map(|name| (name.name.as_str(), name.scope))
+            .collect::<Vec<_>>(),
+        [("g", None), ("N", None), ("G", Some(1))]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_plan_calculates_again_after_a_name_is_renamed() -> TestResult {
+    let mut workbook = book(&[("S1", &[(0, 0, Value::Number(5.0), Some("G"), false)])])?;
+    named(&mut workbook, "G", None, "1+1");
+    let now = sheetrs_calc::Clock::Fixed(45_000.0);
+    sheetrs_ops::execute_with(
+        &mut workbook,
+        &[
+            rename_name("G", None, "H"),
+            Operation::ToValues {
+                sheet: "S1".to_owned(),
+                first: CellPos { row: 0, col: 0 },
+                last: CellPos { row: 0, col: 0 },
+            },
+        ],
+        now,
+        &Clipboard::new(),
+    )?;
+    // The cached 5 was calculated again, and the error that gave is the empty text of a value.
+    assert_eq!(
+        cell_in(&workbook, "S1", 0, 0)?.value,
+        Value::Text("".into())
+    );
+    Ok(())
+}
+
+#[test]
+fn a_sheet_whose_name_is_escaped_in_xml_is_rewritten_in_the_frame_and_the_package_names()
+-> TestResult {
+    let mut workbook = book(&[
+        ("R&<D>", &[(0, 0, Value::Number(1.0), None, false)]),
+        (
+            "S2",
+            &[(0, 0, Value::Number(1.0), Some("'R&<D>'!A1"), false)],
+        ),
+    ])?;
+    workbook = through_xlsx(&workbook)?;
+    workbook.edit_sheet_opaque(1, |opaque| {
+        opaque.frame.tail.extend_from_slice(
+            br#"<conditionalFormatting sqref="A1"><cfRule type="expression" priority="1"><formula>'R&amp;&lt;D&gt;'!$A$1&gt;0</formula></cfRule></conditionalFormatting>"#,
+        );
+    })?;
+    let mut package = workbook.opaque().ok_or("no package")?.clone();
+    package.defined_names.push(
+        r#"<definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">'R&amp;&lt;D&gt;'!$A$1:$B$3</definedName>"#
+            .to_owned(),
+    );
+    workbook.set_opaque(package);
+    apply(&mut workbook, &rename_sheet("R&<D>", "New"))?;
+    let tail = workbook
+        .sheet("S2")
+        .and_then(|view| view.opaque())
+        .map(|opaque| String::from_utf8_lossy(&opaque.frame.tail).into_owned())
+        .ok_or("no part")?;
+    assert!(tail.contains("<formula>New!$A$1&gt;0</formula>"), "{tail}");
+    assert_eq!(
+        workbook.opaque().ok_or("no package")?.defined_names,
+        [
+            r#"<definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">New!$A$1:$B$3</definedName>"#
+        ]
+    );
+    assert_eq!(
+        formula_text(&workbook, "S2", 0, 0).as_deref(),
+        Some("New!A1")
+    );
+    Ok(())
+}
+
+#[test]
+fn a_formula_that_read_a_name_that_was_not_defined_is_calculated_again_when_a_name_takes_it()
+-> TestResult {
+    let mut workbook = book(&[(
+        "S1",
+        &[
+            (0, 0, Value::Number(5.0), Some("H"), false),
+            (0, 1, Value::Number(6.0), Some("1+1"), false),
+        ],
+    )])?;
+    named(&mut workbook, "G", None, "1+1");
+    apply(&mut workbook, &rename_name("G", None, "H"))?;
+    assert_eq!(stale_of(&workbook, "S1", 0, 0), Some(true));
+    assert_eq!(stale_of(&workbook, "S1", 0, 1), Some(false));
+    assert_eq!(formula_text(&workbook, "S1", 0, 0).as_deref(), Some("H"));
+    Ok(())
+}
+
+#[test]
+fn renaming_a_name_marks_the_shared_formulas_without_writing_them_out() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
+    shared_sheet(&mut workbook)?;
+    named(&mut workbook, "G", None, "S1!$A$1");
+    let before = workbook.fingerprint();
+    apply(&mut workbook, &rename_name("G", None, "H"))?;
+    assert!(matches!(
+        workbook
+            .sheet("S2")
+            .and_then(|view| view.get(CellPos { row: 19, col: 1 }))
+            .and_then(|cell| cell.formula),
+        Some(FormulaRef::Shared { .. })
+    ));
+    assert_ne!(workbook.fingerprint(), before, "the name changed");
     Ok(())
 }

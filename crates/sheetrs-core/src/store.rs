@@ -704,6 +704,26 @@ impl Sheet {
         }
     }
 
+    /// Marks the formula of the cell at `pos` as one whose result is calculated again; `false`
+    /// when the cell holds no formula.
+    pub(crate) fn mark_formula_stale(&mut self, pos: CellPos) -> bool {
+        let Ok(column) = self
+            .columns
+            .binary_search_by_key(&pos.col, |(number, _)| *number)
+        else {
+            return false;
+        };
+        let column = &mut self.columns[column].1;
+        let Ok(row) = column.rows.binary_search(&pos.row) else {
+            return false;
+        };
+        if column.tags[row] & SHARED_BIT == 0 && column.formulas[row] == 0 {
+            return false;
+        }
+        column.tags[row] |= STALE_BIT;
+        true
+    }
+
     /// The cell of a finished sheet at `pos`, as its column and index in the channels.
     fn find(&self, pos: CellPos) -> Option<(&Column, usize)> {
         let column = self.column(pos.col)?;
@@ -916,6 +936,10 @@ impl Sheet {
 
     pub(crate) fn set_visibility(&mut self, visibility: Visibility) {
         self.visibility = visibility;
+    }
+
+    pub(crate) fn set_name(&mut self, name: &str) {
+        name.clone_into(&mut self.name);
     }
 
     /// A copy of the sheet called `name`, which is shown whatever the sheet is, and which has no
