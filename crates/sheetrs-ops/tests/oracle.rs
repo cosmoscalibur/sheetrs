@@ -3730,9 +3730,15 @@ fn renaming_a_sheet_leaves_the_text_of_indirect_and_it_reads_the_old_name_as_a_m
         &[],
     )?;
     apply(&mut workbook, &rename_sheet_operation("S1", "R"))?;
+    calculate(&mut workbook);
+    let shown_cell = shown(&workbook, "S2", at("A1")?);
     assert_eq!(
-        formula_of(&shown(&workbook, "S2", at("A1")?)).map(String::as_str),
+        formula_of(&shown_cell).map(String::as_str),
         Some("=INDIRECT(\"S1.A1\")")
+    );
+    assert!(
+        matches!(&shown_cell, CellValue::Error { text, .. } if text == "#REF!"),
+        "{shown_cell:?}"
     );
     Ok(())
 }
