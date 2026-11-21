@@ -3,8 +3,10 @@
 
 mod delete;
 mod execute;
+mod find;
 mod frame;
 mod plan;
+mod reference;
 mod rows;
 mod texts;
 mod values;
@@ -12,7 +14,9 @@ mod values;
 use sheetrs_core::{CellPos, LimitError, Workbook};
 
 pub use execute::execute;
+pub use find::{Matching, Needle, Search, find};
 pub use plan::{PlanError, Rules, plan};
+pub use reference::{CellsRef, ColumnsRef, NameRef, Reference, RowsRef, SheetRef};
 
 /// What an operation changes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,6 +71,8 @@ pub enum Error {
     SharedFormula,
     /// A formula the operation replaces by its value has no calculated result.
     NotCalculated,
+    /// The operation does not read a defined name.
+    UnsupportedReference,
     /// The result does not fit the tables of the workbook.
     Limit(LimitError),
     /// The formulas could not be calculated.
@@ -85,6 +91,9 @@ impl std::fmt::Display for Error {
             Self::OutOfRange => formatter.write_str("the span of lines is out of range"),
             Self::SharedFormula => formatter.write_str("a shared formula cannot be read"),
             Self::NotCalculated => formatter.write_str("a formula has no calculated result"),
+            Self::UnsupportedReference => {
+                formatter.write_str("the operation does not read a defined name")
+            }
             Self::Limit(error) => {
                 write!(formatter, "the result does not fit the workbook: {error}")
             }
