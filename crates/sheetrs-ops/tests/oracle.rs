@@ -4,8 +4,10 @@ use std::collections::BTreeMap;
 
 use sheetrs_core::{Cell, CellPos, CellRef, Formula, Value, Workbook};
 use sheetrs_formula::{Context, Dialect, parse, print_native};
-use sheetrs_ops::{Error, Operation, apply};
-use sheetrs_testkit::case::{Case, CellInput, CellValue, NamedRangeState, Op, Read, SheetSpec};
+use sheetrs_ops::{Clipboard, Error, Operation, apply};
+use sheetrs_testkit::case::{
+    Case, CellInput, CellValue, NamedRangeState, Observed, Op, Read, SheetSpec,
+};
 use sheetrs_testkit::oracle;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -39,9 +41,30 @@ fn workbook_of(
     case: &Case,
     values: &[(&str, &str, f64)],
 ) -> Result<Workbook, Box<dyn std::error::Error>> {
+    workbook_with(case, values, &[], &[])
+}
+
+/// Like [`workbook_of`], with styles on cells, as (sheet, cell, style), and array formulas, as
+/// (sheet, first cell, last cell, formula text).
+fn workbook_with(
+    case: &Case,
+    values: &[(&str, &str, f64)],
+    styles: &[(&str, &str, u32)],
+    arrays: &[(&str, &str, &str, &str)],
+) -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = Workbook::new();
     for spec in &case.sheets {
         let mut builder = workbook.sheet_builder(spec.name.clone());
+        for (sheet, address, style) in styles {
+            if *sheet == spec.name {
+                builder.set_cell_style(at(address)?, *style);
+            }
+        }
+        for (sheet, first, last, text) in arrays {
+            if *sheet == spec.name {
+                builder.fill_array(at(first)?, at(last)?, text)?;
+            }
+        }
         for (address, content) in &spec.cells {
             let pos = at(address)?;
             let cell = match content {
@@ -119,6 +142,10 @@ fn shown(workbook: &Workbook, sheet: &str, pos: CellPos) -> CellValue {
     });
     match cell.value {
         Value::Number(v) => CellValue::Number { v, formula: text },
+        Value::EmptyResult => CellValue::Number {
+            v: 0.0,
+            formula: text,
+        },
         Value::Text(v) => CellValue::String {
             v: v.to_string(),
             formula: text,
@@ -1849,5 +1876,742 @@ fn hiding_a_column_dirties_no_formula_and_a_hard_calculation_reads_its_width_as_
     let sum = |index: usize| observed[index].reads[0].cells[1][0].clone();
     assert_eq!(sum(1), sum(0));
     assert_eq!(sum(2), sum(0));
+    Ok(())
+}
+
+/// A step of a clipboard scenario: what the oracle does, what the model does, and whether the
+/// office leaves the workbook as it was (it refuses without a word) and the model refuses with an
+/// error.
+struct Clip {
+    oracle: Op,
+    model: Operation,
+    refused: bool,
+}
+
+/// The reference of the model for a range as the oracle takes it: cells (`A1:C3`), rows (`2:3`)
+/// or columns (`B:C`).
+fn clip_reference(
+    sheet: &str,
+    range: &str,
+) -> Result<sheetrs_ops::Reference, Box<dyn std::error::Error>> {
+    let (first, last) = range.split_once(':').unwrap_or((range, range));
+    if first.chars().all(|c| c.is_ascii_digit()) {
+        let (first, last): (u32, u32) = (first.parse()?, last.parse()?);
+        return Ok(sheetrs_ops::RowsRef {
+            sheet: sheet.to_owned(),
+            first: first - 1,
+            count: last - first + 1,
+        }
+        .into());
+    }
+    if first.chars().all(|c| c.is_ascii_alphabetic()) {
+        let (first, count) = column_run(range)?;
+        return Ok(sheetrs_ops::ColumnsRef {
+            sheet: sheet.to_owned(),
+            first,
+            count,
+        }
+        .into());
+    }
+    Ok(sheetrs_ops::CellsRef {
+        sheet: sheet.to_owned(),
+        first: at(first)?,
+        last: at(last)?,
+    }
+    .into())
+}
+
+fn copy_step(sheet: &str, range: &str) -> Result<Clip, Box<dyn std::error::Error>> {
+    Ok(Clip {
+        oracle: Op::Copy {
+            sheet: sheet.to_owned(),
+            range: range.to_owned(),
+        },
+        model: Operation::Copy {
+            target: clip_reference(sheet, range)?,
+        },
+        refused: false,
+    })
+}
+
+fn cut_step(sheet: &str, range: &str) -> Result<Clip, Box<dyn std::error::Error>> {
+    Ok(Clip {
+        oracle: Op::Cut {
+            sheet: sheet.to_owned(),
+            range: range.to_owned(),
+        },
+        model: Operation::Cut {
+            target: clip_reference(sheet, range)?,
+        },
+        refused: false,
+    })
+}
+
+fn paste_step(sheet: &str, cell: &str) -> Result<Clip, Box<dyn std::error::Error>> {
+    Ok(Clip {
+        oracle: Op::Paste {
+            sheet: sheet.to_owned(),
+            cell: cell.to_owned(),
+        },
+        model: Operation::Paste {
+            target: clip_reference(sheet, cell)?,
+        },
+        refused: false,
+    })
+}
+
+/// A paste that the office does not do and the model refuses.
+fn refused_paste(sheet: &str, cell: &str) -> Result<Clip, Box<dyn std::error::Error>> {
+    Ok(Clip {
+        refused: true,
+        ..paste_step(sheet, cell)?
+    })
+}
+
+/// A clipboard scenario: the sheets, the names (in the grammar of the oracle), the backgrounds
+/// (the model gives the style the number of the color), the arrays (sheet, first cell, last cell
+/// and formula of the oracle), the steps and what to read afterwards.
+struct Scenario {
+    name: &'static str,
+    sheets: Vec<SheetSpec>,
+    names: Vec<(&'static str, &'static str)>,
+    backgrounds: Vec<(&'static str, &'static str, u32)>,
+    arrays: Vec<(&'static str, &'static str, &'static str, &'static str)>,
+    /// The text of a formula (sheet, cell, text for the model) that the model holds as it is
+    /// written in XLSX: the oracle's grammar has no text for a range of sheets that `to_xlsx`
+    /// would give.
+    formulas: Vec<(&'static str, &'static str, &'static str)>,
+    steps: Vec<Clip>,
+    reads: Vec<Read>,
+    /// Whether the results of the formulas are compared too, and not only their text.
+    results: bool,
+}
+
+impl Scenario {
+    fn new(
+        name: &'static str,
+        sheets: Vec<SheetSpec>,
+        steps: Vec<Clip>,
+        reads: &[(&str, &str)],
+    ) -> Self {
+        Self {
+            name,
+            sheets,
+            names: Vec::new(),
+            backgrounds: Vec::new(),
+            arrays: Vec::new(),
+            formulas: Vec::new(),
+            steps,
+            reads: reads
+                .iter()
+                .map(|(sheet, range)| read(sheet, range))
+                .collect(),
+            results: true,
+        }
+    }
+}
+
+/// A formula as the model compares it with the oracle's: the sheet of a reference written as
+/// absolute or not, and the braces of an array, do not tell the formulas apart.
+fn clip_normalized(text: &str) -> String {
+    normalized(text).replace("$'", "'").replace(['{', '}'], "")
+}
+
+fn column_letters(mut col: u32) -> String {
+    let mut letters = String::new();
+    col += 1;
+    while col > 0 {
+        let rest = (col - 1) % 26;
+        letters.insert(0, char::from(b'A' + u8::try_from(rest).unwrap_or(0)));
+        col = (col - 1) / 26;
+    }
+    letters
+}
+
+/// The model after the steps of a scenario, and what is compared with the oracle.
+struct Prepared {
+    workbook: Workbook,
+    has_backgrounds: bool,
+    results: bool,
+}
+
+/// The case of the oracle for a scenario, and the model after the steps of the scenario.
+fn prepare(scenario: Scenario) -> Result<(Case, Prepared), Box<dyn std::error::Error>> {
+    let Scenario {
+        name,
+        sheets,
+        names,
+        backgrounds,
+        arrays,
+        formulas,
+        steps,
+        reads,
+        results,
+    } = scenario;
+    let mut ops = Vec::new();
+    for (defined, expression) in &names {
+        ops.push(add_name(defined, expression, None));
+    }
+    for (sheet, cell, color) in &backgrounds {
+        ops.push(Op::SetBackground {
+            sheet: (*sheet).to_owned(),
+            range: (*cell).to_owned(),
+            color: *color,
+        });
+    }
+    for (sheet, first, last, text) in &arrays {
+        ops.push(Op::SetArray {
+            sheet: (*sheet).to_owned(),
+            range: format!("{first}:{last}"),
+            formula: (*text).to_owned(),
+        });
+    }
+    let (oracle_steps, model_steps): (Vec<Op>, Vec<(Operation, bool)>) = steps
+        .into_iter()
+        .map(|step| (step.oracle, (step.model, step.refused)))
+        .unzip();
+    ops.extend(oracle_steps);
+    ops.push(Op::Recalculate);
+    let case = Case {
+        name: name.to_owned(),
+        sheets,
+        ops,
+        reads,
+    };
+    let texts: Vec<String> = arrays
+        .iter()
+        .map(|(_, _, _, text)| to_xlsx(text.trim_start_matches('=')))
+        .collect();
+    let array_refs: Vec<(&str, &str, &str, &str)> = arrays
+        .iter()
+        .zip(&texts)
+        .map(|((sheet, first, last, _), text)| (*sheet, *first, *last, text.as_str()))
+        .collect();
+    let mut workbook = workbook_with(&case, &[], &backgrounds, &array_refs)?;
+    for (defined, expression) in &names {
+        workbook.define_name(name_over(defined, &to_xlsx(&expression.replace('\'', ""))));
+    }
+    for (sheet, cell, text) in &formulas {
+        let index = workbook
+            .sheets()
+            .position(|view| view.name() == *sheet)
+            .ok_or("no sheet")?;
+        workbook.set_formula_text(index, at(cell)?, text, true)?;
+    }
+    workbook.mark_formulas_stale();
+    calculate(&mut workbook);
+    let mut clipboard = Clipboard::new();
+    let mut selection = sheetrs_ops::Selection::new();
+    for (operation, refused) in &model_steps {
+        let outcome =
+            sheetrs_ops::apply_in(&mut workbook, operation, &mut selection, &mut clipboard);
+        assert_eq!(
+            outcome.is_err(),
+            *refused,
+            "{name}: {operation:?} gave {outcome:?}"
+        );
+    }
+    calculate(&mut workbook);
+    let prepared = Prepared {
+        workbook,
+        has_backgrounds: !backgrounds.is_empty(),
+        results,
+    };
+    Ok((case, prepared))
+}
+
+/// The cells with a background in the oracle and in the model, when they differ.
+fn background_differences(observed: &Observed, workbook: &Workbook) -> Option<String> {
+    let mut theirs: Vec<(String, String, u32)> = observed
+        .backgrounds
+        .iter()
+        .map(|state| (state.sheet.clone(), state.cell.clone(), state.color))
+        .collect();
+    theirs.sort();
+    let mut ours: Vec<(String, String, u32)> = Vec::new();
+    for view in workbook.sheets() {
+        for (pos, style) in view.styled_cells() {
+            ours.push((
+                view.name().to_owned(),
+                format!("{}{}", column_letters(pos.col), pos.row + 1),
+                style,
+            ));
+        }
+    }
+    ours.sort();
+    (theirs != ours).then(|| format!("backgrounds: oracle {theirs:?}, ours {ours:?}"))
+}
+
+/// What differs between what the oracle observed for a scenario and the model.
+fn scenario_differences(
+    observed: &Observed,
+    reads: &[(String, String)],
+    prepared: &Prepared,
+) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let workbook = &prepared.workbook;
+    let mut found = Vec::new();
+    for (read, (sheet_name, range)) in observed.reads.iter().zip(reads) {
+        let (from, _) = range.split_once(':').unwrap_or((range, range));
+        let from = at(from)?;
+        for (row_offset, line) in read.cells.iter().enumerate() {
+            for (col_offset, oracle_cell) in line.iter().enumerate() {
+                let pos = CellPos {
+                    row: from.row + u32::try_from(row_offset)?,
+                    col: from.col + u32::try_from(col_offset)?,
+                };
+                let ours = shown(workbook, sheet_name, pos);
+                let same = match (formula_of(oracle_cell), formula_of(&ours)) {
+                    (Some(a), Some(b)) => {
+                        clip_normalized(a) == clip_normalized(b)
+                            && (!prepared.results || values_match(oracle_cell, &ours))
+                    }
+                    (None, None) => values_match(oracle_cell, &ours),
+                    _ => false,
+                };
+                if !same {
+                    found.push(format!(
+                        "{sheet_name}!{}{}: oracle {oracle_cell:?}, ours {ours:?}",
+                        column_letters(pos.col),
+                        pos.row + 1
+                    ));
+                }
+            }
+        }
+    }
+    let (theirs, ours) = (
+        names_of_oracle(&observed.named_ranges),
+        names_of_model(workbook),
+    );
+    if theirs != ours {
+        found.push(format!("names: oracle {theirs:?}, ours {ours:?}"));
+    }
+    if prepared.has_backgrounds {
+        found.extend(background_differences(observed, workbook));
+    }
+    for state in &observed.sheets {
+        let ours = hidden_in_model(workbook, &state.name);
+        if state.hidden_rows != ours {
+            found.push(format!(
+                "{}: hidden rows: oracle {:?}, ours {ours:?}",
+                state.name, state.hidden_rows
+            ));
+        }
+    }
+    Ok(found)
+}
+
+/// What the cells of the reads, the names and the backgrounds are in the oracle and in the model
+/// after the steps of each scenario; the differences found, each with the name of its scenario.
+fn clipboard_differences(
+    scenarios: Vec<Scenario>,
+) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let mut cases = Vec::new();
+    let mut models = Vec::new();
+    for scenario in scenarios {
+        let (case, prepared) = prepare(scenario)?;
+        models.push(prepared);
+        cases.push(case);
+    }
+    let observed = oracle::run(&cases)?.into_observed()?;
+    let mut found = Vec::new();
+    for ((observed, case), prepared) in observed.iter().zip(&cases).zip(&models) {
+        let reads: Vec<(String, String)> = case
+            .reads
+            .iter()
+            .map(|read| (read.sheet.clone(), read.range.clone()))
+            .collect();
+        for difference in scenario_differences(observed, &reads, prepared)? {
+            found.push(format!("{}: {difference}", case.name));
+        }
+    }
+    Ok(found)
+}
+
+/// The cells of the clipboard scenarios: numbers and formulas that read inside A1:C3, outside it,
+/// another sheet and ranges of rows, columns and sheets.
+fn clip_sheets(first: &[(&str, CellInput)]) -> Vec<SheetSpec> {
+    vec![
+        sheet("S1", first),
+        sheet("S2", &[("A1", CellInput::Number(10.0))]),
+        sheet("S3", &[("A1", CellInput::Number(100.0))]),
+    ]
+}
+
+fn number(value: f64) -> CellInput {
+    CellInput::Number(value)
+}
+
+fn block_cells() -> Vec<(&'static str, CellInput)> {
+    vec![
+        ("A1", number(1.0)),
+        ("B1", number(2.0)),
+        ("C1", number(3.0)),
+        ("A2", formula("=A1+B1")),
+        ("B2", formula("=$A$1+B1")),
+        ("C2", formula("=$S2.A1+1")),
+        ("A3", formula("=SUM(A1:B1)")),
+        ("B3", formula("=SUM(A1:C1)")),
+        ("E1", formula("=A1+B1")),
+        ("E2", formula("=SUM(A1:B2)")),
+        ("E3", formula("=SUM(A1:A9)")),
+        ("E4", formula("=C2")),
+        ("E5", formula("=$S2.A1")),
+    ]
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_copy_pastes_its_formulas_as_they_read_from_the_new_place_as_the_oracle_does() -> TestResult {
+    let cells = block_cells();
+    let reads = [("S1", "A1:E9"), ("S2", "A1:E9")];
+    let mut same_sheet = Scenario::new(
+        "copy_same_sheet",
+        clip_sheets(&cells),
+        vec![copy_step("S1", "A1:C3")?, paste_step("S1", "A6")?],
+        &reads,
+    );
+    same_sheet.backgrounds = vec![("S1", "A1", 7)];
+    let mut other_sheet = Scenario::new(
+        "copy_other_sheet",
+        clip_sheets(&cells),
+        vec![copy_step("S1", "A1:C3")?, paste_step("S2", "B5")?],
+        &reads,
+    );
+    other_sheet.backgrounds = vec![("S1", "A1", 7)];
+    let overlap = Scenario::new(
+        "copy_overlap",
+        clip_sheets(&cells),
+        vec![copy_step("S1", "A1:C3")?, paste_step("S1", "B2")?],
+        &reads,
+    );
+    // The clipboard stays after a paste and after other changes of the workbook.
+    let twice = Scenario::new(
+        "copy_twice",
+        clip_sheets(&cells),
+        vec![
+            copy_step("S1", "A1:C3")?,
+            paste_step("S1", "A6")?,
+            paste_step("S1", "G1")?,
+            paste_step("S3", "C3")?,
+        ],
+        &[("S1", "A1:J9"), ("S3", "A1:F6")],
+    );
+    let found = clipboard_differences(vec![same_sheet, other_sheet, overlap, twice])?;
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_cut_empties_the_cells_and_the_formulas_that_read_them_follow_at_the_paste() -> TestResult {
+    let cells = block_cells();
+    let reads = [("S1", "A1:E14"), ("S2", "A1:E9")];
+    let mut moved = Scenario::new(
+        "cut_same_sheet",
+        clip_sheets(&cells),
+        // The second paste is a copy of the cells as they were cut.
+        vec![
+            cut_step("S1", "A1:C3")?,
+            paste_step("S1", "A6")?,
+            paste_step("S1", "A12")?,
+        ],
+        &reads,
+    );
+    moved.backgrounds = vec![("S1", "A1", 7)];
+    moved.names = vec![
+        ("inside", "$S1.$A$1:$B$2"),
+        ("one", "$S1.$A$1"),
+        ("partial", "$S1.$A$1:$D$1"),
+    ];
+    let mut other_sheet = Scenario::new(
+        "cut_other_sheet",
+        clip_sheets(&cells),
+        vec![cut_step("S1", "A1:C3")?, paste_step("S2", "B5")?],
+        &reads,
+    );
+    other_sheet.backgrounds = vec![("S1", "A1", 7)];
+    let mut one_cell = Scenario::new(
+        "cut_one_cell",
+        clip_sheets(&cells),
+        vec![cut_step("S1", "A1")?, paste_step("S1", "G1")?],
+        &reads,
+    );
+    one_cell.names = vec![("one", "$S1.$A$1"), ("partial", "$S1.$A$1:$C$1")];
+    let in_place = Scenario::new(
+        "cut_in_place",
+        clip_sheets(&cells),
+        vec![cut_step("S1", "A1:B2")?, paste_step("S1", "A1")?],
+        &reads,
+    );
+    let overlapping = Scenario::new(
+        "cut_overlapping",
+        clip_sheets(&cells),
+        vec![cut_step("S1", "A1:B2")?, paste_step("S1", "B2")?],
+        &reads,
+    );
+    // A formula that reads the cell a paste overwrites keeps reading it.
+    let over_read = Scenario::new(
+        "cut_over_a_cell_that_is_read",
+        clip_sheets(&[
+            ("A1", number(1.0)),
+            ("B1", number(5.0)),
+            ("C1", formula("=B1*2")),
+            ("D1", formula("=SUM(A1:B1)")),
+            ("E1", formula("=SUM(B1:C1)")),
+        ]),
+        vec![cut_step("S1", "A1")?, paste_step("S1", "B1")?],
+        &[("S1", "A1:F2")],
+    );
+    // A formula that moves to another sheet keeps reading its own.
+    let formula_moves = Scenario::new(
+        "cut_a_formula_to_another_sheet",
+        clip_sheets(&[
+            ("A1", number(1.0)),
+            ("B1", number(2.0)),
+            ("C1", formula("=A1+B1")),
+        ]),
+        vec![cut_step("S1", "C1")?, paste_step("S2", "C3")?],
+        &[("S1", "A1:E2"), ("S2", "A1:E5")],
+    );
+    let found = clipboard_differences(vec![
+        moved,
+        other_sheet,
+        one_cell,
+        in_place,
+        overlapping,
+        over_read,
+        formula_moves,
+    ])?;
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_paste_replaces_what_it_covers_and_the_styles_and_cuts_move_the_styles() -> TestResult {
+    let cells = [
+        ("A3", number(5.0)),
+        ("A6", number(7.0)),
+        ("B6", number(8.0)),
+        ("C6", number(9.0)),
+        ("A8", number(1.0)),
+    ];
+    // B3 and C3 hold nothing but a style; B6 holds a value and a style.
+    let mut empties = Scenario::new(
+        "paste_empties_over_content",
+        clip_sheets(&cells),
+        vec![copy_step("S1", "A3:C3")?, paste_step("S1", "A6")?],
+        &[("S1", "A1:D9")],
+    );
+    empties.backgrounds = vec![("S1", "B3", 4), ("S1", "C3", 4), ("S1", "B6", 3)];
+    // A source without a style takes the style off what it covers.
+    let mut plain = Scenario::new(
+        "paste_a_cell_without_style_over_a_style",
+        clip_sheets(&cells),
+        vec![copy_step("S1", "A3")?, paste_step("S1", "B6")?],
+        &[("S1", "A1:D9")],
+    );
+    plain.backgrounds = vec![("S1", "B6", 3)];
+    let mut cut = Scenario::new(
+        "cut_with_styles",
+        clip_sheets(&cells),
+        vec![cut_step("S1", "A3:C3")?, paste_step("S1", "E3")?],
+        &[("S1", "A1:F9")],
+    );
+    cut.backgrounds = vec![("S1", "A3", 6), ("S1", "B3", 4)];
+    let found = clipboard_differences(vec![empties, plain, cut])?;
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn whole_rows_and_columns_are_pasted_from_their_first_cell_and_a_paste_that_does_not_fit_is_refused()
+-> TestResult {
+    let column_cells = [
+        ("A1", number(1.0)),
+        ("A2", number(2.0)),
+        ("B1", formula("=A1+A2")),
+        ("C1", formula("=SUM(A:A)")),
+        ("C2", formula("=SUM(A1:A2)")),
+        ("C3", formula("=A5")),
+    ];
+    let row_cells = [
+        ("A1", number(1.0)),
+        ("A2", number(2.0)),
+        ("A3", formula("=A1+A2")),
+        ("C5", formula("=SUM(1:2)")),
+        ("C3", formula("=SUM(A1:C2)")),
+    ];
+    let whole_line_refs = [
+        ("A1", number(1.0)),
+        ("B3", formula("=SUM(A:A)")),
+        ("C3", formula("=SUM(1:1)")),
+        ("D3", formula("=SUM(B:B)")),
+    ];
+    let copy_row = Scenario::new(
+        "copy_a_row",
+        clip_sheets(&row_cells),
+        vec![
+            copy_step("S1", "1:1")?,
+            paste_step("S1", "A10")?,
+            refused_paste("S1", "B10")?,
+        ],
+        &[("S1", "A1:E12")],
+    );
+    let copy_column = Scenario::new(
+        "copy_a_column",
+        clip_sheets(&column_cells),
+        vec![
+            copy_step("S1", "A:A")?,
+            paste_step("S1", "E1")?,
+            refused_paste("S1", "G2")?,
+        ],
+        &[("S1", "A1:H6")],
+    );
+    let cut_column = Scenario::new(
+        "cut_a_column",
+        clip_sheets(&column_cells),
+        vec![cut_step("S1", "A:A")?, paste_step("S1", "E1")?],
+        &[("S1", "A1:H6")],
+    );
+    let cut_row = Scenario::new(
+        "cut_a_row",
+        clip_sheets(&row_cells),
+        vec![cut_step("S1", "1:1")?, paste_step("S1", "A7")?],
+        &[("S1", "A1:E9")],
+    );
+    let cut_whole_line_refs = Scenario::new(
+        "cut_cells_that_read_whole_lines",
+        clip_sheets(&whole_line_refs),
+        vec![cut_step("S1", "B3:D3")?, paste_step("S1", "B8")?],
+        &[("S1", "A1:E9")],
+    );
+    let found = clipboard_differences(vec![
+        copy_row,
+        copy_column,
+        cut_column,
+        cut_row,
+        cut_whole_line_refs,
+    ])?;
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn hidden_rows_are_not_changed_by_a_paste_and_a_paste_beyond_the_sheet_is_refused() -> TestResult {
+    // A row that is hidden is copied and cut like any other, and no row of the destination is
+    // hidden or shown by it.
+    let hide = |sheet: &str, row: u32| Clip {
+        oracle: Op::HideRows {
+            sheet: sheet.to_owned(),
+            rows: (row + 1).to_string(),
+        },
+        model: Operation::HideRows {
+            sheet: sheet.to_owned(),
+            runs: vec![(row, 1)],
+        },
+        refused: false,
+    };
+    let hidden_source = Scenario::new(
+        "copy_over_hidden_rows",
+        clip_sheets(&block_cells()),
+        vec![
+            hide("S1", 1),
+            hide("S1", 10),
+            copy_step("S1", "A1:C3")?,
+            paste_step("S1", "A10")?,
+        ],
+        &[("S1", "A1:E13")],
+    );
+    let hidden_cut = Scenario::new(
+        "cut_hidden_rows",
+        clip_sheets(&block_cells()),
+        vec![
+            hide("S1", 1),
+            cut_step("S1", "A1:C3")?,
+            paste_step("S1", "A10")?,
+        ],
+        &[("S1", "A1:E13")],
+    );
+    let beyond = Scenario::new(
+        "paste_beyond_the_sheet",
+        clip_sheets(&block_cells()),
+        vec![copy_step("S1", "A1:C3")?, refused_paste("S1", "A1048575")?],
+        &[("S1", "A1:E9")],
+    );
+    let found = clipboard_differences(vec![hidden_source, hidden_cut, beyond])?;
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn ranges_of_sheets_and_array_formulas_are_copied_and_cut_as_the_oracle_does() -> TestResult {
+    let sheets_cells = [
+        ("A1", formula("=SUM($S1.A2:$S3.A2)")),
+        ("B1", formula("=$S2.A1+$S3.A1")),
+        ("A2", number(1.0)),
+    ];
+    let mut copy_3d = Scenario::new(
+        "copy_a_range_of_sheets",
+        clip_sheets(&sheets_cells),
+        vec![copy_step("S1", "A1:B1")?, paste_step("S1", "A5")?],
+        &[("S1", "A1:E9")],
+    );
+    copy_3d.formulas = vec![("S1", "A1", "SUM(S1:S3!A2)")];
+    let mut cut_3d = Scenario::new(
+        "cut_a_range_of_sheets",
+        clip_sheets(&sheets_cells),
+        vec![cut_step("S1", "A1:B1")?, paste_step("S1", "D8")?],
+        &[("S1", "A1:E9")],
+    );
+    cut_3d.formulas = vec![("S1", "A1", "SUM(S1:S3!A2)")];
+    let mut inside_3d = Scenario::new(
+        "cut_a_cell_inside_a_range_of_sheets",
+        clip_sheets(&[
+            ("B1", formula("=SUM($S1.A1:$S3.A1)")),
+            ("C1", formula("=SUM($S2.A1:$S3.A1)")),
+        ]),
+        vec![cut_step("S2", "A1")?, paste_step("S2", "C1")?],
+        &[("S1", "A1:E2"), ("S2", "A1:E2")],
+    );
+    inside_3d.formulas = vec![("S1", "B1", "SUM(S1:S3!A1)"), ("S1", "C1", "SUM(S2:S3!A1)")];
+    let array_cells = [
+        ("A5", number(1.0)),
+        ("A6", number(2.0)),
+        ("G1", number(5.0)),
+        ("G2", number(6.0)),
+        ("H1", number(7.0)),
+        ("H2", number(8.0)),
+    ];
+    let array_of = |name, steps| {
+        let mut scenario =
+            Scenario::new(name, clip_sheets(&array_cells), steps, &[("S1", "A1:H8")]);
+        scenario.arrays = vec![("S1", "A1", "B2", "=A5:A6*2")];
+        scenario.results = false;
+        scenario
+    };
+    let copy_array = array_of(
+        "copy_an_array",
+        vec![copy_step("S1", "A1:B2")?, paste_step("S1", "D1")?],
+    );
+    let cut_array = array_of(
+        "cut_an_array",
+        vec![cut_step("S1", "A1:B2")?, paste_step("S1", "D1")?],
+    );
+    let over_part = array_of(
+        "paste_over_part_of_an_array",
+        vec![copy_step("S1", "G1:G2")?, refused_paste("S1", "B1")?],
+    );
+    let over_whole = array_of(
+        "paste_over_a_whole_array",
+        vec![copy_step("S1", "G1:H2")?, paste_step("S1", "A1")?],
+    );
+    let found = clipboard_differences(vec![
+        copy_3d, cut_3d, inside_3d, copy_array, cut_array, over_part, over_whole,
+    ])?;
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
 }

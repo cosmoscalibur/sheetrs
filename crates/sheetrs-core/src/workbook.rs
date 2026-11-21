@@ -4,7 +4,9 @@ use std::sync::Arc;
 
 use crate::CellPos;
 use crate::opaque::OpaquePackage;
-use crate::store::{EditError, LimitError, Line, Sheet, SheetBuilder, SheetView, Tables, ValueRef};
+use crate::store::{
+    Block, EditError, LimitError, Line, Sheet, SheetBuilder, SheetView, Tables, ValueRef,
+};
 
 /// A spreadsheet error value, identified by the text a file stores for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -267,6 +269,25 @@ impl Workbook {
     ) -> Result<bool, EditError> {
         let found = self.sheets.get_mut(sheet).ok_or(EditError::NoSheet)?;
         Ok(found.set_formula_text(&mut self.tables, pos, text, stale)?)
+    }
+
+    /// Replaces everything inside the rectangle from `first` to `last` of the sheet at index
+    /// `sheet` by `block`: the cells there are emptied, their styles and formatted texts and the
+    /// array formulas inside it go, and the block is written. Nothing changes on an error.
+    ///
+    /// # Errors
+    ///
+    /// [`EditError`] when the sheet is not there, it has shared formulas or the block has a cell
+    /// with one, the rectangle cuts an array formula, or the block does not fit the tables.
+    pub fn write_block(
+        &mut self,
+        sheet: usize,
+        first: CellPos,
+        last: CellPos,
+        block: &Block,
+    ) -> Result<(), EditError> {
+        let found = self.sheets.get_mut(sheet).ok_or(EditError::NoSheet)?;
+        found.write_block(&mut self.tables, first, last, block)
     }
 
     /// Turns the formula of the cell at `pos` of the sheet at index `sheet` into the value it

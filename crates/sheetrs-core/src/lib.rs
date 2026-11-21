@@ -8,11 +8,11 @@ mod workbook;
 
 pub use coord::{AxisRef, CellPos, CellRef, MAX_COLS, MAX_ROWS, RefError};
 pub use opaque::{
-    Frame, OpaquePackage, OpaquePart, PackageFormat, Pristine, SheetOpaque, StyledCells,
+    Frame, OpaquePackage, OpaquePart, PackageFormat, Pristine, SheetOpaque, StyleRun, StyledCells,
 };
 pub use store::{
-    AbsorbError, CellView, EditError, FormulaRef, LimitError, Line, MAX_ARRAY_CELLS, RowMajor,
-    SharedMember, SheetBuilder, SheetView, ValueRef,
+    AbsorbError, Block, CellView, EditError, FormulaRef, LimitError, Line, MAX_ARRAY_CELLS,
+    RowMajor, SharedMember, SheetBuilder, SheetView, ValueRef,
 };
 pub use workbook::{
     Cell, DateSystem, ErrorKind, ExternalLink, Formula, FormulaGrammar, MacroKind, MacroModule,

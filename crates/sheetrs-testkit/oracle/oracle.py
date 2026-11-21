@@ -38,6 +38,9 @@ SAVE_FILTERS = {
 }
 ROW_SPAN = re.compile(r"([0-9]+)(?::([0-9]+))?")
 COLUMN_SPAN = re.compile(r"([A-Za-z]{1,3})(?::([A-Za-z]{1,3}))?")
+# The rows and columns of the sheet that are looked at for backgrounds.
+BACKGROUND_ROWS = 60
+BACKGROUND_COLUMNS = 26
 
 
 def property_value(name, value):
@@ -123,6 +126,20 @@ def office_version(context):
     return node.getByName("ooSetupVersionAboutBox")
 
 
+def allow_paste_over_data(context):
+    """Turns off the question that a paste over cells that hold data asks, which nobody is there
+    to answer: without it the office does not paste."""
+    provider = context.ServiceManager.createInstanceWithContext(
+        "com.sun.star.configuration.ConfigurationProvider", context
+    )
+    node = provider.createInstanceWithArguments(
+        "com.sun.star.configuration.ConfigurationUpdateAccess",
+        (property_value("nodepath", "/org.openoffice.Office.Calc/Input"),),
+    )
+    node.setPropertyValue("ReplaceCellsWarning", False)
+    node.commitChanges()
+
+
 def new_document(desktop):
     return desktop.loadComponentFromURL(
         "private:factory/scalc", "_blank", 0, (property_value("Hidden", True),)
@@ -173,6 +190,21 @@ def column_span(sheet, spec):
     if end < start:
         raise ValueError(f"invalid column span {spec!r}: the span cannot be reversed")
     return start, end - start + 1
+
+
+def clipboard_range(sheet, spec):
+    """The range a clipboard operation names: rows as 2:3, columns as B:C, cells as A1:C3."""
+    if ROW_SPAN.fullmatch(spec):
+        start, count = row_span(spec)
+        return sheet.getCellRangeByPosition(
+            0, start, sheet.Columns.Count - 1, start + count - 1
+        )
+    if COLUMN_SPAN.fullmatch(spec):
+        start, count = column_span(sheet, spec)
+        return sheet.getCellRangeByPosition(
+            start, 0, start + count - 1, sheet.Rows.Count - 1
+        )
+    return sheet.getCellRangeByName(spec)
 
 
 def text_filter_options(options):
@@ -305,6 +337,21 @@ def apply_op(desktop, document, dispatcher, op):
             descriptor.SearchWords = op["whole_cell"]
             descriptor.SearchType = 1 if op["values"] else 0
             sheet.getCellRangeByName(op["range"]).replaceAll(descriptor)
+        elif kind in ("copy", "cut"):
+            # The clipboard of the office, through the commands of the interface.
+            controller = document.CurrentController
+            controller.select(clipboard_range(sheet, op["range"]))
+            dispatcher.executeDispatch(
+                controller.Frame, ".uno:Copy" if kind == "copy" else ".uno:Cut", "", 0, ()
+            )
+        elif kind == "paste":
+            controller = document.CurrentController
+            controller.select(sheet.getCellRangeByName(op["cell"]))
+            dispatcher.executeDispatch(controller.Frame, ".uno:Paste", "", 0, ())
+        elif kind == "set_array":
+            sheet.getCellRangeByName(op["range"]).setArrayFormula(op["formula"])
+        elif kind == "set_background":
+            clipboard_range(sheet, op["range"]).CellBackColor = op["color"]
         elif kind == "clear":
             # VALUE | DATETIME | STRING | FORMULA: formats and notes stay.
             sheet.getCellRangeByName(op["range"]).clearContents(1 | 2 | 4 | 16)
@@ -427,6 +474,37 @@ def hidden_columns(sheet):
     ]
 
 
+def column_letters(index):
+    letters = ""
+    index += 1
+    while index:
+        index, remainder = divmod(index - 1, 26)
+        letters = chr(ord("A") + remainder) + letters
+    return letters
+
+
+def backgrounds(document):
+    """The cells with a background color in the first rows and columns of every sheet."""
+    found = []
+    for index in range(document.Sheets.Count):
+        sheet = document.Sheets.getByIndex(index)
+        area = sheet.getCellRangeByPosition(
+            0, 0, BACKGROUND_COLUMNS - 1, BACKGROUND_ROWS - 1
+        )
+        for row in range(BACKGROUND_ROWS):
+            for col in range(BACKGROUND_COLUMNS):
+                color = area.getCellByPosition(col, row).CellBackColor
+                if color != -1:
+                    found.append(
+                        {
+                            "sheet": sheet.Name,
+                            "cell": f"{column_letters(col)}{row + 1}",
+                            "color": color,
+                        }
+                    )
+    return found
+
+
 def run_case(desktop, dispatcher, case):
     document = new_document(desktop)
     try:
@@ -439,6 +517,11 @@ def run_case(desktop, dispatcher, case):
             "external_links": external_links(document),
             "basic_modules": basic_modules(document),
             "named_ranges": named_ranges(document),
+            "backgrounds": (
+                backgrounds(document)
+                if any(op["op"] == "set_background" for op in case["ops"])
+                else []
+            ),
             "sheets": [
                 {
                     "name": sheet.Name,
@@ -477,6 +560,7 @@ def main():
         try:
             context = connect(office, pipe, work_dir / "soffice.log")
             version = office_version(context)
+            allow_paste_over_data(context)
             services = context.ServiceManager
             desktop = services.createInstanceWithContext(
                 "com.sun.star.frame.Desktop", context

@@ -4,7 +4,7 @@
 use sheetrs_calc::{Clock, Options, recalculate};
 use sheetrs_core::Workbook;
 
-use crate::{Error, Operation, Selection, apply_in};
+use crate::{Clipboard, Error, Operation, Selection, apply_in};
 
 /// Applies `operations` in order to `workbook`, calculating the formulas that need it before the
 /// first replacement by values and at the end; `now` is the moment that `TODAY` and `NOW` give,
@@ -18,6 +18,7 @@ pub fn execute(workbook: &mut Workbook, operations: &[Operation], now: Clock) ->
     let options = Options { now, all: false };
     let mut calculated = false;
     let mut selection = Selection::new();
+    let mut clipboard = Clipboard::new();
     for (index, operation) in operations.iter().enumerate() {
         if matches!(
             operation,
@@ -30,7 +31,7 @@ pub fn execute(workbook: &mut Workbook, operations: &[Operation], now: Clock) ->
             recalculate(workbook, options)?;
             calculated = true;
         }
-        apply_in(workbook, operation, &mut selection)
+        apply_in(workbook, operation, &mut selection, &mut clipboard)
             .map_err(|cause| Error::Operation(index, Box::new(cause)))?;
         // An operation that changes what the formulas read makes the next replacement
         // calculate again.
@@ -43,6 +44,8 @@ pub fn execute(workbook: &mut Workbook, operations: &[Operation], now: Clock) ->
                 | Operation::Clear { .. }
                 | Operation::ClearSelected
                 | Operation::FindReplace { .. }
+                | Operation::Cut { .. }
+                | Operation::Paste { .. }
                 | Operation::DeleteName { .. }
                 | Operation::AddName { .. }
                 | Operation::AddSheet { .. }

@@ -3,7 +3,7 @@
 use sheetrs_core::{
     Cell, CellPos, ErrorKind, Formula, FormulaRef, SharedMember, Value, ValueRef, Workbook,
 };
-use sheetrs_ops::{Error, Operation, apply};
+use sheetrs_ops::{Clipboard, Error, Operation, apply};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -826,7 +826,12 @@ fn find_feeds_the_selection_that_the_operations_on_a_selection_act_on() -> TestR
         Operation::ClearSelected,
     ];
     for operation in &operations {
-        sheetrs_ops::apply_in(&mut workbook, operation, &mut selection)?;
+        sheetrs_ops::apply_in(
+            &mut workbook,
+            operation,
+            &mut selection,
+            &mut Clipboard::new(),
+        )?;
     }
     assert_eq!(selection.references().len(), 2);
     assert_eq!(cell(&workbook, 0, 0).ok_or("gone")?.value, Value::Empty);
@@ -857,6 +862,7 @@ fn the_selection_collects_references_in_order_and_refuses_a_missing_sheet() -> T
                 references: vec![reference.clone()],
             },
             &mut selection,
+            &mut Clipboard::new(),
         )?;
     }
     assert_eq!(selection.references(), [two, one]);
@@ -869,6 +875,7 @@ fn the_selection_collects_references_in_order_and_refuses_a_missing_sheet() -> T
             references: vec![missing.into()],
         },
         &mut selection,
+        &mut Clipboard::new(),
     );
     assert!(matches!(result, Err(Error::NoSuchSheet(_))));
     assert_eq!(selection.references().len(), 2);
@@ -899,7 +906,12 @@ fn the_selection_turns_its_formulas_into_values() -> TestResult {
         },
         Operation::ToValuesSelected,
     ] {
-        sheetrs_ops::apply_in(&mut workbook, &operation, &mut selection)?;
+        sheetrs_ops::apply_in(
+            &mut workbook,
+            &operation,
+            &mut selection,
+            &mut Clipboard::new(),
+        )?;
     }
     assert_eq!(cell(&workbook, 0, 0).ok_or("gone")?.formula, None);
     assert_eq!(
@@ -935,6 +947,7 @@ fn a_selection_follows_the_cells_that_a_deletion_moves() -> TestResult {
         &mut workbook,
         &select(vec![cell_at("S1", 1, 0), cell_at("S1", 5, 0)]),
         &mut selection,
+        &mut Clipboard::new(),
     )?;
     sheetrs_ops::apply_in(
         &mut workbook,
@@ -944,9 +957,15 @@ fn a_selection_follows_the_cells_that_a_deletion_moves() -> TestResult {
             count: 2,
         },
         &mut selection,
+        &mut Clipboard::new(),
     )?;
     assert_eq!(selection.references(), [cell_at("S1", 3, 0)]);
-    sheetrs_ops::apply_in(&mut workbook, &Operation::ClearSelected, &mut selection)?;
+    sheetrs_ops::apply_in(
+        &mut workbook,
+        &Operation::ClearSelected,
+        &mut selection,
+        &mut Clipboard::new(),
+    )?;
     assert_eq!(cell(&workbook, 3, 0).ok_or("gone")?.value, Value::Empty);
     assert_eq!(
         cell(&workbook, 4, 0).ok_or("gone")?.value,
@@ -970,8 +989,14 @@ fn a_selection_that_cannot_be_emptied_changes_nothing() -> TestResult {
             references: vec![cell_at("S1", 0, 0), name.into()],
         },
         &mut selection,
+        &mut Clipboard::new(),
     )?;
-    let result = sheetrs_ops::apply_in(&mut workbook, &Operation::ClearSelected, &mut selection);
+    let result = sheetrs_ops::apply_in(
+        &mut workbook,
+        &Operation::ClearSelected,
+        &mut selection,
+        &mut Clipboard::new(),
+    );
     assert!(matches!(result, Err(Error::UnsupportedReference)));
     assert_eq!(
         cell(&workbook, 0, 0).ok_or("gone")?.value,
@@ -1299,8 +1324,14 @@ fn a_selection_that_cannot_be_turned_into_values_changes_nothing() -> TestResult
             references: vec![cell_at("S1", 0, 0), name.into()],
         },
         &mut selection,
+        &mut Clipboard::new(),
     )?;
-    let result = sheetrs_ops::apply_in(&mut workbook, &Operation::ToValuesSelected, &mut selection);
+    let result = sheetrs_ops::apply_in(
+        &mut workbook,
+        &Operation::ToValuesSelected,
+        &mut selection,
+        &mut Clipboard::new(),
+    );
     assert!(matches!(result, Err(Error::UnsupportedReference)));
     assert!(cell(&workbook, 0, 0).ok_or("gone")?.formula.is_some());
     Ok(())
@@ -2443,5 +2474,728 @@ fn hiding_columns_changes_no_cell_formula_or_calculation_mark_of_the_workbook() 
         sheetrs_calc::Clock::Fixed(45_000.0),
     )?;
     assert_eq!(workbook.fingerprint(), before);
+    Ok(())
+}
+
+/// A workbook for the clipboard: two sheets, formulas that read inside and outside A1:C2 of the
+/// first, a style on A1, a formatted text on B1 and two names.
+fn clip_book() -> Result<Workbook, Box<dyn std::error::Error>> {
+    let mut workbook = Workbook::new();
+    let mut first = workbook.sheet_builder("S1");
+    let cells: [(u32, u32, Value, Option<&str>); 11] = [
+        (0, 0, Value::Number(1.0), None),
+        (0, 1, Value::Number(2.0), None),
+        (0, 2, Value::Number(3.0), None),
+        (1, 0, Value::Number(3.0), Some("A1+B1")),
+        (1, 1, Value::Number(3.0), Some("$A$1+B1")),
+        (1, 2, Value::Number(11.0), Some("S2!A1+1")),
+        (0, 4, Value::Number(3.0), Some("A1+B1")),
+        (1, 4, Value::Number(9.0), Some("SUM(A1:B2)")),
+        (2, 4, Value::Number(7.0), Some("SUM(A1:A9)")),
+        (3, 4, Value::Number(11.0), Some("C2")),
+        (4, 4, Value::Number(5.0), Some("S2!A1+5")),
+    ];
+    for (row, col, value, formula) in cells {
+        first.set(
+            CellPos { row, col },
+            &Cell {
+                value,
+                formula: formula.map(|text| Formula::Text(text.to_owned())),
+                stale: false,
+            },
+        )?;
+    }
+    first.set_cell_style(CellPos { row: 0, col: 0 }, 7);
+    first.set_rich_text(CellPos { row: 0, col: 1 }, "2", "<r>2</r>");
+    first.finish();
+    let mut second = workbook.sheet_builder("S2");
+    for (row, col, value, formula) in [
+        (0, 0, Value::Number(10.0), None),
+        (0, 1, Value::Number(12.0), Some("S1!A1+S1!C2")),
+    ] {
+        second.set(
+            CellPos { row, col },
+            &Cell {
+                value,
+                formula: formula.map(|text: &str| Formula::Text(text.to_owned())),
+                stale: false,
+            },
+        )?;
+    }
+    second.finish();
+    for (name, expression) in [("block", "S1!$A$1:$B$2"), ("part", "S1!$A$1:$D$1")] {
+        workbook.define_name_replacing(sheetrs_core::NamedExpression {
+            name: name.to_owned(),
+            scope: None,
+            expression: expression.to_owned(),
+            hidden: false,
+        });
+    }
+    Ok(workbook)
+}
+
+fn rect(sheet: &str, first: (u32, u32), last: (u32, u32)) -> sheetrs_ops::Reference {
+    sheetrs_ops::CellsRef {
+        sheet: sheet.to_owned(),
+        first: CellPos {
+            row: first.0,
+            col: first.1,
+        },
+        last: CellPos {
+            row: last.0,
+            col: last.1,
+        },
+    }
+    .into()
+}
+
+fn run(
+    workbook: &mut Workbook,
+    clipboard: &mut Clipboard,
+    operations: &[Operation],
+) -> Result<(), Error> {
+    let mut selection = sheetrs_ops::Selection::new();
+    for operation in operations {
+        sheetrs_ops::apply_in(workbook, operation, &mut selection, clipboard)?;
+    }
+    Ok(())
+}
+
+fn copy(target: sheetrs_ops::Reference) -> Operation {
+    Operation::Copy { target }
+}
+
+fn cut(target: sheetrs_ops::Reference) -> Operation {
+    Operation::Cut { target }
+}
+
+fn paste(target: sheetrs_ops::Reference) -> Operation {
+    Operation::Paste { target }
+}
+
+fn held(workbook: &Workbook, sheet: &str, row: u32, col: u32) -> (Value, Option<String>) {
+    let at = CellPos { row, col };
+    let value = workbook
+        .sheet(sheet)
+        .and_then(|view| view.get(at))
+        .map_or(Value::Empty, |cell| cell.to_cell().value);
+    (value, formula_text(workbook, sheet, row, col))
+}
+
+fn clip_formula(workbook: &Workbook, sheet: &str, row: u32, col: u32) -> Option<String> {
+    held(workbook, sheet, row, col).1
+}
+
+fn styled(workbook: &Workbook, sheet: &str) -> Vec<(u32, u32, u32)> {
+    workbook
+        .sheet(sheet)
+        .map(|view| {
+            view.styled_cells()
+                .map(|(pos, style)| (pos.row, pos.col, style))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn name_expression(workbook: &Workbook, name: &str) -> Option<String> {
+    workbook
+        .names()
+        .iter()
+        .find(|found| found.name == name)
+        .map(|found| found.expression.clone())
+}
+
+#[test]
+fn a_copy_pastes_its_formulas_as_they_read_from_the_new_place() -> TestResult {
+    let mut workbook = clip_book()?;
+    let mut clipboard = Clipboard::new();
+    run(
+        &mut workbook,
+        &mut clipboard,
+        &[copy(rect("S1", (0, 0), (1, 2))), paste(cell_at("S1", 5, 0))],
+    )?;
+    assert_eq!(held(&workbook, "S1", 5, 0), (Value::Number(1.0), None));
+    assert_eq!(
+        clip_formula(&workbook, "S1", 6, 0).as_deref(),
+        Some("A6+B6")
+    );
+    assert_eq!(
+        clip_formula(&workbook, "S1", 6, 1).as_deref(),
+        Some("$A$1+B6")
+    );
+    assert_eq!(
+        clip_formula(&workbook, "S1", 6, 2).as_deref(),
+        Some("'S2'!A6+1")
+    );
+    // The source stays as it was, and so does what reads it.
+    assert_eq!(
+        clip_formula(&workbook, "S1", 1, 0).as_deref(),
+        Some("A1+B1")
+    );
+    assert_eq!(
+        clip_formula(&workbook, "S1", 1, 4).as_deref(),
+        Some("SUM(A1:B2)")
+    );
+    assert_eq!(styled(&workbook, "S1"), vec![(0, 0, 7), (5, 0, 7)]);
+    assert_eq!(
+        workbook
+            .sheet("S1")
+            .and_then(|view| view.rich_text(CellPos { row: 5, col: 1 })),
+        Some(("2", "<r>2</r>"))
+    );
+    Ok(())
+}
+
+#[test]
+fn a_copy_to_another_sheet_reads_that_sheet_where_it_named_none() -> TestResult {
+    let mut workbook = clip_book()?;
+    let mut clipboard = Clipboard::new();
+    run(
+        &mut workbook,
+        &mut clipboard,
+        &[copy(rect("S1", (0, 0), (1, 2))), paste(cell_at("S2", 4, 1))],
+    )?;
+    assert_eq!(
+        clip_formula(&workbook, "S2", 5, 1).as_deref(),
+        Some("B5+C5")
+    );
+    assert_eq!(
+        clip_formula(&workbook, "S2", 5, 2).as_deref(),
+        Some("$A$1+C5")
+    );
+    assert_eq!(
+        clip_formula(&workbook, "S2", 5, 3).as_deref(),
+        Some("'S2'!B5+1")
+    );
+    Ok(())
+}
+
+#[test]
+fn a_reference_that_leaves_the_sheet_when_copied_is_an_error() -> TestResult {
+    let mut workbook = clip_book()?;
+    let mut clipboard = Clipboard::new();
+    run(
+        &mut workbook,
+        &mut clipboard,
+        &[copy(cell_at("S1", 1, 0)), paste(cell_at("S1", 0, 7))],
+    )?;
+    assert_eq!(
+        clip_formula(&workbook, "S1", 0, 7).as_deref(),
+        Some("#REF!+#REF!")
+    );
+    Ok(())
+}
+
+#[test]
+fn a_paste_replaces_the_cells_it_covers_the_empty_ones_of_the_copy_and_the_styles_too() -> TestResult
+{
+    let mut workbook = clip_book()?;
+    let mut clipboard = Clipboard::new();
+    // Copy A2:A1 over A7:A8, then an area of empty cells over A1:B1, which hold a value, a style
+    // and a formatted text.
+    run(
+        &mut workbook,
+        &mut clipboard,
+        &[
+            copy(rect("S1", (0, 0), (1, 0))),
+            paste(cell_at("S1", 6, 0)),
+            copy(rect("S1", (5, 5), (5, 6))),
+            paste(cell_at("S1", 0, 0)),
+        ],
+    )?;
+    assert_eq!(
+        clip_formula(&workbook, "S1", 7, 0).as_deref(),
+        Some("A7+B7")
+    );
+    assert_eq!(held(&workbook, "S1", 0, 0), (Value::Empty, None));
+    assert_eq!(held(&workbook, "S1", 0, 1), (Value::Empty, None));
+    assert_eq!(styled(&workbook, "S1"), vec![(6, 0, 7)]);
+    assert!(
+        workbook
+            .sheet("S1")
+            .and_then(|view| view.rich_text(CellPos { row: 0, col: 1 }))
+            .is_none()
+    );
+    Ok(())
+}
+
+#[test]
+fn a_cut_empties_the_cells_at_once_and_what_reads_them_follows_at_the_paste() -> TestResult {
+    let mut workbook = clip_book()?;
+    let mut clipboard = Clipboard::new();
+    run(
+        &mut workbook,
+        &mut clipboard,
+        &[cut(rect("S1", (0, 0), (1, 2)))],
+    )?;
+    assert_eq!(held(&workbook, "S1", 0, 0), (Value::Empty, None));
+    assert_eq!(held(&workbook, "S1", 1, 0), (Value::Empty, None));
+    assert_eq!(styled(&workbook, "S1"), Vec::new());
+    assert!(
+        workbook
+            .sheet("S1")
+            .and_then(|view| view.rich_text(CellPos { row: 0, col: 1 }))
+            .is_none()
+    );
+    assert_eq!(
+        clip_formula(&workbook, "S1", 0, 4).as_deref(),
+        Some("A1+B1")
+    );
+    run(&mut workbook, &mut clipboard, &[paste(cell_at("S1", 5, 0))])?;
+    // What reads the cells follows them; what reads some of them or other cells does not.
+    assert_eq!(
+        clip_formula(&workbook, "S1", 0, 4).as_deref(),
+        Some("A6+B6")
+    );
+    assert_eq!(
+        clip_formula(&workbook, "S1", 1, 4).as_deref(),
+        Some("SUM(A6:B7)")
+    );
+    assert_eq!(
+        clip_formula(&workbook, "S1", 2, 4).as_deref(),
+        Some("SUM(A1:A9)")
+    );
+    assert_eq!(clip_formula(&workbook, "S1", 3, 4).as_deref(), Some("C7"));
+    assert_eq!(
+        clip_formula(&workbook, "S1", 4, 4).as_deref(),
+        Some("S2!A1+5")
+    );
+    assert_eq!(
+        clip_formula(&workbook, "S2", 0, 1).as_deref(),
+        Some("'S1'!A6+'S1'!C7")
+    );
+    // The cells that moved read the cells that moved and keep the references outside.
+    assert_eq!(
+        clip_formula(&workbook, "S1", 6, 0).as_deref(),
+        Some("A6+B6")
+    );
+    assert_eq!(
+        clip_formula(&workbook, "S1", 6, 1).as_deref(),
+        Some("$A$6+B6")
+    );
+    assert_eq!(
+        clip_formula(&workbook, "S1", 6, 2).as_deref(),
+        Some("'S2'!A1+1")
+    );
+    assert_eq!(styled(&workbook, "S1"), vec![(5, 0, 7)]);
+    assert_eq!(
+        name_expression(&workbook, "block").as_deref(),
+        Some("'S1'!$A$6:$B$7")
+    );
+    assert_eq!(
+        name_expression(&workbook, "part").as_deref(),
+        Some("S1!$A$1:$D$1")
+    );
+    Ok(())
+}
+
+#[test]
+fn a_second_paste_of_what_was_cut_is_a_copy_of_the_cells_as_they_were_cut() -> TestResult {
+    let mut workbook = clip_book()?;
+    let mut clipboard = Clipboard::new();
+    run(
+        &mut workbook,
+        &mut clipboard,
+        &[
+            cut(rect("S1", (0, 0), (1, 2))),
+            paste(cell_at("S1", 5, 0)),
+            paste(cell_at("S1", 11, 0)),
+        ],
+    )?;
+    assert_eq!(
+        clip_formula(&workbook, "S1", 12, 0).as_deref(),
+        Some("A12+B12")
+    );
+    assert_eq!(
+        clip_formula(&workbook, "S1", 12, 1).as_deref(),
+        Some("$A$1+B12")
+    );
+    assert_eq!(held(&workbook, "S1", 11, 0), (Value::Number(1.0), None));
+    // What reads the cells followed them once, at the first paste.
+    assert_eq!(
+        clip_formula(&workbook, "S1", 0, 4).as_deref(),
+        Some("A6+B6")
+    );
+    Ok(())
+}
+
+#[test]
+fn a_cut_to_another_sheet_names_the_sheet_where_a_reference_is_no_longer_in_its_own() -> TestResult
+{
+    let mut workbook = clip_book()?;
+    let mut clipboard = Clipboard::new();
+    run(
+        &mut workbook,
+        &mut clipboard,
+        &[cut(rect("S1", (0, 0), (1, 2))), paste(cell_at("S2", 4, 1))],
+    )?;
+    assert_eq!(
+        clip_formula(&workbook, "S1", 0, 4).as_deref(),
+        Some("'S2'!B5+'S2'!C5")
+    );
+    assert_eq!(
+        clip_formula(&workbook, "S1", 1, 4).as_deref(),
+        Some("SUM('S2'!B5:C6)")
+    );
+    assert_eq!(
+        clip_formula(&workbook, "S2", 5, 1).as_deref(),
+        Some("B5+C5")
+    );
+    assert_eq!(
+        clip_formula(&workbook, "S2", 5, 2).as_deref(),
+        Some("$B$5+C5")
+    );
+    assert_eq!(
+        clip_formula(&workbook, "S2", 5, 3).as_deref(),
+        Some("'S2'!A1+1")
+    );
+    assert_eq!(styled(&workbook, "S2"), vec![(4, 1, 7)]);
+    Ok(())
+}
+
+#[test]
+fn a_formula_that_is_cut_to_another_sheet_keeps_reading_the_cells_it_read() -> TestResult {
+    let mut workbook = clip_book()?;
+    let mut clipboard = Clipboard::new();
+    run(
+        &mut workbook,
+        &mut clipboard,
+        &[cut(cell_at("S1", 0, 4)), paste(cell_at("S2", 6, 0))],
+    )?;
+    assert_eq!(
+        clip_formula(&workbook, "S2", 6, 0).as_deref(),
+        Some("'S1'!A1+'S1'!B1")
+    );
+    Ok(())
+}
+
+#[test]
+fn cutting_onto_the_same_place_changes_nothing_and_an_overlap_moves_the_cells() -> TestResult {
+    let mut workbook = clip_book()?;
+    let mut clipboard = Clipboard::new();
+    run(
+        &mut workbook,
+        &mut clipboard,
+        &[cut(rect("S1", (0, 0), (1, 1))), paste(cell_at("S1", 0, 0))],
+    )?;
+    assert_eq!(
+        clip_formula(&workbook, "S1", 1, 0).as_deref(),
+        Some("A1+B1")
+    );
+    assert_eq!(
+        clip_formula(&workbook, "S1", 0, 4).as_deref(),
+        Some("A1+B1")
+    );
+    run(
+        &mut workbook,
+        &mut clipboard,
+        &[cut(rect("S1", (0, 0), (1, 1))), paste(cell_at("S1", 1, 1))],
+    )?;
+    assert_eq!(held(&workbook, "S1", 0, 0), (Value::Empty, None));
+    assert_eq!(held(&workbook, "S1", 1, 1), (Value::Number(1.0), None));
+    assert_eq!(
+        clip_formula(&workbook, "S1", 2, 1).as_deref(),
+        Some("B2+C2")
+    );
+    assert_eq!(
+        clip_formula(&workbook, "S1", 1, 4).as_deref(),
+        Some("SUM(B2:C3)")
+    );
+    Ok(())
+}
+
+#[test]
+fn a_formula_that_reads_a_cell_a_paste_overwrites_keeps_reading_it() -> TestResult {
+    let mut workbook = clip_book()?;
+    let mut clipboard = Clipboard::new();
+    run(
+        &mut workbook,
+        &mut clipboard,
+        &[cut(cell_at("S1", 0, 0)), paste(cell_at("S1", 0, 1))],
+    )?;
+    assert_eq!(held(&workbook, "S1", 0, 1), (Value::Number(1.0), None));
+    assert_eq!(
+        clip_formula(&workbook, "S1", 1, 0).as_deref(),
+        Some("B1+B1")
+    );
+    assert_eq!(
+        clip_formula(&workbook, "S1", 1, 4).as_deref(),
+        Some("SUM(A1:B2)")
+    );
+    Ok(())
+}
+
+#[test]
+fn whole_lines_are_pasted_from_their_first_cell_and_refused_elsewhere() -> TestResult {
+    let mut workbook = clip_book()?;
+    let mut clipboard = Clipboard::new();
+    let row: sheetrs_ops::Reference = sheetrs_ops::RowsRef {
+        sheet: "S1".to_owned(),
+        first: 0,
+        count: 1,
+    }
+    .into();
+    run(
+        &mut workbook,
+        &mut clipboard,
+        &[copy(row), paste(cell_at("S1", 9, 0))],
+    )?;
+    assert_eq!(
+        clip_formula(&workbook, "S1", 9, 4).as_deref(),
+        Some("A10+B10")
+    );
+    let refused = run(
+        &mut workbook,
+        &mut clipboard,
+        &[paste(cell_at("S1", 12, 1))],
+    );
+    assert!(matches!(refused, Err(Error::OutOfRange)));
+    assert_eq!(held(&workbook, "S1", 12, 1), (Value::Empty, None));
+    let column: sheetrs_ops::Reference = sheetrs_ops::ColumnsRef {
+        sheet: "S1".to_owned(),
+        first: 0,
+        count: 1,
+    }
+    .into();
+    run(
+        &mut workbook,
+        &mut clipboard,
+        &[copy(column), paste(cell_at("S1", 0, 9))],
+    )?;
+    assert_eq!(
+        clip_formula(&workbook, "S1", 1, 9).as_deref(),
+        Some("J1+K1")
+    );
+    let refused = run(
+        &mut workbook,
+        &mut clipboard,
+        &[paste(cell_at("S1", 1, 12))],
+    );
+    assert!(matches!(refused, Err(Error::OutOfRange)));
+    Ok(())
+}
+
+#[test]
+fn a_paste_that_does_not_fit_the_sheet_is_refused() -> TestResult {
+    let mut workbook = clip_book()?;
+    let mut clipboard = Clipboard::new();
+    let refused = run(
+        &mut workbook,
+        &mut clipboard,
+        &[
+            copy(rect("S1", (0, 0), (1, 2))),
+            paste(cell_at("S1", sheetrs_core::MAX_ROWS - 1, 0)),
+        ],
+    );
+    assert!(matches!(refused, Err(Error::OutOfRange)));
+    assert_eq!(
+        held(&workbook, "S1", sheetrs_core::MAX_ROWS - 1, 0).0,
+        Value::Empty
+    );
+    Ok(())
+}
+
+#[test]
+fn the_clipboard_is_empty_until_something_is_copied_and_an_empty_one_pastes_nothing() -> TestResult
+{
+    let mut workbook = clip_book()?;
+    let mut clipboard = Clipboard::new();
+    assert!(clipboard.is_empty());
+    run(&mut workbook, &mut clipboard, &[paste(cell_at("S1", 9, 9))])?;
+    assert_eq!(held(&workbook, "S1", 9, 9), (Value::Empty, None));
+    let none: sheetrs_ops::Reference = sheetrs_ops::RowsRef {
+        sheet: "S1".to_owned(),
+        first: 0,
+        count: 0,
+    }
+    .into();
+    run(&mut workbook, &mut clipboard, &[copy(none)])?;
+    assert!(clipboard.is_empty());
+    run(&mut workbook, &mut clipboard, &[copy(cell_at("S1", 0, 0))])?;
+    assert!(!clipboard.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_missing_sheet_or_a_name_is_refused_and_the_clipboard_keeps_what_it_held() -> TestResult {
+    let mut workbook = clip_book()?;
+    let mut clipboard = Clipboard::new();
+    run(&mut workbook, &mut clipboard, &[copy(cell_at("S1", 0, 0))])?;
+    let kept = clipboard.clone();
+    let name: sheetrs_ops::Reference = sheetrs_ops::NameRef {
+        name: "block".to_owned(),
+        sheet: None,
+    }
+    .into();
+    for operation in [
+        copy(cell_at("Nope", 0, 0)),
+        cut(cell_at("Nope", 0, 0)),
+        copy(name.clone()),
+        cut(name.clone()),
+        paste(cell_at("Nope", 0, 0)),
+        paste(name),
+    ] {
+        let refused = run(&mut workbook, &mut clipboard, &[operation]);
+        assert!(matches!(
+            refused,
+            Err(Error::NoSuchSheet(_) | Error::UnsupportedReference)
+        ));
+        assert_eq!(clipboard, kept);
+    }
+    Ok(())
+}
+
+fn array_book() -> Result<Workbook, Box<dyn std::error::Error>> {
+    let mut workbook = Workbook::new();
+    let mut builder = workbook.sheet_builder("S1");
+    builder.fill_array(
+        CellPos { row: 0, col: 0 },
+        CellPos { row: 1, col: 1 },
+        "A5:A6*2",
+    )?;
+    for (row, col, value) in [(0, 6, 5.0), (1, 6, 6.0), (0, 7, 7.0), (1, 7, 8.0)] {
+        builder.set(
+            CellPos { row, col },
+            &Cell {
+                value: Value::Number(value),
+                formula: None,
+                stale: false,
+            },
+        )?;
+    }
+    builder.finish();
+    Ok(workbook)
+}
+
+fn areas(workbook: &Workbook) -> Vec<((u32, u32), (u32, u32))> {
+    workbook
+        .sheet("S1")
+        .map(|view| {
+            view.array_areas()
+                .iter()
+                .map(|(a, b)| ((a.row, a.col), (b.row, b.col)))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_whole_array_is_copied_and_cut_with_its_area_and_a_part_of_one_is_refused() -> TestResult {
+    let mut workbook = array_book()?;
+    let mut clipboard = Clipboard::new();
+    run(
+        &mut workbook,
+        &mut clipboard,
+        &[copy(rect("S1", (0, 0), (1, 1))), paste(cell_at("S1", 0, 3))],
+    )?;
+    assert_eq!(areas(&workbook), vec![((0, 0), (1, 1)), ((0, 3), (1, 4))]);
+    assert_eq!(
+        clip_formula(&workbook, "S1", 0, 3).as_deref(),
+        Some("D5:D6*2")
+    );
+    run(
+        &mut workbook,
+        &mut clipboard,
+        &[cut(rect("S1", (0, 0), (1, 1))), paste(cell_at("S1", 3, 0))],
+    )?;
+    assert_eq!(areas(&workbook), vec![((0, 3), (1, 4)), ((3, 0), (4, 1))]);
+    assert_eq!(
+        clip_formula(&workbook, "S1", 3, 0).as_deref(),
+        Some("A5:A6*2")
+    );
+    let refused = run(
+        &mut workbook,
+        &mut clipboard,
+        &[copy(rect("S1", (0, 3), (0, 3)))],
+    );
+    assert!(matches!(refused, Err(Error::ArrayFormula)));
+    let refused = run(
+        &mut workbook,
+        &mut clipboard,
+        &[cut(rect("S1", (0, 3), (0, 3)))],
+    );
+    assert!(matches!(refused, Err(Error::ArrayFormula)));
+    assert_eq!(areas(&workbook).len(), 2);
+    Ok(())
+}
+
+#[test]
+fn a_paste_over_part_of_an_array_is_refused_and_over_a_whole_one_removes_it() -> TestResult {
+    let mut workbook = array_book()?;
+    let mut clipboard = Clipboard::new();
+    let refused = run(
+        &mut workbook,
+        &mut clipboard,
+        &[copy(rect("S1", (0, 6), (1, 6))), paste(cell_at("S1", 0, 1))],
+    );
+    assert!(matches!(refused, Err(Error::ArrayFormula)));
+    assert_eq!(
+        clip_formula(&workbook, "S1", 0, 1).as_deref(),
+        Some("A5:A6*2")
+    );
+    run(
+        &mut workbook,
+        &mut clipboard,
+        &[copy(rect("S1", (0, 6), (1, 7))), paste(cell_at("S1", 0, 0))],
+    )?;
+    assert_eq!(held(&workbook, "S1", 0, 1), (Value::Number(7.0), None));
+    assert_eq!(areas(&workbook), Vec::new());
+    Ok(())
+}
+
+#[test]
+fn shared_formulas_are_copied_and_cut_as_the_formulas_they_stand_for() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
+    shared_sheet(&mut workbook)?;
+    let mut clipboard = Clipboard::new();
+    run(
+        &mut workbook,
+        &mut clipboard,
+        &[
+            copy(rect("S2", (19, 1), (19, 1))),
+            paste(cell_at("S2", 30, 3)),
+        ],
+    )?;
+    assert_eq!(
+        clip_formula(&workbook, "S2", 30, 3).as_deref(),
+        Some("SUM('S1'!C31:C35)")
+    );
+    run(
+        &mut workbook,
+        &mut clipboard,
+        &[cut(rect("S2", (0, 1), (0, 1))), paste(cell_at("S2", 0, 5))],
+    )?;
+    assert_eq!(
+        clip_formula(&workbook, "S2", 0, 5).as_deref(),
+        Some("SUM('S1'!A1:A5)")
+    );
+    assert!(!workbook.sheet("S2").ok_or("no sheet")?.has_shared_groups());
+    assert_eq!(
+        clip_formula(&workbook, "S2", 19, 1).as_deref(),
+        Some("SUM('S1'!A20:A24)")
+    );
+    Ok(())
+}
+
+#[test]
+fn a_plan_calculates_what_a_paste_wrote_before_it_turns_it_into_values() -> TestResult {
+    let mut workbook = clip_book()?;
+    let operations = [
+        copy(rect("S1", (0, 0), (1, 1))),
+        paste(cell_at("S1", 5, 0)),
+        Operation::ToValues {
+            sheet: "S1".to_owned(),
+            first: CellPos { row: 5, col: 0 },
+            last: CellPos { row: 6, col: 1 },
+        },
+    ];
+    sheetrs_ops::execute(
+        &mut workbook,
+        &operations,
+        sheetrs_calc::Clock::Fixed(45_000.0),
+    )?;
+    assert_eq!(held(&workbook, "S1", 6, 0), (Value::Number(3.0), None));
+    assert_eq!(held(&workbook, "S1", 6, 1), (Value::Number(3.0), None));
     Ok(())
 }

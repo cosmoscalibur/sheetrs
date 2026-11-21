@@ -1,9 +1,10 @@
 //! Operations that change the cells of a workbook, as `LibreOffice` changes them: the cells that
 //! follow a deleted or inserted row or column move and the formulas that read them follow,
-//! formulas become values, cells are emptied and texts are searched.
+//! formulas become values, cells are emptied, copied, cut and pasted, and texts are searched.
 
 mod arrays;
 mod clear;
+mod clipboard;
 mod columns;
 mod execute;
 mod find;
@@ -21,6 +22,7 @@ mod values;
 
 use sheetrs_core::{CellPos, LimitError, Workbook};
 
+pub use clipboard::Clipboard;
 pub use execute::execute;
 pub use find::{Matching, Needle, Search, find};
 pub use plan::{PlanError, Rules, plan};
@@ -197,6 +199,24 @@ pub enum Operation {
         /// The moment of the calculation.
         now: sheetrs_calc::Clock,
     },
+    /// Puts the cells that `target` covers on the clipboard, with their values, formulas, styles,
+    /// formatted texts and array formulas; nothing in the workbook changes.
+    Copy {
+        /// What is copied.
+        target: Reference,
+    },
+    /// Puts the cells that `target` covers on the clipboard and empties them; the formulas that
+    /// read them follow them when they are pasted.
+    Cut {
+        /// What is cut.
+        target: Reference,
+    },
+    /// Writes what the clipboard holds with its first cell at the first cell of `target`, in any
+    /// sheet; what is there is replaced. Nothing is written when the clipboard is empty.
+    Paste {
+        /// Where the first cell of what is pasted goes: the first cell of this reference.
+        target: Reference,
+    },
     /// Replaces the formulas of the rectangle from `first` to `last` by the values they cache.
     ToValues {
         /// The name of the sheet.
@@ -227,8 +247,9 @@ pub enum Error {
     NoSuchName(String),
     /// A deletion or an insertion cuts an array formula, which the operation does not change.
     ArrayFormula,
-    /// A span of lines that does not fit the coordinates of a sheet, or an insertion of no lines
-    /// or one that pushes a cell out of the sheet.
+    /// A span of lines that does not fit the coordinates of a sheet, an insertion of no lines or
+    /// one that pushes a cell out of the sheet, or a paste that does not fit the sheet from where
+    /// it starts.
     OutOfRange,
     /// The sheet has no part of the package to keep columns in, or that part cannot be read, so
     /// its columns cannot be hidden.
@@ -304,11 +325,17 @@ impl From<LimitError> for Error {
 /// value is not calculated, when a name or a sheet name is not valid or already exists, or when a
 /// reference is a defined name that the operation does not read.
 pub fn apply(workbook: &mut Workbook, operation: &Operation) -> Result<(), Error> {
-    apply_in(workbook, operation, &mut Selection::new())
+    apply_in(
+        workbook,
+        operation,
+        &mut Selection::new(),
+        &mut Clipboard::new(),
+    )
 }
 
 /// Applies `operation` to `workbook`, with `selection` as the selection that `Select` and `Find`
-/// add to and that the operations on a selection act on.
+/// add to and that the operations on a selection act on, and `clipboard` as the one that `Copy`
+/// and `Cut` fill and `Paste` writes out.
 ///
 /// # Errors
 ///
@@ -317,6 +344,7 @@ pub fn apply_in(
     workbook: &mut Workbook,
     operation: &Operation,
     selection: &mut Selection,
+    clipboard: &mut Clipboard,
 ) -> Result<(), Error> {
     match operation {
         Operation::DeleteRows {
@@ -373,6 +401,9 @@ pub fn apply_in(
             count,
         } => lines::insert_lines(workbook, sheet, lines::Axis::Columns, *first, *count),
         Operation::Clear { target } => clear::clear(workbook, target),
+        Operation::Copy { target } => clipboard::copy(workbook, clipboard, target),
+        Operation::Cut { target } => clipboard::cut(workbook, clipboard, target),
+        Operation::Paste { target } => clipboard::paste(workbook, clipboard, target),
         Operation::AddName { target, expression } => names::add_name(workbook, target, expression),
         Operation::DeleteName { target } => names::delete_name(workbook, target),
         Operation::HideRows { sheet, runs } => rows::hide_rows(workbook, sheet, runs),

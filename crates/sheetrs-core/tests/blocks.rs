@@ -1,0 +1,148 @@
+//! A rectangle of a sheet is replaced by a block of cells, styles, formatted texts and arrays.
+
+use sheetrs_core::{Block, Cell, CellPos, EditError, Formula, StyleRun, Value, Workbook};
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+fn at(row: u32, col: u32) -> CellPos {
+    CellPos { row, col }
+}
+
+fn number(value: f64) -> Cell {
+    Cell {
+        value: Value::Number(value),
+        formula: None,
+        stale: false,
+    }
+}
+
+fn workbook() -> Result<Workbook, Box<dyn std::error::Error>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    for (row, col, value) in [(0, 0, 1.0), (0, 1, 2.0), (1, 0, 3.0), (5, 5, 9.0)] {
+        sheet.set(at(row, col), &number(value))?;
+    }
+    sheet.set_cell_style(at(0, 0), 7);
+    sheet.set_cell_style(at(2, 0), 8);
+    sheet.set_rich_text(at(1, 0), "3", "<r>3</r>");
+    sheet.finish();
+    Ok(workbook)
+}
+
+#[test]
+fn a_block_replaces_what_the_rectangle_held_and_leaves_the_rest() -> TestResult {
+    let mut workbook = workbook()?;
+    let block = Block {
+        cells: vec![(at(0, 1), number(20.0))],
+        styles: vec![StyleRun {
+            col: 1,
+            first: 0,
+            last: 1,
+            style: 9,
+        }],
+        ..Block::default()
+    };
+    workbook.write_block(0, at(0, 0), at(1, 1), &block)?;
+    let sheet = workbook.sheet("S1").ok_or("no sheet")?;
+    let held = |row, col| sheet.get(at(row, col)).map(|cell| cell.to_cell().value);
+    assert_eq!(held(0, 1), Some(Value::Number(20.0)));
+    assert_eq!(held(0, 0), Some(Value::Empty));
+    assert_eq!(held(1, 0), Some(Value::Empty));
+    assert_eq!(held(5, 5), Some(Value::Number(9.0)));
+    let styles: Vec<_> = sheet
+        .styled_cells()
+        .map(|(pos, style)| (pos.row, pos.col, style))
+        .collect();
+    assert_eq!(styles, vec![(0, 1, 9), (1, 1, 9), (2, 0, 8)]);
+    assert!(sheet.rich_text(at(1, 0)).is_none());
+    Ok(())
+}
+
+#[test]
+fn a_block_brings_an_array_and_a_rectangle_that_covers_one_whole_takes_it() -> TestResult {
+    let mut workbook = workbook()?;
+    let cell = Cell {
+        value: Value::Number(0.0),
+        formula: Some(Formula::Text("A5:A6*2".to_owned())),
+        stale: true,
+    };
+    let block = Block {
+        cells: vec![
+            (at(10, 0), cell.clone()),
+            (at(10, 1), cell.clone()),
+            (at(11, 0), cell.clone()),
+            (at(11, 1), cell),
+        ],
+        arrays: vec![(at(10, 0), at(11, 1), true)],
+        ..Block::default()
+    };
+    workbook.write_block(0, at(10, 0), at(11, 1), &block)?;
+    let sheet = workbook.sheet("S1").ok_or("no sheet")?;
+    assert_eq!(sheet.array_areas(), &[(at(10, 0), at(11, 1))]);
+    assert_eq!(sheet.dynamic_arrays(), &[at(10, 0)]);
+    workbook.write_block(0, at(9, 0), at(12, 2), &Block::default())?;
+    let sheet = workbook.sheet("S1").ok_or("no sheet")?;
+    assert_eq!(sheet.array_areas(), []);
+    assert_eq!(sheet.dynamic_arrays(), []);
+    Ok(())
+}
+
+#[test]
+fn a_rectangle_that_cuts_an_array_changes_nothing() -> TestResult {
+    let mut workbook = workbook()?;
+    let cell = Cell {
+        value: Value::Number(0.0),
+        formula: Some(Formula::Text("1".to_owned())),
+        stale: true,
+    };
+    let array = Block {
+        cells: vec![(at(10, 0), cell.clone()), (at(11, 0), cell)],
+        arrays: vec![(at(10, 0), at(11, 0), false)],
+        ..Block::default()
+    };
+    workbook.write_block(0, at(10, 0), at(11, 0), &array)?;
+    let refused = workbook.write_block(
+        0,
+        at(11, 0),
+        at(12, 0),
+        &Block {
+            cells: vec![(at(11, 0), number(5.0))],
+            ..Block::default()
+        },
+    );
+    assert_eq!(refused, Err(EditError::ArrayCut));
+    let sheet = workbook.sheet("S1").ok_or("no sheet")?;
+    assert_eq!(sheet.array_areas().len(), 1);
+    assert_ne!(
+        sheet.get(at(11, 0)).map(|cell| cell.to_cell().value),
+        Some(Value::Number(5.0))
+    );
+    Ok(())
+}
+
+#[test]
+fn a_shared_formula_in_the_block_is_refused() -> TestResult {
+    let mut workbook = workbook()?;
+    let shared = Cell {
+        value: Value::Empty,
+        formula: Some(Formula::Shared { index: 0 }),
+        stale: true,
+    };
+    let refused = workbook.write_block(
+        0,
+        at(0, 0),
+        at(0, 0),
+        &Block {
+            cells: vec![(at(0, 0), shared)],
+            ..Block::default()
+        },
+    );
+    assert_eq!(refused, Err(EditError::SharedFormulas));
+    assert_eq!(
+        workbook
+            .write_block(3, at(0, 0), at(0, 0), &Block::default())
+            .unwrap_err(),
+        EditError::NoSheet
+    );
+    Ok(())
+}

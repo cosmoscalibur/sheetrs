@@ -17,7 +17,7 @@ use rustc_hash::FxHashMap;
 use thiserror::Error;
 
 use crate::coord::{CellPos, MAX_COLS, MAX_ROWS};
-use crate::opaque::{Appearance, SheetOpaque, StyledCells};
+use crate::opaque::{Appearance, SheetOpaque, StyleRun, StyledCells};
 use crate::workbook::{Cell, ErrorKind, Formula, Value, Visibility, Workbook};
 
 const KIND_MASK: u8 = 0b0111;
@@ -732,6 +732,20 @@ pub enum EditError {
     Limit(#[from] LimitError),
 }
 
+/// What a rectangle of a sheet holds: its cells, the styles and formatted texts of its cells and
+/// the array formulas that lie inside it, at the positions they have in a sheet.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Block {
+    /// The cells that hold something, with their formulas written out (no shared ones).
+    pub cells: Vec<(CellPos, Cell)>,
+    /// The styles of the cells, as runs.
+    pub styles: Vec<StyleRun>,
+    /// The cells with formatted text: the cell, the text without formatting and the formatted one.
+    pub rich: Vec<(CellPos, String, String)>,
+    /// The areas of the array formulas: first cell, last cell and whether it is dynamic.
+    pub arrays: Vec<(CellPos, CellPos, bool)>,
+}
+
 /// Rows or columns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Line {
@@ -785,6 +799,89 @@ impl Column {
 }
 
 impl Sheet {
+    /// Replaces everything inside the rectangle from `first` to `last` by `block`: the cells
+    /// there are emptied, their styles and formatted texts and the array formulas inside go, and
+    /// the block is written. Nothing changes when it cannot be.
+    pub(crate) fn write_block(
+        &mut self,
+        tables: &mut Tables,
+        first: CellPos,
+        last: CellPos,
+        block: &Block,
+    ) -> Result<(), EditError> {
+        let shared = |cell: &Cell| matches!(cell.formula, Some(Formula::Shared { .. }));
+        if self.has_shared || block.cells.iter().any(|(_, cell)| shared(cell)) {
+            return Err(EditError::SharedFormulas);
+        }
+        let covers = |pos: CellPos| {
+            (first.row..=last.row).contains(&pos.row) && (first.col..=last.col).contains(&pos.col)
+        };
+        let mut dissolved = Vec::new();
+        for (a, b) in &self.arrays {
+            let apart =
+                b.row < first.row || a.row > last.row || b.col < first.col || a.col > last.col;
+            if apart {
+                continue;
+            }
+            if covers(*a) && covers(*b) {
+                dissolved.push(*a);
+            } else {
+                return Err(EditError::ArrayCut);
+            }
+        }
+        let mut encoded = Vec::with_capacity(block.cells.len());
+        for (pos, cell) in &block.cells {
+            let value = match &cell.value {
+                Value::Empty => ValueRef::Empty,
+                Value::Number(number) => ValueRef::Number(*number),
+                Value::EmptyResult => ValueRef::Number(0.0),
+                Value::Bool(flag) => ValueRef::Bool(*flag),
+                Value::Text(text) => ValueRef::Text(text),
+                Value::Error(kind) => ValueRef::Error(kind.clone()),
+            };
+            let formula = match &cell.formula {
+                Some(Formula::Text(text)) => Some(FormulaRef::Text(text)),
+                _ => None,
+            };
+            let (kind, payload) = tables.encode_value(&value)?;
+            let (slot, _) = tables.encode_formula(formula)?;
+            let stale = if cell.stale { STALE_BIT } else { 0 };
+            encoded.push((*pos, (kind | stale, payload, slot)));
+        }
+        self.seal();
+        let start = self.columns.partition_point(|(col, _)| *col < first.col);
+        let end = self.columns.partition_point(|(col, _)| *col <= last.col);
+        for (_, column) in &mut self.columns[start..end] {
+            let from = column.rows.partition_point(|row| *row < first.row);
+            let to = column.rows.partition_point(|row| *row <= last.row);
+            for index in from..to {
+                column.tags[index] = EMPTY;
+                column.payloads[index] = 0;
+                column.formulas[index] = 0;
+            }
+        }
+        self.arrays.retain(|(a, _)| !dissolved.contains(a));
+        self.dynamic_arrays.retain(|pos| !dissolved.contains(pos));
+        self.appearance.clear_region(first, last);
+        for (pos, cell) in encoded {
+            self.set_encoded(pos, cell);
+        }
+        self.seal();
+        for run in &block.styles {
+            self.appearance.set_style_run(run);
+        }
+        for (pos, plain, formatted) in &block.rich {
+            self.appearance.set_rich(*pos, plain, formatted);
+        }
+        for (a, b, dynamic) in &block.arrays {
+            self.arrays.push((*a, *b));
+            if *dynamic {
+                self.dynamic_arrays.push(*a);
+            }
+        }
+        Ok(())
+    }
+
     /// Gives the formula of the cell at `pos`, which has to be there, the text `text`.
     pub(crate) fn set_formula_text(
         &mut self,
@@ -1542,6 +1639,20 @@ impl<'a> SheetView<'a> {
     #[must_use]
     pub fn styled_cells(&self) -> StyledCells {
         self.sheet.appearance.styled_cells()
+    }
+
+    /// The runs of styled cells inside the rectangle from `first` to `last`, cut to it, column by
+    /// column.
+    #[must_use]
+    pub fn styles_in(&self, first: CellPos, last: CellPos) -> Vec<StyleRun> {
+        self.sheet.appearance.styles_in(first, last)
+    }
+
+    /// The cells inside the rectangle that hold formatted text, with the text without formatting
+    /// and the formatted one, column by column.
+    #[must_use]
+    pub fn rich_in(&self, first: CellPos, last: CellPos) -> Vec<(CellPos, &'a str, &'a str)> {
+        self.sheet.appearance.rich_in(first, last)
     }
 
     /// Whether some cell of the sheet belongs to a shared formula group.

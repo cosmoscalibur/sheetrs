@@ -239,6 +239,20 @@ fn inserted_row_attributes(above: &str, displaced: &str) -> String {
     kept.join(" ")
 }
 
+/// Cells of one column, from `first` to `last` (from zero), that have the style `style` in their
+/// package.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StyleRun {
+    /// The column.
+    pub col: u32,
+    /// The first row.
+    pub first: u32,
+    /// The last row.
+    pub last: u32,
+    /// The style, as the package numbers it.
+    pub style: u32,
+}
+
 /// The opaque state of the rows and cells of a sheet.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Appearance {
@@ -400,6 +414,60 @@ impl Appearance {
                 (CellPos { col, ..pos }, id)
             })
             .collect();
+    }
+
+    /// The runs of styled cells inside the rectangle from `first` to `last`, cut to it.
+    pub(crate) fn styles_in(&self, first: CellPos, last: CellPos) -> Vec<StyleRun> {
+        let mut found = Vec::new();
+        for (col, runs) in self.styles.range(first.col..=last.col) {
+            for (low, high, style) in runs.iter() {
+                if high >= first.row && low <= last.row {
+                    found.push(StyleRun {
+                        col: *col,
+                        first: low.max(first.row),
+                        last: high.min(last.row),
+                        style,
+                    });
+                }
+            }
+        }
+        found
+    }
+
+    /// The cells with formatted text inside the rectangle, with the plain and the formatted text.
+    pub(crate) fn rich_in(&self, first: CellPos, last: CellPos) -> Vec<(CellPos, &str, &str)> {
+        let mut found: Vec<(CellPos, &str, &str)> = self
+            .rich
+            .iter()
+            .filter(|(pos, _)| {
+                (first.row..=last.row).contains(&pos.row)
+                    && (first.col..=last.col).contains(&pos.col)
+            })
+            .map(|(pos, id)| {
+                let (plain, formatted) = &self.rich_texts[*id];
+                (*pos, plain.as_str(), formatted.as_str())
+            })
+            .collect();
+        found.sort_by_key(|(pos, _, _)| (pos.col, pos.row));
+        found
+    }
+
+    /// Takes the styles and the formatted texts off the cells inside the rectangle.
+    pub(crate) fn clear_region(&mut self, first: CellPos, last: CellPos) {
+        for (_, runs) in self.styles.range_mut(first.col..=last.col) {
+            runs.clear(first.row, last.row);
+        }
+        self.rich.retain(|pos, _| {
+            !((first.row..=last.row).contains(&pos.row)
+                && (first.col..=last.col).contains(&pos.col))
+        });
+    }
+
+    /// Gives the cells of the run the style of the run, whatever they had.
+    pub(crate) fn set_style_run(&mut self, run: &StyleRun) {
+        let runs = self.styles.entry(run.col).or_default();
+        runs.clear(run.first, run.last);
+        runs.set(run.first, run.last, run.style);
     }
 
     pub(crate) fn set_style(&mut self, pos: CellPos, style: u32) {

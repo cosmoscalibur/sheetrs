@@ -90,6 +90,37 @@ pub enum Op {
         sheet: String,
         range: String,
     },
+    /// Puts the range on the clipboard, as Edit > Copy does. `range` is cells (`A1:C3`), rows
+    /// (`2:3`) or columns (`B:C`).
+    Copy {
+        sheet: String,
+        range: String,
+    },
+    /// Puts the range on the clipboard and empties it, as Edit > Cut does. `range` is as in
+    /// [`Op::Copy`].
+    Cut {
+        sheet: String,
+        range: String,
+    },
+    /// Pastes the clipboard with its first cell at `cell`, as Edit > Paste does, with the
+    /// warning about overwriting cells that hold data off.
+    Paste {
+        sheet: String,
+        cell: String,
+    },
+    /// Gives the cells of the range a background color; the oracle reports the cells that have
+    /// one.
+    SetBackground {
+        sheet: String,
+        range: String,
+        color: u32,
+    },
+    /// Fills the range with an array formula, in the UNO grammar.
+    SetArray {
+        sheet: String,
+        range: String,
+        formula: String,
+    },
     /// Hides rows, as the filter of the interface does; they are not deleted.
     HideRows {
         sheet: String,
@@ -272,6 +303,19 @@ pub struct Observed {
     /// The names of the workbook, sorted by scope and name.
     #[serde(default)]
     pub named_ranges: Vec<NamedRangeState>,
+    /// The cells with a background color in the first rows and columns of every sheet, which the
+    /// oracle looks at only in a case that sets one.
+    #[serde(default)]
+    pub backgrounds: Vec<BackgroundState>,
+}
+
+/// A cell with a background color, as the oracle observed it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct BackgroundState {
+    pub sheet: String,
+    /// The address of the cell in A1 notation.
+    pub cell: String,
+    pub color: u32,
 }
 
 /// A name the oracle observed. Its content is in the grammar of the oracle, not in that of the
@@ -375,6 +419,40 @@ mod tests {
                 ],
                 "reads": [{"sheet": "S1", "range": "A1:B1"}]
             })
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_clipboard_operations_serialize_with_their_range_or_cell() -> Result<(), serde_json::Error>
+    {
+        let ops = [
+            Op::Copy {
+                sheet: "S1".to_owned(),
+                range: "A1:C3".to_owned(),
+            },
+            Op::Cut {
+                sheet: "S1".to_owned(),
+                range: "2:3".to_owned(),
+            },
+            Op::Paste {
+                sheet: "S2".to_owned(),
+                cell: "B5".to_owned(),
+            },
+            Op::SetBackground {
+                sheet: "S1".to_owned(),
+                range: "A1".to_owned(),
+                color: 7,
+            },
+        ];
+        assert_eq!(
+            serde_json::to_value(ops)?,
+            json!([
+                {"op": "copy", "sheet": "S1", "range": "A1:C3"},
+                {"op": "cut", "sheet": "S1", "range": "2:3"},
+                {"op": "paste", "sheet": "S2", "cell": "B5"},
+                {"op": "set_background", "sheet": "S1", "range": "A1", "color": 7}
+            ])
         );
         Ok(())
     }

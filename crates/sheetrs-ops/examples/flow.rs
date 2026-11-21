@@ -100,6 +100,9 @@ fn plan_json(operations: &[Operation]) -> String {
             ),
             Operation::Clear { .. }
             | Operation::ClearSelected
+            | Operation::Copy { .. }
+            | Operation::Cut { .. }
+            | Operation::Paste { .. }
             | Operation::ToValuesSelected
             | Operation::Select { .. }
             | Operation::Find { .. }
@@ -172,6 +175,9 @@ fn run_timed(
             Operation::HideRows { .. } => hiding += elapsed,
             Operation::Clear { .. }
             | Operation::ClearSelected
+            | Operation::Copy { .. }
+            | Operation::Cut { .. }
+            | Operation::Paste { .. }
             | Operation::ToValuesSelected
             | Operation::Select { .. }
             | Operation::Find { .. }
