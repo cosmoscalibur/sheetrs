@@ -218,6 +218,12 @@ def apply_op(desktop, document, dispatcher, op):
         document.calculate()
     elif kind == "recalculate_hard":
         document.calculateAll()
+    elif kind in ("hide_sheet", "show_sheet"):
+        document.Sheets.getByName(op["sheet"]).IsVisible = kind == "show_sheet"
+    elif kind == "add_sheet":
+        document.Sheets.insertNewByName(op["name"], op["position"])
+    elif kind == "move_sheet":
+        document.Sheets.moveByName(op["sheet"], op["position"])
     elif kind == "delete_sheet":
         document.Sheets.removeByName(op["sheet"])
     elif kind in ("add_name", "delete_name"):
@@ -245,6 +251,10 @@ def apply_op(desktop, document, dispatcher, op):
             start, count = row_span(op["rows"])
             for index in range(start, start + count):
                 sheet.Rows.getByIndex(index).IsVisible = False
+        elif kind == "show_rows":
+            start, count = row_span(op["rows"])
+            for index in range(start, start + count):
+                sheet.Rows.getByIndex(index).IsVisible = True
         elif kind == "to_values":
             # The UI command converts the cached results, which in the UI are
             # always up to date.
@@ -254,6 +264,14 @@ def apply_op(desktop, document, dispatcher, op):
             dispatcher.executeDispatch(
                 controller.Frame, ".uno:ConvertFormulaToValue", "", 0, ()
             )
+        elif kind == "find_replace":
+            descriptor = sheet.createReplaceDescriptor()
+            descriptor.setSearchString(op["search"])
+            descriptor.setReplaceString(op["replace"])
+            descriptor.SearchCaseSensitive = op["case_sensitive"]
+            descriptor.SearchWords = op["whole_cell"]
+            descriptor.SearchType = 1 if op["values"] else 0
+            sheet.getCellRangeByName(op["range"]).replaceAll(descriptor)
         elif kind == "clear":
             # VALUE | DATETIME | STRING | FORMULA: formats and notes stay.
             sheet.getCellRangeByName(op["range"]).clearContents(1 | 2 | 4 | 16)

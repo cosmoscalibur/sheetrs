@@ -1,6 +1,6 @@
 //! What an operation points at: a sheet, columns, rows, cells or a defined name.
 
-use sheetrs_core::{CellPos, MAX_COLS, MAX_ROWS};
+use sheetrs_core::{CellPos, MAX_COLS, MAX_ROWS, Workbook};
 
 use crate::Error;
 
@@ -142,4 +142,44 @@ pub(crate) fn rectangle(
         Reference::Cells(cells) => Ok(corners(&cells.sheet, cells.first, cells.last)),
         Reference::Name(_) => Err(Error::UnsupportedReference),
     }
+}
+
+/// Confirms that the sheet a reference names is in `workbook`; a defined name has no sheet to
+/// confirm.
+pub(crate) fn check_sheet(workbook: &Workbook, reference: &Reference) -> Result<(), Error> {
+    let sheet = match reference {
+        Reference::Sheet(reference) => &reference.sheet,
+        Reference::Columns(reference) => &reference.sheet,
+        Reference::Rows(reference) => &reference.sheet,
+        Reference::Cells(reference) => &reference.sheet,
+        Reference::Name(_) => return Ok(()),
+    };
+    workbook
+        .sheet(sheet)
+        .map(|_| ())
+        .ok_or_else(|| Error::NoSuchSheet(sheet.clone()))
+}
+
+/// The rectangles that `scope` covers, in the order it is given, or the one that `target` covers
+/// when there is no scope; a reference that covers no cell has none. Every sheet they name has to
+/// be in `workbook`.
+pub(crate) fn regions(
+    workbook: &Workbook,
+    target: &Reference,
+    scope: Option<&[Reference]>,
+) -> Result<Vec<(String, CellPos, CellPos)>, Error> {
+    let references = match scope {
+        Some(selection) => selection,
+        None => std::slice::from_ref(target),
+    };
+    let mut found = Vec::new();
+    for reference in references {
+        if let Some((sheet, first, last)) = rectangle(reference)? {
+            if workbook.sheet(&sheet).is_none() {
+                return Err(Error::NoSuchSheet(sheet));
+            }
+            found.push((sheet, first, last));
+        }
+    }
+    Ok(found)
 }

@@ -4,10 +4,12 @@
 use sheetrs_calc::{Clock, Options, recalculate};
 use sheetrs_core::Workbook;
 
-use crate::{Error, Operation, apply};
+use crate::{Error, Operation, Selection, apply_in};
 
 /// Applies `operations` in order to `workbook`, calculating the formulas that need it before the
-/// first replacement by values and at the end; `now` is the moment that `TODAY` and `NOW` give.
+/// first replacement by values and at the end; `now` is the moment that `TODAY` and `NOW` give,
+/// except for the [`Operation::Calculate`] and [`Operation::CalculateAll`] of the plan, which
+/// carry their own.
 ///
 /// # Errors
 ///
@@ -15,12 +17,21 @@ use crate::{Error, Operation, apply};
 pub fn execute(workbook: &mut Workbook, operations: &[Operation], now: Clock) -> Result<(), Error> {
     let options = Options { now, all: false };
     let mut calculated = false;
+    let mut selection = Selection::new();
     for (index, operation) in operations.iter().enumerate() {
-        if matches!(operation, Operation::ToValues { .. }) && !calculated {
+        if matches!(
+            operation,
+            Operation::ToValues { .. }
+                | Operation::ToValuesSelected
+                | Operation::Find { .. }
+                | Operation::FindReplace { .. }
+        ) && !calculated
+        {
             recalculate(workbook, options)?;
             calculated = true;
         }
-        apply(workbook, operation).map_err(|cause| Error::Operation(index, Box::new(cause)))?;
+        apply_in(workbook, operation, &mut selection)
+            .map_err(|cause| Error::Operation(index, Box::new(cause)))?;
         // An operation that changes what the formulas read makes the next replacement
         // calculate again.
         if matches!(
@@ -28,9 +39,20 @@ pub fn execute(workbook: &mut Workbook, operations: &[Operation], now: Clock) ->
             Operation::DeleteRows { .. }
                 | Operation::DeleteColumns { .. }
                 | Operation::Clear { .. }
+                | Operation::ClearSelected
+                | Operation::FindReplace { .. }
                 | Operation::DeleteName { .. }
+                | Operation::AddName { .. }
+                | Operation::AddSheet { .. }
+                | Operation::MoveSheet { .. }
         ) {
             calculated = false;
+        }
+        if matches!(
+            operation,
+            Operation::Calculate { .. } | Operation::CalculateAll { .. }
+        ) {
+            calculated = true;
         }
     }
     recalculate(workbook, options)?;

@@ -64,6 +64,17 @@ pub enum Op {
         #[serde(skip_serializing_if = "Option::is_none")]
         sheet: Option<String>,
     },
+    /// Replaces every occurrence of `search` by `replace` in the cells of the range, with the
+    /// search type of formulas (the default) or of values.
+    FindReplace {
+        sheet: String,
+        range: String,
+        search: String,
+        replace: String,
+        case_sensitive: bool,
+        whole_cell: bool,
+        values: bool,
+    },
     /// Empties numbers, dates, texts and formulas of the range and keeps its formats.
     Clear {
         sheet: String,
@@ -71,6 +82,29 @@ pub enum Op {
     },
     /// Hides rows, as the filter of the interface does; they are not deleted.
     HideRows {
+        sheet: String,
+        rows: String,
+    },
+    /// Adds an empty sheet at a position from zero.
+    AddSheet {
+        name: String,
+        position: u32,
+    },
+    /// Moves a sheet so that it ends at a position from zero.
+    MoveSheet {
+        sheet: String,
+        position: u32,
+    },
+    /// Hides a sheet; the only sheet that is shown cannot be hidden.
+    HideSheet {
+        sheet: String,
+    },
+    /// Shows a hidden sheet.
+    ShowSheet {
+        sheet: String,
+    },
+    /// Shows rows that were hidden.
+    ShowRows {
         sheet: String,
         rows: String,
     },

@@ -706,3 +706,837 @@ fn deleting_a_name_that_is_not_there_or_in_a_missing_sheet_is_reported() {
         "a refused deletion changes nothing"
     );
 }
+
+fn add_name(name: &str, sheet: Option<&str>) -> Operation {
+    Operation::AddName {
+        target: sheetrs_ops::NameRef {
+            name: name.to_owned(),
+            sheet: sheet.map(str::to_owned),
+        },
+        expression: "S1!$A$1".to_owned(),
+    }
+}
+
+#[test]
+fn adding_a_name_defines_it_and_marks_the_formulas_that_may_use_it_to_calculate() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(
+        &mut workbook,
+        &[(0, 1, Value::Number(2.0), Some("G+1"), false)],
+    )?;
+    apply(&mut workbook, &add_name("G", None))?;
+    assert_eq!(workbook.names().len(), 1);
+    assert_eq!(workbook.names()[0].expression, "S1!$A$1");
+    assert!(cell(&workbook, 0, 1).ok_or("gone")?.stale);
+    // The same name in the scope of a sheet is another name.
+    apply(&mut workbook, &add_name("g", Some("S1")))?;
+    assert_eq!(workbook.names().len(), 2);
+    Ok(())
+}
+
+#[test]
+fn a_name_that_exists_or_is_not_valid_is_refused_and_nothing_changes() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
+    apply(&mut workbook, &add_name("Total", None))?;
+    assert!(matches!(
+        apply(&mut workbook, &add_name("TOTAL", None)),
+        Err(Error::NameExists(_))
+    ));
+    let before = workbook.names().to_vec();
+    for invalid in [
+        "",
+        "A1",
+        "a1",
+        "R1C1",
+        "R",
+        "c",
+        "AB1000000",
+        "1abc",
+        "a b",
+        "a.b",
+        "a-b",
+        "a\\b",
+        "a!b",
+        "a,b",
+        "a/b",
+        "a(b",
+        "RC",
+        "RC1",
+        "R1C",
+        "R1",
+        "C2",
+        "XFD1",
+        "n\u{303}andu",
+    ] {
+        assert!(
+            matches!(
+                apply(&mut workbook, &add_name(invalid, None)),
+                Err(Error::InvalidName(_))
+            ),
+            "{invalid:?}"
+        );
+    }
+    assert_eq!(
+        workbook.names(),
+        before,
+        "every refusal leaves the names as they were"
+    );
+    assert!(!cell(&workbook, 0, 0).ok_or("gone")?.stale);
+    for valid in [
+        "_x",
+        "ZZZ1",
+        "TRUE",
+        "SUM",
+        "ñandú",
+        "a?b",
+        "\u{663}abc",
+        "²x",
+        "A1048577",
+        "XFE1",
+    ] {
+        apply(&mut workbook, &add_name(valid, None))?;
+    }
+    assert!(matches!(
+        apply(&mut workbook, &add_name("n", Some("Other"))),
+        Err(Error::NoSuchSheet(_))
+    ));
+    assert_eq!(workbook.names().len(), 11);
+    Ok(())
+}
+
+#[test]
+fn find_feeds_the_selection_that_the_operations_on_a_selection_act_on() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(
+        &mut workbook,
+        &[
+            (0, 0, text("x"), None, false),
+            (1, 1, text("x"), None, false),
+            (2, 2, Value::Number(5.0), None, false),
+        ],
+    )?;
+    let mut selection = sheetrs_ops::Selection::new();
+    let operations = [
+        Operation::Find {
+            target: sheet_ref(),
+            search: search("x", false),
+            scope: None,
+        },
+        Operation::ClearSelected,
+    ];
+    for operation in &operations {
+        sheetrs_ops::apply_in(&mut workbook, operation, &mut selection)?;
+    }
+    assert_eq!(selection.references().len(), 2);
+    assert_eq!(cell(&workbook, 0, 0).ok_or("gone")?.value, Value::Empty);
+    assert_eq!(cell(&workbook, 1, 1).ok_or("gone")?.value, Value::Empty);
+    assert_eq!(
+        cell(&workbook, 2, 2).ok_or("gone")?.value,
+        Value::Number(5.0)
+    );
+    Ok(())
+}
+
+#[test]
+fn the_selection_collects_references_in_order_and_refuses_a_missing_sheet() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
+    let mut selection = sheetrs_ops::Selection::new();
+    let one = sheet_ref();
+    let two: sheetrs_ops::Reference = sheetrs_ops::RowsRef {
+        sheet: "S1".to_owned(),
+        first: 3,
+        count: 2,
+    }
+    .into();
+    for reference in [&two, &one] {
+        sheetrs_ops::apply_in(
+            &mut workbook,
+            &Operation::Select {
+                references: vec![reference.clone()],
+            },
+            &mut selection,
+        )?;
+    }
+    assert_eq!(selection.references(), [two, one]);
+    let missing = sheetrs_ops::SheetRef {
+        sheet: "Other".to_owned(),
+    };
+    let result = sheetrs_ops::apply_in(
+        &mut workbook,
+        &Operation::Select {
+            references: vec![missing.into()],
+        },
+        &mut selection,
+    );
+    assert!(matches!(result, Err(Error::NoSuchSheet(_))));
+    assert_eq!(selection.references().len(), 2);
+    Ok(())
+}
+
+#[test]
+fn the_selection_turns_its_formulas_into_values() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(
+        &mut workbook,
+        &[
+            (0, 0, Value::Number(3.0), Some("1+2"), false),
+            (1, 0, Value::Number(4.0), Some("2+2"), false),
+        ],
+    )?;
+    let mut selection = sheetrs_ops::Selection::new();
+    for operation in [
+        Operation::Select {
+            references: vec![
+                sheetrs_ops::CellsRef {
+                    sheet: "S1".to_owned(),
+                    first: CellPos { row: 0, col: 0 },
+                    last: CellPos { row: 0, col: 0 },
+                }
+                .into(),
+            ],
+        },
+        Operation::ToValuesSelected,
+    ] {
+        sheetrs_ops::apply_in(&mut workbook, &operation, &mut selection)?;
+    }
+    assert_eq!(cell(&workbook, 0, 0).ok_or("gone")?.formula, None);
+    assert_eq!(
+        cell(&workbook, 1, 0).ok_or("gone")?.formula,
+        Some(Formula::Text("2+2".to_owned()))
+    );
+    Ok(())
+}
+
+fn cell_at(sheet: &str, row: u32, col: u32) -> sheetrs_ops::Reference {
+    sheetrs_ops::CellsRef {
+        sheet: sheet.to_owned(),
+        first: CellPos { row, col },
+        last: CellPos { row, col },
+    }
+    .into()
+}
+
+#[test]
+fn a_selection_follows_the_cells_that_a_deletion_moves() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(
+        &mut workbook,
+        &[
+            (1, 0, text("cut"), None, false),
+            (5, 0, text("moves"), None, false),
+            (6, 0, text("stays"), None, false),
+        ],
+    )?;
+    let mut selection = sheetrs_ops::Selection::new();
+    let select = |references| Operation::Select { references };
+    sheetrs_ops::apply_in(
+        &mut workbook,
+        &select(vec![cell_at("S1", 1, 0), cell_at("S1", 5, 0)]),
+        &mut selection,
+    )?;
+    sheetrs_ops::apply_in(
+        &mut workbook,
+        &Operation::DeleteRows {
+            sheet: "S1".to_owned(),
+            first: 1,
+            count: 2,
+        },
+        &mut selection,
+    )?;
+    assert_eq!(selection.references(), [cell_at("S1", 3, 0)]);
+    sheetrs_ops::apply_in(&mut workbook, &Operation::ClearSelected, &mut selection)?;
+    assert_eq!(cell(&workbook, 3, 0).ok_or("gone")?.value, Value::Empty);
+    assert_eq!(
+        cell(&workbook, 4, 0).ok_or("gone")?.value,
+        Value::Text("stays".into())
+    );
+    Ok(())
+}
+
+#[test]
+fn a_selection_that_cannot_be_emptied_changes_nothing() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(&mut workbook, &[(0, 0, text("x"), None, false)])?;
+    let mut selection = sheetrs_ops::Selection::new();
+    let name = sheetrs_ops::NameRef {
+        name: "n".to_owned(),
+        sheet: None,
+    };
+    sheetrs_ops::apply_in(
+        &mut workbook,
+        &Operation::Select {
+            references: vec![cell_at("S1", 0, 0), name.into()],
+        },
+        &mut selection,
+    )?;
+    let result = sheetrs_ops::apply_in(&mut workbook, &Operation::ClearSelected, &mut selection);
+    assert!(matches!(result, Err(Error::UnsupportedReference)));
+    assert_eq!(
+        cell(&workbook, 0, 0).ok_or("gone")?.value,
+        Value::Text("x".into())
+    );
+    Ok(())
+}
+
+#[test]
+fn a_plan_calculates_before_it_turns_the_selection_into_values() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(
+        &mut workbook,
+        &[(0, 0, Value::Number(0.0), Some("1+2"), true)],
+    )?;
+    sheetrs_ops::execute(
+        &mut workbook,
+        &[
+            Operation::Select {
+                references: vec![cell_at("S1", 0, 0)],
+            },
+            Operation::ToValuesSelected,
+        ],
+        sheetrs_calc::Clock::Fixed(45_000.0),
+    )?;
+    let converted = cell(&workbook, 0, 0).ok_or("gone")?;
+    assert_eq!(converted.formula, None);
+    assert_eq!(converted.value, Value::Number(3.0));
+    Ok(())
+}
+
+fn replace(
+    workbook: &mut Workbook,
+    query: &sheetrs_ops::Search,
+    replacement: &str,
+    mode: sheetrs_ops::SearchIn,
+) -> Result<usize, Error> {
+    sheetrs_ops::find_replace(workbook, &sheet_ref(), query, replacement, None, mode)
+}
+
+#[test]
+fn replacing_changes_the_whole_cell_or_every_occurrence_and_counts_the_cells() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(
+        &mut workbook,
+        &[
+            (0, 0, text("Foo foo"), None, false),
+            (1, 0, text("foo"), None, false),
+            (2, 0, text("other"), None, false),
+        ],
+    )?;
+    let mut query = search("foo", false);
+    query.case_sensitive = false;
+    query.matching = sheetrs_ops::Matching::Contains;
+    let count = replace(&mut workbook, &query, "x", sheetrs_ops::SearchIn::Values)?;
+    assert_eq!(count, 2);
+    assert_eq!(cell(&workbook, 0, 0).ok_or("gone")?.value, text("x x"));
+    assert_eq!(cell(&workbook, 2, 0).ok_or("gone")?.value, text("other"));
+    query.matching = sheetrs_ops::Matching::Whole;
+    query.text = "x".to_owned();
+    assert_eq!(
+        replace(&mut workbook, &query, "y", sheetrs_ops::SearchIn::Values)?,
+        1
+    );
+    assert_eq!(cell(&workbook, 1, 0).ok_or("gone")?.value, text("y"));
+    assert_eq!(cell(&workbook, 0, 0).ok_or("gone")?.value, text("x x"));
+    Ok(())
+}
+
+#[test]
+fn replacing_reads_the_result_as_typed_and_an_empty_result_empties_the_cell() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(
+        &mut workbook,
+        &[
+            (0, 0, text("abc"), None, false),
+            (1, 0, Value::Number(12.0), None, false),
+            (2, 0, text("x1"), None, false),
+            (3, 0, text("1,5"), None, false),
+            (4, 0, text("x1"), None, false),
+        ],
+    )?;
+    let at_row = |workbook: &mut Workbook, row: u32, from: &str, to: &str| {
+        let mut query = search(from, false);
+        query.matching = sheetrs_ops::Matching::Contains;
+        let scope = [cell_at("S1", row, 0)];
+        sheetrs_ops::find_replace(
+            workbook,
+            &sheet_ref(),
+            &query,
+            to,
+            Some(&scope),
+            sheetrs_ops::SearchIn::Values,
+        )
+    };
+    at_row(&mut workbook, 0, "abc", "123")?;
+    assert_eq!(
+        cell(&workbook, 0, 0).ok_or("gone")?.value,
+        Value::Number(123.0)
+    );
+    at_row(&mut workbook, 1, "1", "x")?;
+    assert_eq!(cell(&workbook, 1, 0).ok_or("gone")?.value, text("x2"));
+    at_row(&mut workbook, 2, "x", "")?;
+    assert_eq!(
+        cell(&workbook, 2, 0).ok_or("gone")?.value,
+        Value::Number(1.0)
+    );
+    at_row(&mut workbook, 3, "1,5", "")?;
+    assert_eq!(cell(&workbook, 3, 0).ok_or("gone")?.value, Value::Empty);
+    at_row(&mut workbook, 4, "x", "1,")?;
+    assert_eq!(cell(&workbook, 4, 0).ok_or("gone")?.value, text("1,1"));
+    Ok(())
+}
+
+#[test]
+fn replacing_in_formulas_keeps_them_formulas_and_in_values_makes_them_constants() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(
+        &mut workbook,
+        &[
+            (0, 0, text("foobar"), Some("\"foo\"&\"bar\""), false),
+            (1, 0, text("foobar"), Some("\"foo\"&\"bar\""), false),
+        ],
+    )?;
+    let mut query = search("foo", false);
+    query.matching = sheetrs_ops::Matching::Contains;
+    sheetrs_ops::find_replace(
+        &mut workbook,
+        &sheet_ref(),
+        &query,
+        "zap",
+        Some(&[cell_at("S1", 1, 0)]),
+        sheetrs_ops::SearchIn::Values,
+    )?;
+    let second = cell(&workbook, 1, 0).ok_or("gone")?;
+    assert_eq!(second.formula, None);
+    assert_eq!(second.value, text("zapbar"));
+    let scope: Vec<sheetrs_ops::Reference> = vec![cell_at("S1", 0, 0), cell_at("S1", 0, 0)];
+    let count = sheetrs_ops::find_replace(
+        &mut workbook,
+        &sheet_ref(),
+        &query,
+        "zap",
+        Some(&scope),
+        sheetrs_ops::SearchIn::Formulas,
+    )?;
+    assert_eq!(count, 1, "a cell covered twice changes once");
+    let first = cell(&workbook, 0, 0).ok_or("gone")?;
+    assert_eq!(
+        first.formula,
+        Some(Formula::Text("\"zap\"&\"bar\"".to_owned()))
+    );
+    assert!(first.stale);
+    Ok(())
+}
+
+#[test]
+fn replacing_leaves_the_cells_of_an_array_formula_and_refuses_a_defined_name() -> TestResult {
+    let mut workbook = Workbook::new();
+    let mut builder = workbook.sheet_builder("S1");
+    builder.fill_array(
+        CellPos { row: 0, col: 0 },
+        CellPos { row: 1, col: 0 },
+        "ROW(1:2)",
+    )?;
+    builder.finish();
+    let mut query = search("1", false);
+    query.matching = sheetrs_ops::Matching::Contains;
+    assert_eq!(
+        replace(&mut workbook, &query, "9", sheetrs_ops::SearchIn::Formulas)?,
+        0
+    );
+    let name = sheetrs_ops::NameRef {
+        name: "n".to_owned(),
+        sheet: None,
+    }
+    .into();
+    let result = sheetrs_ops::find_replace(
+        &mut workbook,
+        &name,
+        &query,
+        "9",
+        None,
+        sheetrs_ops::SearchIn::Values,
+    );
+    assert!(matches!(result, Err(Error::UnsupportedReference)));
+    Ok(())
+}
+
+#[test]
+fn replacing_in_a_shared_formula_gives_each_cell_its_own_text() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
+    shared_sheet(&mut workbook)?;
+    let mut query = search("A1", false);
+    query.matching = sheetrs_ops::Matching::Contains;
+    let target = sheetrs_ops::SheetRef {
+        sheet: "S2".to_owned(),
+    }
+    .into();
+    let count = sheetrs_ops::find_replace(
+        &mut workbook,
+        &target,
+        &query,
+        "B1",
+        Some(&[cell_at("S2", 0, 1)]),
+        sheetrs_ops::SearchIn::Formulas,
+    )?;
+    assert_eq!(count, 1);
+    assert_eq!(
+        formula_text(&workbook, "S2", 0, 1).as_deref(),
+        Some("SUM(S1!B1:A5)")
+    );
+    assert_eq!(
+        formula_text(&workbook, "S2", 19, 1).as_deref(),
+        Some("SUM('S1'!A20:A24)")
+    );
+    Ok(())
+}
+
+#[test]
+fn replacing_in_values_turns_a_shared_formula_into_a_constant_and_keeps_the_others() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
+    shared_sheet(&mut workbook)?;
+    let mut query = search("0", false);
+    query.matching = sheetrs_ops::Matching::Whole;
+    let count = sheetrs_ops::find_replace(
+        &mut workbook,
+        &sheet_ref(),
+        &query,
+        "7",
+        Some(&[cell_at("S2", 0, 1)]),
+        sheetrs_ops::SearchIn::Values,
+    )?;
+    assert_eq!(count, 1);
+    let anchor = workbook
+        .sheet("S2")
+        .and_then(|view| view.get(CellPos { row: 0, col: 1 }))
+        .ok_or("gone")?
+        .to_cell();
+    assert_eq!(anchor.formula, None);
+    assert_eq!(anchor.value, Value::Number(7.0));
+    assert_eq!(
+        formula_text(&workbook, "S2", 19, 1).as_deref(),
+        Some("SUM('S1'!A20:A24)")
+    );
+    Ok(())
+}
+
+#[test]
+fn a_replacement_that_cannot_finish_changes_nothing() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(
+        &mut workbook,
+        &[
+            (0, 0, text("foo"), None, false),
+            (1, 0, Value::Number(0.0), Some("1+2"), true),
+        ],
+    )?;
+    let scope = [cell_at("S1", 0, 0), cell_at("Other", 0, 0)];
+    let result = sheetrs_ops::find_replace(
+        &mut workbook,
+        &sheet_ref(),
+        &search("foo", false),
+        "bar",
+        Some(&scope),
+        sheetrs_ops::SearchIn::Values,
+    );
+    assert!(matches!(result, Err(Error::NoSuchSheet(_))));
+    assert_eq!(cell(&workbook, 0, 0).ok_or("gone")?.value, text("foo"));
+    // A formula that is not calculated has no result to look at.
+    let mut query = search("0", false);
+    query.matching = sheetrs_ops::Matching::Whole;
+    let result = sheetrs_ops::find_replace(
+        &mut workbook,
+        &sheet_ref(),
+        &query,
+        "9",
+        None,
+        sheetrs_ops::SearchIn::Values,
+    );
+    assert!(matches!(result, Err(Error::NotCalculated)));
+    Ok(())
+}
+
+#[test]
+fn replacing_in_a_formula_of_ods_keeps_its_prefix() -> TestResult {
+    let mut workbook = Workbook::new();
+    workbook.set_formula_grammar(sheetrs_core::FormulaGrammar::OpenFormula);
+    put(
+        &mut workbook,
+        &[(0, 0, Value::Number(2.0), Some("of:=1+1"), false)],
+    )?;
+    let mut query = search("of", false);
+    query.matching = sheetrs_ops::Matching::Contains;
+    assert_eq!(
+        replace(&mut workbook, &query, "x", sheetrs_ops::SearchIn::Formulas)?,
+        0
+    );
+    query.text = "1".to_owned();
+    replace(&mut workbook, &query, "3", sheetrs_ops::SearchIn::Formulas)?;
+    assert_eq!(
+        formula_text(&workbook, "S1", 0, 0).as_deref(),
+        Some("of:=3+3")
+    );
+    Ok(())
+}
+
+#[test]
+fn a_selection_that_cannot_be_turned_into_values_changes_nothing() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(
+        &mut workbook,
+        &[(0, 0, Value::Number(3.0), Some("1+2"), false)],
+    )?;
+    let name = sheetrs_ops::NameRef {
+        name: "n".to_owned(),
+        sheet: None,
+    };
+    let mut selection = sheetrs_ops::Selection::new();
+    sheetrs_ops::apply_in(
+        &mut workbook,
+        &Operation::Select {
+            references: vec![cell_at("S1", 0, 0), name.into()],
+        },
+        &mut selection,
+    )?;
+    let result = sheetrs_ops::apply_in(&mut workbook, &Operation::ToValuesSelected, &mut selection);
+    assert!(matches!(result, Err(Error::UnsupportedReference)));
+    assert!(cell(&workbook, 0, 0).ok_or("gone")?.formula.is_some());
+    Ok(())
+}
+
+#[test]
+fn calculate_refreshes_what_is_stale_and_calculate_all_refreshes_everything() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(
+        &mut workbook,
+        &[
+            (0, 0, Value::Number(0.0), Some("1+2"), true),
+            (1, 0, Value::Number(0.0), Some("2+2"), false),
+        ],
+    )?;
+    let now = sheetrs_calc::Clock::Fixed(45_000.0);
+    apply(&mut workbook, &Operation::Calculate { now })?;
+    assert_eq!(
+        cell(&workbook, 0, 0).ok_or("gone")?.value,
+        Value::Number(3.0)
+    );
+    assert_eq!(
+        cell(&workbook, 1, 0).ok_or("gone")?.value,
+        Value::Number(0.0),
+        "a cache that is not stale is not calculated again"
+    );
+    apply(&mut workbook, &Operation::CalculateAll { now })?;
+    assert_eq!(
+        cell(&workbook, 1, 0).ok_or("gone")?.value,
+        Value::Number(4.0)
+    );
+    Ok(())
+}
+
+#[test]
+fn showing_rows_leaves_the_rows_that_were_not_hidden() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
+    let hide = Operation::HideRows {
+        sheet: "S1".to_owned(),
+        runs: vec![(0, 3)],
+    };
+    apply(&mut workbook, &hide)?;
+    let show = Operation::ShowRows {
+        sheet: "S1".to_owned(),
+        runs: vec![(1, 5)],
+    };
+    apply(&mut workbook, &show)?;
+    let view = workbook.sheet("S1").ok_or("no sheet")?;
+    let hidden: Vec<u32> = view
+        .row_attributes()
+        .filter(|(_, _, text)| text.contains("hidden=\"1\""))
+        .flat_map(|(first, last, _)| first..=last)
+        .collect();
+    assert_eq!(hidden, [0]);
+    Ok(())
+}
+
+fn sheet_names(workbook: &Workbook) -> Vec<String> {
+    workbook
+        .sheets()
+        .map(|view| view.name().to_owned())
+        .collect()
+}
+
+fn workbook_of_three() -> Result<Workbook, Box<dyn std::error::Error>> {
+    let mut workbook = Workbook::new();
+    for name in ["A", "B", "C"] {
+        let mut builder = workbook.sheet_builder(name);
+        builder.set(
+            CellPos { row: 0, col: 0 },
+            &Cell {
+                value: Value::Number(1.0),
+                formula: None,
+                stale: false,
+            },
+        )?;
+        builder.finish();
+    }
+    Ok(workbook)
+}
+
+#[test]
+fn a_sheet_is_added_at_a_position_or_last_and_the_names_follow_their_sheets() -> TestResult {
+    let mut workbook = workbook_of_three()?;
+    workbook.define_name(sheetrs_core::NamedExpression {
+        name: "n".to_owned(),
+        scope: Some(1),
+        expression: "B!$A$1".to_owned(),
+        hidden: false,
+    });
+    let add = |name: &str, position: usize| Operation::AddSheet {
+        name: name.to_owned(),
+        position,
+    };
+    apply(&mut workbook, &add("X", 1))?;
+    apply(&mut workbook, &add("Y", 99))?;
+    assert_eq!(sheet_names(&workbook), ["A", "X", "B", "C", "Y"]);
+    assert_eq!(workbook.names()[0].scope, Some(2), "the name stays with B");
+    for (name, refused) in [
+        ("x", "exists"),
+        ("", "invalid"),
+        ("a/b", "invalid"),
+        ("'q", "invalid"),
+    ] {
+        let result = apply(&mut workbook, &add(name, 0));
+        match refused {
+            "exists" => assert!(matches!(result, Err(Error::SheetExists(_)))),
+            _ => assert!(matches!(result, Err(Error::InvalidSheetName(_)))),
+        }
+    }
+    apply(&mut workbook, &add("it's", 0))?;
+    assert_eq!(sheet_names(&workbook).len(), 6);
+    Ok(())
+}
+
+#[test]
+fn a_sheet_moves_to_a_position_and_the_names_follow_their_sheets() -> TestResult {
+    let mut workbook = workbook_of_three()?;
+    for scope in [0, 1, 2] {
+        workbook.define_name(sheetrs_core::NamedExpression {
+            name: format!("n{scope}"),
+            scope: Some(scope),
+            expression: "A!$A$1".to_owned(),
+            hidden: false,
+        });
+    }
+    let move_to = |sheet: &str, position: usize| Operation::MoveSheet {
+        sheet: sheet.to_owned(),
+        position,
+    };
+    apply(&mut workbook, &move_to("A", 99))?;
+    assert_eq!(sheet_names(&workbook), ["B", "C", "A"]);
+    let scopes: Vec<_> = workbook.names().iter().map(|name| name.scope).collect();
+    assert_eq!(scopes, [Some(2), Some(0), Some(1)]);
+    apply(&mut workbook, &move_to("A", 0))?;
+    assert_eq!(sheet_names(&workbook), ["A", "B", "C"]);
+    let scopes: Vec<_> = workbook.names().iter().map(|name| name.scope).collect();
+    assert_eq!(scopes, [Some(0), Some(1), Some(2)]);
+    assert!(matches!(
+        apply(&mut workbook, &move_to("Missing", 0)),
+        Err(Error::NoSuchSheet(_))
+    ));
+    Ok(())
+}
+
+#[test]
+fn hiding_and_showing_a_sheet_keeps_the_last_shown_one() -> TestResult {
+    let mut workbook = workbook_of_three()?;
+    let hide = |sheet: &str| Operation::HideSheet {
+        sheet: sheet.to_owned(),
+    };
+    for name in ["A", "B", "C"] {
+        apply(&mut workbook, &hide(name))?;
+    }
+    let shown: Vec<bool> = workbook
+        .sheets()
+        .map(|view| view.visibility() == sheetrs_core::Visibility::Visible)
+        .collect();
+    assert_eq!(shown, [false, false, true]);
+    apply(
+        &mut workbook,
+        &Operation::ShowSheet {
+            sheet: "A".to_owned(),
+        },
+    )?;
+    assert_eq!(
+        workbook.sheet("A").ok_or("no sheet")?.visibility(),
+        sheetrs_core::Visibility::Visible
+    );
+    Ok(())
+}
+
+#[test]
+fn the_order_and_visibility_of_the_sheets_survive_writing_and_reading_xlsx() -> TestResult {
+    let mut workbook = workbook_of_three()?;
+    apply(
+        &mut workbook,
+        &Operation::MoveSheet {
+            sheet: "A".to_owned(),
+            position: 2,
+        },
+    )?;
+    apply(
+        &mut workbook,
+        &Operation::AddSheet {
+            name: "X".to_owned(),
+            position: 1,
+        },
+    )?;
+    apply(
+        &mut workbook,
+        &Operation::HideSheet {
+            sheet: "B".to_owned(),
+        },
+    )?;
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    sheetrs_xlsx::write(&workbook, &mut bytes)?;
+    bytes.set_position(0);
+    let read = sheetrs_xlsx::read(bytes)?;
+    assert_eq!(sheet_names(&read), ["B", "X", "C", "A"]);
+    let shown: Vec<bool> = read
+        .sheets()
+        .map(|view| view.visibility() == sheetrs_core::Visibility::Visible)
+        .collect();
+    assert_eq!(shown, [false, true, true, true]);
+    Ok(())
+}
+
+#[test]
+fn a_plan_calculates_again_after_an_operation_that_makes_the_formulas_stale() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(
+        &mut workbook,
+        &[(0, 0, Value::Number(0.0), Some("1+2"), true)],
+    )?;
+    let to_values = || Operation::ToValues {
+        sheet: "S1".to_owned(),
+        first: CellPos { row: 0, col: 0 },
+        last: CellPos { row: 0, col: 0 },
+    };
+    sheetrs_ops::execute(
+        &mut workbook,
+        &[
+            to_values(),
+            Operation::AddSheet {
+                name: "S2".to_owned(),
+                position: 1,
+            },
+            to_values(),
+        ],
+        sheetrs_calc::Clock::Fixed(45_000.0),
+    )?;
+    assert_eq!(
+        cell(&workbook, 0, 0).ok_or("gone")?.value,
+        Value::Number(3.0)
+    );
+    Ok(())
+}

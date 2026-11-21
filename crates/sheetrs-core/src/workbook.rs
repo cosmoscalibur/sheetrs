@@ -283,6 +283,63 @@ impl Workbook {
             .clear_formula(pos))
     }
 
+    /// Adds an empty sheet called `name` at `position`; the sheets from there on follow it, and
+    /// the sheet goes last when `position` is beyond the last. The names scoped to the sheets that
+    /// follow keep their sheet.
+    pub fn add_sheet(&mut self, name: &str, position: usize) {
+        self.sheet_builder(name).finish();
+        let at = position.min(self.sheets.len() - 1);
+        self.sheets[at..].rotate_right(1);
+        for name in &mut self.names {
+            if let Some(scope) = name.scope.as_mut().filter(|scope| **scope >= at) {
+                *scope += 1;
+            }
+        }
+    }
+
+    /// Moves the sheet at index `from` so that it ends at index `to`, or last when `to` is beyond
+    /// the last; the sheets between move over by one and the names scoped to them follow.
+    ///
+    /// # Errors
+    ///
+    /// [`EditError`] when there is no sheet at `from`.
+    pub fn move_sheet(&mut self, from: usize, to: usize) -> Result<(), EditError> {
+        if from >= self.sheets.len() {
+            return Err(EditError::NoSheet);
+        }
+        let to = to.min(self.sheets.len() - 1);
+        let sheet = self.sheets.remove(from);
+        self.sheets.insert(to, sheet);
+        for name in &mut self.names {
+            if let Some(scope) = name.scope.as_mut() {
+                *scope = match *scope {
+                    at if at == from => to,
+                    at if from < to && at > from && at <= to => at - 1,
+                    at if from > to && at >= to && at < from => at + 1,
+                    at => at,
+                };
+            }
+        }
+        Ok(())
+    }
+
+    /// Sets whether the sheet at index `sheet` is shown.
+    ///
+    /// # Errors
+    ///
+    /// [`EditError`] when the sheet is not there.
+    pub fn set_sheet_visibility(
+        &mut self,
+        sheet: usize,
+        visibility: Visibility,
+    ) -> Result<(), EditError> {
+        self.sheets
+            .get_mut(sheet)
+            .ok_or(EditError::NoSheet)?
+            .set_visibility(visibility);
+        Ok(())
+    }
+
     /// Marks every formula of the sheet at index `sheet` as one whose result is calculated again.
     ///
     /// # Errors

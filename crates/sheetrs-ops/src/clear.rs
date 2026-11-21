@@ -1,22 +1,30 @@
 //! Emptying the cells of a reference, without moving anything.
 
-use sheetrs_core::{Value, Workbook};
+use sheetrs_core::{CellPos, Value, Workbook};
 
 use crate::reference::rectangle;
 use crate::texts::unshare;
 use crate::{Error, Reference, arrays};
 
-/// Empties the numbers, dates, texts and formulas of the cells that `target` covers; the cells
-/// that follow stay where they are and the formulas that read the emptied cells are calculated
-/// again.
+/// What emptying a reference will change, found before anything changes.
+pub(crate) struct Prepared {
+    index: usize,
+    has_groups: bool,
+    formulas: bool,
+    cells: Vec<CellPos>,
+    dissolved: Vec<(CellPos, CellPos)>,
+}
+
+/// Finds what emptying the cells that `target` covers will change; `None` when it covers no
+/// cell.
 ///
 /// # Errors
 ///
 /// [`Error::NoSuchSheet`] when the sheet is not there, [`Error::ArrayFormula`] when the
 /// rectangle cuts an array formula and [`Error::UnsupportedReference`] for a defined name.
-pub(crate) fn clear(workbook: &mut Workbook, target: &Reference) -> Result<(), Error> {
+pub(crate) fn prepare(workbook: &Workbook, target: &Reference) -> Result<Option<Prepared>, Error> {
     let Some((sheet, first, last)) = rectangle(target)? else {
-        return Ok(());
+        return Ok(None);
     };
     let index = workbook
         .sheets()
@@ -26,13 +34,30 @@ pub(crate) fn clear(workbook: &mut Workbook, target: &Reference) -> Result<(), E
         return Err(Error::NoSuchSheet(sheet));
     };
     let dissolved = arrays::inside(&view, first, last)?;
-    let has_groups = view.has_shared_groups();
     let mut formulas = false;
     let mut cells = Vec::new();
     for (pos, cell) in view.cells_in(first, last) {
         formulas |= cell.formula.is_some();
         cells.push(pos);
     }
+    Ok(Some(Prepared {
+        index,
+        has_groups: view.has_shared_groups(),
+        formulas,
+        cells,
+        dissolved,
+    }))
+}
+
+/// Empties the cells that `prepared` found and marks the formulas to calculate again.
+pub(crate) fn run(workbook: &mut Workbook, prepared: Prepared) -> Result<(), Error> {
+    let Prepared {
+        index,
+        has_groups,
+        formulas,
+        cells,
+        dissolved,
+    } = prepared;
     if cells.is_empty() {
         return Ok(());
     }
@@ -51,4 +76,18 @@ pub(crate) fn clear(workbook: &mut Workbook, target: &Reference) -> Result<(), E
     // The formulas of every sheet may read what was emptied.
     workbook.mark_formulas_stale();
     Ok(())
+}
+
+/// Empties the numbers, dates, texts and formulas of the cells that `target` covers; the cells
+/// that follow stay where they are and the formulas that read the emptied cells are calculated
+/// again.
+///
+/// # Errors
+///
+/// The same as [`prepare`].
+pub(crate) fn clear(workbook: &mut Workbook, target: &Reference) -> Result<(), Error> {
+    match prepare(workbook, target)? {
+        Some(prepared) => run(workbook, prepared),
+        None => Ok(()),
+    }
 }

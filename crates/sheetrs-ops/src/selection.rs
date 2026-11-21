@@ -1,0 +1,153 @@
+//! The references that the operations on a selection act on.
+
+use sheetrs_core::Workbook;
+
+use crate::reference::{check_sheet, rectangle};
+use crate::{ColumnsRef, Error, Reference, RowsRef, Search, clear, find, values};
+
+/// The references a plan has selected, in the order they were added, by `Select` or by the cells
+/// that `Find` found.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Selection {
+    references: Vec<Reference>,
+}
+
+impl Selection {
+    /// An empty selection.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The references, in the order they were added.
+    #[must_use]
+    pub fn references(&self) -> &[Reference] {
+        &self.references
+    }
+
+    /// Adds `references` after the ones already selected.
+    pub fn extend(&mut self, references: impl IntoIterator<Item = Reference>) {
+        self.references.extend(references);
+    }
+
+    /// Adds `references`, which have to name sheets that are in `workbook`.
+    pub(crate) fn select(
+        &mut self,
+        workbook: &Workbook,
+        references: &[Reference],
+    ) -> Result<(), Error> {
+        for reference in references {
+            check_sheet(workbook, reference)?;
+        }
+        self.extend(references.iter().cloned());
+        Ok(())
+    }
+
+    /// Adds one reference per cell that [`find`] finds.
+    pub(crate) fn find(
+        &mut self,
+        workbook: &Workbook,
+        target: &Reference,
+        search: &Search,
+        scope: Option<&[Reference]>,
+    ) -> Result<(), Error> {
+        let found = find(workbook, target, search, scope)?;
+        self.extend(found.into_iter().map(Reference::from));
+        Ok(())
+    }
+
+    /// Empties every reference, after checking all of them, so that one that fails leaves the
+    /// workbook as it was.
+    pub(crate) fn clear(&self, workbook: &mut Workbook) -> Result<(), Error> {
+        let prepared = self
+            .references
+            .iter()
+            .map(|reference| clear::prepare(workbook, reference))
+            .collect::<Result<Vec<_>, _>>()?;
+        for one in prepared.into_iter().flatten() {
+            clear::run(workbook, one)?;
+        }
+        Ok(())
+    }
+
+    /// Replaces the formulas of every reference by their values, after checking all of them.
+    pub(crate) fn to_values(&self, workbook: &mut Workbook) -> Result<(), Error> {
+        let mut prepared = Vec::new();
+        for reference in &self.references {
+            if let Some((sheet, first, last)) = rectangle(reference)? {
+                prepared.push(values::prepare(workbook, &sheet, first, last)?);
+            }
+        }
+        for one in prepared {
+            values::run(workbook, one)?;
+        }
+        Ok(())
+    }
+
+    /// Moves the references that follow the rows (or the columns) deleted from `first` in
+    /// `sheet`, cuts the ones that lose some of them and drops the ones that lose all of them,
+    /// as the formulas that read the cells follow.
+    pub(crate) fn after_deletion(&mut self, sheet: &str, rows: bool, first: u32, count: u32) {
+        let moved = |from: u32, to: u32| shift(from, to, first, count);
+        let references = std::mem::take(&mut self.references);
+        self.references = references
+            .into_iter()
+            .filter_map(|reference| match reference {
+                Reference::Cells(cells) if cells.sheet == sheet => {
+                    let (a, b) = if rows {
+                        (cells.first.row, cells.last.row)
+                    } else {
+                        (cells.first.col, cells.last.col)
+                    };
+                    let (a, b) = moved(a, b)?;
+                    let mut cells = cells;
+                    if rows {
+                        (cells.first.row, cells.last.row) = (a, b);
+                    } else {
+                        (cells.first.col, cells.last.col) = (a, b);
+                    }
+                    Some(Reference::Cells(cells))
+                }
+                Reference::Rows(lines) if rows && lines.sheet == sheet => {
+                    let (a, b) = moved(
+                        lines.first,
+                        lines.first.saturating_add(lines.count.max(1) - 1),
+                    )?;
+                    Some(Reference::Rows(RowsRef {
+                        first: a,
+                        count: b - a + 1,
+                        ..lines
+                    }))
+                }
+                Reference::Columns(lines) if !rows && lines.sheet == sheet => {
+                    let (a, b) = moved(
+                        lines.first,
+                        lines.first.saturating_add(lines.count.max(1) - 1),
+                    )?;
+                    Some(Reference::Columns(ColumnsRef {
+                        first: a,
+                        count: b - a + 1,
+                        ..lines
+                    }))
+                }
+                other => Some(other),
+            })
+            .collect();
+    }
+}
+
+/// The span from `a` to `b` after `count` lines were deleted from `first`; `None` when all of it
+/// was deleted.
+fn shift(a: u32, b: u32, first: u32, count: u32) -> Option<(u32, u32)> {
+    let end = first + count - 1;
+    if a >= first && b <= end {
+        return None;
+    }
+    let new_a = if a > end { a - count } else { a.min(first) };
+    let new_b = if b > end {
+        b - count
+    } else {
+        b.min(first.wrapping_sub(1))
+    };
+    Some((new_a, new_b))
+}

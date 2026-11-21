@@ -20,4 +20,4 @@ Search operation of `sheetrs-ops` (`find`), measured against the oracle (`LibreO
 | A defined name as target or in the selection is `Error::UnsupportedReference`; the oracle searches the range the name points at. | M3 | The range of a name has to be read from its expression. |
 | Only cells whose value is a text match; the oracle also matches the displayed text of numbers and dates, and the text of formulas when it searches formulas. | M3 | The displayed text needs the number formats. |
 | The order is measured on the oracle in the probes, but no oracle test compares the results of `find` with it yet. | M3 | The test needs the search operation in the oracle bench. |
-| `Operation` has no variant for `Select` or `Find`, so a plan cannot run them. | M3 | The plan has to carry the selection between operations. |
+| The planner does not build its plans from `Find` and `Select` yet; see `select.md`. | M3 | `plan` still finds the headers by itself. |

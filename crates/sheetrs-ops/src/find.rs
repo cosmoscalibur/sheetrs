@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use sheetrs_core::{CellPos, ValueRef, Workbook};
 
-use crate::reference::rectangle;
+use crate::reference::regions;
 use crate::{CellsRef, Error, Reference};
 
 /// Where the searched text comes from, which tells the planner whether the cells it finds can be
@@ -62,13 +62,7 @@ pub fn find(
     search: &Search,
     scope: Option<&[Reference]>,
 ) -> Result<Vec<CellsRef>, Error> {
-    let regions = match scope {
-        Some(selection) => selection
-            .iter()
-            .map(rectangle)
-            .collect::<Result<Vec<_>, _>>()?,
-        None => vec![rectangle(target)?],
-    };
+    let regions = regions(workbook, target, scope)?;
     if search.text.is_empty() {
         return Ok(Vec::new());
     }
@@ -81,10 +75,7 @@ pub fn find(
         search.text.to_lowercase()
     };
     let mut found: Vec<CellsRef> = Vec::new();
-    for region in regions {
-        let Some((sheet, first, last)) = region else {
-            continue;
-        };
+    for (sheet, first, last) in regions {
         let view = workbook
             .sheet(&sheet)
             .ok_or_else(|| Error::NoSuchSheet(sheet.clone()))?;

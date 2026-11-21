@@ -98,8 +98,22 @@ fn plan_json(operations: &[Operation]) -> String {
             Operation::DeleteRows { sheet, first, count } => format!(
                 "{{\"op\":\"delete_rows\",\"sheet\":\"{sheet}\",\"first\":{first},\"count\":{count}}}"
             ),
-            Operation::Clear { .. } | Operation::DeleteName { .. } => {
-                unreachable!("the plan of the flow has neither Clear nor DeleteName")
+            Operation::Clear { .. }
+            | Operation::ClearSelected
+            | Operation::ToValuesSelected
+            | Operation::Select { .. }
+            | Operation::Find { .. }
+            | Operation::FindReplace { .. }
+            | Operation::ShowRows { .. }
+            | Operation::AddSheet { .. }
+            | Operation::MoveSheet { .. }
+            | Operation::HideSheet { .. }
+            | Operation::ShowSheet { .. }
+            | Operation::Calculate { .. }
+            | Operation::CalculateAll { .. }
+            | Operation::AddName { .. }
+            | Operation::DeleteName { .. } => {
+                unreachable!("the plan of the flow has only deletions, hiding and values")
             }
         })
         .collect();
@@ -142,15 +156,29 @@ fn run_timed(
         apply(workbook, operation)?;
         let elapsed = started.elapsed();
         match operation {
-            Operation::DeleteRows { .. }
-            | Operation::DeleteColumns { .. }
-            | Operation::Clear { .. }
-            | Operation::DeleteName { .. } => {
+            Operation::DeleteRows { .. } | Operation::DeleteColumns { .. } => {
                 deleting += elapsed;
                 calculated = false;
             }
             Operation::ToValues { .. } => converting += elapsed,
             Operation::HideRows { .. } => hiding += elapsed,
+            Operation::Clear { .. }
+            | Operation::ClearSelected
+            | Operation::ToValuesSelected
+            | Operation::Select { .. }
+            | Operation::Find { .. }
+            | Operation::FindReplace { .. }
+            | Operation::ShowRows { .. }
+            | Operation::AddSheet { .. }
+            | Operation::MoveSheet { .. }
+            | Operation::HideSheet { .. }
+            | Operation::ShowSheet { .. }
+            | Operation::Calculate { .. }
+            | Operation::CalculateAll { .. }
+            | Operation::AddName { .. }
+            | Operation::DeleteName { .. } => {
+                unreachable!("the flow has only deletions, hiding and values")
+            }
         }
     }
     let started = Instant::now();

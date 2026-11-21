@@ -5,13 +5,23 @@ use sheetrs_core::{CellPos, Value, ValueRef, Workbook};
 use crate::texts::unshare;
 use crate::{Error, arrays};
 
-/// Replaces the formulas of the rectangle by their cached results, which have to be calculated.
-pub(crate) fn to_values(
-    workbook: &mut Workbook,
+/// What a replacement by values will change, found before anything changes.
+pub(crate) struct Prepared {
+    index: usize,
+    has_groups: bool,
+    cleared: Vec<CellPos>,
+    errors: Vec<CellPos>,
+    dissolved: Vec<(CellPos, CellPos)>,
+}
+
+/// Finds what replacing the formulas of the rectangle by their cached results will change; the
+/// formulas have to be calculated.
+pub(crate) fn prepare(
+    workbook: &Workbook,
     sheet: &str,
     first: CellPos,
     last: CellPos,
-) -> Result<(), Error> {
+) -> Result<Prepared, Error> {
     let index = workbook
         .sheets()
         .position(|view| view.name() == sheet)
@@ -22,7 +32,6 @@ pub(crate) fn to_values(
     // An array formula goes with the rectangle when all its cells are in it, and cuts the
     // operation when only some are.
     let dissolved = arrays::inside(&view, first, last)?;
-    let has_groups = view.has_shared_groups();
     let mut errors = Vec::new();
     let mut cleared = Vec::new();
     for (pos, cell) in view.cells_in(first, last) {
@@ -37,6 +46,24 @@ pub(crate) fn to_values(
         }
         cleared.push(pos);
     }
+    Ok(Prepared {
+        index,
+        has_groups: view.has_shared_groups(),
+        cleared,
+        errors,
+        dissolved,
+    })
+}
+
+/// Replaces the formulas that `prepared` found by their values.
+pub(crate) fn run(workbook: &mut Workbook, prepared: Prepared) -> Result<(), Error> {
+    let Prepared {
+        index,
+        has_groups,
+        cleared,
+        errors,
+        dissolved,
+    } = prepared;
     if !cleared.is_empty() && has_groups {
         // The cells that stay must not depend on the text of one that becomes a value.
         unshare(workbook, index)?;
@@ -52,4 +79,15 @@ pub(crate) fn to_values(
         workbook.set_result(index, pos, &Value::Text("".into()))?;
     }
     Ok(())
+}
+
+/// Replaces the formulas of the rectangle by their cached results, which have to be calculated.
+pub(crate) fn to_values(
+    workbook: &mut Workbook,
+    sheet: &str,
+    first: CellPos,
+    last: CellPos,
+) -> Result<(), Error> {
+    let prepared = prepare(workbook, sheet, first, last)?;
+    run(workbook, prepared)
 }

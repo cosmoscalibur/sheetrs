@@ -11,7 +11,10 @@ mod frame;
 mod names;
 mod plan;
 mod reference;
+mod replace;
 mod rows;
+mod selection;
+mod sheets;
 mod texts;
 mod values;
 
@@ -21,9 +24,11 @@ pub use execute::execute;
 pub use find::{Matching, Needle, Search, find};
 pub use plan::{PlanError, Rules, plan};
 pub use reference::{CellsRef, ColumnsRef, NameRef, Reference, RowsRef, SheetRef};
+pub use replace::{SearchIn, find_replace};
+pub use selection::Selection;
 
 /// What an operation changes.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Operation {
     /// Deletes `count` rows from `first` (from zero) in the sheet called `sheet`.
     DeleteRows {
@@ -51,16 +56,99 @@ pub enum Operation {
         /// The runs of rows hidden.
         runs: Vec<(u32, u32)>,
     },
+    /// Adds references to the selection; nothing in the workbook changes.
+    Select {
+        /// The references added.
+        references: Vec<Reference>,
+    },
+    /// Looks for a text and adds the cells found to the selection; nothing in the workbook
+    /// changes.
+    Find {
+        /// Where to look when there is no `scope`.
+        target: Reference,
+        /// The text and how to match it.
+        search: Search,
+        /// The selections to look in, in the order they are visited.
+        scope: Option<Vec<Reference>>,
+    },
+    /// Replaces a text in the cells of `target`, or of `scope`, as [`find_replace`] does.
+    FindReplace {
+        /// Where to look when there is no `scope`.
+        target: Reference,
+        /// The text and how to match it.
+        search: Search,
+        /// What takes the place of the text.
+        replacement: String,
+        /// The selections to look in, in the order they are visited.
+        scope: Option<Vec<Reference>>,
+        /// What is looked at in a formula.
+        mode: SearchIn,
+    },
+    /// Empties what [`Operation::Clear`] empties in every reference of the selection.
+    ClearSelected,
+    /// Replaces the formulas of every reference of the selection by the values they cache.
+    ToValuesSelected,
     /// Empties the numbers, dates, texts and formulas of the cells that `target` covers, and
     /// keeps the formats; nothing moves.
     Clear {
         /// What is emptied.
         target: Reference,
     },
+    /// Defines a name for an expression, in the grammar of the workbook.
+    AddName {
+        /// The name defined.
+        target: NameRef,
+        /// What the name stands for, without a leading `=`.
+        expression: String,
+    },
     /// Removes a defined name, not the cells it points at.
     DeleteName {
         /// The name removed.
         target: NameRef,
+    },
+    /// Shows rows of the sheet called `sheet` that [`Operation::HideRows`] hid, each run as its
+    /// first row (from zero) and how many follow.
+    ShowRows {
+        /// The name of the sheet.
+        sheet: String,
+        /// The runs of rows shown.
+        runs: Vec<(u32, u32)>,
+    },
+    /// Adds an empty sheet at `position` (from zero), or last when it is beyond the last.
+    AddSheet {
+        /// The name of the new sheet.
+        name: String,
+        /// Where the sheet goes.
+        position: usize,
+    },
+    /// Moves a sheet so that it ends at `position` (from zero), or last when it is beyond the
+    /// last.
+    MoveSheet {
+        /// The name of the sheet.
+        sheet: String,
+        /// Where the sheet ends.
+        position: usize,
+    },
+    /// Hides the sheet called `sheet`; the only sheet that is shown stays shown.
+    HideSheet {
+        /// The name of the sheet.
+        sheet: String,
+    },
+    /// Shows the sheet called `sheet`, hidden or very hidden.
+    ShowSheet {
+        /// The name of the sheet.
+        sheet: String,
+    },
+    /// Calculates the formulas that are stale, the volatile ones and those that read them, as
+    /// opening a workbook does; `now` is the moment that `TODAY` and `NOW` give.
+    Calculate {
+        /// The moment of the calculation.
+        now: sheetrs_calc::Clock,
+    },
+    /// Calculates every formula, as a forced calculation does.
+    CalculateAll {
+        /// The moment of the calculation.
+        now: sheetrs_calc::Clock,
     },
     /// Replaces the formulas of the rectangle from `first` to `last` by the values they cache.
     ToValues {
@@ -78,6 +166,16 @@ pub enum Operation {
 pub enum Error {
     /// The workbook has no sheet with that name.
     NoSuchSheet(String),
+    /// The name is not one that `LibreOffice` accepts: it is empty, has a character other than
+    /// letters, digits, `_` and `?`, starts with a digit or reads as a cell reference.
+    InvalidName(String),
+    /// The name is not one that `LibreOffice` accepts for a sheet: it is empty, starts with an
+    /// apostrophe or has one of `/ [ : ? * \`.
+    InvalidSheetName(String),
+    /// The workbook already has a sheet called that, without regard to case.
+    SheetExists(String),
+    /// The scope of the name already has one called that, without regard to case.
+    NameExists(String),
     /// The scope of the workbook has no name called that.
     NoSuchName(String),
     /// A deletion cuts an array formula, which the operation does not change.
@@ -104,6 +202,12 @@ impl std::fmt::Display for Error {
             Self::NoSuchSheet(name) => {
                 write!(formatter, "the workbook has no sheet called {name:?}")
             }
+            Self::InvalidName(name) => write!(formatter, "{name:?} is not a valid name"),
+            Self::InvalidSheetName(name) => write!(formatter, "{name:?} is not a valid sheet name"),
+            Self::SheetExists(name) => {
+                write!(formatter, "there is already a sheet called {name:?}")
+            }
+            Self::NameExists(name) => write!(formatter, "there is already a name called {name:?}"),
             Self::NoSuchName(name) => write!(formatter, "there is no name called {name:?}"),
             Self::ArrayFormula => formatter.write_str("the deletion cuts an array formula"),
             Self::OutOfRange => formatter.write_str("the span of lines is out of range"),
@@ -141,23 +245,98 @@ impl From<LimitError> for Error {
 ///
 /// # Errors
 ///
-/// [`Error`] when the sheet is not there, when a deletion cuts an array formula, or when a
-/// formula to replace by its value is not calculated.
+/// [`Error`] when a sheet or a name is not there, when a deletion or an emptying cuts an array
+/// formula, when a formula to replace by its value is not calculated, when a name or a sheet name
+/// is not valid or already exists, or when a reference is a defined name that the operation does
+/// not read.
 pub fn apply(workbook: &mut Workbook, operation: &Operation) -> Result<(), Error> {
+    apply_in(workbook, operation, &mut Selection::new())
+}
+
+/// Applies `operation` to `workbook`, with `selection` as the selection that `Select` and `Find`
+/// add to and that the operations on a selection act on.
+///
+/// # Errors
+///
+/// The same as [`apply`].
+pub fn apply_in(
+    workbook: &mut Workbook,
+    operation: &Operation,
+    selection: &mut Selection,
+) -> Result<(), Error> {
     match operation {
         Operation::DeleteRows {
             sheet,
             first,
             count,
-        } => delete::delete_span(workbook, sheet, delete::Axis::Rows, *first, *count),
+        } => {
+            delete::delete_span(workbook, sheet, delete::Axis::Rows, *first, *count)?;
+            selection.after_deletion(sheet, true, *first, *count);
+            Ok(())
+        }
         Operation::DeleteColumns {
             sheet,
             first,
             count,
-        } => delete::delete_span(workbook, sheet, delete::Axis::Columns, *first, *count),
+        } => {
+            delete::delete_span(workbook, sheet, delete::Axis::Columns, *first, *count)?;
+            selection.after_deletion(sheet, false, *first, *count);
+            Ok(())
+        }
+        Operation::Select { references } => selection.select(workbook, references),
+        Operation::Find {
+            target,
+            search,
+            scope,
+        } => selection.find(workbook, target, search, scope.as_deref()),
+        Operation::FindReplace {
+            target,
+            search,
+            replacement,
+            scope,
+            mode,
+        } => {
+            find_replace(
+                workbook,
+                target,
+                search,
+                replacement,
+                scope.as_deref(),
+                *mode,
+            )?;
+            Ok(())
+        }
+        Operation::ClearSelected => selection.clear(workbook),
+        Operation::ToValuesSelected => selection.to_values(workbook),
         Operation::Clear { target } => clear::clear(workbook, target),
+        Operation::AddName { target, expression } => names::add_name(workbook, target, expression),
         Operation::DeleteName { target } => names::delete_name(workbook, target),
         Operation::HideRows { sheet, runs } => rows::hide_rows(workbook, sheet, runs),
+        Operation::AddSheet { name, position } => sheets::add_sheet(workbook, name, *position),
+        Operation::MoveSheet { sheet, position } => sheets::move_sheet(workbook, sheet, *position),
+        Operation::HideSheet { sheet } => sheets::hide_sheet(workbook, sheet),
+        Operation::ShowSheet { sheet } => sheets::show_sheet(workbook, sheet),
+        Operation::ShowRows { sheet, runs } => rows::show_rows(workbook, sheet, runs),
+        Operation::Calculate { now } => {
+            sheetrs_calc::recalculate(
+                workbook,
+                sheetrs_calc::Options {
+                    now: *now,
+                    all: false,
+                },
+            )?;
+            Ok(())
+        }
+        Operation::CalculateAll { now } => {
+            sheetrs_calc::recalculate(
+                workbook,
+                sheetrs_calc::Options {
+                    now: *now,
+                    all: true,
+                },
+            )?;
+            Ok(())
+        }
         Operation::ToValues { sheet, first, last } => {
             values::to_values(workbook, sheet, *first, *last)
         }

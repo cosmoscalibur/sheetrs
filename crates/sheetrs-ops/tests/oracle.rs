@@ -528,3 +528,314 @@ fn deleting_a_name_leaves_the_formulas_that_used_it_with_the_error_of_a_name_not
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn adding_a_name_gives_a_value_to_the_formulas_that_used_it_before() -> TestResult {
+    for scope in [None, Some("S1")] {
+        let case = Case {
+            name: "add_name".to_owned(),
+            sheets: vec![sheet(
+                "S1",
+                &[
+                    ("A1", CellInput::Number(1.0)),
+                    ("B1", formula("=G+1")),
+                    ("B2", formula("=SUM(G)")),
+                ],
+            )],
+            ops: vec![
+                Op::AddName {
+                    name: "G".to_owned(),
+                    expression: "$S1.$A$1".to_owned(),
+                    sheet: scope.map(str::to_owned),
+                },
+                Op::Recalculate,
+            ],
+            reads: vec![read("S1", "A1:B2")],
+        };
+        let found = differences_with(
+            case,
+            |_| {},
+            &[Operation::AddName {
+                target: sheetrs_ops::NameRef {
+                    name: "G".to_owned(),
+                    sheet: scope.map(str::to_owned),
+                },
+                expression: "S1!$A$1".to_owned(),
+            }],
+            |workbook| {
+                let options = sheetrs_calc::Options {
+                    now: sheetrs_calc::Clock::Fixed(45_000.0),
+                    all: false,
+                };
+                sheetrs_calc::recalculate(workbook, options).expect("the formulas calculate");
+            },
+            &[],
+        )?;
+        assert!(found.is_empty(), "{scope:?}\n{}", found.join("\n"));
+    }
+    Ok(())
+}
+
+fn replace_case(values: bool) -> Case {
+    Case {
+        name: "find_replace".to_owned(),
+        sheets: vec![sheet(
+            "S1",
+            &[
+                ("A1", CellInput::Text("foo".to_owned())),
+                ("A2", CellInput::Text("Foobar foo".to_owned())),
+                ("A3", CellInput::Number(12.0)),
+                ("A4", CellInput::Text("7".to_owned())),
+                ("B1", formula("=\"foo\"&\"bar\"")),
+                ("B2", formula("=A3*10")),
+                ("B3", formula("=A3&\"x\"")),
+            ],
+        )],
+        ops: vec![
+            Op::FindReplace {
+                sheet: "S1".to_owned(),
+                range: "A1:B4".to_owned(),
+                search: if values { "foo" } else { "1" }.to_owned(),
+                replace: if values { "zap" } else { "9" }.to_owned(),
+                case_sensitive: false,
+                whole_cell: false,
+                values,
+            },
+            Op::Recalculate,
+        ],
+        reads: vec![read("S1", "A1:B4")],
+    }
+}
+
+fn replace_in_model(search: &str, replacement: &str, mode: sheetrs_ops::SearchIn) -> Operation {
+    Operation::FindReplace {
+        target: sheetrs_ops::CellsRef {
+            sheet: "S1".to_owned(),
+            first: CellPos { row: 0, col: 0 },
+            last: CellPos { row: 3, col: 1 },
+        }
+        .into(),
+        search: sheetrs_ops::Search {
+            text: search.to_owned(),
+            matching: sheetrs_ops::Matching::Contains,
+            case_sensitive: false,
+            by_row: false,
+            needle: sheetrs_ops::Needle::Constant,
+        },
+        replacement: replacement.to_owned(),
+        scope: None,
+        mode,
+    }
+}
+
+fn recalculated(workbook: &mut Workbook) {
+    let options = sheetrs_calc::Options {
+        now: sheetrs_calc::Clock::Fixed(45_000.0),
+        all: false,
+    };
+    sheetrs_calc::recalculate(workbook, options).expect("the formulas calculate");
+}
+
+/// Calculates every formula, as the oracle has done when the operations start.
+fn calculated_all(workbook: &mut Workbook) {
+    let options = sheetrs_calc::Options {
+        now: sheetrs_calc::Clock::Fixed(45_000.0),
+        all: true,
+    };
+    sheetrs_calc::recalculate(workbook, options).expect("the formulas calculate");
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn replacing_in_formulas_rewrites_their_text_and_turns_text_into_numbers() -> TestResult {
+    let found = differences_with(
+        replace_case(false),
+        |_| {},
+        &[replace_in_model("1", "9", sheetrs_ops::SearchIn::Formulas)],
+        recalculated,
+        &[("S1", "B1", 0.0), ("S1", "B2", 120.0), ("S1", "B3", 0.0)],
+    )?;
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn replacing_in_values_turns_the_formulas_that_match_into_constants() -> TestResult {
+    let found = differences_with(
+        replace_case(true),
+        calculated_all,
+        &[replace_in_model(
+            "foo",
+            "zap",
+            sheetrs_ops::SearchIn::Values,
+        )],
+        recalculated,
+        &[("S1", "B1", 0.0), ("S1", "B2", 120.0), ("S1", "B3", 0.0)],
+    )?;
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn showing_rows_undoes_hiding_them() -> TestResult {
+    let cells: Vec<(String, CellInput)> = (1..=5)
+        .map(|row| (format!("A{row}"), CellInput::Number(f64::from(row))))
+        .collect();
+    let case = Case {
+        name: "show_rows".to_owned(),
+        sheets: vec![SheetSpec {
+            name: "S1".to_owned(),
+            cells: cells.into_iter().collect(),
+        }],
+        ops: vec![
+            Op::HideRows {
+                sheet: "S1".to_owned(),
+                rows: "2:4".to_owned(),
+            },
+            Op::ShowRows {
+                sheet: "S1".to_owned(),
+                rows: "3".to_owned(),
+            },
+        ],
+        reads: vec![read("S1", "A1:A5")],
+    };
+    let mut workbook = workbook_of(&case, &[])?;
+    for operation in [
+        Operation::HideRows {
+            sheet: "S1".to_owned(),
+            runs: vec![(1, 3)],
+        },
+        Operation::ShowRows {
+            sheet: "S1".to_owned(),
+            runs: vec![(2, 1), (4, 1)],
+        },
+    ] {
+        apply(&mut workbook, &operation)?;
+    }
+    let observed = oracle::run(&[case])?.into_observed()?.remove(0);
+    assert_eq!(
+        observed.sheets[0].hidden_rows,
+        hidden_in_model(&workbook, "S1")
+    );
+    assert_eq!(hidden_in_model(&workbook, "S1"), [1, 3]);
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn hiding_a_sheet_keeps_the_last_shown_one_and_showing_undoes_it() -> TestResult {
+    let sheets = || vec![sheet("S1", &[]), sheet("S2", &[])];
+    let hide = |name: &str| Op::HideSheet {
+        sheet: name.to_owned(),
+    };
+    let show = |name: &str| Op::ShowSheet {
+        sheet: name.to_owned(),
+    };
+    for (ops, model) in [
+        (
+            vec![hide("S1"), hide("S2")],
+            vec![
+                Operation::HideSheet {
+                    sheet: "S1".to_owned(),
+                },
+                Operation::HideSheet {
+                    sheet: "S2".to_owned(),
+                },
+            ],
+        ),
+        (
+            vec![hide("S1"), show("S1")],
+            vec![
+                Operation::HideSheet {
+                    sheet: "S1".to_owned(),
+                },
+                Operation::ShowSheet {
+                    sheet: "S1".to_owned(),
+                },
+            ],
+        ),
+    ] {
+        let case = Case {
+            name: "hide_sheet".to_owned(),
+            sheets: sheets(),
+            ops,
+            reads: vec![],
+        };
+        let mut workbook = workbook_of(&case, &[])?;
+        for operation in &model {
+            apply(&mut workbook, operation)?;
+        }
+        let observed = oracle::run(&[case])?.into_observed()?.remove(0);
+        let ours: Vec<bool> = workbook
+            .sheets()
+            .map(|view| view.visibility() == sheetrs_core::Visibility::Visible)
+            .collect();
+        let theirs: Vec<bool> = observed.sheets.iter().map(|state| state.visible).collect();
+        assert_eq!(ours, theirs);
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn sheets_are_added_and_moved_to_the_positions_the_oracle_gives() -> TestResult {
+    let case = Case {
+        name: "sheet_order".to_owned(),
+        sheets: vec![sheet("A", &[]), sheet("B", &[]), sheet("C", &[])],
+        ops: vec![
+            Op::AddSheet {
+                name: "X".to_owned(),
+                position: 1,
+            },
+            Op::AddSheet {
+                name: "Y".to_owned(),
+                position: 99,
+            },
+            Op::MoveSheet {
+                sheet: "A".to_owned(),
+                position: 2,
+            },
+            Op::MoveSheet {
+                sheet: "Y".to_owned(),
+                position: 0,
+            },
+        ],
+        reads: vec![],
+    };
+    let mut workbook = workbook_of(&case, &[])?;
+    for operation in [
+        Operation::AddSheet {
+            name: "X".to_owned(),
+            position: 1,
+        },
+        Operation::AddSheet {
+            name: "Y".to_owned(),
+            position: 99,
+        },
+        Operation::MoveSheet {
+            sheet: "A".to_owned(),
+            position: 2,
+        },
+        Operation::MoveSheet {
+            sheet: "Y".to_owned(),
+            position: 0,
+        },
+    ] {
+        apply(&mut workbook, &operation)?;
+    }
+    let observed = oracle::run(&[case])?.into_observed()?.remove(0);
+    let theirs: Vec<String> = observed
+        .sheets
+        .iter()
+        .map(|state| state.name.clone())
+        .collect();
+    let ours: Vec<String> = workbook
+        .sheets()
+        .map(|view| view.name().to_owned())
+        .collect();
+    assert_eq!(ours, theirs);
+    Ok(())
+}

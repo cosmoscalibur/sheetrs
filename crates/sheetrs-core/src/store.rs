@@ -800,6 +800,10 @@ impl Sheet {
         self.dynamic_arrays.retain(|pos| *pos != first);
     }
 
+    pub(crate) fn set_visibility(&mut self, visibility: Visibility) {
+        self.visibility = visibility;
+    }
+
     pub(crate) fn replace_row_attributes(&mut self, row: u32, attributes: &str) {
         self.appearance.replace_row(row, attributes);
     }
