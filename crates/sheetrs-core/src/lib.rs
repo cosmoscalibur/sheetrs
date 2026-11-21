@@ -2,11 +2,13 @@
 
 mod coord;
 mod date;
+mod lines;
 mod opaque;
 mod store;
 mod workbook;
 
 pub use coord::{AxisRef, CellPos, CellRef, MAX_COLS, MAX_ROWS, RefError};
+pub use lines::{LineAttrs, Size};
 pub use opaque::{
     Frame, OpaquePackage, OpaquePart, PackageFormat, Pristine, SheetOpaque, StyleRun, StyledCells,
 };

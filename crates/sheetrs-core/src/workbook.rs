@@ -371,6 +371,28 @@ impl Workbook {
         at
     }
 
+    /// Removes the sheet at index `sheet`, with the names scoped to it; the names scoped to the
+    /// sheets after it follow them. It does not refuse to remove the last sheet and does not write
+    /// `#REF!` in the formulas and names of the other sheets that read the one removed; the
+    /// operations of `sheetrs-ops` do not use it.
+    ///
+    /// # Errors
+    ///
+    /// [`EditError`] when there is no sheet at `sheet`.
+    pub fn remove_sheet(&mut self, sheet: usize) -> Result<(), EditError> {
+        if sheet >= self.sheets.len() {
+            return Err(EditError::NoSheet);
+        }
+        self.sheets.remove(sheet);
+        self.names.retain(|name| name.scope != Some(sheet));
+        for name in &mut self.names {
+            if let Some(scope) = name.scope.as_mut().filter(|scope| **scope > sheet) {
+                *scope -= 1;
+            }
+        }
+        Ok(())
+    }
+
     /// Moves the sheet at index `from` so that it ends at index `to`, or last when `to` is beyond
     /// the last; the sheets between move over by one and the names scoped to them follow.
     ///
@@ -509,22 +531,43 @@ impl Workbook {
             .drop_shared_groups()
     }
 
-    /// Gives the row at `row` of the sheet at index `sheet` the attributes `attributes`, as its
-    /// package writes them, whatever it had.
+    /// Gives the rows from `first` to `last` of the sheet at index `sheet` the attributes
+    /// `attrs`, whatever they had.
     ///
     /// # Errors
     ///
     /// [`EditError`] when the sheet is not there.
-    pub fn replace_row_attributes(
+    pub fn replace_row_attrs(
         &mut self,
         sheet: usize,
-        row: u32,
-        attributes: &str,
+        first: u32,
+        last: u32,
+        attrs: &crate::LineAttrs,
     ) -> Result<(), EditError> {
         self.sheets
             .get_mut(sheet)
             .ok_or(EditError::NoSheet)?
-            .replace_row_attributes(row, attributes);
+            .replace_row_attrs(first, last, attrs);
+        Ok(())
+    }
+
+    /// Gives the columns from `first` to `last` of the sheet at index `sheet` the attributes
+    /// `attrs`, whatever they had.
+    ///
+    /// # Errors
+    ///
+    /// [`EditError`] when the sheet is not there.
+    pub fn replace_column_attrs(
+        &mut self,
+        sheet: usize,
+        first: u32,
+        last: u32,
+        attrs: &crate::LineAttrs,
+    ) -> Result<(), EditError> {
+        self.sheets
+            .get_mut(sheet)
+            .ok_or(EditError::NoSheet)?
+            .replace_column_attrs(first, last, attrs);
         Ok(())
     }
 
@@ -747,8 +790,8 @@ impl Workbook {
     }
 
     /// A number that is the same for two workbooks that have the same sheets, cells, formulas,
-    /// names and date system, and that differs, but for a collision, when they do not. It is
-    /// not stable between versions.
+    /// row and column attributes, names and date system, and that differs, but for a collision,
+    /// when they do not. It is not stable between versions.
     #[must_use]
     pub fn fingerprint(&self) -> u64 {
         use std::hash::{Hash, Hasher};
@@ -777,6 +820,12 @@ impl Workbook {
                 (first, last).hash(&mut hasher);
             }
             sheet.dynamic_arrays().hash(&mut hasher);
+            for (first, last, attrs) in sheet.row_attrs() {
+                (0_u8, first, last, attrs).hash(&mut hasher);
+            }
+            for (first, last, attrs) in sheet.column_attrs() {
+                (1_u8, first, last, attrs).hash(&mut hasher);
+            }
         }
         for name in &self.names {
             (&name.name, name.scope, &name.expression, name.hidden).hash(&mut hasher);

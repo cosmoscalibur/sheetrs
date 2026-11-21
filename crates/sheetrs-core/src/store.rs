@@ -17,6 +17,7 @@ use rustc_hash::FxHashMap;
 use thiserror::Error;
 
 use crate::coord::{CellPos, MAX_COLS, MAX_ROWS};
+use crate::lines::LineAttrs;
 use crate::opaque::{Appearance, SheetOpaque, StyleRun, StyledCells};
 use crate::workbook::{Cell, ErrorKind, Formula, Value, Visibility, Workbook};
 
@@ -952,8 +953,12 @@ impl Sheet {
         copy
     }
 
-    pub(crate) fn replace_row_attributes(&mut self, row: u32, attributes: &str) {
-        self.appearance.replace_row(row, attributes);
+    pub(crate) fn replace_row_attrs(&mut self, first: u32, last: u32, attrs: &LineAttrs) {
+        self.appearance.replace_rows(first, last, attrs);
+    }
+
+    pub(crate) fn replace_column_attrs(&mut self, first: u32, last: u32, attrs: &LineAttrs) {
+        self.appearance.replace_columns(first, last, attrs);
     }
 
     pub(crate) fn opaque_mut(&mut self) -> Option<&mut crate::SheetOpaque> {
@@ -1235,10 +1240,21 @@ impl<'a> SheetBuilder<'a> {
         self.sheet.appearance.set_rich(pos, plain, formatted);
     }
 
-    /// Records the attributes that the row at `row` has in its package, as the package writes
-    /// them.
-    pub fn set_row_attributes(&mut self, row: u32, attributes: &str) {
-        self.sheet.appearance.set_row(row, attributes);
+    /// Records the attributes of the row at `row`, which it keeps if it has some.
+    pub fn set_row_attrs(&mut self, row: u32, attrs: &LineAttrs) {
+        self.sheet.appearance.set_row(row, attrs);
+    }
+
+    /// Records the attributes of the rows from `first` to `last`; a row that already has
+    /// attributes keeps them.
+    pub fn set_row_run(&mut self, first: u32, last: u32, attrs: &LineAttrs) {
+        self.sheet.appearance.set_rows(first, last, attrs);
+    }
+
+    /// Records the attributes of the columns from `first` to `last`; a column that already has
+    /// attributes keeps them.
+    pub fn set_column_attrs(&mut self, first: u32, last: u32, attrs: &LineAttrs) {
+        self.sheet.appearance.set_columns(first, last, attrs);
     }
 
     /// Records the style that the cell at `pos` has in its package, whether the cell holds a
@@ -1612,13 +1628,29 @@ impl<'a> SheetView<'a> {
     }
 
     /// The attributes of the rows that have any, as runs of consecutive rows: the first and
-    /// last row and the attribute text.
-    pub fn row_attributes(&self) -> impl Iterator<Item = (u32, u32, &'a str)> + use<'a> {
+    /// last row and the attributes.
+    pub fn row_attrs(&self) -> impl Iterator<Item = (u32, u32, &'a LineAttrs)> + use<'a> {
         let appearance = &self.sheet.appearance;
-        appearance
-            .rows
-            .iter()
-            .map(|(first, last, id)| (first, last, appearance.row_texts[id as usize].as_str()))
+        appearance.runs(&appearance.rows)
+    }
+
+    /// The attributes of the columns that have any, as runs of consecutive columns: the first
+    /// and last column and the attributes.
+    pub fn column_attrs(&self) -> impl Iterator<Item = (u32, u32, &'a LineAttrs)> + use<'a> {
+        let appearance = &self.sheet.appearance;
+        appearance.runs(&appearance.cols)
+    }
+
+    /// The attributes of the row at `row`, when it has any.
+    #[must_use]
+    pub fn row_attrs_at(&self, row: u32) -> Option<&'a LineAttrs> {
+        self.sheet.appearance.row_attrs(row)
+    }
+
+    /// The attributes of the column at `col`, when it has any.
+    #[must_use]
+    pub fn column_attrs_at(&self, col: u32) -> Option<&'a LineAttrs> {
+        self.sheet.appearance.column_attrs(col)
     }
 
     /// The first and last cell of the smallest rectangle that holds every cell that has a value

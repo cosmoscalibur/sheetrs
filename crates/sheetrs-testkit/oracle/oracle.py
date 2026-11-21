@@ -29,6 +29,8 @@ from com.sun.star.table.CellContentType import EMPTY, FORMULA, TEXT, VALUE
 
 CONNECT_TIMEOUT_SECONDS = 90
 RUN_TIMEOUT_SECONDS = 300
+# The rows and columns whose sizes a case reports, from the first one.
+SIZED_LINES = 256
 SHUTDOWN_TIMEOUT_SECONDS = 30
 LOG_TAIL_BYTES = 2000
 SAVE_FILTERS = {
@@ -271,6 +273,10 @@ def apply_op(desktop, document, dispatcher, op):
         document.calculate()
     elif kind == "recalculate_hard":
         document.calculateAll()
+    elif kind == "activate_sheet":
+        document.CurrentController.setActiveSheet(
+            document.Sheets.getByName(op["sheet"])
+        )
     elif kind in ("hide_sheet", "show_sheet"):
         document.Sheets.getByName(op["sheet"]).IsVisible = kind == "show_sheet"
     elif kind == "add_sheet":
@@ -325,6 +331,14 @@ def apply_op(desktop, document, dispatcher, op):
             start, count = column_span(sheet, op["columns"])
             for index in range(start, start + count):
                 sheet.Columns.getByIndex(index).IsVisible = kind == "show_columns"
+        elif kind == "set_row_height":
+            start, count = row_span(op["rows"])
+            for index in range(start, start + count):
+                sheet.Rows.getByIndex(index).Height = op["height"]
+        elif kind == "set_column_width":
+            start, count = column_span(sheet, op["columns"])
+            for index in range(start, start + count):
+                sheet.Columns.getByIndex(index).Width = op["width"]
         elif kind == "to_values":
             # The UI command converts the cached results, which in the UI are
             # always up to date.
@@ -347,7 +361,11 @@ def apply_op(desktop, document, dispatcher, op):
             controller = document.CurrentController
             controller.select(clipboard_range(sheet, op["range"]))
             dispatcher.executeDispatch(
-                controller.Frame, ".uno:Copy" if kind == "copy" else ".uno:Cut", "", 0, ()
+                controller.Frame,
+                ".uno:Copy" if kind == "copy" else ".uno:Cut",
+                "",
+                0,
+                (),
             )
         elif kind == "paste":
             controller = document.CurrentController
@@ -479,6 +497,30 @@ def hidden_columns(sheet):
     ]
 
 
+def active_sheet(document):
+    """The name of the sheet the document shows, or None when it has no view."""
+    controller = document.CurrentController
+    return None if controller is None else controller.ActiveSheet.Name
+
+
+def row_heights(sheet):
+    """The height, in hundredths of a millimeter, of each row of the used area of the sheet, up
+    to the first SIZED_LINES rows."""
+    cursor = sheet.createCursor()
+    cursor.gotoEndOfUsedArea(False)
+    last = min(cursor.RangeAddress.EndRow, SIZED_LINES - 1)
+    return [sheet.Rows.getByIndex(row).Height for row in range(last + 1)]
+
+
+def column_widths(sheet):
+    """The width, in hundredths of a millimeter, of each column of the used area of the sheet, up
+    to the first SIZED_LINES columns."""
+    cursor = sheet.createCursor()
+    cursor.gotoEndOfUsedArea(False)
+    last = min(cursor.RangeAddress.EndColumn, SIZED_LINES - 1)
+    return [sheet.Columns.getByIndex(column).Width for column in range(last + 1)]
+
+
 def column_letters(index):
     letters = ""
     index += 1
@@ -511,8 +553,10 @@ def backgrounds(document):
 
 
 def observe(document, name, reads, with_backgrounds):
-    return {
+    
+        return {
         "name": name,
+        "active_sheet": active_sheet(document),
         "reads": [read_range(document, read) for read in reads],
         "external_links": external_links(document),
         "basic_modules": basic_modules(document),
@@ -524,6 +568,8 @@ def observe(document, name, reads, with_backgrounds):
                 "visible": bool(sheet.IsVisible),
                 "hidden_rows": hidden_rows(sheet),
                 "hidden_columns": hidden_columns(sheet),
+                "row_heights": row_heights(sheet),
+                "column_widths": column_widths(sheet),
             }
             for sheet in (
                 document.Sheets.getByIndex(index)

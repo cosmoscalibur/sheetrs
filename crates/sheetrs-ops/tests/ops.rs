@@ -1,7 +1,8 @@
 //! The operations on a workbook built in memory.
 
 use sheetrs_core::{
-    Cell, CellPos, ErrorKind, Formula, FormulaRef, SharedMember, Value, ValueRef, Workbook,
+    Cell, CellPos, ErrorKind, Formula, FormulaRef, LineAttrs, SharedMember, Size, Value, ValueRef,
+    Workbook,
 };
 use sheetrs_ops::{Clipboard, Error, Operation, apply};
 
@@ -27,6 +28,16 @@ fn put(
     }
     builder.finish();
     Ok(())
+}
+
+/// The attributes of a row or column: hidden or not, with a height in points when it has one.
+fn line(hidden: bool, height: Option<f64>) -> LineAttrs {
+    LineAttrs {
+        hidden,
+        size: height.map(Size::Points),
+        custom: height.is_some(),
+        extra: String::new(),
+    }
 }
 
 fn cell(workbook: &Workbook, row: u32, col: u32) -> Option<Cell> {
@@ -1357,6 +1368,26 @@ fn calculate_refreshes_what_is_stale_and_calculate_all_refreshes_everything() ->
 }
 
 #[test]
+fn rows_out_of_the_sheet_are_refused_and_change_nothing_and_a_long_run_is_one_run() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
+    let hide = |runs| Operation::HideRows {
+        sheet: "S1".to_owned(),
+        runs,
+    };
+    apply(&mut workbook, &hide(vec![(2, 1)]))?;
+    assert!(matches!(
+        apply(&mut workbook, &hide(vec![(5, 1), (1_048_575, 2)])),
+        Err(Error::OutOfRange)
+    ));
+    apply(&mut workbook, &hide(vec![(0, 1_048_576)]))?;
+    let view = workbook.sheet("S1").ok_or("no sheet")?;
+    let runs: Vec<_> = view.row_attrs().map(|(a, b, _)| (a, b)).collect();
+    assert_eq!(runs, [(0, 1_048_575)]);
+    Ok(())
+}
+
+#[test]
 fn showing_rows_leaves_the_rows_that_were_not_hidden() -> TestResult {
     let mut workbook = Workbook::new();
     put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
@@ -1372,8 +1403,8 @@ fn showing_rows_leaves_the_rows_that_were_not_hidden() -> TestResult {
     apply(&mut workbook, &show)?;
     let view = workbook.sheet("S1").ok_or("no sheet")?;
     let hidden: Vec<u32> = view
-        .row_attributes()
-        .filter(|(_, _, text)| text.contains("hidden=\"1\""))
+        .row_attrs()
+        .filter(|(_, _, attrs)| attrs.hidden)
         .flat_map(|(first, last, _)| first..=last)
         .collect();
     assert_eq!(hidden, [0]);
@@ -1889,23 +1920,23 @@ fn the_rows_and_cells_after_an_insertion_keep_their_attributes_and_the_new_ones_
             },
         )?;
     }
-    builder.set_row_attributes(1, "ht=\"30\" customHeight=\"1\"");
-    builder.set_row_attributes(2, "hidden=\"1\"");
+    builder.set_row_attrs(1, &line(false, Some(30.0)));
+    builder.set_row_attrs(2, &line(true, None));
     builder.set_cell_style(CellPos { row: 1, col: 0 }, 5);
     builder.set_cell_style(CellPos { row: 2, col: 0 }, 6);
     builder.finish();
     apply(&mut workbook, &add_rows(2, 1))?;
     let view = workbook.sheet("S1").ok_or("no sheet")?;
     let rows: Vec<_> = view
-        .row_attributes()
-        .map(|(first, last, text)| (first, last, text.to_owned()))
+        .row_attrs()
+        .map(|(first, last, attrs)| (first, last, attrs.clone()))
         .collect();
     assert_eq!(
         rows,
         vec![
-            (1, 1, "ht=\"30\" customHeight=\"1\"".to_owned()),
-            (2, 2, "ht=\"30\" customHeight=\"1\" hidden=\"1\"".to_owned()),
-            (3, 3, "hidden=\"1\"".to_owned()),
+            (1, 1, line(false, Some(30.0))),
+            (2, 2, line(true, Some(30.0))),
+            (3, 3, line(true, None)),
         ]
     );
     let styles: Vec<_> = view
@@ -1942,19 +1973,16 @@ fn rows_inserted_at_the_first_row_have_nothing_above_to_take_and_the_others_move
             stale: false,
         },
     )?;
-    builder.set_row_attributes(0, "ht=\"30\" customHeight=\"1\"");
+    builder.set_row_attrs(0, &line(false, Some(30.0)));
     builder.set_cell_style(CellPos { row: 0, col: 0 }, 5);
     builder.finish();
     apply(&mut workbook, &add_rows(0, 2))?;
     let view = workbook.sheet("S1").ok_or("no sheet")?;
     let rows: Vec<_> = view
-        .row_attributes()
-        .map(|(first, last, text)| (first, last, text.to_owned()))
+        .row_attrs()
+        .map(|(first, last, attrs)| (first, last, attrs.clone()))
         .collect();
-    assert_eq!(
-        rows,
-        vec![(2, 2, "ht=\"30\" customHeight=\"1\"".to_owned())]
-    );
+    assert_eq!(rows, vec![(2, 2, line(false, Some(30.0)))]);
     let styles: Vec<_> = view
         .styled_cells()
         .map(|(pos, style)| (pos.row, style))
@@ -2027,7 +2055,8 @@ fn the_attributes_that_fall_off_the_sheet_are_dropped_and_do_not_stop_the_insert
             stale: false,
         },
     )?;
-    builder.set_row_attributes(1_048_575, "hidden=\"1\"");
+    builder.set_row_attrs(1_048_575, &line(true, None));
+    builder.set_column_attrs(16_383, 16_383, &line(true, Some(20.0)));
     builder.set_cell_style(
         CellPos {
             row: 1_048_575,
@@ -2046,7 +2075,8 @@ fn the_attributes_that_fall_off_the_sheet_are_dropped_and_do_not_stop_the_insert
     apply(&mut workbook, &add_rows(3, 1))?;
     apply(&mut workbook, &add_columns(1, 1))?;
     let view = workbook.sheet("S1").ok_or("no sheet")?;
-    assert_eq!(view.row_attributes().count(), 0);
+    assert_eq!(view.row_attrs().count(), 0);
+    assert_eq!(view.column_attrs().count(), 0);
     assert_eq!(view.styled_cells().count(), 0);
     Ok(())
 }
@@ -2072,7 +2102,8 @@ fn named(workbook: &mut Workbook, name: &str, scope: Option<usize>, expression: 
 fn a_sheet_is_copied_at_a_position_or_last_with_its_cells_formulas_and_rows() -> TestResult {
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("A");
-    builder.set_row_attributes(1, "hidden=\"1\" ht=\"30\"");
+    builder.set_row_attrs(1, &line(true, Some(30.0)));
+    builder.set_column_attrs(2, 3, &line(false, Some(12.0)));
     builder.set_cell_style(CellPos { row: 0, col: 0 }, 7);
     for (row, number) in [(0, 1.0), (1, 2.0)] {
         builder.set(
@@ -2111,10 +2142,10 @@ fn a_sheet_is_copied_at_a_position_or_last_with_its_cells_formulas_and_rows() ->
         "the formula keeps its text, so the reference by name is still to the original"
     );
     assert_eq!(copy.opaque(), None);
-    let rows: Vec<_> = copy.row_attributes().collect();
-    assert_eq!(rows.len(), 1);
-    assert_eq!((rows[0].0, rows[0].1), (1, 1));
-    assert!(rows[0].2.contains("hidden=\"1\""));
+    let rows: Vec<_> = copy.row_attrs().collect();
+    assert_eq!(rows, [(1, 1, &line(true, Some(30.0)))]);
+    let columns: Vec<_> = copy.column_attrs().collect();
+    assert_eq!(columns, [(2, 3, &line(false, Some(12.0)))]);
     assert_eq!(
         copy.styled_cells()
             .map(|(_, style)| style)
@@ -2287,18 +2318,33 @@ fn through_xlsx(workbook: &Workbook) -> Result<Workbook, Box<dyn std::error::Err
     Ok(sheetrs_xlsx::read(bytes)?)
 }
 
-/// The `<cols>` element that the part of the sheet `S1` has before its cells, empty when it has
-/// none.
-fn cols_of(workbook: &Workbook) -> String {
-    let head = workbook
+/// The workbook of `put`, as ODS writes it and reads it back.
+fn through_ods(workbook: &Workbook) -> Result<Workbook, Box<dyn std::error::Error>> {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    sheetrs_ods::write(workbook, &mut bytes)?;
+    bytes.set_position(0);
+    Ok(sheetrs_ods::read(bytes)?)
+}
+
+/// The attributes of the columns of the sheet `S1`: first, last, whether hidden and the width.
+fn cols_of(workbook: &Workbook) -> Vec<(u32, u32, bool, Option<f64>)> {
+    workbook
         .sheet("S1")
-        .and_then(|view| view.opaque())
-        .map(|opaque| String::from_utf8_lossy(&opaque.frame.head).into_owned())
-        .unwrap_or_default();
-    match (head.find("<cols>"), head.find("</cols>")) {
-        (Some(start), Some(end)) => head[start..end + "</cols>".len()].to_owned(),
-        _ => String::new(),
-    }
+        .map(|view| {
+            view.column_attrs()
+                .map(|(first, last, attrs)| {
+                    (
+                        first,
+                        last,
+                        attrs.hidden,
+                        attrs
+                            .size
+                            .map(|size| (size.in_characters() * 100.0).round() / 100.0),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn columns_of(runs: &[(u32, u32)], hide: bool) -> Operation {
@@ -2310,29 +2356,64 @@ fn columns_of(runs: &[(u32, u32)], hide: bool) -> Operation {
     }
 }
 
-fn framed_workbook() -> Result<Workbook, Box<dyn std::error::Error>> {
+fn memory() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = Workbook::new();
     put(&mut workbook, &[(0, 7, Value::Number(1.0), None, false)])?;
-    through_xlsx(&workbook)
+    Ok(workbook)
+}
+
+fn framed_workbook() -> Result<Workbook, Box<dyn std::error::Error>> {
+    through_xlsx(&memory()?)
+}
+
+/// A workbook with a width of 20 and a hidden state on four columns, written as each format.
+fn workbooks_with_columns() -> Result<Vec<Workbook>, Box<dyn std::error::Error>> {
+    let mut workbook = Workbook::new();
+    let mut builder = workbook.sheet_builder("S1");
+    builder.set(
+        CellPos { row: 0, col: 7 },
+        &Cell {
+            value: Value::Number(1.0),
+            formula: None,
+            stale: false,
+        },
+    )?;
+    builder.set_column_attrs(0, 3, &line(false, Some(110.0)));
+    builder.finish();
+    Ok(vec![
+        workbook.clone(),
+        through_xlsx(&workbook)?,
+        through_ods(&workbook)?,
+    ])
 }
 
 #[test]
-fn hidden_columns_are_written_to_the_cols_of_the_sheet_and_shown_again() -> TestResult {
+fn columns_are_hidden_and_shown_in_a_workbook_of_any_origin() -> TestResult {
+    for mut workbook in [memory()?, framed_workbook()?, through_ods(&memory()?)?] {
+        assert_eq!(cols_of(&workbook), []);
+        apply(&mut workbook, &columns_of(&[(1, 2), (5, 1)], true))?;
+        assert_eq!(cols_of(&workbook), [(1, 2, true, None), (5, 5, true, None)]);
+        apply(&mut workbook, &columns_of(&[(2, 1)], false))?;
+        assert_eq!(cols_of(&workbook), [(1, 1, true, None), (5, 5, true, None)]);
+    }
+    Ok(())
+}
+
+#[test]
+fn hidden_columns_are_written_and_read_again_by_both_formats() -> TestResult {
     let mut workbook = framed_workbook()?;
-    assert_eq!(cols_of(&workbook), "");
     apply(&mut workbook, &columns_of(&[(1, 2), (5, 1)], true))?;
-    assert_eq!(
-        cols_of(&workbook),
-        r#"<cols><col min="2" max="3" width="8.43" hidden="1"/><col min="6" max="6" width="8.43" hidden="1"/></cols>"#
-    );
-    // They stay in what the writer writes.
-    let written = through_xlsx(&workbook)?;
-    assert_eq!(cols_of(&written), cols_of(&workbook));
-    apply(&mut workbook, &columns_of(&[(2, 1)], false))?;
-    assert_eq!(
-        cols_of(&workbook),
-        r#"<cols><col min="2" max="2" width="8.43" hidden="1"/><col min="3" max="3" width="8.43"/><col min="6" max="6" width="8.43" hidden="1"/></cols>"#
-    );
+    for written in [through_xlsx(&workbook)?, through_ods(&workbook)?] {
+        assert_eq!(
+            written.sheet("S1").map(|view| view.column_attrs().count()),
+            Some(2)
+        );
+        let columns = cols_of(&written);
+        assert_eq!(
+            columns.iter().map(|c| (c.0, c.1, c.2)).collect::<Vec<_>>(),
+            [(1, 2, true), (5, 5, true)]
+        );
+    }
     Ok(())
 }
 
@@ -2340,7 +2421,7 @@ fn hidden_columns_are_written_to_the_cols_of_the_sheet_and_shown_again() -> Test
 fn showing_columns_that_are_not_hidden_changes_nothing() -> TestResult {
     let mut workbook = framed_workbook()?;
     apply(&mut workbook, &columns_of(&[(0, 10)], false))?;
-    assert_eq!(cols_of(&workbook), "");
+    assert_eq!(cols_of(&workbook), []);
     apply(&mut workbook, &columns_of(&[(1, 1)], true))?;
     let before = cols_of(&workbook);
     apply(&mut workbook, &columns_of(&[(0, 1), (2, 5)], false))?;
@@ -2365,48 +2446,32 @@ fn hidden_columns_move_and_grow_with_insertions_and_deletions() -> TestResult {
         count,
     };
     apply(&mut workbook, &add(2, 1))?;
-    assert_eq!(
-        cols_of(&workbook),
-        r#"<cols><col min="2" max="4" width="8.43" hidden="1"/></cols>"#
-    );
+    assert_eq!(cols_of(&workbook), [(1, 3, true, None)]);
+    apply(&mut workbook, &add(4, 1))?;
+    assert_eq!(cols_of(&workbook), [(1, 3, true, None)]);
     apply(&mut workbook, &delete(0, 1))?;
-    assert_eq!(
-        cols_of(&workbook),
-        r#"<cols><col min="1" max="3" width="8.43" hidden="1"/></cols>"#
-    );
+    assert_eq!(cols_of(&workbook), [(0, 2, true, None)]);
     apply(&mut workbook, &delete(0, 3))?;
-    assert_eq!(cols_of(&workbook), "");
+    assert_eq!(cols_of(&workbook), []);
     Ok(())
 }
 
 #[test]
-fn hiding_keeps_the_width_and_style_of_the_columns_and_the_default_width_of_the_sheet() -> TestResult
-{
-    let mut workbook = framed_workbook()?;
-    workbook.edit_sheet_opaque(0, |opaque| {
-        let head = String::from_utf8_lossy(&opaque.frame.head).into_owned();
-        opaque.frame.head = format!(
-            r#"{head}<sheetFormatPr defaultColWidth="11"/><cols><col min="1" max="4" width="20" customWidth="1" style="2"/></cols>"#
-        )
-        .into_bytes();
-    })?;
-    apply(&mut workbook, &columns_of(&[(2, 4)], true))?;
-    assert_eq!(
-        cols_of(&workbook),
-        concat!(
-            r#"<cols><col min="1" max="2" width="20" customWidth="1" style="2"/>"#,
-            r#"<col min="3" max="4" width="20" customWidth="1" style="2" hidden="1"/>"#,
-            r#"<col min="5" max="6" width="11" hidden="1"/></cols>"#
-        )
-    );
-    apply(&mut workbook, &columns_of(&[(2, 4)], false))?;
-    assert_eq!(
-        cols_of(&workbook),
-        concat!(
-            r#"<cols><col min="1" max="4" width="20" customWidth="1" style="2"/>"#,
-            r#"<col min="5" max="6" width="11"/></cols>"#
-        )
-    );
+fn hiding_keeps_the_width_of_the_columns_and_showing_joins_the_pieces_again() -> TestResult {
+    for mut workbook in workbooks_with_columns()? {
+        let width = Some(20.0);
+        apply(&mut workbook, &columns_of(&[(2, 4)], true))?;
+        assert_eq!(
+            cols_of(&workbook),
+            [
+                (0, 1, false, width),
+                (2, 3, true, width),
+                (4, 5, true, None)
+            ]
+        );
+        apply(&mut workbook, &columns_of(&[(2, 4)], false))?;
+        assert_eq!(cols_of(&workbook), [(0, 3, false, width)]);
+    }
     Ok(())
 }
 
@@ -2422,7 +2487,7 @@ fn columns_out_of_the_sheet_or_of_a_sheet_that_is_not_there_are_refused_and_chan
     ));
     assert_eq!(cols_of(&workbook), before);
     apply(&mut workbook, &columns_of(&[(16_383, 1)], true))?;
-    assert!(cols_of(&workbook).contains(r#"<col min="16384" max="16384""#));
+    assert!(cols_of(&workbook).contains(&(16_383, 16_383, true, None)));
     assert!(matches!(
         apply(
             &mut workbook,
@@ -2437,23 +2502,6 @@ fn columns_out_of_the_sheet_or_of_a_sheet_that_is_not_there_are_refused_and_chan
 }
 
 #[test]
-fn a_sheet_without_the_part_around_its_cells_cannot_hide_columns_but_shows_nothing() -> TestResult {
-    let mut workbook = Workbook::new();
-    put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
-    assert!(matches!(
-        apply(&mut workbook, &columns_of(&[(1, 1)], true)),
-        Err(sheetrs_ops::Error::ColumnsNotKept)
-    ));
-    apply(&mut workbook, &columns_of(&[(1, 1)], false))?;
-    assert_eq!(cols_of(&workbook), "");
-    assert_eq!(
-        cell(&workbook, 0, 0).ok_or("gone")?.value,
-        Value::Number(1.0)
-    );
-    Ok(())
-}
-
-#[test]
 fn hiding_columns_changes_no_cell_formula_or_calculation_mark_of_the_workbook() -> TestResult {
     let mut workbook = framed_workbook()?;
     let to_values = || Operation::ToValues {
@@ -2461,13 +2509,75 @@ fn hiding_columns_changes_no_cell_formula_or_calculation_mark_of_the_workbook() 
         first: CellPos { row: 0, col: 7 },
         last: CellPos { row: 0, col: 7 },
     };
-    let before = workbook.fingerprint();
+    let cells = |workbook: &Workbook| {
+        workbook
+            .sheet("S1")
+            .map(|view| {
+                view.cells()
+                    .map(|(pos, cell)| (pos, cell.to_cell()))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    };
+    let before = cells(&workbook);
     sheetrs_ops::execute(
         &mut workbook,
         &[columns_of(&[(0, 3)], true), to_values()],
         sheetrs_calc::Clock::Fixed(45_000.0),
     )?;
-    assert_eq!(workbook.fingerprint(), before);
+    assert_eq!(cells(&workbook), before);
+    Ok(())
+}
+
+#[test]
+fn a_width_that_goes_through_ods_and_back_drifts_in_the_fourth_decimal() -> TestResult {
+    let mut workbook = memory()?;
+    workbook.replace_column_attrs(
+        0,
+        1,
+        1,
+        &LineAttrs {
+            size: Some(Size::Characters(8.43)),
+            custom: true,
+            ..LineAttrs::default()
+        },
+    )?;
+    let back = through_xlsx(&through_ods(&workbook)?)?;
+    let width = back
+        .sheet("S1")
+        .and_then(|view| view.column_attrs_at(1))
+        .and_then(|attrs| attrs.size)
+        .ok_or("no width")?;
+    assert_eq!(format!("{:.4}", width.in_characters()), "8.4302");
+    Ok(())
+}
+
+#[test]
+fn hiding_rows_and_columns_changes_what_the_writer_of_ods_writes() -> TestResult {
+    let mut workbook = through_ods(&{
+        let mut book = Workbook::new();
+        put(&mut book, &[(0, 0, Value::Number(1.0), None, false)])?;
+        book
+    })?;
+    let pristine = workbook.fingerprint();
+    apply(&mut workbook, &columns_of(&[(1, 1)], true))?;
+    apply(
+        &mut workbook,
+        &Operation::HideRows {
+            sheet: "S1".to_owned(),
+            runs: vec![(2, 2)],
+        },
+    )?;
+    assert_ne!(workbook.fingerprint(), pristine);
+    let written = through_ods(&workbook)?;
+    assert_eq!(cols_of(&written), [(1, 1, true, None)]);
+    let rows: Vec<_> = written
+        .sheet("S1")
+        .ok_or("no sheet")?
+        .row_attrs()
+        .map(|(first, last, attrs)| (first, last, attrs.hidden))
+        .collect();
+    assert_eq!(rows, [(2, 3, true)]);
     Ok(())
 }
 

@@ -4,6 +4,7 @@
 //! in a shared string table and every sheet with its cells in row order. What the model does not
 //! hold (styles, number formats, macros, external links) is not written.
 
+mod added;
 mod number;
 mod text;
 
@@ -13,13 +14,14 @@ use std::fmt::Write as _;
 use std::io::{Seek, Write};
 
 use sheetrs_core::{
-    CellPos, CellView, DateSystem, ErrorKind, FormulaGrammar, FormulaRef, OpaquePackage,
+    CellPos, CellView, DateSystem, ErrorKind, FormulaGrammar, FormulaRef, LineAttrs, OpaquePackage,
     PackageFormat, SheetOpaque, SheetView, ValueRef, Visibility, Workbook,
 };
 use zip::CompressionMethod;
 use zip::write::{SimpleFileOptions, ZipWriter};
 
 use crate::Error;
+use crate::columns;
 use number::number_text;
 use text::push_text;
 
@@ -37,9 +39,10 @@ const FLUSH_BYTES: usize = 1 << 16;
 /// # Errors
 ///
 /// [`Error::Unsupported`] when the workbook has formulas that are not in the grammar of XLSX or a
-/// date system that XLSX has no flag for, when the date system differs from that of the package
-/// it was read from, or when a sheet has no part in that package; [`Error::Zip`] or
-/// [`Error::Io`] when the package cannot be written.
+/// date system that XLSX has no flag for, or when the date system differs from that of the
+/// package it was read from; [`Error::Zip`] or [`Error::Io`] when the package cannot be
+/// written. A sheet that has no part in the package, because it was added after the package
+/// was read, gets one.
 pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(), Error> {
     if matches!(workbook.date_system(), DateSystem::Custom { .. }) {
         return Err(Error::Unsupported(
@@ -54,18 +57,13 @@ pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(),
     let package = workbook
         .opaque()
         .filter(|package| package.format == PackageFormat::Xlsx);
-    if let Some(package) = package {
-        if package.date_system != workbook.date_system() {
-            return Err(Error::Unsupported(
-                "the date system differs from that of the package the workbook was read from"
-                    .to_owned(),
-            ));
-        }
-        if workbook.sheets().any(|sheet| sheet.opaque().is_none()) {
-            return Err(Error::Unsupported(
-                "a sheet has no part in the package the workbook was read from".to_owned(),
-            ));
-        }
+    if let Some(package) = package
+        && package.date_system != workbook.date_system()
+    {
+        return Err(Error::Unsupported(
+            "the date system differs from that of the package the workbook was read from"
+                .to_owned(),
+        ));
     }
     let mut archive = ZipWriter::new(destination);
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
@@ -73,30 +71,29 @@ pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(),
     let translator = Translator::new(workbook);
     if let Some(package) = package {
         // The content types come first, where readers look for them.
+        let layout = added::Layout::new(workbook, package);
         let mut parts: Vec<_> = package.parts.iter().collect();
         parts.sort_by_key(|part| part.name != "[Content_Types].xml");
-        for part in parts {
+        for part in parts.into_iter().filter(|part| layout.keeps(&part.name)) {
             archive.start_file(part.name.as_str(), options)?;
-            archive.write_all(&part.bytes)?;
+            archive.write_all(&layout.patch(part))?;
         }
         part(
             &mut archive,
             options,
             "xl/workbook.xml",
-            &framed_workbook(workbook, package, &translator),
+            &framed_workbook(workbook, package, &layout, &translator),
         )?;
-        for sheet in workbook.sheets() {
-            let Some(opaque) = sheet.opaque() else {
-                continue;
-            };
-            archive.start_file(opaque.part.as_str(), options)?;
+        let unframed = SheetOpaque::default();
+        for (sheet, slot) in workbook.sheets().zip(&layout.slots) {
+            archive.start_file(slot.part.as_str(), options)?;
             let inline = package.shared_strings.is_none();
             write_sheet(
                 &mut archive,
                 sheet,
                 &translator,
                 &mut strings,
-                Some((opaque, inline)),
+                Some((slot.opaque.unwrap_or(&unframed), inline)),
             )?;
         }
         if let Some(path) = &package.shared_strings {
@@ -144,11 +141,13 @@ pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(),
 fn framed_workbook(
     workbook: &Workbook,
     package: &OpaquePackage,
+    layout: &added::Layout<'_>,
     translator: &Translator,
 ) -> String {
-    let mut out = String::from_utf8_lossy(&package.frame.head).into_owned();
+    let head = String::from_utf8_lossy(&package.frame.head);
+    let mut out = added::renumbered_head(&head, workbook);
     out.push_str("<sheets>");
-    for sheet in workbook.sheets() {
+    for (sheet, slot) in workbook.sheets().zip(&layout.slots) {
         let state = match sheet.visibility() {
             Visibility::Visible => "",
             // `LibreOffice` has no sheet that cannot be shown again: it writes it as hidden.
@@ -157,9 +156,9 @@ fn framed_workbook(
         out.push_str(r#"<sheet name=""#);
         push_text(&mut out, sheet.name());
         let _ = write!(out, r#""{state}"#);
-        if let Some(opaque) = sheet.opaque().filter(|opaque| !opaque.entry.is_empty()) {
+        if !slot.entry.is_empty() {
             out.push(' ');
-            out.push_str(&opaque.entry);
+            out.push_str(&slot.entry);
         }
         out.push_str("/>");
     }
@@ -168,7 +167,7 @@ fn framed_workbook(
     out.push_str(&with_defined_names(
         &tail,
         workbook,
-        &package.defined_names,
+        &added::renumbered_names(&package.defined_names, workbook),
         translator,
     ));
     out
@@ -270,7 +269,7 @@ fn part<W: Write + Seek>(
     Ok(())
 }
 
-const STYLES: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="1"><font><sz val="10"/><name val="Arial"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs></styleSheet>"#;
+const STYLES: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs></styleSheet>"#;
 
 fn content_types(sheets: usize) -> String {
     let mut out = String::from(
@@ -536,11 +535,7 @@ fn write_sheet<W: Write>(
     let framed = framing.is_some();
     let mut cells = sheet.cells().peekable();
     let mut styled = sheet.styled_cells().peekable();
-    let mut attributes = RowAttributes::new(if framed {
-        sheet.row_attributes().collect()
-    } else {
-        Vec::new()
-    });
+    let mut attributes = RowAttributes::new(sheet.row_attrs().collect());
     loop {
         let styled_row = if framed {
             styled.peek().map(|(pos, _)| pos.row)
@@ -556,9 +551,8 @@ fn write_sheet<W: Write>(
             break;
         };
         let _ = write!(out, r#"<row r="{}""#, row + 1);
-        if let Some(text) = attributes.take(row) {
-            out.push(' ');
-            out.push_str(text);
+        if let Some(attrs) = attributes.take(row) {
+            write_row_attributes(&mut out, attrs, framed);
         }
         out.push('>');
         loop {
@@ -617,13 +611,13 @@ fn write_sheet<W: Write>(
 
 /// The attributes of the rows of a sheet as runs, handed out row by row.
 struct RowAttributes<'a> {
-    runs: Vec<(u32, u32, &'a str)>,
+    runs: Vec<(u32, u32, &'a LineAttrs)>,
     run: usize,
     next: Option<u32>,
 }
 
 impl<'a> RowAttributes<'a> {
-    fn new(runs: Vec<(u32, u32, &'a str)>) -> Self {
+    fn new(runs: Vec<(u32, u32, &'a LineAttrs)>) -> Self {
         let next = runs.first().map(|(first, _, _)| *first);
         Self { runs, run: 0, next }
     }
@@ -634,29 +628,53 @@ impl<'a> RowAttributes<'a> {
     }
 
     /// The attributes of `row`, which are handed out once.
-    fn take(&mut self, row: u32) -> Option<&'a str> {
+    fn take(&mut self, row: u32) -> Option<&'a LineAttrs> {
         if self.next != Some(row) {
             return None;
         }
-        let (_, last, text) = self.runs[self.run];
+        let (_, last, attrs) = self.runs[self.run];
         if row < last {
             self.next = Some(row + 1);
         } else {
             self.run += 1;
             self.next = self.runs.get(self.run).map(|(first, _, _)| *first);
         }
-        Some(text)
+        Some(attrs)
+    }
+}
+
+/// Writes the attributes of a row after its address; those the model does not interpret are
+/// written when `extra` is set.
+fn write_row_attributes(out: &mut String, attrs: &LineAttrs, extra: bool) {
+    if let Some(size) = attrs.size {
+        let _ = write!(out, r#" ht="{}""#, size.in_points());
+    }
+    if attrs.custom {
+        out.push_str(r#" customHeight="1""#);
+    }
+    if attrs.hidden {
+        out.push_str(r#" hidden="1""#);
+    }
+    if extra && !attrs.extra.is_empty() {
+        out.push(' ');
+        out.push_str(&attrs.extra);
     }
 }
 
 /// The part of the sheet before its cells.
 fn sheet_head(sheet: SheetView<'_>, framing: Framing<'_>) -> String {
     match framing {
-        Some((opaque, _)) if !opaque.frame.head.is_empty() => {
-            with_dimension(&String::from_utf8_lossy(&opaque.frame.head), sheet)
-        }
-        _ => format!(
-            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="{MAIN_NAMESPACE}">"#
+        Some((opaque, _)) if !opaque.frame.head.is_empty() => columns::put(
+            &with_dimension(&String::from_utf8_lossy(&opaque.frame.head), sheet),
+            sheet,
+            true,
+        ),
+        _ => columns::put(
+            &format!(
+                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="{MAIN_NAMESPACE}">"#
+            ),
+            sheet,
+            framing.is_some(),
         ),
     }
 }

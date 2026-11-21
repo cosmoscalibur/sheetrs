@@ -8,6 +8,7 @@
 //! fit the cell type. A formula whose cached result is missing is read with an empty value.
 
 mod capture;
+mod columns;
 mod error;
 mod lexical;
 mod names;
@@ -20,7 +21,9 @@ mod xml;
 
 use std::io::{BufReader, Read, Seek};
 
-use sheetrs_core::{OpaquePackage, OpaquePart, PackageFormat, SheetOpaque, Workbook};
+use sheetrs_core::{
+    Frame, OpaquePackage, OpaquePart, PackageFormat, SheetBuilder, SheetOpaque, Workbook,
+};
 use zip::ZipArchive;
 use zip::result::ZipError;
 
@@ -93,7 +96,7 @@ fn read_with_workers<R: Read + Seek>(source: R, workers: usize) -> Result<Workbo
     workbook.set_date_system(workbook_part.date_system);
     let mut sheet_parts = std::collections::HashSet::new();
     let mut prefixed = workbook_part.frame.prefixed;
-    for entry in workbook_part.sheets {
+    for (position, entry) in workbook_part.sheets.into_iter().enumerate() {
         let target = targets
             .get(&entry.relationship_id)
             .map(|found| &found.target)
@@ -122,12 +125,7 @@ fn read_with_workers<R: Read + Seek>(source: R, workers: usize) -> Result<Workbo
             let file = open(&mut archive, &part)?;
             parse_worksheet(file, &mut sheet, &context, &part, true)?
         };
-        prefixed |= frame.prefixed;
-        sheet.set_opaque(SheetOpaque {
-            frame,
-            part: part.clone(),
-            entry: entry.attributes,
-        });
+        prefixed |= carry(&mut sheet, frame, &part, entry.attributes, position)?;
         sheet_parts.insert(part);
         sheet.finish_loaded();
     }
@@ -169,9 +167,30 @@ fn read_with_workers<R: Read + Seek>(source: R, workers: usize) -> Result<Workbo
             defined_names: built_in_names,
             pristine: None,
             shared_strings: has_shared_strings.then(|| SHARED_STRINGS_PART.to_owned()),
+            sheet_parts: sheet_parts.into_iter().collect(),
         });
     }
     Ok(workbook)
+}
+
+/// Gives `sheet` what it carries from the part at `part`, whose columns the model reads; returns
+/// whether the part names its elements with a prefix.
+fn carry(
+    sheet: &mut SheetBuilder<'_>,
+    mut frame: Frame,
+    part: &str,
+    entry: String,
+    position: usize,
+) -> Result<bool, Error> {
+    let prefixed = frame.prefixed;
+    columns::take(&mut frame.head, sheet, part)?;
+    sheet.set_opaque(SheetOpaque {
+        frame,
+        part: part.to_owned(),
+        entry,
+        position,
+    });
+    Ok(prefixed)
 }
 
 /// The entries of the package that the model replaces when it writes: the workbook part, the

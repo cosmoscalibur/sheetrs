@@ -9,8 +9,8 @@ use std::fmt::Write as _;
 use std::io::{Cursor, Seek, Write};
 
 use sheetrs_core::{
-    CellPos, CellView, DateSystem, ErrorKind, FormulaGrammar, FormulaRef, NamedExpression,
-    PackageFormat, SheetView, ValueRef, Visibility, Workbook,
+    CellPos, CellView, DateSystem, ErrorKind, FormulaGrammar, FormulaRef, LineAttrs,
+    NamedExpression, PackageFormat, SheetView, ValueRef, Visibility, Workbook,
 };
 use zip::CompressionMethod;
 use zip::ZipArchive;
@@ -23,6 +23,103 @@ const MIME_TYPE: &str = "application/vnd.oasis.opendocument.spreadsheet";
 const FLUSH_BYTES: usize = 1 << 16;
 /// The name of the style that hides a table.
 const HIDDEN_STYLE: &str = "ta_hidden";
+
+/// The styles that give the rows and columns of a workbook their sizes, each once.
+#[derive(Default)]
+struct LineStyles {
+    /// The sizes of the row styles, in the order of their names.
+    rows: Vec<(u64, bool)>,
+    /// The sizes of the column styles, in the order of their names.
+    columns: Vec<(u64, bool)>,
+    /// The number of the style of each size, for rows and for columns.
+    numbers: HashMap<(Axis, (u64, bool)), usize>,
+}
+
+/// Whether a style is for rows or for columns.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Axis {
+    Rows,
+    Columns,
+}
+
+impl LineStyles {
+    fn new(workbook: &Workbook) -> Self {
+        let mut styles = Self::default();
+        for sheet in workbook.sheets() {
+            for (_, _, attrs) in sheet.row_attrs() {
+                styles.note(Axis::Rows, attrs);
+            }
+            for (_, _, attrs) in sheet.column_attrs() {
+                styles.note(Axis::Columns, attrs);
+            }
+        }
+        styles
+    }
+
+    fn key(attrs: &LineAttrs) -> Option<(u64, bool)> {
+        attrs
+            .size
+            .map(|size| (size.in_points().to_bits(), attrs.custom))
+    }
+
+    fn note(&mut self, axis: Axis, attrs: &LineAttrs) {
+        let Some(key) = Self::key(attrs) else { return };
+        let known = match axis {
+            Axis::Rows => &mut self.rows,
+            Axis::Columns => &mut self.columns,
+        };
+        if let std::collections::hash_map::Entry::Vacant(entry) = self.numbers.entry((axis, key)) {
+            known.push(key);
+            entry.insert(known.len());
+        }
+    }
+
+    /// The `style:style` elements of the sizes.
+    fn elements(&self) -> String {
+        let mut out = String::new();
+        for (index, (bits, custom)) in self.rows.iter().enumerate() {
+            let _ = write!(
+                out,
+                r#"<style:style style:name="ro{}" style:family="table-row"><style:table-row-properties style:row-height="{}" style:use-optimal-row-height="{}"/></style:style>"#,
+                index + 1,
+                centimeters(f64::from_bits(*bits)),
+                !custom
+            );
+        }
+        for (index, (bits, custom)) in self.columns.iter().enumerate() {
+            let _ = write!(
+                out,
+                r#"<style:style style:name="co{}" style:family="table-column"><style:table-column-properties style:column-width="{}" style:use-optimal-column-width="{}"/></style:style>"#,
+                index + 1,
+                centimeters(f64::from_bits(*bits)),
+                !custom
+            );
+        }
+        out
+    }
+
+    /// The attributes of a row or column element: its style, when it has a size, and whether it
+    /// is collapsed.
+    fn attributes(&self, attrs: &LineAttrs, axis: Axis) -> String {
+        let prefix = match axis {
+            Axis::Rows => "ro",
+            Axis::Columns => "co",
+        };
+        let mut out = String::new();
+        if let Some(number) = Self::key(attrs).and_then(|key| self.numbers.get(&(axis, key))) {
+            let _ = write!(out, r#" table:style-name="{prefix}{number}""#);
+        }
+        if attrs.hidden {
+            out.push_str(r#" table:visibility="collapse""#);
+        }
+        out
+    }
+}
+
+/// A length in points as ODS writes it, in centimeters.
+fn centimeters(points: f64) -> String {
+    format!("{:.4}cm", points * 2.54 / 72.0)
+}
 
 /// Writes the formulas of a workbook in the grammar of ODS, whichever grammar they are in.
 struct Translator {
@@ -174,6 +271,7 @@ fn manifest() -> String {
 
 fn write_content<W: Write>(destination: &mut W, workbook: &Workbook) -> Result<(), Error> {
     let translator = Translator::new(workbook);
+    let line_styles = LineStyles::new(workbook);
     let mut out = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?><office:document-content {NAMESPACES} office:version="1.3">"#
     );
@@ -182,6 +280,7 @@ fn write_content<W: Write>(destination: &mut W, workbook: &Workbook) -> Result<(
         out,
         r#"<style:style style:name="{HIDDEN_STYLE}" style:family="table"><style:table-properties table:display="false"/></style:style>"#
     );
+    out.push_str(&line_styles.elements());
     out.push_str("</office:automatic-styles><office:body><office:spreadsheet>");
     out.push_str(&calculation_settings(workbook.date_system()));
     for (index, sheet) in workbook.sheets().enumerate() {
@@ -192,7 +291,8 @@ fn write_content<W: Write>(destination: &mut W, workbook: &Workbook) -> Result<(
             let _ = write!(out, r#" table:style-name="{HIDDEN_STYLE}""#);
         }
         out.push('>');
-        write_rows(destination, &mut out, sheet, &translator)?;
+        write_columns(&mut out, sheet, &line_styles);
+        write_rows(destination, &mut out, sheet, &translator, &line_styles)?;
         out.push_str(&names(workbook.names(), Some(index), workbook, &translator));
         out.push_str("</table:table>");
     }
@@ -235,12 +335,77 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
     (year, month, day)
 }
 
+/// Writes the columns of `sheet` that have attributes, and the ones before them that have none.
+fn write_columns(out: &mut String, sheet: SheetView<'_>, styles: &LineStyles) {
+    let mut next = 0;
+    for (first, last, attrs) in sheet.column_attrs() {
+        if first > next {
+            push_repeated(out, "table-column", "columns", first - next, "");
+        }
+        let attributes = styles.attributes(attrs, Axis::Columns);
+        push_repeated(
+            out,
+            "table-column",
+            "columns",
+            last - first + 1,
+            &attributes,
+        );
+        next = last + 1;
+    }
+}
+
+/// Writes an empty element of a row or column that stands for `count` of them.
+fn push_repeated(out: &mut String, element: &str, plural: &str, count: u32, attributes: &str) {
+    let _ = write!(out, "<table:{element}{attributes}");
+    if count > 1 {
+        let _ = write!(out, r#" table:number-{plural}-repeated="{count}""#);
+    }
+    out.push_str("/>");
+}
+
+/// The rows of a sheet that have attributes, with where the writer is in the sheet.
+struct RowRuns<'a> {
+    runs: Vec<(u32, u32, &'a LineAttrs)>,
+    next: u32,
+}
+
+impl RowRuns<'_> {
+    /// The attributes of `row`.
+    fn at(&self, row: u32) -> Option<&LineAttrs> {
+        let index = self.runs.partition_point(|(_, last, _)| *last < row);
+        self.runs
+            .get(index)
+            .filter(|(first, _, _)| *first <= row)
+            .map(|(_, _, attrs)| *attrs)
+    }
+
+    /// Writes the empty rows from the next one up to `until`, which are plain where they have no
+    /// attributes and repeated where they share them.
+    fn empty_until(&mut self, out: &mut String, until: u32, styles: &LineStyles) {
+        while self.next < until {
+            let index = self.runs.partition_point(|(_, last, _)| *last < self.next);
+            let (end, attributes) = match self.runs.get(index) {
+                Some((first, last, attrs)) if *first <= self.next => {
+                    ((*last + 1).min(until), styles.attributes(attrs, Axis::Rows))
+                }
+                other => (
+                    other.map_or(until, |(first, _, _)| (*first).min(until)),
+                    String::new(),
+                ),
+            };
+            push_repeated(out, "table-row", "rows", end - self.next, &attributes);
+            self.next = end;
+        }
+    }
+}
+
 /// Writes the rows of `sheet`, flushing `out` to `destination` as it grows.
 fn write_rows<W: Write>(
     destination: &mut W,
     out: &mut String,
     sheet: SheetView<'_>,
     translator: &Translator,
+    styles: &LineStyles,
 ) -> Result<(), Error> {
     let members = sheet.array_members();
     let areas: HashMap<CellPos, (u32, u32)> = sheet
@@ -248,24 +413,24 @@ fn write_rows<W: Write>(
         .iter()
         .map(|(first, last)| (*first, (last.col - first.col + 1, last.row - first.row + 1)))
         .collect();
+    let mut rows = RowRuns {
+        runs: sheet.row_attrs().collect(),
+        next: 0,
+    };
     let mut open_row: Option<u32> = None;
-    let mut next_row = 0;
     let mut next_col = 0;
     for (pos, cell) in sheet.cells() {
         if open_row != Some(pos.row) {
             if open_row.is_some() {
                 out.push_str("</table:table-row>");
             }
-            if pos.row > next_row {
-                let _ = write!(
-                    out,
-                    r#"<table:table-row table:number-rows-repeated="{}"/>"#,
-                    pos.row - next_row
-                );
-            }
-            out.push_str("<table:table-row>");
+            rows.empty_until(out, pos.row, styles);
+            let attributes = rows
+                .at(pos.row)
+                .map_or_else(String::new, |attrs| styles.attributes(attrs, Axis::Rows));
+            let _ = write!(out, "<table:table-row{attributes}>");
             open_row = Some(pos.row);
-            next_row = pos.row + 1;
+            rows.next = pos.row + 1;
             next_col = 0;
         }
         if pos.col > next_col {
@@ -293,6 +458,10 @@ fn write_rows<W: Write>(
     }
     if open_row.is_some() {
         out.push_str("</table:table-row>");
+    }
+    if let Some((_, last, _)) = rows.runs.last() {
+        let until = *last + 1;
+        rows.empty_until(out, until, styles);
     }
     Ok(())
 }

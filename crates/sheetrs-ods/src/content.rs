@@ -4,8 +4,8 @@ use std::collections::{HashMap, HashSet};
 use std::io::BufRead;
 
 use sheetrs_core::{
-    CellPos, DateSystem, FormulaRef, MAX_COLS, MAX_ROWS, NamedExpression, SheetBuilder, ValueRef,
-    Visibility, Workbook,
+    CellPos, DateSystem, FormulaRef, LineAttrs, MAX_COLS, MAX_ROWS, NamedExpression, SheetBuilder,
+    Size, ValueRef, Visibility, Workbook,
 };
 use sheetrs_io::{DateRules, integer_prefix, iso_day};
 
@@ -43,6 +43,58 @@ struct Document {
     system: DateSystem,
     /// Whether each table style shows its sheet, as its first definition says.
     shown_styles: HashMap<String, bool>,
+    /// The size that each row style gives, as its first definition says.
+    row_styles: HashMap<String, Extent>,
+    /// The size that each column style gives, as its first definition says.
+    column_styles: HashMap<String, Extent>,
+}
+
+/// The size that a row or column style gives.
+#[derive(Clone, Copy)]
+struct Extent {
+    /// The height or width, in points.
+    points: Option<f64>,
+    /// Whether `LibreOffice` fits the size to the contents instead of keeping this one.
+    optimal: bool,
+}
+
+/// A length such as `0.452cm`, `5mm`, `12pt`, `0.2in`, `1pc` or `16px`, in points.
+fn length_points(text: &str) -> Option<f64> {
+    let text = text.trim();
+    let split = text.find(|c: char| c.is_ascii_alphabetic())?;
+    let number: f64 = text[..split].trim().parse().ok()?;
+    let factor = match &text[split..] {
+        "cm" => 72.0 / 2.54,
+        "mm" => 72.0 / 25.4,
+        "in" => 72.0,
+        "pt" => 1.0,
+        "pc" => 12.0,
+        "px" => 0.75,
+        _ => return None,
+    };
+    Some(number * factor).filter(|points| points.is_finite() && *points >= 0.0)
+}
+
+impl Extent {
+    fn of(size: Option<&str>, optimal: Option<&str>) -> Self {
+        Self {
+            points: size.and_then(length_points),
+            optimal: optimal == Some("true"),
+        }
+    }
+}
+
+/// The attributes of a row or column from its `table:visibility` and the style it names.
+fn line_attrs(visibility: Option<&str>, extent: Option<&Extent>) -> LineAttrs {
+    let size = extent
+        .filter(|extent| !extent.optimal)
+        .and_then(|extent| extent.points);
+    LineAttrs {
+        hidden: matches!(visibility, Some("collapse" | "filter")),
+        size: size.map(Size::Points),
+        custom: size.is_some(),
+        extra: String::new(),
+    }
 }
 
 /// The documents that formulas refer to, each once, in the order they were found.
@@ -132,8 +184,10 @@ pub(crate) fn parse<R: BufRead>(source: R, workbook: &mut Workbook) -> Result<()
     let mut document = Document {
         system: DateSystem::Date1900,
         shown_styles: HashMap::new(),
+        row_styles: HashMap::new(),
+        column_styles: HashMap::new(),
     };
-    let mut style: Option<String> = None;
+    let mut style: Option<(String, String)> = None;
     let mut links = Links::default();
     loop {
         match tokens.next()? {
@@ -146,16 +200,46 @@ pub(crate) fn parse<R: BufRead>(source: R, workbook: &mut Workbook) -> Result<()
             Token::Start(Tag::Style, attrs) => {
                 style = attrs
                     .name
-                    .filter(|_| attrs.family.as_deref() == Some("table"));
+                    .map(|name| (name, attrs.family.unwrap_or_default()));
             }
             Token::End(Tag::Style) => style = None,
             Token::Start(Tag::TableProperties, attrs)
             | Token::Empty(Tag::TableProperties, attrs) => {
-                if let Some(name) = &style {
+                if let Some((name, family)) = &style
+                    && family == "table"
+                {
                     document
                         .shown_styles
                         .entry(name.clone())
                         .or_insert(attrs.display.as_deref() != Some("false"));
+                }
+            }
+            Token::Start(Tag::RowProperties, attrs) | Token::Empty(Tag::RowProperties, attrs) => {
+                if let Some((name, family)) = &style
+                    && family == "table-row"
+                {
+                    document.row_styles.entry(name.clone()).or_insert_with(|| {
+                        Extent::of(
+                            attrs.row_height.as_deref(),
+                            attrs.optimal_row_height.as_deref(),
+                        )
+                    });
+                }
+            }
+            Token::Start(Tag::ColumnProperties, attrs)
+            | Token::Empty(Tag::ColumnProperties, attrs) => {
+                if let Some((name, family)) = &style
+                    && family == "table-column"
+                {
+                    document
+                        .column_styles
+                        .entry(name.clone())
+                        .or_insert_with(|| {
+                            Extent::of(
+                                attrs.column_width.as_deref(),
+                                attrs.optimal_column_width.as_deref(),
+                            )
+                        });
                 }
             }
             Token::Start(Tag::NullDate, attrs) | Token::Empty(Tag::NullDate, attrs) => {
@@ -269,17 +353,31 @@ fn parse_rows<R: BufRead>(
     names: &mut Vec<(String, String)>,
 ) -> Result<(), Error> {
     let mut next_row: u64 = 0;
+    let mut next_column: u64 = 0;
     let mut written: u64 = 0;
     loop {
         match tokens.next()? {
             Token::Start(Tag::Row, attrs) => {
                 let repeat = repeated(attrs.rows_repeated.as_deref());
+                record_rows(sheet, document, next_row, repeat, &attrs);
                 let cells = parse_row(tokens, document, links)?;
                 emit_row(sheet, next_row, repeat, &cells, &mut written)?;
                 next_row += repeat;
             }
-            Token::Empty(Tag::Row, attrs) => next_row += repeated(attrs.rows_repeated.as_deref()),
-            Token::Start(Tag::RowContainer, _) | Token::End(Tag::RowContainer) => {}
+            Token::Empty(Tag::Row, attrs) => {
+                let repeat = repeated(attrs.rows_repeated.as_deref());
+                record_rows(sheet, document, next_row, repeat, &attrs);
+                next_row += repeat;
+            }
+            Token::Start(Tag::Column, attrs) => {
+                next_column += record_columns(sheet, document, next_column, &attrs);
+                tokens.skip()?;
+            }
+            Token::Empty(Tag::Column, attrs) => {
+                next_column += record_columns(sheet, document, next_column, &attrs);
+            }
+            Token::Start(Tag::RowContainer | Tag::ColumnContainer, _)
+            | Token::End(Tag::RowContainer | Tag::ColumnContainer) => {}
             Token::Start(Tag::NamedExpressions, _) => names.extend(read_names(tokens)?),
             Token::Start(..) => tokens.skip()?,
             Token::End(Tag::Table) | Token::Eof => break,
@@ -287,6 +385,63 @@ fn parse_rows<R: BufRead>(
         }
     }
     Ok(())
+}
+
+/// Records the attributes of the `repeat` rows that start at `first`.
+fn record_rows(
+    sheet: &mut SheetBuilder<'_>,
+    document: &Document,
+    first: u64,
+    repeat: u64,
+    attrs: &Attrs,
+) {
+    let found = line_attrs(
+        attrs.visibility.as_deref(),
+        attrs
+            .style_name
+            .as_ref()
+            .and_then(|name| document.row_styles.get(name)),
+    );
+    if let Some(range) = clamp(first, repeat, MAX_ROWS)
+        && !found.is_default()
+    {
+        sheet.set_row_run(range.0, range.1, &found);
+    }
+}
+
+/// Records the attributes of the columns of a `table:table-column` that starts at `first`, and
+/// returns how many columns it stands for.
+fn record_columns(
+    sheet: &mut SheetBuilder<'_>,
+    document: &Document,
+    first: u64,
+    attrs: &Attrs,
+) -> u64 {
+    let repeat = repeated(attrs.columns_repeated.as_deref());
+    let found = line_attrs(
+        attrs.visibility.as_deref(),
+        attrs
+            .style_name
+            .as_ref()
+            .and_then(|name| document.column_styles.get(name)),
+    );
+    if let Some(range) = clamp(first, repeat, MAX_COLS)
+        && !found.is_default()
+    {
+        sheet.set_column_attrs(range.0, range.1, &found);
+    }
+    repeat
+}
+
+/// The first and last line of the `repeat` lines that start at `first`, cut at the `limit` lines
+/// of the sheet; `None` when none is inside it.
+fn clamp(first: u64, repeat: u64, limit: u32) -> Option<(u32, u32)> {
+    let last = first
+        .saturating_add(repeat)
+        .saturating_sub(1)
+        .min(u64::from(limit) - 1);
+    Some((u32::try_from(first).ok()?, u32::try_from(last).ok()?))
+        .filter(|(first, last)| first <= last)
 }
 
 /// The cells of the row just opened, each with the column it starts at.

@@ -409,8 +409,8 @@ fn hidden_in_model(workbook: &Workbook, sheet: &str) -> Vec<u32> {
         return Vec::new();
     };
     let mut rows = Vec::new();
-    for (first, last, text) in view.row_attributes() {
-        if text.contains("hidden=\"1\"") {
+    for (first, last, attrs) in view.row_attrs() {
+        if attrs.hidden {
             rows.extend(first..=last);
         }
     }
@@ -1607,28 +1607,15 @@ fn through_xlsx(workbook: &Workbook) -> Workbook {
 
 /// The columns of the sheet that the model hides, from zero.
 fn hidden_columns_in_model(workbook: &Workbook, sheet: &str) -> Vec<u32> {
-    let head = workbook
+    workbook
         .sheet(sheet)
-        .and_then(|view| view.opaque())
-        .map(|opaque| String::from_utf8_lossy(&opaque.frame.head).into_owned())
-        .unwrap_or_default();
-    let mut columns = Vec::new();
-    for element in head.split("<col ").skip(1) {
-        let tag = element.split('>').next().unwrap_or_default();
-        let value = |name: &str| {
-            tag.split(&format!("{name}=\""))
-                .nth(1)
-                .and_then(|rest| rest.split('"').next())
-        };
-        if !matches!(value("hidden"), Some("1" | "true")) {
-            continue;
-        }
-        let number = |name: &str| value(name).and_then(|text| text.parse::<u32>().ok());
-        if let (Some(min), Some(max)) = (number("min"), number("max")) {
-            columns.extend(min - 1..max);
-        }
-    }
-    columns
+        .map(|view| {
+            view.column_attrs()
+                .filter(|(_, _, attrs)| attrs.hidden)
+                .flat_map(|(first, last, _)| first..=last)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// A change of columns, by the letters the oracle takes.

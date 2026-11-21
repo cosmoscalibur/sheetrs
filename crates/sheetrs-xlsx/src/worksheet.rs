@@ -13,7 +13,9 @@ use sheetrs_core::{
 use crate::Error;
 use crate::capture::{Tee, without_start_tag};
 use crate::lexical;
-use crate::xml::{attribute, element_text, raw_attributes, skip_element, unescape_xstring};
+use crate::xml::{
+    ROW_NAMES, attribute, element_text, line_attributes, skip_element, unescape_xstring,
+};
 
 /// A `<c>` element while its children are read.
 struct PendingCell {
@@ -182,9 +184,9 @@ fn start_row(
     cursor.next_row = cursor.row.saturating_add(1);
     cursor.next_col = 0;
     if let Some(row) = u32::try_from(cursor.row).ok().filter(|row| *row < MAX_ROWS) {
-        let attributes = raw_attributes(element, &["r", "spans"], part)?;
-        if !attributes.is_empty() {
-            sheet.set_row_attributes(row, &attributes);
+        let attrs = line_attributes(element, &["r", "spans"], &ROW_NAMES, part)?;
+        if !attrs.is_default() {
+            sheet.set_row_attrs(row, &attrs);
         }
     }
     Ok(())

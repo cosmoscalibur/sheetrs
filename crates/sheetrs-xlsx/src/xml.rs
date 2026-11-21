@@ -7,6 +7,8 @@ use quick_xml::escape::resolve_xml_entity;
 use quick_xml::events::{BytesRef, BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
 
+use sheetrs_core::{LineAttrs, Size};
+
 use crate::Error;
 
 /// The value of the attribute whose local name is `local_name`, whatever its prefix.
@@ -55,6 +57,83 @@ pub(crate) fn raw_attributes(
         text.push('"');
     }
     Ok(text)
+}
+
+/// How an element of a row or a column spells the attributes that the model interprets.
+pub(crate) struct LineNames {
+    /// The attribute that holds the height of a row or the width of a column.
+    pub size: &'static str,
+    /// The attribute that says the size was set.
+    pub custom: &'static str,
+    /// Whether the size is a width in characters, and not a height in points.
+    pub characters: bool,
+}
+
+pub(crate) const ROW_NAMES: LineNames = LineNames {
+    size: "ht",
+    custom: "customHeight",
+    characters: false,
+};
+
+pub(crate) const COLUMN_NAMES: LineNames = LineNames {
+    size: "width",
+    custom: "customWidth",
+    characters: true,
+};
+
+fn is_set(value: &str) -> bool {
+    matches!(value.trim(), "1" | "true")
+}
+
+/// The attributes of a row or a column in `start`, except those whose local name is in `skip`:
+/// the interpreted ones as such, and the others as XML text in `extra`.
+pub(crate) fn line_attributes(
+    start: &BytesStart<'_>,
+    skip: &[&str],
+    names: &LineNames,
+    part: &str,
+) -> Result<LineAttrs, Error> {
+    let mut attributes = start.attributes();
+    attributes.with_checks(false);
+    let mut attrs = LineAttrs::default();
+    for attribute in attributes {
+        let attribute = attribute.map_err(|error| Error::malformed(part, error.to_string()))?;
+        let key = attribute.key.as_ref();
+        let local = attribute.key.local_name();
+        let local = local.as_ref();
+        if skip.contains(&local) {
+            continue;
+        }
+        let value = attribute
+            .normalized_value(XmlVersion::Implicit1_0)
+            .map_err(|source| Error::xml(part, source))?;
+        if local == "hidden" && key == local {
+            attrs.hidden = is_set(&value);
+        } else if local == names.custom && key == local {
+            attrs.custom = is_set(&value);
+        } else if let Some(size) = (local == names.size && key == local)
+            .then(|| value.trim().parse::<f64>().ok())
+            .flatten()
+            .filter(|size| size.is_finite() && *size >= 0.0)
+        {
+            attrs.size = Some(if names.characters {
+                Size::Characters(size)
+            } else {
+                Size::Points(size)
+            });
+        } else {
+            if !attrs.extra.is_empty() {
+                attrs.extra.push(' ');
+            }
+            attrs.extra.push_str(key);
+            attrs.extra.push_str("=\"");
+            attrs
+                .extra
+                .push_str(&attribute.value.replace('"', "&quot;"));
+            attrs.extra.push('"');
+        }
+    }
+    Ok(attrs)
 }
 
 /// Decodes the `_xHHHH_` escapes of the `ST_Xstring` type, such as `_x000D_` for a carriage

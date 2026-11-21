@@ -61,6 +61,7 @@ pub fn read<R: Read + Seek>(source: R) -> Result<Workbook, Error> {
                 fingerprint: workbook.fingerprint(),
             }),
             shared_strings: None,
+            sheet_parts: Vec::new(),
         });
     }
     Ok(workbook)

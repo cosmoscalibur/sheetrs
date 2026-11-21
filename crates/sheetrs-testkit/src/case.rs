@@ -14,7 +14,7 @@ pub struct Case {
 }
 
 /// A sheet of a case: its name and its cells by A1 address.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct SheetSpec {
     pub name: String,
     pub cells: BTreeMap<String, CellInput>,
@@ -33,7 +33,7 @@ pub enum CellInput {
 /// An operation applied to the workbook, in the order listed by the case.
 ///
 /// Rows (`"2"`, `"2:3"`) are one-based and columns (`"B"`, `"B:C"`) are letters.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Op {
     DeleteRows {
@@ -135,6 +135,22 @@ pub enum Op {
     ShowColumns {
         sheet: String,
         columns: String,
+    },
+    /// Gives rows a height, in hundredths of a millimeter, as the interface does.
+    SetRowHeight {
+        sheet: String,
+        rows: String,
+        height: i32,
+    },
+    /// Gives columns a width, in hundredths of a millimeter, as the interface does.
+    SetColumnWidth {
+        sheet: String,
+        columns: String,
+        width: i32,
+    },
+    /// Makes a sheet the one the workbook shows.
+    ActivateSheet {
+        sheet: String,
     },
     /// Adds an empty sheet at a position from zero.
     AddSheet {
@@ -304,7 +320,7 @@ pub enum Format {
 }
 
 /// A range whose cells are observed after the operations.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Read {
     pub sheet: String,
     pub range: String,
@@ -318,6 +334,9 @@ pub struct Observed {
     /// The sheets of the workbook after the operations, in order.
     #[serde(default)]
     pub sheets: Vec<SheetState>,
+    /// The name of the sheet the workbook shows.
+    #[serde(default)]
+    pub active_sheet: Option<String>,
     /// The documents the workbook refers to, sorted.
     #[serde(default)]
     pub external_links: Vec<String>,
@@ -370,6 +389,14 @@ pub struct SheetState {
     /// The columns of the used area that are hidden, from zero.
     #[serde(default)]
     pub hidden_columns: Vec<u32>,
+    /// The height of each row of the used area, in hundredths of a millimeter, for the first 256
+    /// rows.
+    #[serde(default)]
+    pub row_heights: Vec<i32>,
+    /// The width of each column of the used area, in hundredths of a millimeter, for the first 256
+    /// columns.
+    #[serde(default)]
+    pub column_widths: Vec<i32>,
 }
 
 /// The cells of one [`Read`], by row and then column.

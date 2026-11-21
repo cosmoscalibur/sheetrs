@@ -198,3 +198,49 @@ fn a_one_cell_matrix_that_caches_a_blocked_spill_is_dynamic() -> TestResult {
     assert_eq!(sheet.dynamic_arrays(), [at(0, 0)]);
     Ok(())
 }
+
+#[test]
+fn rows_and_columns_keep_their_visibility_and_the_sizes_that_were_set() -> TestResult {
+    let styles = concat!(
+        r#"<style:style style:name="co1" style:family="table-column"><style:table-column-properties style:column-width="2.5cm" style:use-optimal-column-width="false"/></style:style>"#,
+        r#"<style:style style:name="co2" style:family="table-column"><style:table-column-properties style:column-width="2.258cm" style:use-optimal-column-width="true"/></style:style>"#,
+        r#"<style:style style:name="ro1" style:family="table-row"><style:table-row-properties style:row-height="1cm" style:use-optimal-row-height="false"/></style:style>"#,
+        r#"<style:style style:name="ro2" style:family="table-row"><style:table-row-properties style:row-height="0.452cm" style:use-optimal-row-height="true"/></style:style>"#,
+    );
+    let tables = concat!(
+        r#"<table:table table:name="S1">"#,
+        r#"<table:table-columns><table:table-column table:style-name="co2" table:number-columns-repeated="2"/></table:table-columns>"#,
+        r#"<table:table-column table:style-name="co1" table:visibility="collapse"/>"#,
+        r#"<table:table-column table:style-name="co2" table:visibility="filter" table:number-columns-repeated="2"/>"#,
+        r#"<table:table-column table:visibility="visible" table:number-columns-repeated="1000"/>"#,
+        r#"<table:table-row table:style-name="ro2" table:number-rows-repeated="3"><table:table-cell office:value-type="float" office:value="1"/></table:table-row>"#,
+        r#"<table:table-row table:style-name="ro1" table:visibility="collapse" table:number-rows-repeated="2"/>"#,
+        r#"<table:table-row table:visibility="filter"><table:table-cell/></table:table-row>"#,
+        r#"</table:table>"#,
+    );
+    let workbook = read(package_with(&document(styles, tables), &[])?)?;
+    let sheet = workbook.sheet("S1").ok_or("no sheet")?;
+    let columns: Vec<_> = sheet
+        .column_attrs()
+        .map(|(first, last, attrs)| (first, last, attrs.hidden, attrs.size, attrs.custom))
+        .collect();
+    assert_eq!(
+        columns,
+        [
+            (
+                2,
+                2,
+                true,
+                Some(sheetrs_core::Size::Points(2.5 * 72.0 / 2.54)),
+                true
+            ),
+            (3, 4, true, None, false),
+        ]
+    );
+    let rows: Vec<_> = sheet
+        .row_attrs()
+        .map(|(first, last, attrs)| (first, last, attrs.hidden, attrs.size.is_some()))
+        .collect();
+    assert_eq!(rows, [(3, 4, true, true), (5, 5, true, false)]);
+    Ok(())
+}

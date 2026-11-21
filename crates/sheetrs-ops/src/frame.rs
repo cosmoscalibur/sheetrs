@@ -1,8 +1,7 @@
-//! The references that the XML around the cells of an XLSX sheet holds: the widths of the
-//! columns, the merged cells, the validations, the hyperlinks, the filters and the conditional
-//! formats. A deletion or an insertion moves them as it moves the cells.
+//! The references that the XML around the cells of an XLSX sheet holds: the merged cells, the
+//! validations, the hyperlinks, the filters and the conditional formats. A deletion or an
+//! insertion moves them as it moves the cells.
 
-use sheetrs_core::MAX_COLS;
 use sheetrs_formula::{Axis, Edit};
 
 /// A position in letters and digits, as `A1` or `$AB$12`, from zero.
@@ -161,13 +160,6 @@ pub(crate) fn adjust(text: &str, edit: Edit, rewrite: &dyn Fn(&str) -> String) -
             .split(|c: char| c.is_whitespace() || c == '>' || c == '/')
             .next()
             .unwrap_or("");
-        if name == "col" && edit.axis() == Axis::Columns {
-            if let Some(rewritten) = column_run(tag, edit) {
-                out.push_str(&rewritten);
-            }
-            at = tag_end;
-            continue;
-        }
         if let Some(attribute_name) = area_attribute(name)
             && let Some((_, _, value)) = attribute(tag, attribute_name)
         {
@@ -216,23 +208,6 @@ pub(crate) fn adjust(text: &str, edit: Edit, rewrite: &dyn Fn(&str) -> String) -
     }
     out.push_str(&text[at..]);
     recount(&out)
-}
-
-/// The element `<col>` after the deletion or insertion of columns; `None` when all its columns
-/// are deleted or pushed out of the sheet. A run that starts at or before the insertion point and
-/// reaches it grows: the new columns have the width and visibility of the column they displace.
-fn column_run(tag: &str, edit: Edit) -> Option<String> {
-    let (_, _, min) = attribute(tag, "min")?;
-    let (_, _, max) = attribute(tag, "max")?;
-    let (min, max): (u32, u32) = (min.parse().ok()?, max.parse().ok()?);
-    let (low, high) = (min.checked_sub(1)?, max.checked_sub(1)?);
-    let (low, high) = if edit.is_insertion() && low <= edit.first() && edit.first() <= high {
-        (low, high.saturating_add(edit.count()).min(MAX_COLS - 1))
-    } else {
-        edit.span(low, high)?
-    };
-    let moved = with_attribute(tag, "min", &(low + 1).to_string());
-    Some(with_attribute(&moved, "max", &(high + 1).to_string()))
 }
 
 fn xml_unescape(text: &str) -> String {
@@ -311,10 +286,9 @@ pub(crate) fn rewrite_element_text(element: &str, rewrite: &dyn Fn(&str) -> Stri
     )
 }
 
-/// The `count` of the lists whose elements were dropped; a `<cols>` left without columns is
-/// dropped too, as an empty one is not valid.
+/// The `count` of the lists whose elements were dropped.
 fn recount(text: &str) -> String {
-    let mut out = text.replace("<cols></cols>", "");
+    let mut out = text.to_owned();
     for (list, item) in [
         ("mergeCells", "mergeCell"),
         ("dataValidations", "dataValidation"),
@@ -359,21 +333,6 @@ mod tests {
             Edit::delete(0, Axis::Rows, first, count),
             &|formula| formula.to_owned(),
         )
-    }
-
-    #[test]
-    fn column_widths_move_with_the_columns() {
-        let text = r#"<cols><col min="1" max="1" width="5"/><col min="2" max="4" width="9"/><col min="6" max="6" width="7"/></cols>"#;
-        assert_eq!(
-            columns(text, 1, 2),
-            r#"<cols><col min="1" max="1" width="5"/><col min="2" max="2" width="9"/><col min="4" max="4" width="7"/></cols>"#
-        );
-    }
-
-    #[test]
-    fn the_cols_whose_columns_are_all_deleted_go() {
-        let text = r#"<sheetFormatPr/><cols><col min="2" max="3" width="9"/></cols><sheetData"#;
-        assert_eq!(columns(text, 1, 2), r"<sheetFormatPr/><sheetData");
     }
 
     #[test]
@@ -425,19 +384,6 @@ mod tests {
         assert_eq!(
             inserted(text, Axis::Columns, 5, 1),
             r#"<mergeCells count="2"><mergeCell ref="E10:G11"/><mergeCell ref="E14:G14"/></mergeCells>"#
-        );
-    }
-
-    #[test]
-    fn the_run_of_columns_at_the_insertion_point_grows() {
-        let text = r#"<cols><col min="1" max="1" width="5"/><col min="2" max="3" width="9"/><col min="5" max="5" width="7"/></cols>"#;
-        assert_eq!(
-            inserted(text, Axis::Columns, 1, 2),
-            r#"<cols><col min="1" max="1" width="5"/><col min="2" max="5" width="9"/><col min="7" max="7" width="7"/></cols>"#
-        );
-        assert_eq!(
-            inserted(text, Axis::Columns, 3, 1),
-            r#"<cols><col min="1" max="1" width="5"/><col min="2" max="3" width="9"/><col min="6" max="6" width="7"/></cols>"#
         );
     }
 

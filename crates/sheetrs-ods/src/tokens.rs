@@ -36,6 +36,15 @@ pub(crate) enum Tag {
     Link,
     Style,
     TableProperties,
+    /// The `style:table-row-properties` of a style.
+    RowProperties,
+    /// The `style:table-column-properties` of a style.
+    ColumnProperties,
+    /// A `table:table-column`.
+    Column,
+    /// A group of columns that adds nothing to them: `table-column-group`,
+    /// `table-header-columns` and `table-columns`.
+    ColumnContainer,
     NullDate,
     /// The list of the names of a document or of a table.
     NamedExpressions,
@@ -64,6 +73,16 @@ pub(crate) struct Attrs {
     pub name: Option<String>,
     pub style_name: Option<String>,
     pub display: Option<String>,
+    /// The `table:visibility` of a row or a column.
+    pub visibility: Option<String>,
+    /// The `style:row-height` of a row style.
+    pub row_height: Option<String>,
+    /// The `style:column-width` of a column style.
+    pub column_width: Option<String>,
+    /// The `style:use-optimal-row-height` of a row style.
+    pub optimal_row_height: Option<String>,
+    /// The `style:use-optimal-column-width` of a column style.
+    pub optimal_column_width: Option<String>,
     pub family: Option<String>,
     pub count: Option<String>,
     /// The `table:date-value` of a `table:null-date`.
@@ -219,6 +238,11 @@ fn attributes<R: BufRead>(
             (TABLE | STYLE, "name") => &mut attrs.name,
             (TABLE, "style-name") => &mut attrs.style_name,
             (TABLE, "display") => &mut attrs.display,
+            (TABLE, "visibility") => &mut attrs.visibility,
+            (STYLE, "row-height") => &mut attrs.row_height,
+            (STYLE, "column-width") => &mut attrs.column_width,
+            (STYLE, "use-optimal-row-height") => &mut attrs.optimal_row_height,
+            (STYLE, "use-optimal-column-width") => &mut attrs.optimal_column_width,
             (STYLE, "family") => &mut attrs.family,
             (TEXT, "c") => &mut attrs.count,
             _ => continue,
@@ -236,6 +260,10 @@ fn classify(resolved: &ResolveResult<'_>, local: &str) -> Tag {
         (TABLE, "table") => Tag::Table,
         (TABLE, "table-row") => Tag::Row,
         (TABLE, "table-row-group" | "table-header-rows" | "table-rows") => Tag::RowContainer,
+        (TABLE, "table-column") => Tag::Column,
+        (TABLE, "table-column-group" | "table-header-columns" | "table-columns") => {
+            Tag::ColumnContainer
+        }
         (TABLE, "table-cell") => Tag::Cell,
         (TABLE, "covered-table-cell") => Tag::CoveredCell,
         (TABLE, "null-date") => Tag::NullDate,
@@ -251,6 +279,8 @@ fn classify(resolved: &ResolveResult<'_>, local: &str) -> Tag {
         (TEXT, "a") => Tag::Link,
         (STYLE, "style") => Tag::Style,
         (STYLE, "table-properties") => Tag::TableProperties,
+        (STYLE, "table-row-properties") => Tag::RowProperties,
+        (STYLE, "table-column-properties") => Tag::ColumnProperties,
         _ => Tag::Other,
     }
 }

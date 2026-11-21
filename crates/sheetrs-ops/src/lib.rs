@@ -268,9 +268,6 @@ pub enum Error {
     /// one that pushes a cell out of the sheet, or a paste that does not fit the sheet from where
     /// it starts.
     OutOfRange,
-    /// The sheet has no part of the package to keep columns in, or that part cannot be read, so
-    /// its columns cannot be hidden.
-    ColumnsNotKept,
     /// A shared formula whose text cannot be read, so it cannot be written out.
     SharedFormula,
     /// A formula the operation replaces by its value has no calculated result.
@@ -303,9 +300,6 @@ impl std::fmt::Display for Error {
             Self::NoSuchName(name) => write!(formatter, "there is no name called {name:?}"),
             Self::ArrayFormula => formatter.write_str("the change cuts an array formula"),
             Self::OutOfRange => formatter.write_str("the span of lines is out of range"),
-            Self::ColumnsNotKept => {
-                formatter.write_str("the sheet has no readable part that keeps its columns")
-            }
             Self::SharedFormula => formatter.write_str("a shared formula cannot be read"),
             Self::NotCalculated => formatter.write_str("a formula has no calculated result"),
             Self::UnsupportedReference => {

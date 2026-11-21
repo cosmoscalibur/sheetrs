@@ -1,0 +1,907 @@
+//! The attributes of rows and columns and the sheets of a package, written by the model and read
+//! again by the oracle: the same files that the oracle opens give the states it has after the same
+//! operations.
+
+use std::collections::BTreeMap;
+use std::io::Cursor;
+
+use sheetrs_core::{Cell, CellPos, CellRef, LineAttrs, Size, Value, Workbook};
+use sheetrs_ops::{Operation, apply};
+use sheetrs_testkit::case::{Case, CellInput, Format, Observed, Op, SheetSpec};
+use sheetrs_testkit::oracle;
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+const DIR: &str = env!("CARGO_TARGET_TMPDIR");
+
+fn at(address: &str) -> Result<CellPos, Box<dyn std::error::Error>> {
+    let reference = CellRef::from_a1(address)?;
+    Ok(CellPos {
+        row: reference.row.index,
+        col: reference.col.index,
+    })
+}
+
+/// A sheet with a number in column A of ten rows and one in L1, so that its used area spans the
+/// rows and columns the cases touch.
+fn spec(name: &str) -> SheetSpec {
+    let mut cells: BTreeMap<String, CellInput> = (1..=10)
+        .map(|row| (format!("A{row}"), CellInput::Number(f64::from(row))))
+        .collect();
+    cells.insert("L1".to_owned(), CellInput::Number(1.0));
+    SheetSpec {
+        name: name.to_owned(),
+        cells,
+    }
+}
+
+/// The workbook of the model for sheets built as `spec` builds them.
+fn workbook_of(names: &[&str]) -> Result<Workbook, Box<dyn std::error::Error>> {
+    let mut workbook = Workbook::new();
+    for name in names {
+        let mut builder = workbook.sheet_builder((*name).to_owned());
+        for (address, content) in &spec(name).cells {
+            if let CellInput::Number(number) = content {
+                builder.set(
+                    at(address)?,
+                    &Cell {
+                        value: Value::Number(*number),
+                        formula: None,
+                        stale: false,
+                    },
+                )?;
+            }
+        }
+        builder.finish();
+    }
+    Ok(workbook)
+}
+
+/// Points for a size in hundredths of a millimeter.
+fn points(hundredths: i32) -> Size {
+    Size::Points(f64::from(hundredths) * 72.0 / 2540.0)
+}
+
+fn sized(size: i32) -> LineAttrs {
+    LineAttrs {
+        hidden: false,
+        size: Some(points(size)),
+        custom: true,
+        extra: String::new(),
+    }
+}
+
+/// A change to rows or columns, by the span the oracle takes: rows are numbers and columns are
+/// letters.
+#[derive(Clone, Copy)]
+enum Edit {
+    HideRows(&'static str),
+    ShowRows(&'static str),
+    AddRows(&'static str),
+    DeleteRows(&'static str),
+    HideColumns(&'static str),
+    ShowColumns(&'static str),
+    AddColumns(&'static str),
+    DeleteColumns(&'static str),
+}
+
+fn row_run(spec: &str) -> Result<(u32, u32), Box<dyn std::error::Error>> {
+    let (first, last) = spec.split_once(':').unwrap_or((spec, spec));
+    let (first, last): (u32, u32) = (first.parse()?, last.parse()?);
+    Ok((first - 1, last - first + 1))
+}
+
+fn column_run(spec: &str) -> Result<(u32, u32), Box<dyn std::error::Error>> {
+    let (first, last) = spec.split_once(':').unwrap_or((spec, spec));
+    let (first, last) = (at(&format!("{first}1"))?.col, at(&format!("{last}1"))?.col);
+    Ok((first, last - first + 1))
+}
+
+/// The operation of the oracle and the one of the model for `edit` on the sheet `S1`.
+fn both_sides(edit: Edit) -> Result<(Op, Operation), Box<dyn std::error::Error>> {
+    match edit {
+        Edit::HideRows(_) | Edit::ShowRows(_) | Edit::AddRows(_) | Edit::DeleteRows(_) => {
+            row_sides(edit)
+        }
+        _ => column_sides(edit),
+    }
+}
+
+fn row_sides(edit: Edit) -> Result<(Op, Operation), Box<dyn std::error::Error>> {
+    let sheet = "S1".to_owned();
+    Ok(match edit {
+        Edit::HideRows(span) | Edit::ShowRows(span) => {
+            let (first, count) = row_run(span)?;
+            let rows = span.to_owned();
+            let runs = vec![(first, count)];
+            if matches!(edit, Edit::HideRows(_)) {
+                (
+                    Op::HideRows {
+                        sheet: sheet.clone(),
+                        rows,
+                    },
+                    Operation::HideRows { sheet, runs },
+                )
+            } else {
+                (
+                    Op::ShowRows {
+                        sheet: sheet.clone(),
+                        rows,
+                    },
+                    Operation::ShowRows { sheet, runs },
+                )
+            }
+        }
+        Edit::AddRows(span) => {
+            let (first, count) = row_run(span)?;
+            (
+                Op::AddRows {
+                    sheet: sheet.clone(),
+                    rows: span.to_owned(),
+                },
+                Operation::AddRows {
+                    sheet,
+                    first,
+                    count,
+                },
+            )
+        }
+        Edit::DeleteRows(span) => {
+            let (first, count) = row_run(span)?;
+            (
+                Op::DeleteRows {
+                    sheet: sheet.clone(),
+                    rows: span.to_owned(),
+                },
+                Operation::DeleteRows {
+                    sheet,
+                    first,
+                    count,
+                },
+            )
+        }
+        _ => unreachable!("only the changes of rows are given"),
+    })
+}
+
+fn column_sides(edit: Edit) -> Result<(Op, Operation), Box<dyn std::error::Error>> {
+    let sheet = "S1".to_owned();
+    Ok(match edit {
+        Edit::HideColumns(span) | Edit::ShowColumns(span) => {
+            let (first, count) = column_run(span)?;
+            let columns = span.to_owned();
+            let runs = vec![(first, count)];
+            if matches!(edit, Edit::HideColumns(_)) {
+                (
+                    Op::HideColumns {
+                        sheet: sheet.clone(),
+                        columns,
+                    },
+                    Operation::HideColumns { sheet, runs },
+                )
+            } else {
+                (
+                    Op::ShowColumns {
+                        sheet: sheet.clone(),
+                        columns,
+                    },
+                    Operation::ShowColumns { sheet, runs },
+                )
+            }
+        }
+        Edit::AddColumns(span) => {
+            let (first, count) = column_run(span)?;
+            (
+                Op::AddColumns {
+                    sheet: sheet.clone(),
+                    columns: span.to_owned(),
+                },
+                Operation::AddColumns {
+                    sheet,
+                    first,
+                    count,
+                },
+            )
+        }
+        Edit::DeleteColumns(span) => {
+            let (first, count) = column_run(span)?;
+            (
+                Op::DeleteColumns {
+                    sheet: sheet.clone(),
+                    columns: span.to_owned(),
+                },
+                Operation::DeleteColumns {
+                    sheet,
+                    first,
+                    count,
+                },
+            )
+        }
+        _ => unreachable!("only the changes of columns are given"),
+    })
+}
+
+/// The heights and widths that every case starts with, in hundredths of a millimeter: rows 3
+/// (index 2), 5 and 6, and columns C, E and F.
+const ROW_HEIGHTS: [(&str, u32, u32, i32); 2] = [("3", 2, 1, 1_000), ("5:6", 4, 2, 800)];
+const COLUMN_WIDTHS: [(&str, u32, u32, i32); 2] = [("C", 2, 1, 3_000), ("E:F", 4, 2, 4_500)];
+
+/// The ops of the oracle that give the starting sizes.
+fn starting_ops() -> Vec<Op> {
+    let sheet = || "S1".to_owned();
+    let mut ops = Vec::new();
+    for (rows, _, _, height) in ROW_HEIGHTS {
+        ops.push(Op::SetRowHeight {
+            sheet: sheet(),
+            rows: rows.to_owned(),
+            height,
+        });
+    }
+    for (columns, _, _, width) in COLUMN_WIDTHS {
+        ops.push(Op::SetColumnWidth {
+            sheet: sheet(),
+            columns: columns.to_owned(),
+            width,
+        });
+    }
+    ops
+}
+
+/// The workbook of the model with the starting sizes.
+fn starting_workbook() -> Result<Workbook, Box<dyn std::error::Error>> {
+    let mut workbook = workbook_of(&["S1"])?;
+    for (_, first, count, height) in ROW_HEIGHTS {
+        for row in first..first + count {
+            workbook.replace_row_attrs(0, row, row, &sized(height))?;
+        }
+    }
+    for (_, first, count, width) in COLUMN_WIDTHS {
+        workbook.replace_column_attrs(0, first, first + count - 1, &sized(width))?;
+    }
+    Ok(workbook)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Start {
+    /// The workbook as it was built.
+    Memory,
+    /// The workbook after its ODS package was written and read.
+    Ods,
+    /// The workbook after its XLSX package was written and read.
+    Xlsx,
+}
+
+fn write_bytes(workbook: &Workbook, format: Format) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let mut bytes = Cursor::new(Vec::new());
+    match format {
+        Format::Ods => sheetrs_ods::write(workbook, &mut bytes)?,
+        _ => sheetrs_xlsx::write(workbook, &mut bytes)?,
+    }
+    Ok(bytes.into_inner())
+}
+
+fn read_bytes(bytes: Vec<u8>, format: Format) -> Result<Workbook, Box<dyn std::error::Error>> {
+    Ok(match format {
+        Format::Ods => sheetrs_ods::read(Cursor::new(bytes))?,
+        _ => sheetrs_xlsx::read(Cursor::new(bytes))?,
+    })
+}
+
+fn extension(format: Format) -> &'static str {
+    match format {
+        Format::Ods => "ods",
+        _ => "xlsx",
+    }
+}
+
+/// A case that opens the file at `path`, whose sheets are then observed.
+fn open_case(name: &str, path: &str) -> Case {
+    Case {
+        name: name.to_owned(),
+        sheets: vec![spec("Dummy")],
+        ops: vec![Op::Open {
+            path: path.to_owned(),
+            filter: None,
+        }],
+        reads: vec![],
+    }
+}
+
+/// The indices of the rows and columns of the sheet `S1` that have a size of their own in the
+/// model.
+fn sized_lines(workbook: &Workbook) -> (Vec<u32>, Vec<u32>) {
+    let Some(view) = workbook.sheet("S1") else {
+        return (Vec::new(), Vec::new());
+    };
+    let lines = |runs: &mut dyn Iterator<Item = (u32, u32, &LineAttrs)>| {
+        runs.filter(|(_, _, attrs)| attrs.size.is_some())
+            .flat_map(|(first, last, _)| first..=last)
+            .collect()
+    };
+    (
+        lines(&mut view.row_attrs()),
+        lines(&mut view.column_attrs()),
+    )
+}
+
+/// A file that the model wrote after the changes of a scenario, and what it was written from.
+struct Opened {
+    number: usize,
+    start: Start,
+    format: Format,
+    /// The rows and columns that have a size of their own in the model.
+    sized: (Vec<u32>, Vec<u32>),
+}
+
+fn scenarios() -> Vec<Vec<Edit>> {
+    use Edit::{
+        AddColumns, AddRows, DeleteColumns, DeleteRows, HideColumns, HideRows, ShowColumns,
+        ShowRows,
+    };
+    vec![
+        vec![HideRows("2:3"), HideColumns("B:C")],
+        vec![
+            HideRows("3"),
+            ShowRows("3"),
+            HideColumns("C"),
+            ShowColumns("C"),
+        ],
+        vec![HideRows("2:3"), AddRows("3"), AddRows("1")],
+        vec![HideColumns("B:C"), AddColumns("C"), AddColumns("A")],
+        vec![AddRows("3:4"), AddColumns("D:E")],
+        vec![HideRows("4:6"), DeleteRows("3"), DeleteRows("1:2")],
+        vec![HideColumns("D:F"), DeleteColumns("C"), DeleteColumns("A")],
+        vec![DeleteRows("5:6"), DeleteColumns("E")],
+        vec![
+            HideRows("1"),
+            HideColumns("A"),
+            AddRows("1"),
+            AddColumns("A"),
+        ],
+        vec![
+            HideRows("10"),
+            HideColumns("L"),
+            ShowRows("9:11"),
+            ShowColumns("K:M"),
+        ],
+        // Rows below a row that has a height, and columns right of one that has a width.
+        vec![
+            AddRows("4"),
+            AddRows("7:8"),
+            AddColumns("D"),
+            AddColumns("G"),
+        ],
+        vec![HideRows("3"), AddRows("3"), HideRows("5:6"), AddRows("6")],
+    ]
+}
+
+fn label(edits: &[Edit]) -> String {
+    edits
+        .iter()
+        .map(|edit| match edit {
+            Edit::HideRows(s) => format!("hide rows {s}"),
+            Edit::ShowRows(s) => format!("show rows {s}"),
+            Edit::AddRows(s) => format!("add rows {s}"),
+            Edit::DeleteRows(s) => format!("delete rows {s}"),
+            Edit::HideColumns(s) => format!("hide columns {s}"),
+            Edit::ShowColumns(s) => format!("show columns {s}"),
+            Edit::AddColumns(s) => format!("add columns {s}"),
+            Edit::DeleteColumns(s) => format!("delete columns {s}"),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Compares the sheet `S1` of `reopened` with that of `expected`; the sizes only where `sized`
+/// says the model has one.
+fn state_differences(
+    expected: &Observed,
+    reopened: &Observed,
+    sized: &(Vec<u32>, Vec<u32>),
+) -> Vec<String> {
+    let (Some(want), Some(got)) = (expected.sheets.first(), reopened.sheets.first()) else {
+        return vec!["a sheet is missing".to_owned()];
+    };
+    let mut found = Vec::new();
+    if want.hidden_rows != got.hidden_rows {
+        found.push(format!(
+            "hidden rows: oracle {:?}, reopened {:?}",
+            want.hidden_rows, got.hidden_rows
+        ));
+    }
+    if want.hidden_columns != got.hidden_columns {
+        found.push(format!(
+            "hidden columns: oracle {:?}, reopened {:?}",
+            want.hidden_columns, got.hidden_columns
+        ));
+    }
+    for (kind, indices, want, got) in [
+        ("row", &sized.0, &want.row_heights, &got.row_heights),
+        ("column", &sized.1, &want.column_widths, &got.column_widths),
+    ] {
+        for index in indices {
+            let index = *index as usize;
+            match (want.get(index), got.get(index)) {
+                (None, None) => {}
+                (Some(a), Some(b)) if a == b => {}
+                (a, b) => found.push(format!("{kind} {index}: oracle {a:?}, reopened {b:?}")),
+            }
+        }
+    }
+    found
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn hidden_rows_and_columns_and_their_sizes_written_after_the_operations_are_as_the_oracle_has_them()
+-> TestResult {
+    let scenarios = scenarios();
+    let mut cases: Vec<Case> = scenarios
+        .iter()
+        .map(|edits| {
+            let mut ops = starting_ops();
+            for edit in edits {
+                ops.push(both_sides(*edit)?.0);
+            }
+            Ok(Case {
+                name: "reference".to_owned(),
+                sheets: vec![spec("S1")],
+                ops,
+                reads: vec![],
+            })
+        })
+        .collect::<Result<_, Box<dyn std::error::Error>>>()?;
+    let mut opened: Vec<Opened> = Vec::new();
+    for (number, edits) in scenarios.iter().enumerate() {
+        for start in [Start::Memory, Start::Ods, Start::Xlsx] {
+            let mut workbook = starting_workbook()?;
+            match start {
+                Start::Memory => {}
+                Start::Ods => {
+                    workbook = read_bytes(write_bytes(&workbook, Format::Ods)?, Format::Ods)?;
+                }
+                Start::Xlsx => {
+                    workbook = read_bytes(write_bytes(&workbook, Format::Xlsx)?, Format::Xlsx)?;
+                }
+            }
+            for edit in edits {
+                apply(&mut workbook, &both_sides(*edit)?.1)?;
+            }
+            let (rows, columns) = sized_lines(&workbook);
+            for format in [Format::Ods, Format::Xlsx] {
+                let path = format!("{DIR}/lines_{number}_{start:?}.{}", extension(format));
+                std::fs::write(&path, write_bytes(&workbook, format)?)?;
+                cases.push(open_case("reopened", &path));
+                opened.push(Opened {
+                    number,
+                    start,
+                    format,
+                    sized: (rows.clone(), columns.clone()),
+                });
+            }
+        }
+    }
+    let observed = oracle::run(&cases)?.into_observed()?;
+    let (references, reopened) = observed.split_at(scenarios.len());
+    let mut found = Vec::new();
+    for (opened, observed) in opened.iter().zip(reopened) {
+        for difference in state_differences(&references[opened.number], observed, &opened.sized) {
+            found.push(format!(
+                "[{}] from {:?} as {}: {difference}",
+                label(&scenarios[opened.number]),
+                opened.start,
+                extension(opened.format)
+            ));
+        }
+    }
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+/// The sheets of a package of three sheets, `B` being the one that the workbook shows.
+fn package_of_three() -> Case {
+    Case {
+        name: "package".to_owned(),
+        sheets: vec![spec("A"), spec("B"), spec("C")],
+        ops: vec![
+            Op::ActivateSheet {
+                sheet: "B".to_owned(),
+            },
+            Op::SaveAs {
+                format: Format::Xlsx,
+                path: format!("{DIR}/package_of_three.xlsx"),
+                filter_options: None,
+            },
+        ],
+        reads: vec![],
+    }
+}
+
+/// Changes to the sheets of the package, as the oracle and the model make them.
+fn package_steps() -> Vec<(Vec<Op>, Vec<Operation>)> {
+    vec![
+        (
+            vec![Op::MoveSheet {
+                sheet: "C".to_owned(),
+                position: 0,
+            }],
+            vec![Operation::MoveSheet {
+                sheet: "C".to_owned(),
+                position: 0,
+            }],
+        ),
+        (
+            vec![Op::AddSheet {
+                name: "N".to_owned(),
+                position: 1,
+            }],
+            vec![Operation::AddSheet {
+                name: "N".to_owned(),
+                position: 1,
+            }],
+        ),
+        (
+            vec![
+                Op::HideRows {
+                    sheet: "A".to_owned(),
+                    rows: "2:3".to_owned(),
+                },
+                Op::DuplicateSheet {
+                    sheet: "A".to_owned(),
+                    name: Some("D".to_owned()),
+                    position: 3,
+                },
+            ],
+            vec![
+                Operation::HideRows {
+                    sheet: "A".to_owned(),
+                    runs: vec![(1, 2)],
+                },
+                Operation::DuplicateSheet {
+                    sheet: "A".to_owned(),
+                    name: Some("D".to_owned()),
+                    position: 3,
+                },
+            ],
+        ),
+        (
+            vec![
+                Op::AddSheet {
+                    name: "N".to_owned(),
+                    position: 0,
+                },
+                Op::MoveSheet {
+                    sheet: "B".to_owned(),
+                    position: 9,
+                },
+            ],
+            vec![
+                Operation::AddSheet {
+                    name: "N".to_owned(),
+                    position: 0,
+                },
+                Operation::MoveSheet {
+                    sheet: "B".to_owned(),
+                    position: 9,
+                },
+            ],
+        ),
+    ]
+}
+
+/// The name, visibility and hidden rows of each sheet.
+fn sheet_states(observed: &Observed) -> Vec<(String, bool, Vec<u32>)> {
+    observed
+        .sheets
+        .iter()
+        .map(|state| (state.name.clone(), state.visible, state.hidden_rows.clone()))
+        .collect()
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_package_with_sheets_added_copied_and_moved_opens_as_the_oracle_has_it() -> TestResult {
+    let steps = package_steps();
+    // The input package is written by the first case, and the others start from the same sheets.
+    oracle::run(&[package_of_three()])?.into_observed()?;
+    let references: Vec<Case> = steps
+        .iter()
+        .map(|(ops, _)| {
+            let mut all = vec![Op::ActivateSheet {
+                sheet: "B".to_owned(),
+            }];
+            all.extend(ops.iter().cloned());
+            Case {
+                name: "reference".to_owned(),
+                sheets: vec![spec("A"), spec("B"), spec("C")],
+                ops: all,
+                reads: vec![],
+            }
+        })
+        .collect();
+    let references = oracle::run(&references)?.into_observed()?;
+    let bytes = std::fs::read(format!("{DIR}/package_of_three.xlsx"))?;
+    let mut opens = Vec::new();
+    for (number, (_, operations)) in steps.iter().enumerate() {
+        let mut workbook = sheetrs_xlsx::read(Cursor::new(bytes.clone()))?;
+        for operation in operations {
+            apply(&mut workbook, operation)?;
+        }
+        let path = format!("{DIR}/package_step_{number}.xlsx");
+        std::fs::write(&path, write_bytes(&workbook, Format::Xlsx)?)?;
+        opens.push(open_case("reopened", &path));
+    }
+    let reopened = oracle::run(&opens)?.into_observed()?;
+    let mut found = Vec::new();
+    for (number, (want, got)) in references.iter().zip(&reopened).enumerate() {
+        if sheet_states(want) != sheet_states(got) {
+            found.push(format!(
+                "step {number}: sheets: oracle {:?}, reopened {:?}",
+                sheet_states(want),
+                sheet_states(got)
+            ));
+        }
+        if want.active_sheet != got.active_sheet {
+            found.push(format!(
+                "step {number}: active sheet: oracle {:?}, reopened {:?}",
+                want.active_sheet, got.active_sheet
+            ));
+        }
+    }
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn the_files_the_oracle_saves_are_read_with_the_hidden_lines_and_the_sizes_it_has() -> TestResult {
+    let mut ops = starting_ops();
+    for edit in [
+        Edit::HideRows("2:3"),
+        Edit::HideRows("9"),
+        Edit::HideColumns("B"),
+        Edit::HideColumns("D:F"),
+    ] {
+        ops.push(both_sides(edit)?.0);
+    }
+    let paths = [Format::Ods, Format::Xlsx].map(|format| {
+        (
+            format,
+            format!("{DIR}/saved_by_the_oracle.{}", extension(format)),
+        )
+    });
+    for (format, path) in &paths {
+        ops.push(Op::SaveAs {
+            format: *format,
+            path: path.clone(),
+            filter_options: None,
+        });
+    }
+    let case = Case {
+        name: "saved".to_owned(),
+        sheets: vec![spec("S1")],
+        ops,
+        reads: vec![],
+    };
+    let observed = oracle::run(&[case])?.into_observed()?.remove(0);
+    let state = observed.sheets.first().ok_or("no sheet")?;
+    let mut found = Vec::new();
+    for (format, path) in &paths {
+        let workbook = read_bytes(std::fs::read(path)?, *format)?;
+        let view = workbook.sheet("S1").ok_or("no sheet")?;
+        let hidden = |runs: &mut dyn Iterator<Item = (u32, u32, &LineAttrs)>, last: usize| {
+            runs.filter(|(_, _, attrs)| attrs.hidden)
+                .flat_map(|(first, last, _)| first..=last)
+                .filter(|line| (*line as usize) < last)
+                .collect::<Vec<u32>>()
+        };
+        let rows = hidden(&mut view.row_attrs(), state.row_heights.len());
+        let columns = hidden(&mut view.column_attrs(), state.column_widths.len());
+        if rows != state.hidden_rows {
+            found.push(format!(
+                "{format:?}: hidden rows: oracle {:?}, read {rows:?}",
+                state.hidden_rows
+            ));
+        }
+        if columns != state.hidden_columns {
+            found.push(format!(
+                "{format:?}: hidden columns: oracle {:?}, read {columns:?}",
+                state.hidden_columns
+            ));
+        }
+        let (sized_rows, sized_columns) = sized_lines(&workbook);
+        // The width of an XLSX column is in digits of the default font of its package, which the
+        // oracle's own files give as another font than the one the conversion assumes, so only
+        // the widths of ODS are compared.
+        for (kind, lines, runs, want) in [
+            ("row", &sized_rows, &state.row_heights, true),
+            ("column", &sized_columns, &state.column_widths, false),
+        ] {
+            if !want && matches!(format, Format::Xlsx) {
+                continue;
+            }
+            for line in lines {
+                let size = if want {
+                    view.row_attrs_at(*line)
+                } else {
+                    view.column_attrs_at(*line)
+                }
+                .and_then(|attrs| attrs.size)
+                .map(|size| size.in_points() * 2540.0 / 72.0);
+                match (size, runs.get(*line as usize)) {
+                    (Some(a), Some(b)) if (a - f64::from(*b)).abs() < 0.5 => {}
+                    (a, b) => found.push(format!(
+                        "{format:?}: {kind} {line}: read {a:?}, oracle {b:?}"
+                    )),
+                }
+            }
+        }
+        // Every size that the oracle has set is one that was read.
+        let wanted = [2_u32, 4, 5];
+        if wanted.iter().any(|row| !sized_rows.contains(row)) {
+            found.push(format!("{format:?}: rows read with a size: {sized_rows:?}"));
+        }
+        if wanted.iter().any(|column| !sized_columns.contains(column)) {
+            found.push(format!(
+                "{format:?}: columns read with a size: {sized_columns:?}"
+            ));
+        }
+    }
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+/// A package of four sheets with `active` shown, a sheet added at `position` and then a sheet
+/// deleted.
+struct Removal {
+    active: &'static str,
+    add_at: Option<usize>,
+    delete: &'static str,
+}
+
+fn removals() -> [Removal; 8] {
+    [
+        Removal {
+            active: "B",
+            add_at: None,
+            delete: "A",
+        },
+        Removal {
+            active: "B",
+            add_at: None,
+            delete: "B",
+        },
+        Removal {
+            active: "B",
+            add_at: Some(0),
+            delete: "B",
+        },
+        Removal {
+            active: "A",
+            add_at: None,
+            delete: "A",
+        },
+        Removal {
+            active: "A",
+            add_at: Some(0),
+            delete: "A",
+        },
+        Removal {
+            active: "D",
+            add_at: None,
+            delete: "D",
+        },
+        Removal {
+            active: "D",
+            add_at: Some(0),
+            delete: "D",
+        },
+        Removal {
+            active: "D",
+            add_at: None,
+            delete: "B",
+        },
+    ]
+}
+
+fn four() -> Vec<SheetSpec> {
+    vec![spec("A"), spec("B"), spec("C"), spec("D")]
+}
+
+/// The cases that save the packages of the removals, one each.
+fn prepared_cases(removals: &[Removal]) -> Vec<Case> {
+    removals
+        .iter()
+        .enumerate()
+        .map(|(number, removal)| Case {
+            name: "prepared".to_owned(),
+            sheets: four(),
+            ops: vec![
+                Op::ActivateSheet {
+                    sheet: removal.active.to_owned(),
+                },
+                Op::SaveAs {
+                    format: Format::Xlsx,
+                    path: format!("{DIR}/removal_{number}.xlsx"),
+                    filter_options: None,
+                },
+            ],
+            reads: vec![],
+        })
+        .collect()
+}
+
+/// The cases that make each removal in the oracle.
+fn reference_cases(removals: &[Removal]) -> Vec<Case> {
+    removals
+        .iter()
+        .map(|removal| {
+            let mut ops = vec![Op::ActivateSheet {
+                sheet: removal.active.to_owned(),
+            }];
+            if let Some(position) = removal.add_at {
+                ops.push(Op::AddSheet {
+                    name: "N".to_owned(),
+                    position: u32::try_from(position).unwrap_or(0),
+                });
+            }
+            ops.push(Op::DeleteSheet {
+                sheet: removal.delete.to_owned(),
+            });
+            Case {
+                name: "reference".to_owned(),
+                sheets: four(),
+                ops,
+                reads: vec![],
+            }
+        })
+        .collect()
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn the_active_tab_after_sheets_are_added_and_deleted_is_the_one_the_oracle_shows() -> TestResult {
+    let removals = removals();
+    oracle::run(&prepared_cases(&removals))?.into_observed()?;
+    let references = oracle::run(&reference_cases(&removals))?.into_observed()?;
+    let mut opens = Vec::new();
+    for (number, removal) in removals.iter().enumerate() {
+        let bytes = std::fs::read(format!("{DIR}/removal_{number}.xlsx"))?;
+        let mut workbook = sheetrs_xlsx::read(Cursor::new(bytes))?;
+        if let Some(position) = removal.add_at {
+            apply(
+                &mut workbook,
+                &Operation::AddSheet {
+                    name: "N".to_owned(),
+                    position,
+                },
+            )?;
+        }
+        let index = workbook
+            .sheets()
+            .position(|view| view.name() == removal.delete)
+            .ok_or("no sheet")?;
+        workbook.remove_sheet(index)?;
+        let path = format!("{DIR}/removed_{number}.xlsx");
+        std::fs::write(&path, write_bytes(&workbook, Format::Xlsx)?)?;
+        opens.push(open_case("reopened", &path));
+    }
+    let reopened = oracle::run(&opens)?.into_observed()?;
+    let mut found = Vec::new();
+    for ((want, got), removal) in references.iter().zip(&reopened).zip(&removals) {
+        if want.active_sheet != got.active_sheet || sheet_states(want) != sheet_states(got) {
+            found.push(format!(
+                "active {}, add {:?}, delete {}: oracle {:?} {:?}, reopened {:?} {:?}",
+                removal.active,
+                removal.add_at,
+                removal.delete,
+                want.active_sheet,
+                sheet_states(want),
+                got.active_sheet,
+                sheet_states(got)
+            ));
+        }
+    }
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
