@@ -95,6 +95,16 @@ pub enum Op {
         sheet: String,
         rows: String,
     },
+    /// Hides columns, as the interface does; they are not deleted. `columns` is `B` or `B:D`.
+    HideColumns {
+        sheet: String,
+        columns: String,
+    },
+    /// Shows columns that were hidden.
+    ShowColumns {
+        sheet: String,
+        columns: String,
+    },
     /// Adds an empty sheet at a position from zero.
     AddSheet {
         name: String,
@@ -285,6 +295,9 @@ pub struct SheetState {
     /// The rows of the used area that are hidden, from zero.
     #[serde(default)]
     pub hidden_rows: Vec<u32>,
+    /// The columns of the used area that are hidden, from zero.
+    #[serde(default)]
+    pub hidden_columns: Vec<u32>,
 }
 
 /// The cells of one [`Read`], by row and then column.

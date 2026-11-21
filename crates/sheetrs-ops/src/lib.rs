@@ -4,6 +4,7 @@
 
 mod arrays;
 mod clear;
+mod columns;
 mod execute;
 mod find;
 mod frame;
@@ -75,6 +76,14 @@ pub enum Operation {
         /// The runs of rows hidden.
         runs: Vec<(u32, u32)>,
     },
+    /// Hides columns of the sheet called `sheet`, each run as its first column (from zero) and how
+    /// many follow; the columns stay.
+    HideColumns {
+        /// The name of the sheet.
+        sheet: String,
+        /// The runs of columns hidden.
+        runs: Vec<(u32, u32)>,
+    },
     /// Adds references to the selection; nothing in the workbook changes.
     Select {
         /// The references added.
@@ -131,6 +140,14 @@ pub enum Operation {
         /// The name of the sheet.
         sheet: String,
         /// The runs of rows shown.
+        runs: Vec<(u32, u32)>,
+    },
+    /// Shows columns of the sheet called `sheet` that [`Operation::HideColumns`] hid, each run as
+    /// its first column (from zero) and how many follow.
+    ShowColumns {
+        /// The name of the sheet.
+        sheet: String,
+        /// The runs of columns shown.
         runs: Vec<(u32, u32)>,
     },
     /// Adds an empty sheet at `position` (from zero), or last when it is beyond the last.
@@ -213,6 +230,9 @@ pub enum Error {
     /// A span of lines that does not fit the coordinates of a sheet, or an insertion of no lines
     /// or one that pushes a cell out of the sheet.
     OutOfRange,
+    /// The sheet has no part of the package to keep columns in, or that part cannot be read, so
+    /// its columns cannot be hidden.
+    ColumnsNotKept,
     /// A shared formula whose text cannot be read, so it cannot be written out.
     SharedFormula,
     /// A formula the operation replaces by its value has no calculated result.
@@ -242,6 +262,9 @@ impl std::fmt::Display for Error {
             Self::NoSuchName(name) => write!(formatter, "there is no name called {name:?}"),
             Self::ArrayFormula => formatter.write_str("the change cuts an array formula"),
             Self::OutOfRange => formatter.write_str("the span of lines is out of range"),
+            Self::ColumnsNotKept => {
+                formatter.write_str("the sheet has no readable part that keeps its columns")
+            }
             Self::SharedFormula => formatter.write_str("a shared formula cannot be read"),
             Self::NotCalculated => formatter.write_str("a formula has no calculated result"),
             Self::UnsupportedReference => {
@@ -353,6 +376,8 @@ pub fn apply_in(
         Operation::AddName { target, expression } => names::add_name(workbook, target, expression),
         Operation::DeleteName { target } => names::delete_name(workbook, target),
         Operation::HideRows { sheet, runs } => rows::hide_rows(workbook, sheet, runs),
+        Operation::HideColumns { sheet, runs } => columns::hide_columns(workbook, sheet, runs),
+        Operation::ShowColumns { sheet, runs } => columns::show_columns(workbook, sheet, runs),
         Operation::AddSheet { name, position } => sheets::add_sheet(workbook, name, *position),
         Operation::DuplicateSheet {
             sheet,

@@ -101,7 +101,7 @@ fn areas(text: &str, edit: Edit) -> Option<String> {
 }
 
 /// The value of the attribute `name` in the start tag `tag`.
-fn attribute<'a>(tag: &'a str, name: &str) -> Option<(usize, usize, &'a str)> {
+pub(crate) fn attribute<'a>(tag: &'a str, name: &str) -> Option<(usize, usize, &'a str)> {
     let needle = format!(" {name}=\"");
     let at = tag.find(&needle)? + needle.len();
     let end = at + tag[at..].find('"')?;
@@ -249,9 +249,10 @@ fn xml_escape(text: &str) -> String {
         .replace('>', "&gt;")
 }
 
-/// The `count` of the lists whose elements were dropped.
+/// The `count` of the lists whose elements were dropped; a `<cols>` left without columns is
+/// dropped too, as an empty one is not valid.
 fn recount(text: &str) -> String {
-    let mut out = text.to_owned();
+    let mut out = text.replace("<cols></cols>", "");
     for (list, item) in [
         ("mergeCells", "mergeCell"),
         ("dataValidations", "dataValidation"),
@@ -305,6 +306,12 @@ mod tests {
             columns(text, 1, 2),
             r#"<cols><col min="1" max="1" width="5"/><col min="2" max="2" width="9"/><col min="4" max="4" width="7"/></cols>"#
         );
+    }
+
+    #[test]
+    fn the_cols_whose_columns_are_all_deleted_go() {
+        let text = r#"<sheetFormatPr/><cols><col min="2" max="3" width="9"/></cols><sheetData"#;
+        assert_eq!(columns(text, 1, 2), r"<sheetFormatPr/><sheetData");
     }
 
     #[test]

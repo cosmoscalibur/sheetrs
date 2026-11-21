@@ -1566,3 +1566,288 @@ fn a_copy_that_the_oracle_refuses_is_refused_with_the_error_of_its_cause() -> Te
     }
     Ok(())
 }
+
+/// The workbook as XLSX writes it and reads it back, so that its sheets have the part around
+/// their cells where the model keeps the columns.
+fn through_xlsx(workbook: &Workbook) -> Workbook {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    sheetrs_xlsx::write(workbook, &mut bytes).expect("the workbook is written");
+    bytes.set_position(0);
+    sheetrs_xlsx::read(bytes).expect("the workbook is read")
+}
+
+/// The columns of the sheet that the model hides, from zero.
+fn hidden_columns_in_model(workbook: &Workbook, sheet: &str) -> Vec<u32> {
+    let head = workbook
+        .sheet(sheet)
+        .and_then(|view| view.opaque())
+        .map(|opaque| String::from_utf8_lossy(&opaque.frame.head).into_owned())
+        .unwrap_or_default();
+    let mut columns = Vec::new();
+    for element in head.split("<col ").skip(1) {
+        let tag = element.split('>').next().unwrap_or_default();
+        let value = |name: &str| {
+            tag.split(&format!("{name}=\""))
+                .nth(1)
+                .and_then(|rest| rest.split('"').next())
+        };
+        if !matches!(value("hidden"), Some("1" | "true")) {
+            continue;
+        }
+        let number = |name: &str| value(name).and_then(|text| text.parse::<u32>().ok());
+        if let (Some(min), Some(max)) = (number("min"), number("max")) {
+            columns.extend(min - 1..max);
+        }
+    }
+    columns
+}
+
+/// A change of columns, by the letters the oracle takes.
+enum Step {
+    Hide(&'static str),
+    Show(&'static str),
+    Add(&'static str),
+    Delete(&'static str),
+}
+
+/// The first column from zero and how many a span of letters has.
+fn column_run(spec: &str) -> Result<(u32, u32), Box<dyn std::error::Error>> {
+    let (first, last) = spec.split_once(':').unwrap_or((spec, spec));
+    let (first, last) = (at(&format!("{first}1"))?.col, at(&format!("{last}1"))?.col);
+    Ok((first, last - first + 1))
+}
+
+/// The operation of the oracle and the one of the model for a step.
+fn both_sides(step: &Step) -> Result<(Op, Operation), Box<dyn std::error::Error>> {
+    let sheet = "S1".to_owned();
+    let (spec, kind) = match step {
+        Step::Hide(spec) => (spec, 0),
+        Step::Show(spec) => (spec, 1),
+        Step::Add(spec) => (spec, 2),
+        Step::Delete(spec) => (spec, 3),
+    };
+    let (first, count) = column_run(spec)?;
+    let columns = (*spec).to_owned();
+    Ok(match kind {
+        0 => (
+            Op::HideColumns {
+                sheet: sheet.clone(),
+                columns,
+            },
+            Operation::HideColumns {
+                sheet,
+                runs: vec![(first, count)],
+            },
+        ),
+        1 => (
+            Op::ShowColumns {
+                sheet: sheet.clone(),
+                columns,
+            },
+            Operation::ShowColumns {
+                sheet,
+                runs: vec![(first, count)],
+            },
+        ),
+        2 => (
+            Op::AddColumns {
+                sheet: sheet.clone(),
+                columns,
+            },
+            Operation::AddColumns {
+                sheet,
+                first,
+                count,
+            },
+        ),
+        _ => (
+            Op::DeleteColumns {
+                sheet: sheet.clone(),
+                columns,
+            },
+            Operation::DeleteColumns {
+                sheet,
+                first,
+                count,
+            },
+        ),
+    })
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn hidden_and_shown_columns_are_those_of_the_oracle_and_move_with_the_columns() -> TestResult {
+    use Step::{Add, Delete, Hide, Show};
+    let scenarios: Vec<Vec<Step>> = vec![
+        vec![Hide("B:C"), Show("C")],
+        vec![Hide("B:C"), Hide("C:E"), Show("A"), Show("G:J")],
+        vec![Hide("B:C"), Show("B:C"), Hide("C:D")],
+        vec![Hide("B"), Hide("D"), Show("B:D")],
+        vec![Hide("B:C"), Add("C")],
+        vec![Hide("B:C"), Add("B")],
+        vec![Hide("B:C"), Add("D")],
+        vec![Hide("B:C"), Add("A")],
+        vec![Hide("B:C"), Add("C:D")],
+        vec![Hide("A"), Add("A")],
+        vec![Hide("B:E"), Delete("C")],
+        vec![Hide("B:E"), Delete("A:C")],
+        vec![Hide("B:E"), Delete("D:F")],
+        vec![Hide("B:C"), Delete("B:C")],
+        vec![Hide("B:C"), Delete("D")],
+        vec![Hide("B:C"), Add("C"), Show("C"), Delete("B")],
+    ];
+    let spec = || SheetSpec {
+        name: "S1".to_owned(),
+        cells: ["A1", "F1", "L1"]
+            .into_iter()
+            .map(|address| (address.to_owned(), CellInput::Number(1.0)))
+            .collect(),
+    };
+    let mut cases = Vec::new();
+    let mut models = Vec::new();
+    for steps in &scenarios {
+        let mut ops = Vec::new();
+        let case = Case {
+            name: "hidden_columns".to_owned(),
+            sheets: vec![spec()],
+            ops: vec![],
+            reads: vec![],
+        };
+        let mut workbook = through_xlsx(&workbook_of(&case, &[])?);
+        for step in steps {
+            let (op, operation) = both_sides(step)?;
+            ops.push(op);
+            apply(&mut workbook, &operation)?;
+        }
+        cases.push(Case {
+            name: "hidden_columns".to_owned(),
+            sheets: vec![spec()],
+            ops,
+            reads: vec![],
+        });
+        models.push(workbook);
+    }
+    let observed = oracle::run(&cases)?.into_observed()?;
+    for ((observed, workbook), steps) in observed.iter().zip(&models).zip(&scenarios) {
+        let label: Vec<String> = steps
+            .iter()
+            .map(|step| match step {
+                Step::Hide(spec) => format!("hide {spec}"),
+                Step::Show(spec) => format!("show {spec}"),
+                Step::Add(spec) => format!("add {spec}"),
+                Step::Delete(spec) => format!("delete {spec}"),
+            })
+            .collect();
+        assert_eq!(
+            observed.sheets[0].hidden_columns,
+            hidden_columns_in_model(workbook, "S1"),
+            "{}",
+            label.join(", ")
+        );
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn hidden_columns_change_no_result_of_the_formulas_that_skip_hidden_rows() -> TestResult {
+    let case = Case {
+        name: "hidden_columns_subtotal".to_owned(),
+        sheets: vec![sheet(
+            "S1",
+            &[
+                ("A1", CellInput::Number(1.0)),
+                ("B1", CellInput::Number(2.0)),
+                ("C1", CellInput::Number(4.0)),
+                ("D1", CellInput::Number(8.0)),
+                ("E1", CellInput::Number(16.0)),
+                ("A3", formula("=SUBTOTAL(109;A1:E1)")),
+                ("A4", formula("=SUBTOTAL(9;A1:E1)")),
+                ("A5", formula("=AGGREGATE(9;5;A1:E1)")),
+                ("A6", formula("=SUBTOTAL(103;A1:E1)")),
+                ("A7", formula("=SUBTOTAL(109;A1:E2)")),
+                ("A8", formula("=COLUMNS(A1:E1)")),
+            ],
+        )],
+        ops: vec![
+            Op::HideColumns {
+                sheet: "S1".to_owned(),
+                columns: "B:C".to_owned(),
+            },
+            Op::RecalculateHard,
+        ],
+        reads: vec![read("S1", "A3:A8")],
+    };
+    let (found, _, _) = compare(
+        case,
+        |workbook| {
+            *workbook = through_xlsx(workbook);
+            // XLSX writes the functions of later versions of Excel with a prefix.
+            workbook
+                .set_formula_text(
+                    0,
+                    CellPos { row: 4, col: 0 },
+                    "_xlfn.AGGREGATE(9,5,A1:E1)",
+                    true,
+                )
+                .expect("the sheet is there");
+        },
+        &[Operation::HideColumns {
+            sheet: "S1".to_owned(),
+            runs: vec![(1, 2)],
+        }],
+        |workbook| {
+            apply(
+                workbook,
+                &Operation::CalculateAll {
+                    now: sheetrs_calc::Clock::Fixed(45_000.0),
+                },
+            )
+            .expect("every formula calculates");
+        },
+        &[],
+        true,
+    )?;
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn hiding_a_column_dirties_no_formula_and_a_hard_calculation_reads_its_width_as_zero() -> TestResult
+{
+    let case = |name: &str, ops: Vec<Op>| Case {
+        name: name.to_owned(),
+        sheets: vec![sheet(
+            "S1",
+            &[
+                ("B1", CellInput::Number(2.0)),
+                ("A3", formula("=CELL(\"width\";B1)")),
+                ("A4", formula("=SUM(B1:C1)")),
+            ],
+        )],
+        ops,
+        reads: vec![read("S1", "A3:A4")],
+    };
+    let hide = || Op::HideColumns {
+        sheet: "S1".to_owned(),
+        columns: "B".to_owned(),
+    };
+    let observed = oracle::run(&[
+        case("shown", vec![Op::RecalculateHard]),
+        case("hidden_soft", vec![hide(), Op::Recalculate]),
+        case("hidden_hard", vec![hide(), Op::RecalculateHard]),
+    ])?
+    .into_observed()?;
+    let width = |index: usize| match observed[index].reads[0].cells[0][0] {
+        CellValue::Number { v, .. } => v,
+        ref other => panic!("not a number: {other:?}"),
+    };
+    assert!(width(0) > 0.0);
+    assert_eq!(width(1).to_bits(), width(0).to_bits());
+    assert_eq!(width(2).to_bits(), 0.0_f64.to_bits());
+    let sum = |index: usize| observed[index].reads[0].cells[1][0].clone();
+    assert_eq!(sum(1), sum(0));
+    assert_eq!(sum(2), sum(0));
+    Ok(())
+}

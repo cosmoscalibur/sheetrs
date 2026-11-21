@@ -2252,3 +2252,196 @@ fn a_plan_calculates_again_after_a_copy() -> TestResult {
     );
     Ok(())
 }
+
+/// The workbook of `put`, as XLSX writes it and reads it back, so that its sheet has the part
+/// around its cells that the model carries.
+fn through_xlsx(workbook: &Workbook) -> Result<Workbook, Box<dyn std::error::Error>> {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    sheetrs_xlsx::write(workbook, &mut bytes)?;
+    bytes.set_position(0);
+    Ok(sheetrs_xlsx::read(bytes)?)
+}
+
+/// The `<cols>` element that the part of the sheet `S1` has before its cells, empty when it has
+/// none.
+fn cols_of(workbook: &Workbook) -> String {
+    let head = workbook
+        .sheet("S1")
+        .and_then(|view| view.opaque())
+        .map(|opaque| String::from_utf8_lossy(&opaque.frame.head).into_owned())
+        .unwrap_or_default();
+    match (head.find("<cols>"), head.find("</cols>")) {
+        (Some(start), Some(end)) => head[start..end + "</cols>".len()].to_owned(),
+        _ => String::new(),
+    }
+}
+
+fn columns_of(runs: &[(u32, u32)], hide: bool) -> Operation {
+    let (sheet, runs) = ("S1".to_owned(), runs.to_vec());
+    if hide {
+        Operation::HideColumns { sheet, runs }
+    } else {
+        Operation::ShowColumns { sheet, runs }
+    }
+}
+
+fn framed_workbook() -> Result<Workbook, Box<dyn std::error::Error>> {
+    let mut workbook = Workbook::new();
+    put(&mut workbook, &[(0, 7, Value::Number(1.0), None, false)])?;
+    through_xlsx(&workbook)
+}
+
+#[test]
+fn hidden_columns_are_written_to_the_cols_of_the_sheet_and_shown_again() -> TestResult {
+    let mut workbook = framed_workbook()?;
+    assert_eq!(cols_of(&workbook), "");
+    apply(&mut workbook, &columns_of(&[(1, 2), (5, 1)], true))?;
+    assert_eq!(
+        cols_of(&workbook),
+        r#"<cols><col min="2" max="3" width="8.43" hidden="1"/><col min="6" max="6" width="8.43" hidden="1"/></cols>"#
+    );
+    // They stay in what the writer writes.
+    let written = through_xlsx(&workbook)?;
+    assert_eq!(cols_of(&written), cols_of(&workbook));
+    apply(&mut workbook, &columns_of(&[(2, 1)], false))?;
+    assert_eq!(
+        cols_of(&workbook),
+        r#"<cols><col min="2" max="2" width="8.43" hidden="1"/><col min="3" max="3" width="8.43"/><col min="6" max="6" width="8.43" hidden="1"/></cols>"#
+    );
+    Ok(())
+}
+
+#[test]
+fn showing_columns_that_are_not_hidden_changes_nothing() -> TestResult {
+    let mut workbook = framed_workbook()?;
+    apply(&mut workbook, &columns_of(&[(0, 10)], false))?;
+    assert_eq!(cols_of(&workbook), "");
+    apply(&mut workbook, &columns_of(&[(1, 1)], true))?;
+    let before = cols_of(&workbook);
+    apply(&mut workbook, &columns_of(&[(0, 1), (2, 5)], false))?;
+    assert_eq!(cols_of(&workbook), before);
+    apply(&mut workbook, &columns_of(&[(1, 1)], true))?;
+    assert_eq!(cols_of(&workbook), before);
+    Ok(())
+}
+
+#[test]
+fn hidden_columns_move_and_grow_with_insertions_and_deletions() -> TestResult {
+    let mut workbook = framed_workbook()?;
+    apply(&mut workbook, &columns_of(&[(1, 2)], true))?;
+    let add = |first, count| Operation::AddColumns {
+        sheet: "S1".to_owned(),
+        first,
+        count,
+    };
+    let delete = |first, count| Operation::DeleteColumns {
+        sheet: "S1".to_owned(),
+        first,
+        count,
+    };
+    apply(&mut workbook, &add(2, 1))?;
+    assert_eq!(
+        cols_of(&workbook),
+        r#"<cols><col min="2" max="4" width="8.43" hidden="1"/></cols>"#
+    );
+    apply(&mut workbook, &delete(0, 1))?;
+    assert_eq!(
+        cols_of(&workbook),
+        r#"<cols><col min="1" max="3" width="8.43" hidden="1"/></cols>"#
+    );
+    apply(&mut workbook, &delete(0, 3))?;
+    assert_eq!(cols_of(&workbook), "");
+    Ok(())
+}
+
+#[test]
+fn hiding_keeps_the_width_and_style_of_the_columns_and_the_default_width_of_the_sheet() -> TestResult
+{
+    let mut workbook = framed_workbook()?;
+    workbook.edit_sheet_opaque(0, |opaque| {
+        let head = String::from_utf8_lossy(&opaque.frame.head).into_owned();
+        opaque.frame.head = format!(
+            r#"{head}<sheetFormatPr defaultColWidth="11"/><cols><col min="1" max="4" width="20" customWidth="1" style="2"/></cols>"#
+        )
+        .into_bytes();
+    })?;
+    apply(&mut workbook, &columns_of(&[(2, 4)], true))?;
+    assert_eq!(
+        cols_of(&workbook),
+        concat!(
+            r#"<cols><col min="1" max="2" width="20" customWidth="1" style="2"/>"#,
+            r#"<col min="3" max="4" width="20" customWidth="1" style="2" hidden="1"/>"#,
+            r#"<col min="5" max="6" width="11" hidden="1"/></cols>"#
+        )
+    );
+    apply(&mut workbook, &columns_of(&[(2, 4)], false))?;
+    assert_eq!(
+        cols_of(&workbook),
+        concat!(
+            r#"<cols><col min="1" max="4" width="20" customWidth="1" style="2"/>"#,
+            r#"<col min="5" max="6" width="11"/></cols>"#
+        )
+    );
+    Ok(())
+}
+
+#[test]
+fn columns_out_of_the_sheet_or_of_a_sheet_that_is_not_there_are_refused_and_change_nothing()
+-> TestResult {
+    let mut workbook = framed_workbook()?;
+    apply(&mut workbook, &columns_of(&[(1, 1)], true))?;
+    let before = cols_of(&workbook);
+    assert!(matches!(
+        apply(&mut workbook, &columns_of(&[(2, 1), (16_383, 2)], true)),
+        Err(Error::OutOfRange)
+    ));
+    assert_eq!(cols_of(&workbook), before);
+    apply(&mut workbook, &columns_of(&[(16_383, 1)], true))?;
+    assert!(cols_of(&workbook).contains(r#"<col min="16384" max="16384""#));
+    assert!(matches!(
+        apply(
+            &mut workbook,
+            &Operation::ShowColumns {
+                sheet: "X".to_owned(),
+                runs: vec![(0, 1)],
+            }
+        ),
+        Err(Error::NoSuchSheet(_))
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_sheet_without_the_part_around_its_cells_cannot_hide_columns_but_shows_nothing() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
+    assert!(matches!(
+        apply(&mut workbook, &columns_of(&[(1, 1)], true)),
+        Err(sheetrs_ops::Error::ColumnsNotKept)
+    ));
+    apply(&mut workbook, &columns_of(&[(1, 1)], false))?;
+    assert_eq!(cols_of(&workbook), "");
+    assert_eq!(
+        cell(&workbook, 0, 0).ok_or("gone")?.value,
+        Value::Number(1.0)
+    );
+    Ok(())
+}
+
+#[test]
+fn hiding_columns_changes_no_cell_formula_or_calculation_mark_of_the_workbook() -> TestResult {
+    let mut workbook = framed_workbook()?;
+    let to_values = || Operation::ToValues {
+        sheet: "S1".to_owned(),
+        first: CellPos { row: 0, col: 7 },
+        last: CellPos { row: 0, col: 7 },
+    };
+    let before = workbook.fingerprint();
+    sheetrs_ops::execute(
+        &mut workbook,
+        &[columns_of(&[(0, 3)], true), to_values()],
+        sheetrs_calc::Clock::Fixed(45_000.0),
+    )?;
+    assert_eq!(workbook.fingerprint(), before);
+    Ok(())
+}

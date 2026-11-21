@@ -63,7 +63,12 @@ def start_office(work_dir, pipe):
         # soffice.bin child that the launcher starts.
         # The locale of the machine decides how booleans and numbers are shown, so the office
         # runs in the one that has no language of its own.
-        environment = {**os.environ, "LC_ALL": "C.UTF-8", "LANG": "C.UTF-8", "LANGUAGE": ""}
+        environment = {
+            **os.environ,
+            "LC_ALL": "C.UTF-8",
+            "LANG": "C.UTF-8",
+            "LANGUAGE": "",
+        }
         return subprocess.Popen(
             command, stdout=log, stderr=log, start_new_session=True, env=environment
         )
@@ -279,6 +284,10 @@ def apply_op(desktop, document, dispatcher, op):
             start, count = row_span(op["rows"])
             for index in range(start, start + count):
                 sheet.Rows.getByIndex(index).IsVisible = True
+        elif kind in ("hide_columns", "show_columns"):
+            start, count = column_span(sheet, op["columns"])
+            for index in range(start, start + count):
+                sheet.Columns.getByIndex(index).IsVisible = kind == "show_columns"
         elif kind == "to_values":
             # The UI command converts the cached results, which in the UI are
             # always up to date.
@@ -329,7 +338,12 @@ def encode_cell(cell):
     formula = cell.getFormula()
     error = cell.getError()
     if error != 0:
-        return {"t": "error", "code": error, "text": cell.getString(), "formula": formula}
+        return {
+            "t": "error",
+            "code": error,
+            "text": cell.getString(),
+            "formula": formula,
+        }
     if cell.FormulaResultType2 == FORMULA_RESULT_STRING:
         return {"t": "string", "v": cell.getString(), "formula": formula}
     return encode_number(cell.getValue(), formula)
@@ -401,6 +415,18 @@ def hidden_rows(sheet):
     return [row for row in range(last + 1) if not sheet.Rows.getByIndex(row).IsVisible]
 
 
+def hidden_columns(sheet):
+    """The columns of the used area of the sheet that are hidden, from zero."""
+    cursor = sheet.createCursor()
+    cursor.gotoEndOfUsedArea(False)
+    last = cursor.RangeAddress.EndColumn
+    return [
+        column
+        for column in range(last + 1)
+        if not sheet.Columns.getByIndex(column).IsVisible
+    ]
+
+
 def run_case(desktop, dispatcher, case):
     document = new_document(desktop)
     try:
@@ -418,6 +444,7 @@ def run_case(desktop, dispatcher, case):
                     "name": sheet.Name,
                     "visible": bool(sheet.IsVisible),
                     "hidden_rows": hidden_rows(sheet),
+                    "hidden_columns": hidden_columns(sheet),
                 }
                 for sheet in (
                     document.Sheets.getByIndex(index)
