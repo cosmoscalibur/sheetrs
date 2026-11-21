@@ -1,0 +1,119 @@
+//! Rewriting the references and names of a formula one by one.
+
+use crate::ast::{Argument, Expr, Kind};
+
+/// The expression `expression` with each reference and each name that `rewrite` returns a kind
+/// for replaced by it; the ones it returns `None` for stay as they are.
+///
+/// # Errors
+///
+/// The first error that `rewrite` returns.
+pub fn map_leaves<E>(
+    expression: &Expr,
+    rewrite: &mut impl FnMut(&Kind) -> Result<Option<Kind>, E>,
+) -> Result<Expr, E> {
+    Ok(Expr {
+        before: expression.before.clone(),
+        kind: kind(&expression.kind, rewrite)?,
+    })
+}
+
+fn boxed<E>(
+    expression: &Expr,
+    rewrite: &mut impl FnMut(&Kind) -> Result<Option<Kind>, E>,
+) -> Result<Box<Expr>, E> {
+    map_leaves(expression, rewrite).map(Box::new)
+}
+
+fn kind<E>(
+    kind_of: &Kind,
+    rewrite: &mut impl FnMut(&Kind) -> Result<Option<Kind>, E>,
+) -> Result<Kind, E> {
+    Ok(match kind_of {
+        Kind::Reference(_) | Kind::Name { .. } => {
+            rewrite(kind_of)?.unwrap_or_else(|| kind_of.clone())
+        }
+        Kind::Call {
+            function,
+            arguments,
+            close_before,
+        } => Kind::Call {
+            function: function.clone(),
+            arguments: arguments
+                .iter()
+                .map(|argument| {
+                    Ok(Argument {
+                        value: map_leaves(&argument.value, rewrite)?,
+                        separator_before: argument.separator_before.clone(),
+                    })
+                })
+                .collect::<Result<_, E>>()?,
+            close_before: close_before.clone(),
+        },
+        Kind::Unary(operator, operand) => Kind::Unary(*operator, boxed(operand, rewrite)?),
+        Kind::Percent(operand, before) => Kind::Percent(boxed(operand, rewrite)?, before.clone()),
+        Kind::Binary {
+            left,
+            operator,
+            operator_before,
+            right,
+        } => Kind::Binary {
+            left: boxed(left, rewrite)?,
+            operator: *operator,
+            operator_before: operator_before.clone(),
+            right: boxed(right, rewrite)?,
+        },
+        Kind::Group(inner, close_before) => {
+            Kind::Group(boxed(inner, rewrite)?, close_before.clone())
+        }
+        Kind::Array(items, close_before) => Kind::Array(
+            items
+                .iter()
+                .map(|row| {
+                    row.iter()
+                        .map(|(item, before)| Ok((map_leaves(item, rewrite)?, before.clone())))
+                        .collect::<Result<_, E>>()
+                })
+                .collect::<Result<_, E>>()?,
+            close_before.clone(),
+        ),
+        other => other.clone(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::map_leaves;
+    use crate::ast::Kind;
+    use crate::{Context, Dialect, parse, print};
+
+    #[test]
+    fn each_reference_and_name_is_offered_and_an_error_stops_the_walk() -> Result<(), crate::Error>
+    {
+        let expression = parse(
+            "SUM(A1:A3,Total)+{1,2}+B1",
+            Dialect::Ooxml,
+            Context { names: &["Total"] },
+        )?;
+        let mut seen = Vec::new();
+        let same: Result<_, ()> = map_leaves(&expression, &mut |leaf| {
+            seen.push(matches!(leaf, Kind::Name { .. }));
+            Ok(None)
+        });
+        assert_eq!(same, Ok(expression.clone()));
+        assert_eq!(seen, [false, true, false]);
+        let failed: Result<_, &str> = map_leaves(&expression, &mut |leaf| match leaf {
+            Kind::Name { .. } => Err("a name"),
+            _ => Ok(None),
+        });
+        assert_eq!(failed, Err("a name"));
+        let replaced: Result<_, ()> = map_leaves(&expression, &mut |leaf| {
+            Ok(matches!(leaf, Kind::Name { .. }).then_some(Kind::Number(7.0)))
+        });
+        assert_eq!(
+            replaced.map(|done| print(&done, Dialect::Ooxml)),
+            Ok("SUM(A1:A3,7)+{1,2}+B1".to_owned())
+        );
+        Ok(())
+    }
+}

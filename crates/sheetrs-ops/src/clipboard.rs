@@ -4,55 +4,116 @@
 //! formulas. Cutting keeps the same and empties the cells at once; the formulas that read them
 //! follow them when they are pasted. A paste writes what the clipboard holds over the cells it
 //! covers, the empty ones included, and keeps the clipboard.
+//!
+//! What `Copy` and `Cut` put on the clipboard is a snapshot that holds everything a paste reads,
+//! and no reference to the workbook it was taken from, so any workbook can paste it.
+
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use sheetrs_core::{
-    Block, Cell, CellPos, Formula, MAX_COLS, MAX_ROWS, NamedExpression, SheetView, StyleRun, Value,
-    Workbook,
+    AxisRef, Block, Cell, CellPos, Formula, MAX_COLS, MAX_ROWS, NamedExpression, SheetView,
+    StyleRun, Value, Workbook,
 };
+use sheetrs_formula::ast::{self, Area, Expr, Kind, Reference as Cells, Sheets};
 use sheetrs_formula::{
-    Context, Dialect, Relocation, parse, parse_name, print, relocate, shift as shift_formula,
+    Context, Dialect, Relocation, find_name, map_leaves, parse, parse_name, print, relocate,
+    resolve, shift as shift_formula,
 };
 
 use crate::reference::rectangle;
 use crate::texts::{Reader, body, dialect, text_of, unshare};
 use crate::{Error, Reference, arrays};
 
-/// What the clipboard holds: the cells that `Copy` or `Cut` took, until the next of them.
-#[derive(Debug, Clone, Default, PartialEq)]
+/// A handle to a clipboard: what `Copy` and `Cut` took, until the next of them. A clone of a
+/// handle is another handle to the same clipboard.
+///
+/// [`Clipboard::global`] is the clipboard of the process, which every workbook, thread and plan
+/// shares; [`Clipboard::new`] is one of its own.
+#[derive(Debug, Clone, Default)]
 pub struct Clipboard {
-    held: Option<Held>,
+    slot: Arc<Mutex<Option<Arc<Held>>>>,
 }
 
+static GLOBAL: OnceLock<Clipboard> = OnceLock::new();
+
 impl Clipboard {
-    /// An empty clipboard.
+    /// An empty clipboard that no other handle reaches.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// A handle to the clipboard of the process.
+    #[must_use]
+    pub fn global() -> Self {
+        GLOBAL.get_or_init(Self::new).clone()
+    }
+
     /// Whether `Copy` or `Cut` has put something on the clipboard.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.held.is_none()
+        self.lock().is_none()
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Option<Arc<Held>>> {
+        // A panic cannot leave the slot half written: it only ever holds a whole snapshot.
+        self.slot.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn held(&self) -> Option<Arc<Held>> {
+        self.lock().clone()
+    }
+
+    fn put(&self, held: Held) {
+        *self.lock() = Some(Arc::new(held));
+    }
+
+    /// Makes what `pasted` was a copy, unless something else was put on the clipboard since.
+    fn settle(&self, pasted: &Arc<Held>) {
+        let mut slot = self.lock();
+        if pasted.cut && slot.as_ref().is_some_and(|held| Arc::ptr_eq(held, pasted)) {
+            *slot = Some(Arc::new(Held {
+                cut: false,
+                ..Held::clone(pasted)
+            }));
+        }
     }
 }
 
+/// What a paste reads of the workbook the cells were taken from.
+#[derive(Debug, Clone)]
+struct Origin {
+    /// [`Workbook::identity`] of that workbook.
+    workbook: u64,
+    /// The names of its sheets, in order.
+    sheets: Vec<String>,
+    /// The place of the sheet of the cells among them.
+    sheet: usize,
+    /// The names it defines.
+    names: Vec<String>,
+    /// The grammar of its formulas.
+    dialect: Dialect,
+}
+
 /// The cells taken, where they were, and whether they were cut and not yet pasted.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 struct Held {
-    sheet: String,
+    origin: Origin,
     first: CellPos,
     last: CellPos,
     block: Block,
     /// The cells were emptied and the formulas that read them still wait to follow them.
     cut: bool,
+    /// [`Workbook::structure_fingerprint`] of the workbook right after a cut emptied the cells: the
+    /// formulas that read them follow only while it still has it.
+    fingerprint: Option<u64>,
 }
 
 /// The index of the sheet called `name`.
 fn index_of(workbook: &Workbook, name: &str) -> Result<usize, Error> {
     workbook
         .sheets()
-        .position(|view| view.name() == name)
+        .position(|view| view.name().to_lowercase() == name.to_lowercase())
         .ok_or_else(|| Error::NoSuchSheet(name.to_owned()))
 }
 
@@ -103,14 +164,13 @@ fn take_block(
     })
 }
 
-/// Takes the cells that `target` covers into `clipboard`; `None` when it covers no cell. The
-/// index of the sheet comes with them.
+/// Takes the cells that `target` covers; `None` when it covers no cell. The index of the sheet
+/// comes with them.
 fn take(
     workbook: &Workbook,
-    clipboard: &mut Clipboard,
     target: &Reference,
     cut: bool,
-) -> Result<Option<usize>, Error> {
+) -> Result<Option<(usize, Held)>, Error> {
     let Some((sheet, first, last)) = rectangle(target)? else {
         return Ok(None);
     };
@@ -124,14 +184,25 @@ fn take(
     let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
     let mut reader = Reader::new(dialect, &name_refs);
     let block = take_block(&view, first, last, &mut reader)?;
-    clipboard.held = Some(Held {
-        sheet,
+    let origin = Origin {
+        workbook: workbook.identity(),
+        sheets: workbook
+            .sheets()
+            .map(|view| view.name().to_owned())
+            .collect(),
+        sheet: index,
+        names,
+        dialect,
+    };
+    let held = Held {
+        origin,
         first,
         last,
         block,
         cut,
-    });
-    Ok(Some(index))
+        fingerprint: None,
+    };
+    Ok(Some((index, held)))
 }
 
 fn name_texts(workbook: &Workbook) -> Vec<String> {
@@ -151,10 +222,13 @@ fn name_texts(workbook: &Workbook) -> Vec<String> {
 /// when a shared formula cannot be read. The clipboard keeps what it held.
 pub(crate) fn copy(
     workbook: &Workbook,
-    clipboard: &mut Clipboard,
+    clipboard: &Clipboard,
     target: &Reference,
 ) -> Result<(), Error> {
-    take(workbook, clipboard, target, false).map(|_| ())
+    if let Some((_, held)) = take(workbook, target, false)? {
+        clipboard.put(held);
+    }
+    Ok(())
 }
 
 /// Cuts the cells that `target` covers: they go to the clipboard and the cells are emptied, their
@@ -163,19 +237,17 @@ pub(crate) fn copy(
 ///
 /// # Errors
 ///
-/// The same as [`copy`]. The workbook and the clipboard stay as they were.
+/// The same as [`copy`]. The clipboard stays as it was and the workbook holds what it held (its
+/// shared formulas may have been written out as the text they stand for, which is the same content).
 pub(crate) fn cut(
     workbook: &mut Workbook,
-    clipboard: &mut Clipboard,
+    clipboard: &Clipboard,
     target: &Reference,
 ) -> Result<(), Error> {
-    let mut taken = Clipboard::new();
-    let Some(index) = take(workbook, &mut taken, target, true)? else {
+    let Some((index, mut held)) = take(workbook, target, true)? else {
         return Ok(());
     };
-    let Some(Held { first, last, .. }) = taken.held.clone() else {
-        return Ok(());
-    };
+    let (first, last) = (held.first, held.last);
     if workbook
         .sheets()
         .nth(index)
@@ -185,7 +257,8 @@ pub(crate) fn cut(
     }
     workbook.write_block(index, first, last, &Block::default())?;
     workbook.mark_formulas_stale();
-    *clipboard = taken;
+    held.fingerprint = Some(workbook.structure_fingerprint());
+    clipboard.put(held);
     Ok(())
 }
 
@@ -205,7 +278,7 @@ fn moved_block(
     block: &Block,
     rows: i64,
     columns: i64,
-    rewrite: &dyn Fn(&str) -> String,
+    rewrite: &dyn Fn(&str) -> Result<String, Error>,
 ) -> Result<Block, Error> {
     let shifted =
         |index: u32, by: i64| u32::try_from(i64::from(index) + by).map_err(|_| Error::OutOfRange);
@@ -218,7 +291,7 @@ fn moved_block(
     let mut moved = Block::default();
     for (pos, cell) in &block.cells {
         let formula = match &cell.formula {
-            Some(Formula::Text(text)) => Some(Formula::Text(rewrite(text))),
+            Some(Formula::Text(text)) => Some(Formula::Text(rewrite(text)?)),
             other => other.clone(),
         };
         moved.cells.push((
@@ -309,25 +382,198 @@ fn find_followers(
     Ok(Following { rewrites, names })
 }
 
+/// The place `rows` and `columns` away of an axis of a reference that follows cells that moved.
+fn followed_axis(axis: AxisRef, by: i64) -> Result<AxisRef, Error> {
+    let index = u32::try_from(i64::from(axis.index) + by).map_err(|_| Error::OutOfRange)?;
+    Ok(AxisRef { index, ..axis })
+}
+
+/// The area that covers the cells of `area` after they moved `rows` and `columns`, whatever
+/// marks its axes have.
+fn followed_area(area: Area, rows: i64, columns: i64) -> Result<Area, Error> {
+    let cell = |cell: ast::Cell| -> Result<ast::Cell, Error> {
+        Ok(ast::Cell {
+            col: followed_axis(cell.col, columns)?,
+            row: followed_axis(cell.row, rows)?,
+        })
+    };
+    Ok(match area {
+        Area::Cell(only) => Area::Cell(cell(only)?),
+        Area::Range(from, to) => Area::Range(cell(from)?, cell(to)?),
+        Area::Columns(from, to) => {
+            Area::Columns(followed_axis(from, columns)?, followed_axis(to, columns)?)
+        }
+        Area::Rows(from, to) => Area::Rows(followed_axis(from, rows)?, followed_axis(to, rows)?),
+    })
+}
+
+/// What a paste into a workbook other than the one the cells come from needs to rewrite a formula.
+struct Carry<'a> {
+    held: &'a Held,
+    /// The sheets of the workbook the cells come from, as references.
+    sheets: &'a [&'a str],
+    /// The workbook that is pasted into: the names it defines, as (name, sheet), and the name of
+    /// the sheet.
+    defined: &'a [(&'a str, Option<usize>)],
+    dest: usize,
+    dest_name: &'a str,
+    rows: i64,
+    columns: i64,
+    /// The paste is a cut in the workbook the cells come from: the references outside the block
+    /// keep reading what they read, and no error is possible.
+    keep: bool,
+}
+
+impl Carry<'_> {
+    /// The reference as it reads in the other workbook: one that covers only cells of the block
+    /// follows them, absolute marks included, and names the sheet they go to when it names one;
+    /// the others move as in a copy, unless they name a sheet. When `keep` is set the others
+    /// keep reading the cells they read, naming the sheet the cells came from if the block goes
+    /// to another one.
+    fn reference(&self, reference: &Cells) -> Result<Option<Kind>, Error> {
+        let origin = &self.held.origin;
+        // A sheet that the workbook of the cells does not have makes the reference an error
+        // there, as it does in the oracle, which writes the error to the other document.
+        let Some(resolved) = resolve(reference, self.sheets, origin.sheet) else {
+            return Ok(if self.keep {
+                None
+            } else {
+                Some(Kind::ReferenceError)
+            });
+        };
+        let inside = resolved.sheets == (origin.sheet, origin.sheet)
+            && (self.held.first.row..=self.held.last.row).contains(&resolved.rows.0)
+            && (self.held.first.row..=self.held.last.row).contains(&resolved.rows.1)
+            && (self.held.first.col..=self.held.last.col).contains(&resolved.columns.0)
+            && (self.held.first.col..=self.held.last.col).contains(&resolved.columns.1);
+        if inside {
+            return Ok(Some(Kind::Reference(Cells {
+                sheets: reference.sheets.as_ref().map(|_| Sheets {
+                    first: self.dest_name.to_owned(),
+                    last: None,
+                }),
+                area: followed_area(reference.area, self.rows, self.columns)?,
+            })));
+        }
+        if self.keep {
+            let leaves_sheet = !origin.sheets[origin.sheet].eq_ignore_ascii_case(self.dest_name);
+            return Ok((reference.sheets.is_none() && leaves_sheet).then(|| {
+                Kind::Reference(Cells {
+                    sheets: Some(Sheets {
+                        first: origin.sheets[origin.sheet].clone(),
+                        last: None,
+                    }),
+                    area: reference.area,
+                })
+            }));
+        }
+        if reference.sheets.is_some() {
+            return Err(Error::ExternalReference);
+        }
+        let alone = Expr {
+            before: String::new(),
+            kind: Kind::Reference(reference.clone()),
+        };
+        Ok(Some(shift_formula(&alone, self.rows, self.columns).kind))
+    }
+
+    fn leaf(&self, leaf: &Kind) -> Result<Option<Kind>, Error> {
+        match leaf {
+            Kind::Reference(reference) => self.reference(reference),
+            Kind::Name {
+                text,
+                defined: true,
+            } if !self.keep && find_name(text, self.dest, self.defined).is_none() => {
+                Err(Error::ExternalReference)
+            }
+            _ => Ok(None),
+        }
+    }
+}
+
+/// The block of `held` as it is written in `workbook`. When `keep` is set the workbook is the one
+/// the cells were cut from, which has changed since: the block keeps the styles and the references
+/// it had, and no formula of the workbook is rewritten. Otherwise the workbook is another one,
+/// and the styles stay behind because its package does not number them as the source does.
+fn carried_block(
+    held: &Held,
+    workbook: &Workbook,
+    (dest, dest_name): (usize, &str),
+    rows: i64,
+    columns: i64,
+    keep: bool,
+) -> Result<Block, Error> {
+    let origin = &held.origin;
+    let sheets: Vec<&str> = origin.sheets.iter().map(String::as_str).collect();
+    let source_names: Vec<&str> = origin.names.iter().map(String::as_str).collect();
+    let defined: Vec<(&str, Option<usize>)> = workbook
+        .names()
+        .iter()
+        .map(|name| (name.name.as_str(), name.scope))
+        .collect();
+    let carry = Carry {
+        held,
+        sheets: &sheets,
+        defined: &defined,
+        dest,
+        dest_name,
+        rows,
+        columns,
+        keep,
+    };
+    let to = dialect(workbook);
+    let rewrite = |text: &str| -> Result<String, Error> {
+        let Some(expression) = body(origin.dialect, text).and_then(|source| {
+            parse(
+                source,
+                origin.dialect,
+                Context {
+                    names: &source_names,
+                },
+            )
+            .ok()
+        }) else {
+            return Ok(text.to_owned());
+        };
+        let carried = map_leaves(&expression, &mut |leaf| carry.leaf(leaf))?;
+        Ok(text_of(to, &carried))
+    };
+    let mut block = moved_block(&held.block, rows, columns, &rewrite)?;
+    if !keep {
+        block.styles.clear();
+    }
+    Ok(block)
+}
+
 /// Pastes the clipboard with its first cell at the first cell of `target`, which can be in any
-/// sheet. The cells it covers are replaced, the empty ones of the clipboard included. What was
-/// copied keeps its formulas as they read from the new place (references that are not absolute
-/// move with the cells); what was cut keeps the references it had and the formulas that read the
-/// cells follow them, and the clipboard is then a copy of what was cut. An empty clipboard pastes
-/// nothing.
+/// sheet of any workbook. The cells it covers are replaced, the empty ones of the clipboard
+/// included.
+///
+/// In the workbook the cells were taken from, what was copied keeps its formulas as they read
+/// from the new place (references that are not absolute move with the cells), and what was cut
+/// keeps the references it had while the formulas that read the cells follow them. In another
+/// workbook the formulas of the cells read from the new place, the references to cells of the
+/// block follow them, and nothing of the workbook the cells come from changes; the styles are not
+/// written. Whatever was cut is a copy after its first paste. An empty clipboard pastes nothing.
 ///
 /// # Errors
 ///
 /// [`Error::OutOfRange`] when the cells do not fit the sheet from the first cell of `target`,
 /// [`Error::ArrayFormula`] when the rectangle they cover cuts an array formula,
-/// [`Error::NoSuchSheet`], [`Error::UnsupportedReference`] for a defined name and
-/// [`Error::SharedFormula`] when a shared formula cannot be read. The workbook stays as it was.
+/// [`Error::NoSuchSheet`] for the sheet of `target`,
+/// [`Error::UnsupportedReference`] for a defined name, [`Error::SharedFormula`] when a shared
+/// formula cannot be read, [`Error::ExternalReference`] when a formula pasted into another
+/// workbook reads a sheet, or a defined name that the workbook lacks, outside the block, and
+/// [`Error::Limit`] when a text does not fit the tables. The workbook holds what it held, except
+/// that when a paste that makes no formula follow fails while writing, the sheet pasted into may
+/// have its shared formulas written out as the text they stand for, which is the same content; a
+/// paste that makes the formulas follow a cut puts back a copy of the workbook.
 pub(crate) fn paste(
     workbook: &mut Workbook,
-    clipboard: &mut Clipboard,
+    clipboard: &Clipboard,
     target: &Reference,
 ) -> Result<(), Error> {
-    let Some(held) = clipboard.held.clone() else {
+    let Some(held) = clipboard.held() else {
         return Ok(());
     };
     let Some((sheet, corner, _)) = rectangle(target)? else {
@@ -350,6 +596,7 @@ pub(crate) fn paste(
         .nth(dest)
         .ok_or_else(|| Error::NoSuchSheet(sheet.clone()))?;
     arrays::inside(&view, corner, end)?;
+    let dest_name = view.name().to_owned();
 
     let dialect = dialect(workbook);
     let names = name_texts(workbook);
@@ -360,9 +607,25 @@ pub(crate) fn paste(
         .collect();
     let sheet_refs: Vec<&str> = sheet_names.iter().map(String::as_str).collect();
 
-    let (block, following) = if held.cut {
+    // The formulas of the workbook follow a cut only while the workbook is as the cut left it;
+    // any other paste of a cut, and every paste in another workbook, writes a block that carries
+    // what it reads.
+    let same_workbook = held.origin.workbook == workbook.identity();
+    let intact =
+        same_workbook && held.cut && held.fingerprint == Some(workbook.structure_fingerprint());
+    let (block, following) = if !same_workbook {
+        (
+            carried_block(&held, workbook, (dest, &dest_name), rows, columns, false)?,
+            None,
+        )
+    } else if held.cut && !intact {
+        (
+            carried_block(&held, workbook, (dest, &dest_name), rows, columns, true)?,
+            None,
+        )
+    } else if held.cut {
         let moved = Relocation {
-            from_sheet: index_of(workbook, &held.sheet)?,
+            from_sheet: held.origin.sheet,
             rows: (held.first.row, held.last.row),
             columns: (held.first.col, held.last.col),
             to_sheet: dest,
@@ -371,7 +634,7 @@ pub(crate) fn paste(
         };
         let following = find_followers(workbook, dialect, &name_refs, &sheet_refs, moved)?;
         let rewrite = |text: &str| {
-            body(dialect, text)
+            Ok(body(dialect, text)
                 .and_then(|source| parse(source, dialect, Context { names: &name_refs }).ok())
                 .map_or_else(
                     || text.to_owned(),
@@ -380,31 +643,32 @@ pub(crate) fn paste(
                             relocate(&expression, &sheet_refs, moved.from_sheet, dest, moved);
                         text_of(dialect, &after)
                     },
-                )
+                ))
         };
         (
             moved_block(&held.block, rows, columns, &rewrite)?,
             Some(following),
         )
     } else {
-        let rewrite = |text: &str| shifted_text(dialect, &name_refs, text, rows, columns);
+        let rewrite = |text: &str| Ok(shifted_text(dialect, &name_refs, text, rows, columns));
         (moved_block(&held.block, rows, columns, &rewrite)?, None)
     };
 
-    // What can fail from here on is a text that no longer fits the tables. A cut rewrites cells
-    // outside the destination first, so the workbook is put back if a step fails.
+    // What can fail from here on is a text that no longer fits the tables. A cut that makes the
+    // formulas follow rewrites cells outside the destination first, so the workbook is put back
+    // if a step fails. Any other paste only writes shared formulas out as the text they stand
+    // for, which keeps the content, and then writes the block in one step that changes nothing
+    // when it fails.
     let backup = following.is_some().then(|| workbook.clone());
     let written = write_pasted(workbook, following, dest, (corner, end), &block);
     if let Err(error) = written {
         if let Some(backup) = backup {
-            *workbook = backup;
+            workbook.restore(backup);
         }
         return Err(error);
     }
     workbook.mark_formulas_stale();
-    if let Some(held) = clipboard.held.as_mut() {
-        held.cut = false;
-    }
+    clipboard.settle(&held);
     Ok(())
 }
 

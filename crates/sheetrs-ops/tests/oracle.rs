@@ -6,7 +6,7 @@ use sheetrs_core::{Cell, CellPos, CellRef, Formula, Value, Workbook};
 use sheetrs_formula::{Context, Dialect, parse, print_native};
 use sheetrs_ops::{Clipboard, Error, Operation, apply};
 use sheetrs_testkit::case::{
-    Case, CellInput, CellValue, NamedRangeState, Observed, Op, Read, SheetSpec,
+    BackgroundState, Case, CellInput, CellValue, NamedRangeState, Observed, Op, Read, SheetSpec,
 };
 use sheetrs_testkit::oracle;
 
@@ -2100,11 +2100,10 @@ fn prepare(scenario: Scenario) -> Result<(Case, Prepared), Box<dyn std::error::E
     }
     workbook.mark_formulas_stale();
     calculate(&mut workbook);
-    let mut clipboard = Clipboard::new();
+    let clipboard = Clipboard::new();
     let mut selection = sheetrs_ops::Selection::new();
     for (operation, refused) in &model_steps {
-        let outcome =
-            sheetrs_ops::apply_in(&mut workbook, operation, &mut selection, &mut clipboard);
+        let outcome = sheetrs_ops::apply_in(&mut workbook, operation, &mut selection, &clipboard);
         assert_eq!(
             outcome.is_err(),
             *refused,
@@ -2613,5 +2612,452 @@ fn ranges_of_sheets_and_array_formulas_are_copied_and_cut_as_the_oracle_does() -
         copy_3d, cut_3d, inside_3d, copy_array, cut_array, over_part, over_whole,
     ])?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+/// One of the two documents of a pair: its sheets, the names it defines (in the grammar of the
+/// oracle) and what is read of it afterwards.
+struct Book {
+    sheets: Vec<SheetSpec>,
+    names: Vec<(&'static str, &'static str)>,
+    reads: Vec<Read>,
+}
+
+impl Book {
+    fn new(
+        sheets: Vec<SheetSpec>,
+        names: &[(&'static str, &'static str)],
+        reads: &[(&str, &str)],
+    ) -> Self {
+        Self {
+            sheets,
+            names: names.to_vec(),
+            reads: reads
+                .iter()
+                .map(|(sheet, range)| read(sheet, range))
+                .collect(),
+        }
+    }
+}
+
+/// Two documents open at once that share the clipboard: the steps, each for the document it acts
+/// on (0 or 1), and whether the results of the formulas are compared too.
+struct Pair {
+    name: &'static str,
+    source: Book,
+    other: Book,
+    steps: Vec<(u32, Clip)>,
+    results: bool,
+}
+
+impl Pair {
+    fn new(name: &'static str, source: Book, other: Book, steps: Vec<(u32, Clip)>) -> Self {
+        Self {
+            name,
+            source,
+            other,
+            steps,
+            results: true,
+        }
+    }
+}
+
+/// The model of a book of a pair, with its names, calculated.
+fn pair_workbook(
+    name: &str,
+    names: &[(&'static str, &'static str)],
+    sheets: Vec<SheetSpec>,
+) -> Result<(Workbook, Vec<SheetSpec>), Box<dyn std::error::Error>> {
+    let case = Case {
+        name: name.to_owned(),
+        sheets,
+        ops: Vec::new(),
+        reads: Vec::new(),
+    };
+    let mut workbook = workbook_of(&case, &[])?;
+    for (defined, expression) in names {
+        workbook.define_name(name_over(defined, &to_xlsx(&expression.replace('\'', ""))));
+    }
+    workbook.mark_formulas_stale();
+    calculate(&mut workbook);
+    Ok((workbook, case.sheets))
+}
+
+/// The case of the oracle for a pair, and the models of its two documents after the steps.
+fn prepare_pair(pair: Pair) -> Result<(Case, Prepared, Prepared), Box<dyn std::error::Error>> {
+    let Pair {
+        name,
+        source,
+        other,
+        steps,
+        results,
+    } = pair;
+    let (mut first, source_sheets) = pair_workbook(name, &source.names, source.sheets)?;
+    let (mut second, other_sheets) = pair_workbook(name, &other.names, other.sheets)?;
+    let mut ops = vec![Op::AddDocument {
+        sheets: other_sheets,
+        reads: other.reads,
+    }];
+    for (defined, expression) in &source.names {
+        ops.push(add_name(defined, expression, None));
+    }
+    ops.push(Op::UseDocument { index: 1 });
+    for (defined, expression) in &other.names {
+        ops.push(add_name(defined, expression, None));
+    }
+    ops.push(Op::RecalculateHard);
+    ops.push(Op::UseDocument { index: 0 });
+    ops.push(Op::RecalculateHard);
+    let clipboard = Clipboard::new();
+    let mut selection = sheetrs_ops::Selection::new();
+    let mut current = 0;
+    for (document, step) in steps {
+        if document != current {
+            ops.push(Op::UseDocument { index: document });
+            current = document;
+        }
+        ops.push(step.oracle);
+        let workbook = if document == 0 {
+            &mut first
+        } else {
+            &mut second
+        };
+        let outcome = sheetrs_ops::apply_in(workbook, &step.model, &mut selection, &clipboard);
+        assert_eq!(
+            outcome.is_err(),
+            step.refused,
+            "{name}: {:?} gave {outcome:?}",
+            step.model
+        );
+    }
+    for index in [1, 0] {
+        ops.push(Op::UseDocument { index });
+        ops.push(Op::RecalculateHard);
+    }
+    calculate(&mut first);
+    calculate(&mut second);
+    let case = Case {
+        name: name.to_owned(),
+        sheets: source_sheets,
+        ops,
+        reads: source.reads,
+    };
+    let prepared = |workbook| Prepared {
+        workbook,
+        has_backgrounds: false,
+        results,
+    };
+    Ok((case, prepared(first), prepared(second)))
+}
+
+/// What differs between the oracle and the model, in the two documents of each pair.
+fn pair_differences(pairs: Vec<Pair>) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let mut cases = Vec::new();
+    let mut models = Vec::new();
+    for pair in pairs {
+        let (case, first, second) = prepare_pair(pair)?;
+        cases.push(case);
+        models.push((first, second));
+    }
+    let observed = oracle::run(&cases)?.into_observed()?;
+    let reads_of = |observed: &Observed| -> Vec<(String, String)> {
+        observed
+            .reads
+            .iter()
+            .map(|read| (read.sheet.clone(), read.range.clone()))
+            .collect()
+    };
+    let mut found = Vec::new();
+    for ((observed, case), (first, second)) in observed.iter().zip(&cases).zip(&models) {
+        let other = observed.other.as_deref().ok_or("no second document")?;
+        for (label, observed, prepared) in [("source", observed, first), ("other", other, second)] {
+            for difference in scenario_differences(observed, &reads_of(observed), prepared)? {
+                found.push(format!("{} ({label}): {difference}", case.name));
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// The cells of the first document of the pairs: numbers and formulas that read inside A1:C4 and
+/// outside it, with the names of the block's own sheet.
+fn pair_cells() -> Vec<(&'static str, CellInput)> {
+    vec![
+        ("A1", number(1.0)),
+        ("A2", number(2.0)),
+        ("B1", formula("=A1+A2")),
+        ("B2", formula("=$A$1*2")),
+        ("C3", formula("=Total+1")),
+        ("C4", formula("=SUM(A1:A2)")),
+        ("E1", formula("=A1+100")),
+        ("E2", formula("=B1")),
+    ]
+}
+
+fn pair_books(
+    source_names: &[(&'static str, &'static str)],
+    other_names: &[(&'static str, &'static str)],
+) -> (Book, Book) {
+    (
+        Book::new(
+            vec![
+                sheet("S1", &pair_cells()),
+                sheet("S2", &[("A1", number(10.0))]),
+            ],
+            source_names,
+            &[("S1", "A1:F24"), ("S2", "A1:B2")],
+        ),
+        Book::new(
+            vec![sheet(
+                "S1",
+                &[
+                    ("A1", number(7.0)),
+                    ("A9", number(99.0)),
+                    ("B9", number(99.0)),
+                ],
+            )],
+            other_names,
+            &[("S1", "A1:F14")],
+        ),
+    )
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_copy_or_a_cut_pastes_into_another_document_as_the_oracle_does() -> TestResult {
+    let total = ("Total", "$S1.$A$2");
+    let steps = |first: Clip, second: Clip| -> Vec<(u32, Clip)> { vec![(0, first), (1, second)] };
+    let (source, other) = pair_books(&[total], &[total]);
+    let copy_over = Pair::new(
+        "copy_to_another_document",
+        source,
+        other,
+        steps(copy_step("S1", "A1:C4")?, paste_step("S1", "A10")?),
+    );
+    let (source, other) = pair_books(&[total], &[total]);
+    let cut_over = Pair::new(
+        "cut_to_another_document",
+        source,
+        other,
+        steps(cut_step("S1", "A1:C4")?, paste_step("S1", "A10")?),
+    );
+    // The name of the block is the one of the other document, which has its own.
+    let (source, mut other) = pair_books(&[total], &[("Total", "$S1.$A$1")]);
+    other.sheets = vec![sheet(
+        "S1",
+        &[
+            ("A1", number(7.0)),
+            ("A2", number(8.0)),
+            ("A9", number(99.0)),
+        ],
+    )];
+    let own_name = Pair::new(
+        "a_name_that_the_other_document_has",
+        source,
+        other,
+        steps(copy_step("S1", "A1:C4")?, paste_step("S1", "A10")?),
+    );
+    // What the block reads outside it, and where the cells go in the other sheet.
+    let (source, other) = pair_books(&[total], &[total]);
+    let outside = Pair::new(
+        "copy_what_reads_outside_the_block",
+        source,
+        other,
+        steps(copy_step("S1", "B1:C4")?, paste_step("S1", "D10")?),
+    );
+    // The paste in the document the cells were cut from is a copy once they went to the other.
+    let (source, other) = pair_books(&[total], &[total]);
+    let back = Pair::new(
+        "paste_back_in_the_source_after_a_cut_to_another_document",
+        source,
+        other,
+        vec![
+            (0, cut_step("S1", "A1:C4")?),
+            (1, paste_step("S1", "A10")?),
+            (0, paste_step("S1", "A20")?),
+        ],
+    );
+    // The cut that went first to its own document is a copy of the cells as they were cut.
+    let (source, other) = pair_books(&[total], &[total]);
+    let after = Pair::new(
+        "paste_in_another_document_after_a_cut_pasted_in_the_source",
+        source,
+        other,
+        vec![
+            (0, cut_step("S1", "A1:C4")?),
+            (0, paste_step("S1", "A12")?),
+            (1, paste_step("S1", "A1")?),
+        ],
+    );
+    let found = pair_differences(vec![copy_over, cut_over, own_name, outside, back, after])?;
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_formula_that_names_a_sheet_of_the_block_names_the_sheet_it_is_pasted_in_as_the_oracle_does()
+-> TestResult {
+    let cells = [
+        ("A1", number(1.0)),
+        ("A2", formula("=$S1.$A$1")),
+        ("B2", formula("=SUM($S1.A1:B1)")),
+        ("B1", number(2.0)),
+    ];
+    let source = Book::new(vec![sheet("S1", &cells)], &[], &[("S1", "A1:C3")]);
+    let other = Book::new(
+        vec![sheet("X1", &[("A12", number(5.0))])],
+        &[],
+        &[("X1", "A1:D14")],
+    );
+    let pair = Pair::new(
+        "a_sheet_of_the_block_in_the_other_document",
+        source,
+        other,
+        vec![
+            (0, copy_step("S1", "A1:B2")?),
+            (1, paste_step("X1", "A10")?),
+        ],
+    );
+    let found = pair_differences(vec![pair])?;
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+/// What the other document holds after the steps of `pair`, for what the model refuses.
+fn observed_other(pair: Pair) -> Result<Observed, Box<dyn std::error::Error>> {
+    let (case, ..) = prepare_pair(pair)?;
+    let mut observed = oracle::run(&[case])?.into_observed()?;
+    let first = observed.pop().ok_or("no case observed")?;
+    Ok(*first.other.ok_or("no second document")?)
+}
+
+fn formula_in(observed: &Observed, address: &str) -> Option<String> {
+    let read = observed.reads.first()?;
+    let (from, _) = read
+        .range
+        .split_once(':')
+        .unwrap_or((&read.range, &read.range));
+    let (from, target) = (at(from).ok()?, at(address).ok()?);
+    let row = usize::try_from(target.row.checked_sub(from.row)?).ok()?;
+    let col = usize::try_from(target.col.checked_sub(from.col)?).ok()?;
+    formula_of(read.cells.get(row)?.get(col)?).cloned()
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn what_the_oracle_writes_that_the_model_has_no_form_for_is_refused_by_the_model() -> TestResult {
+    let total = ("Total", "$S1.$A$1");
+    let reads = [("S1", "A1:E14")];
+    let book = |cells: &[(&str, CellInput)], names: &[(&'static str, &'static str)]| {
+        Book::new(
+            vec![sheet("S1", cells), sheet("S2", &[("A1", number(10.0))])],
+            names,
+            &reads,
+        )
+    };
+    let empty_other = |names: &[(&'static str, &'static str)]| {
+        Book::new(
+            vec![sheet("S1", &[]), sheet("S2", &[("A10", number(55.0))])],
+            names,
+            &reads,
+        )
+    };
+    let step = |range: &str| -> Result<Vec<(u32, Clip)>, Box<dyn std::error::Error>> {
+        Ok(vec![
+            (0, copy_step("S1", range)?),
+            (
+                1,
+                Clip {
+                    refused: true,
+                    ..paste_step("S1", "A10")?
+                },
+            ),
+        ])
+    };
+    // A reference that names another sheet, or its own sheet outside the block, is written as a
+    // reference to a document that has no name, whatever sheets the other document has.
+    let other_sheet = observed_other(Pair::new(
+        "a_formula_that_reads_another_sheet",
+        book(
+            &[("A1", formula("=$S2.A1")), ("B1", formula("=$S1.A5"))],
+            &[],
+        ),
+        empty_other(&[]),
+        step("A1:B1")?,
+    ))?;
+    assert_eq!(
+        formula_in(&other_sheet, "A10").as_deref(),
+        Some("=''#$'S2'.A10")
+    );
+    assert_eq!(
+        formula_in(&other_sheet, "B10").as_deref(),
+        Some("=''#$'S1'.A14")
+    );
+    // A name that the other document lacks is made there, over the cells of the block when it
+    // reads them.
+    let missing = observed_other(Pair::new(
+        "a_name_that_the_other_document_lacks",
+        book(
+            &[("A1", number(1.0)), ("B1", formula("=Total+1"))],
+            &[total],
+        ),
+        empty_other(&[]),
+        step("A1:B1")?,
+    ))?;
+    assert_eq!(formula_in(&missing, "B10").as_deref(), Some("=Total+1"));
+    assert_eq!(
+        missing
+            .named_ranges
+            .iter()
+            .map(|name| (name.name.as_str(), name.content.as_str()))
+            .collect::<Vec<_>>(),
+        [("Total", "$'S1'.$A$10")]
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn the_oracle_carries_the_styles_to_the_other_document_that_the_model_leaves_behind() -> TestResult
+{
+    let source = Book::new(
+        vec![sheet("S1", &[("A1", number(1.0)), ("B1", number(2.0))])],
+        &[],
+        &[("S1", "A1:B1")],
+    );
+    let other = Book::new(vec![sheet("S1", &[])], &[], &[("S1", "A1:B1")]);
+    let mut pair = Pair::new(
+        "styles_to_the_other_document",
+        source,
+        other,
+        vec![
+            (0, copy_step("S1", "A1:B1")?),
+            (1, paste_step("S1", "A10")?),
+        ],
+    );
+    pair.results = false;
+    let (mut case, ..) = prepare_pair(pair)?;
+    case.ops.insert(
+        1,
+        Op::SetBackground {
+            sheet: "S1".to_owned(),
+            range: "A1".to_owned(),
+            color: 255,
+        },
+    );
+    let observed = oracle::run(&[case])?.into_observed()?;
+    let other = observed
+        .first()
+        .and_then(|case| case.other.as_deref())
+        .ok_or("no second document")?;
+    assert_eq!(
+        other.backgrounds,
+        [BackgroundState {
+            sheet: "S1".to_owned(),
+            cell: "A10".to_owned(),
+            color: 255,
+        }]
+    );
     Ok(())
 }

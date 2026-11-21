@@ -1,17 +1,76 @@
 # Copy, Cut and Paste
 
 `Operation::Copy`, `Operation::Cut` and `Operation::Paste` of `sheetrs-ops` act on a reference (cells,
-rows, columns or a whole sheet; a defined name is `Error::UnsupportedReference`). The clipboard is
-state of the executor, as the selection is: `apply_in` takes a `Clipboard` and `execute` keeps one
-for the whole plan. Observed through `sheetrs-testkit` with LibreOffice 26.8 (`.uno:Copy`, `.uno:Cut`
-and `.uno:Paste`).
+rows, columns or a whole sheet; a defined name is `Error::UnsupportedReference`). Observed through
+`sheetrs-testkit` with LibreOffice 26.8 (`.uno:Copy`, `.uno:Cut` and `.uno:Paste`), in one document
+and, with two documents open, from one to the other.
+
+## The clipboard
+
+`Clipboard` is a handle to a clipboard. `Clipboard::global()` is a handle to the one of the process,
+which every workbook, thread and plan shares, and `Clipboard::new()` is one that no other handle
+reaches (tests and independent plans). A clone of a handle is another handle to the same clipboard.
+`apply` and `execute` use the global one; `apply_in` and `execute_with` take the handle to use.
+Tests and plans that run at the same time use `execute_with` or `apply_in` with `Clipboard::new()`,
+or they overwrite each other's snapshot.
+
+What `Copy` and `Cut` put on the clipboard is a snapshot that holds what a paste reads and nothing of
+the workbook it came from: the values, formulas as text, styles, formatted texts and array formulas
+of the cells, the names of the sheets of the workbook and of its defined names as text, and the
+grammar of its formulas. A paste in another workbook, or of a copy, reads only the snapshot, so the
+workbook it came from can change or be gone (tests: `what_happens_to_the_source_after_the_copy_does_not_change_what_is_pasted`).
+A cut also keeps `Workbook::structure_fingerprint` of its workbook right after the cells were
+emptied; it covers the names and order of the sheets, the places and texts of the formulas, array
+areas and defined names, and not the values the cells hold nor the cells without a formula, so a
+calculation, or a value written or emptied, does not change it. A paste in that workbook rewrites the formulas that read the cells only while the fingerprint
+is still the one of the workbook. Otherwise (rows inserted or deleted, a sheet moved, a formula
+replaced, any other change of that structure between the `Cut` and the `Paste`) it writes the
+block with the styles, formatted texts and arrays it had, the references that cover only cells of
+the block following them and every other reference reading what it read, and rewrites no formula of
+the workbook. It never fails for a reference or a name (tests:
+`a_cut_pasted_after_rows_changed_above_it_rewrites_no_formula_and_arrives_intact`,
+`a_cut_pasted_after_a_change_keeps_what_it_reads_outside_the_block_and_its_styles`,
+`a_cut_whose_formula_reads_outside_the_block_keeps_reading_it_after_a_change` and
+`a_plan_cut_with_a_calculation_or_a_find_before_the_paste_still_follows`).
+The next `Copy` or `Cut`, in any workbook, replaces the snapshot; a paste does not empty it.
 
 - `Copy { target }` and `Cut { target }` put the cells that `target` covers on the clipboard: values,
   formulas, styles, formatted texts and array formulas.
 - `Paste { target }` writes the clipboard with its first cell at the first cell of `target`, in any
-  sheet. For a row (or a column) it is the first cell of the row (or column).
+  sheet of any workbook. For a row (or a column) it is the first cell of the row (or column).
 - What `Paste` writes replaces what it covers: the cells that the clipboard holds empty empty the
-  cells they cover, and the styles are those of the clipboard.
+  cells they cover, and the styles are those of the clipboard when the workbook is the one the cells
+  come from (a copy, or a cut whether or not the workbook changed since); in another workbook the
+  styles are not written.
+- Pasting in the workbook the cells come from is as described in the first rows of the table below.
+  Pasting in another workbook (`Workbook::identity` tells them apart; a clone is another workbook)
+  is described in the rows that start with "In another workbook".
+
+## What can make a paste fail
+
+The clipboard keeps its snapshot after a refused paste, and a cut keeps waiting for its paste. The
+cells that a `Cut` emptied stay empty: a refused paste does not undo the cut. The errors that are
+found before anything is written leave the workbook that is pasted into as it was; the two found
+while writing are marked below.
+
+| Error | When | What the workbook holds |
+| --- | --- | --- |
+| `OutOfRange` | The cells do not fit the sheet from the first cell of `target`. | Unchanged. |
+| `ArrayFormula` | The rectangle the cells would cover cuts an array formula of the destination. | Unchanged. |
+| `NoSuchSheet` | The sheet of `target` is not in the workbook. | Unchanged. |
+| `UnsupportedReference` | `target` is a defined name. | Unchanged. |
+| `SharedFormula` | A shared formula that the paste has to read (the formulas that follow a cut) cannot be read; found before writing. | Unchanged. |
+| `SharedFormula` | The shared formulas of a sheet that the paste writes in cannot be written out; found while writing. | A paste that makes the formulas follow a cut puts back a copy of the workbook taken before writing; any other paste may have written some shared formulas out as the text they stand for, which keeps the content. No test reaches it. |
+| `ExternalReference` | Only in another workbook: a formula reads a sheet other than the one the cells came from, or that sheet outside the block, or a defined name that the destination does not define. Never in the workbook the cells come from. | Unchanged. |
+| `Limit` | A text does not fit the tables of the workbook (the capacities that `sheetrs_core::LimitError` names); found while writing. | As for the second `SharedFormula`. No test reaches it. |
+
+A paste refused after a `Cut` leaves the snapshot on the clipboard, so the cells that the cut emptied
+can be pasted again elsewhere, in the workbook they came from or in another one.
+
+The other errors are tested in `ops.rs`: `a_paste_that_does_not_fit_the_sheet_is_refused`,
+`a_missing_sheet_or_a_name_is_refused_and_the_clipboard_keeps_what_it_held`, the two array tests,
+and `a_formula_that_reads_another_sheet_or_a_missing_name_is_refused_in_another_workbook` (which
+also shows that the cut stays pending). The failures of `SharedFormula` and `Limit` have no test.
 
 ## Observations
 
@@ -38,6 +97,16 @@ and `.uno:Paste`).
 | A reference that leaves the sheet when copied is `#REF!`. | `a_reference_that_leaves_the_sheet_when_copied_is_an_error` in `sheetrs-ops` |
 | A paste with an empty clipboard, and a copy of a reference that covers no cell, change nothing; a reference to a sheet that is not there, or a defined name, is refused and the clipboard keeps what it held. | `the_clipboard_is_empty_until_something_is_copied_and_an_empty_one_pastes_nothing` and `a_missing_sheet_or_a_name_is_refused_and_the_clipboard_keeps_what_it_held` in `sheetrs-ops` |
 | `execute` calculates before a replacement by values that follows a paste, and `Cut` and `Paste` make the next replacement calculate again. | `a_plan_calculates_what_a_paste_wrote_before_it_turns_it_into_values` in `sheetrs-ops` |
+| In another workbook, a copy and a cut write the formulas as they read from the new place: the references to cells outside the block move as in a copy (relative ones with the cells, absolute ones stay), a reference that covers only cells of the block follows them, absolute ones included, and a reference that names a sheet and covers only cells of the block names the sheet the cells are pasted in. | scenarios `copy_to_another_document`, `cut_to_another_document`, `copy_what_reads_outside_the_block` and `a_sheet_of_the_block_in_the_other_document` of `a_copy_or_a_cut_pastes_into_another_document_as_the_oracle_does` and `a_formula_that_names_a_sheet_of_the_block_names_the_sheet_it_is_pasted_in_as_the_oracle_does` in `sheetrs-ops` (oracle), and `a_copy_pastes_into_another_workbook_with_its_references_read_from_the_new_place` and `a_formula_that_names_a_sheet_of_the_block_names_the_sheet_it_is_pasted_in` in `sheetrs-ops` |
+| In another workbook, a formula that reads a defined name keeps reading the name of that workbook when it has one. | scenario `a_name_that_the_other_document_has` of the same oracle test, and `a_formula_that_reads_another_sheet_or_a_missing_name_is_refused_in_another_workbook` in `sheetrs-ops` |
+| A cut pasted in another workbook leaves the cells it was taken from empty and every formula that read them as it was, which keeps reading the empty cells; what was cut is then a copy, so a paste in the workbook it came from changes no formula that read the cells. | scenarios `cut_to_another_document` and `paste_back_in_the_source_after_a_cut_to_another_document` of the same oracle test, and `a_cut_pasted_into_another_workbook_leaves_the_source_alone_and_is_a_copy_afterwards` in `sheetrs-ops` |
+| A cut pasted first in its own workbook makes the formulas that read the cells follow them, and a later paste in another workbook writes the cells as they were cut. | scenario `paste_in_another_document_after_a_cut_pasted_in_the_source` of the same oracle test |
+| What happens to the workbook the cells come from after the `Copy` does not change what is pasted, and the workbook may be dropped. | `what_happens_to_the_source_after_the_copy_does_not_change_what_is_pasted` in `sheetrs-ops` |
+| A cut pasted in its own workbook, left as the cut left it, makes the formulas follow; after rows were inserted or deleted, or a sheet moved, the paste rewrites no formula and writes the block with its styles and the references it had. A calculation, or a `Find` in a plan, between the cut and the paste does not stop the formulas from following. | `a_cut_pasted_with_the_workbook_as_it_was_left_still_makes_the_formulas_follow` and `a_cut_pasted_after_rows_changed_above_it_rewrites_no_formula_and_arrives_intact`, `a_cut_pasted_after_a_change_keeps_what_it_reads_outside_the_block_and_its_styles`, `a_cut_whose_formula_reads_outside_the_block_keeps_reading_it_after_a_change` and `a_plan_cut_with_a_calculation_or_a_find_before_the_paste_still_follows` in `sheetrs-ops` (not compared with the oracle) |
+| In another workbook, a formula that names a sheet the cells did not have in their workbook is `#REF!`; the oracle gives `#REF!` as the result (its text, `''#$''.A10`, has no form in the model), and does not read the sheet of that name that the other workbook has. | `a_formula_that_names_a_sheet_the_cells_did_not_have_is_an_error_in_another_workbook` in `sheetrs-ops`; the oracle result is read with a probe, not by a test |
+| Sheet names are compared without regard to case. | `sheet_names_are_compared_without_regard_to_case` in `sheetrs-ops` |
+| Every handle of the global clipboard reaches the same snapshot, a new clipboard is its own, and two workbooks of two threads can paste the same clipboard. | `a_handle_of_the_global_clipboard_reaches_what_another_one_holds_and_a_new_one_is_its_own` and `two_workbooks_paste_from_the_same_clipboard_at_the_same_time` in `sheetrs-ops` |
+| `Workbook::identity` is the same for a workbook while it is edited and put back, and different for each workbook and clone. | `a_workbook_keeps_its_identity_when_restored_and_a_clone_has_its_own` in `sheetrs-core` |
 | `Workbook::write_block` replaces a rectangle by a block of cells, styles, formatted texts and arrays, and changes nothing when the rectangle cuts an array or the block holds a shared formula. | `crates/sheetrs-core/tests/blocks.rs` |
 | `relocate` rewrites the references that follow a rectangle that moves. | `relocate::tests` in `sheetrs-formula` |
 
@@ -54,8 +123,14 @@ and `.uno:Paste`).
 | A target that is a range larger than the clipboard is read only at its first cell; no test measures what the oracle does with it. | M3 | It needs a probe of the repeat of the clipboard over a selection and a decision on how a plan names it. |
 | Notes, merged cells, conditional formats and validations of the cells copied or cut are outside the model, so they are not copied or moved. | M3 | The model has no counterpart for them. |
 | The formulas of every sheet are marked to calculate after a cut or a paste, where the oracle calculates only the dependents of the cells. | M7 | It needs the dependency graph to mark only the dependents (see the same defect in [Clear](clear.md)). |
-| A paste of a cut whose text does not fit the tables of the workbook (`Error::Limit`) leaves the workbook as it was; no test makes the limit fail. | M3 | The limits are reached only with a workbook of that size, which the tests do not build. |
-| Operations between a cut and its paste (an insertion above the cut cells, a sheet renamed or deleted and made again with the same name) are not measured: the clipboard keeps the coordinates, the sheet name and the formula texts of the moment of the copy. | M3 | The probe has to run the operations between the two commands. |
+| A paste whose text does not fit the tables of the workbook (`Error::Limit`) leaves the workbook with the content it had, as the table of errors says (a paste that makes no formula follow may leave the shared formulas of the sheet written out as text); no test makes the limit fail. | M3 | The capacities are those that `sheetrs_core::LimitError` names, fixed by the types of the store; no workbook a test can build reaches them, and making them configurable for a test would add a setting that nothing else needs. |
+| What the oracle does with a paste after operations between the `Cut` or `Copy` and the `Paste` (rows inserted or deleted, sheets moved, renamed or deleted) is not measured; the model pastes the snapshot and, for a cut whose workbook changed, rewrites no formula. A rename or a deletion of a sheet has no operation yet, so only insertions, deletions and a sheet move are tested; a block that goes to another sheet names, for the references that stay, the sheet it was cut from by the name it had, which a rename would leave stale. | M3 | The probe has to run the operations between the two commands, and the plan needs operations that rename and delete sheets. |
+| In another workbook the styles of the cells are not written, where the oracle writes them (a background of the copied cells is on the pasted ones). | M3 | The styles are numbers of the package they come from; carrying them needs the definitions of those styles added to the styles of the package that is pasted into. |
+| A paste of a cut in its own workbook after a change of the structure does not examine the defined names the formulas read: a name that was scoped to the sheet the cells came from, or deleted since the cut, is read as it is by the text of the formula in the sheet pasted into. | M3 | No test builds a name scoped to a sheet, or deletes one, between the two commands, and the oracle has not been probed for them. |
+| `Workbook::structure_fingerprint` is a pass over every cell, run by each `Cut` and by each paste of a cut in its own workbook. | M7 | The vectorized core can keep a counter of the changes that move coordinates, which a pass over the cells does not need; the cost has not been measured on the production workbook. |
+| In another workbook a formula that reads another sheet, or its own sheet outside the block, or a defined name that the workbook lacks, is `Error::ExternalReference`: the oracle pastes it, writing the reference as one to a document with no name (`''#$'S2'.A10`, whether the other workbook has a sheet `S2` or not) and creating the name in the other document, over the cells of the block when it reads them. | M3 | The formula tree has no reference to another document, and a name created in the other workbook needs the same rule for the names that read cells outside the block, which no test measures. |
+| A reference that covers only cells of the block and has one absolute axis (`$A1`) is made to follow them in another workbook; no test measures it. | M3 | The probe has to read a reference with one absolute axis. |
+| Cells pasted between a workbook in XLSX grammar and one in ODS grammar are translated by reading and printing each formula; no test pastes between the two. | M3 | The bench needs a workbook loaded from ODS in the pair. |
 | A formula text that cannot be read (not parsed, or an ODS text without `of:=`) stays as it is in a cut or a copy, without an error. | M3 | It needs a decision on whether such texts exist in a loaded workbook. |
 | A paste of a cut moves the names it rewrites to the end of the list of names, and reads the references without sheet of a name of the workbook as of the first sheet; the oracle is not compared on either. | M3 | The bench has no case with names that read cells of the cut block without a sheet. |
 | No test cuts cells into or from a sheet whose name needs quotes (`My Sheet`, `O'Brien`). | M3 | The filter of the formulas that follow depends on the quoted text, and no case builds one. |

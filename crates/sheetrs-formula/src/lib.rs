@@ -9,6 +9,7 @@ mod deps;
 mod eval;
 mod format;
 mod functions;
+mod leaves;
 mod numbers;
 mod parse;
 mod print;
@@ -23,6 +24,7 @@ pub use adjust::{
 };
 pub use deps::{Defined, precedents, reads};
 pub use eval::{Array, Compiled, Resolver, Site, compile, evaluate};
+pub use leaves::map_leaves;
 pub use parse::{Context, Error, parse, parse_at};
 pub use print::{Dialect, print, print_at, print_native, sheet_name};
 pub use relocate::{Relocation, relocate};

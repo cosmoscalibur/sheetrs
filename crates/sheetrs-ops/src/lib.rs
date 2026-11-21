@@ -23,7 +23,7 @@ mod values;
 use sheetrs_core::{CellPos, LimitError, Workbook};
 
 pub use clipboard::Clipboard;
-pub use execute::execute;
+pub use execute::{execute, execute_with};
 pub use find::{Matching, Needle, Search, find};
 pub use plan::{PlanError, Rules, plan};
 pub use reference::{CellsRef, ColumnsRef, NameRef, Reference, RowsRef, SheetRef};
@@ -199,20 +199,21 @@ pub enum Operation {
         /// The moment of the calculation.
         now: sheetrs_calc::Clock,
     },
-    /// Puts the cells that `target` covers on the clipboard, with their values, formulas, styles,
-    /// formatted texts and array formulas; nothing in the workbook changes.
+    /// Puts a snapshot of the cells that `target` covers on the clipboard, with their values,
+    /// formulas, styles, formatted texts and array formulas; nothing in the workbook changes.
     Copy {
         /// What is copied.
         target: Reference,
     },
-    /// Puts the cells that `target` covers on the clipboard and empties them; the formulas that
-    /// read them follow them when they are pasted.
+    /// Puts a snapshot of the cells that `target` covers on the clipboard and empties them; the
+    /// formulas that read them follow them when they are pasted in the same workbook.
     Cut {
         /// What is cut.
         target: Reference,
     },
     /// Writes what the clipboard holds with its first cell at the first cell of `target`, in any
-    /// sheet; what is there is replaced. Nothing is written when the clipboard is empty.
+    /// sheet and in any workbook; what is there is replaced. Nothing is written when the
+    /// clipboard is empty.
     Paste {
         /// Where the first cell of what is pasted goes: the first cell of this reference.
         target: Reference,
@@ -260,6 +261,9 @@ pub enum Error {
     NotCalculated,
     /// The operation does not read a defined name.
     UnsupportedReference,
+    /// A formula that is pasted into another workbook reads a sheet or a defined name that the
+    /// pasted cells do not carry with them.
+    ExternalReference,
     /// The result does not fit the tables of the workbook.
     Limit(LimitError),
     /// The formulas could not be calculated.
@@ -291,6 +295,9 @@ impl std::fmt::Display for Error {
             Self::UnsupportedReference => {
                 formatter.write_str("the operation does not read a defined name")
             }
+            Self::ExternalReference => formatter.write_str(
+                "a pasted formula reads a sheet or a name that the other workbook does not carry",
+            ),
             Self::Limit(error) => {
                 write!(formatter, "the result does not fit the workbook: {error}")
             }
@@ -316,7 +323,9 @@ impl From<LimitError> for Error {
     }
 }
 
-/// Applies `operation` to `workbook`.
+/// Applies `operation` to `workbook`. `Copy`, `Cut` and `Paste` use [`Clipboard::global`], which
+/// lives as long as the process and is shared with every other caller; concurrent callers use
+/// [`apply_in`] with [`Clipboard::new`].
 ///
 /// # Errors
 ///
@@ -329,13 +338,13 @@ pub fn apply(workbook: &mut Workbook, operation: &Operation) -> Result<(), Error
         workbook,
         operation,
         &mut Selection::new(),
-        &mut Clipboard::new(),
+        &Clipboard::global(),
     )
 }
 
 /// Applies `operation` to `workbook`, with `selection` as the selection that `Select` and `Find`
 /// add to and that the operations on a selection act on, and `clipboard` as the one that `Copy`
-/// and `Cut` fill and `Paste` writes out.
+/// and `Cut` fill and `Paste` writes out. [`apply`] and [`execute`] use [`Clipboard::global`].
 ///
 /// # Errors
 ///
@@ -344,7 +353,7 @@ pub fn apply_in(
     workbook: &mut Workbook,
     operation: &Operation,
     selection: &mut Selection,
-    clipboard: &mut Clipboard,
+    clipboard: &Clipboard,
 ) -> Result<(), Error> {
     match operation {
         Operation::DeleteRows {

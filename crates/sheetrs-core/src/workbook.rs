@@ -1,6 +1,7 @@
 //! Workbook model: sheets of cells, as read from and written to files.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::CellPos;
 use crate::opaque::OpaquePackage;
@@ -185,9 +186,28 @@ pub struct NamedExpression {
     pub hidden: bool,
 }
 
+/// What tells a workbook from every other one of the process, and from its clones.
+#[derive(Debug)]
+struct Identity(u64);
+
+impl Default for Identity {
+    fn default() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+impl Clone for Identity {
+    /// A clone is another workbook from the moment it exists.
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
 /// An ordered list of sheets, with the tables of strings and formulas they share.
 #[derive(Debug, Clone, Default)]
 pub struct Workbook {
+    identity: Identity,
     pub(crate) sheets: Vec<Sheet>,
     pub(crate) tables: Tables,
     date_system: DateSystem,
@@ -704,6 +724,54 @@ impl Workbook {
         hasher.finish()
     }
 
+    /// A number that is the same for two workbooks that have the same sheet names in the same
+    /// order, formulas with the same texts at the same places, the same array areas and the same
+    /// defined names, and that differs, but for a collision, when they do not. The values that
+    /// cells hold, the cells without a formula and whether a formula is stale do not count, so a
+    /// calculation, or a value that is written or emptied, does not change it. It is not stable between versions, and it costs a pass over the cells.
+    #[must_use]
+    pub fn structure_fingerprint(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = rustc_hash::FxHasher::default();
+        for sheet in self.sheets() {
+            sheet.name().hash(&mut hasher);
+            for (pos, cell) in sheet.cells_by_column() {
+                let formula = match cell.formula {
+                    None => continue,
+                    Some(crate::FormulaRef::Text(text)) => (0_u8, text, 0),
+                    Some(crate::FormulaRef::Shared { index }) => (1_u8, "", index),
+                };
+                (pos.row, pos.col, formula).hash(&mut hasher);
+            }
+            for (first, last) in sheet.array_areas() {
+                (first, last).hash(&mut hasher);
+            }
+            sheet.dynamic_arrays().hash(&mut hasher);
+        }
+        for name in &self.names {
+            (&name.name, name.scope, &name.expression).hash(&mut hasher);
+        }
+        hasher.finish()
+    }
+
+    /// The number that tells this workbook from every other one of the process: a workbook that
+    /// is read or created, and a clone, each have their own, and it does not change while the
+    /// workbook is edited. Assigning another workbook to it (`*workbook = other`) gives it the
+    /// identity of `other`; [`restore`](Self::restore) keeps its own.
+    #[must_use]
+    pub fn identity(&self) -> u64 {
+        self.identity.0
+    }
+
+    /// Replaces everything the workbook holds by what `backup` holds, and keeps its
+    /// [`identity`](Self::identity): it is the same workbook put back as it was. A plain
+    /// assignment (`*workbook = backup`) would change the identity to the one of `backup`.
+    pub fn restore(&mut self, backup: Self) {
+        let identity = Identity(self.identity.0);
+        *self = backup;
+        self.identity = identity;
+    }
+
     /// Records that a formula refers to the document at `target`, unless it is recorded.
     pub fn add_external_link(&mut self, target: &str) {
         if self.external_targets.insert(target.to_owned()) {
@@ -717,6 +785,110 @@ impl Workbook {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A workbook of the sheets `names`, with a formula `text` at `at` of the first, an array
+    /// over `array` of it when given, a value `value` at B2 of it when given, and a name.
+    fn structured(
+        sheets: &[&str],
+        text: &str,
+        at: crate::CellPos,
+        array: Option<(crate::CellPos, crate::CellPos)>,
+        value: Option<f64>,
+        name: &str,
+    ) -> Workbook {
+        let mut workbook = Workbook::new();
+        for (index, sheet) in sheets.iter().enumerate() {
+            let mut builder = workbook.sheet_builder(*sheet);
+            if index == 0 {
+                let formula = Cell {
+                    value: Value::Number(1.0),
+                    formula: Some(Formula::Text(text.to_owned())),
+                    stale: false,
+                };
+                builder.set(at, &formula).expect("one cell fits");
+                if let Some((first, last)) = array {
+                    builder
+                        .fill_array(first, last, "1+1")
+                        .expect("the array fits");
+                }
+                if let Some(number) = value {
+                    let cell = Cell {
+                        value: Value::Number(number),
+                        formula: None,
+                        stale: false,
+                    };
+                    builder
+                        .set(crate::CellPos { row: 1, col: 1 }, &cell)
+                        .expect("one cell fits");
+                }
+            }
+            builder.finish();
+        }
+        workbook.define_name_replacing(NamedExpression {
+            name: name.to_owned(),
+            scope: None,
+            expression: "1".to_owned(),
+            hidden: false,
+        });
+        workbook
+    }
+
+    #[test]
+    fn the_structure_fingerprint_follows_each_thing_it_claims_and_nothing_else() {
+        let here = crate::CellPos { row: 4, col: 4 };
+        let array = Some((
+            crate::CellPos { row: 7, col: 7 },
+            crate::CellPos { row: 8, col: 7 },
+        ));
+        let base = structured(&["S1", "S2"], "A1", here, array, None, "N");
+        let print = base.structure_fingerprint();
+        let same = structured(&["S1", "S2"], "A1", here, array, None, "N");
+        assert_eq!(print, same.structure_fingerprint());
+        let changed = [
+            structured(&["S2", "S1"], "A1", here, array, None, "N"),
+            structured(&["S1", "Other"], "A1", here, array, None, "N"),
+            structured(&["S1", "S2"], "A2", here, array, None, "N"),
+            structured(
+                &["S1", "S2"],
+                "A1",
+                crate::CellPos { row: 5, col: 4 },
+                array,
+                None,
+                "N",
+            ),
+            structured(
+                &["S1", "S2"],
+                "A1",
+                here,
+                Some((
+                    crate::CellPos { row: 7, col: 7 },
+                    crate::CellPos { row: 9, col: 7 },
+                )),
+                None,
+                "N",
+            ),
+            structured(&["S1", "S2"], "A1", here, None, None, "N"),
+            structured(&["S1", "S2"], "A1", here, array, None, "M"),
+        ];
+        for other in changed {
+            assert_ne!(print, other.structure_fingerprint());
+        }
+        // A value at a cell with no formula does not change it.
+        let valued = structured(&["S1", "S2"], "A1", here, array, Some(9.0), "N");
+        assert_eq!(print, valued.structure_fingerprint());
+    }
+
+    #[test]
+    fn a_workbook_keeps_its_identity_when_restored_and_a_clone_has_its_own() {
+        let mut workbook = Workbook::new();
+        let other = Workbook::new();
+        assert_ne!(workbook.identity(), other.identity());
+        let copy = workbook.clone();
+        assert_ne!(workbook.identity(), copy.identity());
+        let identity = workbook.identity();
+        workbook.restore(copy);
+        assert_eq!(workbook.identity(), identity);
+    }
 
     #[test]
     fn names_that_repeat_without_regard_to_case_are_numbered() {

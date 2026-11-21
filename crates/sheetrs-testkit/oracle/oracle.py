@@ -505,40 +505,62 @@ def backgrounds(document):
     return found
 
 
+def observe(document, name, reads, with_backgrounds):
+    return {
+        "name": name,
+        "reads": [read_range(document, read) for read in reads],
+        "external_links": external_links(document),
+        "basic_modules": basic_modules(document),
+        "named_ranges": named_ranges(document),
+        "backgrounds": backgrounds(document) if with_backgrounds else [],
+        "sheets": [
+            {
+                "name": sheet.Name,
+                "visible": bool(sheet.IsVisible),
+                "hidden_rows": hidden_rows(sheet),
+                "hidden_columns": hidden_columns(sheet),
+            }
+            for sheet in (
+                document.Sheets.getByIndex(index)
+                for index in range(document.Sheets.Count)
+            )
+        ],
+    }
+
+
 def run_case(desktop, dispatcher, case):
-    document = new_document(desktop)
+    """Runs a case on its document and on the second one that an add_document operation opens
+    beside it. The operations that follow a use_document apply to the document it names; the
+    clipboard of the office is shared by both."""
+    documents = [new_document(desktop)]
+    current = 0
+    other_reads = []
     try:
-        populate(document, case["sheets"])
+        populate(documents[0], case["sheets"])
         for op in case["ops"]:
-            document = apply_op(desktop, document, dispatcher, op)
-        return {
-            "name": case["name"],
-            "reads": [read_range(document, read) for read in case["reads"]],
-            "external_links": external_links(document),
-            "basic_modules": basic_modules(document),
-            "named_ranges": named_ranges(document),
-            "backgrounds": (
-                backgrounds(document)
-                if any(op["op"] == "set_background" for op in case["ops"])
-                else []
-            ),
-            "sheets": [
-                {
-                    "name": sheet.Name,
-                    "visible": bool(sheet.IsVisible),
-                    "hidden_rows": hidden_rows(sheet),
-                    "hidden_columns": hidden_columns(sheet),
-                }
-                for sheet in (
-                    document.Sheets.getByIndex(index)
-                    for index in range(document.Sheets.Count)
+            if op["op"] == "add_document":
+                second = new_document(desktop)
+                documents.append(second)
+                populate(second, op["sheets"])
+                other_reads = op["reads"]
+            elif op["op"] == "use_document":
+                current = op["index"]
+            else:
+                documents[current] = apply_op(
+                    desktop, documents[current], dispatcher, op
                 )
-            ],
-        }
+        with_backgrounds = any(op["op"] == "set_background" for op in case["ops"])
+        result = observe(documents[0], case["name"], case["reads"], with_backgrounds)
+        if len(documents) > 1:
+            result["other"] = observe(
+                documents[1], case["name"], other_reads, with_backgrounds
+            )
+        return result
     finally:
         # A failed close must not hide the case's own error; terminate() disposes what is left.
-        with contextlib.suppress(Exception):
-            document.close(True)
+        for document in documents:
+            with contextlib.suppress(Exception):
+                document.close(True)
 
 
 def main():

@@ -167,6 +167,18 @@ pub enum Op {
         sheet: String,
         rows: String,
     },
+    /// Opens a second document with `sheets`, beside the one of the case, which stays the first.
+    /// The clipboard is the same for both. At the end the oracle observes the cells of `reads`
+    /// of this document, in [`Observed::other`].
+    AddDocument {
+        sheets: Vec<SheetSpec>,
+        reads: Vec<Read>,
+    },
+    /// Makes the document at `index` (0 for the one of the case, 1 for the second) the one that
+    /// the operations that follow act on.
+    UseDocument {
+        index: u32,
+    },
     Recalculate,
     RecalculateHard,
     /// Replaces the workbook with the one loaded from `path`, like File > Open. A text file
@@ -307,6 +319,10 @@ pub struct Observed {
     /// oracle looks at only in a case that sets one.
     #[serde(default)]
     pub backgrounds: Vec<BackgroundState>,
+    /// What the second document of a case that added one holds, observed as the first one is:
+    /// its `reads` are the ones the [`Op::AddDocument`] named.
+    #[serde(default)]
+    pub other: Option<Box<Observed>>,
 }
 
 /// A cell with a background color, as the oracle observed it.
@@ -452,6 +468,36 @@ mod tests {
                 {"op": "cut", "sheet": "S1", "range": "2:3"},
                 {"op": "paste", "sheet": "S2", "cell": "B5"},
                 {"op": "set_background", "sheet": "S1", "range": "A1", "color": 7}
+            ])
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_operations_on_a_second_document_serialize_with_their_sheets_and_reads()
+    -> Result<(), serde_json::Error> {
+        let ops = [
+            Op::AddDocument {
+                sheets: vec![SheetSpec {
+                    name: "S1".to_owned(),
+                    cells: BTreeMap::from([("A1".to_owned(), CellInput::Number(1.0))]),
+                }],
+                reads: vec![Read {
+                    sheet: "S1".to_owned(),
+                    range: "A1:B2".to_owned(),
+                }],
+            },
+            Op::UseDocument { index: 1 },
+        ];
+        assert_eq!(
+            serde_json::to_value(ops)?,
+            json!([
+                {
+                    "op": "add_document",
+                    "sheets": [{"name": "S1", "cells": {"A1": 1.0}}],
+                    "reads": [{"sheet": "S1", "range": "A1:B2"}]
+                },
+                {"op": "use_document", "index": 1}
             ])
         );
         Ok(())
