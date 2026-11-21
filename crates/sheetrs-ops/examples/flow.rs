@@ -104,6 +104,8 @@ fn plan_json(operations: &[Operation]) -> String {
             | Operation::Select { .. }
             | Operation::Find { .. }
             | Operation::FindReplace { .. }
+            | Operation::AddRows { .. }
+            | Operation::AddColumns { .. }
             | Operation::ShowRows { .. }
             | Operation::AddSheet { .. }
             | Operation::MoveSheet { .. }
@@ -156,7 +158,10 @@ fn run_timed(
         apply(workbook, operation)?;
         let elapsed = started.elapsed();
         match operation {
-            Operation::DeleteRows { .. } | Operation::DeleteColumns { .. } => {
+            Operation::DeleteRows { .. }
+            | Operation::DeleteColumns { .. }
+            | Operation::AddRows { .. }
+            | Operation::AddColumns { .. } => {
                 deleting += elapsed;
                 calculated = false;
             }

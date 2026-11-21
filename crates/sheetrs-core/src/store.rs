@@ -16,7 +16,7 @@ use std::sync::Arc;
 use rustc_hash::FxHashMap;
 use thiserror::Error;
 
-use crate::coord::CellPos;
+use crate::coord::{CellPos, MAX_COLS, MAX_ROWS};
 use crate::opaque::{Appearance, SheetOpaque, StyledCells};
 use crate::workbook::{Cell, ErrorKind, Formula, Value, Visibility, Workbook};
 
@@ -742,6 +742,23 @@ pub enum Line {
 }
 
 impl Column {
+    /// The last row that holds a cell.
+    fn last_row(&self) -> Option<u32> {
+        self.rows
+            .last()
+            .copied()
+            .max(self.pending.keys().next_back().copied())
+    }
+
+    /// Moves the rows from `first` down by `count`.
+    fn insert_rows(&mut self, first: u32, count: u32) {
+        for row in &mut self.rows {
+            if *row >= first {
+                *row += count;
+            }
+        }
+    }
+
     /// Removes the rows `first..first + count` and moves the ones after them up; returns how
     /// many cells were removed.
     fn delete_rows(&mut self, first: u32, count: u32) -> usize {
@@ -873,6 +890,101 @@ impl Sheet {
         {
             return Err(EditError::ArrayCut);
         }
+        Ok(())
+    }
+
+    /// Confirms that inserting `count` rows or columns before `first` fits the sheet, pushes no
+    /// cell out of it and cuts no array formula.
+    pub(crate) fn check_insertion(
+        &self,
+        line: Line,
+        first: u32,
+        count: u32,
+    ) -> Result<(), EditError> {
+        let (limit, coordinate): (u32, fn(CellPos) -> u32) = match line {
+            Line::Rows => (MAX_ROWS, |pos| pos.row),
+            Line::Columns => (MAX_COLS, |pos| pos.col),
+        };
+        let end = first.checked_add(count).ok_or(EditError::OutOfRange)?;
+        if count == 0 || end > limit {
+            return Err(EditError::OutOfRange);
+        }
+        if self
+            .arrays
+            .iter()
+            .any(|(a, b)| coordinate(*a) < first && coordinate(*b) >= first)
+        {
+            return Err(EditError::ArrayCut);
+        }
+        let last = match line {
+            Line::Rows => self
+                .columns
+                .iter()
+                .filter_map(|(_, column)| column.last_row())
+                .max(),
+            Line::Columns => self
+                .columns
+                .iter()
+                .rev()
+                .find(|(_, column)| column.last_row().is_some())
+                .map(|(col, _)| *col),
+        };
+        // Only cells with a value stop the insertion; the attributes of the lines that fall off
+        // the sheet are dropped, as the oracle drops them.
+        if last.is_some_and(|last| last >= first && last + count >= limit) {
+            return Err(EditError::OutOfRange);
+        }
+        Ok(())
+    }
+
+    /// Inserts `count` empty rows or columns before `first` and moves the cells and what the
+    /// sheet carries from there on.
+    pub(crate) fn insert_lines(
+        &mut self,
+        line: Line,
+        first: u32,
+        count: u32,
+    ) -> Result<(), EditError> {
+        if self.has_shared {
+            return Err(EditError::SharedFormulas);
+        }
+        self.check_insertion(line, first, count)?;
+        self.seal();
+        let moved = |pos: CellPos| -> CellPos {
+            match line {
+                Line::Rows if pos.row >= first => CellPos {
+                    row: pos.row + count,
+                    ..pos
+                },
+                Line::Columns if pos.col >= first => CellPos {
+                    col: pos.col + count,
+                    ..pos
+                },
+                _ => pos,
+            }
+        };
+        match line {
+            Line::Columns => {
+                for (col, _) in &mut self.columns {
+                    if *col >= first {
+                        *col += count;
+                    }
+                }
+                self.appearance.insert_columns(first, count);
+            }
+            Line::Rows => {
+                for (_, column) in &mut self.columns {
+                    column.insert_rows(first, count);
+                }
+                self.appearance.insert_rows(first, count);
+            }
+        }
+        self.last_column = 0;
+        for (a, b) in &mut self.arrays {
+            *a = moved(*a);
+            *b = moved(*b);
+        }
+        self.dynamic_arrays = self.dynamic_arrays.iter().map(|pos| moved(*pos)).collect();
         Ok(())
     }
 

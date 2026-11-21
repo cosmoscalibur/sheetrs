@@ -4,7 +4,7 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap, HashMap};
 
-use crate::coord::CellPos;
+use crate::coord::{CellPos, MAX_COLS, MAX_ROWS};
 use crate::workbook::DateSystem;
 
 /// A file format whose package a workbook can carry.
@@ -171,9 +171,72 @@ impl Runs {
         self.runs = kept;
     }
 
+    /// The id of the row `row`.
+    pub(crate) fn get(&self, row: u32) -> Option<u32> {
+        self.runs
+            .range(..=row)
+            .next_back()
+            .filter(|(_, (high, _))| *high >= row)
+            .map(|(_, (_, id))| *id)
+    }
+
+    /// Opens a gap of `count` rows before the row `first`: the rows from it move down, and a run
+    /// that spans it is cut in two. What moves past the last row, `limit - 1`, is dropped.
+    pub(crate) fn insert(&mut self, first: u32, count: u32, limit: u32) {
+        let last = limit - 1;
+        let mut moved: BTreeMap<u32, (u32, u32)> = BTreeMap::new();
+        let mut put = |low: u32, high: u32, id: u32| {
+            if low <= last {
+                moved.insert(low, (high.min(last), id));
+            }
+        };
+        for (low, (high, id)) in std::mem::take(&mut self.runs) {
+            if high < first {
+                put(low, high, id);
+            } else if low >= first {
+                put(low + count, high + count, id);
+            } else {
+                put(low, first - 1, id);
+                put(first + count, high + count, id);
+            }
+        }
+        self.runs = moved;
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.runs.is_empty()
     }
+}
+
+/// The attributes of a row as pairs of name and value.
+fn attribute_pairs(text: &str) -> Vec<(&str, &str)> {
+    let mut pairs = Vec::new();
+    let mut rest = text.trim_start();
+    while let Some((name, after)) = rest.split_once("=\"") {
+        let Some((value, next)) = after.split_once('"') else {
+            break;
+        };
+        pairs.push((name.trim(), value));
+        rest = next.trim_start();
+    }
+    pairs
+}
+
+/// The attributes of a row that is inserted: those of the row above it, except for whether it
+/// is hidden, which the row that it displaces gives.
+fn inserted_row_attributes(above: &str, displaced: &str) -> String {
+    let hidden = attribute_pairs(displaced)
+        .into_iter()
+        .any(|(name, value)| name == "hidden" && matches!(value, "1" | "true"));
+    let mut kept: Vec<String> = attribute_pairs(above)
+        .into_iter()
+        .filter(|(name, _)| *name != "hidden")
+        .map(|(name, value)| format!("{name}=\"{value}\""))
+        .collect();
+    if hidden {
+        kept.push("hidden=\"1\"".to_owned());
+    }
+    kept.join(" ")
 }
 
 /// The opaque state of the rows and cells of a sheet.
@@ -244,6 +307,75 @@ impl Appearance {
                     pos.row
                 };
                 (CellPos { row, ..pos }, id)
+            })
+            .collect();
+    }
+
+    /// Opens `count` rows before the row `first`: the rows from it move down, and the new rows
+    /// take the attributes and the cell styles of the row above, but whether the row that they
+    /// displace is hidden.
+    pub(crate) fn insert_rows(&mut self, first: u32, count: u32) {
+        let text_of = |appearance: &Self, row: u32| {
+            appearance
+                .rows
+                .get(row)
+                .map_or_else(String::new, |id| appearance.row_texts[id as usize].clone())
+        };
+        let above = first.checked_sub(1);
+        let above_text = above.map(|row| text_of(self, row));
+        let displaced_text = text_of(self, first);
+        self.rows.insert(first, count, MAX_ROWS);
+        for runs in self.styles.values_mut() {
+            let style = above.and_then(|row| runs.get(row));
+            runs.insert(first, count, MAX_ROWS);
+            if let Some(style) = style {
+                runs.set(first, first + count - 1, style);
+            }
+        }
+        self.rich = std::mem::take(&mut self.rich)
+            .into_iter()
+            .map(|(pos, id)| {
+                let row = if pos.row >= first {
+                    pos.row + count
+                } else {
+                    pos.row
+                };
+                (CellPos { row, ..pos }, id)
+            })
+            .collect();
+        let attributes = inserted_row_attributes(&above_text.unwrap_or_default(), &displaced_text);
+        if !attributes.is_empty() {
+            let id = self.row_id(&attributes);
+            self.rows.set(first, first + count - 1, id);
+        }
+    }
+
+    /// Opens `count` columns before the column `first`: the columns from it move right, and the
+    /// new columns take the cell styles of the column on their left.
+    pub(crate) fn insert_columns(&mut self, first: u32, count: u32) {
+        let left = first
+            .checked_sub(1)
+            .and_then(|col| self.styles.get(&col))
+            .cloned();
+        self.styles = std::mem::take(&mut self.styles)
+            .into_iter()
+            .map(|(col, runs)| (if col >= first { col + count } else { col }, runs))
+            .filter(|(col, _)| *col < MAX_COLS)
+            .collect();
+        if let Some(runs) = left {
+            for col in first..(first + count).min(MAX_COLS) {
+                self.styles.insert(col, runs.clone());
+            }
+        }
+        self.rich = std::mem::take(&mut self.rich)
+            .into_iter()
+            .map(|(pos, id)| {
+                let col = if pos.col >= first {
+                    pos.col + count
+                } else {
+                    pos.col
+                };
+                (CellPos { col, ..pos }, id)
             })
             .collect();
     }
@@ -409,6 +541,60 @@ mod tests {
             found,
             vec![(0, 0, 2), (0, 1, 5), (1, 0, 3), (1, 1, 5), (3, 0, 3)]
         );
+    }
+
+    #[test]
+    fn a_gap_cuts_the_run_that_spans_it() {
+        let mut runs = Runs::default();
+        runs.set(0, 1, 1);
+        runs.set(2, 5, 2);
+        runs.insert(3, 2, 100);
+        assert_eq!(
+            runs.iter().collect::<Vec<_>>(),
+            vec![(0, 1, 1), (2, 2, 2), (5, 7, 2)]
+        );
+        assert_eq!(runs.get(3), None);
+        assert_eq!(runs.get(6), Some(2));
+    }
+
+    #[test]
+    fn inserted_rows_take_the_style_and_height_above_and_the_visibility_below() {
+        let mut appearance = Appearance::default();
+        appearance.set_style(CellPos { row: 0, col: 0 }, 7);
+        appearance.set_style(CellPos { row: 1, col: 0 }, 8);
+        appearance.set_row(0, "ht=\"30\" customHeight=\"1\" hidden=\"1\"");
+        appearance.set_row(1, "hidden=\"1\"");
+        appearance.insert_rows(1, 2);
+        let styles: Vec<_> = appearance
+            .styled_cells()
+            .map(|(pos, id)| (pos.row, id))
+            .collect();
+        assert_eq!(styles, vec![(0, 7), (1, 7), (2, 7), (3, 8)]);
+        let rows: Vec<_> = appearance
+            .rows
+            .iter()
+            .map(|(first, last, id)| (first, last, appearance.row_texts[id as usize].clone()))
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                (0, 2, "ht=\"30\" customHeight=\"1\" hidden=\"1\"".to_owned()),
+                (3, 3, "hidden=\"1\"".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn inserted_columns_take_the_style_on_their_left() {
+        let mut appearance = Appearance::default();
+        appearance.set_style(CellPos { row: 0, col: 0 }, 7);
+        appearance.set_style(CellPos { row: 0, col: 1 }, 8);
+        appearance.insert_columns(1, 2);
+        let styles: Vec<_> = appearance
+            .styled_cells()
+            .map(|(pos, id)| (pos.col, id))
+            .collect();
+        assert_eq!(styles, vec![(0, 7), (1, 7), (2, 7), (3, 8)]);
     }
 
     #[test]

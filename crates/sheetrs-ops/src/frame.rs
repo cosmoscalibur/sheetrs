@@ -1,34 +1,9 @@
 //! The references that the XML around the cells of an XLSX sheet holds: the widths of the
 //! columns, the merged cells, the validations, the hyperlinks, the filters and the conditional
-//! formats. A deletion moves them as it moves the cells.
+//! formats. A deletion or an insertion moves them as it moves the cells.
 
-use sheetrs_formula::{Deletion, span_after_deletion};
-
-use crate::delete::Axis;
-
-/// What a deletion does to a span of lines of the sheet.
-#[derive(Clone, Copy)]
-pub(crate) struct Cut {
-    pub(crate) axis: Axis,
-    pub(crate) first: u32,
-    pub(crate) count: u32,
-}
-
-impl Cut {
-    /// The lines of `low..=high` that are left, moved, or `None` when all of them are deleted.
-    fn span(self, low: u32, high: u32) -> Option<(u32, u32)> {
-        span_after_deletion(
-            low,
-            high,
-            Deletion {
-                sheet: 0,
-                axis: self.axis.formula(),
-                first: self.first,
-                count: self.count,
-            },
-        )
-    }
-}
+use sheetrs_core::MAX_COLS;
+use sheetrs_formula::{Axis, Edit};
 
 /// A position in letters and digits, as `A1` or `$AB$12`, from zero.
 fn parse_cell(text: &str) -> Option<(u32, u32, bool, bool)> {
@@ -90,19 +65,19 @@ fn write_cell(col: u32, row: u32, col_absolute: bool, row_absolute: bool) -> Str
 }
 
 /// One area of a list of areas, after the deletion; `None` when none of it is left.
-fn area(text: &str, cut: Cut) -> Option<String> {
+fn area(text: &str, edit: Edit) -> Option<String> {
     let (from, to) = text.split_once(':').unwrap_or((text, text));
     let (c1, r1, ca1, ra1) = parse_cell(from)?;
     let (c2, r2, ca2, ra2) = parse_cell(to)?;
     let (low_col, high_col) = (c1.min(c2), c1.max(c2));
     let (low_row, high_row) = (r1.min(r2), r1.max(r2));
-    let (new_low_col, new_high_col, new_low_row, new_high_row) = match cut.axis {
+    let (new_low_col, new_high_col, new_low_row, new_high_row) = match edit.axis() {
         Axis::Columns => {
-            let (a, b) = cut.span(low_col, high_col)?;
+            let (a, b) = edit.span(low_col, high_col)?;
             (a, b, low_row, high_row)
         }
         Axis::Rows => {
-            let (a, b) = cut.span(low_row, high_row)?;
+            let (a, b) = edit.span(low_row, high_row)?;
             (low_col, high_col, a, b)
         }
     };
@@ -117,10 +92,10 @@ fn area(text: &str, cut: Cut) -> Option<String> {
 }
 
 /// A list of areas separated by spaces, after the deletion; `None` when none is left.
-fn areas(text: &str, cut: Cut) -> Option<String> {
+fn areas(text: &str, edit: Edit) -> Option<String> {
     let kept: Vec<String> = text
         .split_whitespace()
-        .filter_map(|part| area(part, cut))
+        .filter_map(|part| area(part, edit))
         .collect();
     (!kept.is_empty()).then(|| kept.join(" "))
 }
@@ -171,9 +146,9 @@ fn dropped_without_area(name: &str) -> bool {
     )
 }
 
-/// The XML `text` of a part of a sheet, after the deletion `cut`; `rewrite` writes again the
+/// The XML `text` of a part of a sheet, after the change `edit`; `rewrite` writes again the
 /// formulas it holds.
-pub(crate) fn adjust(text: &str, cut: Cut, rewrite: &dyn Fn(&str) -> String) -> String {
+pub(crate) fn adjust(text: &str, edit: Edit, rewrite: &dyn Fn(&str) -> String) -> String {
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
     while let Some(open) = text[at..].find('<').map(|found| at + found) {
@@ -186,8 +161,8 @@ pub(crate) fn adjust(text: &str, cut: Cut, rewrite: &dyn Fn(&str) -> String) -> 
             .split(|c: char| c.is_whitespace() || c == '>' || c == '/')
             .next()
             .unwrap_or("");
-        if name == "col" && cut.axis == Axis::Columns {
-            if let Some(rewritten) = column_run(tag, cut) {
+        if name == "col" && edit.axis() == Axis::Columns {
+            if let Some(rewritten) = column_run(tag, edit) {
                 out.push_str(&rewritten);
             }
             at = tag_end;
@@ -196,14 +171,14 @@ pub(crate) fn adjust(text: &str, cut: Cut, rewrite: &dyn Fn(&str) -> String) -> 
         if let Some(attribute_name) = area_attribute(name)
             && let Some((_, _, value)) = attribute(tag, attribute_name)
         {
-            match areas(value, cut) {
+            match areas(value, edit) {
                 Some(kept) => {
                     let rewritten = with_attribute(tag, attribute_name, &kept);
                     let end = element_end(text, open, name);
                     if end > tag_end {
                         // The element has content: its formulas are written again.
                         out.push_str(&rewritten);
-                        out.push_str(&adjust(&text[tag_end..end], cut, rewrite));
+                        out.push_str(&adjust(&text[tag_end..end], edit, rewrite));
                         at = end;
                     } else {
                         out.push_str(&rewritten);
@@ -243,12 +218,19 @@ pub(crate) fn adjust(text: &str, cut: Cut, rewrite: &dyn Fn(&str) -> String) -> 
     recount(&out)
 }
 
-/// The element `<col>` after the deletion of columns; `None` when all its columns are deleted.
-fn column_run(tag: &str, cut: Cut) -> Option<String> {
+/// The element `<col>` after the deletion or insertion of columns; `None` when all its columns
+/// are deleted or pushed out of the sheet. A run that starts at or before the insertion point and
+/// reaches it grows: the new columns have the width and visibility of the column they displace.
+fn column_run(tag: &str, edit: Edit) -> Option<String> {
     let (_, _, min) = attribute(tag, "min")?;
     let (_, _, max) = attribute(tag, "max")?;
     let (min, max): (u32, u32) = (min.parse().ok()?, max.parse().ok()?);
-    let (low, high) = cut.span(min.checked_sub(1)?, max.checked_sub(1)?)?;
+    let (low, high) = (min.checked_sub(1)?, max.checked_sub(1)?);
+    let (low, high) = if edit.is_insertion() && low <= edit.first() && edit.first() <= high {
+        (low, high.saturating_add(edit.count()).min(MAX_COLS - 1))
+    } else {
+        edit.span(low, high)?
+    };
     let moved = with_attribute(tag, "min", &(low + 1).to_string());
     Some(with_attribute(&moved, "max", &(high + 1).to_string()))
 }
@@ -296,17 +278,14 @@ fn recount(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Cut, adjust};
-    use crate::delete::Axis;
+    use sheetrs_formula::{Axis, Edit};
+
+    use super::adjust;
 
     fn columns(text: &str, first: u32, count: u32) -> String {
         adjust(
             text,
-            Cut {
-                axis: Axis::Columns,
-                first,
-                count,
-            },
+            Edit::delete(0, Axis::Columns, first, count),
             &|formula| formula.to_owned(),
         )
     }
@@ -314,11 +293,7 @@ mod tests {
     fn rows(text: &str, first: u32, count: u32) -> String {
         adjust(
             text,
-            Cut {
-                axis: Axis::Rows,
-                first,
-                count,
-            },
+            Edit::delete(0, Axis::Rows, first, count),
             &|formula| formula.to_owned(),
         )
     }
@@ -348,18 +323,52 @@ mod tests {
     #[test]
     fn validations_and_hyperlinks_follow_and_their_formulas_are_written_again() {
         let text = r#"<dataValidations count="1"><dataValidation sqref="C2:C9" type="list"><formula1>$A$1:$A$3</formula1></dataValidation></dataValidations><hyperlinks><hyperlink ref="B2" display="x"/></hyperlinks>"#;
-        let out = adjust(
-            text,
-            Cut {
-                axis: Axis::Rows,
-                first: 0,
-                count: 1,
-            },
-            &|formula| formula.replace("$A$1:$A$3", "$A$1:$A$2"),
-        );
+        let out = adjust(text, Edit::delete(0, Axis::Rows, 0, 1), &|formula| {
+            formula.replace("$A$1:$A$3", "$A$1:$A$2")
+        });
         assert_eq!(
             out,
             r#"<dataValidations count="1"><dataValidation sqref="C1:C8" type="list"><formula1>$A$1:$A$2</formula1></dataValidation></dataValidations><hyperlinks><hyperlink ref="B1" display="x"/></hyperlinks>"#
+        );
+    }
+
+    fn inserted(text: &str, axis: Axis, first: u32, count: u32) -> String {
+        adjust(text, Edit::insert(0, axis, first, count), &|formula| {
+            formula.to_owned()
+        })
+    }
+
+    #[test]
+    fn a_merged_cell_with_the_insertion_point_inside_grows_and_one_before_it_moves() {
+        let text = r#"<mergeCells count="2"><mergeCell ref="E10:F11"/><mergeCell ref="E14:F14"/></mergeCells>"#;
+        assert_eq!(
+            inserted(text, Axis::Rows, 10, 1),
+            r#"<mergeCells count="2"><mergeCell ref="E10:F12"/><mergeCell ref="E15:F15"/></mergeCells>"#
+        );
+        assert_eq!(
+            inserted(text, Axis::Rows, 9, 1),
+            r#"<mergeCells count="2"><mergeCell ref="E11:F12"/><mergeCell ref="E15:F15"/></mergeCells>"#
+        );
+        assert_eq!(
+            inserted(text, Axis::Rows, 11, 1),
+            r#"<mergeCells count="2"><mergeCell ref="E10:F11"/><mergeCell ref="E15:F15"/></mergeCells>"#
+        );
+        assert_eq!(
+            inserted(text, Axis::Columns, 5, 1),
+            r#"<mergeCells count="2"><mergeCell ref="E10:G11"/><mergeCell ref="E14:G14"/></mergeCells>"#
+        );
+    }
+
+    #[test]
+    fn the_run_of_columns_at_the_insertion_point_grows() {
+        let text = r#"<cols><col min="1" max="1" width="5"/><col min="2" max="3" width="9"/><col min="5" max="5" width="7"/></cols>"#;
+        assert_eq!(
+            inserted(text, Axis::Columns, 1, 2),
+            r#"<cols><col min="1" max="1" width="5"/><col min="2" max="5" width="9"/><col min="7" max="7" width="7"/></cols>"#
+        );
+        assert_eq!(
+            inserted(text, Axis::Columns, 3, 1),
+            r#"<cols><col min="1" max="1" width="5"/><col min="2" max="3" width="9"/><col min="6" max="6" width="7"/></cols>"#
         );
     }
 

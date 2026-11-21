@@ -38,6 +38,8 @@ pub fn execute(workbook: &mut Workbook, operations: &[Operation], now: Clock) ->
             operation,
             Operation::DeleteRows { .. }
                 | Operation::DeleteColumns { .. }
+                | Operation::AddRows { .. }
+                | Operation::AddColumns { .. }
                 | Operation::Clear { .. }
                 | Operation::ClearSelected
                 | Operation::FindReplace { .. }

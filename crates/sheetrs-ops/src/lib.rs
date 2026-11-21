@@ -1,13 +1,13 @@
 //! Operations that change the cells of a workbook, as `LibreOffice` changes them: the cells that
-//! follow a deleted row or column move and the formulas that read them follow, formulas become
-//! values, cells are emptied and texts are searched.
+//! follow a deleted or inserted row or column move and the formulas that read them follow,
+//! formulas become values, cells are emptied and texts are searched.
 
 mod arrays;
 mod clear;
-mod delete;
 mod execute;
 mod find;
 mod frame;
+mod lines;
 mod names;
 mod plan;
 mod reference;
@@ -44,6 +44,25 @@ pub enum Operation {
         /// The name of the sheet.
         sheet: String,
         /// The first column deleted.
+        first: u32,
+        /// How many columns.
+        count: u32,
+    },
+    /// Inserts `count` empty rows before the row `first` (from zero) in the sheet called `sheet`.
+    AddRows {
+        /// The name of the sheet.
+        sheet: String,
+        /// The row that the new ones come before.
+        first: u32,
+        /// How many rows.
+        count: u32,
+    },
+    /// Inserts `count` empty columns before the column `first` (from zero) in the sheet called
+    /// `sheet`.
+    AddColumns {
+        /// The name of the sheet.
+        sheet: String,
+        /// The column that the new ones come before.
         first: u32,
         /// How many columns.
         count: u32,
@@ -178,9 +197,10 @@ pub enum Error {
     NameExists(String),
     /// The scope of the workbook has no name called that.
     NoSuchName(String),
-    /// A deletion cuts an array formula, which the operation does not change.
+    /// A deletion or an insertion cuts an array formula, which the operation does not change.
     ArrayFormula,
-    /// A span of lines that does not fit the coordinates of a sheet.
+    /// A span of lines that does not fit the coordinates of a sheet, or an insertion of no lines
+    /// or one that pushes a cell out of the sheet.
     OutOfRange,
     /// A shared formula whose text cannot be read, so it cannot be written out.
     SharedFormula,
@@ -209,7 +229,7 @@ impl std::fmt::Display for Error {
             }
             Self::NameExists(name) => write!(formatter, "there is already a name called {name:?}"),
             Self::NoSuchName(name) => write!(formatter, "there is no name called {name:?}"),
-            Self::ArrayFormula => formatter.write_str("the deletion cuts an array formula"),
+            Self::ArrayFormula => formatter.write_str("the change cuts an array formula"),
             Self::OutOfRange => formatter.write_str("the span of lines is out of range"),
             Self::SharedFormula => formatter.write_str("a shared formula cannot be read"),
             Self::NotCalculated => formatter.write_str("a formula has no calculated result"),
@@ -245,10 +265,10 @@ impl From<LimitError> for Error {
 ///
 /// # Errors
 ///
-/// [`Error`] when a sheet or a name is not there, when a deletion or an emptying cuts an array
-/// formula, when a formula to replace by its value is not calculated, when a name or a sheet name
-/// is not valid or already exists, or when a reference is a defined name that the operation does
-/// not read.
+/// [`Error`] when a sheet or a name is not there, when a deletion, an insertion or an emptying cuts
+/// an array formula, when an insertion does not fit the sheet, when a formula to replace by its
+/// value is not calculated, when a name or a sheet name is not valid or already exists, or when a
+/// reference is a defined name that the operation does not read.
 pub fn apply(workbook: &mut Workbook, operation: &Operation) -> Result<(), Error> {
     apply_in(workbook, operation, &mut Selection::new())
 }
@@ -270,7 +290,7 @@ pub fn apply_in(
             first,
             count,
         } => {
-            delete::delete_span(workbook, sheet, delete::Axis::Rows, *first, *count)?;
+            lines::delete_span(workbook, sheet, lines::Axis::Rows, *first, *count)?;
             selection.after_deletion(sheet, true, *first, *count);
             Ok(())
         }
@@ -279,7 +299,7 @@ pub fn apply_in(
             first,
             count,
         } => {
-            delete::delete_span(workbook, sheet, delete::Axis::Columns, *first, *count)?;
+            lines::delete_span(workbook, sheet, lines::Axis::Columns, *first, *count)?;
             selection.after_deletion(sheet, false, *first, *count);
             Ok(())
         }
@@ -308,6 +328,16 @@ pub fn apply_in(
         }
         Operation::ClearSelected => selection.clear(workbook),
         Operation::ToValuesSelected => selection.to_values(workbook),
+        Operation::AddRows {
+            sheet,
+            first,
+            count,
+        } => lines::insert_lines(workbook, sheet, lines::Axis::Rows, *first, *count),
+        Operation::AddColumns {
+            sheet,
+            first,
+            count,
+        } => lines::insert_lines(workbook, sheet, lines::Axis::Columns, *first, *count),
         Operation::Clear { target } => clear::clear(workbook, target),
         Operation::AddName { target, expression } => names::add_name(workbook, target, expression),
         Operation::DeleteName { target } => names::delete_name(workbook, target),
