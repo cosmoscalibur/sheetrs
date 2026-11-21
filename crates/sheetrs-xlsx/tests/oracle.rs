@@ -978,7 +978,9 @@ fn add_matrix(
     }
 }
 
-/// The `ref` attribute of a shared formula anchor spelled in many ways.
+/// The `ref` attribute of a shared formula anchor spelled in many ways. The whole sheet,
+/// `A1:XFD1048576`, is absent: `LibreOffice` runs out of memory materialising it, so the oracle
+/// has no answer; the reader's refusal is covered in `tests/read.rs`.
 const SHARED_REFERENCES: &[&str] = &[
     "A1:A",
     "A1:1",
@@ -1081,7 +1083,6 @@ const SHARED_REFERENCES: &[&str] = &[
     "A1:A02",
     "1:02",
     "A1:XFD1",
-    "A1:XFD1048576",
     "A1:A18446744073709551616",
     "A1:A4294967297",
     "A1:A2  ",
