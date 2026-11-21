@@ -478,18 +478,60 @@ def named_ranges(document):
 
 
 def hidden_rows(sheet):
-    """The rows of the used area of the sheet that are hidden, from zero."""
+    """The rows of the used area of the sheet that are hidden, from zero.
+
+    A visible-cells query over one visible column returns the visible spans in one call; the
+    hidden rows are their complement. Reading ``IsVisible`` row by row takes minutes on sheets
+    with a million rows."""
     cursor = sheet.createCursor()
     cursor.gotoEndOfUsedArea(False)
     last = cursor.RangeAddress.EndRow
-    return [row for row in range(last + 1) if not sheet.Rows.getByIndex(row).IsVisible]
+    probe = next(
+        (
+            column
+            for column in range(cursor.RangeAddress.EndColumn + 1)
+            if sheet.Columns.getByIndex(column).IsVisible
+        ),
+        None,
+    )
+    if probe is None:
+        return [row for row in range(last + 1) if not sheet.Rows.getByIndex(row).IsVisible]
+    spans = sorted(
+        (address.StartRow, address.EndRow)
+        for address in sheet.getCellRangeByPosition(probe, 0, probe, last)
+        .queryVisibleCells()
+        .RangeAddresses
+    )
+    hidden = []
+    next_row = 0
+    for start, end in spans:
+        hidden.extend(range(next_row, start))
+        next_row = max(next_row, end + 1)
+    hidden.extend(range(next_row, last + 1))
+    return hidden
 
 
 def hidden_columns(sheet):
-    """The columns of the used area of the sheet that are hidden, from zero."""
+    """The columns of the used area of the sheet that are hidden, from zero.
+
+    Like :func:`hidden_rows`, the complement of the visible spans of one visible row."""
     cursor = sheet.createCursor()
     cursor.gotoEndOfUsedArea(False)
     last = cursor.RangeAddress.EndColumn
+    spans = sorted(
+        (address.StartColumn, address.EndColumn)
+        for address in sheet.getCellRangeByPosition(0, 0, last, 0)
+        .queryVisibleCells()
+        .RangeAddresses
+    )
+    if sheet.Rows.getByIndex(0).IsVisible:
+        hidden = []
+        next_column = 0
+        for start, end in spans:
+            hidden.extend(range(next_column, start))
+            next_column = max(next_column, end + 1)
+        hidden.extend(range(next_column, last + 1))
+        return hidden
     return [
         column
         for column in range(last + 1)
