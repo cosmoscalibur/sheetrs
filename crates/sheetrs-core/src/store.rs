@@ -918,8 +918,15 @@ impl Sheet {
                 .iter()
                 .filter_map(|(_, column)| column.last_row())
                 .max(),
-            Line::Columns => self.columns.last().map(|(col, _)| *col),
+            Line::Columns => self
+                .columns
+                .iter()
+                .rev()
+                .find(|(_, column)| column.last_row().is_some())
+                .map(|(col, _)| *col),
         };
+        // Only cells with a value stop the insertion; the attributes of the lines that fall off
+        // the sheet are dropped, as the oracle drops them.
         if last.is_some_and(|last| last >= first && last + count >= limit) {
             return Err(EditError::OutOfRange);
         }

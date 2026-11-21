@@ -634,6 +634,7 @@ fn rows_case(ops: Vec<Op>) -> Case {
                     ("D9", formula("=INDIRECT(\"A3\")")),
                     ("D10", formula("=$S2.A1")),
                     ("D11", formula("=SUM(NN)")),
+                    ("D12", formula("=SUM(A1:A1048576)")),
                 ],
             ),
             sheet(
@@ -664,6 +665,7 @@ const ROWS_VALUES: &[(&str, &str, f64)] = &[
     ("S1", "D9", 3.0),
     ("S1", "D10", 7.0),
     ("S1", "D11", 9.0),
+    ("S1", "D12", 15.0),
     ("S2", "A2", 15.0),
     ("S2", "A3", 3.0),
     ("S2", "A4", 15.0),
@@ -827,6 +829,64 @@ fn a_new_row_is_hidden_as_the_row_it_displaces_is() -> TestResult {
             hidden_in_model(&workbook, "S1"),
             "rows {span}"
         );
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_range_of_sheets_grows_when_rows_are_added_to_a_sheet_inside_it() -> TestResult {
+    let numbers = |name: &str| {
+        let cells: Vec<(String, CellInput)> = (1..=5)
+            .map(|row| (format!("A{row}"), CellInput::Number(f64::from(row))))
+            .collect();
+        SheetSpec {
+            name: name.to_owned(),
+            cells: cells.into_iter().collect(),
+        }
+    };
+    for (target, first, rows) in [("S2", 1, "2"), ("S1", 1, "2"), ("S3", 1, "2")] {
+        let case = Case {
+            name: "add_rows_3d".to_owned(),
+            sheets: vec![
+                numbers("S1"),
+                numbers("S2"),
+                numbers("S3"),
+                sheet(
+                    "S4",
+                    &[
+                        ("A1", formula("=SUM($S1.A1:$S3.A5)")),
+                        ("A2", formula("=SUM($S1.A1:$S3.A3)")),
+                    ],
+                ),
+            ],
+            ops: vec![
+                Op::AddRows {
+                    sheet: target.to_owned(),
+                    rows: rows.to_owned(),
+                },
+                Op::RecalculateHard,
+            ],
+            reads: vec![read("S4", "A1:A2")],
+        };
+        let found = differences_with(
+            case,
+            |workbook| {
+                for (row, text) in [(0, "SUM(S1:S3!A1:A5)"), (1, "SUM(S1:S3!A1:A3)")] {
+                    workbook
+                        .set_formula_text(3, CellPos { row, col: 0 }, text, false)
+                        .expect("the sheet is there");
+                }
+            },
+            &[Operation::AddRows {
+                sheet: target.to_owned(),
+                first,
+                count: 1,
+            }],
+            calculate,
+            &[("S4", "A1", 45.0), ("S4", "A2", 18.0)],
+        )?;
+        assert!(found.is_empty(), "rows in {target}\n{}", found.join("\n"));
     }
     Ok(())
 }

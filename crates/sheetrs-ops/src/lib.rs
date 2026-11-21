@@ -4,10 +4,10 @@
 
 mod arrays;
 mod clear;
-mod delete;
 mod execute;
 mod find;
 mod frame;
+mod lines;
 mod names;
 mod plan;
 mod reference;
@@ -169,22 +169,22 @@ pub fn apply(workbook: &mut Workbook, operation: &Operation) -> Result<(), Error
             sheet,
             first,
             count,
-        } => delete::delete_span(workbook, sheet, delete::Axis::Rows, *first, *count),
+        } => lines::delete_span(workbook, sheet, lines::Axis::Rows, *first, *count),
         Operation::DeleteColumns {
             sheet,
             first,
             count,
-        } => delete::delete_span(workbook, sheet, delete::Axis::Columns, *first, *count),
+        } => lines::delete_span(workbook, sheet, lines::Axis::Columns, *first, *count),
         Operation::AddRows {
             sheet,
             first,
             count,
-        } => delete::insert_lines(workbook, sheet, delete::Axis::Rows, *first, *count),
+        } => lines::insert_lines(workbook, sheet, lines::Axis::Rows, *first, *count),
         Operation::AddColumns {
             sheet,
             first,
             count,
-        } => delete::insert_lines(workbook, sheet, delete::Axis::Columns, *first, *count),
+        } => lines::insert_lines(workbook, sheet, lines::Axis::Columns, *first, *count),
         Operation::Clear { target } => clear::clear(workbook, target),
         Operation::DeleteName { target } => names::delete_name(workbook, target),
         Operation::HideRows { sheet, runs } => rows::hide_rows(workbook, sheet, runs),

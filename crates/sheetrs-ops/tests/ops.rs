@@ -1043,3 +1043,124 @@ fn an_insertion_into_a_sheet_that_is_not_there_is_reported() {
     );
     assert!(matches!(result, Err(Error::NoSuchSheet(name)) if name == "Missing"));
 }
+
+#[test]
+fn rows_inserted_at_the_first_row_have_nothing_above_to_take_and_the_others_move() -> TestResult {
+    let mut workbook = Workbook::new();
+    let mut builder = workbook.sheet_builder("S1");
+    builder.set(
+        CellPos { row: 0, col: 0 },
+        &Cell {
+            value: Value::Number(1.0),
+            formula: None,
+            stale: false,
+        },
+    )?;
+    builder.set_row_attributes(0, "ht=\"30\" customHeight=\"1\"");
+    builder.set_cell_style(CellPos { row: 0, col: 0 }, 5);
+    builder.finish();
+    apply(&mut workbook, &add_rows(0, 2))?;
+    let view = workbook.sheet("S1").ok_or("no sheet")?;
+    let rows: Vec<_> = view
+        .row_attributes()
+        .map(|(first, last, text)| (first, last, text.to_owned()))
+        .collect();
+    assert_eq!(
+        rows,
+        vec![(2, 2, "ht=\"30\" customHeight=\"1\"".to_owned())]
+    );
+    let styles: Vec<_> = view
+        .styled_cells()
+        .map(|(pos, style)| (pos.row, style))
+        .collect();
+    assert_eq!(styles, vec![(2, 5)]);
+    assert_eq!(
+        cell(&workbook, 2, 0).ok_or("no cell")?.value,
+        Value::Number(1.0)
+    );
+    Ok(())
+}
+
+#[test]
+fn columns_inserted_take_the_style_on_their_left_and_the_cells_after_them_move() -> TestResult {
+    let mut workbook = Workbook::new();
+    let mut builder = workbook.sheet_builder("S1");
+    for col in 0..3 {
+        builder.set(
+            CellPos { row: 0, col },
+            &Cell {
+                value: Value::Number(f64::from(col)),
+                formula: None,
+                stale: false,
+            },
+        )?;
+    }
+    builder.set_cell_style(CellPos { row: 0, col: 0 }, 4);
+    builder.set_cell_style(CellPos { row: 0, col: 1 }, 5);
+    builder.set_cell_style(CellPos { row: 2, col: 1 }, 5);
+    builder.set_cell_style(CellPos { row: 0, col: 2 }, 6);
+    builder.finish();
+    apply(&mut workbook, &add_columns(2, 2))?;
+    let view = workbook.sheet("S1").ok_or("no sheet")?;
+    let mut styles: Vec<_> = view
+        .styled_cells()
+        .map(|(pos, style)| (pos.row, pos.col, style))
+        .collect();
+    styles.sort_unstable();
+    assert_eq!(
+        styles,
+        vec![
+            (0, 0, 4),
+            (0, 1, 5),
+            (0, 2, 5),
+            (0, 3, 5),
+            (0, 4, 6),
+            (2, 1, 5),
+            (2, 2, 5),
+            (2, 3, 5)
+        ]
+    );
+    assert_eq!(
+        cell(&workbook, 0, 4).ok_or("no cell")?.value,
+        Value::Number(2.0)
+    );
+    assert!(cell(&workbook, 0, 2).is_none());
+    Ok(())
+}
+
+#[test]
+fn the_attributes_that_fall_off_the_sheet_are_dropped_and_do_not_stop_the_insertion() -> TestResult
+{
+    let mut workbook = Workbook::new();
+    let mut builder = workbook.sheet_builder("S1");
+    builder.set(
+        CellPos { row: 0, col: 0 },
+        &Cell {
+            value: Value::Number(1.0),
+            formula: None,
+            stale: false,
+        },
+    )?;
+    builder.set_row_attributes(1_048_575, "hidden=\"1\"");
+    builder.set_cell_style(
+        CellPos {
+            row: 1_048_575,
+            col: 2,
+        },
+        3,
+    );
+    builder.set_cell_style(
+        CellPos {
+            row: 4,
+            col: 16_383,
+        },
+        3,
+    );
+    builder.finish();
+    apply(&mut workbook, &add_rows(3, 1))?;
+    apply(&mut workbook, &add_columns(1, 1))?;
+    let view = workbook.sheet("S1").ok_or("no sheet")?;
+    assert_eq!(view.row_attributes().count(), 0);
+    assert_eq!(view.styled_cells().count(), 0);
+    Ok(())
+}

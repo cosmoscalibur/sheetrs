@@ -16,8 +16,8 @@ mod resolve;
 mod shift;
 
 pub use adjust::{
-    Axis, Deletion, Insertion, delete_span, insert_span, span as span_after_deletion,
-    span_after_insertion,
+    Axis, Deletion, Edit, Insertion, adjust_span, delete_span, insert_span,
+    span as span_after_deletion, span_after_insertion,
 };
 pub use deps::{Defined, precedents, reads};
 pub use eval::{Array, Compiled, Resolver, Site, compile, evaluate};

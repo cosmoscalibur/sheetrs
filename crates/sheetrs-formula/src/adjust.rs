@@ -41,26 +41,78 @@ pub struct Insertion {
     pub count: u32,
 }
 
-/// The change that the references of a formula follow.
+/// The change to the lines of a sheet that the references of a formula follow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Edit {
+pub enum Edit {
+    /// Rows or columns are deleted.
     Delete(Deletion),
+    /// Empty rows or columns are inserted.
     Insert(Insertion),
 }
 
 impl Edit {
-    fn sheet(self) -> usize {
+    /// A deletion of `count` lines from `first` in the sheet at `sheet`.
+    #[must_use]
+    pub fn delete(sheet: usize, axis: Axis, first: u32, count: u32) -> Self {
+        Self::Delete(Deletion {
+            sheet,
+            axis,
+            first,
+            count,
+        })
+    }
+
+    /// An insertion of `count` lines before `first` in the sheet at `sheet`.
+    #[must_use]
+    pub fn insert(sheet: usize, axis: Axis, first: u32, count: u32) -> Self {
+        Self::Insert(Insertion {
+            sheet,
+            axis,
+            first,
+            count,
+        })
+    }
+
+    /// The place of the changed sheet in the workbook.
+    #[must_use]
+    pub fn sheet(self) -> usize {
         match self {
             Self::Delete(deletion) => deletion.sheet,
             Self::Insert(insertion) => insertion.sheet,
         }
     }
 
-    fn axis(self) -> Axis {
+    /// Whether rows or columns change.
+    #[must_use]
+    pub fn axis(self) -> Axis {
         match self {
             Self::Delete(deletion) => deletion.axis,
             Self::Insert(insertion) => insertion.axis,
         }
+    }
+
+    /// The first line deleted, or the line that the inserted ones come before.
+    #[must_use]
+    pub fn first(self) -> u32 {
+        match self {
+            Self::Delete(deletion) => deletion.first,
+            Self::Insert(insertion) => insertion.first,
+        }
+    }
+
+    /// How many lines are deleted or inserted.
+    #[must_use]
+    pub fn count(self) -> u32 {
+        match self {
+            Self::Delete(deletion) => deletion.count,
+            Self::Insert(insertion) => insertion.count,
+        }
+    }
+
+    /// Whether lines are inserted.
+    #[must_use]
+    pub fn is_insertion(self) -> bool {
+        matches!(self, Self::Insert(_))
     }
 
     /// Where a coordinate is after the edit: `None` for a deleted one, or one that an insertion
@@ -89,7 +141,8 @@ impl Edit {
     }
 
     /// The two ends of a span of coordinates after the edit; `None` when nothing of it is left.
-    fn span(self, low: u32, high: u32) -> Option<(u32, u32)> {
+    #[must_use]
+    pub fn span(self, low: u32, high: u32) -> Option<(u32, u32)> {
         match self {
             Self::Delete(deletion) => span(low, high, deletion),
             Self::Insert(insertion) => span_after_insertion(low, high, insertion),
@@ -106,15 +159,22 @@ fn limit(axis: Axis) -> u32 {
 }
 
 /// What the references of `expression`, a formula in the sheet `current` of a workbook whose
-/// sheets are called `sheets`, are after `deletion`.
+/// sheets are called `sheets`, are after `edit`.
 #[must_use]
-pub fn delete_span(expression: &Expr, sheets: &[&str], current: usize, deletion: Deletion) -> Expr {
+pub fn adjust_span(expression: &Expr, sheets: &[&str], current: usize, edit: Edit) -> Expr {
     let walk = Walk {
         sheets,
         current,
-        edit: Edit::Delete(deletion),
+        edit,
     };
     walk.expression(expression)
+}
+
+/// What the references of `expression`, a formula in the sheet `current` of a workbook whose
+/// sheets are called `sheets`, are after `deletion`.
+#[must_use]
+pub fn delete_span(expression: &Expr, sheets: &[&str], current: usize, deletion: Deletion) -> Expr {
+    adjust_span(expression, sheets, current, Edit::Delete(deletion))
 }
 
 /// What the references of `expression`, a formula in the sheet `current` of a workbook whose
@@ -126,12 +186,7 @@ pub fn insert_span(
     current: usize,
     insertion: Insertion,
 ) -> Expr {
-    let walk = Walk {
-        sheets,
-        current,
-        edit: Edit::Insert(insertion),
-    };
-    walk.expression(expression)
+    adjust_span(expression, sheets, current, Edit::Insert(insertion))
 }
 
 struct Walk<'a> {
@@ -178,10 +233,13 @@ pub fn span(low: u32, high: u32, deletion: Deletion) -> Option<(u32, u32)> {
 /// The two ends of a span of coordinates after the insertion; `None` when it is pushed out of the
 /// sheet. A span with the insertion point inside grows, one that ends before it stays, and one
 /// that starts at it or after it moves; a span that reaches the last coordinate of the sheet
-/// still reaches it.
+/// still reaches it; a span of the whole axis stays whole.
 #[must_use]
 pub fn span_after_insertion(low: u32, high: u32, insertion: Insertion) -> Option<(u32, u32)> {
     let last = limit(insertion.axis) - 1;
+    if low == 0 && high == last {
+        return Some((low, high));
+    }
     let shifted = |index: u32| index.saturating_add(insertion.count).min(last);
     if high < insertion.first {
         Some((low, high))
@@ -228,8 +286,17 @@ fn with_index(axis: AxisRef, index: u32) -> AxisRef {
 
 impl Walk<'_> {
     fn touches(&self, reference: &Reference) -> bool {
-        resolve(reference, self.sheets, self.current)
-            .is_some_and(|resolved| resolved.sheets == (self.edit.sheet(), self.edit.sheet()))
+        let sheet = self.edit.sheet();
+        resolve(reference, self.sheets, self.current).is_some_and(|resolved| {
+            let (first, last) = resolved.sheets;
+            // Lines inserted into any sheet of a range of sheets change the range; a deletion
+            // is followed only on a reference to the sheet alone.
+            if self.edit.is_insertion() {
+                (first..=last).contains(&sheet)
+            } else {
+                (first, last) == (sheet, sheet)
+            }
+        })
     }
 
     fn area(&self, area: Area) -> Option<Area> {
@@ -471,6 +538,35 @@ mod tests {
         assert_eq!(
             after_insertion("SUM(B:C)+SUM(3:3)", Axis::Columns, 1, 1)?,
             "SUM(C:D)+SUM(3:3)"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_range_of_the_whole_axis_stays_whole_and_one_of_all_sheets_follows_any_of_them()
+    -> Result<(), crate::Error> {
+        assert_eq!(
+            after_insertion("SUM(A1:A1048576)", Axis::Rows, 0, 1)?,
+            "SUM(A:A)"
+        );
+        assert_eq!(
+            after_insertion("SUM(A2:A1048576)", Axis::Rows, 0, 1)?,
+            "SUM(A3:A1048576)"
+        );
+        let expression = parse("SUM(S1:S2!A1:A5)", Dialect::Ooxml, Context::default())?;
+        let sheets = ["S0", "S1", "S2", "S3"];
+        let insertion = Insertion {
+            sheet: 2,
+            axis: Axis::Rows,
+            first: 1,
+            count: 1,
+        };
+        assert_eq!(
+            print(
+                &insert_span(&expression, &sheets, 3, insertion),
+                Dialect::Ooxml
+            ),
+            "SUM('S1:S2'!A1:A6)"
         );
         Ok(())
     }

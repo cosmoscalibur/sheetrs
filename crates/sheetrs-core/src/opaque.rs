@@ -4,7 +4,7 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap, HashMap};
 
-use crate::coord::CellPos;
+use crate::coord::{CellPos, MAX_COLS, MAX_ROWS};
 use crate::workbook::DateSystem;
 
 /// A file format whose package a workbook can carry.
@@ -181,17 +181,23 @@ impl Runs {
     }
 
     /// Opens a gap of `count` rows before the row `first`: the rows from it move down, and a run
-    /// that spans it is cut in two.
-    pub(crate) fn insert(&mut self, first: u32, count: u32) {
+    /// that spans it is cut in two. What moves past the last row, `limit - 1`, is dropped.
+    pub(crate) fn insert(&mut self, first: u32, count: u32, limit: u32) {
+        let last = limit - 1;
         let mut moved: BTreeMap<u32, (u32, u32)> = BTreeMap::new();
+        let mut put = |low: u32, high: u32, id: u32| {
+            if low <= last {
+                moved.insert(low, (high.min(last), id));
+            }
+        };
         for (low, (high, id)) in std::mem::take(&mut self.runs) {
             if high < first {
-                moved.insert(low, (high, id));
+                put(low, high, id);
             } else if low >= first {
-                moved.insert(low + count, (high + count, id));
+                put(low + count, high + count, id);
             } else {
-                moved.insert(low, (first - 1, id));
-                moved.insert(first + count, (high + count, id));
+                put(low, first - 1, id);
+                put(first + count, high + count, id);
             }
         }
         self.runs = moved;
@@ -318,10 +324,10 @@ impl Appearance {
         let above = first.checked_sub(1);
         let above_text = above.map(|row| text_of(self, row));
         let displaced_text = text_of(self, first);
-        self.rows.insert(first, count);
+        self.rows.insert(first, count, MAX_ROWS);
         for runs in self.styles.values_mut() {
             let style = above.and_then(|row| runs.get(row));
-            runs.insert(first, count);
+            runs.insert(first, count, MAX_ROWS);
             if let Some(style) = style {
                 runs.set(first, first + count - 1, style);
             }
@@ -354,9 +360,10 @@ impl Appearance {
         self.styles = std::mem::take(&mut self.styles)
             .into_iter()
             .map(|(col, runs)| (if col >= first { col + count } else { col }, runs))
+            .filter(|(col, _)| *col < MAX_COLS)
             .collect();
         if let Some(runs) = left {
-            for col in first..first + count {
+            for col in first..(first + count).min(MAX_COLS) {
                 self.styles.insert(col, runs.clone());
             }
         }
@@ -541,7 +548,7 @@ mod tests {
         let mut runs = Runs::default();
         runs.set(0, 1, 1);
         runs.set(2, 5, 2);
-        runs.insert(3, 2);
+        runs.insert(3, 2, 100);
         assert_eq!(
             runs.iter().collect::<Vec<_>>(),
             vec![(0, 1, 1), (2, 2, 2), (5, 7, 2)]

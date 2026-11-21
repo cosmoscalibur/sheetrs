@@ -2,14 +2,12 @@
 //! formulas and names that read them.
 
 use sheetrs_core::{CellPos, EditError, FormulaRef, Line, NamedExpression, Workbook};
-use sheetrs_formula::ast::Expr;
 use sheetrs_formula::{
-    Axis as FormulaAxis, Context, Deletion, Dialect, Insertion, delete_span as rewrite_deletion,
-    insert_span as rewrite_insertion, parse, parse_name, print,
+    Axis as FormulaAxis, Context, Dialect, Edit, adjust_span, parse, parse_name, print,
 };
 
 use crate::Error;
-use crate::frame::{self, Cut};
+use crate::frame;
 use crate::texts::{Reader, body, dialect, text_of};
 
 /// Which line of cells is deleted.
@@ -35,29 +33,6 @@ impl Axis {
     }
 }
 
-/// What is done to the lines of a sheet.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Kind {
-    Delete,
-    Insert,
-}
-
-/// The change to the lines of a sheet, as the references of a formula follow it.
-#[derive(Debug, Clone, Copy)]
-enum Edit {
-    Delete(Deletion),
-    Insert(Insertion),
-}
-
-impl Edit {
-    fn rewrite(self, expression: &Expr, sheets: &[&str], current: usize) -> Expr {
-        match self {
-            Self::Delete(deletion) => rewrite_deletion(expression, sheets, current, deletion),
-            Self::Insert(insertion) => rewrite_insertion(expression, sheets, current, insertion),
-        }
-    }
-}
-
 impl From<EditError> for Error {
     fn from(error: EditError) -> Self {
         match error {
@@ -78,8 +53,8 @@ struct Rewrite {
     stale: bool,
 }
 
-/// What a change of lines asks of the formulas: the ones to give their text again, in the order to apply
-/// them, and the sheets whose shared formulas are all written out.
+/// What a change of lines asks of the formulas: the ones to give their text again, in the order to
+/// apply them, and the sheets whose shared formulas are all written out.
 struct Collected {
     rewrites: Vec<Rewrite>,
     unshared: Vec<usize>,
@@ -114,13 +89,17 @@ fn collect(
                 unreadable |= matches!(formula, FormulaRef::Shared { .. });
                 continue;
             };
-            let mentions = index == target || text.to_lowercase().contains(&mention);
+            // A range of sheets may take in the target without naming it, so any range is read
+            // for an insertion.
+            let mentions = index == target
+                || text.to_lowercase().contains(&mention)
+                || (edit.is_insertion() && text.contains(':'));
             let rewritten = mentions
                 .then(|| body(dialect, &text))
                 .flatten()
                 .and_then(|source| parse(source, dialect, Context { names: name_refs }).ok())
                 .map(|expression| {
-                    let after = edit.rewrite(&expression, sheet_refs, index);
+                    let after = adjust_span(&expression, sheet_refs, index, edit);
                     (after != expression).then(|| text_of(dialect, &after))
                 });
             match rewritten {
@@ -169,7 +148,7 @@ pub(crate) fn delete_span(
     first: u32,
     count: u32,
 ) -> Result<(), Error> {
-    change_span(workbook, sheet, axis, Kind::Delete, first, count)
+    change_span(workbook, sheet, axis, Edit::delete, first, count)
 }
 
 /// Inserts `count` empty rows or columns before `first` in the sheet called `sheet`, and
@@ -182,14 +161,16 @@ pub(crate) fn insert_lines(
     first: u32,
     count: u32,
 ) -> Result<(), Error> {
-    change_span(workbook, sheet, axis, Kind::Insert, first, count)
+    change_span(workbook, sheet, axis, Edit::insert, first, count)
 }
 
+/// Makes the change `edit` builds in the sheet called `sheet`; `edit` is [`Edit::delete`] or
+/// [`Edit::insert`].
 fn change_span(
     workbook: &mut Workbook,
     sheet: &str,
     axis: Axis,
-    kind: Kind,
+    make: fn(usize, FormulaAxis, u32, u32) -> Edit,
     first: u32,
     count: u32,
 ) -> Result<(), Error> {
@@ -197,9 +178,11 @@ fn change_span(
         .sheets()
         .position(|view| view.name() == sheet)
         .ok_or_else(|| Error::NoSuchSheet(sheet.to_owned()))?;
-    match kind {
-        Kind::Delete => workbook.check_deletion(target, axis.line(), first, count)?,
-        Kind::Insert => workbook.check_insertion(target, axis.line(), first, count)?,
+    let edit = make(target, axis.formula(), first, count);
+    if edit.is_insertion() {
+        workbook.check_insertion(target, axis.line(), first, count)?;
+    } else {
+        workbook.check_deletion(target, axis.line(), first, count)?;
     }
     let dialect = dialect(workbook);
     let sheet_names: Vec<String> = workbook
@@ -213,20 +196,6 @@ fn change_span(
         .map(|name| name.name.clone())
         .collect();
     let name_refs: Vec<&str> = name_texts.iter().map(String::as_str).collect();
-    let edit = match kind {
-        Kind::Delete => Edit::Delete(Deletion {
-            sheet: target,
-            axis: axis.formula(),
-            first,
-            count,
-        }),
-        Kind::Insert => Edit::Insert(Insertion {
-            sheet: target,
-            axis: axis.formula(),
-            first,
-            count,
-        }),
-    };
     let collected = collect(workbook, target, edit, dialect, &sheet_refs, &name_refs)?;
     for change in collected.rewrites {
         workbook.set_formula_text(change.sheet, change.pos, &change.text, change.stale)?;
@@ -241,24 +210,20 @@ fn change_span(
             let scope = name.scope.unwrap_or(0);
             let rewritten = parse_name(&name.expression, dialect, Context { names: &name_refs })
                 .ok()
-                .map(|expression| print(&edit.rewrite(&expression, &sheet_refs, scope), dialect));
+                .map(|expression| {
+                    print(&adjust_span(&expression, &sheet_refs, scope, edit), dialect)
+                });
             NamedExpression {
                 expression: rewritten.unwrap_or_else(|| name.expression.clone()),
                 ..name.clone()
             }
         })
         .collect();
-    let cut = Cut {
-        axis,
-        first,
-        count,
-        kind,
-    };
     let rewrite_text = |formula: &str| {
         parse(formula, Dialect::Ooxml, Context { names: &name_refs }).map_or_else(
             |_| formula.to_owned(),
             |expression| {
-                let after = edit.rewrite(&expression, &sheet_refs, target);
+                let after = adjust_span(&expression, &sheet_refs, target, edit);
                 if after == expression {
                     formula.to_owned()
                 } else {
@@ -267,15 +232,16 @@ fn change_span(
             },
         )
     };
-    match kind {
-        Kind::Delete => workbook.delete_lines(target, axis.line(), first, count)?,
-        Kind::Insert => workbook.insert_lines(target, axis.line(), first, count)?,
+    if edit.is_insertion() {
+        workbook.insert_lines(target, axis.line(), first, count)?;
+    } else {
+        workbook.delete_lines(target, axis.line(), first, count)?;
     }
     workbook.mark_sheet_stale(target)?;
     workbook.edit_sheet_opaque(target, |opaque| {
         for part in [&mut opaque.frame.head, &mut opaque.frame.tail] {
             let text = String::from_utf8_lossy(part).into_owned();
-            *part = frame::adjust(&text, cut, &rewrite_text).into_bytes();
+            *part = frame::adjust(&text, edit, &rewrite_text).into_bytes();
         }
     })?;
     for name in renamed {
