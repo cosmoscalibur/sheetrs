@@ -74,6 +74,13 @@ pub enum Op {
         #[serde(skip_serializing_if = "Option::is_none")]
         sheet: Option<String>,
     },
+    /// Empties numbers, dates, texts and formulas of the cells a name of the workbook or of a
+    /// sheet refers to (`XNamedRange.getReferredCells`), and keeps their formats.
+    ClearNamed {
+        name: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        sheet: Option<String>,
+    },
     /// Replaces every occurrence of `search` by `replace` in the cells of the range, with the
     /// search type of formulas (the default) or of values.
     FindReplace {

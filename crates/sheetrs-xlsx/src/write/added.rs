@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt::Write as _;
 
-use sheetrs_core::{OpaquePackage, OpaquePart, SheetOpaque, Workbook};
+use sheetrs_core::{OpaquePackage, OpaquePart, SheetOpaque, Visibility, Workbook};
 
 use crate::CONTENT_TYPES_PART;
 use crate::parts::RELATIONSHIPS_PART;
@@ -265,17 +265,27 @@ pub(super) fn renumbered_names(unread: &[String], workbook: &Workbook) -> Vec<St
 }
 
 /// The head of the workbook part with the active tab on the sheet that was active, or, when that
-/// sheet is gone, on the first sheet that came after it in the package, or the last one.
+/// sheet is gone, on the first shown sheet that came after it in the package, or the last shown
+/// one before it, or the sheet that took its place when none is shown.
 pub(super) fn renumbered_head(head: &str, workbook: &Workbook) -> String {
     renumbered(head, "<workbookView", "activeTab", workbook).unwrap_or_else(|| {
         let Some((at, end)) = value_span(head, "<workbookView", "activeTab") else {
             return head.to_owned();
         };
         let old = head[at..end].parse::<usize>().unwrap_or(0);
-        let index = workbook
+        let count = workbook.sheets().len();
+        let place = workbook
             .sheets()
             .position(|sheet| sheet.opaque().is_some_and(|opaque| opaque.position > old))
-            .unwrap_or_else(|| workbook.sheets().len().saturating_sub(1));
+            .unwrap_or(count);
+        let shown: Vec<bool> = workbook
+            .sheets()
+            .map(|sheet| sheet.visibility() == Visibility::Visible)
+            .collect();
+        let index = (place..count)
+            .find(|index| shown[*index])
+            .or_else(|| (0..place).rev().find(|index| shown[*index]))
+            .unwrap_or_else(|| place.min(count.saturating_sub(1)));
         format!("{}{index}{}", &head[..at], &head[end..])
     })
 }

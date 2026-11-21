@@ -21,7 +21,7 @@ use sheetrs_formula::{
 };
 
 use crate::reference::rectangle;
-use crate::sheets::sheet_after_rename;
+use crate::sheets::{after_deletion, sheet_after_rename};
 use crate::texts::{Reader, body, dialect, text_of, unshare};
 use crate::{Error, Reference, arrays};
 
@@ -322,6 +322,49 @@ pub(crate) fn after_sheet_rename(
     });
 }
 
+/// Makes what the clipboard holds from `workbook` read, in its formulas, what they read once the
+/// sheet at `deleted` of `order` (the names of the sheets before the deletion) is gone. `intact`
+/// is [`pending_cut`] from before the deletion.
+pub(crate) fn after_sheet_deletion(
+    workbook: &Workbook,
+    clipboard: &Clipboard,
+    intact: bool,
+    order: &[String],
+    deleted: usize,
+) {
+    let Some(held) = clipboard.held() else {
+        return;
+    };
+    if held.origin.workbook != workbook.identity() {
+        return;
+    }
+    let mut origin = held.origin.clone();
+    origin.sheets.retain(|sheet| *sheet != order[deleted]);
+    let names: Vec<&str> = origin.names.iter().map(String::as_str).collect();
+    let mut block = held.block.clone();
+    for (_, cell) in &mut block.cells {
+        let Some(Formula::Text(text)) = &mut cell.formula else {
+            continue;
+        };
+        if let Some(expression) = body(origin.dialect, text)
+            .and_then(|source| parse(source, origin.dialect, Context { names: &names }).ok())
+        {
+            *text = text_of(origin.dialect, &after_deletion(&expression, order, deleted));
+        }
+    }
+    let fingerprint = if intact {
+        Some(workbook.structure_fingerprint())
+    } else {
+        held.fingerprint
+    };
+    clipboard.put(Held {
+        origin,
+        block,
+        fingerprint,
+        ..Held::clone(&held)
+    });
+}
+
 /// The formula text of a cell moved by `rows` and `columns`, the references that are not absolute
 /// moving with it; a text that cannot be read stays as it is.
 fn shifted_text(dialect: Dialect, names: &[&str], text: &str, rows: i64, columns: i64) -> String {
@@ -340,8 +383,9 @@ fn moved_block(
     columns: i64,
     rewrite: &dyn Fn(&str) -> Result<String, Error>,
 ) -> Result<Block, Error> {
-    let shifted =
-        |index: u32, by: i64| u32::try_from(i64::from(index) + by).map_err(|_| Error::OutOfRange);
+    let shifted = |index: u32, by: i64| {
+        u32::try_from(i64::from(index) + by).map_err(|_| Error::PasteOutOfRange)
+    };
     let to = |pos: CellPos| -> Result<CellPos, Error> {
         Ok(CellPos {
             row: shifted(pos.row, rows)?,
@@ -444,7 +488,7 @@ fn find_followers(
 
 /// The place `rows` and `columns` away of an axis of a reference that follows cells that moved.
 fn followed_axis(axis: AxisRef, by: i64) -> Result<AxisRef, Error> {
-    let index = u32::try_from(i64::from(axis.index) + by).map_err(|_| Error::OutOfRange)?;
+    let index = u32::try_from(i64::from(axis.index) + by).map_err(|_| Error::PasteOutOfRange)?;
     Ok(AxisRef { index, ..axis })
 }
 
@@ -618,7 +662,7 @@ fn carried_block(
 ///
 /// # Errors
 ///
-/// [`Error::OutOfRange`] when the cells do not fit the sheet from the first cell of `target`,
+/// [`Error::PasteOutOfRange`] when the cells do not fit the sheet from the first cell of `target`,
 /// [`Error::ArrayFormula`] when the rectangle they cover cuts an array formula,
 /// [`Error::NoSuchSheet`] for the sheet of `target`,
 /// [`Error::UnsupportedReference`] for a defined name, [`Error::SharedFormula`] when a shared
@@ -643,11 +687,11 @@ pub(crate) fn paste(
     let end_row = u64::from(corner.row) + u64::from(held.last.row - held.first.row);
     let end_col = u64::from(corner.col) + u64::from(held.last.col - held.first.col);
     if end_row >= u64::from(MAX_ROWS) || end_col >= u64::from(MAX_COLS) {
-        return Err(Error::OutOfRange);
+        return Err(Error::PasteOutOfRange);
     }
     let end = CellPos {
-        row: u32::try_from(end_row).map_err(|_| Error::OutOfRange)?,
-        col: u32::try_from(end_col).map_err(|_| Error::OutOfRange)?,
+        row: u32::try_from(end_row).map_err(|_| Error::PasteOutOfRange)?,
+        col: u32::try_from(end_col).map_err(|_| Error::PasteOutOfRange)?,
     };
     let rows = i64::from(corner.row) - i64::from(held.first.row);
     let columns = i64::from(corner.col) - i64::from(held.first.col);

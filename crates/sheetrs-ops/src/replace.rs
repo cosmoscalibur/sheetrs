@@ -44,10 +44,11 @@ struct SheetEdits {
 ///
 /// # Errors
 ///
-/// [`Error::NoSuchSheet`] when a reference names a sheet that is not there,
-/// [`Error::UnsupportedReference`] for a defined name, [`Error::SharedFormula`] when a shared
-/// formula cannot be read and [`Error::NotCalculated`] when a formula that
-/// [`SearchIn::Values`] looks at has no calculated result.
+/// [`Error::NoSuchSheet`] when a reference names a sheet that is not there, for a defined name
+/// [`Error::NoSuchName`] when it is not defined and [`Error::NotARange`] when it does not point at
+/// a range, [`Error::SharedFormula`] when a shared formula cannot be read and
+/// [`Error::NotCalculated`] when a formula that [`SearchIn::Values`] looks at has no calculated
+/// result.
 pub fn find_replace(
     workbook: &mut Workbook,
     target: &Reference,

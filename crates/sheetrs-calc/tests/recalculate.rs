@@ -785,3 +785,23 @@ fn a_clock_that_is_not_a_date_of_the_workbook_is_an_error() -> Result<(), Box<dy
     assert!(matches!(result, Err(sheetrs_calc::Error::Clock)));
     Ok(())
 }
+
+#[test]
+fn a_subtotal_over_a_range_that_holds_it_leaves_itself_out() -> Result<(), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    put(&mut sheet, 0, 0, Value::Number(1.0), None, false)?;
+    put(&mut sheet, 1, 0, Value::Number(2.0), None, false)?;
+    put(
+        &mut sheet,
+        2,
+        0,
+        Value::Empty,
+        Some("SUBTOTAL(109,A1:A3)"),
+        true,
+    )?;
+    sheet.finish();
+    recalculate(&mut workbook, OPTIONS)?;
+    assert_eq!(value_of(&workbook, 2, 0)?, Value::Number(3.0));
+    Ok(())
+}

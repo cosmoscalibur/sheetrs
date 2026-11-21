@@ -1,12 +1,15 @@
-//! Adding, copying, moving, hiding and showing sheets.
+//! Adding, copying, moving, deleting, hiding and showing sheets.
+
+use std::convert::Infallible;
 
 use sheetrs_core::{NamedExpression, Visibility, Workbook};
-use sheetrs_formula::{Context, Dialect, map_sheets, parse, parse_name, print};
+use sheetrs_formula::ast::{Expr, Kind, Sheets};
+use sheetrs_formula::{Context, Dialect, map_leaves, map_sheets, parse, parse_name, print};
 
 use crate::rewrite::{Change, rewrite_formulas};
 use crate::selection::Selection;
 use crate::texts::dialect;
-use crate::{Clipboard, Error, clipboard, frame};
+use crate::{Clipboard, Error, SheetNameFault, clipboard, frame};
 
 /// Hides the sheet called `sheet`. A sheet that is the only one shown stays shown, as in the
 /// oracle, which ignores the request without an error.
@@ -47,8 +50,11 @@ pub(crate) fn add_sheet(workbook: &mut Workbook, name: &str, position: usize) ->
 /// Confirms that `name` is a valid name for a sheet that no sheet of the workbook has, without
 /// regard to case.
 fn check_new_name(workbook: &Workbook, name: &str) -> Result<(), Error> {
-    if !is_valid_sheet_name(name) {
-        return Err(Error::InvalidSheetName(name.to_owned()));
+    if let Some(fault) = sheet_name_fault(name) {
+        return Err(Error::InvalidSheetName {
+            name: name.to_owned(),
+            fault,
+        });
     }
     if sheet_exists(workbook, name) {
         return Err(Error::SheetExists(name.to_owned()));
@@ -182,13 +188,18 @@ fn copied_names(
     copied
 }
 
-/// Whether `LibreOffice` accepts `name` for a sheet: not empty, without `/ [ ] : ? * \` and not
-/// starting or ending with an apostrophe.
-fn is_valid_sheet_name(name: &str) -> bool {
-    !name.is_empty()
-        && !name.starts_with('\'')
-        && !name.ends_with('\'')
-        && !name.contains(['/', '[', ']', ':', '?', '*', '\\'])
+/// What keeps `LibreOffice` from accepting `name` for a sheet, which has to be not empty, without
+/// `/ [ ] : ? * \` and not start or end with an apostrophe; `None` when it accepts it.
+fn sheet_name_fault(name: &str) -> Option<SheetNameFault> {
+    if name.is_empty() {
+        return Some(SheetNameFault::Empty);
+    }
+    if name.starts_with('\'') || name.ends_with('\'') {
+        return Some(SheetNameFault::EdgeApostrophe);
+    }
+    name.chars()
+        .find(|c| matches!(c, '/' | '[' | ']' | ':' | '?' | '*' | '\\'))
+        .map(SheetNameFault::Character)
 }
 
 /// Moves the sheet called `sheet` so that it ends at `position`, or last when `position` is
@@ -217,30 +228,22 @@ pub(crate) fn sheet_after_rename(reference: &str, old: &str, name: &str) -> Stri
     }
 }
 
-/// Writes again, with the new name of the sheet called `old` (in lower case), the formulas that
-/// the package of an XLSX keeps as text: the XML around the cells of every sheet and the defined
-/// names that the model does not hold.
+/// Writes again, with `change`, the formulas that the package of an XLSX keeps as text and that
+/// mention a sheet (`mention`, in lower case with its apostrophes doubled): the XML around the
+/// cells of every sheet and the defined names that the model does not hold.
 fn rewrite_packaged_formulas(
     workbook: &mut Workbook,
     name_refs: &[&str],
-    old: &str,
-    name: &str,
+    mention: &str,
+    change: &dyn Fn(&Expr) -> Expr,
 ) -> Result<(), Error> {
     let rewrite_text = |formula: &str| {
-        let mention = old.replace('\'', "''");
-        if !formula.to_lowercase().contains(&mention) {
+        if !formula.to_lowercase().contains(mention) {
             return formula.to_owned();
         }
         parse(formula, Dialect::Ooxml, Context { names: name_refs }).map_or_else(
             |_| formula.to_owned(),
-            |expression| {
-                print(
-                    &map_sheets(&expression, &mut |reference| {
-                        sheet_after_rename(reference, old, name)
-                    }),
-                    Dialect::Ooxml,
-                )
-            },
+            |expression| print(&change(&expression), Dialect::Ooxml),
         )
     };
     let sheet_count = workbook.sheets().len();
@@ -286,8 +289,11 @@ pub(crate) fn rename_sheet(
         .sheets()
         .position(|view| view.name() == sheet)
         .ok_or_else(|| Error::NoSuchSheet(sheet.to_owned()))?;
-    if !is_valid_sheet_name(name) {
-        return Err(Error::InvalidSheetName(name.to_owned()));
+    if let Some(fault) = sheet_name_fault(name) {
+        return Err(Error::InvalidSheetName {
+            name: name.to_owned(),
+            fault,
+        });
     }
     let lowered = name.to_lowercase();
     if workbook
@@ -345,7 +351,11 @@ pub(crate) fn rename_sheet(
         for defined in renamed_names {
             workbook.set_name_expression(defined.scope, &defined.name, &defined.expression);
         }
-        rewrite_packaged_formulas(workbook, &name_refs, &old, name)?;
+        rewrite_packaged_formulas(workbook, &name_refs, &mention, &|expression| {
+            map_sheets(expression, &mut |reference| {
+                sheet_after_rename(reference, &old, name)
+            })
+        })?;
         Ok(workbook.rename_sheet(index, name)?)
     });
     if let Err(error) = renamed {
@@ -355,5 +365,159 @@ pub(crate) fn rename_sheet(
     }
     selection.after_sheet_rename(sheet, name);
     clipboard::after_sheet_rename(workbook, held, pending_cut, sheet, name);
+    Ok(())
+}
+
+/// What a reference to sheets reads once the sheet at `deleted` of `order` (the names of the
+/// sheets before the deletion) is gone: the error of a reference that is not there when it reads
+/// only that sheet, and a run of sheets that has the sheet at one end begins or ends at its
+/// neighbour on the side of the other end. A run that has the sheet inside, and a reference
+/// that does not read it, stay as they are.
+fn reading_after_deletion(leaf: &Kind, order: &[String], deleted: usize) -> Option<Kind> {
+    let Kind::Reference(reference) = leaf else {
+        return None;
+    };
+    let sheets = reference.sheets.as_ref()?;
+    let index_of = |name: &str| {
+        let lowered = name.to_lowercase();
+        order
+            .iter()
+            .position(|sheet| sheet.to_lowercase() == lowered)
+    };
+    let first = index_of(&sheets.first)?;
+    let last = match &sheets.last {
+        Some(last) => index_of(last)?,
+        None => first,
+    };
+    if first != deleted && last != deleted {
+        return None;
+    }
+    let other_end = if first == deleted { last } else { first };
+    if other_end == deleted {
+        return Some(Kind::ReferenceError);
+    }
+    let neighbour = order[if other_end > deleted {
+        deleted + 1
+    } else {
+        deleted - 1
+    }]
+    .clone();
+    let (first_name, last_name) = if first == deleted {
+        (neighbour, sheets.last.clone().unwrap_or_default())
+    } else {
+        (sheets.first.clone(), neighbour)
+    };
+    let one = first_name.to_lowercase() == last_name.to_lowercase();
+    Some(Kind::Reference(sheetrs_formula::ast::Reference {
+        sheets: Some(Sheets {
+            first: first_name,
+            last: (!one).then_some(last_name),
+        }),
+        area: reference.area,
+    }))
+}
+
+/// The expression with what each reference to sheets reads after the sheet at `deleted` is gone.
+pub(crate) fn after_deletion(expression: &Expr, order: &[String], deleted: usize) -> Expr {
+    match map_leaves(expression, &mut |leaf| {
+        Ok::<_, Infallible>(reading_after_deletion(leaf, order, deleted))
+    }) {
+        Ok(changed) => changed,
+        Err(never) => match never {},
+    }
+}
+
+/// Deletes the sheet called `sheet`, found without regard to case, with the names scoped to it.
+/// What the formulas, the names and the XML around the cells read of it is the error of a
+/// reference that is not there, and a run of sheets that has it at one end loses it. Every formula
+/// is calculated again. When no other sheet is shown, the first one that is left is. What the
+/// selection holds of the sheet is dropped. Nothing changes when the sheet cannot be deleted.
+pub(crate) fn delete_sheet(
+    workbook: &mut Workbook,
+    selection: &mut Selection,
+    held: &Clipboard,
+    sheet: &str,
+) -> Result<(), Error> {
+    let lowered = sheet.to_lowercase();
+    let index = workbook
+        .sheets()
+        .position(|view| view.name().to_lowercase() == lowered)
+        .ok_or_else(|| Error::NoSuchSheet(sheet.to_owned()))?;
+    if workbook.sheets().len() == 1 {
+        return Err(Error::LastSheet);
+    }
+    let order: Vec<String> = workbook
+        .sheets()
+        .map(|view| view.name().to_owned())
+        .collect();
+    let none_other_shown = workbook
+        .sheets()
+        .enumerate()
+        .all(|(other, view)| other == index || view.visibility() != Visibility::Visible);
+    let dialect = dialect(workbook);
+    let mention = order[index].replace('\'', "''").to_lowercase();
+    let name_texts: Vec<String> = workbook
+        .names()
+        .iter()
+        .map(|defined| defined.name.clone())
+        .collect();
+    let name_refs: Vec<&str> = name_texts.iter().map(String::as_str).collect();
+    let changed_names: Vec<NamedExpression> = workbook
+        .names()
+        .iter()
+        .filter(|defined| {
+            defined.scope != Some(index) && defined.expression.to_lowercase().contains(&mention)
+        })
+        .filter_map(|defined| {
+            let parsed =
+                parse_name(&defined.expression, dialect, Context { names: &name_refs }).ok()?;
+            let changed = after_deletion(&parsed, &order, index);
+            (changed != parsed).then(|| NamedExpression {
+                expression: print(&changed, dialect),
+                scope: defined
+                    .scope
+                    .map(|scope| scope - usize::from(scope > index)),
+                ..defined.clone()
+            })
+        })
+        .collect();
+    let pending_cut = clipboard::pending_cut(workbook, held);
+    let backup = workbook.clone();
+    let deleted = workbook
+        .remove_sheet(index)
+        .map_err(Error::from)
+        .and_then(|()| {
+            rewrite_formulas(
+                workbook,
+                &name_refs,
+                &|text| text.to_lowercase().contains(&mention),
+                &|expression, _| {
+                    let changed = after_deletion(expression, &order, index);
+                    (changed != *expression).then_some(Change {
+                        expression: changed,
+                        stale: true,
+                    })
+                },
+            )
+        })
+        .and_then(|()| {
+            for defined in changed_names {
+                workbook.set_name_expression(defined.scope, &defined.name, &defined.expression);
+            }
+            rewrite_packaged_formulas(workbook, &name_refs, &mention, &|expression| {
+                after_deletion(expression, &order, index)
+            })?;
+            if none_other_shown {
+                workbook.set_sheet_visibility(0, Visibility::Visible)?;
+            }
+            Ok(())
+        });
+    if let Err(error) = deleted {
+        workbook.restore(backup);
+        return Err(error);
+    }
+    workbook.mark_formulas_stale();
+    selection.after_sheet_deletion(&order[index]);
+    clipboard::after_sheet_deletion(workbook, held, pending_cut, &order, index);
     Ok(())
 }

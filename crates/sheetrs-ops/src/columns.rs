@@ -39,7 +39,7 @@ fn set_hidden(
         let end = first
             .checked_add(*count)
             .filter(|end| *end <= MAX_COLS)
-            .ok_or(Error::OutOfRange)?;
+            .ok_or(Error::SpanBeyondSheet)?;
         ranges.push((*first, end - 1));
     }
     for (first, last) in ranges {

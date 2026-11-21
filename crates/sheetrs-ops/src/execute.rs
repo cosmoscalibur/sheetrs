@@ -62,12 +62,15 @@ pub fn execute_with(
                 | Operation::FindReplace { .. }
                 | Operation::Cut { .. }
                 | Operation::Paste { .. }
+                | Operation::HideRows { .. }
+                | Operation::ShowRows { .. }
                 | Operation::DeleteName { .. }
                 | Operation::AddName { .. }
                 | Operation::RenameName { .. }
                 | Operation::AddSheet { .. }
                 | Operation::DuplicateSheet { .. }
                 | Operation::MoveSheet { .. }
+                | Operation::DeleteSheet { .. }
         ) {
             calculated = false;
         }

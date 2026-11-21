@@ -45,11 +45,87 @@ pub fn reads(
         expanding: Vec::new(),
         bound: Vec::new(),
         volatile: false,
+        hidden: false,
         found: &mut found,
     };
     walk.expression(expression);
     let volatile = walk.volatile;
     (found, volatile)
+}
+
+/// Whether `expression`, directly or through the names it reads, calls `SUBTOTAL` with a code that
+/// leaves out the hidden rows (101 to 111) or `AGGREGATE` with an option that does (1, 3, 5 and 7),
+/// so that the rows being hidden or shown changes its result. A code or an option that is not a
+/// number written in the call is taken as one that leaves them out, since the cell it comes from
+/// can hold any of them.
+#[must_use]
+pub fn reads_hidden_rows(
+    expression: &Expr,
+    sheets: &[&str],
+    current: usize,
+    names: &[Defined],
+) -> bool {
+    let mut found = Vec::new();
+    let mut walk = Walk {
+        sheets,
+        current,
+        names,
+        expanding: Vec::new(),
+        bound: Vec::new(),
+        volatile: false,
+        hidden: false,
+        found: &mut found,
+    };
+    walk.expression(expression);
+    walk.hidden
+}
+
+/// Whether the call `name(arguments)` has a result that depends on which rows are hidden.
+fn leaves_out_hidden_rows(name: &str, arguments: &[crate::ast::Argument]) -> bool {
+    let (place, leaves): (usize, fn(f64) -> bool) = match name {
+        "SUBTOTAL" => (0, |code| (101.0..112.0).contains(&code)),
+        "AGGREGATE" => (1, |option| matches!(option, 1.0 | 3.0 | 5.0 | 7.0)),
+        _ => return false,
+    };
+    arguments
+        .get(place)
+        .is_none_or(|argument| match &argument.value.kind {
+            Kind::Number(number) => leaves(number.trunc()),
+            _ => true,
+        })
+}
+
+/// Whether `expression` calls one of the functions `wanted`, by their name in `LibreOffice`; the
+/// names it reads are not looked into.
+pub(crate) fn calls_any(expression: &Expr, wanted: &[&str]) -> bool {
+    match &expression.kind {
+        Kind::Call {
+            function,
+            arguments,
+            ..
+        } => {
+            matches!(function, Function::Known(name) if wanted.contains(&name.as_str()))
+                || arguments
+                    .iter()
+                    .any(|argument| calls_any(&argument.value, wanted))
+        }
+        Kind::Unary(_, inner) | Kind::Percent(inner, _) | Kind::Group(inner, _) => {
+            calls_any(inner, wanted)
+        }
+        Kind::Binary { left, right, .. } => calls_any(left, wanted) || calls_any(right, wanted),
+        Kind::Array(rows, _) => rows
+            .iter()
+            .flatten()
+            .any(|(item, _)| calls_any(item, wanted)),
+        Kind::Number(_)
+        | Kind::Text(_)
+        | Kind::Boolean(_)
+        | Kind::Error(_)
+        | Kind::Reference(_)
+        | Kind::ReferenceError
+        | Kind::Name { .. }
+        | Kind::Missing => false,
+    }
 }
 
 /// The functions that the oracle calculates again whenever it loads the cell, and whose readers it
@@ -80,6 +156,8 @@ struct Walk<'a> {
     bound: Vec<String>,
     /// Whether a function that is calculated again on every load was found.
     volatile: bool,
+    /// Whether a call whose result depends on which rows are hidden was found.
+    hidden: bool,
     found: &'a mut Vec<Resolved>,
 }
 
@@ -100,6 +178,7 @@ impl Walk<'_> {
                 let binds = matches!(function, Function::Known(name) if name == "LET");
                 self.volatile |=
                     matches!(function, Function::Known(name) if VOLATILE.contains(&name.as_str()));
+                self.hidden |= matches!(function, Function::Known(name) if leaves_out_hidden_rows(name, arguments));
                 // These functions look at where a reference is, or at its formula, and not at
                 // the values of its cells.
                 let by_position = matches!(
@@ -215,6 +294,44 @@ mod tests {
         let found = precedents(&expression, &["S1"], 0, &names);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].rows, (0, 0));
+    }
+
+    #[test]
+    fn a_formula_depends_on_the_hidden_rows_when_a_code_or_an_option_may_leave_them_out() {
+        let defined = [Defined {
+            name: "Visible".to_owned(),
+            scope: None,
+            expression: read("SUBTOTAL(109,A1:A3)"),
+        }];
+        let depends = |text: &str| {
+            let context = Context {
+                names: &["Visible"],
+            };
+            let expression = parse(text, Dialect::Ooxml, context).expect("a formula");
+            reads_hidden_rows(&expression, &["S1"], 0, &defined)
+        };
+        for text in [
+            "SUBTOTAL(101,A1:A3)",
+            "1+SUBTOTAL(111.9,A1:A3)",
+            "SUBTOTAL(B1,A1:A3)",
+            "_xlfn.AGGREGATE(9,1,A1:A3)",
+            "_xlfn.AGGREGATE(9,7,A1:A3)",
+            "_xlfn.AGGREGATE(9,B1,A1:A3)",
+            "Visible+1",
+        ] {
+            assert!(depends(text), "{text}");
+        }
+        for text in [
+            "SUBTOTAL(9,A1:A3)",
+            "SUBTOTAL(100,A1:A3)",
+            "SUBTOTAL(112,A1:A3)",
+            "_xlfn.AGGREGATE(9,0,A1:A3)",
+            "_xlfn.AGGREGATE(9,4,A1:A3)",
+            "_xlfn.AGGREGATE(9,6,A1:A3)",
+            "SUM(A1:A3)",
+        ] {
+            assert!(!depends(text), "{text}");
+        }
     }
 
     #[test]

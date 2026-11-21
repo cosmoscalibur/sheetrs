@@ -54,8 +54,9 @@ pub struct Search {
 ///
 /// # Errors
 ///
-/// [`Error::NoSuchSheet`] when a reference names a sheet that is not there, and
-/// [`Error::UnsupportedReference`] for a defined name.
+/// [`Error::NoSuchSheet`] when a reference names a sheet that is not there, and, for a defined
+/// name, [`Error::NoSuchName`] when it is not defined and [`Error::NotARange`] when it does not
+/// point at a range.
 pub fn find(
     workbook: &Workbook,
     target: &Reference,

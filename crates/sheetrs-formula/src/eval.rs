@@ -130,6 +130,64 @@ impl Site<'_> {
             .is_some_and(|cell| cell.formula.is_some())
     }
 
+    /// The runs of hidden rows of a sheet, as first and last row, in order.
+    pub(crate) fn hidden_row_runs(&self, sheet: usize) -> Vec<(u32, u32)> {
+        self.workbook
+            .sheets()
+            .nth(sheet)
+            .map(|view| {
+                view.row_attrs()
+                    .filter(|(_, _, attrs)| attrs.hidden)
+                    .map(|(first, last, _)| (first, last))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Whether a cell holds a formula that calls `SUBTOTAL` or `AGGREGATE`, which the functions
+    /// of the same two leave out of the cells they add up.
+    pub(crate) fn holds_subtotal(&self, sheet: usize, row: u32, column: u32) -> bool {
+        let Some(view) = self.workbook.sheets().nth(sheet) else {
+            return false;
+        };
+        let text = match view
+            .get(CellPos { row, col: column })
+            .and_then(|cell| cell.formula)
+        {
+            Some(sheetrs_core::FormulaRef::Text(text)) => text,
+            Some(sheetrs_core::FormulaRef::Shared { index }) => {
+                let Some(sheetrs_core::FormulaRef::Text(text)) = view
+                    .shared_anchor(index)
+                    .and_then(|anchor| view.get(anchor))
+                    .and_then(|cell| cell.formula)
+                else {
+                    return false;
+                };
+                text
+            }
+            None => return false,
+        };
+        let upper = text.to_ascii_uppercase();
+        if !upper.contains("SUBTOTAL") && !upper.contains("AGGREGATE") {
+            return false;
+        }
+        let body = match self.dialect() {
+            Dialect::Ooxml => text,
+            Dialect::OpenFormula => match text.strip_prefix("of:=") {
+                Some(body) => body,
+                None => return false,
+            },
+        };
+        let names: Vec<&str> = self
+            .workbook
+            .names()
+            .iter()
+            .map(|n| n.name.as_str())
+            .collect();
+        parse(body, self.dialect(), Context { names: &names })
+            .is_ok_and(|expression| crate::deps::calls_any(&expression, &["SUBTOTAL", "AGGREGATE"]))
+    }
+
     /// The text of the formula of a cell, in the syntax `LibreOffice` shows; `None` for a cell that
     /// holds no formula or whose formula is not read.
     pub(crate) fn formula_text(&self, sheet: usize, row: u32, column: u32) -> Option<String> {

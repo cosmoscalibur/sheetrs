@@ -22,7 +22,7 @@ pub use adjust::{
     Axis, Deletion, Edit, Insertion, adjust_span, delete_span, insert_span,
     span as span_after_deletion, span_after_insertion,
 };
-pub use deps::{Defined, precedents, reads};
+pub use deps::{Defined, precedents, reads, reads_hidden_rows};
 pub use eval::{Array, Compiled, Resolver, Site, compile, evaluate};
 pub use leaves::map_leaves;
 pub use parse::{Context, Error, parse, parse_at};

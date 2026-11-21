@@ -905,3 +905,446 @@ fn the_active_tab_after_sheets_are_added_and_deleted_is_the_one_the_oracle_shows
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
 }
+
+/// A package of four sheets, one active, some hidden, and the sheet deleted from it.
+struct Deletion {
+    active: &'static str,
+    hidden: &'static [&'static str],
+    delete: &'static str,
+}
+
+fn deletions() -> Vec<Deletion> {
+    let case = |active, hidden, delete| Deletion {
+        active,
+        hidden,
+        delete,
+    };
+    vec![
+        case("B", &[], "B"),
+        case("A", &[], "A"),
+        case("D", &[], "D"),
+        case("C", &[], "A"),
+        case("B", &[], "D"),
+        case("D", &[], "A"),
+        case("A", &[], "C"),
+        case("B", &["C"], "B"),
+        case("C", &["D"], "C"),
+        case("B", &["C", "D"], "B"),
+        case("B", &["A"], "B"),
+        case("A", &["B", "C", "D"], "A"),
+        case("B", &["A", "C", "D"], "B"),
+        case("D", &["A", "B", "C"], "D"),
+        case("C", &["A", "B", "D"], "C"),
+        case("D", &["B", "C"], "D"),
+        case("A", &["B", "D"], "A"),
+        case("A", &["B"], "B"),
+    ]
+}
+
+/// The operations that leave the sheet `active` shown and the sheets `hidden` hidden.
+fn state_ops(deletion: &Deletion) -> Vec<Op> {
+    let mut ops = vec![Op::ActivateSheet {
+        sheet: deletion.active.to_owned(),
+    }];
+    ops.extend(deletion.hidden.iter().map(|sheet| Op::HideSheet {
+        sheet: (*sheet).to_owned(),
+    }));
+    ops
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn the_sheet_that_is_shown_after_a_deletion_is_the_one_the_oracle_shows() -> TestResult {
+    let deletions = deletions();
+    let prepared: Vec<Case> = deletions
+        .iter()
+        .enumerate()
+        .map(|(number, deletion)| {
+            let mut ops = state_ops(deletion);
+            ops.push(Op::SaveAs {
+                format: Format::Xlsx,
+                path: format!("{DIR}/deletion_state_{number}.xlsx"),
+                filter_options: None,
+            });
+            Case {
+                name: "prepared".to_owned(),
+                sheets: four(),
+                ops,
+                reads: vec![],
+            }
+        })
+        .collect();
+    oracle::run(&prepared)?.into_observed()?;
+    let references: Vec<Case> = deletions
+        .iter()
+        .map(|deletion| {
+            let mut ops = state_ops(deletion);
+            ops.push(Op::DeleteSheet {
+                sheet: deletion.delete.to_owned(),
+            });
+            Case {
+                name: "reference".to_owned(),
+                sheets: four(),
+                ops,
+                reads: vec![],
+            }
+        })
+        .collect();
+    let references = oracle::run(&references)?.into_observed()?;
+    let mut opens = Vec::new();
+    for (number, deletion) in deletions.iter().enumerate() {
+        let bytes = std::fs::read(format!("{DIR}/deletion_state_{number}.xlsx"))?;
+        let mut workbook = sheetrs_xlsx::read(Cursor::new(bytes))?;
+        apply(
+            &mut workbook,
+            &Operation::DeleteSheet {
+                sheet: deletion.delete.to_owned(),
+            },
+        )?;
+        let path = format!("{DIR}/deleted_state_{number}.xlsx");
+        std::fs::write(&path, write_bytes(&workbook, Format::Xlsx)?)?;
+        opens.push(open_case("reopened", &path));
+    }
+    let reopened = oracle::run(&opens)?.into_observed()?;
+    let mut found = Vec::new();
+    for ((want, got), deletion) in references.iter().zip(&reopened).zip(&deletions) {
+        if want.active_sheet != got.active_sheet || sheet_states(want) != sheet_states(got) {
+            found.push(format!(
+                "active {}, hidden {:?}, delete {}: oracle {:?} {:?}, reopened {:?} {:?}",
+                deletion.active,
+                deletion.hidden,
+                deletion.delete,
+                want.active_sheet,
+                sheet_states(want),
+                got.active_sheet,
+                sheet_states(got)
+            ));
+        }
+    }
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+/// Four sheets that read each other with single references, runs of sheets and names.
+fn reading_sheets() -> Vec<SheetSpec> {
+    let sheet = |name: &str, cells: &[(&str, CellInput)]| SheetSpec {
+        name: name.to_owned(),
+        cells: cells
+            .iter()
+            .map(|(address, content)| ((*address).to_owned(), content.clone()))
+            .collect(),
+    };
+    let text = |formula: &str| CellInput::Text(formula.to_owned());
+    vec![
+        sheet(
+            "S1",
+            &[
+                ("B1", CellInput::Number(1.0)),
+                ("A1", text("=$S2.B1")),
+                ("A2", text("=SUM($S1.B1:$S4.B1)")),
+                ("A3", text("=SUM($S2.B1:$S4.B1)")),
+                ("A4", text("=SUM($S1.B1:$S3.B1)")),
+                ("A5", text("=SUM($S3.B1:B3;$S4.B1)")),
+                ("A6", text("=Everywhere")),
+                ("A7", text("=OfThree")),
+                ("A8", text("=$S3.B1+$S4.B1")),
+            ],
+        ),
+        sheet(
+            "S2",
+            &[
+                ("B1", CellInput::Number(5.0)),
+                ("A1", text("=$S1.B1")),
+                ("A2", text("=OfTwo")),
+                ("A3", text("=$S3.B1")),
+            ],
+        ),
+        sheet(
+            "S3",
+            &[
+                ("B1", CellInput::Number(10.0)),
+                ("A1", text("=OfThree")),
+                ("A2", text("=$S2.B1")),
+                ("A3", text("=SUM($S1.B1:$S4.B1)")),
+            ],
+        ),
+        sheet(
+            "S4",
+            &[
+                ("B1", CellInput::Number(20.0)),
+                ("A1", text("=$S3.B1")),
+                ("A2", text("=OfFour")),
+            ],
+        ),
+    ]
+}
+
+fn name_op(name: &str, expression: &str, sheet: Option<&str>) -> Op {
+    Op::AddName {
+        name: name.to_owned(),
+        expression: expression.to_owned(),
+        sheet: sheet.map(str::to_owned),
+    }
+}
+
+fn reading_names() -> Vec<Op> {
+    vec![
+        name_op("Everywhere", "$S1.$B$1:$S4.$B$1", None),
+        name_op("OfTwo", "$S3.$B$1", Some("S2")),
+        name_op("OfThree", "$S2.$B$1", Some("S3")),
+        name_op("OfFour", "$S4.$B$1", Some("S4")),
+    ]
+}
+
+fn reading_reads() -> Vec<sheetrs_testkit::case::Read> {
+    let read = |sheet: &str, range: &str| sheetrs_testkit::case::Read {
+        sheet: sheet.to_owned(),
+        range: range.to_owned(),
+    };
+    vec![
+        read("S1", "A1:A8"),
+        read("S2", "A1:A3"),
+        read("S3", "A1:A3"),
+        read("S4", "A1:A2"),
+    ]
+}
+
+/// A case that opens `path`, calculates every formula and observes the cells the sheets above
+/// have, the names and the sheets.
+fn reading_case(
+    name: &str,
+    path: &str,
+    delete: Option<&str>,
+    saved: Option<(Format, &str)>,
+) -> Case {
+    let mut ops = vec![Op::Open {
+        path: path.to_owned(),
+        filter: None,
+    }];
+    if let Some(sheet) = delete {
+        ops.push(Op::DeleteSheet {
+            sheet: sheet.to_owned(),
+        });
+    }
+    if let Some((format, saved)) = saved {
+        ops.push(Op::SaveAs {
+            format,
+            path: saved.to_owned(),
+            filter_options: None,
+        });
+        ops.push(Op::Open {
+            path: saved.to_owned(),
+            filter: None,
+        });
+    }
+    ops.push(Op::RecalculateHard);
+    Case {
+        name: name.to_owned(),
+        sheets: vec![spec("Dummy")],
+        ops,
+        reads: Vec::new(),
+    }
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_package_with_a_sheet_deleted_opens_as_the_oracle_has_it_after_saving() -> TestResult {
+    let found = package_deletion_differences(Format::Xlsx)?;
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+/// The formulas of the cells and the names of a workbook, written in the grammar of the workbook
+/// in the shape that reading and writing a formula gives.
+fn formulas_and_names(workbook: &Workbook) -> Vec<String> {
+    use sheetrs_core::FormulaRef;
+    use sheetrs_formula::{Context, Dialect, parse_name, print};
+    let canonical = |text: &str| {
+        let body = text.strip_prefix("of:=").unwrap_or(text);
+        sheetrs_formula::parse(body, Dialect::OpenFormula, Context::default()).map_or_else(
+            |_| body.to_owned(),
+            |expression| print(&expression, Dialect::OpenFormula),
+        )
+    };
+    let mut found = Vec::new();
+    for view in workbook.sheets() {
+        for (pos, cell) in view.cells_by_column() {
+            if let Some(FormulaRef::Text(text)) = cell.formula {
+                found.push(format!(
+                    "{}!{},{}: {}",
+                    view.name(),
+                    pos.row,
+                    pos.col,
+                    canonical(text)
+                ));
+            }
+        }
+    }
+    let sheets: Vec<String> = workbook
+        .sheets()
+        .map(|view| view.name().to_owned())
+        .collect();
+    for name in workbook.names() {
+        let expression = parse_name(&name.expression, Dialect::OpenFormula, Context::default())
+            .map_or_else(
+                |_| name.expression.clone(),
+                |parsed| print(&parsed, Dialect::OpenFormula),
+            );
+        found.push(format!(
+            "name {} of {:?}: {expression}",
+            name.name,
+            name.scope.map(|scope| sheets[scope].clone())
+        ));
+    }
+    found.sort();
+    found
+}
+
+/// The ODS file that the oracle saves after deleting a sheet is read by the model, and its
+/// formulas and names are those that the model has after deleting the same sheet.
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn the_formulas_and_names_of_ods_after_a_deletion_are_those_the_oracle_saves() -> TestResult {
+    let input = format!("{DIR}/deletion_in.ods");
+    let mut ops = reading_names();
+    ops.push(Op::SaveAs {
+        format: Format::Ods,
+        path: input.clone(),
+        filter_options: None,
+    });
+    oracle::run(&[Case {
+        name: "prepared".to_owned(),
+        sheets: reading_sheets(),
+        ops,
+        reads: vec![],
+    }])?
+    .into_observed()?;
+    let bytes = std::fs::read(&input)?;
+    let sheets = ["S1", "S2", "S3", "S4"];
+    let saved = |number: usize| format!("{DIR}/deletion_ref_{number}.ods");
+    let references: Vec<Case> = sheets
+        .iter()
+        .enumerate()
+        .map(|(number, deleted)| {
+            let mut case = reading_case("reference", &input, Some(deleted), None);
+            case.ops.push(Op::SaveAs {
+                format: Format::Ods,
+                path: saved(number),
+                filter_options: None,
+            });
+            case
+        })
+        .collect();
+    oracle::run(&references)?.into_observed()?;
+    let mut found = Vec::new();
+    for (number, deleted) in sheets.iter().enumerate() {
+        let mut ours = read_bytes(bytes.clone(), Format::Ods)?;
+        apply(
+            &mut ours,
+            &Operation::DeleteSheet {
+                sheet: (*deleted).to_owned(),
+            },
+        )?;
+        let theirs = read_bytes(std::fs::read(saved(number))?, Format::Ods)?;
+        let (ours, theirs) = (formulas_and_names(&ours), formulas_and_names(&theirs));
+        assert!(
+            theirs.len() > 4,
+            "the file of the oracle has formulas and names"
+        );
+        if ours != theirs {
+            found.push(format!(
+                "delete {deleted}:\n  oracle {theirs:#?}\n  ours   {ours:#?}"
+            ));
+        }
+    }
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+/// What differs between the file that the model writes after deleting each sheet of a file the
+/// oracle saved, and the file that the oracle saves after deleting the same sheet from it.
+fn package_deletion_differences(format: Format) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let extension = extension(format);
+    let input = format!("{DIR}/deletion_in.{extension}");
+    let mut ops = reading_names();
+    ops.push(Op::SaveAs {
+        format,
+        path: input.clone(),
+        filter_options: None,
+    });
+    oracle::run(&[Case {
+        name: "prepared".to_owned(),
+        sheets: reading_sheets(),
+        ops,
+        reads: vec![],
+    }])?
+    .into_observed()?;
+    let bytes = std::fs::read(&input)?;
+    let sheets = ["S1", "S2", "S3", "S4"];
+    let reads_of = |remaining: &[&str]| -> Vec<sheetrs_testkit::case::Read> {
+        reading_reads()
+            .into_iter()
+            .filter(|read| remaining.contains(&read.sheet.as_str()))
+            .collect()
+    };
+    let mut references = Vec::new();
+    let mut opens = Vec::new();
+    for (number, deleted) in sheets.iter().enumerate() {
+        let remaining: Vec<&str> = sheets.iter().copied().filter(|s| s != deleted).collect();
+        let saved = format!("{DIR}/deletion_ref_{number}.{extension}");
+        let mut reference =
+            reading_case("reference", &input, Some(deleted), Some((format, &saved)));
+        reference.reads = reads_of(&remaining);
+        references.push(reference);
+        let mut workbook = read_bytes(bytes.clone(), format)?;
+        apply(
+            &mut workbook,
+            &Operation::DeleteSheet {
+                sheet: (*deleted).to_owned(),
+            },
+        )?;
+        let path = format!("{DIR}/deletion_ours_{number}.{extension}");
+        std::fs::write(&path, write_bytes(&workbook, format)?)?;
+        let mut ours = reading_case("reopened", &path, None, None);
+        ours.reads = reads_of(&remaining);
+        opens.push(ours);
+    }
+    let references = oracle::run(&references)?.into_observed()?;
+    let reopened = oracle::run(&opens)?.into_observed()?;
+    assert!(
+        references
+            .iter()
+            .all(|observed| !observed.named_ranges.is_empty()
+                && observed.reads.iter().all(|read| !read.cells.is_empty())),
+        "the oracle observed names and cells in every case"
+    );
+    let mut found = Vec::new();
+    for ((want, got), deleted) in references.iter().zip(&reopened).zip(sheets) {
+        if want.active_sheet != got.active_sheet || sheet_states(want) != sheet_states(got) {
+            found.push(format!(
+                "delete {deleted}: sheets: oracle {:?} {:?}, reopened {:?} {:?}",
+                want.active_sheet,
+                sheet_states(want),
+                got.active_sheet,
+                sheet_states(got)
+            ));
+        }
+        if want.named_ranges != got.named_ranges {
+            found.push(format!(
+                "delete {deleted}: names: oracle {:?}, reopened {:?}",
+                want.named_ranges, got.named_ranges
+            ));
+        }
+        for (want_read, got_read) in want.reads.iter().zip(&got.reads) {
+            for (row, (a, b)) in want_read.cells.iter().zip(&got_read.cells).enumerate() {
+                if a != b {
+                    found.push(format!(
+                        "delete {deleted}: {} row {row}: oracle {a:?}, reopened {b:?}",
+                        want_read.sheet
+                    ));
+                }
+            }
+        }
+    }
+    Ok(found)
+}

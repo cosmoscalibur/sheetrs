@@ -115,6 +115,7 @@ fn plan_json(operations: &[Operation]) -> String {
             | Operation::AddSheet { .. }
             | Operation::DuplicateSheet { .. }
             | Operation::MoveSheet { .. }
+            | Operation::DeleteSheet { .. }
             | Operation::HideSheet { .. }
             | Operation::ShowSheet { .. }
             | Operation::Calculate { .. }
@@ -190,6 +191,7 @@ fn run_timed(
             | Operation::AddSheet { .. }
             | Operation::DuplicateSheet { .. }
             | Operation::MoveSheet { .. }
+            | Operation::DeleteSheet { .. }
             | Operation::HideSheet { .. }
             | Operation::ShowSheet { .. }
             | Operation::Calculate { .. }

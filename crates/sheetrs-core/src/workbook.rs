@@ -373,8 +373,8 @@ impl Workbook {
 
     /// Removes the sheet at index `sheet`, with the names scoped to it; the names scoped to the
     /// sheets after it follow them. It does not refuse to remove the last sheet and does not write
-    /// `#REF!` in the formulas and names of the other sheets that read the one removed; the
-    /// operations of `sheetrs-ops` do not use it.
+    /// `#REF!` in the formulas and names of the other sheets that read the one removed;
+    /// `Operation::DeleteSheet` of `sheetrs-ops` does both.
     ///
     /// # Errors
     ///

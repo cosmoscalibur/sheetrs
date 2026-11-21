@@ -194,6 +194,13 @@ pub enum Operation {
         /// The name it gets.
         name: String,
     },
+    /// Deletes the sheet called `sheet`, found without regard to case, with the names scoped to
+    /// it. What the formulas and the names read of it is `#REF!`, except that a run of sheets
+    /// that has it at one end loses it. The workbook keeps at least one sheet.
+    DeleteSheet {
+        /// The name of the sheet.
+        sheet: String,
+    },
     /// Hides the sheet called `sheet`; the only sheet that is shown stays shown.
     HideSheet {
         /// The name of the sheet.
@@ -245,35 +252,100 @@ pub enum Operation {
     },
 }
 
+/// Why a name is not one that `LibreOffice` accepts for a defined name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameFault {
+    /// It is empty.
+    Empty,
+    /// It starts with a digit.
+    StartsWithDigit,
+    /// It has a character other than letters, digits, `_` and `?`.
+    Character(char),
+    /// It reads as a cell reference, in A1 or R1C1.
+    ReadsAsReference,
+}
+
+impl std::fmt::Display for NameFault {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Empty => formatter.write_str("it is empty"),
+            Self::StartsWithDigit => formatter.write_str("it starts with a digit"),
+            Self::Character(found) => write!(formatter, "it has the character {found:?}"),
+            Self::ReadsAsReference => formatter.write_str("it reads as a cell reference"),
+        }
+    }
+}
+
+/// Why a name is not one that `LibreOffice` accepts for a sheet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SheetNameFault {
+    /// It is empty.
+    Empty,
+    /// It starts or ends with an apostrophe.
+    EdgeApostrophe,
+    /// It has one of `/ [ ] : ? * \`.
+    Character(char),
+}
+
+impl std::fmt::Display for SheetNameFault {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Empty => formatter.write_str("it is empty"),
+            Self::EdgeApostrophe => formatter.write_str("it starts or ends with an apostrophe"),
+            Self::Character(found) => write!(formatter, "it has the character {found:?}"),
+        }
+    }
+}
+
 /// Why an operation could not be applied.
 #[derive(Debug)]
 pub enum Error {
     /// The workbook has no sheet with that name.
     NoSuchSheet(String),
-    /// The name is not one that `LibreOffice` accepts: it is empty, has a character other than
-    /// letters, digits, `_` and `?`, starts with a digit or reads as a cell reference.
-    InvalidName(String),
-    /// The name is not one that `LibreOffice` accepts for a sheet: it is empty, starts with an
-    /// apostrophe or has one of `/ [ : ? * \`.
-    InvalidSheetName(String),
+    /// The name is not one that `LibreOffice` accepts for a defined name.
+    InvalidName {
+        /// The name.
+        name: String,
+        /// What is wrong with it.
+        fault: NameFault,
+    },
+    /// The name is not one that `LibreOffice` accepts for a sheet.
+    InvalidSheetName {
+        /// The name.
+        name: String,
+        /// What is wrong with it.
+        fault: SheetNameFault,
+    },
     /// The workbook already has a sheet called that, without regard to case.
     SheetExists(String),
+    /// The sheet is the only one of the workbook, which cannot be left without sheets.
+    LastSheet,
     /// The scope of the name already has one called that, without regard to case.
     NameExists(String),
     /// The scope of the workbook has no name called that.
     NoSuchName(String),
     /// A deletion or an insertion cuts an array formula, which the operation does not change.
     ArrayFormula,
-    /// A span of lines that does not fit the coordinates of a sheet, an insertion of no lines or
-    /// one that pushes a cell out of the sheet, or a paste that does not fit the sheet from where
-    /// it starts.
-    OutOfRange,
+    /// A span of rows or columns that does not fit the coordinates of a sheet: it ends beyond the
+    /// last row or column, or its end overflows.
+    SpanBeyondSheet,
+    /// An insertion of no rows or no columns.
+    EmptyInsertion,
+    /// An insertion that pushes a cell with a value out of the sheet.
+    InsertionPushesCellsOut,
+    /// A paste that does not fit the sheet from where it starts, or one whose formulas read cells
+    /// that fall out of it.
+    PasteOutOfRange,
     /// A shared formula whose text cannot be read, so it cannot be written out.
     SharedFormula,
     /// A formula the operation replaces by its value has no calculated result.
     NotCalculated,
-    /// The operation does not read a defined name.
+    /// The operation does not read a defined name; the clipboard operations do not.
     UnsupportedReference,
+    /// The defined name does not stand for exactly one reference to cells that are in the
+    /// workbook: it is a formula, a constant, several areas, another name or a reference that is
+    /// not there.
+    NotARange(String),
     /// A formula that is pasted into another workbook reads a sheet or a defined name that the
     /// pasted cells do not carry with them.
     ExternalReference,
@@ -291,19 +363,34 @@ impl std::fmt::Display for Error {
             Self::NoSuchSheet(name) => {
                 write!(formatter, "the workbook has no sheet called {name:?}")
             }
-            Self::InvalidName(name) => write!(formatter, "{name:?} is not a valid name"),
-            Self::InvalidSheetName(name) => write!(formatter, "{name:?} is not a valid sheet name"),
+            Self::InvalidName { name, fault } => {
+                write!(formatter, "{name:?} is not a valid name: {fault}")
+            }
+            Self::InvalidSheetName { name, fault } => {
+                write!(formatter, "{name:?} is not a valid sheet name: {fault}")
+            }
             Self::SheetExists(name) => {
                 write!(formatter, "there is already a sheet called {name:?}")
+            }
+            Self::LastSheet => {
+                formatter.write_str("the only sheet of the workbook cannot be deleted")
             }
             Self::NameExists(name) => write!(formatter, "there is already a name called {name:?}"),
             Self::NoSuchName(name) => write!(formatter, "there is no name called {name:?}"),
             Self::ArrayFormula => formatter.write_str("the change cuts an array formula"),
-            Self::OutOfRange => formatter.write_str("the span of lines is out of range"),
+            Self::SpanBeyondSheet => formatter.write_str("the span of lines is beyond the sheet"),
+            Self::EmptyInsertion => formatter.write_str("the insertion has no lines"),
+            Self::InsertionPushesCellsOut => {
+                formatter.write_str("the insertion pushes a cell out of the sheet")
+            }
+            Self::PasteOutOfRange => formatter.write_str("the paste does not fit the sheet"),
             Self::SharedFormula => formatter.write_str("a shared formula cannot be read"),
             Self::NotCalculated => formatter.write_str("a formula has no calculated result"),
             Self::UnsupportedReference => {
                 formatter.write_str("the operation does not read a defined name")
+            }
+            Self::NotARange(name) => {
+                write!(formatter, "the name {name:?} does not stand for one range")
             }
             Self::ExternalReference => formatter.write_str(
                 "a pasted formula reads a sheet or a name that the other workbook does not carry",
@@ -339,10 +426,11 @@ impl From<LimitError> for Error {
 ///
 /// # Errors
 ///
-/// [`Error`] when a sheet or a name is not there, when a deletion, an insertion or an emptying cuts
-/// an array formula, when an insertion does not fit the sheet, when a formula to replace by its
-/// value is not calculated, when a name or a sheet name is not valid or already exists, or when a
-/// reference is a defined name that the operation does not read.
+/// [`Error`] when a sheet or a name is not there, when the only sheet is to be deleted, when a
+/// deletion, an insertion or an emptying cuts an array formula, when an insertion does not fit the
+/// sheet, when a formula to replace by its value is not calculated, when a name or a sheet name is not valid or already exists, when a
+/// defined name that stands for the cells of an operation does not point at one range, or when a
+/// clipboard operation is given a defined name.
 pub fn apply(workbook: &mut Workbook, operation: &Operation) -> Result<(), Error> {
     apply_in(
         workbook,
@@ -440,6 +528,9 @@ pub fn apply_in(
         Operation::MoveSheet { sheet, position } => sheets::move_sheet(workbook, sheet, *position),
         Operation::RenameSheet { sheet, name } => {
             sheets::rename_sheet(workbook, selection, clipboard, sheet, name)
+        }
+        Operation::DeleteSheet { sheet } => {
+            sheets::delete_sheet(workbook, selection, clipboard, sheet)
         }
         Operation::HideSheet { sheet } => sheets::hide_sheet(workbook, sheet),
         Operation::ShowSheet { sheet } => sheets::show_sheet(workbook, sheet),

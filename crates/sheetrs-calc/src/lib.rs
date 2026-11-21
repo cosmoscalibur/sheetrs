@@ -4,7 +4,7 @@
 
 mod graph;
 
-use sheetrs_core::{ErrorKind, FormulaGrammar, Value, Workbook};
+use sheetrs_core::{CellPos, ErrorKind, FormulaGrammar, Value, Workbook};
 
 pub use graph::Report;
 
@@ -105,6 +105,16 @@ const CIRCULAR: &str = "Err:522";
 pub fn recalculate(workbook: &mut Workbook, options: Options) -> Result<Report, Error> {
     let graph = graph::Graph::of(workbook);
     graph.run(workbook, options)
+}
+
+/// The formulas of `workbook` whose result changes when rows are hidden or shown, by the sheet
+/// and the cell they hold (the first cell of an array formula): those that call `SUBTOTAL` with a
+/// code from 101 to 111 or `AGGREGATE` with an option that leaves out hidden rows, and those that
+/// read them, directly or through others. A code or an option that is not a number written in
+/// the formula counts as one that leaves them out.
+#[must_use]
+pub fn formulas_that_read_hidden_rows(workbook: &Workbook) -> Vec<(usize, CellPos)> {
+    graph::Graph::of(workbook).hidden_rows_dependents()
 }
 
 /// The dialect that the formulas of a workbook are written in.

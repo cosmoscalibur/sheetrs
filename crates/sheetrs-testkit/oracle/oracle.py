@@ -292,6 +292,13 @@ def apply_op(desktop, document, dispatcher, op):
         scope.NamedRanges.getByName(op["name"]).setName(op["new_name"])
     elif kind == "delete_sheet":
         document.Sheets.removeByName(op["sheet"])
+    elif kind == "clear_named":
+        scope = document.Sheets.getByName(op["sheet"]) if op.get("sheet") else document
+        cells = scope.NamedRanges.getByName(op["name"]).getReferredCells()
+        if cells is None:
+            raise ValueError(f"the name {op['name']!r} does not refer to cells")
+        # VALUE | DATETIME | STRING | FORMULA: formats and notes stay.
+        cells.clearContents(1 | 2 | 4 | 16)
     elif kind in ("add_name", "delete_name"):
         scope = document.Sheets.getByName(op["sheet"]) if op.get("sheet") else document
         names = scope.NamedRanges

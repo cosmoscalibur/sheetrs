@@ -3,6 +3,7 @@
 use sheetrs_core::{CellPos, MAX_COLS, MAX_ROWS, Workbook};
 
 use crate::Error;
+use crate::names::rectangle_of;
 
 /// A whole sheet.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -144,6 +145,17 @@ pub(crate) fn rectangle(
     }
 }
 
+/// Like [`rectangle`], and a defined name is the range that it points at.
+pub(crate) fn located(
+    workbook: &Workbook,
+    reference: &Reference,
+) -> Result<Option<(String, CellPos, CellPos)>, Error> {
+    match reference {
+        Reference::Name(name) => rectangle_of(workbook, name).map(Some),
+        other => rectangle(other),
+    }
+}
+
 /// Confirms that the sheet a reference names is in `workbook`; a defined name has no sheet to
 /// confirm.
 pub(crate) fn check_sheet(workbook: &Workbook, reference: &Reference) -> Result<(), Error> {
@@ -174,7 +186,7 @@ pub(crate) fn regions(
     };
     let mut found = Vec::new();
     for reference in references {
-        if let Some((sheet, first, last)) = rectangle(reference)? {
+        if let Some((sheet, first, last)) = located(workbook, reference)? {
             if workbook.sheet(&sheet).is_none() {
                 return Err(Error::NoSuchSheet(sheet));
             }

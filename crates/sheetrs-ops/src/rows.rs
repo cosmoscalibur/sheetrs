@@ -1,4 +1,5 @@
-//! Hiding and showing rows, in the attributes of the rows of the sheet.
+//! Hiding and showing rows, in the attributes of the rows of the sheet, and the formulas that
+//! depend on which rows are hidden.
 
 use sheetrs_core::{LineAttrs, MAX_ROWS, Workbook};
 
@@ -40,13 +41,37 @@ fn set_hidden(
         let end = first
             .checked_add(*count)
             .filter(|end| *end <= MAX_ROWS)
-            .ok_or(Error::OutOfRange)?;
+            .ok_or(Error::SpanBeyondSheet)?;
         ranges.push((*first, end - 1));
     }
+    let before = hidden_runs(workbook, index);
     for (first, last) in ranges {
         toggle(workbook, index, first, last, hidden)?;
     }
+    if hidden_runs(workbook, index) != before {
+        for (sheet, pos) in sheetrs_calc::formulas_that_read_hidden_rows(workbook) {
+            workbook.mark_formula_stale(sheet, pos)?;
+        }
+    }
     Ok(())
+}
+
+/// The hidden rows of the sheet at `index` as runs of consecutive rows, first and last.
+fn hidden_runs(workbook: &Workbook, index: usize) -> Vec<(u32, u32)> {
+    let mut runs: Vec<(u32, u32)> = Vec::new();
+    for (first, last, _) in workbook
+        .sheets()
+        .nth(index)
+        .into_iter()
+        .flat_map(|view| view.row_attrs())
+        .filter(|(_, _, attrs)| attrs.hidden)
+    {
+        match runs.last_mut() {
+            Some((_, end)) if end.checked_add(1) == Some(first) => *end = last,
+            _ => runs.push((first, last)),
+        }
+    }
+    runs
 }
 
 /// Hides or shows the rows `first..=last`: each stretch that has attributes keeps them with the

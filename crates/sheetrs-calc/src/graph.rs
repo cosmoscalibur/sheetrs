@@ -6,7 +6,8 @@ use std::collections::{HashMap, HashSet};
 use sheetrs_core::{CellPos, FormulaRef, SheetView, Value, ValueRef, Workbook};
 use sheetrs_formula::ast::Expr;
 use sheetrs_formula::{
-    Context, Defined, Resolved, Resolver, Site, compile, parse, parse_name, reads, shift,
+    Context, Defined, Resolved, Resolver, Site, compile, parse, parse_name, reads,
+    reads_hidden_rows, shift,
 };
 
 use crate::{Error, Options, circular, dialect};
@@ -76,6 +77,9 @@ pub(crate) struct Graph {
     /// The cells that hold a formula, as their keys and the formula they hold, in order.
     index: Vec<(u64, u32)>,
     unread: usize,
+    /// The formulas whose result depends on which rows are hidden: they call `SUBTOTAL` or
+    /// `AGGREGATE` in a way that leaves them out.
+    hidden_rows: Vec<usize>,
 }
 
 /// The place of a cell as a number that orders by sheet, column and row.
@@ -172,6 +176,7 @@ impl Graph {
             areas: Vec::new(),
             index: Vec::new(),
             unread: 0,
+            hidden_rows: Vec::new(),
         };
         for (sheet, view) in workbook.sheets().enumerate() {
             graph.add_sheet(&view, sheet, &sheets, &defined, &mut reader);
@@ -203,13 +208,18 @@ impl Graph {
             let extent = areas.iter().copied().find(|(first, _)| *first == pos);
             let start = self.areas.len();
             let mut volatile = false;
+            let mut hidden_rows = false;
             match reader.read(view, sheet, pos, formula) {
                 Some(expression) => {
                     let (found, calls_volatile) = reads(&expression, sheets, sheet, defined);
                     volatile = calls_volatile;
+                    hidden_rows = reads_hidden_rows(&expression, sheets, sheet, defined);
                     self.areas.extend(found);
                 }
                 None => self.unread += 1,
+            }
+            if hidden_rows {
+                self.hidden_rows.push(id);
             }
             self.entries.push(Entry {
                 sheet,
@@ -281,6 +291,39 @@ impl Graph {
         reads.sort_unstable();
         reads.dedup();
         reads
+    }
+
+    /// The formulas whose result changes when rows are hidden or shown: those that depend on which
+    /// rows are hidden and those that read them, directly or through others.
+    pub(crate) fn hidden_rows_dependents(&self) -> Vec<(usize, CellPos)> {
+        let mut reached = vec![false; self.entries.len()];
+        if self.hidden_rows.is_empty() {
+            return Vec::new();
+        }
+        let mut open = self.hidden_rows.clone();
+        for id in &open {
+            reached[*id] = true;
+        }
+        let mut readers: Vec<Vec<usize>> = vec![Vec::new(); self.entries.len()];
+        for id in 0..self.entries.len() {
+            for read in self.reads(id) {
+                readers[read].push(id);
+            }
+        }
+        while let Some(id) = open.pop() {
+            for reader in &readers[id] {
+                if !reached[*reader] {
+                    reached[*reader] = true;
+                    open.push(*reader);
+                }
+            }
+        }
+        self.entries
+            .iter()
+            .zip(reached)
+            .filter(|(_, reached)| *reached)
+            .map(|(entry, _)| (entry.sheet, entry.pos))
+            .collect()
     }
 
     /// The formulas that are due: the stale ones, the volatile ones and those that read them or a

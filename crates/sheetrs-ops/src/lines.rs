@@ -1,7 +1,9 @@
 //! Deleting and inserting rows and columns: both move the cells that follow and write again the
 //! formulas and names that read them.
 
-use sheetrs_core::{CellPos, EditError, FormulaRef, Line, NamedExpression, Workbook};
+use sheetrs_core::{
+    CellPos, EditError, FormulaRef, Line, MAX_COLS, MAX_ROWS, NamedExpression, Workbook,
+};
 use sheetrs_formula::{
     Axis as FormulaAxis, Context, Dialect, Edit, adjust_span, parse, parse_name, print,
 };
@@ -38,7 +40,7 @@ impl From<EditError> for Error {
         match error {
             EditError::ArrayCut => Self::ArrayFormula,
             EditError::Limit(limit) => Self::Limit(limit),
-            EditError::OutOfRange => Self::OutOfRange,
+            EditError::OutOfRange => Self::SpanBeyondSheet,
             EditError::SharedFormulas => Self::SharedFormula,
             EditError::NoSheet => Self::NoSuchSheet(String::new()),
         }
@@ -180,7 +182,23 @@ fn change_span(
         .ok_or_else(|| Error::NoSuchSheet(sheet.to_owned()))?;
     let edit = make(target, axis.formula(), first, count);
     if edit.is_insertion() {
-        workbook.check_insertion(target, axis.line(), first, count)?;
+        if count == 0 {
+            return Err(Error::EmptyInsertion);
+        }
+        let limit = match axis {
+            Axis::Rows => MAX_ROWS,
+            Axis::Columns => MAX_COLS,
+        };
+        if first.checked_add(count).is_none_or(|end| end > limit) {
+            return Err(Error::SpanBeyondSheet);
+        }
+        // The span fits, so a cell with a value that would fall out is what is left to refuse.
+        workbook
+            .check_insertion(target, axis.line(), first, count)
+            .map_err(|error| match error {
+                EditError::OutOfRange => Error::InsertionPushesCellsOut,
+                other => other.into(),
+            })?;
     } else {
         workbook.check_deletion(target, axis.line(), first, count)?;
     }

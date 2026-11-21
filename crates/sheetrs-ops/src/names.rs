@@ -5,10 +5,10 @@ use std::convert::Infallible;
 
 use sheetrs_core::{CellPos, CellRef, NamedExpression, Workbook};
 use sheetrs_formula::ast::Kind;
-use sheetrs_formula::{Context, find_name, map_leaves, parse, parse_name, print};
+use sheetrs_formula::{Context, find_name, map_leaves, parse, parse_name, print, resolve};
 
 use crate::texts::{Reader, body, dialect};
-use crate::{Error, NameRef};
+use crate::{Error, NameFault, NameRef};
 
 /// Defines the name that `target` points at as `expression`, in the grammar of the workbook;
 /// the formulas that used the name before it was defined are calculated again.
@@ -24,8 +24,11 @@ pub(crate) fn add_name(
     expression: &str,
 ) -> Result<(), Error> {
     let scope = scope_of(workbook, target)?;
-    if !is_valid(&target.name) {
-        return Err(Error::InvalidName(target.name.clone()));
+    if let Some(fault) = name_fault(&target.name) {
+        return Err(Error::InvalidName {
+            name: target.name.clone(),
+            fault,
+        });
     }
     let lowered = target.name.to_lowercase();
     if workbook
@@ -46,21 +49,80 @@ pub(crate) fn add_name(
     Ok(())
 }
 
-/// Whether `LibreOffice` accepts `name`: letters, digits, `_` and `?`, not starting with an ASCII
-/// digit and not reading as a cell reference in A1 or R1C1.
-fn is_valid(name: &str) -> bool {
-    let mut chars = name.chars();
-    let Some(first) = chars.next() else {
-        return false;
+/// What keeps `LibreOffice` from accepting `name`, which has to be letters, digits, `_` and `?`,
+/// not start with an ASCII digit and not read as a cell reference in A1 or R1C1; `None` when it
+/// accepts it.
+fn name_fault(name: &str) -> Option<NameFault> {
+    let Some(first) = name.chars().next() else {
+        return Some(NameFault::Empty);
     };
+    if first.is_ascii_digit() {
+        return Some(NameFault::StartsWithDigit);
+    }
+    if let Some(found) = name
+        .chars()
+        .find(|c| !(c.is_alphanumeric() || *c == '_' || *c == '?'))
+    {
+        return Some(NameFault::Character(found));
+    }
     let base = CellPos { row: 0, col: 0 };
-    !first.is_ascii_digit()
-        && name
-            .chars()
-            .all(|c| c.is_alphanumeric() || c == '_' || c == '?')
-        && !matches!(name.to_ascii_lowercase().as_str(), "r" | "c")
-        && CellRef::from_a1(name).is_err()
-        && CellRef::from_r1c1(name, base).is_err()
+    let reads_as_reference = matches!(name.to_ascii_lowercase().as_str(), "r" | "c")
+        || CellRef::from_a1(name).is_ok()
+        || CellRef::from_r1c1(name, base).is_ok();
+    reads_as_reference.then_some(NameFault::ReadsAsReference)
+}
+
+/// The sheet and the corners, in order, of the range that the name `target` points at, which is
+/// the name of exactly that scope: a name of a sheet is not looked for in the workbook, nor the
+/// other way round. The reference may be to another sheet than the one that scopes the name; one
+/// that does not name a sheet is in the first sheet, and a run of sheets stands for its first
+/// sheet.
+///
+/// # Errors
+///
+/// [`Error::NoSuchSheet`] when the sheet that scopes the name is not there,
+/// [`Error::NoSuchName`] when the scope has no such name and [`Error::NotARange`] when the name
+/// stands for anything but one reference to cells that are in the workbook.
+pub(crate) fn rectangle_of(
+    workbook: &Workbook,
+    target: &NameRef,
+) -> Result<(String, CellPos, CellPos), Error> {
+    let scope = scope_of(workbook, target)?;
+    let lowered = target.name.to_lowercase();
+    let defined = workbook
+        .names()
+        .iter()
+        .find(|other| other.scope == scope && other.name.to_lowercase() == lowered)
+        .ok_or_else(|| Error::NoSuchName(target.name.clone()))?;
+    let not_a_range = || Error::NotARange(target.name.clone());
+    let texts: Vec<&str> = workbook
+        .names()
+        .iter()
+        .map(|name| name.name.as_str())
+        .collect();
+    let parsed = parse_name(
+        &defined.expression,
+        dialect(workbook),
+        Context { names: &texts },
+    )
+    .map_err(|_| not_a_range())?;
+    let Kind::Reference(reference) = parsed.kind else {
+        return Err(not_a_range());
+    };
+    let sheets: Vec<&str> = workbook.sheets().map(|view| view.name()).collect();
+    let found = resolve(&reference, &sheets, 0).ok_or_else(not_a_range)?;
+    let sheet = sheets.get(found.sheets.0).ok_or_else(not_a_range)?;
+    Ok((
+        (*sheet).to_owned(),
+        CellPos {
+            row: found.rows.0,
+            col: found.columns.0,
+        },
+        CellPos {
+            row: found.rows.1,
+            col: found.columns.1,
+        },
+    ))
 }
 
 fn scope_of(workbook: &Workbook, target: &NameRef) -> Result<Option<usize>, Error> {
@@ -118,8 +180,11 @@ pub(crate) fn rename_name(
         .iter()
         .position(|other| other.scope == scope && other.name.to_lowercase() == lowered)
         .ok_or_else(|| Error::NoSuchName(target.name.clone()))?;
-    if !is_valid(new_name) {
-        return Err(Error::InvalidName(new_name.to_owned()));
+    if let Some(fault) = name_fault(new_name) {
+        return Err(Error::InvalidName {
+            name: new_name.to_owned(),
+            fault,
+        });
     }
     let new_lowered = new_name.to_lowercase();
     if workbook.names().iter().enumerate().any(|(other, name)| {

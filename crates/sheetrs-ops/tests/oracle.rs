@@ -249,7 +249,8 @@ fn formula_of(cell: &CellValue) -> Option<&String> {
 }
 
 /// A formula in lower case with `,` between arguments as the model writes them, a reference that
-/// was deleted written as `#ref!` alone.
+/// was deleted written as `#ref!` alone, and a range whose two ends are the same cell of the same
+/// sheet written as that cell.
 fn normalized(text: &str) -> String {
     let lower = text.to_lowercase().replace(';', ",");
     let mut out = String::new();
@@ -261,6 +262,39 @@ fn normalized(text: &str) -> String {
         out.push_str(kept);
         out.push_str("#ref!");
         rest = &rest[at + "#ref!".len()..];
+        // What the oracle writes after the error of a sheet that is gone: the cells it read.
+        loop {
+            let after = rest.trim_start_matches(|c: char| {
+                c.is_alphanumeric() || matches!(c, '$' | '.' | ':' | '\'')
+            });
+            let after = after.strip_prefix("#ref!").unwrap_or(after);
+            if after.len() == rest.len() {
+                break;
+            }
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    collapse_equal_ends(&out)
+}
+
+/// `text` with each `x:x` written as `x`, where `x` is a reference.
+fn collapse_equal_ends(text: &str) -> String {
+    let is_boundary = |c: char| matches!(c, '(' | ',' | '=' | '+' | '-' | '*' | '/' | ' ' | ')');
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(colon) = rest.find(':') {
+        let head = &rest[..colon];
+        let start = head.rfind(is_boundary).map_or(0, |at| at + 1);
+        let after = &rest[colon + 1..];
+        let end = after.find(is_boundary).unwrap_or(after.len());
+        if head[start..] == after[..end] && !after[..end].is_empty() {
+            out.push_str(head);
+            rest = &after[end..];
+        } else {
+            out.push_str(&rest[..=colon]);
+            rest = after;
+        }
     }
     out.push_str(rest);
     out
@@ -1582,7 +1616,7 @@ fn a_copy_that_the_oracle_refuses_is_refused_with_the_error_of_its_cause() -> Te
         match expected {
             "exists" => assert!(matches!(result, Err(Error::SheetExists(_))), "{name:?}"),
             "invalid" => assert!(
-                matches!(result, Err(Error::InvalidSheetName(_))),
+                matches!(result, Err(Error::InvalidSheetName { .. })),
                 "{name:?}"
             ),
             "missing" => assert!(matches!(result, Err(Error::NoSuchSheet(_))), "{name:?}"),
@@ -3340,7 +3374,7 @@ fn a_sheet_that_cannot_be_renamed_stays_as_it_is_in_the_oracle_and_is_refused_he
         assert!(
             matches!(
                 result,
-                Err(Error::InvalidSheetName(_) | Error::SheetExists(_))
+                Err(Error::InvalidSheetName { .. } | Error::SheetExists(_))
             ),
             "{name:?}: {result:?}"
         );
@@ -3548,7 +3582,10 @@ fn a_name_that_the_oracle_renames_without_checking_is_refused_here() -> TestResu
         define(&mut workbook, "N", None, "S1!$A$1+1");
         let result = apply(&mut workbook, &rename_name_operation("G", None, new_name));
         assert!(
-            matches!(result, Err(Error::NameExists(_) | Error::InvalidName(_))),
+            matches!(
+                result,
+                Err(Error::NameExists(_) | Error::InvalidName { .. })
+            ),
             "{new_name:?}: {result:?}"
         );
         assert_eq!(workbook.names().len(), 2);
@@ -3754,5 +3791,873 @@ fn a_formula_that_read_a_name_not_defined_is_calculated_again_when_a_name_takes_
         &[("S1", "A1:C1")],
     )?;
     assert!(found.is_empty(), "{}", found.join("\n"));
+    Ok(())
+}
+
+/// The sheets `S1` and `S2` with a text in each cell of `A1:C3`.
+fn lettered_sheets() -> Vec<SheetSpec> {
+    ["S1", "S2"]
+        .iter()
+        .enumerate()
+        .map(|(number, name)| {
+            let cells: Vec<(String, CellInput)> = ["A", "B", "C"]
+                .iter()
+                .flat_map(|column| (1..=3).map(move |row| format!("{column}{row}")))
+                .enumerate()
+                .map(|(index, address)| {
+                    (address, CellInput::Text(format!("S{}{index}", number + 1)))
+                })
+                .collect();
+            let borrowed: Vec<(&str, CellInput)> = cells
+                .iter()
+                .map(|(address, content)| (address.as_str(), content.clone()))
+                .collect();
+            sheet(name, &borrowed)
+        })
+        .collect()
+}
+
+/// A name that is defined in the oracle, in its grammar, and in the model, in the grammar of XLSX.
+struct DefinedName {
+    name: &'static str,
+    scope: Option<&'static str>,
+    oracle: &'static str,
+    model: &'static str,
+}
+
+impl DefinedName {
+    fn in_oracle(&self) -> Op {
+        Op::AddName {
+            name: self.name.to_owned(),
+            expression: self.oracle.to_owned(),
+            sheet: self.scope.map(str::to_owned),
+        }
+    }
+
+    fn in_model(&self, workbook: &mut Workbook) {
+        let scope = self
+            .scope
+            .and_then(|scope| workbook.sheets().position(|view| view.name() == scope));
+        workbook.define_name(sheetrs_core::NamedExpression {
+            name: self.name.to_owned(),
+            scope,
+            expression: self.model.to_owned(),
+            hidden: false,
+        });
+    }
+}
+
+fn global_name(name: &'static str, oracle: &'static str, model: &'static str) -> DefinedName {
+    DefinedName {
+        name,
+        scope: None,
+        oracle,
+        model,
+    }
+}
+
+fn local_name(
+    name: &'static str,
+    scope: &'static str,
+    oracle: &'static str,
+    model: &'static str,
+) -> DefinedName {
+    DefinedName {
+        name,
+        scope: Some(scope),
+        oracle,
+        model,
+    }
+}
+
+fn name_case(defined: &[DefinedName], op: Op) -> Case {
+    Case {
+        name: "a_name_as_a_reference".to_owned(),
+        sheets: lettered_sheets(),
+        ops: defined
+            .iter()
+            .map(DefinedName::in_oracle)
+            .chain([op])
+            .collect(),
+        reads: vec![read("S1", "A1:C3"), read("S2", "A1:C3")],
+    }
+}
+
+fn name_reference(name: &str, scope: Option<&str>) -> sheetrs_ops::NameRef {
+    sheetrs_ops::NameRef {
+        name: name.to_owned(),
+        sheet: scope.map(str::to_owned),
+    }
+}
+
+fn clear_named(target: &sheetrs_ops::NameRef) -> Op {
+    Op::ClearNamed {
+        name: target.name.clone(),
+        sheet: target.sheet.clone(),
+    }
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn clearing_a_name_empties_the_range_it_points_at() -> TestResult {
+    let both = || {
+        vec![
+            global_name("N", "$S1.$A$1", "S1!$A$1"),
+            local_name("N", "S1", "$S1.$B$1", "S1!$B$1"),
+        ]
+    };
+    let cases = [
+        (
+            "a range of the sheet",
+            vec![global_name("N", "$S1.$A$1:$A$2", "S1!$A$1:$A$2")],
+            name_reference("N", None),
+        ),
+        (
+            "the name does not mind case",
+            vec![global_name("N", "$S1.$A$1", "S1!$A$1")],
+            name_reference("n", None),
+        ),
+        (
+            "a range of another sheet",
+            vec![global_name("N", "$S2.$A$1:$A$2", "S2!$A$1:$A$2")],
+            name_reference("N", None),
+        ),
+        (
+            "corners in the other order",
+            vec![global_name("N", "$S1.$B$2:$A$1", "S1!$B$2:$A$1")],
+            name_reference("N", None),
+        ),
+        (
+            "whole column",
+            vec![global_name(
+                "N",
+                "$S1.$B$1:$B$1048576",
+                "S1!$B$1:$B$1048576",
+            )],
+            name_reference("N", None),
+        ),
+        (
+            "a run of sheets stands for the first",
+            vec![global_name("N", "$S1.$A$1:$S2.$A$2", "S1:S2!$A$1:$A$2")],
+            name_reference("N", None),
+        ),
+        (
+            "a reference without sheet is in the first sheet",
+            vec![local_name("N", "S2", "B2", "B2")],
+            name_reference("N", Some("S2")),
+        ),
+        (
+            "a name of a sheet",
+            vec![local_name("N", "S1", "$S1.$B$1", "S1!$B$1")],
+            name_reference("N", Some("S1")),
+        ),
+        (
+            "the name of the workbook when both exist",
+            both(),
+            name_reference("N", None),
+        ),
+        (
+            "the name of the sheet when both exist",
+            both(),
+            name_reference("N", Some("S1")),
+        ),
+    ];
+    for (label, defined, target) in cases {
+        let found = differences_with(
+            name_case(&defined, clear_named(&target)),
+            |workbook| {
+                for name in &defined {
+                    name.in_model(workbook);
+                }
+            },
+            &[Operation::Clear {
+                target: target.into(),
+            }],
+            |_| {},
+            &[],
+        )?;
+        assert!(found.is_empty(), "{label}\n{}", found.join("\n"));
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_name_that_does_not_point_at_one_range_is_refused_as_the_oracle_refuses_it() -> TestResult {
+    let refused = [
+        (
+            "several areas",
+            vec![global_name(
+                "N",
+                "$S1.$A$1:$A$2~$S1.$C$1",
+                "(S1!$A$1:$A$2,S1!$C$1)",
+            )],
+            name_reference("N", None),
+            false,
+        ),
+        (
+            "a formula",
+            vec![global_name("N", "SUM($S1.$A$1:$A$2)", "SUM(S1!$A$1:$A$2)")],
+            name_reference("N", None),
+            false,
+        ),
+        (
+            "a constant",
+            vec![global_name("N", "5", "5")],
+            name_reference("N", None),
+            false,
+        ),
+        (
+            "a reference that was deleted",
+            vec![global_name("N", "#REF!", "#REF!")],
+            name_reference("N", None),
+            false,
+        ),
+        (
+            "a sheet that is not there",
+            vec![global_name("N", "$Zzz.$A$1", "Zzz!$A$1")],
+            name_reference("N", None),
+            false,
+        ),
+        (
+            "another name",
+            vec![
+                global_name("M", "$S1.$A$1", "S1!$A$1"),
+                global_name("N", "M", "M"),
+            ],
+            name_reference("N", None),
+            false,
+        ),
+        (
+            "a name of the workbook asked as one of a sheet",
+            vec![global_name("N", "$S1.$A$1", "S1!$A$1")],
+            name_reference("N", Some("S1")),
+            true,
+        ),
+        (
+            "a name of a sheet asked as one of the workbook",
+            vec![local_name("N", "S1", "$S1.$B$1", "S1!$B$1")],
+            name_reference("N", None),
+            true,
+        ),
+    ];
+    for (label, defined, target, undefined) in refused {
+        let case = name_case(&defined, clear_named(&target));
+        assert!(
+            oracle::run(&[case])
+                .and_then(oracle::Report::into_observed)
+                .is_err(),
+            "{label}: the oracle clears"
+        );
+        let mut workbook = workbook_of(&name_case(&defined, Op::Recalculate), &[])?;
+        for name in &defined {
+            name.in_model(&mut workbook);
+        }
+        let result = apply(
+            &mut workbook,
+            &Operation::Clear {
+                target: target.into(),
+            },
+        );
+        if undefined {
+            assert!(matches!(result, Err(Error::NoSuchName(_))), "{label}");
+        } else {
+            assert!(matches!(result, Err(Error::NotARange(_))), "{label}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn replacing_in_a_name_changes_the_cells_of_the_range_it_points_at() -> TestResult {
+    let defined = [global_name("N", "$S1.$A$1:$A$2", "S1!$A$1:$A$2")];
+    let case = name_case(
+        &defined,
+        Op::FindReplace {
+            sheet: "S1".to_owned(),
+            range: "N".to_owned(),
+            search: "S".to_owned(),
+            replace: "Z".to_owned(),
+            case_sensitive: true,
+            whole_cell: false,
+            values: false,
+        },
+    );
+    let found = differences_with(
+        case,
+        |workbook| defined[0].in_model(workbook),
+        &[Operation::FindReplace {
+            target: name_reference("N", None).into(),
+            search: sheetrs_ops::Search {
+                text: "S".to_owned(),
+                matching: sheetrs_ops::Matching::Contains,
+                case_sensitive: true,
+                by_row: false,
+                needle: sheetrs_ops::Needle::Constant,
+            },
+            replacement: "Z".to_owned(),
+            scope: None,
+            mode: sheetrs_ops::SearchIn::Formulas,
+        }],
+        |_| {},
+        &[],
+    )?;
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+/// Three sheets that read each other with single references, runs of sheets, `INDIRECT` and names.
+fn deletion_sheets() -> Vec<SheetSpec> {
+    vec![
+        sheet(
+            "S1",
+            &[
+                ("B1", CellInput::Number(1.0)),
+                ("A1", formula("=$S2.B1")),
+                ("A2", formula("=SUM($S2.B1:B3)")),
+                ("A3", formula("=SUM($S1.B1:$S3.B1)")),
+                ("A4", formula("=SUM($S2.B1:$S3.B1)")),
+                ("A5", formula("=SUM($S1.B1:$S2.B1)")),
+                ("A8", formula("=$S3.B1")),
+                ("A9", formula("=NmTwo")),
+                ("A10", formula("=NmThree")),
+                ("A11", formula("=NmTT")),
+                ("A12", formula("=SUM(NmTwo;1)")),
+                ("A13", formula("=SUM($S2.B1:B3;$S3.B1)")),
+                ("A14", formula("=$S2.B1+$S3.B1")),
+                ("A15", formula("=$S2.B2*2")),
+            ],
+        ),
+        sheet(
+            "S2",
+            &[
+                ("B1", CellInput::Number(5.0)),
+                ("B2", CellInput::Number(6.0)),
+                ("B3", CellInput::Number(7.0)),
+                ("A1", formula("=LocTwo")),
+                ("A2", formula("=$S3.B1")),
+            ],
+        ),
+        sheet(
+            "S3",
+            &[
+                ("B1", CellInput::Number(10.0)),
+                ("A1", formula("=LocThree")),
+                ("A2", formula("=$S2.B1")),
+                ("A3", formula("=SUM($S1.B1:$S3.B1)")),
+                ("A4", formula("=LocThreeB")),
+            ],
+        ),
+    ]
+}
+
+fn deletion_names() -> Vec<Op> {
+    vec![
+        add_name("NmTwo", "$S2.$B$1", None),
+        add_name("NmThree", "$S3.$B$1", None),
+        add_name("NmTT", "$S2.$B$1:$S3.$B$1", None),
+        add_name("LocTwo", "$S2.$B$2", Some("S2")),
+        add_name("LocThree", "$S2.$B$3", Some("S3")),
+        add_name("LocThreeB", "$S3.$B$1", Some("S3")),
+    ]
+}
+
+/// A name written as the oracle writes it, in the shape that the model's names have: a range of
+/// sheets as `S2:S3!$B$1`, a lost reference as `#ref!` alone, and a range that ends where it
+/// starts as that cell.
+fn name_as_the_model_writes_it(content: &str) -> String {
+    if content.contains("#REF!") {
+        return "#ref!".to_owned();
+    }
+    let text = plain(&to_xlsx(&content.replace('\'', "")));
+    let collapsed = collapse_equal_ends(&text);
+    match collapsed.split_once(':') {
+        Some((first, last)) => match (first.split_once('!'), last.split_once('!')) {
+            (Some((from, cells)), Some((to, other))) if cells == other => {
+                format!("{from}:{to}!{cells}")
+            }
+            _ => collapsed,
+        },
+        None => collapsed,
+    }
+}
+
+fn deletion_names_of_the_oracle(names: &[NamedRangeState]) -> Vec<(String, String, String)> {
+    let mut found: Vec<_> = names
+        .iter()
+        .map(|name| {
+            (
+                name.scope.clone().unwrap_or_default(),
+                name.name.clone(),
+                name_as_the_model_writes_it(&name.content),
+            )
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn deleting_a_sheet_reads_ref_shrinks_the_runs_and_drops_the_names_as_the_oracle_does() -> TestResult
+{
+    for deleted in ["S2", "S1", "S3", "s2"] {
+        let mut ops = deletion_names();
+        ops.push(Op::RecalculateHard);
+        ops.push(Op::DeleteSheet {
+            sheet: deleted.to_owned(),
+        });
+        ops.push(Op::Recalculate);
+        let remaining: Vec<&str> = ["S1", "S2", "S3"]
+            .into_iter()
+            .filter(|name| !name.eq_ignore_ascii_case(deleted))
+            .collect();
+        let reads = [("S1", "A1:A15"), ("S2", "A1:A2"), ("S3", "A1:A4")]
+            .into_iter()
+            .filter(|(sheet, _)| remaining.contains(sheet))
+            .map(|(sheet, range)| read(sheet, range))
+            .collect();
+        let case = Case {
+            name: "delete_sheet".to_owned(),
+            sheets: deletion_sheets(),
+            ops,
+            reads,
+        };
+        let (found, names, workbook) = compare(
+            case,
+            |workbook| {
+                define(workbook, "NmTwo", None, "S2!$B$1");
+                define(workbook, "NmThree", None, "S3!$B$1");
+                define(workbook, "NmTT", None, "S2:S3!$B$1");
+                define(workbook, "LocTwo", Some(1), "S2!$B$2");
+                define(workbook, "LocThree", Some(2), "S2!$B$3");
+                define(workbook, "LocThreeB", Some(2), "S3!$B$1");
+                for (sheet, pos, text) in [
+                    (0, CellPos { row: 2, col: 0 }, "SUM(S1:S3!B1)"),
+                    (0, CellPos { row: 3, col: 0 }, "SUM(S2:S3!B1)"),
+                    (0, CellPos { row: 4, col: 0 }, "SUM(S1:S2!B1)"),
+                    (2, CellPos { row: 2, col: 0 }, "SUM(S1:S3!B1)"),
+                ] {
+                    workbook
+                        .set_formula_text(sheet, pos, text, false)
+                        .expect("the sheet is there");
+                }
+            },
+            &[Operation::DeleteSheet {
+                sheet: deleted.to_owned(),
+            }],
+            calculate,
+            &[],
+            true,
+        )?;
+        // A reference that is lost is `#REF!` alone in XLSX, which the model calculates as the
+        // oracle does when it reads a file (`#NAME?`), and as the error of a reference after the
+        // deletion in the same session.
+        let found: Vec<String> = found
+            .into_iter()
+            .filter(|line| {
+                !(line.contains("oracle Error { code: 524") && line.contains("text: \"#NAME?\""))
+            })
+            .collect();
+        let mut found = found;
+        let ours: Vec<(String, String, String)> = {
+            let mut names = names_of_model(&workbook);
+            names.sort();
+            names
+        };
+        let theirs = deletion_names_of_the_oracle(&names);
+        if ours != theirs {
+            found.push(format!("names: oracle {theirs:?}, ours {ours:?}"));
+        }
+        assert!(found.is_empty(), "delete {deleted}\n{}", found.join("\n"));
+        assert_eq!(
+            sheet_names_of(&workbook),
+            remaining,
+            "delete {deleted}: the sheets that are left"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn the_only_sheet_and_a_sheet_that_is_not_there_cannot_be_deleted() -> TestResult {
+    let case = |sheets: &[&str], delete: &str| Case {
+        name: "delete_sheet".to_owned(),
+        sheets: sheets.iter().map(|name| sheet(name, &[])).collect(),
+        ops: vec![Op::DeleteSheet {
+            sheet: delete.to_owned(),
+        }],
+        reads: vec![],
+    };
+    let report = oracle::run(&[
+        case(&["S1"], "S1"),
+        case(&["S1", "S2"], "Missing"),
+        case(&["S1", "S2"], "s2"),
+    ])?;
+    let mut outcomes = report.results.iter();
+    let failure = |outcome: Option<&sheetrs_testkit::oracle::Outcome>| match outcome {
+        Some(sheetrs_testkit::oracle::Outcome::Failed { error, .. }) => Some(error.clone()),
+        _ => None,
+    };
+    assert!(
+        failure(outcomes.next()).is_some_and(|error| error.contains("RuntimeException")),
+        "the only sheet"
+    );
+    assert!(
+        failure(outcomes.next()).is_some_and(|error| error.contains("NoSuchElementException")),
+        "a sheet that is not there"
+    );
+    assert!(
+        failure(outcomes.next()).is_none(),
+        "the name of a sheet is found without regard to case"
+    );
+    let mut alone = workbook_of(&case(&["S1"], "S1"), &[])?;
+    assert!(matches!(
+        apply(
+            &mut alone,
+            &Operation::DeleteSheet {
+                sheet: "S1".to_owned()
+            }
+        ),
+        Err(Error::LastSheet)
+    ));
+    let mut two = workbook_of(&case(&["S1", "S2"], "S2"), &[])?;
+    assert!(matches!(
+        apply(
+            &mut two,
+            &Operation::DeleteSheet {
+                sheet: "Missing".to_owned()
+            }
+        ),
+        Err(Error::NoSuchSheet(_))
+    ));
+    apply(
+        &mut two,
+        &Operation::DeleteSheet {
+            sheet: "s2".to_owned(),
+        },
+    )?;
+    assert_eq!(sheet_names_of(&two), ["S1"]);
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn indirect_to_a_deleted_sheet_is_ref_and_its_text_stays() -> TestResult {
+    for deleted in ["S2", "S3"] {
+        let case = Case {
+            name: "delete_sheet_indirect".to_owned(),
+            sheets: vec![
+                sheet(
+                    "S1",
+                    &[
+                        ("A1", formula("=INDIRECT(\"$S2.B1\")")),
+                        ("A2", formula("=INDIRECT(\"$S3.B1\")")),
+                    ],
+                ),
+                sheet("S2", &[("B1", CellInput::Number(5.0))]),
+                sheet("S3", &[("B1", CellInput::Number(10.0))]),
+            ],
+            ops: vec![
+                Op::RecalculateHard,
+                Op::DeleteSheet {
+                    sheet: deleted.to_owned(),
+                },
+                Op::Recalculate,
+            ],
+            reads: vec![read("S1", "A1:A2")],
+        };
+        let observed = oracle::run(&[case])?.into_observed()?.remove(0);
+        let mut workbook = Workbook::new();
+        for (name, cells) in [
+            (
+                "S1",
+                vec![
+                    (0, Some(r#"INDIRECT("S2!B1")"#)),
+                    (1, Some(r#"INDIRECT("S3!B1")"#)),
+                ],
+            ),
+            ("S2", vec![(1, None)]),
+            ("S3", vec![(1, None)]),
+        ] {
+            let mut builder = workbook.sheet_builder(name);
+            for (row, text) in cells {
+                let (pos, value) = match name {
+                    "S1" => (CellPos { row, col: 0 }, 0.0),
+                    "S2" => (CellPos { row: 0, col: 1 }, 5.0),
+                    _ => (CellPos { row: 0, col: 1 }, 10.0),
+                };
+                builder.set(
+                    pos,
+                    &Cell {
+                        value: Value::Number(value),
+                        formula: text.map(|text| Formula::Text(text.to_owned())),
+                        stale: false,
+                    },
+                )?;
+            }
+            builder.finish();
+        }
+        apply(
+            &mut workbook,
+            &Operation::DeleteSheet {
+                sheet: deleted.to_owned(),
+            },
+        )?;
+        calculate(&mut workbook);
+        for (row, oracle_cell) in observed.reads[0].cells.iter().enumerate() {
+            let ours = shown(
+                &workbook,
+                "S1",
+                CellPos {
+                    row: u32::try_from(row)?,
+                    col: 0,
+                },
+            );
+            let text = formula_of(&ours).cloned().unwrap_or_default();
+            assert!(
+                text.to_lowercase().contains("indirect"),
+                "the text stays: {text}"
+            );
+            let both_error = matches!(
+                (&oracle_cell[0], &ours),
+                (CellValue::Error { text: a, .. }, CellValue::Error { text: b, .. }) if a == b
+            );
+            let both_number = matches!(
+                (&oracle_cell[0], &ours),
+                (CellValue::Number { v: a, .. }, CellValue::Number { v: b, .. }) if a.to_bits() == b.to_bits()
+            );
+            assert!(
+                both_error || both_number,
+                "delete {deleted}, row {row}: oracle {oracle_cell:?}, ours {ours:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Every kind of call that leaves out hidden rows, or not, over `S1!A2:A11` (the powers of two
+/// from 1 to 512) and its neighbours: the formulas of the column `D` of `S1`, in the UNO grammar.
+fn formulas_over_hidden_rows() -> Vec<String> {
+    let mut formulas: Vec<String> = Vec::new();
+    for code in (1..=11).chain(101..=111) {
+        formulas.push(format!("=SUBTOTAL({code};A2:A11)"));
+    }
+    for option in 0..=7 {
+        for call in [
+            "AGGREGATE(9;{};A2:A11)",
+            "AGGREGATE(4;{};A2:A11)",
+            "AGGREGATE(12;{};A2:A11)",
+            "AGGREGATE(14;{};A2:A11;8)",
+            "AGGREGATE(15;{};A2:A11;3)",
+            "AGGREGATE(9;{};A2:A11*1)",
+            "AGGREGATE(14;{};A2:A11*1;8)",
+            "AGGREGATE(9;{};A2:A5;A7:A11)",
+            "AGGREGATE(9;{};$S1.A2:$S2.A11)",
+            "AGGREGATE(9;{};$S3.A1:A5)",
+            "AGGREGATE(14;{};$S3.A1:A5;1)",
+            "AGGREGATE(9;{};F2:F8)",
+            "AGGREGATE(14;{};F2:F8;5)",
+        ] {
+            formulas.push(format!("={}", call.replace("{}", &option.to_string())));
+        }
+    }
+    for text in [
+        "SUBTOTAL(109;A2:A5;A7:A11)",
+        "SUBTOTAL(9;A2:A5;A7:A11)",
+        "SUBTOTAL(109;$S1.A2:$S2.A11)",
+        "SUBTOTAL(9;$S1.A2:$S2.A11)",
+        "SUBTOTAL(109;$S2.A2:A11)",
+        "SUBTOTAL(109;A3)",
+        "SUBTOTAL(109;A4)",
+        "SUBTOTAL(109;A3:C3)",
+        "SUBTOTAL(109;1000;A2:A11)",
+        "SUBTOTAL(109;$S3.A1:A5)",
+        "SUBTOTAL(9;$S3.A1:A5)",
+        "SUBTOTAL(103;$S3.A1:A5)",
+        "SUBTOTAL(102;$S3.A1:A5)",
+        "SUBTOTAL(109;F2:F8)",
+        "SUBTOTAL(9;F2:F8)",
+        "SUBTOTAL(2;F2:F8)",
+        "SUBTOTAL(3;F2:F8)",
+        "SUM(F2:F8)",
+        "SUM(A2:A11)",
+        "D2+1",
+        "D24+D2",
+    ] {
+        formulas.push(format!("={text}"));
+    }
+    formulas
+}
+
+/// The case of `formulas_over_hidden_rows` with `ops` applied, and the cells that hold the
+/// formulas.
+fn hidden_rows_case(ops: Vec<Op>) -> Result<(Case, Vec<String>), Box<dyn std::error::Error>> {
+    let power = |row: usize| CellInput::Number(f64::powi(2.0, i32::try_from(row).unwrap_or(0)));
+    let mut first: Vec<(String, CellInput)> =
+        vec![("A1".to_owned(), CellInput::Text("h".to_owned()))];
+    let mut second = first.clone();
+    for row in 0..10 {
+        first.push((format!("A{}", row + 2), power(row)));
+        second.push((format!("A{}", row + 2), power(row)));
+    }
+    first.push(("F2".to_owned(), CellInput::Number(1000.0)));
+    for (row, text) in [
+        (3, "=SUBTOTAL(9;A2:A3)"),
+        (4, "=AGGREGATE(9;4;A2:A3)"),
+        (5, "=SUM(A2:A3)"),
+        (6, "=A2+A3"),
+        (7, "=1+SUBTOTAL(9;A2:A3)"),
+        (8, "=F3+1"),
+    ] {
+        first.push((format!("F{row}"), formula(text)));
+    }
+    let third: Vec<(String, CellInput)> = vec![
+        ("A1".to_owned(), CellInput::Number(1.0)),
+        ("A2".to_owned(), formula("=1/0")),
+        ("A3".to_owned(), CellInput::Number(4.0)),
+        ("A4".to_owned(), CellInput::Number(8.0)),
+        ("A5".to_owned(), CellInput::Text("t".to_owned())),
+    ];
+    let mut cells = Vec::new();
+    for (index, text) in formulas_over_hidden_rows().into_iter().enumerate() {
+        let address = format!("D{}", index + 2);
+        first.push((address.clone(), formula(&text)));
+        cells.push(address);
+    }
+    let owned = |name: &str, list: &[(String, CellInput)]| {
+        let borrowed: Vec<(&str, CellInput)> = list
+            .iter()
+            .map(|(address, content)| (address.as_str(), content.clone()))
+            .collect();
+        sheet(name, &borrowed)
+    };
+    let last = cells.last().cloned().ok_or("no formulas")?;
+    let case = Case {
+        name: "hidden_rows_formulas".to_owned(),
+        sheets: vec![
+            owned("S1", &first),
+            owned("S2", &second),
+            owned("S3", &third),
+        ],
+        ops,
+        reads: vec![read("S1", &format!("D2:{last}")), read("S1", "F2:F8")],
+    };
+    Ok((case, cells))
+}
+
+fn recalculated_in(workbook: &mut Workbook, all: bool) {
+    sheetrs_calc::recalculate(
+        workbook,
+        sheetrs_calc::Options {
+            now: sheetrs_calc::Clock::Fixed(45_000.0),
+            all,
+        },
+    )
+    .expect("the formulas calculate");
+}
+
+/// The workbook of `hidden_rows_case` with its formulas in the grammar of XLSX, all calculated.
+fn calculated_for_hidden_rows(workbook: &mut Workbook) {
+    let patched: Vec<(usize, CellPos, String)> = workbook
+        .sheets()
+        .enumerate()
+        .flat_map(|(index, view)| {
+            view.cells()
+                .filter_map(|(pos, cell)| match cell.to_cell().formula {
+                    Some(Formula::Text(text)) => Some((index, pos, text)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    for (index, pos, text) in patched {
+        let text = text
+            .replace("AGGREGATE(", "_xlfn.AGGREGATE(")
+            .replace("S1!A2:S2!A11", "S1:S2!A2:A11");
+        workbook
+            .set_formula_text(index, pos, &text, false)
+            .expect("the sheet is there");
+    }
+    recalculated_in(workbook, true);
+}
+
+fn hide_rows_in_the_sheets() -> (Vec<Op>, Vec<Operation>) {
+    let hide = |sheet: &str, rows: &str| Op::HideRows {
+        sheet: sheet.to_owned(),
+        rows: rows.to_owned(),
+    };
+    let model = |sheet: &str, first: u32, count: u32| Operation::HideRows {
+        sheet: sheet.to_owned(),
+        runs: vec![(first, count)],
+    };
+    (
+        vec![hide("S1", "4:5"), hide("S2", "2:3"), hide("S3", "2")],
+        vec![model("S1", 3, 2), model("S2", 1, 2), model("S3", 1, 1)],
+    )
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn subtotal_and_aggregate_leave_out_hidden_rows_as_the_oracle_does() -> TestResult {
+    let (mut ops, operations) = hide_rows_in_the_sheets();
+    ops.push(Op::RecalculateHard);
+    let (case, _) = hidden_rows_case(ops)?;
+    let (found, _, _) = compare(
+        case,
+        calculated_for_hidden_rows,
+        &operations,
+        |workbook| recalculated_in(workbook, true),
+        &[],
+        true,
+    )?;
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn hiding_and_showing_rows_makes_the_oracle_and_the_model_calculate_the_same_formulas_again()
+-> TestResult {
+    let (hides, hide_operations) = hide_rows_in_the_sheets();
+    // The oracle calculates only what it marked, as `calculate` does; the model, only what the
+    // operations marked.
+    let (mut ops, operations) = (hides.clone(), hide_operations.clone());
+    ops.push(Op::Recalculate);
+    let (case, _) = hidden_rows_case(ops)?;
+    let (found, _, _) = compare(
+        case,
+        calculated_for_hidden_rows,
+        &operations,
+        |workbook| recalculated_in(workbook, false),
+        &[],
+        true,
+    )?;
+    assert!(found.is_empty(), "after hiding:\n{}", found.join("\n"));
+    let (mut ops, mut operations) = (hides, hide_operations);
+    ops.extend([
+        Op::Recalculate,
+        Op::ShowRows {
+            sheet: "S1".to_owned(),
+            rows: "5".to_owned(),
+        },
+        Op::Recalculate,
+    ]);
+    operations.push(Operation::ShowRows {
+        sheet: "S1".to_owned(),
+        runs: vec![(4, 1)],
+    });
+    let (case, _) = hidden_rows_case(ops)?;
+    let (found, _, _) = compare(
+        case,
+        calculated_for_hidden_rows,
+        &operations,
+        |workbook| recalculated_in(workbook, false),
+        &[],
+        true,
+    )?;
+    assert!(found.is_empty(), "after showing:\n{}", found.join("\n"));
     Ok(())
 }

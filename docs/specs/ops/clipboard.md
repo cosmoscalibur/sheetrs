@@ -55,7 +55,7 @@ while writing are marked below.
 
 | Error | When | What the workbook holds |
 | --- | --- | --- |
-| `OutOfRange` | The cells do not fit the sheet from the first cell of `target`. | Unchanged. |
+| `PasteOutOfRange` | The cells do not fit the sheet from the first cell of `target`. | Unchanged. |
 | `ArrayFormula` | The rectangle the cells would cover cuts an array formula of the destination. | Unchanged. |
 | `NoSuchSheet` | The sheet of `target` is not in the workbook. | Unchanged. |
 | `UnsupportedReference` | `target` is a defined name. | Unchanged. |
@@ -88,7 +88,7 @@ also shows that the cut stays pending). The failures of `SharedFormula` and `Lim
 | Cutting onto the same place changes nothing; a destination that overlaps the source moves the cells. | scenarios `cut_in_place` and `cut_overlapping` of the same oracle test |
 | A formula that reads a cell that a paste overwrites keeps reading it. | scenario `cut_over_a_cell_that_is_read` of the same oracle test |
 | A paste replaces the cells it covers, the ones that the clipboard holds empty included, and their styles; a source without a style takes the style off what it covers; a cut moves the styles. | `a_paste_replaces_what_it_covers_and_the_styles_and_cuts_move_the_styles` in `sheetrs-ops` (oracle) and `a_paste_replaces_the_cells_it_covers_the_empty_ones_of_the_copy_and_the_styles_too` in `sheetrs-ops` |
-| Rows and columns copied or cut are pasted whole from the first cell of the line; a paste that does not fit the sheet from where it starts is refused as `Error::OutOfRange`, the oracle does nothing, and the workbook stays as it was. | `whole_rows_and_columns_are_pasted_from_their_first_cell_and_a_paste_that_does_not_fit_is_refused` in `sheetrs-ops` (oracle, with scenario `paste_beyond_the_sheet` in `hidden_rows_are_not_changed_by_a_paste_and_a_paste_beyond_the_sheet_is_refused`) and `whole_lines_are_pasted_from_their_first_cell_and_refused_elsewhere` and `a_paste_that_does_not_fit_the_sheet_is_refused` in `sheetrs-ops` |
+| Rows and columns copied or cut are pasted whole from the first cell of the line; a paste that does not fit the sheet from where it starts is refused as `Error::PasteOutOfRange`, the oracle does nothing, and the workbook stays as it was. | `whole_rows_and_columns_are_pasted_from_their_first_cell_and_a_paste_that_does_not_fit_is_refused` in `sheetrs-ops` (oracle, with scenario `paste_beyond_the_sheet` in `hidden_rows_are_not_changed_by_a_paste_and_a_paste_beyond_the_sheet_is_refused`) and `whole_lines_are_pasted_from_their_first_cell_and_refused_elsewhere` and `a_paste_that_does_not_fit_the_sheet_is_refused` in `sheetrs-ops` |
 | A cut of whole rows or columns makes the references to whole lines that lie inside them follow, and the ones to other lines stay. | scenarios `cut_a_column`, `cut_a_row` and `cut_cells_that_read_whole_lines` of the same oracle test |
 | The hidden rows of the source are copied and cut with the rest, and no row of the destination is hidden or shown by a paste. | scenarios `copy_over_hidden_rows` and `cut_hidden_rows` of `hidden_rows_are_not_changed_by_a_paste_and_a_paste_beyond_the_sheet_is_refused` in `sheetrs-ops` (oracle) |
 | A whole array formula is copied or cut with its area; a paste over a whole array replaces it, and one over a part of it is refused (`Error::ArrayFormula`, the oracle does nothing). | `ranges_of_sheets_and_array_formulas_are_copied_and_cut_as_the_oracle_does` in `sheetrs-ops` (oracle) and the two array tests of `sheetrs-ops` |

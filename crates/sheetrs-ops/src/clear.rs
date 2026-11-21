@@ -2,7 +2,7 @@
 
 use sheetrs_core::{CellPos, Value, Workbook};
 
-use crate::reference::rectangle;
+use crate::reference::located;
 use crate::texts::unshare;
 use crate::{Error, Reference, arrays};
 
@@ -21,9 +21,10 @@ pub(crate) struct Prepared {
 /// # Errors
 ///
 /// [`Error::NoSuchSheet`] when the sheet is not there, [`Error::ArrayFormula`] when the
-/// rectangle cuts an array formula and [`Error::UnsupportedReference`] for a defined name.
+/// rectangle cuts an array formula, and for a defined name [`Error::NoSuchName`] when it is not
+/// defined and [`Error::NotARange`] when it does not point at a range.
 pub(crate) fn prepare(workbook: &Workbook, target: &Reference) -> Result<Option<Prepared>, Error> {
-    let Some((sheet, first, last)) = rectangle(target)? else {
+    let Some((sheet, first, last)) = located(workbook, target)? else {
         return Ok(None);
     };
     let index = workbook

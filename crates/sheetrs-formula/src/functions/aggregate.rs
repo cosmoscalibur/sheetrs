@@ -1,9 +1,9 @@
 //! The functions of the catalog that sum up a list in a way of their own.
 
-use sheetrs_core::{ErrorKind, Value};
+use sheetrs_core::{CellPos, ErrorKind, Value};
 
 use super::{Args, MANY, Operand, Rounding, Run, error, lookup, number, round_to};
-use crate::eval::{Array, Frame, Node, constant, ordered_values};
+use crate::eval::{Array, Frame, Node, Site, constant, ordered_values, owned};
 
 /// The number of arguments and the calculation of the function called `name`, when it is one of
 /// these functions.
@@ -49,6 +49,75 @@ fn subtotal_function(code: f64) -> Option<&'static str> {
     })
 }
 
+/// The cells of a reference that a call leaves out of what it adds up.
+#[derive(Clone, Copy)]
+struct Leave {
+    /// The cells in the rows that are hidden.
+    hidden_rows: bool,
+    /// The cells whose formula calls `SUBTOTAL` or `AGGREGATE`.
+    subtotals: bool,
+}
+
+/// Whether `row` is in one of the `runs` of rows, which are in order.
+fn in_runs(runs: &[(u32, u32)], row: u32) -> bool {
+    let at = runs.partition_point(|(_, last)| *last < row);
+    runs.get(at).is_some_and(|(first, _)| *first <= row)
+}
+
+/// The operand with the cells that `leave` names taken out: a reference becomes the array of the
+/// values of its cells that remain, by rows when `by_rows` and as the cells are stored otherwise.
+fn leaving_out(site: &Site<'_>, operand: Operand, leave: Leave, by_rows: bool) -> Operand {
+    let areas = match operand {
+        Operand::Area(area) if leave.hidden_rows || leave.subtotals => vec![area],
+        Operand::Areas(areas) if leave.hidden_rows || leave.subtotals => areas,
+        other => return other,
+    };
+    let mut values = Vec::new();
+    for area in areas {
+        for sheet in area.sheets.0..=area.sheets.1 {
+            let Some(view) = site.workbook.sheets().nth(sheet) else {
+                continue;
+            };
+            let hidden = if leave.hidden_rows {
+                site.hidden_row_runs(sheet)
+            } else {
+                Vec::new()
+            };
+            let first = CellPos {
+                row: area.rows.0,
+                col: area.columns.0,
+            };
+            let last = CellPos {
+                row: area.rows.1,
+                col: area.columns.1,
+            };
+            let mut kept: Vec<(u32, u32, Value)> = view
+                .cells_in(first, last)
+                .filter(|(pos, cell)| {
+                    let subtotal = leave.subtotals
+                        && cell.formula.is_some()
+                        && site.holds_subtotal(sheet, pos.row, pos.col);
+                    !(in_runs(&hidden, pos.row) || subtotal)
+                })
+                .map(|(pos, cell)| {
+                    let value = site
+                        .resolved(sheet, pos, &cell)
+                        .unwrap_or_else(|| owned(cell.value));
+                    (pos.row, pos.col, value)
+                })
+                .collect();
+            if by_rows {
+                kept.sort_by_key(|(row, column, _)| (*row, *column));
+            }
+            values.extend(kept.into_iter().map(|(_, _, value)| value));
+        }
+    }
+    Operand::Array(Array {
+        columns: values.len().max(1),
+        values,
+    })
+}
+
 fn subtotal(args: &mut Args<'_, '_>) -> Operand {
     let code = match args.number(0) {
         Ok(code) => code,
@@ -57,12 +126,25 @@ fn subtotal(args: &mut Args<'_, '_>) -> Operand {
     let Some(spec) = subtotal_function(code).and_then(lookup) else {
         return error(invalid());
     };
-    let fixed: &[Option<Value>] = args.fixed.get(1..).unwrap_or(&[]);
+    let leave = Leave {
+        hidden_rows: (101.0..112.0).contains(&code.trunc()),
+        subtotals: true,
+    };
+    let mut nodes: Vec<Node> = Vec::new();
+    for at in 1..args.len() {
+        let operand = if args.missing[at] {
+            Operand::Scalar(Value::Number(0.0))
+        } else {
+            args.operand(at)
+        };
+        nodes.push(constant(leaving_out(args.site, operand, leave, false)));
+    }
+    let missing = vec![false; nodes.len()];
     let mut inner = Args {
         site: args.site,
-        nodes: &args.nodes[1..],
-        missing: &args.missing[1..],
-        fixed,
+        nodes: &nodes,
+        missing: &missing,
+        fixed: &[],
         frame: &mut Frame::default(),
     };
     super::call(&spec, &mut inner)
@@ -207,6 +289,10 @@ fn aggregate(args: &mut Args<'_, '_>) -> Operand {
         return error(invalid());
     }
     let ignore_errors = matches!(option, 2.0..=3.0 | 6.0..=7.0);
+    let leave = Leave {
+        hidden_rows: matches!(option, 1.0 | 3.0 | 5.0 | 7.0),
+        subtotals: option < 4.0,
+    };
     if positional && args.len() < 4 {
         return error(ErrorKind::Other(super::MISSING_ARGUMENT.into()));
     }
@@ -218,7 +304,11 @@ fn aggregate(args: &mut Args<'_, '_>) -> Operand {
     };
     let mut nodes: Vec<Node> = Vec::new();
     for at in data_ats {
-        let operand = args.operand(at);
+        // The data are read as an array: an operator in them works on every item.
+        let before = std::mem::replace(&mut args.frame.array, true);
+        let data = args.operand(at);
+        args.frame.array = before;
+        let operand = leaving_out(args.site, data, leave, true);
         let operand = if ignore_errors {
             without_errors(args.site, operand)
         } else {

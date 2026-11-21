@@ -15,6 +15,7 @@ change the workbook.
 | `execute` keeps one selection for the whole plan and calculates before `ToValuesSelected`, as it does before `ToValues`, and before `Find`, which reads the calculated results. | `a_plan_calculates_before_it_turns_the_selection_into_values` in `sheetrs-ops` |
 | A deletion moves the references of the selection that follow the deleted lines, cuts the ones that lose some and drops the ones that lose all of them. This is a decision of SheetRS: the oracle has no selection that outlives an operation. | `a_selection_follows_the_cells_that_a_deletion_moves` in `sheetrs-ops` |
 | `ClearSelected` and `ToValuesSelected` check every reference before they change anything: a reference that fails leaves the workbook as it was. | `a_selection_that_cannot_be_emptied_changes_nothing` and `a_selection_that_cannot_be_turned_into_values_changes_nothing` in `sheetrs-ops` |
+| A defined name is read when an operation acts on the selection, not when it is selected: `Select` does not check it, `ClearSelected` empties the range it points at, and a name that is not defined or not one range is `Error::NoSuchName` or `Error::NotARange` with every reference checked before anything changes. | `a_selection_acts_on_the_range_that_a_name_points_at_and_checks_every_reference_first`, `a_selection_that_cannot_be_emptied_changes_nothing` and `a_selection_that_cannot_be_turned_into_values_changes_nothing` in `sheetrs-ops` |
 
 ## Open defects
 
@@ -22,4 +23,3 @@ change the workbook.
 | --- | --- | --- |
 | The deletions and `HideRows` take their own coordinates and cannot act on the selection; `HideRows` does not move cells, so it leaves the selection as it is. | M3 | The shape of the operations on a selection is open in the discussion of M3. |
 | The selection is only kept inside `execute` and `apply_in`; the planner does not yet build plans from `Find`. | M3 | `plan` still finds the headers by itself. |
-| A defined name in the selection is `Error::UnsupportedReference` when an operation reads it. | M3 | The range of a name has to be read from its expression. |

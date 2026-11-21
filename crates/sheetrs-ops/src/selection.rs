@@ -2,7 +2,7 @@
 
 use sheetrs_core::Workbook;
 
-use crate::reference::{check_sheet, rectangle};
+use crate::reference::{check_sheet, located};
 use crate::{ColumnsRef, Error, Reference, RowsRef, Search, clear, find, values};
 
 /// The references a plan has selected, in the order they were added, by `Select` or by the cells
@@ -74,7 +74,7 @@ impl Selection {
     pub(crate) fn to_values(&self, workbook: &mut Workbook) -> Result<(), Error> {
         let mut prepared = Vec::new();
         for reference in &self.references {
-            if let Some((sheet, first, last)) = rectangle(reference)? {
+            if let Some((sheet, first, last)) = located(workbook, reference)? {
                 prepared.push(values::prepare(workbook, &sheet, first, last)?);
             }
         }
@@ -105,6 +105,20 @@ impl Selection {
                 }
             }
         }
+    }
+
+    /// Drops the references to the sheet called `deleted`, without regard to case, as the
+    /// formulas that read it stop reading it.
+    pub(crate) fn after_sheet_deletion(&mut self, deleted: &str) {
+        let lowered = deleted.to_lowercase();
+        let of_deleted = |sheet: &str| sheet.to_lowercase() == lowered;
+        self.references.retain(|reference| match reference {
+            Reference::Sheet(found) => !of_deleted(&found.sheet),
+            Reference::Columns(found) => !of_deleted(&found.sheet),
+            Reference::Rows(found) => !of_deleted(&found.sheet),
+            Reference::Cells(found) => !of_deleted(&found.sheet),
+            Reference::Name(found) => !found.sheet.as_deref().is_some_and(of_deleted),
+        });
     }
 
     /// Moves the references that follow the rows (or the columns) deleted from `first` in
