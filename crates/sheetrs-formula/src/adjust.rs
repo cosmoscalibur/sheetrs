@@ -1,5 +1,5 @@
-//! Rewriting a formula after rows or columns are deleted: the references that pointed past the
-//! deleted ones move, the ranges shrink, and the cells that were deleted are an error.
+//! Rewriting a formula after rows or columns are deleted or inserted: the references that pointed
+//! past them move, the ranges shrink or grow, and the cells that were deleted are an error.
 
 use sheetrs_core::{AxisRef, MAX_COLS, MAX_ROWS};
 
@@ -28,6 +28,83 @@ pub struct Deletion {
     pub count: u32,
 }
 
+/// Empty rows or columns that are inserted into a sheet, before the one at `first`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Insertion {
+    /// The place of the sheet in the workbook.
+    pub sheet: usize,
+    /// What is inserted.
+    pub axis: Axis,
+    /// The row or column that the new ones come before, from zero.
+    pub first: u32,
+    /// How many are inserted.
+    pub count: u32,
+}
+
+/// The change that the references of a formula follow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Edit {
+    Delete(Deletion),
+    Insert(Insertion),
+}
+
+impl Edit {
+    fn sheet(self) -> usize {
+        match self {
+            Self::Delete(deletion) => deletion.sheet,
+            Self::Insert(insertion) => insertion.sheet,
+        }
+    }
+
+    fn axis(self) -> Axis {
+        match self {
+            Self::Delete(deletion) => deletion.axis,
+            Self::Insert(insertion) => insertion.axis,
+        }
+    }
+
+    /// Where a coordinate is after the edit: `None` for a deleted one, or one that an insertion
+    /// pushes out of the sheet.
+    fn moved(self, index: u32) -> Option<u32> {
+        match self {
+            Self::Delete(deletion) => {
+                if index < deletion.first {
+                    Some(index)
+                } else if index >= deletion.first + deletion.count {
+                    Some(index - deletion.count)
+                } else {
+                    None
+                }
+            }
+            Self::Insert(insertion) => {
+                if index < insertion.first {
+                    Some(index)
+                } else {
+                    index
+                        .checked_add(insertion.count)
+                        .filter(|shifted| *shifted < limit(insertion.axis))
+                }
+            }
+        }
+    }
+
+    /// The two ends of a span of coordinates after the edit; `None` when nothing of it is left.
+    fn span(self, low: u32, high: u32) -> Option<(u32, u32)> {
+        match self {
+            Self::Delete(deletion) => span(low, high, deletion),
+            Self::Insert(insertion) => span_after_insertion(low, high, insertion),
+        }
+    }
+}
+
+/// How many rows or columns a sheet has.
+fn limit(axis: Axis) -> u32 {
+    match axis {
+        Axis::Rows => MAX_ROWS,
+        Axis::Columns => MAX_COLS,
+    }
+}
+
 /// What the references of `expression`, a formula in the sheet `current` of a workbook whose
 /// sheets are called `sheets`, are after `deletion`.
 #[must_use]
@@ -35,7 +112,24 @@ pub fn delete_span(expression: &Expr, sheets: &[&str], current: usize, deletion:
     let walk = Walk {
         sheets,
         current,
-        deletion,
+        edit: Edit::Delete(deletion),
+    };
+    walk.expression(expression)
+}
+
+/// What the references of `expression`, a formula in the sheet `current` of a workbook whose
+/// sheets are called `sheets`, are after `insertion`.
+#[must_use]
+pub fn insert_span(
+    expression: &Expr,
+    sheets: &[&str],
+    current: usize,
+    insertion: Insertion,
+) -> Expr {
+    let walk = Walk {
+        sheets,
+        current,
+        edit: Edit::Insert(insertion),
     };
     walk.expression(expression)
 }
@@ -43,28 +137,14 @@ pub fn delete_span(expression: &Expr, sheets: &[&str], current: usize, deletion:
 struct Walk<'a> {
     sheets: &'a [&'a str],
     current: usize,
-    deletion: Deletion,
-}
-
-/// Where a coordinate is after the deletion: `None` for a deleted one.
-fn moved(index: u32, deletion: Deletion) -> Option<u32> {
-    if index < deletion.first {
-        Some(index)
-    } else if index >= deletion.first + deletion.count {
-        Some(index - deletion.count)
-    } else {
-        None
-    }
+    edit: Edit,
 }
 
 /// The two ends of a span of coordinates after the deletion; `None` when all of it is deleted. A
 /// span that reaches the last coordinate of the sheet still reaches it.
 #[must_use]
 pub fn span(low: u32, high: u32, deletion: Deletion) -> Option<(u32, u32)> {
-    let limit = match deletion.axis {
-        Axis::Rows => MAX_ROWS,
-        Axis::Columns => MAX_COLS,
-    };
+    let limit = limit(deletion.axis);
     let end = deletion.first.saturating_add(deletion.count);
     let last = |shifted: u32| {
         if high == limit - 1 {
@@ -93,6 +173,24 @@ pub fn span(low: u32, high: u32, deletion: Deletion) -> Option<(u32, u32)> {
         deletion.first.checked_sub(1)?
     };
     Some((new_low, new_high))
+}
+
+/// The two ends of a span of coordinates after the insertion; `None` when it is pushed out of the
+/// sheet. A span with the insertion point inside grows, one that ends before it stays, and one
+/// that starts at it or after it moves; a span that reaches the last coordinate of the sheet
+/// still reaches it.
+#[must_use]
+pub fn span_after_insertion(low: u32, high: u32, insertion: Insertion) -> Option<(u32, u32)> {
+    let last = limit(insertion.axis) - 1;
+    let shifted = |index: u32| index.saturating_add(insertion.count).min(last);
+    if high < insertion.first {
+        Some((low, high))
+    } else if low >= insertion.first {
+        let moved = low.checked_add(insertion.count).filter(|at| *at <= last)?;
+        Some((moved, shifted(high)))
+    } else {
+        Some((low, shifted(high)))
+    }
 }
 
 /// The two axes of a range, the lower one first.
@@ -131,25 +229,24 @@ fn with_index(axis: AxisRef, index: u32) -> AxisRef {
 impl Walk<'_> {
     fn touches(&self, reference: &Reference) -> bool {
         resolve(reference, self.sheets, self.current)
-            .is_some_and(|resolved| resolved.sheets == (self.deletion.sheet, self.deletion.sheet))
+            .is_some_and(|resolved| resolved.sheets == (self.edit.sheet(), self.edit.sheet()))
     }
 
     fn area(&self, area: Area) -> Option<Area> {
-        let deletion = self.deletion;
-        match (area, deletion.axis) {
+        let edit = self.edit;
+        match (area, edit.axis()) {
             (Area::Cell(cell), Axis::Rows) => Some(Area::Cell(Cell {
-                row: with_index(cell.row, moved(cell.row.index, deletion)?),
+                row: with_index(cell.row, edit.moved(cell.row.index)?),
                 ..cell
             })),
             (Area::Cell(cell), Axis::Columns) => Some(Area::Cell(Cell {
-                col: with_index(cell.col, moved(cell.col.index, deletion)?),
+                col: with_index(cell.col, edit.moved(cell.col.index)?),
                 ..cell
             })),
             (Area::Range(from, to), Axis::Rows) => {
-                let (low, high) = span(
+                let (low, high) = edit.span(
                     from.row.index.min(to.row.index),
                     from.row.index.max(to.row.index),
-                    deletion,
                 )?;
                 let (first_row, last_row) = ordered(from.row, to.row);
                 Some(range(
@@ -158,10 +255,9 @@ impl Walk<'_> {
                 ))
             }
             (Area::Range(from, to), Axis::Columns) => {
-                let (low, high) = span(
+                let (low, high) = edit.span(
                     from.col.index.min(to.col.index),
                     from.col.index.max(to.col.index),
-                    deletion,
                 )?;
                 let (first_col, last_col) = ordered(from.col, to.col);
                 Some(range(
@@ -170,13 +266,11 @@ impl Walk<'_> {
                 ))
             }
             (Area::Rows(from, to), Axis::Rows) => {
-                let (low, high) =
-                    span(from.index.min(to.index), from.index.max(to.index), deletion)?;
+                let (low, high) = edit.span(from.index.min(to.index), from.index.max(to.index))?;
                 Some(Area::Rows(with_index(from, low), with_index(to, high)))
             }
             (Area::Columns(from, to), Axis::Columns) => {
-                let (low, high) =
-                    span(from.index.min(to.index), from.index.max(to.index), deletion)?;
+                let (low, high) = edit.span(from.index.min(to.index), from.index.max(to.index))?;
                 Some(Area::Columns(with_index(from, low), with_index(to, high)))
             }
             (other, _) => Some(other),
@@ -254,7 +348,7 @@ impl Walk<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Axis, Deletion, delete_span};
+    use super::{Axis, Deletion, Insertion, delete_span, insert_span};
     use crate::{Context, Dialect, parse, print};
 
     fn after(text: &str, axis: Axis, first: u32, count: u32) -> Result<String, crate::Error> {
@@ -301,6 +395,106 @@ mod tests {
         assert_eq!(
             after("SUM(A:A)+SUM(2:3)", Axis::Rows, 1, 1)?,
             "SUM(A:A)+SUM(2:2)"
+        );
+        Ok(())
+    }
+
+    fn after_insertion(
+        text: &str,
+        axis: Axis,
+        first: u32,
+        count: u32,
+    ) -> Result<String, crate::Error> {
+        let expression = parse(text, Dialect::Ooxml, Context::default())?;
+        let sheets = ["S1", "S2"];
+        let insertion = Insertion {
+            sheet: 0,
+            axis,
+            first,
+            count,
+        };
+        Ok(print(
+            &insert_span(&expression, &sheets, 0, insertion),
+            Dialect::Ooxml,
+        ))
+    }
+
+    #[test]
+    fn references_from_the_insertion_point_move() -> Result<(), crate::Error> {
+        assert_eq!(
+            after_insertion("A1+A2+$A$3+A4", Axis::Rows, 2, 2)?,
+            "A1+A2+$A$5+A6"
+        );
+        assert_eq!(
+            after_insertion("A1+B1+C1", Axis::Columns, 1, 1)?,
+            "A1+C1+D1"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_range_with_the_insertion_point_inside_grows_and_one_that_ends_before_it_stays()
+    -> Result<(), crate::Error> {
+        assert_eq!(
+            after_insertion("SUM(A1:A5)", Axis::Rows, 2, 1)?,
+            "SUM(A1:A6)"
+        );
+        assert_eq!(
+            after_insertion("SUM(A1:A5)", Axis::Rows, 1, 3)?,
+            "SUM(A1:A8)"
+        );
+        assert_eq!(
+            after_insertion("SUM(A1:A5)", Axis::Rows, 5, 1)?,
+            "SUM(A1:A5)"
+        );
+        assert_eq!(
+            after_insertion("SUM(A3:A5)", Axis::Rows, 2, 1)?,
+            "SUM(A4:A6)"
+        );
+        assert_eq!(
+            after_insertion("SUM(A3:A5)", Axis::Rows, 0, 1)?,
+            "SUM(A4:A6)"
+        );
+        assert_eq!(
+            after_insertion("SUM(B1:D1)", Axis::Columns, 2, 2)?,
+            "SUM(B1:F1)"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn whole_lines_follow_the_insertion_on_their_own_axis_only() -> Result<(), crate::Error> {
+        assert_eq!(
+            after_insertion("SUM(A:A)+SUM(3:3)+SUM(2:4)", Axis::Rows, 1, 1)?,
+            "SUM(A:A)+SUM(4:4)+SUM(3:5)"
+        );
+        assert_eq!(
+            after_insertion("SUM(B:C)+SUM(3:3)", Axis::Columns, 1, 1)?,
+            "SUM(C:D)+SUM(3:3)"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_reference_to_another_sheet_is_left_alone_by_an_insertion() -> Result<(), crate::Error> {
+        assert_eq!(
+            after_insertion("S2!A2+S1!A2", Axis::Rows, 1, 1)?,
+            "'S2'!A2+'S1'!A3"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn what_the_insertion_pushes_out_of_the_sheet_is_an_error_and_a_full_span_stays_full()
+    -> Result<(), crate::Error> {
+        assert_eq!(after_insertion("A1048576", Axis::Rows, 0, 1)?, "#REF!");
+        assert_eq!(
+            after_insertion("SUM(A2:A1048576)", Axis::Rows, 0, 1)?,
+            "SUM(A3:A1048576)"
+        );
+        assert_eq!(
+            after_insertion("SUM(A:A)", Axis::Columns, 0, 1)?,
+            "SUM(B:B)"
         );
         Ok(())
     }

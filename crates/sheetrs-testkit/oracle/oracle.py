@@ -241,6 +241,12 @@ def apply_op(desktop, document, dispatcher, op):
         elif kind == "delete_columns":
             start, count = column_span(sheet, op["columns"])
             sheet.Columns.removeByIndex(start, count)
+        elif kind == "add_rows":
+            start, count = row_span(op["rows"])
+            sheet.Rows.insertByIndex(start, count)
+        elif kind == "add_columns":
+            start, count = column_span(sheet, op["columns"])
+            sheet.Columns.insertByIndex(start, count)
         elif kind == "hide_rows":
             start, count = row_span(op["rows"])
             for index in range(start, start + count):

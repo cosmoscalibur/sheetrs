@@ -1,0 +1,34 @@
+# Add rows and columns
+
+`sheetrs-ops` inserts empty rows and columns into a sheet as the oracle does (`insertByIndex`): the
+cells from the insertion point move down or right, and every formula and name of the workbook
+that reads cells of that sheet is written again. It is the inverse of
+[Delete rows and columns](delete.md) and shares its machinery. Observed through `sheetrs-testkit`
+with LibreOffice 26.8 (`Operation::AddRows`, `Operation::AddColumns`, which insert `count` lines
+before `first`, from zero).
+
+## Observations
+
+| Behaviour | Test |
+| --- | --- |
+| The cells from the insertion point move, the new lines are empty, and the formulas of the sheet and of the other sheets are written again: references from the point move, `SUM(A:A)` and absolute references follow, `SUM(3:3)` becomes `SUM(4:4)`, a reference to another sheet is not changed, and `OFFSET` and `INDIRECT` are not rewritten. The results of the formulas, calculated again, are those of the oracle. | the `adding_rows_...` and `adding_columns_...` oracle tests of `sheetrs-ops` (ignored without LibreOffice), over the spans `3`, `3:4`, `1` and `6` (rows) and `C`, `C:D`, `A` and `F` (columns); and `inserting_rows_moves_the_cells_from_the_point_and_writes_the_formulas_again` and `inserting_columns_moves_the_cells_from_the_point_and_writes_the_formulas_again` in `sheetrs-ops` |
+| A range that has the insertion point inside grows, a range that ends before it stays (inserting after its end does not make it grow) and a range that starts at the point or after it moves. A range that reaches the last row or column of the sheet still reaches it. | `a_range_with_the_insertion_point_inside_grows_and_one_that_ends_before_it_stays` in `sheetrs-formula` and `an_insertion_after_the_end_of_a_range_does_not_make_it_grow` in `sheetrs-ops` |
+| A name of the workbook that is a range is written again as the formulas are. | the `adding_rows_...` and `adding_columns_...` oracle tests of `sheetrs-ops`, which compare the expression of the name, and `an_insertion_rewrites_the_formulas_of_other_sheets_and_the_names` |
+| A new row has the cell styles and the attributes (height) of the row above, and is hidden as the row it displaces is, which moves down with its own attributes; a new column has the cell styles of the column on its left, and the run of widths that holds the displaced column grows over it. | the `a_new_row_is_hidden_as_the_row_it_displaces_is` oracle test of `sheetrs-ops` (hidden rows), and `the_rows_and_cells_after_an_insertion_keep_their_attributes_and_the_new_ones_take_the_row_above` in `sheetrs-ops`, `the_run_of_columns_at_the_insertion_point_grows` in `sheetrs-ops`; the heights, widths and styles are measured by hand (`insert2.json`, no oracle test) |
+| A merged cell that has the insertion point inside grows; inserting at its first line or before moves it, and after its last line leaves it. The same rule moves the validations, hyperlinks, filters and conditional formats of the XML frame. | `a_merged_cell_with_the_insertion_point_inside_grows_and_one_before_it_moves` in `sheetrs-ops` (the merged cells measured by hand, the rest follow the same rule) |
+| The formulas of the sheet, and those of other sheets that mention it, are marked to be calculated again. | `the_formulas_of_the_sheet_are_calculated_again_after_an_insertion` and `an_insertion_rewrites_the_formulas_of_other_sheets_and_the_names` in `sheetrs-ops` |
+| The shared formulas of the sheet that changes, and of any sheet where a formula changes, are written out cell by cell with the rewritten text. | `an_insertion_writes_out_the_shared_formulas_with_the_rewritten_text` in `sheetrs-ops` |
+| An insertion of no lines, from a line past the last, with no room for the lines, or that pushes a cell out of the sheet (data in the last row or column) is `Error::OutOfRange`, as the oracle raises an exception; inserting at the last line when it is empty works. An insertion inside an array formula is `Error::ArrayFormula`, and the arrays at or after the point move. Nothing changes when the insertion fails. | `an_insertion_that_does_not_fit_is_refused_and_changes_nothing` and `an_insertion_inside_an_array_formula_is_refused_and_the_others_move` in `sheetrs-ops` |
+| A sheet that is not there is `Error::NoSuchSheet`. | `an_insertion_into_a_sheet_that_is_not_there_is_reported` in `sheetrs-ops` |
+
+## Open defects
+
+| Defect | Closes in | Why it waits |
+| --- | --- | --- |
+| The oracle calculates again only the formulas whose range grows and the volatile ones; those that only move keep their cached result, and over an XLSX with obsolete results `calculate()` does not refresh the rest. The model marks all the formulas of the sheet, and those of other sheets that mention it, as calculated again, so it calculates more than the oracle (the results are the same, measured). | M7 | It needs the dependency graph to mark only the formulas whose range grows (see the same defect in [Clear](clear.md)). |
+| An insertion inside an array formula is refused with `Error::ArrayFormula`; the oracle's answer is not observed. | M3 | It is observed with the array formulas of the private books. |
+| A reference to a cell that the insertion pushes out of the sheet is `#REF!`, and a range that is pushed out only in part is cut at the last line; the oracle is not measured for either. | M3 | No workbook of the private sets has cells in the last rows or columns. |
+| The validations, hyperlinks, filters and conditional formats of the XML frame move with the rule of the merged cells, which is the only one measured; the column styles of a `<col>` run follow its width (the oracle gives the new column the style of the left one), and what the deletion leaves unadjusted stays so: those of other sheets that read the sheet, the defined names kept in the package, comments, drawing anchors and the calculation chain (see [Delete rows and columns](delete.md)). | M3 | They are compared with the oracle once the writers carry the changes (`docs/specs/model/opaque.md`). |
+| The row attributes and the widths of the columns are text of the XLSX package, so an ODS workbook gets no new height, width or hidden state, and the row attributes of the model are only changed through that text. | M3 | The ODS writer carries row attributes later. |
+| The `count` that does not fit the sheet is refused even when no cell is pushed out; the oracle is measured for a start past the last line and for data in the last line, not for a count that is too large with nothing in the way. | M3 | It needs a probe with a count past the end of the sheet. |
+| The names of a sheet's scope and the names that are not a range are not compared with the oracle; only a name of the workbook that is a range is. | M3 | The names are compared once the operations run over the private workbooks. |

@@ -316,6 +316,26 @@ impl Workbook {
             .check_deletion(line, first, count)
     }
 
+    /// Confirms that [`Workbook::insert_lines`] can insert those lines into the sheet at index
+    /// `sheet`, without changing anything.
+    ///
+    /// # Errors
+    ///
+    /// [`EditError`] when the sheet is not there, the lines do not fit the sheet or would push a
+    /// cell out of it, or the insertion cuts an array formula.
+    pub fn check_insertion(
+        &self,
+        sheet: usize,
+        line: Line,
+        first: u32,
+        count: u32,
+    ) -> Result<(), EditError> {
+        self.sheets
+            .get(sheet)
+            .ok_or(EditError::NoSheet)?
+            .check_insertion(line, first, count)
+    }
+
     /// Forgets the shared formula groups of the sheet at index `sheet` once none of its cells
     /// belongs to one.
     ///
@@ -401,6 +421,29 @@ impl Workbook {
             .get_mut(sheet)
             .ok_or(EditError::NoSheet)?
             .delete_lines(line, first, count)
+    }
+
+    /// Inserts `count` empty rows or columns before `first` in the sheet at index `sheet`: the
+    /// cells from there on move down or right, with the row attributes, styles and formatted
+    /// texts. The new rows take the attributes and the cell styles of the row above, but whether
+    /// the row they displace is hidden; the new columns take the cell styles of the column on
+    /// their left.
+    ///
+    /// # Errors
+    ///
+    /// [`EditError`] when the sheet has shared formulas, the lines do not fit the sheet or would
+    /// push a cell out of it, or the insertion cuts an array formula.
+    pub fn insert_lines(
+        &mut self,
+        sheet: usize,
+        line: Line,
+        first: u32,
+        count: u32,
+    ) -> Result<(), EditError> {
+        self.sheets
+            .get_mut(sheet)
+            .ok_or(EditError::NoSheet)?
+            .insert_lines(line, first, count)
     }
 
     /// How the workbook counts serial dates.

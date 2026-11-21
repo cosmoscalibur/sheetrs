@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use sheetrs_core::{Cell, CellPos, CellRef, Formula, Value, Workbook};
 use sheetrs_formula::{Context, Dialect, parse, print_native};
 use sheetrs_ops::{Operation, apply};
-use sheetrs_testkit::case::{Case, CellInput, CellValue, Op, Read, SheetSpec};
+use sheetrs_testkit::case::{Case, CellInput, CellValue, NamedRangeState, Op, Read, SheetSpec};
 use sheetrs_testkit::oracle;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -150,6 +150,23 @@ fn differences_with(
     after: impl FnOnce(&mut Workbook),
     values: &[(&str, &str, f64)],
 ) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    Ok(compare(case, setup, operations, after, values, false)?.0)
+}
+
+/// What a comparison with the oracle found: the cells that differ, the names of the oracle and
+/// the model after the operations.
+type Comparison = (Vec<String>, Vec<NamedRangeState>, Workbook);
+
+/// Runs `case` in the oracle and `operations` in the model, and lists the cells of the reads
+/// that differ: the formula of each cell and, when `results` is set, also what a formula gives.
+fn compare(
+    case: Case,
+    setup: impl FnOnce(&mut Workbook),
+    operations: &[Operation],
+    after: impl FnOnce(&mut Workbook),
+    values: &[(&str, &str, f64)],
+    results: bool,
+) -> Result<Comparison, Box<dyn std::error::Error>> {
     let mut workbook = workbook_of(&case, values)?;
     setup(&mut workbook);
     for operation in operations {
@@ -174,7 +191,10 @@ fn differences_with(
                 };
                 let ours = shown(&workbook, sheet_name, pos);
                 let same = match (formula_of(oracle_cell), formula_of(&ours)) {
-                    (Some(a), Some(b)) => normalized(a) == normalized(b),
+                    (Some(a), Some(b)) => {
+                        normalized(a) == normalized(b)
+                            && (!results || values_match(oracle_cell, &ours))
+                    }
                     (None, None) => values_match(oracle_cell, &ours),
                     _ => false,
                 };
@@ -187,7 +207,7 @@ fn differences_with(
         }
         let _ = to;
     }
-    Ok(found)
+    Ok((found, observed.named_ranges, workbook))
 }
 
 /// The formula that an observed cell shows.
@@ -201,9 +221,10 @@ fn formula_of(cell: &CellValue) -> Option<&String> {
     }
 }
 
-/// A formula in lower case, a reference that was deleted written as `#ref!` alone.
+/// A formula in lower case with `,` between arguments as the model writes them, a reference that
+/// was deleted written as `#ref!` alone.
 fn normalized(text: &str) -> String {
-    let lower = text.to_lowercase();
+    let lower = text.to_lowercase().replace(';', ",");
     let mut out = String::new();
     let mut rest = lower.as_str();
     while let Some(at) = rest.find("#ref!") {
@@ -525,6 +546,287 @@ fn deleting_a_name_leaves_the_formulas_that_used_it_with_the_error_of_a_name_not
             &[("S1", "B1", 2.0), ("S1", "B2", 1.0)],
         )?;
         assert!(found.is_empty(), "{scope:?}\n{}", found.join("\n"));
+    }
+    Ok(())
+}
+
+/// Calculates the formulas that the model marks to calculate, as the tests after an operation do.
+fn calculate(workbook: &mut Workbook) {
+    let options = sheetrs_calc::Options {
+        now: sheetrs_calc::Clock::Fixed(45_000.0),
+        all: false,
+    };
+    sheetrs_calc::recalculate(workbook, options).expect("the formulas calculate");
+}
+
+/// A name of the workbook that the model holds and the oracle is given as `$S1.` ranges.
+fn name_over(name: &str, expression: &str) -> sheetrs_core::NamedExpression {
+    sheetrs_core::NamedExpression {
+        name: name.to_owned(),
+        scope: None,
+        expression: expression.to_owned(),
+        hidden: false,
+    }
+}
+
+/// A name's expression without quotes around sheets, in lower case.
+fn plain(expression: &str) -> String {
+    expression.replace('\'', "").to_lowercase()
+}
+
+/// Compares the cells, the results and the names of the model with the oracle's, and the
+/// differences found.
+fn insertion_differences(
+    case: Case,
+    operation: &Operation,
+    values: &[(&str, &str, f64)],
+    name: (&str, &str),
+) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let (found, names, workbook) = compare(
+        case,
+        |workbook| {
+            workbook.define_name(name_over(name.0, name.1));
+        },
+        std::slice::from_ref(operation),
+        calculate,
+        values,
+        true,
+    )?;
+    let mut found = found;
+    let ours: Vec<String> = workbook
+        .names()
+        .iter()
+        .map(|defined| plain(&defined.expression))
+        .collect();
+    let theirs: Vec<String> = names
+        .iter()
+        .map(|defined| plain(&to_xlsx(&defined.content.replace('\'', ""))))
+        .collect();
+    if ours != theirs {
+        found.push(format!("names: oracle {theirs:?}, ours {ours:?}"));
+    }
+    Ok(found)
+}
+
+/// The cells of the rows tests: numbers in `A` and `B`, formulas in `D`, and a second sheet that
+/// reads the first.
+fn rows_case(ops: Vec<Op>) -> Case {
+    Case {
+        name: "add_rows".to_owned(),
+        sheets: vec![
+            sheet(
+                "S1",
+                &[
+                    ("A1", CellInput::Number(1.0)),
+                    ("A2", CellInput::Number(2.0)),
+                    ("A3", CellInput::Number(3.0)),
+                    ("A4", CellInput::Number(4.0)),
+                    ("A5", CellInput::Number(5.0)),
+                    ("B3", CellInput::Number(30.0)),
+                    ("D1", formula("=SUM(A1:A5)")),
+                    ("D2", formula("=A3")),
+                    ("D3", formula("=$A$3")),
+                    ("D4", formula("=SUM(A:A)")),
+                    ("D5", formula("=SUM(3:3)")),
+                    ("D6", formula("=SUM(A1:A2)")),
+                    ("D7", formula("=SUM(A3:A5)")),
+                    ("D8", formula("=OFFSET(A1;2;0)")),
+                    ("D9", formula("=INDIRECT(\"A3\")")),
+                    ("D10", formula("=$S2.A1")),
+                    ("D11", formula("=SUM(NN)")),
+                ],
+            ),
+            sheet(
+                "S2",
+                &[
+                    ("A1", CellInput::Number(7.0)),
+                    ("A2", formula("=SUM($S1.A1:A5)")),
+                    ("A3", formula("=$S1.A3")),
+                    ("A4", formula("=SUM($S1.A:A)")),
+                    ("A5", formula("=A1")),
+                ],
+            ),
+        ],
+        ops,
+        reads: vec![read("S1", "A1:D13"), read("S2", "A1:A5")],
+    }
+}
+
+const ROWS_VALUES: &[(&str, &str, f64)] = &[
+    ("S1", "D1", 15.0),
+    ("S1", "D2", 3.0),
+    ("S1", "D3", 3.0),
+    ("S1", "D4", 15.0),
+    ("S1", "D5", 36.0),
+    ("S1", "D6", 3.0),
+    ("S1", "D7", 12.0),
+    ("S1", "D8", 3.0),
+    ("S1", "D9", 3.0),
+    ("S1", "D10", 7.0),
+    ("S1", "D11", 9.0),
+    ("S2", "A2", 15.0),
+    ("S2", "A3", 3.0),
+    ("S2", "A4", 15.0),
+    ("S2", "A5", 7.0),
+];
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn adding_rows_moves_the_cells_and_rewrites_the_formulas_the_names_and_the_other_sheets()
+-> TestResult {
+    for (span, first, count) in [("3", 2, 1), ("3:4", 2, 2), ("1", 0, 1), ("6", 5, 1)] {
+        let case = rows_case(vec![
+            Op::AddName {
+                name: "NN".to_owned(),
+                expression: "$S1.$A$2:$A$4".to_owned(),
+                sheet: None,
+            },
+            Op::AddRows {
+                sheet: "S1".to_owned(),
+                rows: span.to_owned(),
+            },
+            Op::RecalculateHard,
+        ]);
+        let found = insertion_differences(
+            case,
+            &Operation::AddRows {
+                sheet: "S1".to_owned(),
+                first,
+                count,
+            },
+            ROWS_VALUES,
+            ("NN", "S1!$A$2:$A$4"),
+        )?;
+        assert!(found.is_empty(), "rows {span}\n{}", found.join("\n"));
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn adding_columns_moves_the_cells_and_rewrites_the_formulas_the_names_and_the_other_sheets()
+-> TestResult {
+    let case = |span: &str| Case {
+        name: "add_columns".to_owned(),
+        sheets: vec![
+            sheet(
+                "S1",
+                &[
+                    ("A1", CellInput::Number(1.0)),
+                    ("B1", CellInput::Number(2.0)),
+                    ("C1", CellInput::Number(3.0)),
+                    ("D1", CellInput::Number(4.0)),
+                    ("E1", CellInput::Number(5.0)),
+                    ("A5", formula("=SUM(A1:E1)")),
+                    ("B5", formula("=C1")),
+                    ("C5", formula("=$C$1")),
+                    ("D5", formula("=SUM(B:C)")),
+                    ("E5", formula("=SUM(1:1)")),
+                    ("F5", formula("=SUM(A1:B1)")),
+                    ("G5", formula("=SUM(B1:C1)")),
+                    ("H5", formula("=SUM(NN)")),
+                    ("I5", formula("=$S2.A1")),
+                ],
+            ),
+            sheet(
+                "S2",
+                &[
+                    ("A1", CellInput::Number(7.0)),
+                    ("B1", formula("=SUM($S1.A1:E1)")),
+                    ("C1", formula("=$S1.C1")),
+                    ("D1", formula("=SUM($S1.A:A)")),
+                ],
+            ),
+        ],
+        ops: vec![
+            Op::AddName {
+                name: "NN".to_owned(),
+                expression: "$S1.$A$1:$C$1".to_owned(),
+                sheet: None,
+            },
+            Op::AddColumns {
+                sheet: "S1".to_owned(),
+                columns: span.to_owned(),
+            },
+            Op::RecalculateHard,
+        ],
+        reads: vec![read("S1", "A1:L5"), read("S2", "A1:D1")],
+    };
+    let values = [
+        ("S1", "A5", 15.0),
+        ("S1", "B5", 3.0),
+        ("S1", "C5", 3.0),
+        ("S1", "D5", 11.0),
+        ("S1", "E5", 15.0),
+        ("S1", "F5", 3.0),
+        ("S1", "G5", 5.0),
+        ("S1", "H5", 6.0),
+        ("S1", "I5", 7.0),
+        ("S2", "B1", 15.0),
+        ("S2", "C1", 3.0),
+        ("S2", "D1", 15.0),
+    ];
+    for (span, first, count) in [("C", 2, 1), ("C:D", 2, 2), ("A", 0, 1), ("F", 5, 1)] {
+        let found = insertion_differences(
+            case(span),
+            &Operation::AddColumns {
+                sheet: "S1".to_owned(),
+                first,
+                count,
+            },
+            &values,
+            ("NN", "S1!$A$1:$C$1"),
+        )?;
+        assert!(found.is_empty(), "columns {span}\n{}", found.join("\n"));
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_new_row_is_hidden_as_the_row_it_displaces_is() -> TestResult {
+    let cells: Vec<(String, CellInput)> = (1..=6)
+        .map(|row| (format!("A{row}"), CellInput::Number(f64::from(row))))
+        .collect();
+    for (span, first) in [("3", 2), ("4", 3), ("2", 1)] {
+        let case = Case {
+            name: "add_rows_hidden".to_owned(),
+            sheets: vec![SheetSpec {
+                name: "S1".to_owned(),
+                cells: cells.clone().into_iter().collect(),
+            }],
+            ops: vec![
+                Op::HideRows {
+                    sheet: "S1".to_owned(),
+                    rows: "2:3".to_owned(),
+                },
+                Op::AddRows {
+                    sheet: "S1".to_owned(),
+                    rows: span.to_owned(),
+                },
+            ],
+            reads: vec![read("S1", "A1:A8")],
+        };
+        let mut workbook = workbook_of(&case, &[])?;
+        for operation in [
+            Operation::HideRows {
+                sheet: "S1".to_owned(),
+                runs: vec![(1, 2)],
+            },
+            Operation::AddRows {
+                sheet: "S1".to_owned(),
+                first,
+                count: 1,
+            },
+        ] {
+            apply(&mut workbook, &operation)?;
+        }
+        let observed = oracle::run(&[case])?.into_observed()?.remove(0);
+        assert_eq!(
+            observed.sheets[0].hidden_rows,
+            hidden_in_model(&workbook, "S1"),
+            "rows {span}"
+        );
     }
     Ok(())
 }

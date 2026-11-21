@@ -706,3 +706,340 @@ fn deleting_a_name_that_is_not_there_or_in_a_missing_sheet_is_reported() {
         "a refused deletion changes nothing"
     );
 }
+
+fn add_rows(first: u32, count: u32) -> Operation {
+    Operation::AddRows {
+        sheet: "S1".to_owned(),
+        first,
+        count,
+    }
+}
+
+fn add_columns(first: u32, count: u32) -> Operation {
+    Operation::AddColumns {
+        sheet: "S1".to_owned(),
+        first,
+        count,
+    }
+}
+
+fn formula_in(workbook: &Workbook, row: u32, col: u32) -> Option<String> {
+    formula_text(workbook, "S1", row, col)
+}
+
+#[test]
+fn inserting_rows_moves_the_cells_from_the_point_and_writes_the_formulas_again() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(
+        &mut workbook,
+        &[
+            (0, 0, Value::Number(1.0), None, false),
+            (1, 0, Value::Number(2.0), None, false),
+            (2, 0, Value::Number(3.0), None, false),
+            (0, 1, Value::Number(6.0), Some("SUM(A1:A3)"), false),
+            (1, 1, Value::Number(3.0), Some("A3"), false),
+            (2, 1, Value::Number(3.0), Some("$A$3"), false),
+            (3, 1, Value::Number(6.0), Some("SUM(A:A)"), false),
+            (4, 1, Value::Number(3.0), Some("SUM(3:3)"), false),
+            (5, 1, Value::Number(1.0), Some("SUM(A1:A2)"), false),
+        ],
+    )?;
+    apply(&mut workbook, &add_rows(2, 2))?;
+    assert_eq!(
+        cell(&workbook, 1, 0).ok_or("no cell")?.value,
+        Value::Number(2.0)
+    );
+    assert!(cell(&workbook, 2, 0).is_none());
+    assert!(cell(&workbook, 3, 0).is_none());
+    assert_eq!(
+        cell(&workbook, 4, 0).ok_or("no cell")?.value,
+        Value::Number(3.0)
+    );
+    assert_eq!(formula_in(&workbook, 0, 1).as_deref(), Some("SUM(A1:A5)"));
+    assert_eq!(formula_in(&workbook, 1, 1).as_deref(), Some("A5"));
+    assert!(cell(&workbook, 2, 1).is_none());
+    assert_eq!(formula_in(&workbook, 4, 1).as_deref(), Some("$A$5"));
+    assert_eq!(formula_in(&workbook, 5, 1).as_deref(), Some("SUM(A:A)"));
+    assert_eq!(formula_in(&workbook, 6, 1).as_deref(), Some("SUM(5:5)"));
+    assert_eq!(formula_in(&workbook, 7, 1).as_deref(), Some("SUM(A1:A2)"));
+    Ok(())
+}
+
+#[test]
+fn inserting_columns_moves_the_cells_from_the_point_and_writes_the_formulas_again() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(
+        &mut workbook,
+        &[
+            (0, 0, Value::Number(1.0), None, false),
+            (0, 1, Value::Number(2.0), None, false),
+            (0, 2, Value::Number(3.0), None, false),
+            (1, 0, Value::Number(6.0), Some("SUM(A1:C1)"), false),
+            (1, 1, Value::Number(2.0), Some("B1"), false),
+            (1, 2, Value::Number(6.0), Some("SUM(A:C)"), false),
+            (1, 3, Value::Number(0.0), Some("SUM(A1:A1)+SUM(1:1)"), false),
+        ],
+    )?;
+    apply(&mut workbook, &add_columns(1, 1))?;
+    assert_eq!(
+        cell(&workbook, 0, 0).ok_or("no cell")?.value,
+        Value::Number(1.0)
+    );
+    assert!(cell(&workbook, 0, 1).is_none());
+    assert_eq!(
+        cell(&workbook, 0, 2).ok_or("no cell")?.value,
+        Value::Number(2.0)
+    );
+    assert_eq!(
+        cell(&workbook, 0, 3).ok_or("no cell")?.value,
+        Value::Number(3.0)
+    );
+    assert_eq!(formula_in(&workbook, 1, 0).as_deref(), Some("SUM(A1:D1)"));
+    assert_eq!(formula_in(&workbook, 1, 2).as_deref(), Some("C1"));
+    assert_eq!(formula_in(&workbook, 1, 3).as_deref(), Some("SUM(A:D)"));
+    assert_eq!(
+        formula_in(&workbook, 1, 4).as_deref(),
+        Some("SUM(A1:A1)+SUM(1:1)")
+    );
+    Ok(())
+}
+
+#[test]
+fn an_insertion_after_the_end_of_a_range_does_not_make_it_grow() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(
+        &mut workbook,
+        &[
+            (0, 0, Value::Number(1.0), None, false),
+            (1, 0, Value::Number(2.0), None, false),
+            (0, 1, Value::Number(3.0), Some("SUM(A1:A2)"), false),
+        ],
+    )?;
+    apply(&mut workbook, &add_rows(2, 1))?;
+    assert_eq!(formula_in(&workbook, 0, 1).as_deref(), Some("SUM(A1:A2)"));
+    Ok(())
+}
+
+#[test]
+fn an_insertion_rewrites_the_formulas_of_other_sheets_and_the_names() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
+    let mut builder = workbook.sheet_builder("S2");
+    for (row, text) in [
+        (0, "SUM(S1!A1:A5)"),
+        (1, "S1!A3"),
+        (2, "SUM(S1!A:A)"),
+        (3, "A3"),
+    ] {
+        builder.set(
+            CellPos { row, col: 0 },
+            &Cell {
+                value: Value::Number(0.0),
+                formula: Some(Formula::Text(text.to_owned())),
+                stale: false,
+            },
+        )?;
+    }
+    builder.finish();
+    workbook.define_name(sheetrs_core::NamedExpression {
+        name: "NN".to_owned(),
+        scope: None,
+        expression: "S1!$A$2:$A$4".to_owned(),
+        hidden: false,
+    });
+    apply(&mut workbook, &add_rows(2, 1))?;
+    assert_eq!(
+        formula_text(&workbook, "S2", 0, 0).as_deref(),
+        Some("SUM('S1'!A1:A6)")
+    );
+    assert_eq!(
+        formula_text(&workbook, "S2", 1, 0).as_deref(),
+        Some("'S1'!A4")
+    );
+    assert_eq!(
+        formula_text(&workbook, "S2", 2, 0).as_deref(),
+        Some("SUM(S1!A:A)")
+    );
+    assert_eq!(formula_text(&workbook, "S2", 3, 0).as_deref(), Some("A3"));
+    assert!(
+        workbook
+            .sheet("S2")
+            .and_then(|view| view.get(CellPos { row: 2, col: 0 }))
+            .is_some_and(|view| view.to_cell().stale),
+        "a formula that reads a whole line of the sheet is calculated again"
+    );
+    assert_eq!(workbook.names().len(), 1);
+    assert_eq!(workbook.names()[0].expression, "'S1'!$A$2:$A$5");
+    Ok(())
+}
+
+#[test]
+fn the_formulas_of_the_sheet_are_calculated_again_after_an_insertion() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(
+        &mut workbook,
+        &[
+            (0, 0, Value::Number(1.0), None, false),
+            (0, 1, Value::Number(1.0), Some("SUM(A1:A2)"), false),
+            (1, 1, Value::Number(1.0), Some("A1"), false),
+        ],
+    )?;
+    apply(&mut workbook, &add_rows(1, 1))?;
+    assert!(cell(&workbook, 0, 1).ok_or("no cell")?.stale);
+    assert!(cell(&workbook, 2, 1).ok_or("no cell")?.stale);
+    Ok(())
+}
+
+#[test]
+fn an_insertion_that_does_not_fit_is_refused_and_changes_nothing() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(
+        &mut workbook,
+        &[
+            (0, 0, Value::Number(1.0), None, false),
+            (1_048_575, 0, Value::Number(2.0), None, false),
+            (0, 16_383, Value::Number(3.0), None, false),
+            (1, 1, Value::Number(1.0), Some("A1"), false),
+        ],
+    )?;
+    for (operation, label) in [
+        (add_rows(1, 0), "no rows"),
+        (add_rows(1, 1), "a cell in the last row"),
+        (add_rows(1_048_576, 1), "past the last row"),
+        (add_rows(u32::MAX, 2), "a span that overflows"),
+        (add_columns(1, 1), "a cell in the last column"),
+        (add_columns(16_384, 1), "past the last column"),
+        (add_columns(0, 0), "no columns"),
+    ] {
+        let result = apply(&mut workbook, &operation);
+        assert!(matches!(result, Err(Error::OutOfRange)), "{label}");
+    }
+    assert!(cell(&workbook, 2, 0).is_none());
+    assert_eq!(formula_in(&workbook, 1, 1).as_deref(), Some("A1"));
+    // With nothing in the last row an insertion at it keeps the rest.
+    let mut other = Workbook::new();
+    put(
+        &mut other,
+        &[(1_048_574, 0, Value::Number(2.0), None, false)],
+    )?;
+    apply(&mut other, &add_rows(1_048_575, 1))?;
+    assert_eq!(
+        cell(&other, 1_048_574, 0).ok_or("no cell")?.value,
+        Value::Number(2.0)
+    );
+    Ok(())
+}
+
+fn array_rows(workbook: &Workbook) -> Result<Vec<(u32, u32)>, Box<dyn std::error::Error>> {
+    Ok(workbook
+        .sheet("S1")
+        .ok_or("no sheet")?
+        .array_areas()
+        .iter()
+        .map(|(a, b)| (a.row, b.row))
+        .collect())
+}
+
+#[test]
+fn an_insertion_inside_an_array_formula_is_refused_and_the_others_move() -> TestResult {
+    let mut workbook = Workbook::new();
+    let mut builder = workbook.sheet_builder("S1");
+    builder.fill_array(
+        CellPos { row: 0, col: 0 },
+        CellPos { row: 2, col: 0 },
+        "ROW(1:3)",
+    )?;
+    builder.fill_array(
+        CellPos { row: 5, col: 0 },
+        CellPos { row: 6, col: 0 },
+        "ROW(1:2)",
+    )?;
+    builder.finish();
+    assert!(matches!(
+        apply(&mut workbook, &add_rows(1, 1)),
+        Err(Error::ArrayFormula)
+    ));
+    assert!(matches!(
+        apply(&mut workbook, &add_rows(2, 1)),
+        Err(Error::ArrayFormula)
+    ));
+    assert_eq!(array_rows(&workbook)?, vec![(0, 2), (5, 6)]);
+    apply(&mut workbook, &add_rows(3, 1))?;
+    assert_eq!(array_rows(&workbook)?, vec![(0, 2), (6, 7)]);
+    apply(&mut workbook, &add_rows(0, 1))?;
+    assert_eq!(array_rows(&workbook)?, vec![(1, 3), (7, 8)]);
+    Ok(())
+}
+
+#[test]
+fn an_insertion_writes_out_the_shared_formulas_with_the_rewritten_text() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
+    shared_sheet(&mut workbook)?;
+    apply(&mut workbook, &add_rows(2, 2))?;
+    assert_eq!(
+        formula_text(&workbook, "S2", 0, 1).as_deref(),
+        Some("SUM('S1'!A1:A7)")
+    );
+    assert_eq!(
+        formula_text(&workbook, "S2", 19, 1).as_deref(),
+        Some("SUM('S1'!A22:A26)")
+    );
+    Ok(())
+}
+
+#[test]
+fn the_rows_and_cells_after_an_insertion_keep_their_attributes_and_the_new_ones_take_the_row_above()
+-> TestResult {
+    let mut workbook = Workbook::new();
+    let mut builder = workbook.sheet_builder("S1");
+    for row in 0..4 {
+        builder.set(
+            CellPos { row, col: 0 },
+            &Cell {
+                value: Value::Number(f64::from(row)),
+                formula: None,
+                stale: false,
+            },
+        )?;
+    }
+    builder.set_row_attributes(1, "ht=\"30\" customHeight=\"1\"");
+    builder.set_row_attributes(2, "hidden=\"1\"");
+    builder.set_cell_style(CellPos { row: 1, col: 0 }, 5);
+    builder.set_cell_style(CellPos { row: 2, col: 0 }, 6);
+    builder.finish();
+    apply(&mut workbook, &add_rows(2, 1))?;
+    let view = workbook.sheet("S1").ok_or("no sheet")?;
+    let rows: Vec<_> = view
+        .row_attributes()
+        .map(|(first, last, text)| (first, last, text.to_owned()))
+        .collect();
+    assert_eq!(
+        rows,
+        vec![
+            (1, 1, "ht=\"30\" customHeight=\"1\"".to_owned()),
+            (2, 2, "ht=\"30\" customHeight=\"1\" hidden=\"1\"".to_owned()),
+            (3, 3, "hidden=\"1\"".to_owned()),
+        ]
+    );
+    let styles: Vec<_> = view
+        .styled_cells()
+        .map(|(pos, style)| (pos.row, style))
+        .collect();
+    assert_eq!(styles, vec![(1, 5), (2, 5), (3, 6)]);
+    Ok(())
+}
+
+#[test]
+fn an_insertion_into_a_sheet_that_is_not_there_is_reported() {
+    let mut workbook = Workbook::new();
+    let result = apply(
+        &mut workbook,
+        &Operation::AddColumns {
+            sheet: "Missing".to_owned(),
+            first: 0,
+            count: 1,
+        },
+    );
+    assert!(matches!(result, Err(Error::NoSuchSheet(name)) if name == "Missing"));
+}

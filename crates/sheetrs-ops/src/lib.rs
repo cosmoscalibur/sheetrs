@@ -1,6 +1,6 @@
 //! Operations that change the cells of a workbook, as `LibreOffice` changes them: the cells that
-//! follow a deleted row or column move and the formulas that read them follow, formulas become
-//! values, cells are emptied and texts are searched.
+//! follow a deleted or inserted row or column move and the formulas that read them follow,
+//! formulas become values, cells are emptied and texts are searched.
 
 mod arrays;
 mod clear;
@@ -43,6 +43,25 @@ pub enum Operation {
         /// How many columns.
         count: u32,
     },
+    /// Inserts `count` empty rows before the row `first` (from zero) in the sheet called `sheet`.
+    AddRows {
+        /// The name of the sheet.
+        sheet: String,
+        /// The row that the new ones come before.
+        first: u32,
+        /// How many rows.
+        count: u32,
+    },
+    /// Inserts `count` empty columns before the column `first` (from zero) in the sheet called
+    /// `sheet`.
+    AddColumns {
+        /// The name of the sheet.
+        sheet: String,
+        /// The column that the new ones come before.
+        first: u32,
+        /// How many columns.
+        count: u32,
+    },
     /// Hides rows of the sheet called `sheet`, each run as its first row (from zero) and how many
     /// follow; the rows stay.
     HideRows {
@@ -80,9 +99,10 @@ pub enum Error {
     NoSuchSheet(String),
     /// The scope of the workbook has no name called that.
     NoSuchName(String),
-    /// A deletion cuts an array formula, which the operation does not change.
+    /// A deletion or an insertion cuts an array formula, which the operation does not change.
     ArrayFormula,
-    /// A span of lines that does not fit the coordinates of a sheet.
+    /// A span of lines that does not fit the coordinates of a sheet, or an insertion of no lines
+    /// or one that pushes a cell out of the sheet.
     OutOfRange,
     /// A shared formula whose text cannot be read, so it cannot be written out.
     SharedFormula,
@@ -105,7 +125,7 @@ impl std::fmt::Display for Error {
                 write!(formatter, "the workbook has no sheet called {name:?}")
             }
             Self::NoSuchName(name) => write!(formatter, "there is no name called {name:?}"),
-            Self::ArrayFormula => formatter.write_str("the deletion cuts an array formula"),
+            Self::ArrayFormula => formatter.write_str("the change cuts an array formula"),
             Self::OutOfRange => formatter.write_str("the span of lines is out of range"),
             Self::SharedFormula => formatter.write_str("a shared formula cannot be read"),
             Self::NotCalculated => formatter.write_str("a formula has no calculated result"),
@@ -141,8 +161,8 @@ impl From<LimitError> for Error {
 ///
 /// # Errors
 ///
-/// [`Error`] when the sheet is not there, when a deletion cuts an array formula, or when a
-/// formula to replace by its value is not calculated.
+/// [`Error`] when the sheet is not there, when a deletion or an insertion cuts an array formula
+/// or does not fit the sheet, or when a formula to replace by its value is not calculated.
 pub fn apply(workbook: &mut Workbook, operation: &Operation) -> Result<(), Error> {
     match operation {
         Operation::DeleteRows {
@@ -155,6 +175,16 @@ pub fn apply(workbook: &mut Workbook, operation: &Operation) -> Result<(), Error
             first,
             count,
         } => delete::delete_span(workbook, sheet, delete::Axis::Columns, *first, *count),
+        Operation::AddRows {
+            sheet,
+            first,
+            count,
+        } => delete::insert_lines(workbook, sheet, delete::Axis::Rows, *first, *count),
+        Operation::AddColumns {
+            sheet,
+            first,
+            count,
+        } => delete::insert_lines(workbook, sheet, delete::Axis::Columns, *first, *count),
         Operation::Clear { target } => clear::clear(workbook, target),
         Operation::DeleteName { target } => names::delete_name(workbook, target),
         Operation::HideRows { sheet, runs } => rows::hide_rows(workbook, sheet, runs),

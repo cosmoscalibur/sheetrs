@@ -1,32 +1,47 @@
 //! The references that the XML around the cells of an XLSX sheet holds: the widths of the
 //! columns, the merged cells, the validations, the hyperlinks, the filters and the conditional
-//! formats. A deletion moves them as it moves the cells.
+//! formats. A deletion or an insertion moves them as it moves the cells.
 
-use sheetrs_formula::{Deletion, span_after_deletion};
+use sheetrs_core::MAX_COLS;
+use sheetrs_formula::{Deletion, Insertion, span_after_deletion, span_after_insertion};
 
-use crate::delete::Axis;
+use crate::delete::{Axis, Kind};
 
-/// What a deletion does to a span of lines of the sheet.
+/// What a deletion or an insertion does to a span of lines of the sheet.
 #[derive(Clone, Copy)]
 pub(crate) struct Cut {
     pub(crate) axis: Axis,
     pub(crate) first: u32,
     pub(crate) count: u32,
+    pub(crate) kind: Kind,
 }
 
 impl Cut {
-    /// The lines of `low..=high` that are left, moved, or `None` when all of them are deleted.
+    /// The lines of `low..=high` that are left, moved, or `None` when all of them are deleted or
+    /// pushed out of the sheet.
     fn span(self, low: u32, high: u32) -> Option<(u32, u32)> {
-        span_after_deletion(
-            low,
-            high,
-            Deletion {
-                sheet: 0,
-                axis: self.axis.formula(),
-                first: self.first,
-                count: self.count,
-            },
-        )
+        match self.kind {
+            Kind::Delete => span_after_deletion(
+                low,
+                high,
+                Deletion {
+                    sheet: 0,
+                    axis: self.axis.formula(),
+                    first: self.first,
+                    count: self.count,
+                },
+            ),
+            Kind::Insert => span_after_insertion(
+                low,
+                high,
+                Insertion {
+                    sheet: 0,
+                    axis: self.axis.formula(),
+                    first: self.first,
+                    count: self.count,
+                },
+            ),
+        }
     }
 }
 
@@ -243,12 +258,19 @@ pub(crate) fn adjust(text: &str, cut: Cut, rewrite: &dyn Fn(&str) -> String) -> 
     recount(&out)
 }
 
-/// The element `<col>` after the deletion of columns; `None` when all its columns are deleted.
+/// The element `<col>` after the deletion or insertion of columns; `None` when all its columns
+/// are deleted or pushed out of the sheet. A run that starts at or before the insertion point and
+/// reaches it grows: the new columns have the width and visibility of the column they displace.
 fn column_run(tag: &str, cut: Cut) -> Option<String> {
     let (_, _, min) = attribute(tag, "min")?;
     let (_, _, max) = attribute(tag, "max")?;
     let (min, max): (u32, u32) = (min.parse().ok()?, max.parse().ok()?);
-    let (low, high) = cut.span(min.checked_sub(1)?, max.checked_sub(1)?)?;
+    let (low, high) = (min.checked_sub(1)?, max.checked_sub(1)?);
+    let (low, high) = if cut.kind == Kind::Insert && low <= cut.first && cut.first <= high {
+        (low, high.saturating_add(cut.count).min(MAX_COLS - 1))
+    } else {
+        cut.span(low, high)?
+    };
     let moved = with_attribute(tag, "min", &(low + 1).to_string());
     Some(with_attribute(&moved, "max", &(high + 1).to_string()))
 }
@@ -297,7 +319,7 @@ fn recount(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{Cut, adjust};
-    use crate::delete::Axis;
+    use crate::delete::{Axis, Kind};
 
     fn columns(text: &str, first: u32, count: u32) -> String {
         adjust(
@@ -306,6 +328,7 @@ mod tests {
                 axis: Axis::Columns,
                 first,
                 count,
+                kind: Kind::Delete,
             },
             &|formula| formula.to_owned(),
         )
@@ -318,6 +341,7 @@ mod tests {
                 axis: Axis::Rows,
                 first,
                 count,
+                kind: Kind::Delete,
             },
             &|formula| formula.to_owned(),
         )
@@ -354,12 +378,60 @@ mod tests {
                 axis: Axis::Rows,
                 first: 0,
                 count: 1,
+                kind: Kind::Delete,
             },
             &|formula| formula.replace("$A$1:$A$3", "$A$1:$A$2"),
         );
         assert_eq!(
             out,
             r#"<dataValidations count="1"><dataValidation sqref="C1:C8" type="list"><formula1>$A$1:$A$2</formula1></dataValidation></dataValidations><hyperlinks><hyperlink ref="B1" display="x"/></hyperlinks>"#
+        );
+    }
+
+    fn inserted(text: &str, axis: Axis, first: u32, count: u32) -> String {
+        adjust(
+            text,
+            Cut {
+                axis,
+                first,
+                count,
+                kind: Kind::Insert,
+            },
+            &|formula| formula.to_owned(),
+        )
+    }
+
+    #[test]
+    fn a_merged_cell_with_the_insertion_point_inside_grows_and_one_before_it_moves() {
+        let text = r#"<mergeCells count="2"><mergeCell ref="E10:F11"/><mergeCell ref="E14:F14"/></mergeCells>"#;
+        assert_eq!(
+            inserted(text, Axis::Rows, 10, 1),
+            r#"<mergeCells count="2"><mergeCell ref="E10:F12"/><mergeCell ref="E15:F15"/></mergeCells>"#
+        );
+        assert_eq!(
+            inserted(text, Axis::Rows, 9, 1),
+            r#"<mergeCells count="2"><mergeCell ref="E11:F12"/><mergeCell ref="E15:F15"/></mergeCells>"#
+        );
+        assert_eq!(
+            inserted(text, Axis::Rows, 11, 1),
+            r#"<mergeCells count="2"><mergeCell ref="E10:F11"/><mergeCell ref="E15:F15"/></mergeCells>"#
+        );
+        assert_eq!(
+            inserted(text, Axis::Columns, 5, 1),
+            r#"<mergeCells count="2"><mergeCell ref="E10:G11"/><mergeCell ref="E14:G14"/></mergeCells>"#
+        );
+    }
+
+    #[test]
+    fn the_run_of_columns_at_the_insertion_point_grows() {
+        let text = r#"<cols><col min="1" max="1" width="5"/><col min="2" max="3" width="9"/><col min="5" max="5" width="7"/></cols>"#;
+        assert_eq!(
+            inserted(text, Axis::Columns, 1, 2),
+            r#"<cols><col min="1" max="1" width="5"/><col min="2" max="5" width="9"/><col min="7" max="7" width="7"/></cols>"#
+        );
+        assert_eq!(
+            inserted(text, Axis::Columns, 3, 1),
+            r#"<cols><col min="1" max="1" width="5"/><col min="2" max="3" width="9"/><col min="6" max="6" width="7"/></cols>"#
         );
     }
 

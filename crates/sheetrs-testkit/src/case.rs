@@ -44,6 +44,16 @@ pub enum Op {
         sheet: String,
         columns: String,
     },
+    /// Inserts empty rows before the first row of the span, as many as the span has.
+    AddRows {
+        sheet: String,
+        rows: String,
+    },
+    /// Inserts empty columns before the first column of the span, as many as the span has.
+    AddColumns {
+        sheet: String,
+        columns: String,
+    },
     DeleteSheet {
         sheet: String,
     },
