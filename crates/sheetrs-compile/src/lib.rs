@@ -1,0 +1,168 @@
+//! The compiler of a workbook: it turns a workbook into a smaller one that calculates.
+//!
+//! The compiled workbook is the workbook as it is once opened and calculated: its cells hold
+//! their results and the dependencies between its formulas come with it, so that a run only puts
+//! in the inputs that change and calculates what depends on them.
+//!
+//! A [`Manifest`] says which cells are the inputs and which are the outputs. Without one the
+//! compiler [`detect`]s them: every cell with a formula is an output and every constant a formula
+//! reads is an input. With one it prunes the workbook to what the outputs depend on. The result
+//! is a [`Payload`]: the manifest, the compiled form of the workbook and, when asked, the original
+//! workbook. A [`Program`] loads a payload, takes inputs, calculates what depends on the ones that
+//! changed and gives the outputs, or, with the original workbook, a whole workbook with the inputs put in.
+
+mod cells;
+mod data;
+mod error;
+mod manifest;
+mod model;
+mod payload;
+mod plan;
+mod run;
+mod target;
+
+pub use data::{Data, Document, Scalar, Values};
+pub use error::Error;
+pub use manifest::{Input, Kind, Manifest, Output, VERSION as MANIFEST_VERSION};
+pub use model::{Counts, VERSION as MODEL_VERSION, decode, encode};
+pub use payload::{
+    Book, BookFormat, Payload, Section, VERSION as PAYLOAD_VERSION, WASM_SECTION, artifact, locate,
+    payload_of, trailer,
+};
+pub use plan::detect;
+pub use run::{Program, RunOptions, read_book, reference_run, write_book};
+pub use sheetrs_calc::Clock;
+pub use sheetrs_calc::Report as Calculation;
+pub use target::Target;
+
+use sheetrs_core::Workbook;
+
+/// What the compilation did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Report {
+    /// The cells of the workbook, those that the compiled form keeps and its formulas.
+    pub counts: Counts,
+    /// The size of the compiled form before it is compressed.
+    pub model_bytes: usize,
+    /// The size of the dependencies before they are compressed.
+    pub graph_bytes: usize,
+    /// Whether the compiled form was pruned.
+    pub pruned: bool,
+    /// Why the compiler kept more than the manifest asks.
+    pub warnings: Vec<String>,
+}
+
+/// A compiled workbook and what the compilation did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Compiled {
+    /// What an artifact carries.
+    pub payload: Payload,
+    /// What the compilation did.
+    pub report: Report,
+}
+
+/// Compiles `workbook` as [`compile_at`] does, with the clock of the system in UTC.
+///
+/// # Errors
+///
+/// As [`compile_at`].
+pub fn compile(
+    workbook: &mut Workbook,
+    manifest: Option<&Manifest>,
+    book: Option<Book>,
+) -> Result<Compiled, Error> {
+    compile_at(
+        workbook,
+        manifest,
+        book,
+        Clock::System {
+            utc_offset_minutes: 0,
+        },
+    )
+}
+
+/// Compiles `workbook`: it is calculated as `LibreOffice` calculates a workbook it opens, at the
+/// moment `now` gives, and what is kept of it is that state, with the dependencies of its
+/// formulas. With no `manifest` the inputs and outputs are detected and nothing is pruned; with
+/// one, the workbook is pruned when the manifest says so. `book` is the original file, which the
+/// artifact carries when it is given.
+///
+/// # Errors
+///
+/// [`Error::NoSuchSheet`] when the manifest names a sheet the workbook does not have,
+/// [`Error::InputIsFormula`] for an input that holds a formula, [`Error::SharedFormula`] when a
+/// shared formula cannot be written out and [`Error::Calculation`] when the calculation fails.
+pub fn compile_at(
+    workbook: &mut Workbook,
+    manifest: Option<&Manifest>,
+    book: Option<Book>,
+    now: Clock,
+) -> Result<Compiled, Error> {
+    sheetrs_calc::recalculate(workbook, sheetrs_calc::Options { now, all: false })?;
+    let workbook: &Workbook = workbook;
+    let mut manifest = match manifest {
+        Some(manifest) => manifest.clone(),
+        None => Manifest {
+            prune: false,
+            ..detect(workbook)?
+        },
+    };
+    manifest.check()?;
+    manifest.sheets = workbook
+        .sheets()
+        .map(|view| view.name().to_owned())
+        .collect();
+    for input in &manifest.inputs {
+        let target = Target::parse(&input.reference)?;
+        let sheet = target.sheet_index(workbook)?;
+        let view = workbook.sheets().nth(sheet);
+        let holds_formula = view.is_some_and(|view| {
+            view.cells_in(target.first, target.last)
+                .any(|(_, cell)| cell.formula.is_some())
+        });
+        if holds_formula {
+            return Err(Error::InputIsFormula(input.reference.clone()));
+        }
+    }
+    for output in &manifest.outputs {
+        Target::parse(&output.reference)?.sheet_index(workbook)?;
+    }
+    let kept = plan::keep(workbook, &manifest)?;
+    let (model, counts) = encode(workbook, kept.cells.as_ref())?;
+    let model_bytes = model.len();
+    // The dependencies are those of the workbook that the compiled form holds.
+    let graph = sheetrs_calc::Dependencies::of(&decode(&model)?).to_bytes();
+    Ok(Compiled {
+        report: Report {
+            counts,
+            model_bytes,
+            graph_bytes: graph.len(),
+            pruned: kept.cells.is_some(),
+            warnings: kept.warnings,
+        },
+        payload: Payload {
+            manifest: manifest.to_json().into_bytes(),
+            model,
+            graph: Some(graph),
+            book,
+        },
+    })
+}
+
+/// Shorthand for loading the workbook of a [`Program`] from bytes of an artifact's payload.
+///
+/// # Errors
+///
+/// As [`Payload::from_bytes`] and [`Program::load`].
+pub fn load(payload: &[u8]) -> Result<Program, Error> {
+    Program::load(&Payload::from_bytes(payload)?)
+}
+
+/// The workbook that a compiled form holds, for tests and tools that look at what was kept.
+///
+/// # Errors
+///
+/// As [`decode`].
+pub fn workbook_of(payload: &Payload) -> Result<Workbook, Error> {
+    decode(&payload.model)
+}

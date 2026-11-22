@@ -562,6 +562,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "sheetrs-cli"
+version = "0.5.0"
+dependencies = [
+ "serde_json",
+ "sheetrs-compile",
+ "sheetrs-core",
+ "sheetrs-csv",
+ "sheetrs-ods",
+ "sheetrs-testkit",
+ "sheetrs-xlsx",
+]
+
+[[package]]
+name = "sheetrs-compile"
+version = "0.5.0"
+dependencies = [
+ "flate2",
+ "serde",
+ "serde_json",
+ "sheetrs-calc",
+ "sheetrs-core",
+ "sheetrs-csv",
+ "sheetrs-formula",
+ "sheetrs-ods",
+ "sheetrs-testkit",
+ "sheetrs-xlsx",
+ "thiserror",
+]
+
+[[package]]
 name = "sheetrs-core"
 version = "0.5.0"
 dependencies = [

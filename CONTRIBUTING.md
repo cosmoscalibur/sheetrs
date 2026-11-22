@@ -37,7 +37,7 @@ which is reserved for the ones that need LibreOffice), compiles the workspace fo
 
 ### WebAssembly
 
-The tests of the engine crates (`sheetrs-core`, `-formula`, `-calc`, `-io`, `-csv`, `-xlsx`, `-ods` and `-ops`; not
+The tests of the engine crates (`sheetrs-core`, `-formula`, `-calc`, `-io`, `-csv`, `-xlsx`, `-ods`, `-ops`, `-compile` and `-cli`; not
 `sheetrs-testkit`, which starts processes and LibreOffice) also run compiled for `wasm32-wasip1`, under
 [Wasmtime](https://github.com/bytecodealliance/wasmtime), which the image installs at a fixed version and checksum. The
 tests that need LibreOffice are `#[ignore]` and stay on Linux. `scripts/ci-local.sh` runs the equivalent of:
@@ -45,7 +45,7 @@ tests that need LibreOffice are `#[ignore]` and stay on Linux. `scripts/ci-local
 ```bash
 scripts/run.sh env CARGO_TARGET_WASM32_WASIP1_RUNNER='wasmtime run -S inherit-env -W max-memory-size=2147483648 --dir /work --dir /tmp' \
   cargo test --locked --target wasm32-wasip1 -p sheetrs-core -p sheetrs-formula -p sheetrs-calc -p sheetrs-io \
-  -p sheetrs-csv -p sheetrs-xlsx -p sheetrs-ods -p sheetrs-ops
+  -p sheetrs-csv -p sheetrs-xlsx -p sheetrs-ods -p sheetrs-ops -p sheetrs-compile -p sheetrs-cli
 ```
 
 The runner gives the guest the tree and `/tmp` (the tests read `CARGO_MANIFEST_DIR` paths), the environment of the
@@ -56,6 +56,10 @@ target, so one failing test hides the ones after it in its file.
   `.cargo/config.toml` sets to 256 MiB for this target, and a worksheet is read in order whatever the number of workers.
   The longest chain of formulas that read each other is shorter there (see
   [recalculation](docs/specs/formulas/recalculation.md)).
+- The tests of `sheetrs-cli` that start processes do not run there (`cfg(not(target_family = "wasm"))`); the one that runs the
+  runtime built for this target under Wasmtime (`wasm_matches_native`) is an oracle-step test and builds that runtime itself.
+  Running an artifact needs `-W max-wasm-stack=268435456` besides the flags above (see
+  [WebAssembly](docs/specs/compile/wasm.md)).
 - The browser target, `wasm32-unknown-unknown`, is only compiled (`cargo check`), since running it needs a JavaScript host.
 
 ### Windows and macOS
@@ -98,6 +102,19 @@ scripts/ci-vm.sh clean     # deletes the machines and their disks
   Line Tools from the Apple update catalog, Rust 1.99 with clippy and rustfmt, checksum of `rustup-init` verified) and runs the
   three steps of the job (`scripts/ci-vm/macos-ci.sh`) in `~/sheetrs`. That part has not run yet.
 - The oracle tests do not run there, since LibreOffice is only in the Linux image.
+
+## Compiled workbooks
+
+`sheetrs-compile` turns a workbook into a compiled one and `sheetrs-cli` builds the artifact (see
+[docs/specs/compile](docs/specs/compile/README.md)). The private books of production are compiled and compared with the office
+by `scripts/bench-compile.sh`, in the container and one measurement at a time; its output holds only counts, times, sizes and
+memory:
+
+```bash
+scripts/bench-compile.sh measure <round> [seed] [count]   # two books of dump and `count` of "motor usuario"
+scripts/bench-compile.sh summary <round>                  # compiled path against the flow of a runtime, per book
+scripts/bench-compile.sh clean <round>
+```
 
 ## Oracle tests
 

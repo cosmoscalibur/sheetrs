@@ -1,0 +1,706 @@
+//! The compiler: manifest, detection, pruning, the compiled form and the run, with no oracle.
+
+mod common;
+
+use common::{TestResult, at, formula, num, text, workbook};
+use sheetrs_calc::{Clock, Options, recalculate};
+use sheetrs_compile::{
+    Data, Error, Manifest, Payload, Program, RunOptions, Scalar, Values, artifact, compile, decode,
+    detect, encode, payload_of,
+};
+use sheetrs_core::{CellPos, Value, ValueRef, Workbook};
+
+fn model() -> Result<Workbook, Box<dyn std::error::Error>> {
+    workbook(
+        &[
+            (
+                "Data",
+                vec![
+                    ("A1", num(10.0)),
+                    ("A2", num(20.0)),
+                    ("A3", num(30.5)),
+                    ("B1", num(0.25)),
+                    ("C1", text("a label")),
+                    ("C2", text("another label")),
+                    ("D5", num(99.0)),
+                ],
+            ),
+            (
+                "Calc",
+                vec![
+                    ("A1", formula("SUM(Data!A1:A3)")),
+                    ("A2", formula("A1*Rate")),
+                    ("A3", formula("IF(A2>20,\"high\",\"low\")")),
+                    ("B1", formula("1/(A1-A1)")),
+                    ("B2", num(7.0)),
+                    ("B3", formula("B2*2")),
+                ],
+            ),
+            (
+                "Notes",
+                vec![("A1", text("nothing here")), ("A2", num(5.0))],
+            ),
+        ],
+        &[("Rate", "Data!$B$1")],
+        &[("Calc", "D1", "D3", "Data!A1:A3*2")],
+    )
+}
+
+fn clock() -> RunOptions {
+    RunOptions {
+        now: Clock::Fixed(45_000.5),
+        seed: Some(1),
+        locale: None,
+    }
+}
+
+fn scalar(values: &Values, name: &str) -> Option<Scalar> {
+    values
+        .0
+        .iter()
+        .find(|(key, _)| key == name)
+        .and_then(|(_, data)| match data {
+            Data::Cell(scalar) => Some(scalar.clone()),
+            Data::Table(_) => None,
+        })
+}
+
+fn number(value: f64) -> Scalar {
+    Scalar::Number(value)
+}
+
+#[test]
+fn detect_formulas_outputs_constants_inputs() -> TestResult {
+    let manifest = detect(&model()?)?;
+    let outputs: Vec<&str> = manifest
+        .outputs
+        .iter()
+        .map(|o| o.reference.as_str())
+        .collect();
+    assert!(outputs.contains(&"Calc!A1:A3"), "{outputs:?}");
+    assert!(outputs.contains(&"Calc!B1"), "{outputs:?}");
+    assert!(outputs.contains(&"Calc!B3"), "{outputs:?}");
+    assert!(outputs.contains(&"Calc!D1:D3"), "{outputs:?}");
+    let inputs: Vec<&str> = manifest
+        .inputs
+        .iter()
+        .map(|i| i.reference.as_str())
+        .collect();
+    // The numbers that formulas read are inputs; labels and the cells nothing reads are not.
+    assert!(inputs.contains(&"Data!A1:A3"), "{inputs:?}");
+    assert!(inputs.contains(&"Data!B1"), "{inputs:?}");
+    assert!(inputs.contains(&"Calc!B2"), "{inputs:?}");
+    assert!(
+        !inputs
+            .iter()
+            .any(|i| i.contains("C1") || i.contains("D5") || i.starts_with("Notes"))
+    );
+    assert_eq!(manifest.sheets, ["Data", "Calc", "Notes"]);
+    Ok(())
+}
+
+#[test]
+fn manifest_json_roundtrip() -> TestResult {
+    let manifest = detect(&model()?)?;
+    assert_eq!(
+        Manifest::from_json(manifest.to_json().as_bytes())?,
+        manifest
+    );
+    Ok(())
+}
+
+#[test]
+fn manifest_rejects_unknown() {
+    assert!(matches!(
+        Manifest::from_json(br#"{"version": 2}"#),
+        Err(Error::ManifestVersion(2))
+    ));
+    assert!(matches!(
+        Manifest::from_json(br#"{"version": 1, "extra": 1}"#),
+        Err(Error::Manifest(_))
+    ));
+    assert!(matches!(
+        Manifest::from_json(br#"{"version": 1, "inputs": [{"ref": "A1"}]}"#),
+        Err(Error::Reference(_))
+    ));
+    assert!(matches!(
+        Manifest::from_json(
+            br#"{"version": 1, "inputs": [{"name": "x", "ref": "S!A1"}, {"name": "x", "ref": "S!A2"}]}"#
+        ),
+        Err(Error::Duplicate(_))
+    ));
+}
+
+#[test]
+fn model_roundtrip() -> TestResult {
+    let original = model()?;
+    let (bytes, counts) = encode(&original, None)?;
+    assert_eq!(counts.cells, counts.kept);
+    let decoded = decode(&bytes)?;
+    assert_eq!(decoded.sheets().count(), original.sheets().count());
+    for (a, b) in original.sheets().zip(decoded.sheets()) {
+        assert_eq!(a.name(), b.name());
+        let mut left: Vec<_> = a.cells_by_column().collect();
+        let mut right: Vec<_> = b.cells_by_column().collect();
+        left.sort_by_key(|(pos, _)| (pos.col, pos.row));
+        right.sort_by_key(|(pos, _)| (pos.col, pos.row));
+        assert_eq!(left.len(), right.len(), "{}", a.name());
+        for ((p, x), (q, y)) in left.iter().zip(&right) {
+            assert_eq!(p, q);
+            assert_eq!(
+                (&x.value, x.formula),
+                (&y.value, y.formula),
+                "{} {p:?}",
+                a.name()
+            );
+        }
+        assert_eq!(a.array_areas(), b.array_areas());
+    }
+    assert_eq!(decoded.names(), original.names());
+    // Encoding what was decoded gives the same bytes.
+    assert_eq!(encode(&decoded, None)?.0, bytes);
+    Ok(())
+}
+
+#[test]
+fn run_matches_direct_calculation() -> TestResult {
+    let mut original = model()?;
+    let compiled = compile(&mut original, None, None)?;
+    let mut program = Program::load(&compiled.payload)?;
+    let mut inputs = Values::default();
+    inputs.0.push((
+        "Data!A1:A3".to_owned(),
+        Data::Table(vec![
+            vec![number(1.0)],
+            vec![number(2.0)],
+            vec![number(4.0)],
+        ]),
+    ));
+    inputs
+        .0
+        .push(("Data!B1".to_owned(), Data::Cell(number(2.0))));
+    let outputs = program.run(&inputs, &clock())?;
+
+    // The same inputs put in the workbook, and the workbook calculated by the engine.
+    let mut direct = model()?;
+    for (cell, value) in [("A1", 1.0), ("A2", 2.0), ("A3", 4.0), ("B1", 2.0)] {
+        direct.set_result(0, at(cell)?, &Value::Number(value))?;
+    }
+    recalculate(
+        &mut direct,
+        Options {
+            now: Clock::Fixed(45_000.5),
+            all: true,
+        },
+    )?;
+    let calc = direct.sheet("Calc").expect("sheet");
+    let want = |cell: &str| -> Scalar {
+        Scalar::of(
+            &calc
+                .get(at(cell).expect("cell"))
+                .map_or(ValueRef::Empty, |c| c.value),
+        )
+    };
+    assert_eq!(scalar(&outputs, "Calc!A1"), None, "a range is a table");
+    let table = outputs
+        .0
+        .iter()
+        .find(|(k, _)| k == "Calc!A1:A3")
+        .map(|(_, d)| d.clone());
+    assert_eq!(
+        table,
+        Some(Data::Table(vec![
+            vec![want("A1")],
+            vec![want("A2")],
+            vec![want("A3")]
+        ]))
+    );
+    assert_eq!(
+        scalar(&outputs, "Calc!B1"),
+        Some(Scalar::Error("#DIV/0!".to_owned()))
+    );
+    assert_eq!(scalar(&outputs, "Calc!B3"), Some(number(14.0)));
+    assert_eq!(want("A1"), number(7.0));
+    assert_eq!(want("A3"), Scalar::Text("low".to_owned()));
+    let array = outputs
+        .0
+        .iter()
+        .find(|(k, _)| k == "Calc!D1:D3")
+        .map(|(_, d)| d.clone());
+    assert_eq!(
+        array,
+        Some(Data::Table(vec![
+            vec![number(2.0)],
+            vec![number(4.0)],
+            vec![number(8.0)]
+        ]))
+    );
+    Ok(())
+}
+
+#[test]
+fn declared_outputs_prune_unread() -> TestResult {
+    let mut original = model()?;
+    let manifest = Manifest::from_json(
+        br#"{"version": 1, "inputs": [{"name": "rate", "ref": "Data!B1", "type": "number"},
+                                      {"name": "values", "ref": "Data!A1:A3", "type": "number"}],
+             "outputs": [{"name": "scaled", "ref": "Calc!A2"}]}"#,
+    )?;
+    let compiled = compile(&mut original, Some(&manifest), None)?;
+    assert!(compiled.report.pruned);
+    assert!(compiled.report.counts.kept < compiled.report.counts.cells);
+    let kept = sheetrs_compile::workbook_of(&compiled.payload)?;
+    let has = |sheet: &str, cell: &str| {
+        kept.sheet(sheet)
+            .and_then(|view| view.get(at(cell).expect("cell")))
+            .is_some()
+    };
+    // The output, what it reads and the declared inputs stay.
+    assert!(has("Calc", "A2") && has("Calc", "A1") && has("Data", "A3") && has("Data", "B1"));
+    // The presentation, the other formulas and the sheets nothing reads go; the sheets stay.
+    assert!(!has("Data", "C1") && !has("Data", "D5") && !has("Calc", "B3") && !has("Calc", "D1"));
+    assert!(!has("Notes", "A1"));
+    assert_eq!(kept.sheets().count(), 3);
+
+    let mut program = Program::load(&compiled.payload)?;
+    let mut inputs = Values::default();
+    inputs.0.push(("rate".to_owned(), Data::Cell(number(3.0))));
+    let outputs = program.run(&inputs, &clock())?;
+    assert_eq!(scalar(&outputs, "scaled"), Some(number(181.5)));
+    // An input answers to its reference as well as to its name.
+    let mut inputs = Values::default();
+    inputs
+        .0
+        .push(("Data!B1".to_owned(), Data::Cell(number(1.0))));
+    assert_eq!(
+        scalar(&program.run(&inputs, &clock())?, "scaled"),
+        Some(number(60.5))
+    );
+    Ok(())
+}
+
+#[test]
+fn array_formula_whole() -> TestResult {
+    let manifest =
+        Manifest::from_json(br#"{"version": 1, "outputs": [{"ref": "Calc!D2"}], "inputs": []}"#)?;
+    let compiled = compile(&mut model()?, Some(&manifest), None)?;
+    let kept = sheetrs_compile::workbook_of(&compiled.payload)?;
+    let view = kept.sheet("Calc").expect("sheet");
+    assert_eq!(view.array_areas().len(), 1);
+    assert!(view.get(at("D1")?).is_some() && view.get(at("D3")?).is_some());
+    assert!(
+        kept.sheet("Data")
+            .and_then(|v| v.get(at("A3").expect("cell")))
+            .is_some()
+    );
+    let mut program = Program::load(&compiled.payload)?;
+    let outputs = program.run(&Values::default(), &clock())?;
+    assert_eq!(scalar(&outputs, "Calc!D2"), Some(number(40.0)));
+    Ok(())
+}
+
+#[test]
+fn indirect_stops_pruning() -> TestResult {
+    let mut book = workbook(
+        &[(
+            "S",
+            vec![
+                ("A1", num(1.0)),
+                ("A2", num(2.0)),
+                ("B1", formula("INDIRECT(\"A\"&2)")),
+                ("C9", text("keep")),
+            ],
+        )],
+        &[],
+        &[],
+    )?;
+    let manifest = Manifest::from_json(br#"{"version": 1, "outputs": [{"ref": "S!B1"}]}"#)?;
+    let compiled = compile(&mut book, Some(&manifest), None)?;
+    assert!(!compiled.report.pruned);
+    assert!(
+        compiled
+            .report
+            .warnings
+            .iter()
+            .any(|w| w.contains("INDIRECT"))
+    );
+    let kept = sheetrs_compile::workbook_of(&compiled.payload)?;
+    assert!(
+        kept.sheet("S")
+            .and_then(|v| v.get(at("C9").expect("cell")))
+            .is_some()
+    );
+    Ok(())
+}
+
+#[test]
+fn bad_inputs_refused() -> TestResult {
+    let compiled = compile(&mut model()?, None, None)?;
+    let mut program = Program::load(&compiled.payload)?;
+    let give = |name: &str, data: Data| Values(vec![(name.to_owned(), data)]);
+    assert!(matches!(
+        program.run(&give("Nowhere!A1", Data::Cell(number(1.0))), &clock()),
+        Err(Error::NoSuchSheet(_) | Error::UnknownInput(_))
+    ));
+    assert!(matches!(
+        program.run(
+            &give("Data!B1", Data::Cell(Scalar::Text("x".to_owned()))),
+            &clock()
+        ),
+        Err(Error::InputValue { .. })
+    ));
+    assert!(matches!(
+        program.run(
+            &give("Data!A1:A3", Data::Table(vec![vec![number(1.0)]])),
+            &clock()
+        ),
+        Err(Error::InputValue { .. })
+    ));
+    // The input is a cell with a formula.
+    let manifest = Manifest::from_json(br#"{"version": 1, "inputs": [{"ref": "Calc!A1"}]}"#)?;
+    assert!(matches!(
+        compile(&mut model()?, Some(&manifest), None),
+        Err(Error::InputIsFormula(_))
+    ));
+    Ok(())
+}
+
+#[test]
+fn payload_artifact_roundtrip() -> TestResult {
+    let compiled = compile(&mut model()?, None, None)?;
+    let bytes = compiled.payload.to_bytes()?;
+    assert_eq!(Payload::from_bytes(&bytes)?, compiled.payload);
+    let file = artifact(b"\x7fELF-runtime", &bytes);
+    let found = payload_of(&file).expect("payload");
+    let mut program = sheetrs_compile::load(found)?;
+    let outputs = program.run(&Values::default(), &clock())?;
+    assert_eq!(scalar(&outputs, "Calc!B3"), Some(number(14.0)));
+    Ok(())
+}
+
+#[test]
+fn volatile_injected_clock_seed() -> TestResult {
+    let mut book = workbook(
+        &[(
+            "S",
+            vec![
+                ("A1", formula("TODAY()")),
+                ("A2", formula("RAND()")),
+                ("A3", formula("NOW()-TODAY()")),
+            ],
+        )],
+        &[],
+        &[],
+    )?;
+    let compiled = compile(&mut book, None, None)?;
+    let mut program = Program::load(&compiled.payload)?;
+    let run = |program: &mut Program, now: f64, seed: u64| -> Result<Values, Error> {
+        program.run(
+            &Values::default(),
+            &RunOptions {
+                now: Clock::Fixed(now),
+                seed: Some(seed),
+                locale: None,
+            },
+        )
+    };
+    let column = |values: &Values| match values.0.first() {
+        Some((_, Data::Table(rows))) => rows.iter().map(|row| row[0].clone()).collect::<Vec<_>>(),
+        _ => Vec::new(),
+    };
+    let first = run(&mut program, 45_123.25, 9)?;
+    let cells = column(&first);
+    assert_eq!(cells[0], number(45_123.0));
+    assert_eq!(cells[2], number(0.25));
+    assert_eq!(run(&mut program, 45_123.25, 9)?, first);
+    assert_ne!(column(&run(&mut program, 45_123.25, 10)?)[1], cells[1]);
+    Ok(())
+}
+
+#[test]
+fn json_in_out() -> TestResult {
+    let compiled = compile(&mut model()?, None, None)?;
+    let mut program = Program::load(&compiled.payload)?;
+    let inputs = Values::from_json(br#"{"inputs": {"Data!B1": 2, "Data!A1:A3": [1, 2, 4]}}"#)?;
+    let outputs = program.run(&inputs, &clock())?;
+    let text = serde_json::to_string(&sheetrs_compile::Document(&outputs))?;
+    assert!(
+        text.contains(r##""Calc!B1":{"error":"#DIV/0!"}"##),
+        "{text}"
+    );
+    assert!(
+        text.contains(r#""Calc!A1:A3":[[7.0],[14.0],["low"]]"#),
+        "{text}"
+    );
+    Ok(())
+}
+
+#[test]
+fn hidden_rows_kept() -> TestResult {
+    use sheetrs_core::{LineAttrs, LineVisibility};
+    let mut book = Workbook::new();
+    let mut builder = book.sheet_builder("S");
+    for (row, value) in [(0_u32, 1.0), (1, 2.0), (2, 4.0)] {
+        builder.set(CellPos { row, col: 0 }, &num(value))?;
+    }
+    builder.set(at("B1")?, &formula("SUBTOTAL(109,A1:A3)"))?;
+    builder.set_row_run(
+        1,
+        1,
+        &LineAttrs {
+            visibility: LineVisibility::Hidden,
+            ..LineAttrs::default()
+        },
+    );
+    builder.finish();
+    let compiled = compile(&mut book, None, None)?;
+    let mut program = Program::load(&compiled.payload)?;
+    let outputs = program.run(&Values::default(), &clock())?;
+    assert_eq!(scalar(&outputs, "S!B1"), Some(number(5.0)));
+    Ok(())
+}
+
+fn xlsx_of(book: &Workbook) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    sheetrs_xlsx::write(book, &mut bytes)?;
+    Ok(bytes.into_inner())
+}
+
+#[test]
+fn embedded_book_written_with_inputs() -> TestResult {
+    use sheetrs_compile::{Book, BookFormat, read_book, write_book};
+    // The cached results that the file holds are the ones of the formulas calculated.
+    let mut original = model()?;
+    recalculate(
+        &mut original,
+        Options {
+            now: Clock::Fixed(45_000.5),
+            all: true,
+        },
+    )?;
+    let book = Book {
+        format: BookFormat::Xlsx,
+        sheet: String::new(),
+        bytes: xlsx_of(&original)?,
+    };
+    let compiled = compile(&mut read_book(&book)?, None, Some(book))?;
+    let program = Program::load(&compiled.payload)?;
+    let inputs = Values::from_json(br#"{"Data!B1": 2, "Data!A1:A3": [1, 2, 4]}"#)?;
+    let whole = program.run_book(&inputs, &clock())?;
+    let directory = common::scratch();
+    let path = directory.join("embedded_out.xlsx");
+    write_book(&whole, BookFormat::Xlsx, &path)?;
+    let back = sheetrs_xlsx::read(std::fs::File::open(&path)?)?;
+    let calc = back.sheet("Calc").expect("sheet");
+    let value = |cell: &str| calc.get(at(cell).expect("cell")).map(|c| c.to_cell().value);
+    assert_eq!(value("A1"), Some(Value::Number(7.0)));
+    assert_eq!(value("A2"), Some(Value::Number(14.0)));
+    assert_eq!(value("B3"), Some(Value::Number(14.0)));
+    // The same inputs through the compiled form give the same outputs.
+    let mut running = Program::load(&compiled.payload)?;
+    let outputs = running.run(&inputs, &clock())?;
+    assert_eq!(scalar(&outputs, "Calc!B3"), Some(number(14.0)));
+    // Delimited text holds one sheet: the others get a file each.
+    let csv = directory.join("embedded_out.csv");
+    write_book(&whole, BookFormat::Csv, &csv)?;
+    assert!(std::fs::read_to_string(directory.join("embedded_out.Calc.csv"))?.contains("7,"));
+    Ok(())
+}
+
+#[test]
+fn no_embedded_no_book() -> TestResult {
+    let compiled = compile(&mut model()?, None, None)?;
+    let program = Program::load(&compiled.payload)?;
+    assert!(matches!(
+        program.run_book(&Values::default(), &clock()),
+        Err(Error::NotEmbedded)
+    ));
+    Ok(())
+}
+
+#[test]
+fn sub_range_of_input_is_an_input() -> TestResult {
+    let compiled = compile(&mut model()?, None, None)?;
+    let mut program = Program::load(&compiled.payload)?;
+    let give = |name: &str, data: Data| Values(vec![(name.to_owned(), data)]);
+    // One cell and a stretch of the rectangle `Data!A1:A3` that the detection found.
+    let outputs = program.run(&give("Data!A2", Data::Cell(number(100.0))), &clock())?;
+    let table = outputs
+        .0
+        .iter()
+        .find(|(k, _)| k == "Calc!A1:A3")
+        .map(|(_, d)| d.clone());
+    assert_eq!(
+        table.as_ref().map(|data| match data {
+            Data::Table(rows) => rows[0][0].clone(),
+            Data::Cell(scalar) => scalar.clone(),
+        }),
+        Some(number(140.5))
+    );
+    assert!(matches!(
+        program.run(
+            &give("Data!A2:A9", Data::Table(vec![vec![number(1.0)]; 8])),
+            &clock()
+        ),
+        Err(Error::UnknownInput(_))
+    ));
+    // The values the inputs have now are the input data of a run that changes nothing.
+    let template = program.inputs();
+    let before = program.run(&Values::default(), &clock())?;
+    assert_eq!(program.run(&template, &clock())?, before);
+    Ok(())
+}
+
+fn volatile_model() -> Result<Workbook, Box<dyn std::error::Error>> {
+    workbook(
+        &[
+            (
+                "In",
+                vec![("A1", num(1.0)), ("A2", num(2.0)), ("A3", num(3.0))],
+            ),
+            (
+                "Out",
+                vec![
+                    ("A1", formula("In!A1*10")),
+                    ("A2", formula("A1+1")),
+                    ("A3", formula("In!A2*10")),
+                    ("A4", formula("RAND()")),
+                    ("A5", formula("A4*In!A3")),
+                    ("A6", formula("In!A3+0")),
+                    ("A7", formula("SUM(A1:A3)")),
+                ],
+            ),
+        ],
+        &[],
+        &[],
+    )
+}
+
+fn calculated(program: &mut Program, inputs: &Values) -> Result<usize, Box<dyn std::error::Error>> {
+    program.run(inputs, &clock())?;
+    Ok(program.report().map_or(0, |report| report.calculated))
+}
+
+#[test]
+fn only_dependents_of_changed_inputs_calculated() -> TestResult {
+    let compiled = compile(&mut volatile_model()?, None, None)?;
+    let mut program = Program::load(&compiled.payload)?;
+    let give = |cell: &str, value: f64| Values(vec![(cell.to_owned(), Data::Cell(number(value)))]);
+    // Nothing changes: the volatile formula and what reads it are the only ones that are pending.
+    assert_eq!(calculated(&mut program, &Values::default())?, 2);
+    // The value an input has is not a change.
+    assert_eq!(calculated(&mut program, &give("In!A1", 1.0))?, 2);
+    // A1 feeds Out!A1, which feeds A2 and A7; plus the volatile pair.
+    assert_eq!(calculated(&mut program, &give("In!A1", 5.0))?, 5);
+    // A2 feeds Out!A3 and A7.
+    assert_eq!(calculated(&mut program, &give("In!A2", 9.0))?, 4);
+    // A3 feeds Out!A5, which is volatile already, and A6.
+    assert_eq!(calculated(&mut program, &give("In!A3", 4.0))?, 3);
+    // Two inputs together calculate the union of what they feed.
+    let both = Values(vec![
+        ("In!A1".to_owned(), Data::Cell(number(6.0))),
+        ("In!A3".to_owned(), Data::Cell(number(7.0))),
+    ]);
+    assert_eq!(calculated(&mut program, &both)?, 6);
+    Ok(())
+}
+
+#[test]
+fn compiled_run_is_the_runtime_flow() -> TestResult {
+    use sheetrs_compile::{Book, BookFormat, read_book, reference_run};
+    let mut original = volatile_model()?;
+    recalculate(
+        &mut original,
+        Options {
+            now: Clock::Fixed(45_000.5),
+            all: true,
+        },
+    )?;
+    let book = Book {
+        format: BookFormat::Xlsx,
+        sheet: String::new(),
+        bytes: xlsx_of(&original)?,
+    };
+    let compiled = compile(&mut read_book(&book)?, None, Some(book.clone()))?;
+    let bytes = compiled.payload.to_bytes()?;
+    let mut program = Program::load_bytes(&bytes, false)?;
+    let scenarios = [
+        r"{}",
+        r#"{"In!A1": 5}"#,
+        r#"{"In!A1": -2.5, "In!A2": 0, "In!A3": 1e300}"#,
+    ];
+    for scenario in scenarios {
+        let inputs = Values::from_json(scenario.as_bytes())?;
+        let (reference, _) = reference_run(
+            &compiled.payload.manifest,
+            read_book(&book)?,
+            &inputs,
+            &clock(),
+        )?;
+        let compiled_outputs = program.run(&inputs, &clock())?;
+        assert_eq!(
+            serde_json::to_string(&compiled_outputs)?,
+            serde_json::to_string(&reference)?,
+            "{scenario}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn iteration_compiled_run_is_the_runtime_flow() -> TestResult {
+    use sheetrs_compile::{Book, BookFormat, read_book, reference_run};
+    use sheetrs_core::{Iteration, Settings};
+    let mut original = workbook(
+        &[(
+            "S",
+            vec![
+                ("A1", num(10.0)),
+                ("B1", formula("C1*0.5+A1")),
+                ("C1", formula("B1*0.25")),
+                ("D1", formula("B1+1")),
+            ],
+        )],
+        &[],
+        &[],
+    )?;
+    original.set_settings(Settings {
+        iteration: Iteration {
+            enabled: true,
+            steps: 100,
+            minimum_change: 0.001,
+        },
+        ..Settings::default()
+    });
+    recalculate(
+        &mut original,
+        Options {
+            now: Clock::Fixed(45_000.5),
+            all: true,
+        },
+    )?;
+    let book = Book {
+        format: BookFormat::Xlsx,
+        sheet: String::new(),
+        bytes: xlsx_of(&original)?,
+    };
+    let compiled = compile(&mut read_book(&book)?, None, Some(book.clone()))?;
+    let mut program = Program::load(&compiled.payload)?;
+    // The loop is pending in every run, and a second run starts from what the first left.
+    for scenario in [r"{}", r#"{"S!A1": 20}"#, r#"{"S!A1": 20}"#] {
+        let inputs = Values::from_json(scenario.as_bytes())?;
+        let (reference, _) = reference_run(
+            &compiled.payload.manifest,
+            read_book(&book)?,
+            &inputs,
+            &clock(),
+        )?;
+        let run = program.run(&inputs, &clock())?;
+        assert_eq!(
+            serde_json::to_string(&run)?,
+            serde_json::to_string(&reference)?,
+            "{scenario}"
+        );
+    }
+    Ok(())
+}

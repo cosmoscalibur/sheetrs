@@ -1,0 +1,27 @@
+[package]
+name = "sheetrs-compile"
+description = "Compiler of a workbook into a smaller one that calculates: manifest, pruning, compiled form and execution"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+sheetrs-calc.workspace = true
+sheetrs-core.workspace = true
+sheetrs-csv.workspace = true
+sheetrs-formula.workspace = true
+sheetrs-ods.workspace = true
+sheetrs-xlsx.workspace = true
+flate2.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+sheetrs-testkit.workspace = true
+
+[lints]
+workspace = true

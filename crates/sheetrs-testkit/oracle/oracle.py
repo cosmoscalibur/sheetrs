@@ -270,6 +270,16 @@ def apply_op(desktop, document, dispatcher, op):
             libraries.createLibrary(op["library"])
         library = libraries.getByName(op["library"])
         library.insertByName(op["module"], op["source"])
+    elif kind == "set_cells":
+        sheet = document.Sheets.getByName(op["sheet"])
+        for address, content in op["cells"].items():
+            cell = sheet.getCellRangeByName(address)
+            if isinstance(content, str) and content.startswith("="):
+                cell.setFormula(content)
+            elif isinstance(content, str):
+                cell.setString(content)
+            else:
+                cell.setValue(float(content))
     elif kind == "recalculate":
         document.calculate()
     elif kind == "recalculate_hard":

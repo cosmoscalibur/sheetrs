@@ -1,0 +1,128 @@
+//! A set of cells as the union of rectangles, for asking whether a cell is in it.
+
+use std::collections::BTreeMap;
+
+use sheetrs_core::CellPos;
+
+/// A rectangle wider than this many columns is kept as a rectangle and not column by column.
+const NARROW: u32 = 64;
+
+#[derive(Debug, Default, Clone)]
+struct SheetCells {
+    /// Merged intervals of rows by column, for the narrow rectangles.
+    columns: BTreeMap<u32, Vec<(u32, u32)>>,
+    /// Rows and columns of the wide rectangles.
+    wide: Vec<((u32, u32), (u32, u32))>,
+}
+
+/// The union of rectangles of cells, by sheet.
+#[derive(Debug, Default, Clone)]
+pub struct CellSet {
+    sheets: Vec<SheetCells>,
+}
+
+impl CellSet {
+    /// An empty set.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Adds the rectangle of `rows` and `columns` (first and last of each) in the sheets from
+    /// `sheets.0` to `sheets.1`.
+    pub fn add(&mut self, sheets: (usize, usize), rows: (u32, u32), columns: (u32, u32)) {
+        if self.sheets.len() <= sheets.1 {
+            self.sheets.resize_with(sheets.1 + 1, SheetCells::default);
+        }
+        for sheet in &mut self.sheets[sheets.0..=sheets.1] {
+            if columns.1 - columns.0 >= NARROW {
+                sheet.wide.push((rows, columns));
+            } else {
+                for column in columns.0..=columns.1 {
+                    sheet.columns.entry(column).or_default().push(rows);
+                }
+            }
+        }
+    }
+
+    /// Merges the intervals added so far, so that a query is a search.
+    pub fn seal(&mut self) {
+        for sheet in &mut self.sheets {
+            for intervals in sheet.columns.values_mut() {
+                intervals.sort_unstable();
+                let mut merged: Vec<(u32, u32)> = Vec::with_capacity(intervals.len());
+                for &(first, last) in intervals.iter() {
+                    match merged.last_mut() {
+                        Some(previous) if first <= previous.1.saturating_add(1) => {
+                            previous.1 = previous.1.max(last);
+                        }
+                        _ => merged.push((first, last)),
+                    }
+                }
+                *intervals = merged;
+            }
+        }
+    }
+
+    /// Whether the cell is in the set. The set has to be sealed.
+    #[must_use]
+    pub fn contains(&self, sheet: usize, pos: CellPos) -> bool {
+        let Some(cells) = self.sheets.get(sheet) else {
+            return false;
+        };
+        if let Some(intervals) = cells.columns.get(&pos.col) {
+            let after = intervals.partition_point(|(first, _)| *first <= pos.row);
+            if after > 0 && intervals[after - 1].1 >= pos.row {
+                return true;
+            }
+        }
+        cells.wide.iter().any(|(rows, columns)| {
+            (rows.0..=rows.1).contains(&pos.row) && (columns.0..=columns.1).contains(&pos.col)
+        })
+    }
+
+    /// Whether some cell from `first` to `last` of the sheet is in the set. The set has to be
+    /// sealed.
+    #[must_use]
+    pub fn touches(&self, sheet: usize, first: CellPos, last: CellPos) -> bool {
+        let Some(cells) = self.sheets.get(sheet) else {
+            return false;
+        };
+        let overlaps = |rows: (u32, u32)| rows.0 <= last.row && first.row <= rows.1;
+        cells
+            .columns
+            .range(first.col..=last.col)
+            .any(|(_, intervals)| intervals.iter().any(|rows| overlaps(*rows)))
+            || cells.wide.iter().any(|(rows, columns)| {
+                overlaps(*rows) && columns.0 <= last.col && first.col <= columns.1
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(row: u32, col: u32) -> CellPos {
+        CellPos { row, col }
+    }
+
+    #[test]
+    fn union_merge_wide() {
+        let mut set = CellSet::new();
+        set.add((0, 0), (0, 4), (1, 2));
+        set.add((0, 0), (5, 9), (1, 1));
+        set.add((1, 1), (0, 0), (0, 200));
+        set.seal();
+        assert!(set.contains(0, at(7, 1)));
+        assert!(!set.contains(0, at(7, 2)));
+        assert!(set.contains(0, at(3, 2)));
+        assert!(!set.contains(0, at(10, 1)));
+        assert!(set.contains(1, at(0, 150)));
+        assert!(!set.contains(1, at(1, 150)));
+        assert!(set.touches(0, at(8, 0), at(20, 1)));
+        assert!(!set.touches(0, at(8, 2), at(20, 3)));
+        assert!(set.touches(1, at(0, 100), at(5, 300)));
+        assert!(!set.contains(2, at(0, 0)));
+    }
+}

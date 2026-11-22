@@ -6,7 +6,7 @@ use crate::ast::{Area, Reference};
 
 /// The cells a reference covers, as positions: the sheets, rows and columns from the first to the
 /// last, whichever way the reference was written.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Resolved {
     /// The first and last sheet, by their place in the workbook.
     pub sheets: (usize, usize),

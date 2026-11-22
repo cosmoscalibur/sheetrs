@@ -2,7 +2,8 @@
 
 /// The whole number a finite number has once its decimals are cut off; `None` when it is not
 /// finite or does not fit.
-pub(crate) fn whole(value: f64) -> Option<i64> {
+#[must_use]
+pub fn whole(value: f64) -> Option<i64> {
     if !value.is_finite() {
         return None;
     }
@@ -33,7 +34,8 @@ pub(crate) fn whole(value: f64) -> Option<i64> {
 }
 
 /// The number that a whole number is, to the precision a number has.
-pub(crate) fn float(value: i64) -> f64 {
+#[must_use]
+pub fn float(value: i64) -> f64 {
     let high = value.div_euclid(1 << 32);
     let low = value.rem_euclid(1 << 32);
     f64::from(i32::try_from(high).unwrap_or(0)) * 4_294_967_296.0

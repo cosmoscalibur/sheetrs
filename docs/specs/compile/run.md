@@ -1,0 +1,44 @@
+# Running a compiled workbook
+
+A compiled workbook is the workbook as it is once opened and calculated: the compiler calculates what `LibreOffice` calculates
+when it opens a file (the formulas the file does not trust, the volatile ones and those that read them), at the moment given by
+`sheetrs compile --now` (the system clock by default), and keeps the results with the dependencies between the formulas. A
+run puts the inputs in, calculates what depends on the inputs that changed, and gives the outputs.
+
+- **What is calculated.** The formulas that read a changed cell, those that read them in turn, and the ones that are always
+  pending: volatile formulas (`NOW`, `TODAY`, `RAND`, `RANDBETWEEN`, ...), what reads them, and formulas that read each other.
+  An input that is given the value it already has changes nothing. An input that is not given keeps the value it has, which is
+  the one of the compiled workbook or the one of the last run.
+- **Clock and seed.** `RunOptions::now` is a [`Clock`](../../../crates/sheetrs-calc/src/lib.rs) (the system one or a serial date)
+  and `seed` the seed of the random functions; with both given, a run reproduces. `--now`, `--utc-offset` and `--seed` of the
+  program give them. `--locale TAG` sets the locale of the calculation.
+- **Input data.** A JSON object from a name or a reference to a value: a number, a boolean, a text, `null` for an empty cell or
+  `{"error": "#N/A"}`; a range takes a list of rows (a flat list for one row or one column). A reference inside the rectangle
+  of an input is an input (`Data!A2` for the input `Data!A1:A3`). `{"inputs": {...}}` is read as the object it holds. The type
+  of the manifest (`number`, `text`, `bool`, `any`) is checked, and an empty cell fits any type.
+- **Output data.** `{"version": 1, "outputs": {...}}`: a cell is a value, a range a list of rows; an empty cell is `null`, an
+  error `{"error": "#DIV/0!"}`, a boolean `true` or `false`. Numbers are written with the shortest text that reads back as the
+  same bits.
+- **`--template`** prints the input data with the values the inputs have now, and **`--report`** prints how many formulas the
+  run calculated, to the standard error.
+- **The embedded workbook.** With `--embed-book` the artifact carries the original file. `--output-book FILE.xlsx|.ods|.csv`
+  then writes the whole workbook with the inputs put in and what is pending calculated, as a runtime that opens the file does;
+  `--from-book` gives the outputs that way and not from the compiled form, which is the reference that a compiled run is the
+  same as. A delimited text file holds one sheet, so a workbook of several is written as one file for each (`out.csv`,
+  `out.Sheet2.csv`).
+
+## Observations
+
+| Behaviour | Test |
+| --- | --- |
+| A run gives the values that calculating the whole workbook with the same inputs gives, for a workbook compiled with detection. | `run_matches_direct_calculation` in `sheetrs-compile` |
+| Only the formulas that depend on a changed input are calculated, plus the volatile ones and what reads them: a run with no change calculates only those, an input given its own value changes nothing, and two inputs together calculate the union of what they feed. | `only_dependents_of_changed_inputs_calculated` in `sheetrs-compile` and `changed_inputs_calculate_their_dependents` in `sheetrs-calc` |
+| A compiled run gives the same bytes of output as the flow of a runtime that opens the embedded workbook, for each set of inputs. | `compiled_run_is_the_runtime_flow` in `sheetrs-compile` |
+| The dependencies come back as the same bytes, and cut ones are refused. | `changed_inputs_calculate_their_dependents` and `cut_dependencies_are_refused` in `sheetrs-calc` |
+| With iteration on, a loop is pending in every run, and the compiled run (also a second run in the same program) is the same bytes as the runtime flow. | `iteration_compiled_run_is_the_runtime_flow` in `sheetrs-compile` |
+| With the clock and the seed given, a run reproduces; another seed changes `RAND`. | `volatile_injected_clock_seed` in `sheetrs-compile` |
+| Input data is read in each of its forms and refused when it is not an object of values; output data is written as specified. | `input_json_forms`, `input_json_rejects_bad_data` and `outputs_write_json` in `sheetrs-compile` |
+| A value for something that is not an input, with the wrong type or the wrong shape, is refused; a stretch of the rectangle of an input is an input, and the values the inputs have are input data that changes nothing. | `bad_inputs_refused` and `sub_range_of_input_is_an_input` in `sheetrs-compile` |
+| JSON goes in and out of a run. | `json_in_out` in `sheetrs-compile` |
+| The embedded workbook is written, in XLSX and as delimited text, with the inputs applied; an artifact without it refuses. | `embedded_book_written_with_inputs` and `no_embedded_no_book` in `sheetrs-compile` |
+| The values of a compiled run, of the whole workbook written from the embedded one and of `LibreOffice`, for the same inputs, agree to the bit or within `numeric_tolerances.tsv`, for XLSX and ODS files that the oracle wrote. | `inputs_finance`, `inputs_lookups`, `inputs_text_dates`, `inputs_math_arrays`, `inputs_chain_names_hidden` and the `book_*` tests in `sheetrs-compile` (oracle) |

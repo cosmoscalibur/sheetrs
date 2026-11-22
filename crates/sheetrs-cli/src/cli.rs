@@ -1,0 +1,217 @@
+//! The commands of `sheetrs`.
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use sheetrs_compile::{Clock, Manifest, artifact, compile, compile_at, detect};
+
+use crate::{Failure, RunArgs, execute, payload_in, read_book_file};
+
+const USAGE: &str = "usage:
+  sheetrs inspect <book> [-o manifest.json]
+  sheetrs compile <book> -o <artifact> [--manifest m.json] [--prune] [--embed-book]
+                  [--target <triple>] [--runtime <path>] [--payload-only] [--now SERIAL]
+  sheetrs run <artifact|payload|book> [--input FILE|-] [--output FILE|-]
+              [--output-book FILE.xlsx|.ods|.csv] [--now SERIAL] [--utc-offset MINUTES]
+              [--seed N] [--locale TAG] [--manifest] [--template] [--from-book BOOK] [--report]";
+
+fn inspect(arguments: Vec<String>) -> Result<(), Failure> {
+    let (mut book, mut output) = (None, None);
+    let mut values = arguments.into_iter();
+    while let Some(name) = values.next() {
+        match name.as_str() {
+            "-o" | "--output" => output = Some(values.next().ok_or("-o needs a path")?),
+            _ if book.is_none() && !name.starts_with('-') => book = Some(PathBuf::from(name)),
+            _ => return Err(format!("{name} is not an option\n{USAGE}").into()),
+        }
+    }
+    let book = book.ok_or(USAGE)?;
+    let (workbook, _) = read_book_file(&book)?;
+    let text = detect(&workbook)?.to_json();
+    match output {
+        Some(path) => std::fs::write(path, text)?,
+        None => print!("{text}"),
+    }
+    Ok(())
+}
+
+/// The program that an artifact is made of, for the target.
+fn runtime_for(explicit: Option<&Path>, target: Option<&str>) -> Result<Vec<u8>, Failure> {
+    if let Some(path) = explicit {
+        return Ok(std::fs::read(path)?);
+    }
+    let wasm = target.is_some_and(|triple| triple.starts_with("wasm32"));
+    let windows = target.map_or(cfg!(windows), |triple| triple.contains("windows"));
+    let file = if wasm {
+        "sheetrs-runtime.wasm"
+    } else if windows {
+        "sheetrs-runtime.exe"
+    } else {
+        "sheetrs-runtime"
+    };
+    let mut places = Vec::new();
+    if let Some(triple) = target
+        && let Some(directory) = std::env::var_os("SHEETRS_RUNTIME_DIR")
+    {
+        places.push(PathBuf::from(directory).join(triple).join(file));
+    }
+    let own_kind = target.is_none_or(|triple| {
+        let (arch, system) = (std::env::consts::ARCH, std::env::consts::OS);
+        triple.starts_with(arch) && triple.contains(system.replace("macos", "darwin").as_str())
+    });
+    if own_kind
+        && let Ok(own) = std::env::current_exe()
+        && let Some(directory) = own.parent()
+    {
+        places.push(directory.join(file));
+    }
+    for place in &places {
+        if place.is_file() {
+            return Ok(std::fs::read(place)?);
+        }
+    }
+    let triple = target.unwrap_or("the machine");
+    Err(format!(
+        "no runtime for {triple}: build it with `cargo build --release -p sheetrs-cli --bin sheetrs-runtime{}` \
+         and pass it with --runtime (or put it at $SHEETRS_RUNTIME_DIR/<triple>/{file})",
+        target.map_or_else(String::new, |triple| format!(" --target {triple}"))
+    )
+    .into())
+}
+
+fn compile_command(arguments: Vec<String>) -> Result<(), Failure> {
+    let (mut book, mut output, mut manifest, mut target, mut runtime) =
+        (None, None, None, None, None);
+    let (mut prune, mut embed, mut payload_only) = (false, false, false);
+    let mut clock = Clock::System {
+        utc_offset_minutes: 0,
+    };
+    let mut values = arguments.into_iter();
+    while let Some(name) = values.next() {
+        let mut value = |flag: &str| values.next().ok_or_else(|| format!("{flag} needs a value"));
+        match name.as_str() {
+            "-o" | "--output" => output = Some(PathBuf::from(value(&name)?)),
+            "--manifest" => manifest = Some(PathBuf::from(value(&name)?)),
+            "--target" => target = Some(value(&name)?),
+            "--runtime" => runtime = Some(PathBuf::from(value(&name)?)),
+            "--prune" => prune = true,
+            "--embed-book" => embed = true,
+            "--payload-only" => payload_only = true,
+            "--now" => {
+                clock = Clock::Fixed(
+                    value(&name)?
+                        .parse()
+                        .map_err(|_| "--now is a serial date")?,
+                );
+            }
+            _ if book.is_none() && !name.starts_with('-') => book = Some(PathBuf::from(name)),
+            _ => return Err(format!("{name} is not an option\n{USAGE}").into()),
+        }
+    }
+    let (book, output) = (
+        book.ok_or(USAGE)?,
+        output.ok_or("compile needs -o <artifact>")?,
+    );
+    let (mut workbook, original) = read_book_file(&book)?;
+    let mut declared = match &manifest {
+        Some(path) => Some(Manifest::from_json(&std::fs::read(path)?)?),
+        None => None,
+    };
+    if prune {
+        let mut detected = declared.unwrap_or(detect(&workbook)?);
+        detected.prune = true;
+        declared = Some(detected);
+    }
+    let compiled = compile_at(
+        &mut workbook,
+        declared.as_ref(),
+        embed.then_some(original),
+        clock,
+    )?;
+    for warning in &compiled.report.warnings {
+        eprintln!("warning: {warning}");
+    }
+    let payload = compiled.payload.to_bytes()?;
+    let bytes = if payload_only {
+        payload
+    } else {
+        artifact(
+            &runtime_for(runtime.as_deref(), target.as_deref())?,
+            &payload,
+        )
+    };
+    std::fs::write(&output, bytes)?;
+    #[cfg(unix)]
+    if !payload_only {
+        use std::os::unix::fs::PermissionsExt;
+        let wasm = std::fs::read(&output)?.starts_with(b"\0asm");
+        if !wasm {
+            std::fs::set_permissions(&output, std::fs::Permissions::from_mode(0o755))?;
+        }
+    }
+    let counts = compiled.report.counts;
+    eprintln!(
+        "compiled: {} of {} cells kept, {} formulas",
+        counts.kept, counts.cells, counts.formulas
+    );
+    Ok(())
+}
+
+fn run_command(arguments: Vec<String>) -> Result<(), Failure> {
+    let mut source = None;
+    let mut args = RunArgs::default();
+    let mut values = arguments.into_iter();
+    while let Some(name) = values.next() {
+        if args.flag(&name, &mut values)? {
+            continue;
+        }
+        if source.is_none() && !name.starts_with('-') {
+            source = Some(PathBuf::from(name));
+        } else {
+            return Err(format!("{name} is not an option\n{USAGE}").into());
+        }
+    }
+    let source = source.ok_or(USAGE)?;
+    // An artifact or a payload runs as it is; a book is compiled in memory with its detected
+    // inputs and outputs, and carries itself so that it can be written.
+    let payload = if let Some(payload) = payload_in(&source)? {
+        payload
+    } else {
+        let (mut workbook, original) = read_book_file(&source)?;
+        compile(&mut workbook, None, Some(original))?
+            .payload
+            .to_bytes()?
+    };
+    execute(payload, &args)
+}
+
+/// Runs the command that the arguments of the process name.
+#[must_use]
+pub fn main() -> ExitCode {
+    let mut arguments: Vec<String> = std::env::args().skip(1).collect();
+    if arguments.is_empty() {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    }
+    let command = arguments.remove(0);
+    let result = match command.as_str() {
+        "inspect" => inspect(arguments),
+        "compile" => compile_command(arguments),
+        "run" => run_command(arguments),
+        "--help" | "-h" | "help" => {
+            println!("{USAGE}");
+            Ok(())
+        }
+        other => {
+            eprintln!("{other} is not a command\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}

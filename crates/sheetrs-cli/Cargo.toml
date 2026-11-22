@@ -1,0 +1,31 @@
+[package]
+name = "sheetrs-cli"
+description = "Command line of sheetrs: inspect, compile and run workbooks, and the runtime of a compiled artifact"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "sheetrs"
+path = "src/main.rs"
+
+[[bin]]
+name = "sheetrs-runtime"
+path = "src/bin/runtime.rs"
+
+[dependencies]
+sheetrs-compile.workspace = true
+sheetrs-core.workspace = true
+sheetrs-csv.workspace = true
+sheetrs-ods.workspace = true
+sheetrs-xlsx.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+sheetrs-testkit.workspace = true
+
+[lints]
+workspace = true

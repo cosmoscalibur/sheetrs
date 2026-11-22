@@ -223,6 +223,12 @@ pub enum Op {
     UseDocument {
         index: u32,
     },
+    /// Puts values or formulas in cells of a sheet, as typing them does: what depends on them is
+    /// calculated when it is read, and nothing else is.
+    SetCells {
+        sheet: String,
+        cells: BTreeMap<String, CellInput>,
+    },
     Recalculate,
     RecalculateHard,
     /// Replaces the workbook with the one loaded from `path`, like File > Open. A text file
@@ -493,6 +499,22 @@ mod tests {
                 ],
                 "reads": [{"sheet": "S1", "range": "A1:B1"}]
             })
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn set_cells_serializes_cells_by_address() -> Result<(), serde_json::Error> {
+        let op = Op::SetCells {
+            sheet: "S1".to_owned(),
+            cells: BTreeMap::from([
+                ("A1".to_owned(), CellInput::Number(2.5)),
+                ("B1".to_owned(), CellInput::Text("x".to_owned())),
+            ]),
+        };
+        assert_eq!(
+            serde_json::to_value(&op)?,
+            json!({"op": "set_cells", "sheet": "S1", "cells": {"A1": 2.5, "B1": "x"}})
         );
         Ok(())
     }

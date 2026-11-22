@@ -1,0 +1,73 @@
+# Compiled form, payload and artifact
+
+## The compiled form
+
+The compiled form is the workbook in bytes, version 1, as it is once opened and calculated: the cells hold the results that the
+compiler calculated (see [running](run.md)). All numbers are unsigned LEB128 unless the layout says otherwise.
+
+```text
+model     = version:u8 date_system grammar:u8 settings strings names sheets
+settings  = case_sensitive:u8 whole_cell:u8 search:u8 precision_as_shown:u8 iteration_enabled:u8
+            steps minimum_change:f64le locale_tag
+strings   = count (length bytes)*            texts of cells, error texts and formulas, once each
+names     = count (name scope+1 expression hidden:u8)*
+sheets    = count sheet*
+sheet     = name visibility:u8 hidden_rows arrays columns
+hidden_rows = count (first rows_after filtered:u8)*
+arrays    = count (first_row first_col last_row last_col dynamic:u8 formula_string value*)*   one value for each cell of the area, by columns
+columns   = count (column cell_count (row_distance tag value? formula_string?)*)*
+tag       = kind (0 none, 1 f64le, 2 whole as zigzag, 3 false, 4 true, 5 text, 6 error) | 8 when it has a formula
+```
+
+A whole number is stored as such unless it is `-0`; a text, an error and a formula are an index of the table of strings. The
+formulas of a shared group are written out, each cell with its own text, and an array formula is stored once, with its area and
+the values of its cells.
+The row of a cell is the distance to the one before it in its column.
+
+## The payload
+
+```text
+payload = "SHRSCOMP" version:u16le count:u16le section*
+section = id:u8 method:u8 raw_length:u64le stored_length:u64le bytes     id 1 manifest, 2 compiled form, 3 workbook, 4 dependencies
+```
+
+The dependencies (section 4) are the graph of `sheetrs-calc` for the workbook of the compiled form, written by
+`Dependencies::to_bytes`: for each formula its place (as the distance from the one before), its flags (stale, flagged, volatile,
+array) and how many rectangles it reads; the rectangles; the index of the cells that hold formulas; the formulas whose text is
+not read, those that depend on hidden or filtered rows and those that only name the place of a cell; and the formulas that are due
+whatever changes. A payload without them is read, and the dependencies are found from the formulas.
+
+`method` is 0 for the bytes as they are and 1 for deflate (`flate2`, backed by `zlib-rs`, as the packages of XLSX and ODS
+are). The manifest and the compiled form are deflated; the original workbook, when the artifact carries it (`--embed-book`),
+is stored as it is when it is an XLSX or ODS package and deflated when it is delimited text.
+
+## The artifact
+
+An artifact is the runtime program followed by the payload, its length (`u64le`) and the mark `SHRSTRL1`. A program finds
+its payload by reading the last sixteen bytes of its own file. For a WebAssembly module the payload is the body of a custom
+section named `sheetrs.payload` appended to the module, so that the artifact is still a valid module (see
+[WebAssembly](wasm.md)). A payload alone is a file that starts with `SHRSCOMP`, which a runtime takes with `--payload`.
+
+## Observations
+
+| Behaviour | Test |
+| --- | --- |
+| The cells, formulas (a shared group written out), values, names and array areas of a workbook read back from the compiled form as they were, and writing what was read gives the same bytes. | `model_roundtrip` in `sheetrs-compile` |
+| A number is stored in as many bytes as it needs, and a signed one as its zigzag. | `varint_zigzag_roundtrip` and `whole_numbers_exact` in `sheetrs-compile` |
+| Bytes that are cut short or of another version are an error; an array larger than the bytes that follow is refused before it is built. | `cut_corrupt` (compiled form and payload) in `sheetrs-compile` |
+| The payload reads back as it was written, with and without the workbook, and its sections shrink. | `roundtrip_deflates` and `roundtrip_no_book` in `sheetrs-compile` |
+| The payload is found at the end of the artifact, and a file without the mark carries none. | `artifact_payload_after_runtime` in `sheetrs-compile` |
+| A WebAssembly module with the payload is a module followed by a custom section, and the payload is found at its end. | `wasm_custom_section` in `sheetrs-compile` |
+| A program loaded from the payload of an artifact gives the outputs of the workbook it was compiled from. | `payload_artifact_roundtrip` in `sheetrs-compile` |
+| The values of the cells of an array formula come back with it, and the cells are not waiting to be calculated. | `model_roundtrip` and `only_dependents_of_changed_inputs_calculated` in `sheetrs-compile` |
+| The dependencies read back as the bytes they were written as; cut ones, ones that name more sheets than the workbook has and ones with bytes after the end are refused. | `changed_inputs_calculate_their_dependents` and `cut_dependencies_are_refused` in `sheetrs-calc` |
+
+## Open defects
+
+| Defect | Closes in | Why it waits |
+| --- | --- | --- |
+| The index that finds the formulas that read a cell is built when the first input changes (`Reverse` in `sheetrs-calc`), which costs time and memory proportional to the rectangles; the payload could store the index. | M8 | Whether the index in the payload pays for its size is for M8 to measure. |
+| The formula of each cell is stored as its text, so a workbook whose file shares one formula over many cells is larger in this form than in the file, even deflated. | M8 | A form that stores the formula once with the cells that share it, or in R1C1 so that equal formulas are equal texts, costs a rewrite of the text of each formula when the form is loaded; whether that pays is for M8 to measure. |
+| The locale of the document is stored as the tag of its numeric locale, so a locale whose separators or symbols were set apart from its table is stored as its table. | M3 (configuration and localization) | The locale owns which of its parts the calculation reads. |
+| The settings that no calculation reads (`Settings::opaque`), the styles, the widths and heights, the comments and the opaque parts of the package are not stored. | M4 | They do not change a result; the embedded workbook is what keeps them. |
+| A query for the formulas that read a cell looks through every rectangle of 64 or more columns one by one, so a workbook with very many wide rectangles makes each wave of the propagation proportional to them. | M8 | The index by column does not hold wide rectangles; none of the books measured has more than a few. |

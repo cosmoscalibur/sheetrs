@@ -12,11 +12,16 @@ authors = ["Edward Villegas-Pulgarin"]
 
 [workspace.dependencies]
 sheetrs-calc = { path = "crates/sheetrs-calc" }
+sheetrs-compile = { path = "crates/sheetrs-compile" }
+sheetrs-csv = { path = "crates/sheetrs-csv" }
 sheetrs-core = { path = "crates/sheetrs-core" }
 sheetrs-formula = { path = "crates/sheetrs-formula" }
 sheetrs-io = { path = "crates/sheetrs-io" }
+sheetrs-ods = { path = "crates/sheetrs-ods" }
+sheetrs-xlsx = { path = "crates/sheetrs-xlsx" }
 sheetrs-testkit = { path = "crates/sheetrs-testkit" }
 dhat = "0.3"
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 libm = { version = "=0.2.16", default-features = false }
 proptest = { version = "1", default-features = false, features = ["std", "bit-set"] }
 quick-xml = "0.42"

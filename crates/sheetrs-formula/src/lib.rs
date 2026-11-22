@@ -17,7 +17,7 @@ mod leaves;
 mod loaded;
 mod locale_scope;
 mod matcher;
-mod numbers;
+pub mod numbers;
 mod parse;
 mod print;
 mod relocate;

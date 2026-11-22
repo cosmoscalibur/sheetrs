@@ -2,6 +2,9 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
+
+mod frozen;
 
 use sheetrs_core::{CellPos, FormulaRef, SheetView, Value, ValueRef, Workbook};
 use sheetrs_formula::ast::Expr;
@@ -41,6 +44,9 @@ pub struct Cone {
     pub opaque: bool,
     /// Whether a formula depends on which rows are hidden or filtered.
     pub reads_hidden: bool,
+    /// Whether a formula reads cells that the rectangles do not tell: it calls `INDIRECT` or
+    /// `OFFSET`, directly or through a name, or its text is not read.
+    pub unknown_reads: bool,
 }
 
 /// Whether a formula text calls, or may call, a function whose result depends on the place of
@@ -66,6 +72,13 @@ fn by_position(text: &str) -> bool {
     ];
     let upper = text.to_uppercase();
     TOKENS.iter().any(|token| upper.contains(token))
+}
+
+/// Whether a formula text calls `INDIRECT` or `OFFSET`, which read cells that no reference in the
+/// text names. It matches on part of a name, so a text that only mentions one of them also counts.
+fn reads_by_text(text: &str) -> bool {
+    let upper = text.to_uppercase();
+    upper.contains("INDIRECT") || upper.contains("OFFSET")
 }
 
 /// A formula, which is in one cell or in the cells of an array. The numbers are 32 bits, as the
@@ -118,6 +131,9 @@ impl Entry {
     }
 }
 
+/// A sheet and the rows and columns of a rectangle in it, each from its first to its last.
+pub(crate) type Rect = (usize, (u32, u32), (u32, u32));
+
 pub(crate) struct Graph {
     entries: Vec<Entry>,
     areas: Vec<Resolved>,
@@ -133,6 +149,95 @@ pub(crate) struct Graph {
     filtered_rows: Vec<usize>,
     /// The rectangles that formulas name where only their place is looked at, by formula.
     places: Vec<(usize, Resolved)>,
+    /// The formulas that are due whatever the cells that change, when the graph was read from a
+    /// calculated workbook and kept: the volatile ones and what reads them, and the loops.
+    base: Option<Vec<u32>>,
+    /// Where the rectangles that formulas read are, found when the first cell changes.
+    reverse: OnceLock<Reverse>,
+}
+
+/// A rectangle wider than this many columns is kept apart from those that are searched by column.
+const NARROW: u32 = 64;
+
+/// Where the rectangles that formulas read are, to find the formulas that read a cell. A rectangle
+/// that is not wide is one row of `spans` for each of its columns, in the order of column and first
+/// row, with the owner of the formula and, in `reach`, the greatest last row up to that row among
+/// the rows of the same column, which ends a search early.
+struct Reverse {
+    spans: Vec<(u64, u32, u32, u32)>,
+    reach: Vec<u32>,
+    wide: Vec<(Resolved, u32)>,
+}
+
+impl Reverse {
+    fn of(graph: &Graph) -> Self {
+        let mut spans: Vec<(u64, u32, u32, u32)> = Vec::new();
+        let mut wide = Vec::new();
+        for (id, entry) in graph.entries.iter().enumerate() {
+            if !entry.live() {
+                continue;
+            }
+            let owner = u32::try_from(id).unwrap_or(u32::MAX);
+            for area in &graph.areas[entry.precedents()] {
+                if area.columns.1 - area.columns.0 >= NARROW {
+                    wide.push((*area, owner));
+                    continue;
+                }
+                for sheet in area.sheets.0..=area.sheets.1 {
+                    for col in area.columns.0..=area.columns.1 {
+                        spans.push((key(sheet, col, 0), area.rows.0, area.rows.1, owner));
+                    }
+                }
+            }
+        }
+        spans.sort_unstable();
+        let mut reach = Vec::with_capacity(spans.len());
+        let mut greatest = 0;
+        let mut column = u64::MAX;
+        for span in &spans {
+            if span.0 != column {
+                column = span.0;
+                greatest = 0;
+            }
+            greatest = greatest.max(span.2);
+            reach.push(greatest);
+        }
+        Self { spans, reach, wide }
+    }
+
+    /// The owners of the rectangles that overlap the one given.
+    fn owners(
+        &self,
+        sheet: usize,
+        rows: (u32, u32),
+        columns: (u32, u32),
+        found: &mut impl FnMut(u32),
+    ) {
+        for col in columns.0..=columns.1 {
+            let column = key(sheet, col, 0);
+            let start = self.spans.partition_point(|span| span.0 < column);
+            let end = start
+                + self.spans[start..].partition_point(|span| span.0 == column && span.1 <= rows.1);
+            for at in (start..end).rev() {
+                if self.reach[at] < rows.0 {
+                    break;
+                }
+                if self.spans[at].2 >= rows.0 {
+                    found(self.spans[at].3);
+                }
+            }
+        }
+        for (area, owner) in &self.wide {
+            if (area.sheets.0..=area.sheets.1).contains(&sheet)
+                && area.rows.0 <= rows.1
+                && rows.0 <= area.rows.1
+                && area.columns.0 <= columns.1
+                && columns.0 <= area.columns.1
+            {
+                found(*owner);
+            }
+        }
+    }
 }
 
 /// The formulas of `workbook` that read a cell of the rectangle of `rows` and `columns` of the
@@ -330,6 +435,8 @@ impl Graph {
             hidden_rows: Vec::new(),
             filtered_rows: Vec::new(),
             places: Vec::new(),
+            base: None,
+            reverse: OnceLock::new(),
         };
         for (sheet, view) in workbook.sheets().enumerate() {
             graph.add_sheet(&view, sheet, &sheets, &defined, &mut reader);
@@ -629,13 +736,7 @@ impl Graph {
 
     /// What the results of the formulas in `rows` and `columns` of the sheet at `sheet` depend on,
     /// found by following the cells they read through the formulas that hold them.
-    pub(crate) fn cone(
-        &self,
-        workbook: &Workbook,
-        sheet: usize,
-        rows: (u32, u32),
-        columns: (u32, u32),
-    ) -> Cone {
+    pub(crate) fn cone(&self, workbook: &Workbook, seeds: &[Rect]) -> Cone {
         let names: Vec<&str> = workbook
             .names()
             .iter()
@@ -647,7 +748,14 @@ impl Graph {
             .filter(|name| by_position(&name.expression))
             .map(|name| name.name.to_lowercase())
             .collect();
+        let dynamic_names: Vec<String> = workbook
+            .names()
+            .iter()
+            .filter(|name| reads_by_text(&name.expression))
+            .map(|name| name.name.to_lowercase())
+            .collect();
         let mut reader = Reader::new(dialect(workbook), &names);
+        let mut seen_areas: HashSet<Resolved> = HashSet::new();
         let hidden: HashSet<usize> = self
             .hidden_rows
             .iter()
@@ -657,32 +765,42 @@ impl Graph {
         let unreadable: HashSet<usize> = self.unreadable.iter().copied().collect();
         let mut cone = Cone::default();
         let mut visited = vec![false; self.entries.len()];
-        let mut open: Vec<usize> = self
-            .inside(&Resolved {
-                sheets: (sheet, sheet),
-                rows,
-                columns,
-            })
-            .filter_map(|id| usize::try_from(id).ok())
-            .collect();
+        let mut open: Vec<usize> = Vec::new();
+        for (sheet, rows, columns) in seeds {
+            let area = Resolved {
+                sheets: (*sheet, *sheet),
+                rows: *rows,
+                columns: *columns,
+            };
+            open.extend(self.inside(&area).filter_map(|id| usize::try_from(id).ok()));
+        }
         while let Some(id) = open.pop() {
             if std::mem::replace(&mut visited[id], true) {
                 continue;
             }
             let entry = &self.entries[id];
             cone.opaque |= unreadable.contains(&id) || entry.volatile;
+            cone.unknown_reads |= unreadable.contains(&id);
             cone.reads_hidden |= hidden.contains(&id);
             if let Some(view) = workbook.sheets().nth(entry.sheet())
                 && let Some(formula) = view.get(entry.pos).and_then(|cell| cell.formula)
                 && let Some(expression) = reader.read(&view, entry.sheet(), entry.pos, formula)
             {
                 let text = print(&expression, sheetrs_formula::Dialect::Ooxml);
+                let lowered = text.to_lowercase();
                 cone.opaque |= by_position(&text)
                     || positional_names
                         .iter()
-                        .any(|name| text.to_lowercase().contains(name.as_str()));
+                        .any(|name| lowered.contains(name.as_str()));
+                cone.unknown_reads |= reads_by_text(&text)
+                    || dynamic_names
+                        .iter()
+                        .any(|name| lowered.contains(name.as_str()));
             }
             for area in &self.areas[entry.precedents()] {
+                if !seen_areas.insert(*area) {
+                    continue;
+                }
                 cone.areas.push(*area);
                 open.extend(
                     self.inside(area)
@@ -845,6 +963,105 @@ impl Graph {
         } else {
             self.due()
         };
+        self.run_due(workbook, options.now, &due)
+    }
+
+    /// The formulas that are due when the cells in `changed`, given as a sheet, rows and columns,
+    /// have changed: those the graph keeps due, the formulas that read a changed cell and those
+    /// that read these, directly or not.
+    pub(crate) fn due_after(&self, changed: &[Rect]) -> Vec<bool> {
+        let reverse = self.reverse.get_or_init(|| Reverse::of(self));
+        let count = self.entries.len();
+        let mut due = if let Some(base) = &self.base {
+            let mut due = vec![false; count];
+            for id in base {
+                if let Some(slot) = due.get_mut(usize::try_from(*id).unwrap_or(usize::MAX)) {
+                    *slot = true;
+                }
+            }
+            due
+        } else {
+            self.due()
+        };
+        let mut reached = vec![false; count];
+        let mut next: Vec<usize> = Vec::new();
+        let visit =
+            |id: u32, reached: &mut Vec<bool>, due: &mut Vec<bool>, next: &mut Vec<usize>| {
+                let id = usize::try_from(id).unwrap_or(usize::MAX);
+                if !reached[id] && self.entries[id].live() {
+                    reached[id] = true;
+                    due[id] = true;
+                    next.push(id);
+                }
+            };
+        for (sheet, rows, columns) in changed {
+            reverse.owners(*sheet, *rows, *columns, &mut |id| {
+                visit(id, &mut reached, &mut due, &mut next);
+            });
+        }
+        // The formulas reached are followed a wave at a time: the cells of a wave that are next to
+        // each other are asked about as one rectangle, so that a formula that reads many of them
+        // is found once and not once for each.
+        let mut wave: Vec<(usize, u32, u32, u32)> = Vec::new();
+        while !next.is_empty() {
+            wave.clear();
+            for id in next.drain(..) {
+                let entry = &self.entries[id];
+                match entry.extent() {
+                    None => wave.push((entry.sheet(), entry.pos.col, entry.pos.row, entry.pos.row)),
+                    Some((first, last)) => {
+                        for col in first.col..=last.col {
+                            wave.push((entry.sheet(), col, first.row, last.row));
+                        }
+                    }
+                }
+            }
+            wave.sort_unstable();
+            let mut at = 0;
+            while at < wave.len() {
+                let (sheet, col, first, mut last) = wave[at];
+                let mut end = at + 1;
+                while end < wave.len()
+                    && wave[end].0 == sheet
+                    && wave[end].1 == col
+                    && wave[end].2 <= last.saturating_add(1)
+                {
+                    last = last.max(wave[end].3);
+                    end += 1;
+                }
+                reverse.owners(sheet, (first, last), (col, col), &mut |id| {
+                    visit(id, &mut reached, &mut due, &mut next);
+                });
+                at = end;
+            }
+        }
+        due
+    }
+
+    /// The formulas that read a cell of any of the rectangles, by the sheet and the cell they hold.
+    pub(crate) fn readers_of_any(&self, rectangles: &[Rect]) -> Vec<(usize, CellPos)> {
+        let reverse = self.reverse.get_or_init(|| Reverse::of(self));
+        let mut seen = vec![false; self.entries.len()];
+        let mut found = Vec::new();
+        for (sheet, rows, columns) in rectangles {
+            reverse.owners(*sheet, *rows, *columns, &mut |id| {
+                let id = usize::try_from(id).unwrap_or(usize::MAX);
+                if !seen[id] && self.entries[id].live() {
+                    seen[id] = true;
+                    found.push((self.entries[id].sheet(), self.entries[id].pos));
+                }
+            });
+        }
+        found
+    }
+
+    /// Calculates the formulas of `due`, which has one place for each formula of the graph.
+    pub(crate) fn run_due(
+        &self,
+        workbook: &mut Workbook,
+        now: crate::Clock,
+        due: &[bool],
+    ) -> Result<Report, Error> {
         let sheets: Vec<String> = workbook
             .sheets()
             .map(|view| view.name().to_owned())
@@ -857,7 +1074,7 @@ impl Graph {
         let sheet_names: Vec<&str> = sheets.iter().map(String::as_str).collect();
         let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
         let source: &Workbook = workbook;
-        let now = options.now.serial(source.date_system())?;
+        let now = now.serial(source.date_system())?;
         // A chain of formulas that read each other is calculated one inside the other.
         let calculate = || {
             let resolution = Resolution {
@@ -865,7 +1082,7 @@ impl Graph {
                 workbook: source,
                 sheets: &sheet_names,
                 now,
-                due: &due,
+                due,
                 reader: RefCell::new(Reader::new(dialect(source), &name_refs)),
                 states: RefCell::new(vec![State::Waiting; self.entries.len()]),
                 results: RefCell::new(vec![Slot::Unset; self.entries.len()]),

@@ -189,6 +189,29 @@ impl Session {
         found
     }
 
+    /// The formulas that read a cell of any of the rectangles, each given as a sheet and its first
+    /// and last cell: the formulas of [`formulas_that_read`] for all of them, but for those that only name a place, found in one pass.
+    /// A formula that only names the place of a cell is not among them: a change of value does not
+    /// change what it gives.
+    #[must_use]
+    pub fn formulas_that_read_any(
+        &mut self,
+        workbook: &Workbook,
+        rectangles: &[(usize, CellPos, CellPos)],
+    ) -> Vec<(usize, CellPos)> {
+        let rectangles: Vec<graph::Rect> = rectangles
+            .iter()
+            .map(|(sheet, first, last)| {
+                (
+                    *sheet,
+                    (first.row.min(last.row), first.row.max(last.row)),
+                    (first.col.min(last.col), first.col.max(last.col)),
+                )
+            })
+            .collect();
+        self.graph(workbook).readers_of_any(&rectangles)
+    }
+
     /// Like [`formulas_that_read_rows`].
     #[must_use]
     pub fn formulas_that_read_rows(
@@ -229,17 +252,76 @@ impl Dependencies {
         }
     }
 
+    /// The dependencies as bytes, for a workbook that has been calculated: the formulas that are
+    /// due whatever changes (the volatile ones, those that read them and the loops) are written
+    /// with them. [`Dependencies::from_bytes`] reads them back.
+    #[must_use]
+    pub fn to_bytes(&self) -> Vec<u8> {
+        self.graph.to_bytes()
+    }
+
+    /// The dependencies that `bytes` hold for a workbook of `sheets` sheets, or `None` when they are
+    /// not some that [`Dependencies::to_bytes`] wrote for one. They are for the workbook they were written from.
+    #[must_use]
+    pub fn from_bytes(bytes: &[u8], sheets: usize) -> Option<Self> {
+        Some(Self {
+            graph: graph::Graph::from_bytes(bytes, sheets)?,
+        })
+    }
+
+    /// Calculates again the formulas that read the cells in `changed`, each a sheet and a
+    /// rectangle from its first to its last cell, and those that read them in turn, and the ones
+    /// that are due whatever changes. The formulas that do not depend on a changed cell keep their
+    /// results: it is the calculation that follows a change in a workbook that was calculated.
+    /// `workbook` is the one the dependencies were read from, or read back with the same formulas.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`recalculate`].
+    pub fn recalculate_changed(
+        &self,
+        workbook: &mut Workbook,
+        changed: &[(usize, CellPos, CellPos)],
+        now: Clock,
+    ) -> Result<Report, Error> {
+        let rectangles: Vec<graph::Rect> = changed
+            .iter()
+            .map(|(sheet, first, last)| {
+                (
+                    *sheet,
+                    (first.row.min(last.row), first.row.max(last.row)),
+                    (first.col.min(last.col), first.col.max(last.col)),
+                )
+            })
+            .collect();
+        let due = self.graph.due_after(&rectangles);
+        self.graph.run_due(workbook, now, &due)
+    }
+
     /// What the results of the formulas in the rectangle from `first` to `last` of the sheet at
     /// index `sheet` depend on, through the formulas they read in turn. `workbook` is the one the
     /// dependencies were read from.
     #[must_use]
     pub fn cone(&self, workbook: &Workbook, sheet: usize, first: CellPos, last: CellPos) -> Cone {
-        self.graph.cone(
-            workbook,
-            sheet,
-            (first.row.min(last.row), first.row.max(last.row)),
-            (first.col.min(last.col), first.col.max(last.col)),
-        )
+        self.cone_of(workbook, &[(sheet, first, last)])
+    }
+
+    /// What the results of the formulas in any of the rectangles depend on, each given as a sheet
+    /// and its first and last cell, found in one walk: the same as [`Dependencies::cone`] for each
+    /// of them put together, at the cost of one.
+    #[must_use]
+    pub fn cone_of(&self, workbook: &Workbook, rectangles: &[(usize, CellPos, CellPos)]) -> Cone {
+        let seeds: Vec<graph::Rect> = rectangles
+            .iter()
+            .map(|(sheet, first, last)| {
+                (
+                    *sheet,
+                    (first.row.min(last.row), first.row.max(last.row)),
+                    (first.col.min(last.col), first.col.max(last.col)),
+                )
+            })
+            .collect();
+        self.graph.cone(workbook, &seeds)
     }
 }
 

@@ -12,7 +12,7 @@ one_heavy_job
 # The tree and /tmp are the only directories the guest sees; the memory of the guest is capped below the 4 GiB of
 # the container, and `inherit-env` hands it the C.UTF-8 locale of the image as a host would.
 wasm_runner='wasmtime run -S inherit-env -W max-memory-size=2147483648 --dir /work --dir /tmp'
-wasm_crates=(-p sheetrs-core -p sheetrs-formula -p sheetrs-calc -p sheetrs-io -p sheetrs-csv -p sheetrs-xlsx -p sheetrs-ods -p sheetrs-ops)
+wasm_crates=(-p sheetrs-core -p sheetrs-formula -p sheetrs-calc -p sheetrs-io -p sheetrs-csv -p sheetrs-xlsx -p sheetrs-ods -p sheetrs-ops -p sheetrs-compile -p sheetrs-cli)
 
 exec scripts/run.sh env CARGO_TARGET_WASM32_WASIP1_RUNNER="$wasm_runner" bash -euxc '
   cargo fmt --all --check
