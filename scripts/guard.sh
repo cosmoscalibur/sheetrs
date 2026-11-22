@@ -19,8 +19,8 @@ require_memory() {
   fi
 }
 
-# The number of containers that are running, whoever started them.
-running_containers() { docker ps -q | wc -l; }
+# The number of containers of the project that are running.
+running_containers() { docker ps -q --filter 'name=^sheetrs-' | wc -l; }
 
 # Runs `$@` holding the lock that makes starting a container one step at a time, so that two processes
 # that start a container at the same moment do not make more than MAX_CONTAINERS.

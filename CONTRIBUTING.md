@@ -24,8 +24,8 @@ integer. In `sheetrs-formula`, a number from a formula becomes a whole number wi
 
 One image, `sheetrs-env`, is Ubuntu 24.04 (as the runners of GitHub CI) with the Rust toolchain of CI and LibreOffice 26.8 in the `C.UTF-8`
 locale, so that the machine's configuration reaches neither the build nor the oracle. The host
-needs Docker. `scripts/ci-local.sh` builds the image (`ci/image` names it; the layers are cached) and runs in it, with the
-working tree mounted read-only and build output and caches under `~/.cache/sheetrs-ci`:
+needs Docker. `scripts/ci-local.sh` builds the image (`ci/image` names it; the layers are cached) and runs in it, in the Linux container that the agents share (`scripts/run.sh`, at most three containers at a time, each with 4 GiB and 2 CPUs), with the
+working tree mounted writable and build output and caches under `~/.cache/sheetrs-ci`:
 
 ```bash
 scripts/ci-local.sh
@@ -51,7 +51,7 @@ scripts/ci-vm.sh clean     # deletes the machines and their disks
 
 - `windows` uses Windows Server 2025 (evaluation edition, downloaded by Dockur from Microsoft), the system of `windows-latest`.
   The first run installs Windows, OpenSSH, the MSVC Build Tools and Rust 1.99 (about 30 minutes in the run that was measured,
-  with the download included); later runs start the stored machine and take the time of the build. It uses 8 GB of RAM and 6 cores (`SHEETRS_VM_RAM`,
+  with the download included); later runs start the stored machine and take the time of the build. It uses 3 GB of RAM and 2 cores inside its 4 GiB container (`SHEETRS_VM_RAM`,
   `SHEETRS_VM_CORES`) and a disk of at most 64 GB that grows as it is used: 23 GB after the first complete run.
 - The tree is never shared with the machine. The script sends the files that Git would include (tracked and untracked, not
   ignored) as an archive over SSH to `C:\sheetrs\src`; build output goes to `C:\sheetrs\target`.
@@ -78,15 +78,17 @@ scripts/ci-vm.sh clean     # deletes the machines and their disks
 
 ## Oracle tests
 
-To run them from the machine, with the image built (`scripts/build-image.sh`), each test starts the
-oracle in the image:
+Everything runs in the container: the machine only edits code. The oracle tests run through
+`scripts/run.sh`, which holds a lock so that two oracle runs do not write the same files, and the
+test runner fails with `NotInContainer` outside the container:
 
 ```bash
-cargo test --workspace -- --ignored --test-threads=1
+scripts/run.sh cargo test --workspace -- --ignored --test-threads=1
 ```
 
 `scripts/oracle-run.sh dump_values.py <workbook> <output>` runs the other scripts of
-`crates/sheetrs-testkit/oracle` in the same image. `SHEETRS_ORACLE_IMAGE` names another image.
+`crates/sheetrs-testkit/oracle` in the same container. The files that a command reads or writes outside the
+tree live in `~/.cache/sheetrs-work`, mounted at the same path.
 
 Each reader crate (`sheetrs-xlsx`, `sheetrs-ods`, `sheetrs-csv`) has its own oracle tests in
 `tests/oracle.rs`, so the crate says the format. They run one at a time because each starts a
@@ -103,8 +105,8 @@ scripts/oracle-run.sh observe_iteration.py <cases> <output>                     
 scripts/oracle-run.sh observe_settings.py <cases> <output>                       # what a file says
 scripts/oracle-run.sh observe_locale.py   <tag> <data> <inputs> <output>         # a system locale of the office
 scripts/oracle-run.sh dump_locale.py <output.json> <tag>...                       # what the office knows of a locale
-python3 crates/sheetrs-testkit/oracle/gen_locale_data.py crates/sheetrs-core/data/locales.json crates/sheetrs-core/src/locale_data.rs
-python3 crates/sheetrs-testkit/oracle/gen_collation_data.py crates/sheetrs-formula/src/collation_data.rs
+scripts/run.sh python3 crates/sheetrs-testkit/oracle/gen_locale_data.py crates/sheetrs-core/data/locales.json crates/sheetrs-core/src/locale_data.rs
+scripts/run.sh python3 crates/sheetrs-testkit/oracle/gen_collation_data.py crates/sheetrs-formula/src/collation_data.rs
 ```
 
 `locale_data.rs` and `collation_data.rs` are written by those two generators; a locale is added by dumping

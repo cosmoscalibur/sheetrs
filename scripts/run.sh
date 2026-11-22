@@ -35,6 +35,11 @@ start_container() {
   current=$(docker image inspect --format '{{.Id}}' "$image" 2>/dev/null || true)
   if [ -n "$(docker ps -q --filter "name=^${container}$")" ]; then
     [ "$(docker inspect --format '{{.Image}}' "$container")" = "$current" ] && return 0
+    # The image was built again: the container is replaced only when no agent is running a command in it.
+    if [ "$(docker top "$container" -eo args | grep -vc -e '^COMMAND' -e '^sleep infinity$')" -gt 0 ]; then
+      echo "run.sh: the image changed but $container is busy; it keeps the old one until it is idle (--stop replaces it)." >&2
+      return 0
+    fi
     docker rm -f "$container" >/dev/null
   fi
   docker rm -f "$container" >/dev/null 2>&1 || true
@@ -42,7 +47,7 @@ start_container() {
   require_container_slot "$container"
   mkdir -p "$cache/cargo" "$cache/target-$tree_id" "$work"
   local books_mount=()
-  [ -d "$books" ] && books_mount=(--volume "$books":/books:ro)
+  if [ -d "$books" ]; then books_mount=(--volume "$books":/books:ro); else echo "run.sh: no books directory at $books (SHEETRS_BOOKS), /books is not mounted." >&2; fi
   docker run -d --name "$container" --user "$(id -u):$(id -g)" \
     --memory "$CONTAINER_MEMORY" --memory-swap "$CONTAINER_MEMORY" --cpus "$CONTAINER_CPUS" \
     --env CARGO_BUILD_JOBS="$CONTAINER_CPUS" \

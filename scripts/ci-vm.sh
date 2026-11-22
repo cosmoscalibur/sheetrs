@@ -54,16 +54,17 @@ guard_machine() { # <name>
 # Starts the container (or creates it, with the disk under $home/<name>/storage) and waits until the guest answers on SSH.
 boot_machine() { # <name> <image> <env...>
   local name="$1" image="$2"; shift 2
-  guard_machine "$name"
   local container="sheetrs-vm-$name" state="$home/$name"
   mkdir -p "$state/storage" "$state/oem"
   ensure_key
+  launch_machine() {
+  guard_machine "$name"
   if [ -z "$(docker ps -aq --filter "name=^${container}$")" ]; then
     cp "$key.pub" "$state/oem/authorized_keys"
     cp "$root/scripts/ci-vm/$name-oem-install.bat" "$state/oem/install.bat"
     docker run -d --name "$container" \
       --device /dev/kvm --device /dev/net/tun --cap-add NET_ADMIN \
-      --stop-timeout 120 --memory "$CONTAINER_MEMORY" --cpus "$CONTAINER_CPUS" \
+      --stop-timeout 120 --memory "$CONTAINER_MEMORY" --memory-swap "$CONTAINER_MEMORY" --cpus "$CONTAINER_CPUS" \
       --publish 127.0.0.1:8006:8006 --publish "127.0.0.1:$ssh_port:22" \
       --volume "$state/storage":/storage \
       --volume "$state/oem":/oem:ro \
@@ -71,6 +72,9 @@ boot_machine() { # <name> <image> <env...>
   elif [ -z "$(docker ps -q --filter "name=^${container}$")" ]; then
     docker start "$container" >/dev/null
   fi
+  }
+  # The check of the number of containers and the start are one step under the lock of run.sh.
+  with_start_lock launch_machine "$@"
   echo "ci-vm: waiting for $name (progress: http://127.0.0.1:8006, log: docker logs $container)"
   local waited=0
   until ssh_to "$ssh_port" "$ssh_user" exit 0 2>/dev/null; do
@@ -118,8 +122,8 @@ run_windows() {
 # of the machine over SSH, turns Remote Login on and lets the account use sudo without a password (the provisioning installs the
 # Command Line Tools with it). It is the only step that needs the account password, which only the maintainer types.
 macos_bootstrap_line() {
-  printf "mkdir -p ~/.ssh && chmod 700 ~/.ssh && echo '%s' >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys" "$(cat "$key.pub")"
-  printf ' && echo "$USER ALL=(ALL) NOPASSWD: ALL" | sudo tee /etc/sudoers.d/sheetrs >/dev/null'
+  printf "mkdir -p ~/.ssh && chmod 700 ~/.ssh && (grep -qxF '%s' ~/.ssh/authorized_keys 2>/dev/null || echo '%s' >> ~/.ssh/authorized_keys) && chmod 600 ~/.ssh/authorized_keys" "$(cat "$key.pub")" "$(cat "$key.pub")"
+  printf ' && echo "$USER ALL=(ALL) NOPASSWD: ALL" | sudo tee /etc/sudoers.d/sheetrs >/dev/null && sudo chmod 440 /etc/sudoers.d/sheetrs'
   printf ' && sudo launchctl enable system/com.openssh.sshd && sudo launchctl bootstrap system /System/Library/LaunchDaemons/ssh.plist\n'
 }
 
@@ -127,13 +131,14 @@ macos_bootstrap_line() {
 # the machine already answers on SSH (account `sheetrs`, port 2223) this runs the CI there like in Windows.
 run_macos() {
   local container=sheetrs-vm-macos state="$home/macos" ssh_port=2223 ssh_user=sheetrs
-  guard_machine macos
   mkdir -p "$state/storage"
   ensure_key
+  launch_macos() {
+  guard_machine macos
   if [ -z "$(docker ps -aq --filter "name=^${container}$")" ]; then
     docker run -d --name "$container" \
       --device /dev/kvm --device /dev/net/tun --cap-add NET_ADMIN --stop-timeout 120 \
-      --memory "$CONTAINER_MEMORY" --cpus "$CONTAINER_CPUS" \
+      --memory "$CONTAINER_MEMORY" --memory-swap "$CONTAINER_MEMORY" --cpus "$CONTAINER_CPUS" \
       --publish 127.0.0.1:8007:8006 --publish 127.0.0.1:2223:22 \
       --volume "$state/storage":/storage \
       --env "VERSION=${SHEETRS_VM_MACOS_VERSION:-15}" --env "RAM_SIZE=$ram" --env RAM_MINIMUM=3G --env "CPU_CORES=$cores" --env DISK_SIZE=48G \
@@ -141,6 +146,8 @@ run_macos() {
   elif [ -z "$(docker ps -q --filter "name=^${container}$")" ]; then
     docker start "$container" >/dev/null
   fi
+  }
+  with_start_lock launch_macos
   if ! ssh_to "$ssh_port" "$ssh_user" exit 0 2>/dev/null; then
     macos_bootstrap_line > "$state/bootstrap-line.txt"
     echo "ci-vm: macOS runs at http://127.0.0.1:8007 but does not answer on SSH as $ssh_user@127.0.0.1:$ssh_port." >&2
@@ -173,6 +180,7 @@ show_status() {
 clean_all() {
   local c
   for c in $(docker ps -aq --filter 'name=^sheetrs-vm-'); do docker rm -f "$c" >/dev/null && echo "removed $c"; done
+  [ "$(basename "$home")" = sheetrs-vm ] || die "refusing to delete $home: its name is not sheetrs-vm"
   rm -rf "$home" && echo "deleted $home"
 }
 
