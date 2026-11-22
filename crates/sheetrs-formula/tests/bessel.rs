@@ -20,7 +20,8 @@ const KNOWN_FILE: &str = concat!(
 
 #[test]
 fn bessel_calculate() -> Result<(), Box<dyn StdError>> {
-    // The inputs where the last places differ from the oracle (its series and recurrences round differently): M4.
+    // The inputs where the last places differ from the oracle (its series and recurrences round
+    // differently): M2.
     let known_file = fs::read_to_string(KNOWN_FILE)?;
     let known: Vec<&str> = known_file.lines().collect();
     let found = common::differences(INPUTS, TABLE, &known, &[], &[], &[])?;

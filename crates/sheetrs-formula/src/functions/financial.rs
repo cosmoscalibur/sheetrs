@@ -526,16 +526,24 @@ fn fixed_declining_balance(args: &mut Args<'_, '_>) -> Operand {
     finite(paid)
 }
 
+/// The net present value of `flows` at `rate` and its derivative with respect to the rate, each
+/// added in the order of the flows as the oracle adds the numbers of a sum.
 fn net_value(rate: f64, flows: &[f64]) -> (f64, f64) {
-    let mut value = 0.0;
-    let mut slope = 0.0;
+    let mut value = Sum::default();
+    let mut slope = Sum::default();
     for (index, flow) in flows.iter().enumerate() {
         let exponent = count_as_float(index);
-        value += flow / fmath::powf(1.0 + rate, exponent);
-        slope -= exponent * flow / fmath::powf(1.0 + rate, exponent + 1.0);
+        value.push(flow / fmath::powf(1.0 + rate, exponent));
+        slope.push(-exponent * flow / fmath::powf(1.0 + rate, exponent + 1.0));
     }
-    (value, slope)
+    (value.result(), slope.result())
 }
+
+/// The step of the iteration of `IRR` below which its last iterate is the answer.
+const IRR_STEP: f64 = 1e-7;
+
+/// The iterations of `IRR` before it is `Err:523`.
+const IRR_ITERATIONS: u32 = 20;
 
 fn internal_rate(args: &mut Args<'_, '_>) -> Operand {
     let flows = match flows_of(args, 0) {
@@ -554,13 +562,13 @@ fn internal_rate(args: &mut Args<'_, '_>) -> Operand {
         return error(ErrorKind::Other("Err:523".into()));
     }
     let mut rate = guess;
-    for _ in 0..50 {
+    for _ in 0..IRR_ITERATIONS {
         let (value, slope) = net_value(rate, &flows);
         let next = rate - value / slope;
         if !next.is_finite() {
             break;
         }
-        if (next - rate).abs() < 1e-12 {
+        if (next - rate).abs() < IRR_STEP {
             return finite(next);
         }
         rate = next;

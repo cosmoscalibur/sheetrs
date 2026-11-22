@@ -45,7 +45,13 @@ fn bessel(args: &mut Args<'_, '_>, kind: Kind) -> Operand {
     let value = match kind {
         Kind::ModifiedFirst => modified_first(x, n),
         Kind::First => first(x, n),
-        Kind::ModifiedSecond if x > 0.0 => modified_second(x, n),
+        Kind::ModifiedSecond if x > 0.0 => {
+            let value = modified_second(x, n);
+            if !value.is_finite() {
+                return error(invalid());
+            }
+            value
+        }
         Kind::Second if x > 0.0 => second(x, n),
         Kind::ModifiedSecond | Kind::Second => return error(invalid()),
     };
@@ -171,9 +177,10 @@ fn modified_second(x: f64, n: usize) -> f64 {
                         + y * (0.150_426_8e-1
                             + y * (-0.780_353e-2 + y * (0.325_614e-2 + y * (-0.682_45e-3)))))))
     };
+    let step = 2.0 / x;
     let (mut below, mut here) = (k0, k1);
     for k in 1..n {
-        let next = below + 2.0 * count(k) / x * here;
+        let next = below + count(k) * step * here;
         below = here;
         here = next;
     }

@@ -1,22 +1,36 @@
 //! The numeric tolerance against the oracle: a number is the observed one to the bit, except
 //! in the result of a function that `docs/numeric-exceptions.md` approves, where it may be as many
 //! units of the last place away as that function's row of `numeric_tolerances.tsv` says, and in an
-//! input with an open defect, where it may be as many as the cap of that input.
+//! input with a recorded exception or an open defect, where it may be as many as the cap of that
+//! input.
 
 use std::sync::OnceLock;
 
 use sheetrs_formula::ast::{Binary, Expr, Function, Kind};
 use sheetrs_formula::{Context, Dialect, parse};
 
-/// One exception: a function, the most units of the last place its result may differ, and the
-/// input that shows that difference. A row that is `open` is a defect that nobody approved, a cap on
-/// that input alone; the others are approved for every call of the function.
+/// The most units of the last place that a recorded exception may have.
+pub const EXCEPTION_LIMIT: u64 = 25;
+
+/// What a row of the table says about its difference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    /// Approved for every call of the function.
+    Approved,
+    /// Approved for one input, up to [`EXCEPTION_LIMIT`] units: a cap on that input alone.
+    Exception,
+    /// A defect that nobody approved, a cap on one input alone.
+    Open,
+}
+
+/// One row: a function, the most units of the last place its result may differ, and the input that
+/// shows that difference.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
     pub function: String,
     pub ulps: u64,
     pub case: String,
-    pub open: bool,
+    pub kind: Standing,
 }
 
 const TABLE: &str = include_str!("../data/numeric_tolerances.tsv");
@@ -25,7 +39,7 @@ const TABLE: &str = include_str!("../data/numeric_tolerances.tsv");
 ///
 /// # Panics
 ///
-/// When a row of the file is not `function`, `ulps` and `case` separated by tabs.
+/// When a row of the file is not `function`, `ulps`, `case` and an optional kind separated by tabs.
 #[must_use]
 pub fn rows() -> &'static [Row] {
     static ROWS: OnceLock<Vec<Row>> = OnceLock::new();
@@ -44,7 +58,12 @@ pub fn rows() -> &'static [Row] {
                     function: function.to_owned(),
                     ulps: ulps.parse().expect("numeric_tolerances.tsv: ulps"),
                     case: case.to_owned(),
-                    open: fields.next() == Some("open"),
+                    kind: match fields.next() {
+                        None | Some("") => Standing::Approved,
+                        Some("exception") => Standing::Exception,
+                        Some("open") => Standing::Open,
+                        Some(other) => panic!("numeric_tolerances.tsv: {other:?} is not a kind"),
+                    },
                 }
             })
             .collect()
@@ -79,7 +98,10 @@ fn parsed_name(function: &str) -> &str {
 fn approved(function: &str) -> Option<u64> {
     rows()
         .iter()
-        .filter(|row| !row.open && parsed_name(&row.function).eq_ignore_ascii_case(function))
+        .filter(|row| {
+            row.kind == Standing::Approved
+                && parsed_name(&row.function).eq_ignore_ascii_case(function)
+        })
         .map(|row| row.ulps)
         .max()
 }
@@ -140,13 +162,16 @@ fn tolerance_of(expression: &Expr) -> u64 {
     }
 }
 
-/// The units of the last place that the result of `input` may differ: the cap of an open defect
-/// when the table has one for the input, else the tolerance of the approved function that the
-/// formula is (read with the parser of the engine, so text that only looks like a call or an
-/// operator does not count), and 0 for every other formula.
+/// The units of the last place that the result of `input` may differ: the cap of an exception or
+/// an open defect when the table has one for the input, else the tolerance of the approved function
+/// that the formula is (read with the parser of the engine, so text that only looks like a call or
+/// an operator does not count), and 0 for every other formula.
 #[must_use]
 pub fn allowed(input: &str) -> u64 {
-    if let Some(row) = rows().iter().find(|row| row.open && row.case == input) {
+    if let Some(row) = rows()
+        .iter()
+        .find(|row| row.kind != Standing::Approved && row.case == input)
+    {
         return row.ulps;
     }
     parse(input, Dialect::Ooxml, Context { names: &[] })

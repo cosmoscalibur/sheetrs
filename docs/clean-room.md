@@ -33,8 +33,9 @@ as the crates are.
 
 A number is compared with the oracle's to the bit. The only exceptions are the functions of
 `crates/sheetrs-testkit/data/numeric_tolerances.tsv`, which may differ by the units of the last place
-that each row says; each is recorded in [numeric-exceptions.md](numeric-exceptions.md) with its case,
-observed difference and cause, and needs maintainer approval.
+that each row says (up to 25 for an exception recorded for one input); each is recorded in
+[numeric-exceptions.md](numeric-exceptions.md) with its case, observed difference and cause, and needs maintainer
+approval.
 
 ## Oracle configuration
 

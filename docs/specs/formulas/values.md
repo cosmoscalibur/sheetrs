@@ -260,6 +260,7 @@ only). The expression of a name is compiled each time the name is read.
 | Behaviour | Test |
 | --- | --- |
 | `PMT`, `FV`, `NPER`, `ISPMT`, `SLN`, `SYD`, `NPV`, `EFFECT`, `NOMINAL`, `PDURATION`, `RRI`, `FVSCHEDULE`, `DOLLARDE` and `DOLLARFR` give the value of the oracle, except the inputs listed as open defects; `PMT` uses the logarithm and exponential of `1+rate`, which gives its value for payments at the end of the period. | `financial_functions_calculate` in `sheetrs-formula` |
+| `IRR` iterates Newton's method on the net present value, adding the terms `flow / (1 + rate)^i` and the derivative with the compensated sum of the oracle, and answers the iterate whose step is under `IRR_STEP`; after `IRR_ITERATIONS` iterations without that, or with no positive or no negative flow, it is `Err:523`. | `financial_functions_calculate` in `sheetrs-formula` |
 
 ## Distributions
 
@@ -308,7 +309,7 @@ only). The expression of a name is compiled each time the name is read.
 
 | Behaviour | Test |
 | --- | --- |
-| `BESSELI` is the series, `BESSELJ` the series below 1 and the backward recurrence above, `BESSELK` the polynomial approximations of orders 0 and 1 with the upward recurrence (as the oracle's values, exact only to seven digits, show) and `BESSELY` the series below 25 and the asymptotic expansion above; the order is cut towards zero, `Err:502` for a negative order or, for `BESSELK` and `BESSELY`, an argument that is not positive. | `bessel_calculate` in `sheetrs-formula` |
+| `BESSELI` is the series, `BESSELJ` the series below 1 and the backward recurrence above, `BESSELK` the polynomial approximations of orders 0 and 1 with the upward recurrence `K(n+1) = K(n-1) + n * (2/x) * K(n)` (as the oracle's values, exact only to seven digits, show) and `BESSELY` the series below 25 and the asymptotic expansion above; the order is cut towards zero, `Err:502` for a negative order, for `BESSELK` and `BESSELY` an argument that is not positive, and for `BESSELK` a result that is not finite. | `bessel_calculate` in `sheetrs-formula` |
 | `CONVERT` takes the units of `units.tsv` (and the prefixes of the metric system for those that take them, to the power of the dimension for area and volume, and the binary prefixes for `bit` and `byte`), multiplies the number by the factor of the unit it goes to and divides by the one it comes from, and goes through kelvin for the temperatures; a unit that is unknown, or of another kind, is `Err:502`; `CONVERT_OOO` is `#N/A` for every call, as the oracle answers. | `convert_calculate` in `sheetrs-formula` |
 
 ## Fourier transform

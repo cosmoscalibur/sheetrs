@@ -2,7 +2,7 @@
 
 use std::fs;
 
-use sheetrs_testkit::tolerance::{self, rows};
+use sheetrs_testkit::tolerance::{self, EXCEPTION_LIMIT, Standing, rows};
 
 #[test]
 fn tolerance_cases_exist_in_tables() -> Result<(), Box<dyn std::error::Error>> {
@@ -30,14 +30,21 @@ fn tolerance_cases_exist_in_tables() -> Result<(), Box<dyn std::error::Error>> {
             row.function
         );
         assert!(
-            tolerance::allowed(&row.case) == row.ulps || !row.open,
+            tolerance::allowed(&row.case) == row.ulps || row.kind == Standing::Approved,
             "{}: the cap of the case is not the one of its row",
             row.function
         );
         assert!(
-            row.open || tolerance::allowed(&row.case) >= row.ulps,
+            row.kind != Standing::Approved || tolerance::allowed(&row.case) >= row.ulps,
             "{}: the case does not call the function",
             row.function
+        );
+        assert!(
+            row.kind != Standing::Exception || (2..=EXCEPTION_LIMIT).contains(&row.ulps),
+            "{}: an exception is between 2 and {EXCEPTION_LIMIT} units, and the case {:?} has {}",
+            row.function,
+            row.case,
+            row.ulps
         );
     }
     Ok(())
@@ -68,4 +75,60 @@ fn tolerance_applies_to_root_call_only() {
         tolerance::allowed("INDEX(GROWTH({2,4,6},{1,2,3}),EXP(1),3)"),
         0
     );
+}
+
+/// The rows of one table of `docs/numeric-exceptions.md` as (function, case, units), for the
+/// section that starts with `heading`; the units are in column `units_at` of the table.
+fn documented(document: &str, heading: &str, units_at: usize) -> Vec<(String, String, u64)> {
+    let mut in_section = false;
+    let mut rows = Vec::new();
+    for line in document.lines() {
+        if let Some(title) = line.strip_prefix("## ") {
+            in_section = title == heading;
+        } else if in_section && line.starts_with("| `") {
+            let cells: Vec<&str> = line.trim_matches('|').split(" | ").map(str::trim).collect();
+            let cell = |at: usize| {
+                cells.get(at).copied().unwrap_or_else(|| {
+                    panic!("{heading:?}: the row {line:?} has no column {at}");
+                })
+            };
+            let ulps = cell(units_at).parse().unwrap_or_else(|_| {
+                panic!("{heading:?}: the units of the row {line:?} are not a number");
+            });
+            rows.push((
+                cell(0).trim_matches('`').to_owned(),
+                cell(1).trim_matches('`').to_owned(),
+                ulps,
+            ));
+        }
+    }
+    rows
+}
+
+#[test]
+fn tolerance_rows_are_documented() -> Result<(), Box<dyn std::error::Error>> {
+    let document = fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../docs/numeric-exceptions.md"
+    ))?;
+    // The column of the tolerance that the row says: the last one of the approved table.
+    for (heading, standing, units_at) in [
+        ("Approved tolerances", Standing::Approved, 5),
+        ("Approved exceptions", Standing::Exception, 2),
+        ("Open defects", Standing::Open, 2),
+    ] {
+        let mut expected: Vec<(String, String, u64)> = rows()
+            .iter()
+            .filter(|row| row.kind == standing)
+            .map(|row| (row.function.clone(), row.case.clone(), row.ulps))
+            .collect();
+        let mut found = documented(&document, heading, units_at);
+        expected.sort();
+        found.sort();
+        assert_eq!(
+            found, expected,
+            "the table {heading:?} of docs/numeric-exceptions.md is not the rows of numeric_tolerances.tsv"
+        );
+    }
+    Ok(())
 }
