@@ -100,7 +100,7 @@ scripts/ci-vm.sh clean     # deletes the machines and their disks
   the SSH key of the machine, turns Remote Login on and lets the account use `sudo` without a password so that the Command
   Line Tools can be installed). From then on `scripts/ci-vm.sh macos` provisions (`scripts/ci-vm/macos-provision.sh`: Command
   Line Tools from the Apple update catalog, Rust 1.99 with clippy and rustfmt, checksum of `rustup-init` verified) and runs the
-  three steps of the job (`scripts/ci-vm/macos-ci.sh`) in `~/sheetrs`. That part has not run yet.
+  three steps of the job (`scripts/ci-vm/macos-ci.sh`) in `~/sheetrs`.
 - The oracle tests do not run there, since LibreOffice is only in the Linux image.
 
 ## Compiled workbooks
