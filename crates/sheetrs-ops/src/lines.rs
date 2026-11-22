@@ -93,6 +93,37 @@ fn is_dirtied(
     dirty
 }
 
+/// The text of a formula to be searched for names in lowercase, which is lowercased only when it
+/// holds characters beyond ASCII: ASCII text is compared as it is, without case.
+struct Lowered<'a> {
+    text: &'a str,
+    lowered: Option<String>,
+}
+
+impl<'a> Lowered<'a> {
+    fn new(text: &'a str) -> Self {
+        Self {
+            text,
+            lowered: (!text.is_ascii()).then(|| text.to_lowercase()),
+        }
+    }
+
+    /// Whether the lowercase text holds `needle`, which is lowercase.
+    fn contains(&self, needle: &str) -> bool {
+        if let Some(lowered) = &self.lowered {
+            return lowered.contains(needle);
+        }
+        // ASCII text lowercases to ASCII, so a needle beyond ASCII is not in it.
+        needle.is_ascii()
+            && (needle.is_empty()
+                || self
+                    .text
+                    .as_bytes()
+                    .windows(needle.len())
+                    .any(|window| window.eq_ignore_ascii_case(needle.as_bytes())))
+    }
+}
+
 /// What a change of lines asks of the formulas: the ones to give their text again, in the order to
 /// apply them, and the sheets whose shared formulas are all written out.
 struct Collected {
@@ -127,18 +158,16 @@ fn collect(
             let Some(formula) = cell.formula else {
                 continue;
             };
-            let Some((text, shared)) = reader.text(&view, pos, formula) else {
+            let Some((text, shared)) = reader.text_in(&view, pos, formula) else {
                 unreadable |= matches!(formula, FormulaRef::Shared { .. });
                 continue;
             };
             // A range of sheets may take in the target without naming it, so any range is read
             // for an insertion.
-            let lowered = text.to_lowercase();
+            let lowered = Lowered::new(&text);
             let names_target = lowered.contains(&mention);
             // A name that stands for other cells gives another result to the formulas that use it.
-            let uses_moved_name = moved_names
-                .iter()
-                .any(|name| lowered.contains(name.as_str()));
+            let uses_moved_name = moved_names.iter().any(|name| lowered.contains(name));
             let mentions = index == target
                 || names_target
                 || uses_moved_name
@@ -158,7 +187,7 @@ fn collect(
                         sheet: index,
                         pos,
                         text: if after == expression {
-                            text
+                            text.into_owned()
                         } else {
                             text_of(dialect, &after)
                         },
@@ -172,7 +201,7 @@ fn collect(
                 members.push(Rewrite {
                     sheet: index,
                     pos,
-                    text,
+                    text: text.into_owned(),
                     stale: cell.stale,
                     dirty: false,
                 });

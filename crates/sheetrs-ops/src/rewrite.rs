@@ -44,7 +44,7 @@ pub(crate) fn rewrite_formulas(
             let Some(formula) = cell.formula else {
                 continue;
             };
-            let Some((text, shared)) = reader.text(&view, pos, formula) else {
+            let Some((text, shared)) = reader.text_in(&view, pos, formula) else {
                 unreadable |= matches!(formula, FormulaRef::Shared { .. });
                 continue;
             };
@@ -63,7 +63,7 @@ pub(crate) fn rewrite_formulas(
                 None if shared => members.push(Pending {
                     sheet: index,
                     pos,
-                    text,
+                    text: text.into_owned(),
                     stale: cell.stale,
                 }),
                 None => {}

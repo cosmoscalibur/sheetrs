@@ -79,7 +79,7 @@ impl Selection {
             }
         }
         for one in prepared {
-            values::run(workbook, one)?;
+            values::run(workbook, one, &mut sheetrs_calc::Session::new())?;
         }
         Ok(())
     }

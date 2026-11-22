@@ -1,4 +1,5 @@
 use std::error::Error as StdError;
+use std::fmt::Write as _;
 use std::io::Cursor;
 
 use sheetrs_xlsx::{read, read_parallel};
@@ -99,5 +100,27 @@ fn array_formula_across_blocks_sequential() -> Result<(), Box<dyn StdError>> {
         sequential.sheets().next().map_or(0, |sheet| sheet.len()),
         80_000 * 4 - 3
     );
+    Ok(())
+}
+
+#[test]
+fn unaddressed_rows_sequential() -> Result<(), Box<dyn StdError>> {
+    let mut rows = String::new();
+    for n in 1..=40_000 {
+        write!(
+            rows,
+            r#"<row><c t="inlineStr"><is><t>t{n}</t></is></c><c><v>{n}</v></c></row>"#
+        )?;
+    }
+    let package = single_sheet_package_with(&rows, None, "")?.into_inner();
+    let sequential = read(Cursor::new(package.clone()))?;
+    assert_eq!(
+        sequential.sheets().next().map_or(0, |sheet| sheet.len()),
+        80_000
+    );
+    for workers in [2, 8] {
+        let parallel = read_parallel(Cursor::new(package.clone()), workers)?;
+        assert!(same_cells(&sequential, &parallel), "{workers} workers");
+    }
     Ok(())
 }

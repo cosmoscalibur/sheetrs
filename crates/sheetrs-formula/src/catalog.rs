@@ -65,13 +65,28 @@ fn tables() -> &'static Tables {
 /// The name in `LibreOffice` of the function that XLSX calls `name`, if there is one.
 #[must_use]
 pub fn from_xlsx(name: &str) -> Option<&'static str> {
-    tables().from_xlsx.get(&name.to_ascii_uppercase()).copied()
+    upper(name, |upper| tables().from_xlsx.get(upper).copied())
 }
 
 /// The name in `LibreOffice` of the function that ODS calls `name`, if there is one.
 #[must_use]
 pub fn from_ods(name: &str) -> Option<&'static str> {
-    tables().from_ods.get(&name.to_ascii_uppercase()).copied()
+    upper(name, |upper| tables().from_ods.get(upper).copied())
+}
+
+/// Gives `look` the name in upper case, which is built on the stack when it is short.
+fn upper<T>(name: &str, look: impl FnOnce(&str) -> Option<T>) -> Option<T> {
+    const SHORT: usize = 48;
+    let bytes = name.as_bytes();
+    if bytes.len() <= SHORT {
+        let mut buffer = [0_u8; SHORT];
+        let upper = &mut buffer[..bytes.len()];
+        upper.copy_from_slice(bytes);
+        upper.make_ascii_uppercase();
+        // Making ASCII letters upper case leaves valid UTF-8 as it was.
+        return look(std::str::from_utf8(upper).ok()?);
+    }
+    look(&name.to_ascii_uppercase())
 }
 
 /// How XLSX writes the function that `LibreOffice` calls `internal`.

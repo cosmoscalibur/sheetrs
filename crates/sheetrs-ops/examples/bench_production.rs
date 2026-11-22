@@ -6,7 +6,8 @@
 //! which is reset before the phase through `/proc/self/clear_refs`, so it is the peak reached by
 //! that phase alone (it includes what earlier phases left in memory). `FIXED_NOW=<serial>` freezes the clock and `PLAN_JSON=<path>` writes
 //! the plan as lines of JSON for `production_uno.py`. `DETAIL=1` runs the operations one at a time
-//! and prints how long the calculations and each kind of operation take.
+//! and prints how long the calculations and each kind of operation take. `WORKERS=<n>` sets the
+//! threads that read the large sheets (the number the machine gives, by default).
 
 use std::fs::File;
 use std::time::{Duration, Instant};
@@ -69,7 +70,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (mut total, mut peak) = (0, 0);
 
     let started = start_phase();
-    let mut workbook = sheetrs_xlsx::read(File::open(input)?)?;
+    // The large sheets are read on as many threads as the machine gives, or `WORKERS=<n>`.
+    let workers = match std::env::var("WORKERS") {
+        Ok(workers) => workers.parse()?,
+        Err(_) => std::thread::available_parallelism().map_or(1, std::num::NonZero::get),
+    };
+    let mut workbook = sheetrs_xlsx::read_parallel(File::open(input)?, workers)?;
     end_phase("read", started, &mut total, &mut peak);
 
     let started = start_phase();

@@ -1251,3 +1251,97 @@ fn moved_name_marks_readers_stale() -> TestResult {
     assert_eq!(stale, Some(true));
     Ok(())
 }
+
+/// What running `operations` one by one leaves, each applied alone and each calculation reading
+/// every formula again, as `execute` does without keeping what the formulas read.
+fn stepwise(base: &Workbook, operations: &[Operation]) -> Option<(u64, Selection, usize)> {
+    use sheetrs_calc::{Options, recalculate};
+    let mut workbook = base.clone();
+    let (mut selection, clipboard) = (Selection::new(), Clipboard::new());
+    let options = Options {
+        now: NOW,
+        all: false,
+    };
+    let (mut calculated, mut circular) = (false, 0);
+    for operation in operations {
+        if matches!(
+            operation,
+            Operation::ToValues { .. }
+                | Operation::ToValuesSelected
+                | Operation::Find { .. }
+                | Operation::FindReplace { .. }
+        ) && !calculated
+        {
+            circular += recalculate(&mut workbook, options).ok()?.circular;
+            calculated = true;
+        }
+        sheetrs_ops::apply_in(&mut workbook, operation, &mut selection, &clipboard).ok()?;
+        // What changes the cells the formulas read, or marks them stale, makes the next conversion
+        // calculate again, and so does a conversion.
+        if matches!(
+            operation,
+            Operation::DeleteRows { .. }
+                | Operation::DeleteColumns { .. }
+                | Operation::DeleteRowRuns { .. }
+                | Operation::DeleteColumnRuns { .. }
+                | Operation::AddRows { .. }
+                | Operation::AddColumns { .. }
+                | Operation::Clear { .. }
+                | Operation::ClearSelected
+                | Operation::FindReplace { .. }
+                | Operation::Cut { .. }
+                | Operation::Paste { .. }
+                | Operation::PasteSpecial { .. }
+                | Operation::HideRows { .. }
+                | Operation::ShowRows { .. }
+                | Operation::DeleteName { .. }
+                | Operation::AddName { .. }
+                | Operation::RenameName { .. }
+                | Operation::AddSheet { .. }
+                | Operation::DuplicateSheet { .. }
+                | Operation::MoveSheet { .. }
+                | Operation::DeleteSheet { .. }
+                | Operation::ToValues { .. }
+                | Operation::ToValuesSelected
+        ) {
+            calculated = false;
+        }
+        if matches!(
+            operation,
+            Operation::Calculate { .. } | Operation::CalculateAll { .. }
+        ) {
+            calculated = true;
+        }
+    }
+    circular += recalculate(&mut workbook, options).ok()?.circular;
+    Some((workbook.fingerprint(), selection, circular))
+}
+
+fn matches_stepwise(seeds: std::ops::Range<u64>, length: u32) -> TestResult {
+    for seed in seeds {
+        let base = workbook(seed)?;
+        let operations = plan_of(seed, length);
+        let kept = outcome(&base, &operations, false);
+        let alone = stepwise(&base, &operations);
+        match (kept, alone) {
+            (Some((left, selected, order)), Some((right, chosen, circular))) => {
+                // Where a formula reads itself, what it holds depends on how often it was calculated.
+                if order.circular == 0 && circular == 0 {
+                    assert!(
+                        left == right && selected == chosen,
+                        "seed {seed}\n{operations:#?}"
+                    );
+                }
+            }
+            (None, None) => {}
+            _ => return Err(format!("seed {seed} fails in one of them\n{operations:#?}").into()),
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn kept_reads_match_stepwise() -> TestResult {
+    matches_stepwise(0..seeds(300), 4)?;
+    matches_stepwise(1000..1000 + seeds(200), 12)
+}

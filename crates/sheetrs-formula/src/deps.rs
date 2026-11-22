@@ -32,6 +32,10 @@ pub fn precedents(
 pub struct Reads {
     /// The rectangles of cells that the formula reads, as [`precedents`] lists them.
     pub areas: Vec<Resolved>,
+    /// The rectangles that the formula names in a call that looks at where a reference is (`ROW`,
+    /// `COLUMN`, `ROWS`, `COLUMNS`, `ISFORMULA`, `FORMULA`) and not at its cells, so that they are
+    /// not in `areas`. A name it uses is not looked into.
+    pub places: Vec<Resolved>,
     /// Whether it calls a function that is calculated again on every load, directly or through
     /// the names it reads.
     pub volatile: bool,
@@ -54,6 +58,7 @@ pub struct Reads {
 #[must_use]
 pub fn reads(expression: &Expr, sheets: &[&str], current: usize, names: &[Defined]) -> Reads {
     let mut found = Vec::new();
+    let mut places = Vec::new();
     let mut walk = Walk {
         sheets,
         current,
@@ -63,11 +68,13 @@ pub fn reads(expression: &Expr, sheets: &[&str], current: usize, names: &[Define
         volatile: false,
         left_out: LeftOut::default(),
         found: &mut found,
+        places: &mut places,
     };
     walk.expression(expression);
     let (volatile, left_out) = (walk.volatile, walk.left_out);
     Reads {
         areas: found,
+        places,
         volatile,
         hand_hidden: left_out.hand_hidden,
         filtered: left_out.filtered,
@@ -183,6 +190,8 @@ struct Walk<'a> {
     /// The rows that the calls found leave out.
     left_out: LeftOut,
     found: &'a mut Vec<Resolved>,
+    /// The rectangles named where only their place is looked at, outside the names.
+    places: &'a mut Vec<Resolved>,
 }
 
 impl Walk<'_> {
@@ -220,7 +229,14 @@ impl Walk<'_> {
                         waiting = Some(text.clone());
                         continue;
                     }
-                    if !(by_position && matches!(argument.value.kind, Kind::Reference(_))) {
+                    if let (true, Kind::Reference(reference)) = (by_position, &argument.value.kind)
+                    {
+                        if self.expanding.is_empty()
+                            && let Some(area) = resolve(reference, self.sheets, self.current)
+                        {
+                            self.places.push(area);
+                        }
+                    } else {
                         self.expression(&argument.value);
                     }
                     if let Some(name) = waiting.take() {

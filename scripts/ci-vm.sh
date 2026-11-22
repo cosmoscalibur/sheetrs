@@ -60,6 +60,12 @@ boot_machine() { # <name> <image> <env...>
   ensure_key
   launch_machine() {
   guard_machine "$name"
+  # A machine made before the limits existed keeps its memory and CPUs when it is only started: it is
+  # replaced (the disk stays in $state) so that the cap of the container holds.
+  if [ -n "$(docker ps -aq --filter "name=^${container}$")" ] \
+    && [ "$(docker inspect --format '{{.HostConfig.Memory}}' "$container")" != "$(numfmt --from=iec "${CONTAINER_MEMORY%g}G")" ]; then
+    docker rm -f "$container" >/dev/null
+  fi
   if [ -z "$(docker ps -aq --filter "name=^${container}$")" ]; then
     cp "$key.pub" "$state/oem/authorized_keys"
     cp "$root/scripts/ci-vm/$name-oem-install.bat" "$state/oem/install.bat"
@@ -136,6 +142,12 @@ run_macos() {
   ensure_key
   launch_macos() {
   guard_machine macos
+  # A machine made before the limits existed keeps its memory and CPUs when it is only started: it is
+  # replaced (the disk stays in $state) so that the cap of the container holds.
+  if [ -n "$(docker ps -aq --filter "name=^${container}$")" ] \
+    && [ "$(docker inspect --format '{{.HostConfig.Memory}}' "$container")" != "$(numfmt --from=iec "${CONTAINER_MEMORY%g}G")" ]; then
+    docker rm -f "$container" >/dev/null
+  fi
   if [ -z "$(docker ps -aq --filter "name=^${container}$")" ]; then
     docker run -d --name "$container" \
       --device /dev/kvm --device /dev/net/tun --cap-add NET_ADMIN --stop-timeout 120 \

@@ -1,5 +1,6 @@
 //! Replacing formulas by the values they cache.
 
+use sheetrs_calc::Session;
 use sheetrs_core::{CellPos, Value, ValueRef, Workbook};
 
 use crate::texts::unshare;
@@ -61,7 +62,11 @@ pub(crate) fn prepare(
 
 /// Replaces the formulas that `prepared` found by their values, and flags stale the formulas that
 /// read them.
-pub(crate) fn run(workbook: &mut Workbook, prepared: Prepared) -> Result<(), Error> {
+pub(crate) fn run(
+    workbook: &mut Workbook,
+    prepared: Prepared,
+    session: &mut Session,
+) -> Result<(), Error> {
     let Prepared {
         index,
         first,
@@ -80,7 +85,7 @@ pub(crate) fn run(workbook: &mut Workbook, prepared: Prepared) -> Result<(), Err
     let readers = if cleared.is_empty() {
         Vec::new()
     } else {
-        sheetrs_calc::formulas_that_read(workbook, index, first, last)
+        session.formulas_that_read(workbook, index, first, last)
     };
     for pos in &cleared {
         workbook.clear_formula(index, *pos)?;
@@ -108,6 +113,17 @@ pub(crate) fn to_values(
     first: CellPos,
     last: CellPos,
 ) -> Result<(), Error> {
+    to_values_in(workbook, sheet, first, last, &mut Session::new())
+}
+
+/// Like [`to_values`], reading the dependencies of the formulas through `session`.
+pub(crate) fn to_values_in(
+    workbook: &mut Workbook,
+    sheet: &str,
+    first: CellPos,
+    last: CellPos,
+    session: &mut Session,
+) -> Result<(), Error> {
     let prepared = prepare(workbook, sheet, first, last)?;
-    run(workbook, prepared)
+    run(workbook, prepared, session)
 }

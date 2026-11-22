@@ -1,10 +1,10 @@
 //! Running a plan: the formulas are calculated before they are replaced by their values, and
 //! after the operations that change what they read.
 
-use sheetrs_calc::{Clock, Options, recalculate};
+use sheetrs_calc::{Clock, Options, Session};
 use sheetrs_core::Workbook;
 
-use crate::{Clipboard, Error, Operation, Selection, apply_in};
+use crate::{Clipboard, Error, Operation, Selection, apply_in, rows, values};
 
 /// Applies `operations` in order to `workbook`, calculating the formulas that need it before the
 /// first replacement by values and at the end; `now` is the moment that `TODAY` and `NOW` give,
@@ -120,6 +120,35 @@ fn rewrites(operation: &Operation) -> bool {
     )
 }
 
+/// Applies `operation` as [`apply_in`] does, with what the formulas read kept in `session`: the
+/// operations that leave the formulas as they are use it, and any other drops it.
+fn apply_with(
+    workbook: &mut Workbook,
+    operation: &Operation,
+    selection: &mut Selection,
+    clipboard: &Clipboard,
+    session: &mut Session,
+) -> Result<(), Error> {
+    match operation {
+        Operation::ToValues { sheet, first, last } => {
+            values::to_values_in(workbook, sheet, *first, *last, session)
+        }
+        Operation::HideRows { sheet, runs } => rows::hide_rows_in(workbook, sheet, runs, session),
+        Operation::ShowRows { sheet, runs } => rows::show_rows_in(workbook, sheet, runs, session),
+        Operation::HideColumns { .. }
+        | Operation::ShowColumns { .. }
+        | Operation::Select { .. }
+        | Operation::Find { .. }
+        | Operation::Calculate { .. }
+        | Operation::CalculateAll { .. }
+        | Operation::ToValuesSelected => apply_in(workbook, operation, selection, clipboard),
+        _ => {
+            session.invalidate();
+            apply_in(workbook, operation, selection, clipboard)
+        }
+    }
+}
+
 /// Runs `operations` as [`execute_with`] does, with the selection `selection` and the counts
 /// `stats` that the caller keeps, so that two plans can be compared by what they leave.
 ///
@@ -136,13 +165,17 @@ pub(crate) fn run(
 ) -> Result<(), Error> {
     let options = Options { now, all: false };
     let mut calculated = false;
-    let calculate = |workbook: &mut Workbook, options: Options, stats: &mut Stats| {
-        let report = recalculate(workbook, options)?;
-        stats.calculations += 1;
-        stats.calculated += report.calculated;
-        stats.circular += report.circular;
-        Ok::<(), Error>(())
-    };
+    // What the formulas read is kept from one operation to the next while the operations leave the
+    // formulas as they are; the first that writes them again makes it be read again.
+    let mut session = Session::new();
+    let calculate =
+        |workbook: &mut Workbook, options: Options, stats: &mut Stats, session: &mut Session| {
+            let report = session.recalculate(workbook, options)?;
+            stats.calculations += 1;
+            stats.calculated += report.calculated;
+            stats.circular += report.circular;
+            Ok::<(), Error>(())
+        };
     for (index, operation) in operations.iter().enumerate() {
         if matches!(
             operation,
@@ -152,10 +185,10 @@ pub(crate) fn run(
                 | Operation::FindReplace { .. }
         ) && !calculated
         {
-            calculate(workbook, options, stats)?;
+            calculate(workbook, options, stats, &mut session)?;
             calculated = true;
         }
-        apply_in(workbook, operation, selection, clipboard)
+        apply_with(workbook, operation, selection, clipboard, &mut session)
             .map_err(|cause| Error::Operation(index, Box::new(cause)))?;
         stats.operations += 1;
         stats.rewrites += usize::from(rewrites(operation));
@@ -177,5 +210,5 @@ pub(crate) fn run(
             calculated = true;
         }
     }
-    calculate(workbook, options, stats)
+    calculate(workbook, options, stats, &mut session)
 }

@@ -4,6 +4,9 @@
 #   scripts/bench-production.sh measure <round> [seed] [count]   the two books of dump and `count` (default 7) books of
 #                                                                 "motor usuario" picked with `seed` (default 7)
 #   scripts/bench-production.sh compare <round>                  dumps the two outputs of each book and compares them
+#   scripts/bench-production.sh sheetrs <round> [seed] [count]   sheetrs alone, once per book, with the same books
+#   scripts/bench-production.sh summary <round>                  least time and greatest peak of each book
+#   scripts/bench-production.sh same <round> <other>             compares byte by byte the outputs of two rounds
 #   scripts/bench-production.sh clean <round>                    removes the copies and outputs of the round
 # Everything lands in ~/.cache/sheetrs-work/m7/<round>; only counts, times and memory are written
 # there, apart from the copies of the books and their outputs, which `clean` removes. The books
@@ -76,6 +79,49 @@ PY
       echo "== $label (load)" >>"$work/compare.txt"
       inside python3 "$oracle/compare_results.py" "$work/$slug.uno.tsv" "$work/$slug.sheetrs.tsv" >>"$work/compare.txt"
       rm -f "$work/$slug".*.tsv
+    done 3<"$work/books.tsv"
+    ;;
+  sheetrs)
+    # One run of sheetrs per book, without the office: for rounds that only compare against the
+    # output of an earlier one (`same`). The books are those of the seed, as in `measure`.
+    scripts/run.sh cargo build --release --locked -p sheetrs-ops --example bench_production >/dev/null 2>&1
+    inside python3 - "$seed" "$count" >"$work/books.tsv" <<'PY'
+import random, sys
+from pathlib import Path
+seed, count = int(sys.argv[1]), int(sys.argv[2])
+dump = sorted(Path("/books/dump").glob("*.xlsx"))
+users = sorted(Path("/books/motor usuario").glob("*.xlsx"))
+for path in dump:
+    print(f"{path.name[:6]}\t{path}")
+random.seed(seed)
+for index in sorted(random.sample(range(len(users)), count)):
+    print(f"usuario {index + 1}\t{users[index]}")
+PY
+    now=$(inside python3 -c 'import datetime; print((datetime.date.today() - datetime.date(1899, 12, 30)).days + 0.5)')
+    : >"$work/results.tsv"
+    while IFS=$'\t' read -r -u 3 label path; do
+      slug="${label// /_}"
+      [ -e "$work/$slug.xlsx" ] || inside cp "$path" "$work/$slug.xlsx"
+      # REPEAT=n runs a book n times, for the noise of a machine that is not idle; the output
+      # is that of the last run and the times of all are in the results.
+      for run in $(seq "${REPEAT:-1}"); do
+        inside env FIXED_NOW="$now" "$bench" "$work/$slug.xlsx" "$work/$slug.sheetrs1.xlsx" \
+          2>&1 | sed "s/^/$label\tsheetrs\t$run\t/" >>"$work/results.tsv" || echo "$label	sheetrs	$run	status	failed" >>"$work/results.tsv"
+      done
+      echo "done $label" >&2
+    done 3<"$work/books.tsv"
+    ;;
+  summary)
+    # The least total time and the greatest peak of memory of the runs of each book.
+    awk -F'\t' '$4=="total"{ if(!($1 in t)||$5<t[$1]) t[$1]=$5; if($6>m[$1]) m[$1]=$6; if(!($1 in o)){o[$1]=++n; names[n]=$1} }
+      END{for(i=1;i<=n;i++){b=names[i]; printf "%s\t%d ms\t%d MB\n", b, t[b], m[b]/1024}}' "$work/results.tsv"
+    ;;
+  same)
+    other="${3:?other round}"
+    odir="${XDG_CACHE_HOME:-$HOME/.cache}/sheetrs-work/m7/$other"
+    while IFS=$'\t' read -r -u 3 label path; do
+      slug="${label// /_}"
+      if cmp -s "$work/$slug.sheetrs1.xlsx" "$odir/$slug.sheetrs1.xlsx"; then echo "$label	identical"; else echo "$label	DIFFERENT"; fi
     done 3<"$work/books.tsv"
     ;;
   clean)

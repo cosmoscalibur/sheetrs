@@ -1,5 +1,6 @@
 //! The text of the formulas of a sheet, each cell on its own.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use sheetrs_core::{CellPos, FormulaGrammar, FormulaRef, SheetView, Workbook};
@@ -85,8 +86,19 @@ impl<'a> Reader<'a> {
         pos: CellPos,
         formula: FormulaRef<'_>,
     ) -> Option<(String, bool)> {
+        self.text_in(view, pos, formula)
+            .map(|(text, shared)| (text.into_owned(), shared))
+    }
+
+    /// Like [`Reader::text`], borrowing the text of a formula that is not shared.
+    pub(crate) fn text_in<'t>(
+        &mut self,
+        view: &SheetView<'_>,
+        pos: CellPos,
+        formula: FormulaRef<'t>,
+    ) -> Option<(Cow<'t, str>, bool)> {
         match formula {
-            FormulaRef::Text(text) => Some((text.to_owned(), false)),
+            FormulaRef::Text(text) => Some((Cow::Borrowed(text), false)),
             FormulaRef::Shared { index } => {
                 let anchor = view.shared_anchor(index)?;
                 let (dialect, names) = (self.dialect, self.names);
@@ -101,7 +113,7 @@ impl<'a> Reader<'a> {
                     i64::from(pos.row) - i64::from(anchor.row),
                     i64::from(pos.col) - i64::from(anchor.col),
                 );
-                Some((text_of(dialect, &moved), true))
+                Some((Cow::Owned(text_of(dialect, &moved)), true))
             }
         }
     }

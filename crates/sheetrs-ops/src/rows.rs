@@ -1,6 +1,7 @@
 //! Hiding and showing rows, in the attributes of the rows of the sheet, and the formulas that
 //! depend on which rows are hidden.
 
+use sheetrs_calc::Session;
 use sheetrs_core::{LineAttrs, LineVisibility, MAX_ROWS, Workbook};
 
 use crate::Error;
@@ -13,7 +14,17 @@ pub(crate) fn hide_rows(
     sheet: &str,
     runs: &[(u32, u32)],
 ) -> Result<(), Error> {
-    set_hidden(workbook, sheet, runs, true)
+    hide_rows_in(workbook, sheet, runs, &mut Session::new())
+}
+
+/// Like [`hide_rows`], finding the formulas that depend on hidden rows through `session`.
+pub(crate) fn hide_rows_in(
+    workbook: &mut Workbook,
+    sheet: &str,
+    runs: &[(u32, u32)],
+    session: &mut Session,
+) -> Result<(), Error> {
+    set_hidden(workbook, sheet, runs, true, session)
 }
 
 /// Shows the rows of `runs`, each as its first row and how many follow; a row that is not hidden
@@ -23,7 +34,17 @@ pub(crate) fn show_rows(
     sheet: &str,
     runs: &[(u32, u32)],
 ) -> Result<(), Error> {
-    set_hidden(workbook, sheet, runs, false)
+    show_rows_in(workbook, sheet, runs, &mut Session::new())
+}
+
+/// Like [`show_rows`], finding the formulas that depend on hidden rows through `session`.
+pub(crate) fn show_rows_in(
+    workbook: &mut Workbook,
+    sheet: &str,
+    runs: &[(u32, u32)],
+    session: &mut Session,
+) -> Result<(), Error> {
+    set_hidden(workbook, sheet, runs, false, session)
 }
 
 fn set_hidden(
@@ -31,6 +52,7 @@ fn set_hidden(
     sheet: &str,
     runs: &[(u32, u32)],
     hidden: bool,
+    session: &mut Session,
 ) -> Result<(), Error> {
     let index = workbook
         .sheets()
@@ -51,7 +73,7 @@ fn set_hidden(
     for (first, last) in ranges {
         toggle(workbook, index, first, last, hidden)?;
     }
-    let dependents = sheetrs_calc::formulas_that_read_rows(
+    let dependents = session.formulas_that_read_rows(
         workbook,
         runs_with(workbook, index, LineVisibility::Hidden) != before.0,
         runs_with(workbook, index, LineVisibility::Filtered) != before.1,

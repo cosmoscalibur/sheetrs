@@ -115,6 +115,9 @@ impl Parser<'_> {
         while self.peek().is_some_and(char::is_whitespace) {
             self.at += 1;
         }
+        if self.at == start {
+            return String::new();
+        }
         self.chars[start..self.at].iter().collect()
     }
 
@@ -780,18 +783,18 @@ impl Parser<'_> {
             _ => {}
         }
         let length = word.chars().count();
-        let word = word
-            .strip_prefix("_xlpm.")
-            .map_or(word.clone(), str::to_owned);
-        let lower = word.to_ascii_lowercase();
+        let word = match word.strip_prefix("_xlpm.") {
+            Some(rest) => rest.to_owned(),
+            None => word,
+        };
         let defined = self
             .context
             .names
             .iter()
             .any(|name| name.eq_ignore_ascii_case(&word));
         if !defined {
-            if lower == "true" || lower == "false" {
-                return Ok(Kind::Boolean(lower == "true"));
+            if word.eq_ignore_ascii_case("true") || word.eq_ignore_ascii_case("false") {
+                return Ok(Kind::Boolean(word.eq_ignore_ascii_case("true")));
             }
             if word == "INF" {
                 return Ok(Kind::Number(f64::INFINITY));
@@ -819,7 +822,11 @@ impl Parser<'_> {
 
     fn call(&mut self, name: String) -> Result<Kind, Error> {
         self.at += 1;
-        let function = if name.to_ascii_lowercase().starts_with("_xludf.") {
+        let function = if name
+            .as_bytes()
+            .get(.."_xludf.".len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"_xludf."))
+        {
             Function::UserDefined(name)
         } else if let Some(internal) = (self.resolve)(&name) {
             Function::Known(internal.to_owned())

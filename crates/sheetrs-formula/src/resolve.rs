@@ -16,10 +16,18 @@ pub struct Resolved {
     pub columns: (u32, u32),
 }
 
+/// Whether two names are the same once lowercased. Two ASCII names compare without building the
+/// lowercase text, which is what lowercasing gives them.
+pub(crate) fn same_lowercase(a: &str, b: &str) -> bool {
+    if a.is_ascii() && b.is_ascii() {
+        a.eq_ignore_ascii_case(b)
+    } else {
+        a.to_lowercase() == b.to_lowercase()
+    }
+}
+
 fn position(sheets: &[&str], name: &str) -> Option<usize> {
-    sheets
-        .iter()
-        .position(|sheet| sheet.to_lowercase() == name.to_lowercase())
+    sheets.iter().position(|sheet| same_lowercase(sheet, name))
 }
 
 fn ordered(a: u32, b: u32) -> (u32, u32) {
@@ -66,11 +74,10 @@ pub fn resolve(reference: &Reference, sheets: &[&str], current: usize) -> Option
 /// the result is the place of the name in it. Names do not mind case.
 #[must_use]
 pub fn find_name(name: &str, current: usize, defined: &[(&str, Option<usize>)]) -> Option<usize> {
-    let wanted = name.to_lowercase();
     let matching = |scope: Option<usize>| {
         defined
             .iter()
-            .position(|(other, sheet)| *sheet == scope && other.to_lowercase() == wanted)
+            .position(|(other, sheet)| *sheet == scope && same_lowercase(other, name))
     };
     matching(Some(current)).or_else(|| matching(None))
 }

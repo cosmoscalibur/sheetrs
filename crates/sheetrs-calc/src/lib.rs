@@ -107,6 +107,100 @@ pub fn recalculate(workbook: &mut Workbook, options: Options) -> Result<Report, 
     graph.run(workbook, options)
 }
 
+/// A run of operations on one workbook that keeps the dependencies between its formulas from one
+/// question to the next, instead of reading every formula for each of them. The dependencies hold
+/// while the formulas keep their text and their cells, or lose them to values: a caller that
+/// writes formulas again, moves cells or changes the names calls [`Session::invalidate`] first.
+#[derive(Default)]
+pub struct Session {
+    graph: Option<graph::Graph>,
+}
+
+impl Session {
+    /// A session that has read no formulas yet.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Forgets the dependencies: the next question reads the formulas again.
+    pub fn invalidate(&mut self) {
+        self.graph = None;
+    }
+
+    /// The dependencies of `workbook`, read again when they are not at hand or do not fit.
+    fn graph(&mut self, workbook: &Workbook) -> &graph::Graph {
+        let fits = self
+            .graph
+            .as_mut()
+            .is_some_and(|graph| graph.refresh(workbook));
+        if !fits {
+            self.graph = Some(graph::Graph::of(workbook));
+        }
+        self.graph.get_or_insert_with(|| graph::Graph::of(workbook))
+    }
+
+    /// Like [`recalculate`].
+    ///
+    /// # Errors
+    ///
+    /// The same as [`recalculate`].
+    pub fn recalculate(
+        &mut self,
+        workbook: &mut Workbook,
+        options: Options,
+    ) -> Result<Report, Error> {
+        self.graph(workbook);
+        match &self.graph {
+            Some(graph) => graph.run(workbook, options),
+            None => recalculate(workbook, options),
+        }
+    }
+
+    /// Like [`formulas_that_read`].
+    #[must_use]
+    pub fn formulas_that_read(
+        &mut self,
+        workbook: &Workbook,
+        sheet: usize,
+        first: CellPos,
+        last: CellPos,
+    ) -> Vec<(usize, CellPos)> {
+        let mut found = self.graph(workbook).readers_of(
+            sheet,
+            (first.row.min(last.row), first.row.max(last.row)),
+            (first.col.min(last.col), first.col.max(last.col)),
+        );
+        found.sort_unstable();
+        found.dedup();
+        found
+    }
+
+    /// Like [`formulas_that_read_rows`].
+    #[must_use]
+    pub fn formulas_that_read_rows(
+        &mut self,
+        workbook: &Workbook,
+        by_hand: bool,
+        by_filter: bool,
+    ) -> Vec<(usize, CellPos)> {
+        if !by_hand && !by_filter {
+            return Vec::new();
+        }
+        let graph = self.graph(workbook);
+        let mut found = Vec::new();
+        if by_hand {
+            found.extend(graph.hidden_rows_dependents());
+        }
+        if by_filter {
+            found.extend(graph.filtered_rows_dependents());
+        }
+        found.sort_unstable();
+        found.dedup();
+        found
+    }
+}
+
 /// The dependencies between the formulas of a workbook at one moment, for questions about what the
 /// results of some cells depend on.
 pub struct Dependencies {
@@ -147,15 +241,7 @@ pub fn formulas_that_read(
     first: CellPos,
     last: CellPos,
 ) -> Vec<(usize, CellPos)> {
-    let mut found = graph::direct_readers(
-        workbook,
-        sheet,
-        (first.row.min(last.row), first.row.max(last.row)),
-        (first.col.min(last.col), first.col.max(last.col)),
-    );
-    found.sort_unstable();
-    found.dedup();
-    found
+    Session::new().formulas_that_read(workbook, sheet, first, last)
 }
 
 /// The formulas of `workbook` whose result changes when rows are hidden or shown, by the sheet and
@@ -173,20 +259,7 @@ pub fn formulas_that_read_rows(
     by_hand: bool,
     by_filter: bool,
 ) -> Vec<(usize, CellPos)> {
-    if !by_hand && !by_filter {
-        return Vec::new();
-    }
-    let graph = graph::Graph::of(workbook);
-    let mut found = Vec::new();
-    if by_hand {
-        found.extend(graph.hidden_rows_dependents());
-    }
-    if by_filter {
-        found.extend(graph.filtered_rows_dependents());
-    }
-    found.sort_unstable();
-    found.dedup();
-    found
+    Session::new().formulas_that_read_rows(workbook, by_hand, by_filter)
 }
 
 /// The dialect that the formulas of a workbook are written in.

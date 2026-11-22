@@ -62,7 +62,10 @@ pub fn read<R: Read + Seek>(source: R) -> Result<Workbook, Error> {
 }
 
 /// Reads a workbook like [`read`], parsing the large worksheets in blocks of rows on up to
-/// `workers` threads. Prototype: it assumes every row has its `r` attribute.
+/// `workers` threads, and leaves the same workbook. One worker, or a target without threads, reads
+/// like [`read`]; the number to give is what `std::thread::available_parallelism` says, which is
+/// an error, and so one worker, where the target has no threads. A worksheet whose blocks hold a
+/// cell at the same address, or that has a row without its `r` attribute, is read in order.
 ///
 /// # Errors
 ///
