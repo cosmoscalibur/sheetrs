@@ -48,7 +48,7 @@ RUN curl --proto '=https' --tlsv1.2 -fsSL -o /tmp/rustup-init \
  && rm /tmp/rustup-init \
  && /opt/cargo/bin/rustup toolchain install ${RUST_VERSION} --profile minimal \
       --component clippy --component rustfmt \
-      --target x86_64-pc-windows-msvc --target aarch64-apple-darwin \
+      --target x86_64-pc-windows-msvc --target aarch64-apple-darwin --target wasm32-unknown-unknown \
  && /opt/cargo/bin/rustup default ${RUST_VERSION} \
  && chmod -R a+rX /opt/rustup
 
