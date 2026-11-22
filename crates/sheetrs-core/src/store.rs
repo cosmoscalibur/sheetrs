@@ -27,6 +27,10 @@ const SHARED_BIT: u8 = 0b0100_0000;
 /// Marks a cell that carries the formula text of a shared group, which can drop it.
 const ANCHOR_BIT: u8 = 0b0000_1000;
 const STALE_BIT: u8 = 0b1000_0000;
+/// Marks a stale cell that is stale only because of what its file held when it was loaded: the
+/// formulas that read it are not calculated again for that. A cell that an operation marks stale
+/// does not carry it.
+const LOAD_BIT: u8 = 0b0010_0000;
 const EMPTY: u8 = 0;
 const NUMBER: u8 = 1;
 const BOOL: u8 = 2;
@@ -698,7 +702,7 @@ impl Sheet {
             return Ok(false);
         };
         let (kind, payload) = tables.encode_value(value)?;
-        column.tags[row] = (column.tags[row] & !KIND_MASK & !STALE_BIT) | kind;
+        column.tags[row] = (column.tags[row] & !KIND_MASK & !STALE_BIT & !LOAD_BIT) | kind;
         column.payloads[row] = payload;
         Ok(true)
     }
@@ -708,7 +712,7 @@ impl Sheet {
         for (_, column) in &mut self.columns {
             for (tag, slot) in column.tags.iter_mut().zip(&column.formulas) {
                 if *tag & SHARED_BIT != 0 || *slot != 0 {
-                    *tag |= STALE_BIT;
+                    *tag = (*tag | STALE_BIT) & !LOAD_BIT;
                 }
             }
         }
@@ -730,7 +734,7 @@ impl Sheet {
         if column.tags[row] & SHARED_BIT == 0 && column.formulas[row] == 0 {
             return false;
         }
-        column.tags[row] |= STALE_BIT;
+        column.tags[row] = (column.tags[row] | STALE_BIT) & !LOAD_BIT;
         true
     }
 
@@ -932,8 +936,12 @@ impl Sheet {
         };
         let slot = tables.formulas.push(text)?;
         column.formulas[row] = slot;
-        column.tags[row] = (column.tags[row] & !SHARED_BIT & !ANCHOR_BIT & !STALE_BIT)
-            | if stale { STALE_BIT } else { 0 };
+        // A cell that was stale from its load stays so when it is given its text again, so that
+        // a rewrite that only moves its references does not make its readers due.
+        let from_load = column.tags[row] & (STALE_BIT | LOAD_BIT) == STALE_BIT | LOAD_BIT;
+        column.tags[row] = (column.tags[row] & !SHARED_BIT & !ANCHOR_BIT & !STALE_BIT & !LOAD_BIT)
+            | if stale { STALE_BIT } else { 0 }
+            | if stale && from_load { LOAD_BIT } else { 0 };
         Ok(true)
     }
 
@@ -988,7 +996,7 @@ impl Sheet {
             return false;
         };
         column.formulas[row] = 0;
-        column.tags[row] &= !SHARED_BIT & !ANCHOR_BIT & !STALE_BIT;
+        column.tags[row] &= !SHARED_BIT & !ANCHOR_BIT & !STALE_BIT & !LOAD_BIT;
         true
     }
 
@@ -1354,7 +1362,10 @@ impl<'a> SheetBuilder<'a> {
         stale: bool,
         member: Option<SharedMember>,
     ) -> Result<(), LimitError> {
-        let cell = self.encode(value, formula, stale)?;
+        let mut cell = self.encode(value, formula, stale)?;
+        if stale {
+            cell.0 |= LOAD_BIT;
+        }
         self.sheet.has_shared |= member.is_some();
         self.sheet.load(pos, cell, member);
         Ok(())
@@ -1384,7 +1395,7 @@ impl<'a> SheetBuilder<'a> {
         }
         let slot = self.workbook.tables.formulas.push(text)?;
         self.sheet.arrays.push((first, last));
-        let cell = (EMPTY | STALE_BIT, 0, slot);
+        let cell = (EMPTY | STALE_BIT | LOAD_BIT, 0, slot);
         for col in first.col..=last.col {
             for row in first.row..=last.row {
                 self.sheet.load(CellPos { row, col }, cell, None);
@@ -1554,6 +1565,9 @@ pub struct CellView<'a> {
     pub formula: Option<FormulaRef<'a>>,
     /// Whether `value` is a cache that `LibreOffice` recalculates on load.
     pub stale: bool,
+    /// Whether the cell is stale only because of what its file held when it was loaded, so that
+    /// the formulas that read it keep their results; a cell that an operation flagged is not.
+    pub from_load: bool,
 }
 
 impl CellView<'_> {
@@ -1583,6 +1597,7 @@ fn view_at<'a>(tables: &'a Tables, column: &Column, index: usize) -> CellView<'a
         value: tables.decode_value(tag & KIND_MASK, column.payloads[index]),
         formula: tables.decode_formula(tag, column.formulas[index]),
         stale: tag & STALE_BIT != 0,
+        from_load: tag & LOAD_BIT != 0,
     }
 }
 

@@ -4,9 +4,11 @@
 use crate::fmath;
 use std::sync::Arc;
 
-use sheetrs_core::{CellPos, ErrorKind, FormulaGrammar, LineVisibility, Value, ValueRef, Workbook};
+use sheetrs_core::{
+    AxisRef, CellPos, ErrorKind, FormulaGrammar, LineVisibility, Value, ValueRef, Workbook,
+};
 
-use crate::ast::{Binary, Expr, Function, Kind, Unary};
+use crate::ast::{Area, Binary, Cell, Expr, Function, Kind, Reference, Unary};
 use crate::resolve::{Resolved, find_name, resolve};
 use crate::{Context, Dialect, parse};
 
@@ -969,7 +971,28 @@ fn node(expression: &Expr, sheets: &[&str], sheet: usize) -> Node {
             })
         }),
         Kind::Error(text) => constant(error(ErrorKind::from_text(text))),
-        Kind::ReferenceError => constant(error(ErrorKind::Ref)),
+        // `Missing!#REF!` is a name that is not found when the workbook has no such sheet.
+        Kind::ReferenceError(Some(named)) => {
+            let probe = Reference {
+                sheets: Some(named.clone()),
+                area: Area::Cell(Cell {
+                    col: AxisRef {
+                        index: 0,
+                        absolute: false,
+                    },
+                    row: AxisRef {
+                        index: 0,
+                        absolute: false,
+                    },
+                }),
+            };
+            constant(error(if resolve(&probe, sheets, sheet).is_some() {
+                ErrorKind::Ref
+            } else {
+                ErrorKind::Name
+            }))
+        }
+        Kind::ReferenceError(None) => constant(error(ErrorKind::Ref)),
         Kind::Missing => constant(Operand::Scalar(Value::Empty)),
         Kind::Reference(reference) => constant(
             resolve(reference, sheets, sheet).map_or_else(|| error(ErrorKind::Ref), Operand::Area),

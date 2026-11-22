@@ -93,7 +93,7 @@ fn plain(expression: &Expr) -> bool {
         | Kind::Boolean(_)
         | Kind::Error(_)
         | Kind::Reference(_)
-        | Kind::ReferenceError
+        | Kind::ReferenceError(_)
         | Kind::Name { .. }
         | Kind::Missing => true,
         Kind::Unary(_, inner) | Kind::Percent(inner, _) | Kind::Group(inner, _) => plain(inner),

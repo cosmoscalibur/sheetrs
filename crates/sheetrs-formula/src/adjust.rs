@@ -3,7 +3,8 @@
 
 use sheetrs_core::{AxisRef, MAX_COLS, MAX_ROWS};
 
-use crate::ast::{Area, Argument, Cell, Expr, Kind, Reference};
+use crate::ast::{Area, Argument, Cell, Expr, Function, Kind, Reference};
+use crate::leaves::visit;
 use crate::resolve::resolve;
 
 /// Which line of cells a deletion removes.
@@ -117,7 +118,8 @@ impl Edit {
 
     /// Where a coordinate is after the edit: `None` for a deleted one, or one that an insertion
     /// pushes out of the sheet.
-    fn moved(self, index: u32) -> Option<u32> {
+    #[must_use]
+    pub fn moved(self, index: u32) -> Option<u32> {
         match self {
             Self::Delete(deletion) => {
                 if index < deletion.first {
@@ -187,6 +189,60 @@ pub fn insert_span(
     insertion: Insertion,
 ) -> Expr {
     adjust_span(expression, sheets, current, Edit::Insert(insertion))
+}
+
+/// Whether `LibreOffice` calculates a formula again after `edit`, because a reference of it reads
+/// cells that the edit removes or a range that gains cells, whatever else the edit does to the
+/// formula (a reference that only moves keeps its result).
+///
+/// `expression` is a formula in the sheet `current` of a workbook whose sheets are called
+/// `sheets`. A deletion is followed on the references to the sheet alone; an insertion also on the
+/// ranges of sheets that take the sheet in.
+#[must_use]
+pub fn reads_changed_cells(expression: &Expr, sheets: &[&str], current: usize, edit: Edit) -> bool {
+    let walk = Walk {
+        sheets,
+        current,
+        edit,
+    };
+    let mut changed = false;
+    visit(expression, &mut |kind| {
+        if let Kind::Reference(reference) = kind {
+            changed |= walk.touches(reference)
+                && walk.changes_cells(reference.area, walk.spans_sheets(reference));
+        }
+    });
+    changed
+}
+
+/// Whether a formula calls `ROW` or `COLUMN`, whose result `LibreOffice` calculates again when
+/// the formula moves.
+#[must_use]
+pub fn reads_own_position(expression: &Expr) -> bool {
+    let mut found = false;
+    visit(expression, &mut |kind| {
+        if let Kind::Call {
+            function: Function::Known(name),
+            ..
+        } = kind
+        {
+            found |= name.eq_ignore_ascii_case("ROW") || name.eq_ignore_ascii_case("COLUMN");
+        }
+    });
+    found
+}
+
+/// Whether a formula uses one of `names`, written in lower case.
+#[must_use]
+pub fn uses_name(expression: &Expr, names: &[String]) -> bool {
+    let mut found = false;
+    visit(expression, &mut |kind| {
+        if let Kind::Name { text, .. } = kind {
+            let lowered = text.to_lowercase();
+            found |= names.contains(&lowered);
+        }
+    });
+    found
 }
 
 struct Walk<'a> {
@@ -285,6 +341,27 @@ fn with_index(axis: AxisRef, index: u32) -> AxisRef {
 }
 
 impl Walk<'_> {
+    /// Whether `reference` reads more than one sheet.
+    fn spans_sheets(&self, reference: &Reference) -> bool {
+        resolve(reference, self.sheets, self.current)
+            .is_some_and(|resolved| resolved.sheets.0 != resolved.sheets.1)
+    }
+
+    /// The first line, along the axis of the edit, of the cells that `area` covers; `None` for
+    /// whole lines across it.
+    fn low_along(&self, area: Area) -> Option<u32> {
+        match (area, self.edit.axis()) {
+            (Area::Cell(cell), Axis::Rows) => Some(cell.row.index),
+            (Area::Cell(cell), Axis::Columns) => Some(cell.col.index),
+            (Area::Range(from, to), Axis::Rows) => Some(from.row.index.min(to.row.index)),
+            (Area::Range(from, to), Axis::Columns) => Some(from.col.index.min(to.col.index)),
+            (Area::Rows(from, to), Axis::Rows) | (Area::Columns(from, to), Axis::Columns) => {
+                Some(from.index.min(to.index))
+            }
+            (Area::Rows(..), Axis::Columns) | (Area::Columns(..), Axis::Rows) => None,
+        }
+    }
+
     fn touches(&self, reference: &Reference) -> bool {
         let sheet = self.edit.sheet();
         resolve(reference, self.sheets, self.current).is_some_and(|resolved| {
@@ -297,6 +374,43 @@ impl Walk<'_> {
                 (first, last) == (sheet, sheet)
             }
         })
+    }
+
+    /// Whether the cells of `area` lose some to the deletion, or gain some from the insertion:
+    /// whole lines across the edit always do, since every line of the sheet is cut or grows.
+    ///
+    /// A reference to several sheets is not moved by an insertion into one of them: it is
+    /// calculated again when it reaches the insertion point or goes past it.
+    fn changes_cells(&self, area: Area, several_sheets: bool) -> bool {
+        let edit = self.edit;
+        let along = |low: u32, high: u32| match edit {
+            Edit::Insert(insertion) if several_sheets => high >= insertion.first,
+            Edit::Delete(deletion) => {
+                low < deletion.first.saturating_add(deletion.count) && high >= deletion.first
+            }
+            Edit::Insert(insertion) => {
+                let last = limit(insertion.axis) - 1;
+                (low < insertion.first && insertion.first <= high) || (low == 0 && high == last)
+            }
+        };
+        let span =
+            |from: AxisRef, to: AxisRef| along(from.index.min(to.index), from.index.max(to.index));
+        match (area, edit.axis()) {
+            (Area::Cell(cell), Axis::Rows) => {
+                (matches!(edit, Edit::Delete(_)) || several_sheets)
+                    && along(cell.row.index, cell.row.index)
+            }
+            (Area::Cell(cell), Axis::Columns) => {
+                (matches!(edit, Edit::Delete(_)) || several_sheets)
+                    && along(cell.col.index, cell.col.index)
+            }
+            (Area::Range(from, to), Axis::Rows) => span(from.row, to.row),
+            (Area::Range(from, to), Axis::Columns) => span(from.col, to.col),
+            (Area::Rows(from, to), Axis::Rows) | (Area::Columns(from, to), Axis::Columns) => {
+                span(from, to)
+            }
+            (Area::Rows(..), Axis::Columns) | (Area::Columns(..), Axis::Rows) => true,
+        }
     }
 
     fn area(&self, area: Area) -> Option<Area> {
@@ -357,13 +471,25 @@ impl Walk<'_> {
 
     fn kind(&self, kind: &Kind) -> Kind {
         match kind {
+            // A reference to several sheets that an insertion only moves stays where it is: the
+            // lines that are inserted are those of one of its sheets.
+            Kind::Reference(reference)
+                if self.touches(reference)
+                    && self.edit.is_insertion()
+                    && self.spans_sheets(reference)
+                    && self
+                        .low_along(reference.area)
+                        .is_some_and(|low| low >= self.edit.first()) =>
+            {
+                kind.clone()
+            }
             Kind::Reference(reference) if self.touches(reference) => {
                 match self.area(reference.area) {
                     Some(area) => Kind::Reference(Reference {
                         sheets: reference.sheets.clone(),
                         area,
                     }),
-                    None => Kind::ReferenceError,
+                    None => Kind::ReferenceError(None),
                 }
             }
             Kind::Call {
@@ -415,7 +541,10 @@ impl Walk<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Axis, Deletion, Insertion, delete_span, insert_span};
+    use super::{
+        Axis, Deletion, Edit, Insertion, delete_span, insert_span, reads_changed_cells,
+        reads_own_position, uses_name,
+    };
     use crate::{Context, Dialect, parse, print};
 
     fn after(text: &str, axis: Axis, first: u32, count: u32) -> Result<String, crate::Error> {
@@ -462,6 +591,86 @@ mod tests {
             after("SUM(A:A)+SUM(2:3)", Axis::Rows, 1, 1)?,
             "SUM(A:A)+SUM(2:2)"
         );
+        Ok(())
+    }
+
+    fn changes(text: &str, edit: Edit) -> Result<bool, crate::Error> {
+        let expression = parse(text, Dialect::Ooxml, Context::default())?;
+        Ok(reads_changed_cells(&expression, &["S1", "S2"], 0, edit))
+    }
+
+    #[test]
+    fn deletion_changes_cells_it_removes() -> Result<(), crate::Error> {
+        let column_c = Edit::delete(0, Axis::Columns, 2, 1);
+        for (text, expected) in [
+            ("A1+1", false),
+            ("D1+1", false),
+            ("C1+1", true),
+            ("SUM(D1:E1)", false),
+            ("SUM(A1:E1)", true),
+            ("SUM(A1:B1)+SUM(C1:C2)", true),
+            ("SUM(B1:B3)+SUM(D1:D3)", false),
+            ("SUM(A:A)", false),
+            ("SUM(C:C)", true),
+            ("SUM(D:F)", false),
+            ("SUM(1:1)", true),
+            ("S2!C1+1", false),
+        ] {
+            assert_eq!(changes(text, column_c)?, expected, "{text}");
+        }
+        let row_three = Edit::delete(0, Axis::Rows, 2, 1);
+        for (text, expected) in [
+            ("SUM(1:1)", false),
+            ("SUM(A1:F2)", false),
+            ("SUM(A1:F3)", true),
+            ("SUM(A:A)", true),
+            ("SUM(2:3)", true),
+            ("SUM(4:4)", false),
+        ] {
+            assert_eq!(changes(text, row_three)?, expected, "{text}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn insertion_changes_ranges_it_grows() -> Result<(), crate::Error> {
+        let before_c = Edit::insert(0, Axis::Columns, 2, 1);
+        for (text, expected) in [
+            ("C1+1", false),
+            ("SUM(C1:E1)", false),
+            ("SUM(A1:B1)", false),
+            ("SUM(B1:D1)", true),
+            ("SUM(A1:F1)", true),
+            ("SUM(A:A)", false),
+            ("SUM(A:E)", true),
+            ("SUM(C:E)", false),
+            ("SUM(1:1)", true),
+        ] {
+            assert_eq!(changes(text, before_c)?, expected, "{text}");
+        }
+        let before_row_three = Edit::insert(0, Axis::Rows, 2, 1);
+        for (text, expected) in [
+            ("SUM(A1:A3)", true),
+            ("SUM(A3:A5)", false),
+            ("SUM(A:A)", true),
+            ("SUM(1:1)", false),
+            ("SUM(2:3)", true),
+        ] {
+            assert_eq!(changes(text, before_row_three)?, expected, "{text}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn position_and_name_readers_found() -> Result<(), crate::Error> {
+        let context = Context { names: &["Total"] };
+        let read = |text| parse(text, Dialect::Ooxml, context);
+        assert!(reads_own_position(&read("1+ROW(A1)")?));
+        assert!(reads_own_position(&read("COLUMN()")?));
+        assert!(!reads_own_position(&read("ROWS(A1:A2)+SUM(A1)")?));
+        let names = vec!["total".to_owned()];
+        assert!(uses_name(&read("SUM(total)")?, &names));
+        assert!(!uses_name(&read("SUM(A1)")?, &names));
         Ok(())
     }
 

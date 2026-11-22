@@ -203,7 +203,8 @@ fn sheet_name_fault(name: &str) -> Option<SheetNameFault> {
 }
 
 /// Moves the sheet called `sheet` so that it ends at `position`, or last when `position` is
-/// beyond the last. Every formula is calculated again, as the oracle does.
+/// beyond the last. Every formula is calculated again when the order of the sheets changes, as the
+/// oracle does.
 pub(crate) fn move_sheet(
     workbook: &mut Workbook,
     sheet: &str,
@@ -213,8 +214,18 @@ pub(crate) fn move_sheet(
         .sheets()
         .position(|view| view.name() == sheet)
         .ok_or_else(|| Error::NoSuchSheet(sheet.to_owned()))?;
+    let before: Vec<String> = workbook
+        .sheets()
+        .map(|view| view.name().to_owned())
+        .collect();
     workbook.move_sheet(index, position)?;
-    workbook.mark_formulas_stale();
+    if workbook
+        .sheets()
+        .map(|view| view.name())
+        .ne(before.iter().map(String::as_str))
+    {
+        workbook.mark_formulas_stale();
+    }
     Ok(())
 }
 
@@ -394,7 +405,7 @@ fn reading_after_deletion(leaf: &Kind, order: &[String], deleted: usize) -> Opti
     }
     let other_end = if first == deleted { last } else { first };
     if other_end == deleted {
-        return Some(Kind::ReferenceError);
+        return Some(Kind::ReferenceError(None));
     }
     let neighbour = order[if other_end > deleted {
         deleted + 1

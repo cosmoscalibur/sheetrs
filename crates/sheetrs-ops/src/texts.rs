@@ -30,7 +30,7 @@ pub(crate) fn body(dialect: Dialect, text: &str) -> Option<&str> {
 pub(crate) fn keep_reference_errors(mut expression: Expr) -> Expr {
     fn walk(expression: &mut Expr) {
         match &mut expression.kind {
-            Kind::Error(text) if text == "#REF!" => expression.kind = Kind::ReferenceError,
+            Kind::Error(text) if text == "#REF!" => expression.kind = Kind::ReferenceError(None),
             Kind::Call { arguments, .. } => {
                 for argument in arguments {
                     walk(&mut argument.value);

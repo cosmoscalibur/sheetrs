@@ -66,7 +66,7 @@ fn skeleton(expression: &Expr) -> String {
         }
         Kind::Boolean(_) => "B".to_owned(),
         Kind::Error(text) => text.clone(),
-        Kind::ReferenceError => "#REF!".to_owned(),
+        Kind::ReferenceError(_) => "#REF!".to_owned(),
         Kind::Reference(reference) => match &reference.area {
             sheetrs_formula::ast::Area::Range(..) => "Rrange",
             sheetrs_formula::ast::Area::Columns(..) => "Rcolumns",

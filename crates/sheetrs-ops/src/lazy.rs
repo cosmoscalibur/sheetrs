@@ -43,9 +43,9 @@ pub enum Caches {
     Verified,
     /// The caller guarantees that no formula is stale and every cached result is the one the
     /// formula calculates, as in a workbook that `LibreOffice` saved after calculating it. A
-    /// deletion marks every formula of its sheet stale, so a conversion that follows it converts a
-    /// result that is calculated again, and one that goes before it converts the cached one; the
-    /// two are the same only under this guarantee.
+    /// deletion marks stale the formulas that read what it removes, so a conversion that follows it
+    /// converts a result that is calculated again for them, and one that goes before it converts the
+    /// cached one; the two are the same only under this guarantee.
     Trusted,
 }
 
@@ -539,7 +539,10 @@ impl<'a> Planner<'a> {
                     first: b_first,
                     last: b_last,
                 },
-            ) if left == right => {
+                // Running in order calculates between the two, which flags the readers of the first
+                // rectangle and calculates them again before the second converts what they hold:
+                // that is what fusing them leaves only when the cached results are the calculated ones.
+            ) if left == right && self.caches_are_fresh() => {
                 let run = |x: u32, y: u32| (u64::from(x.min(y)), u64::from(x.abs_diff(y)) + 1);
                 let ((row, rows), (col, cols)) = join_rectangles(
                     (run(a_first.row, a_last.row), run(a_first.col, a_last.col)),
@@ -740,8 +743,8 @@ impl<'a> Planner<'a> {
     /// Moves each conversion to values that ends the plan to before the deletions that come first,
     /// when every rule allows it, so that the formulas it converts are not written again.
     ///
-    /// Running in order, the formulas that the deletions leave stale are calculated in one pass
-    /// before the first conversion that follows them. The conversion moves only where it leaves
+    /// Running in order, the formulas that the deletions leave stale, and those that read them, are
+    /// calculated in one pass before the first conversion that follows them. The conversion moves only where it leaves
     /// that pass as it is: with nothing that makes formulas stale before it or after it but the
     /// deletions it passes, the one pass that the plan runs at its end calculates what that pass
     /// did.

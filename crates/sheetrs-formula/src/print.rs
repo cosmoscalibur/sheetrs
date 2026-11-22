@@ -193,7 +193,8 @@ impl Printer {
             // An error that is written alone is a name that is not found.
             Kind::Error(text) if text == "#REF!" => self.out.push_str("#ref!"),
             Kind::Error(text) => self.out.push_str(text),
-            Kind::ReferenceError => self.out.push_str(match self.dialect {
+            // The sheet that goes before the error is written as `LibreOffice` writes it: not at all.
+            Kind::ReferenceError(_) => self.out.push_str(match self.dialect {
                 Dialect::Ooxml => "#REF!",
                 Dialect::OpenFormula => "[#REF!]",
             }),
@@ -373,19 +374,7 @@ impl Printer {
         match self.dialect {
             Dialect::Ooxml => {
                 if let Some(sheets) = &reference.sheets {
-                    let name = match &sheets.last {
-                        Some(last) if needs_quotes(&sheets.first) || needs_quotes(last) => {
-                            format!(
-                                "'{}:{}'",
-                                sheets.first.replace('\'', "''"),
-                                last.replace('\'', "''")
-                            )
-                        }
-                        Some(last) => format!("{}:{}", sheets.first, last),
-                        None => quoted(&sheets.first),
-                    };
-                    self.out.push_str(&name);
-                    self.out.push('!');
+                    self.out.push_str(&sheets_prefix(sheets));
                 }
                 // XLSX writes a range of one cell as that cell.
                 let area = match reference.area {
@@ -404,6 +393,22 @@ impl Printer {
             }
         }
     }
+}
+
+/// The sheets of a reference as XLSX writes them before a `!`, with the `!`.
+fn sheets_prefix(sheets: &Sheets) -> String {
+    let name = match &sheets.last {
+        Some(last) if needs_quotes(&sheets.first) || needs_quotes(last) => {
+            format!(
+                "'{}:{}'",
+                sheets.first.replace('\'', "''"),
+                last.replace('\'', "''")
+            )
+        }
+        Some(last) => format!("{}:{}", sheets.first, last),
+        None => quoted(&sheets.first),
+    };
+    format!("{name}!")
 }
 
 fn area_text(area: Area, wrap: impl Fn(String) -> String, dotted: bool) -> String {

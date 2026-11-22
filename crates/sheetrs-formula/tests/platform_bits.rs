@@ -189,7 +189,7 @@ const CASES: &[(&str, u64, u64)] = &[
     ),
     (
         "SKEW(1,2,3,10)",
-        0x3ffc_37d6_d52b_ddda,
+        0x3ffc_37d6_d52b_dddb,
         0x3ffc_37d6_d52b_dddb,
     ),
     (

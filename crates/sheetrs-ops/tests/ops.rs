@@ -2244,7 +2244,7 @@ fn insertion_rewrites_other_sheets_names() -> TestResult {
 }
 
 #[test]
-fn insertion_recalculates_sheet_formulas() -> TestResult {
+fn insertion_flags_growing_ranges_only() -> TestResult {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -2255,8 +2255,10 @@ fn insertion_recalculates_sheet_formulas() -> TestResult {
         ],
     )?;
     apply(&mut workbook, &add_rows(1, 1))?;
+    // The range that the new row grows is calculated again; the reference that only moves keeps
+    // its result.
     assert!(cell(&workbook, 0, 1).ok_or("no cell")?.stale);
-    assert!(cell(&workbook, 2, 1).ok_or("no cell")?.stale);
+    assert!(!cell(&workbook, 2, 1).ok_or("no cell")?.stale);
     Ok(())
 }
 

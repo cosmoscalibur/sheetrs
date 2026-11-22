@@ -427,8 +427,37 @@ fn known(args: &mut Args<'_, '_>) -> Result<Data, ErrorKind> {
     })
 }
 
+/// A sum that carries the error of each addition to the next, as `LibreOffice` adds the sums of a
+/// regression of one variable with an intercept.
+fn compensated(values: impl Iterator<Item = f64>) -> f64 {
+    let (mut total, mut carried) = (0.0_f64, 0.0_f64);
+    for value in values {
+        let next = total + value;
+        carried += if total.abs() >= value.abs() {
+            (total - next) + value
+        } else {
+            (value - next) + total
+        };
+        total = next;
+    }
+    total + carried
+}
+
+/// What `LibreOffice` calculates apart for a regression of one variable with an intercept, with
+/// the sums of the deviations from the means added with compensation.
+struct Line {
+    /// The sum of the squares of the deviations of the variable.
+    sxx: f64,
+    /// The sum of squares that the line explains.
+    explained: f64,
+    /// The sum of the squares of the residuals, which is zero for the line through two points.
+    residual: f64,
+}
+
 /// The least squares solution of a regression.
 struct Solution {
+    /// The sums of a regression of one variable with an intercept.
+    line: Option<Line>,
     /// The coefficient of each variable.
     slopes: Vec<f64>,
     intercept: f64,
@@ -443,9 +472,49 @@ fn mean_of(values: &[f64]) -> f64 {
     values.iter().sum::<f64>() / count_float(values.len())
 }
 
+/// The regression of `y` on one variable with an intercept, from the sums of the deviations from
+/// the means, all of them added with compensation.
+fn line_through(x: &[f64], y: &[f64]) -> Result<Solution, ErrorKind> {
+    let n = count_float(y.len());
+    let (mean_x, mean_y) = (
+        compensated(x.iter().copied()) / n,
+        compensated(y.iter().copied()) / n,
+    );
+    let deviations_x: Vec<f64> = x.iter().map(|v| v - mean_x).collect();
+    let deviations_y: Vec<f64> = y.iter().map(|v| v - mean_y).collect();
+    let sxx = compensated(deviations_x.iter().map(|v| v * v));
+    if sxx == 0.0 {
+        return Err(ErrorKind::Value);
+    }
+    let sxy = compensated(deviations_x.iter().zip(&deviations_y).map(|(a, b)| a * b));
+    let slope = sxy / sxx;
+    let residual = if y.len() > 2 {
+        compensated(deviations_x.iter().zip(&deviations_y).map(|(a, b)| {
+            let left = b - slope * a;
+            left * left
+        }))
+    } else {
+        0.0
+    };
+    Ok(Solution {
+        line: Some(Line {
+            sxx,
+            explained: slope * slope * sxx,
+            residual,
+        }),
+        intercept: mean_y - slope * mean_x,
+        slopes: vec![slope],
+        inverse: vec![vec![1.0 / sxx]],
+        means: vec![mean_x],
+    })
+}
+
 /// Solves the regression of `y` on `x`, with an intercept when `constant`.
 fn solve(x: &[Vec<f64>], y: &[f64], constant: bool) -> Result<Solution, ErrorKind> {
     let n = y.len();
+    if let (true, [column]) = (constant, x) {
+        return line_through(column, y);
+    }
     let means: Vec<f64> = if constant {
         x.iter().map(|column| mean_of(column)).collect()
     } else {
@@ -474,6 +543,7 @@ fn solve(x: &[Vec<f64>], y: &[f64], constant: bool) -> Result<Solution, ErrorKin
     };
     let shift: f64 = slopes.iter().zip(&means).map(|(b, m)| b * m).sum();
     Ok(Solution {
+        line: None,
         intercept: if constant { my - shift } else { 0.0 },
         slopes,
         inverse,
@@ -735,6 +805,35 @@ fn regression(args: &mut Args<'_, '_>, exponential: bool) -> Operand {
     finished(line(args))
 }
 
+/// The sum of squares that a regression explains and the one it leaves, with `df` degrees of
+/// freedom.
+fn sums_of_squares(fit: &Fit, df: usize) -> (f64, f64) {
+    if let Some(line) = &fit.solution.line {
+        return (line.explained, if df == 0 { 0.0 } else { line.residual });
+    }
+    let y = &fit.data.y;
+    let estimate: Vec<f64> = (0..y.len())
+        .map(|i| {
+            fitted(
+                &fit.solution,
+                &fit.data.x.iter().map(|c| c[i]).collect::<Vec<_>>(),
+            )
+        })
+        .collect();
+    let centre = if fit.constant { mean_of(y) } else { 0.0 };
+    let ssreg = estimate
+        .iter()
+        .fold(0.0, |sum, e| (e - centre).mul_add(e - centre, sum));
+    let ssresid = if df == 0 {
+        0.0
+    } else {
+        y.iter()
+            .zip(&estimate)
+            .fold(0.0, |sum, (a, b)| (a - b).mul_add(a - b, sum))
+    };
+    (ssreg, ssresid)
+}
+
 /// The rows a regression gives: the coefficients and, when asked for, their statistics.
 fn layout(fit: &Fit, statistics: bool, exponential: bool) -> Operand {
     let k = fit.data.x.len();
@@ -760,27 +859,8 @@ fn layout(fit: &Fit, statistics: bool, exponential: bool) -> Operand {
         return Matrix::new(1, width, given).into_operand();
     }
     let n = fit.data.y.len();
-    let y = &fit.data.y;
-    let estimate: Vec<f64> = (0..n)
-        .map(|i| {
-            fitted(
-                &fit.solution,
-                &fit.data.x.iter().map(|c| c[i]).collect::<Vec<_>>(),
-            )
-        })
-        .collect();
-    let centre = if fit.constant { mean_of(y) } else { 0.0 };
-    let ssreg = estimate
-        .iter()
-        .fold(0.0, |sum, e| (e - centre).mul_add(e - centre, sum));
     let df = n - k - usize::from(fit.constant);
-    let ssresid = if df == 0 {
-        0.0
-    } else {
-        y.iter()
-            .zip(&estimate)
-            .fold(0.0, |sum, (a, b)| (a - b).mul_add(a - b, sum))
-    };
+    let (ssreg, ssresid) = sums_of_squares(fit, df);
     let sey = if df > 0 {
         (ssresid / count_float(df)).sqrt()
     } else {
@@ -789,20 +869,30 @@ fn layout(fit: &Fit, statistics: bool, exponential: bool) -> Operand {
     let missing = || Value::Error(ErrorKind::Na);
     let mut errors: Vec<Value> = (0..k)
         .rev()
-        .map(|j| Value::Number(sey * fit.solution.inverse[j][j].sqrt()))
-        .collect();
-    errors.push(if fit.constant {
-        let n_float = count_float(n);
-        let cross: f64 = (0..k)
-            .flat_map(|i| (0..k).map(move |j| (i, j)))
-            .map(|(i, j)| {
-                fit.solution.means[i] * fit.solution.means[j] * fit.solution.inverse[i][j]
+        .map(|j| {
+            Value::Number(match &fit.solution.line {
+                Some(line) => sey / line.sxx.sqrt(),
+                None => sey * fit.solution.inverse[j][j].sqrt(),
             })
-            .sum();
-        Value::Number(sey * (1.0 / n_float + cross).sqrt())
-    } else {
-        missing()
-    });
+        })
+        .collect();
+    errors.push(
+        if let (true, Some(line)) = (fit.constant, &fit.solution.line) {
+            let mean = fit.solution.means[0];
+            Value::Number(sey * (1.0 / count_float(n) + mean * mean / line.sxx).sqrt())
+        } else if fit.constant {
+            let n_float = count_float(n);
+            let cross: f64 = (0..k)
+                .flat_map(|i| (0..k).map(move |j| (i, j)))
+                .map(|(i, j)| {
+                    fit.solution.means[i] * fit.solution.means[j] * fit.solution.inverse[i][j]
+                })
+                .sum();
+            Value::Number(sey * (1.0 / n_float + cross).sqrt())
+        } else {
+            missing()
+        },
+    );
     let f = if ssresid > 0.0 && df > 0 {
         Value::Number(ssreg / count_float(k) / (ssresid / count_float(df)))
     } else {

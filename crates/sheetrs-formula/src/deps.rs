@@ -146,7 +146,7 @@ pub(crate) fn calls_any(expression: &Expr, wanted: &[&str]) -> bool {
         | Kind::Boolean(_)
         | Kind::Error(_)
         | Kind::Reference(_)
-        | Kind::ReferenceError
+        | Kind::ReferenceError(_)
         | Kind::Name { .. }
         | Kind::Missing => false,
     }
@@ -245,7 +245,7 @@ impl Walk<'_> {
             | Kind::Text(_)
             | Kind::Boolean(_)
             | Kind::Error(_)
-            | Kind::ReferenceError
+            | Kind::ReferenceError(_)
             | Kind::Missing => {}
         }
     }

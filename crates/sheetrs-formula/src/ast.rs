@@ -121,8 +121,9 @@ pub enum Kind {
     Error(String),
     /// A reference to cells.
     Reference(Reference),
-    /// The error that stands where a sheet name is followed by `#REF!`.
-    ReferenceError,
+    /// The error of a reference that is not there, with the sheets that were written before the `!`
+    /// of `Sheet!#REF!`, which a workbook that has no such sheet reads as a name that is not found.
+    ReferenceError(Option<Sheets>),
     /// A name: a defined name, a parameter, or a name that is not defined.
     Name {
         /// The name as written.

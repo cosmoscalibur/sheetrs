@@ -6,6 +6,7 @@ use sheetrs_core::{
 };
 use sheetrs_formula::{
     Axis as FormulaAxis, Context, Dialect, Edit, adjust_span, parse, parse_name, print,
+    reads_changed_cells, reads_own_position, uses_name,
 };
 
 use crate::Error;
@@ -53,7 +54,43 @@ struct Rewrite {
     sheet: usize,
     pos: CellPos,
     text: String,
+    /// Whether it was stale before.
     stale: bool,
+    /// Whether the change makes it calculate again, as `LibreOffice` does with a formula that reads
+    /// cells that the change removes or that gain cells, that calls `ROW` or `COLUMN` and moves,
+    /// or that uses a name whose cells changed.
+    dirty: bool,
+}
+
+/// Whether the formula `expression` of the cell at `pos` in the sheet at `index` is calculated again
+/// after `edits`, applied one after the other.
+fn is_dirtied(
+    expression: &sheetrs_formula::ast::Expr,
+    index: usize,
+    pos: CellPos,
+    edits: &[Edit],
+    sheet_refs: &[&str],
+    moved_names: &[String],
+) -> bool {
+    let mut dirty = !moved_names.is_empty() && uses_name(expression, moved_names);
+    let positional = reads_own_position(expression);
+    let mut current = expression.clone();
+    let mut here = pos;
+    for edit in edits {
+        dirty |= reads_changed_cells(&current, sheet_refs, index, *edit);
+        if edit.sheet() == index {
+            let line = match edit.axis() {
+                FormulaAxis::Rows => &mut here.row,
+                FormulaAxis::Columns => &mut here.col,
+            };
+            if let Some(after) = edit.moved(*line) {
+                dirty |= positional && after != *line;
+                *line = after;
+            }
+        }
+        current = adjust_span(&current, sheet_refs, index, *edit);
+    }
+    dirty
 }
 
 /// What a change of lines asks of the formulas: the ones to give their text again, in the order to
@@ -106,41 +143,39 @@ fn collect(
                 || names_target
                 || uses_moved_name
                 || (insertion && text.contains(':'));
-            let rewritten = mentions
+            let parsed = mentions
                 .then(|| body(dialect, &text))
                 .flatten()
                 .and_then(|source| parse(source, dialect, Context { names: name_refs }).ok())
-                .map(keep_reference_errors)
-                .map(|expression| {
-                    let after = edits.iter().fold(expression.clone(), |current, edit| {
-                        adjust_span(&current, sheet_refs, index, *edit)
-                    });
-                    (after != expression).then(|| text_of(dialect, &after))
+                .map(keep_reference_errors);
+            if let Some(expression) = parsed {
+                let after = edits.iter().fold(expression.clone(), |current, edit| {
+                    adjust_span(&current, sheet_refs, index, *edit)
                 });
-            match rewritten {
-                // What the formula reads changed, so its result is calculated again.
-                Some(Some(moved)) => changes.push(Rewrite {
-                    sheet: index,
-                    pos,
-                    text: moved,
-                    stale: true,
-                }),
-                // The text stays, but a whole-line reference or `ROW` gives another result.
-                Some(None) if (index != target && names_target) || uses_moved_name => {
+                let dirty = is_dirtied(&expression, index, pos, edits, sheet_refs, moved_names);
+                if after != expression || dirty {
                     changes.push(Rewrite {
                         sheet: index,
                         pos,
-                        text,
-                        stale: true,
+                        text: if after == expression {
+                            text
+                        } else {
+                            text_of(dialect, &after)
+                        },
+                        stale: cell.stale,
+                        dirty,
                     });
+                    continue;
                 }
-                _ if shared => members.push(Rewrite {
+            }
+            if shared {
+                members.push(Rewrite {
                     sheet: index,
                     pos,
                     text,
                     stale: cell.stale,
-                }),
-                _ => {}
+                    dirty: false,
+                });
             }
         }
         if index == target || !changes.is_empty() {
@@ -253,8 +288,78 @@ pub(crate) fn insert_lines(
     Ok(())
 }
 
+/// The names of the workbook as `edits` leave them, and the lowercase names whose cells change, and
+/// so the formulas that use them: a name that moves, and one that a name which loses cells or grows
+/// is part of.
+fn names_after(
+    workbook: &Workbook,
+    dialect: Dialect,
+    name_refs: &[&str],
+    sheet_refs: &[&str],
+    edits: &[Edit],
+) -> (Vec<NamedExpression>, Vec<String>) {
+    let mut moved_names: Vec<String> = Vec::new();
+    let mut reading: Vec<String> = Vec::new();
+    let mut parsed_names = Vec::with_capacity(workbook.names().len());
+    let renamed: Vec<NamedExpression> = workbook
+        .names()
+        .iter()
+        .map(|name| {
+            let scope = name.scope.unwrap_or(0);
+            let expression = parse_name(&name.expression, dialect, Context { names: name_refs })
+                .ok()
+                .map(keep_reference_errors);
+            let rewritten = expression.as_ref().map(|expression| {
+                let after = edits.iter().fold(expression.clone(), |current, edit| {
+                    adjust_span(&current, sheet_refs, scope, *edit)
+                });
+                let lowered = name.name.to_lowercase();
+                if after != *expression {
+                    moved_names.push(lowered.clone());
+                }
+                let mut here = expression.clone();
+                for edit in edits {
+                    if reads_changed_cells(&here, sheet_refs, scope, *edit) {
+                        reading.push(lowered.clone());
+                        break;
+                    }
+                    here = adjust_span(&here, sheet_refs, scope, *edit);
+                }
+                print(&after, dialect)
+            });
+            parsed_names.push((name.name.to_lowercase(), expression));
+            NamedExpression {
+                expression: rewritten.unwrap_or_else(|| name.expression.clone()),
+                ..name.clone()
+            }
+        })
+        .collect();
+    loop {
+        let before = reading.len();
+        for (name, expression) in &parsed_names {
+            if !reading.contains(name)
+                && expression
+                    .as_ref()
+                    .is_some_and(|expression| uses_name(expression, &reading))
+            {
+                reading.push(name.clone());
+            }
+        }
+        if reading.len() == before {
+            break;
+        }
+    }
+    for name in reading {
+        if !moved_names.contains(&name) {
+            moved_names.push(name);
+        }
+    }
+    (renamed, moved_names)
+}
+
 /// Writes again the formulas, names and frame of the workbook that read what the `edits` of the
-/// sheet at index `target` move, the first edit first, and flags the sheet stale. The lines
+/// sheet at index `target` move, the first edit first, and flags stale the formulas that
+/// `LibreOffice` calculates again after them. The lines
 /// themselves are moved by the caller.
 fn change_span(workbook: &mut Workbook, target: usize, edits: &[Edit]) -> Result<(), Error> {
     let dialect = dialect(workbook);
@@ -269,30 +374,7 @@ fn change_span(workbook: &mut Workbook, target: usize, edits: &[Edit]) -> Result
         .map(|name| name.name.clone())
         .collect();
     let name_refs: Vec<&str> = name_texts.iter().map(String::as_str).collect();
-    let mut moved_names: Vec<String> = Vec::new();
-    let renamed: Vec<NamedExpression> = workbook
-        .names()
-        .iter()
-        .map(|name| {
-            let scope = name.scope.unwrap_or(0);
-            let rewritten = parse_name(&name.expression, dialect, Context { names: &name_refs })
-                .ok()
-                .map(keep_reference_errors)
-                .map(|expression| {
-                    let after = edits.iter().fold(expression.clone(), |current, edit| {
-                        adjust_span(&current, &sheet_refs, scope, *edit)
-                    });
-                    if after != expression {
-                        moved_names.push(name.name.to_lowercase());
-                    }
-                    print(&after, dialect)
-                });
-            NamedExpression {
-                expression: rewritten.unwrap_or_else(|| name.expression.clone()),
-                ..name.clone()
-            }
-        })
-        .collect();
+    let (renamed, moved_names) = names_after(workbook, dialect, &name_refs, &sheet_refs, edits);
     let collected = collect(
         workbook,
         target,
@@ -312,6 +394,9 @@ fn change_span(workbook: &mut Workbook, target: usize, edits: &[Edit]) -> Result
     workbook.check_formula_room(collected.rewrites.len(), bytes)?;
     for change in collected.rewrites {
         workbook.set_formula_text(change.sheet, change.pos, &change.text, change.stale)?;
+        if change.dirty {
+            workbook.mark_formula_stale(change.sheet, change.pos)?;
+        }
     }
     for index in collected.unshared {
         workbook.drop_shared_groups(index)?;
@@ -333,7 +418,6 @@ fn change_span(workbook: &mut Workbook, target: usize, edits: &[Edit]) -> Result
             )
         }
     };
-    workbook.mark_sheet_stale(target)?;
     workbook.edit_sheet_opaque(target, |opaque| {
         for part in [&mut opaque.frame.head, &mut opaque.frame.tail] {
             let mut text = String::from_utf8_lossy(part).into_owned();

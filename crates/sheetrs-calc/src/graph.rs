@@ -68,26 +68,6 @@ fn by_position(text: &str) -> bool {
     TOKENS.iter().any(|token| upper.contains(token))
 }
 
-/// What kind of value a formula cached.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Cached {
-    Text,
-    Other,
-}
-
-/// The kind of the value that the formula at `pos`, and the cells of its array if it has one,
-/// cached: text when any of them is.
-fn cached_kind(view: &SheetView<'_>, pos: CellPos, extent: Option<(CellPos, CellPos)>) -> Cached {
-    let (first, last) = extent.unwrap_or((pos, pos));
-    let is_text = (first.row..=last.row).any(|row| {
-        (first.col..=last.col).any(|col| {
-            view.get(CellPos { row, col })
-                .is_some_and(|cell| matches!(cell.value, ValueRef::Text(_)))
-        })
-    });
-    if is_text { Cached::Text } else { Cached::Other }
-}
-
 /// A formula, which is in one cell or in the cells of an array.
 struct Entry {
     sheet: usize,
@@ -95,12 +75,13 @@ struct Entry {
     /// The first and last cell of the array that the formula fills.
     extent: Option<(CellPos, CellPos)>,
     stale: bool,
+    /// Whether an operation flagged it stale, so that the formulas that read it are due too, as
+    /// when `LibreOffice` flags a formula and tells those that listen to it. A formula that is
+    /// stale only because of what its file held when it was loaded does not.
+    flagged: bool,
     /// Whether it calls a function that is calculated again on every load, which makes the
     /// formulas that read it due even when its result is the one it cached.
     volatile: bool,
-    /// The kind of the value it caches, which the rule for texts that a stale formula reaches
-    /// reads.
-    cached: Cached,
     /// Where its precedents are among the rectangles of the graph.
     precedents: (usize, usize),
 }
@@ -118,6 +99,80 @@ pub(crate) struct Graph {
     hidden_rows: Vec<usize>,
     /// The formulas whose result depends on which rows a filter hides.
     filtered_rows: Vec<usize>,
+}
+
+/// The formulas of `workbook` that read a cell of the rectangle of `rows` and `columns` of the
+/// sheet at `target`, found one formula at a time without keeping the dependencies.
+pub(crate) fn direct_readers(
+    workbook: &Workbook,
+    target: usize,
+    rows: (u32, u32),
+    columns: (u32, u32),
+) -> Vec<(usize, CellPos)> {
+    let sheets: Vec<&str> = workbook.sheets().map(|view| view.name()).collect();
+    let owned: Vec<&str> = workbook
+        .names()
+        .iter()
+        .map(|name| name.name.as_str())
+        .collect();
+    let mut reader = Reader::new(dialect(workbook), &owned);
+    let defined: Vec<Defined> = workbook
+        .names()
+        .iter()
+        .filter_map(|name| {
+            Some(Defined {
+                name: name.name.clone(),
+                scope: name.scope,
+                expression: parse_name(
+                    &name.expression,
+                    reader.dialect,
+                    Context {
+                        names: reader.names,
+                    },
+                )
+                .ok()?,
+            })
+        })
+        .collect();
+    let mut found = Vec::new();
+    for (sheet, view) in workbook.sheets().enumerate() {
+        let members = view.array_members();
+        for (pos, cell) in view.cells_by_column() {
+            let Some(formula) = cell.formula else {
+                continue;
+            };
+            if members.contains(&pos) {
+                continue;
+            }
+            let Some(expression) = reader.read(&view, sheet, pos, formula) else {
+                continue;
+            };
+            let overlaps = |area: &Resolved| {
+                (area.sheets.0..=area.sheets.1).contains(&target)
+                    && area.rows.0 <= rows.1
+                    && rows.0 <= area.rows.1
+                    && area.columns.0 <= columns.1
+                    && columns.0 <= area.columns.1
+            };
+            let mut touches = reads(&expression, &sheets, sheet, &defined)
+                .areas
+                .iter()
+                .any(overlaps);
+            // `LibreOffice` also tells the formulas that only use the place of a reference
+            // (`ROW(A1)`, `ROWS(A1:B2)`), whose cells they do not read.
+            sheetrs_formula::visit(&expression, &mut |kind| {
+                if let sheetrs_formula::ast::Kind::Reference(reference) = kind
+                    && let Some(resolved) = sheetrs_formula::resolve(reference, &sheets, sheet)
+                {
+                    touches |= overlaps(&resolved);
+                }
+            });
+            if touches {
+                found.push((sheet, pos));
+            }
+        }
+    }
+    found
 }
 
 /// The place of a cell as a number that orders by sheet, column and row.
@@ -270,8 +325,8 @@ impl Graph {
                 pos,
                 extent,
                 stale: cell.stale,
+                flagged: cell.stale && !cell.from_load,
                 volatile,
-                cached: cached_kind(view, pos, extent),
                 precedents: (start, self.areas.len()),
             });
             let id32 = u32::try_from(id).unwrap_or(u32::MAX);
@@ -290,8 +345,9 @@ impl Graph {
             let Some(id) = anchors.get(first).copied() else {
                 continue;
             };
-            if view.get(member).is_some_and(|cell| cell.stale) {
+            if let Some(cell) = view.get(member).filter(|cell| cell.stale) {
                 self.entries[id].stale = true;
+                self.entries[id].flagged |= !cell.from_load;
             }
             let id32 = u32::try_from(id).unwrap_or(u32::MAX);
             self.index.push((key(sheet, member.col, member.row), id32));
@@ -446,10 +502,11 @@ impl Graph {
             .collect()
     }
 
-    /// The formulas that are due: the stale ones, the volatile ones and those that read them or a
-    /// loop of formulas, directly or not, and the formulas that cache a text and read a stale one,
-    /// directly or not. The last rule is fitted to what private books show of the oracle, not to a
-    /// mechanism of it. A group of formulas that read each other is due when any of them is.
+    /// The formulas that are due: the stale ones, the volatile ones, and those that read a
+    /// volatile formula, a loop of formulas or a formula that an operation flagged stale, directly
+    /// or not. A formula that is stale only because of what its file held when it loaded does
+    /// not make its readers due. A group of formulas that read each other is due when any of them
+    /// is.
     fn due(&self) -> Vec<bool> {
         struct Visit {
             id: usize,
@@ -463,7 +520,6 @@ impl Graph {
         let mut done = vec![false; count];
         let mut due = vec![false; count];
         let mut dirty = vec![false; count];
-        let mut reach = vec![false; count];
         let mut counter = 0;
         let mut open: Vec<usize> = Vec::new();
         for start in 0..count {
@@ -514,27 +570,18 @@ impl Graph {
                     group.iter().map(|member| self.reads(*member)).collect();
                 // The formulas that read each other reach their readers like the volatile ones.
                 let is_dirty = group.len() > 1
+                    || group.iter().any(|member| self.entries[*member].flagged)
                     || group.iter().zip(&member_reads).any(|(member, reads)| {
                         self.entries[*member].volatile
                             || reads.iter().any(|read| {
                                 read == member || (!group.contains(read) && dirty[*read])
                             })
                     });
-                let reached = member_reads.iter().any(|reads| {
-                    reads
-                        .iter()
-                        .any(|read| !group.contains(read) && reach[*read])
-                });
                 let is_stale = group.iter().any(|member| self.entries[*member].stale);
-                let text_reached = reached
-                    && group
-                        .iter()
-                        .any(|member| self.entries[*member].cached == Cached::Text);
-                let is_due = is_dirty || is_stale || text_reached;
+                let is_due = is_dirty || is_stale;
                 for member in group {
                     done[member] = true;
                     dirty[member] = is_dirty;
-                    reach[member] = is_stale || reached;
                     due[member] = is_due;
                 }
             }

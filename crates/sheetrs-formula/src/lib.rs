@@ -26,12 +26,12 @@ mod resolve;
 mod shift;
 
 pub use adjust::{
-    Axis, Deletion, Edit, Insertion, adjust_span, delete_span, insert_span,
-    span as span_after_deletion, span_after_insertion,
+    Axis, Deletion, Edit, Insertion, adjust_span, delete_span, insert_span, reads_changed_cells,
+    reads_own_position, span as span_after_deletion, span_after_insertion, uses_name,
 };
 pub use deps::{Defined, Reads, precedents, reads};
 pub use eval::{Array, Compiled, Resolver, Site, compile, evaluate};
-pub use leaves::map_leaves;
+pub use leaves::{map_leaves, visit};
 pub use loaded::{Grammar, grammar_prefix, keeps_cached_result};
 pub use parse::{Context, Error, parse, parse_at};
 pub use print::{Dialect, print, print_at, print_native, sheet_name};
@@ -170,7 +170,7 @@ pub fn translate_name(text: &str, from: Dialect, to: Dialect, context: Context<'
     };
     let range = matches!(
         expression.kind,
-        ast::Kind::Reference(_) | ast::Kind::ReferenceError
+        ast::Kind::Reference(_) | ast::Kind::ReferenceError(_)
     ) && expression.before.is_empty();
     let written = print(&expression, to);
     let text = match (to, range) {

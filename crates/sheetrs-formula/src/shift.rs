@@ -58,7 +58,7 @@ fn shift_kind(kind: &Kind, rows: i64, columns: i64) -> Kind {
                 sheets: reference.sheets.clone(),
                 area: moved,
             }),
-            None => Kind::ReferenceError,
+            None => Kind::ReferenceError(None),
         },
         Kind::Call {
             function,

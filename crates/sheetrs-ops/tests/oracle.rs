@@ -443,7 +443,14 @@ fn deleted_columns_leave_ref_results() -> TestResult {
             count: 1,
         }],
         recalculated,
-        &[],
+        &[
+            ("S1", "A2", 3.0),
+            ("S1", "A3", 2.0),
+            ("S1", "A4", 1.0),
+            ("S1", "A5", 6.0),
+            ("S1", "C2", 4.0),
+            ("S2", "A1", 3.0),
+        ],
         true,
     )?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
@@ -695,7 +702,7 @@ fn insertion_differences(
             workbook.define_name(name_over(name.0, name.1));
         },
         std::slice::from_ref(operation),
-        calculate,
+        calculated_all,
         values,
         true,
     )?;

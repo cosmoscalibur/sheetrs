@@ -8,7 +8,7 @@ Operation observed through `sheetrs-testkit`, applied by `sheetrs-ops` (`Operati
 | --- | --- |
 | Clear empties the numbers, texts and formulas of the cells a reference covers, as `clearContents` with the value, date, text and formula flags does, and moves nothing. | `clearing_range_empties_cells` in `sheetrs-ops` (oracle) |
 | Clear empties numbers, texts and formulas of the range and leaves the cell in place with its style. | `clearing_range_keeps_style` in `sheetrs-ops` |
-| The formulas of every sheet that read the emptied cells are calculated again. | `clearing_marks_other_sheets_stale` in `sheetrs-ops` |
+| The formulas that read a cell of the rectangle, whatever sheet they are in and whether the cell held something, are calculated again, with those that read them, and so are the ones that only use the place of the reference (`ROW(A1)`, `ROWS(A1:B2)`); the rest keep the result that the file cached. | `clearing_marks_other_sheets_stale` in `sheetrs-ops` and `stale_after_structure_edits` (oracle, the clears of formulas, of an empty cell, of numbers and of another sheet, with results that no formula gives) |
 | The cells outside the range keep their values. | `clearing_range_keeps_style` in `sheetrs-ops` |
 | A rectangle that cuts an array formula is refused and nothing changes; one that covers it whole removes it. | `clearing_array_needs_whole_array` in `sheetrs-ops` |
 | A reference that covers cells on a sheet that is not there is `Error::NoSuchSheet`; a reference of no columns or rows covers none and changes nothing. | `clearing_missing_sheet_reported` in `sheetrs-ops` |
@@ -22,4 +22,3 @@ Operation observed through `sheetrs-testkit`, applied by `sheetrs-ops` (`Operati
 | --- | --- | --- |
 | A rectangle that cuts an array formula is `Error::ArrayFormula`, as in `ToValues`; the oracle is not measured for it. | M3 | It needs a probe of `clearContents` over part of an array. |
 | Notes are not part of the model, so the flag that empties them has no counterpart; the formats of the cells stay. | M3 | The formats are kept as the oracle keeps them, notes are outside the model. |
-| The formulas of every sheet are marked to calculate, where the oracle calculates only the dependents of the range. | M7 | It changes what a stale cache keeps; it needs the dependency graph to mark only the dependents. |

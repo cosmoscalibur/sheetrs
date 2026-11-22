@@ -384,23 +384,45 @@ impl Args<'_, '_> {
     /// call comes as [`Item::Direct`], and the cells of a reference or the items of an array as
     /// [`Item::Cell`]. A missing argument is the number 0.
     fn walk(&mut self, mut visit: impl FnMut(Item<'_>)) {
-        for at in 0..self.len() {
+        self.walk_units(|item| {
+            if let Some(item) = item {
+                visit(item);
+            }
+        });
+    }
+
+    /// Like [`Args::walk`], and hands `None` after each unit that `LibreOffice` adds up apart
+    /// before it adds the results: a value written in the call, an array, and each column of a
+    /// reference.
+    fn walk_units(&mut self, visit: impl FnMut(Option<Item<'_>>)) {
+        let ats: Vec<usize> = (0..self.len()).collect();
+        self.walk_units_of(&ats, visit);
+    }
+
+    /// Like [`Args::walk_units`], for the arguments at `ats`, in that order.
+    fn walk_units_of(&mut self, ats: &[usize], mut visit: impl FnMut(Option<Item<'_>>)) {
+        for at in ats.iter().copied() {
             if self.missing[at] {
-                visit(Item::Direct(&Value::Number(0.0)));
+                visit(Some(Item::Direct(&Value::Number(0.0))));
+                visit(None);
                 continue;
             }
             match self.operand(at) {
-                Operand::Scalar(value) => visit(Item::Direct(&value)),
-                Operand::Area(area) => each_cell(self.site, area, &mut visit),
+                Operand::Scalar(value) => {
+                    visit(Some(Item::Direct(&value)));
+                    visit(None);
+                }
+                Operand::Area(area) => each_cell_by_column(self.site, area, &mut visit),
                 Operand::Areas(areas) => {
                     for area in areas {
-                        each_cell(self.site, area, &mut visit);
+                        each_cell_by_column(self.site, area, &mut visit);
                     }
                 }
                 Operand::Array(array) => {
                     for value in &array.values {
-                        visit(Item::Cell(as_ref(value)));
+                        visit(Some(Item::Cell(as_ref(value))));
                     }
+                    visit(None);
                 }
             }
         }
@@ -426,6 +448,15 @@ fn as_ref(value: &Value) -> ValueRef<'_> {
 
 /// Hands the cells of `area` that hold something to `visit`, column by column.
 fn each_cell(site: &Site<'_>, area: Resolved, visit: &mut impl FnMut(Item<'_>)) {
+    each_cell_by_column(site, area, &mut |item| {
+        if let Some(item) = item {
+            visit(item);
+        }
+    });
+}
+
+/// Like [`each_cell`], and hands `None` after the cells of each column.
+fn each_cell_by_column(site: &Site<'_>, area: Resolved, visit: &mut impl FnMut(Option<Item<'_>>)) {
     let count = area.sheets.1 - area.sheets.0 + 1;
     for (offset, view) in site
         .workbook
@@ -443,11 +474,19 @@ fn each_cell(site: &Site<'_>, area: Resolved, visit: &mut impl FnMut(Item<'_>)) 
             row: area.rows.1,
             col: area.columns.1,
         };
+        let mut column = None;
         for (pos, cell) in view.cells_in(first, last) {
-            match site.resolved(sheet, pos, &cell) {
-                Some(value) => visit(Item::Cell(as_ref(&value))),
-                None => visit(Item::Cell(cell.value)),
+            if column.is_some_and(|before| before != pos.col) {
+                visit(None);
             }
+            column = Some(pos.col);
+            match site.resolved(sheet, pos, &cell) {
+                Some(value) => visit(Some(Item::Cell(as_ref(&value)))),
+                None => visit(Some(Item::Cell(cell.value))),
+            }
+        }
+        if column.is_some() {
+            visit(None);
         }
     }
 }
@@ -545,14 +584,20 @@ fn isnumber(args: &mut Args<'_, '_>) -> Operand {
 struct Summary {
     count: f64,
     sum: Sum,
+    /// The sum of the unit that is being added, when the units are added apart.
+    unit: Sum,
     smallest: f64,
     largest: f64,
     error: Option<ErrorKind>,
 }
 
 impl Summary {
-    fn take(&mut self, value: f64) {
-        self.sum.push(value);
+    fn take(&mut self, value: f64, by_unit: bool) {
+        if by_unit {
+            self.unit.push(value);
+        } else {
+            self.sum.push(value);
+        }
         // The later of two equal numbers is kept, so that `-0` after `0` is the result.
         if self.count < 1.0 || value <= self.smallest {
             self.smallest = value;
@@ -566,15 +611,23 @@ impl Summary {
 
 /// Folds the numbers the arguments of an aggregate stand for; `on_text` is the error of a text
 /// written in the call, and the first error stops the result.
-fn summarize(args: &mut Args<'_, '_>, on_text: &ErrorKind) -> Summary {
+fn summarize(args: &mut Args<'_, '_>, on_text: &ErrorKind, by_unit: bool) -> Summary {
     let mut summary = Summary {
         count: 0.0,
         sum: Sum::default(),
+        unit: Sum::default(),
         smallest: 0.0,
         largest: 0.0,
         error: None,
     };
-    args.walk(|item| {
+    args.walk_units(|item| {
+        let Some(item) = item else {
+            if by_unit {
+                let unit = std::mem::take(&mut summary.unit);
+                summary.sum.push(unit.result());
+            }
+            return;
+        };
         let outcome = match item {
             Item::Direct(Value::Number(n)) => Ok(Some(*n)),
             Item::Direct(Value::Bool(b)) => Ok(Some(f64::from(u8::from(*b)))),
@@ -587,7 +640,7 @@ fn summarize(args: &mut Args<'_, '_>, on_text: &ErrorKind) -> Summary {
             Item::Cell(ValueRef::Error(kind)) => Err(kind),
         };
         match outcome {
-            Ok(Some(n)) => summary.take(n),
+            Ok(Some(n)) => summary.take(n, by_unit),
             Ok(None) => {}
             Err(kind) => {
                 summary.error.get_or_insert(kind);
@@ -610,14 +663,14 @@ fn finite(value: f64) -> Operand {
 }
 
 fn sum(args: &mut Args<'_, '_>) -> Operand {
-    let summary = summarize(args, &ErrorKind::Value);
+    let summary = summarize(args, &ErrorKind::Value, true);
     summary
         .error
         .map_or_else(|| finite(summary.sum.result()), error)
 }
 
 fn average(args: &mut Args<'_, '_>) -> Operand {
-    let summary = summarize(args, &ErrorKind::Value);
+    let summary = summarize(args, &ErrorKind::Value, false);
     match summary.error {
         Some(kind) => error(kind),
         None if summary.count < 1.0 => error(ErrorKind::DivZero),
@@ -633,7 +686,7 @@ fn average(args: &mut Args<'_, '_>) -> Operand {
 }
 
 fn extreme(args: &mut Args<'_, '_>, smallest: bool) -> Operand {
-    let summary = summarize(args, &ErrorKind::Other(TEXT_IN_PARAMETERS.into()));
+    let summary = summarize(args, &ErrorKind::Other(TEXT_IN_PARAMETERS.into()), false);
     match summary.error {
         Some(kind) => error(kind),
         None if smallest => number(summary.smallest),

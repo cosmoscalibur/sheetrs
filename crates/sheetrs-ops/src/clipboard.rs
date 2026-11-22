@@ -557,7 +557,7 @@ impl Carry<'_> {
             return Ok(if self.keep {
                 None
             } else {
-                Some(Kind::ReferenceError)
+                Some(Kind::ReferenceError(None))
             });
         };
         let inside = resolved.sheets == (origin.sheet, origin.sheet)

@@ -160,8 +160,14 @@ pub(crate) fn run(
         stats.operations += 1;
         stats.rewrites += usize::from(rewrites(operation));
         // An operation that changes what the formulas read makes the next replacement
-        // calculate again.
-        if dirties(operation) {
+        // calculate again, and so does a replacement, which flags the formulas that read the cells
+        // it converts.
+        if dirties(operation)
+            || matches!(
+                operation,
+                Operation::ToValues { .. } | Operation::ToValuesSelected
+            )
+        {
             calculated = false;
         }
         if matches!(

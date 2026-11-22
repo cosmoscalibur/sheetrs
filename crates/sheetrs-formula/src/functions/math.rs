@@ -69,7 +69,7 @@ pub(super) fn find(name: &str) -> Option<(usize, usize, Run)> {
         "BITXOR" => (2, 2, |a| binary(a, |x, y| bits(x, y, |p, q| p ^ q))),
         "BITLSHIFT" => (2, 2, |a| binary(a, shift)),
         "BITRSHIFT" => (2, 2, |a| binary(a, |x, y| shift(x, -y))),
-        "SUMSQ" => (0, MANY, |a| fold(a, 0.0, |total, x| total + x * x)),
+        "SUMSQ" => (0, MANY, sum_of_squares),
         "PRODUCT" => (0, MANY, product),
         "MULTINOMIAL" => (1, MANY, multinomial),
         "GCD" => (1, MANY, |a| whole_numbers(a, gcd)),
@@ -335,18 +335,40 @@ fn shift(x: f64, by: f64) -> Result<f64, ErrorKind> {
     Ok((x * fmath::powf(2_f64, by.trunc())).floor())
 }
 
-/// The numbers that the arguments stand for; a text written in the call is `#VALUE!`.
-fn numbers(args: &mut Args<'_, '_>) -> Result<Vec<f64>, ErrorKind> {
-    numbers_reading(args, false)
-}
-
 /// The numbers that the arguments stand for, where a text written in the call is a number when
 /// it reads as one.
 fn numbers_reading(args: &mut Args<'_, '_>, text_as_number: bool) -> Result<Vec<f64>, ErrorKind> {
+    let ats: Vec<usize> = (0..args.len()).collect();
+    numbers_in(args, &ats, text_as_number, false)
+}
+
+/// The numbers that the arguments stand for, taken from the last argument to the first as
+/// `LibreOffice` takes them off its stack, which is the order of its products and of its sums of
+/// squares.
+fn numbers_last_first(args: &mut Args<'_, '_>) -> Result<Vec<f64>, ErrorKind> {
+    let ats: Vec<usize> = (0..args.len()).rev().collect();
+    numbers_in(args, &ats, false, true)
+}
+
+/// The numbers of the arguments at `ats`, in that order. An error written in the call is found
+/// before any argument is read, so when the arguments are taken from the last one the first of
+/// those, in the order of the call, wins over the errors of cells.
+fn numbers_in(
+    args: &mut Args<'_, '_>,
+    ats: &[usize],
+    text_as_number: bool,
+    last_first: bool,
+) -> Result<Vec<f64>, ErrorKind> {
     let mut found = Vec::new();
     let mut failure = None;
-    args.walk(|item| {
+    let mut written: Option<ErrorKind> = None;
+    args.walk_units_of(ats, |item| {
+        let Some(item) = item else { return };
         let outcome = match item {
+            Item::Direct(Value::Error(kind)) if last_first => {
+                written = Some(kind.clone());
+                return;
+            }
             Item::Direct(Value::Number(n)) => Ok(Some(*n)),
             Item::Direct(Value::Bool(b)) => Ok(Some(f64::from(u8::from(*b)))),
             Item::Direct(Value::Empty | Value::EmptyResult) => Ok(Some(0.0)),
@@ -366,18 +388,21 @@ fn numbers_reading(args: &mut Args<'_, '_>, text_as_number: bool) -> Result<Vec<
             }
         }
     });
-    failure.map_or(Ok(found), Err)
+    written.or(failure).map_or(Ok(found), Err)
 }
 
-fn fold(args: &mut Args<'_, '_>, start: f64, step: fn(f64, f64) -> f64) -> Operand {
-    match numbers(args) {
-        Ok(found) => finite(found.into_iter().fold(start, step)),
+fn sum_of_squares(args: &mut Args<'_, '_>) -> Operand {
+    match numbers_last_first(args) {
+        Ok(found) => {
+            let squares: Vec<f64> = found.iter().map(|x| x * x).collect();
+            finite(super::Sum::of(&squares))
+        }
         Err(kind) => error(kind),
     }
 }
 
 fn product(args: &mut Args<'_, '_>) -> Operand {
-    match numbers(args) {
+    match numbers_last_first(args) {
         Ok(found) if found.is_empty() => number(0.0),
         Ok(found) => finite(found.into_iter().product()),
         Err(kind) => error(kind),

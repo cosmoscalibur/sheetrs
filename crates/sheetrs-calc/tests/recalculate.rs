@@ -3,7 +3,9 @@
 use std::error::Error as StdError;
 
 use sheetrs_calc::{Clock, Options, recalculate};
-use sheetrs_core::{Cell, CellPos, DateSystem, ErrorKind, Formula, Value, ValueRef, Workbook};
+use sheetrs_core::{
+    Cell, CellPos, DateSystem, ErrorKind, Formula, FormulaRef, Value, ValueRef, Workbook,
+};
 
 const OPTIONS: Options = Options {
     now: Clock::Fixed(46_000.5),
@@ -29,6 +31,25 @@ fn put(
     Ok(())
 }
 
+/// A formula cell that is stale as a reader flags it when it loads a file: its readers keep what
+/// they hold.
+fn put_loaded(
+    sheet: &mut sheetrs_core::SheetBuilder<'_>,
+    row: u32,
+    col: u32,
+    value: f64,
+    formula: &str,
+) -> Result<(), Box<dyn StdError>> {
+    sheet.load_view(
+        CellPos { row, col },
+        &ValueRef::Number(value),
+        Some(FormulaRef::Text(formula)),
+        true,
+        None,
+    )?;
+    Ok(())
+}
+
 fn value_of(workbook: &Workbook, row: u32, col: u32) -> Result<Value, Box<dyn StdError>> {
     let sheet = workbook.sheets().next().ok_or("no sheet")?;
     let cell = sheet.get(CellPos { row, col }).ok_or("no cell")?;
@@ -47,7 +68,7 @@ fn stale_volatile_readers_recalculate() -> Result<(), Box<dyn StdError>> {
     let mut sheet = workbook.sheet_builder("S1");
     put(&mut sheet, 0, 0, Value::Number(1.0), None, false)?;
     // `B1` is stale and `C1`, which reads it, keeps the value it holds.
-    put(&mut sheet, 0, 1, Value::Number(-1.0), Some("A1+1"), true)?;
+    put_loaded(&mut sheet, 0, 1, -1.0, "A1+1")?;
     put(&mut sheet, 0, 2, Value::Number(-2.0), Some("B1*2"), false)?;
     // `D1` reads only the constant, and is trusted.
     put(&mut sheet, 0, 3, Value::Number(-4.0), Some("A1+10"), false)?;
@@ -68,6 +89,27 @@ fn stale_volatile_readers_recalculate() -> Result<(), Box<dyn StdError>> {
         (report.formulas, report.stale, report.calculated),
         (6, 1, 4)
     );
+    Ok(())
+}
+
+#[test]
+fn flagged_readers_recalculate() -> Result<(), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    put(&mut sheet, 0, 0, Value::Number(1.0), None, false)?;
+    // `B1` is flagged stale, as an operation does, and the formulas that read it, directly or
+    // through others, are calculated again; `E1` reads nothing flagged and keeps its value.
+    put(&mut sheet, 0, 1, Value::Number(-1.0), Some("A1+1"), true)?;
+    put(&mut sheet, 0, 2, Value::Number(-2.0), Some("B1*2"), false)?;
+    put(&mut sheet, 0, 3, Value::Number(-3.0), Some("C1+1"), false)?;
+    put(&mut sheet, 0, 4, Value::Number(-4.0), Some("A1+10"), false)?;
+    sheet.finish();
+    let report = recalculate(&mut workbook, OPTIONS)?;
+    assert_eq!(value_of(&workbook, 0, 1)?, Value::Number(2.0));
+    assert_eq!(value_of(&workbook, 0, 2)?, Value::Number(4.0));
+    assert_eq!(value_of(&workbook, 0, 3)?, Value::Number(5.0));
+    assert_eq!(value_of(&workbook, 0, 4)?, Value::Number(-4.0));
+    assert_eq!(report.calculated, 3);
     Ok(())
 }
 
@@ -180,13 +222,13 @@ fn mutual_readers_recalculate_stale() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn stale_reach_recalculates_text_not_number() -> Result<(), Box<dyn StdError>> {
+fn loaded_stale_readers_keep_text_and_number() -> Result<(), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     put(&mut sheet, 0, 0, Value::Number(1.0), None, false)?;
-    // `B1` is stale; `C1` is a number that reads it and keeps its value; `D1` is a text that
-    // reads `C1`, so a stale formula reaches it through `C1`, and is calculated from what `C1` holds.
-    put(&mut sheet, 0, 1, Value::Number(-1.0), Some("A1+1"), true)?;
+    // `B1` is stale as a file leaves it; `C1` is a number that reads it and keeps its value; `D1`
+    // is a text that reads `C1`, and keeps what it cached too.
+    put_loaded(&mut sheet, 0, 1, -1.0, "A1+1")?;
     put(&mut sheet, 0, 2, Value::Number(-2.0), Some("B1*2"), false)?;
     put(
         &mut sheet,
@@ -197,7 +239,7 @@ fn stale_reach_recalculates_text_not_number() -> Result<(), Box<dyn StdError>> {
         false,
     )?;
     put(&mut sheet, 0, 4, Value::Number(99.0), Some("C1+1"), false)?;
-    // `F1` is a text that a stale formula does not reach, and keeps what it cached.
+    // `F1` is a text that reads no stale formula, and keeps what it cached.
     put(
         &mut sheet,
         0,
@@ -206,7 +248,7 @@ fn stale_reach_recalculates_text_not_number() -> Result<(), Box<dyn StdError>> {
         Some("A1&\"y\""),
         false,
     )?;
-    // `G1` is a text that reads the stale formula directly.
+    // `G1` is a text that reads the stale formula directly, and keeps what it cached.
     put(
         &mut sheet,
         0,
@@ -219,10 +261,10 @@ fn stale_reach_recalculates_text_not_number() -> Result<(), Box<dyn StdError>> {
     recalculate(&mut workbook, OPTIONS)?;
     assert_eq!(value_of(&workbook, 0, 1)?, Value::Number(2.0));
     assert_eq!(value_of(&workbook, 0, 2)?, Value::Number(-2.0));
-    assert_eq!(value_of(&workbook, 0, 3)?, Value::Text("-2x".into()));
+    assert_eq!(value_of(&workbook, 0, 3)?, Value::Text("old".into()));
     assert_eq!(value_of(&workbook, 0, 4)?, Value::Number(99.0));
     assert_eq!(value_of(&workbook, 0, 5)?, Value::Text("old".into()));
-    assert_eq!(value_of(&workbook, 0, 6)?, Value::Text("2z".into()));
+    assert_eq!(value_of(&workbook, 0, 6)?, Value::Text("old".into()));
     Ok(())
 }
 

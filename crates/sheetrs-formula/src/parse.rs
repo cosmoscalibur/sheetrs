@@ -440,7 +440,7 @@ impl Parser<'_> {
         let capitals = self.chars[self.at..].starts_with(&['#', 'R', 'E', 'F', '!']);
         match self.error_constant()? {
             Kind::Error(text) if text == "#REF!" && capitals && self.dialect == Dialect::Ooxml => {
-                Ok(Kind::ReferenceError)
+                Ok(Kind::ReferenceError(None))
             }
             kind => Ok(kind),
         }
@@ -515,7 +515,7 @@ impl Parser<'_> {
     fn sheet_target(&mut self, sheets: Sheets) -> Result<Kind, Error> {
         if self.peek() == Some('#') {
             return match self.error_constant()? {
-                Kind::Error(text) if text == "#REF!" => Ok(Kind::ReferenceError),
+                Kind::Error(text) if text == "#REF!" => Ok(Kind::ReferenceError(Some(sheets))),
                 _ => Err(Error),
             };
         }
@@ -602,7 +602,7 @@ impl Parser<'_> {
             }
             self.at += 1;
             return match error {
-                Kind::Error(text) if text == "#REF!" => Ok(Kind::ReferenceError),
+                Kind::Error(text) if text == "#REF!" => Ok(Kind::ReferenceError(None)),
                 _ => Err(Error),
             };
         }

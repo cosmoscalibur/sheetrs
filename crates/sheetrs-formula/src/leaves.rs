@@ -18,6 +18,31 @@ pub fn map_leaves<E>(
     })
 }
 
+/// Calls `visit` with every node of `expression`, the node before its parts.
+pub fn visit(expression: &Expr, visit: &mut impl FnMut(&Kind)) {
+    visit(&expression.kind);
+    match &expression.kind {
+        Kind::Call { arguments, .. } => {
+            for argument in arguments {
+                self::visit(&argument.value, visit);
+            }
+        }
+        Kind::Unary(_, operand) | Kind::Percent(operand, _) | Kind::Group(operand, _) => {
+            self::visit(operand, visit);
+        }
+        Kind::Binary { left, right, .. } => {
+            self::visit(left, visit);
+            self::visit(right, visit);
+        }
+        Kind::Array(items, _) => {
+            for (item, _) in items.iter().flatten() {
+                self::visit(item, visit);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn boxed<E>(
     expression: &Expr,
     rewrite: &mut impl FnMut(&Kind) -> Result<Option<Kind>, E>,
@@ -83,9 +108,40 @@ fn kind<E>(
 
 #[cfg(test)]
 mod tests {
-    use super::map_leaves;
+    use super::{map_leaves, visit};
     use crate::ast::Kind;
     use crate::{Context, Dialect, parse, print};
+
+    #[test]
+    fn visit_reaches_every_node_parts_after_node() -> Result<(), crate::Error> {
+        let expression = parse("SUM(A1,{1;2})+(B1)", Dialect::Ooxml, Context::default())?;
+        let mut seen = Vec::new();
+        visit(&expression, &mut |kind| {
+            seen.push(match kind {
+                Kind::Binary { .. } => "binary",
+                Kind::Call { .. } => "call",
+                Kind::Reference(_) => "reference",
+                Kind::Array(..) => "array",
+                Kind::Number(_) => "number",
+                Kind::Group(..) => "group",
+                _ => "other",
+            });
+        });
+        assert_eq!(
+            seen,
+            [
+                "binary",
+                "call",
+                "reference",
+                "array",
+                "number",
+                "number",
+                "group",
+                "reference"
+            ]
+        );
+        Ok(())
+    }
 
     #[test]
     fn leaves_offered_error_stops_walk() -> Result<(), crate::Error> {

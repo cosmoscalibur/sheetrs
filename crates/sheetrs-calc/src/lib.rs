@@ -136,6 +136,28 @@ impl Dependencies {
     }
 }
 
+/// The formulas of `workbook` that read a cell of the rectangle from `first` to `last` of the sheet
+/// at index `sheet`, whatever the cell holds, by the sheet and the cell they hold (the first cell
+/// of an array formula). They are the formulas that change what they read when the cells of the
+/// rectangle are replaced; the ones that read those in turn are the readers of a stale formula.
+#[must_use]
+pub fn formulas_that_read(
+    workbook: &Workbook,
+    sheet: usize,
+    first: CellPos,
+    last: CellPos,
+) -> Vec<(usize, CellPos)> {
+    let mut found = graph::direct_readers(
+        workbook,
+        sheet,
+        (first.row.min(last.row), first.row.max(last.row)),
+        (first.col.min(last.col), first.col.max(last.col)),
+    );
+    found.sort_unstable();
+    found.dedup();
+    found
+}
+
 /// The formulas of `workbook` whose result changes when rows are hidden or shown, by the sheet and
 /// the cell they hold (the first cell of an array formula), from one graph of the workbook.
 ///

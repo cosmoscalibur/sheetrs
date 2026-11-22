@@ -9,6 +9,8 @@ use crate::{Error, Reference, arrays};
 /// What emptying a reference will change, found before anything changes.
 pub(crate) struct Prepared {
     index: usize,
+    first: CellPos,
+    last: CellPos,
     has_groups: bool,
     formulas: bool,
     cells: Vec<CellPos>,
@@ -43,6 +45,8 @@ pub(crate) fn prepare(workbook: &Workbook, target: &Reference) -> Result<Option<
     }
     Ok(Some(Prepared {
         index,
+        first,
+        last,
         has_groups: view.has_shared_groups(),
         formulas,
         cells,
@@ -50,10 +54,12 @@ pub(crate) fn prepare(workbook: &Workbook, target: &Reference) -> Result<Option<
     }))
 }
 
-/// Empties the cells that `prepared` found and marks the formulas to calculate again.
+/// Empties the cells that `prepared` found and marks the formulas that read them to calculate again.
 pub(crate) fn run(workbook: &mut Workbook, prepared: Prepared) -> Result<(), Error> {
     let Prepared {
         index,
+        first,
+        last,
         has_groups,
         formulas,
         cells,
@@ -67,6 +73,8 @@ pub(crate) fn run(workbook: &mut Workbook, prepared: Prepared) -> Result<(), Err
     if formulas && has_groups {
         unshare(workbook, index)?;
     }
+    // The formulas that read a cell of the rectangle are calculated again, and those that read them.
+    let readers = sheetrs_calc::formulas_that_read(workbook, index, first, last);
     for pos in cells {
         workbook.clear_formula(index, pos)?;
         workbook.set_result(index, pos, &Value::Empty)?;
@@ -74,8 +82,9 @@ pub(crate) fn run(workbook: &mut Workbook, prepared: Prepared) -> Result<(), Err
     for (a, b) in dissolved {
         workbook.remove_array(index, a, b)?;
     }
-    // The formulas of every sheet may read what was emptied.
-    workbook.mark_formulas_stale();
+    for (sheet, pos) in readers {
+        workbook.mark_formula_stale(sheet, pos)?;
+    }
     Ok(())
 }
 

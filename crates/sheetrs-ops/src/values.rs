@@ -8,6 +8,8 @@ use crate::{Error, arrays};
 /// What a replacement by values will change, found before anything changes.
 pub(crate) struct Prepared {
     index: usize,
+    first: CellPos,
+    last: CellPos,
     has_groups: bool,
     cleared: Vec<CellPos>,
     errors: Vec<CellPos>,
@@ -48,6 +50,8 @@ pub(crate) fn prepare(
     }
     Ok(Prepared {
         index,
+        first,
+        last,
         has_groups: view.has_shared_groups(),
         cleared,
         errors,
@@ -55,10 +59,13 @@ pub(crate) fn prepare(
     })
 }
 
-/// Replaces the formulas that `prepared` found by their values.
+/// Replaces the formulas that `prepared` found by their values, and flags stale the formulas that
+/// read them.
 pub(crate) fn run(workbook: &mut Workbook, prepared: Prepared) -> Result<(), Error> {
     let Prepared {
         index,
+        first,
+        last,
         has_groups,
         cleared,
         errors,
@@ -68,8 +75,21 @@ pub(crate) fn run(workbook: &mut Workbook, prepared: Prepared) -> Result<(), Err
         // The cells that stay must not depend on the text of one that becomes a value.
         unshare(workbook, index)?;
     }
-    for pos in cleared {
-        workbook.clear_formula(index, pos)?;
+    // The cells of the rectangle tell the formulas that read them that they changed, whether they
+    // were formulas or not, and those are calculated again with the ones that read them in turn.
+    let readers = if cleared.is_empty() {
+        Vec::new()
+    } else {
+        sheetrs_calc::formulas_that_read(workbook, index, first, last)
+    };
+    for pos in &cleared {
+        workbook.clear_formula(index, *pos)?;
+    }
+    let converted: std::collections::HashSet<CellPos> = cleared.iter().copied().collect();
+    for (sheet, pos) in readers {
+        if sheet != index || !converted.contains(&pos) {
+            workbook.mark_formula_stale(sheet, pos)?;
+        }
     }
     for (a, b) in dissolved {
         workbook.remove_array(index, a, b)?;

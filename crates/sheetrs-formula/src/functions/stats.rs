@@ -19,25 +19,31 @@ pub(super) fn find(name: &str) -> Option<(usize, usize, Run)> {
         "MEDIAN" => (1, MANY, |a| list(a, Mode::Strict, median)),
         "MODE" | "MODE.SNGL" => (1, MANY, |a| list(a, Mode::Strict, mode)),
         "STDEV" | "STDEV.S" => (0, MANY, |a| {
-            list(a, Mode::Strict, |v| spread(v, true, true))
+            list_last_first(a, Mode::Strict, |v| spread(v, true, true))
         }),
         "STDEVP" | "STDEV.P" => (0, MANY, |a| {
-            list(a, Mode::Strict, |v| spread(v, false, true))
+            list_last_first(a, Mode::Strict, |v| spread(v, false, true))
         }),
         "VAR" | "VAR.S" => (0, MANY, |a| {
-            list(a, Mode::Strict, |v| spread(v, true, false))
+            list_last_first(a, Mode::Strict, |v| spread(v, true, false))
         }),
         "VARP" | "VAR.P" => (0, MANY, |a| {
-            list(a, Mode::Strict, |v| spread(v, false, false))
+            list_last_first(a, Mode::Strict, |v| spread(v, false, false))
         }),
-        "STDEVA" => (0, MANY, |a| list(a, Mode::Text, |v| spread(v, true, true))),
-        "STDEVPA" => (0, MANY, |a| list(a, Mode::Text, |v| spread(v, false, true))),
-        "VARA" => (0, MANY, |a| list(a, Mode::Text, |v| spread(v, true, false))),
+        "STDEVA" => (0, MANY, |a| {
+            list_last_first(a, Mode::Text, |v| spread(v, true, true))
+        }),
+        "STDEVPA" => (0, MANY, |a| {
+            list_last_first(a, Mode::Text, |v| spread(v, false, true))
+        }),
+        "VARA" => (0, MANY, |a| {
+            list_last_first(a, Mode::Text, |v| spread(v, true, false))
+        }),
         "VARPA" => (0, MANY, |a| {
-            list(a, Mode::Text, |v| spread(v, false, false))
+            list_last_first(a, Mode::Text, |v| spread(v, false, false))
         }),
         "AVEDEV" => (1, MANY, |a| list(a, Mode::Params, avedev)),
-        "DEVSQ" => (0, MANY, |a| list(a, Mode::Strict, devsq)),
+        "DEVSQ" => (0, MANY, |a| list_last_first(a, Mode::Strict, devsq)),
         "GEOMEAN" => (0, MANY, |a| list(a, Mode::Params, geomean)),
         "HARMEAN" => (0, MANY, |a| list(a, Mode::Params, harmean)),
         "KURT" => (1, MANY, |a| list(a, Mode::Params, kurt)),
@@ -107,8 +113,21 @@ pub(super) fn gather(
     ats: &[usize],
     mode: Mode,
 ) -> Result<Vec<f64>, ErrorKind> {
+    gather_in(args, ats, mode, false)
+}
+
+/// Like [`gather`]; with `last_first`, the arguments are taken from the last one and an error
+/// written in the call, which `LibreOffice` finds before it reads any argument, wins: the first
+/// of them in the order of the call.
+fn gather_in(
+    args: &mut Args<'_, '_>,
+    ats: &[usize],
+    mode: Mode,
+    last_first: bool,
+) -> Result<Vec<f64>, ErrorKind> {
     let mut numbers = Vec::new();
     let mut failure: Option<ErrorKind> = None;
+    let mut written: Option<ErrorKind> = None;
     for at in ats.iter().copied() {
         let operand = if args.missing[at] {
             Operand::Scalar(Value::Number(0.0))
@@ -116,6 +135,7 @@ pub(super) fn gather(
             args.operand(at)
         };
         let mut take = |item: Item<'_>| {
+            let is_written_error = matches!(item, Item::Direct(Value::Error(_)));
             let outcome: Result<Option<f64>, ErrorKind> = match (item, mode) {
                 (Item::Direct(Value::Number(n)), _) => Ok(Some(*n)),
                 (Item::Direct(Value::Bool(b)), _) => Ok(Some(f64::from(u8::from(*b)))),
@@ -140,6 +160,7 @@ pub(super) fn gather(
             match outcome {
                 Ok(Some(n)) => numbers.push(n),
                 Ok(None) => {}
+                Err(kind) if last_first && is_written_error => written = Some(kind),
                 Err(kind) => {
                     failure.get_or_insert(kind);
                 }
@@ -160,7 +181,7 @@ pub(super) fn gather(
             }
         }
     }
-    failure.map_or(Ok(numbers), Err)
+    written.or(failure).map_or(Ok(numbers), Err)
 }
 
 /// A function of the list of numbers of all the arguments.
@@ -171,6 +192,20 @@ fn list(
 ) -> Operand {
     let ats: Vec<usize> = (0..args.len()).collect();
     match gather(args, &ats, mode).and_then(|values| calculate(&values)) {
+        Ok(value) => finite(value),
+        Err(kind) => error(kind),
+    }
+}
+
+/// A function of the list of numbers of all the arguments, taken from the last argument to the
+/// first as `LibreOffice` takes them off its stack, which is the order that its sums follow.
+fn list_last_first(
+    args: &mut Args<'_, '_>,
+    mode: Mode,
+    calculate: fn(&[f64]) -> Result<f64, ErrorKind>,
+) -> Operand {
+    let ats: Vec<usize> = (0..args.len()).rev().collect();
+    match gather_in(args, &ats, mode, true).and_then(|values| calculate(&values)) {
         Ok(value) => finite(value),
         Err(kind) => error(kind),
     }
@@ -225,11 +260,18 @@ fn spread(values: &[f64], sample: bool, root: bool) -> Result<f64, ErrorKind> {
     if count < usize::from(sample) + 1 {
         return Err(ErrorKind::DivZero);
     }
-    let center = mean(values);
-    let squares: Vec<f64> = values.iter().map(|x| (x - center) * (x - center)).collect();
     let divisor = count_float(if sample { count - 1 } else { count });
-    let variance = Sum::of(&squares) / divisor;
+    let variance = squared_deviations(values) / divisor;
     Ok(if root { variance.sqrt() } else { variance })
+}
+
+/// The sum of the squares of the deviations from the mean, which `LibreOffice` adds one after the
+/// other with no compensation, after it has compensated the sum that gives the mean.
+fn squared_deviations(values: &[f64]) -> f64 {
+    let center = mean(values);
+    values
+        .iter()
+        .fold(0.0, |total, x| total + (x - center) * (x - center))
 }
 
 fn avedev(values: &[f64]) -> Result<f64, ErrorKind> {
@@ -245,9 +287,7 @@ fn devsq(values: &[f64]) -> Result<f64, ErrorKind> {
     if values.is_empty() {
         return Err(ErrorKind::DivZero);
     }
-    let center = mean(values);
-    let squares: Vec<f64> = values.iter().map(|x| (x - center) * (x - center)).collect();
-    Ok(Sum::of(&squares))
+    Ok(squared_deviations(values))
 }
 
 fn geomean(values: &[f64]) -> Result<f64, ErrorKind> {
@@ -288,7 +328,11 @@ fn kurt(values: &[f64]) -> Result<f64, ErrorKind> {
     }
     let fourths: Vec<f64> = values
         .iter()
-        .map(|x| fmath::powi((x - center) / deviation, 4))
+        .map(|x| {
+            let unit = (x - center) / deviation;
+            let twice = unit * unit;
+            twice * twice
+        })
         .collect();
     Ok(
         n * (n + 1.0) / ((n - 1.0) * (n - 2.0) * (n - 3.0)) * Sum::of(&fourths)
@@ -310,11 +354,14 @@ fn skew(values: &[f64], sample: bool) -> Result<f64, ErrorKind> {
     }
     let cubes: Vec<f64> = values
         .iter()
-        .map(|x| fmath::powi((x - center) / deviation, 3))
+        .map(|x| {
+            let deviations = (x - center) / deviation;
+            deviations * deviations * deviations
+        })
         .collect();
     let total = Sum::of(&cubes);
     Ok(if sample {
-        n / ((n - 1.0) * (n - 2.0)) * total
+        total * n / (n - 1.0) / (n - 2.0)
     } else {
         total / n
     })

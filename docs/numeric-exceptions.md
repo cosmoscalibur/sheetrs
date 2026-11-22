@@ -13,9 +13,10 @@ or by fewer units than the row says, in `sheetrs-formula`, `sheetrs-calc` (`tabl
 The functions of the library of mathematics of the platform (`powf`, `exp`, `ln`, `sin`, ...) are called through
 `fmath` in `sheetrs-formula`, which delegates to the `libm` crate (pure Rust, MIT, version pinned), so that the engine
 gives the same bits on Linux, Windows, macOS and WASM (`transcendental_bits_platform_independent`). The oracle uses
-glibc, whose results differ from those of `libm` in the last places. `fmath::powi` is the one function written in
-the crate: repeated squaring, which is the order of operations of `KURT` and `SKEW` in the oracle (`libm::pow` there is
-2 to 16 units away).
+glibc, whose results differ from those of `libm` in the last places. `fmath::powi` is `libm::pow` with a whole
+exponent, which is what the oracle calls for one (changing it from repeated squaring moved no case of any table);
+`KURT` and `SKEW` multiply explicitly, as the oracle does (`SKEW` as `d*d*d`, `KURT` as the square of `d*d`), which
+the same tables show.
 
 ## Policy
 
@@ -91,7 +92,6 @@ bit, and more than one unit is an open defect with a stage and a technical reaso
 | `SECH` | `_xlfn.SECH(-1)` | 1 | `libm` of Rust against glibc | `mathematical_functions_calculate` | 1 |
 | `SIN` | `SIN(-2.5)` | 1 | `libm` of Rust against glibc | `mathematical_functions_calculate` | 1 |
 | `SINH` | `SINH(170)` | 1 | `libm` of Rust against glibc | `mathematical_functions_calculate` | 1 |
-| `SKEW` | `SKEW({1,1,2,2,3})` | 1 | `libm` of Rust against glibc | `statistical_functions_calculate` | 1 |
 | `TANH` | `TANH(1+1E-15)` | 1 | `libm` of Rust against glibc | `mathematical_functions_calculate` | 1 |
 | `TDIST` | `TDIST(2,1,1)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
 | `T.DIST` | `_xlfn.T.DIST(0.5,3,TRUE)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
@@ -124,6 +124,8 @@ bit, and more than one unit is an open defect with a stage and a technical reaso
 | `PV` | `PV(0.005,360,-1000)` | 1 | `libm` of Rust against glibc | `financial_functions_calculate` | 1 |
 | `T.TEST` | `_xlfn.T.TEST({1,2,3,4},{4,5,6},1,3)` | 1 | `libm` of Rust against glibc | `statistical_functions_calculate` | 1 |
 | `TTEST` | `TTEST({1,2,3,4},{4,5,6},1,3)` | 1 | `libm` of Rust against glibc | `statistical_functions_calculate` | 1 |
+| `LOGEST` | `INDEX(LOGEST({1,3,2,5,4},{1,2,3,4,5},TRUE,TRUE),2,2)` | 1 | `libm` of Rust against glibc | `matrix_functions_calculate` | 1 |
+| `LOGEST` | `INDEX(LOGEST({1,3,2,5,4},{1,2,3,4,5},TRUE,TRUE),3,2)` | 1 | `libm` of Rust against glibc | `matrix_functions_calculate` | 1 |
 
 ## Open defects
 
@@ -137,33 +139,42 @@ fails if it grows or shrinks. Two causes, both closing in M7:
   algorithm of glibc (its `exp`, `log` and `pow` come from tables and polynomials that the engine does not have), so
   the difference cannot be removed without another implementation of those functions that has the oracle's bits; one
   in safe Rust would have to reproduce its tables and the order of its operations.
-- **Order of the operations of the oracle in reductions and matrices** (`AGGREGATE`, `BESSELJ`, `DEVSQ`, `LINEST`,
-  `MINVERSE`, `STDEV.P`, `STDEVP`, `STDEVPA`, `TREND`, `VAR`, `VAR.P`, `VAR.S`, `VARA`, `VARP`, `VARPA`). These functions call no
-  function of `fmath`, so the difference is the order in which the oracle adds and multiplies. Seven orders of the
-  variance were tried over `DEVSQ(A1:B3,100)` (two passes with the sum and with a compensated sum, sum of squares
-  minus the square of the sum over the count, the corrected two-pass form, fused multiply-add, the data reversed, the
-  mean times the sum), and none gives the oracle's bits (7999.428571428573); the oracle's source of those functions
-  is not read (`docs/clean-room.md`), so the order has to be found by probes of inputs built to tell the orders
-  apart, which no probe of the bench does yet. The functions are in the files that evaluate statistics and matrices,
-  which the work of M3 leaves as they are.
+- **Order of the operations of the oracle in reductions and matrices.** `reduction_bits_random_data` (oracle test of
+  `sheetrs-calc`) gives 120 random data sets to `SUM`, `SUMSQ`, `PRODUCT`, `AVERAGE`, `COUNT`, `MAX`, `MIN`,
+  `AVEDEV`, `KURT`, `SKEW`, `VAR`, `VARP`, `STDEV`, `STDEVP`, `DEVSQ`, `COVAR`, `SLOPE`, `INTERCEPT`, `RSQ`,
+  `CORREL` (two references and two numbers as arguments) and to the ten cells of `LINEST` of one variable with an
+  intercept, and compares every result to the bit, which they all match, so those cases have no row here. What the
+  probes showed of the oracle is:
+  the oracle takes the arguments of `VAR`, `VARP`, `STDEV`, `STDEVP` (and their `A` and `.S` and `.P` forms),
+  `DEVSQ`, `PRODUCT` and `SUMSQ` from the last to the first, the cells of each reference in order by column; it adds
+  the numbers that give the mean with compensation and the squares of the deviations one after the other without it;
+  `SUM` adds each column of a reference apart, with compensation, and then adds the sums; `SKEW` multiplies the sum of
+  the cubes by `n`, and divides by `n-1` and then by `n-2`; an error written in the call wins over those of cells,
+  the first of them. `LINEST` of one variable with an intercept takes the sums of the deviations from the means with
+  compensation, `slope = sxy/sxx`, `intercept = ȳ - slope·x̄`, the explained sum `slope·slope·sxx`, the residual
+  sum from the centered values, `sey/sqrt(sxx)` for the error of the slope and `sey·sqrt(1/n + x̄²/sxx)` for the
+  error of the intercept. What stays open is what has no probe yet: the regressions of several variables and
+  those with no intercept (the oracle's Householder decomposition scales each column by its largest entry and
+  applies the reflections in an order that the engine does not follow), the inverse of a matrix (`MINVERSE`), the
+  series of `BESSELJ`, and `AGGREGATE` over a reference with a rank (`AGGREGATE(8,0,A1:B3,2)` and
+  `AGGREGATE(11,0,A1:B3,2)`). The cases of `LOGEST` and `GROWTH` that remain differ by `ln` and `exp` of `libm`, which
+  the logarithms of the data carry through the same sums that `LINEST` has exact.
 
 | Function | Case | Cap (units of the last place) | Stage | Test |
 | --- | --- | --- | --- | --- |
 | `LOGNORM.DIST` | `_xlfn.LOGNORM.DIST(3,-1,0.5,FALSE)` | 21 | M7 | `distributions_functions_calculate` |
-| `LOGEST` | `INDEX(LOGEST({1,2,3},{1,2,3},TRUE,TRUE),5,2)` | 18 | M7 | `matrix_functions_calculate` |
 | `CUMPRINC` | `CUMPRINC(0.09,30,125000,1,1,0)` | 16 | M7 | `financial_functions_calculate` |
 | `CUMPRINC` | `CUMPRINC(0.09,30,125000,1,5,0)` | 16 | M7 | `financial_functions_calculate` |
-| `LOGEST` | `INDEX(LOGEST({1,2,3},{1,2,3},TRUE,TRUE),4,1)` | 15 | M7 | `matrix_functions_calculate` |
 | `F.INV` | `_xlfn.F.INV(0.9,5,10)` | 12 | M7 | `distributions_functions_calculate` |
 | `LOGEST` | `INDEX(LOGEST(A1:A3,B1:B3,TRUE,TRUE),5,2)` | 12 | M7 | `matrix_functions_calculate` |
+| `LOGEST` | `INDEX(LOGEST({1,2,3},{1,2,3},TRUE,TRUE),5,2)` | 12 | M7 | `matrix_functions_calculate` |
 | `LOGEST` | `INDEX(LOGEST(A1:A3,B1:B3,TRUE,TRUE),4,1)` | 11 | M7 | `matrix_functions_calculate` |
+| `LOGEST` | `INDEX(LOGEST({1,2,3},{1,2,3},TRUE,TRUE),4,1)` | 11 | M7 | `matrix_functions_calculate` |
 | `LOGEST` | `SUM(LOGEST(A1:A3,B1:B3,TRUE,TRUE))` | 11 | M7 | `matrix_functions_calculate` |
 | `FV` | `FV(0.05,-3,-1000,-1000,1)` | 10 | M7 | `financial_functions_calculate` |
 | `FV` | `FV(0.05,-3,1000,1000,1)` | 10 | M7 | `financial_functions_calculate` |
-| `LOGEST` | `INDEX(LOGEST({1,2,3},{1,2,3},TRUE,TRUE),3,2)` | 10 | M7 | `matrix_functions_calculate` |
 | `CUMPRINC` | `CUMPRINC(0.09,30,125000,13,24,0)` | 9 | M7 | `financial_functions_calculate` |
 | `LOGEST` | `INDEX(LOGEST(A1:A3,B1:B3,TRUE,TRUE),1,2)` | 8 | M7 | `matrix_functions_calculate` |
-| `LOGEST` | `INDEX(LOGEST({1,2,3},{1,2,3},TRUE,TRUE),2,2)` | 8 | M7 | `matrix_functions_calculate` |
 | `LOGNORM.DIST` | `_xlfn.LOGNORM.DIST(3,-1,1,FALSE)` | 8 | M7 | `distributions_functions_calculate` |
 | `T.TEST` | `_xlfn.T.TEST({1,"a",3},{4,5,6},1,3)` | 8 | M7 | `statistical_functions_calculate` |
 | `T.TEST` | `_xlfn.T.TEST({1,"a",3},{4,5,6},2,3)` | 8 | M7 | `statistical_functions_calculate` |
@@ -171,7 +182,7 @@ fails if it grows or shrinks. Two causes, both closing in M7:
 | `TTEST` | `TTEST({1,"a",3},{4,5,6},2,3)` | 8 | M7 | `statistical_functions_calculate` |
 | `LOGEST` | `INDEX(LOGEST(A1:A3,B1:B3,TRUE,TRUE),2,2)` | 7 | M7 | `matrix_functions_calculate` |
 | `LOGEST` | `INDEX(LOGEST(A1:A3,B1:B3,TRUE,TRUE),3,2)` | 7 | M7 | `matrix_functions_calculate` |
-| `LOGEST` | `INDEX(LOGEST({1,2,3},{1,2,3},TRUE,TRUE),2,1)` | 7 | M7 | `matrix_functions_calculate` |
+| `LOGEST` | `INDEX(LOGEST({1,2,3},{1,2,3},TRUE,TRUE),3,2)` | 7 | M7 | `matrix_functions_calculate` |
 | `F.DIST.RT` | `_xlfn.F.DIST.RT(0.5,10,5)` | 6 | M7 | `distributions_functions_calculate` |
 | `FDIST` | `FDIST(0.5,10,5)` | 6 | M7 | `distributions_functions_calculate` |
 | `LOGNORM.DIST` | `_xlfn.LOGNORM.DIST(3,0,0.5,FALSE)` | 6 | M7 | `distributions_functions_calculate` |
@@ -184,13 +195,14 @@ fails if it grows or shrinks. Two causes, both closing in M7:
 | `IPMT` | `IPMT(0.05,5,5,-1000,0,1)` | 5 | M7 | `financial_functions_calculate` |
 | `IPMT` | `IPMT(0.05,5,5,1000,0,1)` | 5 | M7 | `financial_functions_calculate` |
 | `LOGEST` | `INDEX(LOGEST(A1:A3,B1:B3,TRUE,TRUE),2,1)` | 5 | M7 | `matrix_functions_calculate` |
+| `LOGEST` | `INDEX(LOGEST({1,2,3},{1,2,3},TRUE,TRUE),2,1)` | 5 | M7 | `matrix_functions_calculate` |
+| `LOGEST` | `INDEX(LOGEST({1,2,3},{1,2,3},TRUE,TRUE),2,2)` | 5 | M7 | `matrix_functions_calculate` |
 | `BESSELK` | `BESSELK(10,10)` | 4 | M7 | `bessel_calculate` |
 | `CUMIPMT` | `CUMIPMT(0.09,30,125000,13,24,0)` | 3 | M7 | `financial_functions_calculate` |
 | `FV` | `FV(0.05,10,-1000)` | 3 | M7 | `financial_functions_calculate` |
 | `FV` | `FV(0.05,10,1000)` | 3 | M7 | `financial_functions_calculate` |
 | `GROWTH` | `SUM(GROWTH(A1:A3,B1:B3))` | 3 | M7 | `matrix_functions_calculate` |
 | `IRR` | `IRR({-100,30,40,50,60},-0.5)` | 3 | M7 | `financial_functions_calculate` |
-| `LOGEST` | `INDEX(LOGEST({1,3,2,5,4},{1,2,3,4,5},TRUE,TRUE),5,2)` | 3 | M7 | `matrix_functions_calculate` |
 | `POISSON` | `POISSON(1,3,TRUE)` | 3 | M7 | `distributions_functions_calculate` |
 | `POISSON.DIST` | `_xlfn.POISSON.DIST(1,3,TRUE)` | 3 | M7 | `distributions_functions_calculate` |
 | `POISSON.DIST` | `_xlfn.POISSON.DIST(3,3,FALSE)` | 3 | M7 | `distributions_functions_calculate` |
@@ -220,9 +232,9 @@ fails if it grows or shrinks. Two causes, both closing in M7:
 | `LOGEST` | `INDEX(LOGEST(A1:A3,B1:B3,TRUE,TRUE),5,1)` | 2 | M7 | `matrix_functions_calculate` |
 | `LOGEST` | `INDEX(LOGEST({1,2,3},{1,1,1},FALSE,TRUE),4,1)` | 2 | M7 | `matrix_functions_calculate` |
 | `LOGEST` | `INDEX(LOGEST({1,2,3},{1,1,1},FALSE,TRUE),5,2)` | 2 | M7 | `matrix_functions_calculate` |
-| `LOGEST` | `INDEX(LOGEST({1,3,2,5,4},{1,2,3,4,5},TRUE,TRUE),2,2)` | 2 | M7 | `matrix_functions_calculate` |
-| `LOGEST` | `INDEX(LOGEST({1,3,2,5,4},{1,2,3,4,5},TRUE,TRUE),3,2)` | 2 | M7 | `matrix_functions_calculate` |
+| `LOGEST` | `INDEX(LOGEST({1,2,3},{1,2,3},TRUE,TRUE),5,1)` | 2 | M7 | `matrix_functions_calculate` |
 | `LOGEST` | `INDEX(LOGEST({1,3,2,5,4},{1,2,3,4,5},TRUE,TRUE),4,1)` | 2 | M7 | `matrix_functions_calculate` |
+| `LOGEST` | `INDEX(LOGEST({1,3,2,5,4},{1,2,3,4,5},TRUE,TRUE),5,2)` | 2 | M7 | `matrix_functions_calculate` |
 | `LOGEST` | `INDEX(LOGEST({1,3},{1,2},TRUE,TRUE),1,1)` | 2 | M7 | `matrix_functions_calculate` |
 | `LOGEST` | `INDEX(LOGEST({1,3},{1,2},TRUE,TRUE),5,1)` | 2 | M7 | `matrix_functions_calculate` |
 | `LOGEST` | `INDEX(LOGEST({3;5;8;9},{1,2;3,4;5,6;7,9},TRUE,TRUE),1,2)` | 2 | M7 | `matrix_functions_calculate` |
@@ -233,13 +245,8 @@ fails if it grows or shrinks. Two causes, both closing in M7:
 | `POISSON.DIST` | `_xlfn.POISSON.DIST(3,3,TRUE)` | 2 | M7 | `distributions_functions_calculate` |
 | `PV` | `PV(0.05,10,-1000,-1000,1)` | 2 | M7 | `financial_functions_calculate` |
 | `PV` | `PV(0.05,10,1000,1000,1)` | 2 | M7 | `financial_functions_calculate` |
-| `AGGREGATE` | `_xlfn.AGGREGATE(10,0,{1,5,3,9,2},0)` | 1 | M7 | `aggregates_rest_calculate` |
 | `AGGREGATE` | `_xlfn.AGGREGATE(11,0,A1:B3,2)` | 1 | M7 | `aggregates_rest_calculate` |
-| `AGGREGATE` | `_xlfn.AGGREGATE(11,0,{1,5,3,9,2},-1)` | 1 | M7 | `aggregates_rest_calculate` |
-| `AGGREGATE` | `_xlfn.AGGREGATE(11,0,{1,5,3,9,2},0)` | 1 | M7 | `aggregates_rest_calculate` |
 | `AGGREGATE` | `_xlfn.AGGREGATE(8,0,A1:B3,2)` | 1 | M7 | `aggregates_rest_calculate` |
-| `AGGREGATE` | `_xlfn.AGGREGATE(8,0,{1,5,3,9,2},-1)` | 1 | M7 | `aggregates_rest_calculate` |
-| `AGGREGATE` | `_xlfn.AGGREGATE(8,0,{1,5,3,9,2},0)` | 1 | M7 | `aggregates_rest_calculate` |
 | `BESSELJ` | `BESSELJ(-0.5,0)` | 1 | M7 | `bessel_calculate` |
 | `BESSELJ` | `BESSELJ(-0.5,0.5)` | 1 | M7 | `bessel_calculate` |
 | `BESSELJ` | `BESSELJ(-0.5,2)` | 1 | M7 | `bessel_calculate` |
@@ -271,12 +278,7 @@ fails if it grows or shrinks. Two causes, both closing in M7:
 | `BESSELJ` | `BESSELJ(3.7,1.9)` | 1 | M7 | `bessel_calculate` |
 | `BESSELJ` | `BESSELJ(3.7,2)` | 1 | M7 | `bessel_calculate` |
 | `BESSELJ` | `BESSELJ(3.7,3)` | 1 | M7 | `bessel_calculate` |
-| `DEVSQ` | `DEVSQ(A1:B3,100)` | 1 | M7 | `statistical_functions_calculate` |
 | `LINEST` | `INDEX(LINEST({1,2,3},{1,1,1},FALSE,TRUE),2,1)` | 1 | M7 | `matrix_functions_calculate` |
-| `LINEST` | `INDEX(LINEST({1,3,2,5,4},{1,2,3,4,5},TRUE,TRUE),2,1)` | 1 | M7 | `matrix_functions_calculate` |
-| `LINEST` | `INDEX(LINEST({1,3,2,5,4},{1,2,3,4,5},TRUE,TRUE),4,1)` | 1 | M7 | `matrix_functions_calculate` |
-| `LINEST` | `INDEX(LINEST({1,3,2,5,4},{1,2,3,4,5},TRUE,TRUE),5,1)` | 1 | M7 | `matrix_functions_calculate` |
-| `LINEST` | `INDEX(LINEST({2,4,9},{1,2,3},TRUE,TRUE),2,1)` | 1 | M7 | `matrix_functions_calculate` |
 | `LINEST` | `INDEX(LINEST({3;5;8;9},{1,2;3,4;5,6;7,9},FALSE,TRUE),3,2)` | 1 | M7 | `matrix_functions_calculate` |
 | `LINEST` | `INDEX(LINEST({3;5;8;9},{1,2;3,4;5,6;7,9},FALSE,TRUE),4,1)` | 1 | M7 | `matrix_functions_calculate` |
 | `LOGEST` | `SUM(LOGEST({3,5,8,9},{1,2,3,4}))` | 1 | M7 | `matrix_functions_calculate` |
@@ -287,17 +289,8 @@ fails if it grows or shrinks. Two causes, both closing in M7:
 | `MINVERSE` | `INDEX(MINVERSE({TRUE,2;3,4}),1,1)` | 1 | M7 | `matrix_functions_calculate` |
 | `MINVERSE` | `INDEX(MINVERSE({TRUE,2;3,4}),2,1)` | 1 | M7 | `matrix_functions_calculate` |
 | `MINVERSE` | `INDEX(MINVERSE({TRUE,2;3,4}),2,2)` | 1 | M7 | `matrix_functions_calculate` |
-| `STDEV.P` | `_xlfn.STDEV.P(A1:B3,100)` | 1 | M7 | `statistical_functions_calculate` |
-| `STDEVP` | `STDEVP(A1:B3,100)` | 1 | M7 | `statistical_functions_calculate` |
-| `STDEVPA` | `STDEVPA(A1:B3,100)` | 1 | M7 | `statistical_functions_calculate` |
 | `TREND` | `INDEX(TREND({3;5;8;9},{1,2;3,4;5,6;7,9}),1,1)` | 1 | M7 | `matrix_functions_calculate` |
 | `TREND` | `INDEX(TREND({3;5;8;9},{1,2;3,4;5,6;7,9}),2,1)` | 1 | M7 | `matrix_functions_calculate` |
 | `TREND` | `INDEX(TREND({3;5;8;9},{1,2;3,4;5,6;7,9},{1,2;3,4}),1,1)` | 1 | M7 | `matrix_functions_calculate` |
 | `TREND` | `INDEX(TREND({3;5;8;9},{1,2;3,4;5,6;7,9},{1,2;3,4}),2,1)` | 1 | M7 | `matrix_functions_calculate` |
 | `TREND` | `INDEX(TREND({3;5;8;9},{1,2;3,4;5,6;7,9},{1,2}),1,1)` | 1 | M7 | `matrix_functions_calculate` |
-| `VAR` | `VAR(A1:B3,100)` | 1 | M7 | `statistical_functions_calculate` |
-| `VAR.P` | `_xlfn.VAR.P(A1:B3,100)` | 1 | M7 | `statistical_functions_calculate` |
-| `VAR.S` | `_xlfn.VAR.S(A1:B3,100)` | 1 | M7 | `statistical_functions_calculate` |
-| `VARA` | `VARA(A1:B3,100)` | 1 | M7 | `statistical_functions_calculate` |
-| `VARP` | `VARP(A1:B3,100)` | 1 | M7 | `statistical_functions_calculate` |
-| `VARPA` | `VARPA(A1:B3,100)` | 1 | M7 | `statistical_functions_calculate` |
