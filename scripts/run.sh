@@ -44,6 +44,7 @@ start_container() {
   fi
   docker rm -f "$container" >/dev/null 2>&1 || true
   require_memory 6 "The container"
+  require_disk 25 "The container"
   require_container_slot "$container"
   mkdir -p "$cache/cargo" "$cache/target-$tree_id" "$work"
   local books_mount=()

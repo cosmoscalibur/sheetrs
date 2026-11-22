@@ -19,6 +19,18 @@ require_memory() {
   fi
 }
 
+# Fails unless `$1` GiB are free on the disk of the caches and the machines: a build directory of Cargo
+# takes 7 to 12 GiB and a virtual machine up to 60, and a full disk stops everything at once.
+require_disk() {
+  local needed_gib=$1 what=$2 free_kib
+  free_kib=$(df --output=avail "${XDG_CACHE_HOME:-$HOME/.cache}" | tail -1)
+  if [ "$((free_kib / 1048576))" -lt "$needed_gib" ]; then
+    echo "$what needs ${needed_gib} GiB of free disk and the machine has $((free_kib / 1048576)) GiB." >&2
+    echo "Delete build directories (~/.cache/sheetrs-ci/target-*, target in old worktrees) or virtual machines (scripts/ci-vm.sh clean)." >&2
+    exit 3
+  fi
+}
+
 # The number of containers of the project that are running.
 running_containers() { docker ps -q --filter 'name=^sheetrs-' | wc -l; }
 

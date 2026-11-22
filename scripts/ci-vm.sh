@@ -49,6 +49,7 @@ guard_machine() { # <name>
   [ "$(running_containers)" -lt "$MAX_CONTAINERS" ] || [ -n "$(docker ps -q --filter "name=^sheetrs-vm-$1$")" ] \
     || die "$MAX_CONTAINERS containers are running; stop one (scripts/ci-vm.sh stop)"
   require_memory 6 "The $1 virtual machine"
+  require_disk 40 "The $1 virtual machine"
 }
 
 # Starts the container (or creates it, with the disk under $home/<name>/storage) and waits until the guest answers on SSH.
