@@ -112,9 +112,11 @@ const SEEDS: [u32; 4] = [301, 302, 303, 304];
 const TEXTS_PER_SEED: usize = 2_500;
 /// How many processes of the oracle share the texts.
 const PROCESSES: usize = 8;
-/// The share of the random texts that `keeps_cached_result` may get wrong, in thousandths. It is
-/// the open defect of `docs/specs/io/ods/formulas.md`: forms of text whose rule is not modelled.
-const OPEN_DEFECT_PER_MILLE: usize = 5;
+/// How many of the random texts of the seeds of `random_texts_match_libreoffice` `keeps_cached_result`
+/// gets wrong: the open defect of `docs/specs/io/ods/formulas.md`, forms of text whose rule is not
+/// modelled. The number only goes down: a change that fixes a text lowers it, one that breaks a text
+/// fails the test.
+const OPEN_DEFECTS: usize = 18;
 
 const ORACLE_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../sheetrs-testkit/oracle");
 const IMAGE: &str = include_str!("../../../ci/image");
@@ -227,12 +229,12 @@ fn random_texts_match_libreoffice() {
         })
         .collect();
     let found = differences(&compared.join("\n"));
-    assert!(
-        found.len() * 1000 <= compared.len() * OPEN_DEFECT_PER_MILLE,
-        "{} of {} differ:\n{}",
+    assert_eq!(
+        found.len(),
+        OPEN_DEFECTS,
+        "{} of {} differ, the open defects are {OPEN_DEFECTS}; lower OPEN_DEFECTS if the number fell:\n{}",
         found.len(),
         compared.len(),
         found.join("\n")
     );
-    println!("{} of {} differ", found.len(), compared.len());
 }

@@ -369,16 +369,20 @@ fn combine(op: Binary, first: Operand, second: Operand, site: &Site<'_>, array: 
     if matches!(first, Operand::Areas(_)) || matches!(second, Operand::Areas(_)) {
         return error(ErrorKind::Other("Err:504".into()));
     }
-    if array && let Some(result) = broadcast(&first, &second, site, |a, b| combine_values(op, a, b))
+    let sensitive = site.workbook.config().case_sensitive;
+    if array
+        && let Some(result) = broadcast(&first, &second, site, |a, b| {
+            combine_values(op, a, b, sensitive)
+        })
     {
         return result;
     }
     let (a, b) = (site.scalar(first), site.scalar(second));
-    Operand::Scalar(combine_values(op, &a, &b))
+    Operand::Scalar(combine_values(op, &a, &b, sensitive))
 }
 
 /// The result of an operator on two values; the first error of them is the result.
-fn combine_values(op: Binary, a: &Value, b: &Value) -> Value {
+fn combine_values(op: Binary, a: &Value, b: &Value, sensitive: bool) -> Value {
     if let Value::Error(kind) = a {
         return Value::Error(kind.clone());
     }
@@ -387,12 +391,12 @@ fn combine_values(op: Binary, a: &Value, b: &Value) -> Value {
     }
     match op {
         Binary::Concat => Value::Text(Arc::from(format!("{}{}", text_of(a), text_of(b)))),
-        Binary::Equal => Value::Bool(compare(a, b).is_eq()),
-        Binary::NotEqual => Value::Bool(compare(a, b).is_ne()),
-        Binary::Less => Value::Bool(compare(a, b).is_lt()),
-        Binary::LessEqual => Value::Bool(compare(a, b).is_le()),
-        Binary::Greater => Value::Bool(compare(a, b).is_gt()),
-        Binary::GreaterEqual => Value::Bool(compare(a, b).is_ge()),
+        Binary::Equal => Value::Bool(compare(a, b, sensitive).is_eq()),
+        Binary::NotEqual => Value::Bool(compare(a, b, sensitive).is_ne()),
+        Binary::Less => Value::Bool(compare(a, b, sensitive).is_lt()),
+        Binary::LessEqual => Value::Bool(compare(a, b, sensitive).is_le()),
+        Binary::Greater => Value::Bool(compare(a, b, sensitive).is_gt()),
+        Binary::GreaterEqual => Value::Bool(compare(a, b, sensitive).is_ge()),
         _ => match arithmetic(op, a, b) {
             Ok(number) => Value::Number(number),
             Err(kind) => Value::Error(kind),
@@ -649,27 +653,57 @@ fn plain_text_number(text: &str) -> Option<f64> {
     if text.eq_ignore_ascii_case("false") {
         return Some(0.0);
     }
+    // The usual case, a plain number, where the locale writes the decimal point as a point.
+    let plain = text.strip_prefix(['+', '-']).unwrap_or(text);
+    if !plain.is_empty()
+        && plain.bytes().any(|byte| byte.is_ascii_digit())
+        && plain
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || byte == b'.')
+        && plain.bytes().filter(|byte| *byte == b'.').count() <= 1
+        && crate::locale_scope::with(|locale| locale.decimal() == '.')
+    {
+        return text.parse().ok();
+    }
     let (body, percent) = match text.strip_suffix('%') {
         Some(body) => (body, true),
         None => (text, false),
     };
-    let unsigned = body.strip_prefix(['+', '-']).unwrap_or(body);
+    let (sign, unsigned) = match body.strip_prefix(['+', '-']) {
+        Some(rest) => (&body[..1], rest),
+        None => ("", body),
+    };
+    let (decimal, group, symbol_length) = crate::locale_scope::with(|locale| {
+        // The symbol of the currency of the locale goes before the amount.
+        let symbol = locale.currency_symbol();
+        let length = if locale.currency_symbol_first() && unsigned.starts_with(symbol) {
+            symbol.len()
+        } else {
+            0
+        };
+        (locale.decimal(), locale.group(), length)
+    });
+    let unsigned = unsigned[symbol_length..].trim_start();
     let (mantissa, exponent) = match unsigned.find(['e', 'E']) {
         Some(at) => (&unsigned[..at], Some(&unsigned[at + 1..])),
         None => (unsigned, None),
     };
-    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
     let digits = |part: &str| part.bytes().all(|byte| byte.is_ascii_digit());
-    if (whole.is_empty() && fraction.is_empty()) || !digits(whole) || !digits(fraction) {
+    let (whole, fraction) = mantissa.split_once(decimal).unwrap_or((mantissa, ""));
+    let whole = grouped_digits(whole, group)?;
+    if (whole.is_empty() && fraction.is_empty()) || !digits(fraction) {
         return None;
     }
+    let mut normalized = format!("{sign}{whole}.{fraction}");
     if let Some(exponent) = exponent {
-        let exponent = exponent.strip_prefix(['+', '-']).unwrap_or(exponent);
-        if percent || exponent.is_empty() || !digits(exponent) {
+        let digits_of = exponent.strip_prefix(['+', '-']).unwrap_or(exponent);
+        if percent || digits_of.is_empty() || !digits(digits_of) {
             return None;
         }
+        normalized.push('e');
+        normalized.push_str(exponent);
     }
-    let parsed: f64 = body.parse().ok()?;
+    let parsed: f64 = normalized.parse().ok()?;
     let parsed = if parsed.is_infinite() {
         f64::MAX.copysign(parsed)
     } else {
@@ -678,13 +712,37 @@ fn plain_text_number(text: &str) -> Option<f64> {
     Some(if percent { parsed / 100.0 } else { parsed })
 }
 
+/// The digits of the whole part of a number, without its separators of thousands, which stand
+/// between a first group of one to three digits and groups of three; `None` when it is not so.
+fn grouped_digits(whole: &str, group: char) -> Option<String> {
+    if !whole.contains(group) {
+        return whole
+            .bytes()
+            .all(|byte| byte.is_ascii_digit())
+            .then(|| whole.to_owned());
+    }
+    let mut out = String::new();
+    for (at, part) in whole.split(group).enumerate() {
+        let size_fits = if at == 0 {
+            (1..=3).contains(&part.len())
+        } else {
+            part.len() == 3
+        };
+        if !size_fits || !part.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        out.push_str(part);
+    }
+    Some(out)
+}
+
 /// The text a value stands for in a concatenation.
 pub(crate) fn text_of(value: &Value) -> String {
     match value {
         Value::Empty | Value::Error(_) => String::new(),
         Value::EmptyResult => "0".to_owned(),
         Value::Number(number) if same(*number, 0.0) => "0".to_owned(),
-        Value::Number(number) => crate::print::number(*number),
+        Value::Number(number) => crate::locale_scope::localized(crate::print::number(*number)),
         Value::Bool(flag) => if *flag { "1" } else { "0" }.to_owned(),
         Value::Text(text) => text.to_string(),
     }
@@ -765,13 +823,14 @@ fn arithmetic(op: Binary, a: &Value, b: &Value) -> Result<f64, ErrorKind> {
     }
 }
 
-/// How two values order: numbers (booleans are numbers) before texts.
-pub(crate) fn compare(a: &Value, b: &Value) -> std::cmp::Ordering {
+/// How two values order: numbers (booleans are numbers) before texts. Texts that differ only in
+/// case are the same order unless `sensitive`, which puts a lower case letter before its capital.
+pub(crate) fn compare(a: &Value, b: &Value, sensitive: bool) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     match (a, b) {
-        (Value::Text(x), Value::Text(y)) => compare_text(x, y),
-        (Value::Text(x), Value::Empty | Value::EmptyResult) => compare_text(x, ""),
-        (Value::Empty | Value::EmptyResult, Value::Text(y)) => compare_text("", y),
+        (Value::Text(x), Value::Text(y)) => compare_text(x, y, sensitive),
+        (Value::Text(x), Value::Empty | Value::EmptyResult) => compare_text(x, "", sensitive),
+        (Value::Empty | Value::EmptyResult, Value::Text(y)) => compare_text("", y, sensitive),
         (Value::Text(_), _) => Ordering::Greater,
         (_, Value::Text(_)) => Ordering::Less,
         _ => {
@@ -785,8 +844,18 @@ pub(crate) fn compare(a: &Value, b: &Value) -> std::cmp::Ordering {
     }
 }
 
-fn compare_text(a: &str, b: &str) -> std::cmp::Ordering {
-    a.to_lowercase().cmp(&b.to_lowercase())
+fn compare_text(a: &str, b: &str, sensitive: bool) -> std::cmp::Ordering {
+    let order = crate::collation::compare(a, b, sensitive);
+    // Without regard to case, texts that are the same in capitals are the same (`i` and the dotless
+    // `ı`, which only the capitals tell are one letter).
+    if !sensitive
+        && order.is_ne()
+        && !(a.is_ascii() && b.is_ascii())
+        && a.to_uppercase() == b.to_uppercase()
+    {
+        return std::cmp::Ordering::Equal;
+    }
+    order
 }
 
 pub(crate) type Node = Box<dyn Fn(&Site<'_>, &mut Frame) -> Operand>;
@@ -803,6 +872,8 @@ impl Compiled {
     #[must_use]
     pub fn evaluate(&self, site: &Site<'_>) -> Value {
         crate::datetext::use_system(site.workbook.date_system());
+        crate::locale_scope::use_locale(site.workbook.locale());
+        let _scope = crate::functions::begin_cell();
         let site = &Site {
             sheet: self.sheet,
             ..*site
@@ -818,6 +889,8 @@ impl Compiled {
     #[must_use]
     pub fn evaluate_unfilled(&self, site: &Site<'_>) -> Value {
         crate::datetext::use_system(site.workbook.date_system());
+        crate::locale_scope::use_locale(site.workbook.locale());
+        let _scope = crate::functions::begin_cell();
         let site = &Site {
             sheet: self.sheet,
             ..*site
@@ -831,6 +904,8 @@ impl Compiled {
     #[must_use]
     pub fn evaluate_array(&self, site: &Site<'_>) -> Array {
         crate::datetext::use_system(site.workbook.date_system());
+        crate::locale_scope::use_locale(site.workbook.locale());
+        let _scope = crate::functions::begin_cell();
         let site = &Site {
             sheet: self.sheet,
             ..*site

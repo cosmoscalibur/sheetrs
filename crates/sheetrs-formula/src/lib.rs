@@ -3,6 +3,9 @@
 mod adjust;
 pub mod ast;
 pub mod catalog;
+mod collation;
+mod collation_data;
+mod datefmt;
 mod dates;
 mod datetext;
 mod deps;
@@ -12,6 +15,8 @@ mod format;
 mod functions;
 mod leaves;
 mod loaded;
+mod locale_scope;
+mod matcher;
 mod numbers;
 mod parse;
 mod print;

@@ -31,6 +31,20 @@ const FORMULA_GRAMMARS: [(&str, Grammar); 3] = [
     ),
 ];
 
+/// The attributes of `table:calculation-settings` and `table:iteration` that the reader keeps.
+const CALCULATION_ATTRIBUTES: &[&str] = &[
+    "case-sensitive",
+    "precision-as-shown",
+    "search-criteria-must-apply-to-whole-cell",
+    "automatic-find-labels",
+    "use-regular-expressions",
+    "use-wildcards",
+    "null-year",
+    "status",
+    "steps",
+    "maximum-difference",
+];
+
 /// The elements the reader tells apart; every other element is [`Tag::Other`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Tag {
@@ -61,6 +75,10 @@ pub(crate) enum Tag {
     /// `table-header-columns` and `table-columns`.
     ColumnContainer,
     NullDate,
+    /// The `table:calculation-settings` of the document.
+    CalculationSettings,
+    /// The `table:iteration` of the calculation settings.
+    Iteration,
     /// The list of the names of a document or of a table.
     NamedExpressions,
     /// A name that stands for a range.
@@ -105,6 +123,8 @@ pub(crate) struct Attrs {
     pub count: Option<String>,
     /// The `table:date-value` of a `table:null-date`.
     pub null_date: Option<String>,
+    /// The attributes of the calculation settings and of their iteration, by local name.
+    pub calculation: Vec<(String, String)>,
     /// The `table:cell-range-address` of a named range.
     pub range_address: Option<String>,
     /// The `table:expression` of a named expression.
@@ -237,6 +257,11 @@ fn attributes<R: BufRead>(
             .normalized_value(XmlVersion::Implicit1_0)
             .map_err(|source| Error::xml(part, source))?
             .into_owned();
+        if namespace.0 == TABLE && CALCULATION_ATTRIBUTES.contains(&local.as_ref()) {
+            attrs
+                .calculation
+                .push((local.as_ref().to_owned(), value.clone()));
+        }
         let slot = match (namespace.0, local.as_ref()) {
             (OFFICE, "value-type") => &mut attrs.value_type,
             (OFFICE, "value") => &mut attrs.value,
@@ -297,6 +322,8 @@ fn classify(resolved: &ResolveResult<'_>, local: &str) -> Tag {
         (TABLE, "table-cell") => Tag::Cell,
         (TABLE, "covered-table-cell") => Tag::CoveredCell,
         (TABLE, "null-date") => Tag::NullDate,
+        (TABLE, "calculation-settings") => Tag::CalculationSettings,
+        (TABLE, "iteration") => Tag::Iteration,
         (TABLE, "named-expressions") => Tag::NamedExpressions,
         (TABLE, "named-range") => Tag::NamedRange,
         (TABLE, "named-expression") => Tag::NamedExpression,

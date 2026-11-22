@@ -4,7 +4,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::CellPos;
+use crate::Locale;
 use crate::opaque::OpaquePackage;
+use crate::settings::{Environment, Overrides, Settings};
 use crate::store::{
     Block, EditError, LimitError, Line, Sheet, SheetBuilder, SheetView, Tables, ValueRef,
 };
@@ -218,9 +220,90 @@ pub struct Workbook {
     macro_modules: Vec<MacroModule>,
     opaque: Option<OpaquePackage>,
     names: Vec<NamedExpression>,
+    /// What the document says about its calculation.
+    settings: Settings,
+    /// The explicit parameters, which win over `settings`.
+    overrides: Overrides,
+    /// `settings` with `overrides` on top, which the calculation reads.
+    effective: Settings,
+    environment: Environment,
+    /// The locale of the system, the last layer of the locale of the calculation.
+    system_locale: Locale,
+    /// The locale the calculation reads and shows values in: the explicit one, else the one of the
+    /// document, else the one of the system.
+    locale: Arc<Locale>,
 }
 
 impl Workbook {
+    /// The settings the calculation reads: those of the document with the explicit parameters on
+    /// top.
+    #[must_use]
+    pub fn config(&self) -> &Settings {
+        &self.effective
+    }
+
+    /// The settings the document carries, as its file said them.
+    #[must_use]
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    /// Replaces the settings of the document.
+    pub fn set_settings(&mut self, settings: Settings) {
+        self.settings = settings;
+        self.layer();
+    }
+
+    /// Computes what the calculation reads from the three layers.
+    fn layer(&mut self) {
+        self.effective = self.settings.layered(&self.overrides);
+        let chosen = self
+            .overrides
+            .locale
+            .as_ref()
+            .or(self.settings.locale.as_ref())
+            .unwrap_or(&self.system_locale);
+        if *self.locale != *chosen {
+            self.locale = Arc::new(chosen.clone());
+        }
+    }
+
+    /// The locale the calculation reads and shows values in.
+    #[must_use]
+    pub fn locale(&self) -> &Arc<Locale> {
+        &self.locale
+    }
+
+    /// The locale of the system, which the calculation follows when neither the parameters nor
+    /// the document name one. It starts as `en_US`, the locale the engine replicates.
+    pub fn set_system_locale(&mut self, locale: Locale) {
+        self.system_locale = locale;
+        self.layer();
+    }
+
+    /// The explicit parameters.
+    #[must_use]
+    pub fn overrides(&self) -> &Overrides {
+        &self.overrides
+    }
+
+    /// Replaces the explicit parameters, which are not part of the document and are not written.
+    pub fn set_overrides(&mut self, overrides: Overrides) {
+        self.overrides = overrides;
+        self.layer();
+    }
+
+    /// What the volatile functions read from outside the document.
+    #[must_use]
+    pub fn environment(&self) -> &Environment {
+        &self.environment
+    }
+
+    /// Replaces what the volatile functions read from outside the document; it is not written.
+    pub fn set_environment(&mut self, environment: Environment) {
+        self.environment = environment;
+    }
+
     /// Creates a workbook without sheets.
     #[must_use]
     pub fn new() -> Self {

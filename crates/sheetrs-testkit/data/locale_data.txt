@@ -1,0 +1,5 @@
+A1	s:a
+A2	s:n
+A3	s:ñ
+A4	s:o
+A5	s:z

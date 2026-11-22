@@ -1,0 +1,24 @@
+self_grow	100	0.001	H1+1
+self_halve	100	0.001	H1/2+1
+self_halve_five	5	0.001	H1/2+1
+self_halve_coarse	100	0.5	H1/2+1
+self_halve_fine	100	0.1	H1/2+1
+self_exact	3	1e-07	H1/2+1
+self_one_step	1	0.001	H1+1
+self_one_step_coarse	1	1000	H1/2+1
+self_two_steps_coarse	2	1000	H1/2+1
+self_three_steps	3	0.001	H1/2+1
+self_constant	1	0.001	H1*0+5
+self_if	100	0.001	IF(H1<5,H1+1,H1)
+self_if_cap	100	0.001	IF(H1>=3,3,H1+1)
+self_coarse_grow	100	1000	H1+1
+pair_converge	100	0.001	H2*0.5+1	H1*0.5
+pair_converge_swapped	100	0.001	H2*0.5	H1*0.5+1
+pair_read_both	100	0.001	H2*0.5+1	H1*0.5	H1+H2
+triple	100	0.001	H3+0	H1*0.5+1	H2*0.5
+pair_grow	10	0.001	H2+1	H1+1
+self_and_reader	100	0.001	H1/2+A1	H1+0
+self_with_constant	10	0.001	H1+A1
+self_text	100	0.001	H1&"a"
+self_error	100	0.001	H1/0
+self_max	100	0.001	MAX(H1,3)

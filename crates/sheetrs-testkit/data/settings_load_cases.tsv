@@ -1,0 +1,29 @@
+ods	none	<table:calculation-settings/>
+ods	regex_t	<table:calculation-settings table:use-regular-expressions="true"/>
+ods	wild_f	<table:calculation-settings table:use-wildcards="false"/>
+ods	literal	<table:calculation-settings table:use-wildcards="false" table:use-regular-expressions="false"/>
+ods	both_t	<table:calculation-settings table:use-wildcards="true" table:use-regular-expressions="true"/>
+ods	wild_t	<table:calculation-settings table:use-wildcards="true"/>
+ods	case_f	<table:calculation-settings table:case-sensitive="false"/>
+ods	case_t	<table:calculation-settings table:case-sensitive="true"/>
+ods	prec	<table:calculation-settings table:precision-as-shown="true"/>
+ods	whole_f	<table:calculation-settings table:search-criteria-must-apply-to-whole-cell="false"/>
+ods	labels_t	<table:calculation-settings table:automatic-find-labels="true"/>
+ods	labels_f	<table:calculation-settings table:automatic-find-labels="false"/>
+ods	iter	<table:calculation-settings ><table:iteration table:status="enable" table:steps="7" table:maximum-difference="0.5"/></table:calculation-settings>
+ods	iter_partial	<table:calculation-settings ><table:iteration table:status="enable"/></table:calculation-settings>
+ods	iter_disabled	<table:calculation-settings ><table:iteration table:status="disable" table:steps="7"/></table:calculation-settings>
+ods	nulldate	<table:calculation-settings ><table:null-date table:value-type="date" table:date-value="1900-01-01"/></table:calculation-settings>
+ods	nulldate_1904	<table:calculation-settings ><table:null-date table:value-type="date" table:date-value="1904-01-01"/></table:calculation-settings>
+ods	nullyear	<table:calculation-settings table:null-year="1930"/>
+ods	written_wild	<table:calculation-settings table:case-sensitive="false" table:precision-as-shown="true" table:search-criteria-must-apply-to-whole-cell="false" table:use-regular-expressions="false" table:use-wildcards="true"/>
+xlsx	no_calcpr	
+xlsx	empty_calcpr	<calcPr/>
+xlsx	full_f	<calcPr fullPrecision="0"/>
+xlsx	full_t	<calcPr fullPrecision="1"/>
+xlsx	iter	<calcPr iterate="1" iterateCount="7" iterateDelta="0.5"/>
+xlsx	iter_only	<calcPr iterate="1"/>
+xlsx	iter_true	<calcPr iterate="true"/>
+xlsx	count_only	<calcPr iterateCount="9"/>
+xlsx	calc_mode	<calcPr calcMode="manual" fullCalcOnLoad="1" calcId="1"/>
+xlsx	written	<calcPr iterateCount="100" refMode="A1" iterate="false" iterateDelta="0.001"/>

@@ -5,6 +5,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use sheetrs_core::ErrorKind;
 
+use crate::eval::Site;
+
 use super::matrix::numbers_matrix;
 use super::{Args, Operand, Run, error, number};
 
@@ -12,7 +14,7 @@ use super::{Args, Operand, Run, error, number};
 /// these functions.
 pub(super) fn find(name: &str) -> Option<(usize, usize, Run)> {
     Some(match name {
-        "RAND" | "RAND.NV" => (0, 0, |_| number(next())),
+        "RAND" | "RAND.NV" => (0, 0, |args| number(next(args.site))),
         "RANDBETWEEN" | "RANDBETWEEN.NV" => (2, 2, between),
         "RANDARRAY" => (1, 5, array),
         _ => return None,
@@ -26,6 +28,48 @@ pub(super) fn analysis(name: &str) -> bool {
 
 thread_local! {
     static STATE: Cell<u64> = Cell::new(seed());
+    /// The calls of a random function in the cell being calculated, which an injected seed counts.
+    static CALLS: Cell<u64> = const { Cell::new(0) };
+}
+
+/// The count of the calls of the random functions of the cell being calculated, which is the one
+/// of the cell that was being calculated when the calculation of another one inside it ends.
+pub(crate) struct CellScope(u64);
+
+impl Drop for CellScope {
+    fn drop(&mut self) {
+        CALLS.with(|calls| calls.set(self.0));
+    }
+}
+
+/// Starts counting the calls of the random functions of a cell, so that with a seed the numbers of
+/// a cell are the same each time it is calculated.
+pub(crate) fn begin_cell() -> CellScope {
+    CellScope(CALLS.with(|calls| calls.replace(0)))
+}
+
+/// The next number from the generator of a seed: it depends on the seed, the cell and the number of
+/// calls in it, and on nothing else, so that it does not depend on the order of the calculation.
+fn injected(seed: u64, site: &Site<'_>) -> f64 {
+    let call = CALLS.with(|calls| {
+        let call = calls.get();
+        calls.set(call + 1);
+        call
+    });
+    let mut state = seed
+        ^ (site.sheet as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ u64::from(site.cell.row).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
+        ^ u64::from(site.cell.col).wrapping_mul(0x1656_67B1_9E37_79F9)
+        ^ call.wrapping_mul(0x27D4_EB2F_1656_67C5);
+    // splitmix64
+    state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut z = state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^= z >> 31;
+    let bits = u32::try_from(z >> 32).unwrap_or(0);
+    let low = u32::try_from((z >> 11) & 0x1F_FFFF).unwrap_or(0);
+    (f64::from(bits) * 2_097_152.0 + f64::from(low)) / 9_007_199_254_740_992.0
 }
 
 fn seed() -> u64 {
@@ -36,8 +80,12 @@ fn seed() -> u64 {
     u64::try_from(nanos & u128::from(u64::MAX)).unwrap_or(1) | 1
 }
 
-/// The next random number in `[0, 1)`, by xorshift.
-fn next() -> f64 {
+/// The next random number in `[0, 1)`: from the seed of the workbook when it has one, else by
+/// xorshift from the clock.
+fn next(site: &Site<'_>) -> f64 {
+    if let Some(seed) = site.workbook.environment().seed {
+        return injected(seed, site);
+    }
     STATE.with(|state| {
         let mut x = state.get();
         x ^= x << 13;
@@ -53,9 +101,9 @@ fn next() -> f64 {
 
 /// A whole number between `low` and `high`, taken from the first whole number at or above `low` to
 /// the last at or below `high`.
-fn whole_between(low: f64, high: f64) -> f64 {
+fn whole_between(site: &Site<'_>, low: f64, high: f64) -> f64 {
     let (first, last) = (low.ceil(), high.floor());
-    first + (next() * (last - first + 1.0)).floor()
+    first + (next(site) * (last - first + 1.0)).floor()
 }
 
 fn between(args: &mut Args<'_, '_>) -> Operand {
@@ -64,7 +112,7 @@ fn between(args: &mut Args<'_, '_>) -> Operand {
             if low > high {
                 error(ErrorKind::Other(super::INVALID_ARGUMENT.into()))
             } else {
-                super::finite(whole_between(low, high))
+                super::finite(whole_between(args.site, low, high))
             }
         }
         (Err(kind), _) | (_, Err(kind)) => error(kind),
@@ -97,12 +145,13 @@ fn array(args: &mut Args<'_, '_>) -> Operand {
         {
             return Err(invalid());
         }
+        let site = args.site;
         let numbers: Vec<f64> = (0..rows * columns)
             .map(|_| {
                 if whole {
-                    whole_between(low, high)
+                    whole_between(site, low, high)
                 } else {
-                    low + next() * (high - low)
+                    low + next(site) * (high - low)
                 }
             })
             .collect();

@@ -8,6 +8,7 @@
 //! fit the cell type. A formula whose cached result is missing is read with an empty value.
 
 mod autofilter;
+mod calc;
 mod capture;
 mod columns;
 mod error;
@@ -95,6 +96,7 @@ fn read_with_workers<R: Read + Seek>(source: R, workers: usize) -> Result<Workbo
     };
     let mut workbook = Workbook::new();
     workbook.set_date_system(workbook_part.date_system);
+    workbook.set_settings(workbook_part.settings.clone());
     let mut sheet_parts = std::collections::HashSet::new();
     let mut prefixed = workbook_part.frame.prefixed;
     for (position, entry) in workbook_part.sheets.into_iter().enumerate() {

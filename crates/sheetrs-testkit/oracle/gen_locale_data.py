@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""Writes `crates/sheetrs-core/src/locale_data.rs` from the JSON that `dump_locale.py` wrote.
+
+`gen_locale_data.py <locales.json> <output.rs>`: one entry of the table for each locale of the JSON, so
+that a locale is added by dumping it and running this again.
+"""
+
+import json
+import sys
+
+
+def rust_string(text):
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def rust_char(text):
+    assert len(text) == 1, text
+    return "'" + text.replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
+def array(items):
+    return "[" + ", ".join(rust_string(item) for item in items) + "]"
+
+
+def date_order(patterns):
+    full = next((p for p in patterns if p.count("/") == 2 or p.count("-") == 2 or p.count(".") == 2), patterns[-1])
+    letters = "".join(c for c in full if c in "DMY")
+    return {"DMY": "DateOrder::DayMonthYear", "MDY": "DateOrder::MonthDayYear", "YMD": "DateOrder::YearMonthDay"}[letters]
+
+
+def main():
+    source, output = sys.argv[1:3]
+    locales = json.load(open(source, encoding="utf-8"))
+    lines = [
+        "//! The locales that `LibreOffice` was asked about, written by `gen_locale_data.py` from",
+        "//! `data/locales.json`; do not edit by hand.",
+        "",
+        "use crate::locale::{DateOrder, LocaleData};",
+        "",
+        "pub(crate) static LOCALES: &[LocaleData] = &[",
+    ]
+    for item in locales:
+        language, country = item["tag"].split("-")
+        currency = item["standard_formats"]["currency"]
+        symbol_first = currency.index("[$") < currency.index("#")
+        parentheses = "([$" in currency.split(";")[1]
+        lines += [
+            "    LocaleData {",
+            f"        language: {rust_string(language)},",
+            f"        country: {rust_string(country)},",
+            f"        decimal: {rust_char(item['decimal'])},",
+            f"        group: {rust_char(item['group'])},",
+            f"        list: {rust_char(item['list'])},",
+            f"        am: {rust_string(item['am'])},",
+            f"        pm: {rust_string(item['pm'])},",
+            f"        months: {array(item['months_wide'])},",
+            f"        months_short: {array(item['months_abbr'])},",
+            f"        days: {array(item['days_wide'])},",
+            f"        days_short: {array(item['days_abbr'])},",
+            f"        currency_symbol: {rust_string(item['currency']['symbol'])},",
+            f"        currency_symbol_first: {str(symbol_first).lower()},",
+            f"        currency_parentheses: {str(parentheses).lower()},",
+            f"        date_order: {date_order(item['date_acceptance_patterns'])},",
+            "    },",
+        ]
+    lines += ["];", ""]
+    open(output, "w", encoding="utf-8").write("\n".join(lines))
+
+
+if __name__ == "__main__":
+    main()

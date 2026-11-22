@@ -17,6 +17,9 @@ Observed through `sheetrs-testkit`.
 | A deletion that fails changes nothing: the span, the array formulas and the shared formulas are checked before the first change. | `failed_deletion_leaves_workbook_intact` and `span_beyond_coordinates_refused` in `sheetrs-ops` |
 | The formulas of the sheet that loses lines, and those of other sheets that mention it, are calculated again, so a whole-line reference such as `SUM(A:A)` is not left with its old result. | `deletion_recalculates_whole_line_readers` in `sheetrs-ops` |
 | The names of the workbook are written again as the formulas are. | none yet: no test covers names |
+| A formula that uses a defined name whose cells move or lose lines is flagged stale, whatever sheet it is in, so the next calculation gives it the result of the name as it now reads. | `moved_name_marks_readers_stale` in `sheetrs-ops` |
+| `DeleteRowRuns` and `DeleteColumnRuns` delete several runs of lines at once, each as in the lines before the operation, and leave what deleting the runs one by one from the last to the first leaves, writing each formula again once. | `runs_equal_deletes_one_by_one` in `sheetrs-ops` |
+| A `#REF!` that a deletion left in a formula is read again by the next deletion as the error of a reference, and not as a name that is not found, so a formula that goes through two deletions reads `#REF!` after both (as one deletion of both leaves it). | `second_delete_keeps_ref_error` in `sheetrs-ops` |
 
 ## Open defects
 

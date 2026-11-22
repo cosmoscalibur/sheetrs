@@ -384,7 +384,7 @@ fn compare(first: &Value, second: &Value) -> Ordering {
     rank(first)
         .cmp(&rank(second))
         .then_with(|| match (first, second) {
-            (Value::Text(a), Value::Text(b)) => a.to_lowercase().cmp(&b.to_lowercase()),
+            (Value::Text(a), Value::Text(b)) => crate::collation::compare(a, b, false),
             _ => number(first).total_cmp(&number(second)),
         })
 }

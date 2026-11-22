@@ -3,7 +3,9 @@
 # the developer only edits code. The container stays up and several agents share it through
 # `docker exec`, with the tree mounted writable (`cargo fmt` writes) and the build output and caches on
 # disk under ~/.cache/sheetrs-ci, with a target directory of its own for each tree. Files that a command
-# reads or writes outside the tree live in ~/.cache/sheetrs-work, mounted at the same path.
+# reads or writes outside the tree live in ~/.cache/sheetrs-work, mounted at the same path. The private
+# books of production, read only, are at /books (SHEETRS_BOOKS names the directory); they do not leave
+# the machine.
 #   scripts/run.sh cargo clippy --locked --workspace --all-targets -- -D warnings
 #   scripts/run.sh cargo fmt --all
 #   scripts/run.sh cargo test -p sheetrs-ods --test oracle -- --ignored --test-threads=1
@@ -25,6 +27,7 @@ fi
 [ "$#" -gt 0 ] || { echo "usage: $0 <command...> | --stop" >&2; exit 2; }
 
 image="$(< ci/image)"
+books="${SHEETRS_BOOKS:-$HOME/Descargas/motores}"
 
 start_container() {
   # A container made from an image that has been built again is replaced.
@@ -38,11 +41,14 @@ start_container() {
   require_memory 6 "The container"
   require_container_slot "$container"
   mkdir -p "$cache/cargo" "$cache/target-$tree_id" "$work"
+  local books_mount=()
+  [ -d "$books" ] && books_mount=(--volume "$books":/books:ro)
   docker run -d --name "$container" --user "$(id -u):$(id -g)" \
     --memory "$CONTAINER_MEMORY" --memory-swap "$CONTAINER_MEMORY" --cpus "$CONTAINER_CPUS" \
     --env CARGO_BUILD_JOBS="$CONTAINER_CPUS" \
     --volume "$PWD":/work \
     --volume "$work":"$work" \
+    "${books_mount[@]}" \
     --volume "$cache/cargo":/cache/cargo \
     --volume "$cache/target-$tree_id":/cache/target \
     --env CARGO_HOME=/cache/cargo \

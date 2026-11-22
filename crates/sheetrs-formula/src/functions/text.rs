@@ -1,12 +1,13 @@
 //! The text functions of the catalog.
 
-use sheetrs_core::{ErrorKind, Value};
+use sheetrs_core::{ErrorKind, SearchMode, Value};
 
 use super::{
     Args, Operand, Rounding, Run, boolean, count_arg, count_result, error, invalid, number,
     round_to, string, text, whole,
 };
 use crate::eval::same;
+use crate::matcher::Matcher;
 
 /// The number of arguments and the calculation of the function called `name`, when it is one of
 /// these text functions.
@@ -203,12 +204,19 @@ fn search(args: &mut Args<'_, '_>) -> Operand {
     if start < 1.0 {
         return invalid();
     }
-    let chars: Vec<char> = source.chars().map(fold).collect();
-    let tokens = wildcard(&pattern.chars().map(fold).collect::<String>());
     let from = whole(start) - 1;
     if pattern.is_empty() {
         return error(ErrorKind::Value);
     }
+    let settings = args.site.workbook.config();
+    if settings.search != SearchMode::Wildcards {
+        // A search matches part of the text, whatever the setting of the whole cell says.
+        return Matcher::new(settings, &pattern, false)
+            .find_from(&source, from)
+            .map_or_else(|| error(ErrorKind::Value), |at| count_result(at + 1));
+    }
+    let chars: Vec<char> = source.chars().map(fold).collect();
+    let tokens = wildcard(&pattern.chars().map(fold).collect::<String>());
     (from..chars.len())
         .find(|at| matches_at(&tokens, &chars[*at..]))
         .map_or_else(|| error(ErrorKind::Value), |at| count_result(at + 1))

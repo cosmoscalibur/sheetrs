@@ -121,6 +121,90 @@ impl Selection {
         });
     }
 
+    /// Moves the references of cells that a cut took and a paste put in `to_sheet`, `down` rows and
+    /// `right` columns away, when they lie inside the block of `from_sheet` that was cut (its first
+    /// and last row, then its first and last column); the ones that lie only partly in it stay.
+    pub(crate) fn after_cut(
+        &mut self,
+        from_sheet: &str,
+        block: ((u32, u32), (u32, u32)),
+        to_sheet: &str,
+        (down, right): (i64, i64),
+    ) {
+        let ((first_row, last_row), (first_col, last_col)) = block;
+        let shifted = |index: u32, by: i64| u32::try_from(i64::from(index) + by).ok();
+        for reference in &mut self.references {
+            let Reference::Cells(cells) = reference else {
+                continue;
+            };
+            let inside = cells.sheet.eq_ignore_ascii_case(from_sheet)
+                && cells.first.row >= first_row
+                && cells.last.row <= last_row
+                && cells.first.col >= first_col
+                && cells.last.col <= last_col;
+            if !inside {
+                continue;
+            }
+            if let (Some(a_row), Some(b_row), Some(a_col), Some(b_col)) = (
+                shifted(cells.first.row, down),
+                shifted(cells.last.row, down),
+                shifted(cells.first.col, right),
+                shifted(cells.last.col, right),
+            ) {
+                to_sheet.clone_into(&mut cells.sheet);
+                (cells.first.row, cells.last.row) = (a_row, b_row);
+                (cells.first.col, cells.last.col) = (a_col, b_col);
+            }
+        }
+    }
+
+    /// Moves the references that follow the rows (or the columns) inserted before `first` in
+    /// `sheet`: the ones that start at or after `first` move down (or right), and a range that
+    /// holds the place of the insertion grows to take in the new lines, as the formulas that read
+    /// the cells do.
+    pub(crate) fn after_insertion(&mut self, sheet: &str, rows: bool, first: u32, count: u32) {
+        let moved = |from: u32, to: u32| {
+            (
+                if from >= first {
+                    from.saturating_add(count)
+                } else {
+                    from
+                },
+                if to >= first {
+                    to.saturating_add(count)
+                } else {
+                    to
+                },
+            )
+        };
+        for reference in &mut self.references {
+            match reference {
+                Reference::Cells(cells) if cells.sheet == sheet => {
+                    if rows {
+                        (cells.first.row, cells.last.row) = moved(cells.first.row, cells.last.row);
+                    } else {
+                        (cells.first.col, cells.last.col) = moved(cells.first.col, cells.last.col);
+                    }
+                }
+                Reference::Rows(lines) if rows && lines.sheet == sheet => {
+                    let (a, b) = moved(
+                        lines.first,
+                        lines.first.saturating_add(lines.count.max(1) - 1),
+                    );
+                    (lines.first, lines.count) = (a, b - a + 1);
+                }
+                Reference::Columns(lines) if !rows && lines.sheet == sheet => {
+                    let (a, b) = moved(
+                        lines.first,
+                        lines.first.saturating_add(lines.count.max(1) - 1),
+                    );
+                    (lines.first, lines.count) = (a, b - a + 1);
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// Moves the references that follow the rows (or the columns) deleted from `first` in
     /// `sheet`, cuts the ones that lose some of them and drops the ones that lose all of them,
     /// as the formulas that read the cells follow.

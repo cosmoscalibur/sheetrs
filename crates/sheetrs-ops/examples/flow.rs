@@ -103,10 +103,13 @@ fn plan_json(operations: &[Operation]) -> String {
             | Operation::Copy { .. }
             | Operation::Cut { .. }
             | Operation::Paste { .. }
+            | Operation::PasteSpecial { .. }
             | Operation::ToValuesSelected
             | Operation::Select { .. }
             | Operation::Find { .. }
             | Operation::FindReplace { .. }
+            | Operation::DeleteRowRuns { .. }
+            | Operation::DeleteColumnRuns { .. }
             | Operation::AddRows { .. }
             | Operation::AddColumns { .. }
             | Operation::ShowRows { .. }
@@ -169,6 +172,8 @@ fn run_timed(
         match operation {
             Operation::DeleteRows { .. }
             | Operation::DeleteColumns { .. }
+            | Operation::DeleteRowRuns { .. }
+            | Operation::DeleteColumnRuns { .. }
             | Operation::AddRows { .. }
             | Operation::AddColumns { .. } => {
                 deleting += elapsed;
@@ -181,6 +186,7 @@ fn run_timed(
             | Operation::Copy { .. }
             | Operation::Cut { .. }
             | Operation::Paste { .. }
+            | Operation::PasteSpecial { .. }
             | Operation::ToValuesSelected
             | Operation::Select { .. }
             | Operation::Find { .. }

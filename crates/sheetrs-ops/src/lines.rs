@@ -10,10 +10,10 @@ use sheetrs_formula::{
 
 use crate::Error;
 use crate::frame;
-use crate::texts::{Reader, body, dialect, text_of};
+use crate::texts::{Reader, body, dialect, keep_reference_errors, text_of};
 
 /// Which line of cells is deleted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Axis {
     Rows,
     Columns,
@@ -72,6 +72,7 @@ fn collect(
     dialect: Dialect,
     sheet_refs: &[&str],
     name_refs: &[&str],
+    moved_names: &[String],
 ) -> Result<Collected, Error> {
     let insertion = edits.iter().any(|edit| edit.is_insertion());
     let mention = sheet_refs[target].replace('\'', "''").to_lowercase();
@@ -94,13 +95,21 @@ fn collect(
             };
             // A range of sheets may take in the target without naming it, so any range is read
             // for an insertion.
-            let names_target = text.to_lowercase().contains(&mention);
-            let mentions =
-                index == target || names_target || (insertion && text.contains(':'));
+            let lowered = text.to_lowercase();
+            let names_target = lowered.contains(&mention);
+            // A name that stands for other cells gives another result to the formulas that use it.
+            let uses_moved_name = moved_names
+                .iter()
+                .any(|name| lowered.contains(name.as_str()));
+            let mentions = index == target
+                || names_target
+                || uses_moved_name
+                || (insertion && text.contains(':'));
             let rewritten = mentions
                 .then(|| body(dialect, &text))
                 .flatten()
                 .and_then(|source| parse(source, dialect, Context { names: name_refs }).ok())
+                .map(keep_reference_errors)
                 .map(|expression| {
                     let after = edits.iter().fold(expression.clone(), |current, edit| {
                         adjust_span(&current, sheet_refs, index, *edit)
@@ -116,12 +125,14 @@ fn collect(
                     stale: true,
                 }),
                 // The text stays, but a whole-line reference or `ROW` gives another result.
-                Some(None) if index != target && names_target => changes.push(Rewrite {
-                    sheet: index,
-                    pos,
-                    text,
-                    stale: true,
-                }),
+                Some(None) if (index != target && names_target) || uses_moved_name => {
+                    changes.push(Rewrite {
+                        sheet: index,
+                        pos,
+                        text,
+                        stale: true,
+                    });
+                }
                 _ if shared => members.push(Rewrite {
                     sheet: index,
                     pos,
@@ -141,19 +152,6 @@ fn collect(
         }
     }
     Ok(collected)
-}
-
-/// Deletes `count` rows or columns from `first` in the sheet called `sheet`, and rewrites the
-/// formulas and names of the workbook that read the cells that move. Nothing changes when the
-/// deletion cannot be done.
-pub(crate) fn delete_span(
-    workbook: &mut Workbook,
-    sheet: &str,
-    axis: Axis,
-    first: u32,
-    count: u32,
-) -> Result<(), Error> {
-    delete_runs(workbook, sheet, axis, &[(first, count)])
 }
 
 /// Deletes the runs of rows or columns, each as its first line and how many follow, in the lines
@@ -228,11 +226,7 @@ pub(crate) fn insert_lines(
 /// Writes again the formulas, names and frame of the workbook that read what the `edits` of the
 /// sheet at index `target` move, the first edit first, and flags the sheet stale. The lines
 /// themselves are moved by the caller.
-fn change_span(
-    workbook: &mut Workbook,
-    target: usize,
-    edits: &[Edit],
-) -> Result<(), Error> {
+fn change_span(workbook: &mut Workbook, target: usize, edits: &[Edit]) -> Result<(), Error> {
     let dialect = dialect(workbook);
     let sheet_names: Vec<String> = workbook
         .sheets()
@@ -245,13 +239,7 @@ fn change_span(
         .map(|name| name.name.clone())
         .collect();
     let name_refs: Vec<&str> = name_texts.iter().map(String::as_str).collect();
-    let collected = collect(workbook, target, edits, dialect, &sheet_refs, &name_refs)?;
-    for change in collected.rewrites {
-        workbook.set_formula_text(change.sheet, change.pos, &change.text, change.stale)?;
-    }
-    for index in collected.unshared {
-        workbook.drop_shared_groups(index)?;
-    }
+    let mut moved_names: Vec<String> = Vec::new();
     let renamed: Vec<NamedExpression> = workbook
         .names()
         .iter()
@@ -259,10 +247,14 @@ fn change_span(
             let scope = name.scope.unwrap_or(0);
             let rewritten = parse_name(&name.expression, dialect, Context { names: &name_refs })
                 .ok()
+                .map(keep_reference_errors)
                 .map(|expression| {
-                    let after = edits.iter().fold(expression, |current, edit| {
+                    let after = edits.iter().fold(expression.clone(), |current, edit| {
                         adjust_span(&current, &sheet_refs, scope, *edit)
                     });
+                    if after != expression {
+                        moved_names.push(name.name.to_lowercase());
+                    }
                     print(&after, dialect)
                 });
             NamedExpression {
@@ -271,12 +263,28 @@ fn change_span(
             }
         })
         .collect();
+    let collected = collect(
+        workbook,
+        target,
+        edits,
+        dialect,
+        &sheet_refs,
+        &name_refs,
+        &moved_names,
+    )?;
+    for change in collected.rewrites {
+        workbook.set_formula_text(change.sheet, change.pos, &change.text, change.stale)?;
+    }
+    for index in collected.unshared {
+        workbook.drop_shared_groups(index)?;
+    }
     let rewrite_text = |edit: Edit| {
         let (sheet_refs, name_refs) = (&sheet_refs, &name_refs);
         move |formula: &str| {
             parse(formula, Dialect::Ooxml, Context { names: name_refs }).map_or_else(
                 |_| formula.to_owned(),
                 |expression| {
+                    let expression = keep_reference_errors(expression);
                     let after = adjust_span(&expression, sheet_refs, target, edit);
                     if after == expression {
                         formula.to_owned()

@@ -264,7 +264,11 @@ pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(),
         }
     } else {
         archive.start_file(MANIFEST_PART, deflated)?;
-        archive.write_all(manifest().as_bytes())?;
+        archive.write_all(manifest(workbook.settings().locale.is_some()).as_bytes())?;
+        if let Some(locale) = &workbook.settings().locale {
+            archive.start_file("styles.xml", deflated)?;
+            archive.write_all(crate::styles::part(locale).as_bytes())?;
+        }
         archive.start_file("content.xml", deflated)?;
         write_content(&mut archive, workbook, &version)?;
     }
@@ -272,9 +276,14 @@ pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(),
     Ok(())
 }
 
-fn manifest() -> String {
+fn manifest(styles: bool) -> String {
+    let styles = if styles {
+        r#"<manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/>"#
+    } else {
+        ""
+    };
     format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="{ODF_VERSION}"><manifest:file-entry manifest:full-path="/" manifest:media-type="{MIME_TYPE}"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>"#
+        r#"<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="{ODF_VERSION}"><manifest:file-entry manifest:full-path="/" manifest:media-type="{MIME_TYPE}"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>{styles}</manifest:manifest>"#
     )
 }
 
@@ -334,7 +343,7 @@ fn write_content<W: Write>(
     );
     out.push_str(&line_styles.elements());
     out.push_str("</office:automatic-styles><office:body><office:spreadsheet>");
-    out.push_str(&calculation_settings(workbook.date_system()));
+    out.push_str(&calculation_settings(workbook));
     for (index, sheet) in workbook.sheets().enumerate() {
         out.push_str(r#"<table:table table:name=""#);
         push_attribute(&mut out, sheet.name());
@@ -354,18 +363,19 @@ fn write_content<W: Write>(
     Ok(())
 }
 
-/// The element that sets the date that serial number zero stands for, or nothing for the
-/// default one.
-fn calculation_settings(system: DateSystem) -> String {
-    let zero = match system {
-        DateSystem::Date1900 => return String::new(),
-        DateSystem::Date1904 => -24_107,
-        DateSystem::Custom { zero } => zero,
+/// The element that holds what differs from a new document: the date that serial number zero
+/// stands for, and the settings of the calculation.
+fn calculation_settings(workbook: &Workbook) -> String {
+    let zero = match workbook.date_system() {
+        DateSystem::Date1900 => None,
+        DateSystem::Date1904 => Some(-24_107),
+        DateSystem::Custom { zero } => Some(zero),
     };
-    let (year, month, day) = civil_from_days(zero);
-    format!(
-        r#"<table:calculation-settings><table:null-date table:date-type="date" table:date-value="{year:04}-{month:02}-{day:02}"/></table:calculation-settings>"#
-    )
+    let date = zero.map(|zero| {
+        let (year, month, day) = civil_from_days(zero);
+        format!("{year:04}-{month:02}-{day:02}")
+    });
+    crate::calculation::element(workbook.settings(), date.as_deref())
 }
 
 /// The year, month and day of the day that is `days` after 1970-01-01.

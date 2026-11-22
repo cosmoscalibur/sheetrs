@@ -5,11 +5,12 @@ use std::io::BufRead;
 
 use sheetrs_core::{
     CellPos, DateSystem, FormulaRef, LineAttrs, LineVisibility, MAX_COLS, MAX_ROWS,
-    NamedExpression, SheetBuilder, Size, ValueRef, Visibility, Workbook,
+    NamedExpression, Settings, SheetBuilder, Size, ValueRef, Visibility, Workbook,
 };
 use sheetrs_io::{DateRules, integer_prefix, iso_day};
 
 use crate::Error;
+use crate::calculation;
 use crate::tokens::{Attrs, Tag, Token, Tokens};
 use crate::value::{Scalar, scalar};
 
@@ -199,6 +200,8 @@ pub(crate) fn parse<R: BufRead>(source: R, workbook: &mut Workbook) -> Result<()
     };
     let mut style: Option<(String, String)> = None;
     let mut links = Links::default();
+    let mut settings = Settings::ods_absent();
+    workbook.set_settings(settings.clone());
     loop {
         match tokens.next()? {
             Token::Eof => {
@@ -251,6 +254,15 @@ pub(crate) fn parse<R: BufRead>(source: R, workbook: &mut Workbook) -> Result<()
                             )
                         });
                 }
+            }
+            Token::Start(Tag::CalculationSettings, attrs)
+            | Token::Empty(Tag::CalculationSettings, attrs) => {
+                calculation::read_settings(&mut settings, &attrs.calculation);
+                workbook.set_settings(settings.clone());
+            }
+            Token::Start(Tag::Iteration, attrs) | Token::Empty(Tag::Iteration, attrs) => {
+                calculation::read_iteration(&mut settings, &attrs.calculation);
+                workbook.set_settings(settings.clone());
             }
             Token::Start(Tag::NullDate, attrs) | Token::Empty(Tag::NullDate, attrs) => {
                 document.system = null_date(attrs.null_date.as_deref());

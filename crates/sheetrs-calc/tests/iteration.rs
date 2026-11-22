@@ -1,0 +1,120 @@
+//! Formulas that read themselves are iterated as `LibreOffice` iterates them on load: each case of
+//! `iteration_cases.tsv` is a workbook whose `calcPr` turns iteration on, with the number the
+//! oracle calculated for each of its formulas.
+
+use std::collections::HashMap;
+use std::error::Error as StdError;
+use std::fs;
+
+use sheetrs_calc::{Clock, Options, recalculate};
+use sheetrs_core::{Cell, CellPos, Formula, Settings, Value, ValueRef, Workbook};
+
+const CASES: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../sheetrs-testkit/data/iteration_cases.tsv"
+);
+const TABLE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../sheetrs-testkit/data/iteration_observations.tsv"
+);
+
+fn text_of(value: ValueRef<'_>) -> String {
+    match value {
+        ValueRef::Number(n) => format!("n:{n:?}"),
+        ValueRef::Text(t) => format!("s:{t}"),
+        ValueRef::Error(kind) => format!("e:{}", kind.as_text()),
+        ValueRef::Bool(b) => format!("n:{}", f64::from(u8::from(b))),
+        ValueRef::Empty => "empty".to_owned(),
+    }
+}
+
+fn same(calculated: &str, observed: &str) -> bool {
+    if let (Some(a), Some(b)) = (calculated.strip_prefix("n:"), observed.strip_prefix("n:")) {
+        return a
+            .parse::<f64>()
+            .ok()
+            .zip(b.parse::<f64>().ok())
+            .is_some_and(|(x, y)| x.to_bits() == y.to_bits());
+    }
+    if let (Some(a), Some(b)) = (calculated.strip_prefix("e:"), observed.strip_prefix("e:")) {
+        return b.split_once(':').is_some_and(|(_, text)| text == a);
+    }
+    calculated == observed
+}
+
+#[test]
+fn circular_formulas_iterate() -> Result<(), Box<dyn StdError>> {
+    let mut observed: HashMap<(String, usize), String> = HashMap::new();
+    for line in fs::read_to_string(TABLE)?.lines() {
+        let mut parts = line.splitn(3, '\t');
+        let (name, row, value) = (
+            parts.next().ok_or("n")?,
+            parts.next().ok_or("r")?,
+            parts.next().ok_or("o")?,
+        );
+        observed.insert((name.to_owned(), row.parse()?), value.to_owned());
+    }
+    let mut found = Vec::new();
+    for line in fs::read_to_string(CASES)?.lines().filter(|l| !l.is_empty()) {
+        let mut fields = line.split('\t');
+        let name = fields.next().ok_or("name")?;
+        let steps: u32 = fields.next().ok_or("count")?.parse()?;
+        let change: f64 = fields.next().ok_or("epsilon")?.parse()?;
+        let formulas: Vec<&str> = fields.collect();
+        let mut book = Workbook::new();
+        let mut sheet = book.sheet_builder("S1");
+        sheet.set(
+            CellPos { row: 0, col: 0 },
+            &Cell {
+                value: Value::Number(1.0),
+                formula: None,
+                stale: false,
+            },
+        )?;
+        for (row, formula) in formulas.iter().enumerate() {
+            sheet.set(
+                CellPos {
+                    row: u32::try_from(row)?,
+                    col: 7,
+                },
+                &Cell {
+                    value: Value::Empty,
+                    formula: Some(Formula::Text((*formula).to_owned())),
+                    stale: true,
+                },
+            )?;
+        }
+        sheet.finish();
+        let mut settings = Settings::default();
+        settings.iteration.enabled = true;
+        settings.iteration.steps = steps;
+        settings.iteration.minimum_change = change;
+        book.set_settings(settings);
+        recalculate(
+            &mut book,
+            Options {
+                now: Clock::Fixed(46_000.5),
+                all: true,
+            },
+        )?;
+        let view = book.sheets().next().ok_or("sheet")?;
+        for row in 0..formulas.len() {
+            let cell = view
+                .get(CellPos {
+                    row: u32::try_from(row)?,
+                    col: 7,
+                })
+                .ok_or("cell")?;
+            let calculated = text_of(cell.value);
+            let seen = observed.get(&(name.to_owned(), row)).ok_or("missing")?;
+            if !same(&calculated, seen) {
+                found.push(format!(
+                    "{name} H{}: oracle {seen}, calculated {calculated}",
+                    row + 1
+                ));
+            }
+        }
+    }
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}

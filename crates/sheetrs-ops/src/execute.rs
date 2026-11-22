@@ -42,6 +42,24 @@ pub fn execute_with(
     )
 }
 
+/// Like [`execute_with`], with the selection the plan starts with and leaves for the caller, and
+/// the counts of what the run did.
+///
+/// # Errors
+///
+/// The same as [`execute`].
+pub fn execute_in(
+    workbook: &mut Workbook,
+    operations: &[Operation],
+    now: Clock,
+    clipboard: &Clipboard,
+    selection: &mut Selection,
+) -> Result<Stats, Error> {
+    let mut stats = Stats::default();
+    run(workbook, operations, now, clipboard, selection, &mut stats)?;
+    Ok(stats)
+}
+
 /// What a run did, to compare plans that leave the same workbook.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Stats {
@@ -54,6 +72,39 @@ pub struct Stats {
     pub calculations: usize,
     /// The formulas calculated, counted over every calculation.
     pub calculated: usize,
+    /// The formulas that read themselves, counted over every calculation. A result that depends
+    /// on how many times a loop was calculated is not the same for plans that calculate a
+    /// different number of times.
+    pub circular: usize,
+}
+
+/// Whether `operation` changes what the formulas read, or marks them stale, so that the next
+/// operation that reads their results calculates first.
+pub(crate) fn dirties(operation: &Operation) -> bool {
+    matches!(
+        operation,
+        Operation::DeleteRows { .. }
+            | Operation::DeleteColumns { .. }
+            | Operation::DeleteRowRuns { .. }
+            | Operation::DeleteColumnRuns { .. }
+            | Operation::AddRows { .. }
+            | Operation::AddColumns { .. }
+            | Operation::Clear { .. }
+            | Operation::ClearSelected
+            | Operation::FindReplace { .. }
+            | Operation::Cut { .. }
+            | Operation::Paste { .. }
+            | Operation::PasteSpecial { .. }
+            | Operation::HideRows { .. }
+            | Operation::ShowRows { .. }
+            | Operation::DeleteName { .. }
+            | Operation::AddName { .. }
+            | Operation::RenameName { .. }
+            | Operation::AddSheet { .. }
+            | Operation::DuplicateSheet { .. }
+            | Operation::MoveSheet { .. }
+            | Operation::DeleteSheet { .. }
+    )
 }
 
 /// Whether `operation` moves lines and writes the formulas again.
@@ -85,10 +136,11 @@ pub(crate) fn run(
 ) -> Result<(), Error> {
     let options = Options { now, all: false };
     let mut calculated = false;
-    let mut calculate = |workbook: &mut Workbook, options: Options, stats: &mut Stats| {
+    let calculate = |workbook: &mut Workbook, options: Options, stats: &mut Stats| {
         let report = recalculate(workbook, options)?;
         stats.calculations += 1;
         stats.calculated += report.calculated;
+        stats.circular += report.circular;
         Ok::<(), Error>(())
     };
     for (index, operation) in operations.iter().enumerate() {
@@ -109,29 +161,7 @@ pub(crate) fn run(
         stats.rewrites += usize::from(rewrites(operation));
         // An operation that changes what the formulas read makes the next replacement
         // calculate again.
-        if matches!(
-            operation,
-            Operation::DeleteRows { .. }
-                | Operation::DeleteColumns { .. }
-                | Operation::DeleteRowRuns { .. }
-                | Operation::DeleteColumnRuns { .. }
-                | Operation::AddRows { .. }
-                | Operation::AddColumns { .. }
-                | Operation::Clear { .. }
-                | Operation::ClearSelected
-                | Operation::FindReplace { .. }
-                | Operation::Cut { .. }
-                | Operation::Paste { .. }
-                | Operation::HideRows { .. }
-                | Operation::ShowRows { .. }
-                | Operation::DeleteName { .. }
-                | Operation::AddName { .. }
-                | Operation::RenameName { .. }
-                | Operation::AddSheet { .. }
-                | Operation::DuplicateSheet { .. }
-                | Operation::MoveSheet { .. }
-                | Operation::DeleteSheet { .. }
-        ) {
+        if dirties(operation) {
             calculated = false;
         }
         if matches!(

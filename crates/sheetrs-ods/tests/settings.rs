@@ -1,0 +1,172 @@
+//! The settings of the calculation that an ODS holds are read as the oracle reads them, and are
+//! written and read back; `settings_load_observations.tsv` has what the oracle read from each case.
+
+use std::error::Error as StdError;
+use std::fs;
+use std::io::Cursor;
+
+use sheetrs_core::{DateSystem, SearchMode, Workbook};
+use sheetrs_ods::{read, write};
+
+const NAMESPACES: &str = r#"xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0""#;
+
+/// A package of one sheet whose spreadsheet starts with `settings`.
+fn package(settings: &str) -> Result<Cursor<Vec<u8>>, Box<dyn StdError>> {
+    let content = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><office:document-content {NAMESPACES} office:version="1.3"><office:body><office:spreadsheet>{settings}<table:table table:name="S1"/></office:spreadsheet></office:body></office:document-content>"#
+    );
+    let mut writer = zip::write::ZipWriter::new(Cursor::new(Vec::new()));
+    let options =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    writer.start_file("mimetype", options)?;
+    std::io::Write::write_all(
+        &mut writer,
+        b"application/vnd.oasis.opendocument.spreadsheet",
+    )?;
+    writer.start_file("content.xml", options)?;
+    std::io::Write::write_all(&mut writer, content.as_bytes())?;
+    Ok(Cursor::new(writer.finish()?.into_inner()))
+}
+
+const CASES: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../sheetrs-testkit/data/settings_load_cases.tsv"
+);
+const TABLE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../sheetrs-testkit/data/settings_load_observations.tsv"
+);
+
+/// The date of serial number 0 as `year-month-day`.
+fn null_date(system: DateSystem) -> String {
+    let days = match system {
+        DateSystem::Date1900 => -25_569,
+        DateSystem::Date1904 => -24_107,
+        DateSystem::Custom { zero } => zero,
+    };
+    let shifted = days + 719_468;
+    let era = shifted.div_euclid(146_097);
+    let day_of_era = shifted.rem_euclid(146_097);
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_part = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_part + 2) / 5 + 1;
+    let month = if month_part < 10 {
+        month_part + 3
+    } else {
+        month_part - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+/// The settings in the form of the observations: the properties of the document of the oracle.
+fn rendered(workbook: &Workbook, labels: bool) -> String {
+    let settings = workbook.settings();
+    let flag = |value: bool| if value { "true" } else { "false" };
+    format!(
+        "{},{},{},{},{},{},{},{:?},{},{}",
+        flag(!settings.case_sensitive),
+        flag(settings.whole_cell),
+        flag(settings.search == SearchMode::Wildcards),
+        flag(settings.search == SearchMode::Regex),
+        flag(settings.precision_as_shown),
+        flag(settings.iteration.enabled),
+        settings.iteration.steps,
+        settings.iteration.minimum_change,
+        flag(labels),
+        null_date(workbook.date_system()),
+    )
+}
+
+fn labels(workbook: &Workbook) -> bool {
+    workbook
+        .settings()
+        .opaque_value("calculation-settings@automatic-find-labels")
+        .is_none_or(|text| text == "true")
+}
+
+fn observations() -> Result<Vec<(String, String)>, Box<dyn StdError>> {
+    let cases = fs::read_to_string(CASES)?;
+    let table = fs::read_to_string(TABLE)?;
+    let mut found = Vec::new();
+    for (case, seen) in cases.lines().zip(table.lines()) {
+        let mut fields = case.split('\t');
+        if fields.next() != Some("ods") {
+            continue;
+        }
+        let fragment = fields.nth(1).unwrap_or_default().to_owned();
+        let expected = seen.rsplit('\t').next().ok_or("observation")?.to_owned();
+        found.push((fragment, expected));
+    }
+    Ok(found)
+}
+
+#[test]
+fn settings_read() -> Result<(), Box<dyn StdError>> {
+    let mut differences = Vec::new();
+    for (fragment, expected) in observations()? {
+        let workbook = read(package(&fragment)?)?;
+        let got = rendered(&workbook, labels(&workbook));
+        if got != expected {
+            differences.push(format!("{fragment}: oracle {expected}, read {got}"));
+        }
+    }
+    assert!(differences.is_empty(), "\n{}", differences.join("\n"));
+    Ok(())
+}
+
+#[test]
+fn settings_written() -> Result<(), Box<dyn StdError>> {
+    for (fragment, expected) in observations()? {
+        let workbook = read(package(&fragment)?)?;
+        let mut bytes = Cursor::new(Vec::new());
+        write(&workbook, &mut bytes)?;
+        let again = read(Cursor::new(bytes.into_inner()))?;
+        assert_eq!(rendered(&again, labels(&again)), expected, "{fragment}");
+        assert_eq!(again.settings(), workbook.settings(), "{fragment}");
+    }
+    Ok(())
+}
+
+#[test]
+fn locale_of_document_is_written_and_read() -> Result<(), Box<dyn StdError>> {
+    // A workbook that is not carried from a package gets the styles that hold its locale.
+    let mut workbook = Workbook::new();
+    workbook.sheet_builder("S1").finish();
+    assert_eq!(workbook.settings().locale, None);
+    let mut settings = workbook.settings().clone();
+    settings.locale = Some(sheetrs_core::Locale::from_tag("es-CO")?);
+    workbook.set_settings(settings);
+    let mut bytes = Cursor::new(Vec::new());
+    write(&workbook, &mut bytes)?;
+    let again = read(Cursor::new(bytes.into_inner()))?;
+    assert_eq!(again.settings().locale, workbook.settings().locale);
+    assert_eq!(again.locale().tag(), "es-CO");
+    Ok(())
+}
+
+#[test]
+fn locale_of_default_style_is_read() -> Result<(), Box<dyn StdError>> {
+    // The default style of cells as the oracle writes it when its system locale is `es-CO`.
+    let styles = r#"<?xml version="1.0" encoding="UTF-8"?><office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:version="1.3"><office:styles><style:default-style style:family="table-cell"><style:paragraph-properties style:tab-stop-distance="1.25cm"/><style:text-properties style:font-name="Liberation Sans" fo:language="es" fo:country="CO"/></style:default-style></office:styles></office:document-styles>"#;
+    let mut writer = zip::write::ZipWriter::new(Cursor::new(Vec::new()));
+    let options =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let base = package("")?.into_inner();
+    let mut archive = zip::ZipArchive::new(Cursor::new(base))?;
+    for index in 0..archive.len() {
+        let mut file = archive.by_index(index)?;
+        let name = file.name()?.into_owned();
+        let mut data = Vec::new();
+        std::io::Read::read_to_end(&mut file, &mut data)?;
+        writer.start_file(name, options)?;
+        std::io::Write::write_all(&mut writer, &data)?;
+    }
+    writer.start_file("styles.xml", options)?;
+    std::io::Write::write_all(&mut writer, styles.as_bytes())?;
+    let workbook = read(Cursor::new(writer.finish()?.into_inner()))?;
+    assert_eq!(workbook.locale().tag(), "es-CO");
+    Ok(())
+}

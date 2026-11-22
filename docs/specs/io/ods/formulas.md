@@ -32,7 +32,7 @@ until the formula engine exists.
   or swapped, behind the prefix of a grammar or none), each measured alone in a document, differ
   at 89 of 50 000 for ten seeds that were not looked at before (0.18%), of which 10 are a prefix
   alone, which the reader decides and not this function, and at 18 of 9 996 for the seeds of
-  `random_texts_match_libreoffice`, which fails above 0.5% and prints the texts that
+  `random_texts_match_libreoffice`, which fails when the number of texts that differ is not exactly 18 (it only goes down, and the constant is lowered with the fix) and prints the texts that
   differ. Stage: the scan of the text in `sheetrs-formula` (`loaded.rs`), which reads the
   operands and operators in one pass and has no table of the characters that the compiler of
   `LibreOffice` treats apart. Reason: the rules of those forms were measured on texts of up to

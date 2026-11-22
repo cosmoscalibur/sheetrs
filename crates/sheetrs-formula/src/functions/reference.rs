@@ -462,6 +462,23 @@ fn cell(args: &mut Args<'_, '_>) -> Operand {
                 row_number
             ))
         }
+        "filename" => {
+            let name = args
+                .site
+                .workbook
+                .sheets()
+                .nth(sheet)
+                .map(|view| view.name().to_owned())
+                .unwrap_or_default();
+            string(
+                args.site
+                    .workbook
+                    .environment()
+                    .document_url
+                    .as_ref()
+                    .map_or_else(String::new, |url| format!("'{url}'#${name}")),
+            )
+        }
         "col" => number(f64::from(column_number)),
         "row" => number(f64::from(row_number)),
         "sheet" => number(f64::from(u32::try_from(sheet + 1).unwrap_or(0))),
@@ -511,10 +528,38 @@ fn info(args: &mut Args<'_, '_>) -> Operand {
     match kind.as_str() {
         "recalc" => string("Automatic".to_owned()),
         "numfile" => number(1.0),
-        "system" => string("LINUX".to_owned()),
-        "osversion" => string("linux".to_owned()),
-        "release" => string(env!("CARGO_PKG_VERSION").to_owned()),
-        "origin" | "directory" | "memavail" | "memused" | "totmem" => error(ErrorKind::Na),
+        "system" => string(
+            args.site
+                .workbook
+                .environment()
+                .system
+                .clone()
+                .unwrap_or_else(|| "LINUX".to_owned()),
+        ),
+        "osversion" => string(
+            args.site
+                .workbook
+                .environment()
+                .os_version
+                .clone()
+                .unwrap_or_else(|| "linux".to_owned()),
+        ),
+        "release" => string(
+            args.site
+                .workbook
+                .environment()
+                .release
+                .clone()
+                .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned()),
+        ),
+        "directory" => args
+            .site
+            .workbook
+            .environment()
+            .directory
+            .clone()
+            .map_or_else(|| error(ErrorKind::Na), string),
+        "origin" | "memavail" | "memused" | "totmem" => error(ErrorKind::Na),
         _ => invalid(),
     }
 }

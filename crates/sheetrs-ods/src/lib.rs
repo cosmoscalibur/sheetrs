@@ -5,9 +5,11 @@
 //! `table:formula` attribute, with its namespace prefix: the grammar of the formula is the one
 //! the prefix names.
 
+mod calculation;
 mod content;
 mod error;
 mod macros;
+mod styles;
 mod tokens;
 mod value;
 mod write;
@@ -48,6 +50,13 @@ pub fn read<R: Read + Seek>(source: R) -> Result<Workbook, Error> {
         content::parse(BufReader::with_capacity(BUFFER_BYTES, part), &mut workbook)?;
     }
     macros::list(&mut archive, &mut workbook)?;
+    if let Ok(part) = archive.by_name("styles.xml")
+        && let Some(locale) = styles::document_locale(BufReader::new(part))
+    {
+        let mut settings = workbook.settings().clone();
+        settings.locale = Some(locale);
+        workbook.set_settings(settings);
+    }
     // Entries too large to keep are not carried: the writer then builds the package.
     if let Some((parts, entry)) = unread_parts(&mut archive)? {
         workbook.set_opaque(OpaquePackage {

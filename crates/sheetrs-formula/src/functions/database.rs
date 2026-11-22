@@ -95,7 +95,11 @@ fn database(args: &mut Args<'_, '_>, kind: Kind) -> Operand {
 /// The records that satisfy the criteria, as their rows in the table. The criteria are read column
 /// by column against the headers of the records: a row of them is satisfied when each of its
 /// cells is, and a record needs one row to be.
-fn picked_records(records: &Table, criteria: &Table) -> Result<Vec<usize>, ErrorKind> {
+fn picked_records(
+    records: &Table,
+    criteria: &Table,
+    settings: &sheetrs_core::Settings,
+) -> Result<Vec<usize>, ErrorKind> {
     let mut conditions: Vec<(usize, usize, Criterion)> = Vec::new();
     for criteria_column in 0..criteria.columns {
         let Some(record_column) = records.column_of(&text_of(criteria.cell(0, criteria_column)))
@@ -107,7 +111,7 @@ fn picked_records(records: &Table, criteria: &Table) -> Result<Vec<usize>, Error
             if matches!(cell, Value::Empty) {
                 continue;
             }
-            conditions.push((row, record_column, Criterion::of(cell)?));
+            conditions.push((row, record_column, Criterion::of(cell, settings)?));
         }
     }
     let rows: Vec<usize> = (1..criteria.rows()).collect();
@@ -166,7 +170,7 @@ fn calculate(args: &mut Args<'_, '_>, kind: Kind) -> Result<Operand, ErrorKind> 
     let records = table_at(args, 0)?;
     let field = args.scalar(1);
     let criteria = table_at(args, 2)?;
-    let picked = picked_records(&records, &criteria)?;
+    let picked = picked_records(&records, &criteria, args.site.workbook.config())?;
     let column = field_column(&records, &field, matches!(kind, Kind::Count | Kind::CountA))?;
     let Some(column) = column else {
         return Ok(count_result(picked.len()));

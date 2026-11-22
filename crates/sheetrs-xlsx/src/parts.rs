@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use quick_xml::Reader;
 use quick_xml::events::Event;
-use sheetrs_core::{DateSystem, Frame, Visibility};
+use sheetrs_core::{DateSystem, Frame, Settings, Visibility};
 
 use crate::Error;
 use crate::capture::{Tee, without_start_tag};
@@ -47,6 +47,8 @@ pub(crate) struct WorkbookPart {
     pub defined_names: Vec<DefinedName>,
     pub sheets: Vec<SheetEntry>,
     pub date_system: DateSystem,
+    /// The settings of the calculation the part holds.
+    pub settings: Settings,
     /// The relationship ids of the external links, in order.
     pub external_references: Vec<String>,
     /// The part around the list of sheets.
@@ -74,6 +76,7 @@ pub(crate) fn parse_workbook<R: BufRead>(source: R) -> Result<WorkbookPart, Erro
         defined_names: Vec::new(),
         sheets: Vec::new(),
         date_system: DateSystem::Date1900,
+        settings: Settings::xlsx_absent(),
         external_references: Vec::new(),
         frame: Frame::default(),
     };
@@ -121,6 +124,7 @@ pub(crate) fn parse_workbook<R: BufRead>(source: R) -> Result<WorkbookPart, Erro
                         DateSystem::Date1900
                     };
                 }
+                "calcPr" => crate::calc::read(&element, &mut workbook.settings, part)?,
                 "workbookView" if active_tab.is_none() => {
                     active_tab = Some(attribute(&element, "activeTab", part)?.unwrap_or_default());
                 }

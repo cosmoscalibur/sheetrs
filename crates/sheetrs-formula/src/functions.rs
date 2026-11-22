@@ -1,7 +1,10 @@
 //! The functions of the catalog, each written once as the node a call is compiled to.
 
 use crate::fmath;
+use crate::matcher::Matcher;
 use std::collections::{HashMap, HashSet};
+
+use sheetrs_core::Settings;
 
 mod aggregate;
 mod arrays;
@@ -31,6 +34,11 @@ mod stats;
 mod text;
 mod textmore;
 mod xmlpath;
+
+/// Starts counting the calls of the random functions in a cell.
+pub(crate) fn begin_cell() -> random::CellScope {
+    random::begin_cell()
+}
 
 /// The functions of the catalog that live in a module of their own.
 mod modules {
@@ -1527,14 +1535,20 @@ fn matching(args: &mut Args<'_, '_>) -> Operand {
 /// The index of the first cell of the line that holds what `wanted` finds, reading cells until
 /// it is found.
 fn first_equal(site: &Site<'_>, line: &Line, wanted: &Value) -> Option<usize> {
+    let matcher = match wanted {
+        Value::Text(pattern) => Some(Matcher::for_cells(site.workbook.config(), pattern)),
+        _ => None,
+    };
     line.present(site)
         .into_iter()
-        .find(|at| exact_match(wanted, &line.value(site, *at)))
+        .find(|at| exact_match(wanted, matcher.as_ref(), &line.value(site, *at)))
 }
 
-fn exact_match(wanted: &Value, value: &Value) -> bool {
+fn exact_match(wanted: &Value, matcher: Option<&Matcher>, value: &Value) -> bool {
     match (wanted, value) {
-        (Value::Text(pattern), Value::Text(text)) => wildcard_matches(pattern, text),
+        (Value::Text(_), Value::Text(text)) => {
+            matcher.is_some_and(|matcher| matcher.is_match(text))
+        }
         // A text finds the number or the boolean that is written as it is.
         (Value::Text(text), Value::Number(n)) => {
             text.as_ref() == crate::eval::text_of(&Value::Number(*n))
@@ -1543,7 +1557,7 @@ fn exact_match(wanted: &Value, value: &Value) -> bool {
             text.eq_ignore_ascii_case(if *flag { "true" } else { "false" })
         }
         (Value::Text(_) | Value::Empty, _) | (_, Value::Text(_) | Value::Empty) => false,
-        _ => crate::eval::compare(wanted, value).is_eq(),
+        _ => crate::eval::compare(wanted, value, false).is_eq(),
     }
 }
 
@@ -1566,7 +1580,7 @@ fn sorted_match(site: &Site<'_>, line: &Line, wanted: &Value, ascending: bool) -
     let (mut low, mut high) = (1_usize, places.len());
     while low <= high {
         let middle = low + (high - low) / 2;
-        let ordering = crate::eval::compare(&line.value(site, places[middle - 1]), wanted);
+        let ordering = crate::eval::compare(&line.value(site, places[middle - 1]), wanted, false);
         let goes_on = if ascending {
             ordering.is_le()
         } else {
@@ -1832,8 +1846,8 @@ enum Comparison {
 enum Target {
     /// A number, and the text it was written as when it was written as a text.
     Number(f64, Option<String>),
-    /// A text, which may have wildcards.
-    Text(String),
+    /// A text, which is a pattern as the settings of the document say, and the matcher of it.
+    Text(String, Matcher),
     /// An empty cell or an empty text.
     Blank,
     Error(ErrorKind),
@@ -1845,7 +1859,7 @@ struct Criterion {
 }
 
 impl Criterion {
-    fn of(value: &Value) -> Result<Self, ErrorKind> {
+    fn of(value: &Value, settings: &Settings) -> Result<Self, ErrorKind> {
         let equal = |target| Self {
             comparison: Comparison::Equal,
             target,
@@ -1855,11 +1869,11 @@ impl Criterion {
             Value::Number(n) => Ok(equal(Target::Number(*n, None))),
             Value::Bool(flag) => Ok(equal(Target::Number(f64::from(u8::from(*flag)), None))),
             Value::Empty | Value::EmptyResult => Ok(equal(Target::Number(0.0, None))),
-            Value::Text(text) => Ok(Self::of_text(text)),
+            Value::Text(text) => Ok(Self::of_text(text, settings)),
         }
     }
 
-    fn of_text(text: &str) -> Self {
+    fn of_text(text: &str, settings: &Settings) -> Self {
         let (comparison, rest) = ["<>", "<=", ">=", "=", "<", ">"]
             .iter()
             .find_map(|prefix| text.strip_prefix(prefix).map(|rest| (*prefix, rest)))
@@ -1883,7 +1897,7 @@ impl Criterion {
         {
             Target::Error(ErrorKind::from_text(rest))
         } else {
-            Target::Text(rest.to_owned())
+            Target::Text(rest.to_owned(), Matcher::for_cells(settings, rest))
         };
         Self { comparison, target }
     }
@@ -1920,9 +1934,9 @@ impl Criterion {
             (Target::Number(_, Some(written)), Value::Text(text)) => {
                 text.eq_ignore_ascii_case(written)
             }
-            (Target::Text(pattern), Value::Text(text)) => wildcard_matches(pattern, text),
-            (Target::Text(pattern), Value::Number(x)) => {
-                wildcard_matches(pattern, &text_of(&Value::Number(*x)))
+            (Target::Text(_, matcher), Value::Text(text)) => matcher.is_match(text),
+            (Target::Text(_, matcher), Value::Number(x)) => {
+                matcher.is_match(&text_of(&Value::Number(*x)))
             }
             (Target::Error(kind), Value::Error(found)) => kind == found,
             _ => false,
@@ -1934,8 +1948,8 @@ impl Criterion {
         let ordering = match (&self.target, cell) {
             (Target::Number(n, _), Value::Number(x)) => x.partial_cmp(n),
             (Target::Number(n, _), Value::Bool(flag)) => f64::from(u8::from(*flag)).partial_cmp(n),
-            (Target::Text(pattern), Value::Text(text)) => {
-                Some(text.to_lowercase().cmp(&pattern.to_lowercase()))
+            (Target::Text(pattern, _), Value::Text(text)) => {
+                Some(crate::collation::compare(text, pattern, false))
             }
             _ => None,
         };
@@ -2135,7 +2149,7 @@ fn countif(args: &mut Args<'_, '_>) -> Operand {
         Operand::Scalar(Value::Error(kind)) => return error(kind),
         Operand::Scalar(_) => return parameter_error(),
     };
-    match Criterion::of(&args.scalar(1)) {
+    match Criterion::of(&args.scalar(1), args.site.workbook.config()) {
         Ok(criterion) => count_result(
             sources
                 .iter()
@@ -2214,7 +2228,7 @@ fn picked_by_pairs(
         if *size.get_or_insert((source.rows, source.columns)) != (source.rows, source.columns) {
             return Err(invalid());
         }
-        let criterion = match Criterion::of(&args.scalar(at + 1)) {
+        let criterion = match Criterion::of(&args.scalar(at + 1), args.site.workbook.config()) {
             Ok(criterion) => criterion,
             Err(kind) => return Err(error(kind)),
         };
@@ -2259,7 +2273,7 @@ fn sumif(args: &mut Args<'_, '_>) -> Operand {
         Ok(source) => source,
         Err(failure) => return failure,
     };
-    let criterion = match Criterion::of(&args.scalar(1)) {
+    let criterion = match Criterion::of(&args.scalar(1), args.site.workbook.config()) {
         Ok(criterion) => criterion,
         Err(kind) => return error(kind),
     };
@@ -2291,7 +2305,7 @@ fn averageif(args: &mut Args<'_, '_>) -> Operand {
         Ok(source) => source,
         Err(failure) => return failure,
     };
-    let criterion = match Criterion::of(&args.scalar(1)) {
+    let criterion = match Criterion::of(&args.scalar(1), args.site.workbook.config()) {
         Ok(criterion) => criterion,
         Err(kind) => return error(kind),
     };
@@ -2677,12 +2691,23 @@ fn dollar(args: &mut Args<'_, '_>) -> Operand {
     let rounded = round_to(value, decimals, Rounding::Nearest);
     let places = crate::numbers::whole(decimals.max(0.0)).unwrap_or(0);
     let pattern = if places > 0 {
-        format!(
-            "$#,##0.{}",
-            "0".repeat(usize::try_from(places).unwrap_or(0))
-        )
+        format!("#,##0.{}", "0".repeat(usize::try_from(places).unwrap_or(0)))
     } else {
-        "$#,##0".to_owned()
+        "#,##0".to_owned()
     };
-    string(crate::format::number_with(&pattern, rounded))
+    let negative = rounded < 0.0;
+    let amount = crate::format::number_with(&pattern, rounded.abs());
+    string(crate::locale_scope::with(|locale| {
+        let symbol = locale.currency_symbol();
+        let written = if locale.currency_symbol_first() {
+            format!("{symbol}{amount}")
+        } else {
+            format!("{amount} {symbol}")
+        };
+        match (negative, locale.currency_parentheses()) {
+            (false, _) => written,
+            (true, true) => format!("({written})"),
+            (true, false) => format!("-{written}"),
+        }
+    }))
 }

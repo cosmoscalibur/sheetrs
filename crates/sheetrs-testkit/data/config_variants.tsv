@@ -1,0 +1,9 @@
+base	
+sensitive	IgnoreCase=false
+part	MatchWholeCell=false
+regex	Wildcards=false;RegularExpressions=true
+regex_part	Wildcards=false;RegularExpressions=true;MatchWholeCell=false
+literal	Wildcards=false;RegularExpressions=false
+literal_part	Wildcards=false;RegularExpressions=false;MatchWholeCell=false
+wild_sensitive_part	IgnoreCase=false;MatchWholeCell=false
+regex_sensitive	IgnoreCase=false;Wildcards=false;RegularExpressions=true

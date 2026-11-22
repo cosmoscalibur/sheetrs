@@ -23,7 +23,7 @@ use sheetrs_formula::{
 use crate::reference::rectangle;
 use crate::sheets::{after_deletion, sheet_after_rename};
 use crate::texts::{Reader, body, dialect, text_of, unshare};
-use crate::{Error, Reference, arrays};
+use crate::{Error, Reference, Selection, arrays};
 
 /// A handle to a clipboard: what `Copy` and `Cut` took, until the next of them. A clone of a
 /// handle is another handle to the same clipboard.
@@ -108,6 +108,21 @@ struct Held {
     /// [`Workbook::structure_fingerprint`] of the workbook right after a cut emptied the cells: the
     /// formulas that read them follow only while it still has it.
     fingerprint: Option<u64>,
+}
+
+impl Held {
+    /// Moves what `selection` holds of the cells that were cut to where they were pasted.
+    fn selection_follows(&self, selection: &mut Selection, to_sheet: &str, away: (i64, i64)) {
+        selection.after_cut(
+            &self.origin.sheets[self.origin.sheet],
+            (
+                (self.first.row, self.last.row),
+                (self.first.col, self.last.col),
+            ),
+            to_sheet,
+            away,
+        );
+    }
 }
 
 /// The index of the sheet called `name`.
@@ -675,7 +690,122 @@ fn carried_block(
 pub(crate) fn paste(
     workbook: &mut Workbook,
     clipboard: &Clipboard,
+    selection: &mut Selection,
     target: &Reference,
+) -> Result<(), Error> {
+    paste_with(workbook, clipboard, selection, target, None)
+}
+
+/// What a special paste writes of the cells on the clipboard, as a set of the kinds of content it
+/// takes: [`STRINGS`](Self::STRINGS), [`NUMBERS`](Self::NUMBERS), [`FORMULAS`](Self::FORMULAS) and
+/// [`FORMATS`](Self::FORMATS), joined with `|`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PasteWhat(u8);
+
+impl PasteWhat {
+    /// Nothing.
+    pub const NOTHING: Self = Self(0);
+    /// Cells whose value is a text, constant or the result of a formula.
+    pub const STRINGS: Self = Self(1);
+    /// Cells whose value is a number, a boolean or an error, constant or the result of a formula,
+    /// and the empty cells of the clipboard, which empty the cells they cover.
+    pub const NUMBERS: Self = Self(2);
+    /// The formulas of the cells that have one; without it they are written as their values.
+    pub const FORMULAS: Self = Self(4);
+    /// The styles of the cells.
+    pub const FORMATS: Self = Self(8);
+    /// Everything, as `Paste` writes it.
+    pub const ALL: Self = Self(15);
+
+    /// Whether every kind of `other` is taken.
+    #[must_use]
+    pub const fn contains(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
+}
+
+impl std::ops::BitOr for PasteWhat {
+    type Output = Self;
+
+    fn bitor(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+}
+
+/// The block that a special paste writes: what the clipboard holds where `what` takes it, and
+/// what the cells hold now everywhere else.
+fn special_block(
+    current: Block,
+    block: Block,
+    (what, skip_empty): (PasteWhat, bool),
+) -> Result<Block, Error> {
+    if !current.arrays.is_empty() || !block.arrays.is_empty() {
+        return Err(Error::UnsupportedPaste);
+    }
+    let held: std::collections::BTreeMap<CellPos, Cell> = block.cells.iter().cloned().collect();
+    let mut cells: std::collections::BTreeMap<CellPos, (Cell, bool)> = current
+        .cells
+        .iter()
+        .cloned()
+        .map(|(pos, cell)| (pos, (cell, false)))
+        .collect();
+    for (pos, cell) in &held {
+        let allowed = if matches!(cell.value, Value::Text(_)) {
+            what.contains(PasteWhat::STRINGS)
+        } else {
+            what.contains(PasteWhat::NUMBERS)
+        };
+        let written = if cell.formula.is_some() && what.contains(PasteWhat::FORMULAS) {
+            Some(cell.clone())
+        } else if allowed {
+            Some(Cell {
+                formula: None,
+                stale: false,
+                ..cell.clone()
+            })
+        } else {
+            None
+        };
+        if let Some(written) = written {
+            cells.insert(*pos, (written, true));
+        }
+    }
+    // The cells of the clipboard that are empty empty the ones they cover, as numbers do.
+    if what.contains(PasteWhat::NUMBERS) && !skip_empty {
+        cells.retain(|pos, (_, pasted)| *pasted || held.contains_key(pos));
+    }
+    let kept = |pos: &CellPos| cells.get(pos).is_some_and(|(_, pasted)| !pasted);
+    let pasted = |pos: &CellPos| cells.get(pos).is_some_and(|(_, pasted)| *pasted);
+    let mut rich: Vec<(CellPos, String, String)> = current
+        .rich
+        .iter()
+        .filter(|(pos, _, _)| kept(pos))
+        .cloned()
+        .collect();
+    rich.extend(block.rich.iter().filter(|(pos, _, _)| pasted(pos)).cloned());
+    Ok(Block {
+        cells: cells
+            .into_iter()
+            .map(|(pos, (cell, _))| (pos, cell))
+            .collect(),
+        styles: if what.contains(PasteWhat::FORMATS) {
+            block.styles
+        } else {
+            current.styles
+        },
+        rich,
+        arrays: Vec::new(),
+    })
+}
+
+/// Pastes as [`paste`] does, or, with `special`, only what it takes, and not the empty cells of
+/// the clipboard when it says to skip them.
+pub(crate) fn paste_with(
+    workbook: &mut Workbook,
+    clipboard: &Clipboard,
+    selection: &mut Selection,
+    target: &Reference,
+    special: Option<(PasteWhat, bool)>,
 ) -> Result<(), Error> {
     let Some(held) = clipboard.held() else {
         return Ok(());
@@ -763,6 +893,17 @@ pub(crate) fn paste(
     // if a step fails. Any other paste only writes shared formulas out as the text they stand
     // for, which keeps the content, and then writes the block in one step that changes nothing
     // when it fails.
+    let block = match special {
+        Some(chosen) => {
+            let view = workbook
+                .sheets()
+                .nth(dest)
+                .ok_or_else(|| Error::NoSuchSheet(sheet.clone()))?;
+            let current = take_block(&view, corner, end, &mut Reader::new(dialect, &name_refs))?;
+            special_block(current, block, chosen)?
+        }
+        None => block,
+    };
     let backup = following.is_some().then(|| workbook.clone());
     let written = write_pasted(workbook, following, dest, (corner, end), &block);
     if let Err(error) = written {
@@ -770,6 +911,9 @@ pub(crate) fn paste(
             workbook.restore(backup);
         }
         return Err(error);
+    }
+    if intact {
+        held.selection_follows(selection, &dest_name, (rows, columns));
     }
     workbook.mark_formulas_stale();
     clipboard.settle(&held);

@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use sheetrs_core::{CellPos, FormulaGrammar, FormulaRef, SheetView, Workbook};
-use sheetrs_formula::ast::Expr;
+use sheetrs_formula::ast::{Expr, Kind};
 use sheetrs_formula::{Context, Dialect, parse, print, shift};
 
 use crate::Error;
@@ -22,6 +22,35 @@ pub(crate) fn body(dialect: Dialect, text: &str) -> Option<&str> {
         Dialect::Ooxml => Some(text),
         Dialect::OpenFormula => text.strip_prefix("of:="),
     }
+}
+
+/// The expression with the `#REF!` that stands alone read as the error of a reference that is not
+/// there, as a deletion leaves it in the formulas it writes, and not as a name that is not found.
+/// A formula that went through two deletions is read the second time as the first one left it.
+pub(crate) fn keep_reference_errors(mut expression: Expr) -> Expr {
+    fn walk(expression: &mut Expr) {
+        match &mut expression.kind {
+            Kind::Error(text) if text == "#REF!" => expression.kind = Kind::ReferenceError,
+            Kind::Call { arguments, .. } => {
+                for argument in arguments {
+                    walk(&mut argument.value);
+                }
+            }
+            Kind::Unary(_, inner) | Kind::Percent(inner, _) | Kind::Group(inner, _) => walk(inner),
+            Kind::Binary { left, right, .. } => {
+                walk(left);
+                walk(right);
+            }
+            Kind::Array(rows, _) => {
+                for (item, _) in rows.iter_mut().flatten() {
+                    walk(item);
+                }
+            }
+            _ => {}
+        }
+    }
+    walk(&mut expression);
+    expression
 }
 
 /// The text of a formula from its expression, with the prefix of its grammar.

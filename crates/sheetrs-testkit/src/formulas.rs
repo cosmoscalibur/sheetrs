@@ -733,6 +733,8 @@ pub fn fixture(
 ) -> Result<Workbook, Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     workbook.set_date_system(system);
+    // The workbook of the oracle is an XLSX, which `LibreOffice` reads without regard to case.
+    workbook.set_settings(sheetrs_core::Settings::xlsx_absent());
     let mut sheet = workbook.sheet_builder("S1");
     for row in 0..3_u32 {
         for (column, base) in [(0_u32, 1.0), (1, 4.0)] {

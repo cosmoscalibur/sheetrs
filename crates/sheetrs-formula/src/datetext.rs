@@ -2,7 +2,7 @@
 
 use std::cell::Cell;
 
-use sheetrs_core::DateSystem;
+use sheetrs_core::{DateOrder, DateSystem, Locale};
 
 use crate::dates::{days_from_civil, zero_of};
 
@@ -14,6 +14,11 @@ thread_local! {
 /// Counts the dates of the texts that follow from the zero of `system`, as the workbook does.
 pub(crate) fn use_system(system: DateSystem) {
     ZERO.with(|zero| zero.set(zero_of(system)));
+}
+
+/// The day, from 1970, of the serial number 0 of the workbook being calculated.
+pub(crate) fn zero_day() -> i64 {
+    ZERO.with(Cell::get)
 }
 
 /// The serial number of the date and time a text writes, counted from the zero of the workbook.
@@ -80,10 +85,16 @@ fn parse_date(text: &str) -> Option<f64> {
         );
     }
     let mut parts = text.split('/');
-    let (month, day, year) = (parts.next()?, parts.next()?, parts.next()?);
+    let (first, second, third) = (parts.next()?, parts.next()?, parts.next()?);
     if parts.next().is_some() {
         return None;
     }
+    let order = crate::locale_scope::with(Locale::date_order);
+    let (year, month, day) = match order {
+        DateOrder::MonthDayYear => (third, first, second),
+        DateOrder::DayMonthYear => (third, second, first),
+        DateOrder::YearMonthDay => (first, second, third),
+    };
     serial(
         full_year(digits(year, 4).filter(|y| y.len() >= 2)?)?,
         digits(month, 2)?.parse().ok()?,
@@ -92,31 +103,24 @@ fn parse_date(text: &str) -> Option<f64> {
 }
 
 fn month_of(name: &str) -> Option<i64> {
-    const NAMES: [&str; 12] = [
-        "january",
-        "february",
-        "march",
-        "april",
-        "may",
-        "june",
-        "july",
-        "august",
-        "september",
-        "october",
-        "november",
-        "december",
-    ];
-    let lower = name.to_ascii_lowercase();
-    if lower.len() < 3 {
-        return None;
-    }
-    NAMES
-        .iter()
-        .position(|full| full == &lower || (lower.len() == 3 && full.starts_with(&lower)))
-        .map(|at| i64::try_from(at).unwrap_or(0) + 1)
+    crate::locale_scope::with(|locale| locale.month_of_name(name))
+        .map(|month| i64::try_from(month).unwrap_or(0))
 }
 
-/// `Jan 15 2023`, `January 15, 2023` and `15-Jan-2023`.
+/// Whether `word` is the name of a day of the week, whole or abbreviated.
+fn is_day_name(word: &str) -> bool {
+    let lowered = word.to_lowercase();
+    crate::locale_scope::with(|locale| {
+        (0..7).any(|day| {
+            [true, false]
+                .iter()
+                .any(|short| locale.day_name(day, *short).to_lowercase() == lowered)
+        })
+    })
+}
+
+/// `Jan 15 2023`, `January 15, 2023` and `15-Jan-2023`, with the names of the months of the locale,
+/// a name of a day before them, and the day before the name where the locale writes the day first.
 fn parse_date_with_name(text: &str) -> Option<f64> {
     let cleaned = text.replace(',', " ");
     if let Some((day, rest)) = cleaned.split_once('-') {
@@ -127,8 +131,18 @@ fn parse_date_with_name(text: &str) -> Option<f64> {
             digits(day, 2)?.parse().ok()?,
         );
     }
-    let words: Vec<&str> = cleaned.split_whitespace().collect();
-    let [name, day, year] = words.as_slice() else {
+    let mut words: Vec<&str> = cleaned.split_whitespace().collect();
+    if words.len() == 4 && is_day_name(words[0]) {
+        words.remove(0);
+    }
+    let [first, second, year] = words.as_slice() else {
+        return None;
+    };
+    let (name, day) = if month_of(first).is_some() {
+        (first, second)
+    } else if crate::locale_scope::with(Locale::date_order) == DateOrder::DayMonthYear {
+        (second, first)
+    } else {
         return None;
     };
     serial(
@@ -144,10 +158,23 @@ fn parse_time(text: &str) -> Option<f64> {
         Some(rest) => (true, rest),
         None => (false, text),
     };
-    let upper = body.to_ascii_uppercase();
-    let (clock, meridian) = if let Some(clock) = upper.strip_suffix("AM") {
+    let upper = body.to_uppercase();
+    // A locale that writes its hours before and after noon with letters only has them read.
+    let (am, pm) = crate::locale_scope::with(|locale| {
+        let plain = |text: &str| !text.is_empty() && text.chars().all(|c| c.is_ascii_alphabetic());
+        (
+            plain(locale.am()).then(|| locale.am().to_uppercase()),
+            plain(locale.pm()).then(|| locale.pm().to_uppercase()),
+        )
+    });
+    let strip = |marker: &Option<String>| {
+        marker
+            .as_deref()
+            .and_then(|marker| upper.strip_suffix(marker))
+    };
+    let (clock, meridian) = if let Some(clock) = strip(&am) {
         (clock.trim_end().to_owned(), Some(false))
-    } else if let Some(clock) = upper.strip_suffix("PM") {
+    } else if let Some(clock) = strip(&pm) {
         (clock.trim_end().to_owned(), Some(true))
     } else {
         (upper.clone(), None)

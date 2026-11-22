@@ -295,7 +295,7 @@ fn whole_text(whole: &[u8], kinds: &[char], grouped: bool) -> String {
         out.push(digit);
         let after = digits.len() - at - 1;
         if grouped && after > 0 && after.is_multiple_of(3) {
-            out.push(',');
+            out.push(crate::locale_scope::with(sheetrs_core::Locale::group));
         }
     }
     out
@@ -387,7 +387,7 @@ fn render_number(section: &Section, magnitude: f64) -> (String, bool) {
                     out.push_str(&whole_text(&parts.whole, &kinds, grouped));
                 }
                 if last_fixed.is_some() || last_significant.is_some() {
-                    out.push('.');
+                    out.push(crate::locale_scope::with(sheetrs_core::Locale::decimal));
                 }
             }
             Token::Percent => out.push('%'),
@@ -431,9 +431,20 @@ pub(crate) fn general(value: f64) -> String {
     }
 }
 
-/// A number written with a format. The letters of the dates are written as they are.
+/// The text of the section that a value is written with.
+fn chosen_text(sections: &[String], negative: bool, zero: bool) -> &str {
+    match (sections.len(), negative, zero) {
+        (1, ..) => &sections[0],
+        (_, true, _) => &sections[1],
+        (n, _, true) if n >= 3 => &sections[2],
+        _ => &sections[0],
+    }
+}
+
+/// A number written with a format; the letters of dates and times write the date.
 pub(crate) fn number_with(format: &str, value: f64) -> String {
-    let sections: Vec<Section> = split_sections(format)
+    let sections_text = split_sections(format);
+    let sections: Vec<Section> = sections_text
         .iter()
         .map(|section| parse_section(section))
         .collect();
@@ -445,7 +456,11 @@ pub(crate) fn number_with(format: &str, value: f64) -> String {
         _ => (&sections[0], false),
     };
     if section.general {
-        return general(value);
+        return crate::locale_scope::localized(general(value));
+    }
+    let chosen = chosen_text(&sections_text, negative, value == 0.0);
+    if crate::datefmt::is_date_format(chosen) {
+        return crate::locale_scope::with(|locale| crate::datefmt::write(chosen, value, locale));
     }
     if section.tokens.contains(&Token::Text)
         && !section.tokens.iter().any(|t| matches!(t, Token::Digit(_)))
@@ -453,7 +468,7 @@ pub(crate) fn number_with(format: &str, value: f64) -> String {
         let mut out = String::new();
         for token in &section.tokens {
             match token {
-                Token::Text => out.push_str(&general(value)),
+                Token::Text => out.push_str(&crate::locale_scope::localized(general(value))),
                 Token::Literal(text) => out.push_str(text),
                 _ => {}
             }

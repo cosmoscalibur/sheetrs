@@ -164,7 +164,15 @@ fn framed_workbook(
     }
     out.push_str("</sheets>");
     let tail = String::from_utf8_lossy(&package.frame.tail);
+    // The element of the settings of the calculation is kept as it was while they are as read.
+    let keep = crate::calc::unchanged(&tail, workbook.settings());
+    let tail = if keep {
+        tail.into_owned()
+    } else {
+        crate::calc::without_element(&tail)
+    };
     out.push_str(&with_defined_names(
+        keep,
         &tail,
         workbook,
         &added::renumbered_names(&package.defined_names, workbook),
@@ -176,12 +184,21 @@ fn framed_workbook(
 /// The tail of the workbook part with its `definedNames` element, which is added when there is
 /// none, written from the names of the model and the `unread` elements of the package.
 fn with_defined_names(
+    keep_calculation: bool,
     tail: &str,
     workbook: &Workbook,
     unread: &[String],
     translator: &Translator,
 ) -> String {
-    let element = defined_names_element(workbook, unread, translator);
+    let element = format!(
+        "{}{}",
+        defined_names_element(workbook, unread, translator),
+        if keep_calculation {
+            String::new()
+        } else {
+            crate::calc::element(workbook.settings())
+        }
+    );
     if let Some(start) = tail.find("<definedNames") {
         let end = if tail.get(start..).is_some_and(|rest| {
             rest.find('>')
@@ -341,6 +358,7 @@ fn workbook_part(workbook: &Workbook, translator: &Translator) -> String {
     }
     out.push_str("</sheets>");
     out.push_str(&defined_names_element(workbook, &[], translator));
+    out.push_str(&crate::calc::element(workbook.settings()));
     out.push_str("</workbook>");
     out
 }

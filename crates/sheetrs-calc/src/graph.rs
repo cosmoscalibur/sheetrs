@@ -48,8 +48,21 @@ pub struct Cone {
 /// matches on part of a name, so a text that only mentions one of them also counts.
 fn by_position(text: &str) -> bool {
     const TOKENS: [&str; 15] = [
-        "ROW", "COLUMN", "SHEET", "CELL", "ADDRESS", "INDIRECT", "OFFSET", "FORMULA", "INFO",
-        "AREAS", "NOW", "TODAY", "RAND", "HYPERLINK", "GETPIVOT",
+        "ROW",
+        "COLUMN",
+        "SHEET",
+        "CELL",
+        "ADDRESS",
+        "INDIRECT",
+        "OFFSET",
+        "FORMULA",
+        "INFO",
+        "AREAS",
+        "NOW",
+        "TODAY",
+        "RAND",
+        "HYPERLINK",
+        "GETPIVOT",
     ];
     let upper = text.to_uppercase();
     TOKENS.iter().any(|token| upper.contains(token))
@@ -88,13 +101,8 @@ struct Entry {
     /// The kind of the value it caches, which the rule for texts that a stale formula reaches
     /// reads.
     cached: Cached,
-    /// Whether it is an array formula of one cell that the file marks as dynamic: a result of
-    /// several items spills over the cells next to it.
-    dynamic: bool,
     /// Where its precedents are among the rectangles of the graph.
     precedents: (usize, usize),
-    /// Whether its text was read; a formula that was not has no precedents on the graph.
-    readable: bool,
 }
 
 pub(crate) struct Graph {
@@ -103,6 +111,8 @@ pub(crate) struct Graph {
     /// The cells that hold a formula, as their keys and the formula they hold, in order.
     index: Vec<(u64, u32)>,
     unread: usize,
+    /// The formulas whose text is not read, which have no precedents on the graph.
+    unreadable: Vec<usize>,
     /// The formulas whose result depends on which rows are hidden by hand: they call `SUBTOTAL` or
     /// `AGGREGATE` in a way that leaves them out.
     hidden_rows: Vec<usize>,
@@ -204,6 +214,7 @@ impl Graph {
             areas: Vec::new(),
             index: Vec::new(),
             unread: 0,
+            unreadable: Vec::new(),
             hidden_rows: Vec::new(),
             filtered_rows: Vec::new(),
         };
@@ -223,7 +234,6 @@ impl Graph {
         reader: &mut Reader<'_>,
     ) {
         let members = view.array_members();
-        let dynamic: HashSet<CellPos> = view.dynamic_arrays().iter().copied().collect();
         let mut anchors: HashMap<CellPos, usize> = HashMap::new();
         let areas = view.array_areas();
         for (pos, cell) in view.cells_by_column() {
@@ -239,19 +249,15 @@ impl Graph {
             let mut volatile = false;
             let mut hidden_rows = false;
             let mut filtered_rows = false;
-            let mut readable = true;
-            match reader.read(view, sheet, pos, formula) {
-                Some(expression) => {
-                    let found = reads(&expression, sheets, sheet, defined);
-                    volatile = found.volatile;
-                    hidden_rows = found.hand_hidden;
-                    filtered_rows = found.filtered;
-                    self.areas.extend(found.areas);
-                }
-                None => {
-                    self.unread += 1;
-                    readable = false;
-                }
+            if let Some(expression) = reader.read(view, sheet, pos, formula) {
+                let found = reads(&expression, sheets, sheet, defined);
+                volatile = found.volatile;
+                hidden_rows = found.hand_hidden;
+                filtered_rows = found.filtered;
+                self.areas.extend(found.areas);
+            } else {
+                self.unread += 1;
+                self.unreadable.push(id);
             }
             if hidden_rows {
                 self.hidden_rows.push(id);
@@ -266,10 +272,7 @@ impl Graph {
                 stale: cell.stale,
                 volatile,
                 cached: cached_kind(view, pos, extent),
-                dynamic: extent
-                    .is_some_and(|(first, last)| first == last && dynamic.contains(&pos)),
                 precedents: (start, self.areas.len()),
-                readable,
             });
             let id32 = u32::try_from(id).unwrap_or(u32::MAX);
             self.index.push((key(sheet, pos.col, pos.row), id32));
@@ -359,6 +362,7 @@ impl Graph {
             .chain(&self.filtered_rows)
             .copied()
             .collect();
+        let unreadable: HashSet<usize> = self.unreadable.iter().copied().collect();
         let mut cone = Cone::default();
         let mut visited = vec![false; self.entries.len()];
         let mut open: Vec<usize> = self
@@ -374,7 +378,7 @@ impl Graph {
                 continue;
             }
             let entry = &self.entries[id];
-            cone.opaque |= !entry.readable || entry.volatile;
+            cone.opaque |= unreadable.contains(&id) || entry.volatile;
             cone.reads_hidden |= hidden.contains(&id);
             if let Some(view) = workbook.sheets().nth(entry.sheet)
                 && let Some(formula) = view.get(entry.pos).and_then(|cell| cell.formula)
@@ -577,6 +581,7 @@ impl Graph {
                         stack: RefCell::new(Vec::new()),
                         too_long: std::cell::Cell::new(false),
                         loops: RefCell::new(Vec::new()),
+                        cycles: RefCell::new(std::collections::HashMap::new()),
                     };
                     for (id, is_due) in due.iter().enumerate() {
                         if *is_due {
@@ -636,6 +641,31 @@ impl Graph {
 /// How much stack the calculation has: a formula that reads another is calculated inside it.
 const CALCULATION_STACK: usize = 2 << 30;
 
+/// The error of a loop that iteration does not bring under the minimum change.
+fn not_converged() -> Value {
+    Value::Error(sheetrs_core::ErrorKind::Other("Err:523".into()))
+}
+
+/// The greatest change between two rounds of the values of a loop; a value that is not a number
+/// changes by nothing or by all.
+fn change(before: &[Vec<Value>], after: &[Vec<Value>]) -> f64 {
+    let number = |value: &Value| match value {
+        Value::Number(n) => Some(*n),
+        Value::EmptyResult | Value::Empty => Some(0.0),
+        _ => None,
+    };
+    before
+        .iter()
+        .flatten()
+        .zip(after.iter().flatten())
+        .map(|(a, b)| match (number(a), number(b)) {
+            (Some(x), Some(y)) => (x - y).abs(),
+            _ if a == b => 0.0,
+            _ => f64::INFINITY,
+        })
+        .fold(0.0, f64::max)
+}
+
 /// The error of a dynamic array whose spill is blocked.
 const SPILL_ERROR: &str = "#SPILL!";
 
@@ -681,6 +711,9 @@ struct Resolution<'a> {
     too_long: std::cell::Cell<bool>,
     /// The first loops found, as the formulas on the stack from the one that is read again.
     loops: RefCell<Vec<Vec<usize>>>,
+    /// With iteration on, the formulas that make each loop, by the one that is read again, in the
+    /// order they were opened.
+    cycles: RefCell<std::collections::HashMap<usize, Vec<usize>>>,
 }
 
 impl std::fmt::Debug for Resolution<'_> {
@@ -698,6 +731,16 @@ impl Resolution<'_> {
                 // The formulas from this one to the last being calculated read themselves.
                 let stack = self.stack.borrow();
                 let from = stack.iter().rposition(|open| *open == id).unwrap_or(0);
+                if self.workbook.config().iteration.enabled {
+                    let mut cycles = self.cycles.borrow_mut();
+                    let members = cycles.entry(id).or_default();
+                    for open in &stack[from..] {
+                        if !members.contains(open) {
+                            members.push(*open);
+                        }
+                    }
+                    return;
+                }
                 let mut looped = self.looped.borrow_mut();
                 for open in &stack[from..] {
                     looped[*open] = true;
@@ -729,6 +772,63 @@ impl Resolution<'_> {
             Some(values)
         };
         self.states.borrow_mut()[id] = State::Done;
+        let members = self.cycles.borrow_mut().remove(&id);
+        if let Some(mut members) = members {
+            // The loop is iterated in the order of its formulas in the sheet.
+            members.sort_unstable();
+            self.iterate(&members);
+        }
+    }
+
+    /// Calculates the formulas of a loop again and again, each from the values the others have,
+    /// until each one changed by less than the minimum change the last time it was calculated, as
+    /// `LibreOffice` does when iteration is on: the first calculation reads the formulas of the
+    /// loop as 0, a formula is calculated at least three times, and a loop that is not under the
+    /// minimum change after the most steps (one more calculation than steps) is `Err:523`.
+    fn iterate(&self, members: &[usize]) {
+        let settings = self.workbook.config().iteration;
+        let steps = usize::try_from(settings.steps).unwrap_or(usize::MAX);
+        let zeros =
+            |member: &usize| vec![Value::Number(0.0); cells_of(&self.graph.entries[*member]).len()];
+        let mut previous: Vec<Vec<Value>> = members.iter().map(zeros).collect();
+        let mut small: Vec<bool> = members
+            .iter()
+            .enumerate()
+            .map(|(at, member)| {
+                let now = self.results.borrow()[*member].clone().unwrap_or_default();
+                change(&previous[at..=at], &[now]) < settings.minimum_change
+            })
+            .collect();
+        previous = members
+            .iter()
+            .map(|member| self.results.borrow()[*member].clone().unwrap_or_default())
+            .collect();
+        let mut calculations = 1_usize;
+        loop {
+            for (at, member) in members.iter().enumerate() {
+                let values = self
+                    .calculate(&self.graph.entries[*member])
+                    .unwrap_or_default();
+                small[at] = change(&previous[at..=at], std::slice::from_ref(&values))
+                    < settings.minimum_change;
+                previous[at].clone_from(&values);
+                self.results.borrow_mut()[*member] = (!values.is_empty()).then_some(values);
+                if calculations >= 2 && small.iter().all(|small| *small) {
+                    return;
+                }
+            }
+            calculations += 1;
+            if calculations > steps {
+                if !small.iter().all(|small| *small) {
+                    for member in members {
+                        let cells = cells_of(&self.graph.entries[*member]).len();
+                        self.results.borrow_mut()[*member] = Some(vec![not_converged(); cells]);
+                        self.looped.borrow_mut()[*member] = true;
+                    }
+                }
+                return;
+            }
+        }
     }
 
     /// The values of a formula, one for each of its cells; `None` when its text is not read.
@@ -756,7 +856,12 @@ impl Resolution<'_> {
         let array = compiled.evaluate_array(&site);
         let columns = array.columns.max(1);
         let rows = array.values.len() / columns;
-        if entry.dynamic && array.values.len() > 1 && self.spill_blocked(entry, rows, columns) {
+        // A formula of one cell that the file marks as dynamic spills a result of several items over
+        // the cells next to it.
+        let dynamic = entry.extent.is_some_and(|(first, last)| {
+            first == last && view.dynamic_arrays().contains(&entry.pos)
+        });
+        if dynamic && array.values.len() > 1 && self.spill_blocked(entry, rows, columns) {
             return Some(vec![Value::Error(sheetrs_core::ErrorKind::Other(
                 SPILL_ERROR.into(),
             ))]);
@@ -821,8 +926,15 @@ impl Resolver for Resolution<'_> {
         let entry = &self.graph.entries[id];
         let results = self.results.borrow();
         let Some(values) = results[id].as_ref() else {
-            // It is being calculated, or its text is not read.
-            return (self.states.borrow()[id] == State::Calculating).then(circular);
+            // It is being calculated, or its text is not read; in a loop that is iterated its first
+            // value is 0.
+            return (self.states.borrow()[id] == State::Calculating).then(|| {
+                if self.workbook.config().iteration.enabled {
+                    Value::Number(0.0)
+                } else {
+                    circular()
+                }
+            });
         };
         let at = match entry.extent {
             None => 0,
