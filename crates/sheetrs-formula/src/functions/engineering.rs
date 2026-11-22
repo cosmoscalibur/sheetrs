@@ -186,8 +186,7 @@ fn from_decimal(args: &mut Args<'_, '_>, base: Base) -> Operand {
         if value < low_f || value > high_f {
             return Err(invalid_argument());
         }
-        let integer = super::whole(value.abs());
-        let signed = i64::try_from(integer).map_err(|_| invalid_argument())?;
+        let signed = crate::numbers::whole(value.abs()).ok_or_else(invalid_argument)?;
         let value = if value < 0.0 { -signed } else { signed };
         let places = places(args)?;
         padded(write(value, base), value, places)

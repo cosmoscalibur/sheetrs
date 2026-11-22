@@ -28,9 +28,7 @@ impl Clock {
             Self::Fixed(serial) => return Ok(serial),
             Self::System { utc_offset_minutes } => utc_offset_minutes,
         };
-        let elapsed = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_err(|_| Error::Clock)?;
+        let elapsed = since_epoch()?;
         let local = i64::try_from(elapsed.as_secs())
             .map_err(|_| Error::Clock)?
             .checked_add(i64::from(utc_offset_minutes) * 60)
@@ -44,6 +42,21 @@ impl Clock {
             + f64::from(seconds) / 86_400.0
             + f64::from(elapsed.subsec_nanos()) / 8.64e13)
     }
+}
+
+/// The time since the Unix epoch that the system gives. A browser target has no system clock
+/// that the standard library reads (`SystemTime::now` panics there), so the host gives the
+/// moment with [`Clock::Fixed`] and this is an error.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+fn since_epoch() -> Result<std::time::Duration, Error> {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| Error::Clock)
+}
+
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+fn since_epoch() -> Result<std::time::Duration, Error> {
+    Err(Error::Clock)
 }
 
 /// What a recalculation needs besides the workbook.

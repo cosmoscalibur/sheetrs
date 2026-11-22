@@ -32,8 +32,31 @@ scripts/ci-local.sh
 ```
 
 It runs format, clippy and tests on Linux, then the oracle tests (every test marked `#[ignore]`,
-which is reserved for the ones that need LibreOffice), and compiles the workspace for the `x86_64-pc-windows-msvc` and
-`aarch64-apple-darwin` targets. GitHub CI does not run the oracle tests.
+which is reserved for the ones that need LibreOffice), compiles the workspace for the `x86_64-pc-windows-msvc` and
+`aarch64-apple-darwin` targets, and runs the tests of the engine crates on WebAssembly (below). GitHub CI does not run the oracle tests.
+
+### WebAssembly
+
+The tests of the engine crates (`sheetrs-core`, `-formula`, `-calc`, `-io`, `-csv`, `-xlsx`, `-ods` and `-ops`; not
+`sheetrs-testkit`, which starts processes and LibreOffice) also run compiled for `wasm32-wasip1`, under
+[Wasmtime](https://github.com/bytecodealliance/wasmtime), which the image installs at a fixed version and checksum. The
+tests that need LibreOffice are `#[ignore]` and stay on Linux. `scripts/ci-local.sh` runs the equivalent of:
+
+```bash
+scripts/run.sh env CARGO_TARGET_WASM32_WASIP1_RUNNER='wasmtime run -S inherit-env -W max-memory-size=2147483648 --dir /work --dir /tmp' \
+  cargo test --locked --target wasm32-wasip1 -p sheetrs-core -p sheetrs-formula -p sheetrs-calc -p sheetrs-io \
+  -p sheetrs-csv -p sheetrs-xlsx -p sheetrs-ods -p sheetrs-ops
+```
+
+The runner gives the guest the tree and `/tmp` (the tests read `CARGO_MANIFEST_DIR` paths), the environment of the
+container (so the locale is the `C.UTF-8` of the image) and at most 2 GiB of memory. A panic aborts the test binary on this
+target, so one failing test hides the ones after it in its file.
+
+- A target without threads does not start them: the calculation runs on the stack of the caller, which
+  `.cargo/config.toml` sets to 256 MiB for this target, and a worksheet is read in order whatever the number of workers.
+  The longest chain of formulas that read each other is shorter there (see
+  [recalculation](docs/specs/formulas/recalculation.md)).
+- The browser target, `wasm32-unknown-unknown`, is only compiled (`cargo check`), since running it needs a JavaScript host.
 
 ### Windows and macOS
 

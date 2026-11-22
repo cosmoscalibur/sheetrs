@@ -1,6 +1,7 @@
 //! The functions of the catalog that give random numbers.
 
 use std::cell::Cell;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use sheetrs_core::ErrorKind;
@@ -72,10 +73,23 @@ fn injected(seed: u64, site: &Site<'_>) -> f64 {
     (f64::from(bits) * 2_097_152.0 + f64::from(low)) / 9_007_199_254_740_992.0
 }
 
-fn seed() -> u64 {
-    let nanos = SystemTime::now()
+/// The nanoseconds since the Unix epoch, or 0 where the clock is not readable. A browser target has
+/// no clock that the standard library reads (`SystemTime::now` panics there), so its numbers come
+/// from the seed of the workbook, which the host gives.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+fn clock_nanos() -> u128 {
+    SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_nanos());
+        .map_or(0, |elapsed| elapsed.as_nanos())
+}
+
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+fn clock_nanos() -> u128 {
+    0
+}
+
+fn seed() -> u64 {
+    let nanos = clock_nanos();
     // The low bits of the clock, spread by an odd multiplier so a state is never zero.
     u64::try_from(nanos & u128::from(u64::MAX)).unwrap_or(1) | 1
 }

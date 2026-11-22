@@ -1,0 +1,5 @@
+# The tests of the engine run compiled for WASI (scripts/ci-local.sh). A target without threads
+# calculates on the stack of the caller, which on WASM is a region of the linear memory that the
+# linker sizes.
+[target.wasm32-wasip1]
+rustflags = ["-C", "link-arg=-zstack-size=268435456"]

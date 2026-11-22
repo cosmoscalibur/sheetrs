@@ -18,7 +18,7 @@ sheetrs-io = { path = "crates/sheetrs-io" }
 sheetrs-testkit = { path = "crates/sheetrs-testkit" }
 dhat = "0.3"
 libm = { version = "=0.2.16", default-features = false }
-proptest = "1"
+proptest = { version = "1", default-features = false, features = ["std", "bit-set"] }
 quick-xml = "0.42"
 regex = { version = "1", default-features = false, features = ["std", "unicode"] }
 rustc-hash = "2"

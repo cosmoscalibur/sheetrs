@@ -71,6 +71,12 @@ pub fn read<R: Read + Seek>(source: R) -> Result<Workbook, Error> {
 ///
 /// The same as [`read`].
 pub fn read_parallel<R: Read + Seek>(source: R, workers: usize) -> Result<Workbook, Error> {
+    // A WASM target has no threads to start: `thread::scope` panics there instead of failing.
+    let workers = if cfg!(target_family = "wasm") {
+        1
+    } else {
+        workers
+    };
     read_with_workers(source, workers)
 }
 

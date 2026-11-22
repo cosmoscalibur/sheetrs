@@ -4001,25 +4001,25 @@ fn another_workbook_refuses_sheet_or_name_reads() -> TestResult {
     Ok(())
 }
 
+fn paste_into_new(clipboard: &Clipboard, index: u32) -> Result<Workbook, String> {
+    let mut other = one_sheet(&[]).map_err(|error| error.to_string())?;
+    run(&mut other, clipboard, &[paste(cell_at("S1", 5 * index, 0))])
+        .map_err(|error| error.to_string())?;
+    Ok(other)
+}
+
 #[test]
 fn two_workbooks_share_clipboard() -> TestResult {
     let mut source = clip_book()?;
     let clipboard = Clipboard::new();
     run(&mut source, &clipboard, &[copy(rect("S1", (0, 0), (1, 1)))])?;
+    // A target without threads pastes one after the other from the same clipboard.
+    #[cfg(not(target_family = "wasm"))]
     let pasted = std::thread::scope(|scope| {
         let threads: Vec<_> = (1_u32..=2)
             .map(|index| {
                 let clipboard = clipboard.clone();
-                scope.spawn(move || -> Result<Workbook, String> {
-                    let mut other = one_sheet(&[]).map_err(|error| error.to_string())?;
-                    run(
-                        &mut other,
-                        &clipboard,
-                        &[paste(cell_at("S1", 5 * index, 0))],
-                    )
-                    .map_err(|error| error.to_string())?;
-                    Ok(other)
-                })
+                scope.spawn(move || paste_into_new(&clipboard, index))
             })
             .collect();
         threads
@@ -4027,6 +4027,10 @@ fn two_workbooks_share_clipboard() -> TestResult {
             .map(|thread| thread.join().map_err(|_| "a thread panicked".to_owned()))
             .collect::<Result<Vec<_>, _>>()
     })?;
+    #[cfg(target_family = "wasm")]
+    let pasted: Vec<_> = (1_u32..=2)
+        .map(|index| paste_into_new(&clipboard, index))
+        .collect();
     for (index, other) in (1_u32..).zip(pasted) {
         let other = other?;
         let row = 5 * index + 1;

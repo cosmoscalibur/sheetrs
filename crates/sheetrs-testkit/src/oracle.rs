@@ -94,17 +94,20 @@ pub fn run(cases: &[Case]) -> Result<Report, Error> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
-    let Some(mut stdin) = child.stdin.take() else {
-        unreachable!("stdin is piped");
-    };
-    // A script that dies before reading its input breaks the pipe; its exit
+    // The input is written inside a block so that the pipe closes at its end, which is what the
+    // script waits for. A script that dies before reading its input breaks the pipe; its exit
     // status and stderr below explain why, so that write error is not reported.
-    if let Err(error) = stdin.write_all(&input)
+    let written = {
+        let Some(mut stdin) = child.stdin.take() else {
+            unreachable!("stdin is piped");
+        };
+        stdin.write_all(&input)
+    };
+    if let Err(error) = written
         && error.kind() != ErrorKind::BrokenPipe
     {
         return Err(error.into());
     }
-    drop(stdin);
 
     let output = child.wait_with_output()?;
     if !output.status.success() {

@@ -13,6 +13,8 @@ ARG LIBREOFFICE_SHA256=e7cd3538e85818ff9dd9bb65386769fde927011242aace5a144989f40
 ARG RUST_VERSION=1.99
 ARG RUSTUP_VERSION=1.29.3
 ARG RUSTUP_INIT_SHA256=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
+ARG WASMTIME_VERSION=51.0.0
+ARG WASMTIME_SHA256=a18020674fac4107f329bc9ed720ea9c88e4b30a61e8a527787bcce051123d32
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -48,9 +50,19 @@ RUN curl --proto '=https' --tlsv1.2 -fsSL -o /tmp/rustup-init \
  && rm /tmp/rustup-init \
  && /opt/cargo/bin/rustup toolchain install ${RUST_VERSION} --profile minimal \
       --component clippy --component rustfmt \
-      --target x86_64-pc-windows-msvc --target aarch64-apple-darwin --target wasm32-unknown-unknown \
+      --target x86_64-pc-windows-msvc --target aarch64-apple-darwin --target wasm32-unknown-unknown --target wasm32-wasip1 \
  && /opt/cargo/bin/rustup default ${RUST_VERSION} \
  && chmod -R a+rX /opt/rustup
+
+# The WASI runtime that runs the tests compiled for `wasm32-wasip1` (the runner of cargo for that
+# target is set by `scripts/ci-local.sh`). Python unpacks the archive because the image has no `xz`.
+RUN curl --proto '=https' --tlsv1.2 -fsSL -o /tmp/wasmtime.tar.xz \
+      https://github.com/bytecodealliance/wasmtime/releases/download/v${WASMTIME_VERSION}/wasmtime-v${WASMTIME_VERSION}-x86_64-linux.tar.xz \
+ && echo "${WASMTIME_SHA256}  /tmp/wasmtime.tar.xz" | sha256sum -c - \
+ && python3 -m tarfile -e /tmp/wasmtime.tar.xz /tmp/wasmtime \
+ && install -m 0755 /tmp/wasmtime/wasmtime-v${WASMTIME_VERSION}-x86_64-linux/wasmtime /usr/local/bin/wasmtime \
+ && rm -rf /tmp/wasmtime.tar.xz /tmp/wasmtime \
+ && wasmtime --version | grep -q "^wasmtime ${WASMTIME_VERSION} "
 
 # Cargo reads its binaries from the toolchain; the home of cargo is a cache that the caller mounts.
 ENV PATH=/opt/rustup/toolchains/${RUST_VERSION}-x86_64-unknown-linux-gnu/bin:$PATH \

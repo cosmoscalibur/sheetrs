@@ -859,44 +859,50 @@ impl Graph {
         let source: &Workbook = workbook;
         let now = options.now.serial(source.date_system())?;
         // A chain of formulas that read each other is calculated one inside the other.
+        let calculate = || {
+            let resolution = Resolution {
+                graph: self,
+                workbook: source,
+                sheets: &sheet_names,
+                now,
+                due: &due,
+                reader: RefCell::new(Reader::new(dialect(source), &name_refs)),
+                states: RefCell::new(vec![State::Waiting; self.entries.len()]),
+                results: RefCell::new(vec![Slot::Unset; self.entries.len()]),
+                looped: RefCell::new(vec![false; self.entries.len()]),
+                stack: RefCell::new(Vec::new()),
+                too_long: std::cell::Cell::new(false),
+                loops: RefCell::new(Vec::new()),
+                cycles: RefCell::new(std::collections::HashMap::new()),
+            };
+            for (id, is_due) in due.iter().enumerate() {
+                if *is_due {
+                    resolution.ensure(id);
+                }
+            }
+            (!resolution.too_long.get()).then(|| {
+                (
+                    resolution.results.into_inner(),
+                    resolution.looped.into_inner(),
+                    resolution.loops.into_inner(),
+                )
+            })
+        };
+        // A target with threads gives the calculation a stack of its own; one without them runs it on
+        // the stack of the caller, which is the one that its linker setting sizes.
+        #[cfg(not(target_family = "wasm"))]
         let finished = std::thread::scope(|scope| -> Result<_, Error> {
             let handle = std::thread::Builder::new()
                 .stack_size(CALCULATION_STACK)
-                .spawn_scoped(scope, || {
-                    let resolution = Resolution {
-                        graph: self,
-                        workbook: source,
-                        sheets: &sheet_names,
-                        now,
-                        due: &due,
-                        reader: RefCell::new(Reader::new(dialect(source), &name_refs)),
-                        states: RefCell::new(vec![State::Waiting; self.entries.len()]),
-                        results: RefCell::new(vec![Slot::Unset; self.entries.len()]),
-                        looped: RefCell::new(vec![false; self.entries.len()]),
-                        stack: RefCell::new(Vec::new()),
-                        too_long: std::cell::Cell::new(false),
-                        loops: RefCell::new(Vec::new()),
-                        cycles: RefCell::new(std::collections::HashMap::new()),
-                    };
-                    for (id, is_due) in due.iter().enumerate() {
-                        if *is_due {
-                            resolution.ensure(id);
-                        }
-                    }
-                    (!resolution.too_long.get()).then(|| {
-                        (
-                            resolution.results.into_inner(),
-                            resolution.looped.into_inner(),
-                            resolution.loops.into_inner(),
-                        )
-                    })
-                })
+                .spawn_scoped(scope, calculate)
                 .map_err(Error::Thread)?;
             match handle.join() {
                 Ok(finished) => Ok(finished),
                 Err(panic) => std::panic::resume_unwind(panic),
             }
         })?;
+        #[cfg(target_family = "wasm")]
+        let finished = calculate();
         let Some((results, looped, loops)) = finished else {
             return Err(Error::ChainTooLong);
         };
@@ -957,6 +963,7 @@ impl Graph {
 }
 
 /// How much stack the calculation has: a formula that reads another is calculated inside it.
+#[cfg(not(target_family = "wasm"))]
 const CALCULATION_STACK: usize = 2 << 30;
 
 /// The error of a loop that iteration does not bring under the minimum change.
@@ -991,8 +998,14 @@ const SPILL_ERROR: &str = "#SPILL!";
 const FIRST_LOOPS: usize = 5;
 
 /// The most formulas that read each other in a row that the calculation follows, which fit the
-/// stack with room, and more than the rows of a column.
-const LONGEST_CHAIN: usize = 1_100_000;
+/// stack with room, and more than the rows of a column. Where the calculation runs on the stack
+/// of the caller (a target without threads), the stack is the 256 MiB that the linker setting
+/// gives, and a chain of 1 000 000 fits it while one of 1 099 999 overflows it.
+const LONGEST_CHAIN: usize = if cfg!(target_family = "wasm") {
+    400_000
+} else {
+    1_100_000
+};
 
 /// The cells a formula fills: its own, or those of its array.
 fn cells_of(entry: &Entry) -> Vec<CellPos> {

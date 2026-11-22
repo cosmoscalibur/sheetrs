@@ -1,7 +1,7 @@
 //! The text of a file that says how many steps and what change an iteration has is read as the
 //! oracle reads it, and a locale tag without a region is the region the oracle gives it.
 
-use sheetrs_core::{Iteration, Locale, Overrides, Settings};
+use sheetrs_core::{Cell, CellPos, Formula, Iteration, Locale, Overrides, Settings, Value};
 
 #[test]
 fn steps_text_wraps_sixteen_bits() {
@@ -92,9 +92,22 @@ fn layered_applies_locale_parameter() -> Result<(), Box<dyn std::error::Error>> 
 
 #[test]
 fn formula_room_checks_tables() -> Result<(), Box<dyn std::error::Error>> {
-    let workbook = sheetrs_core::Workbook::new();
+    let mut workbook = sheetrs_core::Workbook::new();
+    let mut builder = workbook.sheet_builder("S1");
+    builder.set(
+        CellPos { row: 0, col: 0 },
+        &Cell {
+            value: Value::Empty,
+            formula: Some(Formula::Text("A1".into())),
+            stale: false,
+        },
+    )?;
+    builder.finish();
     workbook.check_formula_room(10, 1000)?;
-    assert!(workbook.check_formula_room(1, usize::MAX).is_err());
-    assert!(workbook.check_formula_room(usize::MAX, 1).is_err());
+    // The tables count in 32 bits, which is all of `usize` on a 32-bit target, so the request is
+    // the largest that fits 32 bits and one formula is already stored.
+    let largest = usize::try_from(u32::MAX)?;
+    assert!(workbook.check_formula_room(1, largest).is_err());
+    assert!(workbook.check_formula_room(largest, 1).is_err());
     Ok(())
 }
