@@ -24,6 +24,7 @@ from pathlib import Path
 import uno
 from com.sun.star.beans import PropertyValue
 from com.sun.star.connection import NoConnectException
+from com.sun.star.sheet.FilterOperator import GREATER
 from com.sun.star.sheet.FormulaResult import STRING as FORMULA_RESULT_STRING
 from com.sun.star.table.CellContentType import EMPTY, FORMULA, TEXT, VALUE
 
@@ -334,6 +335,17 @@ def apply_op(desktop, document, dispatcher, op):
             start, count = row_span(op["rows"])
             for index in range(start, start + count):
                 sheet.Rows.getByIndex(index).IsVisible = True
+        elif kind == "filter_rows":
+            area = sheet.getCellRangeByName(op["range"])
+            descriptor = area.createFilterDescriptor(True)
+            descriptor.ContainsHeader = True
+            field = uno.createUnoStruct("com.sun.star.sheet.TableFilterField")
+            field.Field = op["column"]
+            field.Operator = GREATER
+            field.IsNumeric = True
+            field.NumericValue = op["above"]
+            descriptor.setFilterFields((field,))
+            area.filter(descriptor)
         elif kind in ("hide_columns", "show_columns"):
             start, count = column_span(sheet, op["columns"])
             for index in range(start, start + count):
@@ -518,6 +530,12 @@ def hidden_rows(sheet):
     return hidden
 
 
+def filtered_rows(sheet):
+    """The rows of the used area of the sheet that a filter hides, from zero: a filtered row is
+    one of the hidden rows."""
+    return [row for row in hidden_rows(sheet) if sheet.Rows.getByIndex(row).IsFiltered]
+
+
 def hidden_columns(sheet):
     """The columns of the used area of the sheet that are hidden, from zero.
 
@@ -616,6 +634,7 @@ def observe(document, name, reads, with_backgrounds):
                 "name": sheet.Name,
                 "visible": bool(sheet.IsVisible),
                 "hidden_rows": hidden_rows(sheet),
+                "filtered_rows": filtered_rows(sheet),
                 "hidden_columns": hidden_columns(sheet),
                 "row_heights": row_heights(sheet),
                 "column_widths": column_widths(sheet),

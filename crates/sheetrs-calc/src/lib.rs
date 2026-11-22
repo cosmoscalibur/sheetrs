@@ -6,7 +6,7 @@ mod graph;
 
 use sheetrs_core::{CellPos, ErrorKind, FormulaGrammar, Value, Workbook};
 
-pub use graph::Report;
+pub use graph::{Cone, Report};
 
 /// Where the moment of a calculation comes from, which `TODAY` and `NOW` give.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -107,14 +107,64 @@ pub fn recalculate(workbook: &mut Workbook, options: Options) -> Result<Report, 
     graph.run(workbook, options)
 }
 
-/// The formulas of `workbook` whose result changes when rows are hidden or shown, by the sheet
-/// and the cell they hold (the first cell of an array formula): those that call `SUBTOTAL` with a
-/// code from 101 to 111 or `AGGREGATE` with an option that leaves out hidden rows, and those that
-/// read them, directly or through others. A code or an option that is not a number written in
-/// the formula counts as one that leaves them out.
+/// The dependencies between the formulas of a workbook at one moment, for questions about what the
+/// results of some cells depend on.
+pub struct Dependencies {
+    graph: graph::Graph,
+}
+
+impl Dependencies {
+    /// Reads the formulas of `workbook`.
+    #[must_use]
+    pub fn of(workbook: &Workbook) -> Self {
+        Self {
+            graph: graph::Graph::of(workbook),
+        }
+    }
+
+    /// What the results of the formulas in the rectangle from `first` to `last` of the sheet at
+    /// index `sheet` depend on, through the formulas they read in turn. `workbook` is the one the
+    /// dependencies were read from.
+    #[must_use]
+    pub fn cone(&self, workbook: &Workbook, sheet: usize, first: CellPos, last: CellPos) -> Cone {
+        self.graph.cone(
+            workbook,
+            sheet,
+            (first.row.min(last.row), first.row.max(last.row)),
+            (first.col.min(last.col), first.col.max(last.col)),
+        )
+    }
+}
+
+/// The formulas of `workbook` whose result changes when rows are hidden or shown, by the sheet and
+/// the cell they hold (the first cell of an array formula), from one graph of the workbook.
+///
+/// With `by_hand`, those that call `SUBTOTAL` with a code from 101 to 111 or `AGGREGATE` with an
+/// option that leaves out hidden rows, and those that read them, directly or through others. With
+/// `by_filter`, those that call `SUBTOTAL` with a code from 1 to 11 or from 101 to 111, or
+/// `AGGREGATE` with an option that leaves out hidden rows, and those that read them. A code or an
+/// option that is not a number written in the formula counts as one that leaves them out. A
+/// formula that both kinds change is listed once.
 #[must_use]
-pub fn formulas_that_read_hidden_rows(workbook: &Workbook) -> Vec<(usize, CellPos)> {
-    graph::Graph::of(workbook).hidden_rows_dependents()
+pub fn formulas_that_read_rows(
+    workbook: &Workbook,
+    by_hand: bool,
+    by_filter: bool,
+) -> Vec<(usize, CellPos)> {
+    if !by_hand && !by_filter {
+        return Vec::new();
+    }
+    let graph = graph::Graph::of(workbook);
+    let mut found = Vec::new();
+    if by_hand {
+        found.extend(graph.hidden_rows_dependents());
+    }
+    if by_filter {
+        found.extend(graph.filtered_rows_dependents());
+    }
+    found.sort_unstable();
+    found.dedup();
+    found
 }
 
 /// The dialect that the formulas of a workbook are written in.

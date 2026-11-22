@@ -4,7 +4,7 @@ use std::io::{Cursor, Write};
 use zip::CompressionMethod;
 use zip::write::{SimpleFileOptions, ZipWriter};
 
-use sheetrs_core::{CellPos, DateSystem, Value, Visibility};
+use sheetrs_core::{CellPos, DateSystem, LineVisibility, Value, Visibility};
 use sheetrs_ods::{Error, read};
 
 mod common;
@@ -26,7 +26,7 @@ fn at(row: u32, col: u32) -> CellPos {
 }
 
 #[test]
-fn tables_keep_order_names_and_visibility() -> TestResult {
+fn tables_keep_order_names_visibility() -> TestResult {
     let content = document(
         r#"<style:style style:name="ta1" style:family="table"><style:table-properties table:display="true"/></style:style><style:style style:name="ta2" style:family="table"><style:table-properties table:display="false"/></style:style>"#,
         r#"<table:table table:name="First" table:style-name="ta1"/><table:table table:name="Second" table:style-name="ta2"/><table:table table:name="Third"/>"#,
@@ -48,7 +48,7 @@ fn tables_keep_order_names_and_visibility() -> TestResult {
 }
 
 #[test]
-fn the_null_date_picks_the_date_system() -> TestResult {
+fn null_date_picks_date_system() -> TestResult {
     for (null, expected) in [
         ("1899-12-30", DateSystem::Date1900),
         ("1904-01-01", DateSystem::Date1904),
@@ -58,16 +58,16 @@ fn the_null_date_picks_the_date_system() -> TestResult {
         let settings = format!(
             r#"<table:calculation-settings><table:null-date table:date-value="{null}"/></table:calculation-settings>"#
         );
-        let workbook = read(package_with(&content_xml("", &settings), &[])?)?;
+        let workbook = read(package_with(&content_xml("", &settings, ""), &[])?)?;
         assert_eq!(workbook.date_system(), expected, "{null}");
     }
     Ok(())
 }
 
 #[test]
-fn a_cell_with_a_formula_keeps_the_text_of_its_attribute() -> TestResult {
-    let rows = r#"<table:table-row><table:table-cell table:formula="of:=SUM([.B1];2)" office:value-type="float" office:value="5"/></table:table-row>"#;
-    let workbook = read(package_with(&content_xml(rows, ""), &[])?)?;
+fn formula_cell_keeps_attribute_text() -> TestResult {
+    let rows = r#"<table:table-row><table:table-cell table:style-name="ce1" table:formula="of:=SUM([.B1];2)" office:value-type="float" office:value="5"/></table:table-row>"#;
+    let workbook = read(package_with(&content_xml(rows, "", ""), &[])?)?;
     let cell = workbook
         .sheet("S1")
         .and_then(|sheet| sheet.get(at(0, 0)))
@@ -83,43 +83,98 @@ fn a_cell_with_a_formula_keeps_the_text_of_its_attribute() -> TestResult {
 }
 
 #[test]
-fn only_the_text_and_the_numbers_cached_with_a_formula_are_kept() -> TestResult {
-    let cell_of = |attributes: &str| -> Result<bool, Box<dyn StdError>> {
+fn uncompilable_formula_recalculated() -> TestResult {
+    let read_cell = |formula: &str,
+                     declarations: &str|
+     -> Result<Option<(bool, bool)>, Box<dyn StdError>> {
         let rows = format!(
-            r#"<table:table-row><table:table-cell table:formula="of:=1+1" {attributes}/></table:table-row>"#
+            r#"<table:table-row><table:table-cell table:style-name="ce1" table:formula="{formula}" office:value-type="float" office:value="5"/></table:table-row>"#
         );
-        let workbook = read(package_with(&content_xml(&rows, ""), &[])?)?;
+        let workbook = read(package_with(&content_xml(&rows, "", declarations), &[])?)?;
+        Ok(workbook
+            .sheet("S1")
+            .and_then(|sheet| sheet.get(at(0, 0)))
+            .map(|cell| (cell.formula.is_some(), cell.stale)))
+    };
+    let grammars = r#"xmlns:oooc="http://openoffice.org/2004/calc" xmlns:bar="urn:example:other""#;
+    assert_eq!(read_cell("of:=1+1", "")?, Some((true, false)));
+    assert_eq!(read_cell("of:=1+", "")?, Some((true, true)));
+    assert_eq!(read_cell("of:=SIN()", "")?, Some((true, true)));
+    assert_eq!(read_cell("of:=SUM(1;2", "")?, Some((true, false)));
+    // A prefix is a grammar when the document declares it for one, by its namespace.
+    assert_eq!(read_cell("oooc:=1+1", "")?, Some((true, true)));
+    assert_eq!(read_cell("oooc:=1+1", grammars)?, Some((true, false)));
+    assert_eq!(read_cell("bar:=1+1", grammars)?, Some((true, true)));
+    // A `]` that closes no bracket is an operand in OpenFormula and an error in the grammar of
+    // `LibreOffice`.
+    assert_eq!(read_cell("of:=]", "")?, Some((true, false)));
+    assert_eq!(read_cell("oooc:=]", grammars)?, Some((true, true)));
+    // The prefix of a grammar alone leaves the cell empty.
+    assert_eq!(read_cell("of:", "")?, None);
+    assert_eq!(read_cell("oooc:", grammars)?, None);
+    Ok(())
+}
+
+#[test]
+fn only_cached_text_numbers_kept() -> TestResult {
+    let is_stale = |style: &str, attributes: &str| -> Result<bool, Box<dyn StdError>> {
+        let rows = format!(
+            r#"<table:table-row><table:table-cell {style} table:formula="of:=1+1" {attributes}/></table:table-row>"#
+        );
+        let workbook = read(package_with(&content_xml(&rows, "", ""), &[])?)?;
         Ok(workbook
             .sheet("S1")
             .and_then(|sheet| sheet.get(at(0, 0)))
             .ok_or("cell")?
             .stale)
     };
-    assert!(!cell_of(r#"office:value-type="float" office:value="2""#)?);
-    assert!(!cell_of(
+    let styled = r#"table:style-name="ce1""#;
+    assert!(!is_stale(
+        styled,
+        r#"office:value-type="float" office:value="2""#
+    )?);
+    assert!(!is_stale(
+        styled,
         r#"office:value-type="percentage" office:value="2""#
     )?);
-    assert!(!cell_of(
+    assert!(!is_stale(
+        styled,
         r#"office:value-type="currency" office:value="2""#
     )?);
-    assert!(!cell_of(
+    // A text is kept with or without a style of the cell; a number only with one.
+    assert!(!is_stale(
+        "",
         r#"office:value-type="string" office:string-value="a""#
     )?);
-    assert!(cell_of(
+    assert!(!is_stale(
+        styled,
+        r#"office:value-type="string" office:string-value="a""#
+    )?);
+    assert!(is_stale(
+        "",
+        r#"office:value-type="float" office:value="2""#
+    )?);
+    assert!(is_stale(
+        "",
+        r#"office:value-type="percentage" office:value="2""#
+    )?);
+    assert!(is_stale(
+        styled,
         r#"office:value-type="boolean" office:boolean-value="true""#
     )?);
-    assert!(cell_of(
+    assert!(is_stale(
+        styled,
         r#"office:value-type="date" office:date-value="2020-01-01""#
     )?);
-    assert!(cell_of(r#"office:value-type="float""#)?);
-    assert!(cell_of("")?);
+    assert!(is_stale(styled, r#"office:value-type="float""#)?);
+    assert!(is_stale(styled, "")?);
     Ok(())
 }
 
 #[test]
-fn rows_repeated_a_million_times_stop_at_the_last_row_of_the_sheet() -> TestResult {
+fn repeated_rows_stop_last_row() -> TestResult {
     let rows = r#"<table:table-row table:number-rows-repeated="2000000"><table:table-cell office:value-type="float" office:value="1"/></table:table-row>"#;
-    let workbook = read(package_with(&content_xml(rows, ""), &[])?)?;
+    let workbook = read(package_with(&content_xml(rows, "", ""), &[])?)?;
     assert_eq!(
         workbook.sheet("S1").map(|sheet| sheet.len()),
         Some(usize::try_from(sheetrs_core::MAX_ROWS)?)
@@ -128,13 +183,13 @@ fn rows_repeated_a_million_times_stop_at_the_last_row_of_the_sheet() -> TestResu
 }
 
 #[test]
-fn a_package_without_content_is_reported() {
+fn contentless_package_reported() {
     let package = package_without_content().expect("a package");
     assert!(matches!(read(package), Err(Error::MissingPart(part)) if part == "content.xml"));
 }
 
 #[test]
-fn input_that_is_not_a_zip_package_is_rejected() {
+fn non_zip_input_rejected() {
     assert!(matches!(
         read(Cursor::new(b"not a package".to_vec())),
         Err(Error::Zip(_))
@@ -148,20 +203,20 @@ fn paragraph_cell(inner: &str) -> String {
 }
 
 #[test]
-fn elements_nested_without_limit_in_a_paragraph_are_refused() -> TestResult {
+fn unbounded_nesting_refused() -> TestResult {
     let nested = "<text:x>".repeat(100_000);
     let rows = paragraph_cell(&nested);
-    let outcome = read(package_with(&content_xml(&rows, ""), &[])?);
+    let outcome = read(package_with(&content_xml(&rows, "", ""), &[])?);
     // The document is not well-formed either, but the nesting is what stops the reader first.
     assert!(matches!(outcome, Err(Error::Malformed { .. })));
     Ok(())
 }
 
 #[test]
-fn a_paragraph_that_grows_through_spaces_without_limit_is_refused() -> TestResult {
+fn unbounded_spaces_refused() -> TestResult {
     let spaces = r#"<text:s text:c="16000000"/>"#.repeat(3);
     let outcome = read(package_with(
-        &content_xml(&paragraph_cell(&spaces), ""),
+        &content_xml(&paragraph_cell(&spaces), "", ""),
         &[],
     )?);
     assert!(matches!(outcome, Err(Error::Malformed { .. })));
@@ -169,16 +224,16 @@ fn a_paragraph_that_grows_through_spaces_without_limit_is_refused() -> TestResul
 }
 
 #[test]
-fn a_table_that_repeats_to_more_cells_than_the_reader_writes_is_refused() -> TestResult {
+fn table_repeat_past_cap_refused() -> TestResult {
     let rows = r#"<table:table-row table:number-rows-repeated="1048576"><table:table-cell office:value-type="float" office:value="1" table:number-columns-repeated="100"/></table:table-row>"#;
-    let outcome = read(package_with(&content_xml(rows, ""), &[])?);
+    let outcome = read(package_with(&content_xml(rows, "", ""), &[])?);
     assert!(matches!(outcome, Err(Error::TooManyCells(_))));
     Ok(())
 }
 
 #[test]
-fn a_document_that_is_cut_short_is_refused() -> TestResult {
-    let content = content_xml(&paragraph_cell("a"), "");
+fn truncated_document_refused() -> TestResult {
+    let content = content_xml(&paragraph_cell("a"), "", "");
     let cut = content.replace("</table:table>", "");
     assert!(matches!(
         read(package_with(&cut, &[])?),
@@ -188,7 +243,7 @@ fn a_document_that_is_cut_short_is_refused() -> TestResult {
 }
 
 #[test]
-fn a_one_cell_matrix_that_caches_a_blocked_spill_is_dynamic() -> TestResult {
+fn one_cell_blocked_spill_dynamic() -> TestResult {
     let content = document(
         "",
         r#"<table:table table:name="S"><table:table-row><table:table-cell table:formula="of:=[.B1:.B3]" table:number-matrix-columns-spanned="1" table:number-matrix-rows-spanned="1" office:value-type="string" office:string-value="" calcext:value-type="error"><text:p>#SPILL!</text:p></table:table-cell><table:table-cell table:formula="of:=[.B1:.B3]" table:number-matrix-columns-spanned="1" table:number-matrix-rows-spanned="1" office:value-type="float" office:value="1" calcext:value-type="float"><text:p>1</text:p></table:table-cell></table:table-row></table:table>"#,
@@ -200,7 +255,7 @@ fn a_one_cell_matrix_that_caches_a_blocked_spill_is_dynamic() -> TestResult {
 }
 
 #[test]
-fn rows_and_columns_keep_their_visibility_and_the_sizes_that_were_set() -> TestResult {
+fn lines_keep_visibility_sizes() -> TestResult {
     let styles = concat!(
         r#"<style:style style:name="co1" style:family="table-column"><style:table-column-properties style:column-width="2.5cm" style:use-optimal-column-width="false"/></style:style>"#,
         r#"<style:style style:name="co2" style:family="table-column"><style:table-column-properties style:column-width="2.258cm" style:use-optimal-column-width="true"/></style:style>"#,
@@ -222,7 +277,7 @@ fn rows_and_columns_keep_their_visibility_and_the_sizes_that_were_set() -> TestR
     let sheet = workbook.sheet("S1").ok_or("no sheet")?;
     let columns: Vec<_> = sheet
         .column_attrs()
-        .map(|(first, last, attrs)| (first, last, attrs.hidden, attrs.size, attrs.custom))
+        .map(|(first, last, attrs)| (first, last, attrs.visibility, attrs.size, attrs.custom))
         .collect();
     assert_eq!(
         columns,
@@ -230,17 +285,23 @@ fn rows_and_columns_keep_their_visibility_and_the_sizes_that_were_set() -> TestR
             (
                 2,
                 2,
-                true,
+                LineVisibility::Hidden,
                 Some(sheetrs_core::Size::Points(2.5 * 72.0 / 2.54)),
                 true
             ),
-            (3, 4, true, None, false),
+            (3, 4, LineVisibility::Hidden, None, false),
         ]
     );
     let rows: Vec<_> = sheet
         .row_attrs()
-        .map(|(first, last, attrs)| (first, last, attrs.hidden, attrs.size.is_some()))
+        .map(|(first, last, attrs)| (first, last, attrs.visibility, attrs.size.is_some()))
         .collect();
-    assert_eq!(rows, [(3, 4, true, true), (5, 5, true, false)]);
+    assert_eq!(
+        rows,
+        [
+            (3, 4, LineVisibility::Hidden, true),
+            (5, 5, LineVisibility::Filtered, false)
+        ]
+    );
     Ok(())
 }

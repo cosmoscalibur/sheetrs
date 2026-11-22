@@ -22,7 +22,7 @@ const KNOWN: &[&str] = &[
 ];
 
 #[test]
-fn catalog_text_functions_calculate_as_the_oracle_does() -> Result<(), Box<dyn StdError>> {
+fn catalog_text_functions_calculate() -> Result<(), Box<dyn StdError>> {
     let found = common::differences(INPUTS, TABLE, KNOWN, &[], &[], &[])?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())

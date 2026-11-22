@@ -6,7 +6,9 @@ use quick_xml::NsReader;
 use quick_xml::XmlVersion;
 use quick_xml::escape::resolve_xml_entity;
 use quick_xml::events::{BytesRef, BytesStart, Event};
-use quick_xml::name::ResolveResult;
+use quick_xml::name::{QName, ResolveResult};
+
+use sheetrs_formula::Grammar;
 
 use crate::Error;
 
@@ -15,6 +17,19 @@ const TABLE: &str = "urn:oasis:names:tc:opendocument:xmlns:table:1.0";
 const TEXT: &str = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
 const STYLE: &str = "urn:oasis:names:tc:opendocument:xmlns:style:1.0";
 const CALCEXT: &str = "urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0";
+/// The namespaces that name a grammar of formulas: `OpenFormula`, the one of `LibreOffice` itself
+/// and the one of Excel.
+const FORMULA_GRAMMARS: [(&str, Grammar); 3] = [
+    (
+        "urn:oasis:names:tc:opendocument:xmlns:of:1.2",
+        Grammar::OpenFormula,
+    ),
+    ("http://openoffice.org/2004/calc", Grammar::Calc),
+    (
+        "http://schemas.microsoft.com/office/excel/formula",
+        Grammar::Excel,
+    ),
+];
 
 /// The elements the reader tells apart; every other element is [`Tag::Other`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +81,9 @@ pub(crate) struct Attrs {
     pub time_value: Option<String>,
     pub calcext_type: Option<String>,
     pub formula: Option<String>,
+    /// The prefix that starts `formula` when the document binds it to a grammar of formulas, and
+    /// the grammar.
+    pub grammar: Option<(String, Grammar)>,
     pub columns_repeated: Option<String>,
     pub rows_repeated: Option<String>,
     pub matrix_columns: Option<String>,
@@ -249,6 +267,18 @@ fn attributes<R: BufRead>(
         };
         *slot = Some(value);
     }
+    attrs.grammar = attrs.formula.as_deref().and_then(|formula| {
+        let prefix = sheetrs_formula::grammar_prefix(formula)?;
+        // The resolver looks at the prefix of a name, which ends at the first colon.
+        let (resolved, _) = reader.resolver().resolve_element(QName(formula));
+        let ResolveResult::Bound(namespace) = resolved else {
+            return None;
+        };
+        FORMULA_GRAMMARS
+            .iter()
+            .find(|(uri, _)| *uri == namespace.0)
+            .map(|(_, grammar)| (prefix.to_owned(), *grammar))
+    });
     Ok(attrs)
 }
 

@@ -1251,6 +1251,11 @@ impl<'a> SheetBuilder<'a> {
         self.sheet.appearance.set_rows(first, last, attrs);
     }
 
+    /// Makes the rows from `first` to `last` that are hidden rows that a filter hides.
+    pub fn mark_filtered_rows(&mut self, first: u32, last: u32) {
+        self.sheet.appearance.filter_hidden_rows(first, last);
+    }
+
     /// Records the attributes of the columns from `first` to `last`; a column that already has
     /// attributes keeps them.
     pub fn set_column_attrs(&mut self, first: u32, last: u32, attrs: &LineAttrs) {
@@ -1634,6 +1639,17 @@ impl<'a> SheetView<'a> {
         appearance.runs(&appearance.rows)
     }
 
+    /// The runs of [`row_attrs`](Self::row_attrs) that have a row in `first..=last`, found without
+    /// walking the runs outside them.
+    pub fn row_attrs_between(
+        &self,
+        first: u32,
+        last: u32,
+    ) -> impl Iterator<Item = (u32, u32, &'a LineAttrs)> + use<'a> {
+        let appearance = &self.sheet.appearance;
+        appearance.runs_between(&appearance.rows, first, last)
+    }
+
     /// The attributes of the columns that have any, as runs of consecutive columns: the first
     /// and last column and the attributes.
     pub fn column_attrs(&self) -> impl Iterator<Item = (u32, u32, &'a LineAttrs)> + use<'a> {
@@ -1845,7 +1861,7 @@ mod tests {
 
     #[cfg(target_pointer_width = "64")]
     #[test]
-    fn capacities_beyond_32_bits_are_reported() {
+    fn capacity_beyond_32_bits_reported() {
         let limit = usize::try_from(u32::MAX).expect("64-bit");
         assert_eq!(string_id(limit), Ok(u32::MAX));
         assert_eq!(string_id(limit + 1), Err(LimitError::Strings));
@@ -1857,7 +1873,7 @@ mod tests {
     }
 
     #[test]
-    fn pushes_return_consecutive_slots_that_read_back() {
+    fn pushes_return_consecutive_slots() {
         let mut arena = Arena::default();
         assert_eq!(arena.push("A1"), Ok(1));
         assert_eq!(arena.push("B2"), Ok(2));

@@ -30,7 +30,7 @@ fn workbook() -> Result<Workbook, Box<dyn std::error::Error>> {
 }
 
 #[test]
-fn a_block_replaces_what_the_rectangle_held_and_leaves_the_rest() -> TestResult {
+fn block_replaces_rectangle_only() -> TestResult {
     let mut workbook = workbook()?;
     let block = Block {
         cells: vec![(at(0, 1), number(20.0))],
@@ -59,7 +59,7 @@ fn a_block_replaces_what_the_rectangle_held_and_leaves_the_rest() -> TestResult 
 }
 
 #[test]
-fn a_block_brings_an_array_and_a_rectangle_that_covers_one_whole_takes_it() -> TestResult {
+fn rectangle_covering_array_takes_whole() -> TestResult {
     let mut workbook = workbook()?;
     let cell = Cell {
         value: Value::Number(0.0),
@@ -88,7 +88,7 @@ fn a_block_brings_an_array_and_a_rectangle_that_covers_one_whole_takes_it() -> T
 }
 
 #[test]
-fn a_rectangle_that_cuts_an_array_changes_nothing() -> TestResult {
+fn rectangle_cutting_array_changes_nothing() -> TestResult {
     let mut workbook = workbook()?;
     let cell = Cell {
         value: Value::Number(0.0),
@@ -121,7 +121,7 @@ fn a_rectangle_that_cuts_an_array_changes_nothing() -> TestResult {
 }
 
 #[test]
-fn a_shared_formula_in_the_block_is_refused() -> TestResult {
+fn block_shared_formula_refused() -> TestResult {
     let mut workbook = workbook()?;
     let shared = Cell {
         value: Value::Empty,
@@ -143,6 +143,34 @@ fn a_shared_formula_in_the_block_is_refused() -> TestResult {
             .write_block(3, at(0, 0), at(0, 0), &Block::default())
             .unwrap_err(),
         EditError::NoSheet
+    );
+    Ok(())
+}
+
+#[test]
+fn column_filter_refused() -> Result<(), sheetrs_core::EditError> {
+    use sheetrs_core::{LineAttrs, LineVisibility, Workbook};
+    let mut workbook = Workbook::new();
+    workbook.add_sheet("S1", 0);
+    let filtered = LineAttrs {
+        visibility: LineVisibility::Filtered,
+        ..LineAttrs::default()
+    };
+    workbook.replace_column_attrs(0, 1, 2, &filtered)?;
+    workbook.replace_row_attrs(0, 1, 2, &filtered)?;
+    let sheet = workbook
+        .sheets()
+        .next()
+        .ok_or(sheetrs_core::EditError::NoSheet)?;
+    assert!(
+        sheet
+            .column_attrs()
+            .all(|(_, _, attrs)| attrs.visibility == LineVisibility::Hidden)
+    );
+    assert!(
+        sheet
+            .row_attrs()
+            .all(|(_, _, attrs)| attrs.visibility == LineVisibility::Filtered)
     );
     Ok(())
 }

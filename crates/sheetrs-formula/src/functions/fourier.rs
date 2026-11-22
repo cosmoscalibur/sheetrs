@@ -1,5 +1,6 @@
 //! `FOURIER`: the discrete Fourier transform of a list of real or complex numbers.
 
+use crate::fmath;
 use sheetrs_core::ErrorKind;
 
 use super::matrix::{Matrix, matrix_at, numbers_matrix, strict};
@@ -30,7 +31,7 @@ fn twiddle(m: usize, n: usize) -> (f64, f64) {
     }
     let angle = -2.0 * std::f64::consts::PI * crate::numbers::float(i64::try_from(m).unwrap_or(0))
         / crate::numbers::float(i64::try_from(n).unwrap_or(1));
-    (angle.cos(), angle.sin())
+    (fmath::cos(angle), fmath::sin(angle))
 }
 
 /// The numbers of the argument as the real and imaginary parts of the items to transform.
@@ -96,11 +97,11 @@ fn fourier(args: &mut Args<'_, '_>) -> Operand {
             }
             let (re, im) = (re * scale, im * scale);
             let (first, second) = if polar {
-                (re.hypot(im), im.atan2(re))
+                (fmath::hypot(re, im), fmath::atan2(im, re))
             } else {
                 (re, im)
             };
-            let magnitude = re.hypot(im);
+            let magnitude = fmath::hypot(re, im);
             if magnitude < minimum {
                 out.extend([0.0, 0.0]);
             } else {

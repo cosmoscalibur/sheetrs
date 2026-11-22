@@ -31,7 +31,7 @@ fn defined(count: usize) -> Vec<String> {
 }
 
 #[test]
-fn names_are_written_as_the_oracle_saved_them() -> Result<(), Box<dyn StdError>> {
+fn names_written() -> Result<(), Box<dyn StdError>> {
     let rows = rows()?;
     let names = defined(rows.len());
     let names: Vec<&str> = names.iter().map(String::as_str).collect();

@@ -1,5 +1,6 @@
 //! The complex-number functions of the catalog: numbers written as text, such as `3+4i`.
 
+use crate::fmath;
 use sheetrs_core::{ErrorKind, Value, ValueRef};
 
 use super::{Args, Item, Operand, Run, error, number, string};
@@ -11,7 +12,7 @@ pub(super) fn find(name: &str) -> Option<(usize, usize, Run)> {
         "COMPLEX" => (2, 3, construct),
         "IMREAL" => (1, 1, |a| part(a, false)),
         "IMAGINARY" => (1, 1, |a| part(a, true)),
-        "IMABS" => (1, 1, |a| measure(a, |z| Ok(z.re.hypot(z.im)))),
+        "IMABS" => (1, 1, |a| measure(a, |z| Ok(fmath::hypot(z.re, z.im)))),
         "IMARGUMENT" => (1, 1, |a| measure(a, argument)),
         "IMCONJUGATE" => (1, 1, |a| unary(a, |z| Ok(Complex { im: -z.im, ..z }))),
         "IMSQRT" => (1, 1, |a| unary(a, |z| Ok(root(z)))),
@@ -269,12 +270,12 @@ fn argument(z: Complex) -> Result<f64, ErrorKind> {
     if z.re == 0.0 && z.im == 0.0 {
         Err(invalid_argument())
     } else {
-        Ok(z.im.atan2(z.re))
+        Ok(fmath::atan2(z.im, z.re))
     }
 }
 
 fn root(z: Complex) -> Complex {
-    let modulus = z.re.hypot(z.im);
+    let modulus = fmath::hypot(z.re, z.im);
     if z.re >= 0.0 {
         let re = f64::midpoint(modulus, z.re).sqrt();
         let im = if re == 0.0 { 0.0 } else { z.im / (2.0 * re) };
@@ -291,10 +292,10 @@ fn root(z: Complex) -> Complex {
 }
 
 fn exponential(z: Complex) -> Complex {
-    let scale = z.re.exp();
+    let scale = fmath::exp(z.re);
     Complex {
-        re: scale * z.im.cos(),
-        im: scale * z.im.sin(),
+        re: scale * fmath::cos(z.im),
+        im: scale * fmath::sin(z.im),
         ..z
     }
 }
@@ -304,8 +305,8 @@ fn logarithm(z: Complex) -> Result<Complex, ErrorKind> {
         return Err(invalid_argument());
     }
     Ok(Complex {
-        re: z.re.hypot(z.im).ln(),
-        im: z.im.atan2(z.re),
+        re: fmath::ln(fmath::hypot(z.re, z.im)),
+        im: fmath::atan2(z.im, z.re),
         ..z
     })
 }
@@ -320,16 +321,16 @@ fn scaled(z: Complex, divisor: f64) -> Complex {
 
 fn sine(z: Complex) -> Complex {
     Complex {
-        re: z.re.sin() * z.im.cosh(),
-        im: z.re.cos() * z.im.sinh(),
+        re: fmath::sin(z.re) * fmath::cosh(z.im),
+        im: fmath::cos(z.re) * fmath::sinh(z.im),
         ..z
     }
 }
 
 fn cosine(z: Complex) -> Complex {
     Complex {
-        re: z.re.cos() * z.im.cosh(),
-        im: -(z.re.sin() * z.im.sinh()),
+        re: fmath::cos(z.re) * fmath::cosh(z.im),
+        im: -(fmath::sin(z.re) * fmath::sinh(z.im)),
         ..z
     }
 }
@@ -337,57 +338,57 @@ fn cosine(z: Complex) -> Complex {
 fn tangent(z: Complex) -> Result<Complex, ErrorKind> {
     if z.im == 0.0 {
         return Ok(Complex {
-            re: z.re.tan(),
+            re: fmath::tan(z.re),
             ..z
         });
     }
     let (a, b) = (2.0 * z.re, 2.0 * z.im);
-    let denominator = 2.0 * (z.re.cos().powi(2) + z.im.sinh().powi(2));
+    let denominator = 2.0 * (fmath::powi(fmath::cos(z.re), 2) + fmath::powi(fmath::sinh(z.im), 2));
     if denominator == 0.0 {
         return Err(invalid_argument());
     }
     Ok(Complex {
-        re: a.sin() / denominator,
-        im: b.sinh() / denominator,
+        re: fmath::sin(a) / denominator,
+        im: fmath::sinh(b) / denominator,
         ..z
     })
 }
 
 fn cotangent(z: Complex) -> Result<Complex, ErrorKind> {
     if z.im == 0.0 {
-        return if z.re.sin() == 0.0 {
+        return if fmath::sin(z.re) == 0.0 {
             Err(invalid_argument())
         } else {
             Ok(Complex {
-                re: z.re.cos() / z.re.sin(),
+                re: fmath::cos(z.re) / fmath::sin(z.re),
                 ..z
             })
         };
     }
     let (a, b) = (2.0 * z.re, 2.0 * z.im);
-    let denominator = 2.0 * (z.im.sinh().powi(2) + z.re.sin().powi(2));
+    let denominator = 2.0 * (fmath::powi(fmath::sinh(z.im), 2) + fmath::powi(fmath::sin(z.re), 2));
     if denominator == 0.0 {
         return Err(invalid_argument());
     }
     Ok(Complex {
-        re: a.sin() / denominator,
-        im: -b.sinh() / denominator,
+        re: fmath::sin(a) / denominator,
+        im: -fmath::sinh(b) / denominator,
         ..z
     })
 }
 
 fn hyperbolic_sine(z: Complex) -> Complex {
     Complex {
-        re: z.re.sinh() * z.im.cos(),
-        im: z.re.cosh() * z.im.sin(),
+        re: fmath::sinh(z.re) * fmath::cos(z.im),
+        im: fmath::cosh(z.re) * fmath::sin(z.im),
         ..z
     }
 }
 
 fn hyperbolic_cosine(z: Complex) -> Complex {
     Complex {
-        re: z.re.cosh() * z.im.cos(),
-        im: z.re.sinh() * z.im.sin(),
+        re: fmath::cosh(z.re) * fmath::cos(z.im),
+        im: fmath::sinh(z.re) * fmath::sin(z.im),
         ..z
     }
 }
@@ -509,11 +510,11 @@ fn power(args: &mut Args<'_, '_>) -> Operand {
             error(invalid_argument())
         };
     }
-    let modulus = (exponent * z.re.hypot(z.im).ln()).exp();
-    let angle = z.im.atan2(z.re) * exponent;
+    let modulus = fmath::exp(exponent * fmath::ln(fmath::hypot(z.re, z.im)));
+    let angle = fmath::atan2(z.im, z.re) * exponent;
     let result = Complex {
-        re: modulus * angle.cos(),
-        im: modulus * angle.sin(),
+        re: modulus * fmath::cos(angle),
+        im: modulus * fmath::sin(angle),
         ..z
     };
     write(result).map_or_else(error, string)

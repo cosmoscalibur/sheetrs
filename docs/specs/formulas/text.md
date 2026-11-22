@@ -34,14 +34,14 @@ The expression of a name is written like a formula. In ODS a name that is a refe
 else is saved as a range, with its address without brackets and its sheet quoted only when it
 has to be; any other is saved as an expression with the text of a formula; the base cell of
 either is `A1` of the first sheet. The table is `name_observations.tsv`, and the contract is
-`names_are_written_as_the_oracle_saved_them` in `sheetrs-formula`.
+`names_written` in `sheetrs-formula`.
 
 ## References in the style `R1C1`
 
 The same reference is read and written as `A1` text or as `R1C1` text relative to a base cell: `R[1]C[-1]`
 is the cell one row below and one column before the base, `R1C1` is absolute, and `RC` is the base
 itself; the arguments of a call are separated by `;`, as the oracle writes them. Whole rows and columns are `R2:R4` and `C1:C3`. The table is `r1c1_observations.tsv`
-(`references_go_from_a1_to_r1c1_and_back_as_the_oracle_does` in `sheetrs-formula`).
+(`references_a1_r1c1_round_trip` in `sheetrs-formula`).
 
 A reference is resolved against a workbook by `resolve`: the sheets it names (or the sheet of the
 formula) become positions, and its ends are ordered whichever way they were written; whole rows and
@@ -58,8 +58,8 @@ sheetrs counts are the members of array formulas, which `LibreOffice` writes in 
 ## Contract
 
 The parser and the printer of `sheetrs-formula` write every row of the table as the oracle saved
-it, in XLSX and in ODS, and read what the oracle saved in ODS: `formulas_are_written_as_the_oracle_saved_them`
-and `formulas_saved_in_ods_are_read_and_written_in_both_grammars` in `sheetrs-formula`. Through the
+it, in XLSX and in ODS, and read what the oracle saved in ODS: `formulas_written`
+and `ods_formulas_both_grammars` in `sheetrs-formula`. Through the
 readers and the writers, the formulas of a workbook go from one format to the other as the oracle
 saves them (`sheetrs-xlsx/tests/convert.rs`).
 

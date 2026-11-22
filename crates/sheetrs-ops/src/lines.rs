@@ -68,11 +68,12 @@ struct Collected {
 fn collect(
     workbook: &Workbook,
     target: usize,
-    edit: Edit,
+    edits: &[Edit],
     dialect: Dialect,
     sheet_refs: &[&str],
     name_refs: &[&str],
 ) -> Result<Collected, Error> {
+    let insertion = edits.iter().any(|edit| edit.is_insertion());
     let mention = sheet_refs[target].replace('\'', "''").to_lowercase();
     let mut collected = Collected {
         rewrites: Vec::new(),
@@ -95,13 +96,15 @@ fn collect(
             // for an insertion.
             let names_target = text.to_lowercase().contains(&mention);
             let mentions =
-                index == target || names_target || (edit.is_insertion() && text.contains(':'));
+                index == target || names_target || (insertion && text.contains(':'));
             let rewritten = mentions
                 .then(|| body(dialect, &text))
                 .flatten()
                 .and_then(|source| parse(source, dialect, Context { names: name_refs }).ok())
                 .map(|expression| {
-                    let after = adjust_span(&expression, sheet_refs, index, edit);
+                    let after = edits.iter().fold(expression.clone(), |current, edit| {
+                        adjust_span(&current, sheet_refs, index, *edit)
+                    });
                     (after != expression).then(|| text_of(dialect, &after))
                 });
             match rewritten {
@@ -150,7 +153,36 @@ pub(crate) fn delete_span(
     first: u32,
     count: u32,
 ) -> Result<(), Error> {
-    change_span(workbook, sheet, axis, Edit::delete, first, count)
+    delete_runs(workbook, sheet, axis, &[(first, count)])
+}
+
+/// Deletes the runs of rows or columns, each as its first line and how many follow, in the lines
+/// of the sheet as they are before the deletion, as deleting them one by one from the last to
+/// the first does, with the formulas and names of the workbook written again once. The runs are
+/// in order and do not touch. Nothing changes when the deletion cannot be done.
+pub(crate) fn delete_runs(
+    workbook: &mut Workbook,
+    sheet: &str,
+    axis: Axis,
+    runs: &[(u32, u32)],
+) -> Result<(), Error> {
+    let target = workbook
+        .sheets()
+        .position(|view| view.name() == sheet)
+        .ok_or_else(|| Error::NoSuchSheet(sheet.to_owned()))?;
+    for (first, count) in runs {
+        workbook.check_deletion(target, axis.line(), *first, *count)?;
+    }
+    let edits: Vec<Edit> = runs
+        .iter()
+        .rev()
+        .map(|(first, count)| Edit::delete(target, axis.formula(), *first, *count))
+        .collect();
+    change_span(workbook, target, &edits)?;
+    for (first, count) in runs.iter().rev() {
+        workbook.delete_lines(target, axis.line(), *first, *count)?;
+    }
+    Ok(())
 }
 
 /// Inserts `count` empty rows or columns before `first` in the sheet called `sheet`, and
@@ -163,45 +195,44 @@ pub(crate) fn insert_lines(
     first: u32,
     count: u32,
 ) -> Result<(), Error> {
-    change_span(workbook, sheet, axis, Edit::insert, first, count)
-}
-
-/// Makes the change `edit` builds in the sheet called `sheet`; `edit` is [`Edit::delete`] or
-/// [`Edit::insert`].
-fn change_span(
-    workbook: &mut Workbook,
-    sheet: &str,
-    axis: Axis,
-    make: fn(usize, FormulaAxis, u32, u32) -> Edit,
-    first: u32,
-    count: u32,
-) -> Result<(), Error> {
     let target = workbook
         .sheets()
         .position(|view| view.name() == sheet)
         .ok_or_else(|| Error::NoSuchSheet(sheet.to_owned()))?;
-    let edit = make(target, axis.formula(), first, count);
-    if edit.is_insertion() {
-        if count == 0 {
-            return Err(Error::EmptyInsertion);
-        }
-        let limit = match axis {
-            Axis::Rows => MAX_ROWS,
-            Axis::Columns => MAX_COLS,
-        };
-        if first.checked_add(count).is_none_or(|end| end > limit) {
-            return Err(Error::SpanBeyondSheet);
-        }
-        // The span fits, so a cell with a value that would fall out is what is left to refuse.
-        workbook
-            .check_insertion(target, axis.line(), first, count)
-            .map_err(|error| match error {
-                EditError::OutOfRange => Error::InsertionPushesCellsOut,
-                other => other.into(),
-            })?;
-    } else {
-        workbook.check_deletion(target, axis.line(), first, count)?;
+    if count == 0 {
+        return Err(Error::EmptyInsertion);
     }
+    let limit = match axis {
+        Axis::Rows => MAX_ROWS,
+        Axis::Columns => MAX_COLS,
+    };
+    if first.checked_add(count).is_none_or(|end| end > limit) {
+        return Err(Error::SpanBeyondSheet);
+    }
+    // The span fits, so a cell with a value that would fall out is what is left to refuse.
+    workbook
+        .check_insertion(target, axis.line(), first, count)
+        .map_err(|error| match error {
+            EditError::OutOfRange => Error::InsertionPushesCellsOut,
+            other => other.into(),
+        })?;
+    change_span(
+        workbook,
+        target,
+        &[Edit::insert(target, axis.formula(), first, count)],
+    )?;
+    workbook.insert_lines(target, axis.line(), first, count)?;
+    Ok(())
+}
+
+/// Writes again the formulas, names and frame of the workbook that read what the `edits` of the
+/// sheet at index `target` move, the first edit first, and flags the sheet stale. The lines
+/// themselves are moved by the caller.
+fn change_span(
+    workbook: &mut Workbook,
+    target: usize,
+    edits: &[Edit],
+) -> Result<(), Error> {
     let dialect = dialect(workbook);
     let sheet_names: Vec<String> = workbook
         .sheets()
@@ -214,7 +245,7 @@ fn change_span(
         .map(|name| name.name.clone())
         .collect();
     let name_refs: Vec<&str> = name_texts.iter().map(String::as_str).collect();
-    let collected = collect(workbook, target, edit, dialect, &sheet_refs, &name_refs)?;
+    let collected = collect(workbook, target, edits, dialect, &sheet_refs, &name_refs)?;
     for change in collected.rewrites {
         workbook.set_formula_text(change.sheet, change.pos, &change.text, change.stale)?;
     }
@@ -229,7 +260,10 @@ fn change_span(
             let rewritten = parse_name(&name.expression, dialect, Context { names: &name_refs })
                 .ok()
                 .map(|expression| {
-                    print(&adjust_span(&expression, &sheet_refs, scope, edit), dialect)
+                    let after = edits.iter().fold(expression, |current, edit| {
+                        adjust_span(&current, &sheet_refs, scope, *edit)
+                    });
+                    print(&after, dialect)
                 });
             NamedExpression {
                 expression: rewritten.unwrap_or_else(|| name.expression.clone()),
@@ -237,29 +271,30 @@ fn change_span(
             }
         })
         .collect();
-    let rewrite_text = |formula: &str| {
-        parse(formula, Dialect::Ooxml, Context { names: &name_refs }).map_or_else(
-            |_| formula.to_owned(),
-            |expression| {
-                let after = adjust_span(&expression, &sheet_refs, target, edit);
-                if after == expression {
-                    formula.to_owned()
-                } else {
-                    print(&after, Dialect::Ooxml)
-                }
-            },
-        )
+    let rewrite_text = |edit: Edit| {
+        let (sheet_refs, name_refs) = (&sheet_refs, &name_refs);
+        move |formula: &str| {
+            parse(formula, Dialect::Ooxml, Context { names: name_refs }).map_or_else(
+                |_| formula.to_owned(),
+                |expression| {
+                    let after = adjust_span(&expression, sheet_refs, target, edit);
+                    if after == expression {
+                        formula.to_owned()
+                    } else {
+                        print(&after, Dialect::Ooxml)
+                    }
+                },
+            )
+        }
     };
-    if edit.is_insertion() {
-        workbook.insert_lines(target, axis.line(), first, count)?;
-    } else {
-        workbook.delete_lines(target, axis.line(), first, count)?;
-    }
     workbook.mark_sheet_stale(target)?;
     workbook.edit_sheet_opaque(target, |opaque| {
         for part in [&mut opaque.frame.head, &mut opaque.frame.tail] {
-            let text = String::from_utf8_lossy(part).into_owned();
-            *part = frame::adjust(&text, edit, &rewrite_text).into_bytes();
+            let mut text = String::from_utf8_lossy(part).into_owned();
+            for edit in edits {
+                text = frame::adjust(&text, *edit, &rewrite_text(*edit));
+            }
+            *part = text.into_bytes();
         }
     })?;
     for name in renamed {

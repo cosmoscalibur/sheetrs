@@ -1,5 +1,6 @@
 //! The mathematical functions of the catalog.
 
+use crate::fmath;
 use sheetrs_core::{ErrorKind, Value, ValueRef};
 
 use super::{Args, Item, MANY, Operand, Run, error, finite, invalid, number, snap};
@@ -15,50 +16,14 @@ const TRIGONOMETRIC_LIMIT: f64 = 18_446_744_073_709_551_616.0;
 /// The number of arguments and the calculation of the function called `name`, when it is a
 /// mathematical one.
 pub(super) fn find(name: &str) -> Option<(usize, usize, Run)> {
-    if let Some(found) = find_multiple(name) {
+    if let Some(found) = find_multiple(name).or_else(|| find_trigonometric(name)) {
         return Some(found);
     }
     Some(match name {
-        "ACOS" => (1, 1, |a| unary(a, |x| inside(x, 1.0).map(f64::acos))),
-        "ASIN" => (1, 1, |a| unary(a, |x| inside(x, 1.0).map(f64::asin))),
-        "ACOSH" => (1, 1, |a| unary(a, |x| above(x, 1.0).map(acosh))),
-        "ASINH" => (1, 1, |a| unary(a, |x| Ok(asinh(x)))),
-        "ATAN" => (1, 1, |a| unary(a, |x| Ok(x.atan()))),
-        "ATANH" => (1, 1, |a| unary(a, |x| strictly_inside(x).map(atanh))),
-        "ACOT" => (1, 1, |a| {
-            unary(a, |x| Ok(std::f64::consts::FRAC_PI_2 - x.atan()))
-        }),
-        "ACOTH" => (1, 1, |a| {
-            unary(a, |x| {
-                if x.abs() <= 1.0 {
-                    Err(invalid_argument())
-                } else {
-                    Ok(0.5 * ((x + 1.0) / (x - 1.0)).ln())
-                }
-            })
-        }),
-        "COS" => (1, 1, |a| unary(a, |x| trigonometric(x).map(f64::cos))),
-        "SIN" => (1, 1, |a| unary(a, |x| trigonometric(x).map(f64::sin))),
-        "TAN" => (1, 1, |a| unary(a, |x| trigonometric(x).map(f64::tan))),
-        "COT" => (1, 1, |a| {
-            unary(a, |x| nonzero(trigonometric(x)?.tan()).map(f64::recip))
-        }),
-        "CSC" => (1, 1, |a| {
-            unary(a, |x| nonzero(trigonometric(x)?.sin()).map(f64::recip))
-        }),
-        "SEC" => (1, 1, |a| {
-            unary(a, |x| trigonometric(x).map(|y| y.cos().recip()))
-        }),
-        "COSH" => (1, 1, |a| unary(a, |x| Ok(x.cosh()))),
-        "SINH" => (1, 1, |a| unary(a, |x| Ok(x.sinh()))),
-        "TANH" => (1, 1, |a| unary(a, |x| Ok(x.tanh()))),
-        "COTH" => (1, 1, |a| unary(a, |x| nonzero(x.tanh()).map(f64::recip))),
-        "CSCH" => (1, 1, |a| unary(a, |x| nonzero(x.sinh()).map(f64::recip))),
-        "SECH" => (1, 1, |a| unary(a, |x| Ok(x.cosh().recip()))),
         "DEGREES" => (1, 1, |a| unary(a, |x| Ok(x / std::f64::consts::PI * 180.0))),
         "RADIANS" => (1, 1, |a| unary(a, |x| Ok(x / 180.0 * std::f64::consts::PI))),
-        "EXP" => (1, 1, |a| unary(a, |x| Ok(x.exp()))),
-        "LOG10" => (1, 1, |a| unary(a, |x| positive(x).map(f64::log10))),
+        "EXP" => (1, 1, |a| unary(a, |x| Ok(fmath::exp(x)))),
+        "LOG10" => (1, 1, |a| unary(a, |x| positive(x).map(fmath::log10))),
         "SIGN" => (1, 1, |a| {
             unary(a, |x| Ok(if same(x, 0.0) { 0.0 } else { x.signum() }))
         }),
@@ -76,7 +41,7 @@ pub(super) fn find(name: &str) -> Option<(usize, usize, Run)> {
         }),
         "PI" => (0, 0, |_| number(std::f64::consts::PI)),
         "LOG" => (1, 2, logarithm),
-        "ATAN2" => (2, 2, |a| binary(a, |x, y| Ok(y.atan2(x)))),
+        "ATAN2" => (2, 2, |a| binary(a, |x, y| Ok(fmath::atan2(y, x)))),
         "COMBIN" => (2, 2, |a| binary(a, combinations)),
         "COMBINA" => (2, 2, |a| binary(a, with_repetition)),
         "QUOTIENT" => (2, 2, |a| {
@@ -113,6 +78,57 @@ pub(super) fn find(name: &str) -> Option<(usize, usize, Run)> {
         "FLOOR.XCL" => (2, 2, |a| rounding_to_multiple(a, Multiple::Floor)),
         "CEILING.PRECISE" | "ISO.CEILING" => (1, 2, |a| precise_multiple(a, true)),
         "FLOOR.PRECISE" => (1, 2, |a| precise_multiple(a, false)),
+        _ => return None,
+    })
+}
+
+/// [`find`] for the circular and hyperbolic functions and their inverses.
+fn find_trigonometric(name: &str) -> Option<(usize, usize, Run)> {
+    Some(match name {
+        "ACOS" => (1, 1, |a| unary(a, |x| inside(x, 1.0).map(fmath::acos))),
+        "ASIN" => (1, 1, |a| unary(a, |x| inside(x, 1.0).map(fmath::asin))),
+        "ACOSH" => (1, 1, |a| unary(a, |x| above(x, 1.0).map(acosh))),
+        "ASINH" => (1, 1, |a| unary(a, |x| Ok(asinh(x)))),
+        "ATAN" => (1, 1, |a| unary(a, |x| Ok(fmath::atan(x)))),
+        "ATANH" => (1, 1, |a| unary(a, |x| strictly_inside(x).map(atanh))),
+        "ACOT" => (1, 1, |a| {
+            unary(a, |x| Ok(std::f64::consts::FRAC_PI_2 - fmath::atan(x)))
+        }),
+        "ACOTH" => (1, 1, |a| {
+            unary(a, |x| {
+                if x.abs() <= 1.0 {
+                    Err(invalid_argument())
+                } else {
+                    Ok(0.5 * fmath::ln((x + 1.0) / (x - 1.0)))
+                }
+            })
+        }),
+        "COS" => (1, 1, |a| unary(a, |x| trigonometric(x).map(fmath::cos))),
+        "SIN" => (1, 1, |a| unary(a, |x| trigonometric(x).map(fmath::sin))),
+        "TAN" => (1, 1, |a| unary(a, |x| trigonometric(x).map(fmath::tan))),
+        "COT" => (1, 1, |a| {
+            unary(a, |x| {
+                nonzero(fmath::tan(trigonometric(x)?)).map(f64::recip)
+            })
+        }),
+        "CSC" => (1, 1, |a| {
+            unary(a, |x| {
+                nonzero(fmath::sin(trigonometric(x)?)).map(f64::recip)
+            })
+        }),
+        "SEC" => (1, 1, |a| {
+            unary(a, |x| trigonometric(x).map(|y| fmath::cos(y).recip()))
+        }),
+        "COSH" => (1, 1, |a| unary(a, |x| Ok(fmath::cosh(x)))),
+        "SINH" => (1, 1, |a| unary(a, |x| Ok(fmath::sinh(x)))),
+        "TANH" => (1, 1, |a| unary(a, |x| Ok(fmath::tanh(x)))),
+        "COTH" => (1, 1, |a| {
+            unary(a, |x| nonzero(fmath::tanh(x)).map(f64::recip))
+        }),
+        "CSCH" => (1, 1, |a| {
+            unary(a, |x| nonzero(fmath::sinh(x)).map(f64::recip))
+        }),
+        "SECH" => (1, 1, |a| unary(a, |x| Ok(fmath::cosh(x).recip()))),
         _ => return None,
     })
 }
@@ -240,7 +256,7 @@ fn logarithm(args: &mut Args<'_, '_>) -> Operand {
             if value <= 0.0 || base <= 0.0 || same(base, 1.0) {
                 invalid()
             } else {
-                finite(value.ln() / base.ln())
+                finite(fmath::ln(value) / fmath::ln(base))
             }
         }
     }
@@ -316,7 +332,7 @@ fn shift(x: f64, by: f64) -> Result<f64, ErrorKind> {
     if !(0.0..BIT_LIMIT).contains(&x) {
         return Err(invalid_argument());
     }
-    Ok((x * 2_f64.powf(by.trunc())).floor())
+    Ok((x * fmath::powf(2_f64, by.trunc())).floor())
 }
 
 /// The numbers that the arguments stand for; a text written in the call is `#VALUE!`.
@@ -562,11 +578,13 @@ fn asinh(x: f64) -> f64 {
     }
     let magnitude = x.abs();
     let result = if magnitude < 0.125 {
-        (magnitude + magnitude * magnitude / (1.0 + (1.0 + magnitude * magnitude).sqrt())).ln_1p()
+        fmath::ln_1p(
+            magnitude + magnitude * magnitude / (1.0 + (1.0 + magnitude * magnitude).sqrt()),
+        )
     } else if magnitude < 1.25e8 {
-        (magnitude + (1.0 + magnitude * magnitude).sqrt()).ln()
+        fmath::ln(magnitude + (1.0 + magnitude * magnitude).sqrt())
     } else {
-        (2.0 * magnitude).ln()
+        fmath::ln(2.0 * magnitude)
     };
     result.copysign(x)
 }
@@ -576,11 +594,11 @@ fn asinh(x: f64) -> f64 {
 fn acosh(x: f64) -> f64 {
     if x < 2.0 {
         let t = x - 1.0;
-        (t + (2.0 * t + t * t).sqrt()).ln_1p()
+        fmath::ln_1p(t + (2.0 * t + t * t).sqrt())
     } else if x < 1.25e8 {
-        (x + (x * x - 1.0).sqrt()).ln()
+        fmath::ln(x + (x * x - 1.0).sqrt())
     } else {
-        (2.0 * x).ln()
+        fmath::ln(2.0 * x)
     }
 }
 
@@ -589,9 +607,9 @@ fn acosh(x: f64) -> f64 {
 fn atanh(x: f64) -> f64 {
     let magnitude = x.abs();
     let result = if magnitude >= 0.5 {
-        0.5 * ((1.0 + magnitude) / (1.0 - magnitude)).ln()
+        0.5 * fmath::ln((1.0 + magnitude) / (1.0 - magnitude))
     } else {
-        0.5 * (2.0 * magnitude / (1.0 - magnitude)).ln_1p()
+        0.5 * fmath::ln_1p(2.0 * magnitude / (1.0 - magnitude))
     };
     result.copysign(x)
 }

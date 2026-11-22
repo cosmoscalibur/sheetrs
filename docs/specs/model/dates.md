@@ -6,8 +6,8 @@ Serial day numbers shared by every format.
 
 | Behaviour | Test |
 | --- | --- |
-| A serial number counts days from 1899-12-30, or from 1904-01-01 in the 1904 system; the zero can be any date in a format that lets the file choose it. | `date_cells_follow_the_date_system_flag_over_xlsx` in `sheetrs-xlsx` and `dates_follow_the_null_date_over_ods` in `sheetrs-ods` |
-| The days between two dates are the days of the proleptic Gregorian calendar, with no 29 February 1900 to skip. | `dates_follow_the_null_date_over_ods` in `sheetrs-ods` |
+| A serial number counts days from 1899-12-30, or from 1904-01-01 in the 1904 system; the zero can be any date in a format that lets the file choose it. | `date_cells_follow_date_system_flag` in `sheetrs-xlsx` and `dates_follow_null_date` in `sheetrs-ods` |
+| The days between two dates are the days of the proleptic Gregorian calendar, with no 29 February 1900 to skip. | `dates_follow_null_date` in `sheetrs-ods` |
 
 ## Open defects
 

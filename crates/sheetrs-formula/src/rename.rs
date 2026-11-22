@@ -76,7 +76,7 @@ mod tests {
     use crate::{Context, Dialect, parse, print};
 
     #[test]
-    fn every_sheet_of_the_references_is_renamed() -> Result<(), crate::Error> {
+    fn reference_sheets_all_renamed() -> Result<(), crate::Error> {
         let expression = parse(
             "SUM(S1!A1:A3,S1:S2!B1)+A1+Other!C1",
             Dialect::Ooxml,

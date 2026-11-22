@@ -652,7 +652,7 @@ fn write_row_attributes(out: &mut String, attrs: &LineAttrs, extra: bool) {
     if attrs.custom {
         out.push_str(r#" customHeight="1""#);
     }
-    if attrs.hidden {
+    if attrs.visibility.is_hidden() {
         out.push_str(r#" hidden="1""#);
     }
     if extra && !attrs.extra.is_empty() {
@@ -845,7 +845,7 @@ mod tests {
     }
 
     #[test]
-    fn a_written_workbook_reads_back_the_same() -> Result<(), Box<dyn std::error::Error>> {
+    fn written_workbook_reads_back_same() -> Result<(), Box<dyn std::error::Error>> {
         let mut workbook = Workbook::new();
         let mut sheet = workbook.sheet_builder("Datos & más");
         sheet.set(pos(0, 0), &constant(Value::Number(0.1 + 0.2)))?;

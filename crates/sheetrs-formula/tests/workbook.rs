@@ -20,7 +20,7 @@ const KNOWN_FILE: &str = concat!(
 );
 
 #[test]
-fn workbook_functions_calculate_as_the_oracle_does() -> Result<(), Box<dyn StdError>> {
+fn workbook_functions_calculate() -> Result<(), Box<dyn StdError>> {
     // The inputs that tell where the file is and which system the program runs on, which the
     // oracle answers with its own: M4.
     let known_file = fs::read_to_string(KNOWN_FILE)?;

@@ -564,10 +564,17 @@ impl Workbook {
         last: u32,
         attrs: &crate::LineAttrs,
     ) -> Result<(), EditError> {
+        let attrs = crate::LineAttrs {
+            visibility: match attrs.visibility {
+                crate::LineVisibility::Filtered => crate::LineVisibility::Hidden,
+                other => other,
+            },
+            ..attrs.clone()
+        };
         self.sheets
             .get_mut(sheet)
             .ok_or(EditError::NoSheet)?
-            .replace_column_attrs(first, last, attrs);
+            .replace_column_attrs(first, last, &attrs);
         Ok(())
     }
 
@@ -629,8 +636,8 @@ impl Workbook {
     /// Inserts `count` empty rows or columns before `first` in the sheet at index `sheet`: the
     /// cells from there on move down or right, with the row attributes, styles and formatted
     /// texts. The new rows take the attributes and the cell styles of the row above, but whether
-    /// the row they displace is hidden; the new columns take the cell styles of the column on
-    /// their left.
+    /// the row they displace is shown, hidden by hand or filtered; the new columns take the cell
+    /// styles of the column on their left.
     ///
     /// # Errors
     ///
@@ -943,7 +950,7 @@ mod tests {
     }
 
     #[test]
-    fn the_structure_fingerprint_follows_each_thing_it_claims_and_nothing_else() {
+    fn structure_fingerprint_claims_only() {
         let here = crate::CellPos { row: 4, col: 4 };
         let array = Some((
             crate::CellPos { row: 7, col: 7 },
@@ -988,7 +995,7 @@ mod tests {
     }
 
     #[test]
-    fn a_workbook_keeps_its_identity_when_restored_and_a_clone_has_its_own() {
+    fn restore_keeps_identity_clone_new() {
         let mut workbook = Workbook::new();
         let other = Workbook::new();
         assert_ne!(workbook.identity(), other.identity());
@@ -1000,7 +1007,7 @@ mod tests {
     }
 
     #[test]
-    fn names_that_repeat_without_regard_to_case_are_numbered() {
+    fn case_insensitive_repeats_numbered() {
         let mut workbook = Workbook::new();
         let mut define = |name: &str, scope| {
             workbook
@@ -1019,7 +1026,7 @@ mod tests {
     }
 
     #[test]
-    fn a_name_that_repeats_replaces_the_earlier_one_when_asked() {
+    fn repeated_name_replace_option() {
         let mut workbook = Workbook::new();
         for (name, expression) in [("Bb", "1"), ("bB", "2")] {
             workbook.define_name_replacing(NamedExpression {
@@ -1055,11 +1062,53 @@ mod tests {
     }
 
     #[test]
-    fn the_fingerprint_follows_cells_and_names() {
+    fn fingerprint_follows_cells_names() {
         let base = workbook_with(1.0, "N").fingerprint();
         assert_eq!(base, workbook_with(1.0, "N").fingerprint());
         assert_ne!(base, workbook_with(2.0, "N").fingerprint());
         assert_ne!(base, workbook_with(1.0, "M").fingerprint());
+    }
+
+    #[test]
+    fn fingerprint_separates_filtered_hidden() {
+        use crate::{LineAttrs, LineVisibility};
+        let with_row = |visibility: LineVisibility| {
+            let mut workbook = workbook_with(1.0, "N");
+            workbook
+                .replace_row_attrs(
+                    0,
+                    2,
+                    3,
+                    &LineAttrs {
+                        visibility,
+                        ..LineAttrs::default()
+                    },
+                )
+                .expect("the rows are in the sheet");
+            workbook
+        };
+        let [shown, hidden, filtered] = [
+            LineVisibility::Shown,
+            LineVisibility::Hidden,
+            LineVisibility::Filtered,
+        ]
+        .map(with_row);
+        assert_ne!(shown.fingerprint(), hidden.fingerprint());
+        assert_ne!(shown.fingerprint(), filtered.fingerprint());
+        assert_ne!(hidden.fingerprint(), filtered.fingerprint());
+        assert_eq!(
+            shown.structure_fingerprint(),
+            hidden.structure_fingerprint()
+        );
+        assert_eq!(
+            shown.structure_fingerprint(),
+            filtered.structure_fingerprint()
+        );
+        let mut restored = shown.clone();
+        let identity = restored.identity();
+        restored.restore(filtered.clone());
+        assert_eq!(restored.fingerprint(), filtered.fingerprint());
+        assert_eq!(restored.identity(), identity);
     }
 
     #[test]
@@ -1076,7 +1125,7 @@ mod tests {
     }
 
     #[test]
-    fn workbooks_use_the_1900_date_system_by_default() {
+    fn default_date_system_1900() {
         assert_eq!(Workbook::new().date_system(), DateSystem::Date1900);
     }
 }

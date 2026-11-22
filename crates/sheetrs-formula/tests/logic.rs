@@ -27,8 +27,7 @@ const KNOWN: &[&str] = &[
 const KNOWN_CALLS: &[&str] = &["ISEVEN(#", "ISODD(#"];
 
 #[test]
-fn logical_and_information_functions_calculate_as_the_oracle_does() -> Result<(), Box<dyn StdError>>
-{
+fn logical_information_functions_calculate() -> Result<(), Box<dyn StdError>> {
     let found = common::differences(INPUTS, TABLE, KNOWN, KNOWN_CALLS, &[], &[])?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())

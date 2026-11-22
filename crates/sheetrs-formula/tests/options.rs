@@ -19,7 +19,7 @@ const KNOWN_FILE: &str = concat!(
 );
 
 #[test]
-fn options_calculate_as_the_oracle_does() -> Result<(), Box<dyn StdError>> {
+fn options_calculate() -> Result<(), Box<dyn StdError>> {
     // The last places of the series and the normal distribution: M4.
     let known_file = fs::read_to_string(KNOWN_FILE)?;
     let known: Vec<&str> = known_file.lines().collect();

@@ -1,8 +1,8 @@
 //! The operations on a workbook built in memory.
 
 use sheetrs_core::{
-    Cell, CellPos, ErrorKind, Formula, FormulaRef, LineAttrs, SharedMember, Size, Value, ValueRef,
-    Workbook,
+    Cell, CellPos, ErrorKind, Formula, FormulaRef, LineAttrs, LineVisibility, SharedMember, Size,
+    Value, ValueRef, Workbook,
 };
 use sheetrs_ops::{Clipboard, Error, Operation, apply};
 
@@ -33,7 +33,11 @@ fn put(
 /// The attributes of a row or column: hidden or not, with a height in points when it has one.
 fn line(hidden: bool, height: Option<f64>) -> LineAttrs {
     LineAttrs {
-        hidden,
+        visibility: if hidden {
+            LineVisibility::Hidden
+        } else {
+            LineVisibility::Shown
+        },
         size: height.map(Size::Points),
         custom: height.is_some(),
         extra: String::new(),
@@ -48,7 +52,7 @@ fn cell(workbook: &Workbook, row: u32, col: u32) -> Option<Cell> {
 }
 
 #[test]
-fn a_formula_that_gives_an_error_becomes_an_empty_text() -> TestResult {
+fn error_formula_becomes_empty_text() -> TestResult {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -69,7 +73,7 @@ fn a_formula_that_gives_an_error_becomes_an_empty_text() -> TestResult {
 }
 
 #[test]
-fn a_formula_that_is_not_calculated_is_not_turned_into_a_value() -> TestResult {
+fn uncalculated_formula_not_value() -> TestResult {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -89,7 +93,7 @@ fn a_formula_that_is_not_calculated_is_not_turned_into_a_value() -> TestResult {
 }
 
 #[test]
-fn a_sheet_that_is_not_there_is_reported() {
+fn missing_sheet_reported() {
     let mut workbook = Workbook::new();
     let result = apply(
         &mut workbook,
@@ -103,7 +107,7 @@ fn a_sheet_that_is_not_there_is_reported() {
 }
 
 #[test]
-fn a_deletion_that_cuts_an_array_formula_is_refused() -> TestResult {
+fn deletion_cutting_array_refused() -> TestResult {
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("S1");
     builder.fill_array(
@@ -125,7 +129,7 @@ fn a_deletion_that_cuts_an_array_formula_is_refused() -> TestResult {
 }
 
 #[test]
-fn the_cells_after_the_deleted_columns_move_and_the_formulas_follow() -> TestResult {
+fn deleting_columns_moves_cells_formulas() -> TestResult {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -190,7 +194,7 @@ fn formula_text(workbook: &Workbook, sheet: &str, row: u32, col: u32) -> Option<
 }
 
 #[test]
-fn the_shared_formulas_of_another_sheet_are_written_out_with_the_rewritten_text() -> TestResult {
+fn other_sheet_shared_written_out() -> TestResult {
     let mut workbook = Workbook::new();
     put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
     shared_sheet(&mut workbook)?;
@@ -214,7 +218,7 @@ fn the_shared_formulas_of_another_sheet_are_written_out_with_the_rewritten_text(
 }
 
 #[test]
-fn a_deletion_that_fails_leaves_the_workbook_as_it_was() -> TestResult {
+fn failed_deletion_leaves_workbook_intact() -> TestResult {
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("S1");
     builder.fill_array(
@@ -242,7 +246,7 @@ fn a_deletion_that_fails_leaves_the_workbook_as_it_was() -> TestResult {
 }
 
 #[test]
-fn a_span_beyond_the_coordinates_is_refused() {
+fn span_beyond_coordinates_refused() {
     let mut workbook = Workbook::new();
     let builder = workbook.sheet_builder("S1");
     builder.finish();
@@ -258,7 +262,7 @@ fn a_span_beyond_the_coordinates_is_refused() {
 }
 
 #[test]
-fn a_replacement_by_values_keeps_the_shared_formulas_that_stay() -> TestResult {
+fn values_replacement_keeps_shared_formulas() -> TestResult {
     let mut workbook = Workbook::new();
     put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
     shared_sheet(&mut workbook)?;
@@ -279,7 +283,7 @@ fn a_replacement_by_values_keeps_the_shared_formulas_that_stay() -> TestResult {
 }
 
 #[test]
-fn the_formulas_that_read_a_whole_line_are_calculated_again_after_a_deletion() -> TestResult {
+fn deletion_recalculates_whole_line_readers() -> TestResult {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -330,7 +334,7 @@ fn positions(found: &[sheetrs_ops::CellsRef]) -> Vec<(u32, u32)> {
 }
 
 #[test]
-fn find_visits_by_column_unless_asked_by_row() -> TestResult {
+fn find_visits_column_major_unless_row() -> TestResult {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -349,7 +353,7 @@ fn find_visits_by_column_unless_asked_by_row() -> TestResult {
 }
 
 #[test]
-fn find_covers_the_scope_in_the_order_it_is_given_and_reports_a_cell_once() -> TestResult {
+fn find_reports_cell_once_scope_order() -> TestResult {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -374,7 +378,7 @@ fn find_covers_the_scope_in_the_order_it_is_given_and_reports_a_cell_once() -> T
 }
 
 #[test]
-fn find_by_whole_cell_or_part_and_by_case() -> TestResult {
+fn find_whole_cell_part_case() -> TestResult {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -403,7 +407,7 @@ fn find_by_whole_cell_or_part_and_by_case() -> TestResult {
 }
 
 #[test]
-fn find_on_a_missing_sheet_or_a_name_not_defined_is_an_error() {
+fn find_missing_target_errors() {
     let workbook = Workbook::new();
     assert!(matches!(
         sheetrs_ops::find(&workbook, &sheet_ref(), &search("x", false), None),
@@ -460,7 +464,7 @@ fn name_ref(name: &str, scope: Option<&str>) -> sheetrs_ops::Reference {
 }
 
 #[test]
-fn find_visits_the_range_that_a_name_points_at() -> TestResult {
+fn find_visits_name_range() -> TestResult {
     let workbook = named_book(&[
         ("block", None, "S2!$A$1:$A$2"),
         ("block", Some(0), "S1!$B$1:$B$2"),
@@ -485,7 +489,7 @@ fn find_visits_the_range_that_a_name_points_at() -> TestResult {
 }
 
 #[test]
-fn a_name_is_looked_up_in_its_own_scope_only() -> TestResult {
+fn name_lookup_own_scope_only() -> TestResult {
     let workbook = named_book(&[
         ("only_global", None, "S1!$A$1"),
         ("only_sheet", Some(0), "S1!$A$1"),
@@ -513,7 +517,7 @@ fn a_name_is_looked_up_in_its_own_scope_only() -> TestResult {
 }
 
 #[test]
-fn a_name_that_is_not_one_reference_to_cells_is_refused() -> TestResult {
+fn non_reference_name_refused() -> TestResult {
     let workbook = named_book(&[
         ("areas", None, "(S1!$A$1,S1!$B$1)"),
         ("formula", None, "SUM(S1!$A$1:$A$2)"),
@@ -542,7 +546,7 @@ fn a_name_that_is_not_one_reference_to_cells_is_refused() -> TestResult {
 }
 
 #[test]
-fn a_run_of_sheets_and_a_reference_without_sheet_stand_for_the_first_sheet() -> TestResult {
+fn sheet_run_bare_reference_first_sheet() -> TestResult {
     let workbook = named_book(&[("run", None, "S1:S2!$A$1:$A$2"), ("bare", Some(1), "B2")])?;
     for (reference, expected) in [
         (name_ref("run", None), vec![(0, 0), (1, 0)]),
@@ -556,8 +560,7 @@ fn a_run_of_sheets_and_a_reference_without_sheet_stand_for_the_first_sheet() -> 
 }
 
 #[test]
-fn clearing_a_name_empties_the_range_it_points_at_and_a_refused_name_changes_nothing() -> TestResult
-{
+fn clearing_name_empties_range() -> TestResult {
     let mut workbook = named_book(&[("block", None, "S2!$A$1:$B$1"), ("lost", None, "#REF!")])?;
     let before = workbook.fingerprint();
     assert!(matches!(
@@ -593,8 +596,7 @@ fn clearing_a_name_empties_the_range_it_points_at_and_a_refused_name_changes_not
 }
 
 #[test]
-fn a_selection_acts_on_the_range_that_a_name_points_at_and_checks_every_reference_first()
--> TestResult {
+fn selection_name_range_checked_first() -> TestResult {
     let mut workbook = named_book(&[("block", None, "S1!$A$1:$A$2"), ("lost", None, "#REF!")])?;
     let mut selection = sheetrs_ops::Selection::new();
     let clipboard = Clipboard::new();
@@ -644,7 +646,7 @@ fn a_selection_acts_on_the_range_that_a_name_points_at_and_checks_every_referenc
 }
 
 #[test]
-fn replacing_in_a_name_changes_the_cells_of_the_range_it_points_at() -> TestResult {
+fn replacing_name_changes_range() -> TestResult {
     let mut workbook = named_book(&[("block", None, "S2!$A$1:$A$2")])?;
     let changed = sheetrs_ops::find_replace(
         &mut workbook,
@@ -668,7 +670,7 @@ fn replacing_in_a_name_changes_the_cells_of_the_range_it_points_at() -> TestResu
 }
 
 #[test]
-fn find_covers_lines_and_swapped_corners_and_nothing_for_empty_input() -> TestResult {
+fn find_covers_lines_swapped_corners() -> TestResult {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -711,7 +713,7 @@ fn find_covers_lines_and_swapped_corners_and_nothing_for_empty_input() -> TestRe
 }
 
 #[test]
-fn clearing_a_range_empties_numbers_texts_and_formulas_and_keeps_the_style() -> TestResult {
+fn clearing_range_keeps_style() -> TestResult {
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("S1");
     for (row, col, value, formula) in [
@@ -766,7 +768,7 @@ fn clearing_a_range_empties_numbers_texts_and_formulas_and_keeps_the_style() -> 
 }
 
 #[test]
-fn clearing_on_a_missing_sheet_is_reported() -> TestResult {
+fn clearing_missing_sheet_reported() -> TestResult {
     let mut workbook = Workbook::new();
     put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
     let clear = |sheet: &str| Operation::Clear {
@@ -803,7 +805,7 @@ fn clear_cells(sheet: &str, first: CellPos, last: CellPos) -> Operation {
 }
 
 #[test]
-fn clearing_marks_the_formulas_of_other_sheets_to_calculate() -> TestResult {
+fn clearing_marks_other_sheets_stale() -> TestResult {
     let mut workbook = Workbook::new();
     put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
     let mut builder = workbook.sheet_builder("S2");
@@ -829,7 +831,7 @@ fn clearing_marks_the_formulas_of_other_sheets_to_calculate() -> TestResult {
 }
 
 #[test]
-fn clearing_an_array_formula_needs_the_whole_array() -> TestResult {
+fn clearing_array_needs_whole_array() -> TestResult {
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("S1");
     builder.fill_array(
@@ -853,7 +855,7 @@ fn clearing_an_array_formula_needs_the_whole_array() -> TestResult {
 }
 
 #[test]
-fn clearing_whole_lines_and_a_shared_group_leaves_the_rest_readable() -> TestResult {
+fn clearing_lines_keeps_rest_readable() -> TestResult {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -909,8 +911,7 @@ fn name_of(name: &str, scope: Option<usize>) -> sheetrs_core::NamedExpression {
 }
 
 #[test]
-fn deleting_a_name_removes_the_one_of_its_scope_and_marks_the_formulas_to_calculate() -> TestResult
-{
+fn deleting_name_marks_formulas() -> TestResult {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -939,7 +940,7 @@ fn deleting_a_name_removes_the_one_of_its_scope_and_marks_the_formulas_to_calcul
 }
 
 #[test]
-fn deleting_a_name_that_is_not_there_or_in_a_missing_sheet_is_reported() {
+fn deleting_missing_name_reported() {
     let mut workbook = Workbook::new();
     let _ = put(
         &mut workbook,
@@ -976,7 +977,7 @@ fn add_name(name: &str, sheet: Option<&str>) -> Operation {
 }
 
 #[test]
-fn adding_a_name_defines_it_and_marks_the_formulas_that_may_use_it_to_calculate() -> TestResult {
+fn adding_name_marks_formulas() -> TestResult {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -993,7 +994,7 @@ fn adding_a_name_defines_it_and_marks_the_formulas_that_may_use_it_to_calculate(
 }
 
 #[test]
-fn a_name_that_exists_or_is_not_valid_is_refused_and_nothing_changes() -> TestResult {
+fn existing_invalid_name_refused() -> TestResult {
     let mut workbook = Workbook::new();
     put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
     apply(&mut workbook, &add_name("Total", None))?;
@@ -1064,7 +1065,7 @@ fn a_name_that_exists_or_is_not_valid_is_refused_and_nothing_changes() -> TestRe
 }
 
 #[test]
-fn find_feeds_the_selection_that_the_operations_on_a_selection_act_on() -> TestResult {
+fn find_feeds_selection() -> TestResult {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -1097,7 +1098,7 @@ fn find_feeds_the_selection_that_the_operations_on_a_selection_act_on() -> TestR
 }
 
 #[test]
-fn the_selection_collects_references_in_order_and_refuses_a_missing_sheet() -> TestResult {
+fn selection_collects_ordered_refuses_missing() -> TestResult {
     let mut workbook = Workbook::new();
     put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
     let mut selection = sheetrs_ops::Selection::new();
@@ -1136,7 +1137,7 @@ fn the_selection_collects_references_in_order_and_refuses_a_missing_sheet() -> T
 }
 
 #[test]
-fn the_selection_turns_its_formulas_into_values() -> TestResult {
+fn selection_converts_formulas_values() -> TestResult {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -1179,7 +1180,7 @@ fn cell_at(sheet: &str, row: u32, col: u32) -> sheetrs_ops::Reference {
 }
 
 #[test]
-fn a_selection_follows_the_cells_that_a_deletion_moves() -> TestResult {
+fn selection_follows_deletion() -> TestResult {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -1223,7 +1224,7 @@ fn a_selection_follows_the_cells_that_a_deletion_moves() -> TestResult {
 }
 
 #[test]
-fn a_selection_that_cannot_be_emptied_changes_nothing() -> TestResult {
+fn unclearable_selection_changes_nothing() -> TestResult {
     let mut workbook = Workbook::new();
     put(&mut workbook, &[(0, 0, text("x"), None, false)])?;
     let mut selection = sheetrs_ops::Selection::new();
@@ -1254,7 +1255,7 @@ fn a_selection_that_cannot_be_emptied_changes_nothing() -> TestResult {
 }
 
 #[test]
-fn a_plan_calculates_before_it_turns_the_selection_into_values() -> TestResult {
+fn plan_calculates_before_values_conversion() -> TestResult {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -1286,7 +1287,7 @@ fn replace(
 }
 
 #[test]
-fn replacing_changes_the_whole_cell_or_every_occurrence_and_counts_the_cells() -> TestResult {
+fn replacing_whole_cell_or_every_occurrence() -> TestResult {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -1315,7 +1316,7 @@ fn replacing_changes_the_whole_cell_or_every_occurrence_and_counts_the_cells() -
 }
 
 #[test]
-fn replacing_reads_the_result_as_typed_and_an_empty_result_empties_the_cell() -> TestResult {
+fn replacing_reads_result_typed() -> TestResult {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -1360,7 +1361,7 @@ fn replacing_reads_the_result_as_typed_and_an_empty_result_empties_the_cell() ->
 }
 
 #[test]
-fn replacing_in_formulas_keeps_them_formulas_and_in_values_makes_them_constants() -> TestResult {
+fn replacing_formulas_keeps_formulas() -> TestResult {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -1402,7 +1403,7 @@ fn replacing_in_formulas_keeps_them_formulas_and_in_values_makes_them_constants(
 }
 
 #[test]
-fn replacing_leaves_the_cells_of_an_array_formula_and_reports_what_it_cannot_read() -> TestResult {
+fn replacing_skips_array_formula_cells() -> TestResult {
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("S1");
     builder.fill_array(
@@ -1435,7 +1436,7 @@ fn replacing_leaves_the_cells_of_an_array_formula_and_reports_what_it_cannot_rea
 }
 
 #[test]
-fn replacing_in_a_shared_formula_gives_each_cell_its_own_text() -> TestResult {
+fn replacing_shared_formula_splits_cells() -> TestResult {
     let mut workbook = Workbook::new();
     put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
     shared_sheet(&mut workbook)?;
@@ -1466,7 +1467,7 @@ fn replacing_in_a_shared_formula_gives_each_cell_its_own_text() -> TestResult {
 }
 
 #[test]
-fn replacing_in_values_turns_a_shared_formula_into_a_constant_and_keeps_the_others() -> TestResult {
+fn replacing_values_unshares_formula() -> TestResult {
     let mut workbook = Workbook::new();
     put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
     shared_sheet(&mut workbook)?;
@@ -1496,7 +1497,7 @@ fn replacing_in_values_turns_a_shared_formula_into_a_constant_and_keeps_the_othe
 }
 
 #[test]
-fn a_replacement_that_cannot_finish_changes_nothing() -> TestResult {
+fn failed_replacement_changes_nothing() -> TestResult {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -1532,7 +1533,7 @@ fn a_replacement_that_cannot_finish_changes_nothing() -> TestResult {
 }
 
 #[test]
-fn replacing_in_a_formula_of_ods_keeps_its_prefix() -> TestResult {
+fn replacing_ods_formula_keeps_prefix() -> TestResult {
     let mut workbook = Workbook::new();
     workbook.set_formula_grammar(sheetrs_core::FormulaGrammar::OpenFormula);
     put(
@@ -1555,7 +1556,7 @@ fn replacing_in_a_formula_of_ods_keeps_its_prefix() -> TestResult {
 }
 
 #[test]
-fn a_selection_that_cannot_be_turned_into_values_changes_nothing() -> TestResult {
+fn unconvertible_selection_changes_nothing() -> TestResult {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -1586,7 +1587,7 @@ fn a_selection_that_cannot_be_turned_into_values_changes_nothing() -> TestResult
 }
 
 #[test]
-fn calculate_refreshes_what_is_stale_and_calculate_all_refreshes_everything() -> TestResult {
+fn calculate_versus_calculate_all() -> TestResult {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -1615,7 +1616,7 @@ fn calculate_refreshes_what_is_stale_and_calculate_all_refreshes_everything() ->
 }
 
 #[test]
-fn rows_out_of_the_sheet_are_refused_and_change_nothing_and_a_long_run_is_one_run() -> TestResult {
+fn outside_sheet_rows_refused() -> TestResult {
     let mut workbook = Workbook::new();
     put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
     let hide = |runs| Operation::HideRows {
@@ -1635,7 +1636,7 @@ fn rows_out_of_the_sheet_are_refused_and_change_nothing_and_a_long_run_is_one_ru
 }
 
 #[test]
-fn showing_rows_leaves_the_rows_that_were_not_hidden() -> TestResult {
+fn showing_rows_keeps_visible_rows() -> TestResult {
     let mut workbook = Workbook::new();
     put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
     let hide = Operation::HideRows {
@@ -1651,7 +1652,7 @@ fn showing_rows_leaves_the_rows_that_were_not_hidden() -> TestResult {
     let view = workbook.sheet("S1").ok_or("no sheet")?;
     let hidden: Vec<u32> = view
         .row_attrs()
-        .filter(|(_, _, attrs)| attrs.hidden)
+        .filter(|(_, _, attrs)| attrs.visibility.is_hidden())
         .flat_map(|(first, last, _)| first..=last)
         .collect();
     assert_eq!(hidden, [0]);
@@ -1730,8 +1731,7 @@ fn recalculated(workbook: &mut Workbook, all: bool) -> TestResult {
 }
 
 #[test]
-fn hiding_and_showing_rows_marks_only_the_formulas_that_depend_on_them_and_their_readers()
--> TestResult {
+fn hiding_rows_marks_only_dependent_formulas() -> TestResult {
     let mut workbook = workbook_of_subtotals()?;
     assert_eq!(stale_in_column_c(&workbook)?, Vec::<u32>::new());
     let rows = |hide: bool, runs: &[(u32, u32)]| {
@@ -1785,9 +1785,59 @@ fn hiding_and_showing_rows_marks_only_the_formulas_that_depend_on_them_and_their
     Ok(())
 }
 
+/// The attributes of a row that a filter hides.
+fn filtered_line() -> LineAttrs {
+    LineAttrs {
+        visibility: LineVisibility::Filtered,
+        ..LineAttrs::default()
+    }
+}
+
 #[test]
-fn a_formula_of_another_sheet_that_leaves_out_hidden_rows_is_marked_when_rows_are_hidden()
--> TestResult {
+fn showing_filtered_row_marks_dependents() -> TestResult {
+    let mut workbook = workbook_of_subtotals()?;
+    workbook.replace_row_attrs(0, 1, 2, &filtered_line())?;
+    recalculated(&mut workbook, true)?;
+    assert_eq!(stale_in_column_c(&workbook)?, Vec::<u32>::new());
+    let rows = |hide: bool, runs: &[(u32, u32)]| {
+        let (sheet, runs) = ("S1".to_owned(), runs.to_vec());
+        if hide {
+            Operation::HideRows { sheet, runs }
+        } else {
+            Operation::ShowRows { sheet, runs }
+        }
+    };
+    // Hiding a filtered row by hand leaves it filtered: nothing changes and nothing is marked.
+    apply(&mut workbook, &rows(true, &[(1, 1)]))?;
+    assert_eq!(stale_in_column_c(&workbook)?, Vec::<u32>::new());
+    assert_eq!(row_visibility(&workbook, 1), Some(LineVisibility::Filtered));
+    // Hiding a shown row by hand marks the formulas that leave out hidden rows, but not the
+    // `SUBTOTAL` that leaves out only the filtered ones.
+    apply(&mut workbook, &rows(true, &[(4, 1)]))?;
+    assert_eq!(stale_in_column_c(&workbook)?, [0, 2, 5, 6, 7, 9]);
+    recalculated(&mut workbook, false)?;
+    // Showing a filtered row marks every formula that leaves out filtered rows, `C2` included,
+    // and showing a row hidden by hand marks the ones that leave out hidden rows.
+    apply(&mut workbook, &rows(false, &[(1, 1)]))?;
+    assert_eq!(row_visibility(&workbook, 1), None);
+    assert_eq!(stale_in_column_c(&workbook)?, [0, 1, 2, 5, 6, 7, 9]);
+    let mut all = workbook.clone();
+    recalculated(&mut workbook, false)?;
+    recalculated(&mut all, true)?;
+    assert_eq!(values_of_column_c(&workbook), values_of_column_c(&all));
+    apply(&mut workbook, &rows(false, &[(4, 1)]))?;
+    assert_eq!(stale_in_column_c(&workbook)?, [0, 2, 5, 6, 7, 9]);
+    Ok(())
+}
+
+fn row_visibility(workbook: &Workbook, row: u32) -> Option<LineVisibility> {
+    workbook
+        .sheet("S1")
+        .and_then(|view| view.row_attrs_at(row).map(|attrs| attrs.visibility))
+}
+
+#[test]
+fn hiding_marks_other_sheet_hidden_aware_formula() -> TestResult {
     let mut workbook = workbook_of_subtotals()?;
     let mut builder = workbook.sheet_builder("S2");
     builder.set(
@@ -1839,7 +1889,7 @@ fn workbook_of_three() -> Result<Workbook, Box<dyn std::error::Error>> {
 }
 
 #[test]
-fn a_sheet_is_added_at_a_position_or_last_and_the_names_follow_their_sheets() -> TestResult {
+fn sheet_add_position_names_follow() -> TestResult {
     let mut workbook = workbook_of_three()?;
     workbook.define_name(sheetrs_core::NamedExpression {
         name: "n".to_owned(),
@@ -1875,7 +1925,7 @@ fn a_sheet_is_added_at_a_position_or_last_and_the_names_follow_their_sheets() ->
 }
 
 #[test]
-fn a_sheet_moves_to_a_position_and_the_names_follow_their_sheets() -> TestResult {
+fn sheet_move_names_follow() -> TestResult {
     let mut workbook = workbook_of_three()?;
     for scope in [0, 1, 2] {
         workbook.define_name(sheetrs_core::NamedExpression {
@@ -1905,7 +1955,7 @@ fn a_sheet_moves_to_a_position_and_the_names_follow_their_sheets() -> TestResult
 }
 
 #[test]
-fn hiding_and_showing_a_sheet_keeps_the_last_shown_one() -> TestResult {
+fn hiding_sheets_keeps_last_shown() -> TestResult {
     let mut workbook = workbook_of_three()?;
     let hide = |sheet: &str| Operation::HideSheet {
         sheet: sheet.to_owned(),
@@ -1932,7 +1982,7 @@ fn hiding_and_showing_a_sheet_keeps_the_last_shown_one() -> TestResult {
 }
 
 #[test]
-fn the_order_and_visibility_of_the_sheets_survive_writing_and_reading_xlsx() -> TestResult {
+fn sheet_order_visibility_survive_xlsx() -> TestResult {
     let mut workbook = workbook_of_three()?;
     apply(
         &mut workbook,
@@ -1968,7 +2018,7 @@ fn the_order_and_visibility_of_the_sheets_survive_writing_and_reading_xlsx() -> 
 }
 
 #[test]
-fn a_plan_calculates_again_after_an_operation_that_makes_the_formulas_stale() -> TestResult {
+fn plan_recalculates_after_staling_operation() -> TestResult {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -2019,7 +2069,7 @@ fn formula_in(workbook: &Workbook, row: u32, col: u32) -> Option<String> {
 }
 
 #[test]
-fn inserting_rows_moves_the_cells_from_the_point_and_writes_the_formulas_again() -> TestResult {
+fn inserting_rows_moves_cells_formulas() -> TestResult {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -2057,7 +2107,7 @@ fn inserting_rows_moves_the_cells_from_the_point_and_writes_the_formulas_again()
 }
 
 #[test]
-fn inserting_columns_moves_the_cells_from_the_point_and_writes_the_formulas_again() -> TestResult {
+fn inserting_columns_moves_cells_formulas() -> TestResult {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -2096,7 +2146,7 @@ fn inserting_columns_moves_the_cells_from_the_point_and_writes_the_formulas_agai
 }
 
 #[test]
-fn an_insertion_after_the_end_of_a_range_does_not_make_it_grow() -> TestResult {
+fn insertion_after_range_keeps_size() -> TestResult {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -2112,7 +2162,7 @@ fn an_insertion_after_the_end_of_a_range_does_not_make_it_grow() -> TestResult {
 }
 
 #[test]
-fn a_local_range_of_an_unrelated_sheet_is_not_calculated_again_by_an_insertion() -> TestResult {
+fn unrelated_local_range_not_recalculated() -> TestResult {
     let mut workbook = Workbook::new();
     put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
     let mut builder = workbook.sheet_builder("S2");
@@ -2141,7 +2191,7 @@ fn a_local_range_of_an_unrelated_sheet_is_not_calculated_again_by_an_insertion()
 }
 
 #[test]
-fn an_insertion_rewrites_the_formulas_of_other_sheets_and_the_names() -> TestResult {
+fn insertion_rewrites_other_sheets_names() -> TestResult {
     let mut workbook = Workbook::new();
     put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
     let mut builder = workbook.sheet_builder("S2");
@@ -2194,7 +2244,7 @@ fn an_insertion_rewrites_the_formulas_of_other_sheets_and_the_names() -> TestRes
 }
 
 #[test]
-fn the_formulas_of_the_sheet_are_calculated_again_after_an_insertion() -> TestResult {
+fn insertion_recalculates_sheet_formulas() -> TestResult {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -2211,7 +2261,7 @@ fn the_formulas_of_the_sheet_are_calculated_again_after_an_insertion() -> TestRe
 }
 
 #[test]
-fn an_insertion_that_does_not_fit_is_refused_and_changes_nothing() -> TestResult {
+fn oversized_insertion_refused() -> TestResult {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -2268,7 +2318,7 @@ fn array_rows(workbook: &Workbook) -> Result<Vec<(u32, u32)>, Box<dyn std::error
 }
 
 #[test]
-fn an_insertion_inside_an_array_formula_is_refused_and_the_others_move() -> TestResult {
+fn insertion_inside_array_refused() -> TestResult {
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("S1");
     builder.fill_array(
@@ -2299,7 +2349,7 @@ fn an_insertion_inside_an_array_formula_is_refused_and_the_others_move() -> Test
 }
 
 #[test]
-fn an_insertion_writes_out_the_shared_formulas_with_the_rewritten_text() -> TestResult {
+fn insertion_writes_out_shared_formulas() -> TestResult {
     let mut workbook = Workbook::new();
     put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
     shared_sheet(&mut workbook)?;
@@ -2316,8 +2366,7 @@ fn an_insertion_writes_out_the_shared_formulas_with_the_rewritten_text() -> Test
 }
 
 #[test]
-fn the_rows_and_cells_after_an_insertion_keep_their_attributes_and_the_new_ones_take_the_row_above()
--> TestResult {
+fn insertion_keeps_attributes_new_rows_take_above() -> TestResult {
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("S1");
     for row in 0..4 {
@@ -2358,7 +2407,7 @@ fn the_rows_and_cells_after_an_insertion_keep_their_attributes_and_the_new_ones_
 }
 
 #[test]
-fn an_insertion_into_a_sheet_that_is_not_there_is_reported() {
+fn insertion_missing_sheet_reported() {
     let mut workbook = Workbook::new();
     let result = apply(
         &mut workbook,
@@ -2372,7 +2421,7 @@ fn an_insertion_into_a_sheet_that_is_not_there_is_reported() {
 }
 
 #[test]
-fn rows_inserted_at_the_first_row_have_nothing_above_to_take_and_the_others_move() -> TestResult {
+fn insertion_first_row_takes_nothing() -> TestResult {
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("S1");
     builder.set(
@@ -2406,7 +2455,7 @@ fn rows_inserted_at_the_first_row_have_nothing_above_to_take_and_the_others_move
 }
 
 #[test]
-fn columns_inserted_take_the_style_on_their_left_and_the_cells_after_them_move() -> TestResult {
+fn inserted_columns_take_left_style() -> TestResult {
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("S1");
     for col in 0..3 {
@@ -2453,8 +2502,7 @@ fn columns_inserted_take_the_style_on_their_left_and_the_cells_after_them_move()
 }
 
 #[test]
-fn the_attributes_that_fall_off_the_sheet_are_dropped_and_do_not_stop_the_insertion() -> TestResult
-{
+fn attributes_off_sheet_dropped() -> TestResult {
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("S1");
     builder.set(
@@ -2509,7 +2557,7 @@ fn named(workbook: &mut Workbook, name: &str, scope: Option<usize>, expression: 
 }
 
 #[test]
-fn a_sheet_is_copied_at_a_position_or_last_with_its_cells_formulas_and_rows() -> TestResult {
+fn sheet_copy_keeps_cells_formulas_rows() -> TestResult {
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("A");
     builder.set_row_attrs(1, &line(true, Some(30.0)));
@@ -2577,7 +2625,7 @@ fn a_sheet_is_copied_at_a_position_or_last_with_its_cells_formulas_and_rows() ->
 }
 
 #[test]
-fn the_copy_of_a_sheet_has_its_names_and_those_of_the_workbook_that_name_the_sheet() -> TestResult {
+fn sheet_copy_takes_sheet_names() -> TestResult {
     let mut workbook = workbook_of_three()?;
     named(&mut workbook, "own", Some(1), "B!$A$1");
     named(&mut workbook, "other", Some(1), "C!$A$1");
@@ -2622,7 +2670,7 @@ fn the_copy_of_a_sheet_has_its_names_and_those_of_the_workbook_that_name_the_she
 }
 
 #[test]
-fn every_formula_of_the_workbook_is_marked_to_calculate_after_a_copy() -> TestResult {
+fn copy_marks_every_formula() -> TestResult {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -2649,7 +2697,7 @@ fn every_formula_of_the_workbook_is_marked_to_calculate_after_a_copy() -> TestRe
 }
 
 #[test]
-fn a_copy_without_a_name_takes_the_first_number_from_two_that_no_sheet_has() -> TestResult {
+fn unnamed_copy_takes_first_free_number() -> TestResult {
     let mut workbook = workbook_of_three()?;
     for name in ["b_3", "B_5"] {
         apply(&mut workbook, &duplicate("A", Some(name), 99))?;
@@ -2666,7 +2714,7 @@ fn a_copy_without_a_name_takes_the_first_number_from_two_that_no_sheet_has() -> 
 }
 
 #[test]
-fn a_copy_that_cannot_be_made_changes_nothing() -> TestResult {
+fn failed_copy_changes_nothing() -> TestResult {
     let mut workbook = workbook_of_three()?;
     named(&mut workbook, "n", Some(1), "B!$A$1");
     let before = workbook.fingerprint();
@@ -2696,7 +2744,7 @@ fn a_copy_that_cannot_be_made_changes_nothing() -> TestResult {
 }
 
 #[test]
-fn a_plan_calculates_again_after_a_copy() -> TestResult {
+fn plan_recalculates_after_copy() -> TestResult {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -2746,7 +2794,7 @@ fn cols_of(workbook: &Workbook) -> Vec<(u32, u32, bool, Option<f64>)> {
                     (
                         first,
                         last,
-                        attrs.hidden,
+                        attrs.visibility.is_hidden(),
                         attrs
                             .size
                             .map(|size| (size.in_characters() * 100.0).round() / 100.0),
@@ -2788,7 +2836,7 @@ fn workbooks_with_columns() -> Result<Vec<Workbook>, Box<dyn std::error::Error>>
             stale: false,
         },
     )?;
-    builder.set_column_attrs(0, 3, &line(false, Some(110.0)));
+    builder.set_column_attrs(0, 3, &line(false, Some(111.0)));
     builder.finish();
     Ok(vec![
         workbook.clone(),
@@ -2798,7 +2846,7 @@ fn workbooks_with_columns() -> Result<Vec<Workbook>, Box<dyn std::error::Error>>
 }
 
 #[test]
-fn columns_are_hidden_and_shown_in_a_workbook_of_any_origin() -> TestResult {
+fn columns_hide_show_any_workbook() -> TestResult {
     for mut workbook in [memory()?, framed_workbook()?, through_ods(&memory()?)?] {
         assert_eq!(cols_of(&workbook), []);
         apply(&mut workbook, &columns_of(&[(1, 2), (5, 1)], true))?;
@@ -2810,7 +2858,7 @@ fn columns_are_hidden_and_shown_in_a_workbook_of_any_origin() -> TestResult {
 }
 
 #[test]
-fn hidden_columns_are_written_and_read_again_by_both_formats() -> TestResult {
+fn hidden_columns_round_trip() -> TestResult {
     let mut workbook = framed_workbook()?;
     apply(&mut workbook, &columns_of(&[(1, 2), (5, 1)], true))?;
     for written in [through_xlsx(&workbook)?, through_ods(&workbook)?] {
@@ -2828,7 +2876,7 @@ fn hidden_columns_are_written_and_read_again_by_both_formats() -> TestResult {
 }
 
 #[test]
-fn showing_columns_that_are_not_hidden_changes_nothing() -> TestResult {
+fn showing_visible_columns_changes_nothing() -> TestResult {
     let mut workbook = framed_workbook()?;
     apply(&mut workbook, &columns_of(&[(0, 10)], false))?;
     assert_eq!(cols_of(&workbook), []);
@@ -2842,7 +2890,7 @@ fn showing_columns_that_are_not_hidden_changes_nothing() -> TestResult {
 }
 
 #[test]
-fn hidden_columns_move_and_grow_with_insertions_and_deletions() -> TestResult {
+fn hidden_columns_follow_insertions_deletions() -> TestResult {
     let mut workbook = framed_workbook()?;
     apply(&mut workbook, &columns_of(&[(1, 2)], true))?;
     let add = |first, count| Operation::AddColumns {
@@ -2867,7 +2915,7 @@ fn hidden_columns_move_and_grow_with_insertions_and_deletions() -> TestResult {
 }
 
 #[test]
-fn hiding_keeps_the_width_of_the_columns_and_showing_joins_the_pieces_again() -> TestResult {
+fn hiding_keeps_widths_showing_rejoins() -> TestResult {
     for mut workbook in workbooks_with_columns()? {
         let width = Some(20.0);
         apply(&mut workbook, &columns_of(&[(2, 4)], true))?;
@@ -2886,8 +2934,7 @@ fn hiding_keeps_the_width_of_the_columns_and_showing_joins_the_pieces_again() ->
 }
 
 #[test]
-fn columns_out_of_the_sheet_or_of_a_sheet_that_is_not_there_are_refused_and_change_nothing()
--> TestResult {
+fn outside_sheet_columns_refused() -> TestResult {
     let mut workbook = framed_workbook()?;
     apply(&mut workbook, &columns_of(&[(1, 1)], true))?;
     let before = cols_of(&workbook);
@@ -2912,7 +2959,7 @@ fn columns_out_of_the_sheet_or_of_a_sheet_that_is_not_there_are_refused_and_chan
 }
 
 #[test]
-fn hiding_columns_changes_no_cell_formula_or_calculation_mark_of_the_workbook() -> TestResult {
+fn hiding_columns_changes_no_formula_or_mark() -> TestResult {
     let mut workbook = framed_workbook()?;
     let to_values = || Operation::ToValues {
         sheet: "S1".to_owned(),
@@ -2940,7 +2987,7 @@ fn hiding_columns_changes_no_cell_formula_or_calculation_mark_of_the_workbook() 
 }
 
 #[test]
-fn a_width_that_goes_through_ods_and_back_drifts_in_the_fourth_decimal() -> TestResult {
+fn width_through_ods_keeps_hundredths() -> TestResult {
     let mut workbook = memory()?;
     workbook.replace_column_attrs(
         0,
@@ -2958,12 +3005,12 @@ fn a_width_that_goes_through_ods_and_back_drifts_in_the_fourth_decimal() -> Test
         .and_then(|view| view.column_attrs_at(1))
         .and_then(|attrs| attrs.size)
         .ok_or("no width")?;
-    assert_eq!(format!("{:.4}", width.in_characters()), "8.4302");
+    assert_eq!(width.in_characters(), 8.43);
     Ok(())
 }
 
 #[test]
-fn hiding_rows_and_columns_changes_what_the_writer_of_ods_writes() -> TestResult {
+fn hiding_lines_changes_ods_output() -> TestResult {
     let mut workbook = through_ods(&{
         let mut book = Workbook::new();
         put(&mut book, &[(0, 0, Value::Number(1.0), None, false)])?;
@@ -2985,9 +3032,61 @@ fn hiding_rows_and_columns_changes_what_the_writer_of_ods_writes() -> TestResult
         .sheet("S1")
         .ok_or("no sheet")?
         .row_attrs()
-        .map(|(first, last, attrs)| (first, last, attrs.hidden))
+        .map(|(first, last, attrs)| (first, last, attrs.visibility.is_hidden()))
         .collect();
     assert_eq!(rows, [(2, 3, true)]);
+    Ok(())
+}
+
+fn visibilities_of_s1(workbook: &Workbook) -> Result<Vec<(u32, u32, LineVisibility)>, TestError> {
+    Ok(workbook
+        .sheet("S1")
+        .ok_or("no sheet")?
+        .row_attrs()
+        .map(|(first, last, attrs)| (first, last, attrs.visibility))
+        .collect())
+}
+
+type TestError = Box<dyn std::error::Error>;
+
+#[test]
+fn filtered_rows_write_filtered_hidden() -> TestResult {
+    use LineVisibility::{Filtered, Hidden};
+    let mut workbook = Workbook::new();
+    put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
+    workbook.replace_row_attrs(0, 1, 2, &filtered_line())?;
+    apply(
+        &mut workbook,
+        &Operation::HideRows {
+            sheet: "S1".to_owned(),
+            runs: vec![(2, 2)],
+        },
+    )?;
+    // The hiding leaves the filtered row 3 as it was and hides the row 4 by hand.
+    let expected = [(1, 2, Filtered), (3, 3, Hidden)];
+    assert_eq!(visibilities_of_s1(&workbook)?, expected);
+    assert_ne!(
+        workbook.fingerprint(),
+        {
+            let mut by_hand = workbook.clone();
+            by_hand.replace_row_attrs(
+                0,
+                1,
+                2,
+                &LineAttrs {
+                    visibility: Hidden,
+                    ..LineAttrs::default()
+                },
+            )?;
+            by_hand
+        }
+        .fingerprint()
+    );
+    assert_eq!(visibilities_of_s1(&through_ods(&workbook)?)?, expected);
+    assert_eq!(
+        visibilities_of_s1(&through_xlsx(&workbook)?)?,
+        [(1, 3, Hidden)]
+    );
     Ok(())
 }
 
@@ -3120,7 +3219,7 @@ fn name_expression(workbook: &Workbook, name: &str) -> Option<String> {
 }
 
 #[test]
-fn a_copy_pastes_its_formulas_as_they_read_from_the_new_place() -> TestResult {
+fn copy_formulas_read_new_place() -> TestResult {
     let mut workbook = clip_book()?;
     let clipboard = Clipboard::new();
     run(
@@ -3161,7 +3260,7 @@ fn a_copy_pastes_its_formulas_as_they_read_from_the_new_place() -> TestResult {
 }
 
 #[test]
-fn a_copy_to_another_sheet_reads_that_sheet_where_it_named_none() -> TestResult {
+fn copy_other_sheet_reads_sheet() -> TestResult {
     let mut workbook = clip_book()?;
     let clipboard = Clipboard::new();
     run(
@@ -3185,7 +3284,7 @@ fn a_copy_to_another_sheet_reads_that_sheet_where_it_named_none() -> TestResult 
 }
 
 #[test]
-fn a_reference_that_leaves_the_sheet_when_copied_is_an_error() -> TestResult {
+fn reference_leaving_sheet_errors() -> TestResult {
     let mut workbook = clip_book()?;
     let clipboard = Clipboard::new();
     run(
@@ -3201,8 +3300,7 @@ fn a_reference_that_leaves_the_sheet_when_copied_is_an_error() -> TestResult {
 }
 
 #[test]
-fn a_paste_replaces_the_cells_it_covers_the_empty_ones_of_the_copy_and_the_styles_too() -> TestResult
-{
+fn paste_replaces_cells_styles() -> TestResult {
     let mut workbook = clip_book()?;
     let clipboard = Clipboard::new();
     // Copy A2:A1 over A7:A8, then an area of empty cells over A1:B1, which hold a value, a style
@@ -3234,7 +3332,7 @@ fn a_paste_replaces_the_cells_it_covers_the_empty_ones_of_the_copy_and_the_style
 }
 
 #[test]
-fn a_cut_empties_the_cells_at_once_and_what_reads_them_follows_at_the_paste() -> TestResult {
+fn cut_empties_cells_readers_follow_paste() -> TestResult {
     let mut workbook = clip_book()?;
     let clipboard = Clipboard::new();
     run(
@@ -3304,7 +3402,7 @@ fn a_cut_empties_the_cells_at_once_and_what_reads_them_follows_at_the_paste() ->
 }
 
 #[test]
-fn a_second_paste_of_what_was_cut_is_a_copy_of_the_cells_as_they_were_cut() -> TestResult {
+fn second_cut_paste_copies() -> TestResult {
     let mut workbook = clip_book()?;
     let clipboard = Clipboard::new();
     run(
@@ -3334,8 +3432,7 @@ fn a_second_paste_of_what_was_cut_is_a_copy_of_the_cells_as_they_were_cut() -> T
 }
 
 #[test]
-fn a_cut_to_another_sheet_names_the_sheet_where_a_reference_is_no_longer_in_its_own() -> TestResult
-{
+fn cut_other_sheet_names_sheet() -> TestResult {
     let mut workbook = clip_book()?;
     let clipboard = Clipboard::new();
     run(
@@ -3368,7 +3465,7 @@ fn a_cut_to_another_sheet_names_the_sheet_where_a_reference_is_no_longer_in_its_
 }
 
 #[test]
-fn a_formula_that_is_cut_to_another_sheet_keeps_reading_the_cells_it_read() -> TestResult {
+fn cut_formula_other_sheet_keeps_reading() -> TestResult {
     let mut workbook = clip_book()?;
     let clipboard = Clipboard::new();
     run(
@@ -3384,7 +3481,7 @@ fn a_formula_that_is_cut_to_another_sheet_keeps_reading_the_cells_it_read() -> T
 }
 
 #[test]
-fn cutting_onto_the_same_place_changes_nothing_and_an_overlap_moves_the_cells() -> TestResult {
+fn cut_onto_same_place_or_overlap() -> TestResult {
     let mut workbook = clip_book()?;
     let clipboard = Clipboard::new();
     run(
@@ -3419,7 +3516,7 @@ fn cutting_onto_the_same_place_changes_nothing_and_an_overlap_moves_the_cells() 
 }
 
 #[test]
-fn a_formula_that_reads_a_cell_a_paste_overwrites_keeps_reading_it() -> TestResult {
+fn formula_keeps_reading_overwritten_cell() -> TestResult {
     let mut workbook = clip_book()?;
     let clipboard = Clipboard::new();
     run(
@@ -3440,7 +3537,7 @@ fn a_formula_that_reads_a_cell_a_paste_overwrites_keeps_reading_it() -> TestResu
 }
 
 #[test]
-fn whole_lines_are_pasted_from_their_first_cell_and_refused_elsewhere() -> TestResult {
+fn whole_lines_paste_first_cell() -> TestResult {
     let mut workbook = clip_book()?;
     let clipboard = Clipboard::new();
     let row: sheetrs_ops::Reference = sheetrs_ops::RowsRef {
@@ -3482,7 +3579,7 @@ fn whole_lines_are_pasted_from_their_first_cell_and_refused_elsewhere() -> TestR
 }
 
 #[test]
-fn a_paste_that_does_not_fit_the_sheet_is_refused() -> TestResult {
+fn oversized_paste_refused() -> TestResult {
     let mut workbook = clip_book()?;
     let clipboard = Clipboard::new();
     let before = workbook.fingerprint();
@@ -3504,8 +3601,7 @@ fn a_paste_that_does_not_fit_the_sheet_is_refused() -> TestResult {
 }
 
 #[test]
-fn the_clipboard_is_empty_until_something_is_copied_and_an_empty_one_pastes_nothing() -> TestResult
-{
+fn empty_clipboard_pastes_nothing() -> TestResult {
     let mut workbook = clip_book()?;
     let clipboard = Clipboard::new();
     assert!(clipboard.is_empty());
@@ -3525,7 +3621,7 @@ fn the_clipboard_is_empty_until_something_is_copied_and_an_empty_one_pastes_noth
 }
 
 #[test]
-fn a_missing_sheet_or_a_name_is_refused_and_the_clipboard_keeps_what_it_held() -> TestResult {
+fn missing_target_refused_clipboard_kept() -> TestResult {
     let mut workbook = clip_book()?;
     let clipboard = Clipboard::new();
     run(&mut workbook, &clipboard, &[copy(cell_at("S1", 0, 0))])?;
@@ -3590,7 +3686,7 @@ fn areas(workbook: &Workbook) -> Vec<((u32, u32), (u32, u32))> {
 }
 
 #[test]
-fn a_whole_array_is_copied_and_cut_with_its_area_and_a_part_of_one_is_refused() -> TestResult {
+fn array_copy_cut_take_whole_area() -> TestResult {
     let mut workbook = array_book()?;
     let clipboard = Clipboard::new();
     run(
@@ -3630,7 +3726,7 @@ fn a_whole_array_is_copied_and_cut_with_its_area_and_a_part_of_one_is_refused() 
 }
 
 #[test]
-fn a_paste_over_part_of_an_array_is_refused_and_over_a_whole_one_removes_it() -> TestResult {
+fn paste_over_array_part_refused() -> TestResult {
     let mut workbook = array_book()?;
     let clipboard = Clipboard::new();
     run(
@@ -3657,7 +3753,7 @@ fn a_paste_over_part_of_an_array_is_refused_and_over_a_whole_one_removes_it() ->
 }
 
 #[test]
-fn shared_formulas_are_copied_and_cut_as_the_formulas_they_stand_for() -> TestResult {
+fn shared_formulas_copy_cut_expanded() -> TestResult {
     let mut workbook = Workbook::new();
     put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
     shared_sheet(&mut workbook)?;
@@ -3692,7 +3788,7 @@ fn shared_formulas_are_copied_and_cut_as_the_formulas_they_stand_for() -> TestRe
 }
 
 #[test]
-fn a_plan_calculates_what_a_paste_wrote_before_it_turns_it_into_values() -> TestResult {
+fn plan_calculates_paste_before_values() -> TestResult {
     let mut workbook = clip_book()?;
     let operations = [
         copy(rect("S1", (0, 0), (1, 1))),
@@ -3737,8 +3833,7 @@ fn one_sheet(
 }
 
 #[test]
-fn a_handle_of_the_global_clipboard_reaches_what_another_one_holds_and_a_new_one_is_its_own()
--> TestResult {
+fn global_clipboard_handles_share_contents() -> TestResult {
     let mut workbook = clip_book()?;
     let mut other = one_sheet(&[])?;
     let first = Clipboard::global();
@@ -3754,7 +3849,7 @@ fn a_handle_of_the_global_clipboard_reaches_what_another_one_holds_and_a_new_one
 }
 
 #[test]
-fn a_copy_pastes_into_another_workbook_with_its_references_read_from_the_new_place() -> TestResult {
+fn copy_into_another_workbook_rereads_references() -> TestResult {
     let mut source = clip_book()?;
     let mut other = one_sheet(&[(0, 0, Value::Number(500.0), None)])?;
     let clipboard = Clipboard::new();
@@ -3790,7 +3885,7 @@ fn a_copy_pastes_into_another_workbook_with_its_references_read_from_the_new_pla
 }
 
 #[test]
-fn a_formula_that_names_a_sheet_of_the_block_names_the_sheet_it_is_pasted_in() -> TestResult {
+fn block_sheet_name_becomes_paste_sheet() -> TestResult {
     let mut source = one_sheet(&[
         (0, 0, Value::Number(1.0), None),
         (0, 1, Value::Number(2.0), Some("S1!A1+1")),
@@ -3813,8 +3908,7 @@ fn a_formula_that_names_a_sheet_of_the_block_names_the_sheet_it_is_pasted_in() -
 }
 
 #[test]
-fn a_cut_pasted_into_another_workbook_leaves_the_source_alone_and_is_a_copy_afterwards()
--> TestResult {
+fn cut_into_another_workbook_leaves_source() -> TestResult {
     let mut source = clip_book()?;
     let mut other = one_sheet(&[])?;
     let clipboard = Clipboard::new();
@@ -3844,7 +3938,7 @@ fn a_cut_pasted_into_another_workbook_leaves_the_source_alone_and_is_a_copy_afte
 }
 
 #[test]
-fn what_happens_to_the_source_after_the_copy_does_not_change_what_is_pasted() -> TestResult {
+fn source_edit_after_copy_keeps_paste() -> TestResult {
     let mut source = clip_book()?;
     let mut other = one_sheet(&[])?;
     let clipboard = Clipboard::new();
@@ -3871,8 +3965,7 @@ fn what_happens_to_the_source_after_the_copy_does_not_change_what_is_pasted() ->
 }
 
 #[test]
-fn a_formula_that_reads_another_sheet_or_a_missing_name_is_refused_in_another_workbook()
--> TestResult {
+fn another_workbook_refuses_sheet_or_name_reads() -> TestResult {
     let mut source = clip_book()?;
     let mut other = one_sheet(&[(0, 0, Value::Number(500.0), None)])?;
     let clipboard = Clipboard::new();
@@ -3907,7 +4000,7 @@ fn a_formula_that_reads_another_sheet_or_a_missing_name_is_refused_in_another_wo
 }
 
 #[test]
-fn two_workbooks_paste_from_the_same_clipboard_at_the_same_time() -> TestResult {
+fn two_workbooks_share_clipboard() -> TestResult {
     let mut source = clip_book()?;
     let clipboard = Clipboard::new();
     run(&mut source, &clipboard, &[copy(rect("S1", (0, 0), (1, 1)))])?;
@@ -3944,7 +4037,7 @@ fn two_workbooks_paste_from_the_same_clipboard_at_the_same_time() -> TestResult 
 }
 
 #[test]
-fn a_cut_pasted_after_rows_changed_above_it_rewrites_no_formula_and_arrives_intact() -> TestResult {
+fn cut_after_rows_change_arrives_intact() -> TestResult {
     for change in [
         Operation::AddRows {
             sheet: "S1".to_owned(),
@@ -3991,8 +4084,7 @@ fn a_cut_pasted_after_rows_changed_above_it_rewrites_no_formula_and_arrives_inta
 }
 
 #[test]
-fn a_cut_pasted_after_a_change_keeps_what_it_reads_outside_the_block_and_its_styles() -> TestResult
-{
+fn cut_after_change_keeps_outside_reads_styles() -> TestResult {
     // A1:C2 holds a style, a formatted text and a formula that reads another sheet.
     let mut workbook = clip_book()?;
     let clipboard = Clipboard::new();
@@ -4024,7 +4116,7 @@ fn a_cut_pasted_after_a_change_keeps_what_it_reads_outside_the_block_and_its_sty
 }
 
 #[test]
-fn a_cut_whose_formula_reads_outside_the_block_keeps_reading_it_after_a_change() -> TestResult {
+fn cut_keeps_reading_outside_after_change() -> TestResult {
     let mut workbook = clip_book()?;
     let clipboard = Clipboard::new();
     run(
@@ -4073,7 +4165,7 @@ fn a_cut_whose_formula_reads_outside_the_block_keeps_reading_it_after_a_change()
 }
 
 #[test]
-fn a_plan_cut_with_a_calculation_or_a_find_before_the_paste_still_follows() -> TestResult {
+fn plan_cut_follows_after_calculation_or_find() -> TestResult {
     let now = sheetrs_calc::Clock::Fixed(45_000.0);
     let find = Operation::Find {
         target: rect("S1", (0, 0), (9, 9)),
@@ -4107,7 +4199,7 @@ fn a_plan_cut_with_a_calculation_or_a_find_before_the_paste_still_follows() -> T
 }
 
 #[test]
-fn only_a_change_of_the_formulas_stops_a_cut_from_being_followed() -> TestResult {
+fn only_formula_changes_stop_cut_follow() -> TestResult {
     // Values written or emptied in cells without a formula do not stop it.
     let mut workbook = clip_book()?;
     let clipboard = Clipboard::new();
@@ -4162,7 +4254,7 @@ fn only_a_change_of_the_formulas_stops_a_cut_from_being_followed() -> TestResult
 }
 
 #[test]
-fn a_cut_pasted_with_the_workbook_as_it_was_left_still_makes_the_formulas_follow() -> TestResult {
+fn cut_left_workbook_still_follows() -> TestResult {
     let mut workbook = clip_book()?;
     let clipboard = Clipboard::new();
     run(
@@ -4179,8 +4271,7 @@ fn a_cut_pasted_with_the_workbook_as_it_was_left_still_makes_the_formulas_follow
 }
 
 #[test]
-fn a_formula_that_names_a_sheet_the_cells_did_not_have_is_an_error_in_another_workbook()
--> TestResult {
+fn unknown_sheet_errors_other_workbook() -> TestResult {
     let mut source = one_sheet(&[
         (0, 0, Value::Number(1.0), None),
         (0, 1, Value::Number(2.0), Some("Gone!A1+A1")),
@@ -4199,7 +4290,7 @@ fn a_formula_that_names_a_sheet_the_cells_did_not_have_is_an_error_in_another_wo
 }
 
 #[test]
-fn sheet_names_are_compared_without_regard_to_case() -> TestResult {
+fn sheet_names_compare_ignoring_case() -> TestResult {
     let mut workbook = clip_book()?;
     let clipboard = Clipboard::new();
     run(
@@ -4282,7 +4373,7 @@ fn cell_in(
 }
 
 #[test]
-fn renaming_a_sheet_rewrites_the_references_to_it_in_formulas_and_names() -> TestResult {
+fn renaming_sheet_rewrites_references() -> TestResult {
     let mut workbook = book(&[
         ("S1", &[(0, 0, Value::Number(1.0), None, false)]),
         (
@@ -4351,7 +4442,7 @@ fn renaming_a_sheet_rewrites_the_references_to_it_in_formulas_and_names() -> Tes
 }
 
 #[test]
-fn renaming_a_sheet_calculates_no_formula_again_and_keeps_the_marks() -> TestResult {
+fn renaming_sheet_keeps_marks() -> TestResult {
     let mut workbook = book(&[
         ("S1", &[(0, 0, Value::Number(1.0), None, false)]),
         (
@@ -4376,7 +4467,7 @@ fn renaming_a_sheet_calculates_no_formula_again_and_keeps_the_marks() -> TestRes
 }
 
 #[test]
-fn a_sheet_that_cannot_be_renamed_is_refused_and_the_workbook_is_as_it_was() -> TestResult {
+fn unrenamable_sheet_refused_untouched() -> TestResult {
     let mut workbook = book(&[
         ("S1", &[(0, 0, Value::Number(1.0), None, false)]),
         ("S2", &[(0, 0, Value::Number(2.0), Some("S1!A1"), false)]),
@@ -4424,7 +4515,7 @@ fn a_sheet_that_cannot_be_renamed_is_refused_and_the_workbook_is_as_it_was() -> 
 }
 
 #[test]
-fn renaming_a_sheet_writes_out_the_shared_formulas_that_name_it() -> TestResult {
+fn renaming_sheet_writes_out_shared() -> TestResult {
     let mut workbook = Workbook::new();
     put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
     shared_sheet(&mut workbook)?;
@@ -4441,7 +4532,7 @@ fn renaming_a_sheet_writes_out_the_shared_formulas_that_name_it() -> TestResult 
 }
 
 #[test]
-fn renaming_a_sheet_follows_the_selection_and_a_plan_reads_the_new_name() -> TestResult {
+fn renaming_sheet_follows_selection() -> TestResult {
     let mut workbook = book(&[("S1", &[(0, 0, Value::Number(1.0), Some("1+1"), true)])])?;
     let mut selection = sheetrs_ops::Selection::new();
     let clipboard = Clipboard::new();
@@ -4466,8 +4557,7 @@ fn renaming_a_sheet_follows_the_selection_and_a_plan_reads_the_new_name() -> Tes
 }
 
 #[test]
-fn renaming_a_sheet_rewrites_the_xml_around_the_cells_and_the_names_the_package_keeps() -> TestResult
-{
+fn renaming_sheet_rewrites_package_xml() -> TestResult {
     let mut workbook = book(&[
         ("S1", &[(0, 0, Value::Number(1.0), None, false)]),
         ("S2", &[(0, 0, Value::Number(1.0), Some("S1!A1"), false)]),
@@ -4517,8 +4607,7 @@ fn renaming_a_sheet_rewrites_the_xml_around_the_cells_and_the_names_the_package_
 }
 
 #[test]
-fn a_cut_is_still_followed_after_the_sheet_is_renamed_and_a_copy_names_the_new_sheet() -> TestResult
-{
+fn cut_follows_after_sheet_rename() -> TestResult {
     let mut workbook = clip_book()?;
     let clipboard = Clipboard::new();
     run(
@@ -4561,7 +4650,7 @@ fn a_cut_is_still_followed_after_the_sheet_is_renamed_and_a_copy_names_the_new_s
 }
 
 #[test]
-fn renaming_a_name_renames_it_in_the_names_that_read_it_and_not_in_the_cells() -> TestResult {
+fn renaming_name_rewrites_only_names() -> TestResult {
     let mut workbook = book(&[
         (
             "S1",
@@ -4608,7 +4697,7 @@ fn renaming_a_name_renames_it_in_the_names_that_read_it_and_not_in_the_cells() -
 }
 
 #[test]
-fn a_name_is_read_by_the_names_that_bind_it_as_the_oracle_binds_them() -> TestResult {
+fn names_read_binding_names() -> TestResult {
     let build = || -> Result<Workbook, Box<dyn std::error::Error>> {
         let mut workbook = book(&[("S1", &[]), ("S2", &[]), ("S3", &[])])?;
         named(&mut workbook, "L", None, "S1!$C$1");
@@ -4647,7 +4736,7 @@ fn a_name_is_read_by_the_names_that_bind_it_as_the_oracle_binds_them() -> TestRe
 }
 
 #[test]
-fn a_name_that_cannot_be_renamed_is_refused_and_the_workbook_is_as_it_was() -> TestResult {
+fn unrenamable_name_refused_untouched() -> TestResult {
     let mut workbook = book(&[
         ("S1", &[(0, 0, Value::Number(1.0), Some("G"), false)]),
         ("S2", &[]),
@@ -4698,7 +4787,7 @@ fn a_name_that_cannot_be_renamed_is_refused_and_the_workbook_is_as_it_was() -> T
 }
 
 #[test]
-fn a_plan_calculates_again_after_a_name_is_renamed() -> TestResult {
+fn plan_recalculates_after_name_rename() -> TestResult {
     let mut workbook = book(&[("S1", &[(0, 0, Value::Number(5.0), Some("G"), false)])])?;
     named(&mut workbook, "G", None, "1+1");
     let now = sheetrs_calc::Clock::Fixed(45_000.0);
@@ -4724,8 +4813,7 @@ fn a_plan_calculates_again_after_a_name_is_renamed() -> TestResult {
 }
 
 #[test]
-fn a_sheet_whose_name_is_escaped_in_xml_is_rewritten_in_the_frame_and_the_package_names()
--> TestResult {
+fn xml_escaped_sheet_name_rewritten() -> TestResult {
     let mut workbook = book(&[
         ("R&<D>", &[(0, 0, Value::Number(1.0), None, false)]),
         (
@@ -4766,8 +4854,7 @@ fn a_sheet_whose_name_is_escaped_in_xml_is_rewritten_in_the_frame_and_the_packag
 }
 
 #[test]
-fn a_formula_that_read_a_name_that_was_not_defined_is_calculated_again_when_a_name_takes_it()
--> TestResult {
+fn undefined_name_reader_recalculates() -> TestResult {
     let mut workbook = book(&[(
         "S1",
         &[
@@ -4784,7 +4871,7 @@ fn a_formula_that_read_a_name_that_was_not_defined_is_calculated_again_when_a_na
 }
 
 #[test]
-fn renaming_a_name_marks_the_shared_formulas_without_writing_them_out() -> TestResult {
+fn renaming_name_marks_shared() -> TestResult {
     let mut workbook = Workbook::new();
     put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
     shared_sheet(&mut workbook)?;
@@ -4828,7 +4915,7 @@ fn refused(operation: &Operation, workbook: &mut Workbook) -> Result<(), Error> 
 }
 
 #[test]
-fn a_sheet_that_is_not_there_is_refused_by_every_addition_hiding_and_showing() -> TestResult {
+fn sheet_operations_refuse_missing_sheet() -> TestResult {
     let mut workbook = book_with_a_name()?;
     let missing = || "Nope".to_owned();
     let runs = || vec![(0, 1)];
@@ -4898,7 +4985,7 @@ fn a_sheet_that_is_not_there_is_refused_by_every_addition_hiding_and_showing() -
 }
 
 #[test]
-fn a_span_that_does_not_fit_the_sheet_is_refused_by_hiding_and_showing() -> TestResult {
+fn oversized_span_hiding_refused() -> TestResult {
     let mut workbook = book_with_a_name()?;
     for operation in [
         Operation::HideRows {
@@ -4930,7 +5017,7 @@ fn a_span_that_does_not_fit_the_sheet_is_refused_by_hiding_and_showing() -> Test
 }
 
 #[test]
-fn a_sheet_name_that_is_not_valid_or_taken_is_refused_with_its_cause() -> TestResult {
+fn invalid_or_taken_sheet_name_gives_cause() -> TestResult {
     use sheetrs_ops::SheetNameFault;
     let mut workbook = book_with_a_name()?;
     let add_sheet = |name: &str| Operation::AddSheet {
@@ -4970,7 +5057,7 @@ fn a_sheet_name_that_is_not_valid_or_taken_is_refused_with_its_cause() -> TestRe
 }
 
 #[test]
-fn a_name_that_is_not_valid_or_taken_is_refused_with_its_cause() -> TestResult {
+fn invalid_taken_name_gives_cause() -> TestResult {
     use sheetrs_ops::NameFault;
     let mut workbook = book_with_a_name()?;
     let add_name = |name: &str| Operation::AddName {
@@ -5037,8 +5124,7 @@ fn sheets_that_read_each_other() -> Result<Workbook, Box<dyn std::error::Error>>
 }
 
 #[test]
-fn deleting_a_sheet_reads_ref_where_it_was_read_and_a_run_of_sheets_loses_the_end_it_had()
--> TestResult {
+fn deleting_sheet_reads_ref_trims_runs() -> TestResult {
     let mut workbook = sheets_that_read_each_other()?;
     apply(&mut workbook, &delete_sheet("B"))?;
     assert_eq!(sheet_names(&workbook), ["A", "C", "D"]);
@@ -5095,7 +5181,7 @@ fn deleting_a_sheet_reads_ref_where_it_was_read_and_a_run_of_sheets_loses_the_en
 }
 
 #[test]
-fn deleting_the_first_or_the_last_sheet_of_a_run_moves_that_end_inwards() -> TestResult {
+fn deleting_run_end_sheet() -> TestResult {
     let mut workbook = sheets_that_read_each_other()?;
     apply(&mut workbook, &delete_sheet("A"))?;
     apply(&mut workbook, &delete_sheet("D"))?;
@@ -5110,8 +5196,7 @@ fn deleting_the_first_or_the_last_sheet_of_a_run_moves_that_end_inwards() -> Tes
 }
 
 #[test]
-fn a_sheet_is_found_without_regard_to_case_and_the_only_sheet_or_a_missing_one_is_refused()
--> TestResult {
+fn sheet_lookup_ignores_case() -> TestResult {
     let mut workbook = book(&[
         ("S1", &[(0, 0, Value::Number(1.0), None, false)]),
         ("S2", &[(0, 0, Value::Number(2.0), Some("S1!A1"), false)]),
@@ -5138,7 +5223,7 @@ fn a_sheet_is_found_without_regard_to_case_and_the_only_sheet_or_a_missing_one_i
 }
 
 #[test]
-fn deleting_a_sheet_marks_every_formula_to_calculate_and_a_plan_calculates_them() -> TestResult {
+fn deleting_sheet_marks_formulas_stale() -> TestResult {
     let mut workbook = book(&[
         ("S1", &[(0, 0, Value::Number(1.0), None, false)]),
         (
@@ -5168,7 +5253,7 @@ fn deleting_a_sheet_marks_every_formula_to_calculate_and_a_plan_calculates_them(
 }
 
 #[test]
-fn deleting_the_only_sheet_that_is_shown_shows_the_first_one_that_is_left() -> TestResult {
+fn deleting_shown_sheet_shows_first_left() -> TestResult {
     let mut workbook = workbook_of_three()?;
     for name in ["A", "C"] {
         apply(
@@ -5191,7 +5276,7 @@ fn deleting_the_only_sheet_that_is_shown_shows_the_first_one_that_is_left() -> T
 }
 
 #[test]
-fn a_deletion_that_fails_once_the_sheet_is_gone_leaves_the_workbook_as_it_was() -> TestResult {
+fn failed_deletion_after_sheet_gone_intact() -> TestResult {
     let mut workbook = Workbook::new();
     put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
     let mut builder = workbook.sheet_builder("S2");
@@ -5235,7 +5320,7 @@ fn a_deletion_that_fails_once_the_sheet_is_gone_leaves_the_workbook_as_it_was() 
 }
 
 #[test]
-fn deleting_a_sheet_drops_what_the_selection_holds_of_it() -> TestResult {
+fn deleting_sheet_drops_selection() -> TestResult {
     let mut workbook = book(&[
         ("S1", &[(0, 0, Value::Number(1.0), None, false)]),
         ("S2", &[(0, 0, Value::Number(2.0), None, false)]),
@@ -5255,7 +5340,7 @@ fn deleting_a_sheet_drops_what_the_selection_holds_of_it() -> TestResult {
 }
 
 #[test]
-fn a_sheet_deleted_from_a_package_that_was_read_is_written_without_its_part() -> TestResult {
+fn deleted_sheet_loses_part() -> TestResult {
     let mut workbook = through_xlsx(&sheets_that_read_each_other()?)?;
     workbook.edit_sheet_opaque(2, |opaque| {
         opaque.frame.tail.extend_from_slice(
@@ -5296,7 +5381,7 @@ fn a_sheet_deleted_from_a_package_that_was_read_is_written_without_its_part() ->
 }
 
 #[test]
-fn deleting_a_sheet_writes_out_the_shared_formulas_that_read_it() -> TestResult {
+fn deleting_sheet_writes_out_shared() -> TestResult {
     let mut workbook = Workbook::new();
     put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
     shared_sheet(&mut workbook)?;
@@ -5313,7 +5398,7 @@ fn deleting_a_sheet_writes_out_the_shared_formulas_that_read_it() -> TestResult 
 }
 
 #[test]
-fn a_plan_calculates_before_replacing_by_values_after_hiding_rows() -> TestResult {
+fn plan_calculates_before_values_after_hiding() -> TestResult {
     let mut workbook = book(&[(
         "S1",
         &[
@@ -5348,7 +5433,7 @@ fn a_plan_calculates_before_replacing_by_values_after_hiding_rows() -> TestResul
 }
 
 #[test]
-fn pasting_a_block_copied_from_a_sheet_that_was_deleted_reads_ref() -> TestResult {
+fn pasting_deleted_sheet_reads_ref() -> TestResult {
     let mut workbook = book(&[
         ("S1", &[(0, 0, Value::Number(1.0), None, false)]),
         ("S2", &[(0, 0, Value::Number(2.0), Some("S1!A1"), false)]),

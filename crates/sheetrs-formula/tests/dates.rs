@@ -22,7 +22,7 @@ const KNOWN: &[&str] = &[
 ];
 
 #[test]
-fn dates_and_references_calculate_as_the_oracle_does() -> Result<(), Box<dyn StdError>> {
+fn dates_references_calculate() -> Result<(), Box<dyn StdError>> {
     let found = common::differences(INPUTS, TABLE, KNOWN, &[], &[], &["LN(2.718281828459045)"])?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
@@ -38,7 +38,7 @@ const TABLE_1904: &str = concat!(
 );
 
 #[test]
-fn dates_in_the_system_of_1904_calculate_as_the_oracle_does() -> Result<(), Box<dyn StdError>> {
+fn dates_1904_system_calculate() -> Result<(), Box<dyn StdError>> {
     let found = common::differences_in(
         sheetrs_core::DateSystem::Date1904,
         INPUTS_1904,

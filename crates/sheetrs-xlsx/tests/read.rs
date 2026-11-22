@@ -60,7 +60,7 @@ fn text(content: &str) -> Value {
 }
 
 #[test]
-fn sheets_keep_order_names_visibility_and_date_system() -> TestResult {
+fn sheets_keep_order_names_visibility_system() -> TestResult {
     let empty_sheet = worksheet_xml("");
     let source = package(&[
         (
@@ -98,14 +98,14 @@ fn sheets_keep_order_names_visibility_and_date_system() -> TestResult {
 }
 
 #[test]
-fn the_1900_date_system_is_the_default() -> TestResult {
+fn default_date_system_1900() -> TestResult {
     let workbook = single_sheet("", None)?;
     assert_eq!(workbook.date_system(), DateSystem::Date1900);
     Ok(())
 }
 
 #[test]
-fn cell_types_are_read() -> TestResult {
+fn cell_types() -> TestResult {
     let workbook = single_sheet(
         r#"<row r="1"><c r="A1"><v>1.5</v></c><c r="B1" t="s"><v>0</v></c><c r="C1" t="b"><v>1</v></c><c r="D1" t="e"><v>#DIV/0!</v></c><c r="E1" t="inlineStr"><is><t>inline</t></is></c></row><row r="2"><c r="A2" t="str"><f>"x"&amp;"y"</f><v>xy</v></c><c r="B2"><f>A1*2</f><v>3</v></c><c r="C2" s="3"/><c r="D2"><v>0.30000000000000004</v></c></row>"#,
         Some("<si><t>hello</t></si>"),
@@ -158,7 +158,7 @@ fn cell_types_are_read() -> TestResult {
 }
 
 #[test]
-fn shared_strings_join_rich_text_and_skip_phonetic_runs() -> TestResult {
+fn shared_strings_join_rich_skip_phonetic() -> TestResult {
     let workbook = single_sheet(
         r#"<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>2</v></c><c r="D1" t="s"><v>3</v></c></row>"#,
         Some(
@@ -182,7 +182,7 @@ fn shared_strings_join_rich_text_and_skip_phonetic_runs() -> TestResult {
 }
 
 #[test]
-fn shared_formulas_record_their_anchor() -> TestResult {
+fn shared_formulas_record_anchor() -> TestResult {
     let workbook = single_sheet(
         r#"<row r="1"><c r="A1"><f t="shared" ref="A1:A2" si="0">B1+1</f><v>2</v></c></row><row r="2"><c r="A2"><f t="shared" si="0"/><v>3</v></c></row>"#,
         None,
@@ -201,7 +201,7 @@ fn shared_formulas_record_their_anchor() -> TestResult {
 }
 
 #[test]
-fn cells_without_addresses_follow_the_previous_ones() -> TestResult {
+fn unaddressed_cells_follow_previous() -> TestResult {
     let workbook = single_sheet(
         "<row><c><v>1</v></c><c><v>2</v></c></row><row><c><v>3</v></c></row>",
         None,
@@ -223,7 +223,7 @@ fn cells_without_addresses_follow_the_previous_ones() -> TestResult {
 }
 
 #[test]
-fn a_missing_worksheet_part_is_reported_by_name() -> TestResult {
+fn missing_worksheet_part_named() -> TestResult {
     let source = package(&[
         (
             "xl/workbook.xml",
@@ -242,7 +242,7 @@ fn a_missing_worksheet_part_is_reported_by_name() -> TestResult {
 }
 
 #[test]
-fn input_that_is_not_a_zip_package_is_rejected() {
+fn non_zip_input_rejected() {
     assert!(matches!(
         read(Cursor::new(b"not a zip".to_vec())),
         Err(Error::Zip(_))
@@ -250,7 +250,7 @@ fn input_that_is_not_a_zip_package_is_rejected() {
 }
 
 #[test]
-fn a_shared_string_index_out_of_range_holds_nothing() -> TestResult {
+fn shared_string_index_outside_range_empty() -> TestResult {
     let cell = only_cell(
         &cell_xml(r#" t="s""#, "<v>5</v>"),
         Some("<si><t>a</t></si>"),
@@ -268,7 +268,7 @@ fn cell_xml(attributes: &str, children: &str) -> String {
 }
 
 #[test]
-fn a_formula_with_an_empty_cached_value_keeps_the_formula() -> TestResult {
+fn empty_cache_keeps_formula() -> TestResult {
     let cell = only_cell(&cell_xml("", "<f>1+1</f><v></v>"), None)?;
     assert_eq!(
         cell,
@@ -282,14 +282,14 @@ fn a_formula_with_an_empty_cached_value_keeps_the_formula() -> TestResult {
 }
 
 #[test]
-fn an_inline_string_cell_without_content_holds_nothing() -> TestResult {
+fn empty_inline_string_holds_nothing() -> TestResult {
     let cell = only_cell(&cell_xml(r#" t="inlineStr""#, "<v>abc</v>"), None)?;
     assert_eq!(cell, None);
     Ok(())
 }
 
 #[test]
-fn booleans_follow_the_numeric_and_word_forms() -> TestResult {
+fn booleans_follow_numeric_word_forms() -> TestResult {
     for (stored, expected) in [
         ("0", false),
         ("1", true),
@@ -311,7 +311,7 @@ fn booleans_follow_the_numeric_and_word_forms() -> TestResult {
 }
 
 #[test]
-fn text_in_a_boolean_cell_is_read_as_libreoffice_reads_it() -> TestResult {
+fn boolean_cell_text_read() -> TestResult {
     for stored in ["maybe", "yes", "T", " "] {
         let cell = only_cell(&cell_xml(r#" t="b""#, &format!("<v>{stored}</v>")), None)?;
         assert_eq!(
@@ -323,7 +323,7 @@ fn text_in_a_boolean_cell_is_read_as_libreoffice_reads_it() -> TestResult {
     Ok(())
 }
 #[test]
-fn escapes_are_decoded_in_shared_and_inline_strings_only() -> TestResult {
+fn escapes_decode_shared_inline_only() -> TestResult {
     let shared = only_cell(
         &cell_xml(r#" t="s""#, "<v>0</v>"),
         Some("<si><t>a_x000D_b_x005F_x</t></si>"),
@@ -340,7 +340,7 @@ fn escapes_are_decoded_in_shared_and_inline_strings_only() -> TestResult {
 }
 
 #[test]
-fn text_that_only_looks_like_an_escape_is_kept() -> TestResult {
+fn escape_lookalike_text_kept() -> TestResult {
     let kept = only_cell(
         &cell_xml(r#" t="inlineStr""#, "<is><t>_x00ZZ_ _x41_ _x0041</t></is>"),
         None,
@@ -357,7 +357,7 @@ fn numbers_ignore_surrounding_whitespace() -> TestResult {
 }
 
 #[test]
-fn text_in_a_numeric_cell_is_read_as_libreoffice_reads_it() -> TestResult {
+fn numeric_cell_text_read() -> TestResult {
     for (stored, expected) in [("nan", 0.0), ("abc", 0.0), ("1e999", f64::INFINITY)] {
         let cell = only_cell(&cell_xml("", &format!("<v>{stored}</v>")), None)?;
         assert_eq!(cell, Some(constant(Value::Number(expected))), "{stored:?}");
@@ -365,7 +365,7 @@ fn text_in_a_numeric_cell_is_read_as_libreoffice_reads_it() -> TestResult {
     Ok(())
 }
 #[test]
-fn date_typed_cells_become_serial_numbers_or_stay_text() -> TestResult {
+fn date_typed_cells_become_serials_or_text() -> TestResult {
     let date = only_cell(&cell_xml(r#" t="d""#, "<v>2020-01-02</v>"), None)?;
     assert_eq!(date, Some(constant(Value::Number(43_832.0))));
     let not_a_date = only_cell(&cell_xml(r#" t="d""#, "<v>abc</v>"), None)?;
@@ -389,7 +389,7 @@ fn truncated_worksheet(content: &str) -> Result<Cursor<Vec<u8>>, Box<dyn StdErro
 }
 
 #[test]
-fn a_worksheet_cut_at_a_tag_boundary_keeps_the_cells_read_over_xlsx() -> TestResult {
+fn worksheet_cut_tag_boundary_keeps_cells() -> TestResult {
     let source = truncated_worksheet(r#"<worksheet><sheetData><row r="1"><c r="A1"><v>1</v></c>"#)?;
     let workbook = read(source)?;
     assert_eq!(
@@ -400,7 +400,7 @@ fn a_worksheet_cut_at_a_tag_boundary_keeps_the_cells_read_over_xlsx() -> TestRes
 }
 
 #[test]
-fn a_cell_whose_address_is_not_a_cell_goes_where_an_unaddressed_one_would() -> TestResult {
+fn invalid_address_acts_unaddressed() -> TestResult {
     let workbook = single_sheet(
         r#"<row r="1"><c r="A1"><v>1</v></c><c r="XFE1"><v>2</v></c><c><v>3</v></c></row>"#,
         None,
@@ -421,7 +421,7 @@ fn a_cell_whose_address_is_not_a_cell_goes_where_an_unaddressed_one_would() -> T
 }
 
 #[test]
-fn a_row_outside_the_sheet_drops_its_unaddressed_cells_and_the_next_row_follows_it() -> TestResult {
+fn outside_sheet_row_drops_unaddressed() -> TestResult {
     let past_the_end = single_sheet(
         r#"<row r="1"><c><v>1</v></c></row><row r="1048577"><c><v>2</v></c></row><row><c><v>3</v></c></row>"#,
         None,
@@ -445,7 +445,7 @@ fn a_row_outside_the_sheet_drops_its_unaddressed_cells_and_the_next_row_follows_
 }
 
 #[test]
-fn an_addressed_cell_keeps_its_place_in_a_row_outside_the_sheet() -> TestResult {
+fn addressed_cell_keeps_place_off_sheet() -> TestResult {
     let workbook = single_sheet(r#"<row r="1048577"><c r="B2"><v>2</v></c></row>"#, None)?;
     assert_eq!(
         cell_at(&sheet_of(&workbook)?, at(1, 1)),
@@ -455,7 +455,7 @@ fn an_addressed_cell_keeps_its_place_in_a_row_outside_the_sheet() -> TestResult 
 }
 
 #[test]
-fn an_empty_value_holds_nothing_whatever_the_cell_type() -> TestResult {
+fn empty_value_holds_nothing_any_type() -> TestResult {
     for kind in [
         "",
         r#" t="n""#,
@@ -473,7 +473,7 @@ fn an_empty_value_holds_nothing_whatever_the_cell_type() -> TestResult {
 }
 
 #[test]
-fn inline_content_counts_only_for_inline_string_cells() -> TestResult {
+fn inline_content_counts_inline_cells_only() -> TestResult {
     let shared = Some("<si><t>a</t></si>");
     let numeric = only_cell(&cell_xml(r#" t="n""#, "<is><t>x</t></is>"), shared)?;
     assert_eq!(numeric, None);
@@ -487,7 +487,7 @@ fn inline_content_counts_only_for_inline_string_cells() -> TestResult {
 }
 
 #[test]
-fn an_empty_shared_string_reads_as_an_empty_cell() -> TestResult {
+fn empty_shared_string_reads_empty() -> TestResult {
     for strings in ["<si/>", "<si><t></t></si>"] {
         let cell = only_cell(&cell_xml(r#" t="s""#, "<v>0</v>"), Some(strings))?;
         assert_eq!(cell, None, "{strings}");
@@ -496,7 +496,7 @@ fn an_empty_shared_string_reads_as_an_empty_cell() -> TestResult {
 }
 
 #[test]
-fn escaped_surrogate_pairs_combine_and_a_lone_surrogate_ends_the_text() -> TestResult {
+fn surrogate_pairs_combine_lone_one_ends_text() -> TestResult {
     let cell = only_cell(
         &cell_xml(
             r#" t="inlineStr""#,
@@ -509,7 +509,7 @@ fn escaped_surrogate_pairs_combine_and_a_lone_surrogate_ends_the_text() -> TestR
 }
 
 #[test]
-fn leading_whitespace_is_skipped_but_not_a_non_breaking_space() -> TestResult {
+fn leading_whitespace_skips_except_nbsp() -> TestResult {
     let spaced = only_cell(
         &cell_xml(
             "",
@@ -524,7 +524,7 @@ fn leading_whitespace_is_skipped_but_not_a_non_breaking_space() -> TestResult {
     Ok(())
 }
 #[test]
-fn an_empty_workbook_root_reads_as_a_workbook_without_sheets() -> TestResult {
+fn empty_workbook_root_has_no_sheets() -> TestResult {
     let source = package(&[
         ("xl/workbook.xml", "<workbook/>".to_owned()),
         ("xl/_rels/workbook.xml.rels", rels_xml("")),
@@ -535,7 +535,7 @@ fn an_empty_workbook_root_reads_as_a_workbook_without_sheets() -> TestResult {
 }
 
 #[test]
-fn a_row_numbered_minus_one_has_no_row_number() -> TestResult {
+fn row_minus_one_has_no_number() -> TestResult {
     let workbook = single_sheet(
         r#"<row r="3x"><c><v>1</v></c></row><row r="-1"><c><v>2</v></c></row><row><c><v>3</v></c></row>"#,
         None,
@@ -561,7 +561,7 @@ fn formula_text_at(sheet: &SheetView<'_>, row: u32, col: u32) -> Option<Formula>
 }
 
 #[test]
-fn an_array_formula_fills_its_area_and_replaces_cached_cells() -> TestResult {
+fn array_formula_fills_area_replaces_cache() -> TestResult {
     let workbook = single_sheet(
         r#"<row r="1"><c r="A1"><f t="array" ref="A1:B2">1+1</f><v>7</v></c><c r="B1"><v>5</v></c></row><row r="2"><c r="A2"><f>3+3</f><v>6</v></c></row>"#,
         None,
@@ -581,7 +581,7 @@ fn an_array_formula_fills_its_area_and_replaces_cached_cells() -> TestResult {
 }
 
 #[test]
-fn an_array_formula_whose_ref_does_not_start_at_its_cell_is_dropped() -> TestResult {
+fn array_foreign_ref_start_dropped() -> TestResult {
     for reference in [r#" ref="A2:A3""#, r#" ref="zz""#, ""] {
         let workbook = single_sheet(
             &format!(r#"<row r="1"><c r="A1"><f t="array"{reference}>1+1</f><v>7</v></c></row>"#),
@@ -593,7 +593,7 @@ fn an_array_formula_whose_ref_does_not_start_at_its_cell_is_dropped() -> TestRes
 }
 
 #[test]
-fn an_array_formula_with_an_open_end_fills_its_first_row() -> TestResult {
+fn open_ended_array_fills_first_row() -> TestResult {
     let workbook = single_sheet(
         r#"<row r="1"><c r="A1"><f t="array" ref="A1:B">1+1</f><v>7</v></c></row>"#,
         None,
@@ -605,7 +605,7 @@ fn an_array_formula_with_an_open_end_fills_its_first_row() -> TestResult {
 }
 
 #[test]
-fn an_array_formula_that_covers_too_many_cells_is_refused() -> TestResult {
+fn oversized_array_formula_refused() -> TestResult {
     let rows = r#"<row r="1"><c r="A1"><f t="array" ref="A1:XFD1048576">1+1</f></c></row>"#;
     let package = single_sheet_package_with(rows, None, "")?;
     assert!(matches!(
@@ -616,7 +616,7 @@ fn an_array_formula_that_covers_too_many_cells_is_refused() -> TestResult {
 }
 
 #[test]
-fn boolean_and_error_cells_without_formula_carry_the_formula_they_stand_for() -> TestResult {
+fn boolean_error_cells_carry_formula() -> TestResult {
     for (kind, stored, formula) in [
         ("b", "1", Some("TRUE()")),
         ("b", "0", Some("FALSE()")),
@@ -643,7 +643,7 @@ fn boolean_and_error_cells_without_formula_carry_the_formula_they_stand_for() ->
 }
 
 #[test]
-fn every_formula_is_stale_when_the_workbook_caches_only_zeros() -> TestResult {
+fn zero_only_caches_make_every_formula_stale() -> TestResult {
     let zero = r#"<c r="A1"><f>1+1</f><v>0</v></c>"#;
     let number = r#"<c r="B1"><f>1+1</f><v>7</v></c>"#;
     let text = r#"<c r="B1" t="str"><f>"a"</f><v>kept</v></c>"#;
@@ -677,7 +677,7 @@ fn every_formula_is_stale_when_the_workbook_caches_only_zeros() -> TestResult {
 }
 
 #[test]
-fn a_text_cached_by_excel_or_libreoffice_is_trusted_and_any_other_is_recalculated() -> TestResult {
+fn text_cache_trusted_known_apps_only() -> TestResult {
     let rows = r#"<row r="1"><c r="A1" t="str"><f>"a"</f><v>kept</v></c><c r="B1"><f>1+1</f><v>7</v></c></row>"#;
     let text_is_stale = |application: Option<&str>| -> Result<bool, Box<dyn StdError>> {
         let workbook = match application {
@@ -697,7 +697,7 @@ fn a_text_cached_by_excel_or_libreoffice_is_trusted_and_any_other_is_recalculate
 }
 
 #[test]
-fn the_text_cached_by_a_shared_formula_is_trusted_and_its_number_is_recalculated() -> TestResult {
+fn shared_formula_text_cache_trusted() -> TestResult {
     let rows = concat!(
         r#"<row r="1"><c r="A1" t="str"><f t="shared" ref="A1:A2" si="0">"a"</f><v>kept</v></c>"#,
         r#"<c r="B1"><f t="shared" ref="B1:B2" si="1">1+1</f><v>7</v></c></row>"#,
@@ -724,7 +724,7 @@ fn the_text_cached_by_a_shared_formula_is_trusted_and_its_number_is_recalculated
 }
 
 #[test]
-fn an_array_formula_of_one_cell_with_a_cm_attribute_is_dynamic() -> TestResult {
+fn one_cell_array_cm_dynamic() -> TestResult {
     let rows = r#"<row r="1"><c r="A1" cm="1"><f t="array" ref="A1">B1:B3</f><v>0</v></c><c r="C1"><f t="array" ref="C1">B1:B3</f><v>0</v></c></row>"#;
     let workbook = single_sheet(rows, None)?;
     let sheet = sheet_of(&workbook)?;

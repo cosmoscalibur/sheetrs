@@ -19,7 +19,7 @@ const KNOWN_FILE: &str = concat!(
 );
 
 #[test]
-fn bessel_calculate_as_the_oracle_does() -> Result<(), Box<dyn StdError>> {
+fn bessel_calculate() -> Result<(), Box<dyn StdError>> {
     // The inputs where the last places differ from the oracle (its series and recurrences round differently): M4.
     let known_file = fs::read_to_string(KNOWN_FILE)?;
     let known: Vec<&str> = known_file.lines().collect();

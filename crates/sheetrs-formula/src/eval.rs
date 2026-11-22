@@ -1,9 +1,10 @@
 //! The value of an expression: [`compile`] makes the tree into closures, which are run for each
 //! calculation.
 
+use crate::fmath;
 use std::sync::Arc;
 
-use sheetrs_core::{CellPos, ErrorKind, FormulaGrammar, Value, ValueRef, Workbook};
+use sheetrs_core::{CellPos, ErrorKind, FormulaGrammar, LineVisibility, Value, ValueRef, Workbook};
 
 use crate::ast::{Binary, Expr, Function, Kind, Unary};
 use crate::resolve::{Resolved, find_name, resolve};
@@ -130,14 +131,26 @@ impl Site<'_> {
             .is_some_and(|cell| cell.formula.is_some())
     }
 
-    /// The runs of hidden rows of a sheet, as first and last row, in order.
-    pub(crate) fn hidden_row_runs(&self, sheet: usize) -> Vec<(u32, u32)> {
+    /// The runs of rows of a sheet that have a row in `rows` and are hidden by hand when
+    /// `hand_hidden` and hidden by a filter when `filtered`, as first and last row, in order. The
+    /// cost follows the runs in `rows`, not those of the sheet.
+    pub(crate) fn hidden_row_runs(
+        &self,
+        sheet: usize,
+        rows: (u32, u32),
+        hand_hidden: bool,
+        filtered: bool,
+    ) -> Vec<(u32, u32)> {
         self.workbook
             .sheets()
             .nth(sheet)
             .map(|view| {
-                view.row_attrs()
-                    .filter(|(_, _, attrs)| attrs.hidden)
+                view.row_attrs_between(rows.0, rows.1)
+                    .filter(|(_, _, attrs)| match attrs.visibility {
+                        LineVisibility::Shown => false,
+                        LineVisibility::Hidden => hand_hidden,
+                        LineVisibility::Filtered => filtered,
+                    })
                     .map(|(first, last, _)| (first, last))
                     .collect()
             })
@@ -720,9 +733,9 @@ pub(crate) fn power(base: f64, exponent: f64) -> Result<f64, ErrorKind> {
         if (reciprocal - nearest).abs() > ROOT_TOLERANCE || same(nearest % 2.0, 0.0) {
             return Err(ErrorKind::Num);
         }
-        -(-base).powf(exponent)
+        -fmath::powf(-base, exponent)
     } else {
-        base.powf(exponent)
+        fmath::powf(base, exponent)
     };
     if !result.is_finite() || result.abs() < f64::MIN_POSITIVE {
         return Err(ErrorKind::Num);

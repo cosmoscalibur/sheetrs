@@ -8,9 +8,12 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io::{Cursor, Seek, Write};
 
+use quick_xml::events::Event;
+use quick_xml::{Reader, XmlVersion};
 use sheetrs_core::{
     CellPos, CellView, DateSystem, ErrorKind, FormulaGrammar, FormulaRef, LineAttrs,
-    NamedExpression, PackageFormat, SheetView, ValueRef, Visibility, Workbook,
+    LineVisibility, NamedExpression, OpaquePackage, PackageFormat, SheetView, ValueRef, Visibility,
+    Workbook,
 };
 use zip::CompressionMethod;
 use zip::ZipArchive;
@@ -18,8 +21,11 @@ use zip::write::{SimpleFileOptions, ZipWriter};
 
 use crate::Error;
 
-const NAMESPACES: &str = r#"xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:calcext="urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0""#;
+const NAMESPACES: &str = r#"xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:calcext="urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0" xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2""#;
 const MIME_TYPE: &str = "application/vnd.oasis.opendocument.spreadsheet";
+/// The version of the format of the packages the writer starts.
+const ODF_VERSION: &str = "1.3";
+const MANIFEST_PART: &str = "META-INF/manifest.xml";
 const FLUSH_BYTES: usize = 1 << 16;
 /// The name of the style that hides a table.
 const HIDDEN_STYLE: &str = "ta_hidden";
@@ -99,7 +105,7 @@ impl LineStyles {
     }
 
     /// The attributes of a row or column element: its style, when it has a size, and whether it
-    /// is collapsed.
+    /// is collapsed or filtered.
     fn attributes(&self, attrs: &LineAttrs, axis: Axis) -> String {
         let prefix = match axis {
             Axis::Rows => "ro",
@@ -109,8 +115,10 @@ impl LineStyles {
         if let Some(number) = Self::key(attrs).and_then(|key| self.numbers.get(&(axis, key))) {
             let _ = write!(out, r#" table:style-name="{prefix}{number}""#);
         }
-        if attrs.hidden {
-            out.push_str(r#" table:visibility="collapse""#);
+        match attrs.visibility {
+            LineVisibility::Shown => {}
+            LineVisibility::Hidden => out.push_str(r#" table:visibility="collapse""#),
+            LineVisibility::Filtered => out.push_str(r#" table:visibility="filter""#),
         }
         out
     }
@@ -235,6 +243,7 @@ pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(),
     let package = workbook
         .opaque()
         .filter(|package| package.format == PackageFormat::Ods);
+    let version = package.map_or_else(|| ODF_VERSION.to_owned(), declared_version);
     // The media type goes first and is not compressed, which is how readers recognise the format.
     archive.start_file("mimetype", stored)?;
     archive.write_all(MIME_TYPE.as_bytes())?;
@@ -250,14 +259,14 @@ pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(),
             }
             _ => {
                 archive.start_file("content.xml", deflated)?;
-                write_content(&mut archive, workbook)?;
+                write_content(&mut archive, workbook, &version)?;
             }
         }
     } else {
-        archive.start_file("META-INF/manifest.xml", deflated)?;
+        archive.start_file(MANIFEST_PART, deflated)?;
         archive.write_all(manifest().as_bytes())?;
         archive.start_file("content.xml", deflated)?;
-        write_content(&mut archive, workbook)?;
+        write_content(&mut archive, workbook, &version)?;
     }
     archive.finish()?;
     Ok(())
@@ -265,15 +274,58 @@ pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(),
 
 fn manifest() -> String {
     format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"><manifest:file-entry manifest:full-path="/" manifest:media-type="{MIME_TYPE}"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>"#
+        r#"<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="{ODF_VERSION}"><manifest:file-entry manifest:full-path="/" manifest:media-type="{MIME_TYPE}"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>"#
     )
 }
 
-fn write_content<W: Write>(destination: &mut W, workbook: &Workbook) -> Result<(), Error> {
+/// The version of the format that the manifest of the package declares, which `content.xml` has
+/// to state too; `LibreOffice` does not load a package whose `content.xml` states another one.
+/// It is [`ODF_VERSION`] when the package has no manifest or the manifest declares none.
+fn declared_version(package: &OpaquePackage) -> String {
+    let declared = package
+        .parts
+        .iter()
+        .find(|part| part.name == MANIFEST_PART)
+        .and_then(|part| manifest_version(&part.bytes));
+    declared.unwrap_or_else(|| ODF_VERSION.to_owned())
+}
+
+fn manifest_version(manifest: &[u8]) -> Option<String> {
+    let mut reader = Reader::from_reader(manifest);
+    let mut buffer = Vec::new();
+    loop {
+        buffer.clear();
+        match reader.read_event_into(&mut buffer).ok()? {
+            Event::Start(tag) | Event::Empty(tag) => {
+                let version = tag
+                    .attributes()
+                    .flatten()
+                    .find(|attribute| attribute.key.local_name().as_ref() == "version")?
+                    .normalized_value(XmlVersion::Implicit1_0)
+                    .ok()?
+                    .into_owned();
+                let numbered =
+                    |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+                return version
+                    .split_once('.')
+                    .is_some_and(|(major, minor)| numbered(major) && numbered(minor))
+                    .then_some(version);
+            }
+            Event::Eof => return None,
+            _ => {}
+        }
+    }
+}
+
+fn write_content<W: Write>(
+    destination: &mut W,
+    workbook: &Workbook,
+    version: &str,
+) -> Result<(), Error> {
     let translator = Translator::new(workbook);
     let line_styles = LineStyles::new(workbook);
     let mut out = format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?><office:document-content {NAMESPACES} office:version="1.3">"#
+        r#"<?xml version="1.0" encoding="UTF-8"?><office:document-content {NAMESPACES} office:version="{version}">"#
     );
     out.push_str("<office:automatic-styles>");
     let _ = write!(

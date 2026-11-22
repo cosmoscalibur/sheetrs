@@ -19,7 +19,7 @@ const KNOWN_FILE: &str = concat!(
 );
 
 #[test]
-fn convert_calculate_as_the_oracle_does() -> Result<(), Box<dyn StdError>> {
+fn convert_calculate() -> Result<(), Box<dyn StdError>> {
     // Two temperatures that the oracle calculates through other roundings: M4.
     let known_file = fs::read_to_string(KNOWN_FILE)?;
     let known: Vec<&str> = known_file.lines().collect();

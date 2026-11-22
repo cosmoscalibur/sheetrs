@@ -60,7 +60,7 @@ fn shown(cell: &Cell) -> String {
 
 proptest! {
     #[test]
-    fn columns_behave_like_an_ordered_map(
+    fn columns_behave_like_ordered_map(
         entries in prop::collection::vec((position(), cell()), 0..200),
         absent in prop::collection::vec(position(), 0..20),
     ) {
@@ -149,7 +149,7 @@ fn numbers_keep_every_bit() {
 }
 
 #[test]
-fn a_later_cell_replaces_the_earlier_one_at_the_same_address() {
+fn later_cell_replaces_earlier() {
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("S1");
     let pos = CellPos { row: 3, col: 2 };
@@ -165,7 +165,7 @@ fn a_later_cell_replaces_the_earlier_one_at_the_same_address() {
 }
 
 #[test]
-fn sheets_keep_their_order_names_and_visibility() {
+fn sheets_keep_order_names_visibility() {
     let mut workbook = Workbook::new();
     for (name, visibility) in [
         ("S1", Visibility::Visible),
@@ -192,7 +192,7 @@ fn sheets_keep_their_order_names_and_visibility() {
 }
 
 #[test]
-fn shared_formula_anchors_are_kept_per_sheet() {
+fn shared_anchors_kept_per_sheet() {
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("S1");
     builder.set_shared_anchor(2, CellPos { row: 4, col: 1 });
@@ -203,7 +203,7 @@ fn shared_formula_anchors_are_kept_per_sheet() {
 }
 
 #[test]
-fn absorbing_a_sheet_of_another_workbook_translates_its_texts_and_formulas() {
+fn absorbing_foreign_sheet_translates_texts() {
     let text = |value: &str, formula: Option<Formula>, stale: bool| Cell {
         value: Value::Text(value.into()),
         formula,
@@ -277,7 +277,7 @@ fn absorbing_a_sheet_of_another_workbook_translates_its_texts_and_formulas() {
 }
 
 #[test]
-fn rows_written_in_descending_order_keep_the_cost_of_a_sorted_insert() {
+fn descending_rows_cost_like_sorted_insert() {
     let rows = 300_000_u32;
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("S1");
@@ -304,7 +304,7 @@ fn rows_written_in_descending_order_keep_the_cost_of_a_sorted_insert() {
 
 proptest! {
     #[test]
-    fn absorbing_equals_storing_cell_by_cell(
+    fn absorbing_equals_cellwise_storing(
         base in prop::collection::vec((position(), cell()), 0..60),
         other in prop::collection::vec((position(), cell()), 0..60),
     ) {
@@ -435,7 +435,7 @@ fn grouped_sheet() -> Workbook {
 }
 
 #[test]
-fn a_shared_group_without_a_valid_anchor_loses_all_its_cells() {
+fn group_without_valid_anchor_loses_cells() {
     let workbook = grouped_sheet();
     let sheet = workbook.sheet("S1").expect("the sheet was added");
     let kept: Vec<CellPos> = sheet.cells().map(|(pos, _)| pos).collect();
@@ -446,7 +446,7 @@ fn a_shared_group_without_a_valid_anchor_loses_all_its_cells() {
 }
 
 #[test]
-fn plain_finish_keeps_the_cells_of_every_shared_group() {
+fn plain_finish_keeps_group_cells() {
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("S1");
     builder
@@ -458,7 +458,7 @@ fn plain_finish_keeps_the_cells_of_every_shared_group() {
 }
 
 #[test]
-fn group_validity_is_decided_over_the_blocks_that_were_absorbed() {
+fn group_validity_spans_absorbed_blocks() {
     let mut first = Workbook::new();
     let mut builder = first.sheet_builder("P");
     load(
@@ -517,7 +517,7 @@ fn dropped_group_leaves(steps: &[(Cell, Option<SharedMember>)]) -> Option<Cell> 
 }
 
 #[test]
-fn a_dropped_member_leaves_the_cell_it_shared_an_address_with() {
+fn dropped_member_leaves_sharing_cell() {
     let dropped_anchor = (shared(0, Some("1+1")), Some(member(0, Some(false))));
     let dropped_dependent = (shared(0, None), Some(member(0, None)));
     let constant_cell = (constant(4.0), None);
@@ -552,7 +552,7 @@ fn a_dropped_member_leaves_the_cell_it_shared_an_address_with() {
 }
 
 #[test]
-fn a_cell_that_changes_group_at_the_same_address_follows_the_last_group() {
+fn group_change_follows_last() {
     let invalid = (shared(0, Some("1+1")), Some(member(0, Some(false))));
     let valid = (shared(1, Some("5+5")), Some(member(1, Some(true))));
     let left = dropped_group_leaves(&[invalid, valid.clone()]);
@@ -560,7 +560,7 @@ fn a_cell_that_changes_group_at_the_same_address_follows_the_last_group() {
 }
 
 #[test]
-fn absorbing_a_cell_at_an_address_that_is_taken_is_reported() {
+fn absorbing_taken_address_reported() {
     let mut other = Workbook::new();
     let mut builder = other.sheet_builder("P");
     builder.set(at(2, 0), &number(1.0)).expect("within limits");
@@ -574,7 +574,7 @@ fn absorbing_a_cell_at_an_address_that_is_taken_is_reported() {
 }
 
 #[test]
-fn a_formula_is_not_replaced_by_a_cell_without_one_even_out_of_order() {
+fn formula_survives_formulaless_cell() {
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("S1");
     load(&mut builder, at(5, 0), &constant(1.0), None);
@@ -610,7 +610,7 @@ fn leaves_with_a_valid_group(steps: &[(Cell, Option<SharedMember>)]) -> Option<C
 }
 
 #[test]
-fn a_dropped_member_over_a_kept_one_leaves_the_kept_one() {
+fn dropped_member_over_kept_leaves_kept() {
     let kept_anchor = (shared(0, Some("1+1")), Some(member(0, Some(true))));
     let kept_dependent = (shared(0, None), Some(member(0, None)));
     let dropped_anchor = (shared(1, Some("5+5")), Some(member(1, Some(false))));
@@ -708,7 +708,7 @@ fn finish_loaded_sheet(blocks: &[&[(CellPos, Cell, Option<SharedMember>)]]) -> V
 }
 
 #[test]
-fn absorbed_blocks_decide_contested_addresses_as_one_sheet_does() {
+fn absorbed_blocks_decide_like_one_sheet() {
     let writes = contested_writes();
     let whole = finish_loaded_sheet(&[&writes]);
     let (head, tail) = writes.split_at(1);
@@ -727,7 +727,7 @@ fn pos(row: u32, col: u32) -> CellPos {
 }
 
 #[test]
-fn an_array_fill_keeps_formulas_and_replaces_constants_it_comes_after() {
+fn array_fill_keeps_formulas_replaces_constants() {
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("S1");
     builder
@@ -761,7 +761,7 @@ fn an_array_fill_keeps_formulas_and_replaces_constants_it_comes_after() {
 }
 
 #[test]
-fn an_array_fill_over_the_cap_is_refused_before_anything_is_written() {
+fn array_fill_over_cap_refused() {
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("S1");
     let refused = builder.fill_array(pos(0, 0), pos(1_048_575, 16_383), "1");

@@ -45,7 +45,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn decimals_are_cut_towards_zero() {
+    fn decimals_truncate() {
         assert_eq!(whole(2.9), Some(2));
         assert_eq!(whole(-2.9), Some(-2));
         assert_eq!(whole(-0.5), Some(0));
@@ -61,7 +61,7 @@ mod tests {
     }
 
     #[test]
-    fn whole_numbers_go_back_to_numbers() {
+    fn whole_numbers_round_trip() {
         assert!((float(-2_147_483_648) + 2_147_483_648.0).abs() < f64::EPSILON);
         assert!((float(12_480_480) - 12_480_480.0).abs() < f64::EPSILON);
     }

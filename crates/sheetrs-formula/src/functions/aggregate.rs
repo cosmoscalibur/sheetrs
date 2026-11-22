@@ -1,5 +1,6 @@
 //! The functions of the catalog that sum up a list in a way of their own.
 
+use crate::fmath;
 use sheetrs_core::{CellPos, ErrorKind, Value};
 
 use super::{Args, MANY, Operand, Rounding, Run, error, lookup, number, round_to};
@@ -52,10 +53,19 @@ fn subtotal_function(code: f64) -> Option<&'static str> {
 /// The cells of a reference that a call leaves out of what it adds up.
 #[derive(Clone, Copy)]
 struct Leave {
-    /// The cells in the rows that are hidden.
+    /// The cells in the rows that are hidden by hand.
     hidden_rows: bool,
+    /// The cells in the rows that a filter hides.
+    filtered_rows: bool,
     /// The cells whose formula calls `SUBTOTAL` or `AGGREGATE`.
     subtotals: bool,
+}
+
+impl Leave {
+    /// Whether the call leaves out rows of any kind.
+    fn rows(self) -> bool {
+        self.hidden_rows || self.filtered_rows
+    }
 }
 
 /// Whether `row` is in one of the `runs` of rows, which are in order.
@@ -68,8 +78,8 @@ fn in_runs(runs: &[(u32, u32)], row: u32) -> bool {
 /// values of its cells that remain, by rows when `by_rows` and as the cells are stored otherwise.
 fn leaving_out(site: &Site<'_>, operand: Operand, leave: Leave, by_rows: bool) -> Operand {
     let areas = match operand {
-        Operand::Area(area) if leave.hidden_rows || leave.subtotals => vec![area],
-        Operand::Areas(areas) if leave.hidden_rows || leave.subtotals => areas,
+        Operand::Area(area) if leave.rows() || leave.subtotals => vec![area],
+        Operand::Areas(areas) if leave.rows() || leave.subtotals => areas,
         other => return other,
     };
     let mut values = Vec::new();
@@ -78,8 +88,8 @@ fn leaving_out(site: &Site<'_>, operand: Operand, leave: Leave, by_rows: bool) -
             let Some(view) = site.workbook.sheets().nth(sheet) else {
                 continue;
             };
-            let hidden = if leave.hidden_rows {
-                site.hidden_row_runs(sheet)
+            let hidden = if leave.rows() {
+                site.hidden_row_runs(sheet, area.rows, leave.hidden_rows, leave.filtered_rows)
             } else {
                 Vec::new()
             };
@@ -128,6 +138,7 @@ fn subtotal(args: &mut Args<'_, '_>) -> Operand {
     };
     let leave = Leave {
         hidden_rows: (101.0..112.0).contains(&code.trunc()),
+        filtered_rows: true,
         subtotals: true,
     };
     let mut nodes: Vec<Node> = Vec::new();
@@ -178,7 +189,7 @@ fn series_sum(args: &mut Args<'_, '_>) -> Operand {
             Value::Empty | Value::EmptyResult | Value::Text(_) => 0.0,
         };
         let exponent = first + step * super::stats::count_float(index);
-        total += coefficient * x.powf(exponent);
+        total += coefficient * fmath::powf(x, exponent);
     }
     super::finite(total)
 }
@@ -208,7 +219,7 @@ fn round_significant(args: &mut Args<'_, '_>) -> Operand {
     if value == 0.0 {
         return number(0.0);
     }
-    let places = digits - 1.0 - value.abs().log10().floor();
+    let places = digits - 1.0 - fmath::log10(value.abs()).floor();
     number(round_to(value, places, Rounding::Nearest))
 }
 
@@ -291,6 +302,7 @@ fn aggregate(args: &mut Args<'_, '_>) -> Operand {
     let ignore_errors = matches!(option, 2.0..=3.0 | 6.0..=7.0);
     let leave = Leave {
         hidden_rows: matches!(option, 1.0 | 3.0 | 5.0 | 7.0),
+        filtered_rows: matches!(option, 1.0 | 3.0 | 5.0 | 7.0),
         subtotals: option < 4.0,
     };
     if positional && args.len() < 4 {

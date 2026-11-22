@@ -7,6 +7,7 @@ use std::fs;
 
 use sheetrs_core::{CellPos, DateSystem, Value, Workbook};
 use sheetrs_formula::{Context, Dialect, Site, evaluate, parse};
+use sheetrs_testkit::tolerance;
 
 /// The moment of the calculations of the tests, as a serial date.
 pub const NOW: f64 = 46_000.5;
@@ -23,14 +24,16 @@ pub fn workbook(
 }
 
 /// What the oracle reports for a boolean is a number, so a boolean matches `n:0` and `n:1`. A number
-/// is the observed one or its neighbour among the doubles, the tolerance of the project.
-pub fn same(value: &Value, observed: &str) -> bool {
+/// is the observed one to the bit, or as near as the tolerance approved for the functions of
+/// `input` (`sheetrs_testkit::tolerance`). The units of the last place of a number that is not the
+/// observed one are returned in `distance`.
+pub fn same_at(value: &Value, observed: &str, input: &str, distance: &mut Option<u64>) -> bool {
     let number = |text: &str| text.parse::<f64>().ok();
     match (value, observed.split_once(':')) {
         (Value::Number(n), Some(("n", text))) => number(text).is_some_and(|o| {
-            n.is_sign_negative() == o.is_sign_negative()
-                && (n.to_bits().abs_diff(o.to_bits()) <= 1
-                    || n.partial_cmp(&o).is_some_and(std::cmp::Ordering::is_eq))
+            let ulps = tolerance::ulps(*n, o);
+            *distance = ulps;
+            ulps.is_some_and(|u| u <= tolerance::allowed(input))
         }),
         (Value::Bool(flag), Some(("n", text))) => number(text) == Some(f64::from(u8::from(*flag))),
         (Value::Text(t), Some(("s", text))) => **t == text.replace("\\n", "\n"),
@@ -115,10 +118,23 @@ pub fn differences_in(
             _ if ods_differs.contains(&input) => {}
             _ => differences.push(format!("{input:?} in ODS as {ods:?} differs")),
         }
-        if !same(&value, observed) {
+        let mut distance = None;
+        if !same_at(&value, observed, input, &mut distance) {
             differences.push(format!(
-                "{input:?}: oracle {observed}, calculated {value:?}"
+                "{input:?}: oracle {observed}, calculated {value:?}, {} units of the last place, allowed {}",
+                distance.map_or_else(|| "incomparable".to_owned(), |ulps| ulps.to_string()),
+                tolerance::allowed(input),
             ));
+        }
+        for row in tolerance::rows_of_case(input) {
+            if distance.unwrap_or(0) != row.ulps {
+                differences.push(format!(
+                    "{input:?}: the row of {} in numeric_tolerances.tsv says {} units of the last place and the case has {}",
+                    row.function,
+                    row.ulps,
+                    distance.unwrap_or(0),
+                ));
+            }
         }
     }
     if not_read != unread {

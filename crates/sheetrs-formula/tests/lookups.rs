@@ -22,7 +22,7 @@ const KNOWN_FILE: &str = concat!(
 const UNREAD: &[&str] = &["LOOKUP(2,{})", "COLUMNS(LOOKUP(2,{}))"];
 
 #[test]
-fn lookups_calculate_as_the_oracle_does() -> Result<(), Box<dyn StdError>> {
+fn lookups_calculate() -> Result<(), Box<dyn StdError>> {
     // The inputs where the oracle answers `Err:504` to an error written as the value to look up,
     // where its binary search of a list out of order stops elsewhere, and where it takes an empty
     // text as smaller than any: M4.

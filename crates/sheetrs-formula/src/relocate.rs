@@ -252,8 +252,7 @@ mod tests {
     }
 
     #[test]
-    fn references_to_cells_of_the_rectangle_follow_and_keep_their_marks() -> Result<(), crate::Error>
-    {
+    fn rectangle_references_follow_marks() -> Result<(), crate::Error> {
         assert_eq!(
             after("A1+$B$2+C4+SUM(A1:B2)", 0, 0, SAME_SHEET)?,
             "A6+$B$7+C4+SUM(A6:B7)"
@@ -262,7 +261,7 @@ mod tests {
     }
 
     #[test]
-    fn a_range_that_is_not_all_in_the_rectangle_stays() -> Result<(), crate::Error> {
+    fn partial_range_stays() -> Result<(), crate::Error> {
         assert_eq!(
             after("SUM(A1:A9)+SUM(B3:B4)+A:A+1:1", 0, 0, SAME_SHEET)?,
             "SUM(A1:A9)+SUM(B3:B4)+A:A+1:1"
@@ -271,7 +270,7 @@ mod tests {
     }
 
     #[test]
-    fn whole_lines_follow_when_the_rectangle_is_whole_lines() -> Result<(), crate::Error> {
+    fn whole_lines_follow_whole_line_rectangle() -> Result<(), crate::Error> {
         let columns = Relocation {
             from_sheet: 0,
             rows: (0, sheetrs_core::MAX_ROWS - 1),
@@ -288,7 +287,7 @@ mod tests {
     }
 
     #[test]
-    fn a_range_of_sheets_and_other_sheets_stay() -> Result<(), crate::Error> {
+    fn sheet_range_other_sheets_stay() -> Result<(), crate::Error> {
         assert_eq!(
             after("SUM(S1:S2!A1)+S2!A1", 0, 0, SAME_SHEET)?,
             "SUM('S1:S2'!A1)+'S2'!A1"
@@ -297,15 +296,14 @@ mod tests {
     }
 
     #[test]
-    fn a_reference_that_follows_to_another_sheet_names_it() -> Result<(), crate::Error> {
+    fn followed_reference_names_other_sheet() -> Result<(), crate::Error> {
         assert_eq!(after("A1+S1!B2", 1, 1, OTHER_SHEET)?, "A1+'S2'!C6");
         assert_eq!(after("A1+S1!B2", 0, 0, OTHER_SHEET)?, "'S2'!B5+'S2'!C6");
         Ok(())
     }
 
     #[test]
-    fn a_formula_that_moves_to_another_sheet_keeps_reading_what_it_read() -> Result<(), crate::Error>
-    {
+    fn moved_formula_keeps_reads() -> Result<(), crate::Error> {
         // E1 is outside the rectangle: it was in the sheet of the formula and still is read there.
         assert_eq!(
             after("E1+A1+S2!A1", 0, 1, OTHER_SHEET)?,

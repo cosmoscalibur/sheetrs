@@ -6,6 +6,7 @@ use std::fs;
 
 use sheetrs_calc::{Clock, Options, recalculate};
 use sheetrs_core::{CellPos, DateSystem, Value, ValueRef};
+use sheetrs_testkit::tolerance;
 
 const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../sheetrs-testkit/data");
 
@@ -20,12 +21,12 @@ const TABLES: &[(&str, &str)] = &[
     ("format_inputs.txt", "format_observations.tsv"),
 ];
 
-/// Whether a value is what a line of a table of the oracle says; a boolean is a number there.
-fn is(value: &Value, observed: &str) -> bool {
+/// Whether a value is what a line of a table of the oracle says for `input`, to the bit or within
+/// the tolerance approved for its functions; a boolean is a number there.
+fn is(value: &Value, observed: &str, input: &str) -> bool {
     match (value, observed.split_once(':')) {
         (Value::Number(n), Some(("n", text))) => text.parse::<f64>().is_ok_and(|o| {
-            n.partial_cmp(&o).is_some_and(std::cmp::Ordering::is_eq)
-                && n.is_sign_negative() == o.is_sign_negative()
+            tolerance::ulps(*n, o).is_some_and(|ulps| ulps <= tolerance::allowed(input))
         }),
         (Value::Bool(flag), Some(("n", text))) => {
             text.parse::<f64>().ok() == Some(f64::from(u8::from(*flag)))
@@ -39,8 +40,7 @@ fn is(value: &Value, observed: &str) -> bool {
 }
 
 #[test]
-fn the_formulas_of_the_tables_are_calculated_in_the_order_they_read_each_other()
--> Result<(), Box<dyn StdError>> {
+fn tables_calculate_reading_order() -> Result<(), Box<dyn StdError>> {
     let mut checked = 0;
     for (inputs, table) in TABLES {
         let inputs = fs::read_to_string(format!("{DATA}/{inputs}"))?;
@@ -83,7 +83,7 @@ fn the_formulas_of_the_tables_are_calculated_in_the_order_they_read_each_other()
                 ValueRef::Error(kind) => Value::Error(kind),
             };
             checked += 1;
-            if !is(&value, observed) {
+            if !is(&value, observed, input) {
                 differences.push(format!(
                     "{input:?}: oracle {observed}, calculated {value:?}"
                 ));

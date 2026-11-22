@@ -1,5 +1,6 @@
 //! The functions of the catalog that work on rectangles of numbers and give a rectangle.
 
+use crate::fmath;
 use sheetrs_core::{ErrorKind, Value};
 
 use super::stats::{Mode, count_float, gather};
@@ -607,7 +608,7 @@ fn fit(args: &mut Args<'_, '_>, exponential: bool, constant_at: usize) -> Result
         if data.y.iter().any(|&v| v <= 0.0) {
             return Err(invalid());
         }
-        data.y = data.y.iter().map(|v| v.ln()).collect();
+        data.y = data.y.iter().map(|v| fmath::ln(*v)).collect();
     }
     if data.y.len() < 2 {
         return Err(too_few());
@@ -703,7 +704,7 @@ fn estimate(solution: &Solution, point: &[f64], exponential: bool) -> f64 {
             .iter()
             .zip(point)
             .fold(solution.intercept, |sum, (b, v)| sum + b * v);
-        line.exp()
+        fmath::exp(line)
     } else {
         fitted(solution, point)
     }
@@ -749,7 +750,7 @@ fn layout(fit: &Fit, statistics: bool, exponential: bool) -> Operand {
         .map(|(i, &b)| {
             let unfitted = !fit.constant && i == k;
             Value::Number(if exponential {
-                if unfitted { 1.0 } else { b.exp() }
+                if unfitted { 1.0 } else { fmath::exp(b) }
             } else {
                 b
             })

@@ -4,8 +4,8 @@ use std::collections::{HashMap, HashSet};
 use std::io::BufRead;
 
 use sheetrs_core::{
-    CellPos, DateSystem, FormulaRef, LineAttrs, MAX_COLS, MAX_ROWS, NamedExpression, SheetBuilder,
-    Size, ValueRef, Visibility, Workbook,
+    CellPos, DateSystem, FormulaRef, LineAttrs, LineVisibility, MAX_COLS, MAX_ROWS,
+    NamedExpression, SheetBuilder, Size, ValueRef, Visibility, Workbook,
 };
 use sheetrs_io::{DateRules, integer_prefix, iso_day};
 
@@ -84,13 +84,23 @@ impl Extent {
     }
 }
 
+/// What the `table:visibility` of a row or a column makes of it; a column that a filter hides is
+/// hidden, since only a row is filtered.
+fn line_visibility(visibility: Option<&str>, row: bool) -> LineVisibility {
+    match visibility {
+        Some("filter") if row => LineVisibility::Filtered,
+        Some("collapse" | "filter") => LineVisibility::Hidden,
+        _ => LineVisibility::Shown,
+    }
+}
+
 /// The attributes of a row or column from its `table:visibility` and the style it names.
-fn line_attrs(visibility: Option<&str>, extent: Option<&Extent>) -> LineAttrs {
+fn line_attrs(visibility: LineVisibility, extent: Option<&Extent>) -> LineAttrs {
     let size = extent
         .filter(|extent| !extent.optimal)
         .and_then(|extent| extent.points);
     LineAttrs {
-        hidden: matches!(visibility, Some("collapse" | "filter")),
+        visibility,
         size: size.map(Size::Points),
         custom: size.is_some(),
         extra: String::new(),
@@ -396,7 +406,7 @@ fn record_rows(
     attrs: &Attrs,
 ) {
     let found = line_attrs(
-        attrs.visibility.as_deref(),
+        line_visibility(attrs.visibility.as_deref(), true),
         attrs
             .style_name
             .as_ref()
@@ -419,7 +429,7 @@ fn record_columns(
 ) -> u64 {
     let repeat = repeated(attrs.columns_repeated.as_deref());
     let found = line_attrs(
-        attrs.visibility.as_deref(),
+        line_visibility(attrs.visibility.as_deref(), false),
         attrs
             .style_name
             .as_ref()
@@ -580,8 +590,21 @@ fn repeated(attribute: Option<&str>) -> u64 {
 }
 
 fn cell_data(attrs: &Attrs, paragraphs: &[String], document: &Document) -> CellData {
-    let (scalar, cached) = scalar(attrs, paragraphs, document.system);
-    let formula = attrs.formula.clone();
+    // A formula that is only the prefix of a grammar leaves the cell empty, whatever it caches.
+    let prefix_only = attrs
+        .grammar
+        .as_ref()
+        .zip(attrs.formula.as_deref())
+        .is_some_and(|((prefix, _), text)| text.strip_prefix(prefix.as_str()) == Some(":"));
+    let (scalar, cached) = if prefix_only {
+        (Scalar::Empty, false)
+    } else {
+        scalar(attrs, paragraphs, document.system)
+    };
+    // A number is kept only when the cell names a style of its own, whether that style exists or
+    // not; one without it is calculated again.
+    let cached = cached && (attrs.style_name.is_some() || !matches!(scalar, Scalar::Number(_)));
+    let formula = attrs.formula.clone().filter(|_| !prefix_only);
     let matrix = match (&formula, &attrs.matrix_columns, &attrs.matrix_rows) {
         (Some(_), None, None) | (None, ..) => Matrix::Absent,
         (Some(_), columns, rows) => {
@@ -603,10 +626,20 @@ fn cell_data(attrs: &Attrs, paragraphs: &[String], document: &Document) -> CellD
         } else {
             repeated(attrs.columns_repeated.as_deref())
         },
-        // Only a text or a number cached with its cell is kept; every other result is recalculated.
-        stale: formula
-            .as_deref()
-            .is_some_and(|text| !cached || sheetrs_io::calls_any(text, &RECALCULATED_FUNCTIONS)),
+        // Only a text or a number cached with its cell is kept, and only when the formula
+        // compiles; every other result is recalculated.
+        stale: formula.as_deref().is_some_and(|text| {
+            !cached
+                || sheetrs_io::calls_any(text, &RECALCULATED_FUNCTIONS)
+                || !sheetrs_formula::keeps_cached_result(
+                    text,
+                    attrs
+                        .grammar
+                        .as_ref()
+                        .map(|(prefix, grammar)| (prefix.as_str(), *grammar))
+                        .as_slice(),
+                )
+        }),
         scalar,
         formula,
         matrix,

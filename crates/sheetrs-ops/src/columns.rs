@@ -1,6 +1,6 @@
 //! Hiding and showing columns, in the attributes of the columns of the sheet.
 
-use sheetrs_core::{LineAttrs, MAX_COLS, Workbook};
+use sheetrs_core::{LineAttrs, LineVisibility, MAX_COLS, Workbook};
 
 use crate::Error;
 
@@ -97,7 +97,11 @@ pub(crate) fn hidden_pieces(
         pieces.push((next, last, LineAttrs::default()));
     }
     for (_, _, attrs) in &mut pieces {
-        attrs.hidden = hidden;
+        attrs.visibility = if hidden {
+            attrs.visibility.hidden_by_hand()
+        } else {
+            LineVisibility::Shown
+        };
     }
     pieces
 }

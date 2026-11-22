@@ -1,5 +1,7 @@
 //! Special functions that the distributions of probability rest on.
 
+use crate::fmath;
+
 /// The logarithm of the gamma function of a positive number, by the approximation of Lanczos.
 pub(super) fn ln_gamma(x: f64) -> f64 {
     const COEFFICIENTS: [f64; 9] = [
@@ -14,8 +16,8 @@ pub(super) fn ln_gamma(x: f64) -> f64 {
         1.505_632_735_149_311_6e-7,
     ];
     if x < 0.5 {
-        let sine = (std::f64::consts::PI * x).sin();
-        return (std::f64::consts::PI / sine.abs()).ln() - ln_gamma(1.0 - x);
+        let sine = fmath::sin(std::f64::consts::PI * x);
+        return fmath::ln(std::f64::consts::PI / sine.abs()) - ln_gamma(1.0 - x);
     }
     let shifted = x - 1.0;
     let mut sum = COEFFICIENTS[0];
@@ -23,7 +25,8 @@ pub(super) fn ln_gamma(x: f64) -> f64 {
         sum += coefficient / (shifted + f64::from(u32::try_from(index).unwrap_or(0)));
     }
     let t = shifted + 7.5;
-    0.5 * (2.0 * std::f64::consts::PI).ln() + (shifted + 0.5) * t.ln() - t + sum.ln()
+    0.5 * fmath::ln(2.0 * std::f64::consts::PI) + (shifted + 0.5) * fmath::ln(t) - t
+        + fmath::ln(sum)
 }
 
 /// The gamma function; the factorials are exact.
@@ -33,9 +36,9 @@ pub(super) fn gamma(x: f64) -> f64 {
             .fold(1.0, |product, factor| product * f64::from(factor));
     }
     if x < 0.5 {
-        return std::f64::consts::PI / ((std::f64::consts::PI * x).sin() * gamma(1.0 - x));
+        return std::f64::consts::PI / (fmath::sin(std::f64::consts::PI * x) * gamma(1.0 - x));
     }
-    ln_gamma(x).exp()
+    fmath::exp(ln_gamma(x))
 }
 
 /// The regularized lower incomplete gamma function, from its series or its continued fraction.
@@ -53,7 +56,7 @@ pub(super) fn gamma_p(a: f64, x: f64) -> f64 {
                 break;
             }
         }
-        sum * (-x + a * x.ln() - ln_gamma(a)).exp()
+        sum * fmath::exp(-x + a * fmath::ln(x) - ln_gamma(a))
     } else {
         1.0 - gamma_q_fraction(a, x)
     }
@@ -95,7 +98,7 @@ fn gamma_q_fraction(a: f64, x: f64) -> f64 {
             break;
         }
     }
-    (-x + a * x.ln() - ln_gamma(a)).exp() * product
+    fmath::exp(-x + a * fmath::ln(x) - ln_gamma(a)) * product
 }
 
 /// The regularized incomplete beta function.
@@ -106,8 +109,9 @@ pub(super) fn beta_inc(x: f64, a: f64, b: f64) -> f64 {
     if x >= 1.0 {
         return 1.0;
     }
-    let front =
-        (ln_gamma(a + b) - ln_gamma(a) - ln_gamma(b) + a * x.ln() + b * (1.0 - x).ln()).exp();
+    let front = fmath::exp(
+        ln_gamma(a + b) - ln_gamma(a) - ln_gamma(b) + a * fmath::ln(x) + b * fmath::ln(1.0 - x),
+    );
     if x < (a + 1.0) / (a + b + 2.0) {
         front * beta_fraction(x, a, b) / a
     } else {

@@ -322,7 +322,7 @@ fn read(sheet: &str, range: &str) -> Read {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn deleting_rows_moves_cells_and_rewrites_formulas() -> TestResult {
+fn deleting_rows_moves_rewrites() -> TestResult {
     let case = Case {
         name: "delete_rows".to_owned(),
         sheets: vec![
@@ -365,7 +365,7 @@ fn deleting_rows_moves_cells_and_rewrites_formulas() -> TestResult {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn deleting_columns_moves_cells_and_rewrites_formulas() -> TestResult {
+fn deleting_columns_moves_rewrites() -> TestResult {
     let case = Case {
         name: "delete_columns".to_owned(),
         sheets: vec![
@@ -405,7 +405,7 @@ fn deleting_columns_moves_cells_and_rewrites_formulas() -> TestResult {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn turning_formulas_into_values_keeps_the_results_and_the_rest() -> TestResult {
+fn turning_formulas_into_values() -> TestResult {
     let case = Case {
         name: "to_values".to_owned(),
         sheets: vec![sheet(
@@ -444,7 +444,7 @@ fn hidden_in_model(workbook: &Workbook, sheet: &str) -> Vec<u32> {
     };
     let mut rows = Vec::new();
     for (first, last, attrs) in view.row_attrs() {
-        if attrs.hidden {
+        if attrs.visibility.is_hidden() {
             rows.extend(first..=last);
         }
     }
@@ -453,7 +453,7 @@ fn hidden_in_model(workbook: &Workbook, sheet: &str) -> Vec<u32> {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn hidden_rows_stay_hidden_and_move_with_the_rows() -> TestResult {
+fn hidden_rows_stay_hidden_follow_rows() -> TestResult {
     let cells: Vec<(String, CellInput)> = (1..=6)
         .map(|row| (format!("A{row}"), CellInput::Number(f64::from(row))))
         .collect();
@@ -508,7 +508,7 @@ fn hidden_rows_stay_hidden_and_move_with_the_rows() -> TestResult {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn clearing_a_range_empties_its_cells_and_the_formulas_that_read_them_follow() -> TestResult {
+fn clearing_range_empties_cells() -> TestResult {
     let case = Case {
         name: "clear".to_owned(),
         sheets: vec![sheet(
@@ -549,8 +549,7 @@ fn clearing_a_range_empties_its_cells_and_the_formulas_that_read_them_follow() -
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn deleting_a_name_leaves_the_formulas_that_used_it_with_the_error_of_a_name_not_defined()
--> TestResult {
+fn deleting_name_errors_users() -> TestResult {
     let sheets = || {
         vec![sheet(
             "S1",
@@ -735,8 +734,7 @@ const ROWS_VALUES: &[(&str, &str, f64)] = &[
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn adding_rows_moves_the_cells_and_rewrites_the_formulas_the_names_and_the_other_sheets()
--> TestResult {
+fn adding_rows_rewrites_formulas_names() -> TestResult {
     for (span, first, count) in [("3", 2, 1), ("3:4", 2, 2), ("1", 0, 1), ("6", 5, 1)] {
         let case = rows_case(vec![
             Op::AddName {
@@ -767,8 +765,7 @@ fn adding_rows_moves_the_cells_and_rewrites_the_formulas_the_names_and_the_other
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn adding_columns_moves_the_cells_and_rewrites_the_formulas_the_names_and_the_other_sheets()
--> TestResult {
+fn adding_columns_rewrites_formulas_names() -> TestResult {
     let case = |span: &str| Case {
         name: "add_columns".to_owned(),
         sheets: vec![
@@ -847,7 +844,7 @@ fn adding_columns_moves_the_cells_and_rewrites_the_formulas_the_names_and_the_ot
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn a_new_row_is_hidden_as_the_row_it_displaces_is() -> TestResult {
+fn new_row_takes_displaced_visibility() -> TestResult {
     let cells: Vec<(String, CellInput)> = (1..=6)
         .map(|row| (format!("A{row}"), CellInput::Number(f64::from(row))))
         .collect();
@@ -896,7 +893,7 @@ fn a_new_row_is_hidden_as_the_row_it_displaces_is() -> TestResult {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn a_range_of_sheets_grows_when_rows_are_added_to_a_sheet_inside_it() -> TestResult {
+fn sheet_range_grows_inner_rows() -> TestResult {
     let numbers = |name: &str| {
         let cells: Vec<(String, CellInput)> = (1..=5)
             .map(|row| (format!("A{row}"), CellInput::Number(f64::from(row))))
@@ -954,7 +951,7 @@ fn a_range_of_sheets_grows_when_rows_are_added_to_a_sheet_inside_it() -> TestRes
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn adding_a_name_gives_a_value_to_the_formulas_that_used_it_before() -> TestResult {
+fn adding_name_values_users() -> TestResult {
     for scope in [None, Some("S1")] {
         let case = Case {
             name: "add_name".to_owned(),
@@ -1071,7 +1068,7 @@ fn calculated_all(workbook: &mut Workbook) {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn replacing_in_formulas_rewrites_their_text_and_turns_text_into_numbers() -> TestResult {
+fn replacing_formulas_rewrites_text() -> TestResult {
     let found = differences_with(
         replace_case(false),
         |_| {},
@@ -1085,7 +1082,7 @@ fn replacing_in_formulas_rewrites_their_text_and_turns_text_into_numbers() -> Te
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn replacing_in_values_turns_the_formulas_that_match_into_constants() -> TestResult {
+fn replacing_values_makes_constants() -> TestResult {
     let found = differences_with(
         replace_case(true),
         calculated_all,
@@ -1149,7 +1146,7 @@ fn showing_rows_undoes_hiding_them() -> TestResult {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn hiding_a_sheet_keeps_the_last_shown_one_and_showing_undoes_it() -> TestResult {
+fn hiding_sheet_keeps_last_shown() -> TestResult {
     let sheets = || vec![sheet("S1", &[]), sheet("S2", &[])];
     let hide = |name: &str| Op::HideSheet {
         sheet: name.to_owned(),
@@ -1204,7 +1201,7 @@ fn hiding_a_sheet_keeps_the_last_shown_one_and_showing_undoes_it() -> TestResult
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn sheets_are_added_and_moved_to_the_positions_the_oracle_gives() -> TestResult {
+fn sheets_added_moved_positions() -> TestResult {
     let case = Case {
         name: "sheet_order".to_owned(),
         sheets: vec![sheet("A", &[]), sheet("B", &[]), sheet("C", &[])],
@@ -1367,7 +1364,7 @@ fn copy_sheets() -> Vec<SheetSpec> {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn a_sheet_is_copied_with_its_cells_formulas_names_and_hidden_rows() -> TestResult {
+fn sheet_copy_keeps_cells_names_hidden_rows() -> TestResult {
     for position in [0_u32, 1, 2, 4, 99] {
         let case = Case {
             name: "duplicate_sheet".to_owned(),
@@ -1446,7 +1443,7 @@ fn a_sheet_is_copied_with_its_cells_formulas_names_and_hidden_rows() -> TestResu
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn a_copy_keeps_the_hidden_rows_and_is_shown_whatever_its_sheet_is() -> TestResult {
+fn copy_keeps_hidden_rows_shown() -> TestResult {
     let operations = || {
         [
             Operation::HideRows {
@@ -1528,7 +1525,7 @@ fn a_copy_keeps_the_hidden_rows_and_is_shown_whatever_its_sheet_is() -> TestResu
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn a_copy_without_a_name_is_numbered_as_the_oracle_numbers_it() -> TestResult {
+fn unnamed_copy_takes_first_free_number() -> TestResult {
     let sources = ["S1", "S1", "S1", "My Sheet", "S1_2"];
     let case = Case {
         name: "duplicate_sheet_numbering".to_owned(),
@@ -1571,7 +1568,7 @@ fn a_copy_without_a_name_is_numbered_as_the_oracle_numbers_it() -> TestResult {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn a_copy_that_the_oracle_refuses_is_refused_with_the_error_of_its_cause() -> TestResult {
+fn refused_copy_gives_cause_error() -> TestResult {
     for (source, name, expected) in [
         ("S1", "S2", "exists"),
         ("S1", "s2", "exists"),
@@ -1645,7 +1642,7 @@ fn hidden_columns_in_model(workbook: &Workbook, sheet: &str) -> Vec<u32> {
         .sheet(sheet)
         .map(|view| {
             view.column_attrs()
-                .filter(|(_, _, attrs)| attrs.hidden)
+                .filter(|(_, _, attrs)| attrs.visibility.is_hidden())
                 .flat_map(|(first, last, _)| first..=last)
                 .collect()
         })
@@ -1726,7 +1723,7 @@ fn both_sides(step: &Step) -> Result<(Op, Operation), Box<dyn std::error::Error>
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn hidden_and_shown_columns_are_those_of_the_oracle_and_move_with_the_columns() -> TestResult {
+fn hidden_columns_follow_columns() -> TestResult {
     use Step::{Add, Delete, Hide, Show};
     let scenarios: Vec<Vec<Step>> = vec![
         vec![Hide("B:C"), Show("C")],
@@ -1800,7 +1797,7 @@ fn hidden_and_shown_columns_are_those_of_the_oracle_and_move_with_the_columns() 
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn hidden_columns_change_no_result_of_the_formulas_that_skip_hidden_rows() -> TestResult {
+fn hidden_columns_leave_results_unchanged() -> TestResult {
     let case = Case {
         name: "hidden_columns_subtotal".to_owned(),
         sheets: vec![sheet(
@@ -1864,8 +1861,7 @@ fn hidden_columns_change_no_result_of_the_formulas_that_skip_hidden_rows() -> Te
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn hiding_a_column_dirties_no_formula_and_a_hard_calculation_reads_its_width_as_zero() -> TestResult
-{
+fn hiding_column_dirties_no_formula() -> TestResult {
     let case = |name: &str, ops: Vec<Op>| Case {
         name: name.to_owned(),
         sheets: vec![sheet(
@@ -2283,7 +2279,7 @@ fn block_cells() -> Vec<(&'static str, CellInput)> {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn a_copy_pastes_its_formulas_as_they_read_from_the_new_place_as_the_oracle_does() -> TestResult {
+fn copy_formulas_read_new_place() -> TestResult {
     let cells = block_cells();
     let reads = [("S1", "A1:E9"), ("S2", "A1:E9")];
     let mut same_sheet = Scenario::new(
@@ -2325,7 +2321,7 @@ fn a_copy_pastes_its_formulas_as_they_read_from_the_new_place_as_the_oracle_does
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn a_cut_empties_the_cells_and_the_formulas_that_read_them_follow_at_the_paste() -> TestResult {
+fn cut_empties_cells_readers_follow_paste() -> TestResult {
     let cells = block_cells();
     let reads = [("S1", "A1:E14"), ("S2", "A1:E9")];
     let mut moved = Scenario::new(
@@ -2410,7 +2406,7 @@ fn a_cut_empties_the_cells_and_the_formulas_that_read_them_follow_at_the_paste()
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn a_paste_replaces_what_it_covers_and_the_styles_and_cuts_move_the_styles() -> TestResult {
+fn paste_replaces_cells_moves_styles() -> TestResult {
     let cells = [
         ("A3", number(5.0)),
         ("A6", number(7.0)),
@@ -2448,8 +2444,7 @@ fn a_paste_replaces_what_it_covers_and_the_styles_and_cuts_move_the_styles() -> 
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn whole_rows_and_columns_are_pasted_from_their_first_cell_and_a_paste_that_does_not_fit_is_refused()
--> TestResult {
+fn whole_rows_columns_paste_first_cell() -> TestResult {
     let column_cells = [
         ("A1", number(1.0)),
         ("A2", number(2.0)),
@@ -2522,7 +2517,7 @@ fn whole_rows_and_columns_are_pasted_from_their_first_cell_and_a_paste_that_does
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn hidden_rows_are_not_changed_by_a_paste_and_a_paste_beyond_the_sheet_is_refused() -> TestResult {
+fn paste_leaves_hidden_rows_unchanged() -> TestResult {
     // A row that is hidden is copied and cut like any other, and no row of the destination is
     // hidden or shown by it.
     let hide = |sheet: &str, row: u32| Clip {
@@ -2570,7 +2565,7 @@ fn hidden_rows_are_not_changed_by_a_paste_and_a_paste_beyond_the_sheet_is_refuse
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn ranges_of_sheets_and_array_formulas_are_copied_and_cut_as_the_oracle_does() -> TestResult {
+fn sheet_ranges_arrays_copy_cut() -> TestResult {
     let sheets_cells = [
         ("A1", formula("=SUM($S1.A2:$S3.A2)")),
         ("B1", formula("=$S2.A1+$S3.A1")),
@@ -2847,7 +2842,7 @@ fn pair_books(
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn a_copy_or_a_cut_pastes_into_another_document_as_the_oracle_does() -> TestResult {
+fn copy_or_cut_into_another_document() -> TestResult {
     let total = ("Total", "$S1.$A$2");
     let steps = |first: Clip, second: Clip| -> Vec<(u32, Clip)> { vec![(0, first), (1, second)] };
     let (source, other) = pair_books(&[total], &[total]);
@@ -2919,8 +2914,7 @@ fn a_copy_or_a_cut_pastes_into_another_document_as_the_oracle_does() -> TestResu
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn a_formula_that_names_a_sheet_of_the_block_names_the_sheet_it_is_pasted_in_as_the_oracle_does()
--> TestResult {
+fn block_sheet_name_becomes_paste_sheet() -> TestResult {
     let cells = [
         ("A1", number(1.0)),
         ("A2", formula("=$S1.$A$1")),
@@ -2969,7 +2963,7 @@ fn formula_in(observed: &Observed, address: &str) -> Option<String> {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn what_the_oracle_writes_that_the_model_has_no_form_for_is_refused_by_the_model() -> TestResult {
+fn unmodelled_forms_refused() -> TestResult {
     let total = ("Total", "$S1.$A$1");
     let reads = [("S1", "A1:E14")];
     let book = |cells: &[(&str, CellInput)], names: &[(&'static str, &'static str)]| {
@@ -3042,8 +3036,7 @@ fn what_the_oracle_writes_that_the_model_has_no_form_for_is_refused_by_the_model
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn the_oracle_carries_the_styles_to_the_other_document_that_the_model_leaves_behind() -> TestResult
-{
+fn styles_carried_other_document() -> TestResult {
     let source = Book::new(
         vec![sheet("S1", &[("A1", number(1.0)), ("B1", number(2.0))])],
         &[],
@@ -3119,8 +3112,7 @@ fn rename_name_operation(name: &str, sheet: Option<&str>, new_name: &str) -> Ope
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn renaming_a_sheet_rewrites_the_formulas_and_names_that_read_it_as_the_oracle_does() -> TestResult
-{
+fn renaming_sheet_rewrites_references() -> TestResult {
     let sheets = || {
         vec![
             sheet(
@@ -3296,7 +3288,7 @@ fn stale_book(
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn renaming_a_sheet_calculates_no_formula_again() -> TestResult {
+fn renaming_sheet_recalculates_nothing() -> TestResult {
     let sheets = vec![
         sheet("S1", &[("A1", CellInput::Number(1.0))]),
         sheet(
@@ -3338,7 +3330,7 @@ fn renaming_a_sheet_calculates_no_formula_again() -> TestResult {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn a_sheet_that_cannot_be_renamed_stays_as_it_is_in_the_oracle_and_is_refused_here() -> TestResult {
+fn unrenamable_sheet_refused() -> TestResult {
     let sheets = || vec![sheet("S1", &[]), sheet("S2", &[]), sheet("S3", &[])];
     let attempts = [
         "", "s2", "a/b", "a[b", "a]b", "a:b", "a?b", "a*b", "a\\b", "'q", "q'",
@@ -3482,8 +3474,7 @@ fn name_book() -> Result<Workbook, Box<dyn std::error::Error>> {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn renaming_a_name_leaves_the_formulas_as_text_and_calculates_again_those_that_read_a_name()
--> TestResult {
+fn renaming_name_keeps_formula_text() -> TestResult {
     let scenarios: [(&str, &str, Option<&str>, &str); 5] = [
         ("global", "G", None, "H"),
         ("local", "L", Some("S1"), "K"),
@@ -3506,7 +3497,7 @@ fn renaming_a_name_leaves_the_formulas_as_text_and_calculates_again_those_that_r
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn the_names_that_read_a_name_are_renamed_as_the_oracle_binds_them() -> TestResult {
+fn names_reading_name_renamed() -> TestResult {
     let names = [
         ("L", None, "S1!$C$1"),
         ("L", Some(0), "S1!$B$1"),
@@ -3535,7 +3526,7 @@ fn the_names_that_read_a_name_are_renamed_as_the_oracle_binds_them() -> TestResu
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn a_name_that_the_oracle_renames_without_checking_is_refused_here() -> TestResult {
+fn unchecked_name_rename_refused() -> TestResult {
     let sheets = || vec![sheet("S1", &[("A1", CellInput::Number(1.0))])];
     let setup = || {
         vec![
@@ -3604,7 +3595,7 @@ fn a_name_that_the_oracle_renames_without_checking_is_refused_here() -> TestResu
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn what_was_copied_or_cut_follows_a_sheet_that_is_renamed_before_the_paste() -> TestResult {
+fn copied_block_follows_sheet_rename() -> TestResult {
     let sheets = || {
         vec![
             sheet(
@@ -3720,8 +3711,7 @@ fn cells_ref(
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn renaming_a_sheet_leaves_the_text_of_indirect_and_it_reads_the_old_name_as_a_missing_sheet()
--> TestResult {
+fn renaming_sheet_leaves_indirect_text() -> TestResult {
     let sheets = || {
         vec![
             sheet("S1", &[("A1", CellInput::Number(1.0))]),
@@ -3769,7 +3759,7 @@ fn renaming_a_sheet_leaves_the_text_of_indirect_and_it_reads_the_old_name_as_a_m
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn a_formula_that_read_a_name_not_defined_is_calculated_again_when_a_name_takes_it() -> TestResult {
+fn undefined_name_reader_recalculates() -> TestResult {
     let sheets = vec![sheet(
         "S1",
         &[
@@ -3899,7 +3889,7 @@ fn clear_named(target: &sheetrs_ops::NameRef) -> Op {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn clearing_a_name_empties_the_range_it_points_at() -> TestResult {
+fn clearing_name_empties_range() -> TestResult {
     let both = || {
         vec![
             global_name("N", "$S1.$A$1", "S1!$A$1"),
@@ -3983,7 +3973,7 @@ fn clearing_a_name_empties_the_range_it_points_at() -> TestResult {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn a_name_that_does_not_point_at_one_range_is_refused_as_the_oracle_refuses_it() -> TestResult {
+fn non_range_name_refused() -> TestResult {
     let refused = [
         (
             "several areas",
@@ -4070,7 +4060,7 @@ fn a_name_that_does_not_point_at_one_range_is_refused_as_the_oracle_refuses_it()
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn replacing_in_a_name_changes_the_cells_of_the_range_it_points_at() -> TestResult {
+fn replacing_name_changes_range() -> TestResult {
     let defined = [global_name("N", "$S1.$A$1:$A$2", "S1!$A$1:$A$2")];
     let case = name_case(
         &defined,
@@ -4200,8 +4190,7 @@ fn deletion_names_of_the_oracle(names: &[NamedRangeState]) -> Vec<(String, Strin
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn deleting_a_sheet_reads_ref_shrinks_the_runs_and_drops_the_names_as_the_oracle_does() -> TestResult
-{
+fn deleting_sheet_reads_ref_drops_names() -> TestResult {
     for deleted in ["S2", "S1", "S3", "s2"] {
         let mut ops = deletion_names();
         ops.push(Op::RecalculateHard);
@@ -4282,7 +4271,7 @@ fn deleting_a_sheet_reads_ref_shrinks_the_runs_and_drops_the_names_as_the_oracle
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn the_only_sheet_and_a_sheet_that_is_not_there_cannot_be_deleted() -> TestResult {
+fn deleting_only_missing_sheet_refused() -> TestResult {
     let case = |sheets: &[&str], delete: &str| Case {
         name: "delete_sheet".to_owned(),
         sheets: sheets.iter().map(|name| sheet(name, &[])).collect(),
@@ -4345,7 +4334,7 @@ fn the_only_sheet_and_a_sheet_that_is_not_there_cannot_be_deleted() -> TestResul
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn indirect_to_a_deleted_sheet_is_ref_and_its_text_stays() -> TestResult {
+fn indirect_deleted_sheet_ref() -> TestResult {
     for deleted in ["S2", "S3"] {
         let case = Case {
             name: "delete_sheet_indirect".to_owned(),
@@ -4495,7 +4484,7 @@ fn formulas_over_hidden_rows() -> Vec<String> {
 /// The case of `formulas_over_hidden_rows` with `ops` applied, and the cells that hold the
 /// formulas.
 fn hidden_rows_case(ops: Vec<Op>) -> Result<(Case, Vec<String>), Box<dyn std::error::Error>> {
-    let power = |row: usize| CellInput::Number(f64::powi(2.0, i32::try_from(row).unwrap_or(0)));
+    let power = |row: usize| CellInput::Number(f64::from(1_u32 << row.min(31)));
     let mut first: Vec<(String, CellInput)> =
         vec![("A1".to_owned(), CellInput::Text("h".to_owned()))];
     let mut second = first.clone();
@@ -4601,7 +4590,7 @@ fn hide_rows_in_the_sheets() -> (Vec<Op>, Vec<Operation>) {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn subtotal_and_aggregate_leave_out_hidden_rows_as_the_oracle_does() -> TestResult {
+fn subtotal_aggregate_skip_hidden_rows() -> TestResult {
     let (mut ops, operations) = hide_rows_in_the_sheets();
     ops.push(Op::RecalculateHard);
     let (case, _) = hidden_rows_case(ops)?;
@@ -4619,8 +4608,7 @@ fn subtotal_and_aggregate_leave_out_hidden_rows_as_the_oracle_does() -> TestResu
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn hiding_and_showing_rows_makes_the_oracle_and_the_model_calculate_the_same_formulas_again()
--> TestResult {
+fn hiding_rows_recalculates_same_formulas() -> TestResult {
     let (hides, hide_operations) = hide_rows_in_the_sheets();
     // The oracle calculates only what it marked, as `calculate` does; the model, only what the
     // operations marked.

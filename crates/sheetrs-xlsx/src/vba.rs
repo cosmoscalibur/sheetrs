@@ -347,20 +347,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_token_copies_what_was_written_before() {
+    fn token_copies_earlier_bytes() {
         // `abc` as literals, then a copy of six bytes from three back.
         let container = [0x01, 0x05, 0xB0, 0x08, b'a', b'b', b'c', 0x03, 0x20];
         assert_eq!(decompress(&container), Some(b"abcabcabc".to_vec()));
     }
 
     #[test]
-    fn a_chunk_that_is_not_compressed_is_copied() {
+    fn uncompressed_chunk_copied() {
         let container = [0x01, 0x02, 0x30, b'a', b'b', b'c'];
         assert_eq!(decompress(&container), Some(b"abc".to_vec()));
     }
 
     #[test]
-    fn a_token_that_would_grow_a_chunk_past_4096_bytes_is_refused() {
+    fn token_past_4096_chunk_refused() {
         // `a`, then copies of 4098 bytes from one back.
         let mut container = vec![0x01, 0x0F, 0xB0, 0xFE, b'a'];
         for _ in 0..7 {
@@ -370,7 +370,7 @@ mod tests {
     }
 
     #[test]
-    fn a_header_with_sectors_of_an_impossible_size_is_refused() {
+    fn impossible_sectors_header_refused() {
         let mut file = vec![0_u8; 1024];
         file[..8].copy_from_slice(&SIGNATURE);
         file[30] = 63;
@@ -385,7 +385,7 @@ mod tests {
     }
 
     #[test]
-    fn a_list_of_allocation_sectors_that_comes_round_again_is_refused() {
+    fn looping_sector_list_refused() {
         let mut file = vec![0_u8; 1024];
         file[..8].copy_from_slice(&SIGNATURE);
         file[30] = 9;
@@ -397,7 +397,7 @@ mod tests {
     }
 
     #[test]
-    fn text_that_is_not_a_compressed_container_has_no_records() {
+    fn non_container_text_has_no_records() {
         assert_eq!(decompress(b"abc"), None);
         assert_eq!(project(b"not a compound file"), None);
     }

@@ -9,8 +9,8 @@ coordinates of the workbook as it is read, and the run applies them in order.
 
 | Behaviour | Test |
 | --- | --- |
-| The plan finds the key column and the filter column by the exact text of their headers in the first row, and a missing header stops the plan. | `a_missing_header_stops_the_plan` in `sheetrs-ops` |
-| Rows whose filter column holds the number of the rules (not a text that reads as it) are hidden, in runs, and are not deleted; the rows of the data keep their order. | `the_plan_hides_the_rows_converts_the_columns_and_deletes_the_ones_before_the_key` in `sheetrs-ops` |
+| The plan finds the key column and the filter column by the exact text of their headers in the first row, and a missing header stops the plan. | `missing_header_stops_plan` in `sheetrs-ops` |
+| Rows whose filter column holds the number of the rules (not a text that reads as it) are hidden, in runs, and are not deleted; the rows of the data keep their order. | `plan_hides_converts_deletes` in `sheetrs-ops` |
 | The formulas of the key column and of the columns after the ones that are kept become values; the columns between are not changed. | same |
 | The columns from `B` up to the one before the key are deleted when the key is after `B`, and each other sheet loses its columns from `B` up to the one before its first column with data. | same |
 | The run calculates the formulas that need it before the first replacement by values, and once more at the end, because the deletions change what some formulas read. | `execute` in `sheetrs-ops` |

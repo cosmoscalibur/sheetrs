@@ -1476,41 +1476,41 @@ fn leniency(expected: &CellValue, actual: Option<&Cell>, implied_values: bool) -
 /// Typed cell values of hand-written parts read as the oracle gives them.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn typed_cell_values_over_xlsx() -> Result<(), Box<dyn StdError>> {
+fn typed_cell_values() -> Result<(), Box<dyn StdError>> {
     assert_reads_as_the_oracle("value", &value_entries(), true)
 }
 
 /// Date cells and the 1904 flag read as the oracle gives them.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn date_cells_follow_the_date_system_flag_over_xlsx() -> Result<(), Box<dyn StdError>> {
+fn date_cells_follow_date_system_flag() -> Result<(), Box<dyn StdError>> {
     assert_reads_as_the_oracle("date_system", &date_system_entries(), false)
 }
 
 /// Addresses, rows and repeated cells resolve as the oracle resolves them.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn cell_addresses_rows_and_duplicates_over_xlsx() -> Result<(), Box<dyn StdError>> {
+fn cell_addresses_rows_duplicates() -> Result<(), Box<dyn StdError>> {
     assert_reads_as_the_oracle("layout", &layout_entries(), false)
 }
 
 /// Formula types and shared groups load as the oracle loads them.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn formula_types_and_shared_groups_over_xlsx() -> Result<(), Box<dyn StdError>> {
+fn formula_types_shared_groups() -> Result<(), Box<dyn StdError>> {
     assert_reads_as_the_oracle("shared_formula", &shared_formula_entries(), false)
 }
 
 /// Array formulas load as the oracle loads them.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn functions_that_make_a_cached_number_stale_over_xlsx() -> Result<(), Box<dyn StdError>> {
+fn stale_number_functions() -> Result<(), Box<dyn StdError>> {
     assert_reads_as_the_oracle("functions", &function_entries(), false)
 }
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn array_formulas_fill_their_area_over_xlsx() -> Result<(), Box<dyn StdError>> {
+fn array_formulas_fill_area() -> Result<(), Box<dyn StdError>> {
     assert_reads_as_the_oracle("array_formula", &array_formula_entries(), false)
 }
 
@@ -1531,7 +1531,7 @@ fn formula(text: &str) -> CellInput {
 /// The reader returns the values `LibreOffice` loads from an XLSX file it saved.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn a_saved_workbook_reads_back_over_xlsx() -> Result<(), Box<dyn StdError>> {
+fn saved_workbook_reads_back() -> Result<(), Box<dyn StdError>> {
     let case = Case {
         name: "xlsx_read_back".to_owned(),
         sheets: vec![
@@ -1686,7 +1686,7 @@ const FORMULA_CACHES: &[(&str, &str, Option<f64>, Option<bool>)] = &[
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn a_plain_number_cache_is_trusted_over_xlsx() -> Result<(), Box<dyn StdError>> {
+fn plain_number_cache_trusted() -> Result<(), Box<dyn StdError>> {
     let mut cases = Vec::new();
     for (index, (name, cell, _, _)) in FORMULA_CACHES.iter().enumerate() {
         let rows = format!(
@@ -1742,8 +1742,7 @@ const CALCULATION_PROPERTIES: &[&str] = &[
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn a_workbook_that_asks_for_a_full_calculation_on_load_is_loaded_as_any_other()
--> Result<(), Box<dyn StdError>> {
+fn full_calc_load() -> Result<(), Box<dyn StdError>> {
     let rows = r#"<row r="1"><c r="A1"><f>1+1</f><v>7</v></c></row>"#;
     let mut cases = Vec::new();
     for (index, calculation) in CALCULATION_PROPERTIES.iter().enumerate() {
@@ -1864,7 +1863,7 @@ const SHEET_STATES: &[&str] = &[
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn sheet_states_over_xlsx() -> Result<(), Box<dyn StdError>> {
+fn sheet_visibility_states() -> Result<(), Box<dyn StdError>> {
     let mut packages = Vec::new();
     for state in SHEET_STATES {
         packages.push(Package {
@@ -2179,7 +2178,7 @@ fn broken_link_cases() -> Vec<(String, Vec<&'static str>, Vec<Link>)> {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn external_links_over_xlsx() -> Result<(), Box<dyn StdError>> {
+fn external_links() -> Result<(), Box<dyn StdError>> {
     let mut packages = Vec::new();
     for (name, references, links) in external_link_cases() {
         packages.push(Package {
@@ -2232,7 +2231,7 @@ fn constant(value: Value) -> Cell {
 /// `LibreOffice` loads what the writer produces as the reader does.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn written_workbooks_load_as_they_read_over_xlsx() -> Result<(), Box<dyn StdError>> {
+fn written_workbooks_load() -> Result<(), Box<dyn StdError>> {
     let at = |row, col| CellPos { row, col };
     let numbers = [
         0.1 + 0.2,
@@ -2301,7 +2300,7 @@ fn written_workbooks_load_as_they_read_over_xlsx() -> Result<(), Box<dyn StdErro
 /// `LibreOffice` loads a package that was read and written back as it loads the original.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn a_package_written_back_loads_as_it_reads_over_xlsx() -> Result<(), Box<dyn StdError>> {
+fn written_back_package_loads() -> Result<(), Box<dyn StdError>> {
     let rows = r#"<row r="1" ht="30" customHeight="1"><c r="A1" s="0"><v>1.5</v></c><c r="B1" t="inlineStr"><is><t>texto &amp; m\u{e1}s</t></is></c></row><row r="2" hidden="1"><c r="A2"><f>A1*2</f><v>3</v></c></row>"#;
     let original = single_sheet_package_with(rows, None, "")?;
     let workbook = sheetrs_xlsx::read(original)?;
@@ -2461,7 +2460,7 @@ fn names_package(definitions: &str) -> Result<Vec<u8>, Box<dyn StdError>> {
 /// or not, and under which name.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn defined_names_load_as_the_oracle_does_over_xlsx() -> Result<(), Box<dyn StdError>> {
+fn defined_names_load() -> Result<(), Box<dyn StdError>> {
     let mut packages = Vec::new();
     for (name, definitions) in NAME_CASES {
         packages.push(Package {
@@ -2484,7 +2483,7 @@ fn defined_names_load_as_the_oracle_does_over_xlsx() -> Result<(), Box<dyn StdEr
 
 /// A package whose names were read is written with the same names.
 #[test]
-fn written_names_read_back_over_xlsx() -> Result<(), Box<dyn StdError>> {
+fn written_names_read_back() -> Result<(), Box<dyn StdError>> {
     for (name, definitions) in NAME_CASES {
         let Ok(workbook) = sheetrs_xlsx::read(std::io::Cursor::new(names_package(definitions)?))
         else {
@@ -2516,7 +2515,7 @@ fn stored_values(bytes: Vec<u8>) -> Result<Vec<String>, Box<dyn StdError>> {
 /// Numbers are stored as `LibreOffice` stores them: the same 15 digits, the same exponent.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn stored_numbers_are_those_of_the_oracle_over_xlsx() -> Result<(), Box<dyn StdError>> {
+fn stored_numbers_match() -> Result<(), Box<dyn StdError>> {
     let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
     let mut next = move || {
         state ^= state << 13;
@@ -2604,7 +2603,7 @@ fn stored_numbers_are_those_of_the_oracle_over_xlsx() -> Result<(), Box<dyn StdE
 /// `LibreOffice` does not write the cell attributes `cm`, `vm` and `ph` of a cell it loaded.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn metadata_attributes_of_a_cell_are_not_saved_over_xlsx() -> Result<(), Box<dyn StdError>> {
+fn cell_metadata_not_saved() -> Result<(), Box<dyn StdError>> {
     let rows = r#"<row r="1"><c r="A1" cm="1"><f t="array" ref="A1:A2">SEQUENCE(2)</f><v>1</v></c><c r="B1" vm="1"><v>5</v></c><c r="C1" ph="1" t="inlineStr"><is><t>x</t></is></c></row>"#;
     let input = format!("{CRAFTED_DIR}/metadata_in.xlsx");
     let output = format!("{CRAFTED_DIR}/metadata_out.xlsx");
@@ -2675,7 +2674,7 @@ fn sheet_states(bytes: Vec<u8>) -> Result<Vec<String>, Box<dyn StdError>> {
 /// A sheet that cannot be shown again is written as hidden, by `LibreOffice` and by the writer.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn very_hidden_sheets_are_saved_as_hidden_over_xlsx() -> Result<(), Box<dyn StdError>> {
+fn very_hidden_sheets_saved_hidden() -> Result<(), Box<dyn StdError>> {
     let sheets = r#"<sheet name="A" sheetId="1" r:id="rId1"/><sheet name="B" sheetId="2" state="hidden" r:id="rId2"/><sheet name="C" sheetId="3" state="veryHidden" r:id="rId3"/>"#;
     let worksheet = worksheet_xml(r#"<row r="1"><c r="A1"><v>1</v></c></row>"#);
     let relationship = |number: u32| {

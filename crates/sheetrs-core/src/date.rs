@@ -71,7 +71,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn serials_of_the_1900_system_count_from_1899_12_30() {
+    fn system_1900_epoch_1899_12_30() {
         let serial = |y, m, d| DateSystem::Date1900.serial_of_date(y, m, d);
         assert_eq!(serial(2020, 1, 2), Some(43_832));
         assert_eq!(serial(1899, 12, 31), Some(1));
@@ -83,7 +83,7 @@ mod tests {
     }
 
     #[test]
-    fn serials_of_the_1904_system_count_from_1904_01_01() {
+    fn system_1904_epoch_1904_01_01() {
         let serial = |y, m, d| DateSystem::Date1904.serial_of_date(y, m, d);
         assert_eq!(serial(1904, 1, 1), Some(0));
         assert_eq!(serial(2020, 1, 2), Some(42_370));
@@ -91,7 +91,7 @@ mod tests {
     }
 
     #[test]
-    fn dates_that_do_not_exist_have_no_serial() {
+    fn missing_dates_have_no_serial() {
         let serial = |y, m, d| DateSystem::Date1900.serial_of_date(y, m, d);
         assert_eq!(serial(2019, 2, 29), None);
         assert_eq!(serial(1900, 2, 29), None);

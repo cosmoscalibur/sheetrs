@@ -295,14 +295,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_prefix_of_the_relationships_is_the_one_the_part_declares() {
+    fn relationships_prefix_follows_part() {
         let head = format!(r#"<workbook xmlns:rel="{RELATIONSHIPS_NAMESPACE}">"#);
         assert_eq!(relationship_prefix(&head), "rel");
         assert_eq!(relationship_prefix("<workbook>"), "r");
     }
 
     #[test]
-    fn the_values_of_an_attribute_are_listed_in_order() {
+    fn attribute_values_listed_ordered() {
         assert_eq!(values(r#"<a Id="x"/><b Id="y"/>"#, "Id"), ["x", "y"]);
     }
 }

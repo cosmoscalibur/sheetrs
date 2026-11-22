@@ -19,7 +19,7 @@ const KNOWN_FILE: &str = concat!(
 );
 
 #[test]
-fn bonds_calculate_as_the_oracle_does() -> Result<(), Box<dyn StdError>> {
+fn bonds_calculate() -> Result<(), Box<dyn StdError>> {
     // The inputs where the iteration for a yield stops elsewhere, where the sums of a duration add in
     // another order, and where the oracle takes odd limits of a treasury bill: M4.
     let known_file = fs::read_to_string(KNOWN_FILE)?;

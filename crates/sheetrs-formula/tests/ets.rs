@@ -19,7 +19,7 @@ const KNOWN_FILE: &str = concat!(
 );
 
 #[test]
-fn ets_functions_calculate_as_the_oracle_does() -> Result<(), Box<dyn StdError>> {
+fn ets_functions_calculate() -> Result<(), Box<dyn StdError>> {
     // The forecasts of series with no season, the multiplicative ones, the intervals and the statistics, which come from another optimization of the parameters: M4.
     let known_file = fs::read_to_string(KNOWN_FILE)?;
     let known: Vec<&str> = known_file.lines().collect();

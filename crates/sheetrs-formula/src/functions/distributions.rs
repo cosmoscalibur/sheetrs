@@ -1,5 +1,6 @@
 //! The distributions of probability of the catalog, and the error function they rest on.
 
+use crate::fmath;
 use sheetrs_core::{ErrorKind, Value};
 
 use super::special::{beta_inc, gamma, gamma_p, gamma_q, invert, ln_gamma};
@@ -138,7 +139,12 @@ fn gamma_distribution(args: &mut Args<'_, '_>, clamped: bool) -> Operand {
             } else if x == 0.0 {
                 if same(alpha, 1.0) { 1.0 / beta } else { 0.0 }
             } else {
-                ((alpha - 1.0) * x.ln() - x / beta - alpha * beta.ln() - ln_gamma(alpha)).exp()
+                fmath::exp(
+                    (alpha - 1.0) * fmath::ln(x)
+                        - x / beta
+                        - alpha * fmath::ln(beta)
+                        - ln_gamma(alpha),
+                )
             })
         }
         (Err(kind), _) | (_, Err(kind)) => error(kind),
@@ -183,8 +189,12 @@ fn chi_squared(args: &mut Args<'_, '_>, right: bool, clamped: bool) -> Operand {
             } else if cumulative {
                 gamma_p(df / 2.0, x / 2.0)
             } else {
-                ((df / 2.0 - 1.0) * x.ln() - x / 2.0 - df / 2.0 * 2.0_f64.ln() - ln_gamma(df / 2.0))
-                    .exp()
+                fmath::exp(
+                    (df / 2.0 - 1.0) * fmath::ln(x)
+                        - x / 2.0
+                        - df / 2.0 * fmath::ln(2.0_f64)
+                        - ln_gamma(df / 2.0),
+                )
             })
         }
         (Err(kind), ..) | (_, Err(kind), _) | (.., Err(kind)) => error(kind),
@@ -252,9 +262,9 @@ fn beta_distribution(args: &mut Args<'_, '_>, flagged: bool) -> Operand {
             finite(if cumulative {
                 beta_inc(u, a, b)
             } else {
-                u.powf(a - 1.0)
-                    * (1.0 - u).powf(b - 1.0)
-                    * (ln_gamma(a + b) - ln_gamma(a) - ln_gamma(b)).exp()
+                fmath::powf(u, a - 1.0)
+                    * fmath::powf(1.0 - u, b - 1.0)
+                    * fmath::exp(ln_gamma(a + b) - ln_gamma(a) - ln_gamma(b))
                     / (high - low)
             })
         }
@@ -294,11 +304,12 @@ fn t_distribution(args: &mut Args<'_, '_>) -> Operand {
             finite(if cumulative {
                 t_cdf(x, df)
             } else {
-                (ln_gamma(f64::midpoint(df, 1.0))
-                    - ln_gamma(df / 2.0)
-                    - 0.5 * (df * std::f64::consts::PI).ln()
-                    - f64::midpoint(df, 1.0) * (1.0 + x * x / df).ln())
-                .exp()
+                fmath::exp(
+                    ln_gamma(f64::midpoint(df, 1.0))
+                        - ln_gamma(df / 2.0)
+                        - 0.5 * fmath::ln(df * std::f64::consts::PI)
+                        - f64::midpoint(df, 1.0) * fmath::ln(1.0 + x * x / df),
+                )
             })
         }
         (Err(kind), ..) | (_, Err(kind), _) | (.., Err(kind)) => error(kind),
@@ -375,10 +386,13 @@ fn f_distribution(args: &mut Args<'_, '_>) -> Operand {
             finite(if cumulative {
                 f_cdf(x, d1, d2)
             } else {
-                (0.5 * (d1 * (d1 * x).ln() + d2 * d2.ln() - (d1 + d2) * (d1 * x + d2).ln())
-                    - x.ln()
-                    - (ln_gamma(d1 / 2.0) + ln_gamma(d2 / 2.0) - ln_gamma(f64::midpoint(d1, d2))))
-                .exp()
+                fmath::exp(
+                    0.5 * (d1 * fmath::ln(d1 * x) + d2 * fmath::ln(d2)
+                        - (d1 + d2) * fmath::ln(d1 * x + d2))
+                        - fmath::ln(x)
+                        - (ln_gamma(d1 / 2.0) + ln_gamma(d2 / 2.0)
+                            - ln_gamma(f64::midpoint(d1, d2))),
+                )
             })
         }
         (Err(kind), ..) | (_, Err(kind), ..) | (_, _, Err(kind), _) | (.., Err(kind)) => {
@@ -440,7 +454,7 @@ fn binomial(args: &mut Args<'_, '_>) -> Operand {
             } else if same(p, 1.0) {
                 f64::from(u8::from(same(k, n)))
             } else {
-                (ln_choose(n, k) + k * p.ln() + (n - k) * (1.0 - p).ln()).exp()
+                fmath::exp(ln_choose(n, k) + k * fmath::ln(p) + (n - k) * fmath::ln(1.0 - p))
             })
         }
         (Err(kind), ..) | (_, Err(kind), ..) | (_, _, Err(kind), _) | (.., Err(kind)) => {
@@ -507,7 +521,7 @@ fn negative_binomial_value(f: f64, s: f64, p: f64, cumulative: bool) -> f64 {
     } else if same(p, 1.0) {
         f64::from(u8::from(same(f, 0.0)))
     } else {
-        (ln_choose(f + s - 1.0, f) + s * p.ln() + f * (1.0 - p).ln()).exp()
+        fmath::exp(ln_choose(f + s - 1.0, f) + s * fmath::ln(p) + f * fmath::ln(1.0 - p))
     }
 }
 
@@ -534,7 +548,7 @@ fn poisson(args: &mut Args<'_, '_>) -> Operand {
             finite(if cumulative {
                 gamma_q(x + 1.0, mean)
             } else {
-                (x * mean.ln() - mean - ln_gamma(x + 1.0)).exp()
+                fmath::exp(x * fmath::ln(mean) - mean - ln_gamma(x + 1.0))
             })
         }
         (Err(kind), ..) | (_, Err(kind), _) | (.., Err(kind)) => error(kind),
@@ -551,9 +565,9 @@ fn exponential(args: &mut Args<'_, '_>, clamped: bool) -> Operand {
                 return number(0.0);
             }
             finite(if cumulative {
-                1.0 - (-lambda * x).exp()
+                1.0 - fmath::exp(-lambda * x)
             } else {
-                lambda * (-lambda * x).exp()
+                lambda * fmath::exp(-lambda * x)
             })
         }
         (Err(kind), ..) | (_, Err(kind), _) | (.., Err(kind)) => error(kind),
@@ -566,9 +580,11 @@ fn weibull(args: &mut Args<'_, '_>) -> Operand {
             return None;
         }
         Some(if cumulative {
-            1.0 - (-(x / beta).powf(alpha)).exp()
+            1.0 - fmath::exp(-fmath::powf(x / beta, alpha))
         } else {
-            alpha / beta.powf(alpha) * x.powf(alpha - 1.0) * (-(x / beta).powf(alpha)).exp()
+            alpha / fmath::powf(beta, alpha)
+                * fmath::powf(x, alpha - 1.0)
+                * fmath::exp(-fmath::powf(x / beta, alpha))
         })
     })
 }
@@ -587,7 +603,7 @@ fn log_normal(args: &mut Args<'_, '_>, clamped: bool) -> Operand {
             if x <= 0.0 {
                 return number(0.0);
             }
-            let z = (x.ln() - mean) / deviation;
+            let z = (fmath::ln(x) - mean) / deviation;
             finite(if cumulative {
                 normal_cdf(z)
             } else {
@@ -604,7 +620,7 @@ fn log_normal_inverse(args: &mut Args<'_, '_>) -> Operand {
             if p <= 0.0 || p >= 1.0 || deviation <= 0.0 {
                 return invalid();
             }
-            finite((mean + deviation * normal_quantile(p)).exp())
+            finite(fmath::exp(mean + deviation * normal_quantile(p)))
         }
         Err(kind) => error(kind),
     }
@@ -637,9 +653,10 @@ fn hypergeometric(args: &mut Args<'_, '_>) -> Operand {
                 return number(0.0);
             }
             let probability = |j: f64| {
-                (ln_choose(successes, j) + ln_choose(population - successes, n - j)
-                    - ln_choose(population, n))
-                .exp()
+                fmath::exp(
+                    ln_choose(successes, j) + ln_choose(population - successes, n - j)
+                        - ln_choose(population, n),
+                )
             };
             finite(if cumulative {
                 let mut sum = 0.0;
@@ -684,7 +701,7 @@ pub(super) fn erf(x: f64) -> f64 {
             break;
         }
     }
-    2.0 / SQRT_PI * (-squared).exp() * sum
+    2.0 / SQRT_PI * fmath::exp(-squared) * sum
 }
 
 /// The complementary error function, which keeps its digits in the tail.
@@ -701,7 +718,7 @@ pub(super) fn erfc(x: f64) -> f64 {
     for k in (1..=60).rev() {
         fraction = f64::from(k) / 2.0 / (x + fraction);
     }
-    (-squared).exp() / (SQRT_PI * (x + fraction))
+    fmath::exp(-squared) / (SQRT_PI * (x + fraction))
 }
 
 pub(super) fn normal_cdf(x: f64) -> f64 {
@@ -709,7 +726,7 @@ pub(super) fn normal_cdf(x: f64) -> f64 {
 }
 
 fn normal_pdf(x: f64) -> f64 {
-    (-0.5 * x * x).exp() / (2.0 * std::f64::consts::PI).sqrt()
+    fmath::exp(-0.5 * x * x) / (2.0 * std::f64::consts::PI).sqrt()
 }
 
 fn unary(args: &mut Args<'_, '_>, calculate: fn(f64) -> f64) -> Operand {
@@ -780,9 +797,9 @@ pub(super) fn normal_quantile(p: f64) -> f64 {
     }
     // An estimate from the logistic approximation of the distribution.
     let mut x = if p < 0.5 {
-        -(-2.0 * p.ln()).sqrt()
+        -(-2.0 * fmath::ln(p)).sqrt()
     } else {
-        (-2.0 * (1.0 - p).ln()).sqrt()
+        (-2.0 * fmath::ln(1.0 - p)).sqrt()
     };
     for _ in 0..100 {
         let error = if p < 0.5 {

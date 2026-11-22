@@ -1,5 +1,6 @@
 //! The statistical functions of the catalog.
 
+use crate::fmath;
 use sheetrs_core::{ErrorKind, Value, ValueRef};
 
 use super::distributions::{binomial_cdf, f_cdf, normal_cdf, t_cdf};
@@ -259,8 +260,8 @@ fn geomean(values: &[f64]) -> Result<f64, ErrorKind> {
     if values.iter().any(|x| *x < 0.0) {
         return Err(ErrorKind::Other(super::INVALID_ARGUMENT.into()));
     }
-    let logs: Vec<f64> = values.iter().map(|x| x.ln()).collect();
-    Ok((Sum::of(&logs) / count_float(values.len())).exp())
+    let logs: Vec<f64> = values.iter().map(|x| fmath::ln(*x)).collect();
+    Ok(fmath::exp(Sum::of(&logs) / count_float(values.len())))
 }
 
 fn harmean(values: &[f64]) -> Result<f64, ErrorKind> {
@@ -287,7 +288,7 @@ fn kurt(values: &[f64]) -> Result<f64, ErrorKind> {
     }
     let fourths: Vec<f64> = values
         .iter()
-        .map(|x| ((x - center) / deviation).powi(4))
+        .map(|x| fmath::powi((x - center) / deviation, 4))
         .collect();
     Ok(
         n * (n + 1.0) / ((n - 1.0) * (n - 2.0) * (n - 3.0)) * Sum::of(&fourths)
@@ -309,7 +310,7 @@ fn skew(values: &[f64], sample: bool) -> Result<f64, ErrorKind> {
     }
     let cubes: Vec<f64> = values
         .iter()
-        .map(|x| ((x - center) / deviation).powi(3))
+        .map(|x| fmath::powi((x - center) / deviation, 3))
         .collect();
     let total = Sum::of(&cubes);
     Ok(if sample {
@@ -514,7 +515,7 @@ fn percentrank(args: &mut Args<'_, '_>, inclusion: Inclusion) -> Operand {
         Inclusion::Inclusive => (position - 1.0) / (count - 1.0),
         Inclusion::Exclusive => position / (count + 1.0),
     };
-    let scale = 10_f64.powf(digits);
+    let scale = fmath::powf(10_f64, digits);
     number((ratio * scale + 0.5).floor() / scale)
 }
 
@@ -579,13 +580,13 @@ fn permutationa(args: &mut Args<'_, '_>) -> Operand {
     if n < 0.0 || k < 0.0 {
         return error(invalid_argument());
     }
-    finite(n.powf(k))
+    finite(fmath::powf(n, k))
 }
 
 fn fisher(args: &mut Args<'_, '_>) -> Operand {
     match args.number(0) {
         Ok(x) if x.abs() >= 1.0 => error(invalid_argument()),
-        Ok(x) => finite(x.atanh()),
+        Ok(x) => finite(fmath::atanh(x)),
         Err(kind) => error(kind),
     }
 }
@@ -593,7 +594,7 @@ fn fisher(args: &mut Args<'_, '_>) -> Operand {
 fn fisherinv(args: &mut Args<'_, '_>) -> Operand {
     match args.number(0) {
         Ok(y) => {
-            let e = (2.0 * y).exp();
+            let e = fmath::exp(2.0 * y);
             number(if e.is_infinite() {
                 1.0
             } else {
@@ -837,7 +838,7 @@ fn t_test(args: &mut Args<'_, '_>) -> Operand {
         let (v1, v2) = (sample_variance(&first) / n1, sample_variance(&second) / n2);
         (
             (mean(&first) - mean(&second)) / (v1 + v2).sqrt(),
-            (v1 + v2).powi(2) / (v1 * v1 / (n1 - 1.0) + v2 * v2 / (n2 - 1.0)),
+            fmath::powi(v1 + v2, 2) / (v1 * v1 / (n1 - 1.0) + v2 * v2 / (n2 - 1.0)),
         )
     };
     if !statistic.is_finite() {

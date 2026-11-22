@@ -6,8 +6,7 @@ use std::collections::{HashMap, HashSet};
 use sheetrs_core::{CellPos, FormulaRef, SheetView, Value, ValueRef, Workbook};
 use sheetrs_formula::ast::Expr;
 use sheetrs_formula::{
-    Context, Defined, Resolved, Resolver, Site, compile, parse, parse_name, reads,
-    reads_hidden_rows, shift,
+    Context, Defined, Resolved, Resolver, Site, compile, parse, parse_name, print, reads, shift,
 };
 
 use crate::{Error, Options, circular, dialect};
@@ -29,6 +28,31 @@ pub struct Report {
     pub circular_at: Vec<(usize, CellPos)>,
     /// The first loops that were found, each as the formulas that read the next in turn.
     pub loops: Vec<Vec<(usize, CellPos)>>,
+}
+
+/// What the results of some formulas depend on.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Cone {
+    /// The rectangles of cells that the formulas read, directly or through other formulas.
+    pub areas: Vec<Resolved>,
+    /// Whether a formula depends on more than the values of those rectangles: it is volatile, its
+    /// text is not read, or it calls a function that looks at where cells are or at the sheets of
+    /// the workbook.
+    pub opaque: bool,
+    /// Whether a formula depends on which rows are hidden or filtered.
+    pub reads_hidden: bool,
+}
+
+/// Whether a formula text calls, or may call, a function whose result depends on the place of
+/// cells or on the structure of the workbook and not only on the values of the cells it reads. It
+/// matches on part of a name, so a text that only mentions one of them also counts.
+fn by_position(text: &str) -> bool {
+    const TOKENS: [&str; 15] = [
+        "ROW", "COLUMN", "SHEET", "CELL", "ADDRESS", "INDIRECT", "OFFSET", "FORMULA", "INFO",
+        "AREAS", "NOW", "TODAY", "RAND", "HYPERLINK", "GETPIVOT",
+    ];
+    let upper = text.to_uppercase();
+    TOKENS.iter().any(|token| upper.contains(token))
 }
 
 /// What kind of value a formula cached.
@@ -69,6 +93,8 @@ struct Entry {
     dynamic: bool,
     /// Where its precedents are among the rectangles of the graph.
     precedents: (usize, usize),
+    /// Whether its text was read; a formula that was not has no precedents on the graph.
+    readable: bool,
 }
 
 pub(crate) struct Graph {
@@ -77,9 +103,11 @@ pub(crate) struct Graph {
     /// The cells that hold a formula, as their keys and the formula they hold, in order.
     index: Vec<(u64, u32)>,
     unread: usize,
-    /// The formulas whose result depends on which rows are hidden: they call `SUBTOTAL` or
+    /// The formulas whose result depends on which rows are hidden by hand: they call `SUBTOTAL` or
     /// `AGGREGATE` in a way that leaves them out.
     hidden_rows: Vec<usize>,
+    /// The formulas whose result depends on which rows a filter hides.
+    filtered_rows: Vec<usize>,
 }
 
 /// The place of a cell as a number that orders by sheet, column and row.
@@ -177,6 +205,7 @@ impl Graph {
             index: Vec::new(),
             unread: 0,
             hidden_rows: Vec::new(),
+            filtered_rows: Vec::new(),
         };
         for (sheet, view) in workbook.sheets().enumerate() {
             graph.add_sheet(&view, sheet, &sheets, &defined, &mut reader);
@@ -209,17 +238,26 @@ impl Graph {
             let start = self.areas.len();
             let mut volatile = false;
             let mut hidden_rows = false;
+            let mut filtered_rows = false;
+            let mut readable = true;
             match reader.read(view, sheet, pos, formula) {
                 Some(expression) => {
-                    let (found, calls_volatile) = reads(&expression, sheets, sheet, defined);
-                    volatile = calls_volatile;
-                    hidden_rows = reads_hidden_rows(&expression, sheets, sheet, defined);
-                    self.areas.extend(found);
+                    let found = reads(&expression, sheets, sheet, defined);
+                    volatile = found.volatile;
+                    hidden_rows = found.hand_hidden;
+                    filtered_rows = found.filtered;
+                    self.areas.extend(found.areas);
                 }
-                None => self.unread += 1,
+                None => {
+                    self.unread += 1;
+                    readable = false;
+                }
             }
             if hidden_rows {
                 self.hidden_rows.push(id);
+            }
+            if filtered_rows {
+                self.filtered_rows.push(id);
             }
             self.entries.push(Entry {
                 sheet,
@@ -231,6 +269,7 @@ impl Graph {
                 dynamic: extent
                     .is_some_and(|(first, last)| first == last && dynamic.contains(&pos)),
                 precedents: (start, self.areas.len()),
+                readable,
             });
             let id32 = u32::try_from(id).unwrap_or(u32::MAX);
             self.index.push((key(sheet, pos.col, pos.row), id32));
@@ -293,14 +332,91 @@ impl Graph {
         reads
     }
 
-    /// The formulas whose result changes when rows are hidden or shown: those that depend on which
-    /// rows are hidden and those that read them, directly or through others.
+    /// What the results of the formulas in `rows` and `columns` of the sheet at `sheet` depend on,
+    /// found by following the cells they read through the formulas that hold them.
+    pub(crate) fn cone(
+        &self,
+        workbook: &Workbook,
+        sheet: usize,
+        rows: (u32, u32),
+        columns: (u32, u32),
+    ) -> Cone {
+        let names: Vec<&str> = workbook
+            .names()
+            .iter()
+            .map(|name| name.name.as_str())
+            .collect();
+        let positional_names: Vec<String> = workbook
+            .names()
+            .iter()
+            .filter(|name| by_position(&name.expression))
+            .map(|name| name.name.to_lowercase())
+            .collect();
+        let mut reader = Reader::new(dialect(workbook), &names);
+        let hidden: HashSet<usize> = self
+            .hidden_rows
+            .iter()
+            .chain(&self.filtered_rows)
+            .copied()
+            .collect();
+        let mut cone = Cone::default();
+        let mut visited = vec![false; self.entries.len()];
+        let mut open: Vec<usize> = self
+            .inside(&Resolved {
+                sheets: (sheet, sheet),
+                rows,
+                columns,
+            })
+            .filter_map(|id| usize::try_from(id).ok())
+            .collect();
+        while let Some(id) = open.pop() {
+            if std::mem::replace(&mut visited[id], true) {
+                continue;
+            }
+            let entry = &self.entries[id];
+            cone.opaque |= !entry.readable || entry.volatile;
+            cone.reads_hidden |= hidden.contains(&id);
+            if let Some(view) = workbook.sheets().nth(entry.sheet)
+                && let Some(formula) = view.get(entry.pos).and_then(|cell| cell.formula)
+                && let Some(expression) = reader.read(&view, entry.sheet, entry.pos, formula)
+            {
+                let text = print(&expression, sheetrs_formula::Dialect::Ooxml);
+                cone.opaque |= by_position(&text)
+                    || positional_names
+                        .iter()
+                        .any(|name| text.to_lowercase().contains(name.as_str()));
+            }
+            let (start, end) = entry.precedents;
+            for area in &self.areas[start..end] {
+                cone.areas.push(*area);
+                open.extend(
+                    self.inside(area)
+                        .filter_map(|read| usize::try_from(read).ok()),
+                );
+            }
+        }
+        cone
+    }
+
+    /// The formulas whose result changes when rows are hidden or shown by hand: those that depend
+    /// on which rows are hidden and those that read them, directly or through others.
     pub(crate) fn hidden_rows_dependents(&self) -> Vec<(usize, CellPos)> {
+        self.dependents_of(&self.hidden_rows)
+    }
+
+    /// The formulas whose result changes when a filter hides or shows rows: those that depend on
+    /// which rows are filtered and those that read them, directly or through others.
+    pub(crate) fn filtered_rows_dependents(&self) -> Vec<(usize, CellPos)> {
+        self.dependents_of(&self.filtered_rows)
+    }
+
+    /// The formulas `roots` and those that read them, directly or through others.
+    fn dependents_of(&self, roots: &[usize]) -> Vec<(usize, CellPos)> {
         let mut reached = vec![false; self.entries.len()];
-        if self.hidden_rows.is_empty() {
+        if roots.is_empty() {
             return Vec::new();
         }
-        let mut open = self.hidden_rows.clone();
+        let mut open = roots.to_vec();
         for id in &open {
             reached[*id] = true;
         }

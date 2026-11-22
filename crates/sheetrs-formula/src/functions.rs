@@ -1,5 +1,6 @@
 //! The functions of the catalog, each written once as the node a call is compiled to.
 
+use crate::fmath;
 use std::collections::{HashMap, HashSet};
 
 mod aggregate;
@@ -691,7 +692,7 @@ fn round_with(args: &mut Args<'_, '_>, mode: Rounding) -> Operand {
 
 fn round_to(value: f64, digits: f64, mode: Rounding) -> f64 {
     if digits >= 0.0 {
-        let scale = 10_f64.powf(digits);
+        let scale = fmath::powf(10_f64, digits);
         let scaled = value * scale;
         if !scaled.is_finite() {
             return value;
@@ -699,7 +700,7 @@ fn round_to(value: f64, digits: f64, mode: Rounding) -> f64 {
         let result = round_scaled(scaled, mode) / scale;
         if result.is_finite() { result } else { value }
     } else {
-        let scale = 10_f64.powf(-digits);
+        let scale = fmath::powf(10_f64, -digits);
         if !scale.is_finite() {
             return 0.0;
         }
@@ -2446,7 +2447,7 @@ fn ln(args: &mut Args<'_, '_>) -> Operand {
     match args.number(0) {
         Err(kind) => error(kind),
         Ok(value) if value <= 0.0 => invalid(),
-        Ok(value) => number(value.ln()),
+        Ok(value) => number(fmath::ln(value)),
     }
 }
 

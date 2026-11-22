@@ -434,15 +434,14 @@ mod tests {
     }
 
     #[test]
-    fn references_after_the_deletion_move_and_the_deleted_ones_are_errors()
-    -> Result<(), crate::Error> {
+    fn deletion_moves_later_errors_deleted() -> Result<(), crate::Error> {
         assert_eq!(after("A1+A2+A3+A4", Axis::Rows, 1, 2)?, "A1+#REF!+#REF!+A2");
         assert_eq!(after("$B$1+C1+D1", Axis::Columns, 1, 1)?, "#REF!+B1+C1");
         Ok(())
     }
 
     #[test]
-    fn ranges_shrink_where_the_deletion_cuts_them() -> Result<(), crate::Error> {
+    fn deletion_shrinks_ranges() -> Result<(), crate::Error> {
         assert_eq!(after("SUM(A1:A5)", Axis::Rows, 1, 2)?, "SUM(A1:A3)");
         assert_eq!(after("SUM(A1:A3)", Axis::Rows, 2, 3)?, "SUM(A1:A2)");
         assert_eq!(after("SUM(A3:A5)", Axis::Rows, 0, 4)?, "SUM(A1)");
@@ -452,13 +451,13 @@ mod tests {
     }
 
     #[test]
-    fn a_reference_to_another_sheet_is_left_alone() -> Result<(), crate::Error> {
+    fn deletion_keeps_other_sheet_reference() -> Result<(), crate::Error> {
         assert_eq!(after("S2!A2+S1!A2", Axis::Rows, 1, 1)?, "'S2'!A2+#REF!");
         Ok(())
     }
 
     #[test]
-    fn whole_columns_do_not_change_when_rows_are_deleted() -> Result<(), crate::Error> {
+    fn row_deletion_keeps_whole_columns() -> Result<(), crate::Error> {
         assert_eq!(
             after("SUM(A:A)+SUM(2:3)", Axis::Rows, 1, 1)?,
             "SUM(A:A)+SUM(2:2)"
@@ -487,7 +486,7 @@ mod tests {
     }
 
     #[test]
-    fn references_from_the_insertion_point_move() -> Result<(), crate::Error> {
+    fn insertion_moves_later_references() -> Result<(), crate::Error> {
         assert_eq!(
             after_insertion("A1+A2+$A$3+A4", Axis::Rows, 2, 2)?,
             "A1+A2+$A$5+A6"
@@ -500,8 +499,7 @@ mod tests {
     }
 
     #[test]
-    fn a_range_with_the_insertion_point_inside_grows_and_one_that_ends_before_it_stays()
-    -> Result<(), crate::Error> {
+    fn range_grows_inner_insertion() -> Result<(), crate::Error> {
         assert_eq!(
             after_insertion("SUM(A1:A5)", Axis::Rows, 2, 1)?,
             "SUM(A1:A6)"
@@ -530,7 +528,7 @@ mod tests {
     }
 
     #[test]
-    fn whole_lines_follow_the_insertion_on_their_own_axis_only() -> Result<(), crate::Error> {
+    fn whole_lines_follow_own_axis() -> Result<(), crate::Error> {
         assert_eq!(
             after_insertion("SUM(A:A)+SUM(3:3)+SUM(2:4)", Axis::Rows, 1, 1)?,
             "SUM(A:A)+SUM(4:4)+SUM(3:5)"
@@ -543,8 +541,7 @@ mod tests {
     }
 
     #[test]
-    fn a_range_of_the_whole_axis_stays_whole_and_one_of_all_sheets_follows_any_of_them()
-    -> Result<(), crate::Error> {
+    fn whole_axis_all_sheets_ranges_follow() -> Result<(), crate::Error> {
         assert_eq!(
             after_insertion("SUM(A1:A1048576)", Axis::Rows, 0, 1)?,
             "SUM(A:A)"
@@ -572,7 +569,7 @@ mod tests {
     }
 
     #[test]
-    fn a_reference_to_another_sheet_is_left_alone_by_an_insertion() -> Result<(), crate::Error> {
+    fn insertion_keeps_other_sheet_reference() -> Result<(), crate::Error> {
         assert_eq!(
             after_insertion("S2!A2+S1!A2", Axis::Rows, 1, 1)?,
             "'S2'!A2+'S1'!A3"
@@ -581,8 +578,7 @@ mod tests {
     }
 
     #[test]
-    fn what_the_insertion_pushes_out_of_the_sheet_is_an_error_and_a_full_span_stays_full()
-    -> Result<(), crate::Error> {
+    fn pushed_out_errors_full_span_stays() -> Result<(), crate::Error> {
         assert_eq!(after_insertion("A1048576", Axis::Rows, 0, 1)?, "#REF!");
         assert_eq!(
             after_insertion("SUM(A2:A1048576)", Axis::Rows, 0, 1)?,

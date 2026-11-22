@@ -1,5 +1,6 @@
 //! The Bessel functions of the catalog.
 
+use crate::fmath;
 use sheetrs_core::ErrorKind;
 
 use super::{Args, Operand, Run, error, finite};
@@ -60,7 +61,7 @@ fn modified_first(x: f64, n: usize) -> f64 {
     let half = x.abs() / 2.0;
     let mut term = if n <= 170 {
         let factorial: f64 = (1..=n).map(count).product();
-        half.powi(i32::try_from(n).unwrap_or(i32::MAX)) / factorial
+        fmath::powi(half, i32::try_from(n).unwrap_or(i32::MAX)) / factorial
     } else {
         (1..=n).fold(1.0, |product, i| product * half / count(i))
     };
@@ -102,7 +103,7 @@ fn first(x: f64, n: usize) -> f64 {
     }
     if ax > 1e5 {
         let phase = ax - (count(n) / 2.0 + 0.25) * std::f64::consts::PI;
-        return sign * (2.0 / (std::f64::consts::PI * ax)).sqrt() * phase.cos();
+        return sign * (2.0 / (std::f64::consts::PI * ax)).sqrt() * fmath::cos(phase);
     }
     let top = n.max(super::whole(ax));
     let start = 2 * ((top + 20 + super::whole((40.0 * count(top)).sqrt())) / 2);
@@ -133,7 +134,7 @@ fn first(x: f64, n: usize) -> f64 {
 fn modified_second(x: f64, n: usize) -> f64 {
     let k0 = if x <= 2.0 {
         let y = x * x / 4.0;
-        -(x / 2.0).ln() * modified_first(x, 0)
+        -fmath::ln(x / 2.0) * modified_first(x, 0)
             + (-57_721_566.0 / 1e8
                 + y * (0.422_784_20
                     + y * (0.230_697_56
@@ -141,7 +142,7 @@ fn modified_second(x: f64, n: usize) -> f64 {
                             + y * (0.262_698e-2 + y * (0.107_50e-3 + y * 0.74e-5))))))
     } else {
         let y = 2.0 / x;
-        ((-x).exp() / x.sqrt())
+        (fmath::exp(-x) / x.sqrt())
             * (1.253_314_14
                 + y * (-0.783_235_8e-1
                     + y * (0.218_956_8e-1
@@ -153,7 +154,7 @@ fn modified_second(x: f64, n: usize) -> f64 {
     }
     let k1 = if x <= 2.0 {
         let y = x * x / 4.0;
-        (x / 2.0).ln() * modified_first(x, 1)
+        fmath::ln(x / 2.0) * modified_first(x, 1)
             + (1.0 / x)
                 * (1.0
                     + y * (0.154_431_44
@@ -163,7 +164,7 @@ fn modified_second(x: f64, n: usize) -> f64 {
                                     + y * (-0.110_404e-2 + y * (-0.468_6e-4)))))))
     } else {
         let y = 2.0 / x;
-        ((-x).exp() / x.sqrt())
+        (fmath::exp(-x) / x.sqrt())
             * (1.253_314_14
                 + y * (0.234_986_19
                     + y * (-0.365_562_0e-1
@@ -190,14 +191,14 @@ fn second_pair(x: f64) -> (f64, f64) {
         let chi0 = x - 0.25 * pi;
         let chi1 = x - 0.75 * pi;
         return (
-            scale * (p0 * chi0.sin() + q0 * chi0.cos()),
-            scale * (p1 * chi1.sin() + q1 * chi1.cos()),
+            scale * (p0 * fmath::sin(chi0) + q0 * fmath::cos(chi0)),
+            scale * (p1 * fmath::sin(chi1) + q1 * fmath::cos(chi1)),
         );
     }
     let euler = std::f64::consts::EULER_GAMMA;
     let half = x / 2.0;
     let square = half * half;
-    let log = (half.ln() + euler) * 2.0 / pi;
+    let log = (fmath::ln(half) + euler) * 2.0 / pi;
     // Y_0
     let mut term = 1.0;
     let mut harmonic = 0.0;
@@ -237,7 +238,7 @@ fn hankel(x: f64, nu: f64) -> (f64, f64) {
     let mut term = 1.0;
     for index in 1..40_i32 {
         let k = f64::from(index);
-        term *= (mu - (2.0 * k - 1.0).powi(2)) / (k * 8.0 * x);
+        term *= (mu - fmath::powi(2.0 * k - 1.0, 2)) / (k * 8.0 * x);
         let negative = (index / 2) % 2 == 1;
         if index % 2 == 1 {
             q += if negative { -term } else { term };

@@ -1,5 +1,6 @@
 //! The financial functions of the catalog on securities and on the depreciation of assets.
 
+use crate::fmath;
 use sheetrs_core::ErrorKind;
 
 use super::calendar::{days_in_month, fraction_of_year, thirty_day_months};
@@ -431,10 +432,10 @@ impl Bond {
         let to_next = schedule.to_next(self.settlement, self.basis) / period;
         let count = crate::numbers::float(schedule.count);
         let growth = 1.0 + yield_rate / self.frequency;
-        let mut value = redemption / growth.powf(count - 1.0 + to_next);
+        let mut value = redemption / fmath::powf(growth, count - 1.0 + to_next);
         let coupon = 100.0 * self.rate / self.frequency;
         for step in 0..schedule.count {
-            value += coupon / growth.powf(crate::numbers::float(step) + to_next);
+            value += coupon / fmath::powf(growth, crate::numbers::float(step) + to_next);
         }
         value - coupon * schedule.since_previous(self.settlement, self.basis) / period
     }
@@ -501,12 +502,12 @@ fn duration(args: &mut Args<'_, '_>, modified: bool) -> Operand {
         let mut weight = 0.0;
         for step in 1..=schedule.count {
             let t = crate::numbers::float(step) + shift;
-            total += t * coupon / growth.powf(t);
-            weight += coupon / growth.powf(t);
+            total += t * coupon / fmath::powf(growth, t);
+            weight += coupon / fmath::powf(growth, t);
         }
         let last = count + shift;
-        total += last * 100.0 / growth.powf(last);
-        weight += 100.0 / growth.powf(last);
+        total += last * 100.0 / fmath::powf(growth, last);
+        weight += 100.0 / fmath::powf(growth, last);
         let mut value = total / weight / bond.frequency;
         if modified {
             value /= growth;
@@ -523,7 +524,7 @@ fn book_value(cost: f64, salvage: f64, life: f64, factor: f64, period: f64, swit
     if switch {
         let mut at = 0.0;
         while at < life {
-            let book = cost * ratio.powf(at);
+            let book = cost * fmath::powf(ratio, at);
             if (book - salvage) / (life - at) > book * factor / life {
                 switched_at = Some(at);
                 break;
@@ -533,10 +534,10 @@ fn book_value(cost: f64, salvage: f64, life: f64, factor: f64, period: f64, swit
     }
     let value = match switched_at {
         Some(at) if period > at => {
-            let book = cost * ratio.powf(at);
+            let book = cost * fmath::powf(ratio, at);
             book - (book - salvage) * (period - at) / (life - at)
         }
-        _ => cost * ratio.powf(period),
+        _ => cost * fmath::powf(ratio, period),
     };
     value.max(salvage)
 }

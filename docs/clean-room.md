@@ -31,14 +31,14 @@ where it came from: the specification section, or the oracle case that showed
 it. Oracle observations and their open defects are in [specs](specs/README.md), grouped
 as the crates are.
 
-Numeric differences against the oracle are tolerated up to one unit of the last place, the same
-double or its neighbour, because the oracle's results depend on the version of glibc it links.
-Each wider exception is recorded in [numeric-exceptions.md](numeric-exceptions.md) with its
-function, case, observed difference and cause, and needs maintainer approval.
+A number is compared with the oracle's to the bit. The only exceptions are the functions of
+`crates/sheetrs-testkit/data/numeric_tolerances.tsv`, which may differ by the units of the last place
+that each row says; each is recorded in [numeric-exceptions.md](numeric-exceptions.md) with its case,
+observed difference and cause, and needs maintainer approval.
 
 ## Oracle configuration
 
-The oracle runs in a container (`ci/oracle.Dockerfile`) in the `C.UTF-8` locale, with a dedicated
+The oracle runs in a container (`ci/Dockerfile`) in the `C.UTF-8` locale, with a dedicated
 LibreOffice user profile, so that results do not depend on the developer's machine or settings. Any LibreOffice option that can change
 a result (locale, separators, iteration, precision as shown, case sensitivity,
 search criteria, wildcards or regular expressions) is set explicitly by the

@@ -4,9 +4,10 @@
 
 use std::collections::BTreeMap;
 use std::error::Error as StdError;
+use std::fmt::Write as _;
 use std::io::{Cursor, Read, Write};
 
-use sheetrs_core::{Cell, CellPos, LineAttrs, Size, Value, Workbook};
+use sheetrs_core::{Cell, CellPos, LineAttrs, LineVisibility, Size, Value, Workbook};
 use zip::write::{SimpleFileOptions, ZipWriter};
 use zip::{CompressionMethod, ZipArchive};
 
@@ -76,8 +77,7 @@ fn written(workbook: &Workbook) -> Result<BTreeMap<String, String>, Box<dyn StdE
 }
 
 #[test]
-fn an_added_sheet_gets_a_part_a_relationship_a_content_type_and_an_entry()
--> Result<(), Box<dyn StdError>> {
+fn added_sheet_gets_part_relationships() -> Result<(), Box<dyn StdError>> {
     let mut workbook = sheetrs_xlsx::read(two_sheets()?)?;
     workbook.add_sheet("N", 1);
     let parts = written(&workbook)?;
@@ -106,8 +106,7 @@ fn an_added_sheet_gets_a_part_a_relationship_a_content_type_and_an_entry()
 }
 
 #[test]
-fn a_copy_keeps_the_cells_and_the_attributes_of_the_rows_of_its_sheet()
--> Result<(), Box<dyn StdError>> {
+fn sheet_copy_keeps_cells_row_attributes() -> Result<(), Box<dyn StdError>> {
     let mut workbook = sheetrs_xlsx::read(two_sheets()?)?;
     workbook.duplicate_sheet(0, "C", 2)?;
     let mut bytes = Cursor::new(Vec::new());
@@ -121,15 +120,14 @@ fn a_copy_keeps_the_cells_and_the_attributes_of_the_rows_of_its_sheet()
     );
     let rows: Vec<_> = copy
         .row_attrs()
-        .map(|(first, _, attrs)| (first, attrs.hidden))
+        .map(|(first, _, attrs)| (first, attrs.visibility))
         .collect();
-    assert_eq!(rows, [(0, true)]);
+    assert_eq!(rows, [(0, LineVisibility::Hidden)]);
     Ok(())
 }
 
 #[test]
-fn the_names_and_the_active_tab_follow_their_sheet_when_sheets_move_or_are_added()
--> Result<(), Box<dyn StdError>> {
+fn names_active_tab_follow_sheet() -> Result<(), Box<dyn StdError>> {
     let mut workbook = sheetrs_xlsx::read(two_sheets()?)?;
     workbook.move_sheet(1, 0)?;
     let parts = written(&workbook)?;
@@ -145,8 +143,7 @@ fn the_names_and_the_active_tab_follow_their_sheet_when_sheets_move_or_are_added
 }
 
 #[test]
-fn the_attributes_of_rows_and_columns_are_written_whatever_the_package()
--> Result<(), Box<dyn StdError>> {
+fn line_attributes_written_any_package() -> Result<(), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("S1");
     builder.set(
@@ -160,7 +157,7 @@ fn the_attributes_of_rows_and_columns_are_written_whatever_the_package()
     builder.set_row_attrs(
         2,
         &LineAttrs {
-            hidden: true,
+            visibility: LineVisibility::Hidden,
             size: Some(Size::Points(30.0)),
             custom: true,
             extra: "s=\"3\"".to_owned(),
@@ -170,7 +167,7 @@ fn the_attributes_of_rows_and_columns_are_written_whatever_the_package()
         1,
         2,
         &LineAttrs {
-            hidden: true,
+            visibility: LineVisibility::Hidden,
             size: Some(Size::Characters(12.5)),
             custom: true,
             extra: "style=\"3\"".to_owned(),
@@ -191,8 +188,7 @@ fn the_attributes_of_rows_and_columns_are_written_whatever_the_package()
 }
 
 #[test]
-fn the_columns_of_a_part_are_read_and_written_with_their_other_attributes()
--> Result<(), Box<dyn StdError>> {
+fn columns_keep_other_attributes() -> Result<(), Box<dyn StdError>> {
     let cols = r#"<sheetFormatPr defaultColWidth="11"/><cols><col min="1" max="4" width="20" customWidth="1" style="2"/><col min="9" max="9" width="5"/><col min="0" max="2"/></cols>"#;
     let part = format!(
         r#"<worksheet xmlns="{MAIN}">{cols}<sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData></worksheet>"#
@@ -230,29 +226,142 @@ fn the_columns_of_a_part_are_read_and_written_with_their_other_attributes()
         ],
         "an element that is not a span of columns of the sheet is dropped"
     );
-    // A hidden column with no width of its own takes the default width of the part.
+    // A hidden column with no width of its own gets the standard width of the office, not the
+    // default width of the part.
     workbook.replace_column_attrs(
         0,
         10,
         10,
         &LineAttrs {
-            hidden: true,
+            visibility: LineVisibility::Hidden,
             ..LineAttrs::default()
         },
     )?;
     let sheet = &written(&workbook)?["xl/worksheets/sheet1.xml"].clone();
     assert!(
         sheet.contains(
-            r#"<sheetFormatPr defaultColWidth="11"/><cols><col min="1" max="4" width="20" style="2" customWidth="1"/><col min="9" max="9" width="5"/><col min="11" max="11" width="11" hidden="1"/></cols><sheetData>"#
+            r#"<sheetFormatPr defaultColWidth="11"/><cols><col min="1" max="4" width="20" style="2" customWidth="1"/><col min="9" max="9" width="5"/><col min="11" max="11" width="11.53" hidden="1"/></cols><sheetData>"#
         ),
         "{sheet}"
     );
     Ok(())
 }
 
+/// A package of one sheet `S1` whose rows `hidden` (from one) are hidden and whose tail after the
+/// cells is `tail`.
+fn package_with_hidden_rows(
+    hidden: &[u32],
+    tail: &str,
+) -> Result<Cursor<Vec<u8>>, Box<dyn StdError>> {
+    let rows = (1..=12).fold(String::new(), |mut rows, row| {
+        let hidden = if hidden.contains(&row) {
+            r#" hidden="1""#
+        } else {
+            ""
+        };
+        let _ = write!(
+            rows,
+            r#"<row r="{row}"{hidden}><c r="A{row}"><v>{row}</v></c></row>"#
+        );
+        rows
+    });
+    package(&[
+        ("[Content_Types].xml", "<Types/>".to_owned()),
+        ("_rels/.rels", "<Relationships/>".to_owned()),
+        (
+            "xl/workbook.xml",
+            format!(r#"<workbook xmlns="{MAIN}" xmlns:r="{RELATIONSHIPS}"><sheets><sheet name="S1" sheetId="1" r:id="rId1"/></sheets></workbook>"#),
+        ),
+        (
+            "xl/_rels/workbook.xml.rels",
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="x/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#.to_owned(),
+        ),
+        (
+            "xl/worksheets/sheet1.xml",
+            format!(r#"<worksheet xmlns="{MAIN}"><sheetData>{rows}</sheetData>{tail}</worksheet>"#),
+        ),
+    ])
+}
+
+/// The stretches of rows of `S1` with a visibility, as first row, last row and visibility.
+type Stretches = Result<Vec<(u32, u32, LineVisibility)>, Box<dyn StdError>>;
+
+fn visibilities(workbook: &Workbook) -> Stretches {
+    Ok(workbook
+        .sheet("S1")
+        .ok_or("no sheet")?
+        .row_attrs()
+        .map(|(first, last, attrs)| (first, last, attrs.visibility))
+        .collect())
+}
+
 #[test]
-fn a_sheet_added_after_one_was_deleted_does_not_take_over_its_part() -> Result<(), Box<dyn StdError>>
-{
+fn filtered_rows_round_trip() -> Result<(), Box<dyn StdError>> {
+    use LineVisibility::{Filtered, Hidden};
+    // The filter covers the rows 2 to 8. The stretch of rows 7 to 10 starts inside them, so
+    // it is filtered up to the row 8 where the filter ends; the row 1 is outside; the stretch of
+    // rows 3 and 4 is inside.
+    let filter = r#"<autoFilter ref="A2:B8"><filterColumn colId="0"/></autoFilter>"#;
+    let mut workbook =
+        sheetrs_xlsx::read(package_with_hidden_rows(&[1, 3, 4, 7, 8, 9, 10], filter)?)?;
+    let expected = [
+        (0, 0, Hidden),
+        (2, 3, Filtered),
+        (6, 7, Filtered),
+        (8, 9, Hidden),
+    ];
+    assert_eq!(visibilities(&workbook)?, expected);
+    let mut bytes = Cursor::new(Vec::new());
+    sheetrs_xlsx::write(&workbook, &mut bytes)?;
+    let parts = entries(bytes.into_inner())?;
+    let sheet = &parts["xl/worksheets/sheet1.xml"];
+    assert!(sheet.contains(r#"<autoFilter ref="A2:B8">"#), "{sheet}");
+    assert_eq!(sheet.matches(r#" hidden="1""#).count(), 7, "{sheet}");
+    let mut bytes = Cursor::new(Vec::new());
+    sheetrs_xlsx::write(&workbook, &mut bytes)?;
+    assert_eq!(
+        visibilities(&sheetrs_xlsx::read(Cursor::new(bytes.into_inner()))?)?,
+        expected
+    );
+    // A change of the model reaches the file: a filtered row that is shown is no longer hidden.
+    workbook.replace_row_attrs(0, 2, 2, &LineAttrs::default())?;
+    let mut bytes = Cursor::new(Vec::new());
+    sheetrs_xlsx::write(&workbook, &mut bytes)?;
+    let reread = sheetrs_xlsx::read(Cursor::new(bytes.into_inner()))?;
+    assert_eq!(
+        visibilities(&reread)?,
+        [
+            (0, 0, Hidden),
+            (3, 3, Filtered),
+            (6, 7, Filtered),
+            (8, 9, Hidden)
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn hand_hidden_rows_without_automatic_filter() -> Result<(), Box<dyn StdError>> {
+    let hidden = [3, 4];
+    for tail in [
+        "",
+        r#"<tableParts count="1"><tablePart r:id="rId1"/></tableParts>"#,
+        r#"<extLst><ext><autoFilter ref="A1:B12"/></ext></extLst>"#,
+        r#"<autoFilter ref="A9:B12"/>"#,
+        r"<autoFilter/>",
+    ] {
+        let workbook = sheetrs_xlsx::read(package_with_hidden_rows(&hidden, tail)?)?;
+        assert_eq!(
+            visibilities(&workbook)?,
+            [(2, 3, LineVisibility::Hidden)],
+            "{tail}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn added_sheet_skips_deleted_part() -> Result<(), Box<dyn StdError>> {
     let mut workbook = sheetrs_xlsx::read(two_sheets()?)?;
     workbook.remove_sheet(0)?;
     workbook.add_sheet("N", 1);
@@ -277,8 +386,7 @@ fn a_sheet_added_after_one_was_deleted_does_not_take_over_its_part() -> Result<(
 }
 
 #[test]
-fn the_names_and_the_active_tab_of_a_deleted_sheet_do_not_pass_to_another()
--> Result<(), Box<dyn StdError>> {
+fn deleted_sheet_names_tab_stay() -> Result<(), Box<dyn StdError>> {
     let mut workbook = sheetrs_xlsx::read(two_sheets()?)?;
     workbook.remove_sheet(1)?;
     let parts = written(&workbook)?;
@@ -289,7 +397,7 @@ fn the_names_and_the_active_tab_of_a_deleted_sheet_do_not_pass_to_another()
 }
 
 #[test]
-fn a_negative_zero_width_is_the_same_as_zero() -> Result<(), Box<dyn StdError>> {
+fn negative_zero_width_equals_zero() -> Result<(), Box<dyn StdError>> {
     let part = format!(
         r#"<worksheet xmlns="{MAIN}"><cols><col min="1" max="1" width="-0" hidden="1"/></cols><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData></worksheet>"#
     );
@@ -316,8 +424,7 @@ fn a_negative_zero_width_is_the_same_as_zero() -> Result<(), Box<dyn StdError>> 
 }
 
 #[test]
-fn the_relationship_of_a_deleted_sheet_goes_whatever_its_target_and_attributes_look_like()
--> Result<(), Box<dyn StdError>> {
+fn deleted_sheet_relationship_goes_any_spelling() -> Result<(), Box<dyn StdError>> {
     let relationships = concat!(
         r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
         r#"<Relationship Id="rId1" Type="x/worksheet" Target="worksheets/sheet1.xml"/>"#,
@@ -335,8 +442,7 @@ fn the_relationship_of_a_deleted_sheet_goes_whatever_its_target_and_attributes_l
 }
 
 #[test]
-fn where_columns_overlap_the_first_element_that_has_attributes_keeps_them()
--> Result<(), Box<dyn StdError>> {
+fn overlapping_columns_keep_first_attributes() -> Result<(), Box<dyn StdError>> {
     let part = format!(
         r#"<worksheet xmlns="{MAIN}"><cols><col min="1" max="2" customWidth="1"/><col min="2" max="3" width="7"/><col min="3" max="4" width="9"/></cols><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData></worksheet>"#
     );

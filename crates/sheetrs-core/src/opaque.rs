@@ -5,7 +5,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap, HashMap};
 
 use crate::coord::{CellPos, MAX_COLS, MAX_ROWS};
-use crate::lines::{LineAttrs, LineTable};
+use crate::lines::{LineAttrs, LineTable, LineVisibility};
 use crate::workbook::DateSystem;
 
 /// A file format whose package a workbook can carry.
@@ -163,6 +163,23 @@ impl Runs {
             .map(|(first, (last, id))| (*first, *last, *id))
     }
 
+    /// The runs that have a row in `first..=last`, in order.
+    pub(crate) fn overlapping(
+        &self,
+        first: u32,
+        last: u32,
+    ) -> impl Iterator<Item = (u32, u32, u32)> + '_ {
+        let straddling = self
+            .runs
+            .range(..first)
+            .next_back()
+            .filter(|(_, (end, _))| *end >= first);
+        straddling
+            .into_iter()
+            .chain(self.runs.range(first..=last))
+            .map(|(start, (end, id))| (*start, *end, *id))
+    }
+
     /// Removes the rows `first..first + count` and moves the rows after them up; the runs that
     /// the removal brings together and that have the same id become one.
     pub(crate) fn delete(&mut self, first: u32, count: u32) {
@@ -302,6 +319,41 @@ impl Appearance {
         }
     }
 
+    /// Makes filtered the hidden rows that an automatic filter over the rows `first..=last`
+    /// hides: a stretch of consecutive hidden rows that starts inside the range, up to its end.
+    /// A stretch that starts before the range stays hidden by hand, all of it.
+    pub(crate) fn filter_hidden_rows(&mut self, first: u32, last: u32) {
+        let hidden: Vec<(u32, u32)> = self
+            .runs(&self.rows)
+            .filter(|(_, _, attrs)| attrs.visibility == LineVisibility::Hidden)
+            .map(|(low, high, _)| (low, high))
+            .collect();
+        let mut stretch_start = 0;
+        let mut previous_end: Option<u32> = None;
+        let mut targets = Vec::new();
+        for (low, high) in hidden {
+            if previous_end.is_none_or(|end| end.checked_add(1) != Some(low)) {
+                stretch_start = low;
+            }
+            previous_end = Some(high);
+            if (first..=last).contains(&stretch_start) && low <= last {
+                targets.push((low, high.min(last)));
+            }
+        }
+        for (low, high) in targets {
+            if let Some(attrs) = self.row_attrs(low).cloned() {
+                self.replace_rows(
+                    low,
+                    high,
+                    &LineAttrs {
+                        visibility: LineVisibility::Filtered,
+                        ..attrs
+                    },
+                );
+            }
+        }
+    }
+
     pub(crate) fn row_attrs(&self, row: u32) -> Option<&LineAttrs> {
         self.rows.get(row).map(|id| self.lines.get(id))
     }
@@ -318,6 +370,18 @@ impl Appearance {
         lines
             .iter()
             .map(|(first, last, id)| (first, last, self.lines.get(id)))
+    }
+
+    /// The runs of `lines` that have a row in `first..=last`, with their attributes.
+    pub(crate) fn runs_between<'a>(
+        &'a self,
+        lines: &'a Runs,
+        first: u32,
+        last: u32,
+    ) -> impl Iterator<Item = (u32, u32, &'a LineAttrs)> + 'a {
+        lines
+            .overlapping(first, last)
+            .map(|(start, end, id)| (start, end, self.lines.get(id)))
     }
 
     pub(crate) fn set_rich(&mut self, pos: CellPos, plain: &str, formatted: &str) {
@@ -355,16 +419,16 @@ impl Appearance {
 
     /// Opens `count` rows before the row `first`: the rows from it move down, and the new rows
     /// take the attributes and the cell styles of the row above, but whether the row that they
-    /// displace is hidden.
+    /// displace is shown, hidden by hand or filtered.
     pub(crate) fn insert_rows(&mut self, first: u32, count: u32) {
         let above = first.checked_sub(1);
         let mut attrs = above
             .and_then(|row| self.row_attrs(row))
             .cloned()
             .unwrap_or_default();
-        attrs.hidden = self
+        attrs.visibility = self
             .row_attrs(first)
-            .is_some_and(|displaced| displaced.hidden);
+            .map_or(LineVisibility::Shown, |displaced| displaced.visibility);
         self.rows.insert(first, count, MAX_ROWS);
         for runs in self.styles.values_mut() {
             let style = above.and_then(|row| runs.get(row));
@@ -611,7 +675,7 @@ mod tests {
     use crate::lines::Size;
 
     #[test]
-    fn runs_extend_and_keep_the_first_id() {
+    fn runs_extend_keep_first_id() {
         let mut runs = Runs::default();
         runs.set(0, 0, 1);
         runs.set(1, 1, 1);
@@ -624,7 +688,7 @@ mod tests {
     }
 
     #[test]
-    fn runs_fill_the_gap_before_a_later_run() {
+    fn runs_fill_gap_before_later_run() {
         let mut runs = Runs::default();
         runs.set(5, 6, 7);
         runs.set(2, 9, 8);
@@ -635,7 +699,7 @@ mod tests {
     }
 
     #[test]
-    fn styled_cells_come_row_by_row() {
+    fn styled_cells_row_major() {
         let mut appearance = Appearance::default();
         for (row, col, style) in [(0, 1, 5), (1, 1, 5), (0, 0, 2), (1, 0, 3), (3, 0, 3)] {
             appearance.set_style(CellPos { row, col }, style);
@@ -651,7 +715,7 @@ mod tests {
     }
 
     #[test]
-    fn a_gap_cuts_the_run_that_spans_it() {
+    fn gap_cuts_spanning_run() {
         let mut runs = Runs::default();
         runs.set(0, 1, 1);
         runs.set(2, 5, 2);
@@ -664,9 +728,9 @@ mod tests {
         assert_eq!(runs.get(6), Some(2));
     }
 
-    fn tall(hidden: bool) -> LineAttrs {
+    fn tall(visibility: LineVisibility) -> LineAttrs {
         LineAttrs {
-            hidden,
+            visibility,
             size: Some(Size::Points(30.0)),
             custom: true,
             extra: String::new(),
@@ -675,17 +739,24 @@ mod tests {
 
     fn hidden() -> LineAttrs {
         LineAttrs {
-            hidden: true,
+            visibility: LineVisibility::Hidden,
+            ..LineAttrs::default()
+        }
+    }
+
+    fn filtered() -> LineAttrs {
+        LineAttrs {
+            visibility: LineVisibility::Filtered,
             ..LineAttrs::default()
         }
     }
 
     #[test]
-    fn inserted_rows_take_the_style_and_height_above_and_the_visibility_below() {
+    fn inserted_rows_take_style_above_visibility_below() {
         let mut appearance = Appearance::default();
         appearance.set_style(CellPos { row: 0, col: 0 }, 7);
         appearance.set_style(CellPos { row: 1, col: 0 }, 8);
-        appearance.set_row(0, &tall(true));
+        appearance.set_row(0, &tall(LineVisibility::Hidden));
         appearance.set_row(1, &hidden());
         appearance.insert_rows(1, 2);
         let styles: Vec<_> = appearance
@@ -697,26 +768,87 @@ mod tests {
             .runs(&appearance.rows)
             .map(|(first, last, attrs)| (first, last, attrs.clone()))
             .collect();
-        assert_eq!(rows, vec![(0, 2, tall(true)), (3, 3, hidden())]);
+        assert_eq!(
+            rows,
+            vec![(0, 2, tall(LineVisibility::Hidden)), (3, 3, hidden())]
+        );
     }
 
     #[test]
-    fn inserted_columns_take_the_attributes_of_the_column_they_displace() {
+    fn inserted_rows_take_displaced_visibility() {
         let mut appearance = Appearance::default();
-        appearance.set_columns(1, 2, &tall(true));
+        appearance.set_rows(0, 1, &filtered());
+        appearance.set_row(2, &hidden());
+        appearance.insert_rows(1, 1);
+        appearance.insert_rows(4, 1);
+        appearance.insert_rows(6, 1);
+        let rows: Vec<_> = appearance
+            .runs(&appearance.rows)
+            .map(|(first, last, attrs)| (first, last, attrs.visibility))
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                (0, 2, LineVisibility::Filtered),
+                (3, 3, LineVisibility::Hidden),
+            ]
+        );
+    }
+
+    #[test]
+    fn inner_hidden_stretch_filtered() {
+        let rows_of = |appearance: &Appearance| -> Vec<(u32, u32, LineVisibility)> {
+            appearance
+                .runs(&appearance.rows)
+                .map(|(first, last, attrs)| (first, last, attrs.visibility))
+                .collect()
+        };
+        let taller = LineAttrs {
+            size: Some(Size::Points(30.0)),
+            ..hidden()
+        };
+        let mut appearance = Appearance::default();
+        appearance.set_rows(1, 2, &hidden());
+        appearance.set_rows(3, 5, &taller);
+        appearance.set_rows(8, 9, &hidden());
+        appearance.set_row(11, &filtered());
+        appearance.filter_hidden_rows(1, 8);
+        assert_eq!(
+            rows_of(&appearance),
+            vec![
+                (1, 2, LineVisibility::Filtered),
+                (3, 5, LineVisibility::Filtered),
+                (8, 8, LineVisibility::Filtered),
+                (9, 9, LineVisibility::Hidden),
+                (11, 11, LineVisibility::Filtered),
+            ]
+        );
+        let mut appearance = Appearance::default();
+        appearance.set_rows(1, 5, &hidden());
+        appearance.filter_hidden_rows(3, 9);
+        assert_eq!(rows_of(&appearance), vec![(1, 5, LineVisibility::Hidden)]);
+    }
+
+    #[test]
+    fn inserted_columns_take_displaced_attributes() {
+        let mut appearance = Appearance::default();
+        appearance.set_columns(1, 2, &tall(LineVisibility::Hidden));
         appearance.set_columns(4, 4, &hidden());
         appearance.insert_columns(2, 1);
         let columns: Vec<_> = appearance
             .runs(&appearance.cols)
             .map(|(first, last, attrs)| (first, last, attrs.clone()))
             .collect();
-        assert_eq!(columns, vec![(1, 3, tall(true)), (5, 5, hidden())]);
+        assert_eq!(
+            columns,
+            vec![(1, 3, tall(LineVisibility::Hidden)), (5, 5, hidden())]
+        );
         appearance.insert_columns(4, 1);
         assert_eq!(appearance.column_attrs(4), None);
     }
 
     #[test]
-    fn deleted_columns_move_the_attributes_of_the_ones_after_them() {
+    fn deleted_columns_move_later_attributes() {
         let mut appearance = Appearance::default();
         appearance.set_columns(1, 4, &hidden());
         appearance.delete_columns(2, 2);
@@ -728,7 +860,7 @@ mod tests {
     }
 
     #[test]
-    fn inserted_columns_take_the_style_on_their_left() {
+    fn inserted_columns_take_left_style() {
         let mut appearance = Appearance::default();
         appearance.set_style(CellPos { row: 0, col: 0 }, 7);
         appearance.set_style(CellPos { row: 0, col: 1 }, 8);
@@ -741,10 +873,10 @@ mod tests {
     }
 
     #[test]
-    fn rows_with_the_same_attributes_share_a_number() {
+    fn same_attributes_share_number() {
         let mut appearance = Appearance::default();
-        appearance.set_row(0, &tall(false));
-        appearance.set_row(1, &tall(false));
+        appearance.set_row(0, &tall(LineVisibility::Shown));
+        appearance.set_row(1, &tall(LineVisibility::Shown));
         appearance.set_row(2, &hidden());
         assert_eq!(appearance.lines.len(), 2);
         assert_eq!(appearance.rows.iter().count(), 2);

@@ -52,6 +52,24 @@ pub enum Operation {
         /// How many columns.
         count: u32,
     },
+    /// Deletes several runs of rows of the sheet called `sheet` at once, each as its first row
+    /// (from zero) and how many follow, in the rows as they are before the operation, in order
+    /// and apart from each other. It leaves what deleting the runs one by one from the last to
+    /// the first leaves, with the formulas written again once.
+    DeleteRowRuns {
+        /// The name of the sheet.
+        sheet: String,
+        /// The runs of rows deleted.
+        runs: Vec<(u32, u32)>,
+    },
+    /// Deletes several runs of columns of the sheet called `sheet` at once, as
+    /// [`Operation::DeleteRowRuns`] does with rows.
+    DeleteColumnRuns {
+        /// The name of the sheet.
+        sheet: String,
+        /// The runs of columns deleted.
+        runs: Vec<(u32, u32)>,
+    },
     /// Inserts `count` empty rows before the row `first` (from zero) in the sheet called `sheet`.
     AddRows {
         /// The name of the sheet.
@@ -470,6 +488,20 @@ pub fn apply_in(
         } => {
             lines::delete_span(workbook, sheet, lines::Axis::Columns, *first, *count)?;
             selection.after_deletion(sheet, false, *first, *count);
+            Ok(())
+        }
+        Operation::DeleteRowRuns { sheet, runs } => {
+            lines::delete_runs(workbook, sheet, lines::Axis::Rows, runs)?;
+            for (first, count) in runs.iter().rev() {
+                selection.after_deletion(sheet, true, *first, *count);
+            }
+            Ok(())
+        }
+        Operation::DeleteColumnRuns { sheet, runs } => {
+            lines::delete_runs(workbook, sheet, lines::Axis::Columns, runs)?;
+            for (first, count) in runs.iter().rev() {
+                selection.after_deletion(sheet, false, *first, *count);
+            }
             Ok(())
         }
         Operation::Select { references } => selection.select(workbook, references),

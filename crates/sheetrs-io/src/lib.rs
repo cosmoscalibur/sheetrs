@@ -473,7 +473,7 @@ mod tests {
     }
 
     #[test]
-    fn text_that_is_not_an_iso_date_has_no_serial() {
+    fn non_iso_text_has_no_serial() {
         for text in [
             "10:30:00",
             "2020-1-2",
@@ -500,7 +500,7 @@ mod tests {
     }
 
     #[test]
-    fn ods_dates_keep_fractions_and_count_years_before_one_without_a_zero() {
+    fn ods_dates_fractions_no_year_zero() {
         let serial = |text| iso_date(text, DateSystem::Date1900, DateRules::ODS);
         assert_eq!(
             serial("2020-01-02T12:00:00.5"),
@@ -514,7 +514,7 @@ mod tests {
     }
 
     #[test]
-    fn the_1904_system_counts_from_1904() {
+    fn system_1904_epoch() {
         let serial = |text| iso_date(text, DateSystem::Date1904, DateRules::XLSX);
         assert_eq!(serial("1904-01-01"), Some(0.0));
         assert_eq!(serial("2020-01-02"), Some(42_370.0));
@@ -522,7 +522,7 @@ mod tests {
     }
 
     #[test]
-    fn fifteen_digits_round_and_drop_trailing_zeros() {
+    fn fifteen_digits_drop_trailing_zeros() {
         let digits = |negative: bool, digits: &str, exponent| {
             Some(FifteenDigits {
                 negative,

@@ -7,7 +7,7 @@ Capacities of the cell store (`sheetrs-core`) that can make a read fail where
 
 | Behaviour | Test |
 | --- | --- |
-| An array formula covering the whole sheet (`A1:XFD1048576`) makes LibreOffice fail to load the file. | `an_array_formula_that_covers_too_many_cells_is_refused` in `sheetrs-xlsx` |
+| An array formula covering the whole sheet (`A1:XFD1048576`) makes LibreOffice fail to load the file. | `oversized_array_formula_refused` in `sheetrs-xlsx` |
 
 ## Open defects
 

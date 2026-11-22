@@ -102,6 +102,10 @@ pub fn assert_reads_as_the_oracle(
                             }
                             Leniency::Strict => matches(expected, actual.as_ref(), true, false),
                             Leniency::Values => matches(expected, actual.as_ref(), false, false),
+                            Leniency::Kept => {
+                                actual.as_ref().is_some_and(|cell| !cell.stale)
+                                    && matches(expected, actual.as_ref(), false, false)
+                            }
                         };
                         if !agrees {
                             found.push(format!(

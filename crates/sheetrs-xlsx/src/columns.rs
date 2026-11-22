@@ -10,9 +10,9 @@ use sheetrs_core::{LineAttrs, MAX_COLS, SheetBuilder, SheetView, Size};
 use crate::Error;
 use crate::xml::{COLUMN_NAMES, attribute, line_attributes};
 
-/// The width, in characters, that a hidden column without a width of its own gets when its sheet
-/// gives no default width.
-const FALLBACK_WIDTH: f64 = 8.43;
+/// The size of a column whose element `<col>` has no `width`: the standard width of `LibreOffice`,
+/// whatever `defaultColWidth` the sheet has.
+const WIDTH_WITHOUT_ATTRIBUTE: Size = Size::Points(64.0);
 
 /// Where the element `<cols>` is in `head`, as the start of its tag and the end of its element.
 fn span(head: &str) -> Option<(usize, usize)> {
@@ -82,39 +82,18 @@ pub(crate) fn take(
     Ok(())
 }
 
-/// The `defaultColWidth` of the `sheetFormatPr` of `head`, which a hidden column with no width
-/// of its own takes.
-fn default_width(head: &str) -> f64 {
-    head.find("<sheetFormatPr")
-        .and_then(|start| {
-            let end = start + head[start..].find('>')?;
-            let tag = &head[start..=end];
-            let at = tag.find(" defaultColWidth=\"")? + " defaultColWidth=\"".len();
-            tag[at..].split('"').next()?.trim().parse::<f64>().ok()
-        })
-        .filter(|width| width.is_finite() && *width >= 0.0)
-        .unwrap_or(FALLBACK_WIDTH)
-}
-
-/// The text of a width as an attribute holds it.
-fn number(value: f64) -> String {
-    let text = format!("{value:.4}");
-    text.trim_end_matches('0').trim_end_matches('.').to_owned()
-}
-
-fn write_col(out: &mut String, first: u32, last: u32, attrs: &LineAttrs, width: f64, extra: bool) {
+fn write_col(out: &mut String, first: u32, last: u32, attrs: &LineAttrs, extra: bool) {
     let _ = write!(out, r#"<col min="{}" max="{}""#, first + 1, last + 1);
-    let text = match attrs.size {
-        Some(size @ Size::Characters(_)) => size.in_characters().to_string(),
-        Some(points) => number(points.in_characters()),
-        None => number(width),
-    };
-    let _ = write!(out, r#" width="{text}""#);
+    let width = attrs
+        .size
+        .unwrap_or(WIDTH_WITHOUT_ATTRIBUTE)
+        .in_characters();
+    let _ = write!(out, r#" width="{width}""#);
     if extra && !attrs.extra.is_empty() {
         out.push(' ');
         out.push_str(&attrs.extra);
     }
-    if attrs.hidden {
+    if attrs.visibility.is_hidden() {
         out.push_str(r#" hidden="1""#);
     }
     if attrs.custom {
@@ -130,10 +109,9 @@ pub(crate) fn put(head: &str, sheet: SheetView<'_>, extra: bool) -> String {
         Some((start, end)) => format!("{}{}", &head[..start], &head[end..]),
         None => head.to_owned(),
     };
-    let width = default_width(head);
     let mut cols = String::new();
     for (first, last, attrs) in sheet.column_attrs() {
-        write_col(&mut cols, first, last, attrs, width, extra);
+        write_col(&mut cols, first, last, attrs, extra);
     }
     if !cols.is_empty() {
         out.push_str("<cols>");
@@ -145,21 +123,14 @@ pub(crate) fn put(head: &str, sheet: SheetView<'_>, extra: bool) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{number, span};
+    use super::span;
 
     #[test]
-    fn the_element_is_found_whole_and_not_mistaken_for_another() {
+    fn element_found_whole_not_mistaken() {
         let head = r#"<sheetFormatPr/><colsX/><cols><col min="1" max="2"/></cols>"#;
         let (start, end) = span(head).expect("found");
         assert_eq!(&head[start..end], r#"<cols><col min="1" max="2"/></cols>"#);
         assert_eq!(span("<cols/>"), Some((0, 7)));
         assert_eq!(span("<sheetFormatPr/>"), None);
-    }
-
-    #[test]
-    fn a_width_is_written_without_trailing_zeros() {
-        assert_eq!(number(8.43), "8.43");
-        assert_eq!(number(12.0), "12");
-        assert_eq!(number(0.0), "0");
     }
 }

@@ -360,7 +360,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn functions_that_are_calculated_again_are_found_as_calls() {
+    fn recalculated_functions_found_calls() {
         for formula in [
             "NOW()",
             "now ()",
@@ -394,7 +394,7 @@ mod tests {
     }
 
     #[test]
-    fn numbers_read_the_longest_decimal_prefix() {
+    fn numbers_read_longest_decimal_prefix() {
         for (text, expected) in [
             ("1_0", 1.0),
             ("1d5", 1.0),
@@ -430,7 +430,7 @@ mod tests {
     }
 
     #[test]
-    fn signed_zero_survives_a_number_without_digits() {
+    fn signed_zero_survives_digitless_number() {
         assert_eq!(bits("-"), (-0.0_f64).to_bits());
         assert_eq!(bits("--1"), (-0.0_f64).to_bits());
         assert_eq!(bits("-0"), (-0.0_f64).to_bits());
@@ -439,7 +439,7 @@ mod tests {
     }
 
     #[test]
-    fn the_words_for_infinity_and_not_a_number_are_case_sensitive() {
+    fn infinity_nan_words_case_sensitive() {
         assert!(number("NaN").is_nan());
         assert!(number(" NaN").is_nan());
         assert!(number("NaNx").is_nan());
@@ -465,7 +465,7 @@ mod tests {
     }
 
     #[test]
-    fn external_indices_are_the_bracketed_numbers_outside_quotes() {
+    fn external_indices_bracketed_numbers() {
         assert_eq!(
             external_indices("SUM([1]S1!A1,[12]S!B2)+'[3]x'"),
             vec![1, 12]
@@ -474,7 +474,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_plain_reference_into_another_document_is_external() {
+    fn only_plain_foreign_references_external() {
         assert!(is_external_reference("[1]S1!$A$1"));
         assert!(is_external_reference("[2]Sheet 1!A1:$B$2"));
         assert!(!is_external_reference("SUM([1]S1!$A$1,1)"));
@@ -483,7 +483,7 @@ mod tests {
     }
 
     #[test]
-    fn booleans_are_the_word_true_or_a_non_zero_number() {
+    fn booleans_true_word_nonzero_number() {
         for text in [
             "true", "TRUE", "True", "tRuE", "1", "2", "NaN", "INF", "-INF", "1e999", " 1 ", "1abc",
             "+1", "-1", ".5",
@@ -499,7 +499,7 @@ mod tests {
     }
 
     #[test]
-    fn shared_string_indexes_read_an_integer_prefix() {
+    fn shared_string_indexes_read_integer_prefix() {
         for (text, expected) in [
             ("0", Some(0)),
             ("7", Some(7)),
@@ -523,7 +523,7 @@ mod tests {
     }
 
     #[test]
-    fn constant_errors_follow_the_formula_they_would_be() {
+    fn constant_errors_follow_formula_form() {
         let other = |text: &str| ErrorKind::Other(text.into());
         for (text, expected) in [
             ("#NULL!", ErrorKind::Null),
@@ -552,7 +552,7 @@ mod tests {
     }
 
     #[test]
-    fn references_are_accepted_as_the_oracle_accepts_them() {
+    fn references_accepted() {
         for accepted in [
             "A1:A2",
             "A1",

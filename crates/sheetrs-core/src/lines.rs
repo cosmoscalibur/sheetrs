@@ -3,9 +3,18 @@
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
-/// The points that one unit of the width of an XLSX column stands for in `LibreOffice` 26.8 when
-/// the default font is Calibri 11, the one that the XLSX writer gives the package it builds.
-const POINTS_PER_CHARACTER: f64 = 5.5;
+/// The twips (twentieths of a point) that one unit of the width of an XLSX column stands for in
+/// `LibreOffice` 26.8 when the default font of the package is Arial 10 or Calibri 11.
+const TWIPS_PER_CHARACTER: f64 = 111.0;
+
+const TWIPS_PER_POINT: f64 = 20.0;
+
+const HUNDREDTHS_OF_MILLIMETER_PER_INCH: f64 = 2540.0;
+
+const TWIPS_PER_INCH: f64 = 1440.0;
+
+/// The width in points that `LibreOffice` gives a column whose XLSX width is zero or absent.
+const STANDARD_COLUMN_POINTS: f64 = 64.0;
 
 /// The height of a row or the width of a column, in the unit of the format it was read from.
 /// A negative zero is the same size as zero, and a size that is not a number is the same as
@@ -19,20 +28,33 @@ pub enum Size {
 }
 
 impl Size {
-    /// The size in points.
+    /// The size in points. A width in characters is rounded to whole twips, and a width of zero
+    /// is the standard width of a column.
     #[must_use]
     pub fn in_points(self) -> f64 {
         match self {
             Self::Points(points) => points + 0.0,
-            Self::Characters(characters) => characters * POINTS_PER_CHARACTER,
+            Self::Characters(0.0) => STANDARD_COLUMN_POINTS,
+            Self::Characters(characters) => {
+                (characters * TWIPS_PER_CHARACTER).round() / TWIPS_PER_POINT
+            }
         }
     }
 
-    /// The size in digits of the default font.
+    /// The size in digits of the default font. A size in points is taken to whole twips, then to
+    /// hundredths of a millimeter, divided by the width of a digit and rounded to hundredths, which
+    /// is the text of the width that `LibreOffice` writes for it.
     #[must_use]
     pub fn in_characters(self) -> f64 {
         match self {
-            Self::Points(points) => points / POINTS_PER_CHARACTER,
+            Self::Points(points) => {
+                let twips = (points * TWIPS_PER_POINT).round();
+                let hundredths =
+                    (twips * HUNDREDTHS_OF_MILLIMETER_PER_INCH / TWIPS_PER_INCH).round();
+                let digit =
+                    TWIPS_PER_CHARACTER * HUNDREDTHS_OF_MILLIMETER_PER_INCH / TWIPS_PER_INCH;
+                (hundredths / digit * 100.0).round() / 100.0
+            }
             Self::Characters(characters) => characters + 0.0,
         }
     }
@@ -60,11 +82,45 @@ impl Hash for Size {
     }
 }
 
+/// Whether a row or a column is shown, and when it is not, what hid it.
+///
+/// A filter hides the rows that do not meet it, and the functions that leave hidden rows out of
+/// what they add up tell those rows from the ones hidden by hand.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum LineVisibility {
+    /// The line is shown.
+    #[default]
+    Shown,
+    /// The line was hidden by hand.
+    Hidden,
+    /// A filter hides the line. Only a row can be filtered: a column that is given this stays
+    /// hidden by hand.
+    Filtered,
+}
+
+impl LineVisibility {
+    /// Whether the line is not shown, whatever hid it.
+    #[must_use]
+    pub fn is_hidden(self) -> bool {
+        self != Self::Shown
+    }
+
+    /// What a line shows as after it is hidden by hand: a line that a filter hides stays as the
+    /// filter has it.
+    #[must_use]
+    pub fn hidden_by_hand(self) -> Self {
+        match self {
+            Self::Shown | Self::Hidden => Self::Hidden,
+            Self::Filtered => Self::Filtered,
+        }
+    }
+}
+
 /// What a row or a column has apart from its cells.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct LineAttrs {
-    /// Whether the line is hidden.
-    pub hidden: bool,
+    /// Whether the line is shown, hidden by hand or hidden by a filter.
+    pub visibility: LineVisibility,
     /// The height of a row or the width of a column, when it has one of its own.
     pub size: Option<Size>,
     /// Whether the size was set, as opposed to fitted to the contents by the program.
@@ -78,7 +134,7 @@ impl LineAttrs {
     /// Whether the line has nothing that sets it apart from one that has no attributes.
     #[must_use]
     pub fn is_default(&self) -> bool {
-        !self.hidden && self.size.is_none() && self.extra.is_empty()
+        self.visibility == LineVisibility::Shown && self.size.is_none() && self.extra.is_empty()
     }
 }
 
@@ -121,8 +177,74 @@ mod tests {
         BuildHasherDefault::<rustc_hash::FxHasher>::default().hash_one(size)
     }
 
+    /// Width in characters and the hundredths of a millimeter that `LibreOffice` 26.8 gives the
+    /// column that reads it from an XLSX package.
+    const READ: [(f64, u32); 12] = [
+        (0.5, 99),
+        (8.43, 1651),
+        (11.535_156_25, 2258),
+        (15.32, 3000),
+        (24.0, 4699),
+        (34.0, 6657),
+        (65.043, 12735),
+        (166.2, 32540),
+        (177.44, 34742),
+        (194.045, 37992),
+        (255.0, 49927),
+        (5.692_138_31, 1115),
+    ];
+
+    /// Hundredths of a millimeter of a column and the width that `LibreOffice` 26.8 writes for it.
+    const WRITTEN: [(u32, f64); 12] = [
+        (2, 0.01),
+        (11, 0.06),
+        (191, 0.98),
+        (953, 4.87),
+        (1651, 8.43),
+        (2258, 11.53),
+        (3000, 15.32),
+        (4500, 22.98),
+        (10000, 51.07),
+        (30000, 153.22),
+        (49927, 255.0),
+        (50000, 255.37),
+    ];
+
+    fn hundredths(size: Size) -> f64 {
+        (size.in_points() * 2540.0 / 72.0).round()
+    }
+
     #[test]
-    fn sizes_that_are_equal_hash_alike() {
+    fn characters_become_hundredths_mm() {
+        for (characters, want) in READ {
+            assert!(
+                (hundredths(Size::Characters(characters)) - f64::from(want)).abs() < 0.5,
+                "{characters}"
+            );
+        }
+    }
+
+    #[test]
+    fn zero_characters_standard_width() {
+        assert_eq!(hundredths(Size::Characters(0.0)), 2258.0);
+        assert_eq!(hundredths(Size::Characters(-0.0)), 2258.0);
+    }
+
+    #[test]
+    fn points_become_office_width() {
+        for (width, want) in WRITTEN {
+            let points = Size::Points(f64::from(width) * 72.0 / 2540.0);
+            assert_eq!(points.in_characters(), want, "{width}");
+        }
+    }
+
+    #[test]
+    fn characters_width_round_trips() {
+        assert_eq!(Size::Characters(12.5).in_characters(), 12.5);
+    }
+
+    #[test]
+    fn equal_sizes_hash_alike() {
         assert_eq!(Size::Points(-0.0), Size::Points(0.0));
         assert_eq!(hashed(Size::Points(-0.0)), hashed(Size::Points(0.0)));
         assert_ne!(Size::Points(0.0), Size::Characters(0.0));
@@ -134,7 +256,7 @@ mod tests {
     }
 
     #[test]
-    fn lines_with_a_negative_and_a_positive_zero_share_a_number() {
+    fn signed_zeros_share_number() {
         let line = |zero: f64| LineAttrs {
             size: Some(Size::Characters(zero)),
             ..LineAttrs::default()

@@ -88,7 +88,7 @@ mod tests {
     }
 
     #[test]
-    fn references_name_positions_whichever_way_they_are_written() {
+    fn references_name_positions_any_spelling() {
         let sheets = ["S1", "Hoja 2", "S3"];
         let found = resolve(&reference("B3:A1"), &sheets, 1).expect("in the workbook");
         assert_eq!(found.sheets, (1, 1));
@@ -100,7 +100,7 @@ mod tests {
     }
 
     #[test]
-    fn a_name_of_the_sheet_is_preferred_to_one_of_the_workbook() {
+    fn sheet_name_beats_workbook_name() {
         let defined = [("Total", None), ("TOTAL", Some(1)), ("Other", Some(2))];
         assert_eq!(find_name("total", 1, &defined), Some(1));
         assert_eq!(find_name("total", 0, &defined), Some(0));

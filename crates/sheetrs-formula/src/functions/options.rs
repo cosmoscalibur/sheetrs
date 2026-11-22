@@ -1,5 +1,6 @@
 //! The functions of the catalog on the pricing of options.
 
+use crate::fmath;
 use sheetrs_core::ErrorKind;
 
 use super::distributions::normal_cdf;
@@ -63,26 +64,26 @@ fn hit_probability(spot: f64, sigma: f64, mu: f64, time: f64, low: f64, high: f6
     let c = drift / (sigma * sigma);
     // One barrier: the distance in logarithms `b` is negative below the spot.
     let single = |barrier: f64| {
-        let b = (barrier / spot).ln();
+        let b = fmath::ln(barrier / spot);
         normal_cdf((b - drift * time) / spread)
-            + (2.0 * c * b).exp() * normal_cdf((b + drift * time) / spread)
+            + fmath::exp(2.0 * c * b) * normal_cdf((b + drift * time) / spread)
     };
     let hit = match (has_low, has_high) {
         (false, false) => 0.0,
         (true, false) => single(low),
         (false, true) => {
-            let b = (high / spot).ln();
+            let b = fmath::ln(high / spot);
             normal_cdf((-b + drift * time) / spread)
-                + (2.0 * c * b).exp() * normal_cdf((-b - drift * time) / spread)
+                + fmath::exp(2.0 * c * b) * normal_cdf((-b - drift * time) / spread)
         }
         (true, true) => {
-            let width = (high / low).ln();
-            let start = (spot / low).ln();
+            let width = fmath::ln(high / low);
+            let start = fmath::ln(spot / low);
             let mut survive = 0.0;
             for k in -30_i32..=30 {
                 let shift = 2.0 * f64::from(k) * width;
                 let interval = |m: f64| {
-                    (c * (m - start)).exp()
+                    fmath::exp(c * (m - start))
                         * (normal_cdf((width - m - c * spread * spread) / spread)
                             - normal_cdf((-m - c * spread * spread) / spread))
                 };
@@ -159,7 +160,7 @@ fn probability_in_the_money(args: &mut Args<'_, '_>) -> Operand {
         } else if time == 0.0 {
             f64::from(u8::from(spot < level))
         } else {
-            normal_cdf(((level / spot).ln() - drift * time) / spread)
+            normal_cdf((fmath::ln(level / spot) - drift * time) / spread)
         }
     };
     finite((below(upper) - below(lower)).max(0.0))
@@ -292,7 +293,7 @@ fn between(market: Market, mu: f64, low: f64, high: f64) -> f64 {
         } else if market.time == 0.0 {
             f64::from(u8::from(market.spot < level))
         } else {
-            normal_cdf(((level / market.spot).ln() - drift * market.time) / spread)
+            normal_cdf((fmath::ln(level / market.spot) - drift * market.time) / spread)
         }
     };
     let upper = if high > 0.0 { below(high) } else { 1.0 };
@@ -304,12 +305,12 @@ fn between(market: Market, mu: f64, low: f64, high: f64) -> f64 {
 fn touch_value(market: Market, barrier: Barrier, foreign: bool) -> f64 {
     let (factor, mu) = if foreign {
         (
-            market.spot * (-market.foreign * market.time).exp(),
+            market.spot * fmath::exp(-market.foreign * market.time),
             market.rate - market.foreign + market.sigma * market.sigma,
         )
     } else {
         (
-            (-market.rate * market.time).exp(),
+            fmath::exp(-market.rate * market.time),
             market.rate - market.foreign,
         )
     };
@@ -398,10 +399,14 @@ fn expected_payoff(
     let sigma2 = market.sigma * market.sigma;
     let drift = market.rate - market.foreign - sigma2 / 2.0;
     let spread = market.sigma * market.time.sqrt();
-    let start = market.spot.ln();
+    let start = fmath::ln(market.spot);
     let centre = start + drift * market.time;
-    let left = (centre - 12.0 * spread).max(if low > 0.0 { low.ln() } else { f64::MIN });
-    let right = (centre + 12.0 * spread).min(if high > 0.0 { high.ln() } else { f64::MAX });
+    let left = (centre - 12.0 * spread).max(if low > 0.0 { fmath::ln(low) } else { f64::MIN });
+    let right = (centre + 12.0 * spread).min(if high > 0.0 {
+        fmath::ln(high)
+    } else {
+        f64::MAX
+    });
     if market.time == 0.0 {
         return payoff(market.spot);
     }
@@ -410,12 +415,13 @@ fn expected_payoff(
     }
     let c = drift / sigma2;
     let var = sigma2 * market.time;
-    let normal = |x: f64| (-x * x / (2.0 * var)).exp() / (2.0 * std::f64::consts::PI * var).sqrt();
+    let normal =
+        |x: f64| fmath::exp(-x * x / (2.0 * var)) / (2.0 * std::f64::consts::PI * var).sqrt();
     let density = |y: f64| -> f64 {
         if !killed || (low <= 0.0 && high <= 0.0) {
             return normal(y - centre);
         }
-        let (lo, hi) = (low.ln(), high.ln());
+        let (lo, hi) = (fmath::ln(low), fmath::ln(high));
         match (low > 0.0, high > 0.0) {
             (true, true) => {
                 let w = hi - lo;
@@ -425,24 +431,24 @@ fn expected_payoff(
                     let shift = 2.0 * f64::from(k) * w;
                     sum += normal(yy - z + shift) - normal(yy + z + shift);
                 }
-                (c * (yy - z) - drift * drift * market.time / (2.0 * sigma2)).exp() * sum
+                fmath::exp(c * (yy - z) - drift * drift * market.time / (2.0 * sigma2)) * sum
             }
             (true, false) => {
                 let (z, yy) = (start - lo, y - lo);
-                (c * (yy - z) - drift * drift * market.time / (2.0 * sigma2)).exp()
+                fmath::exp(c * (yy - z) - drift * drift * market.time / (2.0 * sigma2))
                     * (normal(yy - z) - normal(yy + z))
             }
             _ => {
                 let (z, yy) = (hi - start, hi - y);
-                (-c * (yy - z) - drift * drift * market.time / (2.0 * sigma2)).exp()
+                fmath::exp(-c * (yy - z) - drift * drift * market.time / (2.0 * sigma2))
                     * (normal(yy - z) - normal(yy + z))
             }
         }
     };
-    let integrand = |y: f64| payoff(y.exp()) * density(y);
+    let integrand = |y: f64| payoff(fmath::exp(y)) * density(y);
     let mut cuts = vec![left, right];
-    if kink > 0.0 && kink.ln() > left && kink.ln() < right {
-        cuts.insert(1, kink.ln());
+    if kink > 0.0 && fmath::ln(kink) > left && fmath::ln(kink) < right {
+        cuts.insert(1, fmath::ln(kink));
     }
     cuts.windows(2)
         .map(|pair| {
@@ -460,7 +466,7 @@ fn expected_payoff(
 
 /// The value of a barrier option with a vanilla payoff.
 fn barrier_value(market: Market, strike: f64, rebate: f64, call: bool, barrier: Barrier) -> f64 {
-    let discount = (-market.rate * market.time).exp();
+    let discount = fmath::exp(-market.rate * market.time);
     let payoff = |s: f64| {
         if call {
             (s - strike).max(0.0)
@@ -472,8 +478,8 @@ fn barrier_value(market: Market, strike: f64, rebate: f64, call: bool, barrier: 
         payoff(market.spot)
     } else {
         let spread = market.sigma * market.time.sqrt();
-        let forward = market.spot * ((market.rate - market.foreign) * market.time).exp();
-        let d1 = ((forward / strike).ln() + spread * spread / 2.0) / spread;
+        let forward = market.spot * fmath::exp((market.rate - market.foreign) * market.time);
+        let d1 = (fmath::ln(forward / strike) + spread * spread / 2.0) / spread;
         let d2 = d1 - spread;
         let sign = if call { 1.0 } else { -1.0 };
         discount * sign * (forward * normal_cdf(sign * d1) - strike * normal_cdf(sign * d2))

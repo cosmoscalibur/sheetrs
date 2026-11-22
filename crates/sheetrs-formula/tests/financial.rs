@@ -22,7 +22,7 @@ const KNOWN: &str = concat!(
 );
 
 #[test]
-fn financial_functions_calculate_as_the_oracle_does() -> Result<(), Box<dyn StdError>> {
+fn financial_functions_calculate() -> Result<(), Box<dyn StdError>> {
     let known = fs::read_to_string(KNOWN)?;
     let known: Vec<&str> = known.lines().collect();
     let found = common::differences(INPUTS, TABLE, &known, &[], &[], &[])?;

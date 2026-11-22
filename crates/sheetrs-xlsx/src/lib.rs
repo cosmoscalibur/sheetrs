@@ -7,6 +7,7 @@
 //! Cell contents are read as `LibreOffice` loads them, including text that does not
 //! fit the cell type. A formula whose cached result is missing is read with an empty value.
 
+mod autofilter;
 mod capture;
 mod columns;
 mod error;
@@ -184,6 +185,7 @@ fn carry(
 ) -> Result<bool, Error> {
     let prefixed = frame.prefixed;
     columns::take(&mut frame.head, sheet, part)?;
+    autofilter::mark(&frame.tail, sheet, part)?;
     sheet.set_opaque(SheetOpaque {
         frame,
         part: part.to_owned(),
@@ -404,7 +406,7 @@ mod tests {
     use super::{resolve_target, without_calc_chain};
 
     #[test]
-    fn the_calculation_chain_is_named_by_nothing_after_it_is_dropped() {
+    fn dropped_chain_named_nowhere() {
         let types = br#"<Types><Override PartName="/xl/calcChain.xml" ContentType="x"/><Override PartName="/xl/styles.xml" ContentType="y"/></Types>"#;
         assert_eq!(
             String::from_utf8_lossy(&without_calc_chain(types)),
@@ -418,7 +420,7 @@ mod tests {
     }
 
     #[test]
-    fn targets_resolve_against_the_workbook_directory() {
+    fn targets_resolve_workbook_directory() {
         assert_eq!(
             resolve_target("worksheets/sheet1.xml"),
             "xl/worksheets/sheet1.xml"

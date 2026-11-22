@@ -15,10 +15,10 @@ writer puts it back while the workbook still has the fingerprint it had when it 
 
 | Behaviour | Test |
 | --- | --- |
-| A package written after being read keeps its unread entries byte for byte, the workbook part around `sheets` and the sheet parts around `sheetData` (without the `<cols>`, which the model writes from the attributes of the columns), the attributes of the rows except `r` and `spans` and those of the columns (written again in the order `ht`, `customHeight`, `hidden`, the rest, not as they were), and the style of every cell, including a cell without a value. | `what_the_model_does_not_hold_is_written_back_over_xlsx` in `sheetrs-xlsx` |
-| The formatting runs of a shared string stay with the cell that holds the string while its text is as it was; the value of the cell is the text without formatting. | `formatted_text_keeps_its_formatting_over_xlsx` in `sheetrs-xlsx` |
-| `LibreOffice` drops the cell attributes `cm`, `vm` and `ph` when it saves a workbook that has them. | `metadata_attributes_of_a_cell_are_not_saved_over_xlsx` in `sheetrs-xlsx` |
-| `LibreOffice` loads a package that was read and written back with the same cells as the original. | `a_package_written_back_loads_as_it_reads_over_xlsx` in `sheetrs-xlsx` |
+| A package written after being read keeps its unread entries byte for byte, the workbook part around `sheets` and the sheet parts around `sheetData` (without the `<cols>`, which the model writes from the attributes of the columns), the attributes of the rows except `r` and `spans` and those of the columns (written again in the order `ht`, `customHeight`, `hidden`, the rest, not as they were), and the style of every cell, including a cell without a value. | `unmodelled_parts_written_back` in `sheetrs-xlsx` |
+| The formatting runs of a shared string stay with the cell that holds the string while its text is as it was; the value of the cell is the text without formatting. | `formatted_text_keeps_formatting` in `sheetrs-xlsx` |
+| `LibreOffice` drops the cell attributes `cm`, `vm` and `ph` when it saves a workbook that has them. | `cell_metadata_not_saved` in `sheetrs-xlsx` |
+| `LibreOffice` loads a package that was read and written back with the same cells as the original. | `written_back_package_loads` in `sheetrs-xlsx` |
 
 `LibreOffice` writes none of the cell attributes `cm`, `vm` and `ph` of a cell it loaded, nor the row
 attribute `spans` it can derive, so not writing them is what it does.

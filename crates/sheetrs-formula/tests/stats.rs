@@ -33,7 +33,7 @@ const KNOWN: &[&str] = &[
 ];
 
 #[test]
-fn statistical_functions_calculate_as_the_oracle_does() -> Result<(), Box<dyn StdError>> {
+fn statistical_functions_calculate() -> Result<(), Box<dyn StdError>> {
     // The inputs of the statistical tests that differ in the last places: M4.
     let known_file = fs::read_to_string(KNOWN_FILE)?;
     let mut known: Vec<&str> = KNOWN.to_vec();

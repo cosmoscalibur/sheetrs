@@ -507,8 +507,7 @@ fn macro_package(project: &[u8]) -> Result<Cursor<Vec<u8>>, Box<dyn StdError>> {
 }
 
 #[test]
-fn the_modules_of_a_vba_project_are_listed_with_the_name_of_the_project()
--> Result<(), Box<dyn StdError>> {
+fn modules_listed_project_name() -> Result<(), Box<dyn StdError>> {
     let project = Spec::of("VBAProject", &["Module1", "Module2"]).build();
     let workbook = sheetrs_xlsx::read(macro_package(&project)?)?;
     let found: Vec<_> = workbook
@@ -527,8 +526,7 @@ fn the_modules_of_a_vba_project_are_listed_with_the_name_of_the_project()
 }
 
 #[test]
-fn references_and_a_dir_stream_in_sectors_of_its_own_do_not_hide_the_modules()
--> Result<(), Box<dyn StdError>> {
+fn references_dir_sectors_keep_modules() -> Result<(), Box<dyn StdError>> {
     let names: Vec<String> = (0..60).map(|number| format!("Module{number}")).collect();
     let modules: Vec<&str> = names.iter().map(String::as_str).collect();
     let project = Spec {
@@ -547,7 +545,7 @@ fn references_and_a_dir_stream_in_sectors_of_its_own_do_not_hide_the_modules()
 }
 
 #[test]
-fn a_workbook_without_a_vba_project_holds_no_modules() -> Result<(), Box<dyn StdError>> {
+fn no_vba_project_no_modules() -> Result<(), Box<dyn StdError>> {
     let workbook = sheetrs_xlsx::read(single_sheet_package_with(
         r#"<row r="1"><c r="A1"><v>1</v></c></row>"#,
         None,
@@ -648,7 +646,7 @@ fn project_cases() -> Vec<(&'static str, Vec<u8>)> {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn vba_projects_over_xlsx() -> Result<(), Box<dyn StdError>> {
+fn vba_projects() -> Result<(), Box<dyn StdError>> {
     let cases = project_cases();
     let mut packages = Vec::new();
     for (name, project) in &cases {

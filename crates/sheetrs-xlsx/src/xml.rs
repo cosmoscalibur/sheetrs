@@ -7,7 +7,7 @@ use quick_xml::escape::resolve_xml_entity;
 use quick_xml::events::{BytesRef, BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
 
-use sheetrs_core::{LineAttrs, Size};
+use sheetrs_core::{LineAttrs, LineVisibility, Size};
 
 use crate::Error;
 
@@ -108,7 +108,11 @@ pub(crate) fn line_attributes(
             .normalized_value(XmlVersion::Implicit1_0)
             .map_err(|source| Error::xml(part, source))?;
         if local == "hidden" && key == local {
-            attrs.hidden = is_set(&value);
+            attrs.visibility = if is_set(&value) {
+                LineVisibility::Hidden
+            } else {
+                LineVisibility::Shown
+            };
         } else if local == names.custom && key == local {
             attrs.custom = is_set(&value);
         } else if let Some(size) = (local == names.size && key == local)

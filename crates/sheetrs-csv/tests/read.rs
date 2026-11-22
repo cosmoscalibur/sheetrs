@@ -19,7 +19,7 @@ fn cell(
 }
 
 #[test]
-fn the_sheet_has_the_name_the_caller_gives() -> TestResult {
+fn sheet_takes_caller_name() -> TestResult {
     let workbook = read("a\n".as_bytes(), "Prices", &Options::comma_separated())?;
     assert_eq!(
         workbook
@@ -32,7 +32,7 @@ fn the_sheet_has_the_name_the_caller_gives() -> TestResult {
 }
 
 #[test]
-fn numbers_and_text_are_told_apart() -> TestResult {
+fn numbers_text_told_apart() -> TestResult {
     let options = Options::comma_separated();
     assert_eq!(cell("1.5,abc\n", &options, 0, 0)?, Some(Value::Number(1.5)));
     assert_eq!(
@@ -44,7 +44,7 @@ fn numbers_and_text_are_told_apart() -> TestResult {
 }
 
 #[test]
-fn a_formula_field_is_a_formula_only_when_the_option_says_so() -> TestResult {
+fn formula_field_needs_option() -> TestResult {
     let text = "=1+1\n";
     assert_eq!(
         cell(text, &Options::comma_separated(), 0, 0)?,
@@ -69,7 +69,7 @@ fn a_formula_field_is_a_formula_only_when_the_option_says_so() -> TestResult {
 }
 
 #[test]
-fn fields_past_the_last_column_are_dropped() -> TestResult {
+fn fields_past_last_column_dropped() -> TestResult {
     let row = (0..=MAX_COLS)
         .map(|number| number.to_string())
         .collect::<Vec<_>>()
@@ -83,7 +83,7 @@ fn fields_past_the_last_column_are_dropped() -> TestResult {
 }
 
 #[test]
-fn input_that_cannot_be_read_is_reported() {
+fn unreadable_input_reported() {
     struct Broken;
     impl std::io::Read for Broken {
         fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
@@ -97,7 +97,7 @@ fn input_that_cannot_be_read_is_reported() {
 }
 
 #[test]
-fn many_quotes_that_never_close_are_read_in_linear_time() -> TestResult {
+fn unclosed_quotes_linear_time() -> TestResult {
     // Each line opens a quote that no later quote closes; re-reading the rest of the text for
     // each of them would take minutes.
     let text = "\"x\n".repeat(300_000);

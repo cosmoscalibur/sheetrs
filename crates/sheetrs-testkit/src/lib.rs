@@ -6,3 +6,4 @@ pub mod compare;
 pub mod crafted;
 pub mod formulas;
 pub mod oracle;
+pub mod tolerance;

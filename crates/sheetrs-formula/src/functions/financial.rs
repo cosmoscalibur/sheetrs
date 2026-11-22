@@ -1,5 +1,6 @@
 //! The financial functions of the catalog: annuities, depreciation and cash flows.
 
+use crate::fmath;
 use sheetrs_core::{ErrorKind, Value, ValueRef};
 
 use super::{Args, Item, Operand, Run, Sum, count_as_float, each_cell, error, finite, number};
@@ -106,8 +107,9 @@ fn payment(rate: f64, periods: f64, present: f64, future: f64, kind: f64) -> f64
     if rate == 0.0 {
         -(present + future) / periods
     } else {
-        let exponent = periods * rate.ln_1p();
-        -(future + present * exponent.exp()) * rate / ((1.0 + rate * kind) * exponent.exp_m1())
+        let exponent = periods * fmath::ln_1p(rate);
+        -(future + present * fmath::exp(exponent)) * rate
+            / ((1.0 + rate * kind) * fmath::exp_m1(exponent))
     }
 }
 
@@ -115,7 +117,7 @@ fn future_value(rate: f64, periods: f64, pmt: f64, present: f64, kind: f64) -> f
     if rate == 0.0 {
         -(present + pmt * periods)
     } else {
-        let growth = (1.0 + rate).powf(periods);
+        let growth = fmath::powf(1.0 + rate, periods);
         -(present * growth + pmt * (1.0 + rate * kind) * (growth - 1.0) / rate)
     }
 }
@@ -124,7 +126,7 @@ fn present_value(rate: f64, periods: f64, pmt: f64, future: f64, kind: f64) -> f
     if rate == 0.0 {
         -(future + pmt * periods)
     } else {
-        let growth = (1.0 + rate).powf(periods);
+        let growth = fmath::powf(1.0 + rate, periods);
         -(future + pmt * (1.0 + rate * kind) * (growth - 1.0) / rate) / growth
     }
 }
@@ -147,7 +149,8 @@ fn periods(args: &mut Args<'_, '_>) -> Operand {
         return finite(-(present + future) / pmt);
     }
     let adjusted = pmt * (1.0 + rate * kind);
-    let result = ((adjusted - future * rate) / (present * rate + adjusted)).ln() / rate.ln_1p();
+    let result =
+        fmath::ln((adjusted - future * rate) / (present * rate + adjusted)) / fmath::ln_1p(rate);
     finite(result)
 }
 
@@ -216,12 +219,13 @@ fn split_payment(args: &mut Args<'_, '_>, interest: bool) -> Operand {
     let interest_paid = if due && same(period, 1.0) {
         0.0
     } else if due {
-        let exponent = (period - 2.0) * rate.ln_1p();
-        let balance = -(present * exponent.exp() + pmt * (1.0 + rate) * exponent.exp_m1() / rate);
+        let exponent = (period - 2.0) * fmath::ln_1p(rate);
+        let balance =
+            -(present * fmath::exp(exponent) + pmt * (1.0 + rate) * fmath::exp_m1(exponent) / rate);
         (balance - pmt) * rate
     } else {
-        let exponent = (period - 1.0) * rate.ln_1p();
-        -(present * exponent.exp() + pmt * exponent.exp_m1() / rate) * rate
+        let exponent = (period - 1.0) * fmath::ln_1p(rate);
+        -(present * fmath::exp(exponent) + pmt * fmath::exp_m1(exponent) / rate) * rate
     };
     finite(if interest {
         interest_paid
@@ -328,7 +332,7 @@ fn net_present_value(args: &mut Args<'_, '_>) -> Operand {
     let terms: Vec<f64> = flows
         .iter()
         .enumerate()
-        .map(|(index, flow)| flow / (1.0 + rate).powf(count_as_float(index + 1)))
+        .map(|(index, flow)| flow / fmath::powf(1.0 + rate, count_as_float(index + 1)))
         .collect();
     finite(Sum::of(&terms))
 }
@@ -341,9 +345,9 @@ fn effect(args: &mut Args<'_, '_>, effective: bool) -> Operand {
                 return error(invalid_argument());
             }
             finite(if effective {
-                (1.0 + rate / periods).powf(periods) - 1.0
+                fmath::powf(1.0 + rate / periods, periods) - 1.0
             } else {
-                ((1.0 + rate).powf(1.0 / periods) - 1.0) * periods
+                (fmath::powf(1.0 + rate, 1.0 / periods) - 1.0) * periods
             })
         }
         (Err(kind), _) | (_, Err(kind)) => error(kind),
@@ -359,7 +363,7 @@ fn duration(args: &mut Args<'_, '_>, periods: bool) -> Operand {
                 if rate <= 0.0 || present <= 0.0 || future <= 0.0 {
                     return error(invalid_argument());
                 }
-                finite((future / present).ln() / rate.ln_1p())
+                finite(fmath::ln(future / present) / fmath::ln_1p(rate))
             } else {
                 let (count, present, future) = (first, second, third);
                 if count <= 0.0 || present == 0.0 {
@@ -368,7 +372,7 @@ fn duration(args: &mut Args<'_, '_>, periods: bool) -> Operand {
                 if (future / present) < 0.0 {
                     return error(ErrorKind::Num);
                 }
-                finite((future / present).powf(1.0 / count) - 1.0)
+                finite(fmath::powf(future / present, 1.0 / count) - 1.0)
             }
         }
         (Err(kind), ..) | (_, Err(kind), _) | (.., Err(kind)) => error(kind),
@@ -416,8 +420,8 @@ fn dollar(args: &mut Args<'_, '_>, decimal: bool) -> Operand {
             }
             let whole_part = price.trunc();
             let rest = price - whole_part;
-            let digits = fraction.log10().ceil();
-            let scale = 10_f64.powf(digits);
+            let digits = fmath::log10(fraction).ceil();
+            let scale = fmath::powf(10_f64, digits);
             finite(if decimal {
                 whole_part + rest * scale / fraction
             } else {
@@ -478,7 +482,7 @@ fn declining_balance(args: &mut Args<'_, '_>) -> Operand {
     }
     // The depreciation up to a period is that of the rate, with the salvage as its limit.
     let rate = (factor / life).min(1.0);
-    let total = |until: f64| (cost * (1.0 - (1.0 - rate).powf(until))).min(cost - salvage);
+    let total = |until: f64| (cost * (1.0 - fmath::powf(1.0 - rate, until))).min(cost - salvage);
     finite(total(period) - total(period - 1.0).max(0.0))
 }
 
@@ -501,7 +505,7 @@ fn fixed_declining_balance(args: &mut Args<'_, '_>) -> Operand {
     {
         return error(invalid_argument());
     }
-    let rate = ((1.0 - (salvage / cost).powf(1.0 / life)) * 1000.0).round() / 1000.0;
+    let rate = ((1.0 - fmath::powf(salvage / cost, 1.0 / life)) * 1000.0).round() / 1000.0;
     let mut book = cost;
     let mut paid = 0.0;
     let mut step = 1.0;
@@ -527,8 +531,8 @@ fn net_value(rate: f64, flows: &[f64]) -> (f64, f64) {
     let mut slope = 0.0;
     for (index, flow) in flows.iter().enumerate() {
         let exponent = count_as_float(index);
-        value += flow / (1.0 + rate).powf(exponent);
-        slope -= exponent * flow / (1.0 + rate).powf(exponent + 1.0);
+        value += flow / fmath::powf(1.0 + rate, exponent);
+        slope -= exponent * flow / fmath::powf(1.0 + rate, exponent + 1.0);
     }
     (value, slope)
 }
@@ -576,15 +580,15 @@ fn modified_rate(args: &mut Args<'_, '_>) -> Operand {
             for (index, flow) in flows.iter().enumerate() {
                 let exponent = count_as_float(index);
                 if *flow > 0.0 {
-                    positive += flow * (1.0 + reinvest).powf(count - 1.0 - exponent);
+                    positive += flow * fmath::powf(1.0 + reinvest, count - 1.0 - exponent);
                 } else {
-                    negative += flow / (1.0 + finance).powf(exponent);
+                    negative += flow / fmath::powf(1.0 + finance, exponent);
                 }
             }
             if positive == 0.0 || negative == 0.0 {
                 return error(invalid_argument());
             }
-            finite((-positive / negative).powf(1.0 / (count - 1.0)) - 1.0)
+            finite(fmath::powf(-positive / negative, 1.0 / (count - 1.0)) - 1.0)
         }
         (Err(kind), _) | (_, Err(kind)) => error(kind),
     }
@@ -610,7 +614,7 @@ fn dated_flows(args: &mut Args<'_, '_>, solve: bool) -> Operand {
         flows
             .iter()
             .zip(&dates)
-            .map(|(flow, date)| flow / (1.0 + rate).powf((date - dates[0]) / 365.0))
+            .map(|(flow, date)| flow / fmath::powf(1.0 + rate, (date - dates[0]) / 365.0))
             .sum()
     };
     if !solve {

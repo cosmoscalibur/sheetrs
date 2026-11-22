@@ -6,15 +6,16 @@ How `LibreOffice` 26.8 writes a workbook.
 
 | Behaviour | Test |
 | --- | --- |
-| XLSX export writes formula results with 15 significant digits: `=0.1+0.2` is stored as `0.3`. | `a_saved_workbook_reads_back_over_xlsx` in `sheetrs-xlsx` |
-| A sheet that is very hidden is written as hidden, by `LibreOffice` as well, in XLSX and in ODS. | `very_hidden_sheets_are_saved_as_hidden_over_xlsx` in `sheetrs-xlsx` |
-| Only the first cell of an array formula is written as a formula, with the `ref` of its area; the other cells hold no formula of their own. | `only_the_first_cell_of_an_array_is_written_as_a_formula_over_xlsx` in `sheetrs-xlsx` |
-| The formulas of a workbook read from ODS are written as the oracle saves them. | `formulas_read_from_ods_are_written_to_xlsx_as_the_oracle_saved_them` in `sheetrs-xlsx` |
-| Numbers are stored with 15 significant digits taken from the shortest decimal that reads back as the number, rounded half up at the sixteenth digit; in full from `1E-4` up to `1E+17` (the 16 integer digits of a number from `1E+15` are not rounded), and as `1.5E+017` or `1E-005` outside. | `stored_numbers_are_those_of_the_oracle_over_xlsx` in `sheetrs-xlsx` |
-| The `<cols>` and the attributes of the rows that the writer writes for a workbook of any origin load with the hidden rows and columns and the sizes that the oracle has. | `hidden_rows_and_columns_and_their_sizes_written_after_the_operations_are_as_the_oracle_has_them` in `sheetrs-ops` (oracle) |
-| `LibreOffice` loads what the writer produces as the reader reads it: numbers, text with escapes and control characters, booleans, errors and formulas. | `written_workbooks_load_as_they_read_over_xlsx` in `sheetrs-xlsx` |
+| XLSX export writes formula results with 15 significant digits: `=0.1+0.2` is stored as `0.3`. | `saved_workbook_reads_back` in `sheetrs-xlsx` |
+| A sheet that is very hidden is written as hidden, by `LibreOffice` as well, in XLSX and in ODS. | `very_hidden_sheets_saved_hidden` in `sheetrs-xlsx` |
+| Only the first cell of an array formula is written as a formula, with the `ref` of its area; the other cells hold no formula of their own. | `array_first_cell_only_formula` in `sheetrs-xlsx` |
+| The formulas of a workbook read from ODS are written as the oracle saves them. | `ods_formulas_written_xlsx` in `sheetrs-xlsx` |
+| Numbers are stored with 15 significant digits taken from the shortest decimal that reads back as the number, rounded half up at the sixteenth digit; in full from `1E-4` up to `1E+17` (the 16 integer digits of a number from `1E+15` are not rounded), and as `1.5E+017` or `1E-005` outside. | `stored_numbers_match` in `sheetrs-xlsx` |
+| The `<cols>` and the attributes of the rows that the writer writes for a workbook of any origin load with the hidden rows and columns and the sizes that the oracle has. | `hidden_lines_sizes_after_operations` in `sheetrs-ops` (oracle) |
+| A row hidden by hand and a filtered row are written as `hidden="1"`; the oracle loads the hidden rows inside the `ref` of the `<autoFilter>` of a package that has one as filtered and the others as hidden by hand (see [row and column attributes](../../model/lines.md)). | `written_files_filtered_rows` and `filtered_package_written_after_operations` in `sheetrs-ops` (oracle) |
+| `LibreOffice` loads what the writer produces as the reader reads it: numbers, text with escapes and control characters, booleans, errors and formulas. | `written_workbooks_load` in `sheetrs-xlsx` |
 
-The package that the writer builds for a workbook that was not read from XLSX (built in memory or read from ODS or CSV) has Calibri 11 as its default font, where it had Arial 10: the digit that the width of a column counts is that of the font (see [row and column attributes](../../model/lines.md)), and with Calibri 11 the widths that go through the writer are the ones `LibreOffice` reads back to the hundredth of a millimeter. Every such package differs from the one the writer wrote before in `xl/styles.xml`.
+The package that the writer builds for a workbook that was not read from XLSX (built in memory or read from ODS or CSV) has Calibri 11 as its default font, whose digit is 111 twips, the same as Arial 10, the default font of a workbook of `LibreOffice`; the widths that go through the writer are the ones `LibreOffice` reads back to the hundredth of a millimeter and writes with the same text (see [row and column attributes](../../model/lines.md)).
 
 The attributes of a row are written again from the model in this order: `ht`, `customHeight`, `hidden`, then the rest as it was read; they are no longer copied byte for byte.
 

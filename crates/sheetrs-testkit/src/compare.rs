@@ -13,6 +13,9 @@ pub enum Leniency {
     FormulaOptional,
     /// The cell has to match, and its value is compared even when the reader flags it stale.
     Values,
+    /// The cell has to match and the reader must not flag it stale: the oracle kept the result
+    /// that the document caches.
+    Kept,
     /// The cell does not match, whatever else is compared.
     Mismatch,
 }

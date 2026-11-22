@@ -54,11 +54,11 @@ const UNPARSED: &[&str] = &[
 ];
 
 #[test]
-fn operators_calculate_as_the_oracle_does() -> Result<(), Box<dyn StdError>> {
+fn operators_calculate() -> Result<(), Box<dyn StdError>> {
     let mut ods_differs = ODS_DIFFERS.to_vec();
     // ODS writes a name that is a cell address with `_`, so the oracle too calculates these
     // differently when it loads the file: see
-    // `operators_calculate_alike_when_the_workbook_is_loaded_from_ods` in the testkit.
+    // `operators_calculate_alike_ods` in the testkit.
     ods_differs.extend(["N1+1", "N1&\"x\""]);
     // A `#REF!` alone is the error when `LibreOffice` reads it from ODS.
     ods_differs.extend(["#REF! A1", "A1 #REF!", "A1:#REF!"]);
@@ -68,8 +68,7 @@ fn operators_calculate_as_the_oracle_does() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn names_that_refer_to_themselves_are_a_cycle_and_long_chains_are_not()
--> Result<(), Box<dyn StdError>> {
+fn name_cycles_long_chains() -> Result<(), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     workbook.sheet_builder("S1").finish();
     let define = |workbook: &mut Workbook, name: &str, expression: &str| {
@@ -113,8 +112,7 @@ fn names_that_refer_to_themselves_are_a_cycle_and_long_chains_are_not()
 }
 
 #[test]
-fn a_function_excel_did_not_know_is_an_add_in_in_xlsx_and_a_name_that_is_not_found_in_ods()
--> Result<(), Box<dyn StdError>> {
+fn unknown_function_error_kinds() -> Result<(), Box<dyn StdError>> {
     let value = |grammar: FormulaGrammar, dialect: Dialect, text: &str| {
         let mut workbook = Workbook::new();
         workbook.sheet_builder("S1").finish();

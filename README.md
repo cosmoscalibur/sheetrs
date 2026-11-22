@@ -28,6 +28,12 @@ the oracle.
 scripts/ci-local.sh
 ```
 
+The exponential, logarithmic, power, trigonometric and hyperbolic functions of the formulas are calculated by the
+[`libm`](https://crates.io/crates/libm) crate (pure Rust, MIT, pinned to an exact version) through the `fmath` module of
+`sheetrs-formula`, so that a result has the same bits on every platform. `clippy.toml` forbids the platform versions
+(`f64::powf`, `f64::ln`, ...) everywhere else. The differences against the oracle that `libm` causes are in
+[docs/numeric-exceptions.md](docs/numeric-exceptions.md).
+
 ## License
 
 MIT, see [LICENSE](LICENSE).

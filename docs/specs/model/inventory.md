@@ -15,7 +15,7 @@ and never opens the documents.
 
 | Behaviour | Test |
 | --- | --- |
-| LibreOffice names the documents a workbook refers to and the modules it holds, which the oracle reports for every case after the workbook is loaded. | every `..._over_xlsx`, `..._over_ods` and `..._over_csv` test of the readers |
+| LibreOffice names the documents a workbook refers to and the modules it holds, which the oracle reports for every case after the workbook is loaded. | every test of `tests/oracle.rs` in `sheetrs-xlsx`, `sheetrs-ods` and `sheetrs-csv` |
 
 ## Open defects
 

@@ -7,10 +7,11 @@ use zip::write::{SimpleFileOptions, ZipWriter};
 
 const NAMESPACES: &str = r#"xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:calcext="urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2""#;
 
-/// The `content.xml` of a one-sheet document named `S1` whose table holds `rows`.
-pub fn content_xml(rows: &str, settings: &str) -> String {
+/// The `content.xml` of a one-sheet document named `S1` whose table holds `rows`, with the
+/// namespace declarations `declarations` on the root element.
+pub fn content_xml(rows: &str, settings: &str, declarations: &str) -> String {
     format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?><office:document-content {NAMESPACES} office:version="1.3"><office:body><office:spreadsheet>{settings}<table:table table:name="S1">{rows}</table:table></office:spreadsheet></office:body></office:document-content>"#
+        r#"<?xml version="1.0" encoding="UTF-8"?><office:document-content {NAMESPACES} {declarations} office:version="1.3"><office:body><office:spreadsheet>{settings}<table:table table:name="S1">{rows}</table:table></office:spreadsheet></office:body></office:document-content>"#
     )
 }
 

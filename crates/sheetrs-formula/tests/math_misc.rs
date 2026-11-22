@@ -24,7 +24,7 @@ const KNOWN_FILE: &str = concat!(
 const UNREAD: &[&str] = &["SERIESSUM(2,0,1,{})"];
 
 #[test]
-fn aggregates_and_the_rest_calculate_as_the_oracle_does() -> Result<(), Box<dyn StdError>> {
+fn aggregates_rest_calculate() -> Result<(), Box<dyn StdError>> {
     // The inputs where the oracle's deviation of a range with a position differs in the last
     // places, and a text position of a percentile that it ignores: M4.
     let known_file = fs::read_to_string(KNOWN_FILE)?;

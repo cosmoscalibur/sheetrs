@@ -91,7 +91,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn names_go_from_one_grammar_to_the_other_through_the_name_in_libreoffice() {
+    fn names_translate_between_grammars() {
         assert_eq!(from_xlsx("_xlfn.concat"), Some("CONCAT"));
         assert_eq!(to_ods("CONCAT"), Some("COM.MICROSOFT.CONCAT"));
         assert_eq!(from_ods("COM.MICROSOFT.CONCAT"), Some("CONCAT"));

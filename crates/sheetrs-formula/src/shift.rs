@@ -119,14 +119,14 @@ mod tests {
     }
 
     #[test]
-    fn relative_references_move_and_absolute_ones_stay() -> Result<(), crate::Error> {
+    fn relative_move_absolute_stay() -> Result<(), crate::Error> {
         assert_eq!(moved("SUM($A1:B$2)+C3", 1, 2)?, "SUM($A2:D$2)+E4");
         assert_eq!(moved("A:B+1:2", 1, 1)?, "B:C+2:3");
         Ok(())
     }
 
     #[test]
-    fn a_reference_that_leaves_the_sheet_is_an_error() -> Result<(), crate::Error> {
+    fn reference_leaving_sheet_errors() -> Result<(), crate::Error> {
         assert_eq!(moved("A1+1", -1, 0)?, "#REF!+1");
         Ok(())
     }

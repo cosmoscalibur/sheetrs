@@ -8,7 +8,7 @@ mod store;
 mod workbook;
 
 pub use coord::{AxisRef, CellPos, CellRef, MAX_COLS, MAX_ROWS, RefError};
-pub use lines::{LineAttrs, Size};
+pub use lines::{LineAttrs, LineVisibility, Size};
 pub use opaque::{
     Frame, OpaquePackage, OpaquePart, PackageFormat, Pristine, SheetOpaque, StyleRun, StyledCells,
 };

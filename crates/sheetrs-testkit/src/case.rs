@@ -133,6 +133,15 @@ pub enum Op {
         sheet: String,
         rows: String,
     },
+    /// Applies the standard filter to `range` (as `A1:B10`, whose first row is the header) that
+    /// keeps the rows whose cell in the column `column`, from zero, is greater than `above`; the
+    /// other rows are hidden by the filter.
+    FilterRows {
+        sheet: String,
+        range: String,
+        column: u32,
+        above: f64,
+    },
     /// Hides columns, as the interface does; they are not deleted. `columns` is `B` or `B:D`.
     HideColumns {
         sheet: String,
@@ -393,6 +402,9 @@ pub struct SheetState {
     /// The rows of the used area that are hidden, from zero.
     #[serde(default)]
     pub hidden_rows: Vec<u32>,
+    /// The rows of the used area that a filter hides, from zero; they are in `hidden_rows` too.
+    #[serde(default)]
+    pub filtered_rows: Vec<u32>,
     /// The columns of the used area that are hidden, from zero.
     #[serde(default)]
     pub hidden_columns: Vec<u32>,
@@ -448,7 +460,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn case_serializes_to_the_shape_the_oracle_script_reads() -> Result<(), serde_json::Error> {
+    fn case_serializes_script_shape() -> Result<(), serde_json::Error> {
         let case = Case {
             name: "delete_row".to_owned(),
             sheets: vec![SheetSpec {
@@ -486,8 +498,7 @@ mod tests {
     }
 
     #[test]
-    fn the_clipboard_operations_serialize_with_their_range_or_cell() -> Result<(), serde_json::Error>
-    {
+    fn clipboard_ops_serialize_range_or_cell() -> Result<(), serde_json::Error> {
         let ops = [
             Op::Copy {
                 sheet: "S1".to_owned(),
@@ -520,8 +531,7 @@ mod tests {
     }
 
     #[test]
-    fn the_operations_on_a_second_document_serialize_with_their_sheets_and_reads()
-    -> Result<(), serde_json::Error> {
+    fn second_document_ops_serialize() -> Result<(), serde_json::Error> {
         let ops = [
             Op::AddDocument {
                 sheets: vec![SheetSpec {
@@ -550,7 +560,7 @@ mod tests {
     }
 
     #[test]
-    fn open_serializes_with_the_path() -> Result<(), serde_json::Error> {
+    fn open_serializes_path() -> Result<(), serde_json::Error> {
         let op = Op::Open {
             path: "/tmp/book.xlsx".to_owned(),
             filter: None,
@@ -563,7 +573,7 @@ mod tests {
     }
 
     #[test]
-    fn open_with_a_text_filter_serializes_its_options() -> Result<(), serde_json::Error> {
+    fn open_text_filter_serializes_options() -> Result<(), serde_json::Error> {
         let op = Op::Open {
             path: "/tmp/book.csv".to_owned(),
             filter: Some(TextFilter::comma_separated()),
@@ -575,7 +585,7 @@ mod tests {
     }
 
     #[test]
-    fn save_as_serializes_with_the_format_and_path() -> Result<(), serde_json::Error> {
+    fn saveas_serializes_format_path() -> Result<(), serde_json::Error> {
         let op = Op::SaveAs {
             format: Format::Xlsx,
             path: "/tmp/book.xlsx".to_owned(),
@@ -585,6 +595,32 @@ mod tests {
             serde_json::to_value(&op)?,
             json!({"op": "save_as", "format": "xlsx", "path": "/tmp/book.xlsx"})
         );
+        Ok(())
+    }
+
+    #[test]
+    fn filter_rows_serializes_parameters() -> Result<(), serde_json::Error> {
+        let op = Op::FilterRows {
+            sheet: "S1".to_owned(),
+            range: "A1:A11".to_owned(),
+            column: 0,
+            above: 8.0,
+        };
+        assert_eq!(
+            serde_json::to_value(&op)?,
+            json!({"op": "filter_rows", "sheet": "S1", "range": "A1:A11", "column": 0, "above": 8.0})
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn reported_filtered_rows_read() -> Result<(), serde_json::Error> {
+        let state: SheetState = serde_json::from_value(
+            json!({"name": "S1", "visible": true, "hidden_rows": [1, 2, 7], "filtered_rows": [1, 2]}),
+        )?;
+        assert_eq!(state.filtered_rows, [1, 2]);
+        let older: SheetState = serde_json::from_value(json!({"name": "S1", "visible": true}))?;
+        assert_eq!(older.filtered_rows, Vec::<u32>::new());
         Ok(())
     }
 
@@ -608,7 +644,7 @@ mod tests {
     }
 
     #[test]
-    fn observed_cells_deserialize_by_type() -> Result<(), serde_json::Error> {
+    fn observed_cells_deserialize_typed() -> Result<(), serde_json::Error> {
         let cells: Vec<CellValue> = serde_json::from_value(json!([
             {"t": "empty"},
             {"t": "number", "v": 2.5},

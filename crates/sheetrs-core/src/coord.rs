@@ -240,7 +240,7 @@ mod tests {
     }
 
     #[test]
-    fn a1_parses_relative_and_absolute_axes() -> Result<(), RefError> {
+    fn a1_parses_relative_absolute_axes() -> Result<(), RefError> {
         assert_eq!(CellRef::from_a1("A1")?, rel(0, 0));
         assert_eq!(CellRef::from_a1("AA10")?, rel(9, 26));
         let mixed = CellRef::from_a1("$B2")?;
@@ -264,13 +264,13 @@ mod tests {
     }
 
     #[test]
-    fn a1_is_case_insensitive_and_prints_uppercase() -> Result<(), RefError> {
+    fn a1_ignores_case_prints_uppercase() -> Result<(), RefError> {
         assert_eq!(CellRef::from_a1("b3")?.to_a1(), "B3");
         Ok(())
     }
 
     #[test]
-    fn a1_accepts_the_sheet_corners() -> Result<(), RefError> {
+    fn a1_accepts_sheet_corners() -> Result<(), RefError> {
         let last = CellRef::from_a1("XFD1048576")?;
         assert_eq!(
             (last.row.index, last.col.index),
@@ -281,7 +281,7 @@ mod tests {
     }
 
     #[test]
-    fn a1_rejects_cells_outside_the_sheet() {
+    fn a1_rejects_outside_cells() {
         for text in ["XFE1", "A0", "A1048577", "ZZZZZZZZZZZZ1"] {
             assert!(
                 matches!(CellRef::from_a1(text), Err(RefError::OutOfBounds(_))),
@@ -309,7 +309,7 @@ mod tests {
     }
 
     #[test]
-    fn r1c1_prints_relative_axes_as_offsets_from_the_base() -> Result<(), RefError> {
+    fn r1c1_prints_relative_offsets() -> Result<(), RefError> {
         let base = CellPos { row: 0, col: 0 };
         assert_eq!(CellRef::from_a1("C3")?.to_r1c1(base), "R[2]C[2]");
         assert_eq!(CellRef::from_a1("A1")?.to_r1c1(base), "RC");
@@ -319,7 +319,7 @@ mod tests {
     }
 
     #[test]
-    fn r1c1_prints_absolute_axes_as_one_based_numbers() -> Result<(), RefError> {
+    fn r1c1_prints_absolute_one_based() -> Result<(), RefError> {
         let base = CellPos { row: 0, col: 0 };
         assert_eq!(CellRef::from_a1("$C$3")?.to_r1c1(base), "R3C3");
         assert_eq!(CellRef::from_a1("C$3")?.to_r1c1(base), "R3C[2]");
@@ -328,7 +328,7 @@ mod tests {
     }
 
     #[test]
-    fn r1c1_parses_what_it_prints() -> Result<(), RefError> {
+    fn r1c1_parses_own_output() -> Result<(), RefError> {
         let base = CellPos { row: 7, col: 3 };
         for text in ["A1", "$C$3", "C$3", "$C3", "XFD1048576", "D8"] {
             let cell = CellRef::from_a1(text)?;
@@ -342,7 +342,7 @@ mod tests {
     }
 
     #[test]
-    fn r1c1_accepts_offsets_up_to_the_sheet_edge() -> Result<(), RefError> {
+    fn r1c1_accepts_edge_offsets() -> Result<(), RefError> {
         let base = CellPos { row: 0, col: 0 };
         let last = CellRef::from_r1c1("R[1048575]C[16383]", base)?;
         assert_eq!(
@@ -362,7 +362,7 @@ mod tests {
     }
 
     #[test]
-    fn r1c1_is_case_insensitive() -> Result<(), RefError> {
+    fn r1c1_ignores_case() -> Result<(), RefError> {
         let base = CellPos { row: 2, col: 2 };
         assert_eq!(
             CellRef::from_r1c1("r[1]c[-1]", base)?,
@@ -373,14 +373,14 @@ mod tests {
     }
 
     #[test]
-    fn r1c1_reads_a_zero_offset_as_the_empty_form() -> Result<(), RefError> {
+    fn r1c1_zero_offset_empty_form() -> Result<(), RefError> {
         let base = CellPos { row: 2, col: 2 };
         assert_eq!(CellRef::from_r1c1("R[0]C[0]", base)?.to_r1c1(base), "RC");
         Ok(())
     }
 
     #[test]
-    fn r1c1_classifies_numeric_overflow_as_out_of_bounds() {
+    fn r1c1_overflow_errors() {
         let base = CellPos { row: 0, col: 0 };
         for text in [
             "R[99999999999999999999]C",
@@ -404,7 +404,7 @@ mod tests {
     }
 
     #[test]
-    fn r1c1_rejects_a_base_outside_the_sheet() {
+    fn r1c1_rejects_outside_base() {
         let outside = CellPos {
             row: MAX_ROWS,
             col: 0,
@@ -422,7 +422,7 @@ mod tests {
     }
 
     #[test]
-    fn r1c1_rejects_out_of_sheet_and_malformed_text() {
+    fn r1c1_rejects_outside_malformed() {
         let base = CellPos { row: 0, col: 0 };
         for text in ["R[-1]C", "RC[-1]", "R0C1", "R1048577C1", "R1C16385"] {
             assert!(

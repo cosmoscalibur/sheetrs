@@ -1,5 +1,6 @@
 //! The functions of the catalog that read or build references and the workbook around a cell.
 
+use crate::fmath;
 use sheetrs_core::{ErrorKind, Value};
 
 use super::{Args, MANY, Operand, Run, error, number, string, text};
@@ -510,8 +511,8 @@ fn info(args: &mut Args<'_, '_>) -> Operand {
     match kind.as_str() {
         "recalc" => string("Automatic".to_owned()),
         "numfile" => number(1.0),
-        "system" => string(std::env::consts::OS.to_uppercase()),
-        "osversion" => string(std::env::consts::OS.to_owned()),
+        "system" => string("LINUX".to_owned()),
+        "osversion" => string("linux".to_owned()),
         "release" => string(env!("CARGO_PKG_VERSION").to_owned()),
         "origin" | "directory" | "memavail" | "memused" | "totmem" => error(ErrorKind::Na),
         _ => invalid(),
@@ -590,7 +591,7 @@ fn euro_convert(args: &mut Args<'_, '_>) -> Operand {
         return invalid();
     }
     let round = |value: f64, digits: i32| {
-        let scale = 10_f64.powi(digits);
+        let scale = fmath::powi(10_f64, digits);
         (value * scale).abs().round().copysign(value) / scale
     };
     let mut result = if from.eq_ignore_ascii_case(&to) {

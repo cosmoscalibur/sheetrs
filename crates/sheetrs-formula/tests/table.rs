@@ -24,7 +24,7 @@ const KNOWN: &[(&str, &str)] = &[
 const NAMES: &[&str] = &["N1", "rng"];
 
 #[test]
-fn formulas_are_written_as_the_oracle_saved_them() -> Result<(), Box<dyn StdError>> {
+fn formulas_written() -> Result<(), Box<dyn StdError>> {
     let table = fs::read_to_string(TABLE)?;
     let context = Context { names: NAMES };
     let mut differences = Vec::new();
@@ -58,7 +58,7 @@ fn formulas_are_written_as_the_oracle_saved_them() -> Result<(), Box<dyn StdErro
 }
 
 #[test]
-fn formulas_saved_in_ods_are_read_and_written_in_both_grammars() -> Result<(), Box<dyn StdError>> {
+fn ods_formulas_both_grammars() -> Result<(), Box<dyn StdError>> {
     let table = fs::read_to_string(TABLE)?;
     let context = Context { names: NAMES };
     let mut differences = Vec::new();
@@ -117,7 +117,7 @@ fn position(base: &str) -> Result<sheetrs_core::CellPos, Box<dyn StdError>> {
 }
 
 #[test]
-fn references_go_from_a1_to_r1c1_and_back_as_the_oracle_does() -> Result<(), Box<dyn StdError>> {
+fn references_a1_r1c1_round_trip() -> Result<(), Box<dyn StdError>> {
     let table = fs::read_to_string(R1C1_TABLE)?;
     let mut differences = Vec::new();
     for line in table.lines() {
@@ -152,7 +152,7 @@ fn references_go_from_a1_to_r1c1_and_back_as_the_oracle_does() -> Result<(), Box
 }
 
 #[test]
-fn references_with_a_sheet_go_through_r1c1_and_back() -> Result<(), Box<dyn StdError>> {
+fn sheet_references_r1c1_round_trip() -> Result<(), Box<dyn StdError>> {
     let base = position("D5")?;
     let context = Context::default();
     for a1 in ["'Hoja 2'!A1", "S1!$A$1:B2", "S1:S3!C4", "SUM(S1!A:A,1)"] {

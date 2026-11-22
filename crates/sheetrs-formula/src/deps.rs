@@ -24,19 +24,35 @@ pub fn precedents(
     current: usize,
     names: &[Defined],
 ) -> Vec<Resolved> {
-    reads(expression, sheets, current, names).0
+    reads(expression, sheets, current, names).areas
 }
 
-/// The rectangles of cells that `expression` reads, as [`precedents`] lists them, and whether it
-/// calls a function that is calculated again on every load, directly or through the names it
-/// reads.
+/// What a formula reads and which of its calls depend on more than the values of the cells.
+#[derive(Debug, Clone, Default)]
+pub struct Reads {
+    /// The rectangles of cells that the formula reads, as [`precedents`] lists them.
+    pub areas: Vec<Resolved>,
+    /// Whether it calls a function that is calculated again on every load, directly or through
+    /// the names it reads.
+    pub volatile: bool,
+    /// Whether, directly or through the names it reads, it calls `SUBTOTAL` with a code that
+    /// leaves out the rows hidden by hand (101 to 111) or `AGGREGATE` with an option that does (1,
+    /// 3, 5 and 7), so that the rows being hidden or shown changes its result. A code or an option
+    /// that is not a number written in the call is taken as one that leaves them out, since the
+    /// cell it comes from can hold any of them.
+    pub hand_hidden: bool,
+    /// Whether, directly or through the names it reads, it calls `SUBTOTAL` with a code that
+    /// leaves out the rows that a filter hides (1 to 11 and 101 to 111) or `AGGREGATE` with an
+    /// option that does (1, 3, 5 and 7), so that a filter hiding or showing rows changes its
+    /// result. A code or an option that is not a number written in the call counts as in
+    /// `hand_hidden`.
+    pub filtered: bool,
+}
+
+/// Everything that [`Reads`] tells about `expression`, for a formula in the sheet at `current` of
+/// a workbook whose sheets are called `sheets` and whose names are `names`, in one walk of it.
 #[must_use]
-pub fn reads(
-    expression: &Expr,
-    sheets: &[&str],
-    current: usize,
-    names: &[Defined],
-) -> (Vec<Resolved>, bool) {
+pub fn reads(expression: &Expr, sheets: &[&str], current: usize, names: &[Defined]) -> Reads {
     let mut found = Vec::new();
     let mut walk = Walk {
         sheets,
@@ -45,54 +61,62 @@ pub fn reads(
         expanding: Vec::new(),
         bound: Vec::new(),
         volatile: false,
-        hidden: false,
+        left_out: LeftOut::default(),
         found: &mut found,
     };
     walk.expression(expression);
-    let volatile = walk.volatile;
-    (found, volatile)
+    let (volatile, left_out) = (walk.volatile, walk.left_out);
+    Reads {
+        areas: found,
+        volatile,
+        hand_hidden: left_out.hand_hidden,
+        filtered: left_out.filtered,
+    }
 }
 
-/// Whether `expression`, directly or through the names it reads, calls `SUBTOTAL` with a code that
-/// leaves out the hidden rows (101 to 111) or `AGGREGATE` with an option that does (1, 3, 5 and 7),
-/// so that the rows being hidden or shown changes its result. A code or an option that is not a
-/// number written in the call is taken as one that leaves them out, since the cell it comes from
-/// can hold any of them.
-#[must_use]
-pub fn reads_hidden_rows(
-    expression: &Expr,
-    sheets: &[&str],
-    current: usize,
-    names: &[Defined],
-) -> bool {
-    let mut found = Vec::new();
-    let mut walk = Walk {
-        sheets,
-        current,
-        names,
-        expanding: Vec::new(),
-        bound: Vec::new(),
-        volatile: false,
-        hidden: false,
-        found: &mut found,
-    };
-    walk.expression(expression);
-    walk.hidden
+/// Whether a code or an option of a call leaves out the rows of one kind.
+type Leaves = fn(f64) -> bool;
+
+/// Which rows the calls of an expression leave out of what they add up.
+#[derive(Clone, Copy, Default)]
+struct LeftOut {
+    /// The rows hidden by hand.
+    hand_hidden: bool,
+    /// The rows that a filter hides.
+    filtered: bool,
 }
 
-/// Whether the call `name(arguments)` has a result that depends on which rows are hidden.
-fn leaves_out_hidden_rows(name: &str, arguments: &[crate::ast::Argument]) -> bool {
-    let (place, leaves): (usize, fn(f64) -> bool) = match name {
-        "SUBTOTAL" => (0, |code| (101.0..112.0).contains(&code)),
-        "AGGREGATE" => (1, |option| matches!(option, 1.0 | 3.0 | 5.0 | 7.0)),
-        _ => return false,
-    };
-    arguments
-        .get(place)
-        .is_none_or(|argument| match &argument.value.kind {
-            Kind::Number(number) => leaves(number.trunc()),
-            _ => true,
-        })
+impl LeftOut {
+    /// What the call `name(arguments)` leaves out.
+    fn of_call(name: &str, arguments: &[crate::ast::Argument]) -> Self {
+        let (place, hand_hidden, filtered): (usize, Leaves, Leaves) = match name {
+            "SUBTOTAL" => (
+                0,
+                |code| (101.0..112.0).contains(&code),
+                |code| (1.0..12.0).contains(&code) || (101.0..112.0).contains(&code),
+            ),
+            "AGGREGATE" => {
+                let option: Leaves = |option| matches!(option, 1.0 | 3.0 | 5.0 | 7.0);
+                (1, option, option)
+            }
+            _ => return Self::default(),
+        };
+        match arguments.get(place).map(|argument| &argument.value.kind) {
+            Some(Kind::Number(number)) => Self {
+                hand_hidden: hand_hidden(number.trunc()),
+                filtered: filtered(number.trunc()),
+            },
+            _ => Self {
+                hand_hidden: true,
+                filtered: true,
+            },
+        }
+    }
+
+    fn merge(&mut self, other: Self) {
+        self.hand_hidden |= other.hand_hidden;
+        self.filtered |= other.filtered;
+    }
 }
 
 /// Whether `expression` calls one of the functions `wanted`, by their name in `LibreOffice`; the
@@ -156,8 +180,8 @@ struct Walk<'a> {
     bound: Vec<String>,
     /// Whether a function that is calculated again on every load was found.
     volatile: bool,
-    /// Whether a call whose result depends on which rows are hidden was found.
-    hidden: bool,
+    /// The rows that the calls found leave out.
+    left_out: LeftOut,
     found: &'a mut Vec<Resolved>,
 }
 
@@ -178,7 +202,9 @@ impl Walk<'_> {
                 let binds = matches!(function, Function::Known(name) if name == "LET");
                 self.volatile |=
                     matches!(function, Function::Known(name) if VOLATILE.contains(&name.as_str()));
-                self.hidden |= matches!(function, Function::Known(name) if leaves_out_hidden_rows(name, arguments));
+                if let Function::Known(name) = function {
+                    self.left_out.merge(LeftOut::of_call(name, arguments));
+                }
                 // These functions look at where a reference is, or at its formula, and not at
                 // the values of its cells.
                 let by_position = matches!(
@@ -258,7 +284,7 @@ mod tests {
     }
 
     #[test]
-    fn a_formula_reads_the_cells_it_names_and_those_its_names_stand_for() {
+    fn reads_named_cells_name_targets() {
         let names = [Defined {
             name: "Total".to_owned(),
             scope: None,
@@ -275,7 +301,7 @@ mod tests {
     }
 
     #[test]
-    fn the_position_of_a_reference_is_not_a_cell_that_is_read() {
+    fn reference_position_not_read() {
         let expression = read("ROW(A1:A3)+COLUMN(B2)+SUM(C1)+ROWS(D1:D2)");
         let found = precedents(&expression, &["S1"], 0, &[]);
         assert_eq!(found.len(), 1);
@@ -283,7 +309,7 @@ mod tests {
     }
 
     #[test]
-    fn the_names_of_a_let_are_not_names_of_the_workbook() {
+    fn let_names_not_workbook_names() {
         let names = [Defined {
             name: "x".to_owned(),
             scope: None,
@@ -297,7 +323,7 @@ mod tests {
     }
 
     #[test]
-    fn a_formula_depends_on_the_hidden_rows_when_a_code_or_an_option_may_leave_them_out() {
+    fn hidden_rows_dependency() {
         let defined = [Defined {
             name: "Visible".to_owned(),
             scope: None,
@@ -308,7 +334,7 @@ mod tests {
                 names: &["Visible"],
             };
             let expression = parse(text, Dialect::Ooxml, context).expect("a formula");
-            reads_hidden_rows(&expression, &["S1"], 0, &defined)
+            reads(&expression, &["S1"], 0, &defined).hand_hidden
         };
         for text in [
             "SUBTOTAL(101,A1:A3)",
@@ -335,7 +361,46 @@ mod tests {
     }
 
     #[test]
-    fn a_formula_is_volatile_when_it_calls_a_volatile_function_or_reads_a_name_that_does() {
+    fn filtered_rows_dependency() {
+        let defined = [Defined {
+            name: "Visible".to_owned(),
+            scope: None,
+            expression: read("SUBTOTAL(9,A1:A3)"),
+        }];
+        let depends = |text: &str| {
+            let context = Context {
+                names: &["Visible"],
+            };
+            let expression = parse(text, Dialect::Ooxml, context).expect("a formula");
+            reads(&expression, &["S1"], 0, &defined).filtered
+        };
+        for text in [
+            "SUBTOTAL(1,A1:A3)",
+            "SUBTOTAL(9,A1:A3)",
+            "1+SUBTOTAL(11.9,A1:A3)",
+            "SUBTOTAL(101,A1:A3)",
+            "SUBTOTAL(B1,A1:A3)",
+            "_xlfn.AGGREGATE(9,5,A1:A3)",
+            "_xlfn.AGGREGATE(9,B1,A1:A3)",
+            "Visible+1",
+        ] {
+            assert!(depends(text), "{text}");
+        }
+        for text in [
+            "SUBTOTAL(0,A1:A3)",
+            "SUBTOTAL(12,A1:A3)",
+            "SUBTOTAL(100,A1:A3)",
+            "_xlfn.AGGREGATE(9,0,A1:A3)",
+            "_xlfn.AGGREGATE(9,4,A1:A3)",
+            "_xlfn.AGGREGATE(9,6,A1:A3)",
+            "SUM(A1:A3)",
+        ] {
+            assert!(!depends(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn volatile_call_or_name() {
         let defined = [Defined {
             name: "Range".to_owned(),
             scope: None,
@@ -344,7 +409,7 @@ mod tests {
         let volatile = |text: &str| {
             let context = Context { names: &["Range"] };
             let expression = parse(text, Dialect::Ooxml, context).expect("a formula");
-            reads(&expression, &["S1"], 0, &defined).1
+            reads(&expression, &["S1"], 0, &defined).volatile
         };
         for text in [
             "NOW()",

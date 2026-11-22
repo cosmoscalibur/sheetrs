@@ -53,7 +53,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn serials_are_counted_from_the_last_days_of_1899() {
+    fn serials_count_late_1899() {
         let zero = zero_of(DateSystem::Date1900);
         assert_eq!(civil_from_days(zero), (1899, 12, 30));
         assert_eq!(civil_from_days(zero + 43_831), (2020, 1, 1));

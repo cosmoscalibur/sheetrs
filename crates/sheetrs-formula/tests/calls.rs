@@ -31,7 +31,7 @@ const KNOWN: &[&str] = &[
 ];
 
 #[test]
-fn functions_calculate_as_the_oracle_does() -> Result<(), Box<dyn StdError>> {
+fn functions_calculate() -> Result<(), Box<dyn StdError>> {
     // ODS keeps a number with 15 digits, and this input has more.
     let found = common::differences(
         INPUTS,

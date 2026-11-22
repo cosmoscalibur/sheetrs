@@ -54,7 +54,7 @@ fn entries(bytes: Vec<u8>) -> Result<BTreeMap<String, String>, Box<dyn StdError>
 }
 
 #[test]
-fn what_the_model_does_not_hold_is_written_back_over_xlsx() -> Result<(), Box<dyn StdError>> {
+fn unmodelled_parts_written_back() -> Result<(), Box<dyn StdError>> {
     let workbook = sheetrs_xlsx::read(archive()?)?;
     let mut written = Cursor::new(Vec::new());
     sheetrs_xlsx::write(&workbook, &mut written)?;
@@ -84,7 +84,7 @@ fn what_the_model_does_not_hold_is_written_back_over_xlsx() -> Result<(), Box<dy
 }
 
 #[test]
-fn a_changed_cell_keeps_its_style_over_xlsx() -> Result<(), Box<dyn StdError>> {
+fn changed_cell_keeps_style() -> Result<(), Box<dyn StdError>> {
     let workbook = sheetrs_xlsx::read(archive()?)?;
     let sheet = workbook.sheet("S1").ok_or("sheet")?;
     assert_eq!(
@@ -104,7 +104,7 @@ fn a_changed_cell_keeps_its_style_over_xlsx() -> Result<(), Box<dyn StdError>> {
 const RICH: &str = "<si><r><rPr><b/></rPr><t>ho</t></r><r><t>la</t></r></si>";
 
 #[test]
-fn formatted_text_keeps_its_formatting_over_xlsx() -> Result<(), Box<dyn StdError>> {
+fn formatted_text_keeps_formatting() -> Result<(), Box<dyn StdError>> {
     let source = package(&[
         ("[Content_Types].xml", "<Types/>".to_owned()),
         ("_rels/.rels", "<Relationships/>".to_owned()),
@@ -185,8 +185,7 @@ fn written(
 }
 
 #[test]
-fn only_the_first_cell_of_an_array_is_written_as_a_formula_over_xlsx()
--> Result<(), Box<dyn StdError>> {
+fn array_first_cell_only_formula() -> Result<(), Box<dyn StdError>> {
     let sheet = format!(
         r#"<worksheet xmlns="{MAIN}"><sheetData><row r="1"><c r="A1"><f t="array" ref="A1:B2">1+1</f><v>2</v></c></row></sheetData></worksheet>"#
     );
@@ -202,8 +201,7 @@ fn only_the_first_cell_of_an_array_is_written_as_a_formula_over_xlsx()
 }
 
 #[test]
-fn a_sheet_part_without_cells_is_written_as_one_document_over_xlsx() -> Result<(), Box<dyn StdError>>
-{
+fn cell_less_part_one_document() -> Result<(), Box<dyn StdError>> {
     let sheet = format!(r#"<worksheet xmlns="{MAIN}"><dimension ref="A1"/></worksheet>"#);
     let workbook = sheetrs_xlsx::read(small_package(&plain_workbook(), &sheet, &[])?)?;
     let parts = written(&workbook)?;
@@ -218,7 +216,7 @@ fn a_sheet_part_without_cells_is_written_as_one_document_over_xlsx() -> Result<(
 }
 
 #[test]
-fn names_in_the_grammar_of_ods_are_translated_over_xlsx() -> Result<(), Box<dyn StdError>> {
+fn ods_grammar_names_translate() -> Result<(), Box<dyn StdError>> {
     let mut workbook = sheetrs_core::Workbook::new();
     workbook.set_formula_grammar(sheetrs_core::FormulaGrammar::OpenFormula);
     workbook.sheet_builder("S1").finish();
@@ -239,8 +237,7 @@ fn names_in_the_grammar_of_ods_are_translated_over_xlsx() -> Result<(), Box<dyn 
 }
 
 #[test]
-fn a_package_with_prefixed_names_is_written_from_the_model_over_xlsx()
--> Result<(), Box<dyn StdError>> {
+fn prefixed_package_written_model() -> Result<(), Box<dyn StdError>> {
     let workbook_part = format!(
         r#"<x:workbook xmlns:x="{MAIN}" xmlns:r="{RELS}"><x:sheets><x:sheet name="S1" sheetId="1" r:id="rId1"/></x:sheets></x:workbook>"#
     );
@@ -269,8 +266,7 @@ fn a_package_with_prefixed_names_is_written_from_the_model_over_xlsx()
 }
 
 #[test]
-fn the_calculation_chain_is_dropped_whatever_its_spelling_over_xlsx()
--> Result<(), Box<dyn StdError>> {
+fn calculation_chain_dropped_any_spelling() -> Result<(), Box<dyn StdError>> {
     let sheet = format!(r#"<worksheet xmlns="{MAIN}"><sheetData/></worksheet>"#);
     let types = "<Types><Override\n PartName=\"/xl/calcChain.xml\" ContentType=\"x\"/><Default Extension=\"xml\" ContentType=\"y\"/></Types>";
     let mut parts = vec![

@@ -88,8 +88,7 @@ mod tests {
     use crate::{Context, Dialect, parse, print};
 
     #[test]
-    fn each_reference_and_name_is_offered_and_an_error_stops_the_walk() -> Result<(), crate::Error>
-    {
+    fn leaves_offered_error_stops_walk() -> Result<(), crate::Error> {
         let expression = parse(
             "SUM(A1:A3,Total)+{1,2}+B1",
             Dialect::Ooxml,

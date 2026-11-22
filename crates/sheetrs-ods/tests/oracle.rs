@@ -1,9 +1,10 @@
 use std::error::Error as StdError;
 use std::fmt::Write as _;
 use std::fs::File;
+use std::io::{Read as _, Write as _};
 
 use sheetrs_core::{Cell, CellPos, Value};
-use sheetrs_testkit::case::{Case, CellValue, Format, Op, Read, SheetSpec};
+use sheetrs_testkit::case::{Case, CellInput, CellValue, Format, Op, Read, SheetSpec};
 use sheetrs_testkit::compare::Leniency;
 use sheetrs_testkit::crafted::{self, Package};
 use sheetrs_testkit::oracle;
@@ -22,6 +23,8 @@ struct Crafted {
     range: &'static str,
     /// Whether the document names its namespaces with other prefixes.
     renamed: bool,
+    /// Namespace declarations that the root element adds.
+    declarations: &'static str,
     /// A whole `content.xml`, which replaces the one built from the rows.
     raw: Option<String>,
     /// Parts that the package holds besides `content.xml`.
@@ -35,6 +38,7 @@ fn entry(name: impl Into<String>, rows: impl Into<String>, range: &'static str) 
         settings: String::new(),
         range,
         renamed: false,
+        declarations: "",
         raw: None,
         extra: Vec::new(),
     }
@@ -59,7 +63,7 @@ fn document(entry: &Crafted) -> String {
     if let Some(raw) = &entry.raw {
         return raw.clone();
     }
-    let mut content = content_xml(&entry.rows, &entry.settings);
+    let mut content = content_xml(&entry.rows, &entry.settings, entry.declarations);
     if entry.renamed {
         for (prefix, other) in [("table", "tbl"), ("office", "ofc"), ("text", "txt")] {
             for lead in ["<", "</", " "] {
@@ -88,7 +92,12 @@ fn assert_reads_as_the_oracle(group: &str, entries: &[Crafted]) -> Result<(), Bo
         None,
         &packages,
         |path| Ok(sheetrs_ods::read(File::open(path)?)?),
-        |_: &CellValue, _: Option<&Cell>| Leniency::Strict,
+        // The documents cache the number 5 and nothing calculates it: a 5 that the oracle holds is
+        // one it kept, and the reader keeps it too.
+        |expected: &CellValue, _: Option<&Cell>| match expected {
+            CellValue::Number { v, .. } if v.to_bits() == 5.0_f64.to_bits() => Leniency::Kept,
+            _ => Leniency::Strict,
+        },
     )
 }
 
@@ -816,13 +825,209 @@ const FORMULAS: &[(&str, &str, &str)] = &[
         "of:=1+1",
         r#"table:number-columns-repeated="3""#,
     ),
+    (
+        "styled_number",
+        "of:=1+1",
+        r#"table:style-name="ce1" office:value-type="float" office:value="5""#,
+    ),
+    (
+        "styled_zero",
+        "of:=1+1",
+        r#"table:style-name="ce1" office:value-type="float" office:value="0""#,
+    ),
+    (
+        "styled_percentage",
+        "of:=1+1",
+        r#"table:style-name="ce1" office:value-type="percentage" office:value="5""#,
+    ),
+    (
+        "styled_currency",
+        "of:=1+1",
+        r#"table:style-name="ce1" office:value-type="currency" office:value="5""#,
+    ),
+    (
+        "styled_unknown_style",
+        "of:=1+1",
+        r#"table:style-name="missing" office:value-type="float" office:value="5""#,
+    ),
+    (
+        "styled_boolean",
+        "of:=TRUE()",
+        r#"table:style-name="ce1" office:value-type="boolean" office:boolean-value="false""#,
+    ),
+    (
+        "styled_self_reference",
+        "of:=[.A1]",
+        r#"table:style-name="ce1" office:value-type="float" office:value="5""#,
+    ),
+    (
+        "styled_old_namespace",
+        "oooc:=1+1",
+        r#"table:style-name="ce1" office:value-type="float" office:value="5""#,
+    ),
+    (
+        "styled_unknown_namespace",
+        "foo:=1+1",
+        r#"table:style-name="ce1" office:value-type="float" office:value="5""#,
+    ),
+    (
+        "styled_invalid_text",
+        "of:=1+",
+        r#"table:style-name="ce1" office:value-type="float" office:value="5""#,
+    ),
+    (
+        "styled_plain_equals",
+        "=1+1",
+        r#"table:style-name="ce1" office:value-type="float" office:value="5""#,
+    ),
 ];
+
+/// The namespaces that the documents of `COMPILED` declare besides the ones every document has:
+/// `oooc` and `msoxl` by their own namespaces of grammars, `ff` by the one of `of`, and `bar` by
+/// one that names no grammar.
+const GRAMMAR_NAMESPACES: &str = r#"xmlns:oooc="http://openoffice.org/2004/calc" xmlns:msoxl="http://schemas.microsoft.com/office/excel/formula" xmlns:ff="urn:oasis:names:tc:opendocument:xmlns:of:1.2" xmlns:bar="urn:example:other""#;
+
+/// Formulas of cells with a style of their own that cache the number 5: the oracle keeps that 5
+/// when the text compiles, and calculates the cell again or gives an error when it does not.
+const COMPILED: &[&str] = &[
+    "of:=1+1",
+    "=1+1",
+    "1+1",
+    "of:1+1",
+    "of: =1+1",
+    "of:= 1+1",
+    "of:==1+1",
+    "==1+1",
+    "oooc:=1+1",
+    "msoxl:=1+1",
+    "foo:=1+1",
+    "foo:1+1",
+    "OF:=1+1",
+    " of:=1+1",
+    "of :=1+1",
+    "of::=1+1",
+    ":=1+1",
+    "of:=",
+    "of:",
+    "of:=1+",
+    "=1+",
+    "1+",
+    "of:=1+1)",
+    "of:=(1+1",
+    "of:=(1+1))",
+    "of:=1 2",
+    "of:=1;2",
+    "of:=*2",
+    "of:=1**2",
+    "of:=-",
+    "of:=1+*2",
+    "of:=1&",
+    "of:=1<=",
+    "of:=--1",
+    "of:=1%%",
+    "of:=1e",
+    "of:=1e)",
+    "of:=1e+",
+    "of:=1e+1",
+    "of:=1.2.3",
+    "of:=1,2",
+    "of:=\"abc",
+    "of:=\"a\"b\"",
+    "of:='a'.A1",
+    "of:=[.A1",
+    "of:=[.A1]]",
+    "of:=#N/A",
+    "of:=ABC",
+    "of:=A1:B2",
+    "of:=.A1",
+    "of:={1;2}",
+    "of:={1;2",
+    "of:={",
+    "of:=(1;2)",
+    "of:=()",
+    "of:=(1;)",
+    "of:=SUM(",
+    "of:=SUM(1;2",
+    "of:=SUM(1;",
+    "of:=SUM(;)",
+    "of:=SUM(1;;2)",
+    "of:=SUM(1,2)",
+    "of:=SUM (1)",
+    "of:=NOSUCH(1)",
+    "of:=NOSUCH()",
+    "of:=sum(1)",
+    "of:=sin()",
+    "of:=SIN()",
+    "of:=SIN(1;2)",
+    "of:=SIN(1;)",
+    "of:=ABS(1,2)",
+    "of:=ABS(1;2)",
+    "of:=PI(1)",
+    "of:=TRUE(1)",
+    "of:=ROUND(1)",
+    "of:=IF(1)",
+    "of:=IF(1;2;)",
+    "of:=IF(1;2;3;4)",
+    "of:=IF()",
+    "of:=CONCATENATE()",
+    "of:=CHOOSE(1;2)",
+    "of:=COM.MICROSOFT.LET(1)",
+    "of:=COM.MICROSOFT.RANDARRAY(1;1;1;1;1;1)",
+    "of:=SIN(+)",
+    "of:=SUM(+)",
+    "of:=SUM(-",
+];
+
+/// Formulas whose prefix depends on the namespaces that the document declares.
+const DECLARED: &[&str] = &[
+    "oooc:=1+1",
+    "msoxl:=1+1",
+    "ff:=1+1",
+    "bar:=1+1",
+    "foo:=1+1",
+    "ff:=1+",
+    "oooc:=1+",
+    "msoxl:=SUM(1;2)",
+    "oooc:=ABS()",
+    "ff:1+1",
+    "bar:1+1",
+    "oooc:==1+1",
+];
+
+fn compiled_entries() -> Vec<Crafted> {
+    let escaped = |text: &str| {
+        text.replace('&', "&amp;")
+            .replace('"', "&quot;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+    };
+    let cell = |formula: &str| {
+        formula_cell(
+            &escaped(formula),
+            r#"table:style-name="ce1" office:value-type="float" office:value="5""#,
+        )
+    };
+    let mut entries = Vec::new();
+    for (formulas, declarations, group) in [
+        (COMPILED, "", "alone"),
+        (COMPILED, GRAMMAR_NAMESPACES, "with the grammars"),
+        (DECLARED, GRAMMAR_NAMESPACES, "declared"),
+    ] {
+        for formula in formulas {
+            let mut found = single(format!("{group} {formula}"), &cell(formula));
+            found.declarations = declarations;
+            entries.push(found);
+        }
+    }
+    entries
+}
 
 fn formula_entries() -> Vec<Crafted> {
     let mut entries: Vec<Crafted> = FORMULAS
         .iter()
         .map(|(name, formula, rest)| single(*name, &formula_cell(formula, rest)))
         .collect();
+    entries.extend(compiled_entries());
     entries.push(entry(
         "reference",
         format!(
@@ -1327,6 +1532,7 @@ fn date_system_entries() -> Vec<Crafted> {
                 ),
                 range: "A1:A1",
                 renamed: false,
+                declarations: "",
                 raw: None,
                 extra: Vec::new(),
             });
@@ -1392,7 +1598,7 @@ fn edge_entries() -> Vec<Crafted> {
 /// Documents that are not well-formed, which `LibreOffice` refuses to load.
 fn malformed_entries() -> Vec<Crafted> {
     let rows = r#"<table:table-row><table:table-cell office:value-type="float" office:value="1"/><table:table-cell office:value-type="string"><text:p>a</text:p></table:table-cell></table:table-row><table:table-row><table:table-cell office:value-type="float" office:value="2"/></table:table-row>"#;
-    let full = content_xml(rows, "");
+    let full = content_xml(rows, "", "");
     let second_row =
         r#"<table:table-row><table:table-cell office:value-type="float" office:value="2""#;
     let cut_at =
@@ -1520,50 +1726,50 @@ fn matrix_entries() -> Vec<Crafted> {
 /// Cell values of hand-written tables read as the oracle gives them.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn typed_cell_values_over_ods() -> Result<(), Box<dyn StdError>> {
+fn typed_cell_values() -> Result<(), Box<dyn StdError>> {
     let entries = [scalar_entries(), date_entries(), typing_entries()].concat();
     assert_reads_as_the_oracle("scalar", &entries)
 }
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn repeats_and_matrices_at_the_edge_of_the_sheet_over_ods() -> Result<(), Box<dyn StdError>> {
+fn repeats_matrices_sheet_edge() -> Result<(), Box<dyn StdError>> {
     assert_reads_as_the_oracle("edge", &edge_entries())
 }
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn documents_that_are_not_well_formed_over_ods() -> Result<(), Box<dyn StdError>> {
+fn malformed_documents() -> Result<(), Box<dyn StdError>> {
     assert_reads_as_the_oracle("malformed", &malformed_entries())
 }
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn external_links_over_ods() -> Result<(), Box<dyn StdError>> {
+fn external_links() -> Result<(), Box<dyn StdError>> {
     assert_reads_as_the_oracle("external", &external_link_entries())
 }
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn basic_libraries_over_ods() -> Result<(), Box<dyn StdError>> {
+fn basic_libraries() -> Result<(), Box<dyn StdError>> {
     assert_reads_as_the_oracle("basic", &basic_library_entries())
 }
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn functions_that_make_a_cached_text_stale_over_ods() -> Result<(), Box<dyn StdError>> {
+fn stale_text_functions() -> Result<(), Box<dyn StdError>> {
     assert_reads_as_the_oracle("functions", &function_entries())
 }
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn hidden_tables_over_ods() -> Result<(), Box<dyn StdError>> {
+fn hidden_tables() -> Result<(), Box<dyn StdError>> {
     assert_reads_as_the_oracle("visibility", &visibility_entries())
 }
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn namespaces_are_resolved_by_uri_over_ods() -> Result<(), Box<dyn StdError>> {
+fn namespaces_resolve_uri() -> Result<(), Box<dyn StdError>> {
     let entries: Vec<Crafted> = [string_entries(), formula_entries(), repeat_entries()]
         .concat()
         .into_iter()
@@ -1578,19 +1784,19 @@ fn namespaces_are_resolved_by_uri_over_ods() -> Result<(), Box<dyn StdError>> {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn dates_follow_the_null_date_over_ods() -> Result<(), Box<dyn StdError>> {
+fn dates_follow_null_date() -> Result<(), Box<dyn StdError>> {
     assert_reads_as_the_oracle("date_system", &date_system_entries())
 }
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn text_of_string_cells_over_ods() -> Result<(), Box<dyn StdError>> {
+fn string_cell_text() -> Result<(), Box<dyn StdError>> {
     assert_reads_as_the_oracle("string", &string_entries())
 }
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn rows_columns_and_repeats_over_ods() -> Result<(), Box<dyn StdError>> {
+fn rows_columns_repeats() -> Result<(), Box<dyn StdError>> {
     let entries = [
         layout_entries(),
         ignored_structure_entries(),
@@ -1602,13 +1808,13 @@ fn rows_columns_and_repeats_over_ods() -> Result<(), Box<dyn StdError>> {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn formula_cells_over_ods() -> Result<(), Box<dyn StdError>> {
+fn formula_cells() -> Result<(), Box<dyn StdError>> {
     assert_reads_as_the_oracle("formula", &formula_entries())
 }
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn matrix_formulas_fill_their_area_over_ods() -> Result<(), Box<dyn StdError>> {
+fn matrix_formulas_fill_area() -> Result<(), Box<dyn StdError>> {
     assert_reads_as_the_oracle("matrix", &matrix_entries())
 }
 
@@ -1616,7 +1822,7 @@ fn matrix_formulas_fill_their_area_over_ods() -> Result<(), Box<dyn StdError>> {
 /// loads the document again.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn basic_libraries_saved_by_the_oracle_over_ods() -> Result<(), Box<dyn StdError>> {
+fn saved_basic_libraries() -> Result<(), Box<dyn StdError>> {
     let path = format!("{DIR}/saved_basic.ods");
     let module = |library: &str, name: &str, source: &str| Op::AddBasicModule {
         library: library.to_owned(),
@@ -1800,7 +2006,7 @@ fn name_entries() -> Vec<Crafted> {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn defined_names_load_as_the_oracle_does_over_ods() -> Result<(), Box<dyn StdError>> {
+fn defined_names_load() -> Result<(), Box<dyn StdError>> {
     assert_reads_as_the_oracle("names", &name_entries())
 }
 
@@ -1915,7 +2121,7 @@ fn written_package(
 /// `LibreOffice` loads what the writer produces as the reader reads it.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn written_workbooks_load_as_they_read_over_ods() -> Result<(), Box<dyn StdError>> {
+fn written_workbooks_load() -> Result<(), Box<dyn StdError>> {
     let packages = vec![
         written_package("numbers", &number_workbook()?, "A1:A7")?,
         written_package("texts", &text_workbook()?, "A1:A13")?,
@@ -1934,7 +2140,7 @@ fn written_workbooks_load_as_they_read_over_ods() -> Result<(), Box<dyn StdError
 
 /// What the writer writes the reader reads back, cell by cell.
 #[test]
-fn written_workbooks_read_back_over_ods() -> Result<(), Box<dyn StdError>> {
+fn written_workbooks_read_back() -> Result<(), Box<dyn StdError>> {
     for (name, workbook) in [
         ("numbers", number_workbook()?),
         ("texts", text_workbook()?),
@@ -1991,7 +2197,7 @@ fn stored_values(bytes: Vec<u8>) -> Result<Vec<String>, Box<dyn StdError>> {
 /// Numbers are stored as `LibreOffice` stores them in `office:value`.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn stored_numbers_are_those_of_the_oracle_over_ods() -> Result<(), Box<dyn StdError>> {
+fn stored_numbers_match() -> Result<(), Box<dyn StdError>> {
     let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
     let mut next = move || {
         state ^= state << 13;
@@ -2124,7 +2330,7 @@ fn named_workbook(
 /// Names, hidden tables and the date system are loaded from a written package as they are read.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn written_names_tables_and_dates_load_as_they_read_over_ods() -> Result<(), Box<dyn StdError>> {
+fn written_names_tables_dates_load() -> Result<(), Box<dyn StdError>> {
     use sheetrs_core::{DateSystem, Visibility};
     let packages = vec![
         written_package(
@@ -2161,7 +2367,7 @@ fn written_names_tables_and_dates_load_as_they_read_over_ods() -> Result<(), Box
 
 /// What the writer writes the reader reads back: names, tables and the date system.
 #[test]
-fn written_names_tables_and_dates_read_back_over_ods() -> Result<(), Box<dyn StdError>> {
+fn written_names_tables_dates_read_back() -> Result<(), Box<dyn StdError>> {
     use sheetrs_core::{DateSystem, Visibility};
     for system in [
         DateSystem::Date1900,
@@ -2217,7 +2423,7 @@ fn odd_text_workbook() -> Result<sheetrs_core::Workbook, Box<dyn StdError>> {
 /// does, and drops those characters as it does when it saves.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn written_matrices_and_odd_text_load_as_they_read_over_ods() -> Result<(), Box<dyn StdError>> {
+fn written_matrices_odd_text_load() -> Result<(), Box<dyn StdError>> {
     let packages = vec![
         written_package("matrix", &matrix_workbook()?, "A1:B2")?,
         written_package("odd_text", &odd_text_workbook()?, "A1:A3")?,
@@ -2236,8 +2442,7 @@ fn written_matrices_and_odd_text_load_as_they_read_over_ods() -> Result<(), Box<
 /// A matrix is written as one formula that spans its area, and the characters that XML does not
 /// allow are left out.
 #[test]
-fn matrices_and_odd_text_are_written_as_libreoffice_does_over_ods() -> Result<(), Box<dyn StdError>>
-{
+fn matrices_odd_text_write() -> Result<(), Box<dyn StdError>> {
     let mut bytes = std::io::Cursor::new(Vec::new());
     sheetrs_ods::write(&matrix_workbook()?, &mut bytes)?;
     let content = stored_content(bytes.into_inner())?;
@@ -2276,7 +2481,7 @@ fn stored_content(bytes: Vec<u8>) -> Result<String, Box<dyn StdError>> {
 
 /// The names of a workbook in the grammar of XLSX are written as ODS saves them.
 #[test]
-fn names_in_the_grammar_of_xlsx_are_translated_over_ods() -> Result<(), Box<dyn StdError>> {
+fn xlsx_grammar_names_translate() -> Result<(), Box<dyn StdError>> {
     let mut workbook = sheetrs_core::Workbook::new();
     workbook.sheet_builder("S1").finish();
     for (name, expression) in [("Area", "S1!$A$1:$B$2"), ("Twice", "SUM(S1!$A$1)*2")] {
@@ -2296,5 +2501,211 @@ fn names_in_the_grammar_of_xlsx_are_translated_over_ods() -> Result<(), Box<dyn 
         "{content}"
     );
     assert!(content.contains("SUM([$'S1'.$A$1])*2"), "{content}");
+    Ok(())
+}
+
+fn text_cell(text: &str) -> CellInput {
+    CellInput::Text(text.to_owned())
+}
+
+/// A workbook saved by the oracle: two tables with numbers, text and formulas, backgrounds and
+/// names of both scopes.
+fn saved_by_the_oracle(path: &str) -> Result<(), Box<dyn StdError>> {
+    let sheet = |name: &str, cells: &[(&str, CellInput)]| SheetSpec {
+        name: name.to_owned(),
+        cells: cells
+            .iter()
+            .map(|(address, input)| ((*address).to_owned(), input.clone()))
+            .collect(),
+    };
+    let read = |name: &str| Read {
+        sheet: name.to_owned(),
+        range: "A1:C3".to_owned(),
+    };
+    let case = Case {
+        name: "saved".to_owned(),
+        sheets: vec![
+            sheet(
+                "First",
+                &[
+                    ("A1", CellInput::Number(1.5)),
+                    ("B1", text_cell("text")),
+                    ("A2", text_cell("=A1*2")),
+                    ("C3", CellInput::Number(-4.0)),
+                ],
+            ),
+            sheet(
+                "Second",
+                &[("A1", text_cell("=First.A1+1")), ("B2", text_cell("other"))],
+            ),
+        ],
+        ops: vec![
+            Op::SetBackground {
+                sheet: "First".to_owned(),
+                range: "A1:B1".to_owned(),
+                color: 0x00FF_0000,
+            },
+            Op::AddName {
+                name: "Global".to_owned(),
+                expression: "$First.$A$1:$B$2".to_owned(),
+                sheet: None,
+            },
+            Op::AddName {
+                name: "Local".to_owned(),
+                expression: "$Second.$A$1".to_owned(),
+                sheet: Some("Second".to_owned()),
+            },
+            Op::SaveAs {
+                format: Format::Ods,
+                path: path.to_owned(),
+                filter_options: None,
+            },
+        ],
+        reads: vec![read("First"), read("Second")],
+    };
+    oracle::run(&[case])?.into_observed()?;
+    Ok(())
+}
+
+/// What the oracle loads from a workbook.
+#[derive(Debug, PartialEq)]
+struct Loaded {
+    reads: String,
+    names: String,
+    sheets: Vec<String>,
+}
+
+/// What the oracle loads from the workbooks at `paths`.
+fn loaded_by_the_oracle(paths: &[&str]) -> Result<Vec<Loaded>, Box<dyn StdError>> {
+    let cases: Vec<Case> = paths
+        .iter()
+        .enumerate()
+        .map(|(index, path)| Case {
+            name: format!("open{index}"),
+            sheets: vec![SheetSpec {
+                name: "Scratch".to_owned(),
+                cells: std::collections::BTreeMap::new(),
+            }],
+            ops: vec![Op::Open {
+                path: (*path).to_owned(),
+                filter: None,
+            }],
+            reads: ["First", "Second"]
+                .map(|name| Read {
+                    sheet: name.to_owned(),
+                    range: "A1:C3".to_owned(),
+                })
+                .to_vec(),
+        })
+        .collect();
+    Ok(oracle::run(&cases)?
+        .into_observed()?
+        .into_iter()
+        .map(|observed| Loaded {
+            reads: format!("{:?}", observed.reads),
+            names: format!("{:?}", observed.named_ranges),
+            sheets: observed
+                .sheets
+                .into_iter()
+                .map(|sheet| sheet.name)
+                .collect(),
+        })
+        .collect())
+}
+
+/// The package `bytes` with the version its manifest declares changed to `version`.
+fn with_manifest_version(bytes: &[u8], version: &str) -> Result<Vec<u8>, Box<dyn StdError>> {
+    let mut source = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
+    let mut target = zip::write::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for index in 0..source.len() {
+        let mut file = source.by_index(index)?;
+        if file.is_dir() {
+            continue;
+        }
+        let name = file.name()?.into_owned();
+        let mut content = Vec::new();
+        file.read_to_end(&mut content)?;
+        if name == "META-INF/manifest.xml" {
+            let text = String::from_utf8(content)?.replace(
+                r#"manifest:version="1.4""#,
+                &format!(r#"manifest:version="{version}""#),
+            );
+            content = text.into_bytes();
+        }
+        let method = if name == "mimetype" {
+            zip::CompressionMethod::Stored
+        } else {
+            zip::CompressionMethod::Deflated
+        };
+        target.start_file(
+            name,
+            zip::write::SimpleFileOptions::default().compression_method(method),
+        )?;
+        target.write_all(&content)?;
+    }
+    Ok(target.finish()?.into_inner())
+}
+
+/// A package the writer starts, with a formula in it, loads with the formula it was given.
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn written_formulas_load() -> Result<(), Box<dyn StdError>> {
+    let mut workbook = open_formula_workbook();
+    let mut first = workbook.sheet_builder("First");
+    first.set(at(0, 0), &constant_cell(Value::Number(1.5)))?;
+    first.set(
+        at(1, 0),
+        &Cell {
+            value: Value::Number(3.0),
+            formula: Some(sheetrs_core::Formula::Text("of:=[.A1]*2".to_owned())),
+            stale: false,
+        },
+    )?;
+    first.finish();
+    workbook.sheet_builder("Second").finish();
+    let path = format!("{DIR}/written_formulas.ods");
+    sheetrs_ods::write(&workbook, File::create(&path)?)?;
+    let loaded = loaded_by_the_oracle(&[&path])?.remove(0);
+    assert!(
+        loaded
+            .reads
+            .contains(r#"Number { v: 3.0, formula: Some("=A1*2") }"#),
+        "{}",
+        loaded.reads
+    );
+    Ok(())
+}
+
+/// A package that `LibreOffice` saved loads, after it is read and written, as it did: with the
+/// workbook as it was read, and with a sheet added so that `content.xml` is written from the
+/// model. `content.xml` states the version that the manifest declares, whichever it is.
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn saved_packages_load_after_writing() -> Result<(), Box<dyn StdError>> {
+    let original = format!("{DIR}/rewrite_original.ods");
+    saved_by_the_oracle(&original)?;
+    let saved = std::fs::read(&original)?;
+    let baseline = loaded_by_the_oracle(&[&original])?.remove(0);
+    let unchanged = format!("{DIR}/rewrite_unchanged.ods");
+    let workbook = sheetrs_ods::read(File::open(&original)?)?;
+    sheetrs_ods::write(&workbook, File::create(&unchanged)?)?;
+    assert_eq!(loaded_by_the_oracle(&[&unchanged])?.remove(0), baseline);
+    // A manifest that declares another version is what a package of another producer has.
+    for version in ["1.2", "1.3", "1.4"] {
+        let mut workbook = sheetrs_ods::read(std::io::Cursor::new(with_manifest_version(
+            &saved, version,
+        )?))?;
+        workbook.add_sheet("Third", 2);
+        let added = format!("{DIR}/rewrite_added_{version}.ods");
+        sheetrs_ods::write(&workbook, File::create(&added)?)?;
+        let loaded = loaded_by_the_oracle(&[&added])?.remove(0);
+        assert_eq!(loaded.reads, baseline.reads, "manifest {version}");
+        assert_eq!(loaded.names, baseline.names, "manifest {version}");
+        assert_eq!(
+            loaded.sheets,
+            ["First", "Second", "Third"],
+            "manifest {version}"
+        );
+    }
     Ok(())
 }

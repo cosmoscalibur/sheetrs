@@ -38,7 +38,7 @@ fn run_one(case: Case) -> Result<Observed, oracle::Error> {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn deleting_a_row_shifts_cells_and_rewrites_references() -> Result<(), oracle::Error> {
+fn deleting_row_shifts_rewrites() -> Result<(), oracle::Error> {
     let observed = run_one(Case {
         name: "delete_row_shifts_reference".to_owned(),
         sheets: vec![sheet(
@@ -80,7 +80,7 @@ fn deleting_a_row_shifts_cells_and_rewrites_references() -> Result<(), oracle::E
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn deleting_a_referenced_sheet_leaves_a_reference_error() -> Result<(), oracle::Error> {
+fn deleting_referenced_sheet_gives_ref() -> Result<(), oracle::Error> {
     let observed = run_one(Case {
         name: "delete_sheet_breaks_reference".to_owned(),
         sheets: vec![
@@ -105,7 +105,7 @@ fn deleting_a_referenced_sheet_leaves_a_reference_error() -> Result<(), oracle::
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn converting_a_formula_to_a_value_drops_the_formula() -> Result<(), oracle::Error> {
+fn formula_conversion_drops_formula() -> Result<(), oracle::Error> {
     let observed = run_one(Case {
         name: "to_values_drops_formula".to_owned(),
         sheets: vec![sheet(
@@ -128,7 +128,7 @@ fn converting_a_formula_to_a_value_drops_the_formula() -> Result<(), oracle::Err
 /// Converting a formula that evaluates to an error (`#DIV/0!`, `#N/A`, ...) yields an empty text cell.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn converting_an_error_formula_to_a_value_leaves_an_empty_string() -> Result<(), oracle::Error> {
+fn error_formula_conversion_empty_string() -> Result<(), oracle::Error> {
     let observed = run_one(Case {
         name: "to_values_error_cell".to_owned(),
         sheets: vec![sheet(
@@ -154,7 +154,7 @@ fn converting_an_error_formula_to_a_value_leaves_an_empty_string() -> Result<(),
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn deleting_a_column_shifts_cells_and_rewrites_references() -> Result<(), oracle::Error> {
+fn deleting_column_shifts_rewrites() -> Result<(), oracle::Error> {
     let observed = run_one(Case {
         name: "delete_column_shifts_reference".to_owned(),
         sheets: vec![sheet(
@@ -185,7 +185,7 @@ fn deleting_a_column_shifts_cells_and_rewrites_references() -> Result<(), oracle
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn text_cells_and_error_text_are_observed() -> Result<(), oracle::Error> {
+fn text_cells_error_text_observed() -> Result<(), oracle::Error> {
     let observed = run_one(Case {
         name: "text_and_error_cells".to_owned(),
         sheets: vec![sheet(
@@ -217,7 +217,7 @@ fn text_cells_and_error_text_are_observed() -> Result<(), oracle::Error> {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn numbers_keep_every_bit_through_the_oracle() -> Result<(), oracle::Error> {
+fn numbers_keep_every_bit_round_trip() -> Result<(), oracle::Error> {
     let observed = run_one(Case {
         name: "number_bits".to_owned(),
         sheets: vec![sheet(
@@ -241,7 +241,7 @@ fn numbers_keep_every_bit_through_the_oracle() -> Result<(), oracle::Error> {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn spans_that_are_not_plain_rows_or_columns_fail_their_case() -> Result<(), oracle::Error> {
+fn non_line_spans_fail_case() -> Result<(), oracle::Error> {
     let broken = |name: &str, op: Op| Case {
         name: name.to_owned(),
         sheets: vec![sheet("S1", &[("A1", CellInput::Number(1.0))])],
@@ -276,7 +276,7 @@ fn spans_that_are_not_plain_rows_or_columns_fail_their_case() -> Result<(), orac
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn a_malformed_row_span_fails_only_its_case() -> Result<(), oracle::Error> {
+fn malformed_row_span_fails_only_case() -> Result<(), oracle::Error> {
     let broken = Case {
         name: "reversed_row_span".to_owned(),
         sheets: vec![sheet("S1", &[("A1", CellInput::Number(1.0))])],

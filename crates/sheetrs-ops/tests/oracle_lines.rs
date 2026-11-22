@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::io::Cursor;
 
-use sheetrs_core::{Cell, CellPos, CellRef, LineAttrs, Size, Value, Workbook};
+use sheetrs_core::{Cell, CellPos, CellRef, LineAttrs, LineVisibility, Size, Value, Workbook};
 use sheetrs_ops::{Operation, apply};
 use sheetrs_testkit::case::{Case, CellInput, Format, Observed, Op, SheetSpec};
 use sheetrs_testkit::oracle;
@@ -64,7 +64,7 @@ fn points(hundredths: i32) -> Size {
 
 fn sized(size: i32) -> LineAttrs {
     LineAttrs {
-        hidden: false,
+        visibility: LineVisibility::Shown,
         size: Some(points(size)),
         custom: true,
         extra: String::new(),
@@ -433,8 +433,7 @@ fn state_differences(
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn hidden_rows_and_columns_and_their_sizes_written_after_the_operations_are_as_the_oracle_has_them()
--> TestResult {
+fn hidden_lines_sizes_after_operations() -> TestResult {
     let scenarios = scenarios();
     let mut cases: Vec<Case> = scenarios
         .iter()
@@ -481,11 +480,48 @@ fn hidden_rows_and_columns_and_their_sizes_written_after_the_operations_are_as_t
             }
         }
     }
+    // The sizes of a column survive the XLSX file only to the precision of the width in characters
+    // that the default font gives, so the reference of each format is what the oracle has after it
+    // saves the same state in that format and opens the file.
+    let formats = [Format::Ods, Format::Xlsx];
+    let saved_at =
+        |number: usize, format: Format| format!("{DIR}/reference_{number}.{}", extension(format));
+    for (number, edits) in scenarios.iter().enumerate() {
+        for format in formats {
+            let mut ops = starting_ops();
+            for edit in edits {
+                ops.push(both_sides(*edit)?.0);
+            }
+            ops.push(Op::SaveAs {
+                format,
+                path: saved_at(number, format),
+                filter_options: None,
+            });
+            cases.push(Case {
+                name: "reference_saved".to_owned(),
+                sheets: vec![spec("S1")],
+                ops,
+                reads: vec![],
+            });
+        }
+    }
+    let first_reference = cases.len();
+    for number in 0..scenarios.len() {
+        for format in formats {
+            cases.push(open_case("reference_reopened", &saved_at(number, format)));
+        }
+    }
     let observed = oracle::run(&cases)?.into_observed()?;
-    let (references, reopened) = observed.split_at(scenarios.len());
+    let references = &observed[first_reference..];
+    let reopened = &observed[scenarios.len()..scenarios.len() + opened.len()];
     let mut found = Vec::new();
     for (opened, observed) in opened.iter().zip(reopened) {
-        for difference in state_differences(&references[opened.number], observed, &opened.sized) {
+        let format_index = match opened.format {
+            Format::Ods => 0,
+            _ => 1,
+        };
+        let reference = &references[opened.number * formats.len() + format_index];
+        for difference in state_differences(reference, observed, &opened.sized) {
             found.push(format!(
                 "[{}] from {:?} as {}: {difference}",
                 label(&scenarios[opened.number]),
@@ -600,7 +636,7 @@ fn sheet_states(observed: &Observed) -> Vec<(String, bool, Vec<u32>)> {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn a_package_with_sheets_added_copied_and_moved_opens_as_the_oracle_has_it() -> TestResult {
+fn package_added_copied_moved_sheets() -> TestResult {
     let steps = package_steps();
     // The input package is written by the first case, and the others start from the same sheets.
     oracle::run(&[package_of_three()])?.into_observed()?;
@@ -654,7 +690,7 @@ fn a_package_with_sheets_added_copied_and_moved_opens_as_the_oracle_has_it() -> 
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn the_files_the_oracle_saves_are_read_with_the_hidden_lines_and_the_sizes_it_has() -> TestResult {
+fn saved_files_lines_sizes() -> TestResult {
     let mut ops = starting_ops();
     for edit in [
         Edit::HideRows("2:3"),
@@ -690,7 +726,7 @@ fn the_files_the_oracle_saves_are_read_with_the_hidden_lines_and_the_sizes_it_ha
         let workbook = read_bytes(std::fs::read(path)?, *format)?;
         let view = workbook.sheet("S1").ok_or("no sheet")?;
         let hidden = |runs: &mut dyn Iterator<Item = (u32, u32, &LineAttrs)>, last: usize| {
-            runs.filter(|(_, _, attrs)| attrs.hidden)
+            runs.filter(|(_, _, attrs)| attrs.visibility.is_hidden())
                 .flat_map(|(first, last, _)| first..=last)
                 .filter(|line| (*line as usize) < last)
                 .collect::<Vec<u32>>()
@@ -710,16 +746,10 @@ fn the_files_the_oracle_saves_are_read_with_the_hidden_lines_and_the_sizes_it_ha
             ));
         }
         let (sized_rows, sized_columns) = sized_lines(&workbook);
-        // The width of an XLSX column is in digits of the default font of its package, which the
-        // oracle's own files give as another font than the one the conversion assumes, so only
-        // the widths of ODS are compared.
         for (kind, lines, runs, want) in [
             ("row", &sized_rows, &state.row_heights, true),
             ("column", &sized_columns, &state.column_widths, false),
         ] {
-            if !want && matches!(format, Format::Xlsx) {
-                continue;
-            }
             for line in lines {
                 let size = if want {
                     view.row_attrs_at(*line)
@@ -860,7 +890,7 @@ fn reference_cases(removals: &[Removal]) -> Vec<Case> {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn the_active_tab_after_sheets_are_added_and_deleted_is_the_one_the_oracle_shows() -> TestResult {
+fn active_tab_after_add_delete() -> TestResult {
     let removals = removals();
     oracle::run(&prepared_cases(&removals))?.into_observed()?;
     let references = oracle::run(&reference_cases(&removals))?.into_observed()?;
@@ -954,7 +984,7 @@ fn state_ops(deletion: &Deletion) -> Vec<Op> {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn the_sheet_that_is_shown_after_a_deletion_is_the_one_the_oracle_shows() -> TestResult {
+fn shown_sheet_after_deletion() -> TestResult {
     let deletions = deletions();
     let prepared: Vec<Case> = deletions
         .iter()
@@ -1148,7 +1178,7 @@ fn reading_case(
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn a_package_with_a_sheet_deleted_opens_as_the_oracle_has_it_after_saving() -> TestResult {
+fn package_deleted_sheet_opens() -> TestResult {
     let found = package_deletion_differences(Format::Xlsx)?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
@@ -1204,7 +1234,7 @@ fn formulas_and_names(workbook: &Workbook) -> Vec<String> {
 /// formulas and names are those that the model has after deleting the same sheet.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn the_formulas_and_names_of_ods_after_a_deletion_are_those_the_oracle_saves() -> TestResult {
+fn ods_formulas_names_after_deletion() -> TestResult {
     let input = format!("{DIR}/deletion_in.ods");
     let mut ops = reading_names();
     ops.push(Op::SaveAs {

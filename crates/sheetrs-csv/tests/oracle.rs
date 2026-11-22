@@ -347,25 +347,25 @@ fn text_files() -> Vec<(String, Vec<u8>, &'static str)> {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn plain_numbers_and_text_over_csv() -> Result<(), Box<dyn StdError>> {
+fn plain_numbers_text() -> Result<(), Box<dyn StdError>> {
     assert_reads_as_the_oracle("fields", &Options::comma_separated(), &field_files(FIELDS))
 }
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn iso_dates_over_csv() -> Result<(), Box<dyn StdError>> {
+fn iso_dates() -> Result<(), Box<dyn StdError>> {
     assert_reads_as_the_oracle("dates", &Options::comma_separated(), &field_files(DATES))
 }
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn quotes_line_breaks_and_rows_over_csv() -> Result<(), Box<dyn StdError>> {
+fn quotes_line_breaks_rows() -> Result<(), Box<dyn StdError>> {
     assert_reads_as_the_oracle("texts", &Options::comma_separated(), &text_files())
 }
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn quoted_fields_as_text_over_csv() -> Result<(), Box<dyn StdError>> {
+fn quoted_fields_text() -> Result<(), Box<dyn StdError>> {
     let options = Options {
         quoted_fields: QuotedFields::Text,
         ..Options::comma_separated()
@@ -375,7 +375,7 @@ fn quoted_fields_as_text_over_csv() -> Result<(), Box<dyn StdError>> {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn trimmed_spaces_over_csv() -> Result<(), Box<dyn StdError>> {
+fn trimmed_spaces() -> Result<(), Box<dyn StdError>> {
     let options = Options {
         spaces: Spaces::Trimmed,
         ..Options::comma_separated()
@@ -387,7 +387,7 @@ fn trimmed_spaces_over_csv() -> Result<(), Box<dyn StdError>> {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn formula_fields_over_csv() -> Result<(), Box<dyn StdError>> {
+fn formula_fields() -> Result<(), Box<dyn StdError>> {
     let options = Options {
         formula_fields: FormulaFields::Evaluated,
         ..Options::comma_separated()
@@ -411,7 +411,7 @@ fn formula_fields_over_csv() -> Result<(), Box<dyn StdError>> {
 /// double quote.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn other_separators_and_delimiters_over_csv() -> Result<(), Box<dyn StdError>> {
+fn separators_delimiters() -> Result<(), Box<dyn StdError>> {
     for (group, separator, delimiter) in [
         ("semicolon", ';', Some('"')),
         ("tab", '\t', Some('"')),
@@ -444,7 +444,7 @@ fn other_separators_and_delimiters_over_csv() -> Result<(), Box<dyn StdError>> {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn bytes_that_are_not_utf8_over_csv() -> Result<(), Box<dyn StdError>> {
+fn non_utf8_bytes() -> Result<(), Box<dyn StdError>> {
     let files = vec![
         ("lone_byte".to_owned(), b"x\xff\xfey,a\n".to_vec(), "A1:C1"),
         (
@@ -463,7 +463,7 @@ fn bytes_that_are_not_utf8_over_csv() -> Result<(), Box<dyn StdError>> {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn the_edge_of_the_sheet_over_csv() -> Result<(), Box<dyn StdError>> {
+fn sheet_edge() -> Result<(), Box<dyn StdError>> {
     let wide: Vec<String> = (0..16_390).map(|number| number.to_string()).collect();
     let tall: Vec<String> = (0..1_048_580).map(|number| number.to_string()).collect();
     let files = vec![
@@ -662,7 +662,7 @@ const FORMATS: &[(&str, &str, WriteOptions)] = &[
 /// The text export writes what `LibreOffice` writes: byte for byte.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn exported_text_is_what_the_oracle_exports_over_csv() -> Result<(), Box<dyn StdError>> {
+fn exported_text() -> Result<(), Box<dyn StdError>> {
     let sheets: Vec<(&str, Vec<Exported>)> = vec![
         ("numbers", number_sheet(&spread_numbers())),
         ("texts", text_sheet()),

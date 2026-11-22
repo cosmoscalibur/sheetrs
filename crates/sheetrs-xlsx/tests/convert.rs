@@ -77,8 +77,7 @@ fn ods_package(formulas: &[&str]) -> Result<Vec<u8>, Box<dyn StdError>> {
 }
 
 #[test]
-fn formulas_read_from_xlsx_are_written_to_ods_as_the_oracle_saved_them()
--> Result<(), Box<dyn StdError>> {
+fn xlsx_formulas_written_ods() -> Result<(), Box<dyn StdError>> {
     let rows = rows()?;
     let inputs: Vec<String> = rows.iter().map(|(input, ..)| input.clone()).collect();
     let workbook = sheetrs_xlsx::read(Cursor::new(sheetrs_testkit::formulas::package(
@@ -112,8 +111,7 @@ fn formulas_read_from_xlsx_are_written_to_ods_as_the_oracle_saved_them()
 }
 
 #[test]
-fn formulas_read_from_ods_are_written_to_xlsx_as_the_oracle_saved_them()
--> Result<(), Box<dyn StdError>> {
+fn ods_formulas_written_xlsx() -> Result<(), Box<dyn StdError>> {
     let rows = rows()?;
     let formulas: Vec<&str> = rows.iter().map(|(_, _, ods)| ods.as_str()).collect();
     let workbook = sheetrs_ods::read(Cursor::new(ods_package(&formulas)?))?;
@@ -156,8 +154,7 @@ fn name_rows() -> Result<Vec<Row>, Box<dyn StdError>> {
 }
 
 #[test]
-fn names_read_from_xlsx_are_written_to_ods_as_the_oracle_saved_them()
--> Result<(), Box<dyn StdError>> {
+fn xlsx_names_written_ods() -> Result<(), Box<dyn StdError>> {
     let rows = name_rows()?;
     let names: Vec<(String, String)> = rows
         .iter()

@@ -24,14 +24,14 @@ in `sheetrs-testkit`.
 
 The values are the same whichever format the workbook is loaded from: the formulas of the table
 give the same result when the oracle loads them from the ODS file it saved
-(`operators_calculate_alike_when_the_workbook_is_loaded_from_ods`), except where the text saved
+(`operators_calculate_alike_ods`), except where the text saved
 differs: ODS keeps a number literal with 15 digits (`123456789.123456789-123456789`), writes a
 name that is a cell address with an underscore (`N1`), and reads `A1:#REF!` as `#REF!`. The interpreter
-reads the same formulas in both grammars, with the same results (`operators_calculate_as_the_oracle_does`
+reads the same formulas in both grammars, with the same results (`operators_calculate`
 runs each input in XLSX and ODS).
 
 Rows of `eval_observations.tsv` (inputs in `eval_inputs.txt`, read by
-`operators_calculate_as_the_oracle_does` in `sheetrs-formula`). The value column is the one the
+`operators_calculate` in `sheetrs-formula`). The value column is the one the
 interpreter of `sheetrs-formula` reproduces.
 
 | Behaviour | Example |
@@ -51,7 +51,7 @@ interpreter of `sheetrs-formula` reproduces.
 ## Functions
 
 Rows of `call_observations.tsv` (inputs in `call_inputs.txt`, read by
-`functions_calculate_as_the_oracle_does` in `sheetrs-formula`, which also reads each input in the
+`functions_calculate` in `sheetrs-formula`, which also reads each input in the
 grammar of ODS). The workbook of the oracle has numbers in `A1:B3`, a text, a text that is a
 number and a boolean in `F1:F3`, and an error, a number and a negative number in `G1:G3`.
 
@@ -75,7 +75,7 @@ number and a boolean in `F1:F3`, and an error, a number and a negative number in
 ## Text functions
 
 Rows of `text_observations.tsv` (inputs in `text_inputs.txt`, read by
-`text_functions_calculate_as_the_oracle_does` in `sheetrs-formula`).
+`text_functions_calculate` in `sheetrs-formula`).
 
 | Behaviour | Example |
 | --- | --- |
@@ -95,7 +95,7 @@ Rows of `text_observations.tsv` (inputs in `text_inputs.txt`, read by
 ## References and lookups
 
 Rows of `lookup_observations.tsv` (inputs in `lookup_inputs.txt`, read by
-`lookups_calculate_as_the_oracle_does` in `sheetrs-formula`). The workbook of the oracle has the
+`lookups_calculate` in `sheetrs-formula`). The workbook of the oracle has the
 table `H1:K4` (numbers in `H` and `K`, texts in `I` and `J`) and the numbers `7` and `8` in `A1:B1`
 of `Hoja 2`.
 
@@ -114,10 +114,10 @@ of `Hoja 2`.
 | An approximate lookup of a text in numbers, or of a number in texts, finds nothing. | `VLOOKUP("a",H1:K4,2,TRUE)`, `MATCH("2",A1:A3,1)` are `#N/A` |
 | An approximate lookup in ascending order of a range of a sheet starts at the first cell of the kind of what it looks for, so that a header of texts above numbers is not looked at. | `MATCH(3.5,L1:L9,1)` |
 | `COUNTBLANK` counts the empty cells of a range, or of a union, empty texts included. | `COUNTBLANK(H1:K5)` = 4 |
-| `FORMULA` of a cell that an array formula fills, any of its cells, gives the formula in braces. | `FORMULA(C1)` = `{=A1*2}`; `the_formula_of_a_cell_of_an_array_is_written_in_braces` in `sheetrs-calc` |
-| `SUM`, `AVERAGE`, `SUMIF`, `SUMIFS`, `AVERAGEIFS` and `SUMPRODUCT` add carrying the error of each addition to the next (the sum of ten `0.1` is 1), and two numbers of opposite sign that are almost equal cancel to zero. | `the_sums_carry_the_error_of_each_addition_as_the_oracle_does` in `sheetrs-calc` |
-| An array formula of one cell that the file marks as dynamic (XLSX `cm`) and whose result has several items spills over the cells next to it, to the size of the result; if any of those cells other than its own holds a value or a formula (an empty text that a formula gives included) the formula is `#SPILL!`, and a cell outside the rectangle blocks nothing. | `a_dynamic_array_whose_spill_is_blocked_is_an_error_and_one_that_is_not_marked_is_not` in `sheetrs-calc` |
-| A text that a cell holds as a constant, with line feeds or carriage returns, loses them when a formula reads the cell by itself (`=A1`, `LEN(A1)`, `A1&"x"`), when `TEXTJOIN` and `CONCAT` join it, alone or inside a range, and when the cell is the criterion or the value looked for; it keeps them when a range is read by `COUNTIF` or `MATCH`, or in a calculation of arrays (`SUMPRODUCT(LEN(A1:A2))`); a text that a formula gives keeps them, a tab stays, and the text of a cell with formatting behaves as one without it. | `a_text_with_line_breaks_read_as_a_cell_loses_them_and_read_in_a_range_keeps_them` in `sheetrs-calc` |
+| `FORMULA` of a cell that an array formula fills, any of its cells, gives the formula in braces. | `FORMULA(C1)` = `{=A1*2}`; `array_cell_formula_braces` in `sheetrs-calc` |
+| `SUM`, `AVERAGE`, `SUMIF`, `SUMIFS`, `AVERAGEIFS` and `SUMPRODUCT` add carrying the error of each addition to the next (the sum of ten `0.1` is 1), and two numbers of opposite sign that are almost equal cancel to zero. | `sums_carry_each_addition_error` in `sheetrs-calc` |
+| An array formula of one cell that the file marks as dynamic (XLSX `cm`) and whose result has several items spills over the cells next to it, to the size of the result; if any of those cells other than its own holds a value or a formula (an empty text that a formula gives included) the formula is `#SPILL!`, and a cell outside the rectangle blocks nothing. | `blocked_spill_errors_only_dynamic` in `sheetrs-calc` |
+| A text that a cell holds as a constant, with line feeds or carriage returns, loses them when a formula reads the cell by itself (`=A1`, `LEN(A1)`, `A1&"x"`), when `TEXTJOIN` and `CONCAT` join it, alone or inside a range, and when the cell is the criterion or the value looked for; it keeps them when a range is read by `COUNTIF` or `MATCH`, or in a calculation of arrays (`SUMPRODUCT(LEN(A1:A2))`); a text that a formula gives keeps them, a tab stays, and the text of a cell with formatting behaves as one without it. | `line_breaks_cell_lost_range_kept` in `sheetrs-calc` |
 | `CHAR` gives the character of a code, cut towards zero, from 0 (the null character) to 127; from 128 to 255 it is the replacement character, because the oracle reads the byte as UTF-8; a code under 0 or over 255 is `Err:502`, and a text that is not a number is `#VALUE!`. | `CHAR(65.9)` = `A`, `CHAR("65")` = `A`, `CHAR(TRUE)` = U+0001, `CHAR(233)` = U+FFFD, `CHAR(256)` = `Err:502` |
 | `UNIQUE` gives the rows of a rectangle without the repeated ones, or its columns when the second argument is not 0, or only the rows that appear once when the third is not 0, in the order they first appear; none left is `#N/A`. Two items are one when their texts are the same without regard to case, which makes one of a number, the boolean that is that number and the text that writes it, and an error is an item; a single value written in the call is `Err:504`, and a single cell takes the first item. | `TEXTJOIN(",",0,UNIQUE({"a";"b";"a";"A"}))` = `a,b`, `ROWS(UNIQUE({1;"1";TRUE}))` = 1, `ROWS(UNIQUE({1;"01"}))` = 2, `UNIQUE({1;1},0,1)` = `#N/A`, `UNIQUE(1)` = `Err:504` |
 | `SMALL` takes the numbers and booleans of a range (the boolean of `F1:F3` is 1), a number alone, and gives `#VALUE!` for a rank under 1 or over their count; a text rank is `Err:504`. | `SMALL(A1:A3,2)` = 2, `SMALL(A1:A3,0)` = `#VALUE!`, `SMALL(A1:A3,"2")` = `Err:504` |
@@ -125,12 +125,12 @@ of `Hoja 2`.
 ## Criteria, arrays and conditions
 
 Rows of `criteria_observations.tsv` (inputs in `criteria_inputs.txt`, read by
-`conditional_functions_calculate_as_the_oracle_does` in `sheetrs-formula`).
+`conditional_functions_calculate` in `sheetrs-formula`).
 
 | Behaviour | Example |
 | --- | --- |
 | Inside `SUMPRODUCT` the operators and the functions that take values (those marked `maps` in `functions.rs`) work item by item on a range or an array, and a rectangle of one row meets one of one column in a rectangle of both; a range of several sheets is `Err:504`. | `SUMPRODUCT(A1:A3*2)` = 12, `SUMPRODUCT({1,2,3}*A1:A3)` = 36, `SUMPRODUCT(--ISNUMBER(F1:F3))` = 1, `SUMPRODUCT(MOD(A1:A3,B1:B3))` |
-| In an array (inside `SUMPRODUCT` or in an array formula) `CONCATENATE` joins the items of its arguments one by one instead of the cells of a range, and an empty cell of an array result of several items is 0. | `OR(CONCATENATE(A1:A3)<>"")` in an array formula, `SUMPRODUCT(--(CONCATENATE(A1:A3)<>""))`, `A1:A3` in an array formula over an empty cell (`an_empty_cell_of_an_array_result_is_zero` and `concatenate_maps_in_an_array_and_cuts_a_range_outside_it` in `sheetrs-calc`) |
+| In an array (inside `SUMPRODUCT` or in an array formula) `CONCATENATE` joins the items of its arguments one by one instead of the cells of a range, and an empty cell of an array result of several items is 0. | `OR(CONCATENATE(A1:A3)<>"")` in an array formula, `SUMPRODUCT(--(CONCATENATE(A1:A3)<>""))`, `A1:A3` in an array formula over an empty cell (`empty_array_cell_reads_zero` and `concatenate_maps_arrays_cuts_ranges` in `sheetrs-calc`) |
 | `SUMPRODUCT` multiplies the items at the same place of its arguments, which must have the same size (`#VALUE!` if not); a boolean is 0 or 1, and a text or an empty cell is 0; an error is the result. | `SUMPRODUCT(A1:A3,B1:B3,H1:H3)` = 780, `SUMPRODUCT(A1:A3,B1:B2)` = `#VALUE!`, `SUMPRODUCT(F1:F3)` = 1 |
 | A criterion of `COUNTIF` is a value, or a text with an operator (`<>`, `<=`, `>=`, `=`, `<`, `>`) before what it is compared with; the value is a number (which also finds the text that was written as it, and the boolean), a text with the wildcards `*`, `?` and `~` (which is also matched against the text of a number), an error, or nothing. | `COUNTIF(A1:A3,">1")` = 2, `COUNTIF(F1:F3,"12")` = 1, `COUNTIF(F1:F3,12)` = 0, `COUNTIF(A1:A3,"2*")` = 1 |
 | `<>` picks the cells that are not equal, the empty ones too, and a criterion with nothing after `=` picks the empty ones; a number is not found by a text that has a space before the operator. | `COUNTIF(C1:C3,"<>0")` = 3, `COUNTIF(C1:C3,"")` = 3, `COUNTIF(A1:A3," >1")` = 0 |
@@ -144,7 +144,7 @@ Rows of `criteria_observations.tsv` (inputs in `criteria_inputs.txt`, read by
 ## Numbers, dates and references
 
 Rows of `date_observations.tsv` (inputs in `date_inputs.txt`, read by
-`dates_and_references_calculate_as_the_oracle_does` in `sheetrs-formula`).
+`dates_references_calculate` in `sheetrs-formula`).
 
 | Behaviour | Example |
 | --- | --- |
@@ -158,7 +158,7 @@ Rows of `date_observations.tsv` (inputs in `date_inputs.txt`, read by
 ## Number formats
 
 Rows of `format_observations.tsv` (inputs in `format_inputs.txt`, read by
-`numbers_are_written_with_a_format_as_the_oracle_does` in `sheetrs-formula`): `TEXT` with its formats
+`numbers_written_formatted` in `sheetrs-formula`): `TEXT` with its formats
 and `DOLLAR` with its decimals.
 
 | Behaviour | Example |
@@ -177,7 +177,7 @@ and `DOLLAR` with its decimals.
 `compile` turns the tree of a formula into closures once, resolving its references then, and
 `Compiled::evaluate` runs them for each calculation in a cell; `evaluate` compiles and runs once.
 Closures are the form that stays: they are what each calculation runs, so every function of the
-catalog is written once, as a node. `operators_calculate_as_the_oracle_does` checks the value of
+catalog is written once, as a node. `operators_calculate` checks the value of
 every input of the table that is read, and `examples/eval_speed.rs` times one formula (indicative
 only). The expression of a name is compiled each time the name is read.
 
@@ -185,21 +185,22 @@ only). The expression of a name is compiled each time the name is read.
 
 | Behaviour | Test |
 | --- | --- |
-| The trigonometric functions of a number beyond `2^64` in size are `#VALUE!`; `COT` and `CSC` of 0, `COTH` and `CSCH` of 0 are `#NUM!`; `COSH`, `SINH` and `EXP` that overflow are `#NUM!`. | `mathematical_functions_calculate_as_the_oracle_does` in `sheetrs-formula` |
+| The trigonometric functions of a number beyond `2^64` in size are `#VALUE!`; `COT` and `CSC` of 0, `COTH` and `CSCH` of 0 are `#NUM!`; `COSH`, `SINH` and `EXP` that overflow are `#NUM!`. | `mathematical_functions_calculate` in `sheetrs-formula` |
 | `ACOS` and `ASIN` outside `[-1, 1]` are `#NUM!`; `ACOSH` below 1, `ATANH` at or beyond 1, `ACOTH` within `[-1, 1]`, `LOG` and `LOG10` of a number that is not over 0 or with a base of 1 or less, `FACT` of a negative number and `SQRTPI` of one are `Err:502`; `FACT` of 171 or more is `#VALUE!`. | same |
 | `ASINH`, `ACOSH` and `ATANH` are calculated with the formulas of the library of the oracle (a logarithm of a sum with a square root, `log1p` for the small ones), `DEGREES` as `x / pi * 180` and `RADIANS` as `x / 180 * pi`, `LOG` as the quotient of natural logarithms, and `FACT` as a product from the number down. | same |
+| The exponential, logarithmic, power, trigonometric and hyperbolic functions give the same bits on every platform, because they are calculated by the `libm` crate and not by the library of the platform; against the oracle (glibc) they may differ in the last places by what each function's row of `numeric_tolerances.tsv` approves, and the others are compared to the bit (see [numeric-exceptions.md](../../numeric-exceptions.md)). | `transcendental_bits_platform_independent` in `sheetrs-formula` |
 | `EVEN` and `ODD` round away from zero, a number that is a whole one when written with 15 digits being that one (`ODD(1+1E-15)` is 1), and `ODD(0)` is 1. | same |
 | `COMBIN` is a running product that starts at `n / k`, so `COMBIN(60, 30)` is not the exact count; `COMBINA(n, k)` is `Err:502` when `n < k`, and its arguments are checked for sign before they lose their decimals. | same |
 | `QUOTIENT`, `MROUND`, `SQRTPI` and `MULTINOMIAL` report a call with the wrong number of arguments as `Err:504`, as the add-in functions do; the rest of the group report it as the other functions. | same |
 | `BITAND`, `BITOR`, `BITXOR`, `BITLSHIFT` and `BITRSHIFT` take whole numbers from 0 to `2^48 - 1` (`Err:502` outside it); a left shift can give a number beyond `2^48`. `GCD` and `LCM` take whole numbers from 0 up, read a text that is a number written in the call as that number, and give `Err:504` for an error. | same |
-| `CEILING.MATH` and `FLOOR.MATH` (what XLSX writes as `_xlfn.CEILING.MATH` and `_xlfn.FLOOR.MATH`) take a second argument that is optional and a mode for the negative numbers; the two-argument `CEILING.XCL` and `FLOOR.XCL` are what XLSX calls `CEILING` and `FLOOR`. `CEILING` and `FLOOR`, which only ODS names without a prefix, give `Err:502` for a number and a step of different signs, take 1 or -1 as the step when it is omitted, and round a negative number by the mode as `CEILING.MATH` does but toward zero where it goes toward infinity. `CEILING.PRECISE`, `FLOOR.PRECISE` and `ISO.CEILING` go always toward the direction of their name. | same and `native_rounding_functions_calculate_as_the_oracle_does` in `sheetrs-formula` |
+| `CEILING.MATH` and `FLOOR.MATH` (what XLSX writes as `_xlfn.CEILING.MATH` and `_xlfn.FLOOR.MATH`) take a second argument that is optional and a mode for the negative numbers; the two-argument `CEILING.XCL` and `FLOOR.XCL` are what XLSX calls `CEILING` and `FLOOR`. `CEILING` and `FLOOR`, which only ODS names without a prefix, give `Err:502` for a number and a step of different signs, take 1 or -1 as the step when it is omitted, and round a negative number by the mode as `CEILING.MATH` does but toward zero where it goes toward infinity. `CEILING.PRECISE`, `FLOOR.PRECISE` and `ISO.CEILING` go always toward the direction of their name. | same and `native_rounding_functions_calculate` in `sheetrs-formula` |
 | `SUMSQ` and `PRODUCT` take a text written in the call as `#VALUE!`, and `PRODUCT` of nothing is 0. | same |
 
 ## Logical and information functions
 
 | Behaviour | Test |
 | --- | --- |
-| `NOT` reads a number, a boolean, a text that is a number or `TRUE` or `FALSE`, and an empty cell as `TRUE`; any other text is `#VALUE!`. | `logical_and_information_functions_calculate_as_the_oracle_does` in `sheetrs-formula` |
+| `NOT` reads a number, a boolean, a text that is a number or `TRUE` or `FALSE`, and an empty cell as `TRUE`; any other text is `#VALUE!`. | `logical_information_functions_calculate` in `sheetrs-formula` |
 | `XOR` counts the numbers and booleans of its arguments that are not 0, ignores the texts and the empty cells of a reference, is `#VALUE!` when it finds none or a text written in the call, and the first error otherwise; a text inside an inline array is `Err:502`. | same |
 | `ISERR` is every error but `#N/A`; `ISERROR` every error; `ISNA`, `ISTEXT`, `ISNONTEXT` (a text of any length, an empty one too, is a text) and `ISLOGICAL` read the value, a reference to several cells being its value by implicit intersection. `ISREF` is true for a reference. | same |
 | `ISEVEN` and `ISODD` cut the decimals of a number; a text and an empty cell are `Err:504`, an error in a cell is that error. | same |
@@ -211,13 +212,13 @@ only). The expression of a name is compiled each time the name is read.
 
 | Behaviour | Test |
 | --- | --- |
-| `DAY`, `HOUR`, `MINUTE`, `SECOND`, `WEEKDAY`, `TIME`, `DAYS`, `EDATE`, `EOMONTH`, `WEEKNUM`, `ISOWEEKNUM` and `DATEDIF` give the value or the error of the oracle for the dates, times, texts, booleans, errors and out-of-range numbers of the table, in the 1900 date system; the 1904 and custom systems are not compared with the oracle. | `date_and_time_functions_calculate_as_the_oracle_does` in `sheetrs-formula` |
+| `DAY`, `HOUR`, `MINUTE`, `SECOND`, `WEEKDAY`, `TIME`, `DAYS`, `EDATE`, `EOMONTH`, `WEEKNUM`, `ISOWEEKNUM` and `DATEDIF` give the value or the error of the oracle for the dates, times, texts, booleans, errors and out-of-range numbers of the table, in the 1900 date system; the 1904 and custom systems are not compared with the oracle. | `date_time_functions_calculate` in `sheetrs-formula` |
 
 ## Text functions of the catalog
 
 | Behaviour | Test |
 | --- | --- |
-| `CLEAN` removes the control characters, `TRIM` the spaces at the ends and the repeated ones inside, `PROPER` writes in capitals the first letter of each run of letters and in small letters the rest, `ROT13` rotates the letters of the Latin alphabet; the last one reports a wrong number of arguments as `Err:504`. | `catalog_text_functions_calculate_as_the_oracle_does` in `sheetrs-formula` |
+| `CLEAN` removes the control characters, `TRIM` the spaces at the ends and the repeated ones inside, `PROPER` writes in capitals the first letter of each run of letters and in small letters the rest, `ROT13` rotates the letters of the Latin alphabet; the last one reports a wrong number of arguments as `Err:504`. | `catalog_text_functions_calculate` in `sheetrs-formula` |
 | `T` is the text of a text and the empty text for any other value; `#N/A` is `Err:517`. | same |
 | `CODE` is the first byte of the first character as UTF-8, and 0 for a character beyond `U+FFFF` or for no text; `UNICODE` is the code point of the first character and `Err:504` for no text; `UNICHAR` is the character of a code point, `Err:502` outside `0` to `U+10FFFF`. | same |
 | `MID`, `REPT` and `SEARCH` give `Err:502` for a negative count or a start below 1, `MID` before it looks at the start; `SEARCH` takes `?`, `*` and `~` as wildcards, ignores case, is `#VALUE!` for an empty pattern and does not find a match that starts at the end. | same |
@@ -229,7 +230,7 @@ only). The expression of a name is compiled each time the name is read.
 
 | Behaviour | Test |
 | --- | --- |
-| `MEDIAN`, `MODE`, `STDEV`, `VAR` and their variants, `AVEDEV`, `DEVSQ`, `GEOMEAN`, `HARMEAN`, `KURT`, `SKEW`, `COUNTA`, `LARGE`, `TRIMMEAN`, `PERCENTILE`, `QUARTILE`, `PERCENTRANK`, `RANK`, `PERMUT`, `FISHER`, `STANDARDIZE`, and the `A` forms read a text in a range as nothing (or as 0 in the `A` forms; `COUNTA` counts it) and a text written in the call as `Err:504` (or 0); a mode with no repeated number is `#VALUE!`; the sample deviation of one number is `#DIV/0!`. | `statistical_functions_calculate_as_the_oracle_does` in `sheetrs-formula` |
+| `MEDIAN`, `MODE`, `STDEV`, `VAR` and their variants, `AVEDEV`, `DEVSQ`, `GEOMEAN`, `HARMEAN`, `KURT`, `SKEW`, `COUNTA`, `LARGE`, `TRIMMEAN`, `PERCENTILE`, `QUARTILE`, `PERCENTRANK`, `RANK`, `PERMUT`, `FISHER`, `STANDARDIZE`, and the `A` forms read a text in a range as nothing (or as 0 in the `A` forms; `COUNTA` counts it) and a text written in the call as `Err:504` (or 0); a mode with no repeated number is `#VALUE!`; the sample deviation of one number is `#DIV/0!`. | `statistical_functions_calculate` in `sheetrs-formula` |
 | `CORREL`, `COVAR`, `COVARIANCE.P`, `COVARIANCE.S`, `PEARSON`, `RSQ`, `SLOPE`, `INTERCEPT`, `STEYX`, `FORECAST` and `SUMX2MY2` and `SUMX2PY2` take two lists of the same size (`Err:502`, `#VALUE!` for the sums) and leave out the pairs that hold a text; `SUMXMY2` gives `#VALUE!` for a text. | same |
 | An error written inside an inline array makes the array `Err:539`, for every function. | same |
 
@@ -237,59 +238,59 @@ only). The expression of a name is compiled each time the name is read.
 
 | Behaviour | Test |
 | --- | --- |
-| The conversions between binary, octal, decimal and hexadecimal take at most ten digits, write a negative number in two's complement, and pad to the places given (`Err:502` outside 1 to 10 or when the digits do not fit); `DEC2HEX` rounds a negative number down and the others toward zero; `DELTA` and `GESTEP` and `FACTDOUBLE` give the value of the oracle. | `engineering_functions_calculate_as_the_oracle_does` in `sheetrs-formula` |
+| The conversions between binary, octal, decimal and hexadecimal take at most ten digits, write a negative number in two's complement, and pad to the places given (`Err:502` outside 1 to 10 or when the digits do not fit); `DEC2HEX` rounds a negative number down and the others toward zero; `DELTA` and `GESTEP` and `FACTDOUBLE` give the value of the oracle. | `engineering_functions_calculate` in `sheetrs-formula` |
 | The complex numbers are texts such as `3+4i` or `2j`; the functions write the result with 15 significant digits and the suffix of their argument. | same |
 
 ## Calendar functions
 
 | Behaviour | Test |
 | --- | --- |
-| `DAYSINMONTH`, `DAYSINYEAR`, `ISLEAPYEAR`, `WEEKSINYEAR` (ISO weeks), `EASTERSUNDAY`, `YEARS`, `MONTHS` and `WEEKS` (whole intervals or calendar changes), `NETWORKDAYS` and `WORKDAY` with their `.INTL` forms and weekend codes, `YEARFRAC` in its five bases, `DATEVALUE` and `TIMEVALUE` give the value of the oracle. | `calendar_functions_calculate_as_the_oracle_does` in `sheetrs-formula` |
+| `DAYSINMONTH`, `DAYSINYEAR`, `ISLEAPYEAR`, `WEEKSINYEAR` (ISO weeks), `EASTERSUNDAY`, `YEARS`, `MONTHS` and `WEEKS` (whole intervals or calendar changes), `NETWORKDAYS` and `WORKDAY` with their `.INTL` forms and weekend codes, `YEARFRAC` in its five bases, `DATEVALUE` and `TIMEVALUE` give the value of the oracle. | `calendar_functions_calculate` in `sheetrs-formula` |
 | A text that writes a date or a time (`2023-01-15`, `1/15/2023`, `Jan 15 2023`, `10:30 PM`) is a number wherever a number is read, counted from the zero of the date system of the workbook (also in 1904). | same |
 
 ## Database functions
 
 | Behaviour | Test |
 | --- | --- |
-| The functions of a database read the records of a range whose first row names its fields, and the criteria of another whose first row names the same fields; the cells of a row of criteria are all to be satisfied and a record needs one row. A field that does not exist, or a header of the criteria that is not a field, is `Err:504`; a count with no field counts the records. | `database_functions_calculate_as_the_oracle_does` in `sheetrs-formula` |
+| The functions of a database read the records of a range whose first row names its fields, and the criteria of another whose first row names the same fields; the cells of a row of criteria are all to be satisfied and a record needs one row. A field that does not exist, or a header of the criteria that is not a field, is `Err:504`; a count with no field counts the records. | `database_functions_calculate` in `sheetrs-formula` |
 
 ## Financial functions
 
 | Behaviour | Test |
 | --- | --- |
-| `PMT`, `FV`, `NPER`, `ISPMT`, `SLN`, `SYD`, `NPV`, `EFFECT`, `NOMINAL`, `PDURATION`, `RRI`, `FVSCHEDULE`, `DOLLARDE` and `DOLLARFR` give the value of the oracle, except the inputs listed as open defects; `PMT` uses the logarithm and exponential of `1+rate`, which gives its value for payments at the end of the period. | `financial_functions_calculate_as_the_oracle_does` in `sheetrs-formula` |
+| `PMT`, `FV`, `NPER`, `ISPMT`, `SLN`, `SYD`, `NPV`, `EFFECT`, `NOMINAL`, `PDURATION`, `RRI`, `FVSCHEDULE`, `DOLLARDE` and `DOLLARFR` give the value of the oracle, except the inputs listed as open defects; `PMT` uses the logarithm and exponential of `1+rate`, which gives its value for payments at the end of the period. | `financial_functions_calculate` in `sheetrs-formula` |
 
 ## Distributions
 
 | Behaviour | Test |
 | --- | --- |
-| The normal, gamma, chi-squared, beta, t, F, binomial, negative binomial, Poisson, exponential, Weibull, log-normal and hypergeometric distributions, their inverses, `GAMMALN`, `GAMMA`, `CONFIDENCE.NORM`, `ERF` and `ERFC`, with their old names, give the value of the oracle within the tolerance of the project, except for the inputs listed as open defects; a probability or a parameter out of its range is `Err:502`, and the old names clamp a value out of range to the limit (0 or 1) where the new ones refuse it. | `distributions_functions_calculate_as_the_oracle_does` in `sheetrs-formula` |
+| The normal, gamma, chi-squared, beta, t, F, binomial, negative binomial, Poisson, exponential, Weibull, log-normal and hypergeometric distributions, their inverses, `GAMMALN`, `GAMMA`, `CONFIDENCE.NORM`, `ERF` and `ERFC`, with their old names, give the value of the oracle within the tolerance of the project, except for the inputs listed as open defects; a probability or a parameter out of its range is `Err:502`, and the old names clamp a value out of range to the limit (0 or 1) where the new ones refuse it. | `distributions_functions_calculate` in `sheetrs-formula` |
 
 ## Matrix and array functions
 
 | Behaviour | Test |
 | --- | --- |
-| `TRANSPOSE`, `MMULT`, `MDETERM`, `MINVERSE` (LU decomposition with partial pivoting and fused multiply-adds, as the oracle's results show), `MUNIT`, `SEQUENCE`, `FREQUENCY` and `MODE.MULT` give a rectangle; an error in an argument, a text or an empty cell is that error or `#VALUE!` in every cell, a rectangle of the wrong shape is `Err:502`. | `matrix_functions_calculate_as_the_oracle_does` in `sheetrs-formula` |
+| `TRANSPOSE`, `MMULT`, `MDETERM`, `MINVERSE` (LU decomposition with partial pivoting and fused multiply-adds, as the oracle's results show), `MUNIT`, `SEQUENCE`, `FREQUENCY` and `MODE.MULT` give a rectangle; an error in an argument, a text or an empty cell is that error or `#VALUE!` in every cell, a rectangle of the wrong shape is `Err:502`. | `matrix_functions_calculate` in `sheetrs-formula` |
 | `TREND`, `GROWTH`, `LINEST` and `LOGEST` fit one line (sums of the deviations) or several variables (QR decomposition by Householder reflections, centred when the intercept is fitted); the coefficients come last first, the statistics in five rows, and an unused cell is `#N/A`. Data that is a text or an empty cell is `Err:502`, a variable that does not vary `#VALUE!`, and `GROWTH`/`LOGEST` take positive values only. | same |
-| `CHOOSECOLS`, `CHOOSEROWS`, `DROP`, `TAKE`, `EXPAND`, `HSTACK`, `VSTACK`, `TOCOL`, `TOROW`, `WRAPCOLS`, `WRAPROWS`, `SORT`, `SORTBY`, `FILTER` and `TEXTSPLIT` read their arguments as arrays, pad with `#N/A` where the pieces differ in size, and answer `Err:504` to an argument out of its range (`Err:502` for `DROP` and `EXPAND`, `#N/A` for `TAKE` of 0, `Err:533` for a `FILTER` of nothing and `Err:536` for a text in its condition). | `array_functions_calculate_as_the_oracle_does` in `sheetrs-formula` |
+| `CHOOSECOLS`, `CHOOSEROWS`, `DROP`, `TAKE`, `EXPAND`, `HSTACK`, `VSTACK`, `TOCOL`, `TOROW`, `WRAPCOLS`, `WRAPROWS`, `SORT`, `SORTBY`, `FILTER` and `TEXTSPLIT` read their arguments as arrays, pad with `#N/A` where the pieces differ in size, and answer `Err:504` to an argument out of its range (`Err:502` for `DROP` and `EXPAND`, `#N/A` for `TAKE` of 0, `Err:533` for a `FILTER` of nothing and `Err:536` for a text in its condition). | `array_functions_calculate` in `sheetrs-formula` |
 | `SORT` and `SORTBY` are stable and order numbers (booleans among them) before texts, which compare without regard to case, and the empty cells last. | same |
 
 ## Lookups, references and the workbook
 
 | Behaviour | Test |
 | --- | --- |
-| `XLOOKUP` and `XMATCH` look the value up in a row or a column (`Err:504` in another shape), with the match modes `0`, `-1`, `1` and `2` (wildcards) and the search modes `1`, `-1`, `2` and `-2` (binary search); `XLOOKUP` gives the row or the column at the place found, as the cells of the range when the returned values are a range, and maps over a value to look up or a value for what is not found that is a rectangle. | `lookups_calculate_as_the_oracle_does` in `sheetrs-formula` |
+| `XLOOKUP` and `XMATCH` look the value up in a row or a column (`Err:504` in another shape), with the match modes `0`, `-1`, `1` and `2` (wildcards) and the search modes `1`, `-1`, `2` and `-2` (binary search); `XLOOKUP` gives the row or the column at the place found, as the cells of the range when the returned values are a range, and maps over a value to look up or a value for what is not found that is a rectangle. | `lookups_calculate` in `sheetrs-formula` |
 | `LOOKUP` looks for the last item not larger than the value by binary search (numbers before texts, texts without regard to case) in the vector, or in the first row or column of a rectangle that gives the last column or row; `CHOOSE` truncates its index (`Err:502` out of range, `#VALUE!` for a text) and gives the argument itself, a reference included. | same |
-| `ADDRESS` writes `$A$1` forms in A1 or R1C1, with the sheet before a dot (A1) or an exclamation mark (R1C1) and quoted when it is not a plain name; `AREAS` counts the areas of a reference; `ERROR.TYPE` numbers an error from 1 to 7 (`#N/A` for the others) and `ERRORTYPE` gives the number of the error of the oracle; `SHEET` and `SHEETS` count from the workbook; `HYPERLINK` gives its label or its address; `INDIRECT` reads A1 or R1C1 text (also on another sheet, with `!` or `.`) into a reference. | `reference_functions_calculate_as_the_oracle_does` in `sheetrs-formula` |
-| `CELL` answers `address`, `col`, `row`, `sheet`, `contents`, `type`, `prefix`, `color`, `parentheses`, `protect`, `width`, `format` and `coord`; `INFO` answers `recalc`, `numfile`, `system`, `osversion`, `release` and `#N/A` for `origin`, `directory` and the memory types; `COLOR` packs the channels into a number, and `EUROCONVERT` converts between the currencies of the euro by their fixed rates, rounded to the decimals of the currency unless the full precision is asked, with a triangulation of at least three digits. | `workbook_functions_calculate_as_the_oracle_does` in `sheetrs-formula` |
+| `ADDRESS` writes `$A$1` forms in A1 or R1C1, with the sheet before a dot (A1) or an exclamation mark (R1C1) and quoted when it is not a plain name; `AREAS` counts the areas of a reference; `ERROR.TYPE` numbers an error from 1 to 7 (`#N/A` for the others) and `ERRORTYPE` gives the number of the error of the oracle; `SHEET` and `SHEETS` count from the workbook; `HYPERLINK` gives its label or its address; `INDIRECT` reads A1 or R1C1 text (also on another sheet, with `!` or `.`) into a reference. | `reference_functions_calculate` in `sheetrs-formula` |
+| `CELL` answers `address`, `col`, `row`, `sheet`, `contents`, `type`, `prefix`, `color`, `parentheses`, `protect`, `width`, `format` and `coord`; `INFO` answers `recalc`, `numfile`, `system`, `osversion`, `release` and `#N/A` for `origin`, `directory` and the memory types; `COLOR` packs the channels into a number, and `EUROCONVERT` converts between the currencies of the euro by their fixed rates, rounded to the decimals of the currency unless the full precision is asked, with a triangulation of at least three digits. | `workbook_functions_calculate` in `sheetrs-formula` |
 | `STYLE` gives 0, `DDE` is `#N/A` and `GETPIVOTDATA` is `#REF!`. | same |
 
 ## Aggregates and random numbers
 
 | Behaviour | Test |
 | --- | --- |
-| `SUBTOTAL` with the codes 1 to 11 and 101 to 111 is the aggregate it names over the references; `AGGREGATE` with the functions 1 to 19 and the options 0 to 7 ignores the errors of the references when the option says so; the functions 14 to 19 take a position in a fourth argument. | `aggregates_and_the_rest_calculate_as_the_oracle_does` in `sheetrs-formula` |
-| `SUBTOTAL` with the codes 101 to 111 and `AGGREGATE` with the options 1, 3, 5 and 7 leave out the cells of the rows that are hidden, in each sheet of a range of sheets and in each piece of a reference, for the functions of `AGGREGATE` with a position too, and the errors and texts of those cells are not read; an array that the call calculates (`A2:A11*1`) has no rows to hide. `SUBTOTAL` with any code and `AGGREGATE` with the options 0 to 3 leave out the cells whose formula calls `SUBTOTAL` or `AGGREGATE`, also inside a larger formula, and a cell that only reads one is counted. The data of `AGGREGATE` are calculated as an array. | `hidden_rows.rs` in `sheetrs-formula`, `a_subtotal_over_a_range_that_holds_it_leaves_itself_out` in `sheetrs-calc` and `subtotal_and_aggregate_leave_out_hidden_rows_as_the_oracle_does` in `sheetrs-ops` (oracle) |
+| `SUBTOTAL` with the codes 1 to 11 and 101 to 111 is the aggregate it names over the references; `AGGREGATE` with the functions 1 to 19 and the options 0 to 7 ignores the errors of the references when the option says so; the functions 14 to 19 take a position in a fourth argument. | `aggregates_rest_calculate` in `sheetrs-formula` |
+| `SUBTOTAL` with the codes 1 to 11 and 101 to 111 and `AGGREGATE` with the options 1, 3, 5 and 7 leave out the cells of the rows that a filter hides, and `SUBTOTAL` with the codes 101 to 111 and `AGGREGATE` with the options 1, 3, 5 and 7 those of the rows hidden by hand too (see [row and column attributes](../model/lines.md)), in each sheet of a range of sheets and in each piece of a reference, for the functions of `AGGREGATE` with a position too, and the errors and texts of those cells are not read; an array that the call calculates (`A2:A11*1`) has no rows to hide. `SUBTOTAL` with any code and `AGGREGATE` with the options 0 to 3 leave out the cells whose formula calls `SUBTOTAL` or `AGGREGATE`, also inside a larger formula, and a cell that only reads one is counted. The data of `AGGREGATE` are calculated as an array. | `hidden_rows.rs` in `sheetrs-formula`, `subtotal_excludes_itself` in `sheetrs-calc`, `subtotal_aggregate_skip_hidden_rows` and `filtered_rows_leave_subtotal_aggregate` in `sheetrs-ops` (oracle) |
 | `SERIESSUM` adds the coefficients, read row by row, times the power of `x`; `RAWSUBTRACT` subtracts without rounding to zero; `ROUNDSIG` rounds to significant digits, half away from zero. | same |
 | `RAND`, `RAND.NV`, `RANDBETWEEN` (from the upper whole number of the lower limit to the lower whole number of the upper one) and `RANDARRAY` take their numbers from a generator seeded by the clock; the tests check what does not depend on the numbers drawn. | same |
 
@@ -297,29 +298,29 @@ only). The expression of a name is compiled each time the name is read.
 
 | Behaviour | Test |
 | --- | --- |
-| `NUMBERVALUE` reads a number written with the decimal and group separators given (none when they are not given), ignoring spaces and counting each trailing `%`; `TEXTBEFORE` and `TEXTAFTER` find the instance from the start or the end among non-overlapping delimiters; `ENCODEURL` writes every byte but letters, digits, `-` and `_` as `%XX`; `BAHTTEXT` spells the baht and the satang in Thai; `REGEX` replaces the first, the n-th or every match (`$0` to `$9` are the groups). | `text_conversions_calculate_as_the_oracle_does` in `sheetrs-formula` |
+| `NUMBERVALUE` reads a number written with the decimal and group separators given (none when they are not given), ignoring spaces and counting each trailing `%`; `TEXTBEFORE` and `TEXTAFTER` find the instance from the start or the end among non-overlapping delimiters; `ENCODEURL` writes every byte but letters, digits, `-` and `_` as `%XX`; `BAHTTEXT` spells the baht and the satang in Thai; `REGEX` replaces the first, the n-th or every match (`$0` to `$9` are the groups). | `text_conversions_calculate` in `sheetrs-formula` |
 | `FILTERXML` reads the document and selects with an XPath 1.0 expression (the axes, the predicates and the functions of nodes, texts and numbers); it gives the first node, or the number, text or boolean of the expression, `#N/A` for no node and `#VALUE!` for a document or an expression it cannot read. | same |
 | `WEBSERVICE` does not connect to anything: it gives `Err:540` for any address, as the oracle does without a network. | same |
-| `LENB`, `LEFTB`, `RIGHTB`, `MIDB`, `FINDB`, `SEARCHB` and `REPLACEB` count two bytes for the characters of the wide scripts, the half and full width forms and the characters beyond the basic plane (the ranges are in `fullwidth` and `bytes`), and a cut that splits one of them leaves a space; `ASC` and `JIS` convert the width of the characters by the table `widths.tsv`, `JIS` joining a half width katakana with its sound mark. | `width_functions_calculate_as_the_oracle_does` in `sheetrs-formula` |
+| `LENB`, `LEFTB`, `RIGHTB`, `MIDB`, `FINDB`, `SEARCHB` and `REPLACEB` count two bytes for the characters of the wide scripts, the half and full width forms and the characters beyond the basic plane (the ranges are in `fullwidth` and `bytes`), and a cut that splits one of them leaves a space; `ASC` and `JIS` convert the width of the characters by the table `widths.tsv`, `JIS` joining a half width katakana with its sound mark. | `width_functions_calculate` in `sheetrs-formula` |
 
 ## Bessel functions and units
 
 | Behaviour | Test |
 | --- | --- |
-| `BESSELI` is the series, `BESSELJ` the series below 1 and the backward recurrence above, `BESSELK` the polynomial approximations of orders 0 and 1 with the upward recurrence (as the oracle's values, exact only to seven digits, show) and `BESSELY` the series below 25 and the asymptotic expansion above; the order is cut towards zero, `Err:502` for a negative order or, for `BESSELK` and `BESSELY`, an argument that is not positive. | `bessel_functions_calculate_as_the_oracle_does` in `sheetrs-formula` |
-| `CONVERT` takes the units of `units.tsv` (and the prefixes of the metric system for those that take them, to the power of the dimension for area and volume, and the binary prefixes for `bit` and `byte`), multiplies the number by the factor of the unit it goes to and divides by the one it comes from, and goes through kelvin for the temperatures; a unit that is unknown, or of another kind, is `Err:502`; `CONVERT_OOO` is `#N/A` for every call, as the oracle answers. | `convert_calculates_as_the_oracle_does` in `sheetrs-formula` |
+| `BESSELI` is the series, `BESSELJ` the series below 1 and the backward recurrence above, `BESSELK` the polynomial approximations of orders 0 and 1 with the upward recurrence (as the oracle's values, exact only to seven digits, show) and `BESSELY` the series below 25 and the asymptotic expansion above; the order is cut towards zero, `Err:502` for a negative order or, for `BESSELK` and `BESSELY`, an argument that is not positive. | `bessel_calculate` in `sheetrs-formula` |
+| `CONVERT` takes the units of `units.tsv` (and the prefixes of the metric system for those that take them, to the power of the dimension for area and volume, and the binary prefixes for `bit` and `byte`), multiplies the number by the factor of the unit it goes to and divides by the one it comes from, and goes through kelvin for the temperatures; a unit that is unknown, or of another kind, is `Err:502`; `CONVERT_OOO` is `#N/A` for every call, as the oracle answers. | `convert_calculate` in `sheetrs-formula` |
 
 ## Fourier transform
 
 | Behaviour | Test |
 | --- | --- |
-| `FOURIER` transforms a column (grouped by columns) or a row (grouped by rows) of real numbers, or two of them as the real and imaginary parts, into two columns, the real and imaginary parts; the fourth argument gives the magnitude and the phase instead, the third the inverse (divided by the count), and the fifth sets to 0 what is smaller than the amplitude. The twiddle factors are exact at the quarter turns. | `fourier_calculates_as_the_oracle_does` in `sheetrs-formula` |
+| `FOURIER` transforms a column (grouped by columns) or a row (grouped by rows) of real numbers, or two of them as the real and imaginary parts, into two columns, the real and imaginary parts; the fourth argument gives the magnitude and the phase instead, the third the inverse (divided by the count), and the fifth sets to 0 what is smaller than the amplitude. The twiddle factors are exact at the quarter turns. | `fourier_calculate` in `sheetrs-formula` |
 
 ## Options
 
 | Behaviour | Test |
 | --- | --- |
-| `OPT_PROB_HIT(spot, volatility, drift, time, low, high)` is the probability that a geometric Brownian motion touches the lower or the upper barrier (a 0 is no barrier) within the time: the reflection formula for one barrier and the method of images for two, 1 when the spot is already beyond a barrier, `Err:502` for a spot, a volatility or a time out of range. | `options_calculate_as_the_oracle_does` in `sheetrs-formula` |
+| `OPT_PROB_HIT(spot, volatility, drift, time, low, high)` is the probability that a geometric Brownian motion touches the lower or the upper barrier (a 0 is no barrier) within the time: the reflection formula for one barrier and the method of images for two, 1 when the spot is already beyond a barrier, `Err:502` for a spot, a volatility or a time out of range. | `options_calculate` in `sheetrs-formula` |
 
 | `OPT_PROB_INMONEY(spot, volatility, drift, time, low, high, strike, "call"\|"put")` is the probability that the price ends between the limits (a 0 is no limit) and above the strike for a call or below it for a put. | same |
 | `OPT_TOUCH(spot, volatility, rate, foreign rate, time, low, high, "dom"\|"for", "in"\|"out", "cont"\|"exp"[, greek])` is a touch (knock in) or no-touch (knock out) paying one domestic unit, or one foreign asset, discounted at the rate; observed continuously it uses the probability of touching, at maturity the probability of ending outside (in) or between (out) the limits. `OPT_BARRIER(spot, volatility, rate, foreign rate, time, strike, low, high, rebate, "call"\|"put", "in"\|"out", "cont"\|"exp"[, greek])` is the vanilla payoff cut to the corridor (continuous: the price never left it; at maturity: it ends in it), knock in being the vanilla value less the knock out, and the rebate being paid at maturity when the barrier is touched (out) or is not (in). The greeks (`delta`, `gamma`, `theta`, `vega`, `volga`, `vanna`, `rho`, `rhof`) are central differences. | same |
@@ -328,20 +329,20 @@ only). The expression of a name is compiled each time the name is read.
 
 | Behaviour | Test |
 | --- | --- |
-| The `FORECAST.ETS` functions put the values on a regular timeline (the smallest step; `Err:502` for a timeline that is not a multiple of it, `Err:503` for fewer than two points), complete the gaps by interpolation (or zeros) and aggregate the repeated times; the additive forecast with a detected season (the lag at which the deviations from a line repeat) is the value of the oracle for the series that were probed. `FORECAST.ETS.STAT` gives the step as type 8 and the length of the season as type 9. | `ets_functions_calculate_as_the_oracle_does` in `sheetrs-formula` |
+| The `FORECAST.ETS` functions put the values on a regular timeline (the smallest step; `Err:502` for a timeline that is not a multiple of it, `Err:503` for fewer than two points), complete the gaps by interpolation (or zeros) and aggregate the repeated times; the additive forecast with a detected season (the lag at which the deviations from a line repeat) is the value of the oracle for the series that were probed. `FORECAST.ETS.STAT` gives the step as type 8 and the length of the season as type 9. | `ets_functions_calculate` in `sheetrs-formula` |
 
 ## Securities and depreciation
 
 | Behaviour | Test |
 | --- | --- |
-| `DISC`, `PRICEDISC`, `YIELDDISC`, `INTRATE`, `RECEIVED`, `ACCRINTM`, `ACCRINT`, `PRICEMAT` and `YIELDMAT` use the fraction of the year of the basis (as `YEARFRAC`); `COUPDAYBS`, `COUPDAYS`, `COUPDAYSNC`, `COUPNCD`, `COUPNUM` and `COUPPCD` step back from the maturity by the months of the frequency (to the end of the month when the maturity is there); `PRICE` is the sum of the discounted coupons less the accrued interest; `VDB` is the declining balance with a switch to the straight line, interpolated within a period; `AMORLINC` and `AMORDEGRC` follow the French system; `ODDLPRICE` and `ODDLYIELD` use the fractions of the year of the basis, and `ODDFPRICE` and `ODDFYIELD` are `Err:502` for the arguments the oracle rejects and `#VALUE!` for the others, as the oracle answers. | `bonds_calculate_as_the_oracle_does` in `sheetrs-formula` |
+| `DISC`, `PRICEDISC`, `YIELDDISC`, `INTRATE`, `RECEIVED`, `ACCRINTM`, `ACCRINT`, `PRICEMAT` and `YIELDMAT` use the fraction of the year of the basis (as `YEARFRAC`); `COUPDAYBS`, `COUPDAYS`, `COUPDAYSNC`, `COUPNCD`, `COUPNUM` and `COUPPCD` step back from the maturity by the months of the frequency (to the end of the month when the maturity is there); `PRICE` is the sum of the discounted coupons less the accrued interest; `VDB` is the declining balance with a switch to the straight line, interpolated within a period; `AMORLINC` and `AMORDEGRC` follow the French system; `ODDLPRICE` and `ODDLYIELD` use the fractions of the year of the basis, and `ODDFPRICE` and `ODDFYIELD` are `Err:502` for the arguments the oracle rejects and `#VALUE!` for the others, as the oracle answers. | `bonds_calculate` in `sheetrs-formula` |
 
 ## Open defects
 
 | Defect | Closes in | Why it waits |
 | --- | --- | --- |
 | The position of a value that an approximate lookup finds in a list that is not in order, or that mixes texts and numbers, differs in a few cases (`MATCH(3,{1,2,3,2,5},1)` is 3, `MATCH("a",{1,"a",2},1)` is 2, `MATCH(2,A1:A5,-1)` is `#N/A`, `HLOOKUP("w",H1:K4,2,TRUE)` finds the second column). | M4 | No private book is known to show it; the rounds of the closure measure it if one does, and fit it with the oracle then. |
-| A formula that gives a reference to an empty cell (also through `IF` and parentheses, or as the empty item of an array of several items) is `Value::EmptyResult`: the workbook holds a 0 and the formulas that read it find it empty in comparisons and type tests (`A2<>""` is `FALSE`, `ISNUMBER(A2)` is `FALSE`, `COUNTIF(A2,"<>0")` does not count it, and `COUNTIF(A2,"=0")` and `COUNTIF(A2,"<1")` do) and 0 in the rest (`A2&"x"` = `0x`, `LEN(A2)` = 1). | `a_formula_that_gives_an_empty_cell_is_empty_for_the_formulas_that_read_it` in `sheetrs-calc` |
+| A formula that gives a reference to an empty cell (also through `IF` and parentheses, or as the empty item of an array of several items) is `Value::EmptyResult`: the workbook holds a 0 and the formulas that read it find it empty in comparisons and type tests (`A2<>""` is `FALSE`, `ISNUMBER(A2)` is `FALSE`, `COUNTIF(A2,"<>0")` does not count it, and `COUNTIF(A2,"=0")` and `COUNTIF(A2,"<1")` do) and 0 in the rest (`A2&"x"` = `0x`, `LEN(A2)` = 1). | `empty_result_reads_empty` in `sheetrs-calc` |
 | An approximate lookup in descending order, or in an array, does not skip a header of the other kind: the oracle is not probed there. | M4 | The skip is measured on the ascending lookups of a sheet, which the private books use. |
 | A text constant with line breaks that a formula reads as a cell loses them in every format; in an ODS that production saved the oracle keeps them in some cells, where it loses them in an ODS converted from an XLSX, and the shape of the cell (one paragraph with a line feed, several paragraphs) does not tell them apart. | M4 | Provisional, to be reassessed there: two cells of a production book show it (the text of a formula that concatenates constants that hold a line break); no probe on a document written from scratch reproduces the cases that lose them. |
 | A text with line breaks that a lookup (`VLOOKUP`, `INDEX`) gives back from a range is not probed, and neither are `EXACT` and a comparison of such a text, which wait for the catalog. | M4 | The probes of the oracle read the texts through `LEN`, where the length is the same whatever the lookup returns. |
@@ -386,12 +387,11 @@ only). The expression of a name is compiled each time the name is read.
 | About a third of the inputs of the distributions (`distributions_known.txt`) are not reproduced: the large majority differ in the last places, from the special functions (Lanczos for the gamma function, continued fractions for the incomplete gamma and beta) accumulating more rounding than the oracle's, and the rest are cases at the boundary of a parameter (a degree of freedom of 1E10, the inverse at probability 0 or 1, the inverse of the binomial and of the F) that give another value. | M4 | The differences in the last places need the calculation with extra precision or the algorithm of the oracle; the boundary cases are written as they are found, and none is accepted as a tolerance. |
 | `MINVERSE` of a matrix of order three or more, the regressions of several variables and the statistics of `LOGEST`, `FREQUENCY` with equal limits (which of them gets the count) differ from the oracle's in the last places or in the order of ties (`matrix_known.txt`). | M4 | The oracle's decomposition and sort are not reproduced in the order of their operations. |
 | `AGGREGATE` of `STDEV` and `VAR` with a position, and of `PERCENTILE` and `QUARTILE` with a text as the position and the option 6, differ from the oracle's (`math_misc_known.txt`). | M4 | The oracle takes another route for these calls. |
-| The rows that a filter hides are not told from the rows hidden by hand, so `SUBTOTAL` with the codes 1 to 11 counts them; see [hide and show rows](../ops/show-rows.md). | M3 | The model has no filtered state of a row. |
 | A value that is an error written in the call (`#N/A`) is `Err:504` for `XLOOKUP`, `XMATCH` and `LOOKUP`, and the binary search of the oracle over a list out of order, or with an empty text, stops elsewhere (`lookups_known.txt`). | M4 | The oracle's search is not reproduced. |
 | The empty array written as `{}` is not read. | M4 | The parser reads no array without items. |
 | `REGEX` uses the syntax of the `regex` crate: look-around and back references, which ICU reads, are `Err:502`. | Roadmap after M7 | They need an engine of their own. |
 | `FILTERXML` reads the XPath 1.0 of the axes, predicates and functions listed above, not `id()` or `lang()`, and takes the namespaces by the prefix written. | Roadmap after M7 | The oracle is not probed with them. |
-| `CELL("filename")` is `Err:502`, `CELL("format")`, `CELL("width")`, `CELL("color")` and `CELL("parentheses")` are the values of a default cell, and `INFO("osversion")` and `INFO("release")` tell the system and the version of this program (`workbook_known.txt`). | Roadmap after M7 | The workbook does not know the path it was read from, the formats of the cells or the widths of the columns here, and the oracle describes itself. |
+| `CELL("filename")` is `Err:502`, `CELL("format")`, `CELL("width")`, `CELL("color")` and `CELL("parentheses")` are the values of a default cell, `INFO("system")` and `INFO("osversion")` are what LibreOffice gives on Linux, whichever system the program runs on, and `INFO("release")` tells the version of this program (`workbook_known.txt`). | Roadmap after M7 | The workbook does not know the path it was read from, the formats of the cells or the widths of the columns here, and the oracle describes itself. |
 | `YIELD`, `DURATION`, `MDURATION`, `VDB` with an asset whose salvage is its cost, `AMORLINC` with a salvage equal to the cost and the window of days in which `TBILLPRICE`, `TBILLYIELD` and `TBILLEQ` are errors differ from the oracle's (`bonds_known.txt`). | M4 | The oracle's iteration, order of sums and limits are not reproduced. |
 | `BESSELI`, `BESSELJ`, `BESSELK` and `BESSELY` differ from the oracle in the last places for a large part of the inputs (`bessel_known.txt`), and `CONVERT` of Celsius to Fahrenheit by a few units. | M4 | The oracle sums its series and runs its recurrences in another order and rounds the temperatures through other constants. |
 | `FOURIER` of a count that is not a power of two differs from the oracle in the last places (its imaginary part of the first item is of the order of `1E-16` there), and a zero that the oracle signs negative is positive (`fourier_known.txt`). | M4 | The oracle transforms by another route than the direct sum. |

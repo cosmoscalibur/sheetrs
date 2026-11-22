@@ -35,7 +35,7 @@ const KNOWN_CALLS: &[&str] = &[
 ];
 
 #[test]
-fn text_functions_calculate_as_the_oracle_does() -> Result<(), Box<dyn StdError>> {
+fn text_functions_calculate() -> Result<(), Box<dyn StdError>> {
     let found = common::differences(INPUTS, TABLE, KNOWN, KNOWN_CALLS, &[], &[])?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())

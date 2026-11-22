@@ -32,9 +32,65 @@ pub fn execute_with(
     now: Clock,
     clipboard: &Clipboard,
 ) -> Result<(), Error> {
+    run(
+        workbook,
+        operations,
+        now,
+        clipboard,
+        &mut Selection::new(),
+        &mut Stats::default(),
+    )
+}
+
+/// What a run did, to compare plans that leave the same workbook.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Stats {
+    /// The operations applied.
+    pub operations: usize,
+    /// The operations that move cells and write the formulas again: each is a pass over the
+    /// formulas of the workbook.
+    pub rewrites: usize,
+    /// The calculations run, each a pass that finds what is due.
+    pub calculations: usize,
+    /// The formulas calculated, counted over every calculation.
+    pub calculated: usize,
+}
+
+/// Whether `operation` moves lines and writes the formulas again.
+fn rewrites(operation: &Operation) -> bool {
+    matches!(
+        operation,
+        Operation::DeleteRows { .. }
+            | Operation::DeleteColumns { .. }
+            | Operation::DeleteRowRuns { .. }
+            | Operation::DeleteColumnRuns { .. }
+            | Operation::AddRows { .. }
+            | Operation::AddColumns { .. }
+    )
+}
+
+/// Runs `operations` as [`execute_with`] does, with the selection `selection` and the counts
+/// `stats` that the caller keeps, so that two plans can be compared by what they leave.
+///
+/// # Errors
+///
+/// The same as [`execute`].
+pub(crate) fn run(
+    workbook: &mut Workbook,
+    operations: &[Operation],
+    now: Clock,
+    clipboard: &Clipboard,
+    selection: &mut Selection,
+    stats: &mut Stats,
+) -> Result<(), Error> {
     let options = Options { now, all: false };
     let mut calculated = false;
-    let mut selection = Selection::new();
+    let mut calculate = |workbook: &mut Workbook, options: Options, stats: &mut Stats| {
+        let report = recalculate(workbook, options)?;
+        stats.calculations += 1;
+        stats.calculated += report.calculated;
+        Ok::<(), Error>(())
+    };
     for (index, operation) in operations.iter().enumerate() {
         if matches!(
             operation,
@@ -44,17 +100,21 @@ pub fn execute_with(
                 | Operation::FindReplace { .. }
         ) && !calculated
         {
-            recalculate(workbook, options)?;
+            calculate(workbook, options, stats)?;
             calculated = true;
         }
-        apply_in(workbook, operation, &mut selection, clipboard)
+        apply_in(workbook, operation, selection, clipboard)
             .map_err(|cause| Error::Operation(index, Box::new(cause)))?;
+        stats.operations += 1;
+        stats.rewrites += usize::from(rewrites(operation));
         // An operation that changes what the formulas read makes the next replacement
         // calculate again.
         if matches!(
             operation,
             Operation::DeleteRows { .. }
                 | Operation::DeleteColumns { .. }
+                | Operation::DeleteRowRuns { .. }
+                | Operation::DeleteColumnRuns { .. }
                 | Operation::AddRows { .. }
                 | Operation::AddColumns { .. }
                 | Operation::Clear { .. }
@@ -81,6 +141,5 @@ pub fn execute_with(
             calculated = true;
         }
     }
-    recalculate(workbook, options)?;
-    Ok(())
+    calculate(workbook, options, stats)
 }

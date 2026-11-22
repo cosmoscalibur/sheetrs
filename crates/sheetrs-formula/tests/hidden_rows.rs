@@ -2,11 +2,11 @@
 //! `SUBTOTAL` or `AGGREGATE`, as the oracle does.
 //!
 //! The numbers are the ones `LibreOffice` 26.8 gives for the same workbook, which
-//! `sheetrs-ops` checks against it in `subtotal_and_aggregate_leave_out_hidden_rows_as_the_oracle_does`.
+//! `sheetrs-ops` checks against it in `subtotal_aggregate_skip_hidden_rows`.
 
 use std::error::Error as StdError;
 
-use sheetrs_core::{Cell, CellPos, ErrorKind, Formula, LineAttrs, Value, Workbook};
+use sheetrs_core::{Cell, CellPos, ErrorKind, Formula, LineAttrs, LineVisibility, Value, Workbook};
 use sheetrs_formula::{Context, Dialect, Site, evaluate, parse};
 
 const NOW: f64 = 46_000.5;
@@ -34,7 +34,7 @@ fn hide(
     last: u32,
 ) -> Result<(), Box<dyn StdError>> {
     let attrs = LineAttrs {
-        hidden: true,
+        visibility: LineVisibility::Hidden,
         ..LineAttrs::default()
     };
     workbook.replace_row_attrs(sheet, first, last, &attrs)?;
@@ -56,7 +56,7 @@ fn workbook() -> Result<Workbook, Box<dyn StdError>> {
             },
         )?;
         for (row, power) in (1..=10).zip(0..) {
-            sheet.set(CellPos { row, col: 0 }, &number(f64::powi(2.0, power)))?;
+            sheet.set(CellPos { row, col: 0 }, &number(f64::from(1_u32 << power)))?;
         }
         sheet.finish();
     }
@@ -85,8 +85,7 @@ fn numbers(workbook: &Workbook, cases: &[(&str, f64)]) -> Result<(), Box<dyn Std
 }
 
 #[test]
-fn subtotal_codes_101_to_111_leave_out_hidden_rows_and_the_codes_1_to_11_do_not()
--> Result<(), Box<dyn StdError>> {
+fn subtotal_codes_101_111_skip_hidden() -> Result<(), Box<dyn StdError>> {
     let workbook = workbook()?;
     numbers(
         &workbook,
@@ -96,23 +95,72 @@ fn subtotal_codes_101_to_111_leave_out_hidden_rows_and_the_codes_1_to_11_do_not(
             ("SUBTOTAL(3,A2:A11)", 10.0),
             ("SUBTOTAL(4,A2:A11)", 512.0),
             ("SUBTOTAL(5,A2:A11)", 1.0),
-            ("SUBTOTAL(6,A2:A11)", f64::powi(2.0, 45)),
+            ("SUBTOTAL(6,A2:A11)", 35_184_372_088_832.0),
             ("SUBTOTAL(9,A2:A11)", 1023.0),
             ("SUBTOTAL(101,A2:A11)", 1011.0 / 8.0),
             ("SUBTOTAL(102,A2:A11)", 8.0),
             ("SUBTOTAL(103,A2:A11)", 8.0),
             ("SUBTOTAL(104,A2:A11)", 512.0),
             ("SUBTOTAL(105,A2:A11)", 1.0),
-            ("SUBTOTAL(106,A2:A11)", f64::powi(2.0, 40)),
+            ("SUBTOTAL(106,A2:A11)", 1_099_511_627_776.0),
             ("SUBTOTAL(109,A2:A11)", 1011.0),
             ("SUBTOTAL(109.9,A2:A11)", 1011.0),
         ],
     )
 }
 
+/// The workbook of [`workbook`] with the rows 7 and 8 (32 and 64) of `S1` hidden by a filter.
+fn filtered_workbook() -> Result<Workbook, Box<dyn StdError>> {
+    let mut workbook = workbook()?;
+    let attrs = LineAttrs {
+        visibility: LineVisibility::Filtered,
+        ..LineAttrs::default()
+    };
+    workbook.replace_row_attrs(0, 6, 7, &attrs)?;
+    Ok(workbook)
+}
+
 #[test]
-fn a_reference_in_several_pieces_names_or_sheets_leaves_out_the_hidden_rows_of_each_sheet()
--> Result<(), Box<dyn StdError>> {
+fn filter_hides_subtotal_codes() -> Result<(), Box<dyn StdError>> {
+    let workbook = filtered_workbook()?;
+    numbers(
+        &workbook,
+        &[
+            ("SUBTOTAL(2,A2:A11)", 8.0),
+            ("SUBTOTAL(9,A2:A11)", 927.0),
+            ("SUBTOTAL(9,A2:A5,A7:A11)", 911.0),
+            ("SUBTOTAL(102,A2:A11)", 6.0),
+            ("SUBTOTAL(109,A2:A11)", 915.0),
+            ("SUBTOTAL(109,A7)", 0.0),
+            ("SUBTOTAL(9,A7)", 0.0),
+            ("SUBTOTAL(9,A4)", 4.0),
+            ("SUBTOTAL(9,S2!A2:A11)", 1023.0),
+        ],
+    )
+}
+
+#[test]
+fn filter_hides_aggregate_options() -> Result<(), Box<dyn StdError>> {
+    let workbook = filtered_workbook()?;
+    numbers(
+        &workbook,
+        &[
+            ("_xlfn.AGGREGATE(9,0,A2:A11)", 1023.0),
+            ("_xlfn.AGGREGATE(9,2,A2:A11)", 1023.0),
+            ("_xlfn.AGGREGATE(9,4,A2:A11)", 1023.0),
+            ("_xlfn.AGGREGATE(9,6,A2:A11)", 1023.0),
+            ("_xlfn.AGGREGATE(9,1,A2:A11)", 915.0),
+            ("_xlfn.AGGREGATE(9,3,A2:A11)", 915.0),
+            ("_xlfn.AGGREGATE(9,5,A2:A11)", 915.0),
+            ("_xlfn.AGGREGATE(9,7,A2:A11)", 915.0),
+            ("_xlfn.AGGREGATE(15,4,A2:A11,3)", 4.0),
+            ("_xlfn.AGGREGATE(15,5,A2:A11,3)", 16.0),
+        ],
+    )
+}
+
+#[test]
+fn pieces_leave_out_hidden_rows_per_sheet() -> Result<(), Box<dyn StdError>> {
     let mut workbook = workbook()?;
     numbers(
         &workbook,
@@ -141,8 +189,7 @@ fn a_reference_in_several_pieces_names_or_sheets_leaves_out_the_hidden_rows_of_e
 }
 
 #[test]
-fn aggregate_options_1_3_5_and_7_leave_out_hidden_rows_with_or_without_a_position()
--> Result<(), Box<dyn StdError>> {
+fn aggregate_options_1_3_5_7_leave_out_hidden() -> Result<(), Box<dyn StdError>> {
     let workbook = workbook()?;
     for option in [1, 3, 5, 7] {
         numbers(
@@ -171,7 +218,7 @@ fn aggregate_options_1_3_5_and_7_leave_out_hidden_rows_with_or_without_a_positio
 }
 
 #[test]
-fn the_errors_and_texts_of_hidden_rows_are_not_read() -> Result<(), Box<dyn StdError>> {
+fn hidden_rows_errors_texts_unread() -> Result<(), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     sheet.set(CellPos { row: 0, col: 0 }, &number(1.0))?;
@@ -222,8 +269,7 @@ fn the_errors_and_texts_of_hidden_rows_are_not_read() -> Result<(), Box<dyn StdE
 }
 
 #[test]
-fn the_cells_that_hold_subtotal_or_aggregate_are_left_out_of_a_subtotal_and_of_the_aggregate_options_0_to_3()
--> Result<(), Box<dyn StdError>> {
+fn nested_subtotals_left_out() -> Result<(), Box<dyn StdError>> {
     let mut workbook = workbook()?;
     let mut sheet = workbook.sheet_builder("S3");
     sheet.set(CellPos { row: 1, col: 0 }, &number(1000.0))?;
@@ -266,4 +312,47 @@ fn the_cells_that_hold_subtotal_or_aggregate_are_left_out_of_a_subtotal_and_of_t
             ("_xlfn.AGGREGATE(9,5,S3!A2:A8)", 1014.0),
         ],
     )
+}
+
+#[test]
+fn unrelated_runs_change_nothing() -> Result<(), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    for row in 0..60 {
+        sheet.set(CellPos { row, col: 0 }, &number(f64::from(row + 1)))?;
+    }
+    sheet.finish();
+    let sized = LineAttrs {
+        size: Some(sheetrs_core::Size::Points(20.0)),
+        custom: true,
+        ..LineAttrs::default()
+    };
+    for row in (0..60).step_by(2) {
+        workbook.replace_row_attrs(0, row, row, &sized)?;
+    }
+    // Rows 10 to 19 and 40 are hidden: one run that areas can start or end inside, and a single
+    // row.
+    hide(&mut workbook, 0, 9, 18)?;
+    hide(&mut workbook, 0, 39, 39)?;
+    let hidden = |row: u32| (9..=18).contains(&row) || row == 39;
+    for (first, last) in [
+        (1_u32, 5_u32),
+        (1, 12),
+        (12, 14),
+        (14, 25),
+        (19, 30),
+        (30, 50),
+        (40, 40),
+        (1, 60),
+    ] {
+        let kept: f64 = (first..=last)
+            .filter(|row| !hidden(row - 1))
+            .map(f64::from)
+            .sum();
+        numbers(
+            &workbook,
+            &[(&format!("SUBTOTAL(109,A{first}:A{last})"), kept)],
+        )?;
+    }
+    Ok(())
 }

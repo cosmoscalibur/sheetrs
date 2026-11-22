@@ -1,7 +1,7 @@
 //! Hiding and showing rows, in the attributes of the rows of the sheet, and the formulas that
 //! depend on which rows are hidden.
 
-use sheetrs_core::{LineAttrs, MAX_ROWS, Workbook};
+use sheetrs_core::{LineAttrs, LineVisibility, MAX_ROWS, Workbook};
 
 use crate::Error;
 use crate::columns::hidden_pieces;
@@ -44,27 +44,34 @@ fn set_hidden(
             .ok_or(Error::SpanBeyondSheet)?;
         ranges.push((*first, end - 1));
     }
-    let before = hidden_runs(workbook, index);
+    let before = (
+        runs_with(workbook, index, LineVisibility::Hidden),
+        runs_with(workbook, index, LineVisibility::Filtered),
+    );
     for (first, last) in ranges {
         toggle(workbook, index, first, last, hidden)?;
     }
-    if hidden_runs(workbook, index) != before {
-        for (sheet, pos) in sheetrs_calc::formulas_that_read_hidden_rows(workbook) {
-            workbook.mark_formula_stale(sheet, pos)?;
-        }
+    let dependents = sheetrs_calc::formulas_that_read_rows(
+        workbook,
+        runs_with(workbook, index, LineVisibility::Hidden) != before.0,
+        runs_with(workbook, index, LineVisibility::Filtered) != before.1,
+    );
+    for (sheet, pos) in dependents {
+        workbook.mark_formula_stale(sheet, pos)?;
     }
     Ok(())
 }
 
-/// The hidden rows of the sheet at `index` as runs of consecutive rows, first and last.
-fn hidden_runs(workbook: &Workbook, index: usize) -> Vec<(u32, u32)> {
+/// The rows of the sheet at `index` that have the visibility `visibility`, as runs of
+/// consecutive rows, first and last.
+fn runs_with(workbook: &Workbook, index: usize, visibility: LineVisibility) -> Vec<(u32, u32)> {
     let mut runs: Vec<(u32, u32)> = Vec::new();
     for (first, last, _) in workbook
         .sheets()
         .nth(index)
         .into_iter()
         .flat_map(|view| view.row_attrs())
-        .filter(|(_, _, attrs)| attrs.hidden)
+        .filter(|(_, _, attrs)| attrs.visibility == visibility)
     {
         match runs.last_mut() {
             Some((_, end)) if end.checked_add(1) == Some(first) => *end = last,

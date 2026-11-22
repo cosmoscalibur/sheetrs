@@ -1,5 +1,6 @@
 //! `CONVERT`: a number from one unit to another of the same kind.
 
+use crate::fmath;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -108,7 +109,7 @@ fn binary_prefix(text: &str) -> Option<f64> {
         "Yi" => 8,
         _ => return None,
     };
-    Some(1024_f64.powi(power))
+    Some(fmath::powi(1024_f64, power))
 }
 
 /// The kind of a unit and how many of it make one of the base unit, with its prefix applied.
@@ -137,7 +138,7 @@ fn find_unit(name: &str) -> Option<(&'static str, f64)> {
             1
         };
         let multiplier = match prefix(head) {
-            Some(exponent) => 10_f64.powi(exponent * power),
+            Some(exponent) => fmath::powi(10_f64, exponent * power),
             None if unit.kind == "information" => binary_prefix(head)?,
             None => return None,
         };

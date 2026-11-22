@@ -18,7 +18,7 @@ fn large_rows(count: u32) -> String {
 }
 
 #[test]
-fn the_parallel_reader_returns_the_cells_of_the_sequential_one() -> Result<(), Box<dyn StdError>> {
+fn parallel_reader_matches_sequential() -> Result<(), Box<dyn StdError>> {
     let package = single_sheet_package_with(&large_rows(80_000), None, "")?.into_inner();
     let sequential = read(Cursor::new(package.clone()))?;
     for workers in [2, 3, 8] {
@@ -51,8 +51,7 @@ fn same_cells(left: &sheetrs_core::Workbook, right: &sheetrs_core::Workbook) -> 
 }
 
 #[test]
-fn a_shared_group_that_spans_blocks_is_decided_over_the_whole_sheet()
--> Result<(), Box<dyn StdError>> {
+fn shared_group_spanning_blocks_whole() -> Result<(), Box<dyn StdError>> {
     for anchor_ref in ["B1:B80000", "zz"] {
         let rows: String = (1..=80_000).map(|n| row_in_group(n, anchor_ref)).collect();
         let package = single_sheet_package_with(&rows, None, "")?.into_inner();
@@ -68,8 +67,7 @@ fn a_shared_group_that_spans_blocks_is_decided_over_the_whole_sheet()
 }
 
 #[test]
-fn a_cell_that_repeats_an_address_in_another_block_reads_as_in_sequence()
--> Result<(), Box<dyn StdError>> {
+fn repeated_address_across_blocks_sequential() -> Result<(), Box<dyn StdError>> {
     let rows = format!(
         "{}{}",
         large_rows(80_000),
@@ -85,7 +83,7 @@ fn a_cell_that_repeats_an_address_in_another_block_reads_as_in_sequence()
 }
 
 #[test]
-fn an_array_formula_that_spans_blocks_reads_as_in_sequence() -> Result<(), Box<dyn StdError>> {
+fn array_formula_across_blocks_sequential() -> Result<(), Box<dyn StdError>> {
     let rows = format!(
         "{}{}",
         r#"<row r="1"><c r="D1"><f t="array" ref="D1:D80000">1+1</f></c></row>"#,

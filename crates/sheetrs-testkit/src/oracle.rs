@@ -6,12 +6,12 @@ use std::process::{Command, ExitStatus, Stdio};
 use serde::Deserialize;
 use thiserror::Error;
 
-use crate::case::{Case, CellInput, Observed, Op};
+use crate::case::{Case, CellInput, Observed};
 
 const SCRIPT_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/oracle");
-/// The image that holds `LibreOffice` in a locale of its own; `ci/oracle.Dockerfile` builds it, and
-/// `SHEETRS_ORACLE_IMAGE` names another one.
-const IMAGE: &str = "sheetrs-oracle:26.8";
+/// The value of `SHEETRS_ORACLE_RUNNER` that the image of the project sets. Everything runs in that
+/// container (`scripts/run.sh`), so the oracle script runs in the process and not in another container.
+const LOCAL_RUNNER: &str = "local";
 const EXPECTED_VERSION_PREFIX: &str = "26.8.";
 
 /// A failure while running the oracle.
@@ -25,6 +25,8 @@ pub enum Error {
     Script { status: ExitStatus, stderr: String },
     #[error("case {name:?} failed in the oracle: {message}")]
     Case { name: String, message: String },
+    #[error("the oracle runs in the container of the project: start this with scripts/run.sh")]
+    NotInContainer,
     #[error("the oracle is LibreOffice {found}, expected {EXPECTED_VERSION_PREFIX}x")]
     Version { found: String },
     #[error("case {case:?}, sheet {sheet:?}, cell {cell}: input numbers must be finite")]
@@ -71,17 +73,23 @@ impl Report {
     }
 }
 
-/// Applies the cases to `LibreOffice` in a single process with a fresh user profile, in the
-/// container of the oracle so that nothing of the machine's configuration reaches it.
+/// Applies the cases to `LibreOffice` in a single process with a fresh user profile. It runs in the
+/// container of the project, so that nothing of the machine's configuration reaches it.
 ///
 /// # Errors
 ///
-/// [`Error::Io`] when the script cannot be started, [`Error::Script`] when it
+/// [`Error::NotInContainer`] outside the container of the project, [`Error::Io`] when the script
+/// cannot be started, [`Error::Script`] when it
 /// exits with a failure and [`Error::Json`] when its output cannot be read.
 pub fn run(cases: &[Case]) -> Result<Report, Error> {
     ensure_finite(cases)?;
     let input = serde_json::to_vec(&serde_json::json!({ "cases": cases }))?;
-    let mut child = container_command(cases)?
+    if std::env::var("SHEETRS_ORACLE_RUNNER").as_deref() != Ok(LOCAL_RUNNER) {
+        return Err(Error::NotInContainer);
+    }
+    let mut command = Command::new("python3");
+    command.arg(format!("{SCRIPT_DIR}/oracle.py"));
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -108,40 +116,6 @@ pub fn run(cases: &[Case]) -> Result<Report, Error> {
     let report: Report = serde_json::from_slice(&output.stdout)?;
     ensure_version(&report.office)?;
     Ok(report)
-}
-
-/// The `docker run` that runs the oracle script as the user of the machine, with no network, the
-/// scripts read only and the directories of the files the cases open and save mounted where they
-/// are.
-fn container_command(cases: &[Case]) -> Result<Command, Error> {
-    let identity = |option: &str| -> Result<String, Error> {
-        let output = Command::new("id").arg(option).output()?;
-        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
-    };
-    let user = format!("{}:{}", identity("-u")?, identity("-g")?);
-    let image = std::env::var("SHEETRS_ORACLE_IMAGE").unwrap_or_else(|_| IMAGE.to_owned());
-    let mut command = Command::new("docker");
-    command
-        .args(["run", "--rm", "-i", "--network", "none", "--user", &user])
-        .args(["--env", "HOME=/tmp", "--env", "TMPDIR=/var/tmp"])
-        .args(["--volume", &format!("{SCRIPT_DIR}:/oracle:ro")]);
-    let mut directories: Vec<String> = cases
-        .iter()
-        .flat_map(|case| &case.ops)
-        .filter_map(|op| match op {
-            Op::Open { path, .. } | Op::SaveAs { path, .. } => std::path::Path::new(path)
-                .parent()
-                .map(|parent| parent.to_string_lossy().into_owned()),
-            _ => None,
-        })
-        .collect();
-    directories.sort();
-    directories.dedup();
-    for directory in directories {
-        command.args(["--volume", &format!("{directory}:{directory}")]);
-    }
-    command.args([&image, "python3", "/oracle/oracle.py"]);
-    Ok(command)
 }
 
 fn ensure_version(found: &str) -> Result<(), Error> {
@@ -194,7 +168,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_expected_office_version_is_accepted() {
+    fn only_expected_office_version_accepted() {
         assert!(ensure_version("26.8.0.3").is_ok());
         assert!(matches!(
             ensure_version("25.2.1.2"),
@@ -203,7 +177,7 @@ mod tests {
     }
 
     #[test]
-    fn non_finite_input_numbers_are_rejected_before_running() {
+    fn non_finite_numbers_rejected() {
         assert!(ensure_finite(&[case_with(CellInput::Number(1.5))]).is_ok());
         for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             assert!(
@@ -217,7 +191,7 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_outcome_deserializes_and_fails_into_observed() -> Result<(), serde_json::Error> {
+    fn failed_outcome_becomes_observed() -> Result<(), serde_json::Error> {
         let report: Report = serde_json::from_value(json!({
             "office": "26.8.0.3",
             "results": [{"name": "x", "error": "boom"}]

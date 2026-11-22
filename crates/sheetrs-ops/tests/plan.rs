@@ -56,8 +56,7 @@ fn rules<'a>() -> Rules<'a> {
 }
 
 #[test]
-fn the_plan_hides_the_rows_converts_the_columns_and_deletes_the_ones_before_the_key() -> TestResult
-{
+fn plan_hides_converts_deletes() -> TestResult {
     let operations = plan(&workbook()?, &rules())?;
     let table = "INPUTS".to_owned();
     assert_eq!(
@@ -93,7 +92,7 @@ fn the_plan_hides_the_rows_converts_the_columns_and_deletes_the_ones_before_the_
 }
 
 #[test]
-fn a_missing_header_stops_the_plan() -> TestResult {
+fn missing_header_stops_plan() -> TestResult {
     let mut missing = rules();
     missing.filter_header = "Absent";
     assert_eq!(
