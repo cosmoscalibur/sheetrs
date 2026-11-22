@@ -1,0 +1,164 @@
+#!/usr/bin/env bash
+# Runs the CI of GitHub on the other operating systems, in virtual machines of Dockur (KVM, in Docker).
+#
+#   scripts/ci-vm.sh windows   start the machine (the first time it installs Windows), copy the tree, run the CI
+#   scripts/ci-vm.sh macos     start the macOS machine and say what is left to do by hand (the CI does not run there yet)
+#   scripts/ci-vm.sh stop      shut the machines down (their disks stay)
+#   scripts/ci-vm.sh status    state and size of each machine
+#   scripts/ci-vm.sh clean     delete the machines and their disks
+#
+# The tree is never mounted in a machine: it is sent as a tar stream over SSH, to a directory inside the machine, so that
+# nothing in the machine can modify it. Everything of the machines lives under $SHEETRS_VM_HOME (default
+# ~/.cache/sheetrs-vm), and every port is published on 127.0.0.1 only.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+root="$PWD"
+
+home="${SHEETRS_VM_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/sheetrs-vm}"
+rust_version="1.99"
+windows_image="${SHEETRS_VM_WINDOWS_IMAGE:-dockurr/windows:latest}"
+windows_version="${SHEETRS_VM_WINDOWS_VERSION:-2025}"
+ram="${SHEETRS_VM_RAM:-3G}"
+cores="${SHEETRS_VM_CORES:-2}"
+disk="${SHEETRS_VM_DISK:-64G}"
+install_timeout="${SHEETRS_VM_INSTALL_TIMEOUT:-5400}"
+key="$home/id_ed25519"
+
+die() { echo "ci-vm: $*" >&2; exit 2; }
+
+command -v docker >/dev/null || die "Docker is required"
+source scripts/guard.sh
+[ -r /dev/kvm ] && [ -w /dev/kvm ] || die "/dev/kvm is not accessible"
+
+ssh_to() { # <port> <user> <command...>
+  local port="$1" user="$2"; shift 2
+  ssh -i "$key" -p "$port" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=no \
+    -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=10 -o ServerAliveInterval=30 \
+    "$user@127.0.0.1" "$@"
+}
+
+ensure_key() {
+  mkdir -p "$home"
+  [ -f "$key" ] || ssh-keygen -q -t ed25519 -N '' -C sheetrs-vm -f "$key"
+}
+
+# The machine is a container: it takes one of the two, with the 4 GiB of container memory, and the
+# guest gets 3 GiB of them. Two virtual machines, or one and a compilation, are the most that fits.
+guard_machine() { # <name>
+  [ "$(running_containers)" -lt "$MAX_CONTAINERS" ] || [ -n "$(docker ps -q --filter "name=^sheetrs-vm-$1$")" ] \
+    || die "$MAX_CONTAINERS containers are running; stop one (scripts/ci-vm.sh stop)"
+  require_memory 6 "The $1 virtual machine"
+}
+
+# Starts the container (or creates it, with the disk under $home/<name>/storage) and waits until the guest answers on SSH.
+boot_machine() { # <name> <image> <env...>
+  local name="$1" image="$2"; shift 2
+  guard_machine "$name"
+  local container="sheetrs-vm-$name" state="$home/$name"
+  mkdir -p "$state/storage" "$state/oem"
+  ensure_key
+  if [ -z "$(docker ps -aq --filter "name=^${container}$")" ]; then
+    cp "$key.pub" "$state/oem/authorized_keys"
+    cp "$root/scripts/ci-vm/$name-oem-install.bat" "$state/oem/install.bat"
+    docker run -d --name "$container" \
+      --device /dev/kvm --device /dev/net/tun --cap-add NET_ADMIN \
+      --stop-timeout 120 --memory "$CONTAINER_MEMORY" \
+      --publish 127.0.0.1:8006:8006 --publish "127.0.0.1:$ssh_port:22" \
+      --volume "$state/storage":/storage \
+      --volume "$state/oem":/oem:ro \
+      "$@" "$image" >/dev/null
+  elif [ -z "$(docker ps -q --filter "name=^${container}$")" ]; then
+    docker start "$container" >/dev/null
+  fi
+  echo "ci-vm: waiting for $name (progress: http://127.0.0.1:8006, log: docker logs $container)"
+  local waited=0
+  until ssh_to "$ssh_port" "$ssh_user" exit 0 2>/dev/null; do
+    [ -n "$(docker ps -q --filter "name=^${container}$")" ] || { docker logs --tail 30 "$container" >&2; die "the container of $name stopped"; }
+    [ "$waited" -lt "$install_timeout" ] || { docker logs --tail 30 "$container" >&2; die "$name does not answer on SSH after ${install_timeout}s"; }
+    [ $((waited % 300)) -ne 0 ] || echo "ci-vm: still waiting after ${waited}s: $(docker logs --tail 1 "$container" 2>&1 | tr -d '\r')"
+    sleep 10; waited=$((waited + 10))
+  done
+}
+
+# Copies the files of the tree that Git would include (tracked and untracked, not ignored) as a tar stream.
+tree_tar() {
+  local list
+  list="$(mktemp)"
+  git ls-files -z --cached --others --exclude-standard | while IFS= read -r -d '' f; do
+    [ -e "$f" ] && printf '%s\0' "$f"
+  done > "$list"
+  tar --null --files-from "$list" -cf -
+  rm -f "$list"
+}
+
+run_windows() {
+  ssh_port=2222 ssh_user=Docker
+  boot_machine windows "$windows_image" \
+    --env "VERSION=$windows_version" --env "RAM_SIZE=$ram" --env "CPU_CORES=$cores" --env "DISK_SIZE=$disk"
+  local ps='powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass'
+  ssh_to 2222 Docker 'New-Item -ItemType Directory -Force C:\sheetrs | Out-Null'
+  scp -i "$key" -P 2222 -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
+    scripts/ci-vm/windows-provision.ps1 scripts/ci-vm/windows-ci.ps1 Docker@127.0.0.1:C:/sheetrs/
+  ssh_to 2222 Docker "$ps -File C:\\sheetrs\\windows-provision.ps1 -RustVersion $rust_version"
+  local archive
+  archive="$(mktemp)"
+  tree_tar > "$archive"
+  scp -i "$key" -P 2222 -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
+    "$archive" Docker@127.0.0.1:C:/sheetrs/src.tar
+  rm -f "$archive"
+  ssh_to 2222 Docker 'Remove-Item -Recurse -Force -ErrorAction SilentlyContinue C:\sheetrs\src; New-Item -ItemType Directory C:\sheetrs\src | Out-Null; tar -xf C:\sheetrs\src.tar -C C:\sheetrs\src; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; Remove-Item C:\sheetrs\src.tar'
+  local status=0
+  ssh_to 2222 Docker "$ps -File C:\\sheetrs\\windows-ci.ps1; exit \$LASTEXITCODE" || status=$?
+  echo "ci-vm: windows exit code $status"
+  return "$status"
+}
+
+# macOS cannot be installed unattended: the installer asks for the Apple license agreement, an account and Remote Login on
+# the screen of the machine. This starts the machine (the first time it downloads the recovery image of macOS from Apple)
+# and stops there.
+run_macos() {
+  local container=sheetrs-vm-macos state="$home/macos"
+  guard_machine macos
+  mkdir -p "$state/storage"
+  if [ -z "$(docker ps -aq --filter "name=^${container}$")" ]; then
+    docker run -d --name "$container" \
+      --device /dev/kvm --device /dev/net/tun --cap-add NET_ADMIN --stop-timeout 120 \
+      --memory "$CONTAINER_MEMORY" \
+      --publish 127.0.0.1:8007:8006 --publish 127.0.0.1:2223:22 \
+      --volume "$state/storage":/storage \
+      --env "VERSION=${SHEETRS_VM_MACOS_VERSION:-15}" --env "RAM_SIZE=$ram" --env RAM_MINIMUM=3G --env "CPU_CORES=$cores" --env DISK_SIZE=48G \
+      dockurr/macos >/dev/null
+  elif [ -z "$(docker ps -q --filter "name=^${container}$")" ]; then
+    docker start "$container" >/dev/null
+  fi
+  echo "ci-vm: macOS runs at http://127.0.0.1:8007. Open it, finish the installation (disk utility, license agreement, local" >&2
+  echo "ci-vm: account, Remote Login), then the CI can be run there by hand. It is not automated yet." >&2
+  return 3
+}
+
+stop_all() {
+  local c
+  for c in $(docker ps -q --filter 'name=^sheetrs-vm-'); do docker stop "$c" >/dev/null && echo "stopped $c"; done
+}
+
+show_status() {
+  docker ps -a --filter 'name=^sheetrs-vm-' --format '{{.Names}}\t{{.Status}}'
+  du -sh "$home"/*/storage 2>/dev/null || true
+  df -h "$home" 2>/dev/null | tail -1
+}
+
+clean_all() {
+  local c
+  for c in $(docker ps -aq --filter 'name=^sheetrs-vm-'); do docker rm -f "$c" >/dev/null && echo "removed $c"; done
+  rm -rf "$home" && echo "deleted $home"
+}
+
+case "${1:-}" in
+  windows) one_heavy_job; run_windows ;;
+  macos)   one_heavy_job; run_macos ;;
+  stop)    stop_all ;;
+  status)  show_status ;;
+  clean)   clean_all ;;
+  *)       die "usage: $0 windows|macos|stop|status|clean" ;;
+esac

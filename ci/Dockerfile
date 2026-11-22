@@ -1,0 +1,60 @@
+# The one environment of the project: Ubuntu 24.04, as the runners of GitHub CI, with the Rust
+# toolchain of CI and the LibreOffice that the oracle is, in a locale that does not depend on the
+# machine. `scripts/ci-local.sh` and `scripts/oracle-run.sh` run in it, and so do the oracle tests
+# that the machine starts.
+FROM ubuntu:24.04
+
+# The directory `stable` holds only the current release and the archive holds the ones that
+# were replaced, so the archive is the fallback; the archive names a release with four numbers.
+ARG LIBREOFFICE_SERIES=26.8
+ARG LIBREOFFICE_VERSION=26.8.3
+ARG LIBREOFFICE_BUILD=26.8.3.1
+ARG LIBREOFFICE_SHA256=e7cd3538e85818ff9dd9bb65386769fde927011242aace5a144989f4000dcabf
+ARG RUST_VERSION=1.99
+ARG RUSTUP_INIT_SHA256=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      ca-certificates curl gcc libc6-dev python3 \
+      libdbus-1-3 libcups2t64 libxinerama1 libxrender1 libxext6 libsm6 libx11-xcb1 libnss3 \
+      libfontconfig1 libcairo2 libgl1 libglib2.0-0t64 \
+      fonts-dejavu-core fonts-liberation fonts-crosextra-carlito fonts-crosextra-caladea \
+ && rm -rf /var/lib/apt/lists/*
+
+# The packages of The Document Foundation, at the version the oracle is and no other.
+RUN archive=LibreOffice_${LIBREOFFICE_VERSION}_Linux_x86-64_deb.tar.gz \
+ && archived=LibreOffice_${LIBREOFFICE_BUILD}_Linux_x86-64_deb.tar.gz \
+ && { curl -fsSL -o /tmp/lo.tar.gz \
+        https://download.documentfoundation.org/libreoffice/stable/${LIBREOFFICE_VERSION}/deb/x86_64/$archive \
+      || curl -fsSL -o /tmp/lo.tar.gz \
+        https://downloadarchive.documentfoundation.org/libreoffice/old/${LIBREOFFICE_BUILD}/deb/x86_64/$archived; } \
+ && echo "${LIBREOFFICE_SHA256}  /tmp/lo.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/lo.tar.gz -C /tmp \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends /tmp/LibreOffice_*/DEBS/*.deb \
+ && rm -rf /tmp/lo.tar.gz /tmp/LibreOffice_* /var/lib/apt/lists/* \
+ && ln -s /opt/libreoffice${LIBREOFFICE_SERIES}/program/soffice /usr/local/bin/soffice \
+ && soffice --version | grep -q "^LibreOffice ${LIBREOFFICE_SERIES}\."
+
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo
+RUN curl --proto '=https' --tlsv1.2 -fsSL -o /tmp/rustup-init \
+      https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init \
+ && echo "${RUSTUP_INIT_SHA256}  /tmp/rustup-init" | sha256sum -c - \
+ && chmod +x /tmp/rustup-init \
+ && /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain none \
+ && rm /tmp/rustup-init \
+ && /opt/cargo/bin/rustup toolchain install ${RUST_VERSION} --profile minimal \
+      --component clippy --component rustfmt \
+      --target x86_64-pc-windows-msvc --target aarch64-apple-darwin \
+ && /opt/cargo/bin/rustup default ${RUST_VERSION} \
+ && chmod -R a+rX /opt/rustup
+
+# Cargo reads its binaries from the toolchain; the home of cargo is a cache that the caller mounts.
+ENV PATH=/opt/rustup/toolchains/${RUST_VERSION}-x86_64-unknown-linux-gnu/bin:$PATH \
+    PYTHONPATH=/opt/libreoffice${LIBREOFFICE_SERIES}/program \
+    UNO_PATH=/opt/libreoffice${LIBREOFFICE_SERIES}/program \
+    URE_BOOTSTRAP=vnd.sun.star.pathname:/opt/libreoffice${LIBREOFFICE_SERIES}/program/fundamentalrc \
+    LC_ALL=C.UTF-8 LANG=C.UTF-8 LANGUAGE= \
+    SHEETRS_ORACLE_RUNNER=local
