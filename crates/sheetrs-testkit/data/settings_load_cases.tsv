@@ -27,3 +27,41 @@ xlsx	iter_true	<calcPr iterate="true"/>
 xlsx	count_only	<calcPr iterateCount="9"/>
 xlsx	calc_mode	<calcPr calcMode="manual" fullCalcOnLoad="1" calcId="1"/>
 xlsx	written	<calcPr iterateCount="100" refMode="A1" iterate="false" iterateDelta="0.001"/>
+ods	steps_max	<table:calculation-settings ><table:iteration table:status="enable" table:steps="4294967295" table:maximum-difference="0.5"/></table:calculation-settings>
+xlsx	steps_max	<calcPr iterate="1" iterateCount="4294967295" iterateDelta="0.5"/>
+ods	steps_wrap	<table:calculation-settings ><table:iteration table:status="enable" table:steps="65537" table:maximum-difference="0.5"/></table:calculation-settings>
+xlsx	steps_wrap	<calcPr iterate="1" iterateCount="65537" iterateDelta="0.5"/>
+ods	steps_neg	<table:calculation-settings ><table:iteration table:status="enable" table:steps="-5" table:maximum-difference="0.5"/></table:calculation-settings>
+xlsx	steps_neg	<calcPr iterate="1" iterateCount="-5" iterateDelta="0.5"/>
+ods	steps_text	<table:calculation-settings ><table:iteration table:status="enable" table:steps="abc" table:maximum-difference="0.5"/></table:calculation-settings>
+xlsx	steps_text	<calcPr iterate="1" iterateCount="abc" iterateDelta="0.5"/>
+ods	steps_prefix	<table:calculation-settings ><table:iteration table:status="enable" table:steps="5x" table:maximum-difference="0.5"/></table:calculation-settings>
+xlsx	steps_prefix	<calcPr iterate="1" iterateCount="5x" iterateDelta="0.5"/>
+ods	steps_big	<table:calculation-settings ><table:iteration table:status="enable" table:steps="70000" table:maximum-difference="0.5"/></table:calculation-settings>
+xlsx	steps_big	<calcPr iterate="1" iterateCount="70000" iterateDelta="0.5"/>
+ods	steps_spaced	<table:calculation-settings ><table:iteration table:status="enable" table:steps="  7" table:maximum-difference="0.5"/></table:calculation-settings>
+xlsx	steps_spaced	<calcPr iterate="1" iterateCount="  7" iterateDelta="0.5"/>
+ods	change_neg	<table:calculation-settings ><table:iteration table:status="enable" table:steps="7" table:maximum-difference="-1"/></table:calculation-settings>
+xlsx	change_neg	<calcPr iterate="1" iterateCount="7" iterateDelta="-1"/>
+ods	change_nan	<table:calculation-settings ><table:iteration table:status="enable" table:steps="7" table:maximum-difference="NaN"/></table:calculation-settings>
+xlsx	change_nan	<calcPr iterate="1" iterateCount="7" iterateDelta="NaN"/>
+ods	change_nan_lower	<table:calculation-settings ><table:iteration table:status="enable" table:steps="7" table:maximum-difference="nan"/></table:calculation-settings>
+xlsx	change_nan_lower	<calcPr iterate="1" iterateCount="7" iterateDelta="nan"/>
+ods	change_inf	<table:calculation-settings ><table:iteration table:status="enable" table:steps="7" table:maximum-difference="INF"/></table:calculation-settings>
+xlsx	change_inf	<calcPr iterate="1" iterateCount="7" iterateDelta="INF"/>
+ods	change_inf_lower	<table:calculation-settings ><table:iteration table:status="enable" table:steps="7" table:maximum-difference="inf"/></table:calculation-settings>
+xlsx	change_inf_lower	<calcPr iterate="1" iterateCount="7" iterateDelta="inf"/>
+ods	change_huge	<table:calculation-settings ><table:iteration table:status="enable" table:steps="7" table:maximum-difference="1E400"/></table:calculation-settings>
+xlsx	change_huge	<calcPr iterate="1" iterateCount="7" iterateDelta="1E400"/>
+ods	change_tiny	<table:calculation-settings ><table:iteration table:status="enable" table:steps="7" table:maximum-difference="1e-400"/></table:calculation-settings>
+xlsx	change_tiny	<calcPr iterate="1" iterateCount="7" iterateDelta="1e-400"/>
+ods	change_text	<table:calculation-settings ><table:iteration table:status="enable" table:steps="7" table:maximum-difference="abc"/></table:calculation-settings>
+xlsx	change_text	<calcPr iterate="1" iterateCount="7" iterateDelta="abc"/>
+ods	change_prefix	<table:calculation-settings ><table:iteration table:status="enable" table:steps="7" table:maximum-difference="1,5"/></table:calculation-settings>
+xlsx	change_prefix	<calcPr iterate="1" iterateCount="7" iterateDelta="1,5"/>
+ods	change_minus_inf	<table:calculation-settings ><table:iteration table:status="enable" table:steps="7" table:maximum-difference="-INF"/></table:calculation-settings>
+xlsx	change_minus_inf	<calcPr iterate="1" iterateCount="7" iterateDelta="-INF"/>
+ods	change_point	<table:calculation-settings ><table:iteration table:status="enable" table:steps="7" table:maximum-difference=".5"/></table:calculation-settings>
+xlsx	change_point	<calcPr iterate="1" iterateCount="7" iterateDelta=".5"/>
+ods	change_signed_nan	<table:calculation-settings ><table:iteration table:status="enable" table:steps="7" table:maximum-difference="-NaN"/></table:calculation-settings>
+xlsx	change_signed_nan	<calcPr iterate="1" iterateCount="7" iterateDelta="-NaN"/>

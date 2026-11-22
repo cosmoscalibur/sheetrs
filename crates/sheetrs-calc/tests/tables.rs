@@ -88,6 +88,24 @@ fn tables_calculate_reading_order() -> Result<(), Box<dyn StdError>> {
                     "{input:?}: oracle {observed}, calculated {value:?}"
                 ));
             }
+            // A row of the table of exceptions says the units of the last place of its case.
+            let distance = match (&value, observed.split_once(':')) {
+                (Value::Number(n), Some(("n", text))) => text
+                    .parse::<f64>()
+                    .ok()
+                    .and_then(|oracle| tolerance::ulps(*n, oracle)),
+                _ => None,
+            };
+            for exception in tolerance::rows_of_case(input) {
+                if distance.unwrap_or(0) != exception.ulps {
+                    differences.push(format!(
+                        "{input:?}: the row of {} in numeric_tolerances.tsv says {} units of the last place and the case has {}",
+                        exception.function,
+                        exception.ulps,
+                        distance.unwrap_or(0),
+                    ));
+                }
+            }
         }
         assert!(differences.is_empty(), "\n{}", differences.join("\n"));
     }

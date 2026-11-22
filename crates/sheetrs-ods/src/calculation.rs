@@ -1,7 +1,7 @@
 //! The `table:calculation-settings` of a document: what the format keeps of the settings of the
 //! calculation, read into [`Settings`] and written back from it.
 
-use sheetrs_core::{SearchMode, Settings};
+use sheetrs_core::{Iteration, SearchMode, Settings};
 
 const PREFIX: &str = "calculation-settings@";
 const KEYS: &[&str] = &["automatic-find-labels", "null-year"];
@@ -11,6 +11,24 @@ fn attribute<'a>(attrs: &'a [(String, String)], name: &str) -> Option<&'a str> {
         .iter()
         .find(|(key, _)| key == name)
         .map(|(_, value)| value.as_str())
+}
+
+/// `text` as the value of an attribute delimited by double quotes.
+fn escape_attribute(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for character in text.chars() {
+        match character {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            '\t' => escaped.push_str("&#9;"),
+            '\n' => escaped.push_str("&#10;"),
+            '\r' => escaped.push_str("&#13;"),
+            other => escaped.push(other),
+        }
+    }
+    escaped
 }
 
 fn flag(text: &str) -> bool {
@@ -49,14 +67,11 @@ pub(crate) fn read_settings(settings: &mut Settings, attrs: &[(String, String)])
 /// Applies the attributes of a `table:iteration` to `settings`.
 pub(crate) fn read_iteration(settings: &mut Settings, attrs: &[(String, String)]) {
     settings.iteration.enabled = attribute(attrs, "status") == Some("enable");
-    if let Some(steps) = attribute(attrs, "steps").and_then(|text| text.trim().parse().ok()) {
-        settings.iteration.steps = steps;
+    if let Some(text) = attribute(attrs, "steps") {
+        settings.iteration.steps = Iteration::steps_from_text(text);
     }
-    if let Some(change) = attribute(attrs, "maximum-difference")
-        .and_then(|text| text.trim().parse::<f64>().ok())
-        .filter(|change| change.is_finite())
-    {
-        settings.iteration.minimum_change = change;
+    if let Some(text) = attribute(attrs, "maximum-difference") {
+        settings.iteration.minimum_change = Iteration::change_from_text(text);
     }
 }
 
@@ -90,7 +105,10 @@ pub(crate) fn element(settings: &Settings, null_date: Option<&str>) -> String {
     );
     for key in KEYS {
         if let Some(text) = settings.opaque_value(&format!("{PREFIX}{key}")) {
-            let _ = std::fmt::write(&mut attributes, format_args!(r#" table:{key}="{text}""#));
+            let _ = std::fmt::write(
+                &mut attributes,
+                format_args!(r#" table:{key}="{}""#, escape_attribute(text)),
+            );
         }
     }
     let mut children = String::new();
@@ -114,7 +132,8 @@ pub(crate) fn element(settings: &Settings, null_date: Option<&str>) -> String {
             &mut children,
             format_args!(
                 r#"<table:iteration table:status="{status}" table:steps="{}" table:maximum-difference="{}"/>"#,
-                iteration.steps, iteration.minimum_change
+                iteration.steps,
+                Iteration::change_to_text(iteration.minimum_change)
             ),
         );
     }

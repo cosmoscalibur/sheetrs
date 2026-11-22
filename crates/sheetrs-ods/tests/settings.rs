@@ -61,12 +61,21 @@ fn null_date(system: DateSystem) -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
+/// The minimum change as the oracle prints it: Rust spells an undefined number differently.
+fn change_text(value: f64) -> String {
+    if value.is_nan() {
+        "nan".to_owned()
+    } else {
+        format!("{value:?}")
+    }
+}
+
 /// The settings in the form of the observations: the properties of the document of the oracle.
 fn rendered(workbook: &Workbook, labels: bool) -> String {
     let settings = workbook.settings();
     let flag = |value: bool| if value { "true" } else { "false" };
     format!(
-        "{},{},{},{},{},{},{},{:?},{},{}",
+        "{},{},{},{},{},{},{},{},{},{}",
         flag(!settings.case_sensitive),
         flag(settings.whole_cell),
         flag(settings.search == SearchMode::Wildcards),
@@ -74,7 +83,7 @@ fn rendered(workbook: &Workbook, labels: bool) -> String {
         flag(settings.precision_as_shown),
         flag(settings.iteration.enabled),
         settings.iteration.steps,
-        settings.iteration.minimum_change,
+        change_text(settings.iteration.minimum_change),
         flag(labels),
         null_date(workbook.date_system()),
     )
@@ -168,5 +177,31 @@ fn locale_of_default_style_is_read() -> Result<(), Box<dyn StdError>> {
     std::io::Write::write_all(&mut writer, styles.as_bytes())?;
     let workbook = read(Cursor::new(writer.finish()?.into_inner()))?;
     assert_eq!(workbook.locale().tag(), "es-CO");
+    Ok(())
+}
+
+#[test]
+fn opaque_attribute_with_markup_written_back() -> Result<(), Box<dyn StdError>> {
+    let mut workbook = read(package("")?)?;
+    let mut settings = workbook.settings().clone();
+    settings.set_opaque("calculation-settings@null-year", "19\"3&0<");
+    workbook.set_settings(settings);
+    let mut bytes = Cursor::new(Vec::new());
+    write(&workbook, &mut bytes)?;
+    let bytes = bytes.into_inner();
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes.clone()))?;
+    let mut content = String::new();
+    std::io::Read::read_to_string(&mut archive.by_name("content.xml")?, &mut content)?;
+    assert!(
+        content.contains(r#"table:null-year="19&quot;3&amp;0&lt;""#),
+        "{content}"
+    );
+    let again = read(Cursor::new(bytes))?;
+    assert_eq!(
+        again
+            .settings()
+            .opaque_value("calculation-settings@null-year"),
+        Some("19\"3&0<")
+    );
     Ok(())
 }

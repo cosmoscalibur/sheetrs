@@ -340,3 +340,12 @@ A1:B3 B2
 #REF! A1
 A1 #REF!
 A1:#REF!
+S1!#REF!+1
+IF(S1!#REF!=0,"a","b")
+S1!#ref!
+'Hoja 2'!#REF!
+ISERROR(S1!#REF!)
+#REF!&"x"
+#ref!+1
+#REF!
+SUM(#REF!)

@@ -79,8 +79,11 @@ fn find(language: &str, country: &str) -> Option<&'static LocaleData> {
     })
 }
 
-/// The table of a tag in the form of BCP 47 (`es-CO`) or of POSIX (`es_CO.UTF-8@euro`); `C` and
-/// `POSIX` are `en_US`.
+/// The region of a language that a tag without one stands for, as the oracle reads it.
+const DEFAULT_REGIONS: &[(&str, &str)] = &[("en", "US"), ("es", "ES")];
+
+/// The table of a tag in the form of BCP 47 (`es-CO`) or of POSIX (`es_CO.UTF-8@euro`); `C`, `POSIX`
+/// and an empty tag are `en_US`, and a language without a region is the one of `DEFAULT_REGIONS`.
 fn parse(tag: &str) -> Result<&'static LocaleData, UnknownLocale> {
     let trimmed = tag.trim();
     let unknown = || UnknownLocale(tag.to_owned());
@@ -88,7 +91,13 @@ fn parse(tag: &str) -> Result<&'static LocaleData, UnknownLocale> {
     if base.is_empty() || base == "C" || base == "POSIX" {
         return find("en", "US").ok_or_else(unknown);
     }
-    let (language, country) = base.split_once(['-', '_']).ok_or_else(unknown)?;
+    let Some((language, country)) = base.split_once(['-', '_']) else {
+        return DEFAULT_REGIONS
+            .iter()
+            .find(|(known, _)| known.eq_ignore_ascii_case(base))
+            .and_then(|(known, country)| find(known, country))
+            .ok_or_else(unknown);
+    };
     find(language, country).ok_or_else(unknown)
 }
 
@@ -106,10 +115,6 @@ impl Locale {
     }
 
     /// `en_US`.
-    ///
-    /// # Panics
-    ///
-    /// Never: the table has `en_US`.
     #[must_use]
     pub fn en_us() -> Self {
         Self::of(find("en", "US").unwrap_or(&LOCALES[0]))

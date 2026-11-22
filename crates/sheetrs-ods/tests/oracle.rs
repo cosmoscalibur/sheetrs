@@ -2510,7 +2510,7 @@ fn text_cell(text: &str) -> CellInput {
 
 /// A workbook saved by the oracle: two tables with numbers, text and formulas, backgrounds and
 /// names of both scopes.
-fn saved_by_the_oracle(path: &str) -> Result<(), Box<dyn StdError>> {
+fn saved_by_office(path: &str) -> Result<(), Box<dyn StdError>> {
     let sheet = |name: &str, cells: &[(&str, CellInput)]| SheetSpec {
         name: name.to_owned(),
         cells: cells
@@ -2576,7 +2576,7 @@ struct Loaded {
 }
 
 /// What the oracle loads from the workbooks at `paths`.
-fn loaded_by_the_oracle(paths: &[&str]) -> Result<Vec<Loaded>, Box<dyn StdError>> {
+fn loaded_by_office(paths: &[&str]) -> Result<Vec<Loaded>, Box<dyn StdError>> {
     let cases: Vec<Case> = paths
         .iter()
         .enumerate()
@@ -2665,7 +2665,7 @@ fn written_formulas_load() -> Result<(), Box<dyn StdError>> {
     workbook.sheet_builder("Second").finish();
     let path = format!("{DIR}/written_formulas.ods");
     sheetrs_ods::write(&workbook, File::create(&path)?)?;
-    let loaded = loaded_by_the_oracle(&[&path])?.remove(0);
+    let loaded = loaded_by_office(&[&path])?.remove(0);
     assert!(
         loaded
             .reads
@@ -2683,13 +2683,13 @@ fn written_formulas_load() -> Result<(), Box<dyn StdError>> {
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
 fn saved_packages_load_after_writing() -> Result<(), Box<dyn StdError>> {
     let original = format!("{DIR}/rewrite_original.ods");
-    saved_by_the_oracle(&original)?;
+    saved_by_office(&original)?;
     let saved = std::fs::read(&original)?;
-    let baseline = loaded_by_the_oracle(&[&original])?.remove(0);
+    let baseline = loaded_by_office(&[&original])?.remove(0);
     let unchanged = format!("{DIR}/rewrite_unchanged.ods");
     let workbook = sheetrs_ods::read(File::open(&original)?)?;
     sheetrs_ods::write(&workbook, File::create(&unchanged)?)?;
-    assert_eq!(loaded_by_the_oracle(&[&unchanged])?.remove(0), baseline);
+    assert_eq!(loaded_by_office(&[&unchanged])?.remove(0), baseline);
     // A manifest that declares another version is what a package of another producer has.
     for version in ["1.2", "1.3", "1.4"] {
         let mut workbook = sheetrs_ods::read(std::io::Cursor::new(with_manifest_version(
@@ -2698,7 +2698,7 @@ fn saved_packages_load_after_writing() -> Result<(), Box<dyn StdError>> {
         workbook.add_sheet("Third", 2);
         let added = format!("{DIR}/rewrite_added_{version}.ods");
         sheetrs_ods::write(&workbook, File::create(&added)?)?;
-        let loaded = loaded_by_the_oracle(&[&added])?.remove(0);
+        let loaded = loaded_by_office(&[&added])?.remove(0);
         assert_eq!(loaded.reads, baseline.reads, "manifest {version}");
         assert_eq!(loaded.names, baseline.names, "manifest {version}");
         assert_eq!(

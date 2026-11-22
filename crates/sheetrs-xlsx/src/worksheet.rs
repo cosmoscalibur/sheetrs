@@ -102,6 +102,11 @@ pub(crate) fn parse_worksheet<R: BufRead>(
                 ("f", Some(cell)) => {
                     let (kind, reference) = formula_header(&element, part)?;
                     let text = element_text(&mut reader, &mut scratch, part)?;
+                    // A formula that is the error alone waits for `refquirk::settle`.
+                    let text = match sheetrs_formula::loaded_ooxml(&text) {
+                        std::borrow::Cow::Owned(loaded) if text != crate::refquirk::ALONE => loaded,
+                        _ => text,
+                    };
                     cell.formula = Some(PendingFormula {
                         text,
                         kind,

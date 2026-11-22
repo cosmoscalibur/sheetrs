@@ -258,10 +258,9 @@ impl Workbook {
     fn layer(&mut self) {
         self.effective = self.settings.layered(&self.overrides);
         let chosen = self
-            .overrides
+            .effective
             .locale
             .as_ref()
-            .or(self.settings.locale.as_ref())
             .unwrap_or(&self.system_locale);
         if *self.locale != *chosen {
             self.locale = Arc::new(chosen.clone());
@@ -372,6 +371,16 @@ impl Workbook {
     ) -> Result<bool, EditError> {
         let found = self.sheets.get_mut(sheet).ok_or(EditError::NoSheet)?;
         Ok(found.set_formula_text(&mut self.tables, pos, text, stale)?)
+    }
+
+    /// Confirms that `texts` formulas of `bytes` bytes in all can be given their text with
+    /// [`Workbook::set_formula_text`], without changing anything.
+    ///
+    /// # Errors
+    ///
+    /// [`EditError::Limit`] when they do not fit the tables.
+    pub fn check_formula_room(&self, texts: usize, bytes: usize) -> Result<(), EditError> {
+        Ok(self.tables.check_formula_room(texts, bytes)?)
     }
 
     /// Replaces everything inside the rectangle from `first` to `last` of the sheet at index
@@ -880,7 +889,8 @@ impl Workbook {
     }
 
     /// A number that is the same for two workbooks that have the same sheets, cells, formulas,
-    /// row and column attributes, names and date system, and that differs, but for a collision,
+    /// row and column attributes, names, date system and settings of the calculation (all but the
+    /// locale), and that differs, but for a collision,
     /// when they do not. It is not stable between versions.
     #[must_use]
     pub fn fingerprint(&self) -> u64 {
@@ -888,6 +898,18 @@ impl Workbook {
         let mut hasher = rustc_hash::FxHasher::default();
         self.date_system.hash(&mut hasher);
         (self.grammar as u8).hash(&mut hasher);
+        let settings = &self.settings;
+        (
+            settings.case_sensitive,
+            settings.whole_cell,
+            settings.search as u8,
+            settings.precision_as_shown,
+            settings.iteration.enabled,
+            settings.iteration.steps,
+            settings.iteration.minimum_change.to_bits(),
+            &settings.opaque,
+        )
+            .hash(&mut hasher);
         for sheet in self.sheets() {
             sheet.name().hash(&mut hasher);
             (sheet.visibility() as u8).hash(&mut hasher);

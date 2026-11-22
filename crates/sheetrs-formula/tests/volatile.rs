@@ -65,7 +65,7 @@ const BY_TYPE: &[&str] = &[
 ];
 
 #[test]
-fn replicate_has_the_oracle_types() -> Result<(), Box<dyn StdError>> {
+fn replicate_types_ranges() -> Result<(), Box<dyn StdError>> {
     let book = book()?;
     let inputs = fs::read_to_string(INPUTS)?;
     let table = fs::read_to_string(TABLE)?;

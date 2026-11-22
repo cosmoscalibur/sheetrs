@@ -500,7 +500,7 @@ impl Translator {
         let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
         let context = sheetrs_formula::Context { names: &names };
         match self.from {
-            FormulaGrammar::Ooxml => Ok(Cow::Borrowed(text)),
+            FormulaGrammar::Ooxml => Ok(sheetrs_formula::saved_ooxml(text, context)),
             FormulaGrammar::OpenFormula => sheetrs_formula::translate(
                 text,
                 sheetrs_formula::Dialect::OpenFormula,
@@ -789,10 +789,16 @@ fn value(out: &mut String, text: &str) {
     out.push_str("</v>");
 }
 
-/// The error as XLSX writes it; the codes only `LibreOffice` has are written as `#VALUE!`.
+/// The error as XLSX writes it. The codes only `LibreOffice` has are written as it writes them:
+/// the add-in that is not found as `#NAME?`, the codes of a missing argument, of no convergence and
+/// of an array that cannot be built as `#N/A`, and the others as `#VALUE!`.
 fn error_text(kind: &ErrorKind) -> &str {
     match kind {
-        ErrorKind::Other(_) => "#VALUE!",
+        ErrorKind::Other(code) => match &**code {
+            "#ADDIN?" => "#NAME?",
+            "Err:517" | "Err:518" | "Err:523" | "Err:533" | "Err:536" | "Err:539" => "#N/A",
+            _ => "#VALUE!",
+        },
         known => known.as_text(),
     }
 }

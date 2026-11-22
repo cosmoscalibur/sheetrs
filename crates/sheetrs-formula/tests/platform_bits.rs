@@ -358,6 +358,16 @@ fn transcendental_bits_platform_independent() -> Result<(), Box<dyn std::error::
                 "{input}: {ulps:?} units of the last place from the oracle"
             ));
         }
+        for row in tolerance::rows_of_case(input) {
+            if ulps.unwrap_or(0) != row.ulps {
+                differences.push(format!(
+                    "{input}: the row of {} in numeric_tolerances.tsv says {} units of the last place and the case has {}",
+                    row.function,
+                    row.ulps,
+                    ulps.unwrap_or(0)
+                ));
+            }
+        }
     }
     assert!(
         differences.is_empty(),

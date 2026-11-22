@@ -89,7 +89,7 @@ pub(crate) fn load_names(
         workbook.define_name(NamedExpression {
             name,
             scope,
-            expression: expression.to_owned(),
+            expression: sheetrs_formula::loaded_ooxml(expression).into_owned(),
             hidden: entry.hidden.as_deref().is_some_and(lexical::workbook_flag),
         });
     }

@@ -18,7 +18,7 @@ work in two modes.
 
 | Behaviour | Test |
 | --- | --- |
-| The oracle gives the types and ranges of `replicate`. | `replicate_has_the_oracle_types` in `sheetrs-formula` |
+| The oracle gives the types and ranges of `replicate`. | `replicate_types_ranges` in `sheetrs-formula` |
 | With a seed, a cell gives the same numbers each time, another cell and another seed give others, `RANDBETWEEN` stays between its limits and `RANDARRAY` fills its size. | `injected_seed_repeats` in `sheetrs-formula` |
 | `INFO` and `CELL("filename")` give what the workbook says. | `injected_system_values` in `sheetrs-formula` |
 

@@ -97,7 +97,9 @@ pub fn differences_in(
         if known.contains(&input) || known_calls.iter().any(|call| input.starts_with(call)) {
             continue;
         }
-        let Ok(expression) = parse(input, Dialect::Ooxml, Context { names: &names }) else {
+        // The text as the reader of XLSX keeps it: a `#REF!` that is a name not found is `#ref!`.
+        let loaded = sheetrs_formula::loaded_ooxml(input);
+        let Ok(expression) = parse(&loaded, Dialect::Ooxml, Context { names: &names }) else {
             not_read.push(input);
             continue;
         };

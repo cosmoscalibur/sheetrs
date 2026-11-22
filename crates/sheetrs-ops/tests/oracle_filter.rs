@@ -127,7 +127,7 @@ fn run_of(span: &str) -> Result<(u32, u32), Box<dyn std::error::Error>> {
     Ok((first - 1, last - first + 1))
 }
 
-fn oracle_op(step: Step) -> Op {
+fn office_op(step: Step) -> Op {
     let sheet = "S1".to_owned();
     match step {
         Step::Filter | Step::FilterLower => Op::FilterRows {
@@ -244,14 +244,14 @@ fn model_rows(workbook: &Workbook, rows: usize) -> (Vec<u32>, Vec<u32>) {
 
 /// The rows of the used area that the oracle has hidden by hand and filtered, and how many rows
 /// the used area has.
-struct OracleRows {
+struct OfficeRows {
     by_hand: Vec<u32>,
     by_filter: Vec<u32>,
     used: usize,
 }
 
 /// The rows of the oracle, which lists the rows that a filter hides among the hidden ones.
-fn oracle_rows(observed: &Observed) -> Result<OracleRows, Box<dyn std::error::Error>> {
+fn office_rows(observed: &Observed) -> Result<OfficeRows, Box<dyn std::error::Error>> {
     let state = observed.sheets.first().ok_or("no sheet")?;
     let by_hand = state
         .hidden_rows
@@ -259,7 +259,7 @@ fn oracle_rows(observed: &Observed) -> Result<OracleRows, Box<dyn std::error::Er
         .copied()
         .filter(|row| !state.filtered_rows.contains(row))
         .collect();
-    Ok(OracleRows {
+    Ok(OfficeRows {
         by_hand,
         by_filter: state.filtered_rows.clone(),
         used: state.row_heights.len(),
@@ -362,7 +362,7 @@ fn filtered_rows_leave_subtotal_aggregate() -> TestResult {
     let cases: Vec<Case> = scenarios
         .iter()
         .map(|steps| {
-            let mut ops: Vec<Op> = steps.iter().map(|step| oracle_op(*step)).collect();
+            let mut ops: Vec<Op> = steps.iter().map(|step| office_op(*step)).collect();
             ops.push(Op::RecalculateHard);
             case("scenario", ops, vec![read_d(rows)])
         })
@@ -375,7 +375,7 @@ fn filtered_rows_leave_subtotal_aggregate() -> TestResult {
             model_step(&mut workbook, *step)?;
         }
         recalculate(&mut workbook, true)?;
-        let theirs = oracle_rows(observed)?;
+        let theirs = office_rows(observed)?;
         let ours = model_rows(&workbook, theirs.used);
         if (theirs.by_hand.clone(), theirs.by_filter.clone()) != ours {
             found.push(format!(
@@ -405,8 +405,8 @@ fn showing_filtered_row_recalculates() -> TestResult {
     let cases: Vec<Case> = sequences
         .iter()
         .map(|steps| {
-            let mut ops = vec![oracle_op(Step::Filter), Op::RecalculateHard];
-            ops.extend(steps.iter().map(|step| oracle_op(*step)));
+            let mut ops = vec![office_op(Step::Filter), Op::RecalculateHard];
+            ops.extend(steps.iter().map(|step| office_op(*step)));
             ops.push(Op::Recalculate);
             case("calculate", ops, vec![read_d(rows)])
         })
@@ -473,7 +473,7 @@ fn opened_differences(
     let observed = oracle::run(&cases)?.into_observed()?;
     let mut found = Vec::new();
     for (((path, _), workbook), observed) in paths.iter().zip(read).zip(&observed) {
-        let theirs = oracle_rows(observed)?;
+        let theirs = office_rows(observed)?;
         let ours = model_rows(workbook, theirs.used);
         if (theirs.by_hand.clone(), theirs.by_filter.clone()) != ours {
             found.push(format!(
@@ -500,7 +500,7 @@ fn saved_files_filtered_rows() -> TestResult {
     let mut ops_by_case = Vec::new();
     let mut paths = Vec::new();
     for (number, steps) in scenarios.iter().enumerate() {
-        let mut ops: Vec<Op> = steps.iter().map(|step| oracle_op(*step)).collect();
+        let mut ops: Vec<Op> = steps.iter().map(|step| office_op(*step)).collect();
         for format in [Format::Ods, Format::Xlsx] {
             let path = format!("{DIR}/filter_saved_{number}.{}", extension(format));
             ops.push(Op::SaveAs {
@@ -562,7 +562,7 @@ fn written_files_filtered_rows() -> TestResult {
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
 fn filtered_package_written_after_operations() -> TestResult {
-    let mut ops = vec![oracle_op(Step::Filter), oracle_op(Step::Hide("8"))];
+    let mut ops = vec![office_op(Step::Filter), office_op(Step::Hide("8"))];
     let source = format!("{DIR}/filter_source.xlsx");
     ops.push(Op::SaveAs {
         format: Format::Xlsx,

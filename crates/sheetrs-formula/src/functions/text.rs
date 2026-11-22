@@ -1,6 +1,6 @@
 //! The text functions of the catalog.
 
-use sheetrs_core::{ErrorKind, SearchMode, Value};
+use sheetrs_core::{ErrorKind, Value};
 
 use super::{
     Args, Operand, Rounding, Run, boolean, count_arg, count_result, error, invalid, number,
@@ -208,86 +208,13 @@ fn search(args: &mut Args<'_, '_>) -> Operand {
     if pattern.is_empty() {
         return error(ErrorKind::Value);
     }
-    let settings = args.site.workbook.config();
-    if settings.search != SearchMode::Wildcards {
-        // A search matches part of the text, whatever the setting of the whole cell says.
-        return Matcher::new(settings, &pattern, false)
-            .find_from(&source, from)
-            .map_or_else(|| error(ErrorKind::Value), |at| count_result(at + 1));
-    }
-    let chars: Vec<char> = source.chars().map(fold).collect();
-    let tokens = wildcard(&pattern.chars().map(fold).collect::<String>());
-    (from..chars.len())
-        .find(|at| matches_at(&tokens, &chars[*at..]))
+    // A search matches part of the text, whatever the setting of the whole cell says.
+    Matcher::new(args.site.workbook.config(), &pattern, false)
+        .find_from(&source, from)
         .map_or_else(|| error(ErrorKind::Value), |at| count_result(at + 1))
 }
 
-/// The lower case of `c` when it is one character, so that the characters of the text and of the
-/// pattern keep their positions.
-pub(super) fn fold(c: char) -> char {
-    let mut lower = c.to_lowercase();
-    match (lower.next(), lower.next()) {
-        (Some(single), None) => single,
-        _ => c,
-    }
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum Token {
-    Any,
-    Many,
-    Literal(char),
-}
-
-pub(super) fn wildcard(pattern: &str) -> Vec<Token> {
-    let mut tokens = Vec::new();
-    let mut chars = pattern.chars();
-    while let Some(c) = chars.next() {
-        tokens.push(match c {
-            '?' => Token::Any,
-            '*' => Token::Many,
-            '~' => chars.next().map_or(Token::Literal('~'), Token::Literal),
-            other => Token::Literal(other),
-        });
-    }
-    tokens
-}
-
-/// Whether `tokens` match a prefix of `rest`, backing up only to the last `*` so that the cost
-/// stays proportional to the product of both lengths.
-pub(super) fn matches_at(tokens: &[Token], rest: &[char]) -> bool {
-    let (mut token, mut at) = (0, 0);
-    let mut star: Option<(usize, usize)> = None;
-    loop {
-        match tokens.get(token) {
-            None => return true,
-            Some(Token::Many) => {
-                token += 1;
-                star = Some((token, at));
-                continue;
-            }
-            Some(Token::Any) if at < rest.len() => {
-                token += 1;
-                at += 1;
-                continue;
-            }
-            Some(Token::Literal(c)) if rest.get(at) == Some(c) => {
-                token += 1;
-                at += 1;
-                continue;
-            }
-            Some(_) => {}
-        }
-        match star {
-            Some((after_star, from)) if from < rest.len() => {
-                star = Some((after_star, from + 1));
-                token = after_star;
-                at = from + 1;
-            }
-            _ => return false,
-        }
-    }
-}
+pub(super) use crate::matcher::{fold, matches_at, wildcard};
 
 /// The Roman numeral of `value`, from 0 to 3999, in the form `mode`, from the classic one (0) to
 /// the most concise (4).

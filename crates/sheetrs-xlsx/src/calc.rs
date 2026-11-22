@@ -4,8 +4,8 @@
 
 use std::fmt::Write as _;
 
-use quick_xml::events::BytesStart;
-use sheetrs_core::Settings;
+use quick_xml::events::{BytesStart, Event};
+use sheetrs_core::{Iteration, Settings};
 
 use crate::Error;
 use crate::lexical;
@@ -28,16 +28,11 @@ pub(crate) fn read(
     if let Some(text) = attribute(element, "iterate", part)? {
         settings.iteration.enabled = lexical::workbook_flag(&text);
     }
-    if let Some(steps) =
-        attribute(element, "iterateCount", part)?.and_then(|text| text.trim().parse::<u32>().ok())
-    {
-        settings.iteration.steps = steps;
+    if let Some(text) = attribute(element, "iterateCount", part)? {
+        settings.iteration.steps = Iteration::steps_from_text(&text);
     }
-    if let Some(change) = attribute(element, "iterateDelta", part)?
-        .and_then(|text| text.trim().parse::<f64>().ok())
-        .filter(|change| change.is_finite())
-    {
-        settings.iteration.minimum_change = change;
+    if let Some(text) = attribute(element, "iterateDelta", part)? {
+        settings.iteration.minimum_change = Iteration::change_from_text(&text);
     }
     if let Some(text) = attribute(element, "fullPrecision", part)? {
         settings.precision_as_shown = !lexical::workbook_flag(&text);
@@ -48,8 +43,9 @@ pub(crate) fn read(
         let local = found.key.local_name();
         let name = local.as_ref().to_owned();
         if !MODELLED.contains(&name.as_str()) {
-            let value = found.value.as_ref();
-            settings.set_opaque(&format!("{PREFIX}{name}"), value);
+            let value = quick_xml::escape::unescape(&found.value)
+                .map_or_else(|_| found.value.to_string(), std::borrow::Cow::into_owned);
+            settings.set_opaque(&format!("{PREFIX}{name}"), &value);
         }
     }
     Ok(())
@@ -60,54 +56,68 @@ pub(crate) fn element(settings: &Settings) -> String {
     let iteration = settings.iteration;
     let mut text = format!(
         r#"<calcPr iterateCount="{}" iterate="{}" iterateDelta="{}""#,
-        iteration.steps, iteration.enabled, iteration.minimum_change
+        iteration.steps,
+        iteration.enabled,
+        Iteration::change_to_text(iteration.minimum_change)
     );
     if settings.precision_as_shown {
         text.push_str(r#" fullPrecision="false""#);
     }
     for (key, value) in &settings.opaque {
         if let Some(name) = key.strip_prefix(PREFIX) {
-            let _ = write!(text, r#" {name}="{}""#, value.replace('"', "&quot;"));
+            let _ = write!(text, r#" {name}="{}""#, quick_xml::escape::escape(value));
         }
     }
     text.push_str("/>");
     text
 }
 
-/// `tail` without its `calcPr` element.
+/// The byte range of the `calcPr` element of `tail`, self-closed or with its end tag, and the
+/// element read from its start tag.
+fn locate(tail: &str) -> Option<(usize, usize, BytesStart<'static>)> {
+    let mut from = 0;
+    let start = loop {
+        let at = from + tail.get(from..)?.find("<calcPr")?;
+        let next = tail.as_bytes().get(at + "<calcPr".len())?;
+        if next.is_ascii_whitespace() || matches!(next, b'/' | b'>') {
+            break at;
+        }
+        from = at + 1;
+    };
+    let mut reader = quick_xml::Reader::from_str(tail.get(start..)?);
+    let element = match reader.read_event().ok()? {
+        Event::Empty(element) => element.into_owned(),
+        Event::Start(element) => {
+            let owned = element.into_owned();
+            reader.read_to_end(owned.name()).ok()?;
+            owned
+        }
+        _ => return None,
+    };
+    let end = start + usize::try_from(reader.buffer_position()).ok()?;
+    Some((start, end, element))
+}
+
+/// `tail` without its `calcPr` element, whether it is self-closed or has an end tag.
 pub(crate) fn without_element(tail: &str) -> String {
-    let Some(start) = tail.find("<calcPr") else {
+    let Some((start, end, _)) = locate(tail) else {
         return tail.to_owned();
     };
-    let end = tail
-        .get(start..)
-        .and_then(|rest| rest.find("/>"))
-        .map(|at| start + at + 2);
-    match end {
-        Some(end) => format!(
-            "{}{}",
-            tail.get(..start).unwrap_or_default(),
-            tail.get(end..).unwrap_or_default()
-        ),
-        None => tail.to_owned(),
-    }
+    format!(
+        "{}{}",
+        tail.get(..start).unwrap_or_default(),
+        tail.get(end..).unwrap_or_default()
+    )
 }
 
 /// Whether the `calcPr` element of `tail` says what `settings` say, so that it is kept as it was
 /// written; a tail without the element says what a workbook without it says.
 pub(crate) fn unchanged(tail: &str, settings: &Settings) -> bool {
     let mut found = Settings::xlsx_absent();
-    if let Some(start) = tail.find("<calcPr")
-        && let Some(length) = tail.get(start..).and_then(|rest| rest.find("/>"))
-    {
-        let snippet = &tail[start..start + length + 2];
-        let mut reader = quick_xml::Reader::from_str(snippet);
-        if let Ok(quick_xml::events::Event::Empty(element)) = reader.read_event()
-            && read(&element, &mut found, "calcPr").is_err()
-        {
-            return false;
-        }
-    } else {
+    let Some((_, _, element)) = locate(tail) else {
+        return false;
+    };
+    if read(&element, &mut found, "calcPr").is_err() {
         return false;
     }
     found.iteration == settings.iteration

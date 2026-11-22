@@ -787,7 +787,7 @@ impl Resolution<'_> {
     /// minimum change after the most steps (one more calculation than steps) is `Err:523`.
     fn iterate(&self, members: &[usize]) {
         let settings = self.workbook.config().iteration;
-        let steps = usize::try_from(settings.steps).unwrap_or(usize::MAX);
+        let steps = usize::from(settings.steps);
         let zeros =
             |member: &usize| vec![Value::Number(0.0); cells_of(&self.graph.entries[*member]).len()];
         let mut previous: Vec<Vec<Value>> = members.iter().map(zeros).collect();
@@ -796,7 +796,7 @@ impl Resolution<'_> {
             .enumerate()
             .map(|(at, member)| {
                 let now = self.results.borrow()[*member].clone().unwrap_or_default();
-                change(&previous[at..=at], &[now]) < settings.minimum_change
+                change(&previous[at..=at], &[now]) <= settings.minimum_change
             })
             .collect();
         previous = members
@@ -810,7 +810,7 @@ impl Resolution<'_> {
                     .calculate(&self.graph.entries[*member])
                     .unwrap_or_default();
                 small[at] = change(&previous[at..=at], std::slice::from_ref(&values))
-                    < settings.minimum_change;
+                    <= settings.minimum_change;
                 previous[at].clone_from(&values);
                 self.results.borrow_mut()[*member] = (!values.is_empty()).then_some(values);
                 if calculations >= 2 && small.iter().all(|small| *small) {

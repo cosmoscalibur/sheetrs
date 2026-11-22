@@ -405,6 +405,53 @@ fn deleting_columns_moves_rewrites() -> TestResult {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn deleted_columns_leave_ref_results() -> TestResult {
+    let case = Case {
+        name: "delete_columns_ref_results".to_owned(),
+        sheets: vec![
+            sheet(
+                "S1",
+                &[
+                    ("A1", CellInput::Number(1.0)),
+                    ("B1", CellInput::Number(2.0)),
+                    ("C1", CellInput::Number(3.0)),
+                    ("A2", formula("=B1+1")),
+                    ("A3", formula("=SUM(B1:B2)")),
+                    ("A4", formula("=IF(B1>0;1;2)")),
+                    ("A5", formula("=A2*2")),
+                    ("A6", formula("=A5&\"x\"")),
+                    ("C2", formula("=C1+1")),
+                ],
+            ),
+            sheet("S2", &[("A1", formula("=$S1.B1+1"))]),
+        ],
+        ops: vec![
+            Op::DeleteColumns {
+                sheet: "S1".to_owned(),
+                columns: "B".to_owned(),
+            },
+            Op::Recalculate,
+        ],
+        reads: vec![read("S1", "A1:B6"), read("S2", "A1")],
+    };
+    let (found, _, _) = compare(
+        case,
+        |_| {},
+        &[Operation::DeleteColumns {
+            sheet: "S1".to_owned(),
+            first: 1,
+            count: 1,
+        }],
+        recalculated,
+        &[],
+        true,
+    )?;
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
 fn turning_formulas_into_values() -> TestResult {
     let case = Case {
         name: "to_values".to_owned(),

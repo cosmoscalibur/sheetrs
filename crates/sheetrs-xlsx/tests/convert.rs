@@ -8,6 +8,8 @@ use std::io::{Cursor, Read as _, Write as _};
 use zip::write::{SimpleFileOptions, ZipWriter};
 use zip::{CompressionMethod, ZipArchive};
 
+mod common;
+
 const TABLE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../sheetrs-testkit/data/formula_observations.tsv"
@@ -209,5 +211,56 @@ fn xlsx_names_written_ods() -> Result<(), Box<dyn StdError>> {
         })
         .collect();
     assert!(differences.is_empty(), "\n{}", differences.join("\n"));
+    Ok(())
+}
+
+#[test]
+fn reference_errors_read_and_written_as_libreoffice() -> Result<(), Box<dyn StdError>> {
+    // A `#REF!` that no sheet goes before is a name that is not found when it is read, the error
+    // of a reference that `LibreOffice` writes without the sheet is read with it, and a text or a
+    // sheet name with the same letters is left as it is.
+    let cells = [
+        ("#REF!", "#ref!", "#ref!"),
+        ("S1!#REF!+1", "S1!#REF!+1", "#REF!+1"),
+        ("S1!#ref!", "S1!#ref!", "#REF!"),
+        (
+            "IF(1,\"#REF!\",#REF!)",
+            "IF(1,\"#REF!\",#ref!)",
+            "IF(1,\"#REF!\",#ref!)",
+        ),
+        ("#Ref!&\"x\"", "#Ref!&\"x\"", "#Ref!&\"x\""),
+    ];
+    let mut rows = String::new();
+    for (index, (input, _, _)) in cells.iter().enumerate() {
+        let row = index + 1;
+        let input = input.replace('&', "&amp;").replace('"', "&quot;");
+        write!(
+            rows,
+            r#"<row r="{row}"><c r="A{row}"><f>{input}</f></c></row>"#
+        )?;
+    }
+    let workbook = sheetrs_xlsx::read(common::single_sheet_package_with(&rows, None, "")?)?;
+    let sheet = workbook.sheet("S1").ok_or("no sheet")?;
+    let mut loaded = Vec::new();
+    for row in 0..u32::try_from(cells.len())? {
+        let cell = sheet.get(sheetrs_core::CellPos { row, col: 0 });
+        loaded.push(match cell.and_then(|cell| cell.formula) {
+            Some(sheetrs_core::FormulaRef::Text(text)) => text.to_owned(),
+            _ => String::new(),
+        });
+    }
+    let expected: Vec<&str> = cells.iter().map(|(_, loaded, _)| *loaded).collect();
+    assert_eq!(loaded, expected);
+    let mut written = Cursor::new(Vec::new());
+    sheetrs_xlsx::write(&workbook, &mut written)?;
+    let sheet = part(written.into_inner(), "xl/worksheets/sheet1.xml")?;
+    let saved: Vec<String> = sheet
+        .split("<f>")
+        .skip(1)
+        .filter_map(|rest| rest.split("</f>").next())
+        .map(unescape)
+        .collect();
+    let expected: Vec<&str> = cells.iter().map(|(_, _, saved)| *saved).collect();
+    assert_eq!(saved, expected);
     Ok(())
 }

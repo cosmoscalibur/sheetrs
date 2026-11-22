@@ -42,3 +42,30 @@ fn tolerance_cases_exist_in_tables() -> Result<(), Box<dyn std::error::Error>> {
     }
     Ok(())
 }
+
+#[test]
+fn tolerance_applies_to_root_call_only() {
+    // The function that is the formula, through parentheses, a sign and the `INDEX` that picks an item.
+    assert_eq!(tolerance::allowed("EXP(1)"), 1);
+    assert_eq!(tolerance::allowed("-EXP(1)"), 1);
+    assert_eq!(tolerance::allowed("(EXP(1))"), 1);
+    assert_eq!(tolerance::allowed("_xlfn.ACOTH(2)"), 1);
+    assert_eq!(tolerance::allowed("EXP(A1+B1*2)"), 1);
+    assert_eq!(tolerance::allowed("INDEX(GROWTH({2,4,6},{1,2,3}),1,3)"), 1);
+    assert_eq!(tolerance::allowed("(-0.001)^(1/3)"), 1);
+    // A longer expression, a call among the arguments and text that looks like a call do not.
+    assert_eq!(tolerance::allowed("A1+B1+EXP(1)"), 0);
+    assert_eq!(tolerance::allowed("EXP(1)+A1"), 0);
+    assert_eq!(tolerance::allowed("EXP(EXP(1))"), 0);
+    assert_eq!(tolerance::allowed("EXP(SUM(A1:B2))"), 0);
+    assert_eq!(tolerance::allowed("SUM(A1:B2)^2"), 0);
+    assert_eq!(tolerance::allowed("A1^B1^EXP(1)"), 0);
+    assert_eq!(tolerance::allowed(r#""a^b""#), 0);
+    assert_eq!(tolerance::allowed(r#"LEN("EXP(1)")"#), 0);
+    assert_eq!(tolerance::allowed(r#"EXP(1)&"x""#), 0);
+    assert_eq!(tolerance::allowed("IF(TRUE,EXP(1),0)"), 0);
+    assert_eq!(
+        tolerance::allowed("INDEX(GROWTH({2,4,6},{1,2,3}),EXP(1),3)"),
+        0
+    );
+}

@@ -1,6 +1,7 @@
-//! The settings of a document that change what its formulas give: how texts are compared, what a
-//! criterion matches, iteration and precision. They are layered: an explicit parameter wins over
-//! the settings the document carries, which win over the defaults of the system that read it.
+//! The settings of a document that the calculation reads: how texts are compared, what a criterion
+//! matches and the iteration of circular formulas. The precision as shown is kept but not applied
+//! (see `docs/specs/model/settings.md`). They are layered: an explicit parameter wins over the
+//! settings the document carries, which win over the defaults of the system that read it.
 
 use crate::Locale;
 
@@ -16,15 +17,128 @@ pub enum SearchMode {
     Literal,
 }
 
-/// The iteration of formulas that read themselves.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// The iteration of formulas that read themselves. Two iterations are equal when their minimum
+/// changes have the same bits, so an undefined minimum equals itself.
+#[derive(Debug, Clone, Copy)]
 pub struct Iteration {
     /// Whether a formula that reads itself is iterated instead of being `Err:522`.
     pub enabled: bool,
-    /// The most steps.
-    pub steps: u32,
+    /// The most steps. `LibreOffice` keeps it in sixteen bits, so a larger count wraps around
+    /// when it is read from a file or set (`steps_from_text`), and the calculation of a loop is
+    /// bounded by [`Iteration::MOST_STEPS`] rounds.
+    pub steps: u16,
     /// The change between two steps under which the iteration stops.
     pub minimum_change: f64,
+}
+
+impl PartialEq for Iteration {
+    fn eq(&self, other: &Self) -> bool {
+        self.enabled == other.enabled
+            && self.steps == other.steps
+            && self.minimum_change.to_bits() == other.minimum_change.to_bits()
+    }
+}
+
+impl Eq for Iteration {}
+
+impl Iteration {
+    /// The largest number of steps.
+    pub const MOST_STEPS: u16 = u16::MAX;
+
+    /// The steps that `LibreOffice` reads from the text of a file: leading spaces, an optional sign
+    /// and the digits that come first, which are 0 when there are none or when the number does not
+    /// fit in 32 bits with its sign; the number is then kept modulo 65 536.
+    #[must_use]
+    pub fn steps_from_text(text: &str) -> u16 {
+        let text = text.trim_start();
+        let (negative, rest) = match text.strip_prefix('-') {
+            Some(rest) => (true, rest),
+            None => (false, text.strip_prefix('+').unwrap_or(text)),
+        };
+        let mut magnitude: i64 = 0;
+        for digit in rest.chars().map_while(|character| character.to_digit(10)) {
+            magnitude = magnitude * 10 + i64::from(digit);
+            if magnitude > i64::from(i32::MAX) + 1 {
+                return 0;
+            }
+        }
+        let value = if negative { -magnitude } else { magnitude };
+        if i32::try_from(value).is_err() {
+            return 0;
+        }
+        u16::try_from(value.rem_euclid(65_536)).unwrap_or(0)
+    }
+
+    /// The minimum change that `LibreOffice` reads from the text of a file: leading spaces, an
+    /// optional sign and the longest number that comes first (digits, a point and an exponent),
+    /// `INF` and `NaN` without a sign for the infinite and the undefined, and 0 for anything else.
+    /// A number out of range is infinite or 0. A negative or undefined minimum is never reached, so
+    /// the loop runs every step.
+    #[must_use]
+    pub fn change_from_text(text: &str) -> f64 {
+        let text = text.trim_start();
+        if text.starts_with("NaN") {
+            return f64::NAN;
+        }
+        let (negative, rest) = match text.strip_prefix('-') {
+            Some(rest) => (true, rest),
+            None => (false, text.strip_prefix('+').unwrap_or(text)),
+        };
+        let magnitude = if rest.starts_with("INF") {
+            f64::INFINITY
+        } else {
+            Self::number_prefix(rest)
+        };
+        if negative { -magnitude } else { magnitude }
+    }
+
+    /// The minimum change as a file spells it, which [`Iteration::change_from_text`] reads back:
+    /// `INF`, `-INF` and `NaN` for what is not a finite number.
+    #[must_use]
+    pub fn change_to_text(change: f64) -> String {
+        if change.is_nan() {
+            "NaN".to_owned()
+        } else if change.is_infinite() {
+            if change > 0.0 { "INF" } else { "-INF" }.to_owned()
+        } else {
+            change.to_string()
+        }
+    }
+
+    fn number_prefix(text: &str) -> f64 {
+        let bytes = text.as_bytes();
+        let digits = |from: usize| {
+            bytes.get(from..).map_or(0, |tail| {
+                tail.iter().take_while(|byte| byte.is_ascii_digit()).count()
+            })
+        };
+        let whole = digits(0);
+        let mut end = whole;
+        let mut fraction = 0;
+        if bytes.get(end) == Some(&b'.') {
+            fraction = digits(end + 1);
+            end += 1 + fraction;
+        }
+        if whole + fraction == 0 {
+            return 0.0;
+        }
+        let mantissa = text.get(..end).unwrap_or_default();
+        let mut exponent = "";
+        if matches!(bytes.get(end), Some(b'e' | b'E')) {
+            let sign = usize::from(matches!(bytes.get(end + 1), Some(b'+' | b'-')));
+            let count = digits(end + 1 + sign);
+            if count > 0 {
+                exponent = text
+                    .get(end + 1..end + 1 + sign + count)
+                    .unwrap_or_default();
+            }
+        }
+        if exponent.is_empty() {
+            mantissa.parse().unwrap_or(0.0)
+        } else {
+            format!("{mantissa}e{exponent}").parse().unwrap_or(0.0)
+        }
+    }
 }
 
 /// The settings of a document that the calculation reads.
@@ -130,6 +244,9 @@ impl Settings {
         if let Some(value) = overrides.iteration_minimum_change {
             settings.iteration.minimum_change = value;
         }
+        if let Some(locale) = &overrides.locale {
+            settings.locale = Some(locale.clone());
+        }
         settings
     }
 }
@@ -151,7 +268,7 @@ pub struct Overrides {
     /// See [`Iteration::enabled`].
     pub iteration_enabled: Option<bool>,
     /// See [`Iteration::steps`].
-    pub iteration_steps: Option<u32>,
+    pub iteration_steps: Option<u16>,
     /// See [`Iteration::minimum_change`].
     pub iteration_minimum_change: Option<f64>,
 }

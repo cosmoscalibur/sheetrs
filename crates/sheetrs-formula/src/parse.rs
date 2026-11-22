@@ -231,7 +231,7 @@ impl Parser<'_> {
             '(' => self.group()?,
             '"' => Kind::Text(self.text()?),
             '{' => self.array()?,
-            '#' => self.error_constant()?,
+            '#' => self.bare_error()?,
             '[' if self.dialect == Dialect::OpenFormula => self.bracket_reference()?,
             '\'' => self.quoted_sheet_reference()?,
             digit if digit.is_ascii_digit() || digit == '.' => self.number_or_rows()?,
@@ -430,6 +430,19 @@ impl Parser<'_> {
                 }
                 _ => return Err(Error),
             }
+        }
+    }
+
+    /// An error written where an operand goes. In XLSX, `#REF!` in capitals is the error that a
+    /// deletion left in the formula, and any other spelling of it is a name that is not found: the
+    /// formula text keeps the two apart, as `LibreOffice` keeps their tokens apart in memory.
+    fn bare_error(&mut self) -> Result<Kind, Error> {
+        let capitals = self.chars[self.at..].starts_with(&['#', 'R', 'E', 'F', '!']);
+        match self.error_constant()? {
+            Kind::Error(text) if text == "#REF!" && capitals && self.dialect == Dialect::Ooxml => {
+                Ok(Kind::ReferenceError)
+            }
+            kind => Ok(kind),
         }
     }
 

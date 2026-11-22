@@ -7,7 +7,7 @@ use std::error::Error as StdError;
 use std::fs;
 
 use sheetrs_calc::{Clock, Options, recalculate};
-use sheetrs_core::{Cell, CellPos, Formula, Settings, Value, ValueRef, Workbook};
+use sheetrs_core::{Cell, CellPos, Formula, Iteration, Settings, Value, ValueRef, Workbook};
 
 const CASES: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -58,8 +58,9 @@ fn circular_formulas_iterate() -> Result<(), Box<dyn StdError>> {
     for line in fs::read_to_string(CASES)?.lines().filter(|l| !l.is_empty()) {
         let mut fields = line.split('\t');
         let name = fields.next().ok_or("name")?;
-        let steps: u32 = fields.next().ok_or("count")?.parse()?;
-        let change: f64 = fields.next().ok_or("epsilon")?.parse()?;
+        // The text of the file, read as the oracle reads it.
+        let steps = Iteration::steps_from_text(fields.next().ok_or("count")?);
+        let change = Iteration::change_from_text(fields.next().ok_or("epsilon")?);
         let formulas: Vec<&str> = fields.collect();
         let mut book = Workbook::new();
         let mut sheet = book.sheet_builder("S1");
@@ -116,5 +117,40 @@ fn circular_formulas_iterate() -> Result<(), Box<dyn StdError>> {
         }
     }
     assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+#[test]
+fn most_steps_with_no_change_end() -> Result<(), Box<dyn StdError>> {
+    // The largest count and a minimum change that no step reaches: the loop runs its bounded
+    // number of rounds and ends as `Err:523`.
+    let mut book = Workbook::new();
+    let mut sheet = book.sheet_builder("S1");
+    sheet.set(
+        CellPos { row: 0, col: 0 },
+        &Cell {
+            value: Value::Empty,
+            formula: Some(Formula::Text("A1+1".to_owned())),
+            stale: true,
+        },
+    )?;
+    sheet.finish();
+    let mut settings = Settings::default();
+    settings.iteration.enabled = true;
+    settings.iteration.steps = Iteration::MOST_STEPS;
+    settings.iteration.minimum_change = -1.0;
+    book.set_settings(settings);
+    let started = std::time::Instant::now();
+    recalculate(
+        &mut book,
+        Options {
+            now: Clock::Fixed(46_000.5),
+            all: true,
+        },
+    )?;
+    let view = book.sheets().next().ok_or("sheet")?;
+    let cell = view.get(CellPos { row: 0, col: 0 }).ok_or("cell")?;
+    assert_eq!(text_of(cell.value), "e:Err:523");
+    assert!(started.elapsed() < std::time::Duration::from_secs(20));
     Ok(())
 }

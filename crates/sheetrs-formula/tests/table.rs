@@ -33,7 +33,9 @@ fn formulas_written() -> Result<(), Box<dyn StdError>> {
         let [input, xlsx, ods, _value] = fields.as_slice() else {
             return Err(format!("not a row: {line:?}").into());
         };
-        let (written_xlsx, written_ods) = match parse(input, Dialect::Ooxml, context) {
+        // The text as the reader of XLSX keeps it: a `#REF!` that is a name not found is `#ref!`.
+        let loaded = sheetrs_formula::loaded_ooxml(input);
+        let (written_xlsx, written_ods) = match parse(&loaded, Dialect::Ooxml, context) {
             Ok(expression) => (
                 print(&expression, Dialect::Ooxml),
                 format!("of:={}", print(&expression, Dialect::OpenFormula)),

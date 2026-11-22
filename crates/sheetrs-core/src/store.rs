@@ -179,6 +179,15 @@ fn table_number(payload: u64) -> u32 {
 }
 
 impl Tables {
+    /// Whether `texts` more formula texts of `bytes` bytes in all fit the tables.
+    pub(crate) fn check_formula_room(&self, texts: usize, bytes: usize) -> Result<(), LimitError> {
+        formula_end(self.formulas.text.len(), bytes)?;
+        if texts > 0 {
+            formula_slot(self.formulas.ends.len().saturating_add(texts - 1))?;
+        }
+        Ok(())
+    }
+
     fn encode_value(&mut self, value: &ValueRef<'_>) -> Result<(u8, u64), LimitError> {
         Ok(match value {
             ValueRef::Empty => (EMPTY, 0),

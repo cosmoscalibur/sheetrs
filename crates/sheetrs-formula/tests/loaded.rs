@@ -110,8 +110,9 @@ fn arities_match_catalog() {
 /// The seeds of the random texts, and how many each gives.
 const SEEDS: [u32; 4] = [301, 302, 303, 304];
 const TEXTS_PER_SEED: usize = 2_500;
-/// How many processes of the oracle share the texts.
-const PROCESSES: usize = 8;
+/// How many processes of the oracle share the texts: the container of the project has two CPUs and
+/// 4 GiB, which two processes of `LibreOffice` use without swapping.
+const PROCESSES: usize = 2;
 /// How many of the random texts of the seeds of `random_texts_match_libreoffice` `keeps_cached_result`
 /// gets wrong: the open defect of `docs/specs/io/ods/formulas.md`, forms of text whose rule is not
 /// modelled. The number only goes down: a change that fixes a text lowers it, one that breaks a text
@@ -119,43 +120,20 @@ const PROCESSES: usize = 8;
 const OPEN_DEFECTS: usize = 18;
 
 const ORACLE_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../sheetrs-testkit/oracle");
-const IMAGE: &str = include_str!("../../../ci/image");
 
-/// Runs a script of the oracle with the files of `arguments`, in the container of the oracle, or
-/// here when the process is already in it.
+/// Runs a script of the oracle with the files of `arguments`. Like every oracle test it runs in the
+/// container of the project, where `scripts/run.sh` sets `SHEETRS_ORACLE_RUNNER`.
 fn run_script(script: &str, arguments: &[&Path]) {
-    let mut command = if std::env::var("SHEETRS_ORACLE_RUNNER").as_deref() == Ok("local") {
-        let mut command = Command::new("python3");
-        command.arg(format!("{ORACLE_DIR}/{script}"));
-        command
-    } else {
-        let identity = |option: &str| {
-            let output = Command::new("id").arg(option).output().expect("id runs");
-            String::from_utf8_lossy(&output.stdout).trim().to_owned()
-        };
-        let image =
-            std::env::var("SHEETRS_ORACLE_IMAGE").unwrap_or_else(|_| IMAGE.trim().to_owned());
-        let mut command = Command::new("docker");
-        command
-            .args(["run", "--rm", "--network", "none"])
-            .args(["--user", &format!("{}:{}", identity("-u"), identity("-g"))])
-            .args(["--env", "HOME=/tmp", "--env", "TMPDIR=/var/tmp"])
-            .args(["--volume", &format!("{ORACLE_DIR}:/oracle:ro")]);
-        let mut directories: Vec<&Path> = arguments
-            .iter()
-            .filter(|path| path.is_absolute())
-            .filter_map(|path| path.parent())
-            .collect();
-        directories.sort();
-        directories.dedup();
-        for directory in directories {
-            let directory = directory.display();
-            command.args(["--volume", &format!("{directory}:{directory}")]);
-        }
-        command.args([&image, "python3", &format!("/oracle/{script}")]);
-        command
-    };
-    let output = command.args(arguments).output().expect("the oracle starts");
+    assert_eq!(
+        std::env::var("SHEETRS_ORACLE_RUNNER").as_deref(),
+        Ok("local"),
+        "the oracle runs in the container of the project: start this with scripts/run.sh"
+    );
+    let output = Command::new("python3")
+        .arg(format!("{ORACLE_DIR}/{script}"))
+        .args(arguments)
+        .output()
+        .expect("the oracle starts");
     assert!(
         output.status.success(),
         "{script} failed: {}",

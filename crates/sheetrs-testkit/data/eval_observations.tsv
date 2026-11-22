@@ -340,3 +340,12 @@ A1:B3 B2	A1:B3 B2	of:=[.A1:.B3]![.B2]	n:5
 #REF! A1	#ref! A1	of:=#ref! [.A1]	e:509:Err:509
 A1 #REF!	A1 #ref!	of:=[.A1] #ref!	e:509:Err:509
 A1:#REF!	A1:#ref!	of:=[.A1]:#ref!	e:525:#NAME?
+S1!#REF!+1	#REF!+1	of:=[#REF!]+1	e:524:#REF!
+IF(S1!#REF!=0,"a","b")	IF(#REF!=0,"a","b")	of:=IF([#REF!]=0;"a";"b")	e:524:#REF!
+S1!#ref!	#REF!	of:=[#REF!]	e:524:#REF!
+'Hoja 2'!#REF!	#REF!	of:=[#REF!]	e:524:#REF!
+ISERROR(S1!#REF!)	ISERROR(#REF!)	of:=ISERROR([#REF!])	n:1
+#REF!&"x"	#ref!&"x"	of:=#ref!&"x"	e:525:#NAME?
+#ref!+1	#ref!+1	of:=#ref!+1	e:525:#NAME?
+#REF!	#ref!	of:=#ref!	e:525:#NAME?
+SUM(#REF!)	SUM(#ref!)	of:=SUM(#ref!)	e:525:#NAME?

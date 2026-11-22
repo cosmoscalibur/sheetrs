@@ -21,7 +21,7 @@ Compared with the oracle by a test of the bench:
 | A new row is hidden as the row it displaces is, and the displaced row keeps its own state; a new row at a filtered row is filtered, and one before a shown row below filtered rows is shown. | the `new_row_takes_displaced_visibility` oracle test of `sheetrs-ops` and, for filtered rows, `filtered_rows_leave_subtotal_aggregate` in `sheetrs-ops` (oracle) |
 | After the insertions, written as ODS or XLSX and opened by the oracle, the hidden rows and columns and the sizes that were set are those of the oracle, for a workbook built in memory, read from ODS or read from XLSX; a new column has the hidden state and the width of the column it displaces. | `hidden_lines_sizes_after_operations` in `sheetrs-ops` (oracle) |
 
-Fixed by tests of the model alone (the rule comes from a probe run by hand against the oracle, which is not part of the bench):
+Fixed by tests of the model alone, which the oracle bench does not compare (see the open defects):
 
 | Behaviour | Test |
 | --- | --- |
@@ -29,8 +29,8 @@ Fixed by tests of the model alone (the rule comes from a probe run by hand again
 | A merged cell that has the insertion point inside grows; inserting at its first line or before moves it, and after its last line leaves it. | `merge_grows_inside_moves_before` in `sheetrs-ops` |
 | The formulas of the sheet, and those of other sheets that mention it, are marked to be calculated again. | `insertion_recalculates_sheet_formulas` and `insertion_rewrites_other_sheets_names` in `sheetrs-ops` |
 | The shared formulas of the sheet that changes, and of any sheet where a formula changes, are written out cell by cell with the rewritten text. | `insertion_writes_out_shared_formulas` in `sheetrs-ops` |
-| An insertion of no lines is `Error::EmptyInsertion`, one from a line past the last or with no room for the lines is `Error::SpanBeyondSheet`, and one that pushes a cell with a value out of the sheet (data in the last row or column) is `Error::InsertionPushesCellsOut`; the oracle raises an exception in each of them. Inserting at the last line when it is empty works. An insertion inside an array formula is `Error::ArrayFormula`, and the arrays at or after the point move. Nothing changes when the insertion fails. | `oversized_insertion_refused` and `insertion_inside_array_refused` in `sheetrs-ops` |
-| The row attributes, cell styles and column styles that the insertion pushes past the last row or column are dropped and do not stop the insertion; the oracle does the same (measured by hand with a last row that has only a format, a height or a hidden state). | `attributes_off_sheet_dropped` in `sheetrs-ops` |
+| An insertion of no lines is `Error::EmptyInsertion`, one from a line past the last or with no room for the lines is `Error::SpanBeyondSheet`, and one that pushes a cell with a value out of the sheet (data in the last row or column) is `Error::InsertionPushesCellsOut`. Inserting at the last line when it is empty works. An insertion inside an array formula is `Error::ArrayFormula`, and the arrays at or after the point move. Nothing changes when the insertion fails. | `oversized_insertion_refused` and `insertion_inside_array_refused` in `sheetrs-ops` |
+| The row attributes, cell styles and column styles that the insertion pushes past the last row or column are dropped and do not stop the insertion | `attributes_off_sheet_dropped` in `sheetrs-ops` |
 | A sheet that is not there is `Error::NoSuchSheet`. | `insertion_missing_sheet_reported` in `sheetrs-ops` |
 
 ## Open defects

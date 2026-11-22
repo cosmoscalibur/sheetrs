@@ -36,7 +36,7 @@ impl Rng {
     }
 }
 
-const FORMULAS: [&str; 16] = [
+const FORMULAS: [&str; 22] = [
     "SUM(A1:A4)",
     "A2+B2",
     "S2!A1+1",
@@ -53,6 +53,12 @@ const FORMULAS: [&str; 16] = [
     "D1+D2",
     "SUM(S3!B2:B5)*2",
     "IF(A1>2,B1,C1)",
+    "IF(S2!A1>1,\"x\",\"y\")",
+    "IF(SUBTOTAL(103,A1:A8)>3,\"x\",\"y\")",
+    "IF(INDIRECT(\"A1\")>1,\"x\",\"y\")",
+    "IF(SUM(S2!B2:B5)>6,\"x\",\"y\")",
+    "S2!A1",
+    "IF(SUBTOTAL(103,S3!A1:A8)>3,\"x\",\"y\")",
 ];
 
 fn cell(value: Value, formula: Option<&str>, stale: bool) -> Cell {
@@ -81,7 +87,7 @@ fn workbook(seed: u64) -> Result<Workbook, Box<dyn std::error::Error>> {
                 if rng.below(3) == 0 {
                     continue;
                 }
-                let text = FORMULAS[rng.below(16) as usize];
+                let text = FORMULAS[rng.below(22) as usize];
                 let stale = rng.below(6) == 0;
                 sheet.set(
                     CellPos { row, col },
@@ -445,14 +451,24 @@ fn seeds(default: u64) -> u64 {
         .unwrap_or(default)
 }
 
+/// The first seed of a longer search, `SHEETRS_LAZY_FROM`, to run a failing seed again.
+fn first(default: u64) -> u64 {
+    std::env::var("SHEETRS_LAZY_FROM")
+        .ok()
+        .and_then(|text| text.parse().ok())
+        .unwrap_or(default)
+}
+
 #[test]
 fn short_plans_match_order() -> TestResult {
-    check(0..seeds(300), 4)
+    let from = first(0);
+    check(from..from + seeds(300), 4)
 }
 
 #[test]
 fn long_plans_match_order() -> TestResult {
-    check(1000..1000 + seeds(200), 12)
+    let from = first(1000);
+    check(from..from + seeds(200), 12)
 }
 
 #[test]
@@ -652,6 +668,52 @@ fn runs_equal_deletes_one_by_one() -> TestResult {
 }
 
 #[test]
+fn runs_any_order_overlap_empty_delete_union() -> TestResult {
+    let base = fresh()?;
+    let loose = [Operation::DeleteRowRuns {
+        sheet: "S2".to_owned(),
+        runs: vec![(5, 1), (2, 1), (9, 0), (1, 2), (2, 2)],
+    }];
+    let by_one = [rows("S2", 5, 1), rows("S2", 1, 3)];
+    let (mut left, mut right) = (base.clone(), base.clone());
+    execute_in(
+        &mut left,
+        &loose,
+        NOW,
+        &Clipboard::new(),
+        &mut Selection::new(),
+    )?;
+    execute_in(
+        &mut right,
+        &by_one,
+        NOW,
+        &Clipboard::new(),
+        &mut Selection::new(),
+    )?;
+    assert_eq!(left.fingerprint(), right.fingerprint());
+    Ok(())
+}
+
+#[test]
+fn runs_past_the_lines_change_nothing() -> TestResult {
+    let base = fresh()?;
+    let mut book = base.clone();
+    let result = execute_in(
+        &mut book,
+        &[Operation::DeleteRowRuns {
+            sheet: "S2".to_owned(),
+            runs: vec![(1, 1), (u32::MAX, 2)],
+        }],
+        NOW,
+        &Clipboard::new(),
+        &mut Selection::new(),
+    );
+    assert!(result.is_err());
+    assert_eq!(book.fingerprint(), base.fingerprint());
+    Ok(())
+}
+
+#[test]
 fn insertion_stops_fusion() -> TestResult {
     let base = fresh()?;
     let insert = Operation::AddRows {
@@ -767,6 +829,164 @@ fn find_keeps_order_with_deleted_sheet() -> TestResult {
     Ok(())
 }
 
+/// Three sheets: `S1` has in `A1` a formula whose text result depends on `condition`, and `S2`
+/// has the number 3 in `B2:B5`; calculated.
+fn text_result(condition: &str) -> Result<Workbook, Box<dyn std::error::Error>> {
+    let mut workbook = Workbook::new();
+    let mut first = workbook.sheet_builder("S1");
+    first.set(
+        CellPos { row: 0, col: 0 },
+        &cell(
+            Value::Number(0.0),
+            Some(&format!("IF({condition},\"x\",\"y\")")),
+            true,
+        ),
+    )?;
+    for row in 0..4 {
+        first.set(
+            CellPos { row, col: 1 },
+            &cell(Value::Number(1.0), None, false),
+        )?;
+    }
+    first.finish();
+    let mut second = workbook.sheet_builder("S2");
+    for row in 1..5 {
+        second.set(
+            CellPos { row, col: 1 },
+            &cell(Value::Number(3.0), None, false),
+        )?;
+    }
+    second.finish();
+    workbook.sheet_builder("S3").finish();
+    sheetrs_calc::recalculate(
+        &mut workbook,
+        sheetrs_calc::Options {
+            now: NOW,
+            all: true,
+        },
+    )?;
+    Ok(workbook)
+}
+
+fn find_in(sheet: &str) -> Operation {
+    Operation::Find {
+        target: Reference::Sheet(SheetRef {
+            sheet: sheet.to_owned(),
+        }),
+        search: search(Needle::Constant),
+        scope: None,
+    }
+}
+
+#[test]
+fn hiding_keeps_order_when_formulas_read_it() -> TestResult {
+    // Found by the random search. In this workbook some formulas depend on the hidden rows and
+    // the caches are not the calculated ones, so hiding and showing rows that were shown marks
+    // formulas stale, which showing alone would not.
+    let base = workbook(70484)?;
+    let hide = Operation::HideRows {
+        sheet: "S3".to_owned(),
+        runs: vec![(5, 2), (5, 1)],
+    };
+    let show = Operation::ShowRows {
+        sheet: "S3".to_owned(),
+        runs: vec![(6, 2), (4, 2)],
+    };
+    let operations = [hide, show];
+    assert_eq!(planned(&base, &operations)?, operations.to_vec());
+    assert!(agrees(&base, &operations));
+    // Past a deletion of another sheet the formulas that depend on hidden rows are found in a
+    // different workbook, so the order is kept too.
+    let operations = [
+        Operation::HideRows {
+            sheet: "S1".to_owned(),
+            runs: vec![(5, 2)],
+        },
+        rows("S3", 0, 2),
+        Operation::ShowRows {
+            sheet: "S1".to_owned(),
+            runs: vec![(5, 2), (8, 1)],
+        },
+    ];
+    assert_eq!(
+        planned(&workbook(18535)?, &operations)?,
+        operations.to_vec()
+    );
+    assert!(agrees(&workbook(18535)?, &operations));
+    Ok(())
+}
+
+#[test]
+fn find_keeps_order_past_read_sheet_delete() -> TestResult {
+    // The formula of `S1` adds up cells of `S2`: the search sees it after the first deletion
+    // only, which the second deletion would change if it went before the search.
+    let base = text_result("SUM(S2!B2:B5)>6")?;
+    let operations = [rows("S2", 1, 1), find_in("S1"), rows("S2", 1, 1)];
+    assert_eq!(planned(&base, &operations)?, operations.to_vec());
+    assert!(agrees(&base, &operations));
+    Ok(())
+}
+
+#[test]
+fn find_keeps_order_past_hiding_it_reads() -> TestResult {
+    let base = text_result("SUBTOTAL(103,B1:B4)>2")?;
+    let hide = |first| Operation::HideRows {
+        sheet: "S1".to_owned(),
+        runs: vec![(first, 1)],
+    };
+    let operations = [hide(0), find_in("S1"), hide(1)];
+    assert_eq!(planned(&base, &operations)?, operations.to_vec());
+    assert!(agrees(&base, &operations));
+    Ok(())
+}
+
+#[test]
+fn find_keeps_order_past_hiding_through_indirect() -> TestResult {
+    let base = text_result("SUM(INDIRECT(\"B1:B4\"))>3")?;
+    let hide = |first| Operation::HideRows {
+        sheet: "S1".to_owned(),
+        runs: vec![(first, 1)],
+    };
+    let operations = [hide(0), find_in("S1"), hide(1)];
+    assert_eq!(planned(&base, &operations)?, operations.to_vec());
+    Ok(())
+}
+
+#[test]
+fn find_passes_delete_nothing_reads() -> TestResult {
+    // No formula of `S1` reads `S2`, so searching `S1` does not see the deletions.
+    let base = text_result("SUM(B1:B4)>3")?;
+    let operations = [rows("S2", 1, 1), find_in("S1"), rows("S2", 1, 1)];
+    assert_eq!(
+        planned(&base, &operations)?,
+        vec![rows("S2", 1, 2), find_in("S1")]
+    );
+    assert!(agrees(&base, &operations));
+    Ok(())
+}
+
+#[test]
+fn find_passes_hiding_nothing_reads() -> TestResult {
+    let base = text_result("SUM(B1:B4)>3")?;
+    let hide = |first| Operation::HideRows {
+        sheet: "S1".to_owned(),
+        runs: vec![(first, 1)],
+    };
+    let operations = [hide(0), find_in("S1"), hide(1)];
+    assert_eq!(
+        planned(&base, &operations)?,
+        vec![
+            Operation::HideRows {
+                sheet: "S1".to_owned(),
+                runs: vec![(0, 2)],
+            },
+            find_in("S1")
+        ]
+    );
+    assert!(agrees(&base, &operations));
+    Ok(())
+}
+
 #[test]
 fn original_frame_numbers_first_book() -> TestResult {
     let base = fresh()?;
@@ -839,6 +1059,94 @@ fn original_frame_refuses_cell_find() -> TestResult {
         optimize(&base, &[find], Frame::Original, Caches::Verified),
         Err(sheetrs_ops::Error::FrameUnsupported(0))
     ));
+    Ok(())
+}
+
+#[test]
+fn original_frame_refuses_what_it_cannot_translate() -> TestResult {
+    let base = fresh()?;
+    let refused =
+        |operations: &[Operation]| optimize(&base, operations, Frame::Original, Caches::Verified);
+    let paste_special = Operation::PasteSpecial {
+        target: Reference::Rows(RowsRef {
+            sheet: "S1".to_owned(),
+            first: 1,
+            count: 1,
+        }),
+        what: sheetrs_ops::PasteWhat::ALL,
+        skip_empty: false,
+    };
+    assert!(matches!(
+        refused(&[paste_special]),
+        Err(sheetrs_ops::Error::FrameUnsupported(0))
+    ));
+    // The expression of a name holds coordinates, which are those of the original frame only
+    // until a line is deleted or inserted.
+    let name = Operation::AddName {
+        target: sheetrs_ops::NameRef {
+            name: "later".to_owned(),
+            sheet: None,
+        },
+        expression: "S1!$B$1:$B$3".to_owned(),
+    };
+    assert!(refused(&[name.clone(), rows("S1", 0, 1)]).is_ok());
+    assert!(matches!(
+        refused(&[rows("S1", 0, 1), name]),
+        Err(sheetrs_ops::Error::FrameUnsupported(1))
+    ));
+    Ok(())
+}
+
+#[test]
+fn original_frame_refuses_numbers_past_u32() -> TestResult {
+    let base = fresh()?;
+    let insert = Operation::AddRows {
+        sheet: "S1".to_owned(),
+        first: 0,
+        count: u32::MAX,
+    };
+    // Row 10 of the workbook that was read is, after the insertion, a row that no operation can
+    // name.
+    let operations = [insert, convert("S1", (10, 0), (10, 0))];
+    assert!(matches!(
+        optimize(&base, &operations, Frame::Original, Caches::Verified),
+        Err(sheetrs_ops::Error::FrameUnsupported(1))
+    ));
+    let hide = Operation::HideRows {
+        sheet: "S1".to_owned(),
+        runs: vec![(10, 1)],
+    };
+    let operations = [
+        Operation::AddRows {
+            sheet: "S1".to_owned(),
+            first: 0,
+            count: u32::MAX,
+        },
+        hide,
+    ];
+    assert!(matches!(
+        optimize(&base, &operations, Frame::Original, Caches::Verified),
+        Err(sheetrs_ops::Error::FrameUnsupported(1))
+    ));
+    Ok(())
+}
+
+#[test]
+fn calculations_kept_when_iterating() -> TestResult {
+    let mut base = fresh()?;
+    let mut settings = base.settings().clone();
+    settings.iteration.enabled = true;
+    base.set_settings(settings);
+    let calculate = Operation::Calculate { now: NOW };
+    let all = Operation::CalculateAll { now: NOW };
+    for operations in [
+        vec![calculate.clone(), calculate.clone(), rows("S1", 0, 1)],
+        vec![all.clone(), all.clone()],
+        vec![calculate.clone(), all],
+        vec![rows("S1", 0, 1), calculate],
+    ] {
+        assert_eq!(planned(&base, &operations)?, operations);
+    }
     Ok(())
 }
 

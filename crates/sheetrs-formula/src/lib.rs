@@ -71,6 +71,62 @@ pub fn translate(
     })
 }
 
+/// The text of a formula of XLSX as it is kept after it is loaded. `LibreOffice` reads a `#REF!` that
+/// no sheet name goes before as a name that is not found, and the text of a formula keeps that
+/// apart from the error that a deletion leaves, which is written `#REF!` in capitals (see
+/// [`parse`]): the first is kept as `#ref!`.
+#[must_use]
+pub fn loaded_ooxml(text: &str) -> std::borrow::Cow<'_, str> {
+    const ERROR: &[u8] = b"#REF!";
+    let bytes = text.as_bytes();
+    let (mut in_text, mut in_sheet) = (false, false);
+    let mut changed: Option<String> = None;
+    let mut copied = 0;
+    for (at, byte) in bytes.iter().enumerate() {
+        match byte {
+            b'"' if !in_sheet => in_text = !in_text,
+            b'\'' if !in_text => in_sheet = !in_sheet,
+            b'#' if !in_text && !in_sheet && bytes[at..].starts_with(ERROR) => {
+                let after_sheet = bytes[..at]
+                    .iter()
+                    .rev()
+                    .find(|byte| **byte != b' ')
+                    .is_some_and(|byte| *byte == b'!');
+                if !after_sheet {
+                    let out = changed.get_or_insert_with(|| String::with_capacity(text.len()));
+                    out.push_str(&text[copied..at]);
+                    out.push_str("#ref!");
+                    copied = at + ERROR.len();
+                }
+            }
+            _ => {}
+        }
+    }
+    match changed {
+        Some(mut out) => {
+            out.push_str(&text[copied..]);
+            std::borrow::Cow::Owned(out)
+        }
+        None => std::borrow::Cow::Borrowed(text),
+    }
+}
+
+/// The text of a formula of XLSX as it is saved. `LibreOffice` writes the error of a reference
+/// that a deletion left, which is read with the name of a sheet before it (`Sheet!#REF!`) or
+/// without it, as `#REF!` alone.
+#[must_use]
+pub fn saved_ooxml<'a>(text: &'a str, context: Context<'_>) -> std::borrow::Cow<'a, str> {
+    let qualified = text
+        .as_bytes()
+        .windows(6)
+        .any(|window| window.eq_ignore_ascii_case(b"!#ref!"));
+    if !qualified {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    translate(text, Dialect::Ooxml, Dialect::Ooxml, context)
+        .map_or(std::borrow::Cow::Borrowed(text), std::borrow::Cow::Owned)
+}
+
 /// The expression of a defined name, written in a grammar.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NameText {

@@ -38,6 +38,8 @@ fn names_written() -> Result<(), Box<dyn StdError>> {
     let context = Context { names: &names };
     let mut differences = Vec::new();
     for (input, xlsx, ods) in &rows {
+        let loaded = sheetrs_formula::loaded_ooxml(input);
+        let input = &*loaded;
         let to_xlsx = translate_name(input, Dialect::Ooxml, Dialect::Ooxml, context);
         if to_xlsx.text != *xlsx {
             differences.push(format!(

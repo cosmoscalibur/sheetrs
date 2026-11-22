@@ -3,7 +3,7 @@ use std::error::Error as StdError;
 use std::fmt::Write as _;
 use std::fs::{self, File};
 
-use sheetrs_core::{Cell, CellPos, Formula, Value, Visibility};
+use sheetrs_core::{Cell, CellPos, ErrorKind, Formula, Value, Visibility};
 use sheetrs_testkit::case::{Case, CellInput, CellValue, Format, Op, Read, SheetSpec};
 use sheetrs_testkit::compare::{self, Leniency};
 use sheetrs_testkit::crafted::{self, Package};
@@ -1732,6 +1732,100 @@ fn plain_number_cache_trusted() -> Result<(), Box<dyn StdError>> {
     Ok(())
 }
 
+/// The cells with the error of a reference and what `LibreOffice` reads of each: the error alone
+/// is the error of a reference only after a formula in its column that is a sheet of the workbook
+/// and the error, and while no other formula comes between; the run ends with the column.
+const REFERENCE_ERRORS: &[(&str, &str)] = &[
+    ("A1", "#REF!"),
+    ("A2", "S1!#ref!"),
+    ("A3", "#REF!"),
+    ("A4", "#REF!"),
+    ("A5", "#ref!"),
+    ("A6", "#REF!"),
+    ("A7", "S1!#ref!"),
+    ("A8", "SUM(#REF!)"),
+    ("A9", "#REF!"),
+    ("A10", "S1!#ref!"),
+    ("A11", "S1!#ref!+1"),
+    ("A12", "#REF!"),
+    ("A13", "S1!#ref!"),
+    ("A14", "1+1"),
+    ("A15", "#REF!"),
+    ("B1", "#REF!"),
+    ("B2", "S1!#ref!"),
+    ("B4", "#REF!"),
+    ("B5", "1+1"),
+    ("B6", "#REF!"),
+    ("C3", "S1!#ref!"),
+    ("D1", "#REF!"),
+];
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn reference_error_alone_follows_sheet_error() -> Result<(), Box<dyn StdError>> {
+    let mut by_row: BTreeMap<u32, String> = BTreeMap::new();
+    for (address, text) in REFERENCE_ERRORS {
+        let row: u32 = address[1..].parse()?;
+        write!(
+            by_row.entry(row).or_default(),
+            r#"<c r="{address}" t="e"><f>{}</f><v>#REF!</v></c>"#,
+            text.replace('&', "&amp;")
+        )?;
+    }
+    let mut rows = String::new();
+    for (row, cells) in &by_row {
+        write!(rows, r#"<row r="{row}">{cells}</row>"#)?;
+    }
+    let path = format!("{CRAFTED_DIR}/reference_errors.xlsx");
+    fs::write(
+        &path,
+        single_sheet_package_with(&rows, None, "")?.into_inner(),
+    )?;
+    let case = Case {
+        name: "reference_errors".to_owned(),
+        sheets: vec![spec("Dummy", &[])],
+        ops: vec![Op::Open {
+            path: path.clone(),
+            filter: None,
+        }],
+        reads: vec![Read {
+            sheet: "S1".to_owned(),
+            range: "A1:D15".to_owned(),
+        }],
+    };
+    let observed = oracle::run(&[case])?.into_observed()?;
+    let workbook = sheetrs_xlsx::read(File::open(path)?)?;
+    let sheet = workbook.sheet("S1").ok_or("no sheet")?;
+    for (address, text) in REFERENCE_ERRORS {
+        // A formula that holds no error only breaks the run.
+        if !text.contains('#') {
+            continue;
+        }
+        let row: usize = address[1..].parse()?;
+        let col = usize::from(address.as_bytes()[0] - b'A');
+        // The oracle gives 524 for the error of a reference and 525 for a name not found.
+        let CellValue::Error { code, .. } = &observed[0].reads[0].cells[row - 1][col] else {
+            return Err(format!("{address}: the oracle shows no error").into());
+        };
+        let held = sheet
+            .get(CellPos {
+                row: u32::try_from(row - 1)?,
+                col: u32::try_from(col)?,
+            })
+            .and_then(|cell| cell.formula);
+        let model = match held {
+            Some(sheetrs_core::FormulaRef::Text(held))
+                if held == "#REF!" || held.to_ascii_uppercase().contains("!#REF!") =>
+            {
+                524
+            }
+            _ => 525,
+        };
+        assert_eq!(model, *code, "{address} ({text}): the oracle says {code}");
+    }
+    Ok(())
+}
+
 /// What a workbook can say about calculating on load, which `LibreOffice` ignores.
 const CALCULATION_PROPERTIES: &[&str] = &[
     r#"<calcPr fullCalcOnLoad="1"/>"#,
@@ -2594,6 +2688,84 @@ fn stored_numbers_match() -> Result<(), Box<dyn StdError>> {
         .zip(theirs.iter().zip(&ours))
         .filter(|(_, (a, b))| a != b)
         .map(|(number, (a, b))| format!("{number:?}: oracle {a}, written {b}"))
+        .collect();
+    assert!(differences.is_empty(), "\n{}", differences.join("\n"));
+    assert_eq!(theirs.len(), ours.len());
+    Ok(())
+}
+
+/// The errors that a formula can leave are written as `LibreOffice` writes them: the codes that
+/// only it has are `#VALUE!`, `#NAME?` or `#N/A` in the file.
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn error_codes_written_as_libreoffice() -> Result<(), Box<dyn StdError>> {
+    let cases: &[(&str, ErrorKind)] = &[
+        ("=_xludf.f(1)", ErrorKind::Other("#ADDIN?".into())),
+        ("=SQRT(-1)", ErrorKind::Other("Err:502".into())),
+        ("=MIN(\"1\")", ErrorKind::Other("Err:504".into())),
+        ("=MIN()", ErrorKind::Other("Err:511".into())),
+        ("=T(#N/A)", ErrorKind::Other("Err:517".into())),
+        ("=IFNA(;1)", ErrorKind::Other("Err:518".into())),
+        ("=A7+1", ErrorKind::Other("Err:522".into())),
+        ("=IRR(B1:B3)", ErrorKind::Other("Err:523".into())),
+        (
+            "=INDEX(_xlfn._xlws.FILTER({3,\"c\";1,\"a\"},{0;0}),1,1)",
+            ErrorKind::Other("Err:533".into()),
+        ),
+        (
+            "=INDEX(_xlfn._xlws.FILTER({3,\"c\";1,\"a\"},{\"a\";1}),1,1)",
+            ErrorKind::Other("Err:536".into()),
+        ),
+        (
+            "=_xlfn.XLOOKUP(2,{1,#N/A},{3,4})",
+            ErrorKind::Other("Err:539".into()),
+        ),
+        ("=#SPILL!", ErrorKind::Other("#SPILL!".into())),
+    ];
+    let cells: BTreeMap<String, CellInput> = cases
+        .iter()
+        .enumerate()
+        .map(|(row, (text, _))| (format!("A{}", row + 1), formula(text)))
+        .collect();
+    let path = format!("{CRAFTED_DIR}/error_codes.xlsx");
+    let case = Case {
+        name: "error_codes".to_owned(),
+        sheets: vec![SheetSpec {
+            name: "S1".to_owned(),
+            cells,
+        }],
+        ops: vec![Op::SaveAs {
+            format: Format::Xlsx,
+            path: path.clone(),
+            filter_options: None,
+        }],
+        reads: vec![Read {
+            sheet: "S1".to_owned(),
+            range: "A1:A1".to_owned(),
+        }],
+    };
+    oracle::run(&[case])?.into_observed()?;
+    let theirs = stored_values(fs::read(&path)?)?;
+    let mut workbook = sheetrs_core::Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    for (row, (_, kind)) in cases.iter().enumerate() {
+        sheet.set(
+            CellPos {
+                row: u32::try_from(row)?,
+                col: 0,
+            },
+            &constant(Value::Error(kind.clone())),
+        )?;
+    }
+    sheet.finish();
+    let mut written = std::io::Cursor::new(Vec::new());
+    sheetrs_xlsx::write(&workbook, &mut written)?;
+    let ours = stored_values(written.into_inner())?;
+    let differences: Vec<String> = cases
+        .iter()
+        .zip(theirs.iter().zip(&ours))
+        .filter(|(_, (a, b))| a != b)
+        .map(|((text, _), (a, b))| format!("{text}: oracle {a}, written {b}"))
         .collect();
     assert!(differences.is_empty(), "\n{}", differences.join("\n"));
     assert_eq!(theirs.len(), ours.len());

@@ -85,10 +85,19 @@ fn operators_calculate_alike_ods() -> Result<(), Box<dyn StdError>> {
         .map(|(xlsx, _)| xlsx.input.as_str())
         .collect();
     // ODS keeps a number literal with 15 digits and a name that is a cell address is not the one
-    // the formula names after it is saved, and the oracle reads `#REF!` after `:` as the error.
+    // the formula names after it is saved, and the oracle reads a `#REF!` that no sheet goes
+    // before as the error in ODS and as a name that is not found in XLSX.
     assert_eq!(
         differences,
-        ["123456789.123456789-123456789", "N1+1", "A1:#REF!"]
+        [
+            "123456789.123456789-123456789",
+            "N1+1",
+            "A1:#REF!",
+            "#REF!&\"x\"",
+            "#ref!+1",
+            "#REF!",
+            "SUM(#REF!)"
+        ]
     );
     Ok(())
 }

@@ -1378,20 +1378,7 @@ fn pick_array(array: &Array, row: usize, column: usize, only_row: bool) -> Opera
 /// Whether `text` matches `pattern`, where `*` stands for any characters, `?` for one and `~`
 /// takes the next character as it is; letters do not mind their case.
 fn wildcard_matches(pattern: &str, text: &str) -> bool {
-    fn go(pattern: &[char], text: &[char]) -> bool {
-        match pattern.split_first() {
-            None => text.is_empty(),
-            Some(('*', rest)) => (0..=text.len()).any(|skip| go(rest, &text[skip..])),
-            Some(('?', rest)) => !text.is_empty() && go(rest, &text[1..]),
-            Some(('~', rest)) if !rest.is_empty() => {
-                text.first() == rest.first() && go(&rest[1..], &text[1..])
-            }
-            Some((letter, rest)) => text.first() == Some(letter) && go(rest, &text[1..]),
-        }
-    }
-    let lowered_pattern: Vec<char> = pattern.to_lowercase().chars().collect();
-    let lowered_text: Vec<char> = text.to_lowercase().chars().collect();
-    go(&lowered_pattern, &lowered_text)
+    crate::matcher::wildcard_whole(pattern, text)
 }
 
 /// A row or a column of cells that a lookup looks at one by one, so that it reads only the cells

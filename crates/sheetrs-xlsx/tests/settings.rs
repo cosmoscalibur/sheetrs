@@ -41,12 +41,21 @@ fn null_date(system: DateSystem) -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
+/// The minimum change as the oracle prints it: Rust spells an undefined number differently.
+fn change_text(value: f64) -> String {
+    if value.is_nan() {
+        "nan".to_owned()
+    } else {
+        format!("{value:?}")
+    }
+}
+
 /// The settings in the form of the observations: the properties of the document of the oracle.
 fn rendered(workbook: &Workbook, labels: bool) -> String {
     let settings = workbook.settings();
     let flag = |value: bool| if value { "true" } else { "false" };
     format!(
-        "{},{},{},{},{},{},{},{:?},{},{}",
+        "{},{},{},{},{},{},{},{},{},{}",
         flag(!settings.case_sensitive),
         flag(settings.whole_cell),
         flag(settings.search == SearchMode::Wildcards),
@@ -54,7 +63,7 @@ fn rendered(workbook: &Workbook, labels: bool) -> String {
         flag(settings.precision_as_shown),
         flag(settings.iteration.enabled),
         settings.iteration.steps,
-        settings.iteration.minimum_change,
+        change_text(settings.iteration.minimum_change),
         flag(labels),
         null_date(workbook.date_system()),
     )
@@ -134,5 +143,54 @@ fn settings_written() -> Result<(), Box<dyn StdError>> {
         let again = read(Cursor::new(bytes.into_inner()))?;
         assert_eq!(rendered(&again, false), expected, "{fragment}");
     }
+    Ok(())
+}
+
+/// The workbook part of `workbook` once written.
+fn written_part(workbook: &Workbook) -> Result<String, Box<dyn StdError>> {
+    let mut bytes = Cursor::new(Vec::new());
+    write(workbook, &mut bytes)?;
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes.into_inner()))?;
+    let mut text = String::new();
+    std::io::Read::read_to_string(&mut archive.by_name("xl/workbook.xml")?, &mut text)?;
+    Ok(text)
+}
+
+#[test]
+fn calc_with_end_tag_replaced_alone() -> Result<(), Box<dyn StdError>> {
+    let mut workbook = workbook_with(
+        r#"<calcPr iterate="1"></calcPr><extLst><ext uri="u"><x14:id xmlns:x14="y"/></ext></extLst>"#,
+    )?;
+    let mut settings = workbook.settings().clone();
+    settings.iteration.steps = 9;
+    workbook.set_settings(settings);
+    let part = written_part(&workbook)?;
+    assert_eq!(part.matches("<calcPr").count(), 1, "{part}");
+    assert!(part.contains(r#"iterateCount="9""#), "{part}");
+    assert!(
+        part.contains(r#"<extLst><ext uri="u"><x14:id xmlns:x14="y"/></ext></extLst>"#),
+        "{part}"
+    );
+    assert!(!part.contains("</calcPr>"), "{part}");
+    Ok(())
+}
+
+#[test]
+fn calc_attribute_with_markup_written_back() -> Result<(), Box<dyn StdError>> {
+    let mut workbook = workbook_with(r#"<calcPr foo="a&amp;b&quot;c&lt;"/>"#)?;
+    assert_eq!(
+        workbook.settings().opaque_value("calcPr@foo"),
+        Some("a&b\"c<")
+    );
+    let mut settings = workbook.settings().clone();
+    settings.iteration.steps = 9;
+    workbook.set_settings(settings);
+    let again = read(Cursor::new({
+        let mut bytes = Cursor::new(Vec::new());
+        write(&workbook, &mut bytes)?;
+        bytes.into_inner()
+    }))?;
+    assert_eq!(again.settings().opaque_value("calcPr@foo"), Some("a&b\"c<"));
+    assert_eq!(again.settings().iteration.steps, 9);
     Ok(())
 }

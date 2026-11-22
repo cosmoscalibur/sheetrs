@@ -16,6 +16,7 @@ mod lexical;
 mod names;
 mod parallel;
 mod parts;
+mod refquirk;
 mod vba;
 mod worksheet;
 mod write;
@@ -132,6 +133,7 @@ fn read_with_workers<R: Read + Seek>(source: R, workers: usize) -> Result<Workbo
         sheet_parts.insert(part);
         sheet.finish_loaded();
     }
+    refquirk::settle(&mut workbook)?;
     // `LibreOffice` calculates every formula of a workbook whose plain formulas cache zeros and
     // nothing else that it trusts.
     if context

@@ -39,12 +39,15 @@ random.seed(seed)
 for index in sorted(random.sample(range(len(users)), count)):
     print(f"usuario {index + 1}\t{users[index]}")
 PY
+    # The clock of sheetrs is fixed so that two runs write the same bytes, at the day of the run at
+    # noon, so that what depends on the day (`TODAY`, a year) is what UNO calculates.
+    now=$(inside python3 -c 'import datetime; print((datetime.date.today() - datetime.date(1899, 12, 30)).days + 0.5)')
     : >"$work/results.tsv"
     while IFS=$'\t' read -r -u 3 label path; do
       slug="${label// /_}"
       inside cp "$path" "$work/$slug.xlsx"
       for run in 1 2; do
-        inside env FIXED_NOW=46000.5 PLAN_JSON="$work/$slug.plan.json" "$bench" "$work/$slug.xlsx" "$work/$slug.sheetrs$run.xlsx" \
+        inside env FIXED_NOW="$now" PLAN_JSON="$work/$slug.plan.json" "$bench" "$work/$slug.xlsx" "$work/$slug.sheetrs$run.xlsx" \
           2>&1 | sed "s/^/$label\tsheetrs\t$run\t/" >>"$work/results.tsv" || echo "$label	sheetrs	$run	status	failed" >>"$work/results.tsv"
       done
       if [ -e "$work/$slug.plan.json" ]; then
@@ -58,18 +61,25 @@ PY
     done 3<"$work/books.tsv"
     ;;
   compare)
+    # Two comparisons of each book: what the written files hold (`cache`) and what the office shows
+    # after it loads them (`load`), which calculates again what it does not trust, so that two files
+    # with the same results can differ there.
     while IFS=$'\t' read -r -u 3 label path; do
       slug="${label// /_}"
       [ -s "$work/$slug.uno.xlsx" ] && [ -s "$work/$slug.sheetrs1.xlsx" ] || continue
       inside python3 "$oracle/dump_result.py" "$work/$slug.uno.xlsx" "$work/$slug.uno.tsv"
       inside python3 "$oracle/dump_result.py" "$work/$slug.sheetrs1.xlsx" "$work/$slug.sheetrs.tsv"
-      echo "== $label" >>"$work/compare.txt"
+      inside python3 "$oracle/dump_cache.py" "$work/$slug.uno.xlsx" "$work/$slug.uno.cache.tsv"
+      inside python3 "$oracle/dump_cache.py" "$work/$slug.sheetrs1.xlsx" "$work/$slug.sheetrs.cache.tsv"
+      echo "== $label (cache)" >>"$work/compare.txt"
+      inside python3 "$oracle/compare_results.py" "$work/$slug.uno.cache.tsv" "$work/$slug.sheetrs.cache.tsv" "$work/$slug.uno.tsv" >>"$work/compare.txt"
+      echo "== $label (load)" >>"$work/compare.txt"
       inside python3 "$oracle/compare_results.py" "$work/$slug.uno.tsv" "$work/$slug.sheetrs.tsv" >>"$work/compare.txt"
-      rm -f "$work/$slug.uno.tsv" "$work/$slug.sheetrs.tsv"
+      rm -f "$work/$slug".*.tsv
     done 3<"$work/books.tsv"
     ;;
   clean)
-    rm -f "$work"/*.xlsx "$work"/*.tsv.tmp
+    rm -f "$work"/*.xlsx "$work"/*.tsv.tmp "$work"/*.cache.tsv
     ;;
   *)
     echo "unknown mode $mode" >&2

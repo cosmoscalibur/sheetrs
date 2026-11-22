@@ -5373,9 +5373,10 @@ fn deleted_sheet_loses_part() -> TestResult {
         "the name of C follows C and the one of B goes"
     );
     assert_eq!(sheet_names(&read), ["A", "C", "D"]);
+    // `LibreOffice` reads the `#REF!` that the file holds alone as a name that is not found.
     assert_eq!(
         formula_text(&read, "A", 0, 0).as_deref(),
-        Some("#REF!+C!A1")
+        Some("#ref!+C!A1")
     );
     Ok(())
 }

@@ -111,21 +111,18 @@ fn widen(runs: &[(u32, u32)]) -> Vec<Run> {
         .collect()
 }
 
-fn narrow(runs: &[Run]) -> Vec<(u32, u32)> {
+/// `runs` as the lines an operation names; `None` when one does not fit the numbers of lines of
+/// a sheet.
+fn narrow(runs: &[Run]) -> Option<Vec<(u32, u32)>> {
     runs.iter()
-        .filter_map(|(first, count)| {
-            Some((u32::try_from(*first).ok()?, u32::try_from(*count).ok()?))
-        })
+        .map(|(first, count)| Some((u32::try_from(*first).ok()?, u32::try_from(*count).ok()?)))
         .collect()
 }
 
 /// The deletion of `runs`, as the simplest operation that does it.
 fn delete_op(sheet: &str, axis: Axis, runs: &[Run]) -> Option<Operation> {
     let sheet = sheet.to_owned();
-    let narrowed = narrow(runs);
-    if narrowed.len() != runs.len() {
-        return None;
-    }
+    let narrowed = narrow(runs)?;
     Some(match (axis, narrowed.as_slice()) {
         (Axis::Rows, [(first, count)]) => Operation::DeleteRows {
             sheet,
@@ -182,14 +179,14 @@ fn visibility(op: &Operation) -> Option<Hiding<'_>> {
     })
 }
 
-fn visibility_op(sheet: &str, axis: Axis, hide: bool, runs: &[Run]) -> Operation {
-    let (sheet, runs) = (sheet.to_owned(), narrow(runs));
-    match (axis, hide) {
+fn visibility_op(sheet: &str, axis: Axis, hide: bool, runs: &[Run]) -> Option<Operation> {
+    let (sheet, runs) = (sheet.to_owned(), narrow(runs)?);
+    Some(match (axis, hide) {
         (Axis::Rows, true) => Operation::HideRows { sheet, runs },
         (Axis::Rows, false) => Operation::ShowRows { sheet, runs },
         (Axis::Columns, true) => Operation::HideColumns { sheet, runs },
         (Axis::Columns, false) => Operation::ShowColumns { sheet, runs },
-    }
+    })
 }
 
 fn limit(axis: Axis) -> u64 {
@@ -274,6 +271,10 @@ struct Planner<'a> {
     caches: Caches,
     /// Whether the caches of the workbook are fresh, once known.
     fresh: Option<bool>,
+    /// What the formulas of each sheet depend on, found once, for the searches.
+    reads: HashMap<String, Cone>,
+    /// Whether some formula depends on which rows are hidden, once known.
+    hidden_readers: Option<bool>,
 }
 
 impl<'a> Planner<'a> {
@@ -281,6 +282,8 @@ impl<'a> Planner<'a> {
         Self {
             caches,
             fresh: None,
+            reads: HashMap::new(),
+            hidden_readers: None,
             workbook,
             dependencies: None,
             out: Vec::new(),
@@ -358,6 +361,116 @@ impl<'a> Planner<'a> {
         }
     }
 
+    /// Whether the workbook calculates circular formulas by iterating them.
+    fn iterates(&self) -> bool {
+        self.workbook.config().iteration.enabled
+    }
+
+    /// Whether two operations leave the same workbook and selection in either order: the classes
+    /// say so, and a search, which reads the results of the formulas, also needs that no formula
+    /// of the sheets it looks in depends on what the other operation changes.
+    fn commutes(&mut self, a: &Operation, b: &Operation) -> bool {
+        let (left, right) = (self.class(a), self.class(b));
+        if !commute(&left, &right) {
+            return false;
+        }
+        // Hiding or showing rows marks stale the formulas that depend on which rows are hidden,
+        // found in the workbook as it is at that place, so it keeps its place among the
+        // operations that change where the formulas read and among other hiding of rows
+        // whenever some formula depends on hidden rows.
+        let hides_rows = |class: &Class<'_>| matches!(class, Class::Hide(_, Axis::Rows));
+        let moves_reads =
+            |class: &Class<'_>| matches!(class, Class::Lines(..)) || hides_rows(class);
+        if ((hides_rows(&left) && moves_reads(&right))
+            || (hides_rows(&right) && moves_reads(&left)))
+            && self.hiding_matters()
+        {
+            return false;
+        }
+        match (&left, &right) {
+            (Class::Find(sheets), Class::Lines(over, _))
+            | (Class::Lines(over, _), Class::Find(sheets)) => {
+                !self.search_depends(sheets, Some(over))
+            }
+            (Class::Find(sheets), Class::Hide(_, Axis::Rows))
+            | (Class::Hide(_, Axis::Rows), Class::Find(sheets)) => {
+                !self.search_depends(sheets, None)
+            }
+            _ => true,
+        }
+    }
+
+    /// Whether the results of the formulas of `sheets`, which a search reads, may depend on the
+    /// lines of the sheet `over` or, with `None`, on which rows are hidden: some formula reads
+    /// them, directly or through others, or has a result that depends on the place of cells.
+    /// Anything the planner cannot show is a dependence.
+    fn search_depends(&mut self, sheets: &[&str], over: Option<&str>) -> bool {
+        if !self.unchanged_shape {
+            return true;
+        }
+        let over = match over {
+            Some(name) => match self.sheet_index(name) {
+                Some(index) => Some(index),
+                None => return true,
+            },
+            None => None,
+        };
+        sheets.iter().any(|sheet| {
+            let Some(cone) = self.sheet_reads(sheet) else {
+                return true;
+            };
+            cone.opaque
+                || match over {
+                    Some(index) => cone
+                        .areas
+                        .iter()
+                        .any(|area| area.sheets.0 <= index && index <= area.sheets.1),
+                    None => cone.reads_hidden,
+                }
+        })
+    }
+
+    /// Whether some formula of the workbook depends on which rows are hidden, or the planner
+    /// cannot tell because the plan has written formulas.
+    fn hiding_matters(&mut self) -> bool {
+        if !self.unchanged_shape {
+            return true;
+        }
+        let workbook = self.workbook;
+        *self.hidden_readers.get_or_insert_with(|| {
+            !sheetrs_calc::formulas_that_read_rows(workbook, true, true).is_empty()
+        })
+    }
+
+    /// What the formulas of the sheet depend on, in the workbook as it was read.
+    fn sheet_reads(&mut self, sheet: &str) -> Option<&Cone> {
+        if !self.reads.contains_key(sheet) {
+            let index = self.sheet_index(sheet)?;
+            let workbook = self.workbook;
+            let dependencies = self
+                .dependencies
+                .get_or_insert_with(|| Dependencies::of(workbook));
+            let found = dependencies.cone(
+                workbook,
+                index,
+                CellPos { row: 0, col: 0 },
+                CellPos {
+                    row: MAX_ROWS - 1,
+                    col: MAX_COLS - 1,
+                },
+            );
+            self.reads.insert(
+                sheet.to_owned(),
+                Cone {
+                    areas: found.areas,
+                    opaque: found.opaque,
+                    reads_hidden: found.reads_hidden,
+                },
+            );
+        }
+        self.reads.get(sheet)
+    }
+
     /// Whether the operation leaves the formulas of the workbook reading what they read, or less:
     /// what it does not do is write a formula, a name or a sheet.
     fn keeps_reads(op: &Operation) -> bool {
@@ -394,7 +507,7 @@ impl<'a> Planner<'a> {
 
     /// What the operation `a` and a later `b` become when they are fused; `None` when they are
     /// not.
-    fn fuse(&self, a: &Operation, b: &Operation) -> Option<Vec<Operation>> {
+    fn fuse(&mut self, a: &Operation, b: &Operation) -> Option<Vec<Operation>> {
         if let (Some(first), Some(second)) = (deleted(a), deleted(b))
             && first.0 == second.0
             && first.1 == second.1
@@ -407,6 +520,10 @@ impl<'a> Planner<'a> {
             && first.sheet == second.sheet
             && first.axis == second.axis
             && self.known(first.sheet)
+            // Hiding and then showing, or the other way, may change the hidden rows in between
+            // and back, which marks stale the formulas that depend on them; the fused operations
+            // may change nothing and mark none.
+            && (first.hide == second.hide || first.axis == Axis::Columns || !self.hiding_matters())
         {
             return Self::fuse_visibility(&first, &second);
         }
@@ -445,11 +562,16 @@ impl<'a> Planner<'a> {
                 all.extend(right.iter().cloned());
                 Some(vec![Operation::Select { references: all }])
             }
+            // A second calculation leaves what the first one does only where passes do not
+            // change each other's start: with iteration on, the values of a loop that one pass
+            // leaves are where the next one starts from.
             (
                 Operation::Calculate { .. },
                 Operation::Calculate { .. } | Operation::CalculateAll { .. },
             )
-            | (Operation::CalculateAll { .. }, Operation::CalculateAll { .. }) => {
+            | (Operation::CalculateAll { .. }, Operation::CalculateAll { .. })
+                if !self.iterates() =>
+            {
                 Some(vec![b.clone()])
             }
             _ => None,
@@ -495,7 +617,7 @@ impl<'a> Planner<'a> {
         let after: Vec<Run> = after.into_iter().filter(|(_, count)| *count > 0).collect();
         if first.hide == second.hide {
             let all = merged(before.into_iter().chain(after).collect());
-            return Some(vec![visibility_op(sheet, axis, first.hide, &all)]);
+            return Some(vec![visibility_op(sheet, axis, first.hide, &all)?]);
         }
         // The first leaves some lines as the second does not, so they keep the state of the
         // first; the second sets its own.
@@ -503,13 +625,13 @@ impl<'a> Planner<'a> {
         let mut result = Vec::new();
         if second.hide {
             if !kept.is_empty() {
-                result.push(visibility_op(sheet, axis, false, &kept));
+                result.push(visibility_op(sheet, axis, false, &kept)?);
             }
-            result.push(visibility_op(sheet, axis, true, &after));
+            result.push(visibility_op(sheet, axis, true, &after)?);
         } else {
-            result.push(visibility_op(sheet, axis, false, &after));
+            result.push(visibility_op(sheet, axis, false, &after)?);
             if !kept.is_empty() {
-                result.push(visibility_op(sheet, axis, true, &kept));
+                result.push(visibility_op(sheet, axis, true, &kept)?);
             }
         }
         Some(result)
@@ -520,9 +642,9 @@ impl<'a> Planner<'a> {
     fn place(&mut self, item: Item) {
         let mut at = self.out.len();
         while at > 0 {
-            let before = &self.out[at - 1];
-            if let Some(fused) = self.fuse(&before.op, &item.op) {
-                let mut sources = before.sources.clone();
+            let earlier = self.out[at - 1].op.clone();
+            if let Some(fused) = self.fuse(&earlier, &item.op) {
+                let mut sources = self.out[at - 1].sources.clone();
                 sources.extend(item.sources.iter().copied());
                 let items = fused.into_iter().map(|op| Item {
                     op,
@@ -531,7 +653,7 @@ impl<'a> Planner<'a> {
                 self.out.splice(at - 1..at, items);
                 return;
             }
-            if commute(&self.class(&before.op), &self.class(&item.op)) {
+            if self.commutes(&earlier, &item.op) {
                 at -= 1;
             } else {
                 break;
@@ -563,22 +685,34 @@ impl<'a> Planner<'a> {
         }
     }
 
-    /// Whether the results the formulas cache are the ones that calculating them gives.
+    /// Whether the results the formulas cache are the ones that calculating them gives: no
+    /// formula is stale, and neither the incremental calculation nor the complete one of a copy of
+    /// the workbook changes a cell. The copy duplicates the workbook in memory, because
+    /// [`sheetrs_calc::recalculate`] writes the results into the workbook it is given and the
+    /// model has no way to share its tables between two workbooks; `Caches::Trusted` is for a
+    /// workbook too large to hold twice.
     fn caches_are_fresh(&mut self) -> bool {
         if self.caches == Caches::Trusted {
             return true;
         }
         let workbook = self.workbook;
         *self.fresh.get_or_insert_with(|| {
+            // A stale formula is calculated by the first pass, so the copy would not match.
+            if workbook
+                .sheets()
+                .any(|sheet| sheet.cells_by_column().any(|(_, cell)| cell.stale))
+            {
+                return false;
+            }
             let now = Clock::Fixed(45_000.0);
             let mut copy = workbook.clone();
             let calculated = |copy: &mut Workbook, all| {
                 sheetrs_calc::recalculate(copy, sheetrs_calc::Options { now, all }).is_ok()
             };
-            let before = workbook.fingerprint();
-            calculated(&mut copy, false) && copy.fingerprint() == before && {
-                calculated(&mut copy, true) && copy.fingerprint() == before
-            }
+            calculated(&mut copy, false)
+                && same_cells(workbook, &copy)
+                && calculated(&mut copy, true)
+                && same_cells(workbook, &copy)
         })
     }
 
@@ -829,6 +963,35 @@ impl<'a> Planner<'a> {
     }
 }
 
+/// Whether two workbooks hold the same value, formula and staleness in every cell, number by
+/// number to the bit.
+fn same_cells(left: &Workbook, right: &Workbook) -> bool {
+    use sheetrs_core::ValueRef;
+    let value = |a: ValueRef<'_>, b: ValueRef<'_>| match (a, b) {
+        (ValueRef::Number(x), ValueRef::Number(y)) => x.to_bits() == y.to_bits(),
+        (a, b) => a == b,
+    };
+    left.sheets().count() == right.sheets().count()
+        && left.sheets().zip(right.sheets()).all(|(a, b)| {
+            let (mut cells_a, mut cells_b) = (a.cells_by_column(), b.cells_by_column());
+            loop {
+                match (cells_a.next(), cells_b.next()) {
+                    (None, None) => break true,
+                    (Some((pos_a, x)), Some((pos_b, y))) => {
+                        if pos_a != pos_b
+                            || x.stale != y.stale
+                            || x.formula != y.formula
+                            || !value(x.value, y.value)
+                        {
+                            break false;
+                        }
+                    }
+                    _ => break false,
+                }
+            }
+        })
+}
+
 /// The runs of `left` that `right` does not cover.
 fn subtract(left: &[Run], right: &[Run]) -> Vec<Run> {
     let mut rest: Vec<Run> = Vec::new();
@@ -884,6 +1047,15 @@ fn join_rectangles(
 /// The operations in the sequential frame that `operations` stand for in the original frame.
 struct Normalizer {
     maps: HashMap<(String, Axis), AxisMap>,
+    /// Whether an operation before has deleted or inserted lines, so that a coordinate written
+    /// in the original frame is no longer the one of the workbook at this place.
+    renumbered: bool,
+}
+
+/// A number of a line or of lines as the number of an operation; a run that does not fit is an
+/// operation that cannot be written.
+fn fit(value: u64, index: usize) -> Result<u32, Error> {
+    u32::try_from(value).map_err(|_| Error::FrameUnsupported(index))
 }
 
 impl Normalizer {
@@ -923,63 +1095,69 @@ impl Normalizer {
             .collect()
     }
 
-    fn reference(&mut self, reference: &Reference) -> Vec<Reference> {
-        let cut = |value: u64| u32::try_from(value).unwrap_or(u32::MAX);
-        match reference {
+    fn reference(&mut self, index: usize, reference: &Reference) -> Result<Vec<Reference>, Error> {
+        let lines = |found: &mut Self, sheet: &str, axis: Axis, first: u32, count: u32| {
+            found
+                .currents(sheet, axis, &[(u64::from(first), u64::from(count))])
+                .into_iter()
+                .map(|(first, count)| Ok((fit(first, index)?, fit(count, index)?)))
+                .collect::<Result<Vec<(u32, u32)>, Error>>()
+        };
+        Ok(match reference {
             Reference::Sheet(_) | Reference::Name(_) => vec![reference.clone()],
-            Reference::Rows(found) => self
-                .currents(
-                    &found.sheet,
-                    Axis::Rows,
-                    &[(u64::from(found.first), u64::from(found.count))],
-                )
-                .into_iter()
-                .map(|(first, count)| {
-                    Reference::Rows(RowsRef {
-                        sheet: found.sheet.clone(),
-                        first: cut(first),
-                        count: cut(count),
+            Reference::Rows(found) => {
+                lines(self, &found.sheet, Axis::Rows, found.first, found.count)?
+                    .into_iter()
+                    .map(|(first, count)| {
+                        Reference::Rows(RowsRef {
+                            sheet: found.sheet.clone(),
+                            first,
+                            count,
+                        })
                     })
-                })
-                .collect(),
-            Reference::Columns(found) => self
-                .currents(
-                    &found.sheet,
-                    Axis::Columns,
-                    &[(u64::from(found.first), u64::from(found.count))],
-                )
-                .into_iter()
-                .map(|(first, count)| {
-                    Reference::Columns(ColumnsRef {
-                        sheet: found.sheet.clone(),
-                        first: cut(first),
-                        count: cut(count),
+                    .collect()
+            }
+            Reference::Columns(found) => {
+                lines(self, &found.sheet, Axis::Columns, found.first, found.count)?
+                    .into_iter()
+                    .map(|(first, count)| {
+                        Reference::Columns(ColumnsRef {
+                            sheet: found.sheet.clone(),
+                            first,
+                            count,
+                        })
                     })
-                })
-                .collect(),
+                    .collect()
+            }
             Reference::Cells(found) => self
                 .rectangles(&found.sheet, found.first, found.last)
                 .into_iter()
                 .map(|((row, rows), (column, columns))| {
-                    Reference::Cells(CellsRef {
+                    Ok(Reference::Cells(CellsRef {
                         sheet: found.sheet.clone(),
                         first: CellPos {
-                            row: cut(row),
-                            col: cut(column),
+                            row: fit(row, index)?,
+                            col: fit(column, index)?,
                         },
                         last: CellPos {
-                            row: cut(row + rows - 1),
-                            col: cut(column + columns - 1),
+                            row: fit(row + rows - 1, index)?,
+                            col: fit(column + columns - 1, index)?,
                         },
-                    })
+                    }))
                 })
-                .collect(),
-        }
+                .collect::<Result<Vec<Reference>, Error>>()?,
+        })
     }
 
-    fn lines(&mut self, sheet: &str, axis: Axis, runs: &[(u32, u32)]) -> Vec<(u32, u32)> {
+    fn lines(
+        &mut self,
+        index: usize,
+        sheet: &str,
+        axis: Axis,
+        runs: &[(u32, u32)],
+    ) -> Result<Vec<(u32, u32)>, Error> {
         let current = self.currents(sheet, axis, &widen(runs));
-        narrow(&current)
+        narrow(&current).ok_or(Error::FrameUnsupported(index))
     }
 
     fn translate(&mut self, index: usize, op: &Operation) -> Result<Vec<Operation>, Error> {
@@ -995,7 +1173,7 @@ impl Normalizer {
             | Operation::HideColumns { .. }
             | Operation::ShowColumns { .. } => self.translate_lines(index, op),
             Operation::ToValues { .. } | Operation::Clear { .. } | Operation::Select { .. } => {
-                Ok(self.translate_cells(op))
+                self.translate_cells(index, op)
             }
             Operation::Find { .. }
             | Operation::FindReplace { .. }
@@ -1021,6 +1199,9 @@ impl Normalizer {
                 self.maps.retain(|(found, _), _| found != sheet);
                 Ok(vec![op.clone()])
             }
+            // The expression of a name holds coordinates, which are the ones of the workbook as it
+            // is at that place only while no line has been deleted or inserted.
+            Operation::AddName { .. } if self.renumbered => Err(Error::FrameUnsupported(index)),
             Operation::DuplicateSheet { .. } => Err(Error::FrameUnsupported(index)),
             other => Ok(vec![other.clone()]),
         }
@@ -1033,11 +1214,13 @@ impl Normalizer {
             for run in current.iter().rev() {
                 self.map(sheet, axis).delete(*run);
             }
-            return Ok(if current.is_empty() {
-                Vec::new()
-            } else {
-                delete_op(sheet, axis, &current).into_iter().collect()
-            });
+            if current.is_empty() {
+                return Ok(Vec::new());
+            }
+            self.renumbered = true;
+            return Ok(vec![
+                delete_op(sheet, axis, &current).ok_or(Error::FrameUnsupported(index))?,
+            ]);
         }
         if let Some((sheet, axis)) = inserted(op) {
             let (Operation::AddRows { first, count, .. }
@@ -1048,7 +1231,8 @@ impl Normalizer {
             let map = self.map(sheet, axis);
             let at = map.insertion_point(u64::from(*first));
             map.insert(at, u64::from(*count));
-            let at = u32::try_from(at).map_err(|_| Error::FrameUnsupported(index))?;
+            let at = fit(at, index)?;
+            self.renumbered = true;
             return Ok(vec![match axis {
                 Axis::Rows => Operation::AddRows {
                     sheet: sheet.to_owned(),
@@ -1065,51 +1249,53 @@ impl Normalizer {
         let Some(hiding) = visibility(op) else {
             return Err(Error::FrameUnsupported(index));
         };
-        let current = self.lines(hiding.sheet, hiding.axis, hiding.runs);
+        let current = self.lines(index, hiding.sheet, hiding.axis, hiding.runs)?;
         Ok(if current.is_empty() {
             Vec::new()
         } else {
-            vec![visibility_op(
-                hiding.sheet,
-                hiding.axis,
-                hiding.hide,
-                &widen(&current),
-            )]
+            vec![
+                visibility_op(hiding.sheet, hiding.axis, hiding.hide, &widen(&current))
+                    .ok_or(Error::FrameUnsupported(index))?,
+            ]
         })
     }
 
     /// Conversions to values, `Clear` and `Select`, which name cells.
-    fn translate_cells(&mut self, op: &Operation) -> Vec<Operation> {
-        match op {
+    fn translate_cells(&mut self, index: usize, op: &Operation) -> Result<Vec<Operation>, Error> {
+        Ok(match op {
             Operation::ToValues { sheet, first, last } => self
                 .rectangles(sheet, *first, *last)
                 .into_iter()
-                .map(|((row, rows), (column, columns))| Operation::ToValues {
-                    sheet: sheet.clone(),
-                    first: CellPos {
-                        row: u32::try_from(row).unwrap_or(0),
-                        col: u32::try_from(column).unwrap_or(0),
-                    },
-                    last: CellPos {
-                        row: u32::try_from(row + rows - 1).unwrap_or(0),
-                        col: u32::try_from(column + columns - 1).unwrap_or(0),
-                    },
+                .map(|((row, rows), (column, columns))| {
+                    Ok(Operation::ToValues {
+                        sheet: sheet.clone(),
+                        first: CellPos {
+                            row: fit(row, index)?,
+                            col: fit(column, index)?,
+                        },
+                        last: CellPos {
+                            row: fit(row + rows - 1, index)?,
+                            col: fit(column + columns - 1, index)?,
+                        },
+                    })
                 })
-                .collect(),
+                .collect::<Result<Vec<Operation>, Error>>()?,
             Operation::Clear { target } => self
-                .reference(target)
+                .reference(index, target)?
                 .into_iter()
                 .map(|target| Operation::Clear { target })
                 .collect(),
             Operation::Select { references } => {
-                let references: Vec<Reference> = references
-                    .iter()
-                    .flat_map(|reference| self.reference(reference))
-                    .collect();
-                vec![Operation::Select { references }]
+                let mut translated = Vec::new();
+                for reference in references {
+                    translated.extend(self.reference(index, reference)?);
+                }
+                vec![Operation::Select {
+                    references: translated,
+                }]
             }
             other => vec![other.clone()],
-        }
+        })
     }
 
     /// Searches and the clipboard, which can only name a sheet or a defined name as target.
@@ -1126,13 +1312,17 @@ impl Normalizer {
         if !matches!(target, Reference::Sheet(_) | Reference::Name(_)) {
             return Err(Error::FrameUnsupported(index));
         }
-        let mut scoped = |scope: &Option<Vec<Reference>>| {
-            scope.as_ref().map(|references| {
-                references
-                    .iter()
-                    .flat_map(|reference| self.reference(reference))
-                    .collect::<Vec<Reference>>()
-            })
+        let mut scoped = |scope: &Option<Vec<Reference>>| -> Result<Option<Vec<Reference>>, Error> {
+            scope
+                .as_ref()
+                .map(|references| {
+                    let mut translated = Vec::new();
+                    for reference in references {
+                        translated.extend(self.reference(index, reference)?);
+                    }
+                    Ok(translated)
+                })
+                .transpose()
         };
         Ok(vec![match op {
             Operation::Find {
@@ -1142,7 +1332,7 @@ impl Normalizer {
             } => Operation::Find {
                 target: target.clone(),
                 search: search.clone(),
-                scope: scoped(scope),
+                scope: scoped(scope)?,
             },
             Operation::FindReplace {
                 target,
@@ -1154,7 +1344,7 @@ impl Normalizer {
                 target: target.clone(),
                 search: search.clone(),
                 replacement: replacement.clone(),
-                scope: scoped(scope),
+                scope: scoped(scope)?,
                 mode: *mode,
             },
             other => other.clone(),
@@ -1184,6 +1374,7 @@ pub fn optimize(
         Frame::Original => {
             let mut normalizer = Normalizer {
                 maps: HashMap::new(),
+                renumbered: false,
             };
             for (index, operation) in operations.iter().enumerate() {
                 for translated in normalizer.translate(index, operation)? {
@@ -1201,11 +1392,12 @@ pub fn optimize(
     }
     planner.lift_conversions();
     // The run ends with a calculation of the formulas that are due, so one that closes the plan
-    // adds nothing.
-    while planner
-        .out
-        .last()
-        .is_some_and(|item| matches!(item.op, Operation::Calculate { .. }))
+    // adds nothing, unless iteration makes each pass the start of the next.
+    while !planner.iterates()
+        && planner
+            .out
+            .last()
+            .is_some_and(|item| matches!(item.op, Operation::Calculate { .. }))
     {
         planner.out.pop();
     }

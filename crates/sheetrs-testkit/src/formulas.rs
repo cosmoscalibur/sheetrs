@@ -786,7 +786,10 @@ pub fn fixture(
                 } else {
                     Value::Text("not calculated".into())
                 },
-                formula: Some(sheetrs_core::Formula::Text((*input).to_owned())),
+                // The text as the reader of XLSX keeps it.
+                formula: Some(sheetrs_core::Formula::Text(
+                    sheetrs_formula::loaded_ooxml(input).into_owned(),
+                )),
                 stale: !calculated,
             },
         )?;

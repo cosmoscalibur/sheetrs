@@ -9,6 +9,7 @@ use sheetrs_formula::{
 };
 
 use crate::Error;
+use crate::axis::merged;
 use crate::frame;
 use crate::texts::{Reader, body, dialect, keep_reference_errors, text_of};
 
@@ -154,22 +155,51 @@ fn collect(
     Ok(collected)
 }
 
+/// `runs` as the disjoint runs, in order, that delete the same lines: a run of no line goes, and
+/// runs that overlap or touch are joined.
+///
+/// # Errors
+///
+/// [`Error::SpanBeyondSheet`] when a run ends past the lines a sheet can number.
+pub(crate) fn normalized(runs: &[(u32, u32)]) -> Result<Vec<(u32, u32)>, Error> {
+    let mut wide = Vec::with_capacity(runs.len());
+    for (first, count) in runs.iter().filter(|(_, count)| *count != 0) {
+        first.checked_add(*count).ok_or(Error::SpanBeyondSheet)?;
+        wide.push((u64::from(*first), u64::from(*count)));
+    }
+    merged(wide)
+        .into_iter()
+        .map(|(first, count)| {
+            Ok((
+                u32::try_from(first).map_err(|_| Error::SpanBeyondSheet)?,
+                u32::try_from(count).map_err(|_| Error::SpanBeyondSheet)?,
+            ))
+        })
+        .collect()
+}
+
 /// Deletes the runs of rows or columns, each as its first line and how many follow, in the lines
 /// of the sheet as they are before the deletion, as deleting them one by one from the last to
 /// the first does, with the formulas and names of the workbook written again once. The runs are
-/// in order and do not touch. Nothing changes when the deletion cannot be done.
+/// taken as [`normalized`] says, so they may come in any order, overlap or be empty. Nothing
+/// changes when the deletion cannot be done: everything that can fail is checked before the first
+/// write. Returns the runs that were deleted.
 pub(crate) fn delete_runs(
     workbook: &mut Workbook,
     sheet: &str,
     axis: Axis,
     runs: &[(u32, u32)],
-) -> Result<(), Error> {
+) -> Result<Vec<(u32, u32)>, Error> {
     let target = workbook
         .sheets()
         .position(|view| view.name() == sheet)
         .ok_or_else(|| Error::NoSuchSheet(sheet.to_owned()))?;
-    for (first, count) in runs {
+    let runs = normalized(runs)?;
+    for (first, count) in &runs {
         workbook.check_deletion(target, axis.line(), *first, *count)?;
+    }
+    if runs.is_empty() {
+        return Ok(runs);
     }
     let edits: Vec<Edit> = runs
         .iter()
@@ -180,7 +210,7 @@ pub(crate) fn delete_runs(
     for (first, count) in runs.iter().rev() {
         workbook.delete_lines(target, axis.line(), *first, *count)?;
     }
-    Ok(())
+    Ok(runs)
 }
 
 /// Inserts `count` empty rows or columns before `first` in the sheet called `sheet`, and
@@ -272,6 +302,14 @@ fn change_span(workbook: &mut Workbook, target: usize, edits: &[Edit]) -> Result
         &name_refs,
         &moved_names,
     )?;
+    // The writes that follow cannot fail once the tables are known to hold the new texts: a sheet
+    // that is there, a cell that is a formula and the groups that were all written out.
+    let bytes = collected
+        .rewrites
+        .iter()
+        .map(|change| change.text.len())
+        .sum();
+    workbook.check_formula_room(collected.rewrites.len(), bytes)?;
     for change in collected.rewrites {
         workbook.set_formula_text(change.sheet, change.pos, &change.text, change.stale)?;
     }

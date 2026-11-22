@@ -1,0 +1,4 @@
+base	
+literal	Wildcards=false;RegularExpressions=false
+literal_part	Wildcards=false;RegularExpressions=false;MatchWholeCell=false
+wild_part	MatchWholeCell=false

@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Compares two dumps of `dump_result.py` and prints only counts.
 
-`compare_results.py <reference.tsv> <other.tsv>` prints, per sheet position and in total, the
+`compare_results.py <reference.tsv> <other.tsv> [<marks.tsv>]` prints, per sheet position and in total, the
 number of sheets, formulas, non-empty cells and hidden rows of each side, and the cells that
 differ by class: only in the reference, only in the other, kind, formula or constant, numbers
-(grouped by relative distance) and texts. It never prints the content of a cell.
+(grouped by relative distance) and texts. A cell that is volatile or depends on one (`fv` in the
+dump, or in `marks.tsv` when it is given, which is a dump of `dump_result.py` of the reference) is counted
+apart as `volatile`, since the office calculated it again when it loaded each file and the two files were
+calculated at different moments. It never prints the content of a cell.
 """
 
 import ast
@@ -54,6 +57,7 @@ def bucket(a, b):
 def main():
     ref_sheets, ref = load(sys.argv[1])
     oth_sheets, oth = load(sys.argv[2])
+    marks = load(sys.argv[3])[1] if len(sys.argv) > 3 else {}
     print(f"sheets\treference={len(ref_sheets)}\tother={len(oth_sheets)}")
     ref_f = sum(s[0] for s in ref_sheets.values())
     oth_f = sum(s[0] for s in oth_sheets.values())
@@ -87,8 +91,11 @@ def main():
             continue
         okind, oformula, ovalue = other
         name = None
-        if formula != oformula:
-            name = f"formula_flag:{formula}>{oformula}"
+        volatile = "v" in formula + oformula + marks.get(key, ("", "", ""))[1]
+        if volatile and formula[0] == oformula[0] and (kind, value) != (okind, ovalue):
+            name = "volatile"
+        elif formula[0] != oformula[0]:
+            name = f"formula_flag:{formula[0]}>{oformula[0]}"
         elif kind != okind:
             name = f"kind:{kind}>{okind}"
         elif kind == "n":

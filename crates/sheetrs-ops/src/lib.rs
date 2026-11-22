@@ -693,8 +693,8 @@ fn delete_runs(
     axis: lines::Axis,
     runs: &[(u32, u32)],
 ) -> Result<(), Error> {
-    lines::delete_runs(workbook, sheet, axis, runs)?;
-    for (first, count) in runs.iter().rev() {
+    let deleted = lines::delete_runs(workbook, sheet, axis, runs)?;
+    for (first, count) in deleted.iter().rev() {
         selection.after_deletion(sheet, axis == lines::Axis::Rows, *first, *count);
     }
     Ok(())
