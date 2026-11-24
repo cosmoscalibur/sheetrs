@@ -1,4 +1,4 @@
-//! The compiler: manifest, detection, pruning, the compiled form and the run, with no oracle.
+//! The compiler: manifest, detection, pruning, the compiled form and the run.
 
 mod common;
 
@@ -95,7 +95,6 @@ fn detect_formulas_outputs_constants_inputs() -> TestResult {
             .iter()
             .any(|i| i.contains("C1") || i.contains("D5") || i.starts_with("Notes"))
     );
-    assert_eq!(manifest.sheets, ["Data", "Calc", "Notes"]);
     Ok(())
 }
 
@@ -111,21 +110,36 @@ fn manifest_json_roundtrip() -> TestResult {
 
 #[test]
 fn manifest_rejects_unknown() {
+    // The fields of version 1 are refused by the version, before the fields.
     assert!(matches!(
-        Manifest::from_json(br#"{"version": 2}"#),
-        Err(Error::ManifestVersion(2))
+        Manifest::from_json(br#"{"version": 1, "prune": true}"#),
+        Err(Error::ManifestVersion(1))
     ));
     assert!(matches!(
-        Manifest::from_json(br#"{"version": 1, "extra": 1}"#),
-        Err(Error::Manifest(_))
+        Manifest::from_json(br#"{"version": 3}"#),
+        Err(Error::ManifestVersion(3))
     ));
+    for extra in [
+        r#"{"version": 2, "extra": 1}"#,
+        r#"{"version": 2, "prune": false}"#,
+        r#"{"version": 2, "sheets": ["S"]}"#,
+        r#"{"version": 2, "inputs": [{"ref": "S!A1", "type": "number"}]}"#,
+    ] {
+        assert!(
+            matches!(
+                Manifest::from_json(extra.as_bytes()),
+                Err(Error::Manifest(_))
+            ),
+            "{extra}"
+        );
+    }
     assert!(matches!(
-        Manifest::from_json(br#"{"version": 1, "inputs": [{"ref": "A1"}]}"#),
+        Manifest::from_json(br#"{"version": 2, "inputs": [{"ref": "A1"}]}"#),
         Err(Error::Reference(_))
     ));
     assert!(matches!(
         Manifest::from_json(
-            br#"{"version": 1, "inputs": [{"name": "x", "ref": "S!A1"}, {"name": "x", "ref": "S!A2"}]}"#
+            br#"{"version": 2, "inputs": [{"name": "x", "ref": "S!A1"}, {"name": "x", "ref": "S!A2"}]}"#
         ),
         Err(Error::Duplicate(_))
     ));
@@ -242,12 +256,11 @@ fn run_matches_direct_calculation() -> TestResult {
 fn declared_outputs_prune_unread() -> TestResult {
     let mut original = model()?;
     let manifest = Manifest::from_json(
-        br#"{"version": 1, "inputs": [{"name": "rate", "ref": "Data!B1", "type": "number"},
-                                      {"name": "values", "ref": "Data!A1:A3", "type": "number"}],
+        br#"{"version": 2, "inputs": [{"name": "rate", "ref": "Data!B1"},
+                                      {"name": "values", "ref": "Data!A1:A3"}],
              "outputs": [{"name": "scaled", "ref": "Calc!A2"}]}"#,
     )?;
     let compiled = compile(&mut original, Some(&manifest), None)?;
-    assert!(compiled.report.pruned);
     assert!(compiled.report.counts.kept < compiled.report.counts.cells);
     let kept = sheetrs_compile::workbook_of(&compiled.payload)?;
     let has = |sheet: &str, cell: &str| {
@@ -257,10 +270,10 @@ fn declared_outputs_prune_unread() -> TestResult {
     };
     // The output, what it reads and the declared inputs stay.
     assert!(has("Calc", "A2") && has("Calc", "A1") && has("Data", "A3") && has("Data", "B1"));
-    // The presentation, the other formulas and the sheets nothing reads go; the sheets stay.
+    // The presentation, the other formulas and the sheet nothing reads go.
     assert!(!has("Data", "C1") && !has("Data", "D5") && !has("Calc", "B3") && !has("Calc", "D1"));
-    assert!(!has("Notes", "A1"));
-    assert_eq!(kept.sheets().count(), 3);
+    assert!(kept.sheet("Notes").is_none());
+    assert_eq!(kept.sheets().count(), 2);
 
     let mut program = Program::load(&compiled.payload)?;
     let mut inputs = Values::default();
@@ -280,9 +293,195 @@ fn declared_outputs_prune_unread() -> TestResult {
 }
 
 #[test]
+fn detected_prunes_presentation() -> TestResult {
+    let compiled = compile(&mut model()?, None, None)?;
+    assert!(compiled.report.counts.kept < compiled.report.counts.cells);
+    let kept = sheetrs_compile::workbook_of(&compiled.payload)?;
+    let has = |sheet: &str, cell: &str| {
+        kept.sheet(sheet)
+            .and_then(|view| view.get(at(cell).expect("cell")))
+            .is_some()
+    };
+    assert!(has("Data", "A1") && has("Data", "B1") && has("Calc", "B2") && has("Calc", "B3"));
+    assert!(!has("Data", "C1") && !has("Data", "D5"));
+    assert!(kept.sheet("Notes").is_none());
+    Ok(())
+}
+
+/// Sheets `In`, `Mid` and `Out`: `Out` reads `In`, and nothing reads `Mid`.
+fn three(formula_c: &str) -> Result<Workbook, Box<dyn std::error::Error>> {
+    workbook(
+        &[
+            ("In", vec![("A1", num(10.0))]),
+            ("Mid", vec![("A1", num(99.0))]),
+            ("Out", vec![("A1", formula(formula_c))]),
+        ],
+        &[],
+        &[],
+    )
+}
+
+#[test]
+fn middle_sheet_dropped() -> TestResult {
+    let compiled = compile(&mut three("In!A1*2")?, None, None)?;
+    let kept = sheetrs_compile::workbook_of(&compiled.payload)?;
+    let names: Vec<_> = kept.sheets().map(|view| view.name().to_owned()).collect();
+    assert_eq!(names, ["In", "Out"]);
+    let mut program = Program::load(&compiled.payload)?;
+    let inputs = Values(vec![("In!A1".to_owned(), Data::Cell(number(4.0)))]);
+    assert_eq!(
+        scalar(&program.run(&inputs, &clock())?, "Out!A1"),
+        Some(number(8.0))
+    );
+    Ok(())
+}
+
+#[test]
+fn name_of_dropped_sheet_goes() -> TestResult {
+    let mut book = three("In!A1*Local")?;
+    for (sheet, scope) in [("Out", 2), ("Mid", 1)] {
+        book.define_name(sheetrs_core::NamedExpression {
+            name: "Local".to_owned(),
+            scope: Some(scope),
+            expression: if sheet == "Out" {
+                "In!$A$1"
+            } else {
+                "Mid!$A$1"
+            }
+            .to_owned(),
+            hidden: false,
+        });
+    }
+    let compiled = compile(&mut book, None, None)?;
+    let kept = sheetrs_compile::workbook_of(&compiled.payload)?;
+    // The name of `Out` follows its sheet to the second place; the one of `Mid` goes with it.
+    assert_eq!(kept.names().len(), 1);
+    assert_eq!(kept.names()[0].scope, Some(1));
+    let mut program = Program::load(&compiled.payload)?;
+    let inputs = Values(vec![("In!A1".to_owned(), Data::Cell(number(3.0)))]);
+    assert_eq!(
+        scalar(&program.run(&inputs, &clock())?, "Out!A1"),
+        Some(number(9.0))
+    );
+    Ok(())
+}
+
+#[test]
+fn span_keeps_sheets() -> TestResult {
+    let mut book = workbook(
+        &[
+            ("S1", vec![("A1", num(1.0))]),
+            ("S2", vec![("A1", num(2.0))]),
+            ("S3", vec![("A1", num(3.0))]),
+            ("Res", vec![("A1", formula("SUM(S1:S3!A1)"))]),
+        ],
+        &[],
+        &[],
+    )?;
+    let manifest = Manifest::from_json(br#"{"version": 2, "outputs": [{"ref": "Res!A1"}]}"#)?;
+    let compiled = compile(&mut book, Some(&manifest), None)?;
+    let kept = sheetrs_compile::workbook_of(&compiled.payload)?;
+    assert_eq!(kept.sheets().count(), 4);
+    let mut program = Program::load(&compiled.payload)?;
+    assert_eq!(
+        scalar(&program.run(&Values::default(), &clock())?, "Res!A1"),
+        Some(number(6.0))
+    );
+    Ok(())
+}
+
+#[test]
+fn sheets_count_keeps_all() -> TestResult {
+    let mut book = workbook(
+        &[
+            ("S1", vec![("A1", formula("_xlfn.SHEETS()"))]),
+            ("S2", vec![("A1", num(2.0))]),
+            ("S3", vec![("A1", num(3.0))]),
+        ],
+        &[],
+        &[],
+    )?;
+    let compiled = compile(&mut book, None, None)?;
+    let kept = sheetrs_compile::workbook_of(&compiled.payload)?;
+    assert_eq!(kept.sheets().count(), 3);
+    let mut program = Program::load(&compiled.payload)?;
+    assert_eq!(
+        scalar(&program.run(&Values::default(), &clock())?, "S1!A1"),
+        Some(number(3.0))
+    );
+    // `SHEETS` with a reference counts the sheets of the reference, which stay.
+    let mut book = workbook(
+        &[
+            ("S1", vec![("A1", formula("_xlfn.SHEETS(S2!A1)"))]),
+            ("S2", vec![("A1", num(2.0))]),
+            ("S3", vec![("A1", num(3.0))]),
+        ],
+        &[],
+        &[],
+    )?;
+    let compiled = compile(&mut book, None, None)?;
+    let mut program = Program::load(&compiled.payload)?;
+    assert_eq!(
+        scalar(&program.run(&Values::default(), &clock())?, "S1!A1"),
+        Some(number(1.0))
+    );
+    Ok(())
+}
+
+#[test]
+fn formula_probe_keeps_all() -> TestResult {
+    let mut book = workbook(
+        &[
+            (
+                "S",
+                vec![
+                    ("A1", formula("_xlfn.ISFORMULA(B1)")),
+                    ("B1", formula("C1+1")),
+                    ("C1", num(5.0)),
+                ],
+            ),
+            ("T", vec![("A1", num(1.0))]),
+        ],
+        &[],
+        &[],
+    )?;
+    let manifest = Manifest::from_json(br#"{"version": 2, "outputs": [{"ref": "S!A1"}]}"#)?;
+    let compiled = compile(&mut book, Some(&manifest), None)?;
+    assert_eq!(compiled.report.counts.kept, compiled.report.counts.cells);
+    assert!(
+        compiled
+            .report
+            .warnings
+            .iter()
+            .any(|w| w.contains("ISFORMULA"))
+    );
+    Ok(())
+}
+
+#[test]
+fn sheet_position_kept() -> TestResult {
+    let mut book = three("In!A1+_xlfn.SHEET(Out!A2)")?;
+    let compiled = compile(&mut book, None, None)?;
+    let kept = sheetrs_compile::workbook_of(&compiled.payload)?;
+    // `Mid` stays, emptied of what nothing reads, so that `Out` is still the third sheet.
+    assert_eq!(kept.sheets().count(), 3);
+    assert!(
+        kept.sheet("Mid")
+            .and_then(|view| view.get(at("A1").expect("cell")))
+            .is_none()
+    );
+    let mut program = Program::load(&compiled.payload)?;
+    assert_eq!(
+        scalar(&program.run(&Values::default(), &clock())?, "Out!A1"),
+        Some(number(13.0))
+    );
+    Ok(())
+}
+
+#[test]
 fn array_formula_whole() -> TestResult {
     let manifest =
-        Manifest::from_json(br#"{"version": 1, "outputs": [{"ref": "Calc!D2"}], "inputs": []}"#)?;
+        Manifest::from_json(br#"{"version": 2, "outputs": [{"ref": "Calc!D2"}], "inputs": []}"#)?;
     let compiled = compile(&mut model()?, Some(&manifest), None)?;
     let kept = sheetrs_compile::workbook_of(&compiled.payload)?;
     let view = kept.sheet("Calc").expect("sheet");
@@ -314,9 +513,9 @@ fn indirect_stops_pruning() -> TestResult {
         &[],
         &[],
     )?;
-    let manifest = Manifest::from_json(br#"{"version": 1, "outputs": [{"ref": "S!B1"}]}"#)?;
+    let manifest = Manifest::from_json(br#"{"version": 2, "outputs": [{"ref": "S!B1"}]}"#)?;
     let compiled = compile(&mut book, Some(&manifest), None)?;
-    assert!(!compiled.report.pruned);
+    assert_eq!(compiled.report.counts.kept, compiled.report.counts.cells);
     assert!(
         compiled
             .report
@@ -344,20 +543,13 @@ fn bad_inputs_refused() -> TestResult {
     ));
     assert!(matches!(
         program.run(
-            &give("Data!B1", Data::Cell(Scalar::Text("x".to_owned()))),
-            &clock()
-        ),
-        Err(Error::InputValue { .. })
-    ));
-    assert!(matches!(
-        program.run(
             &give("Data!A1:A3", Data::Table(vec![vec![number(1.0)]])),
             &clock()
         ),
         Err(Error::InputValue { .. })
     ));
     // The input is a cell with a formula.
-    let manifest = Manifest::from_json(br#"{"version": 1, "inputs": [{"ref": "Calc!A1"}]}"#)?;
+    let manifest = Manifest::from_json(br#"{"version": 2, "inputs": [{"ref": "Calc!A1"}]}"#)?;
     assert!(matches!(
         compile(&mut model()?, Some(&manifest), None),
         Err(Error::InputIsFormula(_))
@@ -702,5 +894,64 @@ fn iteration_compiled_run_is_the_runtime_flow() -> TestResult {
             "{scenario}"
         );
     }
+    Ok(())
+}
+
+fn with_macros(mut book: Workbook) -> Workbook {
+    book.add_macro_module(sheetrs_core::MacroModule {
+        kind: sheetrs_core::MacroKind::Vba,
+        library: "VBAProject".to_owned(),
+        name: "Module1".to_owned(),
+    });
+    book
+}
+
+#[test]
+fn macro_warning_follows_the_formulas_that_stay() -> TestResult {
+    // A call to a macro in a cell that the outputs read: the warning is given when it is
+    // compiled and when the artifact is loaded, and the modules travel with the form.
+    let manifest = Manifest::from_json(
+        br#"{"version":2,"inputs":[{"ref":"In!A1"}],"outputs":[{"ref":"Out!A1"}]}"#,
+    )?;
+    let used = compile(
+        &mut with_macros(three("MYMACRO(In!A1)")?),
+        Some(&manifest),
+        None,
+    )?;
+    assert_eq!(
+        used.report.security_warning,
+        Some(sheetrs_core::MACRO_WARNING)
+    );
+    assert_eq!(
+        sheetrs_compile::workbook_of(&used.payload)?
+            .macro_modules()
+            .len(),
+        1
+    );
+    let program = sheetrs_compile::load(&used.payload.to_bytes()?)?;
+    assert_eq!(
+        program.security_warning(),
+        Some(sheetrs_core::MACRO_WARNING)
+    );
+
+    // The macro is called by a cell that the pruning removes: no cell that stays uses it.
+    let mut book = with_macros(workbook(
+        &[
+            ("In", vec![("A1", num(10.0))]),
+            ("Mid", vec![("A1", formula("MYMACRO(1)"))]),
+            ("Out", vec![("A1", formula("In!A1*2"))]),
+        ],
+        &[],
+        &[],
+    )?);
+    let pruned = compile(&mut book, Some(&manifest), None)?;
+    assert_eq!(pruned.report.security_warning, None);
+    let program = sheetrs_compile::load(&pruned.payload.to_bytes()?)?;
+    assert_eq!(program.security_warning(), None);
+    assert_eq!(program.manifest().outputs.len(), 1);
+
+    // Without macro code a call to a name that does not exist is not a macro.
+    let plain = compile(&mut three("MYMACRO(In!A1)")?, Some(&manifest), None)?;
+    assert_eq!(plain.report.security_warning, None);
     Ok(())
 }

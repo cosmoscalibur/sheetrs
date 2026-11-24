@@ -554,6 +554,7 @@ dependencies = [
 name = "sheetrs-calc"
 version = "0.5.0"
 dependencies = [
+ "proptest",
  "sheetrs-core",
  "sheetrs-formula",
  "sheetrs-ods",
@@ -572,6 +573,7 @@ dependencies = [
  "sheetrs-ods",
  "sheetrs-testkit",
  "sheetrs-xlsx",
+ "zip",
 ]
 
 [[package]]
@@ -585,10 +587,11 @@ dependencies = [
  "sheetrs-core",
  "sheetrs-csv",
  "sheetrs-formula",
+ "sheetrs-io",
  "sheetrs-ods",
- "sheetrs-testkit",
  "sheetrs-xlsx",
  "thiserror",
+ "zip",
 ]
 
 [[package]]
@@ -625,6 +628,7 @@ dependencies = [
 name = "sheetrs-io"
 version = "0.5.0"
 dependencies = [
+ "serde_json",
  "sheetrs-core",
 ]
 
@@ -671,6 +675,7 @@ version = "0.5.0"
 dependencies = [
  "dhat",
  "quick-xml",
+ "serde_json",
  "sheetrs-core",
  "sheetrs-formula",
  "sheetrs-io",

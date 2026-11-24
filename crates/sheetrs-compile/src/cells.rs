@@ -13,6 +13,8 @@ struct SheetCells {
     columns: BTreeMap<u32, Vec<(u32, u32)>>,
     /// Rows and columns of the wide rectangles.
     wide: Vec<((u32, u32), (u32, u32))>,
+    /// Whether the sheet stays even with no cell in it.
+    pinned: bool,
 }
 
 /// The union of rectangles of cells, by sheet.
@@ -43,6 +45,24 @@ impl CellSet {
                 }
             }
         }
+    }
+
+    /// Makes the sheets from the first to `last` stay, whether a cell of them is in the set or not.
+    pub fn pin_through(&mut self, last: usize) {
+        if self.sheets.len() <= last {
+            self.sheets.resize_with(last + 1, SheetCells::default);
+        }
+        for sheet in &mut self.sheets[..=last] {
+            sheet.pinned = true;
+        }
+    }
+
+    /// Whether the sheet has a rectangle in the set or is pinned.
+    #[must_use]
+    pub fn uses(&self, sheet: usize) -> bool {
+        self.sheets.get(sheet).is_some_and(|cells| {
+            cells.pinned || !cells.columns.is_empty() || !cells.wide.is_empty()
+        })
     }
 
     /// Merges the intervals added so far, so that a query is a search.

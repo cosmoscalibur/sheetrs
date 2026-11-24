@@ -9,8 +9,8 @@ use std::hash::{Hash, Hasher};
 
 use sheetrs_core::{
     CellPos, DateSystem, ErrorKind, FormulaGrammar, FormulaRef, Iteration, LineAttrs,
-    LineVisibility, Locale, NamedExpression, SearchMode, Settings, Value, ValueRef, Visibility,
-    Workbook,
+    LineVisibility, Locale, MacroKind, MacroModule, NamedExpression, SearchMode, Settings, Value,
+    ValueRef, Visibility, Workbook,
 };
 use sheetrs_formula::{Context, Dialect, numbers, parse, print, shift};
 
@@ -18,7 +18,7 @@ use crate::Error;
 use crate::cells::CellSet;
 
 /// The version of the compiled form that this build writes and reads.
-pub const VERSION: u8 = 1;
+pub const VERSION: u8 = 2;
 
 const NONE: u8 = 0;
 const FLOAT: u8 = 1;
@@ -133,7 +133,7 @@ impl Formulas<'_> {
     }
 }
 
-fn dialect_of(workbook: &Workbook) -> Dialect {
+pub(crate) fn dialect_of(workbook: &Workbook) -> Dialect {
     match workbook.formula_grammar() {
         FormulaGrammar::OpenFormula => Dialect::OpenFormula,
         FormulaGrammar::Ooxml | FormulaGrammar::Native => Dialect::Ooxml,
@@ -379,8 +379,23 @@ fn put_settings(out: &mut Vec<u8>, workbook: &Workbook) {
     );
 }
 
+/// Which sheets of a workbook of `count` sheets the compiled form keeps: those that have a
+/// rectangle in `keep`, all of them when it is `None`, and the first one when none has, so that
+/// the compiled workbook is never empty.
+pub(crate) fn sheets_kept(count: usize, keep: Option<&CellSet>) -> Vec<bool> {
+    let mut kept: Vec<bool> = (0..count)
+        .map(|sheet| keep.is_none_or(|set| set.uses(sheet)))
+        .collect();
+    if !kept.iter().any(|stays| *stays)
+        && let Some(first) = kept.first_mut()
+    {
+        *first = true;
+    }
+    kept
+}
+
 /// Writes `workbook` as its compiled form, with the cells of `keep` only (all of them when it is
-/// `None`).
+/// `None`) and the sheets that have some, in their order.
 ///
 /// # Errors
 ///
@@ -400,16 +415,59 @@ pub fn encode(workbook: &Workbook, keep: Option<&CellSet>) -> Result<(Vec<u8>, C
     let mut pool = Pool::default();
     let mut body: Vec<u8> = Vec::new();
 
-    put(&mut body, workbook.names().len() as u64);
-    for name in workbook.names() {
+    let stays = sheets_kept(workbook.sheets().len(), keep);
+    // The place that each sheet that stays has among those that stay.
+    let places: Vec<Option<usize>> = stays
+        .iter()
+        .scan(0_usize, |next, stays| {
+            Some(stays.then(|| {
+                *next += 1;
+                *next - 1
+            }))
+        })
+        .collect();
+    // A name of a sheet that goes can be reached from no cell that stays.
+    let names_kept: Vec<_> = workbook
+        .names()
+        .iter()
+        .filter_map(|name| match name.scope {
+            None => Some((name, 0)),
+            Some(scope) => places
+                .get(scope)
+                .copied()
+                .flatten()
+                .map(|place| (name, place + 1)),
+        })
+        .collect();
+    put(&mut body, names_kept.len() as u64);
+    for (name, scope) in names_kept {
         put_text(&mut body, &name.name);
-        put(&mut body, name.scope.map_or(0, |scope| scope as u64 + 1));
+        put(&mut body, scope as u64);
         put_text(&mut body, &name.expression);
         body.push(u8::from(name.hidden));
     }
-    put(&mut body, workbook.sheets().len() as u64);
+    put(
+        &mut body,
+        stays.iter().filter(|stays| **stays).count() as u64,
+    );
     for (index, view) in workbook.sheets().enumerate() {
-        encode_sheet(&mut body, &mut pool, &mut counts, &context, index, &view)?;
+        if stays[index] {
+            encode_sheet(&mut body, &mut pool, &mut counts, &context, index, &view)?;
+        } else {
+            counts.cells += view.cells_by_column().count();
+        }
+    }
+
+    // The modules of macro code are listed whatever the pruning keeps: the warning of the workbook
+    // follows the formulas that stay.
+    put(&mut body, workbook.macro_modules().len() as u64);
+    for module in workbook.macro_modules() {
+        body.push(match module.kind {
+            MacroKind::Basic => 0,
+            MacroKind::Vba => 1,
+        });
+        put_text(&mut body, &module.library);
+        put_text(&mut body, &module.name);
     }
 
     let mut out = vec![VERSION];
@@ -709,6 +767,20 @@ pub fn decode(bytes: &[u8]) -> Result<Workbook, Error> {
         for (pos, value) in pending {
             workbook.set_result(sheet, pos, &value)?;
         }
+    }
+    for _ in 0..reader.count()? {
+        let kind = match reader.byte()? {
+            0 => MacroKind::Basic,
+            1 => MacroKind::Vba,
+            _ => return Err(Error::Corrupt("a kind of macro module that does not exist")),
+        };
+        let library = reader.text()?.to_owned();
+        let name = reader.text()?.to_owned();
+        workbook.add_macro_module(MacroModule {
+            kind,
+            library,
+            name,
+        });
     }
     for name in declared {
         workbook.define_name(name);

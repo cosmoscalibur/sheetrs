@@ -5,7 +5,6 @@ use serde_json::Value as Json;
 use sheetrs_core::{ErrorKind, Value, ValueRef};
 
 use crate::Error;
-use crate::manifest::Kind;
 
 /// What one cell holds.
 #[derive(Debug, Clone, PartialEq)]
@@ -46,17 +45,6 @@ impl Scalar {
             Self::Text(text) => Value::Text(text.as_str().into()),
             Self::Error(text) => Value::Error(ErrorKind::from_text(text)),
         }
-    }
-
-    pub(crate) fn fits(&self, kind: Kind) -> bool {
-        matches!(
-            (kind, self),
-            (Kind::Any, _)
-                | (_, Self::Empty)
-                | (Kind::Number, Self::Number(_))
-                | (Kind::Text, Self::Text(_))
-                | (Kind::Bool, Self::Bool(_))
-        )
     }
 
     fn from_json(value: &Json) -> Option<Self> {

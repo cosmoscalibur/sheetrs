@@ -2,16 +2,17 @@
 
 ## The compiled form
 
-The compiled form is the workbook in bytes, version 1, as it is once opened and calculated: the cells hold the results that the
+The compiled form is the workbook in bytes, version 2, as it is once opened and calculated: the cells hold the results that the
 compiler calculated (see [running](run.md)). All numbers are unsigned LEB128 unless the layout says otherwise.
 
 ```text
-model     = version:u8 date_system grammar:u8 settings strings names sheets
+model     = version:u8 date_system grammar:u8 settings strings names sheets macros
 settings  = case_sensitive:u8 whole_cell:u8 search:u8 precision_as_shown:u8 iteration_enabled:u8
             steps minimum_change:f64le locale_tag
 strings   = count (length bytes)*            texts of cells, error texts and formulas, once each
 names     = count (name scope+1 expression hidden:u8)*
 sheets    = count sheet*
+macros    = count (kind:u8 library name)*       the macro modules of the workbook, all of them whatever the pruning keeps; kind 0 Basic, 1 VBA
 sheet     = name visibility:u8 hidden_rows arrays columns
 hidden_rows = count (first rows_after filtered:u8)*
 arrays    = count (first_row first_col last_row last_col dynamic:u8 formula_string value*)*   one value for each cell of the area, by columns
@@ -59,6 +60,7 @@ section named `sheetrs.payload` appended to the module, so that the artifact is 
 | The payload is found at the end of the artifact, and a file without the mark carries none. | `artifact_payload_after_runtime` in `sheetrs-compile` |
 | A WebAssembly module with the payload is a module followed by a custom section, and the payload is found at its end. | `wasm_custom_section` in `sheetrs-compile` |
 | A program loaded from the payload of an artifact gives the outputs of the workbook it was compiled from. | `payload_artifact_roundtrip` in `sheetrs-compile` |
+| The macro modules of the workbook travel with the compiled form, and the macro warning (`Compiled.report.security_warning` when compiling, `Program::security_warning` when loading) is given only when a formula that survived the pruning, or a defined name, calls a function that LibreOffice does not have, in a workbook that holds macro code. | `macro_warning_follows_the_formulas_that_stay` in `sheetrs-compile` |
 | The values of the cells of an array formula come back with it, and the cells are not waiting to be calculated. | `model_roundtrip` and `only_dependents_of_changed_inputs_calculated` in `sheetrs-compile` |
 | The dependencies read back as the bytes they were written as; cut ones, ones that name more sheets than the workbook has and ones with bytes after the end are refused. | `changed_inputs_calculate_their_dependents` and `cut_dependencies_are_refused` in `sheetrs-calc` |
 

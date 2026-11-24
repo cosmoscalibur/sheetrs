@@ -8,22 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::{Error, Target};
 
 /// The version of the manifest that this build writes and reads.
-pub const VERSION: u32 = 1;
-
-/// The type of what an input holds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Kind {
-    /// A number.
-    Number,
-    /// Text.
-    Text,
-    /// A boolean.
-    Bool,
-    /// Any value.
-    #[default]
-    Any,
-}
+pub const VERSION: u32 = 2;
 
 /// A cell or a range that the compiled workbook takes values for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,9 +20,6 @@ pub struct Input {
     /// The cell or the range, as `Sheet!A1` or `Sheet!A1:B2`.
     #[serde(rename = "ref")]
     pub reference: String,
-    /// What the cells hold.
-    #[serde(default, rename = "type")]
-    pub kind: Kind,
 }
 
 /// A cell or a range that the compiled workbook gives the values of.
@@ -58,14 +40,6 @@ pub struct Output {
 pub struct Manifest {
     /// The version of the format of the manifest.
     pub version: u32,
-    /// Whether the compiled workbook drops what no output depends on: the cells that are neither
-    /// inputs, outputs nor read, directly or through other formulas, by an output.
-    #[serde(default = "yes")]
-    pub prune: bool,
-    /// The sheets of the compiled workbook, in order. A sheet is never dropped, only emptied, so
-    /// that the position of each one, which `SHEET` and the references across sheets read, stays.
-    #[serde(default)]
-    pub sheets: Vec<String>,
     /// The inputs.
     #[serde(default)]
     pub inputs: Vec<Input>,
@@ -74,21 +48,27 @@ pub struct Manifest {
     pub outputs: Vec<Output>,
 }
 
-fn yes() -> bool {
-    true
-}
-
 impl Manifest {
     /// Reads the manifest from its JSON text.
     ///
     /// # Errors
     ///
     /// [`Error::Manifest`] when the text is not a manifest, [`Error::ManifestVersion`] for a
-    /// version other than 1, [`Error::Reference`] for a reference that is not a cell or a range
+    /// version other than [`VERSION`], [`Error::Reference`] for a reference that is not a cell or a range
     /// and [`Error::Duplicate`] for two entries of one name.
     pub fn from_json(text: &[u8]) -> Result<Self, Error> {
-        let manifest: Self =
+        let value: serde_json::Value =
             serde_json::from_slice(text).map_err(|error| Error::Manifest(error.to_string()))?;
+        // The version is read first: a file of another version has fields this one refuses.
+        if let Some(version) = value.get("version").and_then(serde_json::Value::as_u64)
+            && version != u64::from(VERSION)
+        {
+            return Err(Error::ManifestVersion(
+                u32::try_from(version).unwrap_or(u32::MAX),
+            ));
+        }
+        let manifest: Self =
+            serde_json::from_value(value).map_err(|error| Error::Manifest(error.to_string()))?;
         manifest.check()?;
         Ok(manifest)
     }

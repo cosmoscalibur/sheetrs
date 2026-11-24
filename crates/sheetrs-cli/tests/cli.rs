@@ -53,6 +53,123 @@ fn ok(output: &Output) -> String {
 }
 
 #[test]
+fn compile_prunes_no_prune_flag() -> TestResult {
+    let dir = directory("prune")?;
+    let (xlsx, out) = (dir.join("model.xlsx"), dir.join("out.bin"));
+    book(&xlsx)?;
+    let (xlsx_arg, out_arg) = (xlsx.to_str().expect("path"), out.to_str().expect("path"));
+    let done = sheetrs(&["compile", xlsx_arg, "--payload-only", "-o", out_arg])?;
+    ok(&done);
+    // The label that no formula reads goes: 3 of the 4 cells stay.
+    let text = String::from_utf8_lossy(&done.stderr);
+    assert!(text.contains("3 of 4 cells kept"), "{text}");
+    let refused = sheetrs(&["compile", xlsx_arg, "--prune", "-o", out_arg])?;
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("--prune is not an option"));
+    Ok(())
+}
+
+/// A workbook whose only formula is `TODAY()`.
+fn today_book(path: &Path) -> TestResult {
+    let mut workbook = Workbook::new();
+    let mut builder = workbook.sheet_builder("T");
+    builder.set(
+        CellPos { row: 0, col: 0 },
+        &Cell {
+            value: Value::Number(0.0),
+            formula: Some(Formula::Text("TODAY()".to_owned())),
+            stale: true,
+        },
+    )?;
+    builder.finish();
+    sheetrs_xlsx::write(&workbook, std::fs::File::create(path)?)?;
+    Ok(())
+}
+
+/// The serial date of the day that is `offset` minutes east of UTC now.
+fn today(offset: i64) -> Result<f64, Box<dyn std::error::Error>> {
+    let seconds = i64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_secs(),
+    )?;
+    Ok(f64::from(i32::try_from(
+        (seconds + offset * 60).div_euclid(86_400) + 25_569,
+    )?))
+}
+
+/// The value of `T!A1` that `sheetrs run` prints.
+fn run_today(book: &Path, extra: &[&str]) -> Result<f64, Box<dyn std::error::Error>> {
+    let mut arguments = vec!["run", book.to_str().expect("path")];
+    arguments.extend_from_slice(extra);
+    let text = ok(&sheetrs(&arguments)?);
+    let value: serde_json::Value = serde_json::from_str(&text)?;
+    Ok(value["outputs"]["T!A1"].as_f64().expect("a number"))
+}
+
+/// The value of `T!A1` that a payload compiled with `extra` holds.
+fn compiled_today(
+    dir: &Path,
+    book: &Path,
+    extra: &[&str],
+) -> Result<f64, Box<dyn std::error::Error>> {
+    let out = dir.join("today.payload");
+    let mut arguments = vec![
+        "compile",
+        book.to_str().expect("path"),
+        "--payload-only",
+        "-o",
+        out.to_str().expect("path"),
+    ];
+    arguments.extend_from_slice(extra);
+    ok(&sheetrs(&arguments)?);
+    let payload = sheetrs_compile::Payload::from_bytes(&std::fs::read(&out)?)?;
+    let kept = sheetrs_compile::decode(&payload.model)?;
+    let cell = kept
+        .sheet("T")
+        .and_then(|view| view.get(CellPos { row: 0, col: 0 }))
+        .map(|cell| cell.to_cell().value);
+    match cell {
+        Some(Value::Number(number)) => Ok(number),
+        other => Err(format!("{other:?}").into()),
+    }
+}
+
+#[test]
+fn clock_options_parsed() -> TestResult {
+    let dir = directory("clock")?;
+    let book = dir.join("today.xlsx");
+    today_book(&book)?;
+    // `run` and `compile`: a given moment, and the system clock in UTC when none is given.
+    assert_eq!(run_today(&book, &["--now", "45000.5"])?, 45_000.0);
+    assert_eq!(
+        compiled_today(&dir, &book, &["--now", "50000.5"])?,
+        50_000.0
+    );
+    let (before, got) = (today(0)?, compiled_today(&dir, &book, &[])?);
+    assert!((before..=today(0)?).contains(&got), "{got}");
+    let (before, got) = (today(0)?, run_today(&book, &[])?);
+    assert!((before..=today(0)?).contains(&got), "{got}");
+    // `run` takes the offset of the system clock; a day east is the next day.
+    let (before, got) = (today(1_440)?, run_today(&book, &["--utc-offset", "1440"])?);
+    assert!((before..=today(1_440)?).contains(&got), "{got}");
+    assert_eq!(
+        run_today(&book, &["--utc-offset", "1440", "--now", "45000.5"])?,
+        45_000.0
+    );
+    // A value that does not read is refused, and `compile` has no offset.
+    for arguments in [
+        vec!["run", book.to_str().expect("path"), "--now", "x"],
+        vec!["run", book.to_str().expect("path"), "--utc-offset", "x"],
+        vec!["compile", book.to_str().expect("path"), "--now", "x"],
+        vec!["compile", book.to_str().expect("path"), "--utc-offset", "0"],
+    ] {
+        assert!(!sheetrs(&arguments)?.status.success(), "{arguments:?}");
+    }
+    Ok(())
+}
+
+#[test]
 fn inspect_compile_run_artifact() -> TestResult {
     let dir = directory("flow")?;
     let (xlsx, manifest, program) = (
@@ -192,5 +309,100 @@ fn no_payload_bad_arguments_fail() -> TestResult {
             .status
             .success()
     );
+    Ok(())
+}
+
+/// An ODS package with a Basic library and one formula, `formula`, in `A1` next to the constant
+/// in `B1`.
+fn macro_book(path: &Path, formula: &str) -> TestResult {
+    use std::io::Write;
+    use zip::CompressionMethod;
+    use zip::write::{SimpleFileOptions, ZipWriter};
+    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+    let mut writer = ZipWriter::new(std::fs::File::create(path)?);
+    let mut part = |name: &str, body: &str| -> TestResult {
+        writer.start_file(name, options)?;
+        writer.write_all(body.as_bytes())?;
+        Ok(())
+    };
+    part("mimetype", "application/vnd.oasis.opendocument.spreadsheet")?;
+    part(
+        "content.xml",
+        &format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2" office:version="1.3"><office:body><office:spreadsheet><table:table table:name="S1"><table:table-row><table:table-cell table:formula="of:={formula}" office:value-type="float" office:value="0"/><table:table-cell office:value-type="float" office:value="2"/></table:table-row></table:table></office:spreadsheet></office:body></office:document-content>"#
+        ),
+    )?;
+    part(
+        "Basic/script-lc.xml",
+        r#"<?xml version="1.0" encoding="UTF-8"?><library:libraries xmlns:library="http://openoffice.org/2000/library"><library:library library:name="Standard" library:link="false"/></library:libraries>"#,
+    )?;
+    part(
+        "Basic/Standard/script-lb.xml",
+        r#"<?xml version="1.0" encoding="UTF-8"?><library:library xmlns:library="http://openoffice.org/2000/library" library:name="Standard"><library:element library:name="Module1"/></library:library>"#,
+    )?;
+    part(
+        "Basic/Standard/Module1.xml",
+        r#"<?xml version="1.0" encoding="UTF-8"?><script:module xmlns:script="http://openoffice.org/2000/script" script:name="Module1" script:language="StarBasic">Sub Main
+End Sub
+</script:module>"#,
+    )?;
+    part(
+        "META-INF/manifest.xml",
+        r#"<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"><manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.spreadsheet"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>"#,
+    )?;
+    writer.finish()?;
+    Ok(())
+}
+
+#[test]
+fn macro_warning_on_stderr_when_a_cell_uses_a_macro() -> TestResult {
+    let dir = directory("macro-warning")?;
+    let (used, plain, payload) = (
+        dir.join("used.ods"),
+        dir.join("plain.ods"),
+        dir.join("used.shrc"),
+    );
+    macro_book(&used, "MYMACRO([.B1])")?;
+    macro_book(&plain, "[.B1]*2")?;
+    let warned = |output: &Output| {
+        String::from_utf8_lossy(&output.stderr).contains(
+            "warning: Macros disabled: Macros are disabled due to the Macro Security settings.",
+        )
+    };
+    let path = |path: &Path| path.to_str().expect("path").to_owned();
+
+    // Compiling gives the warning when a cell that stays uses a macro, and not otherwise.
+    let output = sheetrs(&[
+        "compile",
+        &path(&used),
+        "--payload-only",
+        "-o",
+        &path(&payload),
+    ])?;
+    assert!(output.status.success() && warned(&output));
+    let output = sheetrs(&[
+        "compile",
+        &path(&plain),
+        "--payload-only",
+        "-o",
+        &path(&payload),
+    ])?;
+    assert!(output.status.success() && !warned(&output));
+
+    // Running gives it too, from a book compiled in memory and from a payload.
+    assert!(warned(&sheetrs(&["run", &path(&used)])?));
+    assert!(!warned(&sheetrs(&["run", &path(&plain)])?));
+    sheetrs(&[
+        "compile",
+        &path(&used),
+        "--payload-only",
+        "-o",
+        &path(&payload),
+    ])?;
+    let output = Command::new(env!("CARGO_BIN_EXE_sheetrs-runtime"))
+        .args(["--payload", &path(&payload)])
+        .output()?;
+    assert!(output.status.success() && warned(&output));
+    std::fs::remove_dir_all(dir)?;
     Ok(())
 }

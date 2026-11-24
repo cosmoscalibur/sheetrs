@@ -9,7 +9,7 @@ use crate::{Failure, RunArgs, execute, payload_in, read_book_file};
 
 const USAGE: &str = "usage:
   sheetrs inspect <book> [-o manifest.json]
-  sheetrs compile <book> -o <artifact> [--manifest m.json] [--prune] [--embed-book]
+  sheetrs compile <book> -o <artifact> [--manifest m.json] [--embed-book]
                   [--target <triple>] [--runtime <path>] [--payload-only] [--now SERIAL]
   sheetrs run <artifact|payload|book> [--input FILE|-] [--output FILE|-]
               [--output-book FILE.xlsx|.ods|.csv] [--now SERIAL] [--utc-offset MINUTES]
@@ -82,7 +82,7 @@ fn runtime_for(explicit: Option<&Path>, target: Option<&str>) -> Result<Vec<u8>,
 fn compile_command(arguments: Vec<String>) -> Result<(), Failure> {
     let (mut book, mut output, mut manifest, mut target, mut runtime) =
         (None, None, None, None, None);
-    let (mut prune, mut embed, mut payload_only) = (false, false, false);
+    let (mut embed, mut payload_only) = (false, false);
     let mut clock = Clock::System {
         utc_offset_minutes: 0,
     };
@@ -94,7 +94,6 @@ fn compile_command(arguments: Vec<String>) -> Result<(), Failure> {
             "--manifest" => manifest = Some(PathBuf::from(value(&name)?)),
             "--target" => target = Some(value(&name)?),
             "--runtime" => runtime = Some(PathBuf::from(value(&name)?)),
-            "--prune" => prune = true,
             "--embed-book" => embed = true,
             "--payload-only" => payload_only = true,
             "--now" => {
@@ -113,15 +112,10 @@ fn compile_command(arguments: Vec<String>) -> Result<(), Failure> {
         output.ok_or("compile needs -o <artifact>")?,
     );
     let (mut workbook, original) = read_book_file(&book)?;
-    let mut declared = match &manifest {
+    let declared = match &manifest {
         Some(path) => Some(Manifest::from_json(&std::fs::read(path)?)?),
         None => None,
     };
-    if prune {
-        let mut detected = declared.unwrap_or(detect(&workbook)?);
-        detected.prune = true;
-        declared = Some(detected);
-    }
     let compiled = compile_at(
         &mut workbook,
         declared.as_ref(),
@@ -130,6 +124,9 @@ fn compile_command(arguments: Vec<String>) -> Result<(), Failure> {
     )?;
     for warning in &compiled.report.warnings {
         eprintln!("warning: {warning}");
+    }
+    if let Some(warning) = compiled.report.security_warning {
+        eprintln!("{}", crate::warning_line(warning));
     }
     let payload = compiled.payload.to_bytes()?;
     let bytes = if payload_only {

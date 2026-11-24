@@ -6,7 +6,7 @@
 //!
 //! A [`Manifest`] says which cells are the inputs and which are the outputs. Without one the
 //! compiler [`detect`]s them: every cell with a formula is an output and every constant a formula
-//! reads is an input. With one it prunes the workbook to what the outputs depend on. The result
+//! reads is an input. Either way the workbook is pruned to what the outputs depend on. The result
 //! is a [`Payload`]: the manifest, the compiled form of the workbook and, when asked, the original
 //! workbook. A [`Program`] loads a payload, takes inputs, calculates what depends on the ones that
 //! changed and gives the outputs, or, with the original workbook, a whole workbook with the inputs put in.
@@ -23,7 +23,7 @@ mod target;
 
 pub use data::{Data, Document, Scalar, Values};
 pub use error::Error;
-pub use manifest::{Input, Kind, Manifest, Output, VERSION as MANIFEST_VERSION};
+pub use manifest::{Input, Manifest, Output, VERSION as MANIFEST_VERSION};
 pub use model::{Counts, VERSION as MODEL_VERSION, decode, encode};
 pub use payload::{
     Book, BookFormat, Payload, Section, VERSION as PAYLOAD_VERSION, WASM_SECTION, artifact, locate,
@@ -33,6 +33,7 @@ pub use plan::detect;
 pub use run::{Program, RunOptions, read_book, reference_run, write_book};
 pub use sheetrs_calc::Clock;
 pub use sheetrs_calc::Report as Calculation;
+pub use sheetrs_core::SecurityWarning;
 pub use target::Target;
 
 use sheetrs_core::Workbook;
@@ -46,10 +47,11 @@ pub struct Report {
     pub model_bytes: usize,
     /// The size of the dependencies before they are compressed.
     pub graph_bytes: usize,
-    /// Whether the compiled form was pruned.
-    pub pruned: bool,
     /// Why the compiler kept more than the manifest asks.
     pub warnings: Vec<String>,
+    /// The macro warning of the workbook, when a formula that stays calls a macro; a workbook
+    /// whose pruning leaves no such formula gives none.
+    pub security_warning: Option<SecurityWarning>,
 }
 
 /// A compiled workbook and what the compilation did.
@@ -83,8 +85,8 @@ pub fn compile(
 
 /// Compiles `workbook`: it is calculated as `LibreOffice` calculates a workbook it opens, at the
 /// moment `now` gives, and what is kept of it is that state, with the dependencies of its
-/// formulas. With no `manifest` the inputs and outputs are detected and nothing is pruned; with
-/// one, the workbook is pruned when the manifest says so. `book` is the original file, which the
+/// formulas. With no `manifest` the inputs and outputs are detected. The workbook is pruned to
+/// the cells and the sheets that the outputs depend on. `book` is the original file, which the
 /// artifact carries when it is given.
 ///
 /// # Errors
@@ -100,18 +102,11 @@ pub fn compile_at(
 ) -> Result<Compiled, Error> {
     sheetrs_calc::recalculate(workbook, sheetrs_calc::Options { now, all: false })?;
     let workbook: &Workbook = workbook;
-    let mut manifest = match manifest {
+    let manifest = match manifest {
         Some(manifest) => manifest.clone(),
-        None => Manifest {
-            prune: false,
-            ..detect(workbook)?
-        },
+        None => detect(workbook)?,
     };
     manifest.check()?;
-    manifest.sheets = workbook
-        .sheets()
-        .map(|view| view.name().to_owned())
-        .collect();
     for input in &manifest.inputs {
         let target = Target::parse(&input.reference)?;
         let sheet = target.sheet_index(workbook)?;
@@ -128,6 +123,11 @@ pub fn compile_at(
         Target::parse(&output.reference)?.sheet_index(workbook)?;
     }
     let kept = plan::keep(workbook, &manifest)?;
+    let security_warning = if plan::uses_macro(workbook, kept.cells.as_ref()) {
+        workbook.security_warning()
+    } else {
+        None
+    };
     let (model, counts) = encode(workbook, kept.cells.as_ref())?;
     let model_bytes = model.len();
     // The dependencies are those of the workbook that the compiled form holds.
@@ -137,8 +137,8 @@ pub fn compile_at(
             counts,
             model_bytes,
             graph_bytes: graph.len(),
-            pruned: kept.cells.is_some(),
             warnings: kept.warnings,
+            security_warning,
         },
         payload: Payload {
             manifest: manifest.to_json().into_bytes(),

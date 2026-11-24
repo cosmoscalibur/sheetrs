@@ -238,6 +238,9 @@ pub fn execute(payload: Vec<u8>, args: &RunArgs) -> Result<(), Failure> {
         println!("{}", serde_json::to_string(&program.inputs())?);
         return Ok(());
     }
+    if let Some(warning) = program.security_warning() {
+        eprintln!("{}", warning_line(warning));
+    }
     let inputs = read_input(args)?;
     let options = args.options();
     if let Some(path) = &args.output_book {
@@ -262,6 +265,13 @@ pub fn execute(payload: Vec<u8>, args: &RunArgs) -> Result<(), Failure> {
         write_outputs(args, &outputs)?;
     }
     Ok(())
+}
+
+/// The line of the macro warning: a workbook with macros that are not run, which the cells that
+/// stay depend on.
+#[must_use]
+pub fn warning_line(warning: sheetrs_compile::SecurityWarning) -> String {
+    format!("warning: {}: {}", warning.title, warning.message)
 }
 
 /// What a run calculated, as counts.

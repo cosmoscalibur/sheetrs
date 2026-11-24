@@ -21,7 +21,8 @@ serde_json.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-sheetrs-testkit.workspace = true
+sheetrs-io.workspace = true
+zip.workspace = true
 
 [lints]
 workspace = true

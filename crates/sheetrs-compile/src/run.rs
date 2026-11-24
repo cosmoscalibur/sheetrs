@@ -5,7 +5,7 @@ use sheetrs_calc::{Clock, Dependencies, Options, Session};
 use sheetrs_core::{Block, Cell, CellPos, Environment, Locale, Overrides, Value, Workbook};
 
 use crate::data::{Data, Scalar, Values};
-use crate::manifest::{Input, Kind, Manifest, Output};
+use crate::manifest::{Input, Manifest, Output};
 use crate::payload::{Book, BookFormat, Payload, Section};
 use crate::{Error, Target, model};
 
@@ -74,10 +74,7 @@ fn places_of_inputs(manifest: &Manifest, workbook: &Workbook) -> Result<Inputs, 
         .iter()
         .map(|input: &Input| {
             let target = Target::parse(&input.reference)?;
-            Ok((
-                Place::of(&target, input.name.as_deref(), workbook)?,
-                input.kind,
-            ))
+            Place::of(&target, input.name.as_deref(), workbook)
         })
         .collect::<Result<Vec<_>, Error>>()?;
     Ok(Inputs::new(places))
@@ -95,7 +92,7 @@ fn places_of_outputs(manifest: &Manifest, workbook: &Workbook) -> Result<Vec<Pla
 }
 
 /// The values of an input as the table of the cells of its place, by rows.
-fn table(place: &Place, kind: Kind, data: &Data) -> Result<Vec<Vec<Scalar>>, Error> {
+fn table(place: &Place, data: &Data) -> Result<Vec<Vec<Scalar>>, Error> {
     let wrong = |expected: String| Error::InputValue {
         name: place.key.clone(),
         expected,
@@ -118,9 +115,6 @@ fn table(place: &Place, kind: Kind, data: &Data) -> Result<Vec<Vec<Scalar>>, Err
             place.rows(),
             place.columns()
         )));
-    }
-    if rows.iter().flatten().any(|scalar| !scalar.fits(kind)) {
-        return Err(wrong(format!("of the type {kind:?}").to_lowercase()));
     }
     Ok(rows)
 }
@@ -175,7 +169,7 @@ type Columns = std::collections::HashMap<(usize, u32), Vec<(u32, u32, usize)>>;
 
 /// The inputs, found by their name or by a cell they hold.
 struct Inputs {
-    places: Vec<(Place, Kind)>,
+    places: Vec<Place>,
     /// By name or reference, to the place.
     named: std::collections::HashMap<String, usize>,
     /// By sheet and column, the rows of each input that is not wide, in order, and the place.
@@ -188,11 +182,11 @@ struct Inputs {
 const WIDE: u32 = 64;
 
 impl Inputs {
-    fn new(places: Vec<(Place, Kind)>) -> Self {
+    fn new(places: Vec<Place>) -> Self {
         let mut named = std::collections::HashMap::new();
         let mut columns: Columns = std::collections::HashMap::new();
         let mut wide = Vec::new();
-        for (index, (place, _)) in places.iter().enumerate() {
+        for (index, place) in places.iter().enumerate() {
             for name in &place.names {
                 named.entry(name.clone()).or_insert(index);
             }
@@ -222,7 +216,7 @@ impl Inputs {
     /// The input whose rectangle holds the whole of `target`.
     fn holding(&self, sheet: usize, target: &Target) -> Option<usize> {
         let holds = |index: usize| {
-            let place = &self.places[index].0;
+            let place = &self.places[index];
             place.sheet == sheet
                 && place.first.row <= target.first.row
                 && place.first.col <= target.first.col
@@ -239,32 +233,27 @@ impl Inputs {
     }
 }
 
-/// The place that a name or a reference of the input data stands for, and the type of its cells:
-/// an input by its name or its reference, or the cells of a reference inside the rectangle of
-/// an input.
-fn locate(workbook: &Workbook, inputs: &Inputs, name: &str) -> Result<(Place, Kind), Error> {
+/// The place that a name or a reference of the input data stands for: an input by its name or
+/// its reference, or the cells of a reference inside the rectangle of an input.
+fn locate(workbook: &Workbook, inputs: &Inputs, name: &str) -> Result<Place, Error> {
     if let Some(index) = inputs.named.get(name) {
-        let (place, kind) = &inputs.places[*index];
-        return Ok((place.clone(), *kind));
+        return Ok(inputs.places[*index].clone());
     }
     let target = Target::parse(name).map_err(|_| Error::UnknownInput(name.to_owned()))?;
     let sheet = target
         .sheet_index(workbook)
         .map_err(|_| Error::UnknownInput(name.to_owned()))?;
-    let index = inputs
+    inputs
         .holding(sheet, &target)
         .ok_or_else(|| Error::UnknownInput(name.to_owned()))?;
-    Ok((
-        Place {
-            key: name.to_owned(),
-            names: vec![name.to_owned()],
-            sheet,
-            first: target.first,
-            last: target.last,
-            range: target.range,
-        },
-        inputs.places[index].1,
-    ))
+    Ok(Place {
+        key: name.to_owned(),
+        names: vec![name.to_owned()],
+        sheet,
+        first: target.first,
+        last: target.last,
+        range: target.range,
+    })
 }
 
 /// Puts the given values in the cells of the inputs; returns the cells that changed, each as a
@@ -272,8 +261,8 @@ fn locate(workbook: &Workbook, inputs: &Inputs, name: &str) -> Result<(Place, Ki
 fn apply(workbook: &mut Workbook, inputs: &Inputs, given: &Values) -> Result<Vec<Changed>, Error> {
     let mut changed = Vec::new();
     for (name, data) in &given.0 {
-        let (place, kind) = locate(workbook, inputs, name)?;
-        let rows = table(&place, kind, data)?;
+        let place = locate(workbook, inputs, name)?;
+        let rows = table(&place, data)?;
         for (row, values) in (place.first.row..).zip(&rows) {
             for (col, scalar) in (place.first.col..).zip(values) {
                 let pos = CellPos { row, col };
@@ -416,7 +405,7 @@ impl Program {
             self.inputs
                 .places
                 .iter()
-                .map(|(place, _)| (place.key.clone(), read(&self.workbook, place)))
+                .map(|place| (place.key.clone(), read(&self.workbook, place)))
                 .collect(),
         )
     }
@@ -450,6 +439,17 @@ impl Program {
                 .map(|place| (place.key.clone(), read(&self.workbook, place)))
                 .collect(),
         ))
+    }
+
+    /// The macro warning of the compiled workbook: its macro modules travel with it, and the
+    /// warning is given when a formula that survived the pruning calls a macro.
+    #[must_use]
+    pub fn security_warning(&self) -> Option<sheetrs_core::SecurityWarning> {
+        if crate::plan::uses_macro(&self.workbook, None) {
+            self.workbook.security_warning()
+        } else {
+            None
+        }
     }
 
     /// What the last [`Program::run`] calculated.

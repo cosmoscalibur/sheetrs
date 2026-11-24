@@ -1,20 +1,19 @@
 #!/usr/bin/env bash
-# Compiles the private books of production and compares what the compiled program gives with what the
-# office gives for the same inputs, inside the container of the project, one measurement at a time:
+# Compiles the private books of production and compares what the compiled program gives with what the same book
+# gives without compiling it (the flow of a runtime that opens the book) for the same inputs, inside the container of
+# the project, one measurement at a time:
 #   scripts/bench-compile.sh measure <round> [seed] [count]   the two books of dump and `count` (default 7) books of
 #                                                              "motor usuario" picked with `seed` (default 7);
-#                                                              with PATHS_ONLY=1 only the compiled and runtime paths are
-#                                                              run, with no pruned or embedded variant and no office
+#                                                              with PATHS_ONLY=1 the embedded variant is not compiled
 #   scripts/bench-compile.sh summary <round>                   times, sizes and memory of each book
 #   scripts/bench-compile.sh clean <round>                     removes the copies, programs and outputs of the round
 # Everything lands in ~/.cache/sheetrs-work/m4/<round>; only counts, times, sizes and memory are written to
 # `results.tsv` and `compare.txt`. The programs and the data files hold the contents of the books: `clean` removes
 # them, and the books never leave the machine.
-# Per book: the book is compiled with its detected inputs and outputs (and again with pruning, and with the book
-# embedded, for the sizes); the program runs with the inputs of the book itself, with five numeric inputs moved
-# by 1 % (picked with the seed) and with every numeric input moved by 1 % (`pert` and `all`); the office puts the
-# same inputs in the same book, calculates everything again and its cells are compared with the outputs of the
-# program, cell by cell.
+# Per book: the book is compiled with its detected inputs and outputs (and again with the book embedded, for the
+# sizes); the program runs with the inputs of the book itself, with five numeric inputs moved by 1 % (picked with the
+# seed) and with every numeric input moved by 1 % (`few` and `many`); the book without compiling it runs the same
+# inputs and the two outputs are compared byte by byte.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -24,7 +23,7 @@ seed="${3:-7}"
 count="${4:-7}"
 work="${XDG_CACHE_HOME:-$HOME/.cache}/sheetrs-work/m4/$round"
 sheetrs=/cache/target/release/sheetrs
-oracle=/work/crates/sheetrs-testkit/oracle
+oracle=/work/crates/sheetrs-testkit/oracle  # the helpers that move the inputs and measure a command
 mkdir -p "$work"
 
 inside() { scripts/run.sh "$@" 2> >(grep -v 'gcloud\|^$\|DEPRECATED\|buildx\|docs.docker\|Install the\|Please run\|obtain new\|If you have\|config set\|time=\|auth login\|ACCOUNT\|^to select' >&2); }
@@ -62,9 +61,8 @@ PY
       echo "$label	book	-	$size	-" >>"$work/results.tsv"
       measured "$label" compile "$sheetrs" compile "$path" --now "$now" -o "$work/$slug.bin"
       if [ -z "${PATHS_ONLY:-}" ]; then
-        measured "$label" compile_pruned "$sheetrs" compile "$path" --now "$now" --prune -o "$work/$slug.pruned.bin"
         measured "$label" compile_embedded "$sheetrs" compile "$path" --now "$now" --embed-book -o "$work/$slug.embedded.bin"
-        for variant in bin pruned.bin embedded.bin; do
+        for variant in bin embedded.bin; do
           echo "$label	artifact_$variant	-	$(stat -c %s "$work/$slug.$variant")	-" >>"$work/results.tsv"
         done
       fi
@@ -73,7 +71,6 @@ PY
         | sed "s/^/$label\tperturb_few\t/" >>"$work/results.tsv"
       inside python3 "$oracle/compile_perturb.py" "$work/$slug.template.json" "$seed" 0 "$work/$slug.many.inputs.json" \
         | sed "s/^/$label\tperturb_many\t/" >>"$work/results.tsv"
-      inside "$work/$slug.bin" --manifest >"$work/$slug.manifest.json"
       # Both paths on each set of inputs: the compiled program, and the flow of a runtime that opens the book (the
       # book is read, the inputs go in and what is pending is calculated). Their outputs must be the same bytes.
       for scenario in base few many; do
@@ -86,31 +83,8 @@ PY
         else
           echo "$label	same_as_runtime_$scenario	-	NO	-" >>"$work/results.tsv"
         fi
-        [ -z "${PATHS_ONLY:-}" ] || continue
-        inside python3 "$oracle/compile_uno.py" "$path" "$([ "$scenario" = base ] && echo - || echo "$work/$slug.$scenario.inputs.json")" "$work/$slug.$scenario.uno.tsv" \
-          | sed "s/^/$label\tuno_$scenario\t/" >>"$work/results.tsv" || true
-        if [ "$scenario" = base ]; then
-          # The office calculating everything again, which tells the cells whose cached result the file keeps and a
-          # full calculation does not give.
-          inside python3 "$oracle/compile_uno.py" "$path" - "$work/$slug.hard.uno.tsv" --hard \
-            | sed "s/^/$label\tuno_hard\t/" >>"$work/results.tsv" || true
-          if [ -s "$work/$slug.hard.uno.tsv" ]; then
-            echo "== $label (full recalculation by the office against the compiled run)" >>"$work/compare.txt"
-            inside python3 "$oracle/compile_compare.py" "$work/$slug.hard.uno.tsv" "$work/$slug.base.json" "$work/$slug.manifest.json" "$work/$slug.hard" >>"$work/compare.txt"
-          fi
-        fi
-        if [ -s "$work/$slug.$scenario.uno.tsv" ]; then
-          echo "== $label ($scenario)" >>"$work/compare.txt"
-          inside python3 "$oracle/compile_compare.py" "$work/$slug.$scenario.uno.tsv" "$work/$slug.$scenario.json" "$work/$slug.manifest.json" "$work/$slug.$scenario" >>"$work/compare.txt"
-        fi
       done
-      for scenario in few many; do
-        if [ -s "$work/$slug.base.uno.tsv" ] && [ -s "$work/$slug.$scenario.uno.tsv" ]; then
-          echo "== $label ($scenario: cells that the inputs change in the office)" >>"$work/compare.txt"
-          inside python3 "$oracle/compare_results.py" "$work/$slug.base.uno.tsv" "$work/$slug.$scenario.uno.tsv" | grep 'cells_different' >>"$work/compare.txt" || true
-        fi
-      done
-      rm -f "$work/$slug".*.tsv "$work/$slug".*.json "$work/$slug".bin "$work/$slug".pruned.bin "$work/$slug".embedded.bin
+      rm -f "$work/$slug".*.tsv "$work/$slug".*.json "$work/$slug".bin "$work/$slug".embedded.bin
       echo "done $label" >&2
     done 3<"$work/books.tsv"
     ;;
@@ -133,7 +107,7 @@ for book in books:
 PY
     ;;
   clean)
-    rm -f "$work"/*.bin "$work"/*.json "$work"/*.tsv.tmp "$work"/*.uno.tsv "$work"/*.ours.tsv "$work"/*.xlsx
+    rm -f "$work"/*.bin "$work"/*.json "$work"/*.tsv.tmp "$work"/*.xlsx
     ;;
   *)
     echo "unknown mode $mode" >&2

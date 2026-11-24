@@ -2,7 +2,7 @@
 
 A compiled workbook is the workbook as it is once opened and calculated: the compiler calculates what `LibreOffice` calculates
 when it opens a file (the formulas the file does not trust, the volatile ones and those that read them), at the moment given by
-`sheetrs compile --now` (the system clock by default), and keeps the results with the dependencies between the formulas. A
+`sheetrs compile --now` (the system clock in UTC by default), and keeps the results with the dependencies between the formulas. A
 run puts the inputs in, calculates what depends on the inputs that changed, and gives the outputs.
 
 - **What is calculated.** The formulas that read a changed cell, those that read them in turn, and the ones that are always
@@ -14,8 +14,8 @@ run puts the inputs in, calculates what depends on the inputs that changed, and 
   program give them. `--locale TAG` sets the locale of the calculation.
 - **Input data.** A JSON object from a name or a reference to a value: a number, a boolean, a text, `null` for an empty cell or
   `{"error": "#N/A"}`; a range takes a list of rows (a flat list for one row or one column). A reference inside the rectangle
-  of an input is an input (`Data!A2` for the input `Data!A1:A3`). `{"inputs": {...}}` is read as the object it holds. The type
-  of the manifest (`number`, `text`, `bool`, `any`) is checked, and an empty cell fits any type.
+  of an input is an input (`Data!A2` for the input `Data!A1:A3`). `{"inputs": {...}}` is read as the object it holds. An input
+  takes any value; the manifest has no type for it.
 - **Output data.** `{"version": 1, "outputs": {...}}`: a cell is a value, a range a list of rows; an empty cell is `null`, an
   error `{"error": "#DIV/0!"}`, a boolean `true` or `false`. Numbers are written with the shortest text that reads back as the
   same bits.
@@ -38,7 +38,7 @@ run puts the inputs in, calculates what depends on the inputs that changed, and 
 | With iteration on, a loop is pending in every run, and the compiled run (also a second run in the same program) is the same bytes as the runtime flow. | `iteration_compiled_run_is_the_runtime_flow` in `sheetrs-compile` |
 | With the clock and the seed given, a run reproduces; another seed changes `RAND`. | `volatile_injected_clock_seed` in `sheetrs-compile` |
 | Input data is read in each of its forms and refused when it is not an object of values; output data is written as specified. | `input_json_forms`, `input_json_rejects_bad_data` and `outputs_write_json` in `sheetrs-compile` |
-| A value for something that is not an input, with the wrong type or the wrong shape, is refused; a stretch of the rectangle of an input is an input, and the values the inputs have are input data that changes nothing. | `bad_inputs_refused` and `sub_range_of_input_is_an_input` in `sheetrs-compile` |
+| A value for something that is not an input, or with the wrong shape, is refused; a stretch of the rectangle of an input is an input, and the values the inputs have are input data that changes nothing. | `bad_inputs_refused` and `sub_range_of_input_is_an_input` in `sheetrs-compile` |
 | JSON goes in and out of a run. | `json_in_out` in `sheetrs-compile` |
 | The embedded workbook is written, in XLSX and as delimited text, with the inputs applied; an artifact without it refuses. | `embedded_book_written_with_inputs` and `no_embedded_no_book` in `sheetrs-compile` |
-| The values of a compiled run, of the whole workbook written from the embedded one and of `LibreOffice`, for the same inputs, agree to the bit or within `numeric_tolerances.tsv`, for XLSX and ODS files that the oracle wrote. | `inputs_finance`, `inputs_lookups`, `inputs_text_dates`, `inputs_math_arrays`, `inputs_chain_names_hidden` and the `book_*` tests in `sheetrs-compile` (oracle) |
+| The outputs of a compiled run and of the whole workbook written from the embedded one are the bytes that the workbook gives without compiling it, for the same inputs, for workbooks built by the engine and for XLSX and ODS files it wrote. | `equiv_finance`, `equiv_lookups`, `equiv_text_dates`, `equiv_math_arrays`, `equiv_chain_names_hidden` and the `file_*` tests in `sheetrs-compile` |

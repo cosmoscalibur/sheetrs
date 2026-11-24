@@ -5,7 +5,7 @@ made of, and the artifact does what the runtime does with the payload that follo
 
 ```text
 sheetrs inspect <book> [-o manifest.json]
-sheetrs compile <book> -o <artifact> [--manifest m.json] [--prune] [--embed-book] [--now SERIAL]
+sheetrs compile <book> -o <artifact> [--manifest m.json] [--embed-book] [--now SERIAL]
                 [--target <triple>] [--runtime <path>] [--payload-only]
 sheetrs run <artifact|payload|book> [run options]
 
@@ -15,9 +15,10 @@ sheetrs run <artifact|payload|book> [run options]
 ```
 
 - A book is an XLSX, ODS or CSV file, chosen by its extension.
-- `inspect` writes the manifest that the compiler detects. `compile` takes a manifest with `--manifest` and prunes with it;
-  without one it detects and keeps every cell, and `--prune` prunes with the detected one. `--now` is the moment at which the
-  workbook is calculated when it is compiled (the system clock when it is not given).
+- `inspect` writes the manifest that the compiler detects. `compile` takes a manifest with `--manifest` and prunes to it;
+  without one it detects the inputs and outputs and prunes to those (see [pruning](pruning.md)). `--now` is the moment at
+  which the workbook is calculated when it is compiled; the system clock in UTC when it is not given. `--embed-book` is the
+  only way the artifact carries the original workbook; without it the artifact has none.
 - The runtime of the artifact is `--runtime`, else `$SHEETRS_RUNTIME_DIR/<triple>/sheetrs-runtime[.exe|.wasm]` for
   `--target <triple>`, else `sheetrs-runtime` next to `sheetrs`. A target without a runtime is an error that says how to
   build one (`cargo build --release -p sheetrs-cli --bin sheetrs-runtime --target <triple>`). `sheetrs` does not call
@@ -34,5 +35,8 @@ sheetrs run <artifact|payload|book> [run options]
 | --- | --- |
 | `inspect` writes the detected manifest; `compile` makes an artifact that runs by itself, taking input from a file or from the standard input and writing to the standard output or a file; with the workbook embedded it writes a whole workbook; the manifest and the values of the inputs are printed by the artifact; `run` compiles a book in memory. | `inspect_compile_run_artifact` in `sheetrs-cli` |
 | An artifact compiled without the workbook refuses `--output-book` and says why. | same |
+| `compile` prunes with no flag, and `--prune` is refused. | `compile_prunes_no_prune_flag` in `sheetrs-cli` |
+| `run` and `compile` take `--now` as the moment of the calculation and use the system clock in UTC when it is not given; `run` takes `--utc-offset` for the system clock; a value that does not read is refused, and `compile` has no offset. | `clock_options_parsed` in `sheetrs-cli` |
+| `compile`, `run` of a book and the runtime of a payload print the macro warning on the standard error (`warning: Macros disabled: Macros are disabled due to the Macro Security settings.`) when a cell that stays after the pruning calls a macro; with no such cell nothing is printed. | `macro_warning_on_stderr_when_a_cell_uses_a_macro` in `sheetrs-cli` |
 | A payload file runs under the runtime with `--payload`. | `payload_file_runs_under_runtime` in `sheetrs-cli` |
 | A runtime with no payload, an unknown command and a missing book fail, with exit code 2 for the command. | `no_payload_bad_arguments_fail` in `sheetrs-cli` |
