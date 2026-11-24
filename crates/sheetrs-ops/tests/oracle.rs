@@ -1095,7 +1095,6 @@ fn replace_in_model(search: &str, replacement: &str, mode: sheetrs_ops::SearchIn
             matching: sheetrs_ops::Matching::Contains,
             case_sensitive: false,
             by_row: false,
-            needle: sheetrs_ops::Needle::Constant,
         },
         replacement: replacement.to_owned(),
         scope: None,
@@ -2174,9 +2173,8 @@ fn prepare(scenario: Scenario) -> Result<(Case, Prepared), Box<dyn std::error::E
     workbook.mark_formulas_stale();
     calculate(&mut workbook);
     let clipboard = Clipboard::new();
-    let mut selection = sheetrs_ops::Selection::new();
     for (operation, refused) in &model_steps {
-        let outcome = sheetrs_ops::apply_in(&mut workbook, operation, &mut selection, &clipboard);
+        let outcome = sheetrs_ops::apply_in(&mut workbook, operation, &clipboard);
         assert_eq!(
             outcome.is_err(),
             *refused,
@@ -2781,7 +2779,6 @@ fn prepare_pair(pair: Pair) -> Result<(Case, Prepared, Prepared), Box<dyn std::e
     ops.push(Op::UseDocument { index: 0 });
     ops.push(Op::RecalculateHard);
     let clipboard = Clipboard::new();
-    let mut selection = sheetrs_ops::Selection::new();
     let mut current = 0;
     for (document, step) in steps {
         if document != current {
@@ -2794,7 +2791,7 @@ fn prepare_pair(pair: Pair) -> Result<(Case, Prepared, Prepared), Box<dyn std::e
         } else {
             &mut second
         };
-        let outcome = sheetrs_ops::apply_in(workbook, &step.model, &mut selection, &clipboard);
+        let outcome = sheetrs_ops::apply_in(workbook, &step.model, &clipboard);
         assert_eq!(
             outcome.is_err(),
             step.refused,
@@ -4138,7 +4135,6 @@ fn replacing_name_changes_range() -> TestResult {
                 matching: sheetrs_ops::Matching::Contains,
                 case_sensitive: true,
                 by_row: false,
-                needle: sheetrs_ops::Needle::Constant,
             },
             replacement: "Z".to_owned(),
             scope: None,

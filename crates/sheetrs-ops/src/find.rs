@@ -7,16 +7,6 @@ use sheetrs_core::{CellPos, ValueRef, Workbook};
 use crate::reference::regions;
 use crate::{CellsRef, Error, Reference};
 
-/// Where the searched text comes from, which tells the planner whether the cells it finds can be
-/// known before the operations that come earlier in a plan.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Needle {
-    /// The text is fixed, so the cells it finds exist in the workbook as it opens.
-    Constant,
-    /// The text depends on what earlier operations leave in the workbook.
-    Computed,
-}
-
 /// How much of a cell has to match.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Matching {
@@ -37,8 +27,6 @@ pub struct Search {
     pub case_sensitive: bool,
     /// Whether the cells are visited row by row; `LibreOffice` visits them column by column.
     pub by_row: bool,
-    /// Where the text comes from; the planner reads it, [`find`] does not.
-    pub needle: Needle,
 }
 
 /// The cells of `workbook` whose text matches `search`, one reference each, in the order of the

@@ -312,7 +312,6 @@ fn search(text: &str, by_row: bool) -> sheetrs_ops::Search {
         matching: sheetrs_ops::Matching::Whole,
         case_sensitive: true,
         by_row,
-        needle: sheetrs_ops::Needle::Constant,
     }
 }
 
@@ -596,46 +595,42 @@ fn clearing_name_empties_range() -> TestResult {
     Ok(())
 }
 
+fn clear_of(sources: Vec<sheetrs_ops::Source>) -> Operation {
+    Operation::Selected {
+        sources,
+        action: sheetrs_ops::SelectedAction::Clear,
+    }
+}
+
+fn values_of(sources: Vec<sheetrs_ops::Source>) -> Operation {
+    Operation::Selected {
+        sources,
+        action: sheetrs_ops::SelectedAction::ToValues,
+    }
+}
+
+fn from_references(references: Vec<sheetrs_ops::Reference>) -> sheetrs_ops::Source {
+    sheetrs_ops::Source::References(references)
+}
+
 #[test]
 fn selection_name_range_checked_first() -> TestResult {
     let mut workbook = named_book(&[("block", None, "S1!$A$1:$A$2"), ("lost", None, "#REF!")])?;
-    let mut selection = sheetrs_ops::Selection::new();
     let clipboard = Clipboard::new();
-    let select = |reference: sheetrs_ops::Reference| Operation::Select {
-        references: vec![reference],
-    };
-    sheetrs_ops::apply_in(
-        &mut workbook,
-        &select(name_ref("block", None)),
-        &mut selection,
-        &clipboard,
-    )?;
-    sheetrs_ops::apply_in(
-        &mut workbook,
-        &select(name_ref("lost", None)),
-        &mut selection,
-        &clipboard,
-    )?;
     let before = workbook.fingerprint();
     let refused = sheetrs_ops::apply_in(
         &mut workbook,
-        &Operation::ClearSelected,
-        &mut selection,
+        &clear_of(vec![from_references(vec![
+            name_ref("block", None),
+            name_ref("lost", None),
+        ])]),
         &clipboard,
     );
     assert!(matches!(refused, Err(Error::NotARange(_))));
     assert_eq!(workbook.fingerprint(), before);
-    let mut selection = sheetrs_ops::Selection::new();
     sheetrs_ops::apply_in(
         &mut workbook,
-        &select(name_ref("block", None)),
-        &mut selection,
-        &clipboard,
-    )?;
-    sheetrs_ops::apply_in(
-        &mut workbook,
-        &Operation::ClearSelected,
-        &mut selection,
+        &clear_of(vec![from_references(vec![name_ref("block", None)])]),
         &clipboard,
     )?;
     let value =
@@ -1076,22 +1071,23 @@ fn find_feeds_selection() -> TestResult {
             (2, 2, Value::Number(5.0), None, false),
         ],
     )?;
-    let mut selection = sheetrs_ops::Selection::new();
-    let operations = [
-        Operation::Find {
+    let found = sheetrs_ops::find(&workbook, &sheet_ref(), &search("x", false), None)?;
+    assert_eq!(
+        found
+            .into_iter()
+            .map(Into::into)
+            .collect::<Vec<sheetrs_ops::Reference>>(),
+        [cell_at("S1", 0, 0), cell_at("S1", 1, 1)]
+    );
+    sheetrs_ops::apply_in(
+        &mut workbook,
+        &clear_of(vec![sheetrs_ops::Source::Find {
             target: sheet_ref(),
             search: search("x", false),
             scope: None,
-        },
-        Operation::ClearSelected,
-    ];
-    for operation in &operations {
-        sheetrs_ops::apply_in(&mut workbook, operation, &mut selection, &Clipboard::new())?;
-    }
-    assert_eq!(
-        selection.references(),
-        [cell_at("S1", 0, 0), cell_at("S1", 1, 1)]
-    );
+        }]),
+        &Clipboard::new(),
+    )?;
     assert_eq!(cell(&workbook, 0, 0).ok_or("gone")?.value, Value::Empty);
     assert_eq!(cell(&workbook, 1, 1).ok_or("gone")?.value, Value::Empty);
     assert_eq!(
@@ -1102,41 +1098,48 @@ fn find_feeds_selection() -> TestResult {
 }
 
 #[test]
-fn selection_collects_ordered_refuses_missing() -> TestResult {
+fn selection_refuses_missing_sheet_before_acting() -> TestResult {
     let mut workbook = Workbook::new();
     put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
-    let mut selection = sheetrs_ops::Selection::new();
-    let one = sheet_ref();
-    let two: sheetrs_ops::Reference = sheetrs_ops::RowsRef {
-        sheet: "S1".to_owned(),
-        first: 3,
-        count: 2,
-    }
-    .into();
-    for reference in [&two, &one] {
-        sheetrs_ops::apply_in(
-            &mut workbook,
-            &Operation::Select {
-                references: vec![reference.clone()],
-            },
-            &mut selection,
-            &Clipboard::new(),
-        )?;
-    }
-    assert_eq!(selection.references(), [two, one]);
+    let before = workbook.fingerprint();
     let missing = sheetrs_ops::SheetRef {
         sheet: "Other".to_owned(),
     };
     let result = sheetrs_ops::apply_in(
         &mut workbook,
-        &Operation::Select {
-            references: vec![missing.into()],
-        },
-        &mut selection,
+        &clear_of(vec![from_references(vec![sheet_ref(), missing.into()])]),
         &Clipboard::new(),
     );
     assert!(matches!(result, Err(Error::NoSuchSheet(_))));
-    assert_eq!(selection.references().len(), 2);
+    assert_eq!(workbook.fingerprint(), before);
+    Ok(())
+}
+
+#[test]
+fn sources_of_a_selection_add_up() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(
+        &mut workbook,
+        &[
+            (0, 0, Value::Number(1.0), None, false),
+            (1, 1, Value::Number(2.0), None, false),
+            (2, 2, Value::Number(3.0), None, false),
+        ],
+    )?;
+    sheetrs_ops::apply_in(
+        &mut workbook,
+        &clear_of(vec![
+            from_references(vec![cell_at("S1", 0, 0)]),
+            from_references(vec![cell_at("S1", 2, 2)]),
+        ]),
+        &Clipboard::new(),
+    )?;
+    assert_eq!(cell(&workbook, 0, 0).ok_or("gone")?.value, Value::Empty);
+    assert_eq!(
+        cell(&workbook, 1, 1).ok_or("gone")?.value,
+        Value::Number(2.0)
+    );
+    assert_eq!(cell(&workbook, 2, 2).ok_or("gone")?.value, Value::Empty);
     Ok(())
 }
 
@@ -1150,22 +1153,11 @@ fn selection_converts_formulas_values() -> TestResult {
             (1, 0, Value::Number(4.0), Some("2+2"), false),
         ],
     )?;
-    let mut selection = sheetrs_ops::Selection::new();
-    for operation in [
-        Operation::Select {
-            references: vec![
-                sheetrs_ops::CellsRef {
-                    sheet: "S1".to_owned(),
-                    first: CellPos { row: 0, col: 0 },
-                    last: CellPos { row: 0, col: 0 },
-                }
-                .into(),
-            ],
-        },
-        Operation::ToValuesSelected,
-    ] {
-        sheetrs_ops::apply_in(&mut workbook, &operation, &mut selection, &Clipboard::new())?;
-    }
+    sheetrs_ops::apply_in(
+        &mut workbook,
+        &values_of(vec![from_references(vec![cell_at("S1", 0, 0)])]),
+        &Clipboard::new(),
+    )?;
     assert_eq!(cell(&workbook, 0, 0).ok_or("gone")?.formula, None);
     assert_eq!(
         cell(&workbook, 1, 0).ok_or("gone")?.formula,
@@ -1184,64 +1176,19 @@ fn cell_at(sheet: &str, row: u32, col: u32) -> sheetrs_ops::Reference {
 }
 
 #[test]
-fn delete_stales_selection() -> TestResult {
-    let mut workbook = Workbook::new();
-    put(
-        &mut workbook,
-        &[
-            (1, 0, text("cut"), None, false),
-            (5, 0, text("moves"), None, false),
-            (6, 0, text("stays"), None, false),
-        ],
-    )?;
-    let mut selection = sheetrs_ops::Selection::new();
-    let clipboard = Clipboard::new();
-    let select = Operation::Select {
-        references: vec![cell_at("S1", 1, 0), cell_at("S1", 5, 0)],
-    };
-    sheetrs_ops::apply_in(&mut workbook, &select, &mut selection, &clipboard)?;
-    sheetrs_ops::apply_in(
-        &mut workbook,
-        &Operation::DeleteRows {
-            sheet: "S1".to_owned(),
-            first: 1,
-            count: 2,
-        },
-        &mut selection,
-        &clipboard,
-    )?;
-    assert!(selection.is_stale());
-    assert_eq!(
-        selection.references(),
-        [cell_at("S1", 1, 0), cell_at("S1", 5, 0)]
-    );
-    let before = workbook.fingerprint();
-    for operation in [
-        &Operation::ClearSelected,
-        &Operation::ToValuesSelected,
-        &select,
-    ] {
-        let result = sheetrs_ops::apply_in(&mut workbook, operation, &mut selection, &clipboard);
-        assert!(matches!(result, Err(Error::StaleSelection)), "{result:?}");
-    }
-    assert_eq!(workbook.fingerprint(), before);
-    Ok(())
-}
-
-#[test]
-fn plan_stale_selection_names_step() -> TestResult {
+fn plan_selection_names_step() -> TestResult {
     let mut workbook = Workbook::new();
     put(&mut workbook, &[(5, 0, text("a"), None, false)])?;
+    let missing = sheetrs_ops::SheetRef {
+        sheet: "Other".to_owned(),
+    };
     let plan = [
-        Operation::Select {
-            references: vec![cell_at("S1", 5, 0)],
-        },
         Operation::DeleteRows {
             sheet: "S1".to_owned(),
             first: 0,
             count: 1,
         },
-        Operation::ClearSelected,
+        clear_of(vec![from_references(vec![missing.into()])]),
     ];
     let result = sheetrs_ops::execute_with(
         &mut workbook,
@@ -1250,7 +1197,7 @@ fn plan_stale_selection_names_step() -> TestResult {
         &Clipboard::new(),
     );
     assert!(
-        matches!(&result, Err(Error::Operation(2, cause)) if matches!(**cause, Error::StaleSelection)),
+        matches!(&result, Err(Error::Operation(1, cause)) if matches!(**cause, Error::NoSuchSheet(_))),
         "{result:?}"
     );
     Ok(())
@@ -1260,23 +1207,16 @@ fn plan_stale_selection_names_step() -> TestResult {
 fn unclearable_selection_changes_nothing() -> TestResult {
     let mut workbook = Workbook::new();
     put(&mut workbook, &[(0, 0, text("x"), None, false)])?;
-    let mut selection = sheetrs_ops::Selection::new();
     let name = sheetrs_ops::NameRef {
         name: "n".to_owned(),
         sheet: None,
     };
-    sheetrs_ops::apply_in(
-        &mut workbook,
-        &Operation::Select {
-            references: vec![cell_at("S1", 0, 0), name.into()],
-        },
-        &mut selection,
-        &Clipboard::new(),
-    )?;
     let result = sheetrs_ops::apply_in(
         &mut workbook,
-        &Operation::ClearSelected,
-        &mut selection,
+        &clear_of(vec![from_references(vec![
+            cell_at("S1", 0, 0),
+            name.into(),
+        ])]),
         &Clipboard::new(),
     );
     assert!(matches!(result, Err(Error::NoSuchName(_))));
@@ -1296,12 +1236,7 @@ fn plan_calculates_before_values_conversion() -> TestResult {
     )?;
     sheetrs_ops::execute(
         &mut workbook,
-        &[
-            Operation::Select {
-                references: vec![cell_at("S1", 0, 0)],
-            },
-            Operation::ToValuesSelected,
-        ],
+        &[values_of(vec![from_references(vec![cell_at("S1", 0, 0)])])],
         sheetrs_calc::Clock::Fixed(45_000.0),
     )?;
     let converted = cell(&workbook, 0, 0).ok_or("gone")?;
@@ -1599,19 +1534,12 @@ fn unconvertible_selection_changes_nothing() -> TestResult {
         name: "n".to_owned(),
         sheet: None,
     };
-    let mut selection = sheetrs_ops::Selection::new();
-    sheetrs_ops::apply_in(
-        &mut workbook,
-        &Operation::Select {
-            references: vec![cell_at("S1", 0, 0), name.into()],
-        },
-        &mut selection,
-        &Clipboard::new(),
-    )?;
     let result = sheetrs_ops::apply_in(
         &mut workbook,
-        &Operation::ToValuesSelected,
-        &mut selection,
+        &values_of(vec![from_references(vec![
+            cell_at("S1", 0, 0),
+            name.into(),
+        ])]),
         &Clipboard::new(),
     );
     assert!(matches!(result, Err(Error::NoSuchName(_))));
@@ -3202,9 +3130,8 @@ fn run(
     clipboard: &Clipboard,
     operations: &[Operation],
 ) -> Result<(), Error> {
-    let mut selection = sheetrs_ops::Selection::new();
     for operation in operations {
-        sheetrs_ops::apply_in(workbook, operation, &mut selection, clipboard)?;
+        sheetrs_ops::apply_in(workbook, operation, clipboard)?;
     }
     Ok(())
 }
@@ -4206,17 +4133,16 @@ fn cut_keeps_reading_outside_after_change() -> TestResult {
 #[test]
 fn plan_cut_follows_after_calculation_or_find() -> TestResult {
     let now = sheetrs_calc::Clock::Fixed(45_000.0);
-    let find = Operation::Find {
+    let find = clear_of(vec![sheetrs_ops::Source::Find {
         target: rect("S1", (0, 0), (9, 9)),
         search: sheetrs_ops::Search {
             text: "zzz".to_owned(),
             matching: sheetrs_ops::Matching::Contains,
             case_sensitive: false,
             by_row: true,
-            needle: sheetrs_ops::Needle::Constant,
         },
         scope: None,
-    };
+    }]);
     for between in [Operation::Calculate { now }, find] {
         let mut workbook = clip_book()?;
         sheetrs_ops::execute_with(
@@ -4567,31 +4493,6 @@ fn renaming_sheet_writes_out_shared() -> TestResult {
         formula_text(&workbook, "S2", 19, 1).as_deref(),
         Some("SUM(R!A20:A24)")
     );
-    Ok(())
-}
-
-#[test]
-fn rename_sheet_stales_selection() -> TestResult {
-    let mut workbook = book(&[("S1", &[(0, 0, Value::Number(1.0), Some("1+1"), true)])])?;
-    let mut selection = sheetrs_ops::Selection::new();
-    let clipboard = Clipboard::new();
-    for operation in [
-        Operation::Select {
-            references: vec![cell_at("S1", 0, 0)],
-        },
-        rename_sheet("S1", "R"),
-    ] {
-        sheetrs_ops::apply_in(&mut workbook, &operation, &mut selection, &clipboard)?;
-    }
-    assert!(selection.is_stale());
-    assert_eq!(selection.references(), [cell_at("S1", 0, 0)]);
-    let result = sheetrs_ops::apply_in(
-        &mut workbook,
-        &Operation::ClearSelected,
-        &mut selection,
-        &clipboard,
-    );
-    assert!(matches!(result, Err(Error::StaleSelection)), "{result:?}");
     Ok(())
 }
 
@@ -5359,26 +5260,6 @@ fn failed_deletion_after_sheet_gone_intact() -> TestResult {
 }
 
 #[test]
-fn delete_sheet_stales_selection() -> TestResult {
-    let mut workbook = book(&[
-        ("S1", &[(0, 0, Value::Number(1.0), None, false)]),
-        ("S2", &[(0, 0, Value::Number(2.0), None, false)]),
-    ])?;
-    let mut selection = sheetrs_ops::Selection::new();
-    let clipboard = Clipboard::new();
-    for operation in [
-        Operation::Select {
-            references: vec![cell_at("S2", 0, 0)],
-        },
-        delete_sheet("s1"),
-    ] {
-        sheetrs_ops::apply_in(&mut workbook, &operation, &mut selection, &clipboard)?;
-    }
-    assert!(selection.is_stale());
-    Ok(())
-}
-
-#[test]
 fn deleted_sheet_loses_part() -> TestResult {
     let mut workbook = through_xlsx(&sheets_that_read_each_other()?)?;
     workbook.edit_sheet_opaque(2, |opaque| {
@@ -5479,7 +5360,6 @@ fn pasting_deleted_sheet_reads_ref() -> TestResult {
         ("S2", &[(0, 0, Value::Number(2.0), Some("S1!A1"), false)]),
         ("S3", &[(0, 0, Value::Number(3.0), None, false)]),
     ])?;
-    let mut selection = sheetrs_ops::Selection::new();
     let clipboard = Clipboard::new();
     for operation in [
         Operation::Copy {
@@ -5490,7 +5370,7 @@ fn pasting_deleted_sheet_reads_ref() -> TestResult {
             target: cell_at("S3", 0, 0),
         },
     ] {
-        sheetrs_ops::apply_in(&mut workbook, &operation, &mut selection, &clipboard)?;
+        sheetrs_ops::apply_in(&mut workbook, &operation, &clipboard)?;
     }
     assert_eq!(
         formula_text(&workbook, "S3", 0, 0)

@@ -1,10 +1,10 @@
-//! A selection is valid only for the operation that follows it; it is never adjusted.
+//! A selection is one step: the references its sources build and the action done to them.
 
 use sheetrs_calc::Clock;
 use sheetrs_core::{Cell, CellPos, Value, Workbook};
 use sheetrs_ops::{
-    CellsRef, Clipboard, Error, Operation, PasteShift, PasteWhat, Reference, Selection, SheetRef,
-    apply_in, execute_with,
+    CellsRef, Clipboard, Error, Matching, Operation, Reference, Search, SelectedAction, SheetRef,
+    Source, apply_in, execute_with,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -43,8 +43,12 @@ fn cells(sheet: &str, first: (u32, u32), last: (u32, u32)) -> Reference {
     })
 }
 
-fn select(references: Vec<Reference>) -> Operation {
-    Operation::Select { references }
+fn named(references: Vec<Reference>) -> Source {
+    Source::References(references)
+}
+
+fn selected(sources: Vec<Source>, action: SelectedAction) -> Operation {
+    Operation::Selected { sources, action }
 }
 
 fn rows(sheet: &str, first: u32) -> Operation {
@@ -55,202 +59,138 @@ fn rows(sheet: &str, first: u32) -> Operation {
     }
 }
 
-fn run(operations: &[Operation]) -> Result<(Workbook, Selection), Error> {
-    let mut book = workbook().map_err(|_| Error::LastSheet)?;
-    let mut selection = Selection::new();
-    let clipboard = Clipboard::new();
-    for operation in operations {
-        apply_in(&mut book, operation, &mut selection, &clipboard)?;
-    }
-    Ok((book, selection))
-}
-
-fn is_stale(result: &Result<(Workbook, Selection), Error>) -> bool {
-    matches!(result, Err(Error::StaleSelection))
-}
-
-#[test]
-fn select_acts_once() -> TestResult {
-    let first = vec![
-        select(vec![cells("S1", (0, 0), (0, 0))]),
-        Operation::ClearSelected,
-    ];
-    let (_, selection) = run(&first)?;
-    assert!(selection.is_stale());
-    let twice = [first.clone(), vec![Operation::ClearSelected]].concat();
-    assert!(is_stale(&run(&twice)));
-    let again = [first, vec![select(vec![cells("S1", (1, 1), (1, 1))])]].concat();
-    assert!(is_stale(&run(&again)));
-    Ok(())
-}
-
-#[test]
-fn selections_extend_each_other() -> TestResult {
-    let (_, selection) = run(&[
-        select(vec![cells("S1", (0, 0), (0, 0))]),
-        select(vec![cells("S1", (1, 1), (1, 1))]),
-        Operation::ToValuesSelected,
-    ])?;
-    assert!(selection.is_stale());
-    assert_eq!(selection.references().len(), 2);
-    Ok(())
-}
-
-#[test]
-fn any_operation_between_stales() {
-    let between = [
-        rows("S2", 0),
-        Operation::AddRows {
-            sheet: "S2".to_owned(),
-            first: 20,
-            count: 1,
-        },
-        Operation::Calculate {
-            now: Clock::Fixed(45_000.0),
-        },
-        Operation::Copy {
-            target: cells("S2", (0, 0), (0, 0)),
-        },
-        Operation::HideRows {
-            sheet: "S2".to_owned(),
-            runs: vec![(0, 1)],
-        },
-        Operation::AddSheet {
-            name: "S3".to_owned(),
-            position: 2,
-        },
-        Operation::ToValues {
-            sheet: "S2".to_owned(),
-            first: CellPos { row: 0, col: 0 },
-            last: CellPos { row: 0, col: 0 },
-        },
-        Operation::Clear {
-            target: cells("S2", (0, 0), (0, 0)),
-        },
-    ];
-    for operation in between {
-        for after in [
-            Operation::ClearSelected,
-            Operation::ToValuesSelected,
-            select(vec![cells("S1", (0, 0), (0, 0))]),
-        ] {
-            let result = run(&[
-                select(vec![cells("S1", (5, 0), (5, 0))]),
-                operation.clone(),
-                after,
-            ]);
-            assert!(is_stale(&result), "{operation:?}");
-        }
+fn number(book: &Workbook, row: u32, col: u32) -> Option<f64> {
+    match book.sheet("S1")?.get(CellPos { row, col })?.to_cell().value {
+        Value::Number(number) => Some(number),
+        _ => None,
     }
 }
 
 #[test]
-fn whole_sheet_and_distant_cells_stale_too() {
-    let sheet = Reference::Sheet(SheetRef {
-        sheet: "S1".to_owned(),
-    });
-    for reference in [sheet, cells("S1", (0, 0), (0, 0))] {
-        let result = run(&[
-            select(vec![reference]),
-            rows("S1", 8),
-            Operation::ClearSelected,
-        ]);
-        assert!(is_stale(&result));
-    }
-}
-
-#[test]
-fn empty_selection_stays_fresh() -> TestResult {
-    let (_, selection) = run(&[rows("S1", 0), Operation::ClearSelected, rows("S1", 0)])?;
-    assert!(!selection.is_stale());
-    Ok(())
-}
-
-#[test]
-fn stale_selection_changes_nothing() -> TestResult {
+fn sources_add_up_in_one_step() -> TestResult {
     let mut book = workbook()?;
-    let mut selection = Selection::new();
-    let clipboard = Clipboard::new();
-    for operation in [select(vec![cells("S1", (0, 0), (0, 0))]), rows("S2", 0)] {
-        apply_in(&mut book, &operation, &mut selection, &clipboard)?;
-    }
-    let before = book.fingerprint();
-    let result = apply_in(
+    apply_in(
         &mut book,
-        &Operation::ClearSelected,
-        &mut selection,
-        &clipboard,
-    );
-    assert!(matches!(result, Err(Error::StaleSelection)));
-    assert_eq!(book.fingerprint(), before);
-    assert_eq!(selection.references(), [cells("S1", (0, 0), (0, 0))]);
-    let added = selection.extend([cells("S1", (1, 1), (1, 1))]);
-    assert!(matches!(added, Err(Error::StaleSelection)));
-    assert_eq!(selection.references().len(), 1);
+        &selected(
+            vec![
+                named(vec![cells("S1", (0, 0), (0, 0))]),
+                named(vec![
+                    cells("S1", (1, 1), (1, 1)),
+                    cells("S1", (2, 2), (2, 2)),
+                ]),
+            ],
+            SelectedAction::Clear,
+        ),
+        &Clipboard::new(),
+    )?;
+    assert_eq!(number(&book, 0, 0), None);
+    assert_eq!(number(&book, 1, 1), None);
+    assert_eq!(number(&book, 2, 2), None);
+    assert_eq!(number(&book, 3, 0), Some(9.0));
     Ok(())
 }
 
 #[test]
-fn extend_adds_while_fresh() -> TestResult {
-    let mut selection = Selection::new();
-    selection.extend([cells("S1", (0, 0), (0, 0))])?;
-    selection.extend([cells("S1", (1, 1), (1, 1))])?;
-    assert_eq!(selection.references().len(), 2);
-    assert!(!selection.is_stale());
-    Ok(())
-}
-
-#[test]
-fn paste_shift_stales_selection() -> TestResult {
-    let plan = [
-        select(vec![cells("S1", (5, 0), (7, 2))]),
-        Operation::Copy {
-            target: cells("S1", (0, 0), (2, 2)),
-        },
-        Operation::PasteSpecial {
-            target: cells("S1", (5, 0), (5, 0)),
-            what: PasteWhat::ALL,
-            skip_empty: false,
-            operation: None,
-            transpose: false,
-            shift: Some(PasteShift::Down),
-        },
-        Operation::ClearSelected,
-    ];
-    assert!(is_stale(&run(&plan)));
+fn find_source_adds_the_cells_it_finds() -> TestResult {
     let mut book = workbook()?;
+    let search = Search {
+        text: "4".to_owned(),
+        matching: Matching::Whole,
+        case_sensitive: false,
+        by_row: false,
+    };
+    // The cells hold numbers, so a search for a text finds none of them.
+    apply_in(
+        &mut book,
+        &selected(
+            vec![
+                named(vec![cells("S1", (0, 0), (0, 0))]),
+                Source::Find {
+                    target: Reference::Sheet(SheetRef {
+                        sheet: "S1".to_owned(),
+                    }),
+                    search,
+                    scope: None,
+                },
+            ],
+            SelectedAction::Clear,
+        ),
+        &Clipboard::new(),
+    )?;
+    assert_eq!(number(&book, 0, 0), None);
+    assert_eq!(number(&book, 1, 1), Some(4.0));
+    Ok(())
+}
+
+#[test]
+fn empty_selection_changes_nothing() -> TestResult {
+    let mut book = workbook()?;
+    let before = book.fingerprint();
+    for action in [SelectedAction::Clear, SelectedAction::ToValues] {
+        apply_in(&mut book, &selected(Vec::new(), action), &Clipboard::new())?;
+    }
+    assert_eq!(book.fingerprint(), before);
+    Ok(())
+}
+
+#[test]
+fn a_source_that_fails_leaves_the_workbook_as_it_was() -> TestResult {
+    let mut book = workbook()?;
+    let before = book.fingerprint();
+    let missing = Reference::Sheet(SheetRef {
+        sheet: "Other".to_owned(),
+    });
+    for action in [SelectedAction::Clear, SelectedAction::ToValues] {
+        let result = apply_in(
+            &mut book,
+            &selected(
+                vec![
+                    named(vec![cells("S1", (0, 0), (0, 0))]),
+                    named(vec![missing.clone()]),
+                ],
+                action,
+            ),
+            &Clipboard::new(),
+        );
+        assert!(matches!(result, Err(Error::NoSuchSheet(_))), "{result:?}");
+        assert_eq!(book.fingerprint(), before);
+    }
+    Ok(())
+}
+
+#[test]
+fn the_step_that_fails_is_named_in_a_plan() -> TestResult {
+    let mut book = workbook()?;
+    let plan = [
+        rows("S1", 0),
+        selected(
+            vec![named(vec![Reference::Sheet(SheetRef {
+                sheet: "Other".to_owned(),
+            })])],
+            SelectedAction::Clear,
+        ),
+    ];
     let result = execute_with(&mut book, &plan, Clock::Fixed(45_000.0), &Clipboard::new());
     assert!(
-        matches!(&result, Err(Error::Operation(3, cause)) if matches!(**cause, Error::StaleSelection)),
+        matches!(&result, Err(Error::Operation(1, cause)) if matches!(**cause, Error::NoSuchSheet(_))),
         "{result:?}"
     );
     Ok(())
 }
 
 #[test]
-fn plan_direct_operations_stale() -> TestResult {
-    for between in [
-        Operation::HideRows {
-            sheet: "S2".to_owned(),
-            runs: vec![(0, 1)],
-        },
-        Operation::ToValues {
-            sheet: "S2".to_owned(),
-            first: CellPos { row: 0, col: 0 },
-            last: CellPos { row: 0, col: 0 },
-        },
-    ] {
-        let mut book = workbook()?;
-        let plan = [
-            select(vec![cells("S1", (0, 0), (0, 0))]),
-            between,
-            Operation::ClearSelected,
-        ];
-        let result = execute_with(&mut book, &plan, Clock::Fixed(45_000.0), &Clipboard::new());
-        assert!(
-            matches!(&result, Err(Error::Operation(2, cause)) if matches!(**cause, Error::StaleSelection)),
-            "{result:?}"
-        );
-    }
+fn selection_in_a_plan_reads_the_sheet_after_the_deletions_before_it() -> TestResult {
+    let mut book = workbook()?;
+    let plan = [
+        rows("S1", 0),
+        selected(
+            vec![named(vec![cells("S1", (0, 0), (0, 0))])],
+            SelectedAction::Clear,
+        ),
+    ];
+    execute_with(&mut book, &plan, Clock::Fixed(45_000.0), &Clipboard::new())?;
+    // Row 1 moved up to the first row, and was emptied there.
+    assert_eq!(number(&book, 0, 0), None);
+    assert_eq!(number(&book, 0, 1), Some(4.0));
     Ok(())
 }

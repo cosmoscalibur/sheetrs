@@ -99,15 +99,12 @@ fn plan_json(operations: &[Operation]) -> String {
                 "{{\"op\":\"delete_rows\",\"sheet\":\"{sheet}\",\"first\":{first},\"count\":{count}}}"
             ),
             Operation::Clear { .. }
-            | Operation::ClearSelected
             | Operation::Copy { .. }
             | Operation::Cut { .. }
             | Operation::Paste { .. }
             | Operation::PasteSpecial { .. }
-            | Operation::ToValuesSelected
             | Operation::ToValuesRanges { .. }
-            | Operation::Select { .. }
-            | Operation::Find { .. }
+            | Operation::Selected { .. }
             | Operation::FindReplace { .. }
             | Operation::DeleteRowRuns { .. }
             | Operation::DeleteColumnRuns { .. }
@@ -185,14 +182,11 @@ fn run_timed(
             }
             Operation::HideRows { .. } => hiding += elapsed,
             Operation::Clear { .. }
-            | Operation::ClearSelected
             | Operation::Copy { .. }
             | Operation::Cut { .. }
             | Operation::Paste { .. }
             | Operation::PasteSpecial { .. }
-            | Operation::ToValuesSelected
-            | Operation::Select { .. }
-            | Operation::Find { .. }
+            | Operation::Selected { .. }
             | Operation::FindReplace { .. }
             | Operation::ShowRows { .. }
             | Operation::HideColumns { .. }

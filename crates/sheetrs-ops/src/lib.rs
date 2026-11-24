@@ -27,12 +27,12 @@ use sheetrs_core::{CellPos, LimitError, Workbook};
 
 pub use clipboard::{Clipboard, PasteOperation, PasteShift, PasteWhat};
 pub use execute::{Stats, execute, execute_in, execute_in_order_in, execute_with};
-pub use find::{Matching, Needle, Search, find};
+pub use find::{Matching, Search, find};
 pub use plan::{PlanError, Rules, plan};
 pub use planner::{Plan, optimize};
 pub use reference::{CellsRef, ColumnsRef, NameRef, Reference, RowsRef, SheetRef};
 pub use replace::{SearchIn, find_replace};
-pub use selection::Selection;
+pub use selection::{SelectedAction, Source};
 
 /// What an operation changes.
 #[derive(Debug, Clone, PartialEq)]
@@ -108,20 +108,14 @@ pub enum Operation {
         /// The runs of columns hidden.
         runs: Vec<(u32, u32)>,
     },
-    /// Adds references to the selection; nothing in the workbook changes.
-    Select {
-        /// The references added.
-        references: Vec<Reference>,
-    },
-    /// Looks for a text and adds the cells found to the selection; nothing in the workbook
-    /// changes.
-    Find {
-        /// Where to look when there is no `scope`.
-        target: Reference,
-        /// The text and how to match it.
-        search: Search,
-        /// The selections to look in, in the order they are visited.
-        scope: Option<Vec<Reference>>,
+    /// Acts on the references that `sources` build, in the order they are given: the references
+    /// that a [`Source::References`] names, and the cells that a [`Source::Find`] finds. The sources
+    /// and the action are one step, so nothing can come between a selection and what is done with it.
+    Selected {
+        /// Where the references come from.
+        sources: Vec<Source>,
+        /// What is done to every reference.
+        action: SelectedAction,
     },
     /// Replaces a text in the cells of `target`, or of `scope`, as [`find_replace`] does.
     FindReplace {
@@ -136,10 +130,6 @@ pub enum Operation {
         /// What is looked at in a formula.
         mode: SearchIn,
     },
-    /// Empties what [`Operation::Clear`] empties in every reference of the selection.
-    ClearSelected,
-    /// Replaces the formulas of every reference of the selection by the values they cache.
-    ToValuesSelected,
     /// Empties the numbers, dates, texts and formulas of the cells that `target` covers, and
     /// keeps the formats; nothing moves.
     Clear {
@@ -394,10 +384,6 @@ pub enum Error {
     SharedFormula,
     /// A formula the operation replaces by its value has no calculated result.
     NotCalculated,
-    /// The selection names places that an operation after `Select` or `Find` changed (lines
-    /// inserted or deleted, cells cut and pasted, a sheet renamed or deleted), so it no longer
-    /// says what was selected; it is not adjusted, and it cannot be added to or acted on.
-    StaleSelection,
     /// A special paste that is not modelled: one over or of an array formula, an operation that
     /// does not take strings, numbers and formulas, a cell with a boolean or an error under an
     /// operation, a number that cannot be written the same in every dialect, a transposed
@@ -451,9 +437,6 @@ impl std::fmt::Display for Error {
             Self::PasteOutOfRange => formatter.write_str("the paste does not fit the sheet"),
             Self::SharedFormula => formatter.write_str("a shared formula cannot be read"),
             Self::NotCalculated => formatter.write_str("a formula has no calculated result"),
-            Self::StaleSelection => {
-                formatter.write_str("the selection names places that a later operation changed")
-            }
             Self::UnsupportedPaste => {
                 formatter.write_str("the special paste is not modelled for these cells")
             }
@@ -503,17 +486,11 @@ impl From<LimitError> for Error {
 /// defined name that stands for the cells of an operation does not point at one range, or when a
 /// clipboard operation is given a defined name.
 pub fn apply(workbook: &mut Workbook, operation: &Operation) -> Result<(), Error> {
-    apply_in(
-        workbook,
-        operation,
-        &mut Selection::new(),
-        &Clipboard::global(),
-    )
+    apply_in(workbook, operation, &Clipboard::global())
 }
 
-/// Applies `operation` to `workbook`, with `selection` as the selection that `Select` and `Find`
-/// add to and that the operations on a selection act on, and `clipboard` as the one that `Copy`
-/// and `Cut` fill and `Paste` writes out. [`apply`] and [`execute`] use [`Clipboard::global`].
+/// Applies `operation` to `workbook`, with `clipboard` as the one that `Copy` and `Cut` fill and
+/// `Paste` writes out. [`apply`] and [`execute`] use [`Clipboard::global`].
 ///
 /// # Errors
 ///
@@ -521,44 +498,24 @@ pub fn apply(workbook: &mut Workbook, operation: &Operation) -> Result<(), Error
 pub fn apply_in(
     workbook: &mut Workbook,
     operation: &Operation,
-    selection: &mut Selection,
     clipboard: &Clipboard,
 ) -> Result<(), Error> {
     match operation {
-        Operation::Select { references } => selection.select(workbook, references),
-        Operation::Find {
-            target,
-            search,
-            scope,
-        } => selection.find(workbook, target, search, scope.as_deref()),
-        Operation::ClearSelected | Operation::ToValuesSelected => {
-            // The action consumes the selection: the next use finds it stale.
-            let done = if matches!(operation, Operation::ClearSelected) {
-                selection.clear(workbook)
-            } else {
-                selection.to_values(workbook)
-            };
-            selection.invalidate();
-            done
+        Operation::Selected { sources, action } => {
+            selection::act(workbook, sources, *action).map(|_| ())
         }
-        _ => {
-            selection.invalidate();
-            apply_other(workbook, operation, clipboard)
-        }
+        _ => apply_other(workbook, operation, clipboard),
     }
 }
 
-/// Applies the operations that are not on the selection.
+/// Applies the operations that are not a selection.
 fn apply_other(
     workbook: &mut Workbook,
     operation: &Operation,
     clipboard: &Clipboard,
 ) -> Result<(), Error> {
     match operation {
-        Operation::Select { .. }
-        | Operation::Find { .. }
-        | Operation::ClearSelected
-        | Operation::ToValuesSelected => Ok(()),
+        Operation::Selected { .. } => Ok(()),
         Operation::DeleteRows {
             sheet,
             first,

@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use sheetrs_calc::{Clock, Dependencies, Options, recalculate};
 use sheetrs_core::Workbook;
 use sheetrs_ops::{
-    Clipboard, Operation, PlanError, Rules, Selection, apply, execute_in, execute_in_order_in, plan,
+    Clipboard, Operation, PlanError, Rules, apply, execute_in, execute_in_order_in, plan,
 };
 
 /// Reads a field of kibibytes of `/proc/self/status`.
@@ -106,7 +106,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &operations,
             now,
             &Clipboard::new(),
-            &mut Selection::new(),
         )?)
     } else {
         Some(execute_in(
@@ -114,7 +113,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &operations,
             now,
             &Clipboard::new(),
-            &mut Selection::new(),
         )?)
     };
     end_phase("execute", started, &mut total, &mut peak);

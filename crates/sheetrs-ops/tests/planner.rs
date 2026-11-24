@@ -9,8 +9,8 @@ use sheetrs_core::{
     Cell, CellPos, Formula, LineAttrs, LineVisibility, NamedExpression, Value, Workbook,
 };
 use sheetrs_ops::{
-    CellsRef, Clipboard, ColumnsRef, Matching, Needle, Operation, Reference, RowsRef, Search,
-    SearchIn, Selection, SheetRef, Stats, execute_in, execute_in_order_in, optimize,
+    CellsRef, Clipboard, ColumnsRef, Matching, Operation, Reference, RowsRef, Search, SearchIn,
+    SelectedAction, SheetRef, Source, Stats, execute_in, execute_in_order_in, optimize,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -181,21 +181,21 @@ fn reference() -> impl Strategy<Value = Reference> {
     ]
 }
 
-fn search(needle: Needle) -> Search {
+fn search() -> Search {
     Search {
         text: "x".to_owned(),
         matching: Matching::Whole,
         case_sensitive: false,
         by_row: false,
-        needle,
     }
 }
 
 fn operation() -> impl Strategy<Value = Operation> {
-    let find = |needle: Needle| {
-        sheet().prop_map(move |sheet| Operation::Find {
+    let action = || prop_oneof![Just(SelectedAction::Clear), Just(SelectedAction::ToValues)];
+    let found = || {
+        sheet().prop_map(|sheet| Source::Find {
             target: Reference::Sheet(SheetRef { sheet }),
-            search: search(needle),
+            search: search(),
             scope: None,
         })
     };
@@ -235,10 +235,18 @@ fn operation() -> impl Strategy<Value = Operation> {
             }
         ),
         1 => reference().prop_map(|target| Operation::Clear { target }),
-        1 => (reference(), reference())
-            .prop_map(|(a, b)| Operation::Select { references: vec![a, b] }),
-        1 => prop_oneof![3 => find(Needle::Constant), 1 => find(Needle::Computed)],
-        1 => prop_oneof![Just(Operation::ClearSelected), Just(Operation::ToValuesSelected)],
+        1 => (reference(), reference(), action()).prop_map(|(a, b, action)| Operation::Selected {
+            sources: vec![Source::References(vec![a]), Source::References(vec![b])],
+            action,
+        }),
+        1 => (found(), action()).prop_map(|(source, action)| Operation::Selected {
+            sources: vec![source],
+            action,
+        }),
+        1 => (found(), reference(), action()).prop_map(|(source, reference, action)| Operation::Selected {
+            sources: vec![Source::References(vec![reference]), source],
+            action,
+        }),
         1 => prop_oneof![
             Just(Operation::Calculate { now: NOW }),
             Just(Operation::CalculateAll { now: NOW })
@@ -254,7 +262,7 @@ fn operation() -> impl Strategy<Value = Operation> {
             target: Reference::Sheet(SheetRef { sheet }),
             search: Search {
                 text: "1".to_owned(),
-                ..search(Needle::Constant)
+                ..search()
             },
             replacement: "2".to_owned(),
             scope: None,
@@ -277,23 +285,17 @@ fn cases(default: u32) -> ProptestConfig {
     ProptestConfig::with_cases(cases)
 }
 
-/// What running `operations` leaves: the workbook, the selection and the counts, or that it
-/// failed.
-fn outcome(
-    base: &Workbook,
-    operations: &[Operation],
-    planned: bool,
-) -> Option<(u64, Selection, Stats)> {
+/// What running `operations` leaves: the workbook and the counts, or that it failed.
+fn outcome(base: &Workbook, operations: &[Operation], planned: bool) -> Option<(u64, Stats)> {
     let mut workbook = base.clone();
-    let mut selection = Selection::new();
     let clipboard = Clipboard::new();
     let stats = if planned {
-        execute_in(&mut workbook, operations, NOW, &clipboard, &mut selection)
+        execute_in(&mut workbook, operations, NOW, &clipboard)
     } else {
-        execute_in_order_in(&mut workbook, operations, NOW, &clipboard, &mut selection)
+        execute_in_order_in(&mut workbook, operations, NOW, &clipboard)
     }
     .ok()?;
-    Some((workbook.fingerprint(), selection, stats))
+    Some((workbook.fingerprint(), stats))
 }
 
 /// The cells, formulas and row attributes as lines of text, to tell where two workbooks differ.
@@ -334,20 +336,8 @@ fn dump(workbook: &Workbook) -> Vec<String> {
 
 fn difference(base: &Workbook, operations: &[Operation]) -> String {
     let (mut left, mut right) = (base.clone(), base.clone());
-    let _ = execute_in_order_in(
-        &mut left,
-        operations,
-        NOW,
-        &Clipboard::new(),
-        &mut Selection::new(),
-    );
-    let _ = execute_in(
-        &mut right,
-        operations,
-        NOW,
-        &Clipboard::new(),
-        &mut Selection::new(),
-    );
+    let _ = execute_in_order_in(&mut left, operations, NOW, &Clipboard::new());
+    let _ = execute_in(&mut right, operations, NOW, &Clipboard::new());
     let (left, right) = (dump(&left), dump(&right));
     let only = |label: &str, these: &[String], others: &[String]| -> Vec<String> {
         these
@@ -366,9 +356,9 @@ fn agrees(base: &Workbook, operations: &[Operation]) -> bool {
         outcome(base, operations, false),
         outcome(base, operations, true),
     ) {
-        (Some((left, selected, order)), Some((right, kept, planned))) => {
+        (Some((left, order)), Some((right, planned))) => {
             // Where a formula reads itself, what it holds depends on how often it was calculated.
-            order.circular > 0 || planned.circular > 0 || (left == right && selected == kept)
+            order.circular > 0 || planned.circular > 0 || left == right
         }
         (None, None) => true,
         _ => false,
@@ -560,20 +550,8 @@ fn runs_equal_deletes_one_by_one() -> TestResult {
     }];
     let by_one = [rows("S2", 5, 1), rows("S2", 1, 2)];
     let (mut left, mut right) = (base.clone(), base.clone());
-    execute_in(
-        &mut left,
-        &at_once,
-        NOW,
-        &Clipboard::new(),
-        &mut Selection::new(),
-    )?;
-    execute_in(
-        &mut right,
-        &by_one,
-        NOW,
-        &Clipboard::new(),
-        &mut Selection::new(),
-    )?;
+    execute_in(&mut left, &at_once, NOW, &Clipboard::new())?;
+    execute_in(&mut right, &by_one, NOW, &Clipboard::new())?;
     assert_eq!(left.fingerprint(), right.fingerprint());
     Ok(())
 }
@@ -587,20 +565,8 @@ fn runs_any_order_overlap_empty_delete_union() -> TestResult {
     }];
     let by_one = [rows("S2", 5, 1), rows("S2", 1, 3)];
     let (mut left, mut right) = (base.clone(), base.clone());
-    execute_in(
-        &mut left,
-        &loose,
-        NOW,
-        &Clipboard::new(),
-        &mut Selection::new(),
-    )?;
-    execute_in(
-        &mut right,
-        &by_one,
-        NOW,
-        &Clipboard::new(),
-        &mut Selection::new(),
-    )?;
+    execute_in(&mut left, &loose, NOW, &Clipboard::new())?;
+    execute_in(&mut right, &by_one, NOW, &Clipboard::new())?;
     assert_eq!(left.fingerprint(), right.fingerprint());
     Ok(())
 }
@@ -617,7 +583,6 @@ fn runs_past_the_lines_change_nothing() -> TestResult {
         }],
         NOW,
         &Clipboard::new(),
-        &mut Selection::new(),
     );
     assert!(result.is_err());
     assert_eq!(book.fingerprint(), base.fingerprint());
@@ -664,8 +629,8 @@ fn calculations_fuse() -> TestResult {
         rows("S1", 0, 1),
         calculate,
     ];
-    // The one that ends the plan stays: a `Calculate` leaves a selection stale, which the run that
-    // ends with its own calculation does not.
+    // The one that ends the plan stays: it carries its own clock, which can differ from the one
+    // the final calculation of the run uses.
     assert_eq!(
         planned(&base, &operations),
         vec![
@@ -679,12 +644,13 @@ fn calculations_fuse() -> TestResult {
 }
 
 #[test]
-fn select_blocks_delete_moves() -> TestResult {
+fn selection_blocks_delete_moves() -> TestResult {
     let base = fresh()?;
-    let select = Operation::Select {
-        references: vec![Reference::Sheet(SheetRef {
+    let select = Operation::Selected {
+        sources: vec![Source::References(vec![Reference::Sheet(SheetRef {
             sheet: "S3".to_owned(),
-        })],
+        })])],
+        action: SelectedAction::Clear,
     };
     let operations = [rows("S1", 3, 1), select, rows("S1", 3, 1)];
     assert_eq!(planned(&base, &operations), operations.to_vec());
@@ -725,14 +691,7 @@ fn unicode_sheet_names_keep_order() -> TestResult {
 #[test]
 fn find_keeps_order_with_deleted_sheet() -> TestResult {
     let base = fresh()?;
-    let find = Operation::Find {
-        target: Reference::Sheet(SheetRef {
-            sheet: "S1".to_owned(),
-        }),
-        search: search(Needle::Constant),
-        scope: None,
-    };
-    let operations = [rows("S1", 3, 1), find, rows("S1", 3, 1)];
+    let operations = [rows("S1", 3, 1), find_in("S1"), rows("S1", 3, 1)];
     assert_eq!(planned(&base, &operations), operations.to_vec());
     Ok(())
 }
@@ -776,13 +735,17 @@ fn text_result(condition: &str) -> Result<Workbook, Box<dyn std::error::Error>> 
     Ok(workbook)
 }
 
+/// A search of a sheet whose cells are emptied: one selection with a source that reads the sheet.
 fn find_in(sheet: &str) -> Operation {
-    Operation::Find {
-        target: Reference::Sheet(SheetRef {
-            sheet: sheet.to_owned(),
-        }),
-        search: search(Needle::Constant),
-        scope: None,
+    Operation::Selected {
+        sources: vec![Source::Find {
+            target: Reference::Sheet(SheetRef {
+                sheet: sheet.to_owned(),
+            }),
+            search: search(),
+            scope: None,
+        }],
+        action: SelectedAction::Clear,
     }
 }
 
@@ -859,8 +822,8 @@ fn find_keeps_order_past_hiding_through_indirect() -> TestResult {
 
 #[test]
 fn find_blocks_delete_moves() -> TestResult {
-    // No formula of `S1` reads `S2`, but a selection is valid only for the operation that
-    // follows it, so no deletion crosses the search.
+    // No formula of `S1` reads `S2`, but a selection is a boundary of the plan, so no deletion
+    // crosses the search.
     let base = text_result("SUM(B1:B4)>3")?;
     let operations = [rows("S2", 1, 1), find_in("S1"), rows("S2", 1, 1)];
     assert_eq!(planned(&base, &operations), operations.to_vec());
@@ -904,13 +867,7 @@ fn calculations_kept_when_iterating() -> TestResult {
 fn failure_names_written_operation() -> TestResult {
     let mut base = fresh()?;
     let operations = [rows("S1", 3, 1), rows("S2", 3, 1), rows("Nope", 0, 1)];
-    let failed = execute_in(
-        &mut base,
-        &operations,
-        NOW,
-        &Clipboard::new(),
-        &mut Selection::new(),
-    );
+    let failed = execute_in(&mut base, &operations, NOW, &Clipboard::new());
     assert!(matches!(failed, Err(sheetrs_ops::Error::Operation(2, _))));
     Ok(())
 }
@@ -1047,7 +1004,6 @@ fn second_delete_keeps_ref_error() -> TestResult {
         &[rows("S1", 1, 1), rows("S1", 4, 1)],
         NOW,
         &Clipboard::new(),
-        &mut Selection::new(),
     )?;
     assert_eq!(
         formula_of(&workbook, "S1", 0, 0).as_deref(),
@@ -1090,10 +1046,10 @@ fn moved_name_marks_readers_stale() -> TestResult {
 
 /// What running `operations` one by one leaves, each applied alone and each calculation reading
 /// every formula again, as `execute` does without keeping what the formulas read.
-fn stepwise(base: &Workbook, operations: &[Operation]) -> Option<(u64, Selection, usize)> {
+fn stepwise(base: &Workbook, operations: &[Operation]) -> Option<(u64, usize)> {
     use sheetrs_calc::{Options, recalculate};
     let mut workbook = base.clone();
-    let (mut selection, clipboard) = (Selection::new(), Clipboard::new());
+    let clipboard = Clipboard::new();
     let options = Options {
         now: NOW,
         all: false,
@@ -1104,8 +1060,7 @@ fn stepwise(base: &Workbook, operations: &[Operation]) -> Option<(u64, Selection
             operation,
             Operation::ToValues { .. }
                 | Operation::ToValuesRanges { .. }
-                | Operation::ToValuesSelected
-                | Operation::Find { .. }
+                | Operation::Selected { .. }
                 | Operation::FindReplace { .. }
         ) && !calculated
         {
@@ -1113,11 +1068,20 @@ fn stepwise(base: &Workbook, operations: &[Operation]) -> Option<(u64, Selection
             calculated = true;
         }
         let before = workbook.fingerprint();
-        sheetrs_ops::apply_in(&mut workbook, operation, &mut selection, &clipboard).ok()?;
+        sheetrs_ops::apply_in(&mut workbook, operation, &clipboard).ok()?;
         // What changes the cells the formulas read, or marks them stale, makes the next conversion
         // calculate again, and so does a conversion that turned formulas into values: one that
         // left the workbook as it was changed nothing.
-        if matches!(operation, Operation::ToValues { .. }) && workbook.fingerprint() != before {
+        if matches!(
+            operation,
+            Operation::ToValues { .. }
+                | Operation::ToValuesRanges { .. }
+                | Operation::Selected {
+                    action: SelectedAction::ToValues,
+                    ..
+                }
+        ) && workbook.fingerprint() != before
+        {
             calculated = false;
         }
         if matches!(
@@ -1129,7 +1093,10 @@ fn stepwise(base: &Workbook, operations: &[Operation]) -> Option<(u64, Selection
                 | Operation::AddRows { .. }
                 | Operation::AddColumns { .. }
                 | Operation::Clear { .. }
-                | Operation::ClearSelected
+                | Operation::Selected {
+                    action: SelectedAction::Clear,
+                    ..
+                }
                 | Operation::FindReplace { .. }
                 | Operation::Cut { .. }
                 | Operation::Paste { .. }
@@ -1143,7 +1110,6 @@ fn stepwise(base: &Workbook, operations: &[Operation]) -> Option<(u64, Selection
                 | Operation::DuplicateSheet { .. }
                 | Operation::MoveSheet { .. }
                 | Operation::DeleteSheet { .. }
-                | Operation::ToValuesSelected
         ) {
             calculated = false;
         }
@@ -1155,7 +1121,7 @@ fn stepwise(base: &Workbook, operations: &[Operation]) -> Option<(u64, Selection
         }
     }
     circular += recalculate(&mut workbook, options).ok()?.circular;
-    Some((workbook.fingerprint(), selection, circular))
+    Some((workbook.fingerprint(), circular))
 }
 
 proptest! {
@@ -1169,10 +1135,10 @@ proptest! {
         let kept = outcome(&base, &operations, false);
         let alone = stepwise(&base, &operations);
         match (kept, alone) {
-            (Some((left, selected, order)), Some((right, chosen, circular))) => {
+            (Some((left, order)), Some((right, circular))) => {
                 // Where a formula reads itself, what it holds depends on how often it was calculated.
                 if order.circular == 0 && circular == 0 {
-                    prop_assert!(left == right && selected == chosen, "{operations:#?}");
+                    prop_assert!(left == right, "{operations:#?}");
                 }
             }
             (None, None) => {}

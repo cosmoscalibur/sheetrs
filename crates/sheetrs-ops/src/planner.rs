@@ -198,9 +198,9 @@ fn same_sheet(a: &str, b: &str) -> bool {
     a.to_lowercase() == b.to_lowercase()
 }
 
-/// Whether two operations of these classes leave the same workbook in either order. `Select` and
-/// `Find` are of no class: a selection is valid only for the operation that follows it, so no
-/// operation crosses them.
+/// Whether two operations of these classes leave the same workbook in either order. A selection
+/// (`Operation::Selected`) is of no class, and neither is a `FindReplace`: they are the boundaries
+/// of the plan, which no operation crosses.
 fn commute(a: &Class<'_>, b: &Class<'_>) -> bool {
     use Class::{Calc, Clear, Hide, Lines};
     match (a, b) {
@@ -420,15 +420,12 @@ impl<'a> Planner<'a> {
                 | Operation::ShowRows { .. }
                 | Operation::HideColumns { .. }
                 | Operation::ShowColumns { .. }
-                | Operation::Select { .. }
-                | Operation::Find { .. }
+                | Operation::Selected { .. }
                 | Operation::Calculate { .. }
                 | Operation::CalculateAll { .. }
                 | Operation::ToValues { .. }
                 | Operation::ToValuesRanges { .. }
                 | Operation::Clear { .. }
-                | Operation::ClearSelected
-                | Operation::ToValuesSelected
                 | Operation::Copy { .. }
         )
     }
@@ -472,11 +469,6 @@ impl<'a> Planner<'a> {
             return self.fuse_conversions(left, &first, &second, at);
         }
         match (a, b) {
-            (Operation::Select { references: left }, Operation::Select { references: right }) => {
-                let mut all = left.clone();
-                all.extend(right.iter().cloned());
-                Some(vec![Operation::Select { references: all }])
-            }
             // A second calculation leaves what the first one does only where passes do not
             // change each other's start: with iteration on, the values of a loop that one pass
             // leaves are where the next one starts from.
@@ -806,7 +798,7 @@ fn subtract(left: &[Run], right: &[Run]) -> Vec<Run> {
 /// The plan that gives `workbook` the result that running `operations` in order does: deletions
 /// of the same sheet fuse into one, conversions to values of the same sheet fuse when no formula of
 /// one depends on the cells of the other, and hiding and showing of the same lines fuse. The
-/// operations that no rule names (a selection, a search, an insertion, a paste, a change of
+/// operations that no rule names (a selection, a replacement of texts, an insertion, a paste, a change of
 /// names or sheets) keep their place and nothing fuses across them.
 #[must_use]
 pub fn optimize(workbook: &Workbook, operations: &[Operation]) -> Plan {

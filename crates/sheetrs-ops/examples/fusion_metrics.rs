@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use sheetrs_calc::Clock;
 use sheetrs_core::Workbook;
-use sheetrs_ops::{Clipboard, Operation, Selection, Stats, execute_in, execute_in_order_in};
+use sheetrs_ops::{Clipboard, Operation, Stats, execute_in, execute_in_order_in};
 
 const NOW: Clock = Clock::Fixed(46_000.5);
 
@@ -24,13 +24,7 @@ fn run(
     } else {
         execute_in_order_in
     };
-    let stats = run(
-        &mut workbook,
-        operations,
-        NOW,
-        &Clipboard::new(),
-        &mut Selection::new(),
-    )?;
+    let stats = run(&mut workbook, operations, NOW, &Clipboard::new())?;
     Ok((stats, started.elapsed().as_millis(), workbook.fingerprint()))
 }
 

@@ -6,7 +6,8 @@ use std::fs::File;
 use sheetrs_calc::Clock;
 use sheetrs_core::CellPos;
 use sheetrs_ops::{
-    CellsRef, Matching, Needle, Operation, Reference, Rules, Search, SheetRef, execute, plan,
+    CellsRef, Matching, Operation, Reference, Rules, Search, SelectedAction, SheetRef, Source,
+    execute, plan,
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -67,20 +68,21 @@ fn by_hand() -> Vec<Operation> {
 fn search_and_move() -> Vec<Operation> {
     let cell = |row, col| CellPos { row, col };
     vec![
-        Operation::Find {
-            target: Reference::Sheet(SheetRef {
-                sheet: "INPUTS".to_owned(),
-            }),
-            search: Search {
-                text: "pending".to_owned(),
-                matching: Matching::Whole,
-                case_sensitive: false,
-                by_row: false,
-                needle: Needle::Constant,
-            },
-            scope: None,
+        Operation::Selected {
+            sources: vec![Source::Find {
+                target: Reference::Sheet(SheetRef {
+                    sheet: "INPUTS".to_owned(),
+                }),
+                search: Search {
+                    text: "pending".to_owned(),
+                    matching: Matching::Whole,
+                    case_sensitive: false,
+                    by_row: false,
+                },
+                scope: None,
+            }],
+            action: SelectedAction::Clear,
         },
-        Operation::ClearSelected,
         Operation::Cut {
             target: Reference::Cells(CellsRef {
                 sheet: "INPUTS".to_owned(),

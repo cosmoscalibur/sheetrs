@@ -140,7 +140,7 @@ pub(crate) fn to_values_in(
 }
 
 /// Replaces the formulas of several rectangles of one sheet by the values they cache, all
-/// checked before any changes, as [`crate::Selection`] does. Gives whether any formula became a
+/// checked before any changes, as a selection does. Gives whether any formula became a
 /// value.
 pub(crate) fn to_values_ranges_in(
     workbook: &mut Workbook,

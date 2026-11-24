@@ -4,7 +4,9 @@
 use sheetrs_calc::{Clock, Options, Session};
 use sheetrs_core::Workbook;
 
-use crate::{Clipboard, Error, Operation, Selection, apply_in, optimize, rows, values};
+use crate::{
+    Clipboard, Error, Operation, SelectedAction, apply_in, optimize, rows, selection, values,
+};
 
 /// Plans `operations` and applies the plan to `workbook`, calculating the formulas that need it
 /// before the first replacement by values and at the end; `now` is the moment that `TODAY` and
@@ -34,11 +36,10 @@ pub fn execute_with(
     now: Clock,
     clipboard: &Clipboard,
 ) -> Result<(), Error> {
-    execute_in(workbook, operations, now, clipboard, &mut Selection::new()).map(|_| ())
+    execute_in(workbook, operations, now, clipboard).map(|_| ())
 }
 
-/// Like [`execute_with`], with the selection the plan starts with and leaves for the caller, and
-/// the counts of what the run did.
+/// Like [`execute_with`], with the counts of what the run did.
 ///
 /// # Errors
 ///
@@ -48,19 +49,10 @@ pub fn execute_in(
     operations: &[Operation],
     now: Clock,
     clipboard: &Clipboard,
-    selection: &mut Selection,
 ) -> Result<Stats, Error> {
     let plan = optimize(workbook, operations);
     let mut stats = Stats::default();
-    run(
-        workbook,
-        plan.operations(),
-        now,
-        clipboard,
-        selection,
-        &mut stats,
-    )
-    .map_err(|error| match error {
+    run(workbook, plan.operations(), now, clipboard, &mut stats).map_err(|error| match error {
         Error::Operation(index, cause) => Error::Operation(
             plan.sources()
                 .get(index)
@@ -85,10 +77,9 @@ pub fn execute_in_order_in(
     operations: &[Operation],
     now: Clock,
     clipboard: &Clipboard,
-    selection: &mut Selection,
 ) -> Result<Stats, Error> {
     let mut stats = Stats::default();
-    run(workbook, operations, now, clipboard, selection, &mut stats)?;
+    run(workbook, operations, now, clipboard, &mut stats)?;
     Ok(stats)
 }
 
@@ -122,7 +113,10 @@ pub(crate) fn dirties(operation: &Operation) -> bool {
             | Operation::AddRows { .. }
             | Operation::AddColumns { .. }
             | Operation::Clear { .. }
-            | Operation::ClearSelected
+            | Operation::Selected {
+                action: SelectedAction::Clear,
+                ..
+            }
             | Operation::FindReplace { .. }
             | Operation::Cut { .. }
             | Operation::Paste { .. }
@@ -158,48 +152,43 @@ fn rewrites(operation: &Operation) -> bool {
 fn apply_with(
     workbook: &mut Workbook,
     operation: &Operation,
-    selection: &mut Selection,
     clipboard: &Clipboard,
     session: &mut Session,
 ) -> Result<bool, Error> {
     match operation {
         Operation::ToValues { sheet, first, last } => {
-            selection.invalidate();
             values::to_values_in(workbook, sheet, *first, *last, session)
         }
         Operation::ToValuesRanges { sheet, ranges } => {
-            selection.invalidate();
             values::to_values_ranges_in(workbook, sheet, ranges, session)
         }
         Operation::HideRows { sheet, runs } => {
-            selection.invalidate();
             rows::hide_rows_in(workbook, sheet, runs, session).map(|()| false)
         }
         Operation::ShowRows { sheet, runs } => {
-            selection.invalidate();
             rows::show_rows_in(workbook, sheet, runs, session).map(|()| false)
         }
-        // The selection says how many formulas it converts only when it runs, so the formulas that
-        // read them are taken to be flagged.
-        Operation::ToValuesSelected => {
-            apply_in(workbook, operation, selection, clipboard).map(|()| true)
+        Operation::Selected { sources, action } => {
+            let converted = selection::act(workbook, sources, *action)?;
+            if converted || *action == SelectedAction::Clear {
+                session.invalidate();
+            }
+            Ok(converted)
         }
         Operation::HideColumns { .. }
         | Operation::ShowColumns { .. }
-        | Operation::Select { .. }
-        | Operation::Find { .. }
         | Operation::Calculate { .. }
         | Operation::CalculateAll { .. } => {
-            apply_in(workbook, operation, selection, clipboard).map(|()| false)
+            apply_in(workbook, operation, clipboard).map(|()| false)
         }
         _ => {
             session.invalidate();
-            apply_in(workbook, operation, selection, clipboard).map(|()| false)
+            apply_in(workbook, operation, clipboard).map(|()| false)
         }
     }
 }
 
-/// Runs `operations` as [`execute_with`] does, with the selection `selection` and the counts
+/// Runs `operations` as [`execute_with`] does, with the counts
 /// `stats` that the caller keeps, so that two plans can be compared by what they leave.
 ///
 /// # Errors
@@ -210,7 +199,6 @@ pub(crate) fn run(
     operations: &[Operation],
     now: Clock,
     clipboard: &Clipboard,
-    selection: &mut Selection,
     stats: &mut Stats,
 ) -> Result<(), Error> {
     let options = Options { now, all: false };
@@ -231,15 +219,14 @@ pub(crate) fn run(
             operation,
             Operation::ToValues { .. }
                 | Operation::ToValuesRanges { .. }
-                | Operation::ToValuesSelected
-                | Operation::Find { .. }
+                | Operation::Selected { .. }
                 | Operation::FindReplace { .. }
         ) && !calculated
         {
             calculate(workbook, options, stats, &mut session)?;
             calculated = true;
         }
-        let converted = apply_with(workbook, operation, selection, clipboard, &mut session)
+        let converted = apply_with(workbook, operation, clipboard, &mut session)
             .map_err(|cause| Error::Operation(index, Box::new(cause)))?;
         stats.operations += 1;
         stats.rewrites += usize::from(rewrites(operation));
