@@ -7,16 +7,6 @@ use sheetrs_core::{LineAttrs, LineVisibility, MAX_ROWS, Workbook};
 use crate::Error;
 use crate::columns::hidden_pieces;
 
-/// Hides the rows of `runs`, each as its first row and how many follow; the heights and other
-/// attributes that the rows have stay.
-pub(crate) fn hide_rows(
-    workbook: &mut Workbook,
-    sheet: &str,
-    runs: &[(u32, u32)],
-) -> Result<(), Error> {
-    hide_rows_in(workbook, sheet, runs, &mut Session::new())
-}
-
 /// Like [`hide_rows`], finding the formulas that depend on hidden rows through `session`.
 pub(crate) fn hide_rows_in(
     workbook: &mut Workbook,
@@ -25,16 +15,6 @@ pub(crate) fn hide_rows_in(
     session: &mut Session,
 ) -> Result<(), Error> {
     set_hidden(workbook, sheet, runs, true, session)
-}
-
-/// Shows the rows of `runs`, each as its first row and how many follow; a row that is not hidden
-/// stays as it is.
-pub(crate) fn show_rows(
-    workbook: &mut Workbook,
-    sheet: &str,
-    runs: &[(u32, u32)],
-) -> Result<(), Error> {
-    show_rows_in(workbook, sheet, runs, &mut Session::new())
 }
 
 /// Like [`show_rows`], finding the formulas that depend on hidden rows through `session`.

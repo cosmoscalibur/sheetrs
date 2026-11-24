@@ -4,7 +4,7 @@
 
 use sheetrs_core::{CellPos, ValueRef, Workbook};
 
-use crate::Operation;
+use crate::{Matching, Operation, RowsRef, Search, find};
 
 /// What the flow looks for.
 #[derive(Debug, Clone, Copy)]
@@ -46,17 +46,27 @@ impl std::fmt::Display for PlanError {
 
 impl std::error::Error for PlanError {}
 
-/// The column of the cell of the first row that holds exactly `header`.
+/// The column of the cell of the first row that holds exactly `header`: the first cell that a
+/// `find` over the first row of the sheet gives.
 fn header_column(workbook: &Workbook, sheet: &str, header: &str) -> Result<u32, PlanError> {
-    let view = workbook
-        .sheet(sheet)
-        .ok_or_else(|| PlanError::NoSuchSheet(sheet.to_owned()))?;
-    view.cells_by_column()
-        .find(|(pos, cell)| {
-            pos.row == 0 && matches!(cell.value, ValueRef::Text(text) if text == header)
-        })
-        .map(|(pos, _)| pos.col)
-        .ok_or_else(|| PlanError::NoSuchHeader(header.to_owned()))
+    let first_row = RowsRef {
+        sheet: sheet.to_owned(),
+        first: 0,
+        count: 1,
+    };
+    let search = Search {
+        text: header.to_owned(),
+        matching: Matching::Whole,
+        case_sensitive: true,
+        by_row: false,
+    };
+    match find(workbook, &[first_row.into()], &search) {
+        Ok(found) => found
+            .first()
+            .map(|cell| cell.first.col)
+            .ok_or_else(|| PlanError::NoSuchHeader(header.to_owned())),
+        Err(_) => Err(PlanError::NoSuchSheet(sheet.to_owned())),
+    }
 }
 
 /// The first column that holds a value, and the last column and row that hold one.
@@ -114,49 +124,38 @@ pub fn plan(workbook: &Workbook, rules: &Rules<'_>) -> Result<Vec<Operation>, Pl
         runs.push((start, row - start));
     }
     if !runs.is_empty() {
-        operations.push(Operation::HideRows {
-            sheet: rules.table.to_owned(),
-            runs,
-        });
+        operations.push(Operation::hide_rows(rules.table, &runs));
     }
-    operations.push(Operation::ToValues {
-        sheet: rules.table.to_owned(),
-        first: CellPos { row: 0, col: key },
-        last: CellPos {
+    operations.push(Operation::to_values(
+        rules.table,
+        CellPos { row: 0, col: key },
+        CellPos {
             row: last_row,
             col: key,
         },
-    });
+    ));
     let external = key + 1 + rules.columns_kept;
     if external <= last_column {
-        operations.push(Operation::ToValues {
-            sheet: rules.table.to_owned(),
-            first: CellPos {
+        operations.push(Operation::to_values(
+            rules.table,
+            CellPos {
                 row: 0,
                 col: external,
             },
-            last: CellPos {
+            CellPos {
                 row: last_row,
                 col: last_column,
             },
-        });
+        ));
     }
     if key > 1 {
-        operations.push(Operation::DeleteColumns {
-            sheet: rules.table.to_owned(),
-            first: 1,
-            count: key - 1,
-        });
+        operations.push(Operation::delete_columns(rules.table, 1, key - 1));
     }
     for name in rules.other_sheets {
         if let Some((first, _, _)) = used(workbook, name)?
             && first > 1
         {
-            operations.push(Operation::DeleteColumns {
-                sheet: (*name).to_owned(),
-                first: 1,
-                count: first - 1,
-            });
+            operations.push(Operation::delete_columns(name, 1, first - 1));
         }
     }
     Ok(operations)

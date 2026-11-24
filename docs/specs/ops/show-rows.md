@@ -1,6 +1,6 @@
 # Hide and Show Rows
 
-`Operation::HideRows` and `Operation::ShowRows` of `sheetrs-ops` hide rows and undo it. The hidden
+`Operation::Hide` and `Operation::Show` of `sheetrs-ops`, given references to rows, hide rows and undo it. The hidden
 state, by hand or by a filter, is kept in the [row and column attributes](../model/lines.md) of
 every format, and the formulas that leave hidden rows out of what they add up read it from there
 ([aggregates](../formulas/values.md#aggregates-and-random-numbers)).

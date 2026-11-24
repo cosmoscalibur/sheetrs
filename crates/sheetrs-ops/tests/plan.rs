@@ -62,30 +62,19 @@ fn plan_hides_converts_deletes() -> TestResult {
     assert_eq!(
         operations,
         vec![
-            Operation::HideRows {
-                sheet: table.clone(),
-                runs: vec![(1, 1), (4, 1)],
-            },
-            Operation::ToValues {
-                sheet: table.clone(),
-                first: CellPos { row: 0, col: 5 },
-                last: CellPos { row: 5, col: 5 },
-            },
-            Operation::ToValues {
-                sheet: table.clone(),
-                first: CellPos { row: 0, col: 11 },
-                last: CellPos { row: 5, col: 12 },
-            },
-            Operation::DeleteColumns {
-                sheet: table,
-                first: 1,
-                count: 4,
-            },
-            Operation::DeleteColumns {
-                sheet: "OTHER".to_owned(),
-                first: 1,
-                count: 2,
-            },
+            Operation::hide_rows(&table, &[(1, 1), (4, 1)]),
+            Operation::to_values(
+                &table,
+                CellPos { row: 0, col: 5 },
+                CellPos { row: 5, col: 5 }
+            ),
+            Operation::to_values(
+                &table,
+                CellPos { row: 0, col: 11 },
+                CellPos { row: 5, col: 12 }
+            ),
+            Operation::delete_columns(&table, 1, 4),
+            Operation::delete_columns("OTHER", 1, 2),
         ]
     );
     Ok(())

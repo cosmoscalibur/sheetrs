@@ -9,8 +9,8 @@ use sheetrs_core::{
     Cell, CellPos, Formula, LineAttrs, LineVisibility, NamedExpression, Value, Workbook,
 };
 use sheetrs_ops::{
-    CellsRef, Clipboard, ColumnsRef, Matching, Operation, Reference, RowsRef, Search, SearchIn,
-    SelectedAction, SheetRef, Source, Stats, execute_in, execute_in_order_in, optimize,
+    CellsRef, Clipboard, ColumnsRef, Matching, Operation, Part, Reference, Refs, RowsRef, Search,
+    SearchIn, SheetRef, Stats, execute_in, execute_in_order_in, optimize,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -190,63 +190,61 @@ fn search() -> Search {
     }
 }
 
-fn operation() -> impl Strategy<Value = Operation> {
-    let action = || prop_oneof![Just(SelectedAction::Clear), Just(SelectedAction::ToValues)];
-    let found = || {
-        sheet().prop_map(|sheet| Source::Find {
-            target: Reference::Sheet(SheetRef { sheet }),
-            search: search(),
-            scope: None,
-        })
-    };
+/// A part of a reference.
+fn part() -> impl Strategy<Value = Part> {
+    prop_oneof![Just(Part::Sheet), Just(Part::Columns), Just(Part::Rows)]
+}
+
+/// The cells that a search of a sheet finds: a reference that reads the workbook where it runs.
+fn found() -> impl Strategy<Value = Refs> {
+    sheet().prop_map(|sheet| Refs::find(SheetRef { sheet }, search()))
+}
+
+/// An expression that gives references: a literal, an extension, a part of either, and the cells
+/// that a search finds, alone or extended by a literal.
+fn refs() -> impl Strategy<Value = Refs> {
     prop_oneof![
-        4 => (sheet(), 0..9u32, 1..3u32).prop_map(|(sheet, first, count)| Operation::DeleteRows {
-            sheet,
-            first,
-            count
-        }),
-        3 => (sheet(), 0..6u32, 1..3u32).prop_map(|(sheet, first, count)| Operation::DeleteColumns {
-            sheet,
-            first,
-            count
-        }),
-        1 => (sheet(), 0..8u32, 1..3u32).prop_map(|(sheet, first, count)| Operation::AddRows {
-            sheet,
-            first,
-            count
-        }),
-        1 => (sheet(), 0..6u32).prop_map(|(sheet, first)| Operation::AddColumns {
-            sheet,
-            first,
-            count: 1
-        }),
-        2 => (sheet(), runs(9)).prop_map(|(sheet, runs)| Operation::HideRows { sheet, runs }),
-        1 => (sheet(), runs(9)).prop_map(|(sheet, runs)| Operation::ShowRows { sheet, runs }),
-        1 => (sheet(), runs(6)).prop_map(|(sheet, runs)| Operation::HideColumns { sheet, runs }),
-        1 => (sheet(), runs(6)).prop_map(|(sheet, runs)| Operation::ShowColumns { sheet, runs }),
+        3 => reference().prop_map(Refs::from),
+        1 => (reference(), reference()).prop_map(|(a, b)| Refs::Many(vec![a.into(), b.into()])),
+        1 => found(),
+        2 => (part(), reference()).prop_map(|(part, of)| Refs::select(part, of)),
+        1 => (part(), found()).prop_map(|(part, of)| Refs::select(part, of)),
+        1 => (reference(), found()).prop_map(|(a, b)| Refs::Many(vec![a.into(), b])),
+    ]
+}
+
+/// The lines that a reference or a search gives: the rows or the columns of its cells.
+fn lines() -> impl Strategy<Value = Refs> {
+    let axis = || prop_oneof![Just(Part::Rows), Just(Part::Columns)];
+    prop_oneof![
+        2 => (axis(), reference()).prop_map(|(part, of)| Refs::select(part, of)),
+        1 => (axis(), found()).prop_map(|(part, of)| Refs::select(part, of)),
+    ]
+}
+
+fn operation() -> impl Strategy<Value = Operation> {
+    prop_oneof![
+        4 => (sheet(), 0..9u32, 1..3u32).prop_map(|(sheet, first, count)| Operation::delete_rows(&sheet, first, count)),
+        3 => (sheet(), 0..6u32, 1..3u32).prop_map(|(sheet, first, count)| Operation::delete_columns(&sheet, first, count)),
+        1 => (sheet(), 0..8u32, 1..3u32).prop_map(|(sheet, first, count)| Operation::add_rows(&sheet, first, count)),
+        1 => (sheet(), 0..6u32).prop_map(|(sheet, first)| Operation::add_columns(&sheet, first, 1)),
+        2 => (sheet(), runs(9)).prop_map(|(sheet, runs)| Operation::hide_rows(&sheet, &runs)),
+        1 => (sheet(), runs(9)).prop_map(|(sheet, runs)| Operation::show_rows(&sheet, &runs)),
+        1 => (sheet(), runs(6)).prop_map(|(sheet, runs)| Operation::hide_columns(&sheet, &runs)),
+        1 => (sheet(), runs(6)).prop_map(|(sheet, runs)| Operation::show_columns(&sheet, &runs)),
         3 => (sheet(), 0..8u32, 0..6u32, 0..3u32, 0..3u32).prop_map(
-            |(sheet, row, col, rows, cols)| Operation::ToValues {
-                sheet,
-                first: CellPos { row, col },
-                last: CellPos {
+            |(sheet, row, col, rows, cols)| Operation::to_values(&sheet, CellPos { row, col }, CellPos {
                     row: row + rows,
                     col: col + cols,
-                },
-            }
+                })
         ),
-        1 => reference().prop_map(|target| Operation::Clear { target }),
-        1 => (reference(), reference(), action()).prop_map(|(a, b, action)| Operation::Selected {
-            sources: vec![Source::References(vec![a]), Source::References(vec![b])],
-            action,
-        }),
-        1 => (found(), action()).prop_map(|(source, action)| Operation::Selected {
-            sources: vec![source],
-            action,
-        }),
-        1 => (found(), reference(), action()).prop_map(|(source, reference, action)| Operation::Selected {
-            sources: vec![Source::References(vec![reference]), source],
-            action,
-        }),
+        1 => reference().prop_map(|target| Operation::Clear { target: target.into() }),
+        1 => refs().prop_map(|target| Operation::Clear { target }),
+        1 => refs().prop_map(|target| Operation::ToValues { target }),
+        1 => lines().prop_map(|target| Operation::Delete { target }),
+        1 => lines().prop_map(|target| Operation::Insert { target }),
+        1 => lines().prop_map(|target| Operation::Hide { target }),
+        1 => lines().prop_map(|target| Operation::Show { target }),
         1 => prop_oneof![
             Just(Operation::Calculate { now: NOW }),
             Just(Operation::CalculateAll { now: NOW })
@@ -258,16 +256,10 @@ fn operation() -> impl Strategy<Value = Operation> {
             },
             expression: "S1!$B$1:$B$3".to_owned(),
         }),
-        1 => sheet().prop_map(|sheet| Operation::FindReplace {
-            target: Reference::Sheet(SheetRef { sheet }),
-            search: Search {
+        1 => sheet().prop_map(|sheet| Operation::FindReplace { within: (Reference::Sheet(SheetRef { sheet })).into(), search: Search {
                 text: "1".to_owned(),
                 ..search()
-            },
-            replacement: "2".to_owned(),
-            scope: None,
-            mode: SearchIn::Formulas,
-        }),
+            }, replacement: "2".to_owned(), mode: SearchIn::Formulas }),
     ]
 }
 
@@ -400,10 +392,10 @@ proptest! {
         operations in prop::collection::vec(
             prop_oneof![
                 (sheet(), 0..9u32, 1..3u32).prop_map(|(sheet, first, count)| {
-                    Operation::DeleteRows { sheet, first, count }
+                    Operation::delete_rows(&sheet, first, count)
                 }),
                 (sheet(), 0..6u32, 1..3u32).prop_map(|(sheet, first, count)| {
-                    Operation::DeleteColumns { sheet, first, count }
+                    Operation::delete_columns(&sheet, first, count)
                 }),
             ],
             1..=8,
@@ -431,33 +423,25 @@ fn rules_fire_on_random_plans() -> TestResult {
 }
 
 fn rows(sheet: &str, first: u32, count: u32) -> Operation {
-    Operation::DeleteRows {
-        sheet: sheet.to_owned(),
-        first,
-        count,
-    }
+    Operation::delete_rows(sheet, first, count)
 }
 
 fn columns(sheet: &str, first: u32, count: u32) -> Operation {
-    Operation::DeleteColumns {
-        sheet: sheet.to_owned(),
-        first,
-        count,
-    }
+    Operation::delete_columns(sheet, first, count)
 }
 
 fn convert(sheet: &str, first: (u32, u32), last: (u32, u32)) -> Operation {
-    Operation::ToValues {
-        sheet: sheet.to_owned(),
-        first: CellPos {
+    Operation::to_values(
+        sheet,
+        CellPos {
             row: first.0,
             col: first.1,
         },
-        last: CellPos {
+        CellPos {
             row: last.0,
             col: last.1,
         },
-    }
+    )
 }
 
 fn planned(base: &Workbook, operations: &[Operation]) -> Vec<Operation> {
@@ -532,10 +516,7 @@ fn disjoint_deletes_make_runs() -> TestResult {
     let operations = [rows("S1", 5, 1), rows("S1", 0, 1)];
     assert_eq!(
         planned(&base, &operations),
-        vec![Operation::DeleteRowRuns {
-            sheet: "S1".to_owned(),
-            runs: vec![(0, 1), (5, 1)],
-        }]
+        vec![Operation::delete_row_runs("S1", &[(0, 1), (5, 1)])]
     );
     assert!(agrees(&base, &operations));
     Ok(())
@@ -544,10 +525,7 @@ fn disjoint_deletes_make_runs() -> TestResult {
 #[test]
 fn runs_equal_deletes_one_by_one() -> TestResult {
     let base = fresh()?;
-    let at_once = [Operation::DeleteRowRuns {
-        sheet: "S2".to_owned(),
-        runs: vec![(1, 2), (5, 1)],
-    }];
+    let at_once = [Operation::delete_row_runs("S2", &[(1, 2), (5, 1)])];
     let by_one = [rows("S2", 5, 1), rows("S2", 1, 2)];
     let (mut left, mut right) = (base.clone(), base.clone());
     execute_in(&mut left, &at_once, NOW, &Clipboard::new())?;
@@ -559,10 +537,10 @@ fn runs_equal_deletes_one_by_one() -> TestResult {
 #[test]
 fn runs_any_order_overlap_empty_delete_union() -> TestResult {
     let base = fresh()?;
-    let loose = [Operation::DeleteRowRuns {
-        sheet: "S2".to_owned(),
-        runs: vec![(5, 1), (2, 1), (9, 0), (1, 2), (2, 2)],
-    }];
+    let loose = [Operation::delete_row_runs(
+        "S2",
+        &[(5, 1), (2, 1), (9, 0), (1, 2), (2, 2)],
+    )];
     let by_one = [rows("S2", 5, 1), rows("S2", 1, 3)];
     let (mut left, mut right) = (base.clone(), base.clone());
     execute_in(&mut left, &loose, NOW, &Clipboard::new())?;
@@ -577,10 +555,7 @@ fn runs_past_the_lines_change_nothing() -> TestResult {
     let mut book = base.clone();
     let result = execute_in(
         &mut book,
-        &[Operation::DeleteRowRuns {
-            sheet: "S2".to_owned(),
-            runs: vec![(1, 1), (u32::MAX, 2)],
-        }],
+        &[Operation::delete_row_runs("S2", &[(1, 1), (u32::MAX, 2)])],
         NOW,
         &Clipboard::new(),
     );
@@ -592,11 +567,7 @@ fn runs_past_the_lines_change_nothing() -> TestResult {
 #[test]
 fn insertion_stops_fusion() -> TestResult {
     let base = fresh()?;
-    let insert = Operation::AddRows {
-        sheet: "S1".to_owned(),
-        first: 0,
-        count: 1,
-    };
+    let insert = Operation::add_rows("S1", 0, 1);
     let operations = [rows("S1", 3, 1), insert, rows("S1", 3, 1)];
     assert_eq!(planned(&base, &operations), operations.to_vec());
     Ok(())
@@ -605,14 +576,8 @@ fn insertion_stops_fusion() -> TestResult {
 #[test]
 fn hidden_runs_fuse() -> TestResult {
     let base = fresh()?;
-    let hide = |first, count| Operation::HideRows {
-        sheet: "S1".to_owned(),
-        runs: vec![(first, count)],
-    };
-    let show = |first, count| Operation::ShowRows {
-        sheet: "S1".to_owned(),
-        runs: vec![(first, count)],
-    };
+    let hide = |first, count| Operation::hide_rows("S1", &[(first, count)]);
+    let show = |first, count| Operation::show_rows("S1", &[(first, count)]);
     let operations = [hide(1, 2), hide(3, 1), show(2, 1)];
     assert!(planned(&base, &operations).len() < operations.len());
     assert!(agrees(&base, &operations));
@@ -646,11 +611,13 @@ fn calculations_fuse() -> TestResult {
 #[test]
 fn selection_blocks_delete_moves() -> TestResult {
     let base = fresh()?;
-    let select = Operation::Selected {
-        sources: vec![Source::References(vec![Reference::Sheet(SheetRef {
-            sheet: "S3".to_owned(),
-        })])],
-        action: SelectedAction::Clear,
+    let select = Operation::Clear {
+        target: Refs::find(
+            SheetRef {
+                sheet: "S3".to_owned(),
+            },
+            search(),
+        ),
     };
     let operations = [rows("S1", 3, 1), select, rows("S1", 3, 1)];
     assert_eq!(planned(&base, &operations), operations.to_vec());
@@ -671,11 +638,12 @@ fn unicode_sheet_names_keep_order() -> TestResult {
     sheet.finish();
     for cleared in ["Ñandú", "ñandú"] {
         let clear = Operation::Clear {
-            target: Reference::Cells(CellsRef {
+            target: (Reference::Cells(CellsRef {
                 sheet: cleared.to_owned(),
                 first: CellPos { row: 4, col: 0 },
                 last: CellPos { row: 4, col: 0 },
-            }),
+            }))
+            .into(),
         };
         let operations = [rows("Ñandú", 1, 1), clear, rows("Ñandú", 1, 1)];
         assert_eq!(
@@ -735,17 +703,15 @@ fn text_result(condition: &str) -> Result<Workbook, Box<dyn std::error::Error>> 
     Ok(workbook)
 }
 
-/// A search of a sheet whose cells are emptied: one selection with a source that reads the sheet.
+/// A search of a sheet whose cells are emptied: an operation whose references come from reading the sheet.
 fn find_in(sheet: &str) -> Operation {
-    Operation::Selected {
-        sources: vec![Source::Find {
-            target: Reference::Sheet(SheetRef {
+    Operation::Clear {
+        target: Refs::find(
+            SheetRef {
                 sheet: sheet.to_owned(),
-            }),
-            search: search(),
-            scope: None,
-        }],
-        action: SelectedAction::Clear,
+            },
+            search(),
+        ),
     }
 }
 
@@ -755,29 +721,17 @@ fn hiding_keeps_order_when_formulas_read_it() -> TestResult {
     // the caches are not the calculated ones, so hiding and showing rows that were shown marks
     // formulas stale, which showing alone would not.
     let base = workbook(70484)?;
-    let hide = Operation::HideRows {
-        sheet: "S3".to_owned(),
-        runs: vec![(5, 2), (5, 1)],
-    };
-    let show = Operation::ShowRows {
-        sheet: "S3".to_owned(),
-        runs: vec![(6, 2), (4, 2)],
-    };
+    let hide = Operation::hide_rows("S3", &[(5, 2), (5, 1)]);
+    let show = Operation::show_rows("S3", &[(6, 2), (4, 2)]);
     let operations = [hide, show];
     assert_eq!(planned(&base, &operations), operations.to_vec());
     assert!(agrees(&base, &operations));
     // Past a deletion of another sheet the formulas that depend on hidden rows are found in a
     // different workbook, so the order is kept too.
     let operations = [
-        Operation::HideRows {
-            sheet: "S1".to_owned(),
-            runs: vec![(5, 2)],
-        },
+        Operation::hide_rows("S1", &[(5, 2)]),
         rows("S3", 0, 2),
-        Operation::ShowRows {
-            sheet: "S1".to_owned(),
-            runs: vec![(5, 2), (8, 1)],
-        },
+        Operation::show_rows("S1", &[(5, 2), (8, 1)]),
     ];
     assert_eq!(planned(&workbook(18535)?, &operations), operations.to_vec());
     assert!(agrees(&workbook(18535)?, &operations));
@@ -798,10 +752,7 @@ fn find_keeps_order_past_read_sheet_delete() -> TestResult {
 #[test]
 fn find_keeps_order_past_hiding_it_reads() -> TestResult {
     let base = text_result("SUBTOTAL(103,B1:B4)>2")?;
-    let hide = |first| Operation::HideRows {
-        sheet: "S1".to_owned(),
-        runs: vec![(first, 1)],
-    };
+    let hide = |first| Operation::hide_rows("S1", &[(first, 1)]);
     let operations = [hide(0), find_in("S1"), hide(1)];
     assert_eq!(planned(&base, &operations), operations.to_vec());
     assert!(agrees(&base, &operations));
@@ -811,10 +762,7 @@ fn find_keeps_order_past_hiding_it_reads() -> TestResult {
 #[test]
 fn find_keeps_order_past_hiding_through_indirect() -> TestResult {
     let base = text_result("SUM(INDIRECT(\"B1:B4\"))>3")?;
-    let hide = |first| Operation::HideRows {
-        sheet: "S1".to_owned(),
-        runs: vec![(first, 1)],
-    };
+    let hide = |first| Operation::hide_rows("S1", &[(first, 1)]);
     let operations = [hide(0), find_in("S1"), hide(1)];
     assert_eq!(planned(&base, &operations), operations.to_vec());
     Ok(())
@@ -834,10 +782,7 @@ fn find_blocks_delete_moves() -> TestResult {
 #[test]
 fn find_blocks_hiding_moves() -> TestResult {
     let base = text_result("SUM(B1:B4)>3")?;
-    let hide = |first| Operation::HideRows {
-        sheet: "S1".to_owned(),
-        runs: vec![(first, 1)],
-    };
+    let hide = |first| Operation::hide_rows("S1", &[(first, 1)]);
     let operations = [hide(0), find_in("S1"), hide(1)];
     assert_eq!(planned(&base, &operations), operations.to_vec());
     assert!(agrees(&base, &operations));
@@ -879,13 +824,13 @@ fn conversions_fuse_into_one_operation() -> TestResult {
     let operations = [convert("S1", (0, 3), (3, 3)), convert("S1", (4, 3), (7, 3))];
     assert_eq!(
         planned(&base, &operations),
-        vec![Operation::ToValuesRanges {
-            sheet: "S1".to_owned(),
-            ranges: vec![
+        vec![Operation::to_values_ranges(
+            "S1",
+            &[
                 (CellPos { row: 0, col: 3 }, CellPos { row: 3, col: 3 }),
-                (CellPos { row: 4, col: 3 }, CellPos { row: 7, col: 3 }),
-            ],
-        }]
+                (CellPos { row: 4, col: 3 }, CellPos { row: 7, col: 3 })
+            ]
+        )]
     );
     assert!(agrees(&base, &operations));
     Ok(())
@@ -897,13 +842,13 @@ fn conversions_apart_fuse_too() -> TestResult {
     let operations = [convert("S1", (2, 3), (3, 3)), convert("S1", (6, 4), (7, 4))];
     assert_eq!(
         planned(&base, &operations),
-        vec![Operation::ToValuesRanges {
-            sheet: "S1".to_owned(),
-            ranges: vec![
+        vec![Operation::to_values_ranges(
+            "S1",
+            &[
                 (CellPos { row: 2, col: 3 }, CellPos { row: 3, col: 3 }),
-                (CellPos { row: 6, col: 4 }, CellPos { row: 7, col: 4 }),
-            ],
-        }]
+                (CellPos { row: 6, col: 4 }, CellPos { row: 7, col: 4 })
+            ]
+        )]
     );
     assert!(agrees(&base, &operations));
     Ok(())
@@ -1044,6 +989,51 @@ fn moved_name_marks_readers_stale() -> TestResult {
     Ok(())
 }
 
+/// Whether the operation reads the calculated results: a conversion, a replacement of texts and
+/// any operation whose references come from a search.
+fn reads_results(operation: &Operation) -> bool {
+    match operation {
+        Operation::ToValues { .. } | Operation::FindReplace { .. } => true,
+        Operation::Delete { target }
+        | Operation::Insert { target }
+        | Operation::Hide { target }
+        | Operation::Show { target }
+        | Operation::Clear { target }
+        | Operation::Copy { target }
+        | Operation::Cut { target }
+        | Operation::Paste { target }
+        | Operation::PasteSpecial { target, .. } => target.finds(),
+        _ => false,
+    }
+}
+
+/// Whether the operation changes what the formulas read, or marks them stale. Hiding columns and
+/// sheets leaves the formulas as they are.
+fn dirties(operation: &Operation) -> bool {
+    match operation {
+        Operation::Hide { target } | Operation::Show { target } => {
+            !target.literal().is_some_and(|all| {
+                all.iter()
+                    .all(|found| matches!(found.kind(), "columns" | "sheet"))
+            })
+        }
+        Operation::Delete { .. }
+        | Operation::Insert { .. }
+        | Operation::Clear { .. }
+        | Operation::FindReplace { .. }
+        | Operation::Cut { .. }
+        | Operation::Paste { .. }
+        | Operation::PasteSpecial { .. }
+        | Operation::DeleteName { .. }
+        | Operation::AddName { .. }
+        | Operation::RenameName { .. }
+        | Operation::AddSheet { .. }
+        | Operation::DuplicateSheet { .. }
+        | Operation::MoveSheet { .. } => true,
+        _ => false,
+    }
+}
+
 /// What running `operations` one by one leaves, each applied alone and each calculation reading
 /// every formula again, as `execute` does without keeping what the formulas read.
 fn stepwise(base: &Workbook, operations: &[Operation]) -> Option<(u64, usize)> {
@@ -1056,14 +1046,7 @@ fn stepwise(base: &Workbook, operations: &[Operation]) -> Option<(u64, usize)> {
     };
     let (mut calculated, mut circular) = (false, 0);
     for operation in operations {
-        if matches!(
-            operation,
-            Operation::ToValues { .. }
-                | Operation::ToValuesRanges { .. }
-                | Operation::Selected { .. }
-                | Operation::FindReplace { .. }
-        ) && !calculated
-        {
+        if reads_results(operation) && !calculated {
             circular += recalculate(&mut workbook, options).ok()?.circular;
             calculated = true;
         }
@@ -1072,45 +1055,10 @@ fn stepwise(base: &Workbook, operations: &[Operation]) -> Option<(u64, usize)> {
         // What changes the cells the formulas read, or marks them stale, makes the next conversion
         // calculate again, and so does a conversion that turned formulas into values: one that
         // left the workbook as it was changed nothing.
-        if matches!(
-            operation,
-            Operation::ToValues { .. }
-                | Operation::ToValuesRanges { .. }
-                | Operation::Selected {
-                    action: SelectedAction::ToValues,
-                    ..
-                }
-        ) && workbook.fingerprint() != before
-        {
+        if matches!(operation, Operation::ToValues { .. }) && workbook.fingerprint() != before {
             calculated = false;
         }
-        if matches!(
-            operation,
-            Operation::DeleteRows { .. }
-                | Operation::DeleteColumns { .. }
-                | Operation::DeleteRowRuns { .. }
-                | Operation::DeleteColumnRuns { .. }
-                | Operation::AddRows { .. }
-                | Operation::AddColumns { .. }
-                | Operation::Clear { .. }
-                | Operation::Selected {
-                    action: SelectedAction::Clear,
-                    ..
-                }
-                | Operation::FindReplace { .. }
-                | Operation::Cut { .. }
-                | Operation::Paste { .. }
-                | Operation::PasteSpecial { .. }
-                | Operation::HideRows { .. }
-                | Operation::ShowRows { .. }
-                | Operation::DeleteName { .. }
-                | Operation::AddName { .. }
-                | Operation::RenameName { .. }
-                | Operation::AddSheet { .. }
-                | Operation::DuplicateSheet { .. }
-                | Operation::MoveSheet { .. }
-                | Operation::DeleteSheet { .. }
-        ) {
+        if dirties(operation) {
             calculated = false;
         }
         if matches!(

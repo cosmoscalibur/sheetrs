@@ -61,11 +61,7 @@ fn error_formula_becomes_empty_text() -> TestResult {
     )?;
     apply(
         &mut workbook,
-        &Operation::ToValues {
-            sheet: "S1".to_owned(),
-            first: CellPos { row: 0, col: 0 },
-            last: CellPos { row: 0, col: 0 },
-        },
+        &Operation::to_values("S1", CellPos { row: 0, col: 0 }, CellPos { row: 0, col: 0 }),
     )?;
     let converted = cell(&workbook, 0, 0).ok_or("no cell")?;
     assert_eq!(converted.value, Value::Text("".into()));
@@ -82,11 +78,7 @@ fn uncalculated_formula_not_value() -> TestResult {
     )?;
     let result = apply(
         &mut workbook,
-        &Operation::ToValues {
-            sheet: "S1".to_owned(),
-            first: CellPos { row: 0, col: 0 },
-            last: CellPos { row: 0, col: 0 },
-        },
+        &Operation::to_values("S1", CellPos { row: 0, col: 0 }, CellPos { row: 0, col: 0 }),
     );
     assert!(matches!(result, Err(Error::NotCalculated)));
     assert!(cell(&workbook, 0, 0).ok_or("no cell")?.formula.is_some());
@@ -96,14 +88,7 @@ fn uncalculated_formula_not_value() -> TestResult {
 #[test]
 fn missing_sheet_reported() {
     let mut workbook = Workbook::new();
-    let result = apply(
-        &mut workbook,
-        &Operation::DeleteRows {
-            sheet: "Missing".to_owned(),
-            first: 0,
-            count: 1,
-        },
-    );
+    let result = apply(&mut workbook, &Operation::delete_rows("Missing", 0, 1));
     assert!(matches!(result, Err(Error::NoSuchSheet(name)) if name == "Missing"));
 }
 
@@ -117,14 +102,7 @@ fn deletion_cutting_array_refused() -> TestResult {
         "ROW(1:3)",
     )?;
     builder.finish();
-    let result = apply(
-        &mut workbook,
-        &Operation::DeleteRows {
-            sheet: "S1".to_owned(),
-            first: 1,
-            count: 1,
-        },
-    );
+    let result = apply(&mut workbook, &Operation::delete_rows("S1", 1, 1));
     assert!(matches!(result, Err(Error::ArrayFormula)));
     Ok(())
 }
@@ -141,14 +119,7 @@ fn deleting_columns_moves_cells_formulas() -> TestResult {
             (1, 2, Value::Number(5.0), Some("A1+C1"), false),
         ],
     )?;
-    apply(
-        &mut workbook,
-        &Operation::DeleteColumns {
-            sheet: "S1".to_owned(),
-            first: 1,
-            count: 1,
-        },
-    )?;
+    apply(&mut workbook, &Operation::delete_columns("S1", 1, 1))?;
     assert_eq!(
         cell(&workbook, 0, 1).ok_or("no cell")?.value,
         Value::Number(3.0)
@@ -199,14 +170,7 @@ fn other_sheet_shared_written_out() -> TestResult {
     let mut workbook = Workbook::new();
     put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
     shared_sheet(&mut workbook)?;
-    apply(
-        &mut workbook,
-        &Operation::DeleteRows {
-            sheet: "S1".to_owned(),
-            first: 1,
-            count: 2,
-        },
-    )?;
+    apply(&mut workbook, &Operation::delete_rows("S1", 1, 2))?;
     assert_eq!(
         formula_text(&workbook, "S2", 0, 1).as_deref(),
         Some("SUM('S1'!A1:A3)")
@@ -229,14 +193,7 @@ fn failed_deletion_leaves_workbook_intact() -> TestResult {
     )?;
     builder.finish();
     shared_sheet(&mut workbook)?;
-    let result = apply(
-        &mut workbook,
-        &Operation::DeleteRows {
-            sheet: "S1".to_owned(),
-            first: 1,
-            count: 1,
-        },
-    );
+    let result = apply(&mut workbook, &Operation::delete_rows("S1", 1, 1));
     assert!(matches!(result, Err(Error::ArrayFormula)));
     assert_eq!(
         formula_text(&workbook, "S2", 0, 1).as_deref(),
@@ -251,14 +208,7 @@ fn span_beyond_coordinates_refused() {
     let mut workbook = Workbook::new();
     let builder = workbook.sheet_builder("S1");
     builder.finish();
-    let result = apply(
-        &mut workbook,
-        &Operation::DeleteRows {
-            sheet: "S1".to_owned(),
-            first: u32::MAX,
-            count: 2,
-        },
-    );
+    let result = apply(&mut workbook, &Operation::delete_rows("S1", u32::MAX, 2));
     assert!(matches!(result, Err(Error::SpanBeyondSheet)));
 }
 
@@ -269,11 +219,7 @@ fn values_replacement_keeps_shared_formulas() -> TestResult {
     shared_sheet(&mut workbook)?;
     apply(
         &mut workbook,
-        &Operation::ToValues {
-            sheet: "S2".to_owned(),
-            first: CellPos { row: 0, col: 1 },
-            last: CellPos { row: 0, col: 1 },
-        },
+        &Operation::to_values("S2", CellPos { row: 0, col: 1 }, CellPos { row: 0, col: 1 }),
     )?;
     assert_eq!(formula_text(&workbook, "S2", 0, 1), None);
     assert_eq!(
@@ -294,14 +240,7 @@ fn deletion_recalculates_whole_line_readers() -> TestResult {
             (0, 1, Value::Number(3.0), Some("SUM(A:A)"), false),
         ],
     )?;
-    apply(
-        &mut workbook,
-        &Operation::DeleteRows {
-            sheet: "S1".to_owned(),
-            first: 1,
-            count: 1,
-        },
-    )?;
+    apply(&mut workbook, &Operation::delete_rows("S1", 1, 1))?;
     assert!(cell(&workbook, 0, 1).ok_or("no cell")?.stale);
     Ok(())
 }
@@ -345,9 +284,9 @@ fn find_visits_column_major_unless_row() -> TestResult {
             (0, 0, text("y"), None, false),
         ],
     )?;
-    let by_column = sheetrs_ops::find(&workbook, &sheet_ref(), &search("x", false), None)?;
+    let by_column = sheetrs_ops::find(&workbook, &[sheet_ref()], &search("x", false))?;
     assert_eq!(positions(&by_column), [(1, 0), (0, 1), (1, 1)]);
-    let by_row = sheetrs_ops::find(&workbook, &sheet_ref(), &search("x", true), None)?;
+    let by_row = sheetrs_ops::find(&workbook, &[sheet_ref()], &search("x", true))?;
     assert_eq!(positions(&by_row), [(0, 1), (1, 0), (1, 1)]);
     Ok(())
 }
@@ -372,7 +311,7 @@ fn find_reports_cell_once_scope_order() -> TestResult {
         .into()
     };
     let scope = [cells(5, 5), cells(0, 1), cells(5, 5)];
-    let found = sheetrs_ops::find(&workbook, &sheet_ref(), &search("x", false), Some(&scope))?;
+    let found = sheetrs_ops::find(&workbook, &scope, &search("x", false))?;
     assert_eq!(positions(&found), [(5, 5), (0, 1)]);
     Ok(())
 }
@@ -390,17 +329,17 @@ fn find_whole_cell_part_case() -> TestResult {
     )?;
     let mut query = search("total", false);
     assert_eq!(
-        positions(&sheetrs_ops::find(&workbook, &sheet_ref(), &query, None)?),
+        positions(&sheetrs_ops::find(&workbook, &[sheet_ref()], &query)?),
         []
     );
     query.case_sensitive = false;
     assert_eq!(
-        positions(&sheetrs_ops::find(&workbook, &sheet_ref(), &query, None)?),
+        positions(&sheetrs_ops::find(&workbook, &[sheet_ref()], &query)?),
         [(0, 0)]
     );
     query.matching = sheetrs_ops::Matching::Contains;
     assert_eq!(
-        positions(&sheetrs_ops::find(&workbook, &sheet_ref(), &query, None)?),
+        positions(&sheetrs_ops::find(&workbook, &[sheet_ref()], &query)?),
         [(0, 0), (1, 0)]
     );
     Ok(())
@@ -410,7 +349,7 @@ fn find_whole_cell_part_case() -> TestResult {
 fn find_missing_target_errors() {
     let workbook = Workbook::new();
     assert!(matches!(
-        sheetrs_ops::find(&workbook, &sheet_ref(), &search("x", false), None),
+        sheetrs_ops::find(&workbook, &[sheet_ref()], &search("x", false)),
         Err(Error::NoSuchSheet(_))
     ));
     let name = sheetrs_ops::NameRef {
@@ -419,7 +358,7 @@ fn find_missing_target_errors() {
     }
     .into();
     assert!(matches!(
-        sheetrs_ops::find(&workbook, &name, &search("x", false), None),
+        sheetrs_ops::find(&workbook, &[name], &search("x", false)),
         Err(Error::NoSuchName(_))
     ));
 }
@@ -470,7 +409,11 @@ fn find_visits_name_range() -> TestResult {
         ("block", Some(0), "S1!$B$1:$B$2"),
     ])?;
     let found = |reference: &sheetrs_ops::Reference, scope: Option<&[sheetrs_ops::Reference]>| {
-        sheetrs_ops::find(&workbook, reference, &search("x", false), scope)
+        sheetrs_ops::find(
+            &workbook,
+            scope.unwrap_or(std::slice::from_ref(reference)),
+            &search("x", false),
+        )
     };
     // The name of the workbook points at another sheet; the one of the sheet is not the same name.
     assert_eq!(
@@ -500,16 +443,15 @@ fn name_lookup_own_scope_only() -> TestResult {
         name_ref("absent", None),
     ] {
         assert!(matches!(
-            sheetrs_ops::find(&workbook, &reference, &search("x", false), None),
+            sheetrs_ops::find(&workbook, &[reference], &search("x", false)),
             Err(Error::NoSuchName(_))
         ));
     }
     assert!(matches!(
         sheetrs_ops::find(
             &workbook,
-            &name_ref("only_sheet", Some("Nope")),
-            &search("x", false),
-            None
+            &[name_ref("only_sheet", Some("Nope"))],
+            &search("x", false)
         ),
         Err(Error::NoSuchSheet(_))
     ));
@@ -536,7 +478,7 @@ fn non_reference_name_refused() -> TestResult {
     ] {
         assert!(
             matches!(
-                sheetrs_ops::find(&workbook, &name_ref(name, None), &search("x", false), None),
+                sheetrs_ops::find(&workbook, &[name_ref(name, None)], &search("x", false)),
                 Err(Error::NotARange(_))
             ),
             "{name}"
@@ -552,7 +494,7 @@ fn sheet_run_bare_reference_first_sheet() -> TestResult {
         (name_ref("run", None), vec![(0, 0), (1, 0)]),
         (name_ref("bare", Some("S2")), vec![(1, 1)]),
     ] {
-        let cells = sheetrs_ops::find(&workbook, &reference, &search("x", false), None)?;
+        let cells = sheetrs_ops::find(&workbook, &[reference], &search("x", false))?;
         assert!(cells.iter().all(|found| found.sheet == "S1"));
         assert_eq!(positions(&cells), expected);
     }
@@ -567,7 +509,7 @@ fn clearing_name_empties_range() -> TestResult {
         apply(
             &mut workbook,
             &Operation::Clear {
-                target: name_ref("lost", None)
+                target: (name_ref("lost", None)).into()
             }
         ),
         Err(Error::NotARange(_))
@@ -576,7 +518,7 @@ fn clearing_name_empties_range() -> TestResult {
     apply(
         &mut workbook,
         &Operation::Clear {
-            target: name_ref("block", None),
+            target: (name_ref("block", None)).into(),
         },
     )?;
     let value = |sheet: &str, row: u32, col: u32| {
@@ -595,22 +537,20 @@ fn clearing_name_empties_range() -> TestResult {
     Ok(())
 }
 
-fn clear_of(sources: Vec<sheetrs_ops::Source>) -> Operation {
-    Operation::Selected {
-        sources,
-        action: sheetrs_ops::SelectedAction::Clear,
+fn clear_of(sources: Vec<sheetrs_ops::Refs>) -> Operation {
+    Operation::Clear {
+        target: sheetrs_ops::Refs::Many(sources),
     }
 }
 
-fn values_of(sources: Vec<sheetrs_ops::Source>) -> Operation {
-    Operation::Selected {
-        sources,
-        action: sheetrs_ops::SelectedAction::ToValues,
+fn values_of(sources: Vec<sheetrs_ops::Refs>) -> Operation {
+    Operation::ToValues {
+        target: sheetrs_ops::Refs::Many(sources),
     }
 }
 
-fn from_references(references: Vec<sheetrs_ops::Reference>) -> sheetrs_ops::Source {
-    sheetrs_ops::Source::References(references)
+fn from_references(references: Vec<sheetrs_ops::Reference>) -> sheetrs_ops::Refs {
+    sheetrs_ops::Refs::of(references)
 }
 
 #[test]
@@ -646,10 +586,9 @@ fn replacing_name_changes_range() -> TestResult {
     let mut workbook = named_book(&[("block", None, "S2!$A$1:$A$2")])?;
     let changed = sheetrs_ops::find_replace(
         &mut workbook,
-        &name_ref("block", None),
+        &[name_ref("block", None)],
         &search("x", false),
         "y",
-        None,
         sheetrs_ops::SearchIn::Formulas,
     )?;
     assert_eq!(changed, 2);
@@ -692,7 +631,7 @@ fn find_covers_lines_swapped_corners() -> TestResult {
     .into();
     let query = search("x", false);
     let found = |target, query: &sheetrs_ops::Search| {
-        sheetrs_ops::find(&workbook, &target, query, None).map(|cells| positions(&cells))
+        sheetrs_ops::find(&workbook, &[target], query).map(|cells| positions(&cells))
     };
     assert_eq!(found(columns(3, 1), &query)?, [(0, 3), (4, 3)]);
     assert_eq!(found(columns(3, 0), &query)?, []);
@@ -861,7 +800,9 @@ fn clearing_lines_keeps_rest_readable() -> TestResult {
         ],
     )?;
     shared_sheet(&mut workbook)?;
-    let lines = |target: sheetrs_ops::Reference| Operation::Clear { target };
+    let lines = |target: sheetrs_ops::Reference| Operation::Clear {
+        target: (target).into(),
+    };
     apply(
         &mut workbook,
         &lines(
@@ -1071,7 +1012,7 @@ fn find_feeds_selection() -> TestResult {
             (2, 2, Value::Number(5.0), None, false),
         ],
     )?;
-    let found = sheetrs_ops::find(&workbook, &sheet_ref(), &search("x", false), None)?;
+    let found = sheetrs_ops::find(&workbook, &[sheet_ref()], &search("x", false))?;
     assert_eq!(
         found
             .into_iter()
@@ -1081,11 +1022,10 @@ fn find_feeds_selection() -> TestResult {
     );
     sheetrs_ops::apply_in(
         &mut workbook,
-        &clear_of(vec![sheetrs_ops::Source::Find {
-            target: sheet_ref(),
-            search: search("x", false),
-            scope: None,
-        }]),
+        &clear_of(vec![sheetrs_ops::Refs::find(
+            sheet_ref(),
+            search("x", false),
+        )]),
         &Clipboard::new(),
     )?;
     assert_eq!(cell(&workbook, 0, 0).ok_or("gone")?.value, Value::Empty);
@@ -1183,11 +1123,7 @@ fn plan_selection_names_step() -> TestResult {
         sheet: "Other".to_owned(),
     };
     let plan = [
-        Operation::DeleteRows {
-            sheet: "S1".to_owned(),
-            first: 0,
-            count: 1,
-        },
+        Operation::delete_rows("S1", 0, 1),
         clear_of(vec![from_references(vec![missing.into()])]),
     ];
     let result = sheetrs_ops::execute_with(
@@ -1251,7 +1187,7 @@ fn replace(
     replacement: &str,
     mode: sheetrs_ops::SearchIn,
 ) -> Result<usize, Error> {
-    sheetrs_ops::find_replace(workbook, &sheet_ref(), query, replacement, None, mode)
+    sheetrs_ops::find_replace(workbook, &[sheet_ref()], query, replacement, mode)
 }
 
 #[test]
@@ -1300,14 +1236,7 @@ fn replacing_reads_result_typed() -> TestResult {
         let mut query = search(from, false);
         query.matching = sheetrs_ops::Matching::Contains;
         let scope = [cell_at("S1", row, 0)];
-        sheetrs_ops::find_replace(
-            workbook,
-            &sheet_ref(),
-            &query,
-            to,
-            Some(&scope),
-            sheetrs_ops::SearchIn::Values,
-        )
+        sheetrs_ops::find_replace(workbook, &scope, &query, to, sheetrs_ops::SearchIn::Values)
     };
     at_row(&mut workbook, 0, "abc", "123")?;
     assert_eq!(
@@ -1342,10 +1271,9 @@ fn replacing_formulas_keeps_formulas() -> TestResult {
     query.matching = sheetrs_ops::Matching::Contains;
     sheetrs_ops::find_replace(
         &mut workbook,
-        &sheet_ref(),
+        &[cell_at("S1", 1, 0)],
         &query,
         "zap",
-        Some(&[cell_at("S1", 1, 0)]),
         sheetrs_ops::SearchIn::Values,
     )?;
     let second = cell(&workbook, 1, 0).ok_or("gone")?;
@@ -1354,10 +1282,9 @@ fn replacing_formulas_keeps_formulas() -> TestResult {
     let scope: Vec<sheetrs_ops::Reference> = vec![cell_at("S1", 0, 0), cell_at("S1", 0, 0)];
     let count = sheetrs_ops::find_replace(
         &mut workbook,
-        &sheet_ref(),
+        &scope,
         &query,
         "zap",
-        Some(&scope),
         sheetrs_ops::SearchIn::Formulas,
     )?;
     assert_eq!(count, 1, "a cell covered twice changes once");
@@ -1393,10 +1320,9 @@ fn replacing_skips_array_formula_cells() -> TestResult {
     .into();
     let result = sheetrs_ops::find_replace(
         &mut workbook,
-        &name,
+        &[name],
         &query,
         "9",
-        None,
         sheetrs_ops::SearchIn::Values,
     );
     assert!(matches!(result, Err(Error::NoSuchName(_))));
@@ -1410,16 +1336,11 @@ fn replacing_shared_formula_splits_cells() -> TestResult {
     shared_sheet(&mut workbook)?;
     let mut query = search("A1", false);
     query.matching = sheetrs_ops::Matching::Contains;
-    let target = sheetrs_ops::SheetRef {
-        sheet: "S2".to_owned(),
-    }
-    .into();
     let count = sheetrs_ops::find_replace(
         &mut workbook,
-        &target,
+        &[cell_at("S2", 0, 1)],
         &query,
         "B1",
-        Some(&[cell_at("S2", 0, 1)]),
         sheetrs_ops::SearchIn::Formulas,
     )?;
     assert_eq!(count, 1);
@@ -1443,10 +1364,9 @@ fn replacing_values_unshares_formula() -> TestResult {
     query.matching = sheetrs_ops::Matching::Whole;
     let count = sheetrs_ops::find_replace(
         &mut workbook,
-        &sheet_ref(),
+        &[cell_at("S2", 0, 1)],
         &query,
         "7",
-        Some(&[cell_at("S2", 0, 1)]),
         sheetrs_ops::SearchIn::Values,
     )?;
     assert_eq!(count, 1);
@@ -1477,10 +1397,9 @@ fn failed_replacement_changes_nothing() -> TestResult {
     let scope = [cell_at("S1", 0, 0), cell_at("Other", 0, 0)];
     let result = sheetrs_ops::find_replace(
         &mut workbook,
-        &sheet_ref(),
+        &scope,
         &search("foo", false),
         "bar",
-        Some(&scope),
         sheetrs_ops::SearchIn::Values,
     );
     assert!(matches!(result, Err(Error::NoSuchSheet(_))));
@@ -1490,10 +1409,9 @@ fn failed_replacement_changes_nothing() -> TestResult {
     query.matching = sheetrs_ops::Matching::Whole;
     let result = sheetrs_ops::find_replace(
         &mut workbook,
-        &sheet_ref(),
+        &[sheet_ref()],
         &query,
         "9",
-        None,
         sheetrs_ops::SearchIn::Values,
     );
     assert!(matches!(result, Err(Error::NotCalculated)));
@@ -1580,10 +1498,7 @@ fn calculate_versus_calculate_all() -> TestResult {
 fn outside_sheet_rows_refused() -> TestResult {
     let mut workbook = Workbook::new();
     put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
-    let hide = |runs| Operation::HideRows {
-        sheet: "S1".to_owned(),
-        runs,
-    };
+    let hide = |runs: Vec<(u32, u32)>| Operation::hide_rows("S1", &runs);
     apply(&mut workbook, &hide(vec![(2, 1)]))?;
     assert!(matches!(
         apply(&mut workbook, &hide(vec![(5, 1), (1_048_575, 2)])),
@@ -1600,15 +1515,9 @@ fn outside_sheet_rows_refused() -> TestResult {
 fn showing_rows_keeps_visible_rows() -> TestResult {
     let mut workbook = Workbook::new();
     put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
-    let hide = Operation::HideRows {
-        sheet: "S1".to_owned(),
-        runs: vec![(0, 3)],
-    };
+    let hide = Operation::hide_rows("S1", &[(0, 3)]);
     apply(&mut workbook, &hide)?;
-    let show = Operation::ShowRows {
-        sheet: "S1".to_owned(),
-        runs: vec![(1, 5)],
-    };
+    let show = Operation::show_rows("S1", &[(1, 5)]);
     apply(&mut workbook, &show)?;
     let view = workbook.sheet("S1").ok_or("no sheet")?;
     let hidden: Vec<u32> = view
@@ -1698,9 +1607,9 @@ fn hiding_rows_marks_only_dependent_formulas() -> TestResult {
     let rows = |hide: bool, runs: &[(u32, u32)]| {
         let (sheet, runs) = ("S1".to_owned(), runs.to_vec());
         if hide {
-            Operation::HideRows { sheet, runs }
+            Operation::hide_rows(&sheet, &runs)
         } else {
-            Operation::ShowRows { sheet, runs }
+            Operation::show_rows(&sheet, &runs)
         }
     };
     // `C1`, `C3` and `C10` leave out hidden rows, `C6` and `C7` read `C1`, and `C8` reads it too.
@@ -1763,9 +1672,9 @@ fn showing_filtered_row_marks_dependents() -> TestResult {
     let rows = |hide: bool, runs: &[(u32, u32)]| {
         let (sheet, runs) = ("S1".to_owned(), runs.to_vec());
         if hide {
-            Operation::HideRows { sheet, runs }
+            Operation::hide_rows(&sheet, &runs)
         } else {
-            Operation::ShowRows { sheet, runs }
+            Operation::show_rows(&sheet, &runs)
         }
     };
     // Hiding a filtered row by hand leaves it filtered: nothing changes and nothing is marked.
@@ -1810,13 +1719,7 @@ fn hiding_marks_other_sheet_hidden_aware_formula() -> TestResult {
         },
     )?;
     builder.finish();
-    apply(
-        &mut workbook,
-        &Operation::HideRows {
-            sheet: "S1".to_owned(),
-            runs: vec![(0, 1)],
-        },
-    )?;
+    apply(&mut workbook, &Operation::hide_rows("S1", &[(0, 1)]))?;
     let stale = workbook
         .sheet("S2")
         .and_then(|view| view.get(CellPos { row: 0, col: 0 }))
@@ -1918,9 +1821,7 @@ fn sheet_move_names_follow() -> TestResult {
 #[test]
 fn hiding_sheets_keeps_last_shown() -> TestResult {
     let mut workbook = workbook_of_three()?;
-    let hide = |sheet: &str| Operation::HideSheet {
-        sheet: sheet.to_owned(),
-    };
+    let hide = |sheet: &str| Operation::hide_sheet(sheet);
     for name in ["A", "B", "C"] {
         apply(&mut workbook, &hide(name))?;
     }
@@ -1929,12 +1830,7 @@ fn hiding_sheets_keeps_last_shown() -> TestResult {
         .map(|view| view.visibility() == sheetrs_core::Visibility::Visible)
         .collect();
     assert_eq!(shown, [false, false, true]);
-    apply(
-        &mut workbook,
-        &Operation::ShowSheet {
-            sheet: "A".to_owned(),
-        },
-    )?;
+    apply(&mut workbook, &Operation::show_sheet("A"))?;
     assert_eq!(
         workbook.sheet("A").ok_or("no sheet")?.visibility(),
         sheetrs_core::Visibility::Visible
@@ -1959,12 +1855,7 @@ fn sheet_order_visibility_survive_xlsx() -> TestResult {
             position: 1,
         },
     )?;
-    apply(
-        &mut workbook,
-        &Operation::HideSheet {
-            sheet: "B".to_owned(),
-        },
-    )?;
+    apply(&mut workbook, &Operation::hide_sheet("B"))?;
     let mut bytes = std::io::Cursor::new(Vec::new());
     sheetrs_xlsx::write(&workbook, &mut bytes)?;
     bytes.set_position(0);
@@ -1985,11 +1876,8 @@ fn plan_recalculates_after_staling_operation() -> TestResult {
         &mut workbook,
         &[(0, 0, Value::Number(0.0), Some("1+2"), true)],
     )?;
-    let to_values = || Operation::ToValues {
-        sheet: "S1".to_owned(),
-        first: CellPos { row: 0, col: 0 },
-        last: CellPos { row: 0, col: 0 },
-    };
+    let to_values =
+        || Operation::to_values("S1", CellPos { row: 0, col: 0 }, CellPos { row: 0, col: 0 });
     sheetrs_ops::execute(
         &mut workbook,
         &[
@@ -2010,19 +1898,11 @@ fn plan_recalculates_after_staling_operation() -> TestResult {
 }
 
 fn add_rows(first: u32, count: u32) -> Operation {
-    Operation::AddRows {
-        sheet: "S1".to_owned(),
-        first,
-        count,
-    }
+    Operation::add_rows("S1", first, count)
 }
 
 fn add_columns(first: u32, count: u32) -> Operation {
-    Operation::AddColumns {
-        sheet: "S1".to_owned(),
-        first,
-        count,
-    }
+    Operation::add_columns("S1", first, count)
 }
 
 fn formula_in(workbook: &Workbook, row: u32, col: u32) -> Option<String> {
@@ -2372,14 +2252,7 @@ fn insertion_keeps_attributes_new_rows_take_above() -> TestResult {
 #[test]
 fn insertion_missing_sheet_reported() {
     let mut workbook = Workbook::new();
-    let result = apply(
-        &mut workbook,
-        &Operation::AddColumns {
-            sheet: "Missing".to_owned(),
-            first: 0,
-            count: 1,
-        },
-    );
+    let result = apply(&mut workbook, &Operation::add_columns("Missing", 0, 1));
     assert!(matches!(result, Err(Error::NoSuchSheet(name)) if name == "Missing"));
 }
 
@@ -2713,11 +2586,8 @@ fn plan_recalculates_after_copy() -> TestResult {
         &mut workbook,
         &[(0, 0, Value::Number(0.0), Some("1+2"), true)],
     )?;
-    let to_values = || Operation::ToValues {
-        sheet: "S1".to_owned(),
-        first: CellPos { row: 0, col: 0 },
-        last: CellPos { row: 0, col: 0 },
-    };
+    let to_values =
+        || Operation::to_values("S1", CellPos { row: 0, col: 0 }, CellPos { row: 0, col: 0 });
     sheetrs_ops::execute(
         &mut workbook,
         &[to_values(), duplicate("S1", Some("S2"), 1), to_values()],
@@ -2771,9 +2641,9 @@ fn cols_of(workbook: &Workbook) -> Vec<(u32, u32, bool, Option<f64>)> {
 fn columns_of(runs: &[(u32, u32)], hide: bool) -> Operation {
     let (sheet, runs) = ("S1".to_owned(), runs.to_vec());
     if hide {
-        Operation::HideColumns { sheet, runs }
+        Operation::hide_columns(&sheet, &runs)
     } else {
-        Operation::ShowColumns { sheet, runs }
+        Operation::show_columns(&sheet, &runs)
     }
 }
 
@@ -2856,16 +2726,8 @@ fn showing_visible_columns_changes_nothing() -> TestResult {
 fn hidden_columns_follow_insertions_deletions() -> TestResult {
     let mut workbook = framed_workbook()?;
     apply(&mut workbook, &columns_of(&[(1, 2)], true))?;
-    let add = |first, count| Operation::AddColumns {
-        sheet: "S1".to_owned(),
-        first,
-        count,
-    };
-    let delete = |first, count| Operation::DeleteColumns {
-        sheet: "S1".to_owned(),
-        first,
-        count,
-    };
+    let add = |first, count| Operation::add_columns("S1", first, count);
+    let delete = |first, count| Operation::delete_columns("S1", first, count);
     apply(&mut workbook, &add(2, 1))?;
     assert_eq!(cols_of(&workbook), [(1, 3, true, None)]);
     apply(&mut workbook, &add(4, 1))?;
@@ -2909,13 +2771,7 @@ fn outside_sheet_columns_refused() -> TestResult {
     apply(&mut workbook, &columns_of(&[(16_383, 1)], true))?;
     assert!(cols_of(&workbook).contains(&(16_383, 16_383, true, None)));
     assert!(matches!(
-        apply(
-            &mut workbook,
-            &Operation::ShowColumns {
-                sheet: "X".to_owned(),
-                runs: vec![(0, 1)],
-            }
-        ),
+        apply(&mut workbook, &Operation::show_columns("X", &[(0, 1)])),
         Err(Error::NoSuchSheet(_))
     ));
     Ok(())
@@ -2924,11 +2780,8 @@ fn outside_sheet_columns_refused() -> TestResult {
 #[test]
 fn hiding_columns_changes_no_formula_or_mark() -> TestResult {
     let mut workbook = framed_workbook()?;
-    let to_values = || Operation::ToValues {
-        sheet: "S1".to_owned(),
-        first: CellPos { row: 0, col: 7 },
-        last: CellPos { row: 0, col: 7 },
-    };
+    let to_values =
+        || Operation::to_values("S1", CellPos { row: 0, col: 7 }, CellPos { row: 0, col: 7 });
     let cells = |workbook: &Workbook| {
         workbook
             .sheet("S1")
@@ -2981,13 +2834,7 @@ fn hiding_lines_changes_ods_output() -> TestResult {
     })?;
     let pristine = workbook.fingerprint();
     apply(&mut workbook, &columns_of(&[(1, 1)], true))?;
-    apply(
-        &mut workbook,
-        &Operation::HideRows {
-            sheet: "S1".to_owned(),
-            runs: vec![(2, 2)],
-        },
-    )?;
+    apply(&mut workbook, &Operation::hide_rows("S1", &[(2, 2)]))?;
     assert_ne!(workbook.fingerprint(), pristine);
     let written = through_ods(&workbook)?;
     assert_eq!(cols_of(&written), [(1, 1, true, None)]);
@@ -3018,13 +2865,7 @@ fn filtered_rows_write_filtered_hidden() -> TestResult {
     let mut workbook = Workbook::new();
     put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
     workbook.replace_row_attrs(0, 1, 2, &filtered_line())?;
-    apply(
-        &mut workbook,
-        &Operation::HideRows {
-            sheet: "S1".to_owned(),
-            runs: vec![(2, 2)],
-        },
-    )?;
+    apply(&mut workbook, &Operation::hide_rows("S1", &[(2, 2)]))?;
     // The hiding leaves the filtered row 3 as it was and hides the row 4 by hand.
     let expected = [(1, 2, Filtered), (3, 3, Hidden)];
     assert_eq!(visibilities_of_s1(&workbook)?, expected);
@@ -3137,15 +2978,21 @@ fn run(
 }
 
 fn copy(target: sheetrs_ops::Reference) -> Operation {
-    Operation::Copy { target }
+    Operation::Copy {
+        target: (target).into(),
+    }
 }
 
 fn cut(target: sheetrs_ops::Reference) -> Operation {
-    Operation::Cut { target }
+    Operation::Cut {
+        target: (target).into(),
+    }
 }
 
 fn paste(target: sheetrs_ops::Reference) -> Operation {
-    Operation::Paste { target }
+    Operation::Paste {
+        target: (target).into(),
+    }
 }
 
 fn held(workbook: &Workbook, sheet: &str, row: u32, col: u32) -> (Value, Option<String>) {
@@ -3605,7 +3452,7 @@ fn missing_target_refused_clipboard_kept() -> TestResult {
         assert_eq!(workbook.fingerprint(), before);
         assert!(matches!(
             refused,
-            Err(Error::NoSuchSheet(_) | Error::UnsupportedReference)
+            Err(Error::NoSuchSheet(_) | Error::UnsupportedReference { .. })
         ));
     }
     run(&mut workbook, &clipboard, &[paste(cell_at("S1", 9, 9))])?;
@@ -3755,11 +3602,7 @@ fn plan_calculates_paste_before_values() -> TestResult {
     let operations = [
         copy(rect("S1", (0, 0), (1, 1))),
         paste(cell_at("S1", 5, 0)),
-        Operation::ToValues {
-            sheet: "S1".to_owned(),
-            first: CellPos { row: 5, col: 0 },
-            last: CellPos { row: 6, col: 1 },
-        },
+        Operation::to_values("S1", CellPos { row: 5, col: 0 }, CellPos { row: 6, col: 1 }),
     ];
     sheetrs_ops::execute_with(
         &mut workbook,
@@ -3909,14 +3752,8 @@ fn source_edit_after_copy_keeps_paste() -> TestResult {
         &mut source,
         &Clipboard::new(),
         &[
-            Operation::DeleteRows {
-                sheet: "S1".to_owned(),
-                first: 0,
-                count: 2,
-            },
-            Operation::HideSheet {
-                sheet: "S2".to_owned(),
-            },
+            Operation::delete_rows("S1", 0, 2),
+            Operation::hide_sheet("S2"),
         ],
     )?;
     drop(source);
@@ -4005,16 +3842,8 @@ fn two_workbooks_share_clipboard() -> TestResult {
 #[test]
 fn cut_after_rows_change_arrives_intact() -> TestResult {
     for change in [
-        Operation::AddRows {
-            sheet: "S1".to_owned(),
-            first: 0,
-            count: 2,
-        },
-        Operation::DeleteRows {
-            sheet: "S1".to_owned(),
-            first: 2,
-            count: 1,
-        },
+        Operation::add_rows("S1", 0, 2),
+        Operation::delete_rows("S1", 2, 1),
         Operation::MoveSheet {
             sheet: "S1".to_owned(),
             position: 1,
@@ -4059,11 +3888,7 @@ fn cut_after_change_keeps_outside_reads_styles() -> TestResult {
         &clipboard,
         &[
             cut(rect("S1", (0, 0), (1, 2))),
-            Operation::AddRows {
-                sheet: "S1".to_owned(),
-                first: 0,
-                count: 1,
-            },
+            Operation::add_rows("S1", 0, 1),
             paste(cell_at("S2", 10, 0)),
         ],
     )?;
@@ -4090,11 +3915,7 @@ fn cut_keeps_reading_outside_after_change() -> TestResult {
         &clipboard,
         &[
             cut(cell_at("S1", 0, 4)),
-            Operation::AddRows {
-                sheet: "S1".to_owned(),
-                first: 0,
-                count: 1,
-            },
+            Operation::add_rows("S1", 0, 1),
             paste(cell_at("S1", 10, 6)),
             paste(cell_at("S2", 10, 6)),
         ],
@@ -4115,11 +3936,7 @@ fn cut_keeps_reading_outside_after_change() -> TestResult {
         &clipboard,
         &[
             cut(cell_at("S1", 0, 4)),
-            Operation::AddRows {
-                sheet: "S1".to_owned(),
-                first: 0,
-                count: 1,
-            },
+            Operation::add_rows("S1", 0, 1),
             paste(cell_at("S2", 10, 6)),
         ],
     )?;
@@ -4133,16 +3950,15 @@ fn cut_keeps_reading_outside_after_change() -> TestResult {
 #[test]
 fn plan_cut_follows_after_calculation_or_find() -> TestResult {
     let now = sheetrs_calc::Clock::Fixed(45_000.0);
-    let find = clear_of(vec![sheetrs_ops::Source::Find {
-        target: rect("S1", (0, 0), (9, 9)),
-        search: sheetrs_ops::Search {
+    let find = clear_of(vec![sheetrs_ops::Refs::find(
+        rect("S1", (0, 0), (9, 9)),
+        sheetrs_ops::Search {
             text: "zzz".to_owned(),
             matching: sheetrs_ops::Matching::Contains,
             case_sensitive: false,
             by_row: true,
         },
-        scope: None,
-    }]);
+    )]);
     for between in [Operation::Calculate { now }, find] {
         let mut workbook = clip_book()?;
         sheetrs_ops::execute_with(
@@ -4203,11 +4019,7 @@ fn only_formula_changes_stop_cut_follow() -> TestResult {
             Operation::Calculate {
                 now: sheetrs_calc::Clock::Fixed(45_000.0),
             },
-            Operation::ToValues {
-                sheet: "S1".to_owned(),
-                first: CellPos { row: 4, col: 4 },
-                last: CellPos { row: 4, col: 4 },
-            },
+            Operation::to_values("S1", CellPos { row: 4, col: 4 }, CellPos { row: 4, col: 4 }),
         ],
     )?;
     run(&mut workbook, &clipboard, &[paste(cell_at("S1", 10, 0))])?;
@@ -4735,11 +4547,7 @@ fn plan_recalculates_after_name_rename() -> TestResult {
         &mut workbook,
         &[
             rename_name("G", None, "H"),
-            Operation::ToValues {
-                sheet: "S1".to_owned(),
-                first: CellPos { row: 0, col: 0 },
-                last: CellPos { row: 0, col: 0 },
-            },
+            Operation::to_values("S1", CellPos { row: 0, col: 0 }, CellPos { row: 0, col: 0 }),
         ],
         now,
         &Clipboard::new(),
@@ -4860,39 +4668,19 @@ fn sheet_operations_refuse_missing_sheet() -> TestResult {
     let missing = || "Nope".to_owned();
     let runs = || vec![(0, 1)];
     let operations = [
-        Operation::AddRows {
-            sheet: missing(),
-            first: 0,
-            count: 1,
-        },
-        Operation::AddColumns {
-            sheet: missing(),
-            first: 0,
-            count: 1,
-        },
+        Operation::add_rows(&missing(), 0, 1),
+        Operation::add_columns(&missing(), 0, 1),
         Operation::DuplicateSheet {
             sheet: missing(),
             name: None,
             position: 0,
         },
-        Operation::HideRows {
-            sheet: missing(),
-            runs: runs(),
-        },
-        Operation::ShowRows {
-            sheet: missing(),
-            runs: runs(),
-        },
-        Operation::HideColumns {
-            sheet: missing(),
-            runs: runs(),
-        },
-        Operation::ShowColumns {
-            sheet: missing(),
-            runs: runs(),
-        },
-        Operation::HideSheet { sheet: missing() },
-        Operation::ShowSheet { sheet: missing() },
+        Operation::hide_rows(&missing(), &runs()),
+        Operation::show_rows(&missing(), &runs()),
+        Operation::hide_columns(&missing(), &runs()),
+        Operation::show_columns(&missing(), &runs()),
+        Operation::hide_sheet(&missing()),
+        Operation::show_sheet(&missing()),
         Operation::AddName {
             target: sheetrs_ops::NameRef {
                 name: "fresh".to_owned(),
@@ -4911,12 +4699,7 @@ fn sheet_operations_refuse_missing_sheet() -> TestResult {
         );
     }
     // The oracle leaves the only sheet that is shown as it is, without an error.
-    apply(
-        &mut workbook,
-        &Operation::HideSheet {
-            sheet: "S1".to_owned(),
-        },
-    )?;
+    apply(&mut workbook, &Operation::hide_sheet("S1"))?;
     assert_eq!(
         workbook.sheet("S1").ok_or("no sheet")?.visibility(),
         sheetrs_core::Visibility::Visible
@@ -4928,22 +4711,10 @@ fn sheet_operations_refuse_missing_sheet() -> TestResult {
 fn oversized_span_hiding_refused() -> TestResult {
     let mut workbook = book_with_a_name()?;
     for operation in [
-        Operation::HideRows {
-            sheet: "S1".to_owned(),
-            runs: vec![(1_048_575, 2)],
-        },
-        Operation::ShowRows {
-            sheet: "S1".to_owned(),
-            runs: vec![(1_048_575, 2)],
-        },
-        Operation::HideColumns {
-            sheet: "S1".to_owned(),
-            runs: vec![(16_383, 2)],
-        },
-        Operation::ShowColumns {
-            sheet: "S1".to_owned(),
-            runs: vec![(16_383, 2)],
-        },
+        Operation::hide_rows("S1", &[(1_048_575, 2)]),
+        Operation::show_rows("S1", &[(1_048_575, 2)]),
+        Operation::hide_columns("S1", &[(16_383, 2)]),
+        Operation::show_columns("S1", &[(16_383, 2)]),
     ] {
         assert!(
             matches!(
@@ -5029,9 +4800,7 @@ fn invalid_taken_name_gives_cause() -> TestResult {
 }
 
 fn delete_sheet(sheet: &str) -> Operation {
-    Operation::DeleteSheet {
-        sheet: sheet.to_owned(),
-    }
+    Operation::delete_sheet(sheet)
 }
 
 /// Four sheets: `A` reads the others with single references and with runs of sheets.
@@ -5196,12 +4965,7 @@ fn deleting_sheet_marks_formulas_stale() -> TestResult {
 fn deleting_shown_sheet_shows_first_left() -> TestResult {
     let mut workbook = workbook_of_three()?;
     for name in ["A", "C"] {
-        apply(
-            &mut workbook,
-            &Operation::HideSheet {
-                sheet: name.to_owned(),
-            },
-        )?;
+        apply(&mut workbook, &Operation::hide_sheet(name))?;
     }
     let shown = |workbook: &Workbook| -> Vec<bool> {
         workbook
@@ -5333,15 +5097,8 @@ fn plan_calculates_before_values_after_hiding() -> TestResult {
         Operation::Calculate {
             now: sheetrs_calc::Clock::Fixed(45_000.0),
         },
-        Operation::HideRows {
-            sheet: "S1".to_owned(),
-            runs: vec![(1, 1)],
-        },
-        Operation::ToValues {
-            sheet: "S1".to_owned(),
-            first: CellPos { row: 0, col: 1 },
-            last: CellPos { row: 0, col: 1 },
-        },
+        Operation::hide_rows("S1", &[(1, 1)]),
+        Operation::to_values("S1", CellPos { row: 0, col: 1 }, CellPos { row: 0, col: 1 }),
     ];
     sheetrs_ops::execute_with(
         &mut workbook,
@@ -5363,11 +5120,11 @@ fn pasting_deleted_sheet_reads_ref() -> TestResult {
     let clipboard = Clipboard::new();
     for operation in [
         Operation::Copy {
-            target: cell_at("S2", 0, 0),
+            target: (cell_at("S2", 0, 0)).into(),
         },
         delete_sheet("S1"),
         Operation::Paste {
-            target: cell_at("S3", 0, 0),
+            target: (cell_at("S3", 0, 0)).into(),
         },
     ] {
         sheetrs_ops::apply_in(&mut workbook, &operation, &clipboard)?;

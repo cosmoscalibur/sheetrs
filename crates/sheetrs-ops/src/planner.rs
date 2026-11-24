@@ -14,7 +14,7 @@ use sheetrs_core::{CellPos, MAX_COLS, MAX_ROWS, Workbook};
 
 use crate::axis::{AxisMap, Run, merged};
 use crate::lines::Axis;
-use crate::{Operation, Reference};
+use crate::{Operation, Reference, Refs, column_runs, row_runs};
 
 /// A plan that gives the workbook the same result as another, and where each of its operations
 /// came from.
@@ -45,29 +45,40 @@ struct Item {
     sources: Vec<usize>,
 }
 
+/// A run of lines: the first (from zero) and how many follow.
+type Line = (u32, u32);
+
+/// The sheet, the axis and the runs of lines that `target` names, when it needs nothing of the
+/// workbook and gives only rows, or only columns, of one sheet.
+fn lines_of(target: &Refs) -> Option<(String, Axis, Vec<Line>)> {
+    let mut found: Option<(String, Axis)> = None;
+    let mut runs = Vec::new();
+    for reference in target.literal()? {
+        let (sheet, axis, run) = match reference {
+            Reference::Rows(rows) => (rows.sheet, Axis::Rows, (rows.first, rows.count)),
+            Reference::Columns(columns) => {
+                (columns.sheet, Axis::Columns, (columns.first, columns.count))
+            }
+            _ => return None,
+        };
+        match &found {
+            Some((first, found_axis)) if *first == sheet && *found_axis == axis => {}
+            Some(_) => return None,
+            None => found = Some((sheet, axis)),
+        }
+        runs.push(run);
+    }
+    let (sheet, axis) = found?;
+    Some((sheet, axis, runs))
+}
+
 /// The sheet and the runs of lines that an operation deletes, in the lines before it.
-fn deleted(op: &Operation) -> Option<(&str, Axis, Vec<Run>)> {
+fn deleted(op: &Operation) -> Option<(String, Axis, Vec<Run>)> {
     match op {
-        Operation::DeleteRows {
-            sheet,
-            first,
-            count,
-        } => Some((
-            sheet,
-            Axis::Rows,
-            vec![(u64::from(*first), u64::from(*count))],
-        )),
-        Operation::DeleteColumns {
-            sheet,
-            first,
-            count,
-        } => Some((
-            sheet,
-            Axis::Columns,
-            vec![(u64::from(*first), u64::from(*count))],
-        )),
-        Operation::DeleteRowRuns { sheet, runs } => Some((sheet, Axis::Rows, widen(runs))),
-        Operation::DeleteColumnRuns { sheet, runs } => Some((sheet, Axis::Columns, widen(runs))),
+        Operation::Delete { target } => {
+            let (sheet, axis, runs) = lines_of(target)?;
+            Some((sheet, axis, widen(&runs)))
+        }
         _ => None,
     }
 }
@@ -86,58 +97,48 @@ fn narrow(runs: &[Run]) -> Option<Vec<(u32, u32)>> {
         .collect()
 }
 
-/// The deletion of `runs`, as the simplest operation that does it.
+/// The expression that gives the lines `runs` of `sheet`.
+fn lines_expression(sheet: &str, axis: Axis, runs: &[(u32, u32)]) -> Refs {
+    match axis {
+        Axis::Rows => row_runs(sheet, runs),
+        Axis::Columns => column_runs(sheet, runs),
+    }
+}
+
+/// The deletion of `runs`, as the operation that does it.
 fn delete_op(sheet: &str, axis: Axis, runs: &[Run]) -> Option<Operation> {
-    let sheet = sheet.to_owned();
-    let narrowed = narrow(runs)?;
-    Some(match (axis, narrowed.as_slice()) {
-        (Axis::Rows, [(first, count)]) => Operation::DeleteRows {
-            sheet,
-            first: *first,
-            count: *count,
-        },
-        (Axis::Columns, [(first, count)]) => Operation::DeleteColumns {
-            sheet,
-            first: *first,
-            count: *count,
-        },
-        (Axis::Rows, _) => Operation::DeleteRowRuns {
-            sheet,
-            runs: narrowed,
-        },
-        (Axis::Columns, _) => Operation::DeleteColumnRuns {
-            sheet,
-            runs: narrowed,
-        },
+    Some(Operation::Delete {
+        target: lines_expression(sheet, axis, &narrow(runs)?),
     })
 }
 
-/// The sheet and axis of an insertion.
-fn inserted(op: &Operation) -> Option<(&str, Axis)> {
+/// The sheet, the axis and the runs of lines that an operation inserts.
+fn inserted(op: &Operation) -> Option<(String, Axis, Vec<Run>)> {
     match op {
-        Operation::AddRows { sheet, .. } => Some((sheet, Axis::Rows)),
-        Operation::AddColumns { sheet, .. } => Some((sheet, Axis::Columns)),
+        Operation::Insert { target } => {
+            let (sheet, axis, runs) = lines_of(target)?;
+            Some((sheet, axis, widen(&runs)))
+        }
         _ => None,
     }
 }
 
 /// An operation that hides or shows lines.
-struct Hiding<'a> {
-    sheet: &'a str,
+struct Hiding {
+    sheet: String,
     axis: Axis,
     /// Whether the lines are hidden, and not shown.
     hide: bool,
-    runs: &'a [(u32, u32)],
+    runs: Vec<(u32, u32)>,
 }
 
-fn visibility(op: &Operation) -> Option<Hiding<'_>> {
-    let (sheet, axis, hide, runs) = match op {
-        Operation::HideRows { sheet, runs } => (sheet, Axis::Rows, true, runs),
-        Operation::ShowRows { sheet, runs } => (sheet, Axis::Rows, false, runs),
-        Operation::HideColumns { sheet, runs } => (sheet, Axis::Columns, true, runs),
-        Operation::ShowColumns { sheet, runs } => (sheet, Axis::Columns, false, runs),
+fn visibility(op: &Operation) -> Option<Hiding> {
+    let (target, hide) = match op {
+        Operation::Hide { target } => (target, true),
+        Operation::Show { target } => (target, false),
         _ => return None,
     };
+    let (sheet, axis, runs) = lines_of(target)?;
     Some(Hiding {
         sheet,
         axis,
@@ -147,12 +148,11 @@ fn visibility(op: &Operation) -> Option<Hiding<'_>> {
 }
 
 fn visibility_op(sheet: &str, axis: Axis, hide: bool, runs: &[Run]) -> Option<Operation> {
-    let (sheet, runs) = (sheet.to_owned(), narrow(runs)?);
-    Some(match (axis, hide) {
-        (Axis::Rows, true) => Operation::HideRows { sheet, runs },
-        (Axis::Rows, false) => Operation::ShowRows { sheet, runs },
-        (Axis::Columns, true) => Operation::HideColumns { sheet, runs },
-        (Axis::Columns, false) => Operation::ShowColumns { sheet, runs },
+    let target = lines_expression(sheet, axis, &narrow(runs)?);
+    Some(if hide {
+        Operation::Hide { target }
+    } else {
+        Operation::Show { target }
     })
 }
 
@@ -163,30 +163,36 @@ fn limit(axis: Axis) -> u64 {
     })
 }
 
-/// The sheets that `references` name; `None` when one is a defined name, whose sheet is not
-/// known without the workbook.
-fn sheets_of(references: &[Reference]) -> Option<Vec<&str>> {
-    references
-        .iter()
-        .map(|reference| match reference {
-            Reference::Sheet(found) => Some(found.sheet.as_str()),
-            Reference::Columns(found) => Some(found.sheet.as_str()),
-            Reference::Rows(found) => Some(found.sheet.as_str()),
-            Reference::Cells(found) => Some(found.sheet.as_str()),
-            Reference::Name(_) => None,
-        })
-        .collect()
+/// The one sheet that the references of `target` name, when it needs nothing of the workbook
+/// and none is a defined name.
+fn sheet_of(target: &Refs) -> Option<String> {
+    let mut found: Option<String> = None;
+    for reference in target.literal()? {
+        let sheet = match reference {
+            Reference::Sheet(each) => each.sheet,
+            Reference::Columns(each) => each.sheet,
+            Reference::Rows(each) => each.sheet,
+            Reference::Cells(each) => each.sheet,
+            Reference::Name(_) => return None,
+        };
+        match &found {
+            Some(first) if *first != sheet => return None,
+            Some(_) => {}
+            None => found = Some(sheet),
+        }
+    }
+    found
 }
 
 /// What an operation does, as far as the rules tell.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Class<'a> {
+enum Class {
     /// Deletes or inserts lines of a sheet.
-    Lines(&'a str, Axis),
+    Lines(String, Axis),
     /// Hides or shows lines of a sheet.
-    Hide(&'a str, Axis),
+    Hide(String, Axis),
     /// Empties the cells of a sheet.
-    Clear(&'a str),
+    Clear(String),
     /// Calculates.
     Calc,
     /// None of the others: no rule moves anything past it.
@@ -198,10 +204,11 @@ fn same_sheet(a: &str, b: &str) -> bool {
     a.to_lowercase() == b.to_lowercase()
 }
 
-/// Whether two operations of these classes leave the same workbook in either order. A selection
-/// (`Operation::Selected`) is of no class, and neither is a `FindReplace`: they are the boundaries
-/// of the plan, which no operation crosses.
-fn commute(a: &Class<'_>, b: &Class<'_>) -> bool {
+/// Whether two operations of these classes leave the same workbook in either order. An operation
+/// whose references come from a `find` is of no class, and neither is a `FindReplace`: they read
+/// the workbook where they stand, so they are the boundaries of the plan, which no operation
+/// crosses.
+fn commute(a: &Class, b: &Class) -> bool {
     use Class::{Calc, Clear, Hide, Lines};
     match (a, b) {
         (Lines(x, _), Lines(y, _) | Clear(y)) | (Clear(y), Lines(x, _)) => !same_sheet(x, y),
@@ -216,13 +223,26 @@ fn commute(a: &Class<'_>, b: &Class<'_>) -> bool {
     }
 }
 
-/// The sheet and the rectangles that a conversion to values converts.
-fn conversion(op: &Operation) -> Option<(&str, Vec<(CellPos, CellPos)>)> {
-    match op {
-        Operation::ToValues { sheet, first, last } => Some((sheet, vec![(*first, *last)])),
-        Operation::ToValuesRanges { sheet, ranges } => Some((sheet, ranges.clone())),
-        _ => None,
+/// The sheet and the rectangles that a conversion to values converts, when the references need
+/// nothing of the workbook and are cells of one sheet.
+fn conversion(op: &Operation) -> Option<(String, Vec<(CellPos, CellPos)>)> {
+    let Operation::ToValues { target } = op else {
+        return None;
+    };
+    let mut sheet: Option<String> = None;
+    let mut ranges = Vec::new();
+    for reference in target.literal()? {
+        let Reference::Cells(cells) = reference else {
+            return None;
+        };
+        match &sheet {
+            Some(first) if *first != cells.sheet => return None,
+            Some(_) => {}
+            None => sheet = Some(cells.sheet),
+        }
+        ranges.push((cells.first, cells.last));
     }
+    Some((sheet?, ranges))
 }
 
 /// The rectangles from their first and last cells, as runs of rows and of columns.
@@ -336,33 +356,24 @@ impl<'a> Planner<'a> {
         })
     }
 
-    fn class<'b>(&self, op: &'b Operation) -> Class<'b> {
+    fn class(&self, op: &Operation) -> Class {
         if self.poisoned {
             return Class::Other;
         }
-        if let Some((sheet, axis, _)) = deleted(op)
-            && self.known(sheet)
-        {
-            return Class::Lines(sheet, axis);
-        }
-        if let Some((sheet, axis)) = inserted(op)
-            && self.known(sheet)
+        if let Some((sheet, axis, _)) = deleted(op).or_else(|| inserted(op))
+            && self.known(&sheet)
         {
             return Class::Lines(sheet, axis);
         }
         if let Some(hiding) = visibility(op)
-            && self.known(hiding.sheet)
+            && self.known(&hiding.sheet)
         {
             return Class::Hide(hiding.sheet, hiding.axis);
         }
         match op {
-            Operation::Clear { target } => match target {
-                Reference::Name(_) => Class::Other,
-                other => sheets_of(std::slice::from_ref(other))
-                    .and_then(|sheets| sheets.first().copied())
-                    .filter(|sheet| self.known(sheet))
-                    .map_or(Class::Other, Class::Clear),
-            },
+            Operation::Clear { target } => sheet_of(target)
+                .filter(|sheet| self.known(sheet))
+                .map_or(Class::Other, Class::Clear),
             Operation::Calculate { .. } | Operation::CalculateAll { .. } => Class::Calc,
             _ => Class::Other,
         }
@@ -383,9 +394,8 @@ impl<'a> Planner<'a> {
         // found in the workbook as it is at that place, so it keeps its place among the
         // operations that change where the formulas read and among other hiding of rows
         // whenever some formula depends on hidden rows.
-        let hides_rows = |class: &Class<'_>| matches!(class, Class::Hide(_, Axis::Rows));
-        let moves_reads =
-            |class: &Class<'_>| matches!(class, Class::Lines(..)) || hides_rows(class);
+        let hides_rows = |class: &Class| matches!(class, Class::Hide(_, Axis::Rows));
+        let moves_reads = |class: &Class| matches!(class, Class::Lines(..)) || hides_rows(class);
         if ((hides_rows(&left) && moves_reads(&right))
             || (hides_rows(&right) && moves_reads(&left)))
             && self.hiding_matters()
@@ -410,24 +420,17 @@ impl<'a> Planner<'a> {
     /// Whether the operation leaves the formulas of the workbook reading what they read, or less:
     /// what it does not do is write a formula, a name or a sheet.
     fn keeps_reads(op: &Operation) -> bool {
-        matches!(
-            op,
-            Operation::DeleteRows { .. }
-                | Operation::DeleteColumns { .. }
-                | Operation::DeleteRowRuns { .. }
-                | Operation::DeleteColumnRuns { .. }
-                | Operation::HideRows { .. }
-                | Operation::ShowRows { .. }
-                | Operation::HideColumns { .. }
-                | Operation::ShowColumns { .. }
-                | Operation::Selected { .. }
-                | Operation::Calculate { .. }
-                | Operation::CalculateAll { .. }
-                | Operation::ToValues { .. }
-                | Operation::ToValuesRanges { .. }
-                | Operation::Clear { .. }
-                | Operation::Copy { .. }
-        )
+        match op {
+            Operation::Delete { target }
+            | Operation::Hide { target }
+            | Operation::Show { target } => lines_of(target).is_some(),
+            Operation::Calculate { .. }
+            | Operation::CalculateAll { .. }
+            | Operation::ToValues { .. }
+            | Operation::Clear { .. }
+            | Operation::Copy { .. } => true,
+            _ => false,
+        }
     }
 
     /// The places before the first operation of the output that writes a formula, a name or a
@@ -446,16 +449,16 @@ impl<'a> Planner<'a> {
             && first.0 == second.0
             && first.1 == second.1
             && self.unchanged_shape
-            && self.known(first.0)
+            && self.known(&first.0)
             && first.2.iter().chain(&second.2).all(|(_, count)| *count > 0)
-            && self.arrays_allow(first.0, first.1, &first.2, &second.2, at)
+            && self.arrays_allow(&first.0, first.1, &first.2, &second.2, at)
         {
-            return Self::fuse_deletions(first.0, first.1, &first.2, &second.2);
+            return Self::fuse_deletions(&first.0, first.1, &first.2, &second.2);
         }
         if let (Some(first), Some(second)) = (visibility(a), visibility(b))
             && first.sheet == second.sheet
             && first.axis == second.axis
-            && self.known(first.sheet)
+            && self.known(&first.sheet)
             // Hiding and then showing, or the other way, may change the hidden rows in between
             // and back, which marks stale the formulas that depend on them; the fused operations
             // may change nothing and mark none.
@@ -466,7 +469,7 @@ impl<'a> Planner<'a> {
         if let (Some((left, first)), Some((right, second))) = (conversion(a), conversion(b))
             && left == right
         {
-            return self.fuse_conversions(left, &first, &second, at);
+            return self.fuse_conversions(&left, &first, &second, at);
         }
         match (a, b) {
             // A second calculation leaves what the first one does only where passes do not
@@ -549,11 +552,8 @@ impl<'a> Planner<'a> {
         // The rectangles stay apart: converting a rectangle flags the formulas that read any of
         // its cells, but only when some of its own formulas became values, so the union of two
         // rectangles would flag the readers of the cells of one that held no formula.
-        let ranges = first.iter().chain(second).copied().collect();
-        Some(vec![Operation::ToValuesRanges {
-            sheet: sheet.to_owned(),
-            ranges,
-        }])
+        let ranges: Vec<(CellPos, CellPos)> = first.iter().chain(second).copied().collect();
+        Some(vec![Operation::to_values_ranges(sheet, &ranges)])
     }
 
     /// The rectangles of the workbook as it was read that the rectangle `(rows, columns)` of the
@@ -607,9 +607,9 @@ impl<'a> Planner<'a> {
 
     /// The operations that hiding or showing lines, and then hiding or showing lines again, make:
     /// the last state of each line.
-    fn fuse_visibility(first: &Hiding<'_>, second: &Hiding<'_>) -> Option<Vec<Operation>> {
-        let (sheet, axis) = (first.sheet, first.axis);
-        let (before, after) = (merged(widen(first.runs)), merged(widen(second.runs)));
+    fn fuse_visibility(first: &Hiding, second: &Hiding) -> Option<Vec<Operation>> {
+        let (sheet, axis) = (first.sheet.as_str(), first.axis);
+        let (before, after) = (merged(widen(&first.runs)), merged(widen(&second.runs)));
         if before
             .iter()
             .chain(&after)
@@ -677,10 +677,18 @@ impl<'a> Planner<'a> {
                     None => self.poisoned = true,
                 }
             }
-            Operation::DeleteSheet { sheet } => {
-                let lowered = sheet.to_lowercase();
-                self.names.retain(|name| name.to_lowercase() != lowered);
-            }
+            Operation::Delete { target } => match target.literal() {
+                Some(references) => {
+                    for reference in references {
+                        if let Reference::Sheet(deleted) = reference {
+                            let lowered = deleted.sheet.to_lowercase();
+                            self.names.retain(|name| name.to_lowercase() != lowered);
+                        }
+                    }
+                }
+                // The sheets that a `find` leads to are not known without the workbook.
+                None => self.poisoned = true,
+            },
             Operation::DuplicateSheet { .. } => self.poisoned = true,
             Operation::Paste { .. } | Operation::PasteSpecial { .. } => {
                 self.unchanged_shape = false;
@@ -699,31 +707,18 @@ impl<'a> Planner<'a> {
         let mut maps: HashMap<(String, Axis), AxisMap> = HashMap::new();
         for item in &self.out[..upto] {
             if let Some((sheet, axis, runs)) = deleted(&item.op) {
-                let map = maps
-                    .entry((sheet.to_owned(), axis))
-                    .or_insert_with(AxisMap::new);
+                let map = maps.entry((sheet, axis)).or_insert_with(AxisMap::new);
                 for run in runs.iter().rev() {
                     map.delete(*run);
                 }
             }
-            match &item.op {
-                Operation::AddRows {
-                    sheet,
-                    first,
-                    count,
-                } => maps
-                    .entry((sheet.clone(), Axis::Rows))
-                    .or_insert_with(AxisMap::new)
-                    .insert(u64::from(*first), u64::from(*count)),
-                Operation::AddColumns {
-                    sheet,
-                    first,
-                    count,
-                } => maps
-                    .entry((sheet.clone(), Axis::Columns))
-                    .or_insert_with(AxisMap::new)
-                    .insert(u64::from(*first), u64::from(*count)),
-                _ => {}
+            if let Some((sheet, axis, mut runs)) = inserted(&item.op) {
+                // The lines of one sheet and axis go in from the last to the first.
+                runs.sort_unstable_by(|a, b| b.cmp(a));
+                let map = maps.entry((sheet, axis)).or_insert_with(AxisMap::new);
+                for (first, count) in runs {
+                    map.insert(first, count);
+                }
             }
         }
         maps
@@ -798,7 +793,7 @@ fn subtract(left: &[Run], right: &[Run]) -> Vec<Run> {
 /// The plan that gives `workbook` the result that running `operations` in order does: deletions
 /// of the same sheet fuse into one, conversions to values of the same sheet fuse when no formula of
 /// one depends on the cells of the other, and hiding and showing of the same lines fuse. The
-/// operations that no rule names (a selection, a replacement of texts, an insertion, a paste, a change of
+/// operations that no rule names (an operation on the cells a `find` gives, a replacement of texts, an insertion, a paste, a change of
 /// names or sheets) keep their place and nothing fuses across them.
 #[must_use]
 pub fn optimize(workbook: &Workbook, operations: &[Operation]) -> Plan {

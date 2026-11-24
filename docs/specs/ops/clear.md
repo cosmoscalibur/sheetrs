@@ -1,6 +1,6 @@
 # Clear
 
-Operation observed through `sheetrs-testkit`, applied by `sheetrs-ops` (`Operation::Clear`).
+Operation observed through `sheetrs-testkit`, applied by `sheetrs-ops` (`Operation::Clear`, on the references of an expression, see [references](references.md)).
 
 ## Observations
 

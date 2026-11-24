@@ -1,0 +1,190 @@
+//! Acting on the references that an expression gives. The kind of each reference decides what an
+//! operation does with it, or that it does not take it: `docs/specs/ops/references.md` has the
+//! table.
+
+use sheetrs_calc::Session;
+use sheetrs_core::Workbook;
+
+use crate::lines::{self, Axis};
+use crate::reference::located;
+use crate::{Clipboard, Error, Reference, clear, columns, rows, sheets, values};
+
+/// Whether hiding or showing is done.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Visibility {
+    Hide,
+    Show,
+}
+
+impl Visibility {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Hide => "hide",
+            Self::Show => "show",
+        }
+    }
+}
+
+/// The sheet and the axis of some runs of lines.
+type Key = (String, Axis);
+
+/// What the references of a line or sheet operation name: the runs of lines of each sheet and
+/// axis, in the order each first appears, and the sheets.
+struct Named {
+    lines: Vec<(Key, Vec<(u32, u32)>)>,
+    sheets: Vec<String>,
+}
+
+/// Confirms that the sheet called `name`, compared exactly, is in `workbook`.
+fn exact(workbook: &Workbook, name: &str) -> Result<(), Error> {
+    workbook
+        .sheet(name)
+        .map(|_| ())
+        .ok_or_else(|| Error::NoSuchSheet(name.to_owned()))
+}
+
+/// Groups `references`, which have to be of the kinds `sheets` and `lines` allow, and whose sheets have
+/// to be in `workbook`. Nothing is done: an unsupported kind is refused before anything changes.
+fn name(
+    workbook: &Workbook,
+    references: &[Reference],
+    operation: &'static str,
+    take_sheets: bool,
+) -> Result<Named, Error> {
+    let mut named = Named {
+        lines: Vec::new(),
+        sheets: Vec::new(),
+    };
+    for reference in references {
+        let (key, run) = match reference {
+            Reference::Rows(found) => {
+                exact(workbook, &found.sheet)?;
+                (
+                    (found.sheet.clone(), Axis::Rows),
+                    (found.first, found.count),
+                )
+            }
+            Reference::Columns(found) => {
+                exact(workbook, &found.sheet)?;
+                (
+                    (found.sheet.clone(), Axis::Columns),
+                    (found.first, found.count),
+                )
+            }
+            Reference::Sheet(found) if take_sheets => {
+                // A sheet is found without regard to case, as the operations on sheets do.
+                let lowered = found.sheet.to_lowercase();
+                if !workbook
+                    .sheets()
+                    .any(|view| view.name().to_lowercase() == lowered)
+                {
+                    return Err(Error::NoSuchSheet(found.sheet.clone()));
+                }
+                named.sheets.push(found.sheet.clone());
+                continue;
+            }
+            other => {
+                return Err(Error::UnsupportedReference {
+                    operation,
+                    kind: other.kind(),
+                });
+            }
+        };
+        match named.lines.iter_mut().find(|(found, _)| *found == key) {
+            Some((_, runs)) => runs.push(run),
+            None => named.lines.push((key, vec![run])),
+        }
+    }
+    Ok(named)
+}
+
+/// Deletes what `references` name: the runs of rows and of columns of each sheet at once, as
+/// they are before the operation, and then the sheets.
+pub(crate) fn delete(
+    workbook: &mut Workbook,
+    clipboard: &Clipboard,
+    references: &[Reference],
+) -> Result<(), Error> {
+    let named = name(workbook, references, "delete", true)?;
+    for ((sheet, axis), runs) in &named.lines {
+        lines::delete_runs(workbook, sheet, *axis, runs)?;
+    }
+    for sheet in &named.sheets {
+        sheets::delete_sheet(workbook, clipboard, sheet)?;
+    }
+    Ok(())
+}
+
+/// Inserts the lines that the rows and columns references of `references` cover, each before its
+/// first line; those of one sheet and axis from the last to the first, so that each names the
+/// lines as they were before the operation.
+pub(crate) fn insert(workbook: &mut Workbook, references: &[Reference]) -> Result<(), Error> {
+    let mut named = name(workbook, references, "insert", false)?;
+    for ((sheet, axis), runs) in &mut named.lines {
+        runs.sort_unstable_by(|a, b| b.cmp(a));
+        for (first, count) in runs.iter() {
+            lines::insert_lines(workbook, sheet, *axis, *first, *count)?;
+        }
+    }
+    Ok(())
+}
+
+/// Hides or shows what `references` name: rows, columns and sheets. `session` finds the
+/// formulas that depend on which rows are hidden.
+pub(crate) fn visibility(
+    workbook: &mut Workbook,
+    references: &[Reference],
+    what: Visibility,
+    session: &mut Session,
+) -> Result<(), Error> {
+    let named = name(workbook, references, what.name(), true)?;
+    for ((sheet, axis), runs) in &named.lines {
+        match (axis, what) {
+            (Axis::Rows, Visibility::Hide) => rows::hide_rows_in(workbook, sheet, runs, session)?,
+            (Axis::Rows, Visibility::Show) => rows::show_rows_in(workbook, sheet, runs, session)?,
+            (Axis::Columns, Visibility::Hide) => columns::hide_columns(workbook, sheet, runs)?,
+            (Axis::Columns, Visibility::Show) => columns::show_columns(workbook, sheet, runs)?,
+        }
+    }
+    for sheet in &named.sheets {
+        match what {
+            Visibility::Hide => sheets::hide_sheet(workbook, sheet)?,
+            Visibility::Show => sheets::show_sheet(workbook, sheet)?,
+        }
+    }
+    Ok(())
+}
+
+/// Empties the cells that `references` cover, after checking all of them, so that one that
+/// fails leaves the workbook as it was.
+pub(crate) fn clear(workbook: &mut Workbook, references: &[Reference]) -> Result<(), Error> {
+    let prepared = references
+        .iter()
+        .map(|reference| clear::prepare(workbook, reference))
+        .collect::<Result<Vec<_>, _>>()?;
+    for one in prepared.into_iter().flatten() {
+        clear::run(workbook, one)?;
+    }
+    Ok(())
+}
+
+/// Replaces the formulas of the cells that `references` cover by the values they cache, all as
+/// they are before the operation and all checked before any changes. Gives whether any formula
+/// became a value, which flags the formulas that read it.
+pub(crate) fn to_values(
+    workbook: &mut Workbook,
+    references: &[Reference],
+    session: &mut Session,
+) -> Result<bool, Error> {
+    let mut prepared = Vec::new();
+    for reference in references {
+        if let Some((sheet, first, last)) = located(workbook, reference)? {
+            prepared.push(values::prepare(workbook, &sheet, first, last)?);
+        }
+    }
+    let mut converted = false;
+    for one in prepared {
+        converted |= values::run(workbook, one, session)?;
+    }
+    Ok(converted)
+}

@@ -1,7 +1,7 @@
 # Find and Replace
 
 Operation observed through `sheetrs-testkit`, applied by `sheetrs-ops` (`find_replace`,
-`Operation::FindReplace`); it returns how many cells changed.
+`Operation::FindReplace`, which looks in the cells that an expression of [references](references.md) gives); it returns how many cells changed.
 
 ## Observations
 
@@ -9,14 +9,14 @@ Operation observed through `sheetrs-testkit`, applied by `sheetrs-ops` (`find_re
 | --- | --- |
 | Searching formulas rewrites the text of the formulas that match and they stay formulas, calculated again, and a number is looked at as its text: `12` with `1` replaced by `9` is `92`. | `replacing_formulas_rewrites_text` in `sheetrs-ops` (oracle) |
 | Searching values looks at the result a formula shows, and a formula that matches becomes a constant. | `replacing_values_makes_constants` in `sheetrs-ops` (oracle) |
-| A whole-cell match replaces the whole text and a partial one every occurrence, with or without case; the count is the number of cells, and a cell that two selections cover changes once. | `replacing_whole_cell_or_every_occurrence` and `replacing_formulas_keeps_formulas` in `sheetrs-ops` |
+| A whole-cell match replaces the whole text and a partial one every occurrence, with or without case; the count is the number of cells, and a cell that two references cover changes once. | `replacing_whole_cell_or_every_occurrence` and `replacing_formulas_keeps_formulas` in `sheetrs-ops` |
 | The text that results is read as typed: a plain decimal number is a number, an empty result empties the cell, any other text is text. | `replacing_reads_result_typed` in `sheetrs-ops` and the oracle tests above |
 | A formula of ODS is searched without its `of:=` prefix, which stays. | `replacing_ods_formula_keeps_prefix` in `sheetrs-ops` |
 | A shared formula is written out as the text of each cell before it is searched or changed, and in the search for values it becomes a constant like any other; the others keep their text. | `replacing_shared_formula_splits_cells` and `replacing_values_unshares_formula` in `sheetrs-ops` |
 | Everything is checked before anything changes: a sheet that is not there, or a formula that is not calculated in the search for values, leaves the workbook as it was. | `failed_replacement_changes_nothing` in `sheetrs-ops` |
 | The cells of an array formula do not change. | `replacing_skips_array_formula_cells` in `sheetrs-ops` |
 | The formulas of the workbook are marked to calculate again when a cell changes. | `replacing_formulas_keeps_formulas` in `sheetrs-ops` |
-| A defined name as target or in the selection is the range it points at, as in [Clear](clear.md): the same resolution and the same errors (`Error::NoSuchName`, `Error::NotARange`). The oracle replaces in the range of a name of one area. | `replacing_name_changes_range` in `sheetrs-ops` (oracle and model) |
+| A defined name among the references to look in is the range it points at, as in [Clear](clear.md): the same resolution and the same errors (`Error::NoSuchName`, `Error::NotARange`). The oracle replaces in the range of a name of one area. | `replacing_name_changes_range` in `sheetrs-ops` (oracle and model) |
 
 ## Open defects
 

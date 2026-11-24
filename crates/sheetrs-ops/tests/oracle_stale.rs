@@ -65,61 +65,45 @@ fn sides(step: Step) -> (Op, Operation) {
         Change::DeleteRows(..)
         | Change::DeleteColumns(..)
         | Change::AddRows(..)
-        | Change::AddColumns(..) => line_sides(sheet, step.change),
+        | Change::AddColumns(..) => line_sides(&sheet, step.change),
         Change::Convert(_) | Change::Clear(_) => cell_sides(sheet, step.change),
         _ => sheet_sides(sheet, step.change),
     }
 }
 
 /// The steps that delete or insert lines.
-fn line_sides(sheet: String, change: Change) -> (Op, Operation) {
+fn line_sides(sheet: &str, change: Change) -> (Op, Operation) {
     let columns =
         |first: u32, count: u32| format!("{}:{}", letters(first), letters(first + count - 1));
     let rows = |first: u32, count: u32| format!("{}:{}", first + 1, first + count);
     match change {
         Change::DeleteRows(first, count) => (
             Op::DeleteRows {
-                sheet: sheet.clone(),
+                sheet: sheet.to_owned(),
                 rows: rows(first, count),
             },
-            Operation::DeleteRows {
-                sheet,
-                first,
-                count,
-            },
+            Operation::delete_rows(sheet, first, count),
         ),
         Change::DeleteColumns(first, count) => (
             Op::DeleteColumns {
-                sheet: sheet.clone(),
+                sheet: sheet.to_owned(),
                 columns: columns(first, count),
             },
-            Operation::DeleteColumns {
-                sheet,
-                first,
-                count,
-            },
+            Operation::delete_columns(sheet, first, count),
         ),
         Change::AddRows(first, count) => (
             Op::AddRows {
-                sheet: sheet.clone(),
+                sheet: sheet.to_owned(),
                 rows: rows(first, count),
             },
-            Operation::AddRows {
-                sheet,
-                first,
-                count,
-            },
+            Operation::add_rows(sheet, first, count),
         ),
         Change::AddColumns(first, count) => (
             Op::AddColumns {
-                sheet: sheet.clone(),
+                sheet: sheet.to_owned(),
                 columns: columns(first, count),
             },
-            Operation::AddColumns {
-                sheet,
-                first,
-                count,
-            },
+            Operation::add_columns(sheet, first, count),
         ),
         _ => unreachable!("only the changes of lines are given"),
     }
@@ -132,7 +116,7 @@ fn sheet_sides(sheet: String, change: Change) -> (Op, Operation) {
             Op::DeleteSheet {
                 sheet: sheet.clone(),
             },
-            Operation::DeleteSheet { sheet },
+            Operation::delete_sheet(&sheet),
         ),
         Change::RenameSheet(name) => (
             Op::RenameSheet {
@@ -178,7 +162,7 @@ fn cell_sides(sheet: String, change: Change) -> (Op, Operation) {
                     sheet: sheet.clone(),
                     range: range.to_owned(),
                 },
-                Operation::ToValues { sheet, first, last },
+                Operation::to_values(&sheet, first, last),
             )
         }
         Change::Clear(range) => {

@@ -1,0 +1,512 @@
+//! `select` and `find` give references, and the kind of a reference decides which operations take
+//! it: an operation acts on every reference an expression gives, in order.
+
+use sheetrs_calc::Clock;
+use sheetrs_core::{Cell, CellPos, Value, Workbook};
+use sheetrs_ops::{
+    CellsRef, Clipboard, ColumnsRef, Error, Matching, NameRef, Operation, Part, Reference, Refs,
+    RowsRef, Search, SheetRef, apply_in, execute_with, find, optimize, select,
+};
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+fn number(value: f64) -> Cell {
+    Cell {
+        value: Value::Number(value),
+        formula: None,
+        stale: false,
+    }
+}
+
+fn text(value: &str) -> Cell {
+    Cell {
+        value: Value::Text(value.into()),
+        formula: None,
+        stale: false,
+    }
+}
+
+/// `S1` is a grid of numbers with the text `x` at B2 and C3; `S2` is empty.
+fn workbook() -> Result<Workbook, Box<dyn std::error::Error>> {
+    let mut workbook = Workbook::new();
+    let mut first = workbook.sheet_builder("S1");
+    for row in 0..9 {
+        for col in 0..4 {
+            let cell = match (row, col) {
+                (1, 1) | (2, 2) => text("x"),
+                _ => number(f64::from(row * 4 + col)),
+            };
+            first.set(CellPos { row, col }, &cell)?;
+        }
+    }
+    first.finish();
+    workbook.sheet_builder("S2").finish();
+    Ok(workbook)
+}
+
+fn sheet(name: &str) -> Reference {
+    SheetRef {
+        sheet: name.to_owned(),
+    }
+    .into()
+}
+
+fn cells(name: &str, first: (u32, u32), last: (u32, u32)) -> Reference {
+    CellsRef {
+        sheet: name.to_owned(),
+        first: CellPos {
+            row: first.0,
+            col: first.1,
+        },
+        last: CellPos {
+            row: last.0,
+            col: last.1,
+        },
+    }
+    .into()
+}
+
+fn columns(name: &str, first: u32, count: u32) -> Reference {
+    ColumnsRef {
+        sheet: name.to_owned(),
+        first,
+        count,
+    }
+    .into()
+}
+
+fn rows(name: &str, first: u32, count: u32) -> Reference {
+    RowsRef {
+        sheet: name.to_owned(),
+        first,
+        count,
+    }
+    .into()
+}
+
+fn search() -> Search {
+    Search {
+        text: "x".to_owned(),
+        matching: Matching::Whole,
+        case_sensitive: false,
+        by_row: false,
+    }
+}
+
+fn value(book: &Workbook, row: u32, col: u32) -> Option<Value> {
+    Some(book.sheet("S1")?.get(CellPos { row, col })?.to_cell().value)
+}
+
+fn run(book: &mut Workbook, operation: &Operation) -> Result<(), Error> {
+    apply_in(book, operation, &Clipboard::new())
+}
+
+#[test]
+fn select_gives_the_part_of_a_reference() -> TestResult {
+    let book = workbook()?;
+    let block = cells("S1", (2, 1), (4, 3));
+    assert_eq!(select(&book, &block, Part::Sheet)?, sheet("S1"));
+    assert_eq!(select(&book, &block, Part::Columns)?, columns("S1", 1, 3));
+    assert_eq!(select(&book, &block, Part::Rows)?, rows("S1", 2, 3));
+    // Corners in either order cover the same lines.
+    let swapped = cells("S1", (4, 3), (2, 1));
+    assert_eq!(select(&book, &swapped, Part::Columns)?, columns("S1", 1, 3));
+    Ok(())
+}
+
+#[test]
+fn a_reference_spans_all_of_the_other_lines() -> TestResult {
+    let book = workbook()?;
+    assert_eq!(
+        select(&book, &columns("S1", 2, 1), Part::Rows)?,
+        rows("S1", 0, sheetrs_core::MAX_ROWS)
+    );
+    assert_eq!(
+        select(&book, &rows("S1", 2, 1), Part::Columns)?,
+        columns("S1", 0, sheetrs_core::MAX_COLS)
+    );
+    assert_eq!(
+        select(&book, &sheet("S1"), Part::Columns)?,
+        columns("S1", 0, sheetrs_core::MAX_COLS)
+    );
+    assert_eq!(
+        select(&book, &columns("S1", 2, 1), Part::Sheet)?,
+        sheet("S1")
+    );
+    Ok(())
+}
+
+#[test]
+fn a_defined_name_is_the_range_it_points_at() -> TestResult {
+    let mut book = workbook()?;
+    run(
+        &mut book,
+        &Operation::AddName {
+            target: NameRef {
+                name: "block".to_owned(),
+                sheet: None,
+            },
+            expression: "S1!$B$3:$C$5".to_owned(),
+        },
+    )?;
+    let name: Reference = NameRef {
+        name: "block".to_owned(),
+        sheet: None,
+    }
+    .into();
+    assert_eq!(select(&book, &name, Part::Columns)?, columns("S1", 1, 2));
+    assert_eq!(select(&book, &name, Part::Rows)?, rows("S1", 2, 3));
+    Ok(())
+}
+
+#[test]
+fn find_gives_references_to_cells() -> TestResult {
+    let book = workbook()?;
+    let found = find(&book, &[sheet("S1")], &search())?;
+    let found: Vec<Reference> = found.into_iter().map(Reference::from).collect();
+    assert_eq!(
+        found,
+        [cells("S1", (1, 1), (1, 1)), cells("S1", (2, 2), (2, 2))]
+    );
+    Ok(())
+}
+
+#[test]
+fn an_expression_gives_its_references_in_order() -> TestResult {
+    let book = workbook()?;
+    let expression = Refs::Many(vec![
+        columns("S1", 3, 1).into(),
+        Refs::select(Part::Rows, Refs::find(sheet("S1"), search())),
+        Refs::select(Part::Sheet, cells("S2", (0, 0), (1, 1))),
+    ]);
+    assert_eq!(
+        expression.resolve(&book)?,
+        [
+            columns("S1", 3, 1),
+            rows("S1", 1, 1),
+            rows("S1", 2, 1),
+            sheet("S2")
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn only_a_search_or_a_name_needs_the_workbook() {
+    let literal = Refs::select(Part::Columns, cells("S1", (0, 1), (0, 2)));
+    assert_eq!(literal.literal(), Some(vec![columns("S1", 1, 2)]));
+    assert!(!literal.finds());
+    let searched = Refs::select(Part::Rows, Refs::find(sheet("S1"), search()));
+    assert_eq!(searched.literal(), None);
+    assert!(searched.finds());
+    let named: Refs = NameRef {
+        name: "n".to_owned(),
+        sheet: None,
+    }
+    .into();
+    assert_eq!(named.literal(), None);
+    assert!(!named.finds());
+}
+
+#[test]
+fn delete_takes_the_lines_of_a_search() -> TestResult {
+    let mut book = workbook()?;
+    run(
+        &mut book,
+        &Operation::Delete {
+            target: Refs::select(Part::Columns, Refs::find(sheet("S1"), search())),
+        },
+    )?;
+    // The columns 1 and 2 are gone; what was in column 3 is in column 1.
+    assert_eq!(value(&book, 0, 1), Some(Value::Number(3.0)));
+    assert_eq!(value(&book, 0, 2), None);
+    Ok(())
+}
+
+#[test]
+fn several_references_of_a_sheet_delete_as_one() -> TestResult {
+    let mut book = workbook()?;
+    run(
+        &mut book,
+        &Operation::Delete {
+            target: Refs::Many(vec![rows("S1", 1, 1).into(), rows("S1", 3, 1).into()]),
+        },
+    )?;
+    // Rows 1 and 3 of the workbook as it was: row 2 is now row 1 and row 4 is row 2.
+    assert_eq!(value(&book, 1, 0), Some(Value::Number(8.0)));
+    assert_eq!(value(&book, 2, 0), Some(Value::Number(16.0)));
+    Ok(())
+}
+
+#[test]
+fn hide_and_show_take_rows_columns_and_sheets() -> TestResult {
+    let mut book = workbook()?;
+    for operation in [
+        Operation::Hide {
+            target: Refs::Many(vec![
+                rows("S1", 1, 2).into(),
+                columns("S1", 0, 1).into(),
+                sheet("S2").into(),
+            ]),
+        },
+        Operation::Show {
+            target: Refs::Many(vec![
+                rows("S1", 1, 2).into(),
+                columns("S1", 0, 1).into(),
+                sheet("S2").into(),
+            ]),
+        },
+    ] {
+        run(&mut book, &operation)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn insert_takes_the_lines_it_covers() -> TestResult {
+    let mut book = workbook()?;
+    run(
+        &mut book,
+        &Operation::Insert {
+            target: rows("S1", 1, 2).into(),
+        },
+    )?;
+    assert_eq!(value(&book, 1, 0), None);
+    assert_eq!(value(&book, 3, 0), Some(Value::Number(4.0)));
+    Ok(())
+}
+
+#[test]
+fn clear_and_to_values_act_on_every_reference() -> TestResult {
+    let mut book = workbook()?;
+    let before = book.fingerprint();
+    run(
+        &mut book,
+        &Operation::Clear {
+            target: Refs::Many(vec![
+                cells("S1", (0, 0), (0, 0)).into(),
+                Refs::find(sheet("S1"), search()),
+            ]),
+        },
+    )?;
+    assert_eq!(value(&book, 0, 0), Some(Value::Empty));
+    assert_eq!(value(&book, 1, 1), Some(Value::Empty));
+    assert_eq!(value(&book, 2, 2), Some(Value::Empty));
+    assert_eq!(value(&book, 3, 0), Some(Value::Number(12.0)));
+    assert_ne!(book.fingerprint(), before);
+    run(
+        &mut book,
+        &Operation::ToValues {
+            target: Refs::select(Part::Sheet, cells("S1", (0, 0), (0, 0))),
+        },
+    )?;
+    Ok(())
+}
+
+#[test]
+fn an_expression_that_gives_nothing_changes_nothing() -> TestResult {
+    let mut book = workbook()?;
+    let before = book.fingerprint();
+    for operation in [
+        Operation::Delete {
+            target: Refs::Many(Vec::new()),
+        },
+        Operation::Clear {
+            target: Refs::Many(Vec::new()),
+        },
+        Operation::ToValues {
+            target: Refs::find(
+                sheet("S2"),
+                Search {
+                    text: "nothing".to_owned(),
+                    ..search()
+                },
+            ),
+        },
+    ] {
+        run(&mut book, &operation)?;
+    }
+    assert_eq!(book.fingerprint(), before);
+    Ok(())
+}
+
+/// What each kind of reference does in each operation: the kinds that an operation does not take
+/// are `Error::UnsupportedReference`, whatever came before them in the expression.
+#[test]
+fn the_kind_of_a_reference_decides_what_an_operation_takes() -> TestResult {
+    let named: Reference = NameRef {
+        name: "n".to_owned(),
+        sheet: None,
+    }
+    .into();
+    let unsupported = |operation: &Operation,
+                       kind: &str|
+     -> Result<(), Box<dyn std::error::Error>> {
+        let mut book = workbook()?;
+        let before = book.fingerprint();
+        let result = run(&mut book, operation);
+        assert!(
+            matches!(&result, Err(Error::UnsupportedReference { kind: found, .. }) if *found == kind),
+            "{kind}: {result:?}"
+        );
+        assert_eq!(book.fingerprint(), before, "{kind}");
+        Ok(())
+    };
+    for (reference, kind) in [(cells("S1", (0, 0), (0, 0)), "cells"), (named, "name")] {
+        let target = || Refs::Many(vec![rows("S1", 1, 1).into(), reference.clone().into()]);
+        unsupported(&Operation::Delete { target: target() }, kind)?;
+        unsupported(&Operation::Insert { target: target() }, kind)?;
+        unsupported(&Operation::Hide { target: target() }, kind)?;
+        unsupported(&Operation::Show { target: target() }, kind)?;
+    }
+    // Rows and columns do not take a sheet to insert before.
+    unsupported(
+        &Operation::Insert {
+            target: sheet("S1").into(),
+        },
+        "sheet",
+    )?;
+    Ok(())
+}
+
+#[test]
+fn an_unknown_sheet_changes_nothing() -> TestResult {
+    let mut book = workbook()?;
+    let before = book.fingerprint();
+    for operation in [
+        Operation::Delete {
+            target: Refs::Many(vec![rows("S1", 1, 1).into(), rows("Other", 1, 1).into()]),
+        },
+        Operation::Hide {
+            target: Refs::Many(vec![rows("S1", 1, 1).into(), sheet("Other").into()]),
+        },
+        Operation::Clear {
+            target: Refs::Many(vec![
+                cells("S1", (0, 0), (0, 0)).into(),
+                sheet("Other").into(),
+            ]),
+        },
+        Operation::ToValues {
+            target: Refs::Many(vec![
+                cells("S1", (0, 0), (0, 0)).into(),
+                sheet("Other").into(),
+            ]),
+        },
+    ] {
+        let result = run(&mut book, &operation);
+        assert!(matches!(result, Err(Error::NoSuchSheet(_))), "{result:?}");
+        assert_eq!(book.fingerprint(), before);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_sheet_is_found_without_regard_to_case() -> TestResult {
+    let mut book = workbook()?;
+    run(&mut book, &Operation::delete_sheet("s2"))?;
+    assert!(book.sheet("S2").is_none());
+    Ok(())
+}
+
+#[test]
+fn clipboard_operations_take_one_reference() -> TestResult {
+    let mut book = workbook()?;
+    let before = book.fingerprint();
+    for found in [0, 2] {
+        let target = Refs::Many(
+            (0..found)
+                .map(|row| cells("S1", (row, 0), (row, 0)).into())
+                .collect(),
+        );
+        let result = run(&mut book, &Operation::Copy { target });
+        assert!(
+            matches!(result, Err(Error::NotOneReference { found: n, .. }) if n == found as usize),
+            "{result:?}"
+        );
+    }
+    assert_eq!(book.fingerprint(), before);
+    // A search that finds one cell gives the one reference.
+    run(
+        &mut book,
+        &Operation::Copy {
+            target: Refs::find(
+                cells("S1", (0, 0), (1, 1)),
+                Search {
+                    text: "x".to_owned(),
+                    ..search()
+                },
+            ),
+        },
+    )?;
+    Ok(())
+}
+
+#[test]
+fn an_error_in_a_plan_names_the_operation() -> TestResult {
+    let mut book = workbook()?;
+    let plan = [
+        Operation::delete_rows("S1", 0, 1),
+        Operation::Delete {
+            target: cells("S1", (0, 0), (0, 0)).into(),
+        },
+    ];
+    let result = execute_with(&mut book, &plan, Clock::Fixed(45_000.0), &Clipboard::new());
+    assert!(
+        matches!(&result, Err(Error::Operation(1, cause)) if matches!(**cause, Error::UnsupportedReference { .. })),
+        "{result:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_part_of_a_literal_fuses_with_the_lines_it_names() -> TestResult {
+    let book = workbook()?;
+    let operations = [
+        Operation::Delete {
+            target: Refs::select(Part::Columns, cells("S1", (0, 1), (0, 1))),
+        },
+        Operation::delete_columns("S1", 1, 1),
+    ];
+    let plan = optimize(&book, &operations);
+    assert_eq!(plan.operations(), [Operation::delete_columns("S1", 1, 2)]);
+    Ok(())
+}
+
+#[test]
+fn a_search_is_a_boundary_of_the_plan() -> TestResult {
+    let book = workbook()?;
+    let searched = Operation::Delete {
+        target: Refs::select(Part::Columns, Refs::find(sheet("S1"), search())),
+    };
+    let operations = [
+        Operation::delete_columns("S1", 3, 1),
+        searched,
+        Operation::delete_columns("S1", 3, 1),
+    ];
+    let plan = optimize(&book, &operations);
+    assert_eq!(plan.operations(), operations);
+    Ok(())
+}
+
+#[test]
+fn the_planned_run_leaves_what_the_run_in_order_leaves() -> TestResult {
+    let operations = [
+        Operation::delete_columns("S1", 0, 1),
+        Operation::Delete {
+            target: Refs::select(Part::Rows, Refs::find(sheet("S1"), search())),
+        },
+        Operation::Clear {
+            target: Refs::Many(vec![
+                rows("S1", 0, 1).into(),
+                Refs::select(Part::Columns, cells("S1", (0, 0), (0, 0))),
+            ]),
+        },
+        Operation::to_values("S1", CellPos { row: 0, col: 0 }, CellPos { row: 3, col: 3 }),
+    ];
+    let now = Clock::Fixed(45_000.0);
+    let (mut planned, mut in_order) = (workbook()?, workbook()?);
+    sheetrs_ops::execute_in(&mut planned, &operations, now, &Clipboard::new())?;
+    sheetrs_ops::execute_in_order_in(&mut in_order, &operations, now, &Clipboard::new())?;
+    assert_eq!(planned.fingerprint(), in_order.fingerprint());
+    Ok(())
+}

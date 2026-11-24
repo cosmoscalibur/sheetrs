@@ -1,4 +1,4 @@
-//! Looking for a text in the cells that a reference or a selection covers.
+//! Looking for a text in the cells that some references cover.
 
 use std::collections::HashSet;
 
@@ -32,9 +32,8 @@ pub struct Search {
 /// The cells of `workbook` whose text matches `search`, one reference each, in the order of the
 /// visit.
 ///
-/// The visit covers `scope` when there is one, each selection in the order it is given, and the
-/// cells that `target` covers otherwise. Inside a rectangle the visit goes column by column, each
-/// from the top, or row by row when [`Search::by_row`] is set. A cell that a later selection
+/// The visit covers the references of `within`, each in the order it is given. Inside a rectangle the visit goes column by column, each
+/// from the top, or row by row when [`Search::by_row`] is set. A cell that a later reference
 /// covers again appears only where it was first found. Only cells whose value is a text match; a
 /// formula matches by the text it caches, which is out of date when the formula is stale. An empty
 /// text matches no cell. A rectangle whose corners are swapped covers the same cells as the
@@ -47,11 +46,10 @@ pub struct Search {
 /// point at a range.
 pub fn find(
     workbook: &Workbook,
-    target: &Reference,
+    within: &[Reference],
     search: &Search,
-    scope: Option<&[Reference]>,
 ) -> Result<Vec<CellsRef>, Error> {
-    let regions = regions(workbook, target, scope)?;
+    let regions = regions(workbook, within)?;
     if search.text.is_empty() {
         return Ok(Vec::new());
     }

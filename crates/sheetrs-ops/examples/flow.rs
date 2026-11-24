@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use sheetrs_calc::{Clock, Options, recalculate};
 use sheetrs_core::Workbook;
-use sheetrs_ops::{Operation, Rules, apply, plan};
+use sheetrs_ops::{Operation, Reference, Rules, apply, plan};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut arguments = std::env::args().skip(1);
@@ -37,25 +37,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let started = Instant::now();
     let operations = plan(&workbook, &rules)?;
     println!("planned {:?}", started.elapsed());
-    let hidden: u32 = operations
-        .iter()
-        .map(|operation| match operation {
-            Operation::HideRows { runs, .. } => runs.iter().map(|(_, count)| *count).sum(),
-            _ => 0,
-        })
-        .sum();
+    let hidden = rows_hidden(&operations);
     println!("operations {}, rows hidden {hidden}", operations.len());
     for operation in &operations {
         match operation {
-            Operation::DeleteColumns {
-                sheet,
-                first,
-                count,
-            } => {
-                println!("delete columns of {sheet}: from {first}, {count}");
+            Operation::Delete { target } => {
+                for reference in target.literal().unwrap_or_default() {
+                    if let Reference::Columns(columns) = reference {
+                        println!(
+                            "delete columns of {}: from {}, {}",
+                            columns.sheet, columns.first, columns.count
+                        );
+                    }
+                }
             }
-            Operation::ToValues { sheet, first, last } => {
-                println!("to values in {sheet}: {first:?} to {last:?}");
+            Operation::ToValues { target } => {
+                for reference in target.literal().unwrap_or_default() {
+                    if let Reference::Cells(cells) = reference {
+                        println!(
+                            "to values in {}: {:?} to {:?}",
+                            cells.sheet, cells.first, cells.last
+                        );
+                    }
+                }
             }
             _ => {}
         }
@@ -73,62 +77,60 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// The plan as lines of JSON for the script that applies it with the oracle.
+/// The plan as lines of JSON for the script that applies it with the oracle: one line for each
+/// run of rows or columns that is deleted or hidden and each rectangle that is converted.
 fn plan_json(operations: &[Operation]) -> String {
-    let lines: Vec<String> = operations
-        .iter()
-        .map(|operation| match operation {
-            Operation::HideRows { sheet, runs } => {
-                let runs: Vec<String> = runs
-                    .iter()
-                    .map(|(first, count)| format!("[{first},{count}]"))
+    let mut lines: Vec<String> = Vec::new();
+    for operation in operations {
+        match operation {
+            Operation::Hide { target } => {
+                let runs: Vec<(String, String)> = target
+                    .literal()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|reference| match reference {
+                        Reference::Rows(rows) => {
+                            Some((rows.sheet, format!("[{},{}]", rows.first, rows.count)))
+                        }
+                        _ => None,
+                    })
                     .collect();
-                format!(
-                    "{{\"op\":\"hide_rows\",\"sheet\":\"{sheet}\",\"runs\":[{}]}}",
-                    runs.join(",")
-                )
+                if let Some((sheet, _)) = runs.first() {
+                    let runs: Vec<&str> = runs.iter().map(|(_, run)| run.as_str()).collect();
+                    lines.push(format!(
+                        "{{\"op\":\"hide_rows\",\"sheet\":\"{sheet}\",\"runs\":[{}]}}",
+                        runs.join(",")
+                    ));
+                }
             }
-            Operation::ToValues { sheet, first, last } => format!(
-                "{{\"op\":\"to_values\",\"sheet\":\"{sheet}\",\"first\":[{},{}],\"last\":[{},{}]}}",
-                first.row, first.col, last.row, last.col
-            ),
-            Operation::DeleteColumns { sheet, first, count } => format!(
-                "{{\"op\":\"delete_columns\",\"sheet\":\"{sheet}\",\"first\":{first},\"count\":{count}}}"
-            ),
-            Operation::DeleteRows { sheet, first, count } => format!(
-                "{{\"op\":\"delete_rows\",\"sheet\":\"{sheet}\",\"first\":{first},\"count\":{count}}}"
-            ),
-            Operation::Clear { .. }
-            | Operation::Copy { .. }
-            | Operation::Cut { .. }
-            | Operation::Paste { .. }
-            | Operation::PasteSpecial { .. }
-            | Operation::ToValuesRanges { .. }
-            | Operation::Selected { .. }
-            | Operation::FindReplace { .. }
-            | Operation::DeleteRowRuns { .. }
-            | Operation::DeleteColumnRuns { .. }
-            | Operation::AddRows { .. }
-            | Operation::AddColumns { .. }
-            | Operation::ShowRows { .. }
-            | Operation::HideColumns { .. }
-            | Operation::ShowColumns { .. }
-            | Operation::AddSheet { .. }
-            | Operation::DuplicateSheet { .. }
-            | Operation::MoveSheet { .. }
-            | Operation::DeleteSheet { .. }
-            | Operation::HideSheet { .. }
-            | Operation::ShowSheet { .. }
-            | Operation::Calculate { .. }
-            | Operation::CalculateAll { .. }
-            | Operation::AddName { .. }
-            | Operation::DeleteName { .. }
-            | Operation::RenameName { .. }
-            | Operation::RenameSheet { .. } => {
-                unreachable!("the plan of the flow has only deletions, hiding and values")
+            Operation::ToValues { target } => {
+                for reference in target.literal().unwrap_or_default() {
+                    if let Reference::Cells(cells) = reference {
+                        lines.push(format!(
+                            "{{\"op\":\"to_values\",\"sheet\":\"{}\",\"first\":[{},{}],\"last\":[{},{}]}}",
+                            cells.sheet, cells.first.row, cells.first.col, cells.last.row, cells.last.col
+                        ));
+                    }
+                }
             }
-        })
-        .collect();
+            Operation::Delete { target } => {
+                for reference in target.literal().unwrap_or_default() {
+                    match reference {
+                        Reference::Rows(rows) => lines.push(format!(
+                            "{{\"op\":\"delete_rows\",\"sheet\":\"{}\",\"first\":{},\"count\":{}}}",
+                            rows.sheet, rows.first, rows.count
+                        )),
+                        Reference::Columns(columns) => lines.push(format!(
+                            "{{\"op\":\"delete_columns\",\"sheet\":\"{}\",\"first\":{},\"count\":{}}}",
+                            columns.sheet, columns.first, columns.count
+                        )),
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
     lines.join("\n") + "\n"
 }
 
@@ -168,43 +170,13 @@ fn run_timed(
         apply(workbook, operation)?;
         let elapsed = started.elapsed();
         match operation {
-            Operation::DeleteRows { .. }
-            | Operation::DeleteColumns { .. }
-            | Operation::DeleteRowRuns { .. }
-            | Operation::DeleteColumnRuns { .. }
-            | Operation::AddRows { .. }
-            | Operation::AddColumns { .. } => {
+            Operation::Delete { .. } | Operation::Insert { .. } => {
                 deleting += elapsed;
                 calculated = false;
             }
-            Operation::ToValues { .. } | Operation::ToValuesRanges { .. } => {
-                converting += elapsed;
-            }
-            Operation::HideRows { .. } => hiding += elapsed,
-            Operation::Clear { .. }
-            | Operation::Copy { .. }
-            | Operation::Cut { .. }
-            | Operation::Paste { .. }
-            | Operation::PasteSpecial { .. }
-            | Operation::Selected { .. }
-            | Operation::FindReplace { .. }
-            | Operation::ShowRows { .. }
-            | Operation::HideColumns { .. }
-            | Operation::ShowColumns { .. }
-            | Operation::AddSheet { .. }
-            | Operation::DuplicateSheet { .. }
-            | Operation::MoveSheet { .. }
-            | Operation::DeleteSheet { .. }
-            | Operation::HideSheet { .. }
-            | Operation::ShowSheet { .. }
-            | Operation::Calculate { .. }
-            | Operation::CalculateAll { .. }
-            | Operation::AddName { .. }
-            | Operation::DeleteName { .. }
-            | Operation::RenameName { .. }
-            | Operation::RenameSheet { .. } => {
-                unreachable!("the flow has only deletions, hiding and values")
-            }
+            Operation::ToValues { .. } => converting += elapsed,
+            Operation::Hide { .. } => hiding += elapsed,
+            _ => unreachable!("the flow has only deletions, hiding and values"),
         }
     }
     let started = Instant::now();
@@ -217,4 +189,23 @@ fn run_timed(
     println!("replacing by values {converting:?}");
     println!("hiding rows {hiding:?}");
     Ok(())
+}
+
+/// How many rows the operations hide.
+fn rows_hidden(operations: &[Operation]) -> u32 {
+    operations
+        .iter()
+        .map(|operation| match operation {
+            Operation::Hide { target } => target
+                .literal()
+                .unwrap_or_default()
+                .iter()
+                .map(|reference| match reference {
+                    Reference::Rows(rows) => rows.count,
+                    _ => 0,
+                })
+                .sum(),
+            _ => 0,
+        })
+        .sum()
 }

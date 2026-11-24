@@ -1,4 +1,4 @@
-//! Replacing a text in the cells that a reference or a selection covers.
+//! Replacing a text in the cells that some references cover.
 
 use std::collections::HashSet;
 
@@ -32,8 +32,8 @@ struct SheetEdits {
     edits: Vec<(CellPos, Edit)>,
 }
 
-/// Replaces `search.text` by `replacement` in the cells covered by `scope`, or by `target` when
-/// there is no scope, and returns how many cells changed.
+/// Replaces `search.text` by `replacement` in the cells covered by `within`, and returns how many
+/// cells changed.
 ///
 /// A cell that matches is replaced whole when [`Search::matching`] is [`Matching::Whole`] and in
 /// every occurrence otherwise. The text that results is read as it would be typed: a plain
@@ -51,13 +51,12 @@ struct SheetEdits {
 /// result.
 pub fn find_replace(
     workbook: &mut Workbook,
-    target: &Reference,
+    within: &[Reference],
     search: &Search,
     replacement: &str,
-    scope: Option<&[Reference]>,
     mode: SearchIn,
 ) -> Result<usize, Error> {
-    let regions = regions(workbook, target, scope)?;
+    let regions = regions(workbook, within)?;
     if search.text.is_empty() {
         return Ok(0);
     }

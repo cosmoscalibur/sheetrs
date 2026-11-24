@@ -1,9 +1,15 @@
-//! What an operation points at: a sheet, columns, rows, cells or a defined name.
+//! What an operation points at: a sheet, columns, rows, cells or a defined name, and the
+//! expressions that give references.
+//!
+//! Every reference has a kind, and the kind decides which operations take it (see the table in
+//! `docs/specs/ops/references.md`). `select` and `find` are not kinds of their own: they are
+//! methods that return references. `find` returns references to cells; `select` takes a
+//! reference and returns a part of it, the reference to its sheet, to its columns or to its rows.
 
 use sheetrs_core::{CellPos, MAX_COLS, MAX_ROWS, Workbook};
 
-use crate::Error;
 use crate::names::rectangle_of;
+use crate::{Error, Search, find};
 
 /// A whole sheet.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,6 +93,229 @@ reference_from!(
     NameRef => Name,
 );
 
+impl Reference {
+    /// The name of the kind of reference, as an error gives it.
+    #[must_use]
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Sheet(_) => "sheet",
+            Self::Columns(_) => "columns",
+            Self::Rows(_) => "rows",
+            Self::Cells(_) => "cells",
+            Self::Name(_) => "name",
+        }
+    }
+}
+
+/// The part of a reference that [`select`] returns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    /// The reference to the sheet.
+    Sheet,
+    /// The reference to the columns that the reference spans.
+    Columns,
+    /// The reference to the rows that the reference spans.
+    Rows,
+}
+
+/// The part `part` of `of`: its sheet, the columns it spans or the rows it spans. A reference
+/// spans every row of its columns and every column of its rows, and a sheet spans all of both. A
+/// defined name is the range that it points at.
+///
+/// # Errors
+///
+/// For a defined name, [`Error::NoSuchName`] when it is not defined and [`Error::NotARange`] when
+/// it does not point at a range.
+pub fn select(workbook: &Workbook, of: &Reference, part: Part) -> Result<Reference, Error> {
+    match of {
+        Reference::Name(name) => {
+            let (sheet, first, last) = rectangle_of(workbook, name)?;
+            Ok(part_of(
+                &Reference::Cells(CellsRef { sheet, first, last }),
+                part,
+            ))
+        }
+        other => Ok(part_of(other, part)),
+    }
+}
+
+/// The part `part` of a reference that is not a defined name.
+fn part_of(of: &Reference, part: Part) -> Reference {
+    let sheet = match of {
+        Reference::Sheet(found) => &found.sheet,
+        Reference::Columns(found) => &found.sheet,
+        Reference::Rows(found) => &found.sheet,
+        Reference::Cells(found) => &found.sheet,
+        Reference::Name(_) => unreachable!("a defined name has no sheet without the workbook"),
+    }
+    .clone();
+    match part {
+        Part::Sheet => SheetRef { sheet }.into(),
+        Part::Columns => match of {
+            Reference::Columns(found) => found.clone().into(),
+            Reference::Cells(found) => ColumnsRef {
+                sheet,
+                first: found.first.col.min(found.last.col),
+                count: found.first.col.abs_diff(found.last.col) + 1,
+            }
+            .into(),
+            _ => ColumnsRef {
+                sheet,
+                first: 0,
+                count: MAX_COLS,
+            }
+            .into(),
+        },
+        Part::Rows => match of {
+            Reference::Rows(found) => found.clone().into(),
+            Reference::Cells(found) => RowsRef {
+                sheet,
+                first: found.first.row.min(found.last.row),
+                count: found.first.row.abs_diff(found.last.row) + 1,
+            }
+            .into(),
+            _ => RowsRef {
+                sheet,
+                first: 0,
+                count: MAX_ROWS,
+            }
+            .into(),
+        },
+    }
+}
+
+/// An expression that gives references, which an operation acts on, in the order they come.
+///
+/// A literal reference and an extension (`Many`) need nothing but themselves; [`Refs::Select`]
+/// of those too. [`Refs::Find`] reads the calculated cells of the workbook when the operation
+/// runs, so what it gives is what the workbook holds at that place of a plan.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Refs {
+    /// One reference.
+    One(Reference),
+    /// The references of each expression, one after the other: an extension.
+    Many(Vec<Refs>),
+    /// A part of every reference that `of` gives.
+    Select {
+        /// What is taken of each reference.
+        part: Part,
+        /// The references it is taken of.
+        of: Box<Refs>,
+    },
+    /// The cells that hold the text `search` looks for, in the cells that `within` covers.
+    Find {
+        /// Where to look, in the order the references come.
+        within: Box<Refs>,
+        /// The text and how to match it.
+        search: Search,
+    },
+}
+
+impl<T: Into<Reference>> From<T> for Refs {
+    fn from(reference: T) -> Self {
+        Self::One(reference.into())
+    }
+}
+
+impl Refs {
+    /// The expression that gives `references`: the reference itself when there is one, and an
+    /// extension otherwise.
+    #[must_use]
+    pub fn of(mut references: Vec<Reference>) -> Self {
+        if references.len() == 1 {
+            Self::One(references.remove(0))
+        } else {
+            Self::Many(references.into_iter().map(Self::One).collect())
+        }
+    }
+
+    /// A part of every reference of `of`.
+    #[must_use]
+    pub fn select(part: Part, of: impl Into<Refs>) -> Self {
+        Self::Select {
+            part,
+            of: Box::new(of.into()),
+        }
+    }
+
+    /// The cells that hold `search` in the cells that `within` covers.
+    #[must_use]
+    pub fn find(within: impl Into<Refs>, search: Search) -> Self {
+        Self::Find {
+            within: Box::new(within.into()),
+            search,
+        }
+    }
+
+    /// Whether a [`Refs::Find`] is part of the expression, which reads the calculated cells.
+    #[must_use]
+    pub fn finds(&self) -> bool {
+        match self {
+            Self::One(_) => false,
+            Self::Many(all) => all.iter().any(Self::finds),
+            Self::Select { of, .. } => of.finds(),
+            Self::Find { .. } => true,
+        }
+    }
+
+    /// The references that the expression gives when it needs nothing of the workbook: those
+    /// of literals, extensions and parts of them. `None` when it reads the workbook, as a
+    /// [`Refs::Find`] or a defined name does.
+    #[must_use]
+    pub fn literal(&self) -> Option<Vec<Reference>> {
+        match self {
+            Self::One(Reference::Name(_)) | Self::Find { .. } => None,
+            Self::One(reference) => Some(vec![reference.clone()]),
+            Self::Many(all) => {
+                let mut references = Vec::new();
+                for each in all {
+                    references.extend(each.literal()?);
+                }
+                Some(references)
+            }
+            Self::Select { part, of } => of
+                .literal()?
+                .iter()
+                .map(|reference| Some(part_of(reference, *part)))
+                .collect(),
+        }
+    }
+
+    /// The references that the expression gives in `workbook`, in order.
+    ///
+    /// # Errors
+    ///
+    /// For a defined name, [`Error::NoSuchName`] when it is not defined and [`Error::NotARange`]
+    /// when it does not point at a range, and [`Error::NoSuchSheet`] when a search looks in a
+    /// sheet that is not there. The sheets of the references that come back are checked by the
+    /// operation that acts on them.
+    pub fn resolve(&self, workbook: &Workbook) -> Result<Vec<Reference>, Error> {
+        let references = match self {
+            Self::One(reference) => vec![reference.clone()],
+            Self::Many(all) => {
+                let mut references = Vec::new();
+                for each in all {
+                    references.extend(each.resolve(workbook)?);
+                }
+                references
+            }
+            Self::Select { part, of } => of
+                .resolve(workbook)?
+                .iter()
+                .map(|reference| select(workbook, reference, *part))
+                .collect::<Result<_, _>>()?,
+            Self::Find { within, search } => {
+                let within = within.resolve(workbook)?;
+                find(workbook, &within, search)?
+                    .into_iter()
+                    .map(Reference::from)
+                    .collect()
+            }
+        };
+        Ok(references)
+    }
+}
+
 /// The sheet and the corners, in order, of the rectangle that `reference` covers; `None` when it
 /// covers no cell.
 pub(crate) fn rectangle(
@@ -141,7 +370,10 @@ pub(crate) fn rectangle(
         )),
         Reference::Columns(_) | Reference::Rows(_) => Ok(None),
         Reference::Cells(cells) => Ok(corners(&cells.sheet, cells.first, cells.last)),
-        Reference::Name(_) => Err(Error::UnsupportedReference),
+        Reference::Name(_) => Err(Error::UnsupportedReference {
+            operation: "a clipboard operation",
+            kind: "name",
+        }),
     }
 }
 
@@ -156,36 +388,14 @@ pub(crate) fn located(
     }
 }
 
-/// Confirms that the sheet a reference names is in `workbook`; a defined name has no sheet to
-/// confirm.
-pub(crate) fn check_sheet(workbook: &Workbook, reference: &Reference) -> Result<(), Error> {
-    let sheet = match reference {
-        Reference::Sheet(reference) => &reference.sheet,
-        Reference::Columns(reference) => &reference.sheet,
-        Reference::Rows(reference) => &reference.sheet,
-        Reference::Cells(reference) => &reference.sheet,
-        Reference::Name(_) => return Ok(()),
-    };
-    workbook
-        .sheet(sheet)
-        .map(|_| ())
-        .ok_or_else(|| Error::NoSuchSheet(sheet.clone()))
-}
-
-/// The rectangles that `scope` covers, in the order it is given, or the one that `target` covers
-/// when there is no scope; a reference that covers no cell has none. Every sheet they name has to
-/// be in `workbook`.
+/// The rectangles that `within` covers, in the order it is given; a reference that covers no
+/// cell has none. Every sheet they name has to be in `workbook`.
 pub(crate) fn regions(
     workbook: &Workbook,
-    target: &Reference,
-    scope: Option<&[Reference]>,
+    within: &[Reference],
 ) -> Result<Vec<(String, CellPos, CellPos)>, Error> {
-    let references = match scope {
-        Some(selection) => selection,
-        None => std::slice::from_ref(target),
-    };
     let mut found = Vec::new();
-    for reference in references {
+    for reference in within {
         if let Some((sheet, first, last)) = located(workbook, reference)? {
             if workbook.sheet(&sheet).is_none() {
                 return Err(Error::NoSuchSheet(sheet));

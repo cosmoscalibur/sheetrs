@@ -178,45 +178,19 @@ fn model_step(workbook: &mut Workbook, step: Step) -> TestResult {
         Step::FilterLower => workbook.replace_row_attrs(0, 3, 4, &filtered())?,
         Step::Hide(rows) => {
             let (first, count) = run_of(rows)?;
-            apply(
-                workbook,
-                &Operation::HideRows {
-                    sheet,
-                    runs: vec![(first, count)],
-                },
-            )?;
+            apply(workbook, &Operation::hide_rows(&sheet, &[(first, count)]))?;
         }
         Step::Show(rows) => {
             let (first, count) = run_of(rows)?;
-            apply(
-                workbook,
-                &Operation::ShowRows {
-                    sheet,
-                    runs: vec![(first, count)],
-                },
-            )?;
+            apply(workbook, &Operation::show_rows(&sheet, &[(first, count)]))?;
         }
         Step::Add(rows) => {
             let (first, count) = run_of(rows)?;
-            apply(
-                workbook,
-                &Operation::AddRows {
-                    sheet,
-                    first,
-                    count,
-                },
-            )?;
+            apply(workbook, &Operation::add_rows(&sheet, first, count))?;
         }
         Step::Delete(rows) => {
             let (first, count) = run_of(rows)?;
-            apply(
-                workbook,
-                &Operation::DeleteRows {
-                    sheet,
-                    first,
-                    count,
-                },
-            )?;
+            apply(workbook, &Operation::delete_rows(&sheet, first, count))?;
         }
     }
     Ok(())

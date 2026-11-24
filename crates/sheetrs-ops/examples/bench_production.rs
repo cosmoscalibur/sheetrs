@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use sheetrs_calc::{Clock, Dependencies, Options, recalculate};
 use sheetrs_core::Workbook;
 use sheetrs_ops::{
-    Clipboard, Operation, PlanError, Rules, apply, execute_in, execute_in_order_in, plan,
+    Clipboard, Operation, PlanError, Reference, Rules, apply, execute_in, execute_in_order_in, plan,
 };
 
 /// Reads a field of kibibytes of `/proc/self/status`.
@@ -122,13 +122,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     end_phase("write", started, &mut total, &mut peak);
 
     println!("total\t{total}\t{peak}\t{}", status_kib("VmRSS"));
-    let hidden: u32 = operations
-        .iter()
-        .map(|operation| match operation {
-            Operation::HideRows { runs, .. } => runs.iter().map(|(_, count)| *count).sum(),
-            _ => 0,
-        })
-        .sum();
+    let hidden = rows_hidden(&operations);
     println!(
         "stats\tsheets={}\toperations={}\trows_hidden={hidden}\t{stats:?}",
         workbook.sheets().count(),
@@ -166,11 +160,7 @@ fn detail(
     // here builds the graph of the formulas again, which the run keeps from one to the next.
     let mut calculated = false;
     for (index, operation) in operations.iter().enumerate() {
-        if matches!(
-            operation,
-            Operation::ToValues { .. } | Operation::ToValuesRanges { .. }
-        ) && !calculated
-        {
+        if matches!(operation, Operation::ToValues { .. }) && !calculated {
             let started = Instant::now();
             let report = recalculate(workbook, options)?;
             println!(
@@ -187,10 +177,7 @@ fn detail(
         let started = Instant::now();
         apply(workbook, operation)?;
         let elapsed = started.elapsed();
-        if !matches!(
-            operation,
-            Operation::ToValues { .. } | Operation::ToValuesRanges { .. }
-        ) || workbook.fingerprint() != fingerprint
+        if !matches!(operation, Operation::ToValues { .. }) || workbook.fingerprint() != fingerprint
         {
             calculated = false;
         }
@@ -200,8 +187,8 @@ fn detail(
             elapsed.as_millis()
         );
         match operation {
-            Operation::ToValues { .. } | Operation::ToValuesRanges { .. } => converting += elapsed,
-            Operation::HideRows { .. } => hiding += elapsed,
+            Operation::ToValues { .. } => converting += elapsed,
+            Operation::Hide { .. } => hiding += elapsed,
             _ => deleting += elapsed,
         }
     }
@@ -226,64 +213,100 @@ fn detail(
 }
 
 fn label(operation: &Operation) -> String {
-    match operation {
-        Operation::HideRows { sheet, .. } => format!("hide_rows {sheet}"),
-        Operation::ToValues { sheet, .. } | Operation::ToValuesRanges { sheet, .. } => {
-            format!("to_values {sheet}")
-        }
-        Operation::DeleteColumns { sheet, count, .. } => format!("delete_columns {sheet} x{count}"),
-        Operation::DeleteRows { sheet, count, .. } => format!("delete_rows {sheet} x{count}"),
-        other => format!("{other:?}").chars().take(30).collect(),
-    }
-}
-
-/// The plan as lines of JSON for the script that applies it through UNO.
-fn plan_json(operations: &[Operation]) -> String {
-    let lines: Vec<String> = operations
+    let (verb, target) = match operation {
+        Operation::Hide { target } => ("hide", target),
+        Operation::Show { target } => ("show", target),
+        Operation::ToValues { target } => ("to_values", target),
+        Operation::Delete { target } => ("delete", target),
+        other => return format!("{other:?}").chars().take(30).collect(),
+    };
+    let places: Vec<String> = target
+        .literal()
+        .unwrap_or_default()
         .iter()
-        .filter_map(|operation| match operation {
-            Operation::HideRows { sheet, runs } => {
-                let runs: Vec<String> = runs
-                    .iter()
-                    .map(|(first, count)| format!("[{first},{count}]"))
-                    .collect();
-                Some(format!(
-                    "{{\"op\":\"hide_rows\",\"sheet\":\"{sheet}\",\"runs\":[{}]}}",
-                    runs.join(",")
-                ))
-            }
-            Operation::ToValues { sheet, first, last } => Some(format!(
-                "{{\"op\":\"to_values\",\"sheet\":\"{sheet}\",\"first\":[{},{}],\"last\":[{},{}]}}",
-                first.row, first.col, last.row, last.col
-            )),
-            Operation::ToValuesRanges { sheet, ranges } => {
-                let ranges: Vec<String> = ranges
-                    .iter()
-                    .map(|(first, last)| {
-                        format!("[{},{},{},{}]", first.row, first.col, last.row, last.col)
-                    })
-                    .collect();
-                Some(format!(
-                    "{{\"op\":\"to_values_ranges\",\"sheet\":\"{sheet}\",\"ranges\":[{}]}}",
-                    ranges.join(",")
-                ))
-            }
-            Operation::DeleteColumns {
-                sheet,
-                first,
-                count,
-            } => Some(format!(
-                "{{\"op\":\"delete_columns\",\"sheet\":\"{sheet}\",\"first\":{first},\"count\":{count}}}"
-            )),
-            Operation::DeleteRows {
-                sheet,
-                first,
-                count,
-            } => Some(format!(
-                "{{\"op\":\"delete_rows\",\"sheet\":\"{sheet}\",\"first\":{first},\"count\":{count}}}"
-            )),
-            _ => None,
+        .map(|reference| match reference {
+            Reference::Sheet(found) => found.sheet.clone(),
+            Reference::Columns(found) => format!("{} x{} columns", found.sheet, found.count),
+            Reference::Rows(found) => format!("{} x{} rows", found.sheet, found.count),
+            Reference::Cells(found) => found.sheet.clone(),
+            Reference::Name(found) => found.name.clone(),
         })
         .collect();
+    format!("{verb} {}", places.join(", "))
+}
+
+/// The plan as lines of JSON for the script that applies it through UNO: one line for each
+/// run of rows or columns that is deleted or hidden and each rectangle that is converted.
+fn plan_json(operations: &[Operation]) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    for operation in operations {
+        match operation {
+            Operation::Hide { target } => {
+                let runs: Vec<(String, String)> = target
+                    .literal()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|reference| match reference {
+                        Reference::Rows(rows) => {
+                            Some((rows.sheet, format!("[{},{}]", rows.first, rows.count)))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                if let Some((sheet, _)) = runs.first() {
+                    let runs: Vec<&str> = runs.iter().map(|(_, run)| run.as_str()).collect();
+                    lines.push(format!(
+                        "{{\"op\":\"hide_rows\",\"sheet\":\"{sheet}\",\"runs\":[{}]}}",
+                        runs.join(",")
+                    ));
+                }
+            }
+            Operation::ToValues { target } => {
+                for reference in target.literal().unwrap_or_default() {
+                    if let Reference::Cells(cells) = reference {
+                        lines.push(format!(
+                            "{{\"op\":\"to_values\",\"sheet\":\"{}\",\"first\":[{},{}],\"last\":[{},{}]}}",
+                            cells.sheet, cells.first.row, cells.first.col, cells.last.row, cells.last.col
+                        ));
+                    }
+                }
+            }
+            Operation::Delete { target } => {
+                for reference in target.literal().unwrap_or_default() {
+                    match reference {
+                        Reference::Rows(rows) => lines.push(format!(
+                            "{{\"op\":\"delete_rows\",\"sheet\":\"{}\",\"first\":{},\"count\":{}}}",
+                            rows.sheet, rows.first, rows.count
+                        )),
+                        Reference::Columns(columns) => lines.push(format!(
+                            "{{\"op\":\"delete_columns\",\"sheet\":\"{}\",\"first\":{},\"count\":{}}}",
+                            columns.sheet, columns.first, columns.count
+                        )),
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
     lines.join("\n") + "\n"
+}
+
+/// How many rows the operations hide.
+fn rows_hidden(operations: &[Operation]) -> u32 {
+    operations
+        .iter()
+        .map(|operation| match operation {
+            Operation::Hide { target } => target
+                .literal()
+                .unwrap_or_default()
+                .iter()
+                .map(|reference| match reference {
+                    Reference::Rows(rows) => rows.count,
+                    _ => 0,
+                })
+                .sum(),
+            _ => 0,
+        })
+        .sum()
 }

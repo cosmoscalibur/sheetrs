@@ -4,8 +4,8 @@
 cells from the insertion point move down or right, and every formula and name of the workbook
 that reads cells of that sheet is written again. It shares its machinery with
 [Delete rows and columns](delete.md). Observed through `sheetrs-testkit`
-with LibreOffice 26.8 (`Operation::AddRows`, `Operation::AddColumns`, which insert `count` lines
-before `first`, from zero).
+with LibreOffice 26.8 (`Operation::Insert` of a reference to rows or to columns, which inserts as many lines as it covers
+before its first, from zero).
 
 ## Observations
 

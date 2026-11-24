@@ -350,15 +350,7 @@ fn deleting_rows_moves_rewrites() -> TestResult {
         }],
         reads: vec![read("S1", "A1:C3"), read("S2", "A1:A2")],
     };
-    let found = differences(
-        case,
-        &[Operation::DeleteRows {
-            sheet: "S1".to_owned(),
-            first: 1,
-            count: 2,
-        }],
-        &[],
-    )?;
+    let found = differences(case, &[Operation::delete_rows("S1", 1, 2)], &[])?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
 }
@@ -390,15 +382,7 @@ fn deleting_columns_moves_rewrites() -> TestResult {
         }],
         reads: vec![read("S1", "A1:C3"), read("S2", "B1")],
     };
-    let found = differences(
-        case,
-        &[Operation::DeleteColumns {
-            sheet: "S1".to_owned(),
-            first: 1,
-            count: 2,
-        }],
-        &[],
-    )?;
+    let found = differences(case, &[Operation::delete_columns("S1", 1, 2)], &[])?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
 }
@@ -437,11 +421,7 @@ fn deleted_columns_leave_ref_results() -> TestResult {
     let (found, _, _) = compare(
         case,
         |_| {},
-        &[Operation::DeleteColumns {
-            sheet: "S1".to_owned(),
-            first: 1,
-            count: 1,
-        }],
+        &[Operation::delete_columns("S1", 1, 1)],
         recalculated,
         &[
             ("S1", "A2", 3.0),
@@ -480,11 +460,7 @@ fn turning_formulas_into_values() -> TestResult {
     };
     let found = differences(
         case,
-        &[Operation::ToValues {
-            sheet: "S1".to_owned(),
-            first: at("B1")?,
-            last: at("B2")?,
-        }],
+        &[Operation::to_values("S1", at("B1")?, at("B2")?)],
         &[("S1", "B1", 3.0), ("S1", "B2", 6.0), ("S1", "C1", 4.0)],
     )?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
@@ -536,19 +512,9 @@ fn hidden_rows_stay_hidden_follow_rows() -> TestResult {
     };
     let mut workbook = workbook_of(&case, &[])?;
     for operation in [
-        Operation::HideRows {
-            sheet: "S1".to_owned(),
-            runs: vec![(1, 2)],
-        },
-        Operation::DeleteRows {
-            sheet: "S1".to_owned(),
-            first: 0,
-            count: 1,
-        },
-        Operation::HideRows {
-            sheet: "S1".to_owned(),
-            runs: vec![(4, 1)],
-        },
+        Operation::hide_rows("S1", &[(1, 2)]),
+        Operation::delete_rows("S1", 0, 1),
+        Operation::hide_rows("S1", &[(4, 1)]),
     ] {
         apply(&mut workbook, &operation)?;
     }
@@ -804,11 +770,7 @@ fn adding_rows_rewrites_formulas_names() -> TestResult {
         ]);
         let found = insertion_differences(
             case,
-            &Operation::AddRows {
-                sheet: "S1".to_owned(),
-                first,
-                count,
-            },
+            &Operation::add_rows("S1", first, count),
             ROWS_VALUES,
             ("NN", "S1!$A$2:$A$4"),
         )?;
@@ -883,11 +845,7 @@ fn adding_columns_rewrites_formulas_names() -> TestResult {
     for (span, first, count) in [("C", 2, 1), ("C:D", 2, 2), ("A", 0, 1), ("F", 5, 1)] {
         let found = insertion_differences(
             case(span),
-            &Operation::AddColumns {
-                sheet: "S1".to_owned(),
-                first,
-                count,
-            },
+            &Operation::add_columns("S1", first, count),
             &values,
             ("NN", "S1!$A$1:$C$1"),
         )?;
@@ -923,15 +881,8 @@ fn new_row_takes_displaced_visibility() -> TestResult {
         };
         let mut workbook = workbook_of(&case, &[])?;
         for operation in [
-            Operation::HideRows {
-                sheet: "S1".to_owned(),
-                runs: vec![(1, 2)],
-            },
-            Operation::AddRows {
-                sheet: "S1".to_owned(),
-                first,
-                count: 1,
-            },
+            Operation::hide_rows("S1", &[(1, 2)]),
+            Operation::add_rows("S1", first, 1),
         ] {
             apply(&mut workbook, &operation)?;
         }
@@ -990,11 +941,7 @@ fn sheet_range_grows_inner_rows() -> TestResult {
                         .expect("the sheet is there");
                 }
             },
-            &[Operation::AddRows {
-                sheet: target.to_owned(),
-                first,
-                count: 1,
-            }],
+            &[Operation::add_rows(target, first, 1)],
             calculate,
             &[("S4", "A1", 45.0), ("S4", "A2", 18.0)],
         )?;
@@ -1084,7 +1031,7 @@ fn replace_case(values: bool) -> Case {
 
 fn replace_in_model(search: &str, replacement: &str, mode: sheetrs_ops::SearchIn) -> Operation {
     Operation::FindReplace {
-        target: sheetrs_ops::CellsRef {
+        within: sheetrs_ops::CellsRef {
             sheet: "S1".to_owned(),
             first: CellPos { row: 0, col: 0 },
             last: CellPos { row: 3, col: 1 },
@@ -1097,7 +1044,6 @@ fn replace_in_model(search: &str, replacement: &str, mode: sheetrs_ops::SearchIn
             by_row: false,
         },
         replacement: replacement.to_owned(),
-        scope: None,
         mode,
     }
 }
@@ -1177,14 +1123,8 @@ fn showing_rows_undoes_hiding_them() -> TestResult {
     };
     let mut workbook = workbook_of(&case, &[])?;
     for operation in [
-        Operation::HideRows {
-            sheet: "S1".to_owned(),
-            runs: vec![(1, 3)],
-        },
-        Operation::ShowRows {
-            sheet: "S1".to_owned(),
-            runs: vec![(2, 1), (4, 1)],
-        },
+        Operation::hide_rows("S1", &[(1, 3)]),
+        Operation::show_rows("S1", &[(2, 1), (4, 1)]),
     ] {
         apply(&mut workbook, &operation)?;
     }
@@ -1210,25 +1150,11 @@ fn hiding_sheet_keeps_last_shown() -> TestResult {
     for (ops, model) in [
         (
             vec![hide("S1"), hide("S2")],
-            vec![
-                Operation::HideSheet {
-                    sheet: "S1".to_owned(),
-                },
-                Operation::HideSheet {
-                    sheet: "S2".to_owned(),
-                },
-            ],
+            vec![Operation::hide_sheet("S1"), Operation::hide_sheet("S2")],
         ),
         (
             vec![hide("S1"), show("S1")],
-            vec![
-                Operation::HideSheet {
-                    sheet: "S1".to_owned(),
-                },
-                Operation::ShowSheet {
-                    sheet: "S1".to_owned(),
-                },
-            ],
+            vec![Operation::hide_sheet("S1"), Operation::show_sheet("S1")],
         ),
     ] {
         let case = Case {
@@ -1463,14 +1389,8 @@ fn sheet_copy_keeps_cells_names_hidden_rows() -> TestResult {
                         .set_formula_text(sheet, pos, "SUM(S1:S2!A1)", false)
                         .expect("the sheet is there");
                 }
-                apply(
-                    workbook,
-                    &Operation::HideRows {
-                        sheet: "S1".to_owned(),
-                        runs: vec![(2, 1)],
-                    },
-                )
-                .expect("the rows are hidden");
+                apply(workbook, &Operation::hide_rows("S1", &[(2, 1)]))
+                    .expect("the rows are hidden");
             },
             &[Operation::DuplicateSheet {
                 sheet: "S1".to_owned(),
@@ -1499,13 +1419,8 @@ fn sheet_copy_keeps_cells_names_hidden_rows() -> TestResult {
 fn copy_keeps_hidden_rows_shown() -> TestResult {
     let operations = || {
         [
-            Operation::HideRows {
-                sheet: "S1".to_owned(),
-                runs: vec![(1, 2)],
-            },
-            Operation::HideSheet {
-                sheet: "S1".to_owned(),
-            },
+            Operation::hide_rows("S1", &[(1, 2)]),
+            Operation::hide_sheet("S1"),
             Operation::DuplicateSheet {
                 sheet: "S1".to_owned(),
                 name: Some("C".to_owned()),
@@ -1734,42 +1649,28 @@ fn both_sides(step: &Step) -> Result<(Op, Operation), Box<dyn std::error::Error>
                 sheet: sheet.clone(),
                 columns,
             },
-            Operation::HideColumns {
-                sheet,
-                runs: vec![(first, count)],
-            },
+            Operation::hide_columns(&sheet, &[(first, count)]),
         ),
         1 => (
             Op::ShowColumns {
                 sheet: sheet.clone(),
                 columns,
             },
-            Operation::ShowColumns {
-                sheet,
-                runs: vec![(first, count)],
-            },
+            Operation::show_columns(&sheet, &[(first, count)]),
         ),
         2 => (
             Op::AddColumns {
                 sheet: sheet.clone(),
                 columns,
             },
-            Operation::AddColumns {
-                sheet,
-                first,
-                count,
-            },
+            Operation::add_columns(&sheet, first, count),
         ),
         _ => (
             Op::DeleteColumns {
                 sheet: sheet.clone(),
                 columns,
             },
-            Operation::DeleteColumns {
-                sheet,
-                first,
-                count,
-            },
+            Operation::delete_columns(&sheet, first, count),
         ),
     })
 }
@@ -1892,10 +1793,7 @@ fn hidden_columns_leave_results_unchanged() -> TestResult {
                 )
                 .expect("the sheet is there");
         },
-        &[Operation::HideColumns {
-            sheet: "S1".to_owned(),
-            runs: vec![(1, 2)],
-        }],
+        &[Operation::hide_columns("S1", &[(1, 2)])],
         |workbook| {
             apply(
                 workbook,
@@ -2000,7 +1898,7 @@ fn copy_step(sheet: &str, range: &str) -> Result<Clip, Box<dyn std::error::Error
             range: range.to_owned(),
         },
         model: Operation::Copy {
-            target: clip_reference(sheet, range)?,
+            target: (clip_reference(sheet, range)?).into(),
         },
         refused: false,
     })
@@ -2013,7 +1911,7 @@ fn cut_step(sheet: &str, range: &str) -> Result<Clip, Box<dyn std::error::Error>
             range: range.to_owned(),
         },
         model: Operation::Cut {
-            target: clip_reference(sheet, range)?,
+            target: (clip_reference(sheet, range)?).into(),
         },
         refused: false,
     })
@@ -2026,7 +1924,7 @@ fn paste_step(sheet: &str, cell: &str) -> Result<Clip, Box<dyn std::error::Error
             cell: cell.to_owned(),
         },
         model: Operation::Paste {
-            target: clip_reference(sheet, cell)?,
+            target: (clip_reference(sheet, cell)?).into(),
         },
         refused: false,
     })
@@ -2577,10 +2475,7 @@ fn paste_leaves_hidden_rows_unchanged() -> TestResult {
             sheet: sheet.to_owned(),
             rows: (row + 1).to_string(),
         },
-        model: Operation::HideRows {
-            sheet: sheet.to_owned(),
-            runs: vec![(row, 1)],
-        },
+        model: Operation::hide_rows(sheet, &[(row, 1)]),
         refused: false,
     };
     let hidden_source = Scenario::new(
@@ -3699,12 +3594,12 @@ fn copied_block_follows_sheet_rename() -> TestResult {
             ],
             vec![
                 Operation::Cut {
-                    target: cells_ref("S1", "A1", "A2")?,
+                    target: (cells_ref("S1", "A1", "A2")?).into(),
                 },
                 rename_sheet_operation("S2", "R2"),
                 rename_sheet_operation("S1", "R1"),
                 Operation::Paste {
-                    target: cells_ref("R1", "C1", "C1")?,
+                    target: (cells_ref("R1", "C1", "C1")?).into(),
                 },
             ],
         ),
@@ -3724,12 +3619,12 @@ fn copied_block_follows_sheet_rename() -> TestResult {
             ],
             vec![
                 Operation::Copy {
-                    target: cells_ref("S1", "B1", "B2")?,
+                    target: (cells_ref("S1", "B1", "B2")?).into(),
                 },
                 rename_sheet_operation("S2", "R2"),
                 rename_sheet_operation("S1", "R1"),
                 Operation::Paste {
-                    target: cells_ref("R1", "D1", "D1")?,
+                    target: (cells_ref("R1", "D1", "D1")?).into(),
                 },
             ],
         ),
@@ -4129,7 +4024,7 @@ fn replacing_name_changes_range() -> TestResult {
         case,
         |workbook| defined[0].in_model(workbook),
         &[Operation::FindReplace {
-            target: name_reference("N", None).into(),
+            within: name_reference("N", None).into(),
             search: sheetrs_ops::Search {
                 text: "S".to_owned(),
                 matching: sheetrs_ops::Matching::Contains,
@@ -4137,7 +4032,6 @@ fn replacing_name_changes_range() -> TestResult {
                 by_row: false,
             },
             replacement: "Z".to_owned(),
-            scope: None,
             mode: sheetrs_ops::SearchIn::Formulas,
         }],
         |_| {},
@@ -4283,9 +4177,7 @@ fn deleting_sheet_reads_ref_drops_names() -> TestResult {
                         .expect("the sheet is there");
                 }
             },
-            &[Operation::DeleteSheet {
-                sheet: deleted.to_owned(),
-            }],
+            &[Operation::delete_sheet(deleted)],
             calculate,
             &[],
             true,
@@ -4354,30 +4246,15 @@ fn deleting_only_missing_sheet_refused() -> TestResult {
     );
     let mut alone = workbook_of(&case(&["S1"], "S1"), &[])?;
     assert!(matches!(
-        apply(
-            &mut alone,
-            &Operation::DeleteSheet {
-                sheet: "S1".to_owned()
-            }
-        ),
+        apply(&mut alone, &Operation::delete_sheet("S1")),
         Err(Error::LastSheet)
     ));
     let mut two = workbook_of(&case(&["S1", "S2"], "S2"), &[])?;
     assert!(matches!(
-        apply(
-            &mut two,
-            &Operation::DeleteSheet {
-                sheet: "Missing".to_owned()
-            }
-        ),
+        apply(&mut two, &Operation::delete_sheet("Missing")),
         Err(Error::NoSuchSheet(_))
     ));
-    apply(
-        &mut two,
-        &Operation::DeleteSheet {
-            sheet: "s2".to_owned(),
-        },
-    )?;
+    apply(&mut two, &Operation::delete_sheet("s2"))?;
     assert_eq!(sheet_names_of(&two), ["S1"]);
     Ok(())
 }
@@ -4439,12 +4316,7 @@ fn indirect_deleted_sheet_ref() -> TestResult {
             }
             builder.finish();
         }
-        apply(
-            &mut workbook,
-            &Operation::DeleteSheet {
-                sheet: deleted.to_owned(),
-            },
-        )?;
+        apply(&mut workbook, &Operation::delete_sheet(deleted))?;
         calculate(&mut workbook);
         for (row, oracle_cell) in observed.reads[0].cells.iter().enumerate() {
             let ours = shown(
@@ -4628,10 +4500,8 @@ fn hide_rows_in_the_sheets() -> (Vec<Op>, Vec<Operation>) {
         sheet: sheet.to_owned(),
         rows: rows.to_owned(),
     };
-    let model = |sheet: &str, first: u32, count: u32| Operation::HideRows {
-        sheet: sheet.to_owned(),
-        runs: vec![(first, count)],
-    };
+    let model =
+        |sheet: &str, first: u32, count: u32| Operation::hide_rows(sheet, &[(first, count)]);
     (
         vec![hide("S1", "4:5"), hide("S2", "2:3"), hide("S3", "2")],
         vec![model("S1", 3, 2), model("S2", 1, 2), model("S3", 1, 1)],
@@ -4683,10 +4553,7 @@ fn hiding_rows_recalculates_same_formulas() -> TestResult {
         },
         Op::Recalculate,
     ]);
-    operations.push(Operation::ShowRows {
-        sheet: "S1".to_owned(),
-        runs: vec![(4, 1)],
-    });
+    operations.push(Operation::show_rows("S1", &[(4, 1)]));
     let (case, _) = hidden_rows_case(ops)?;
     let (found, _, _) = compare(
         case,

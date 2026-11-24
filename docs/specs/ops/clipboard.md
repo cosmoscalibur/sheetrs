@@ -1,7 +1,9 @@
 # Copy, Cut and Paste
 
-`Operation::Copy`, `Operation::Cut` and `Operation::Paste` of `sheetrs-ops` act on a reference (cells,
-rows, columns or a whole sheet; a defined name is `Error::UnsupportedReference`). Observed through
+`Operation::Copy`, `Operation::Cut` and `Operation::Paste` of `sheetrs-ops` act on one reference of an
+expression (cells, rows, columns or a whole sheet; a defined name is `Error::UnsupportedReference`, and
+an expression that gives no reference or several is `Error::NotOneReference`; see
+[references](references.md)). Observed through
 `sheetrs-testkit` with LibreOffice 26.8 (`.uno:Copy`, `.uno:Cut` and `.uno:Paste`), in one document
 and, with two documents open, from one to the other.
 
@@ -59,6 +61,7 @@ while writing are marked below.
 | `ArrayFormula` | The rectangle the cells would cover cuts an array formula of the destination. | Unchanged. |
 | `NoSuchSheet` | The sheet of `target` is not in the workbook. | Unchanged. |
 | `UnsupportedReference` | `target` is a defined name. | Unchanged. |
+| `NotOneReference` | `target` gives no reference or several. | Unchanged. |
 | `SharedFormula` | A shared formula that the paste has to read (the formulas that follow a cut) cannot be read; found before writing. | Unchanged. |
 | `SharedFormula` | The shared formulas of a sheet that the paste writes in cannot be written out; found while writing. | A paste that makes the formulas follow a cut puts back a copy of the workbook taken before writing; any other paste may have written some shared formulas out as the text they stand for, which keeps the content. No test reaches it. |
 | `UnsupportedPaste` | A special paste that is not modelled: see the open defects. | Unchanged. |

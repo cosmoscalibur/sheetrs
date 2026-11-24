@@ -38,29 +38,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for (axis, one, many) in [
         (
             "columns",
-            Operation::DeleteColumns {
-                sheet: sheet.clone(),
-                first: 1,
-                count: 1,
-            },
-            Operation::DeleteColumns {
-                sheet: sheet.clone(),
-                first: 1,
-                count,
-            },
+            Operation::delete_columns(&sheet, 1, 1),
+            Operation::delete_columns(&sheet, 1, count),
         ),
         (
             "rows",
-            Operation::DeleteRows {
-                sheet: sheet.clone(),
-                first: 10,
-                count: 1,
-            },
-            Operation::DeleteRows {
-                sheet: sheet.clone(),
-                first: 10,
-                count,
-            },
+            Operation::delete_rows(&sheet, 10, 1),
+            Operation::delete_rows(&sheet, 10, count),
         ),
     ] {
         let separate: Vec<Operation> = (0..count).map(|_| one.clone()).collect();

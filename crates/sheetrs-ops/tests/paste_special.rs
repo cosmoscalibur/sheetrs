@@ -328,10 +328,10 @@ impl Case {
     fn plan(&self) -> Vec<Operation> {
         vec![
             Operation::Copy {
-                target: cells(self.copy.0, self.copy.1),
+                target: (cells(self.copy.0, self.copy.1)).into(),
             },
             Operation::PasteSpecial {
-                target: cells(self.target, self.target),
+                target: (cells(self.target, self.target)).into(),
                 what: self.what,
                 skip_empty: self.skip_empty,
                 operation: self.operation,
@@ -1028,11 +1028,12 @@ fn shift_past_sheet_refused() -> TestResult {
         return Err("plan".into());
     };
     let paste = Operation::PasteSpecial {
-        target: Reference::Cells(CellsRef {
+        target: (Reference::Cells(CellsRef {
             sheet: "S2".to_owned(),
             first: CellPos { row: 0, col: 0 },
             last: CellPos { row: 0, col: 0 },
-        }),
+        }))
+        .into(),
         what,
         skip_empty,
         operation,
@@ -1060,10 +1061,10 @@ fn cut_and_other_workbooks_refuse_new_options() -> TestResult {
             &mut workbook,
             &[
                 Operation::Cut {
-                    target: cells((0, 0), (2, 2)),
+                    target: (cells((0, 0), (2, 2))).into(),
                 },
                 Operation::PasteSpecial {
-                    target: cells((5, 0), (5, 0)),
+                    target: (cells((5, 0), (5, 0))).into(),
                     what: PasteWhat::ALL,
                     skip_empty: false,
                     operation: None,
@@ -1085,7 +1086,7 @@ fn cut_and_other_workbooks_refuse_new_options() -> TestResult {
     execute_with(
         &mut source,
         &[Operation::Copy {
-            target: cells((0, 0), (2, 2)),
+            target: (cells((0, 0), (2, 2))).into(),
         }],
         Clock::Fixed(45_000.5),
         &clipboard,
@@ -1094,7 +1095,7 @@ fn cut_and_other_workbooks_refuse_new_options() -> TestResult {
     let result = execute_with(
         &mut other,
         &[Operation::PasteSpecial {
-            target: cells((5, 0), (5, 0)),
+            target: (cells((5, 0), (5, 0))).into(),
             what: PasteWhat::ALL,
             skip_empty: false,
             operation: Some(PasteOperation::Add),
@@ -1154,10 +1155,10 @@ fn shift_reads_sheet_name_other_case() -> TestResult {
         &mut workbook,
         &[
             Operation::Copy {
-                target: on((0, 0), (2, 2)),
+                target: (on((0, 0), (2, 2))).into(),
             },
             Operation::PasteSpecial {
-                target: on((5, 0), (5, 0)),
+                target: (on((5, 0), (5, 0))).into(),
                 what: PasteWhat::ALL,
                 skip_empty: false,
                 operation: None,

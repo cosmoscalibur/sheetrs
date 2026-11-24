@@ -87,17 +87,3 @@ pub(crate) fn run(workbook: &mut Workbook, prepared: Prepared) -> Result<(), Err
     }
     Ok(())
 }
-
-/// Empties the numbers, dates, texts and formulas of the cells that `target` covers; the cells
-/// that follow stay where they are and the formulas that read the emptied cells are calculated
-/// again.
-///
-/// # Errors
-///
-/// The same as [`prepare`].
-pub(crate) fn clear(workbook: &mut Workbook, target: &Reference) -> Result<(), Error> {
-    match prepare(workbook, target)? {
-        Some(prepared) => run(workbook, prepared),
-        None => Ok(()),
-    }
-}

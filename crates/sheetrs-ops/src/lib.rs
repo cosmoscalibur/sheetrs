@@ -18,8 +18,8 @@ mod reference;
 mod replace;
 mod rewrite;
 mod rows;
-mod selection;
 mod sheets;
+mod targets;
 mod texts;
 mod values;
 
@@ -30,111 +30,61 @@ pub use execute::{Stats, execute, execute_in, execute_in_order_in, execute_with}
 pub use find::{Matching, Search, find};
 pub use plan::{PlanError, Rules, plan};
 pub use planner::{Plan, optimize};
-pub use reference::{CellsRef, ColumnsRef, NameRef, Reference, RowsRef, SheetRef};
+pub use reference::{
+    CellsRef, ColumnsRef, NameRef, Part, Reference, Refs, RowsRef, SheetRef, select,
+};
 pub use replace::{SearchIn, find_replace};
-pub use selection::{SelectedAction, Source};
 
 /// What an operation changes.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Operation {
-    /// Deletes `count` rows from `first` (from zero) in the sheet called `sheet`.
-    DeleteRows {
-        /// The name of the sheet.
-        sheet: String,
-        /// The first row deleted.
-        first: u32,
-        /// How many rows.
-        count: u32,
+    /// Deletes what `target` gives: the rows of a rows reference, the columns of a columns
+    /// reference and the sheet of a sheet reference, as the cells that follow move and the
+    /// formulas that read them follow. The references are those of the workbook before the
+    /// operation, so several references of one sheet delete as one: the runs of lines that
+    /// they name, joined, with the formulas written again once. A defined name, and cells,
+    /// are [`Error::UnsupportedReference`].
+    Delete {
+        /// What is deleted.
+        target: Refs,
     },
-    /// Deletes `count` columns from `first` (from zero) in the sheet called `sheet`.
-    DeleteColumns {
-        /// The name of the sheet.
-        sheet: String,
-        /// The first column deleted.
-        first: u32,
-        /// How many columns.
-        count: u32,
+    /// Inserts empty lines before what `target` gives: as many rows as a rows reference
+    /// covers before its first row, and as many columns as a columns reference covers before its
+    /// first column. Any other reference is [`Error::UnsupportedReference`].
+    Insert {
+        /// Where the lines go, and how many.
+        target: Refs,
     },
-    /// Deletes several runs of rows of the sheet called `sheet` at once, each as its first row
-    /// (from zero) and how many follow, in the rows as they are before the operation, in order
-    /// and apart from each other. It leaves what deleting the runs one by one from the last to
-    /// the first leaves, with the formulas written again once.
-    DeleteRowRuns {
-        /// The name of the sheet.
-        sheet: String,
-        /// The runs of rows deleted.
-        runs: Vec<(u32, u32)>,
+    /// Hides what `target` gives: the rows of a rows reference, the columns of a columns
+    /// reference and the sheet of a sheet reference; the lines and the sheet stay. The only sheet
+    /// that is shown stays shown. Cells and a defined name are [`Error::UnsupportedReference`].
+    Hide {
+        /// What is hidden.
+        target: Refs,
     },
-    /// Deletes several runs of columns of the sheet called `sheet` at once, as
-    /// [`Operation::DeleteRowRuns`] does with rows.
-    DeleteColumnRuns {
-        /// The name of the sheet.
-        sheet: String,
-        /// The runs of columns deleted.
-        runs: Vec<(u32, u32)>,
+    /// Shows what [`Operation::Hide`] hid: the rows, the columns or the sheet that `target`
+    /// gives, hidden or very hidden.
+    Show {
+        /// What is shown.
+        target: Refs,
     },
-    /// Inserts `count` empty rows before the row `first` (from zero) in the sheet called `sheet`.
-    AddRows {
-        /// The name of the sheet.
-        sheet: String,
-        /// The row that the new ones come before.
-        first: u32,
-        /// How many rows.
-        count: u32,
-    },
-    /// Inserts `count` empty columns before the column `first` (from zero) in the sheet called
-    /// `sheet`.
-    AddColumns {
-        /// The name of the sheet.
-        sheet: String,
-        /// The column that the new ones come before.
-        first: u32,
-        /// How many columns.
-        count: u32,
-    },
-    /// Hides rows of the sheet called `sheet`, each run as its first row (from zero) and how many
-    /// follow; the rows stay.
-    HideRows {
-        /// The name of the sheet.
-        sheet: String,
-        /// The runs of rows hidden.
-        runs: Vec<(u32, u32)>,
-    },
-    /// Hides columns of the sheet called `sheet`, each run as its first column (from zero) and how
-    /// many follow; the columns stay.
-    HideColumns {
-        /// The name of the sheet.
-        sheet: String,
-        /// The runs of columns hidden.
-        runs: Vec<(u32, u32)>,
-    },
-    /// Acts on the references that `sources` build, in the order they are given: the references
-    /// that a [`Source::References`] names, and the cells that a [`Source::Find`] finds. The sources
-    /// and the action are one step, so nothing can come between a selection and what is done with it.
-    Selected {
-        /// Where the references come from.
-        sources: Vec<Source>,
-        /// What is done to every reference.
-        action: SelectedAction,
-    },
-    /// Replaces a text in the cells of `target`, or of `scope`, as [`find_replace`] does.
+    /// Replaces a text in the cells that `within` gives, as [`find_replace`] does.
     FindReplace {
-        /// Where to look when there is no `scope`.
-        target: Reference,
+        /// Where to look, in the order the references come.
+        within: Refs,
         /// The text and how to match it.
         search: Search,
         /// What takes the place of the text.
         replacement: String,
-        /// The selections to look in, in the order they are visited.
-        scope: Option<Vec<Reference>>,
         /// What is looked at in a formula.
         mode: SearchIn,
     },
-    /// Empties the numbers, dates, texts and formulas of the cells that `target` covers, and
-    /// keeps the formats; nothing moves.
+    /// Empties the numbers, dates, texts and formulas of the cells that the references of
+    /// `target` cover, and keeps the formats; nothing moves. Everything is checked before
+    /// anything changes.
     Clear {
         /// What is emptied.
-        target: Reference,
+        target: Refs,
     },
     /// Defines a name for an expression, in the grammar of the workbook.
     AddName {
@@ -154,22 +104,6 @@ pub enum Operation {
         target: NameRef,
         /// The name it gets.
         new_name: String,
-    },
-    /// Shows rows of the sheet called `sheet` that [`Operation::HideRows`] hid, each run as its
-    /// first row (from zero) and how many follow.
-    ShowRows {
-        /// The name of the sheet.
-        sheet: String,
-        /// The runs of rows shown.
-        runs: Vec<(u32, u32)>,
-    },
-    /// Shows columns of the sheet called `sheet` that [`Operation::HideColumns`] hid, each run as
-    /// its first column (from zero) and how many follow.
-    ShowColumns {
-        /// The name of the sheet.
-        sheet: String,
-        /// The runs of columns shown.
-        runs: Vec<(u32, u32)>,
     },
     /// Adds an empty sheet at `position` (from zero), or last when it is beyond the last.
     AddSheet {
@@ -205,23 +139,6 @@ pub enum Operation {
         /// The name it gets.
         name: String,
     },
-    /// Deletes the sheet called `sheet`, found without regard to case, with the names scoped to
-    /// it. What the formulas and the names read of it is `#REF!`, except that a run of sheets
-    /// that has it at one end loses it. The workbook keeps at least one sheet.
-    DeleteSheet {
-        /// The name of the sheet.
-        sheet: String,
-    },
-    /// Hides the sheet called `sheet`; the only sheet that is shown stays shown.
-    HideSheet {
-        /// The name of the sheet.
-        sheet: String,
-    },
-    /// Shows the sheet called `sheet`, hidden or very hidden.
-    ShowSheet {
-        /// The name of the sheet.
-        sheet: String,
-    },
     /// Calculates the formulas that are stale, the volatile ones and those that read them, as
     /// opening a workbook does; `now` is the moment that `TODAY` and `NOW` give.
     Calculate {
@@ -236,21 +153,22 @@ pub enum Operation {
     /// Puts a snapshot of the cells that `target` covers on the clipboard, with their values,
     /// formulas, styles, formatted texts and array formulas; nothing in the workbook changes.
     Copy {
-        /// What is copied.
-        target: Reference,
+        /// What is copied: exactly one reference, or [`Error::NotOneReference`].
+        target: Refs,
     },
     /// Puts a snapshot of the cells that `target` covers on the clipboard and empties them; the
     /// formulas that read them follow them when they are pasted in the same workbook.
     Cut {
-        /// What is cut.
-        target: Reference,
+        /// What is cut: exactly one reference, or [`Error::NotOneReference`].
+        target: Refs,
     },
     /// Writes what the clipboard holds with its first cell at the first cell of `target`, in any
     /// sheet and in any workbook; what is there is replaced. Nothing is written when the
     /// clipboard is empty.
     Paste {
-        /// Where the first cell of what is pasted goes: the first cell of this reference.
-        target: Reference,
+        /// Where the first cell of what is pasted goes: the first cell of this reference, which
+        /// has to be exactly one, or [`Error::NotOneReference`].
+        target: Refs,
     },
     /// Writes what the clipboard holds as [`Operation::Paste`] does, but only what `what` takes:
     /// the cells that it does not take keep what they hold. With `skip_empty` the empty cells of
@@ -258,8 +176,9 @@ pub enum Operation {
     /// need a clipboard filled by a [`Operation::Copy`] in the same workbook; they are
     /// [`Error::UnsupportedPaste`] over a cut or a copy of another workbook.
     PasteSpecial {
-        /// Where the first cell of what is pasted goes: the first cell of this reference.
-        target: Reference,
+        /// Where the first cell of what is pasted goes: the first cell of this reference, which
+        /// has to be exactly one, or [`Error::NotOneReference`].
+        target: Refs,
         /// What is written.
         what: PasteWhat,
         /// Whether the empty cells of the clipboard are skipped. An operation ignores it.
@@ -273,27 +192,195 @@ pub enum Operation {
         /// replaced; the formulas of the workbook must not read the cells that move.
         shift: Option<PasteShift>,
     },
-    /// Replaces the formulas of the rectangle from `first` to `last` by the values they cache.
+    /// Replaces the formulas of the cells that the references of `target` cover by the values
+    /// they cache, all as they are before the operation: a formula of one reference that reads
+    /// another is converted with the value it cached. A plan that converts several references
+    /// of a sheet one after the other leaves the same workbook as this operation does when no
+    /// formula of one depends on the ones before it, and runs one calculation less.
     ToValues {
-        /// The name of the sheet.
-        sheet: String,
-        /// The first cell of the rectangle.
-        first: CellPos,
-        /// The last cell of the rectangle.
-        last: CellPos,
+        /// What is converted.
+        target: Refs,
     },
-    /// Replaces the formulas of several rectangles of the sheet called `sheet`, each from its
-    /// first cell to its last, by the values they cache, all as they are before the operation:
-    /// a formula of one rectangle that reads another is converted with the value it cached. A
-    /// plan that converts several rectangles of a sheet one after the other leaves the same
-    /// workbook as this operation does when no formula of a rectangle depends on the ones
-    /// before it, and runs one calculation less.
-    ToValuesRanges {
-        /// The name of the sheet.
-        sheet: String,
-        /// The first and the last cell of each rectangle.
-        ranges: Vec<(CellPos, CellPos)>,
-    },
+}
+
+/// The expression that gives the rows `runs` of `sheet`, each as its first row and how many follow.
+pub(crate) fn row_runs(sheet: &str, runs: &[(u32, u32)]) -> Refs {
+    Refs::of(
+        runs.iter()
+            .map(|(first, count)| {
+                RowsRef {
+                    sheet: sheet.to_owned(),
+                    first: *first,
+                    count: *count,
+                }
+                .into()
+            })
+            .collect(),
+    )
+}
+
+/// The expression that gives the columns `runs` of `sheet`.
+pub(crate) fn column_runs(sheet: &str, runs: &[(u32, u32)]) -> Refs {
+    Refs::of(
+        runs.iter()
+            .map(|(first, count)| {
+                ColumnsRef {
+                    sheet: sheet.to_owned(),
+                    first: *first,
+                    count: *count,
+                }
+                .into()
+            })
+            .collect(),
+    )
+}
+
+/// The operations on the references that name lines, a sheet or cells by what they cover, written
+/// as the operation on the reference.
+impl Operation {
+    /// Deletes `count` rows from `first` (from zero) of `sheet`.
+    #[must_use]
+    pub fn delete_rows(sheet: &str, first: u32, count: u32) -> Self {
+        Self::Delete {
+            target: row_runs(sheet, &[(first, count)]),
+        }
+    }
+
+    /// Deletes `count` columns from `first` (from zero) of `sheet`.
+    #[must_use]
+    pub fn delete_columns(sheet: &str, first: u32, count: u32) -> Self {
+        Self::Delete {
+            target: column_runs(sheet, &[(first, count)]),
+        }
+    }
+
+    /// Deletes the runs of rows of `sheet`, each as its first row and how many follow, at once.
+    #[must_use]
+    pub fn delete_row_runs(sheet: &str, runs: &[(u32, u32)]) -> Self {
+        Self::Delete {
+            target: row_runs(sheet, runs),
+        }
+    }
+
+    /// Deletes the runs of columns of `sheet`, each as its first column and how many follow, at
+    /// once.
+    #[must_use]
+    pub fn delete_column_runs(sheet: &str, runs: &[(u32, u32)]) -> Self {
+        Self::Delete {
+            target: column_runs(sheet, runs),
+        }
+    }
+
+    /// Inserts `count` empty rows before the row `first` (from zero) of `sheet`.
+    #[must_use]
+    pub fn add_rows(sheet: &str, first: u32, count: u32) -> Self {
+        Self::Insert {
+            target: row_runs(sheet, &[(first, count)]),
+        }
+    }
+
+    /// Inserts `count` empty columns before the column `first` (from zero) of `sheet`.
+    #[must_use]
+    pub fn add_columns(sheet: &str, first: u32, count: u32) -> Self {
+        Self::Insert {
+            target: column_runs(sheet, &[(first, count)]),
+        }
+    }
+
+    /// Hides the runs of rows of `sheet`, each as its first row (from zero) and how many follow.
+    #[must_use]
+    pub fn hide_rows(sheet: &str, runs: &[(u32, u32)]) -> Self {
+        Self::Hide {
+            target: row_runs(sheet, runs),
+        }
+    }
+
+    /// Hides the runs of columns of `sheet`.
+    #[must_use]
+    pub fn hide_columns(sheet: &str, runs: &[(u32, u32)]) -> Self {
+        Self::Hide {
+            target: column_runs(sheet, runs),
+        }
+    }
+
+    /// Shows the runs of rows of `sheet`.
+    #[must_use]
+    pub fn show_rows(sheet: &str, runs: &[(u32, u32)]) -> Self {
+        Self::Show {
+            target: row_runs(sheet, runs),
+        }
+    }
+
+    /// Shows the runs of columns of `sheet`.
+    #[must_use]
+    pub fn show_columns(sheet: &str, runs: &[(u32, u32)]) -> Self {
+        Self::Show {
+            target: column_runs(sheet, runs),
+        }
+    }
+
+    /// Deletes the sheet called `sheet`, found without regard to case, with the names scoped to
+    /// it. What the formulas and the names read of it is `#REF!`, except that a run of sheets
+    /// that has it at one end loses it. The workbook keeps at least one sheet.
+    #[must_use]
+    pub fn delete_sheet(sheet: &str) -> Self {
+        Self::Delete {
+            target: SheetRef {
+                sheet: sheet.to_owned(),
+            }
+            .into(),
+        }
+    }
+
+    /// Hides the sheet called `sheet`; the only sheet that is shown stays shown.
+    #[must_use]
+    pub fn hide_sheet(sheet: &str) -> Self {
+        Self::Hide {
+            target: SheetRef {
+                sheet: sheet.to_owned(),
+            }
+            .into(),
+        }
+    }
+
+    /// Shows the sheet called `sheet`, hidden or very hidden.
+    #[must_use]
+    pub fn show_sheet(sheet: &str) -> Self {
+        Self::Show {
+            target: SheetRef {
+                sheet: sheet.to_owned(),
+            }
+            .into(),
+        }
+    }
+
+    /// Replaces the formulas of the rectangle from `first` to `last` of `sheet` by the values
+    /// they cache.
+    #[must_use]
+    pub fn to_values(sheet: &str, first: CellPos, last: CellPos) -> Self {
+        Self::to_values_ranges(sheet, &[(first, last)])
+    }
+
+    /// Replaces the formulas of several rectangles of `sheet`, each from its first cell to its
+    /// last, by the values they cache.
+    #[must_use]
+    pub fn to_values_ranges(sheet: &str, ranges: &[(CellPos, CellPos)]) -> Self {
+        Self::ToValues {
+            target: Refs::of(
+                ranges
+                    .iter()
+                    .map(|(first, last)| {
+                        CellsRef {
+                            sheet: sheet.to_owned(),
+                            first: *first,
+                            last: *last,
+                        }
+                        .into()
+                    })
+                    .collect(),
+            ),
+        }
+    }
 }
 
 /// Why a name is not one that `LibreOffice` accepts for a defined name.
@@ -391,8 +478,22 @@ pub enum Error {
     /// a workbook with defined names or with a formula in the cells that move or reading them,
     /// and an operation, a transposition or a shift over a cut or a copy of another workbook.
     UnsupportedPaste,
-    /// The operation does not read a defined name; the clipboard operations do not.
-    UnsupportedReference,
+    /// The operation does not take that kind of reference: `kind` is the kind of the reference
+    /// (see [`Reference::kind`]) and `operation` the operation that was given it. The table of
+    /// `docs/specs/ops/references.md` lists what each kind supports.
+    UnsupportedReference {
+        /// The operation.
+        operation: &'static str,
+        /// The kind of reference.
+        kind: &'static str,
+    },
+    /// The operation acts on one reference and the expression gave `found`.
+    NotOneReference {
+        /// The operation.
+        operation: &'static str,
+        /// How many references the expression gave.
+        found: usize,
+    },
     /// The defined name does not stand for exactly one reference to cells that are in the
     /// workbook: it is a formula, a constant, several areas, another name or a reference that is
     /// not there.
@@ -440,8 +541,14 @@ impl std::fmt::Display for Error {
             Self::UnsupportedPaste => {
                 formatter.write_str("the special paste is not modelled for these cells")
             }
-            Self::UnsupportedReference => {
-                formatter.write_str("the operation does not read a defined name")
+            Self::UnsupportedReference { operation, kind } => {
+                write!(formatter, "{operation} does not take a reference to {kind}")
+            }
+            Self::NotOneReference { operation, found } => {
+                write!(
+                    formatter,
+                    "{operation} takes one reference and was given {found}"
+                )
             }
             Self::NotARange(name) => {
                 write!(formatter, "the name {name:?} does not stand for one range")
@@ -501,54 +608,38 @@ pub fn apply_in(
     clipboard: &Clipboard,
 ) -> Result<(), Error> {
     match operation {
-        Operation::Selected { sources, action } => {
-            selection::act(workbook, sources, *action).map(|_| ())
+        Operation::Delete { target } => {
+            targets::delete(workbook, clipboard, &target.resolve(workbook)?)
         }
-        _ => apply_other(workbook, operation, clipboard),
-    }
-}
-
-/// Applies the operations that are not a selection.
-fn apply_other(
-    workbook: &mut Workbook,
-    operation: &Operation,
-    clipboard: &Clipboard,
-) -> Result<(), Error> {
-    match operation {
-        Operation::Selected { .. } => Ok(()),
-        Operation::DeleteRows {
-            sheet,
-            first,
-            count,
-        } => delete_runs(workbook, sheet, lines::Axis::Rows, &[(*first, *count)]),
-        Operation::DeleteColumns {
-            sheet,
-            first,
-            count,
-        } => delete_runs(workbook, sheet, lines::Axis::Columns, &[(*first, *count)]),
-        Operation::DeleteRowRuns { sheet, runs } => {
-            delete_runs(workbook, sheet, lines::Axis::Rows, runs)
-        }
-        Operation::DeleteColumnRuns { sheet, runs } => {
-            delete_runs(workbook, sheet, lines::Axis::Columns, runs)
-        }
-        Operation::FindReplace {
-            target,
-            search,
-            replacement,
-            scope,
-            mode,
-        } => find_replace(
+        Operation::Insert { target } => targets::insert(workbook, &target.resolve(workbook)?),
+        Operation::Hide { target } => targets::visibility(
             workbook,
-            target,
+            &target.resolve(workbook)?,
+            targets::Visibility::Hide,
+            &mut sheetrs_calc::Session::new(),
+        ),
+        Operation::Show { target } => targets::visibility(
+            workbook,
+            &target.resolve(workbook)?,
+            targets::Visibility::Show,
+            &mut sheetrs_calc::Session::new(),
+        ),
+        Operation::FindReplace {
+            within,
             search,
             replacement,
-            scope.as_deref(),
-            *mode,
+            mode,
+        } => {
+            let within = within.resolve(workbook)?;
+            find_replace(workbook, &within, search, replacement, *mode).map(|_| ())
+        }
+        Operation::Clear { target } => targets::clear(workbook, &target.resolve(workbook)?),
+        Operation::ToValues { target } => targets::to_values(
+            workbook,
+            &target.resolve(workbook)?,
+            &mut sheetrs_calc::Session::new(),
         )
         .map(|_| ()),
-        Operation::AddRows { .. } | Operation::AddColumns { .. } => insert_op(workbook, operation),
-        Operation::Clear { target } => clear::clear(workbook, target),
         Operation::Copy { .. }
         | Operation::Cut { .. }
         | Operation::Paste { .. }
@@ -559,22 +650,20 @@ fn apply_other(
         | Operation::AddSheet { .. }
         | Operation::DuplicateSheet { .. }
         | Operation::MoveSheet { .. }
-        | Operation::RenameSheet { .. }
-        | Operation::DeleteSheet { .. }
-        | Operation::HideSheet { .. }
-        | Operation::ShowSheet { .. } => apply_book(workbook, operation, clipboard),
-        Operation::HideRows { sheet, runs } => rows::hide_rows(workbook, sheet, runs),
-        Operation::HideColumns { sheet, runs } => columns::hide_columns(workbook, sheet, runs),
-        Operation::ShowColumns { sheet, runs } => columns::show_columns(workbook, sheet, runs),
-        Operation::ShowRows { sheet, runs } => rows::show_rows(workbook, sheet, runs),
+        | Operation::RenameSheet { .. } => apply_book(workbook, operation, clipboard),
         Operation::Calculate { now } => calculate(workbook, *now, false),
         Operation::CalculateAll { now } => calculate(workbook, *now, true),
-        Operation::ToValues { sheet, first, last } => {
-            values::to_values(workbook, sheet, *first, *last)
-        }
-        Operation::ToValuesRanges { sheet, ranges } => {
-            values::to_values_ranges(workbook, sheet, ranges)
-        }
+    }
+}
+
+/// The one reference that a clipboard operation acts on.
+fn one(operation: &'static str, references: Vec<Reference>) -> Result<Reference, Error> {
+    match <[Reference; 1]>::try_from(references) {
+        Ok([reference]) => Ok(reference),
+        Err(found) => Err(Error::NotOneReference {
+            operation,
+            found: found.len(),
+        }),
     }
 }
 
@@ -585,9 +674,18 @@ fn apply_clipboard(
     clipboard: &Clipboard,
 ) -> Result<(), Error> {
     match operation {
-        Operation::Copy { target } => clipboard::copy(workbook, clipboard, target),
-        Operation::Cut { target } => clipboard::cut(workbook, clipboard, target),
-        Operation::Paste { target } => clipboard::paste(workbook, clipboard, target),
+        Operation::Copy { target } => {
+            let target = one("copy", target.resolve(workbook)?)?;
+            clipboard::copy(workbook, clipboard, &target)
+        }
+        Operation::Cut { target } => {
+            let target = one("cut", target.resolve(workbook)?)?;
+            clipboard::cut(workbook, clipboard, &target)
+        }
+        Operation::Paste { target } => {
+            let target = one("paste", target.resolve(workbook)?)?;
+            clipboard::paste(workbook, clipboard, &target)
+        }
         Operation::PasteSpecial {
             target,
             what,
@@ -595,18 +693,21 @@ fn apply_clipboard(
             operation,
             transpose,
             shift,
-        } => clipboard::paste_with(
-            workbook,
-            clipboard,
-            target,
-            Some(clipboard::Special {
-                what: *what,
-                skip_empty: *skip_empty,
-                operation: *operation,
-                transpose: *transpose,
-                shift: *shift,
-            }),
-        ),
+        } => {
+            let target = one("paste special", target.resolve(workbook)?)?;
+            clipboard::paste_with(
+                workbook,
+                clipboard,
+                &target,
+                Some(clipboard::Special {
+                    what: *what,
+                    skip_empty: *skip_empty,
+                    operation: *operation,
+                    transpose: *transpose,
+                    shift: *shift,
+                }),
+            )
+        }
         _ => Ok(()),
     }
 }
@@ -633,39 +734,8 @@ fn apply_book(
         Operation::RenameSheet { sheet, name } => {
             sheets::rename_sheet(workbook, clipboard, sheet, name)
         }
-        Operation::DeleteSheet { sheet } => sheets::delete_sheet(workbook, clipboard, sheet),
-        Operation::HideSheet { sheet } => sheets::hide_sheet(workbook, sheet),
-        Operation::ShowSheet { sheet } => sheets::show_sheet(workbook, sheet),
         _ => Ok(()),
     }
-}
-
-/// Applies an insertion of rows or columns.
-fn insert_op(workbook: &mut Workbook, operation: &Operation) -> Result<(), Error> {
-    match operation {
-        Operation::AddRows {
-            sheet,
-            first,
-            count,
-        } => lines::insert_lines(workbook, sheet, lines::Axis::Rows, *first, *count),
-        Operation::AddColumns {
-            sheet,
-            first,
-            count,
-        } => lines::insert_lines(workbook, sheet, lines::Axis::Columns, *first, *count),
-        _ => Ok(()),
-    }
-}
-
-/// Deletes the runs of rows or columns.
-fn delete_runs(
-    workbook: &mut Workbook,
-    sheet: &str,
-    axis: lines::Axis,
-    runs: &[(u32, u32)],
-) -> Result<(), Error> {
-    lines::delete_runs(workbook, sheet, axis, runs)?;
-    Ok(())
 }
 
 /// Calculates the stale formulas of `workbook`, or all of them when `all` is set.

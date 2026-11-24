@@ -121,7 +121,7 @@ fn row_sides(edit: Edit) -> Result<(Op, Operation), Box<dyn std::error::Error>> 
                         sheet: sheet.clone(),
                         rows,
                     },
-                    Operation::HideRows { sheet, runs },
+                    Operation::hide_rows(&sheet, &runs),
                 )
             } else {
                 (
@@ -129,7 +129,7 @@ fn row_sides(edit: Edit) -> Result<(Op, Operation), Box<dyn std::error::Error>> 
                         sheet: sheet.clone(),
                         rows,
                     },
-                    Operation::ShowRows { sheet, runs },
+                    Operation::show_rows(&sheet, &runs),
                 )
             }
         }
@@ -140,11 +140,7 @@ fn row_sides(edit: Edit) -> Result<(Op, Operation), Box<dyn std::error::Error>> 
                     sheet: sheet.clone(),
                     rows: span.to_owned(),
                 },
-                Operation::AddRows {
-                    sheet,
-                    first,
-                    count,
-                },
+                Operation::add_rows(&sheet, first, count),
             )
         }
         Edit::DeleteRows(span) => {
@@ -154,11 +150,7 @@ fn row_sides(edit: Edit) -> Result<(Op, Operation), Box<dyn std::error::Error>> 
                     sheet: sheet.clone(),
                     rows: span.to_owned(),
                 },
-                Operation::DeleteRows {
-                    sheet,
-                    first,
-                    count,
-                },
+                Operation::delete_rows(&sheet, first, count),
             )
         }
         _ => unreachable!("only the changes of rows are given"),
@@ -178,7 +170,7 @@ fn column_sides(edit: Edit) -> Result<(Op, Operation), Box<dyn std::error::Error
                         sheet: sheet.clone(),
                         columns,
                     },
-                    Operation::HideColumns { sheet, runs },
+                    Operation::hide_columns(&sheet, &runs),
                 )
             } else {
                 (
@@ -186,7 +178,7 @@ fn column_sides(edit: Edit) -> Result<(Op, Operation), Box<dyn std::error::Error
                         sheet: sheet.clone(),
                         columns,
                     },
-                    Operation::ShowColumns { sheet, runs },
+                    Operation::show_columns(&sheet, &runs),
                 )
             }
         }
@@ -197,11 +189,7 @@ fn column_sides(edit: Edit) -> Result<(Op, Operation), Box<dyn std::error::Error
                     sheet: sheet.clone(),
                     columns: span.to_owned(),
                 },
-                Operation::AddColumns {
-                    sheet,
-                    first,
-                    count,
-                },
+                Operation::add_columns(&sheet, first, count),
             )
         }
         Edit::DeleteColumns(span) => {
@@ -211,11 +199,7 @@ fn column_sides(edit: Edit) -> Result<(Op, Operation), Box<dyn std::error::Error
                     sheet: sheet.clone(),
                     columns: span.to_owned(),
                 },
-                Operation::DeleteColumns {
-                    sheet,
-                    first,
-                    count,
-                },
+                Operation::delete_columns(&sheet, first, count),
             )
         }
         _ => unreachable!("only the changes of columns are given"),
@@ -590,10 +574,7 @@ fn package_steps() -> Vec<(Vec<Op>, Vec<Operation>)> {
                 },
             ],
             vec![
-                Operation::HideRows {
-                    sheet: "A".to_owned(),
-                    runs: vec![(1, 2)],
-                },
+                Operation::hide_rows("A", &[(1, 2)]),
                 Operation::DuplicateSheet {
                     sheet: "A".to_owned(),
                     name: Some("D".to_owned()),
@@ -1026,12 +1007,7 @@ fn shown_sheet_after_deletion() -> TestResult {
     for (number, deletion) in deletions.iter().enumerate() {
         let bytes = std::fs::read(format!("{DIR}/deletion_state_{number}.xlsx"))?;
         let mut workbook = sheetrs_xlsx::read(Cursor::new(bytes))?;
-        apply(
-            &mut workbook,
-            &Operation::DeleteSheet {
-                sheet: deletion.delete.to_owned(),
-            },
-        )?;
+        apply(&mut workbook, &Operation::delete_sheet(deletion.delete))?;
         let path = format!("{DIR}/deleted_state_{number}.xlsx");
         std::fs::write(&path, write_bytes(&workbook, Format::Xlsx)?)?;
         opens.push(open_case("reopened", &path));
@@ -1270,12 +1246,7 @@ fn ods_formulas_names_after_deletion() -> TestResult {
     let mut found = Vec::new();
     for (number, deleted) in sheets.iter().enumerate() {
         let mut ours = read_bytes(bytes.clone(), Format::Ods)?;
-        apply(
-            &mut ours,
-            &Operation::DeleteSheet {
-                sheet: (*deleted).to_owned(),
-            },
-        )?;
+        apply(&mut ours, &Operation::delete_sheet(deleted))?;
         let theirs = read_bytes(std::fs::read(saved(number))?, Format::Ods)?;
         let (ours, theirs) = (formulas_and_names(&ours), formulas_and_names(&theirs));
         assert!(
@@ -1328,12 +1299,7 @@ fn package_deletion_differences(format: Format) -> Result<Vec<String>, Box<dyn s
         reference.reads = reads_of(&remaining);
         references.push(reference);
         let mut workbook = read_bytes(bytes.clone(), format)?;
-        apply(
-            &mut workbook,
-            &Operation::DeleteSheet {
-                sheet: (*deleted).to_owned(),
-            },
-        )?;
+        apply(&mut workbook, &Operation::delete_sheet(deleted))?;
         let path = format!("{DIR}/deletion_ours_{number}.{extension}");
         std::fs::write(&path, write_bytes(&workbook, format)?)?;
         let mut ours = reading_case("reopened", &path, None, None);

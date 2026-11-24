@@ -8,8 +8,8 @@ only where the planner can show, from the operations and the dependencies of the
 the fused operation leaves what applying them in order leaves; everywhere else the order is kept.
 
 An operation that no rule moves is a boundary of the pipeline: nothing fuses across it. The run
-calculates only where an operation needs the results (a conversion to values, `Find`,
-`FindReplace`) and at the end, and a calculation is skipped when nothing marked a formula stale
+calculates only where an operation needs the results (a conversion to values, `FindReplace`, any
+operation whose [references](references.md) come from a `find`) and at the end, and a calculation is skipped when nothing marked a formula stale
 since the last one.
 
 ## Run
@@ -17,6 +17,7 @@ since the last one.
 | Behaviour | Test |
 | --- | --- |
 | The operations of a list are named by the lines as the operations before them left them, as a person names them in the application. | `short_plans_match_order` |
+| The references of an operation are what its expression gives when the operation runs: a literal reference and a part of one need nothing of the workbook, so the planner reads what they name; a `find` reads the calculated cells of the workbook where the operation stands. | `a_part_of_a_literal_fuses_with_the_lines_it_names`, `a_search_is_a_boundary_of_the_plan` |
 | An error of a run names the first operation of the list that was given which the failing step stands for. | `failure_names_written_operation` |
 | A conversion to values that turns no formula into a value marks no formula stale, so the next conversion does not calculate again. | `kept_reads_match_stepwise` |
 
@@ -38,14 +39,14 @@ reaches the container through `scripts/run.sh env NAME=value cargo test`.
 | Deletions of rows (or of columns) of the same sheet that follow each other fuse into one operation: the lines they delete, found in the workbook as it was read, are joined and written once. | `same_sheet_deletes_fuse`, `deletions_only_match_order` |
 | Deletions fuse in a sheet with array formulas unless the lines of the two deletions together cover an array formula that neither covers alone: in order, a deletion that reaches an array formula either covers it whole or fails, and the fused one would succeed. A deletion that misses every array formula, or covers one whole, fuses. | `deletes_fuse_beside_an_array_formula`, `deletes_cutting_an_array_formula_keep_order` |
 | Deletions of other sheets and hiding of columns are passed by the fusion, and so is `Clear` of other sheets. | `deletes_fuse_past_other_sheet`, `long_plans_match_order` |
-| A selection (`Operation::Selected`) and a `FindReplace` are the boundaries of a plan: whatever sheet or axis they name, no operation crosses them and the operations on both sides do not fuse. | `selection_blocks_delete_moves`, `find_blocks_delete_moves`, `find_blocks_hiding_moves` |
+| An operation whose references come from a `find` and a `FindReplace` are the boundaries of a plan: whatever sheet or axis they name, no operation crosses them and the operations on both sides do not fuse. | `selection_blocks_delete_moves`, `find_blocks_delete_moves`, `find_blocks_hiding_moves` |
 | Sheet names are compared without regard to case where the rules compare them, and an operation that names a sheet in another case is of no rule, so it stops the fusion. | `unicode_sheet_names_keep_order` |
 | A `Find` that reads the sheet that loses lines, or hides rows that its formulas depend on, keeps its order. | `find_keeps_order_past_read_sheet_delete`, `find_keeps_order_past_hiding_it_reads`, `find_keeps_order_past_hiding_through_indirect` |
-| Runs of lines that do not touch fuse into one deletion of several runs (`DeleteRowRuns`, `DeleteColumnRuns`), which rewrites each formula once and leaves what deleting the runs one by one from the last to the first leaves. | `disjoint_deletes_make_runs`, `runs_equal_deletes_one_by_one` |
+| Runs of lines that do not touch fuse into one deletion of several references to rows (or to columns), which rewrites each formula once and leaves what deleting the runs one by one from the last to the first leaves. | `disjoint_deletes_make_runs`, `runs_equal_deletes_one_by_one` |
 | An insertion of lines, a `Find` that reads the sheet that loses lines and any operation that the rules do not name stop a fusion: the order is kept. | `insertion_stops_fusion`, `find_keeps_order_with_deleted_sheet` |
 | Hiding and showing of the same lines of a sheet fuse into the operations that leave the last state of each line. Hiding and showing of rows, which mark stale the formulas that depend on hidden rows whenever the hidden rows change, fuse in opposite directions, and pass deletions and insertions of lines and other hiding of rows, only when no formula of the workbook depends on hidden rows. | `hidden_runs_fuse`, `hiding_keeps_order_when_formulas_read_it` |
 | A `Calculate` followed by a `Calculate` or a `CalculateAll` is dropped, unless the workbook iterates circular formulas: then each pass starts from the values the last one left, and every calculation is kept. A `Calculate` that ends the plan stays, since it carries its own clock, which can differ from the one the final calculation of the run uses. | `calculations_fuse`, `calculations_kept_when_iterating` |
-| Conversions to values of rectangles of the same sheet that follow each other fuse into one `ToValuesRanges`, which converts every rectangle as the workbook is before the operation, when no formula of a later rectangle depends, directly or through other formulas, on the cells of an earlier one: running in order calculates between them the formulas that read the first rectangle, which changes nothing in cells that do not read it. The rectangles stay apart, since converting a rectangle marks stale the readers of any of its cells only when one of its own formulas became a value. | `conversions_fuse_into_one_operation`, `conversions_apart_fuse_too`, `long_plans_match_order` |
+| Conversions to values of rectangles of the same sheet that follow each other fuse into one `ToValues` with a reference for each rectangle, which converts every rectangle as the workbook is before the operation, when no formula of a later rectangle depends, directly or through other formulas, on the cells of an earlier one: running in order calculates between them the formulas that read the first rectangle, which changes nothing in cells that do not read it. The rectangles stay apart, since converting a rectangle marks stale the readers of any of its cells only when one of its own formulas became a value. | `conversions_fuse_into_one_operation`, `conversions_apart_fuse_too`, `long_plans_match_order` |
 | The conversions keep their order when a formula of the later one reads the cells of the earlier one, when an array formula lies in either rectangle, when the plan wrote formulas, names or sheets before them, and when the workbook iterates. | `conversion_of_a_reader_keeps_order`, `conversions_with_a_boundary_between_keep_order` |
 
 ## Measured
@@ -64,5 +65,5 @@ one at a time are 1 operation and 1 rewrite once planned.
 
 | Defect | Stage | Depends on |
 | --- | --- | --- |
-| `Copy`, `Cut`, `Paste`, `FindReplace`, the operations on names and the operations on sheets (`AddSheet`, `DuplicateSheet`, `RenameSheet`, `DeleteSheet`, `MoveSheet`, `HideSheet`, `ShowSheet`) have no rule: they keep their order and stop every rule that would pass them. A `DuplicateSheet` stops all rules for the rest of the plan because the name of its copy is not known without running it. | M3 operations | Each one reads or writes the text of formulas, the names or the order of sheets, and a rule needs a proof of the same kind as the one for deletions. |
+| `Copy`, `Cut`, `Paste`, `FindReplace`, the operations on names and the operations on sheets (`AddSheet`, `DuplicateSheet`, `RenameSheet`, `MoveSheet`, and `Delete`, `Hide` and `Show` given a sheet) have no rule: they keep their order and stop every rule that would pass them. A `DuplicateSheet` stops all rules for the rest of the plan because the name of its copy is not known without running it. | M3 operations | Each one reads or writes the text of formulas, the names or the order of sheets, and a rule needs a proof of the same kind as the one for deletions. |
 | The planner takes the formulas of the workbook as it was read: conversions fuse only when the operations before them are deletions, hiding, showing, conversions, `Clear` and calculations. | M3 operations | Any operation that writes formulas, names or sheets would need the dependencies of the workbook at that place, which the planner does not build. |

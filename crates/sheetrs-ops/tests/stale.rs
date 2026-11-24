@@ -110,14 +110,7 @@ fn deletion_flags_readers_of_removed_cells() -> TestResult {
         &[("A1", formula("S1!C1+1")), ("A2", formula("S1!D1+1"))],
         &[],
     )?;
-    apply(
-        &mut workbook,
-        &Operation::DeleteColumns {
-            sheet: "S1".to_owned(),
-            first: 2,
-            count: 1,
-        },
-    )?;
+    apply(&mut workbook, &Operation::delete_columns("S1", 2, 1))?;
     // Column K is column J now.
     for (address, expected) in [
         ("J1", true),
@@ -153,14 +146,7 @@ fn insertion_flags_ranges_that_grow() -> TestResult {
         &[],
         &[],
     )?;
-    apply(
-        &mut workbook,
-        &Operation::AddColumns {
-            sheet: "S1".to_owned(),
-            first: 2,
-            count: 1,
-        },
-    )?;
+    apply(&mut workbook, &Operation::add_columns("S1", 2, 1))?;
     for (address, expected) in [
         ("L1", true),
         ("L2", false),
@@ -188,14 +174,7 @@ fn moved_position_readers_flagged() -> TestResult {
         &[],
         &[],
     )?;
-    apply(
-        &mut workbook,
-        &Operation::DeleteColumns {
-            sheet: "S1".to_owned(),
-            first: 2,
-            count: 1,
-        },
-    )?;
+    apply(&mut workbook, &Operation::delete_columns("S1", 2, 1))?;
     assert!(stale(&workbook, "S1", "J1")?);
     assert!(stale(&workbook, "S1", "J2")?);
     assert!(!stale(&workbook, "S1", "J3")?);
@@ -224,14 +203,7 @@ fn moved_names_flag_their_readers_chain_only_when_cells_change() -> TestResult {
             ("N_range_chain", "SUM(N_range)"),
         ],
     )?;
-    apply(
-        &mut workbook,
-        &Operation::DeleteColumns {
-            sheet: "S1".to_owned(),
-            first: 2,
-            count: 1,
-        },
-    )?;
+    apply(&mut workbook, &Operation::delete_columns("S1", 2, 1))?;
     for (address, expected) in [
         ("J1", true),
         ("J2", false),
@@ -305,14 +277,7 @@ fn flagged_formula_readers_calculate_after_deletion() -> TestResult {
         ],
         &[],
     )?;
-    apply(
-        &mut workbook,
-        &Operation::DeleteColumns {
-            sheet: "S1".to_owned(),
-            first: 1,
-            count: 1,
-        },
-    )?;
+    apply(&mut workbook, &Operation::delete_columns("S1", 1, 1))?;
     calculate(&mut workbook, false)?;
     for address in ["A1", "A2", "A3"] {
         assert!(
@@ -386,14 +351,7 @@ fn text_cached_in_other_locale_kept_until_forced() -> TestResult {
     // An operation that reads none of the cells leaves the text as the file held it, calculated
     // again only by a forced calculation, which gives the day name of the locale in use.
     let mut workbook = day_name_book()?;
-    apply(
-        &mut workbook,
-        &Operation::DeleteColumns {
-            sheet: "S1".to_owned(),
-            first: 3,
-            count: 1,
-        },
-    )?;
+    apply(&mut workbook, &Operation::delete_columns("S1", 3, 1))?;
     calculate(&mut workbook, false)?;
     assert_eq!(
         value(&workbook, "S1", "C1")?,
@@ -444,11 +402,7 @@ fn conversion_flags_readers_of_converted() -> TestResult {
     )?;
     apply(
         &mut workbook,
-        &Operation::ToValues {
-            sheet: "S1".to_owned(),
-            first: CellPos { row: 0, col: 1 },
-            last: CellPos { row: 1, col: 1 },
-        },
+        &Operation::to_values("S1", CellPos { row: 0, col: 1 }, CellPos { row: 1, col: 1 }),
     )?;
     for (sheet, address, expected) in [
         ("S1", "C1", true),

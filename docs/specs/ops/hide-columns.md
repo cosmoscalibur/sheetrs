@@ -1,6 +1,6 @@
 # Hide and Show Columns
 
-`Operation::HideColumns` and `Operation::ShowColumns` of `sheetrs-ops` hide and show columns of a
+`Operation::Hide` and `Operation::Show` of `sheetrs-ops`, given references to columns, hide and show columns of a
 sheet, each run as its first column (from zero) and how many follow. The columns stay in the
 sheet. Observed through `sheetrs-testkit` with LibreOffice 26.8 (`IsVisible` of the columns).
 

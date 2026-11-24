@@ -4,9 +4,7 @@
 use sheetrs_calc::{Clock, Options, Session};
 use sheetrs_core::Workbook;
 
-use crate::{
-    Clipboard, Error, Operation, SelectedAction, apply_in, optimize, rows, selection, values,
-};
+use crate::{Clipboard, Error, Operation, Refs, apply_in, optimize, targets};
 
 /// Plans `operations` and applies the plan to `workbook`, calculating the formulas that need it
 /// before the first replacement by values and at the end; `now` is the moment that `TODAY` and
@@ -101,49 +99,64 @@ pub struct Stats {
     pub circular: usize,
 }
 
+/// Whether `operation` reads the calculated results of the formulas: a conversion to values, a
+/// replacement of texts and any operation whose references come from a `find`.
+fn reads_results(operation: &Operation) -> bool {
+    match operation {
+        Operation::ToValues { .. } | Operation::FindReplace { .. } => true,
+        Operation::Delete { target }
+        | Operation::Insert { target }
+        | Operation::Hide { target }
+        | Operation::Show { target }
+        | Operation::Clear { target }
+        | Operation::Copy { target }
+        | Operation::Cut { target }
+        | Operation::Paste { target }
+        | Operation::PasteSpecial { target, .. } => target.finds(),
+        _ => false,
+    }
+}
+
+/// Whether the references that `target` gives are known without the workbook and are all of the
+/// kinds `kinds` says.
+fn only(target: &Refs, kinds: &[&str]) -> bool {
+    target
+        .literal()
+        .is_some_and(|all| all.iter().all(|found| kinds.contains(&found.kind())))
+}
+
 /// Whether `operation` changes what the formulas read, or marks them stale, so that the next
-/// operation that reads their results calculates first.
+/// operation that reads their results calculates first. Hiding or showing columns and sheets
+/// leaves the formulas as they are; rows are what formulas can depend on.
 pub(crate) fn dirties(operation: &Operation) -> bool {
-    matches!(
-        operation,
-        Operation::DeleteRows { .. }
-            | Operation::DeleteColumns { .. }
-            | Operation::DeleteRowRuns { .. }
-            | Operation::DeleteColumnRuns { .. }
-            | Operation::AddRows { .. }
-            | Operation::AddColumns { .. }
-            | Operation::Clear { .. }
-            | Operation::Selected {
-                action: SelectedAction::Clear,
-                ..
-            }
-            | Operation::FindReplace { .. }
-            | Operation::Cut { .. }
-            | Operation::Paste { .. }
-            | Operation::PasteSpecial { .. }
-            | Operation::HideRows { .. }
-            | Operation::ShowRows { .. }
-            | Operation::DeleteName { .. }
-            | Operation::AddName { .. }
-            | Operation::RenameName { .. }
-            | Operation::AddSheet { .. }
-            | Operation::DuplicateSheet { .. }
-            | Operation::MoveSheet { .. }
-            | Operation::DeleteSheet { .. }
-    )
+    match operation {
+        Operation::Hide { target } | Operation::Show { target } => {
+            !only(target, &["columns", "sheet"])
+        }
+        Operation::Delete { .. }
+        | Operation::Insert { .. }
+        | Operation::Clear { .. }
+        | Operation::FindReplace { .. }
+        | Operation::Cut { .. }
+        | Operation::Paste { .. }
+        | Operation::PasteSpecial { .. }
+        | Operation::DeleteName { .. }
+        | Operation::AddName { .. }
+        | Operation::RenameName { .. }
+        | Operation::AddSheet { .. }
+        | Operation::DuplicateSheet { .. }
+        | Operation::MoveSheet { .. } => true,
+        _ => false,
+    }
 }
 
 /// Whether `operation` moves lines and writes the formulas again.
 fn rewrites(operation: &Operation) -> bool {
-    matches!(
-        operation,
-        Operation::DeleteRows { .. }
-            | Operation::DeleteColumns { .. }
-            | Operation::DeleteRowRuns { .. }
-            | Operation::DeleteColumnRuns { .. }
-            | Operation::AddRows { .. }
-            | Operation::AddColumns { .. }
-    )
+    match operation {
+        Operation::Delete { target } => !only(target, &["sheet"]),
+        Operation::Insert { .. } => true,
+        _ => false,
+    }
 }
 
 /// Applies `operation` as [`apply_in`] does, with what the formulas read kept in `session`: the
@@ -156,29 +169,22 @@ fn apply_with(
     session: &mut Session,
 ) -> Result<bool, Error> {
     match operation {
-        Operation::ToValues { sheet, first, last } => {
-            values::to_values_in(workbook, sheet, *first, *last, session)
+        Operation::ToValues { target } => {
+            targets::to_values(workbook, &target.resolve(workbook)?, session)
         }
-        Operation::ToValuesRanges { sheet, ranges } => {
-            values::to_values_ranges_in(workbook, sheet, ranges, session)
-        }
-        Operation::HideRows { sheet, runs } => {
-            rows::hide_rows_in(workbook, sheet, runs, session).map(|()| false)
-        }
-        Operation::ShowRows { sheet, runs } => {
-            rows::show_rows_in(workbook, sheet, runs, session).map(|()| false)
-        }
-        Operation::Selected { sources, action } => {
-            let converted = selection::act(workbook, sources, *action)?;
-            if converted || *action == SelectedAction::Clear {
+        Operation::Hide { target } | Operation::Show { target } => {
+            let references = target.resolve(workbook)?;
+            let what = if matches!(operation, Operation::Hide { .. }) {
+                targets::Visibility::Hide
+            } else {
+                targets::Visibility::Show
+            };
+            if references.iter().any(|found| found.kind() == "sheet") {
                 session.invalidate();
             }
-            Ok(converted)
+            targets::visibility(workbook, &references, what, session).map(|()| false)
         }
-        Operation::HideColumns { .. }
-        | Operation::ShowColumns { .. }
-        | Operation::Calculate { .. }
-        | Operation::CalculateAll { .. } => {
+        Operation::Calculate { .. } | Operation::CalculateAll { .. } => {
             apply_in(workbook, operation, clipboard).map(|()| false)
         }
         _ => {
@@ -215,14 +221,7 @@ pub(crate) fn run(
             Ok::<(), Error>(())
         };
     for (index, operation) in operations.iter().enumerate() {
-        if matches!(
-            operation,
-            Operation::ToValues { .. }
-                | Operation::ToValuesRanges { .. }
-                | Operation::Selected { .. }
-                | Operation::FindReplace { .. }
-        ) && !calculated
-        {
+        if reads_results(operation) && !calculated {
             calculate(workbook, options, stats, &mut session)?;
             calculated = true;
         }

@@ -6,8 +6,7 @@ use std::fs::File;
 use sheetrs_calc::Clock;
 use sheetrs_core::CellPos;
 use sheetrs_ops::{
-    CellsRef, Matching, Operation, Reference, Rules, Search, SelectedAction, SheetRef, Source,
-    execute, plan,
+    CellsRef, Matching, Operation, Reference, Refs, Rules, Search, SheetRef, execute, plan,
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -46,20 +45,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// Deletes the first columns of a sheet, replaces formulas by their values and hides rows.
 fn by_hand() -> Vec<Operation> {
     vec![
-        Operation::DeleteColumns {
-            sheet: "INFO_PERSONAL".to_owned(),
-            first: 0,
-            count: 3,
-        },
-        Operation::ToValues {
-            sheet: "INPUTS".to_owned(),
-            first: CellPos { row: 1, col: 3 },
-            last: CellPos { row: 900, col: 7 },
-        },
-        Operation::HideRows {
-            sheet: "INPUTS".to_owned(),
-            runs: vec![(10, 5), (40, 2)],
-        },
+        Operation::delete_columns("INFO_PERSONAL", 0, 3),
+        Operation::to_values(
+            "INPUTS",
+            CellPos { row: 1, col: 3 },
+            CellPos { row: 900, col: 7 },
+        ),
+        Operation::hide_rows("INPUTS", &[(10, 5), (40, 2)]),
     ]
 }
 
@@ -68,34 +60,34 @@ fn by_hand() -> Vec<Operation> {
 fn search_and_move() -> Vec<Operation> {
     let cell = |row, col| CellPos { row, col };
     vec![
-        Operation::Selected {
-            sources: vec![Source::Find {
-                target: Reference::Sheet(SheetRef {
+        Operation::Clear {
+            target: Refs::find(
+                SheetRef {
                     sheet: "INPUTS".to_owned(),
-                }),
-                search: Search {
+                },
+                Search {
                     text: "pending".to_owned(),
                     matching: Matching::Whole,
                     case_sensitive: false,
                     by_row: false,
                 },
-                scope: None,
-            }],
-            action: SelectedAction::Clear,
+            ),
         },
         Operation::Cut {
-            target: Reference::Cells(CellsRef {
+            target: (Reference::Cells(CellsRef {
                 sheet: "INPUTS".to_owned(),
                 first: cell(0, 0),
                 last: cell(9, 3),
-            }),
+            }))
+            .into(),
         },
         Operation::Paste {
-            target: Reference::Cells(CellsRef {
+            target: (Reference::Cells(CellsRef {
                 sheet: "BIENES".to_owned(),
                 first: cell(0, 0),
                 last: cell(0, 0),
-            }),
+            }))
+            .into(),
         },
     ]
 }

@@ -1,6 +1,6 @@
 # Sheets
 
-`Operation::AddSheet`, `DuplicateSheet`, `MoveSheet`, `DeleteSheet`, `HideSheet` and `ShowSheet` of `sheetrs-ops`; [Rename](rename.md) has `RenameSheet`.
+`Operation::AddSheet`, `DuplicateSheet` and `MoveSheet` of `sheetrs-ops`, and `Delete`, `Hide` and `Show` given a reference to a sheet ([references](references.md)); [Rename](rename.md) has `RenameSheet`.
 
 ## Observations
 
