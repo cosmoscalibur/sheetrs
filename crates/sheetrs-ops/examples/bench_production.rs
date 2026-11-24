@@ -5,7 +5,7 @@
 //! peak of a phase is the high-water mark of the resident set (`VmHWM` of `/proc/self/status`),
 //! which is reset before the phase through `/proc/self/clear_refs`, so it is the peak reached by
 //! that phase alone (it includes what earlier phases left in memory). `FIXED_NOW=<serial>` freezes the clock and `PLAN_JSON=<path>` writes
-//! the plan as lines of JSON for `production_uno.py`. `DETAIL=1` runs the operations one at a time
+//! the plan as lines of JSON for `production_uno.py`. `LAZY=1` executes the plan optimized (`execute_planned_in`) instead of in order. `DETAIL=1` runs the operations one at a time
 //! and prints how long the calculations and each kind of operation take. `WORKERS=<n>` sets the
 //! threads that read the large sheets (the number the machine gives, by default).
 
@@ -14,7 +14,10 @@ use std::time::{Duration, Instant};
 
 use sheetrs_calc::{Clock, Dependencies, Options, recalculate};
 use sheetrs_core::Workbook;
-use sheetrs_ops::{Clipboard, Operation, PlanError, Rules, Selection, apply, execute_in, plan};
+use sheetrs_ops::{
+    Caches, Clipboard, Frame, Operation, PlanError, Rules, Selection, apply, execute_in,
+    execute_planned_in, plan,
+};
 
 /// Reads a field of kibibytes of `/proc/self/status`.
 fn status_kib(field: &str) -> u64 {
@@ -98,6 +101,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let stats = if std::env::var("DETAIL").is_ok() {
         detail(&mut workbook, &operations, now)?;
         None
+    } else if std::env::var("LAZY").is_ok() {
+        Some(execute_planned_in(
+            &mut workbook,
+            &operations,
+            Frame::Sequential,
+            Caches::Verified,
+            now,
+            &Clipboard::new(),
+            &mut Selection::new(),
+        )?)
     } else {
         Some(execute_in(
             &mut workbook,
