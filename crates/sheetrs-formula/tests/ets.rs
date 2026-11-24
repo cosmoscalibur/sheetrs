@@ -20,7 +20,7 @@ const KNOWN_FILE: &str = concat!(
 
 #[test]
 fn ets_functions_calculate() -> Result<(), Box<dyn StdError>> {
-    // The forecasts of series with no season, the multiplicative ones, the intervals and the statistics, which come from another optimization of the parameters: M4.
+    // The forecasts of series with no season, the multiplicative ones, the intervals and the statistics, which come from another optimization of the parameters: M2.
     let known_file = fs::read_to_string(KNOWN_FILE)?;
     let known: Vec<&str> = known_file.lines().collect();
     let found = common::differences(INPUTS, TABLE, &known, &[], &[], &[])?;

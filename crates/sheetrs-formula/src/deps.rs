@@ -194,6 +194,14 @@ struct Walk<'a> {
     places: &'a mut Vec<Resolved>,
 }
 
+/// The expression inside the groups that surround it.
+fn strip_groups(expression: &Expr) -> &Expr {
+    match &expression.kind {
+        Kind::Group(inner, _) => strip_groups(inner),
+        _ => expression,
+    }
+}
+
 impl Walk<'_> {
     fn expression(&mut self, expression: &Expr) {
         match &expression.kind {
@@ -229,13 +237,8 @@ impl Walk<'_> {
                         waiting = Some(text.clone());
                         continue;
                     }
-                    if let (true, Kind::Reference(reference)) = (by_position, &argument.value.kind)
-                    {
-                        if self.expanding.is_empty()
-                            && let Some(area) = resolve(reference, self.sheets, self.current)
-                        {
-                            self.places.push(area);
-                        }
+                    if by_position && self.place_of(&argument.value) {
+                        // Taken as a place: its cells are not read.
                     } else {
                         self.expression(&argument.value);
                     }
@@ -263,6 +266,49 @@ impl Walk<'_> {
             | Kind::Error(_)
             | Kind::ReferenceError(_)
             | Kind::Missing => {}
+        }
+    }
+
+    /// Records the rectangle that `expression` names, through the groups around it and through a
+    /// name whose expression is a reference, and tells whether it did. Anything else is not a place.
+    fn place_of(&mut self, expression: &Expr) -> bool {
+        match &expression.kind {
+            Kind::Group(inner, _) => self.place_of(inner),
+            Kind::Reference(reference) => {
+                if self.expanding.is_empty()
+                    && let Some(area) = resolve(reference, self.sheets, self.current)
+                {
+                    self.places.push(area);
+                }
+                true
+            }
+            Kind::Name { text, .. } => {
+                if self.bound.iter().any(|bound| bound == text) {
+                    return false;
+                }
+                let defined: Vec<(&str, Option<usize>)> = self
+                    .names
+                    .iter()
+                    .map(|name| (name.name.as_str(), name.scope))
+                    .collect();
+                let Some(found) = find_name(text, self.current, &defined) else {
+                    return false;
+                };
+                if self.expanding.contains(&found) {
+                    return false;
+                }
+                let Kind::Reference(reference) = &strip_groups(&self.names[found].expression).kind
+                else {
+                    return false;
+                };
+                if self.expanding.is_empty()
+                    && let Some(area) = resolve(reference, self.sheets, self.current)
+                {
+                    self.places.push(area);
+                }
+                true
+            }
+            _ => false,
         }
     }
 
@@ -322,6 +368,23 @@ mod tests {
         let found = precedents(&expression, &["S1"], 0, &[]);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].columns, (2, 2));
+    }
+
+    #[test]
+    fn position_through_group_and_name() {
+        let names = [Defined {
+            name: "Total".to_owned(),
+            scope: None,
+            expression: read("S2!$B$1:$B$3"),
+        }];
+        let context = Context { names: &["Total"] };
+        let text = "ROW((A1:A3))+ROWS(Total)+COLUMN(((B2)))+SUM(C1)";
+        let expression = parse(text, Dialect::Ooxml, context).expect("a formula");
+        let found = reads(&expression, &["S1", "S2"], 0, &names);
+        assert_eq!(found.areas.len(), 1);
+        assert_eq!(found.areas[0].columns, (2, 2));
+        assert_eq!(found.places.len(), 3);
+        assert_eq!(found.places[1].sheets, (1, 1));
     }
 
     #[test]

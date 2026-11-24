@@ -21,7 +21,7 @@ const KNOWN_FILE: &str = concat!(
 #[test]
 fn matrix_functions_calculate() -> Result<(), Box<dyn StdError>> {
     // The inputs that differ: which of several equal bins of `FREQUENCY` gets the count, the last
-    // places of `MINVERSE` of order three and of the regressions: M4.
+    // places of `MINVERSE` of order three and of the regressions: M2.
     let known_file = fs::read_to_string(KNOWN_FILE)?;
     let known: Vec<&str> = known_file.lines().collect();
     let found = common::differences(INPUTS, TABLE, &known, &[], &[], &[])?;

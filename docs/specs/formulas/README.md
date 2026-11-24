@@ -11,6 +11,7 @@ the printer and the evaluator are checked against, with or without the oracle.
 | [text](text.md) | How a formula is read and written in XLSX and in ODS |
 | [recalculation](recalculation.md) | What is calculated again in a workbook, and in what order |
 | [values](values.md) | What a formula calculates: coercions, comparisons, rounding and errors |
+| [solver](solver.md) | The solvers that the office offers and what they give on a linear problem |
 
 The functions to calculate are chosen by their use in the private workbooks, counted with
 `crates/sheetrs-xlsx/examples/function_census.rs`, which prints the number of workbooks and cells that

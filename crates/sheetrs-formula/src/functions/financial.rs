@@ -3,7 +3,7 @@
 use crate::fmath;
 use sheetrs_core::{ErrorKind, Value, ValueRef};
 
-use super::{Args, Item, Operand, Run, Sum, count_as_float, each_cell, error, finite, number};
+use super::{Args, Item, Operand, Run, Sum, count_as_float, each_cell, error, finite};
 use crate::eval::{ordered_values, same};
 
 /// The number of arguments and the calculation of the function called `name`, when it is one of
@@ -60,7 +60,7 @@ fn optional(args: &mut Args<'_, '_>, at: usize, default: f64) -> Result<f64, Err
 
 /// Whether the payments fall at the start of the periods.
 fn at_start(args: &mut Args<'_, '_>, at: usize) -> Result<f64, ErrorKind> {
-    optional(args, at, 0.0).map(|kind| if same(kind, 0.0) { 0.0 } else { 1.0 })
+    optional(args, at, 0.0).map(|kind| f64::from(u8::from(is_due(kind))))
 }
 
 #[derive(Clone, Copy)]
@@ -103,6 +103,13 @@ fn annuity(args: &mut Args<'_, '_>, quantity: Quantity) -> Operand {
     finite(result)
 }
 
+/// Whether the payments fall at the start of the periods: any `type` that is not 0.
+fn is_due(kind: f64) -> bool {
+    !same(kind, 0.0)
+}
+
+/// The payment that pays `present` and `future` off, from the exponential of the periods of the
+/// logarithm of the growth, as the oracle writes it.
 fn payment(rate: f64, periods: f64, present: f64, future: f64, kind: f64) -> f64 {
     if rate == 0.0 {
         -(present + future) / periods
@@ -113,22 +120,49 @@ fn payment(rate: f64, periods: f64, present: f64, future: f64, kind: f64) -> f64
     }
 }
 
+/// The future value of `present` and of `periods` payments of `pmt`.
 fn future_value(rate: f64, periods: f64, pmt: f64, present: f64, kind: f64) -> f64 {
     if rate == 0.0 {
         -(present + pmt * periods)
     } else {
-        let growth = fmath::powf(1.0 + rate, periods);
-        -(present * growth + pmt * (1.0 + rate * kind) * (growth - 1.0) / rate)
+        let term = fmath::powf(1.0 + rate, periods);
+        if is_due(kind) {
+            -(present * term + pmt * (1.0 + rate) * (term - 1.0) / rate)
+        } else {
+            -(present * term + pmt * (term - 1.0) / rate)
+        }
     }
 }
 
+/// The present value of `future` and of `periods` payments of `pmt`, with the powers of a negative
+/// exponent that the oracle uses.
 fn present_value(rate: f64, periods: f64, pmt: f64, future: f64, kind: f64) -> f64 {
     if rate == 0.0 {
         -(future + pmt * periods)
+    } else if is_due(kind) {
+        -(future * fmath::powf(1.0 + rate, -periods)
+            + pmt * (1.0 - fmath::powf(1.0 + rate, -periods + 1.0)) / rate
+            + pmt)
     } else {
-        let growth = fmath::powf(1.0 + rate, periods);
-        -(future + pmt * (1.0 + rate * kind) * (growth - 1.0) / rate) / growth
+        -(future * fmath::powf(1.0 + rate, -periods)
+            + pmt * (1.0 - fmath::powf(1.0 + rate, -periods)) / rate)
     }
+}
+
+/// The balance that is left after `period` payments of `pmt` of a loan of `present`, which the
+/// interest of the next period is taken from.
+fn interest_of(rate: f64, period: f64, pmt: f64, present: f64, kind: f64) -> f64 {
+    let balance = if is_due(kind) {
+        if same(period, 1.0) {
+            return 0.0;
+        }
+        future_value(rate, period - 2.0, pmt, present, 1.0) - pmt
+    } else if same(period, 1.0) {
+        -present
+    } else {
+        future_value(rate, period - 1.0, pmt, present, 0.0)
+    };
+    balance * rate
 }
 
 fn periods(args: &mut Args<'_, '_>) -> Operand {
@@ -170,22 +204,65 @@ fn rate(args: &mut Args<'_, '_>) -> Operand {
         Ok(values) => values,
         Err(failure) => return error(failure),
     };
-    let balance = |r: f64| future - future_value(r, periods, pmt, present, kind);
-    let mut current = guess;
-    for _ in 0..200 {
-        let step = 1e-7;
-        let value = balance(current);
-        let slope = (balance(current + step) - value) / step;
-        if slope == 0.0 || !slope.is_finite() {
-            return error(ErrorKind::Num);
-        }
-        let next = current - value / slope;
-        if (next - current).abs() < 1e-14 {
-            return finite(next);
-        }
-        current = next;
+    if periods <= 0.0 {
+        return error(invalid_argument());
     }
-    error(ErrorKind::Num)
+    let mut rate = guess;
+    for _ in 0..RATE_ITERATIONS {
+        let (term, slope) = rate_terms(rate, periods, pmt, present, future, kind);
+        if term.abs() < 1e-14 {
+            return finite(rate);
+        }
+        let next = rate - term / slope;
+        if !next.is_finite() || next < -1.0 {
+            break;
+        }
+        let step = (next - rate).abs();
+        rate = next;
+        if step < RATE_STEP {
+            return finite(rate);
+        }
+    }
+    error(ErrorKind::Other("Err:523".into()))
+}
+
+/// The step of the iteration of `RATE` below which its last iterate is the answer.
+const RATE_STEP: f64 = 1e-7;
+
+/// The iterations of `RATE` before it is `Err:523`.
+const RATE_ITERATIONS: u32 = 150;
+
+/// The balance of the annuity at `rate` and its derivative with respect to the rate, as the oracle
+/// writes them: the terms of the geometric series and its derivative apart.
+fn rate_terms(
+    rate: f64,
+    periods: f64,
+    pmt: f64,
+    present: f64,
+    future: f64,
+    kind: f64,
+) -> (f64, f64) {
+    let due = f64::from(u8::from(is_due(kind)));
+    let power_before = fmath::powf(1.0 + rate, periods - 1.0);
+    // The power of a whole number of periods is the one before times the base; of a fraction of
+    // them, a power of its own.
+    let power = if same(periods, periods.round()) {
+        power_before * (1.0 + rate)
+    } else {
+        fmath::powf(1.0 + rate, periods)
+    };
+    let (series, series_slope) = if rate == 0.0 {
+        (periods, periods * (periods - 1.0) / 2.0)
+    } else {
+        let series = (power - 1.0) / rate;
+        (series, periods * power_before / rate - series / rate)
+    };
+    // A payment at the start of the periods is moved into the future value and the present value,
+    // and the balance is that of a payment at the end.
+    let (future, present) = (future - pmt * due, present + pmt * due);
+    let term = future + present * power + pmt * series;
+    let slope = present * periods * power_before + pmt * series_slope;
+    (term, slope)
 }
 
 fn split_payment(args: &mut Args<'_, '_>, interest: bool) -> Operand {
@@ -207,26 +284,7 @@ fn split_payment(args: &mut Args<'_, '_>, interest: bool) -> Operand {
         return error(invalid_argument());
     }
     let pmt = payment(rate, periods, present, future, kind);
-    if same(rate, 0.0) {
-        let zero = if same(kind, 1.0) {
-            0.0
-        } else {
-            -(present * rate)
-        };
-        return number(if interest { zero } else { pmt - zero });
-    }
-    let due = same(kind, 1.0);
-    let interest_paid = if due && same(period, 1.0) {
-        0.0
-    } else if due {
-        let exponent = (period - 2.0) * fmath::ln_1p(rate);
-        let balance =
-            -(present * fmath::exp(exponent) + pmt * (1.0 + rate) * fmath::exp_m1(exponent) / rate);
-        (balance - pmt) * rate
-    } else {
-        let exponent = (period - 1.0) * fmath::ln_1p(rate);
-        -(present * fmath::exp(exponent) + pmt * fmath::exp_m1(exponent) / rate) * rate
-    };
+    let interest_paid = interest_of(rate, period, pmt, present, kind);
     finite(if interest {
         interest_paid
     } else {
@@ -474,16 +532,26 @@ fn declining_balance(args: &mut Args<'_, '_>) -> Operand {
         || salvage < 0.0
         || salvage > cost
         || life <= 0.0
-        || period <= 0.0
+        || period < 1.0
         || period > life
         || factor <= 0.0
     {
         return error(invalid_argument());
     }
-    // The depreciation up to a period is that of the rate, with the salvage as its limit.
-    let rate = (factor / life).min(1.0);
-    let total = |until: f64| (cost * (1.0 - fmath::powf(1.0 - rate, until))).min(cost - salvage);
-    finite(total(period) - total(period - 1.0).max(0.0))
+    // The value at the start of the period less the value at its end, which does not go under the salvage.
+    let rate = factor / life;
+    let (rate, before) = if rate >= 1.0 {
+        (1.0, if same(period, 1.0) { cost } else { 0.0 })
+    } else {
+        (rate, cost * fmath::powf(1.0 - rate, period - 1.0))
+    };
+    let after = cost * fmath::powf(1.0 - rate, period);
+    let depreciation = if after < salvage {
+        before - salvage
+    } else {
+        before - after
+    };
+    finite(depreciation.max(0.0))
 }
 
 fn fixed_declining_balance(args: &mut Args<'_, '_>) -> Operand {
@@ -615,7 +683,7 @@ fn dated_flows(args: &mut Args<'_, '_>, solve: bool) -> Operand {
         (Ok(flows), Ok(dates), Ok(rate)) => (flows, dates, rate),
         (Err(kind), ..) | (_, Err(kind), _) | (.., Err(kind)) => return error(kind),
     };
-    if flows.len() != dates.len() || flows.is_empty() || dates.iter().any(|d| *d < dates[0]) {
+    if flows.len() != dates.len() || flows.is_empty() {
         return error(invalid_argument());
     }
     let value = |rate: f64| -> f64 {
@@ -631,20 +699,38 @@ fn dated_flows(args: &mut Args<'_, '_>, solve: bool) -> Operand {
     if !flows.iter().any(|f| *f > 0.0) || !flows.iter().any(|f| *f < 0.0) {
         return error(invalid_argument());
     }
-    for _ in 0..100 {
-        let step = 1e-8;
-        let slope = (value(rate + step) - value(rate)) / step;
-        let next = rate - value(rate) / slope;
-        if !next.is_finite() {
-            break;
-        }
-        if (next - rate).abs() < 1e-12 {
-            return finite(next);
-        }
+    // Newton's method with the derivative written out, which stops when the step or the value is
+    // under `XIRR_EPSILON`.
+    let slope = |rate: f64| -> f64 {
+        flows
+            .iter()
+            .zip(&dates)
+            .skip(1)
+            .fold(0.0, |total, (flow, date)| {
+                let years = (date - dates[0]) / 365.0;
+                total - years * flow / fmath::powf(1.0 + rate, years + 1.0)
+            })
+    };
+    for _ in 0..XIRR_ITERATIONS {
+        let at = value(rate);
+        let next = rate - at / slope(rate);
+        let step = (next - rate).abs();
         rate = next;
+        if !next.is_finite() {
+            return error(invalid_argument());
+        }
+        if step <= XIRR_EPSILON || at.abs() <= XIRR_EPSILON {
+            return finite(rate);
+        }
     }
     error(ErrorKind::Other("Err:523".into()))
 }
+
+/// The step or the value of `XIRR` at or under which its iterate is the answer.
+const XIRR_EPSILON: f64 = 1e-10;
+
+/// The iterations of `XIRR` before it is `Err:523`.
+const XIRR_ITERATIONS: u32 = 50;
 
 fn cumulative(args: &mut Args<'_, '_>, interest: bool) -> Operand {
     let values: Result<[f64; 6], ErrorKind> = (|| {
@@ -676,16 +762,7 @@ fn cumulative(args: &mut Args<'_, '_>, interest: bool) -> Operand {
     let mut total = 0.0;
     let mut period = first;
     while period <= last {
-        let paid = if same(kind, 1.0) && same(period, 1.0) {
-            0.0
-        } else {
-            let before = if same(kind, 1.0) {
-                period - 2.0
-            } else {
-                period - 1.0
-            };
-            future_value(rate, before, pmt, present, kind) * rate
-        };
+        let paid = interest_of(rate, period, pmt, present, kind);
         total += if interest { paid } else { pmt - paid };
         period += 1.0;
     }

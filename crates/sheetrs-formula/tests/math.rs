@@ -20,7 +20,7 @@ const TABLE: &str = concat!(
 /// The inputs this stage does not calculate as the oracle does, with the stage that closes each;
 /// see `docs/specs/formulas/values.md`.
 const KNOWN: &[&str] = &[
-    // A multinomial whose sum is 171 or more, and the limit above which the oracle refuses one: M4.
+    // A multinomial whose sum is 171 or more, and the limit above which the oracle refuses one: M2.
     "MULTINOMIAL(1E10)",
     "MULTINOMIAL(1E300)",
     "MULTINOMIAL(1,171)",

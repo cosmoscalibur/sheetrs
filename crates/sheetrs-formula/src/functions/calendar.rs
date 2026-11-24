@@ -388,7 +388,7 @@ fn date_text(args: &mut Args<'_, '_>, time: bool) -> Operand {
         Value::Error(kind) => return error(kind),
         _ => return invalid(),
     };
-    match crate::datetext::parse_parts(&source) {
+    match crate::datetext::parse_parts_with(&source, time) {
         Some((value, true)) if !time => number(value.floor()),
         Some((value, false)) if time => number(whole_seconds(value.rem_euclid(1.0))),
         Some((value, true)) if time && !crate::eval::same(value, value.floor()) => {

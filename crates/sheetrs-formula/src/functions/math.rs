@@ -476,7 +476,11 @@ fn rounding_to_multiple(args: &mut Args<'_, '_>, direction: Multiple) -> Operand
     };
     let up = matches!(direction, Multiple::Ceiling);
     if same(step, 0.0) {
-        return if up { number(0.0) } else { invalid() };
+        return if up || same(x, 0.0) {
+            number(0.0)
+        } else {
+            invalid()
+        };
     }
     if x > 0.0 && step < 0.0 {
         return invalid();

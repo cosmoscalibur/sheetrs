@@ -76,7 +76,7 @@ fn in_runs(runs: &[(u32, u32)], row: u32) -> bool {
 
 /// The operand with the cells that `leave` names taken out: a reference becomes the array of the
 /// values of its cells that remain, by rows when `by_rows` and as the cells are stored otherwise.
-fn leaving_out(site: &Site<'_>, operand: Operand, leave: Leave, by_rows: bool) -> Operand {
+fn leaving_out(site: &Site<'_>, operand: Operand, leave: Leave) -> Operand {
     let areas = match operand {
         Operand::Area(area) if leave.rows() || leave.subtotals => vec![area],
         Operand::Areas(areas) if leave.rows() || leave.subtotals => areas,
@@ -101,7 +101,7 @@ fn leaving_out(site: &Site<'_>, operand: Operand, leave: Leave, by_rows: bool) -
                 row: area.rows.1,
                 col: area.columns.1,
             };
-            let mut kept: Vec<(u32, u32, Value)> = view
+            let kept: Vec<(u32, u32, Value)> = view
                 .cells_in(first, last)
                 .filter(|(pos, cell)| {
                     let subtotal = leave.subtotals
@@ -116,9 +116,6 @@ fn leaving_out(site: &Site<'_>, operand: Operand, leave: Leave, by_rows: bool) -
                     (pos.row, pos.col, value)
                 })
                 .collect();
-            if by_rows {
-                kept.sort_by_key(|(row, column, _)| (*row, *column));
-            }
             values.extend(kept.into_iter().map(|(_, _, value)| value));
         }
     }
@@ -148,7 +145,7 @@ fn subtotal(args: &mut Args<'_, '_>) -> Operand {
         } else {
             args.operand(at)
         };
-        nodes.push(constant(leaving_out(args.site, operand, leave, false)));
+        nodes.push(constant(leaving_out(args.site, operand, leave)));
     }
     let missing = vec![false; nodes.len()];
     let mut inner = Args {
@@ -320,7 +317,7 @@ fn aggregate(args: &mut Args<'_, '_>) -> Operand {
         let before = std::mem::replace(&mut args.frame.array, true);
         let data = args.operand(at);
         args.frame.array = before;
-        let operand = leaving_out(args.site, data, leave, true);
+        let operand = leaving_out(args.site, data, leave);
         let operand = if ignore_errors {
             without_errors(args.site, operand)
         } else {

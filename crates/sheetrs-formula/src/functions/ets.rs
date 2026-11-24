@@ -3,8 +3,8 @@
 
 use sheetrs_core::ErrorKind;
 
-use super::distributions::normal_quantile;
 use super::matrix::{matrix_at, strict};
+use super::normal_inverse::normal_quantile;
 use super::{Args, Operand, Run, error, finite};
 
 /// The number of arguments and the calculation of the function called `name`, when it is one of

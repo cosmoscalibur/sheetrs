@@ -18,7 +18,7 @@ const TABLE: &str = concat!(
 /// What the table holds for these inputs and the interpreter does not calculate alike, with the
 /// stage that closes each; see `docs/specs/formulas/values.md`.
 const KNOWN: &[&str] = &[
-    // Dates, times, currency and thousands separators read from a text: M4.
+    // Dates, times, currency and thousands separators read from a text: M2.
     r#""1/2"+1"#,
     r#""$1"+1"#,
     r#""1:30"+1"#,
@@ -28,17 +28,17 @@ const KNOWN: &[&str] = &[
     r#""-$1"+1"#,
     r#""$-1"+1"#,
     r#""1$"+1"#,
-    // The order of texts with accents follows the collation of the locale: M4.
+    // The order of texts with accents follows the collation of the locale: M2.
     r#""é"<"f""#,
     r#""ä"="a""#,
     // A difference between one and two times 2^-48 of the operand is zero for operands near a
-    // power of ten and is kept for others: M2.4.
+    // power of ten and is kept for others: M2.
     "1+4E-15-1",
     "1+4E-15=1",
 ];
 
 /// The inputs the parser does not read; the oracle gives them an error of its own (`Err:5xx`),
-/// which M2.6 reproduces.
+/// which M2 reproduces.
 /// The inputs with a number of more than 15 digits, which ODS cannot keep.
 const ODS_DIFFERS: &[&str] = &[
     "123456789.123456789-123456789",

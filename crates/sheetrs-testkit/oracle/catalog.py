@@ -70,6 +70,9 @@ def main():
                 def head(formula):
                     return formula.split("(")[0] if formula else "-"
                 print(f"{name}\t{category}\t{arguments}\t{head(xlsx.get(row))}\t{head(ods.get(row))}")
+            # The function of the data tables is not in the descriptions that the office lists: XLSX writes it
+            # as `TABLE` (`datatable_observations.tsv`).
+            print("MULTIPLE.OPERATIONS\t9\t5\tTABLE\tMULTIPLE.OPERATIONS")
             document.close(True)
             desktop.terminate()
         finally:

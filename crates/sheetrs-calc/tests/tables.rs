@@ -114,7 +114,7 @@ fn tables_calculate_reading_order() -> Result<(), Box<dyn StdError>> {
 }
 
 /// The inputs that the parser does not read, which have an error of the oracle of their own, and
-/// those that call a function that comes in a later batch: M2.6 and the batches of M2.7.
+/// those that call a function that comes in a later batch: stage M2.
 const EXACT: &[&str] = &[
     "1+",
     "1+*2",

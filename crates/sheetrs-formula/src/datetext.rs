@@ -7,6 +7,9 @@ use sheetrs_core::{DateOrder, DateSystem, Locale};
 use crate::dates::{days_from_civil, zero_of};
 
 thread_local! {
+    /// The day, from 1970, of the moment of the calculation being made: the year of a date that
+    /// is written without one.
+    static TODAY: Cell<i64> = const { Cell::new(0) };
     /// The day, from 1970, of the serial number 0 of the workbook being calculated.
     static ZERO: Cell<i64> = Cell::new(days_from_civil(1899, 12, 30));
 }
@@ -14,6 +17,12 @@ thread_local! {
 /// Counts the dates of the texts that follow from the zero of `system`, as the workbook does.
 pub(crate) fn use_system(system: DateSystem) {
     ZERO.with(|zero| zero.set(zero_of(system)));
+}
+
+/// Takes the moment of the calculation, as a serial date of the workbook being calculated.
+pub(crate) fn use_now(now: f64) {
+    let serial = crate::numbers::whole(now.floor()).unwrap_or(0);
+    TODAY.with(|today| today.set(serial + ZERO.with(Cell::get)));
 }
 
 /// The day, from 1970, of the serial number 0 of the workbook being calculated.
@@ -28,36 +37,139 @@ pub(crate) fn parse(text: &str) -> Option<f64> {
 
 /// As [`parse`], and whether the text holds a date.
 pub(crate) fn parse_parts(text: &str) -> Option<(f64, bool)> {
-    let text = text.trim();
+    parse_parts_with(text, false)
+}
+
+/// As [`parse_parts`]; `lenient` lets the minutes and the seconds of a time go past 59, as `TIMEVALUE`
+/// takes them and no other conversion does.
+pub(crate) fn parse_parts_with(text: &str, lenient: bool) -> Option<(f64, bool)> {
+    let text = text.trim_matches(|c| matches!(c, ' ' | '\u{a0}' | '\u{202f}'));
     if text.is_empty() {
         return None;
     }
-    if let Some(time) = parse_time(text) {
+    if let Some(time) = parse_time(text, lenient) {
         return Some((time, false));
     }
-    let (date_part, time_part) = match text.find([' ', 'T']) {
+    let (date_part, time_part) = match text.find([' ', 'T', 't']) {
         Some(at) if text[at..].len() > 1 => (&text[..at], Some(text[at + 1..].trim_start())),
         _ => (text, None),
     };
     let date = parse_date(date_part).or_else(|| parse_date_with_name(text))?;
     match time_part {
-        Some(time) if parse_date(date_part).is_some() => Some((date + parse_time(time)?, true)),
+        Some(time) if parse_date(date_part).is_some() => {
+            Some((date + parse_time(time, lenient)?, true))
+        }
         _ => Some((date, true)),
     }
 }
 
-/// The serial number of `year`, `month` and `day` when they are a date of the calendar.
+/// Days from 1970-01-01 to a date of the Julian calendar.
+fn days_from_julian(year: i64, month: i64, day: i64) -> i64 {
+    let a = (14 - month) / 12;
+    let y = year + 4800 - a;
+    let m = month + 12 * a - 3;
+    day + (153 * m + 2) / 5 + 365 * y + y.div_euclid(4) - 32_083 - 2_440_588
+}
+
+/// The serial number of `year`, `month` and `day` when they are a date of the calendar: the
+/// Gregorian from 1582-10-15, and the Julian before it, where 1582-10-05 to 1582-10-14 are not dates.
 fn serial(year: i64, month: i64, day: i64) -> Option<f64> {
     if year < 1 || !(1..=12).contains(&month) || day < 1 {
         return None;
     }
-    let first = days_from_civil(year, month, 1);
-    let next = days_from_civil(year + month / 12, month % 12 + 1, 1);
-    if day > next - first {
+    let before = (year, month, day) < (1582, 10, 15);
+    if before && year == 1582 && month == 10 && day > 4 {
+        return None;
+    }
+    let days_of = |year, month, day| {
+        if before {
+            days_from_julian(year, month, day)
+        } else {
+            days_from_civil(year, month, day)
+        }
+    };
+    let (next_year, next_month) = if month == 12 {
+        (year + 1, 1)
+    } else {
+        (year, month + 1)
+    };
+    let length = if before && year == 1582 && month == 10 {
+        4
+    } else {
+        days_of(next_year, next_month, 1) - days_of(year, month, 1)
+    };
+    if day > length {
+        return None;
+    }
+    let days = days_of(year, month, day) - ZERO.with(Cell::get);
+    f64::from(i32::try_from(days).ok()?).into()
+}
+
+/// The serial number of a date and time written in ISO 8601 as the conversion that accepts only
+/// what is not ambiguous reads it: `YYYY-M-D` (any year of up to five digits, one or two digits for
+/// the month and the day) of the Gregorian calendar even before 1582, which may be followed by a `T`
+/// or a space and a time of the form of [`unambiguous_time`] with an hour under 24; or a time alone.
+pub(crate) fn unambiguous(text: &str) -> Option<f64> {
+    if let Some((date, time)) = text.split_once(['T', ' ']) {
+        let day = unambiguous_date(date)?;
+        let (fraction, hours) = unambiguous_time(time)?;
+        return (hours < 24).then_some(day + fraction);
+    }
+    unambiguous_date(text).or_else(|| unambiguous_time(text).map(|(fraction, _)| fraction))
+}
+
+fn unambiguous_date(text: &str) -> Option<f64> {
+    let (year, rest) = text.split_once('-')?;
+    let (month, day) = rest.split_once('-')?;
+    let (year, month, day): (i64, i64, i64) = (
+        digits(year, 5)?.parse().ok()?,
+        digits(month, 2)?.parse().ok()?,
+        digits(day, 2)?.parse().ok()?,
+    );
+    if year < 1 || !(1..=12).contains(&month) || day < 1 {
+        return None;
+    }
+    let length = days_from_civil(
+        if month == 12 { year + 1 } else { year },
+        if month == 12 { 1 } else { month + 1 },
+        1,
+    ) - days_from_civil(year, month, 1);
+    if day > length {
         return None;
     }
     let days = days_from_civil(year, month, day) - ZERO.with(Cell::get);
     f64::from(i32::try_from(days).ok()?).into()
+}
+
+/// The fraction of a day and the hours of `H:M`, `H:M:S` or `H:M:S.f`, with any number of digits in
+/// the hours, one or two in the minutes and the seconds, and the minutes and seconds under 60.
+fn unambiguous_time(text: &str) -> Option<(f64, i64)> {
+    let mut parts = text.split(':');
+    let hours: i64 = digits(parts.next()?, 9)?.parse().ok()?;
+    let minutes: i64 = digits(parts.next()?, 2)?.parse().ok()?;
+    let seconds = match parts.next() {
+        None => 0.0,
+        Some(part) => {
+            let (whole, fraction) = match part.split_once('.') {
+                Some((whole, fraction)) => (whole, Some(digits(fraction, 40)?)),
+                None => (part, None),
+            };
+            let whole: i64 = digits(whole, 2)?.parse().ok()?;
+            if whole >= 60 {
+                return None;
+            }
+            match fraction {
+                None => crate::numbers::float(whole),
+                Some(fraction) => format!("{whole}.{fraction}").parse().ok()?,
+            }
+        }
+    };
+    if parts.next().is_some() || minutes >= 60 {
+        return None;
+    }
+    let total =
+        crate::numbers::float(hours) * 3600.0 + crate::numbers::float(minutes) * 60.0 + seconds;
+    Some((total / 86_400.0, hours))
 }
 
 /// A year of two digits is in 1930 to 2029.
@@ -85,7 +197,10 @@ fn parse_date(text: &str) -> Option<f64> {
         );
     }
     let mut parts = text.split('/');
-    let (first, second, third) = (parts.next()?, parts.next()?, parts.next()?);
+    let (first, second, third) = match (parts.next()?, parts.next()?, parts.next()) {
+        (first, second, None) => return short_date(first, second),
+        (first, second, Some(third)) => (first, second, third),
+    };
     if parts.next().is_some() {
         return None;
     }
@@ -97,6 +212,21 @@ fn parse_date(text: &str) -> Option<f64> {
     };
     serial(
         full_year(digits(year, 4).filter(|y| y.len() >= 2)?)?,
+        digits(month, 2)?.parse().ok()?,
+        digits(day, 2)?.parse().ok()?,
+    )
+}
+
+/// A date without a year, which is of the year of the moment of the calculation.
+fn short_date(first: &str, second: &str) -> Option<f64> {
+    let (month, day) = match crate::locale_scope::with(Locale::date_order) {
+        DateOrder::MonthDayYear => (first, second),
+        DateOrder::DayMonthYear => (second, first),
+        DateOrder::YearMonthDay => return None,
+    };
+    let (year, _, _) = crate::dates::civil_from_days(TODAY.with(Cell::get));
+    serial(
+        year,
         digits(month, 2)?.parse().ok()?,
         digits(day, 2)?.parse().ok()?,
     )
@@ -153,7 +283,7 @@ fn parse_date_with_name(text: &str) -> Option<f64> {
 }
 
 /// The fraction of a day that `hours:minutes[:seconds[.fraction]]` writes, with `AM` or `PM`.
-fn parse_time(text: &str) -> Option<f64> {
+fn parse_time(text: &str, lenient: bool) -> Option<f64> {
     let (negative, body) = match text.strip_prefix('-') {
         Some(rest) => (true, rest),
         None => (false, text),
@@ -180,8 +310,19 @@ fn parse_time(text: &str) -> Option<f64> {
         (upper.clone(), None)
     };
     let mut parts = clock.split(':');
-    let hours: u32 = digits(parts.next()?, 4)?.parse().ok()?;
-    let minutes: u32 = digits(parts.next()?, 2)?.parse().ok()?;
+    let hours: u32 = digits(parts.next()?, 8)?.parse().ok()?;
+    let second_part = parts.next()?;
+    let mut parts = parts.peekable();
+    // `10:30.5` is minutes and seconds.
+    if parts.peek().is_none() && second_part.contains('.') {
+        let (whole, fraction) = second_part.split_once('.')?;
+        let seconds: u32 = digits(whole, 4)?.parse().ok()?;
+        let fraction: f64 = format!("0.{}", digits(fraction, 12)?).parse().ok()?;
+        let total = f64::from(hours) * 60.0 + f64::from(seconds) + fraction;
+        let value = total / 86_400.0;
+        return Some(if negative { -value } else { value });
+    }
+    let minutes: u32 = digits(second_part, 4)?.parse().ok()?;
     let (seconds, fraction) = match parts.next() {
         Some(part) => {
             let (whole, fraction) = part.split_once('.').unwrap_or((part, ""));
@@ -190,11 +331,11 @@ fn parse_time(text: &str) -> Option<f64> {
             } else {
                 format!("0.{}", digits(fraction, 12)?).parse().ok()?
             };
-            (digits(whole, 2)?.parse::<u32>().ok()?, fraction)
+            (digits(whole, 4)?.parse::<u32>().ok()?, fraction)
         }
         None => (0, 0.0),
     };
-    if parts.next().is_some() || minutes > 59 || seconds > 59 {
+    if parts.next().is_some() || (!lenient && (minutes > 59 || seconds > 59)) {
         return None;
     }
     let hours = match meridian {

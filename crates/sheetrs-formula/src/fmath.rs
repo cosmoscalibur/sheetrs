@@ -78,3 +78,11 @@ pub(crate) fn hypot(x: f64, y: f64) -> f64 {
 pub(crate) fn atanh(x: f64) -> f64 {
     libm::atanh(x)
 }
+
+pub(crate) fn erf(x: f64) -> f64 {
+    libm::erf(x)
+}
+
+pub(crate) fn erfc(x: f64) -> f64 {
+    libm::erfc(x)
+}

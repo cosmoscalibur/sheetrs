@@ -17,8 +17,12 @@ pub const EXCEPTION_LIMIT: u64 = 25;
 pub enum Standing {
     /// Approved for every call of the function.
     Approved,
-    /// Approved for one input, up to [`EXCEPTION_LIMIT`] units: a cap on that input alone.
+    /// Approved for one input, from 2 units up to under [`EXCEPTION_LIMIT`]: a cap on that input alone.
     Exception,
+    /// Approved for one input, at one unit: the difference is the library of mathematics and the
+    /// function has other inputs that differ for another cause, so no tolerance of the function can
+    /// be approved.
+    Case,
     /// A defect that nobody approved, a cap on one input alone.
     Open,
 }
@@ -61,6 +65,7 @@ pub fn rows() -> &'static [Row] {
                     kind: match fields.next() {
                         None | Some("") => Standing::Approved,
                         Some("exception") => Standing::Exception,
+                        Some("case") => Standing::Case,
                         Some("open") => Standing::Open,
                         Some(other) => panic!("numeric_tolerances.tsv: {other:?} is not a kind"),
                     },

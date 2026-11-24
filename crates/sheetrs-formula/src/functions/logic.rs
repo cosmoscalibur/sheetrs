@@ -58,6 +58,13 @@ fn is(args: &mut Args<'_, '_>, test: fn(&Value) -> bool) -> Operand {
 }
 
 fn not(args: &mut Args<'_, '_>) -> Operand {
+    // A text that is not a number in an array written in the call is true, so its negation is false.
+    if let Operand::Array(array) = args.operand(0)
+        && let Some(Value::Text(text)) = array.values.first()
+        && crate::eval::text_number(text).is_none()
+    {
+        return boolean(false);
+    }
     match args.scalar(0) {
         Value::Error(kind) => error(kind),
         Value::Empty | Value::EmptyResult => boolean(true),
@@ -199,6 +206,13 @@ fn switch(args: &mut Args<'_, '_>) -> Operand {
         let case = args.scalar(at);
         if let Value::Error(kind) = case {
             return error(kind);
+        }
+        // The number 0 against a text that is not a number is an error, where any other number is
+        // simply not equal to it.
+        if matches!(&expression, Value::Number(n) if same(*n, 0.0))
+            && matches!(&case, Value::Text(text) if crate::eval::text_number(text).is_none())
+        {
+            return error(ErrorKind::Value);
         }
         if equal(&expression, &case) {
             return args.operand(at + 1);

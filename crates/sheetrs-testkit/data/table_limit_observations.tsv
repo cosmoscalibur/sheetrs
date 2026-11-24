@@ -1,0 +1,7 @@
+rep_1000000.ods	yes	1.9	208	used_end=999,999
+rep_16000000.ods	yes	3.5	369	used_end=999,15999
+rep_64000000.ods	yes	10.9	922	used_end=999,63999
+rep_68000000.ods	yes	5.6	962	used_end=999,67999
+rep_128000000.ods	yes	9.7	1660	used_end=999,127999
+rep_256000000.ods	yes	19.0	3107	used_end=999,255999
+rep_512000000.ods	killed	80.8	4003	com.sun.star.lang.DisposedException

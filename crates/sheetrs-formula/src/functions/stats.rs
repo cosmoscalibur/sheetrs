@@ -42,16 +42,24 @@ pub(super) fn find(name: &str) -> Option<(usize, usize, Run)> {
         "VARPA" => (0, MANY, |a| {
             list_last_first(a, Mode::Text, |v| spread(v, false, false))
         }),
-        "AVEDEV" => (1, MANY, |a| list(a, Mode::Params, avedev)),
+        "AVEDEV" => (1, MANY, |a| list_last_first(a, Mode::Params, avedev)),
         "DEVSQ" => (0, MANY, |a| list_last_first(a, Mode::Strict, devsq)),
-        "GEOMEAN" => (0, MANY, |a| list(a, Mode::Params, geomean)),
-        "HARMEAN" => (0, MANY, |a| list(a, Mode::Params, harmean)),
-        "KURT" => (1, MANY, |a| list(a, Mode::Params, kurt)),
-        "SKEW" => (1, MANY, |a| list(a, Mode::Params, |v| skew(v, true))),
-        "SKEWP" => (1, MANY, |a| list(a, Mode::Strict, |v| skew(v, false))),
-        "AVERAGEA" => (0, MANY, |a| list(a, Mode::Text, average)),
-        "MAXA" => (1, MANY, |a| list(a, Mode::Text, |v| Ok(extreme(v, true)))),
-        "MINA" => (1, MANY, |a| list(a, Mode::Text, |v| Ok(extreme(v, false)))),
+        "GEOMEAN" => (0, MANY, |a| list_last_first(a, Mode::Params, geomean)),
+        "HARMEAN" => (0, MANY, |a| list_last_first(a, Mode::Params, harmean)),
+        "KURT" => (1, MANY, |a| list_last_first(a, Mode::Params, kurt)),
+        "SKEW" => (1, MANY, |a| {
+            list_last_first(a, Mode::Params, |v| skew(v, true))
+        }),
+        "SKEWP" => (1, MANY, |a| {
+            list_last_first(a, Mode::Strict, |v| skew(v, false))
+        }),
+        "AVERAGEA" => (0, MANY, |a| list_last_first(a, Mode::Text, average)),
+        "MAXA" => (1, MANY, |a| {
+            list_last_first(a, Mode::Text, |v| Ok(extreme(v, true)))
+        }),
+        "MINA" => (1, MANY, |a| {
+            list_last_first(a, Mode::Text, |v| Ok(extreme(v, false)))
+        }),
         "COUNTA" => (0, MANY, counta),
         "LARGE" => (2, 2, |a| order_statistic(a, true)),
         "TRIMMEAN" => (2, 2, trimmean),

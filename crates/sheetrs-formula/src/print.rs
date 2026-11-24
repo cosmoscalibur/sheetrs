@@ -134,8 +134,8 @@ fn quoted(name: &str) -> String {
     }
 }
 
-/// The text of a number: 15 significant digits, in full from `1E-14` to below 2^53 and with an
-/// exponent of three digits outside.
+/// The text of a number: 15 significant digits, in full from `1E-14` to below 2^53 when the number
+/// is whole or below `1E15`, and with an exponent of three digits outside.
 pub(crate) fn number(value: f64) -> String {
     let Some(found) = sheetrs_io::fifteen_digits(value) else {
         return if value.is_nan() {
@@ -148,7 +148,8 @@ pub(crate) fn number(value: f64) -> String {
             "0".to_owned()
         };
     };
-    let exact = value.abs() < 9_007_199_254_740_992.0;
+    let exact =
+        value.abs() < 9_007_199_254_740_992.0 && (value.abs() <= 1e15 || value.fract() == 0.0);
     if (-14..=15).contains(&found.exponent) && exact {
         found.plain(value)
     } else {
@@ -397,7 +398,9 @@ impl Printer {
 
 /// The sheets of a reference as XLSX writes them before a `!`, with the `!`.
 fn sheets_prefix(sheets: &Sheets) -> String {
-    let name = match &sheets.last {
+    // A range from a sheet to the same sheet is a range of that sheet.
+    let last = sheets.last.as_ref().filter(|last| **last != sheets.first);
+    let name = match last {
         Some(last) if needs_quotes(&sheets.first) || needs_quotes(last) => {
             format!(
                 "'{}:{}'",

@@ -14,7 +14,7 @@ const TABLE: &str = concat!(
     "/../sheetrs-testkit/data/distributions_observations.tsv"
 );
 /// The inputs whose result differs from the oracle's in one to three of the last places, one in
-/// each line: M4. See `docs/specs/formulas/values.md`.
+/// each line: M2. See `docs/specs/formulas/values.md`.
 const KNOWN: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../sheetrs-testkit/data/distributions_known.txt"

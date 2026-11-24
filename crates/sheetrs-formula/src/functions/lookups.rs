@@ -330,48 +330,82 @@ fn x_match(args: &mut Args<'_, '_>) -> Operand {
     result
 }
 
+/// `LOOKUP` of one searched value, `items[0]`.
+fn lookup_item(args: &mut Args<'_, '_>, items: &[Value]) -> Result<Value, ErrorKind> {
+    let table = matrix_at(args, 1)?;
+    // The oracle reads the vector before the searched value, and a cell that is an error in
+    // either is the error of the call.
+    match table.values.as_slice() {
+        [Value::Error(kind)] => return Err(kind.clone()),
+        [Value::Empty] => return Err(ErrorKind::Na),
+        _ => {}
+    }
+    if let Value::Error(kind) = &items[0] {
+        // The error of a cell is the error of the call; one written in the call is a wrong parameter.
+        return Err(if matches!(args.operand(0), Operand::Area(_)) {
+            kind.clone()
+        } else {
+            bad()
+        });
+    }
+    let (searched, returned): (Vec<Value>, Option<Vec<Value>>) = if args.len() > 2 {
+        let results = matrix_at(args, 2)?;
+        let searched = if table.rows >= table.columns && table.columns > 1 {
+            (0..table.rows).map(|r| table.at(r, 0).clone()).collect()
+        } else if table.rows == 1 || table.columns == 1 {
+            table.values.clone()
+        } else {
+            (0..table.columns).map(|c| table.at(0, c).clone()).collect()
+        };
+        (searched, Some(results.values))
+    } else if table.rows == 1 || table.columns == 1 {
+        (table.values.clone(), None)
+    } else if table.rows > table.columns {
+        (
+            (0..table.rows).map(|r| table.at(r, 0).clone()).collect(),
+            Some(
+                (0..table.rows)
+                    .map(|r| table.at(r, table.columns - 1).clone())
+                    .collect(),
+            ),
+        )
+    } else {
+        (
+            (0..table.columns).map(|c| table.at(0, c).clone()).collect(),
+            Some(
+                (0..table.columns)
+                    .map(|c| table.at(table.rows - 1, c).clone())
+                    .collect(),
+            ),
+        )
+    };
+    // The position is the one of the binary search that `MATCH` makes with its type 1, which a list that is
+    // not in order or that mixes numbers and texts gives as the oracle does.
+    let line = super::Line::Values(searched.clone());
+    let at = super::sorted_match(args.site, &line, &items[0], true).ok_or(ErrorKind::Na)?;
+    let list = returned.as_ref().unwrap_or(&searched);
+    // A result vector that is a range and is shorter than the one searched gives an empty cell where the position
+    // goes past its end; a value or an array written in the call gives `#N/A`.
+    match list.get(at) {
+        Some(value) => Ok(value.clone()),
+        None if args.len() > 2 && matches!(args.operand(2), Operand::Area(_)) => {
+            Ok(Value::EmptyResult)
+        }
+        None => Err(ErrorKind::Na),
+    }
+}
+
 fn lookup(args: &mut Args<'_, '_>) -> Operand {
     let before = std::mem::replace(&mut args.frame.array, true);
-    let result = broadcast(args, &[0], &|args, items| {
-        let table = matrix_at(args, 1)?;
-        let (searched, returned): (Vec<Value>, Option<Vec<Value>>) = if args.len() > 2 {
-            let results = matrix_at(args, 2)?;
-            let searched = if table.rows >= table.columns && table.columns > 1 {
-                (0..table.rows).map(|r| table.at(r, 0).clone()).collect()
-            } else if table.rows == 1 || table.columns == 1 {
-                table.values.clone()
-            } else {
-                (0..table.columns).map(|c| table.at(0, c).clone()).collect()
-            };
-            (searched, Some(results.values))
-        } else if table.rows == 1 || table.columns == 1 {
-            (table.values.clone(), None)
-        } else if table.rows > table.columns {
-            (
-                (0..table.rows).map(|r| table.at(r, 0).clone()).collect(),
-                Some(
-                    (0..table.rows)
-                        .map(|r| table.at(r, table.columns - 1).clone())
-                        .collect(),
-                ),
-            )
-        } else {
-            (
-                (0..table.columns).map(|c| table.at(0, c).clone()).collect(),
-                Some(
-                    (0..table.columns)
-                        .map(|c| table.at(table.rows - 1, c).clone())
-                        .collect(),
-                ),
-            )
-        };
-        let at = searched
-            .partition_point(|value| order(value, &items[0]) != Ordering::Greater)
-            .checked_sub(1)
-            .ok_or(ErrorKind::Na)?;
-        let list = returned.as_ref().unwrap_or(&searched);
-        list.get(at).cloned().ok_or(ErrorKind::Na)
-    });
+    // A range written as the searched value is read where it meets the cell of the formula, unless the formula
+    // is an array formula.
+    let first = args.operand(0);
+    let result = if !before && matches!(first, Operand::Area(_)) {
+        let item = args.site.scalar(first);
+        Operand::Scalar(lookup_item(args, &[item]).unwrap_or_else(Value::Error))
+    } else {
+        broadcast(args, &[0], &lookup_item)
+    };
     args.frame.array = before;
     result
 }

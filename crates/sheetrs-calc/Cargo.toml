@@ -13,6 +13,7 @@ sheetrs-core.workspace = true
 sheetrs-formula.workspace = true
 
 [dev-dependencies]
+proptest.workspace = true
 sheetrs-testkit.workspace = true
 sheetrs-ods = { path = "../sheetrs-ods" }
 sheetrs-xlsx = { path = "../sheetrs-xlsx" }

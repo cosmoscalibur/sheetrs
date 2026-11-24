@@ -1,0 +1,105 @@
+//! The cone of a formula tells the cells it looks at only for their place or their formula.
+
+use sheetrs_calc::Dependencies;
+use sheetrs_core::{Cell, CellPos, Formula, Value, Workbook};
+use sheetrs_formula::Resolved;
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+fn at(row: u32, col: u32) -> CellPos {
+    CellPos { row, col }
+}
+
+fn formula(text: &str) -> Cell {
+    Cell {
+        value: Value::Empty,
+        formula: Some(Formula::Text(text.to_owned())),
+        stale: true,
+    }
+}
+
+fn one(row: u32, col: u32) -> Resolved {
+    Resolved {
+        sheets: (0, 0),
+        rows: (row, row),
+        columns: (col, col),
+    }
+}
+
+fn book() -> Result<Workbook, Box<dyn std::error::Error>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    sheet.set(at(0, 0), &formula("ROW(A5)+_xlfn.ISFORMULA(B5)"))?;
+    sheet.set(at(1, 0), &formula("SUM(C1)+COLUMN(D1)"))?;
+    sheet.set(at(2, 0), &formula("A1+1"))?;
+    sheet.finish();
+    Ok(workbook)
+}
+
+#[test]
+fn places_apart_from_reads() -> TestResult {
+    let workbook = book()?;
+    let dependencies = Dependencies::of(&workbook);
+    let cone = dependencies.cone(&workbook, 0, at(0, 0), at(0, 0));
+    assert_eq!(cone.areas.len(), 0);
+    assert_eq!(cone.places, vec![one(4, 0), one(4, 1)]);
+    let cone = dependencies.cone(&workbook, 0, at(1, 0), at(1, 0));
+    assert_eq!(cone.areas, vec![one(0, 2)]);
+    assert_eq!(cone.places, vec![one(0, 3)]);
+    Ok(())
+}
+
+#[test]
+fn places_through_formulas() -> TestResult {
+    let workbook = book()?;
+    let cone = Dependencies::of(&workbook).cone(&workbook, 0, at(2, 0), at(2, 0));
+    assert_eq!(cone.areas, vec![one(0, 0)]);
+    assert_eq!(cone.places, vec![one(4, 0), one(4, 1)]);
+    Ok(())
+}
+
+/// Cached values that no formula would give, to tell a formula that was calculated again from one
+/// that kept its value.
+const CACHED: f64 = 7777.0;
+
+fn cached(text: &str) -> Cell {
+    Cell {
+        value: Value::Number(CACHED),
+        formula: Some(Formula::Text(text.to_owned())),
+        stale: false,
+    }
+}
+
+fn number_at(workbook: &Workbook, pos: CellPos) -> Result<Value, Box<dyn std::error::Error>> {
+    let sheet = workbook.sheets().next().ok_or("no sheet")?;
+    let cell = sheet.get(pos).ok_or("no cell")?;
+    Ok(cell.to_cell().value)
+}
+
+/// A reference that only gives its place is a reader when the cell it names changes, as every other
+/// reader is: the office tells those formulas, and `ISFORMULA` gives another result when the cell
+/// goes from a value to a formula. `readers_of` and `Dependencies::recalculate_changed` follow the
+/// same rule.
+#[test]
+fn changed_cell_calculates_position_readers() -> TestResult {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    sheet.set(at(4, 0), &cached("1"))?;
+    sheet.set(at(0, 1), &cached("ROW(A5)"))?;
+    sheet.set(at(1, 1), &cached("_xlfn.ISFORMULA(A5)"))?;
+    sheet.set(at(2, 1), &cached("COLUMNS(A5:C6)"))?;
+    sheet.set(at(3, 1), &cached("SUM(D1)"))?;
+    sheet.finish();
+    let dependencies = Dependencies::of(&workbook);
+    let report = dependencies.recalculate_changed(
+        &mut workbook,
+        &[(0, at(4, 0), at(4, 0))],
+        sheetrs_calc::Clock::Fixed(45_000.0),
+    )?;
+    assert_eq!(report.calculated, 3);
+    assert_eq!(number_at(&workbook, at(0, 1))?, Value::Number(5.0));
+    assert_eq!(number_at(&workbook, at(1, 1))?, Value::Bool(true));
+    assert_eq!(number_at(&workbook, at(2, 1))?, Value::Number(3.0));
+    assert_eq!(number_at(&workbook, at(3, 1))?, Value::Number(CACHED));
+    Ok(())
+}

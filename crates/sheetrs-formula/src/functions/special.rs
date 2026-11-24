@@ -2,43 +2,104 @@
 
 use crate::fmath;
 
-/// The logarithm of the gamma function of a positive number, by the approximation of Lanczos.
+/// The numerator and the denominator of the rational function of the approximation of Lanczos with `g` of
+/// [`LANCZOS_G`] and 13 terms (those of Boost, `lanczos13m53`), which is the one the oracle evaluates.
+const LANCZOS_NUMERATOR: [f64; 13] = [
+    23_531_376_880.410_76,
+    42_919_803_642.649_1,
+    35_711_959_237.355_67,
+    17_921_034_426.037_21,
+    6_039_542_586.352_028,
+    1_439_720_407.311_721_6,
+    248_874_557.862_054_17,
+    31_426_415.585_400_194,
+    2_876_370.628_935_372_5,
+    186_056.265_395_223_48,
+    8_071.672_002_365_816,
+    210.824_277_751_579_36,
+    2.506_628_274_631_000_2,
+];
+const LANCZOS_DENOMINATOR: [f64; 13] = [
+    0.0,
+    39_916_800.0,
+    120_543_840.0,
+    150_917_976.0,
+    105_258_076.0,
+    45_995_730.0,
+    13_339_535.0,
+    2_637_558.0,
+    357_423.0,
+    32_670.0,
+    1_925.0,
+    66.0,
+    1.0,
+];
+const LANCZOS_G: f64 = 6.024_680_040_776_73;
+
+/// The rational function of Lanczos at `z`: in `z` up to 1 and in `1/z` from there, as the oracle evaluates it.
+fn lanczos_sum(z: f64) -> f64 {
+    let (mut numerator, mut denominator) = (0.0, 0.0);
+    if z <= 1.0 {
+        for at in (0..13).rev() {
+            numerator = numerator * z + LANCZOS_NUMERATOR[at];
+            denominator = denominator * z + LANCZOS_DENOMINATOR[at];
+        }
+    } else {
+        let inverse = 1.0 / z;
+        for at in 0..13 {
+            numerator = numerator * inverse + LANCZOS_NUMERATOR[at];
+            denominator = denominator * inverse + LANCZOS_DENOMINATOR[at];
+        }
+    }
+    numerator / denominator
+}
+
+/// The gamma function of a number from 1 up, as the oracle writes it: the power is taken in two halves so that
+/// the intermediate result does not overflow, and a whole number up to 20 is rounded.
+fn gamma_from_one(z: f64) -> f64 {
+    let shifted = z + LANCZOS_G - 0.5;
+    let half = fmath::powf(shifted, z / 2.0 - 0.25);
+    let mut gamma = lanczos_sum(z) * half;
+    gamma /= fmath::exp(shifted);
+    gamma *= half;
+    if z <= 20.0 && crate::eval::same(z, z.floor()) {
+        gamma = gamma.round();
+    }
+    gamma
+}
+
+/// The logarithm of the gamma function of a number that is not under -0.5, from the Lanczos approximation as the
+/// oracle calculates it.
 pub(super) fn ln_gamma(x: f64) -> f64 {
-    const COEFFICIENTS: [f64; 9] = [
-        0.999_999_999_999_809_9,
-        676.520_368_121_885_1,
-        -1_259.139_216_722_402_8,
-        771.323_428_777_653_1,
-        -176.615_029_162_140_6,
-        12.507_343_278_686_905,
-        -0.138_571_095_265_720_12,
-        9.984_369_578_019_572e-6,
-        1.505_632_735_149_311_6e-7,
-    ];
-    if x < 0.5 {
+    let log_helper = |z: f64| -> f64 {
+        let shifted = z + LANCZOS_G - 0.5;
+        fmath::ln(lanczos_sum(z)) + (z - 0.5) * fmath::ln(shifted) - shifted
+    };
+    if x >= 171.0 {
+        log_helper(x)
+    } else if x >= 1.0 {
+        fmath::ln(gamma_from_one(x))
+    } else if x >= 0.5 {
+        fmath::ln(gamma_from_one(x + 1.0) / x)
+    } else if x > 0.0 {
+        log_helper(x + 2.0) - fmath::ln(x + 1.0) - fmath::ln(x)
+    } else {
         let sine = fmath::sin(std::f64::consts::PI * x);
-        return fmath::ln(std::f64::consts::PI / sine.abs()) - ln_gamma(1.0 - x);
+        fmath::ln(std::f64::consts::PI / sine.abs()) - ln_gamma(1.0 - x)
     }
-    let shifted = x - 1.0;
-    let mut sum = COEFFICIENTS[0];
-    for (index, coefficient) in COEFFICIENTS.iter().enumerate().skip(1) {
-        sum += coefficient / (shifted + f64::from(u32::try_from(index).unwrap_or(0)));
-    }
-    let t = shifted + 7.5;
-    0.5 * fmath::ln(2.0 * std::f64::consts::PI) + (shifted + 0.5) * fmath::ln(t) - t
-        + fmath::ln(sum)
 }
 
 /// The gamma function; the factorials are exact.
 pub(super) fn gamma(x: f64) -> f64 {
-    if x.fract() == 0.0 && (1.0..=171.0).contains(&x) {
-        return (1..u32::try_from(crate::numbers::whole(x).unwrap_or(1)).unwrap_or(1))
-            .fold(1.0, |product, factor| product * f64::from(factor));
+    if x >= 1.0 {
+        gamma_from_one(x)
+    } else if x >= 0.5 {
+        gamma_from_one(x + 1.0) / x
+    } else if x > 0.0 {
+        gamma_from_one(x + 2.0) / (x + 1.0) / x
+    } else {
+        std::f64::consts::PI / (fmath::sin(std::f64::consts::PI * x) * gamma(1.0 - x))
     }
-    if x < 0.5 {
-        return std::f64::consts::PI / (fmath::sin(std::f64::consts::PI * x) * gamma(1.0 - x));
-    }
-    fmath::exp(ln_gamma(x))
 }
 
 /// The regularized lower incomplete gamma function, from its series or its continued fraction.
@@ -47,16 +108,22 @@ pub(super) fn gamma_p(a: f64, x: f64) -> f64 {
         return 0.0;
     }
     if x < a + 1.0 {
-        let mut term = 1.0 / a;
+        // The series as the oracle sums it: the terms from `1/a`, each the one before times `x` over the next
+        // denominator, until a term is under half a unit of the last place of the sum.
+        let half_epsilon = f64::EPSILON / 2.0;
+        let (mut denominator, mut term) = (a, 1.0 / a);
         let mut sum = term;
-        for n in 1..1000 {
-            term *= x / (a + f64::from(n));
+        let mut count = 1;
+        loop {
+            denominator += 1.0;
+            term = term * x / denominator;
             sum += term;
-            if term.abs() < sum.abs() * 1e-17 {
+            count += 1;
+            if term / sum <= half_epsilon || count > 10_000 {
                 break;
             }
         }
-        sum * fmath::exp(-x + a * fmath::ln(x) - ln_gamma(a))
+        fmath::exp(a * fmath::ln(x) - x - ln_gamma(a)) * sum
     } else {
         1.0 - gamma_q_fraction(a, x)
     }
@@ -98,7 +165,7 @@ fn gamma_q_fraction(a: f64, x: f64) -> f64 {
             break;
         }
     }
-    fmath::exp(-x + a * fmath::ln(x) - ln_gamma(a)) * product
+    fmath::exp(a * fmath::ln(x) - x - ln_gamma(a)) * product
 }
 
 /// The regularized incomplete beta function.

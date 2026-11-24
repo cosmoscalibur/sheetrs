@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 mod frozen;
+mod table;
 
 use sheetrs_core::{CellPos, FormulaRef, SheetView, Value, ValueRef, Workbook};
 use sheetrs_formula::ast::Expr;
@@ -38,6 +39,13 @@ pub struct Report {
 pub struct Cone {
     /// The rectangles of cells that the formulas read, directly or through other formulas.
     pub areas: Vec<Resolved>,
+    /// The rectangles that the formulas name where only the place of a reference is looked at (`ROW`,
+    /// `COLUMN`, `ROWS`, `COLUMNS`) or whether and what formula its cells hold (`ISFORMULA`, `FORMULA`).
+    /// They are not in `areas`: the values of their cells are not read, and the formulas that those
+    /// cells hold are not followed. A cell of a place has to exist, with the formula it holds, for the
+    /// result to be the same. The pruning of the compilation (M4) is the consumer of this field; a
+    /// test (`places.rs`) is the only reader of it until then.
+    pub places: Vec<Resolved>,
     /// Whether a formula depends on more than the values of those rectangles: it is volatile, its
     /// text is not read, or it calls a function that looks at where cells are or at the sheets of
     /// the workbook.
@@ -190,6 +198,24 @@ impl Reverse {
                 }
             }
         }
+        // A reference that only gives its place (`ROW(A5)`, `ISFORMULA(A5)`) is read as any other
+        // when a cell changes: the office tells those formulas too, and what `ISFORMULA` gives
+        // depends on whether the cell holds a formula, which a change of the cell can alter.
+        for (id, area) in &graph.places {
+            if !graph.entries[*id].live() {
+                continue;
+            }
+            let owner = u32::try_from(*id).unwrap_or(u32::MAX);
+            if area.columns.1 - area.columns.0 >= NARROW {
+                wide.push((*area, owner));
+                continue;
+            }
+            for sheet in area.sheets.0..=area.sheets.1 {
+                for col in area.columns.0..=area.columns.1 {
+                    spans.push((key(sheet, col, 0), area.rows.0, area.rows.1, owner));
+                }
+            }
+        }
         spans.sort_unstable();
         let mut reach = Vec::with_capacity(spans.len());
         let mut greatest = 0;
@@ -294,19 +320,14 @@ pub(crate) fn direct_readers(
                     && area.columns.0 <= columns.1
                     && columns.0 <= area.columns.1
             };
-            let mut touches = reads(&expression, &sheets, sheet, &defined)
-                .areas
-                .iter()
-                .any(overlaps);
             // `LibreOffice` also tells the formulas that only use the place of a reference
             // (`ROW(A1)`, `ROWS(A1:B2)`), whose cells they do not read.
-            sheetrs_formula::visit(&expression, &mut |kind| {
-                if let sheetrs_formula::ast::Kind::Reference(reference) = kind
-                    && let Some(resolved) = sheetrs_formula::resolve(reference, &sheets, sheet)
-                {
-                    touches |= overlaps(&resolved);
-                }
-            });
+            let found_reads = reads(&expression, &sheets, sheet, &defined);
+            let touches = found_reads
+                .areas
+                .iter()
+                .chain(&found_reads.places)
+                .any(overlaps);
             if touches {
                 found.push((sheet, pos));
             }
@@ -764,6 +785,11 @@ impl Graph {
             .collect();
         let unreadable: HashSet<usize> = self.unreadable.iter().copied().collect();
         let mut cone = Cone::default();
+        let mut places_of: HashMap<usize, Vec<Resolved>> = HashMap::new();
+        for (id, area) in &self.places {
+            places_of.entry(*id).or_default().push(*area);
+        }
+        let mut seen_places: HashSet<Resolved> = HashSet::new();
         let mut visited = vec![false; self.entries.len()];
         let mut open: Vec<usize> = Vec::new();
         for (sheet, rows, columns) in seeds {
@@ -782,6 +808,11 @@ impl Graph {
             cone.opaque |= unreadable.contains(&id) || entry.volatile;
             cone.unknown_reads |= unreadable.contains(&id);
             cone.reads_hidden |= hidden.contains(&id);
+            for place in places_of.get(&id).into_iter().flatten() {
+                if seen_places.insert(*place) {
+                    cone.places.push(*place);
+                }
+            }
             if let Some(view) = workbook.sheets().nth(entry.sheet())
                 && let Some(formula) = view.get(entry.pos).and_then(|cell| cell.formula)
                 && let Some(expression) = reader.read(&view, entry.sheet(), entry.pos, formula)
@@ -1456,10 +1487,18 @@ impl Resolution<'_> {
                     let (row, column) = (at / width, at % width);
                     let value = if array.values.len() == 1 {
                         array.values[0].clone()
-                    } else if row < rows && column < columns {
-                        array.values[row * columns + column].clone()
                     } else {
-                        Value::Error(sheetrs_core::ErrorKind::Na)
+                        // A result of one row or one column is repeated over the rows or the
+                        // columns of the area; any other cell it does not reach is `#N/A`.
+                        let (source_row, source_column) = (
+                            if rows == 1 { 0 } else { row },
+                            if columns == 1 { 0 } else { column },
+                        );
+                        if source_row < rows && source_column < columns {
+                            array.values[source_row * columns + source_column].clone()
+                        } else {
+                            Value::Error(sheetrs_core::ErrorKind::Na)
+                        }
                     };
                     // An empty cell of an array of several items is an empty result; an array of
                     // one item is not measured and keeps what the evaluation gave.
@@ -1499,6 +1538,14 @@ impl Resolution<'_> {
 }
 
 impl Resolver for Resolution<'_> {
+    fn table_operation(
+        &self,
+        formula: sheetrs_formula::Place,
+        pairs: &[sheetrs_formula::Replacement],
+    ) -> Option<Value> {
+        Some(table::Table::new(self, pairs).target(formula))
+    }
+
     fn resolve(&self, sheet: usize, pos: CellPos) -> Option<Value> {
         let id = self.graph.find(sheet, pos)?;
         if !self.due[id] {

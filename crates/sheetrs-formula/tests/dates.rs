@@ -16,7 +16,7 @@ const TABLE: &str = concat!(
 /// The inputs this stage does not calculate as the oracle does, with the stage that closes each;
 /// see `docs/specs/formulas/values.md`.
 const KNOWN: &[&str] = &[
-    // The oracle counts the days of the extreme dates in 32 bits, and wraps them: M2.4.
+    // The oracle counts the days of the extreme dates in 32 bits, and wraps them: M2.
     "DAYS360(-2147483648,2147483647)",
     "DAYS360(2147483647,1)",
 ];

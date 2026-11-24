@@ -186,10 +186,11 @@ fn decompose(n: usize, a: &mut [f64]) -> Option<(Vec<usize>, f64)> {
             sign = -sign;
         }
         for r in k + 1..n {
-            a[r * n + k] /= a[k * n + k];
+            let (below, pivot_value) = (a[r * n + k], a[k * n + k]);
             for c in k + 1..n {
-                a[r * n + c] = (-a[r * n + k]).mul_add(a[k * n + c], a[r * n + c]);
+                a[r * n + c] = (pivot_value * a[r * n + c] - below * a[k * n + c]) / pivot_value;
             }
+            a[r * n + k] = below / pivot_value;
         }
     }
     Some((rows, sign))
@@ -229,15 +230,14 @@ fn inverse(args: &mut Args<'_, '_>) -> Operand {
                 .map(|&r| f64::from(u8::from(r == column)))
                 .collect();
             for r in 0..n {
-                for c in 0..r {
-                    x[r] = (-a[r * n + c]).mul_add(x[c], x[r]);
-                }
+                x[r] =
+                    compensated(std::iter::once(x[r]).chain((0..r).map(|c| -a[r * n + c] * x[c])));
             }
             for r in (0..n).rev() {
-                for c in r + 1..n {
-                    x[r] = (-a[r * n + c]).mul_add(x[c], x[r]);
-                }
-                x[r] /= a[r * n + r];
+                let sum = compensated(
+                    std::iter::once(x[r]).chain((r + 1..n).map(|c| -a[r * n + c] * x[c])),
+                );
+                x[r] = sum / a[r * n + r];
             }
             for (r, v) in x.into_iter().enumerate() {
                 out[r * n + column] = v;
@@ -256,7 +256,8 @@ fn count_at(args: &mut Args<'_, '_>, at: usize, default: f64) -> Result<usize, E
         default
     };
     let cut = value.trunc();
-    if !(1.0..=1e7).contains(&cut) {
+    let most = super::count_as_float(super::MAX_FORMULA_ARRAY_CELLS);
+    if !(1.0..=most).contains(&cut) {
         return Err(invalid());
     }
     Ok(crate::numbers::whole(cut)
@@ -268,7 +269,9 @@ fn identity(args: &mut Args<'_, '_>) -> Operand {
     finished(
         count_at(args, 0, 1.0)
             .and_then(|n| {
-                if n.checked_mul(n).is_none_or(|cells| cells > 10_000_000) {
+                if n.checked_mul(n)
+                    .is_none_or(|cells| cells > super::MAX_FORMULA_ARRAY_CELLS)
+                {
                     return Err(invalid());
                 }
                 Ok(n)
@@ -288,7 +291,7 @@ fn sequence(args: &mut Args<'_, '_>) -> Operand {
         let columns = count_at(args, 1, 1.0)?;
         if rows
             .checked_mul(columns)
-            .is_none_or(|cells| cells > 10_000_000)
+            .is_none_or(|cells| cells > super::MAX_FORMULA_ARRAY_CELLS)
         {
             return Err(invalid());
         }
@@ -620,9 +623,8 @@ fn householder(
     let triangle = reflect(columns, &mut rotated)?;
     let mut slopes = vec![0.0; count];
     for row in (0..count).rev() {
-        let tail: f64 = (row + 1..count)
-            .map(|later| triangle.at(row, later) * slopes[later])
-            .sum();
+        let tail =
+            compensated((row + 1..count).map(|later| triangle.at(row, later) * slopes[later]));
         slopes[row] = (rotated[row] - tail) / triangle.at(row, row);
     }
     // The inverse of the triangle by columns, then its product with its transpose.
@@ -643,9 +645,10 @@ fn householder(
         .map(|first| {
             (0..count)
                 .map(|second| {
-                    (first.max(second)..count)
-                        .map(|at| inverted[at][first] * inverted[at][second])
-                        .sum()
+                    compensated(
+                        (first.max(second)..count)
+                            .map(|at| inverted[at][first] * inverted[at][second]),
+                    )
                 })
                 .collect()
         })

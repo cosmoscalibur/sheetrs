@@ -215,7 +215,7 @@ fn expand(args: &mut Args<'_, '_>) -> Operand {
             || columns < source.columns
             || rows
                 .checked_mul(columns)
-                .is_none_or(|cells| cells > 10_000_000)
+                .is_none_or(|cells| cells > super::MAX_FORMULA_ARRAY_CELLS)
         {
             return Err(invalid());
         }

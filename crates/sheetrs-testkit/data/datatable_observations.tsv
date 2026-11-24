@@ -1,0 +1,28 @@
+column	B3	FORMULA	=TABLE(B$2;$A$1;$A3)	2.0
+column	B4	FORMULA	=TABLE(B$2;$A$1;$A4)	4.0
+column	B5	FORMULA	=TABLE(B$2;$A$1;$A5)	6.0
+column	-	xlsx	<f aca="false">A1*2</f> <f aca="true">TABLE(B$2,$A$1,$A3)</f> <f aca="true">TABLE(B$2,$A$1,$A4)</f> <f aca="true">TABLE(B$2,$A$1,$A5)</f>	
+column	-	ods	table:formula="of:=[.A1]*2" table:formula="of:=MULTIPLE.OPERATIONS([.B$2];[.$A$1];[.$A3])" table:formula="of:=MULTIPLE.OPERATIONS([.B$2];[.$A$1];[.$A4])" table:formula="of:=MULTIPLE.OPERATIONS([.B$2];[.$A$1];[.$A5])"	
+row	C3	FORMULA	=TABLE($B3;$A$1;C$2)	2.0
+row	D3	FORMULA	=TABLE($B3;$A$1;D$2)	4.0
+row	E3	FORMULA	=TABLE($B3;$A$1;E$2)	6.0
+row	-	xlsx	<f aca="false">A1*2</f> <f aca="true">TABLE($B3,$A$1,C$2)</f> <f aca="true">TABLE($B3,$A$1,D$2)</f> <f aca="true">TABLE($B3,$A$1,E$2)</f>	
+row	-	ods	table:formula="of:=[.A1]*2" table:formula="of:=MULTIPLE.OPERATIONS([.$B3];[.$A$1];[.C$2])" table:formula="of:=MULTIPLE.OPERATIONS([.$B3];[.$A$1];[.D$2])" table:formula="of:=MULTIPLE.OPERATIONS([.$B3];[.$A$1];[.E$2])"	
+two_dimensions	C5	FORMULA	=TABLE($B$4;$A$2;$B5;$A$1;C$4)	11.0
+two_dimensions	D5	FORMULA	=TABLE($B$4;$A$2;$B5;$A$1;D$4)	12.0
+two_dimensions	C6	FORMULA	=TABLE($B$4;$A$2;$B6;$A$1;C$4)	21.0
+two_dimensions	D6	FORMULA	=TABLE($B$4;$A$2;$B6;$A$1;D$4)	22.0
+two_dimensions	-	xlsx	<f aca="false">A1+A2</f> <f aca="true">TABLE($B$4,$A$2,$B5,$A$1,C$4)</f> <f aca="true">TABLE($B$4,$A$2,$B5,$A$1,D$4)</f> <f aca="true">TABLE($B$4,$A$2,$B6,$A$1,C$4)</f> <f aca="true">TABLE($B$4,$A$2,$B6,$A$1,D$4)</f>	
+two_dimensions	-	ods	table:formula="of:=[.A1]+[.A2]" table:formula="of:=MULTIPLE.OPERATIONS([.$B$4];[.$A$2];[.$B5];[.$A$1];[.C$4])" table:formula="of:=MULTIPLE.OPERATIONS([.$B$4];[.$A$2];[.$B5];[.$A$1];[.D$4])" table:formula="of:=MULTIPLE.OPERATIONS([.$B$4];[.$A$2];[.$B6];[.$A$1];[.C$4])" table:formula="of:=MULTIPLE.OPERATIONS([.$B$4];[.$A$2];[.$B6];[.$A$1];[.D$4])"	
+no_inputs	B2	EMPTY		0.0
+no_inputs	B3	VALUE	8	8.0
+no_inputs	-	xlsx		
+no_inputs	-	ods		
+bad_input	B2	EMPTY		0.0
+bad_input	B3	VALUE	8	8.0
+bad_input	-	xlsx		
+bad_input	-	ods		
+deleted_input	B2	EMPTY		0.0
+deleted_input	B3	VALUE	8	8.0
+deleted_input	-	xlsx		
+deleted_input	-	ods		

@@ -16,7 +16,7 @@ const TABLE: &str = concat!(
 /// The inputs this stage does not calculate as the oracle does, with the stage that closes each;
 /// see `docs/specs/formulas/values.md`.
 const KNOWN: &[&str] = &[
-    // A `LET` that binds a name that an outer `LET` binds is a name that is not found: M4.
+    // A `LET` that binds a name that an outer `LET` binds is a name that is not found: M2.
     "_xlfn.LET(x,A1,_xlfn.LET(x,2,x)+x)",
 ];
 

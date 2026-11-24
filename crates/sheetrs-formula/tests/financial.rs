@@ -15,7 +15,7 @@ const TABLE: &str = concat!(
 );
 /// The inputs this stage does not calculate as the oracle does, one in each line: `RATE`, which
 /// the oracle iterates in its own way, and results that differ from the oracle's in more than the
-/// last place for the algorithm each uses: M4. See `docs/specs/formulas/values.md`.
+/// last place for the algorithm each uses: M2. See `docs/specs/formulas/values.md`.
 const KNOWN: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../sheetrs-testkit/data/financial_known.txt"

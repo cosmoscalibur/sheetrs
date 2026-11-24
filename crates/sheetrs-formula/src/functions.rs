@@ -22,15 +22,18 @@ mod ets;
 mod financial;
 mod fourier;
 mod fullwidth;
+mod gauss;
 mod logic;
 mod lookups;
 mod math;
 mod matrix;
+mod normal_inverse;
 mod options;
 mod random;
 mod reference;
 mod special;
 mod stats;
+mod table_operation;
 mod text;
 mod textmore;
 mod xmlpath;
@@ -45,7 +48,7 @@ mod modules {
     use super::{
         Run, aggregate, arrays, bessel, bonds, bytes, calendar, complex, convert, database,
         datetime, distributions, engineering, ets, financial, fourier, fullwidth, logic, lookups,
-        math, matrix, options, random, reference, stats, text, textmore, xmlpath,
+        math, matrix, options, random, reference, stats, table_operation, text, textmore, xmlpath,
     };
 
     pub(super) fn find(name: &str) -> Option<(usize, usize, Run)> {
@@ -76,10 +79,26 @@ mod modules {
             .or_else(|| fourier::find(name))
             .or_else(|| options::find(name))
             .or_else(|| ets::find(name))
+            .or_else(|| table_operation::find(name))
     }
 
     pub(super) fn maps(name: &str) -> bool {
-        logic::maps(name) || math::maps(name) || text::maps(name) || datetime::maps(name)
+        logic::maps(name)
+            || math::maps(name)
+            || text::maps(name)
+            || datetime::maps(name)
+            || matches!(name, "YEAR" | "MONTH")
+            // The functions of one value or a few that give one value, which the oracle calculates
+            // item by item for an array.
+            || engineering::find(name).is_some()
+            || complex::find(name).is_some()
+            || calendar::find(name).is_some()
+            || convert::find(name).is_some()
+            || matches!(
+                name,
+                "PMT" | "IPMT" | "PPMT" | "FV" | "PV" | "NPER" | "RATE" | "ISPMT" | "SLN" | "SYD" | "DB"
+                    | "DDB" | "EFFECT" | "NOMINAL" | "DOLLARDE" | "DOLLARFR" | "PDURATION" | "RRI"
+            )
     }
 
     pub(super) fn analysis(name: &str) -> bool {
@@ -126,7 +145,117 @@ pub(crate) struct Spec {
     /// Whether a wrong number of arguments is reported as `Err:504`, as the add-in functions of
     /// the oracle do.
     analysis: bool,
+    /// Which error the call gives when several of its arguments are errors.
+    errors: ErrorOrder,
     run: fn(&mut Args<'_, '_>) -> Operand,
+}
+
+/// Which of several errors among the arguments of a call is the call's.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ErrorOrder {
+    /// The one that the function finds first when it reads its arguments.
+    Reading,
+    /// The one of the last argument that is a cell, as the oracle takes the parameters off its
+    /// stack, the last one first.
+    LastCell,
+    /// Like `LastCell`, for a function whose parameters are all numbers: a text that is not a number
+    /// is found, and fails the call, at the place of its argument in the same order.
+    LastNumeric,
+    /// Like `LastCell`, for a function whose parameters are all single values: a range in one is
+    /// read where it meets the cell of the formula.
+    LastScalar,
+}
+
+impl ErrorOrder {
+    fn of(name: &str) -> Self {
+        if matches!(
+            name,
+            "ROUND"
+                | "ROUNDUP"
+                | "ROUNDDOWN"
+                | "POWER"
+                | "ATAN2"
+                | "COMBIN"
+                | "PERMUT"
+                | "TRUNC"
+                | "LOG"
+                | "CEILING"
+                | "FLOOR"
+                | "CEILING.XCL"
+                | "FLOOR.XCL"
+                | "QUOTIENT"
+                | "MROUND"
+        ) {
+            return Self::LastNumeric;
+        }
+        if matches!(
+            name,
+            "LEFT"
+                | "RIGHT"
+                | "MID"
+                | "REPT"
+                | "FIND"
+                | "SEARCH"
+                | "EXACT"
+                | "SUBSTITUTE"
+                | "REPLACE"
+        ) {
+            return Self::LastScalar;
+        }
+        if matches!(
+            name,
+            "ROUND"
+                | "ROUNDUP"
+                | "ROUNDDOWN"
+                | "POWER"
+                | "ATAN2"
+                | "LEFT"
+                | "DATE"
+                | "SUBSTITUTE"
+                | "REPT"
+                | "INDEX"
+                | "SUMPRODUCT"
+                | "VLOOKUP"
+                | "HLOOKUP"
+                | "RIGHT"
+                | "MID"
+                | "FIND"
+                | "SEARCH"
+                | "REPLACE"
+                | "EXACT"
+                | "COMBIN"
+                | "PERMUT"
+                | "TRUNC"
+                | "LOG"
+                | "DOLLAR"
+                | "CEILING"
+                | "FLOOR"
+                | "QUOTIENT"
+                | "GCD"
+                | "LCM"
+                | "EDATE"
+                | "EOMONTH"
+                | "DATEDIF"
+                | "NETWORKDAYS"
+                | "WORKDAY"
+                | "YEARFRAC"
+                | "PV"
+                | "FV"
+                | "PMT"
+                | "DELTA"
+                | "TIME"
+                | "RANK"
+                | "NORMDIST"
+                | "BINOMDIST"
+                | "CONVERT"
+                | "SUMIFS"
+                | "BITAND"
+        ) {
+            Self::LastCell
+        } else {
+            Self::Reading
+        }
+    }
 }
 
 /// The arguments of a call, calculated when a function asks for them.
@@ -251,6 +380,7 @@ pub(crate) fn lookup(name: &str) -> Option<Spec> {
             ),
         parenthesis_when_alone: name != "COUNTBLANK",
         analysis: modules::analysis(name),
+        errors: ErrorOrder::of(name),
         run,
     })
 }
@@ -280,7 +410,51 @@ pub(crate) fn call(spec: &Spec, args: &mut Args<'_, '_>) -> Operand {
     {
         return result;
     }
-    (spec.run)(args)
+    let result = (spec.run)(args);
+    if spec.errors != ErrorOrder::Reading
+        && count >= 2
+        && matches!(result, Operand::Scalar(Value::Error(_)))
+    {
+        return last_error_of_arguments(args, spec.errors).unwrap_or(result);
+    }
+    result
+}
+
+/// The error that the oracle gives for a call whose arguments are cells that hold errors: the one of the
+/// last cell. `None` when no argument is such a cell, or one is an error written or calculated in the
+/// call, whose place in the order the function decides.
+fn last_error_of_arguments(args: &mut Args<'_, '_>, order: ErrorOrder) -> Option<Operand> {
+    let numeric = order == ErrorOrder::LastNumeric;
+    let scalar = numeric || order == ErrorOrder::LastScalar;
+    let mut deferred: Option<Value> = None;
+    for at in 0..args.len() {
+        if args.missing[at] {
+            continue;
+        }
+        let value = match args.operand(at) {
+            Operand::Scalar(Value::Error(_)) => return None,
+            Operand::Scalar(value) if numeric => value,
+            Operand::Area(area)
+                if scalar
+                    || (area.sheets.0 == area.sheets.1
+                        && area.rows.0 == area.rows.1
+                        && area.columns.0 == area.columns.1) =>
+            {
+                args.site.scalar(Operand::Area(area))
+            }
+            _ => continue,
+        };
+        match value {
+            Value::Error(_) => deferred = Some(value),
+            _ if numeric => {
+                if let Err(kind) = number_of(&value) {
+                    deferred = Some(Value::Error(kind));
+                }
+            }
+            _ => {}
+        }
+    }
+    deferred.map(Operand::Scalar)
 }
 
 /// Whether an operand is a range of several sheets, which a calculation item by item rejects.
@@ -304,7 +478,7 @@ fn map_call(spec: &Spec, args: &mut Args<'_, '_>) -> Option<Operand> {
     }
     let grids: Vec<Option<Grid>> = operands
         .iter()
-        .map(|operand| grid_of(args.site, operand))
+        .map(|operand| crate::eval::grid_mapped(args.site, operand, args.frame.inline_only))
         .collect();
     if grids.iter().all(Option::is_none) {
         return None;
@@ -401,16 +575,22 @@ impl Args<'_, '_> {
 
     /// Like [`Args::walk_units`], for the arguments at `ats`, in that order.
     fn walk_units_of(&mut self, ats: &[usize], mut visit: impl FnMut(Option<Item<'_>>)) {
+        self.walk_blocks_of(ats, |item, _| visit(item));
+    }
+
+    /// Like [`Args::walk_units_of`], and tells with each item whether it opens a block: the cells
+    /// of a column whose formulas follow each other are a block that `LibreOffice` reads together.
+    fn walk_blocks_of(&mut self, ats: &[usize], mut visit: impl FnMut(Option<Item<'_>>, bool)) {
         for at in ats.iter().copied() {
             if self.missing[at] {
-                visit(Some(Item::Direct(&Value::Number(0.0))));
-                visit(None);
+                visit(Some(Item::Direct(&Value::Number(0.0))), true);
+                visit(None, false);
                 continue;
             }
             match self.operand(at) {
                 Operand::Scalar(value) => {
-                    visit(Some(Item::Direct(&value)));
-                    visit(None);
+                    visit(Some(Item::Direct(&value)), true);
+                    visit(None, false);
                 }
                 Operand::Area(area) => each_cell_by_column(self.site, area, &mut visit),
                 Operand::Areas(areas) => {
@@ -419,10 +599,17 @@ impl Args<'_, '_> {
                     }
                 }
                 Operand::Array(array) => {
-                    for value in &array.values {
-                        visit(Some(Item::Cell(as_ref(value))));
+                    if array
+                        .values
+                        .iter()
+                        .any(|value| matches!(value, Value::Text(_)))
+                    {
+                        self.frame.array_text = true;
                     }
-                    visit(None);
+                    for value in &array.values {
+                        visit(Some(Item::Cell(as_ref(value))), true);
+                    }
+                    visit(None, false);
                 }
             }
         }
@@ -448,15 +635,21 @@ fn as_ref(value: &Value) -> ValueRef<'_> {
 
 /// Hands the cells of `area` that hold something to `visit`, column by column.
 fn each_cell(site: &Site<'_>, area: Resolved, visit: &mut impl FnMut(Item<'_>)) {
-    each_cell_by_column(site, area, &mut |item| {
+    each_cell_by_column(site, area, &mut |item, _| {
         if let Some(item) = item {
             visit(item);
         }
     });
 }
 
-/// Like [`each_cell`], and hands `None` after the cells of each column.
-fn each_cell_by_column(site: &Site<'_>, area: Resolved, visit: &mut impl FnMut(Option<Item<'_>>)) {
+/// Like [`each_cell`], and hands `None` after the cells of each column. The flag that comes with a
+/// cell is true when it opens a block: a cell that holds a formula (or an error, which only a
+/// formula gives) directly under another one of the same column belongs to the block of that one.
+fn each_cell_by_column(
+    site: &Site<'_>,
+    area: Resolved,
+    visit: &mut impl FnMut(Option<Item<'_>>, bool),
+) {
     let count = area.sheets.1 - area.sheets.0 + 1;
     for (offset, view) in site
         .workbook
@@ -475,18 +668,24 @@ fn each_cell_by_column(site: &Site<'_>, area: Resolved, visit: &mut impl FnMut(O
             col: area.columns.1,
         };
         let mut column = None;
+        // The row of the last cell of the column when it holds a formula.
+        let mut formula_row: Option<u32> = None;
         for (pos, cell) in view.cells_in(first, last) {
             if column.is_some_and(|before| before != pos.col) {
-                visit(None);
+                visit(None, false);
+                formula_row = None;
             }
             column = Some(pos.col);
+            let formula = cell.formula.is_some() || matches!(cell.value, ValueRef::Error(_));
+            let opens = !(formula && formula_row.is_some_and(|row| row + 1 == pos.row));
+            formula_row = formula.then_some(pos.row);
             match site.resolved(sheet, pos, &cell) {
-                Some(value) => visit(Some(Item::Cell(as_ref(&value)))),
-                None => visit(Some(Item::Cell(cell.value))),
+                Some(value) => visit(Some(Item::Cell(as_ref(&value))), opens),
+                None => visit(Some(Item::Cell(cell.value)), opens),
             }
         }
         if column.is_some() {
-            visit(None);
+            visit(None, false);
         }
     }
 }
@@ -529,6 +728,7 @@ fn logical(args: &mut Args<'_, '_>, all: bool) -> Operand {
     let mut error_found = None;
     let mut seen = false;
     let mut result = all;
+    args.frame.array_text = false;
     args.walk(|item| {
         let flag = match item {
             Item::Direct(Value::Number(n)) => Some(!same(*n, 0.0)),
@@ -555,6 +755,10 @@ fn logical(args: &mut Args<'_, '_>, all: bool) -> Operand {
             result = if all { result && flag } else { result || flag };
         }
     });
+    if args.frame.array_text {
+        // A text in an array written in the call is an invalid argument.
+        return error(ErrorKind::Other("Err:502".into()));
+    }
     match error_found {
         Some(kind) => error(kind),
         None if seen => boolean(result),
@@ -609,8 +813,12 @@ impl Summary {
     }
 }
 
-/// Folds the numbers the arguments of an aggregate stand for; `on_text` is the error of a text
-/// written in the call, and the first error stops the result.
+/// Folds the numbers the arguments of an aggregate stand for, from the last argument to the
+/// first as the oracle does; `on_text` is the error of a text written in the call. The result is
+/// the error written in the call (the first written) or else the first of the others in the order
+/// of the walk: the error of a text written in the call, and the error that a column of a reference
+/// gives. A column gives its first error and, for the sums (`by_unit`), the first error of the
+/// last block of formulas that has one.
 fn summarize(args: &mut Args<'_, '_>, on_text: &ErrorKind, by_unit: bool) -> Summary {
     let mut summary = Summary {
         count: 0.0,
@@ -620,20 +828,41 @@ fn summarize(args: &mut Args<'_, '_>, on_text: &ErrorKind, by_unit: bool) -> Sum
         largest: 0.0,
         error: None,
     };
-    args.walk_units(|item| {
+    let (mut written, mut walked, mut column, mut in_error_block): (
+        Option<ErrorKind>,
+        Option<ErrorKind>,
+        Option<ErrorKind>,
+        bool,
+    ) = (None, None, None, false);
+    let ats: Vec<usize> = (0..args.len()).rev().collect();
+    args.walk_blocks_of(&ats, |item, opens| {
         let Some(item) = item else {
             if by_unit {
                 let unit = std::mem::take(&mut summary.unit);
                 summary.sum.push(unit.result());
             }
+            let ended = column.take();
+            if walked.is_none() {
+                walked = ended;
+            }
+            in_error_block = false;
             return;
         };
+        if opens {
+            in_error_block = false;
+        }
         let outcome = match item {
             Item::Direct(Value::Number(n)) => Ok(Some(*n)),
             Item::Direct(Value::Bool(b)) => Ok(Some(f64::from(u8::from(*b)))),
             Item::Direct(Value::Empty | Value::EmptyResult) => Ok(Some(0.0)),
-            Item::Direct(Value::Text(_)) => Err(on_text.clone()),
-            Item::Direct(Value::Error(kind)) => Err(kind.clone()),
+            Item::Direct(Value::Text(_)) => {
+                walked.get_or_insert_with(|| on_text.clone());
+                Ok(None)
+            }
+            Item::Direct(Value::Error(kind)) => {
+                written = Some(kind.clone());
+                Ok(None)
+            }
             Item::Cell(ValueRef::Number(n)) => Ok(Some(n)),
             Item::Cell(ValueRef::Bool(b)) => Ok(Some(f64::from(u8::from(b)))),
             Item::Cell(ValueRef::Empty | ValueRef::Text(_)) => Ok(None),
@@ -642,11 +871,18 @@ fn summarize(args: &mut Args<'_, '_>, on_text: &ErrorKind, by_unit: bool) -> Sum
         match outcome {
             Ok(Some(n)) => summary.take(n, by_unit),
             Ok(None) => {}
+            Err(kind) if by_unit => {
+                if !in_error_block {
+                    column = Some(kind);
+                    in_error_block = true;
+                }
+            }
             Err(kind) => {
-                summary.error.get_or_insert(kind);
+                column.get_or_insert(kind);
             }
         }
     });
+    summary.error = written.or(walked);
     summary
 }
 
@@ -769,18 +1005,43 @@ fn round_to(value: f64, digits: f64, mode: Rounding) -> f64 {
     }
 }
 
+/// What the oracle adds before it cuts a number scaled to the places of a rounding, so that a
+/// number that is a few units of the last place of 15 digits under a half is rounded as if it were it:
+/// for a number whose first digit is the power of ten `e` from 0 to 13, `9E-(15-e)`; `9E-15` under 1; and
+/// none from `1E14`.
+const CORRECTIONS: &[f64] = &[
+    9e-15, 9e-14, 9e-13, 9e-12, 9e-11, 9e-10, 9e-9, 9e-8, 9e-7, 9e-6, 9e-5, 9e-4, 9e-3, 9e-2,
+];
+
+fn correction(magnitude: f64) -> f64 {
+    if magnitude <= 0.0 {
+        return CORRECTIONS[0];
+    }
+    let exponent = fmath::log10(magnitude).floor();
+    if exponent < 0.0 {
+        CORRECTIONS[0]
+    } else if exponent >= 14.0 {
+        0.0
+    } else {
+        CORRECTIONS[usize::try_from(crate::numbers::whole(exponent).unwrap_or(0)).unwrap_or(0)]
+    }
+}
+
 fn round_scaled(scaled: f64, mode: Rounding) -> f64 {
     let magnitude = scaled.abs();
-    match mode {
-        Rounding::Nearest => {
-            let half = magnitude.floor() + 0.5;
-            let fraction = magnitude - magnitude.floor();
-            let up = fraction >= 0.5 || (fraction > 0.0 && approx_equal(magnitude, half));
-            (magnitude.floor() + if up { 1.0 } else { 0.0 }).copysign(scaled)
+    let corrected = match mode {
+        Rounding::Nearest => (magnitude + 0.5 + correction(magnitude)).floor(),
+        Rounding::AwayFromZero => {
+            let cut = (magnitude - correction(magnitude)).ceil();
+            if cut <= 0.0 && magnitude > 0.0 {
+                1.0
+            } else {
+                cut
+            }
         }
-        Rounding::AwayFromZero => snap(magnitude).ceil().copysign(scaled),
-        Rounding::TowardZero => snap(magnitude).floor().copysign(scaled),
-    }
+        Rounding::TowardZero => (magnitude + correction(magnitude)).floor(),
+    };
+    corrected.copysign(scaled)
 }
 
 fn modulo(args: &mut Args<'_, '_>) -> Operand {
@@ -1549,7 +1810,11 @@ fn lookup_line(args: &mut Args<'_, '_>, at: usize) -> Option<Line> {
 }
 
 fn matching(args: &mut Args<'_, '_>) -> Operand {
+    // The error of a cell that holds the searched value is the error of the call, the one of a value
+    // calculated in the call is a wrong parameter.
+    let from_cell = matches!(args.operand(0), Operand::Area(_));
     let wanted = args.scalar(0);
+
     let kind = if args.len() > 2 {
         match args.number(2) {
             Ok(n) => n.trunc(),
@@ -1561,6 +1826,9 @@ fn matching(args: &mut Args<'_, '_>) -> Operand {
     let Some(line) = lookup_line(args, 1) else {
         return parameter_error();
     };
+    if from_cell && let Value::Error(kind) = &wanted {
+        return error(kind.clone());
+    }
     if matches!(wanted, Value::Error(_)) || kind.abs() > 1.0 {
         return parameter_error();
     }
@@ -2429,20 +2697,39 @@ fn conditional(args: &mut Args<'_, '_>, kind: Conditional) -> Operand {
     }
 }
 
-/// A sum that carries the error of each addition to the next, as the oracle adds numbers, and
-/// that is zero when two numbers of opposite sign are almost equal.
+/// The most cells that `SEQUENCE`, `MUNIT`, `RANDARRAY` and `EXPAND` build; more is `Err:502`. It is a choice of
+/// memory and not an observation of the oracle, which stops only where the memory it can take ends: an array
+/// takes about 32 bytes a cell at its peak here, so the peak of this cap is about 1.2 GiB (the measurements of
+/// both are in `docs/specs/formulas/values.md`). It is not the limit of `sheetrs_core` for a table of cells.
+pub(crate) const MAX_FORMULA_ARRAY_CELLS: usize = if cfg!(target_family = "wasm") {
+    WASM_ARRAY_CELLS
+} else {
+    40_000_000
+};
+
+/// The cap on WebAssembly, whose memory is of 2 GiB or less: 40 million cells peak at about 1.15 GiB there
+/// (measured under `wasmtime`, where a limit of 1 GiB traps and one of 1.25 GiB passes), so the cap is 16
+/// million cells.
+const WASM_ARRAY_CELLS: usize = 16_000_000;
+
+/// A sum that carries the error of each addition to the next, as the oracle adds numbers. The last
+/// number added is the one that cancels the others: the result is zero when it is the opposite of
+/// what the others add up to (see [`approx_equal`]).
 #[derive(Clone, Copy, Default)]
 struct Sum {
     total: f64,
     carried: f64,
+    last: Option<f64>,
 }
 
 impl Sum {
     fn push(&mut self, value: f64) {
-        if (self.total < 0.0) != (value < 0.0) && approx_equal(self.total.abs(), value.abs()) {
-            *self = Self::default();
-            return;
+        if let Some(previous) = self.last.replace(value) {
+            self.add(previous);
         }
+    }
+
+    fn add(&mut self, value: f64) {
         let next = self.total + value;
         self.carried += if self.total.abs() >= value.abs() {
             (self.total - next) + value
@@ -2452,7 +2739,15 @@ impl Sum {
         self.total = next;
     }
 
-    fn result(self) -> f64 {
+    fn result(mut self) -> f64 {
+        let Some(last) = self.last else {
+            return self.total + self.carried;
+        };
+        let others = self.total + self.carried;
+        if (others < 0.0) != (last < 0.0) && approx_equal(others.abs(), last.abs()) {
+            return 0.0;
+        }
+        self.add(last);
         self.total + self.carried
     }
 
@@ -2701,9 +2996,20 @@ fn text_function(args: &mut Args<'_, '_>) -> Operand {
         Ok(format) => format,
         Err(kind) => return error(kind),
     };
+    // A text that reads as a number (with the separators of the locale) is written as that number.
+    let value = match value {
+        Value::Text(source)
+            if !source.is_empty() && number_of(&Value::Text(source.clone())).is_ok() =>
+        {
+            Value::Number(number_of(&Value::Text(source)).unwrap_or_default())
+        }
+        other => other,
+    };
     match value {
         Value::Error(kind) => error(kind),
         Value::Text(source) => string(crate::format::text_with(&format, &source)),
+        // The engine does not write fractions: an error says so where a text would be a wrong one.
+        _ if crate::format::has_fraction(&format) => error(ErrorKind::Other("Err:502".into())),
         other => match number_of(&other) {
             Ok(n) => string(crate::format::number_with(&format, n)),
             Err(kind) => error(kind),
@@ -2736,7 +3042,7 @@ fn dollar(args: &mut Args<'_, '_>) -> Operand {
         "#,##0".to_owned()
     };
     let negative = rounded < 0.0;
-    let amount = crate::format::number_with(&pattern, rounded.abs());
+    let amount = crate::format::number_with_english(&pattern, rounded.abs());
     string(crate::locale_scope::with(|locale| {
         let symbol = locale.currency_symbol();
         let written = if locale.currency_symbol_first() {
@@ -2750,4 +3056,48 @@ fn dollar(args: &mut Args<'_, '_>) -> Operand {
             (true, false) => format!("-{written}"),
         }
     }))
+}
+
+#[cfg(test)]
+mod rounding_tests {
+    use super::*;
+
+    #[test]
+    fn correction_index_at_exact_powers_of_ten() {
+        // Only the index that the logarithm gives for an exact power of ten (its own exponent) and the
+        // two ends of the table; the oracle's values in between are measured in `sheetrs-calc`.
+        let powers = [
+            (-3, 1e-3),
+            (-2, 1e-2),
+            (-1, 1e-1),
+            (0, 1e0),
+            (1, 1e1),
+            (2, 1e2),
+            (3, 1e3),
+            (4, 1e4),
+            (5, 1e5),
+            (6, 1e6),
+            (7, 1e7),
+            (8, 1e8),
+            (9, 1e9),
+            (10, 1e10),
+            (11, 1e11),
+            (12, 1e12),
+            (13, 1e13),
+            (14, 1e14),
+            (15, 1e15),
+            (16, 1e16),
+        ];
+        for (exponent, power) in powers {
+            let expected = match exponent {
+                ..=-1 => 9e-15,
+                0..=13 => CORRECTIONS[usize::try_from(exponent).unwrap_or(0)],
+                _ => 0.0,
+            };
+            assert!(
+                correction(power).to_bits() == expected.to_bits(),
+                "1E{exponent}"
+            );
+        }
+    }
 }

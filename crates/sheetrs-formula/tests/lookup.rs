@@ -17,7 +17,7 @@ const TABLE: &str = concat!(
 /// see `docs/specs/formulas/values.md`.
 const KNOWN: &[&str] = &[
     // The position of a value in a list that is not in order, or mixes texts and numbers, depends
-    // on how the oracle halves it: M2.4.
+    // on how the oracle halves it: M2.
     "HLOOKUP(\"w\",H1:K4,2,TRUE)",
     "MATCH(3,{1,2,3,2,5},1)",
     "MATCH(2,A1:A5,-1)",

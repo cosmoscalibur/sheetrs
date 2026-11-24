@@ -16,7 +16,7 @@ const TABLE: &str = concat!(
 /// The inputs this stage does not calculate as the oracle does, with the stage that closes each;
 /// see `docs/specs/formulas/values.md`.
 const KNOWN: &[&str] = &[
-    // An error written in the call that precedes a text that is not a number: M4.
+    // An error written in the call that precedes a text that is not a number: M2.
     "FIXED(#N/A,\"a\")",
     "FIXED(1/0,\"a\")",
 ];

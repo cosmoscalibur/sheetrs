@@ -29,6 +29,8 @@ enum Token {
 struct Section {
     tokens: Vec<Token>,
     general: bool,
+    /// Whether the letter of the exponent is written in lower case, as the format has it.
+    lower_exponent: bool,
 }
 
 /// Splits a format into its sections, leaving alone the `;` that are quoted, escaped or in
@@ -64,17 +66,53 @@ fn split_sections(format: &str) -> Vec<String> {
     sections
 }
 
-fn parse_section(text: &str) -> Section {
+/// The characters of a format that stand for the decimal point and for the separator of thousands.
+#[derive(Debug, Clone, Copy)]
+struct Marks {
+    point: char,
+    group: char,
+}
+
+/// The codes that the oracle takes as written with the separators of English whatever the locale, because they are
+/// the standard codes of the formats of numbers: they are not read with the separators of the locale.
+const STANDARD_CODES: [&str; 10] = [
+    "0", "0.00", "#,##0", "#,##0.00", "0%", "0.00%", "0.00E+00", "# ?/?", "# ??/??", "General",
+];
+
+impl Marks {
+    /// The characters that a format is read with in the locale of the calculation: where the locale writes the
+    /// decimal point as `,` and the thousands as `.`, a format is read with them swapped, except the standard
+    /// codes.
+    fn of(format: &str) -> Self {
+        let (decimal, group) =
+            crate::locale_scope::with(|locale| (locale.decimal(), locale.group()));
+        if decimal == ',' && group == '.' && !STANDARD_CODES.contains(&format) {
+            Self {
+                point: ',',
+                group: '.',
+            }
+        } else {
+            Self {
+                point: '.',
+                group: ',',
+            }
+        }
+    }
+}
+
+fn parse_section(text: &str, marks: Marks) -> Section {
     if text.eq_ignore_ascii_case("general") {
         return Section {
             tokens: Vec::new(),
             general: true,
+            lower_exponent: false,
         };
     }
     let characters: Vec<char> = text.chars().collect();
     let mut tokens = Vec::new();
     let mut at = 0;
     let mut seen_point = false;
+    let mut lower_exponent = false;
     while at < characters.len() {
         let character = characters[at];
         at += 1;
@@ -111,26 +149,32 @@ fn parse_section(text: &str) -> Section {
                 }
             }
             '0' | '#' | '?' => tokens.push(Token::Digit(character)),
-            '.' if !seen_point => {
+            point if point == marks.point && !seen_point => {
                 seen_point = true;
                 tokens.push(Token::Point);
             }
-            ',' => {
+            separator if separator == marks.group => {
                 let before = matches!(tokens.last(), Some(Token::Digit(_) | Token::Scale));
                 let after = characters[at..]
                     .iter()
-                    .find(|next| **next != ',')
+                    .find(|next| **next != marks.group)
                     .is_some_and(|next| matches!(next, '0' | '#' | '?'));
-                tokens.push(if before && after && !seen_point {
+                tokens.push(if before && after {
                     Token::Group
+                } else if !before && after && !seen_point && separator == '.' {
+                    // A `.` with no place before it that the locale groups thousands with is the decimal
+                    // point, as it is where it does not.
+                    seen_point = true;
+                    Token::Point
                 } else if before {
                     Token::Scale
                 } else {
-                    Token::Literal(",".to_owned())
+                    Token::Literal(marks.group.to_string())
                 });
             }
             '%' => tokens.push(Token::Percent),
             'E' | 'e' if matches!(characters.get(at), Some('+' | '-')) => {
+                lower_exponent = character == 'e';
                 tokens.push(Token::Exponent(characters[at] == '+'));
                 at += 1;
             }
@@ -141,6 +185,7 @@ fn parse_section(text: &str) -> Section {
     Section {
         tokens,
         general: false,
+        lower_exponent,
     }
 }
 
@@ -213,6 +258,8 @@ struct Parts {
     exponent: String,
 }
 
+/// The digits of a number in scientific notation whose exponent is a multiple of the number of places before the
+/// point (engineering notation when there are three, the usual one when there is one).
 fn exponent_parts(
     magnitude: f64,
     shift: i32,
@@ -232,35 +279,50 @@ fn exponent_parts(
         ),
         None => (vec![0], 0),
     };
-    let whole_count = whole_count.max(1);
-    let wanted = whole_count + fraction_count;
-    let mut shifted = digits;
-    let mut written = exponent - i32::try_from(whole_count - 1).unwrap_or(0);
-    let up = shifted.get(wanted).is_some_and(|digit| *digit >= 5);
-    shifted.resize(wanted, 0);
-    if up {
-        let mut at = shifted.len();
-        loop {
-            if at == 0 {
-                shifted.insert(0, 1);
-                shifted.pop();
-                written += 1;
-                break;
-            }
-            at -= 1;
-            if shifted[at] == 9 {
-                shifted[at] = 0;
-            } else {
-                shifted[at] += 1;
-                break;
+    let width = i32::try_from(whole_count.max(1)).unwrap_or(1);
+    let mut exponent = exponent;
+    let mut digits = digits;
+    let (mut shifted, mut written) = loop {
+        let written = exponent.div_euclid(width) * width;
+        let before = usize::try_from(exponent - written + 1).unwrap_or(1);
+        let wanted = before + fraction_count;
+        let mut shifted = digits.clone();
+        let up = shifted.get(wanted).is_some_and(|digit| *digit >= 5);
+        shifted.resize(wanted, 0);
+        let mut carried = false;
+        if up {
+            let mut at = shifted.len();
+            loop {
+                if at == 0 {
+                    shifted.insert(0, 1);
+                    carried = true;
+                    break;
+                }
+                at -= 1;
+                if shifted[at] == 9 {
+                    shifted[at] = 0;
+                } else {
+                    shifted[at] += 1;
+                    break;
+                }
             }
         }
-    }
-    let written = if shifted.iter().all(|digit| *digit == 0) {
-        0
-    } else {
-        written
+        if carried {
+            // A carry past the places before the point moves the exponent on; otherwise it is one more place.
+            if before < usize::try_from(width).unwrap_or(1) {
+                break (shifted, written);
+            }
+            // The number rounds up to the next power of ten.
+            digits = vec![1];
+            exponent += 1;
+            continue;
+        }
+        break (shifted, written);
     };
+    let before = shifted.len() - fraction_count;
+    if shifted.iter().all(|digit| *digit == 0) {
+        written = 0;
+    }
     let sign = if written < 0 {
         "-"
     } else if plus {
@@ -269,7 +331,7 @@ fn exponent_parts(
         ""
     };
     Parts {
-        fraction: shifted.split_off(whole_count),
+        fraction: shifted.split_off(before),
         whole: shifted,
         exponent: format!(
             "{sign}{:0>width$}",
@@ -279,26 +341,43 @@ fn exponent_parts(
     }
 }
 
-/// The whole part with its thousands separators, padded for the places that have no digit.
+/// The whole part with its thousands separators, padded for the places that have no digit; the separators
+/// go every three places from the right, the places that have no digit included.
 fn whole_text(whole: &[u8], kinds: &[char], grouped: bool) -> String {
     let digits = digit_text(whole);
-    let mut out = String::new();
+    let mut places: Vec<char> = Vec::new();
     let padding = kinds.len().saturating_sub(digits.len());
     for kind in &kinds[..padding] {
         match kind {
-            '0' => out.push('0'),
-            '?' => out.push(FIGURE_SPACE),
+            '0' => places.push('0'),
+            '?' => places.push(FIGURE_SPACE),
             _ => {}
         }
     }
-    for (at, digit) in digits.chars().enumerate() {
-        out.push(digit);
-        let after = digits.len() - at - 1;
+    places.extend(digits.chars());
+    let mut out = String::new();
+    for (at, place) in places.iter().enumerate() {
+        out.push(*place);
+        let after = places.len() - at - 1;
         if grouped && after > 0 && after.is_multiple_of(3) {
             out.push(crate::locale_scope::with(sheetrs_core::Locale::group));
         }
     }
     out
+}
+
+/// The letter of an exponent: the oracle keeps the lower case of the format only when the exponent
+/// has a single place for its digits.
+fn exponent_letter(section: &Section, exponent: &[Token]) -> char {
+    let places = exponent
+        .iter()
+        .filter(|token| matches!(token, Token::Digit(_)))
+        .count();
+    if section.lower_exponent && places == 1 {
+        'e'
+    } else {
+        'E'
+    }
 }
 
 /// The number written with the section, without its sign, and whether it is zero.
@@ -393,7 +472,7 @@ fn render_number(section: &Section, magnitude: f64) -> (String, bool) {
             Token::Percent => out.push('%'),
             Token::Literal(text) => out.push_str(text),
             Token::Exponent(_) => {
-                out.push('E');
+                out.push(exponent_letter(section, &tokens[at..]));
                 out.push_str(&parts.exponent);
             }
             Token::Group | Token::Scale | Token::Text => {}
@@ -409,7 +488,7 @@ pub(crate) fn general(value: f64) -> String {
     };
     let sign = if found.negative { "-" } else { "" };
     let (digits, exponent) = (found.digits, found.exponent);
-    if (-14..=15).contains(&exponent) {
+    if (-14..=15).contains(&exponent) && (value.abs() <= 1e15 || value.fract() == 0.0) {
         let point = usize::try_from(exponent + 1).unwrap_or(0);
         if exponent < 0 {
             let zeros = "0".repeat(usize::try_from(-exponent - 1).unwrap_or(0));
@@ -441,12 +520,63 @@ fn chosen_text(sections: &[String], negative: bool, zero: bool) -> &str {
     }
 }
 
-/// A number written with a format; the letters of dates and times write the date.
+/// Whether a format writes a fraction (`# ?/?`, `?/8`): a `/` between places of digits, outside
+/// quotes, escapes and brackets. The engine does not write fractions.
+pub(crate) fn has_fraction(format: &str) -> bool {
+    let characters: Vec<char> = format.chars().collect();
+    let (mut quoted, mut bracketed, mut escaped) = (false, false, false);
+    for (at, character) in characters.iter().enumerate() {
+        if escaped {
+            escaped = false;
+        } else if quoted {
+            quoted = *character != '\"';
+        } else if bracketed {
+            bracketed = *character != ']';
+        } else {
+            match character {
+                '\\' | '_' | '*' => escaped = true,
+                '"' => quoted = true,
+                '[' => bracketed = true,
+                '/' => {
+                    let before = at.checked_sub(1).and_then(|before| characters.get(before));
+                    let after = characters.get(at + 1);
+                    if matches!(before, Some('?' | '#' | '0'))
+                        && matches!(after, Some('?' | '#' | '0'..='9'))
+                    {
+                        return true;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    false
+}
+
+/// A number written with a format in the notation of the locale of the calculation; the letters of dates
+/// and times write the date.
 pub(crate) fn number_with(format: &str, value: f64) -> String {
+    write_number(format, value, Marks::of(format))
+}
+
+/// A number written with a format that is in English notation (`.` for the decimal point and `,` for the
+/// thousands), as `FIXED` and `DOLLAR` build theirs; the number is written with the separators of the locale.
+pub(crate) fn number_with_english(format: &str, value: f64) -> String {
+    write_number(
+        format,
+        value,
+        Marks {
+            point: '.',
+            group: ',',
+        },
+    )
+}
+
+fn write_number(format: &str, value: f64, marks: Marks) -> String {
     let sections_text = split_sections(format);
     let sections: Vec<Section> = sections_text
         .iter()
-        .map(|section| parse_section(section))
+        .map(|section| parse_section(section, marks))
         .collect();
     let negative = value < 0.0;
     let (section, own_sign) = match (sections.len(), negative, value == 0.0) {
@@ -492,7 +622,7 @@ pub(crate) fn text_with(format: &str, text: &str) -> String {
         1 => &sections[0],
         _ => return text.to_owned(),
     };
-    let section = parse_section(candidate);
+    let section = parse_section(candidate, Marks::of(format));
     if !section.tokens.contains(&Token::Text) {
         return text.to_owned();
     }

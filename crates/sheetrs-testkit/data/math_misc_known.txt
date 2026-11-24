@@ -1,4 +1,2 @@
-_xlfn.AGGREGATE(7,0,A1:B3,2)
-_xlfn.AGGREGATE(10,0,A1:B3,2)
 _xlfn.AGGREGATE(16,6,{1,5,3,9,2},"a")
 _xlfn.AGGREGATE(17,6,{1,5,3,9,2},"a")

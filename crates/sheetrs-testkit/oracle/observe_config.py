@@ -2,7 +2,7 @@
 """Observes how formulas calculate under settings of the document, in LibreOffice.
 
 `observe_config.py <data> <inputs> <variants> <output>`: `data` has one cell per line
-(`A1<TAB>s:text` or `A1<TAB>n:1`), `inputs` one formula per line in the grammar of XLSX, and `variants`
+(`A1<TAB>s:text`, `A1<TAB>n:1` or `A1<TAB>e:#N/A`), `inputs` one formula per line in the grammar of XLSX, and `variants`
 one line per variant, `name<TAB>Property=value;Property=value` with the properties of the document
 (`IgnoreCase`, `MatchWholeCell`, `Wildcards`, `RegularExpressions`, `CalcAsShown`,
 `IsIterationEnabled`, `IterationCount`, `IterationEpsilon`) and the keys `locale=<tag>` of the office. The
@@ -52,6 +52,8 @@ def package(path, data, formulas, calc=""):
             ref = f"{letters}{number}"
             if kind == "f":
                 cells += f'<c r="{ref}"><f>{escape(text)}</f></c>'
+            elif kind == "e":
+                cells += f'<c r="{ref}" t="e"><v>{escape(text)}</v></c>'
             elif kind == "s":
                 cells += f'<c r="{ref}" t="inlineStr"><is><t>{escape(text)}</t></is></c>'
             else:

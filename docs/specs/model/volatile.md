@@ -24,7 +24,12 @@ work in two modes.
 
 ## Open defects
 
-| Defect | Closes in | Why it waits |
-| --- | --- | --- |
-| The generator of the oracle with a given seed is not reproduced. | none planned | LibreOffice does not take a seed through its public interface, so there is nothing to measure against. |
-| `replicate` of `CELL("filename")` is empty: the engine does not know where the document was read from until the caller sets it. | Configuración y localización | The readers take a stream, not a path. |
+| Defect | Stage | Depends on | Why it is open |
+| --- | --- | --- | --- |
+| `replicate` of `CELL("filename")` is empty: the engine does not know where the document was read from until the caller sets it. | Volatile functions | the formula engine (M2) | The readers take a stream, not a path. |
+
+## Deliberate differences
+
+| Difference | Reason |
+| --- | --- |
+| The generator of the oracle with a given seed is not reproduced. | `LibreOffice` does not take a seed through its public interface, so there is nothing to measure against. |

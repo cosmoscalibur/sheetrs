@@ -60,6 +60,9 @@ def main():
             sparse = [count for count in accepted if count > DENSE]
             assert not sparse or sparse[-1] >= 254, (name, accepted)
             out.write(f"{name}\t{fewest}\t{(sparse or dense)[-1]}\n")
+        # The function of the data tables takes references only, which the literal calls above reject: a call of 3
+        # or 5 references compiles and the other numbers are `Err:504` (`table_operation_follows_oracle`).
+        out.write("MULTIPLE.OPERATIONS\t3\t5\n")
 
 
 main()

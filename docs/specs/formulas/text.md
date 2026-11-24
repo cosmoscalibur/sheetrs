@@ -1,7 +1,7 @@
 # Formula text
 
 How the oracle reads a formula in XLSX and writes it back in XLSX and in ODS. Every line below is a
-row of `formula_observations.tsv`, which `the_table_of_formula_observations_is_current_over_the_oracle`
+row of `formula_observations.tsv`, which `observation_tables_current`
 in `sheetrs-testkit` checks against the oracle.
 
 ## Observations
@@ -25,7 +25,7 @@ in `sheetrs-testkit` checks against the oracle.
 | `_xlfn.` functions that exist are kept in XLSX; in ODS some become `COM.MICROSOFT.` functions and others lose the prefix. | `_xlfn.CONCAT` → `COM.MICROSOFT.CONCAT`, `_xlfn.ISFORMULA` → `ISFORMULA`, `_xlfn.FORMULATEXT` → `FORMULA` |
 | `_xludf.` is kept in XLSX and dropped in ODS, and the function it names is not found. | `_xludf.UNIQUE(A1:A3)` → `_xludf.UNIQUE(A1:A3)` → `of:=UNIQUE([.A1:.A3])`, `#ADDIN?` |
 | The parameters of `LET` are written with the prefix `_xlpm.`. | `_xlfn.LET(x,1,x+1)` → `_xlfn.LET(_xlpm.x,1,_xlpm.x+1)` |
-| `#REF!` written alone is a name that is not found; written after a sheet it is the error. | `#REF!` → `#ref!`, `S1!#REF!` → `#REF!` |
+| `#REF!` written alone is a name that is not found; written after a sheet it is the error. | `#REF!` → `#ref!`, `S1!#REF!` → `#REF!`  |
 | A formula that cannot be parsed is saved as it was written. | `1+` → `1+` |
 
 ## Defined names
@@ -65,15 +65,15 @@ saves them (`sheetrs-xlsx/tests/convert.rs`).
 
 ## Open defects
 
-| Defect | Closes in | Why it waits |
+| Defect | Stage | Evidence and depends on |
 | --- | --- | --- |
-| `MIN()` is saved in XLSX with an argument that is an error, which depends on the arity of the function. | M2.4 | The arity of the functions is written with them. |
-| A formula that cannot be read is written as it was written in the other format, where the oracle writes what it made of it (`SUM(1;2)` → `SUM(1\|2)`, `A1:` → `[.A1]:`). | M2.4 | It depends on how each function reads the text of an argument it cannot place. |
-| The names of the functions in XLSX and ODS come from the oracle for the 531 functions it lists; the case of a function that exists under two names, and the spelling of a name that is a function and also a cell, are not observed. | M4 | They are measured with the catalog of the 26.8 family. |
-| `#REF!` written alone is saved as `#REF!` by `LibreOffice` in 26 cells of a workbook that it had saved itself, and as `#ref!` in the observations; the difference between the two is not found. | M4 | It only shows in private books, and the closure of those is where its cause is measured. |
-| A one-cell range across sheets, and a name followed by `:` and a reference (`INPUTS:Sheet!A1:B2`, which the oracle writes without the name), are not written as the oracle writes them. | M4 | Both are rare in the private books; they are measured with the rounds of the closure. |
-| The separators and the `R`/`C` letters of the `R1C1` style depend on the language and the configuration of the application, and are those of `en_US` only. | M4 | Localization is the stage that holds them (see [l10n](../model/l10n.md)). |
-| External-link caches (`[1]Sheet!A1`) and structured references (`Table[Column]`) are not read. | M4 | None of the private books of the M1 rounds has an external link or a table part; they only matter when a formula is calculated. |
-| A reference in R1C1 whose shift leaves the sheet (`R[-10]C` from `D5`) is not read; the oracle is not observed on it, and the observations go from A1 to R1C1 only. | M4 | It needs observations of R1C1 text read by the oracle, which the private books do not call for. |
-| `print_at` writes a base cell only in the XLSX grammar; the OpenFormula grammar ignores it when printing and applies it when reading. | M4 | R1C1 belongs to the configuration of the application that M4 holds. |
-| An expression of a name with a comma at its top level (a union) is not parsed. | M4 | It is not found in the private books of the M1 rounds. |
+| `MIN()` is saved in XLSX with an argument that is an error, which depends on the arity of the function. | M2 | The arity of the functions is written with them. Observed again: `MIN()` and `MAX()` are saved `MIN(#VALUE!)` and `MAX(#VALUE!)` and calculate `Err:511`, `SUM()` is saved `SUM(0)` and is 0, `IF()` is saved `IF(,TRUE())` and is `Err:511`; open until the arity of each function is written with it.  |
+| A formula that cannot be read is written as it was written in the other format, where the oracle writes what it made of it (`SUM(1;2)` → `SUM(1\|2)`, `A1:` → `[.A1]:`). | M2 | It depends on how each function reads the text of an argument it cannot place. Observed: `A1:` is saved `A1:` (ODS `[.A1]:`) and is `Err:520`.  |
+| The names of the functions in XLSX and ODS come from the oracle for the 531 functions it lists and for `MULTIPLE.OPERATIONS`, which it does not list and XLSX writes as `TABLE`; the case of a function that exists under two names, and the spelling of a name that is a function and also a cell, are not observed. | M2 | They are measured with the catalog of the 26.8 family.  |
+| `#REF!` written alone is saved as `#REF!` by `LibreOffice` in 26 cells of a workbook that it had saved itself, and as `#ref!` in the observations; the difference between the two is not found. | M2 | It only shows in private books, and the closure of those is where its cause is measured. |
+| A one-cell range across sheets, and a name followed by `:` and a reference (`INPUTS:Sheet!A1:B2`, which the oracle writes without the name), are not written as the oracle writes them. | M2 | Both are rare in the private books; they are measured with the rounds of the closure. Observed: `Sheet1!A1:Sheet1!A1` is saved `Sheet1!A1` and `Sheet1!A1:Sheet1!B2` is saved `Sheet1!A1:B2`.  |
+| The separators and the `R`/`C` letters of the `R1C1` style depend on the language and the configuration of the application, and are those of `en_US` only. | M2 | Localization is the stage that holds them (see [l10n](../model/l10n.md)).  |
+| External-link caches (`[1]Sheet!A1`) and structured references (`Table[Column]`) are not read. | M2 | None of the private books of the M1 rounds has an external link or a table part; they only matter when a formula is calculated. Observed: `[1]Sheet1!A1` is saved `[1]sheet1!a1` and is `#NAME?`; `Table1[Col]` is saved `table1[col]` and is `Err:509` (`Err:508` inside `SUM`, `Err:507` for `Table1[[#This Row],[Col]]`, which ODS saves `table1#this row];[col]]`): the oracle does not calculate them from XLSX, so they are read as text and give those errors.  |
+| A reference in R1C1 whose shift leaves the sheet (`R[-10]C` from `D5`) is not read; the oracle is not observed on it, and the observations go from A1 to R1C1 only. | M2 | It needs observations of R1C1 text read by the oracle, which the private books do not call for.  |
+| `print_at` writes a base cell only in the XLSX grammar; the OpenFormula grammar ignores it when printing and applies it when reading. | M2 | R1C1 is a setting of the application, not of the document.  |
+| An expression of a name with a comma at its top level (a union) is not parsed. | M2 | It is not found in the private books of the M1 rounds. Observed: `(A1,B1)` is saved `(A1,B1)` and is `#VALUE!`, `SUM((A1,B1))` is 5 and `SUM(A1:B2 B2:C3)` is 5.  |

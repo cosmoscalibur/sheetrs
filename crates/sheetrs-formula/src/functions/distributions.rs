@@ -3,6 +3,7 @@
 use crate::fmath;
 use sheetrs_core::{ErrorKind, Value};
 
+use super::normal_inverse::normal_quantile;
 use super::special::{beta_inc, gamma, gamma_p, gamma_q, invert, ln_gamma};
 use super::{Args, Operand, Run, error, finite, number};
 use crate::eval::{number_of, same};
@@ -16,7 +17,7 @@ pub(super) fn find(name: &str) -> Option<(usize, usize, Run)> {
         "ERFC" | "ERFC.PRECISE" => (1, 1, |a| unary(a, erfc)),
         "NORMSDIST" => (1, 1, |a| unary(a, normal_cdf)),
         "NORM.S.DIST" => (2, 2, standard_normal),
-        "GAUSS" => (1, 1, |a| unary(a, |x| normal_cdf(x) - 0.5)),
+        "GAUSS" => (1, 1, |a| unary(a, super::gauss::gauss)),
         "PHI" => (1, 1, |a| unary(a, normal_pdf)),
         "NORM.DIST" | "NORMDIST" => (4, 4, normal),
         "NORM.S.INV" | "NORMSINV" => (1, 1, |a| probability(a, 0.0, 1.0)),
@@ -678,51 +679,18 @@ fn invalid_argument() -> ErrorKind {
     ErrorKind::Other(super::INVALID_ARGUMENT.into())
 }
 
-const SQRT_PI: f64 = 1.772_453_850_905_516;
-
-/// The error function, by its series with positive terms for the arguments that are not large.
+/// The error function.
 pub(super) fn erf(x: f64) -> f64 {
-    if x.abs() > 5.9 {
-        return x.signum();
-    }
-    if x.abs() > 2.5 {
-        return x.signum() * (1.0 - erfc(x.abs()));
-    }
-    if crate::eval::same(x, 0.0) {
-        return 0.0;
-    }
-    let squared = x * x;
-    let mut term = x;
-    let mut sum = x;
-    for n in 1..200 {
-        term *= 2.0 * squared / (2.0 * f64::from(n) + 1.0);
-        sum += term;
-        if term.abs() < sum.abs() * 1e-17 {
-            break;
-        }
-    }
-    2.0 / SQRT_PI * fmath::exp(-squared) * sum
+    fmath::erf(x)
 }
 
-/// The complementary error function, which keeps its digits in the tail.
+/// The complementary error function.
 pub(super) fn erfc(x: f64) -> f64 {
-    if x < 0.0 {
-        return 2.0 - erfc(-x);
-    }
-    if x < 2.5 {
-        return 1.0 - erf(x);
-    }
-    // The continued fraction of the tail, from its deepest term up.
-    let squared = x * x;
-    let mut fraction = 0.0;
-    for k in (1..=60).rev() {
-        fraction = f64::from(k) / 2.0 / (x + fraction);
-    }
-    fmath::exp(-squared) / (SQRT_PI * (x + fraction))
+    fmath::erfc(x)
 }
 
 pub(super) fn normal_cdf(x: f64) -> f64 {
-    0.5 * erfc(-x / std::f64::consts::SQRT_2)
+    0.5 * erfc(-x * std::f64::consts::FRAC_1_SQRT_2)
 }
 
 fn normal_pdf(x: f64) -> f64 {
@@ -789,40 +757,23 @@ fn normal(args: &mut Args<'_, '_>) -> Operand {
     }
 }
 
-/// The quantile of the standard normal distribution for the probability `p`: a first estimate
-/// refined by Newton's method on the distribution function.
-pub(super) fn normal_quantile(p: f64) -> f64 {
-    if crate::eval::same(p, 0.5) {
-        return 0.0;
-    }
-    // An estimate from the logistic approximation of the distribution.
-    let mut x = if p < 0.5 {
-        -(-2.0 * fmath::ln(p)).sqrt()
+/// The error of a probability for which `NORMSINV` and `NORMINV` have no quantile: a probability outside 0 to 1 is
+/// an invalid argument and 0 and 1 are `#VALUE!`.
+fn quantile_domain_error(p: f64) -> Option<ErrorKind> {
+    if !(0.0..=1.0).contains(&p) {
+        Some(invalid_argument())
+    } else if same(p, 0.0) || same(p, 1.0) {
+        Some(ErrorKind::Value)
     } else {
-        (-2.0 * fmath::ln(1.0 - p)).sqrt()
-    };
-    for _ in 0..100 {
-        let error = if p < 0.5 {
-            normal_cdf(x) - p
-        } else {
-            (1.0 - p) - normal_cdf(-x)
-        };
-        let step = error / normal_pdf(x).max(f64::MIN_POSITIVE);
-        // A step of Halley's method.
-        let next = x - step / (1.0 + x * step / 2.0);
-        if (next - x).abs() <= x.abs() * 1e-16 {
-            return next;
-        }
-        x = next;
+        None
     }
-    x
 }
 
 fn probability(args: &mut Args<'_, '_>, mean: f64, deviation: f64) -> Operand {
     match args.number(0) {
         Ok(p) => {
-            if p <= 0.0 || p >= 1.0 {
-                return error(invalid_argument());
+            if let Some(kind) = quantile_domain_error(p) {
+                return error(kind);
             }
             finite(mean + deviation * normal_quantile(p))
         }
@@ -833,8 +784,11 @@ fn probability(args: &mut Args<'_, '_>, mean: f64, deviation: f64) -> Operand {
 fn inverse_normal(args: &mut Args<'_, '_>) -> Operand {
     match (args.number(0), args.number(1), args.number(2)) {
         (Ok(p), Ok(mean), Ok(deviation)) => {
-            if p <= 0.0 || p >= 1.0 || deviation <= 0.0 {
+            if deviation <= 0.0 {
                 return error(invalid_argument());
+            }
+            if let Some(kind) = quantile_domain_error(p) {
+                return error(kind);
             }
             finite(mean + deviation * normal_quantile(p))
         }

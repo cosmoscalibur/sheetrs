@@ -20,7 +20,7 @@ const KNOWN_FILE: &str = concat!(
 
 #[test]
 fn fourier_calculate() -> Result<(), Box<dyn StdError>> {
-    // The transforms of a size that is not a power of two, which the oracle does by another route and whose last places differ, and the sign of a zero: M4.
+    // The transforms of a size that is not a power of two, which the oracle does by another route and whose last places differ, and the sign of a zero: M2.
     let known_file = fs::read_to_string(KNOWN_FILE)?;
     let known: Vec<&str> = known_file.lines().collect();
     let found = common::differences(INPUTS, TABLE, &known, &[], &[], &[])?;

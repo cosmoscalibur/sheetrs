@@ -406,5 +406,5 @@ fn fixed(args: &mut Args<'_, '_>) -> Operand {
     } else {
         integer.to_owned()
     };
-    string(crate::format::number_with(&pattern, rounded))
+    string(crate::format::number_with_english(&pattern, rounded))
 }

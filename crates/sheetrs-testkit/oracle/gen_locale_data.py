@@ -23,7 +23,8 @@ def array(items):
 
 
 def date_order(patterns):
-    full = next((p for p in patterns if p.count("/") == 2 or p.count("-") == 2 or p.count(".") == 2), patterns[-1])
+    # The first pattern that has a day, a month and a year gives the order.
+    full = next((p for p in patterns if all(letter in p for letter in "DMY")), patterns[-1])
     letters = "".join(c for c in full if c in "DMY")
     return {"DMY": "DateOrder::DayMonthYear", "MDY": "DateOrder::MonthDayYear", "YMD": "DateOrder::YearMonthDay"}[letters]
 
@@ -61,6 +62,7 @@ def main():
             f"        currency_symbol_first: {str(symbol_first).lower()},",
             f"        currency_parentheses: {str(parentheses).lower()},",
             f"        date_order: {date_order(item['date_acceptance_patterns'])},",
+            f"        date_patterns: &{array(item['date_acceptance_patterns'])},",
             "    },",
         ]
     lines += ["];", ""]

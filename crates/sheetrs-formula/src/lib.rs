@@ -5,6 +5,7 @@ pub mod ast;
 pub mod catalog;
 mod collation;
 mod collation_data;
+mod conversion;
 mod datefmt;
 mod dates;
 mod datetext;
@@ -29,8 +30,9 @@ pub use adjust::{
     Axis, Deletion, Edit, Insertion, adjust_span, delete_span, insert_span, reads_changed_cells,
     reads_own_position, span as span_after_deletion, span_after_insertion, uses_name,
 };
+pub use conversion::{StringConversion, TextConversion, set_text_conversion, text_conversion};
 pub use deps::{Defined, Reads, precedents, reads};
-pub use eval::{Array, Compiled, Resolver, Site, compile, evaluate};
+pub use eval::{Array, Compiled, Place, Replacement, Resolver, Site, compile, evaluate};
 pub use leaves::{map_leaves, visit};
 pub use loaded::{Grammar, grammar_prefix, keeps_cached_result};
 pub use parse::{Context, Error, parse, parse_at};

@@ -23,10 +23,10 @@ const KNOWN_FILE: &str = concat!(
 /// see `docs/specs/formulas/values.md`.
 const KNOWN: &[&str] = &[
     // A product of 170 factors that the oracle gives two units of the last place from the exact
-    // one: M4.
+    // one: M2.
     "PERMUT(170,170)",
     // A pattern that matches every text on cells that are not text, and a single value for the
-    // range of values: M4.
+    // range of values: M2.
     "AVERAGEIF(F1:F4,\"*\")",
     "AVERAGEIF(G1:G3,\"*\")",
     "_xlfn.MINIFS(5,A1:A3,\">1\")",
@@ -34,7 +34,7 @@ const KNOWN: &[&str] = &[
 
 #[test]
 fn statistical_functions_calculate() -> Result<(), Box<dyn StdError>> {
-    // The inputs of the statistical tests that differ in the last places: M4.
+    // The inputs of the statistical tests that differ in the last places: M2.
     let known_file = fs::read_to_string(KNOWN_FILE)?;
     let mut known: Vec<&str> = KNOWN.to_vec();
     known.extend(known_file.lines());

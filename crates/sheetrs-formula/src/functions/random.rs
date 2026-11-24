@@ -155,7 +155,7 @@ fn array(args: &mut Args<'_, '_>) -> Operand {
         let (rows, columns) = (super::whole(rows), super::whole(columns));
         if rows
             .checked_mul(columns)
-            .is_none_or(|cells| cells > 10_000_000)
+            .is_none_or(|cells| cells > super::MAX_FORMULA_ARRAY_CELLS)
         {
             return Err(invalid());
         }

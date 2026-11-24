@@ -18,7 +18,7 @@ const TABLE: &str = concat!(
 const KNOWN: &[&str] = &[
     // A date without a year, which is of the year the oracle runs in, a time of 60 minutes that
     // `TIMEVALUE` accepts, a negative year and a date of the year 1, which the oracle counts two
-    // days from the calendar: M4.
+    // days from the calendar: M2.
     "DATEVALUE(\"1/1\")",
     "TIMEVALUE(\"10:60\")",
     "\"-2023-01-15\"+0",

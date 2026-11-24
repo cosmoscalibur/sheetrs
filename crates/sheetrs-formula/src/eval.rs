@@ -20,13 +20,42 @@ const ROOT_TOLERANCE: f64 = 1e-12;
 /// The relative size under which two numbers that are added or compared are taken as equal: the
 /// result of a subtraction that small is zero.
 const EQUAL_UNDER: f64 = 1.0 / (16_777_216.0 * 16_777_216.0);
+/// The widest relative difference that the comparison of two numbers considers: `2^-44`.
+const EQUAL_WIDE: f64 = EQUAL_UNDER * 16.0;
+/// The numbers below `2^53` are the ones where every whole number is exactly represented.
+const EXACT_WHOLE: f64 = 9_007_199_254_740_992.0;
 
 /// Gives the value of a formula cell that is not calculated yet, calculating it, or says the cell
 /// keeps the value the workbook holds.
+/// A cell of a workbook: the position of its sheet and the cell.
+pub type Place = (usize, CellPos);
+
+/// A cell that a `MULTIPLE.OPERATIONS` replaces and the cell that holds the value it takes.
+pub type Replacement = (Place, Place);
+
 pub trait Resolver: std::fmt::Debug {
     /// The value of the formula cell at `pos` of the sheet at index `sheet`, or `None` when the
     /// value in the workbook stands.
     fn resolve(&self, sheet: usize, pos: CellPos) -> Option<Value>;
+
+    /// While a `MULTIPLE.OPERATIONS` is being calculated, the value that stands for the cell at `pos`
+    /// of the sheet at `sheet` when the call replaces it; `None` for any other cell.
+    fn replaced(&self, _sheet: usize, _pos: CellPos) -> Option<Value> {
+        None
+    }
+
+    /// While a `MULTIPLE.OPERATIONS` is being calculated, the cells that its calls replace and that a
+    /// range read makes an error when it holds one of them.
+    fn replaced_cells(&self) -> Vec<Place> {
+        Vec::new()
+    }
+
+    /// The value of the cell `formula` when each cell of the first of a pair of `pairs` is replaced
+    /// by the cell of the second (the replacement is read where the formula is calculated), or
+    /// `None` when the resolver does not calculate it.
+    fn table_operation(&self, _formula: Place, _pairs: &[Replacement]) -> Option<Value> {
+        None
+    }
 }
 
 /// The place where a formula is calculated: the workbook, and the sheet and cell that hold it.
@@ -51,6 +80,12 @@ pub struct Site<'a> {
 pub(crate) struct Frame {
     pub(crate) trail: Vec<usize>,
     pub(crate) array: bool,
+    /// Whether the array mode is the one that a function that folds its arguments forces: an array
+    /// written in the call is calculated item by item, and a range gives the cell that meets the cell
+    /// of the formula, as it does outside any array mode.
+    pub(crate) inline_only: bool,
+    /// Whether an array written in the call that a function walked holds a text.
+    pub(crate) array_text: bool,
     /// The names that `LET` binds, with what they stand for, the innermost last.
     pub(crate) bindings: Vec<(String, Operand)>,
 }
@@ -94,6 +129,12 @@ pub(crate) fn owned(value: ValueRef<'_>) -> Value {
 impl Site<'_> {
     pub(crate) fn cell_value(&self, sheet: usize, row: u32, column: u32) -> Value {
         let pos = CellPos { row, col: column };
+        if let Some(value) = self
+            .resolver
+            .and_then(|resolver| resolver.replaced(sheet, pos))
+        {
+            return value;
+        }
         self.workbook
             .sheets()
             .nth(sheet)
@@ -104,6 +145,24 @@ impl Site<'_> {
             })
     }
 
+    /// Whether `area` has more than one cell and one of them is replaced by a `MULTIPLE.OPERATIONS`.
+    pub(crate) fn reads_replaced(&self, area: Resolved) -> bool {
+        let Some(resolver) = self.resolver else {
+            return false;
+        };
+        if area.rows.0 == area.rows.1
+            && area.columns.0 == area.columns.1
+            && area.sheets.0 == area.sheets.1
+        {
+            return false;
+        }
+        resolver.replaced_cells().iter().any(|(sheet, pos)| {
+            (area.sheets.0..=area.sheets.1).contains(sheet)
+                && (area.rows.0..=area.rows.1).contains(&pos.row)
+                && (area.columns.0..=area.columns.1).contains(&pos.col)
+        })
+    }
+
     /// The value of a cell that holds a formula, when it is not the one in the workbook.
     pub(crate) fn resolved(
         &self,
@@ -111,6 +170,12 @@ impl Site<'_> {
         pos: CellPos,
         cell: &sheetrs_core::CellView<'_>,
     ) -> Option<Value> {
+        if let Some(value) = self
+            .resolver
+            .and_then(|resolver| resolver.replaced(sheet, pos))
+        {
+            return Some(value);
+        }
         cell.formula?;
         self.resolver?.resolve(sheet, pos)
     }
@@ -344,6 +409,7 @@ fn name(text: &str, site: &Site<'_>, frame: &mut Frame) -> Operand {
 
 fn percent_value(value: &Value) -> Value {
     match number_of(value) {
+        Ok(number) if !number.is_finite() => Value::Error(ErrorKind::Num),
         Ok(number) => Value::Number(number / 100.0),
         Err(kind) => Value::Error(kind),
     }
@@ -353,6 +419,7 @@ fn unary_value(unary: Unary, value: Value) -> Value {
     match unary {
         Unary::Plus => value,
         Unary::Negate => match number_of(&value) {
+            Ok(number) if !number.is_finite() => Value::Error(ErrorKind::Num),
             Ok(number) => Value::Number(-number),
             Err(kind) => Value::Error(kind),
         },
@@ -361,7 +428,13 @@ fn unary_value(unary: Unary, value: Value) -> Value {
 
 /// The result of an operator on its two operands; where `array` is set, an operand that is a
 /// rectangle of more than one value makes the result a rectangle, an item for each.
-fn combine(op: Binary, first: Operand, second: Operand, site: &Site<'_>, array: bool) -> Operand {
+fn combine(
+    op: Binary,
+    first: Operand,
+    second: Operand,
+    site: &Site<'_>,
+    (array, inline_only): (bool, bool),
+) -> Operand {
     match op {
         Binary::Intersection => return intersection(&first, &second),
         Binary::Union => return union(&first, &second),
@@ -373,14 +446,32 @@ fn combine(op: Binary, first: Operand, second: Operand, site: &Site<'_>, array: 
     }
     let sensitive = site.workbook.config().case_sensitive;
     if array
-        && let Some(result) = broadcast(&first, &second, site, |a, b| {
+        && let Some(result) = broadcast(&first, &second, site, inline_only, |a, b| {
             combine_values(op, a, b, sensitive)
         })
     {
         return result;
     }
+    // An error in a cell is found when the operator reads the cell, the last operand first; an error
+    // that an operand calculated was found when it was calculated, the first operand first, and
+    // before any of those that the operator finds.
+    let deferred = (
+        matches!(first, Operand::Area(_)),
+        matches!(second, Operand::Area(_)),
+    );
     let (a, b) = (site.scalar(first), site.scalar(second));
+    if let (Value::Error(_), Value::Error(_)) = (&a, &b)
+        && prefers_second_error(deferred)
+    {
+        return Operand::Scalar(b);
+    }
     Operand::Scalar(combine_values(op, &a, &b, sensitive))
+}
+
+/// Whether, of two operands that are both errors, the second one gives the error of the operation,
+/// where `deferred` tells for each whether it is a reference whose cell the operation reads.
+pub(crate) fn prefers_second_error(deferred: (bool, bool)) -> bool {
+    deferred.0
 }
 
 /// The result of an operator on two values; the first error of them is the result.
@@ -445,6 +536,15 @@ pub(crate) fn grid_of(site: &Site<'_>, operand: &Operand) -> Option<Grid> {
     }
 }
 
+/// The rectangle that an operand is for the calculation item by item: in the array mode that a
+/// function that folds forces, a range is not one (see [`Frame::inline_only`]).
+pub(crate) fn grid_mapped(site: &Site<'_>, operand: &Operand, inline_only: bool) -> Option<Grid> {
+    if inline_only && matches!(operand, Operand::Area(_) | Operand::Areas(_)) {
+        return None;
+    }
+    grid_of(site, operand)
+}
+
 /// The size of a dimension where two rectangles meet: a single item stretches to the other.
 pub(crate) fn stretch(a: usize, b: usize) -> Option<usize> {
     if a == b || b == 1 {
@@ -462,9 +562,13 @@ pub(crate) fn broadcast(
     first: &Operand,
     second: &Operand,
     site: &Site<'_>,
+    inline_only: bool,
     apply: impl Fn(&Value, &Value) -> Value,
 ) -> Option<Operand> {
-    let (left, right) = (grid_of(site, first), grid_of(site, second));
+    let (left, right) = (
+        grid_mapped(site, first, inline_only),
+        grid_mapped(site, second, inline_only),
+    );
     if left.is_none() && right.is_none() {
         return None;
     }
@@ -496,9 +600,10 @@ pub(crate) fn broadcast(
 pub(crate) fn map_items(
     operand: &Operand,
     site: &Site<'_>,
+    inline_only: bool,
     apply: impl Fn(&Value) -> Value,
 ) -> Option<Operand> {
-    let grid = grid_of(site, operand)?;
+    let grid = grid_mapped(site, operand, inline_only)?;
     Some(Operand::Array(Array {
         columns: grid.columns,
         values: grid.values.iter().map(apply).collect(),
@@ -633,22 +738,61 @@ pub(crate) fn number_of(value: &Value) -> Result<f64, ErrorKind> {
         Value::Empty | Value::EmptyResult => Ok(0.0),
         Value::Number(number) => Ok(*number),
         Value::Bool(flag) => Ok(f64::from(u8::from(*flag))),
-        Value::Text(text) => text_number(text).ok_or(ErrorKind::Value),
+        Value::Text(text) => crate::conversion::operand(text, text_number),
         Value::Error(kind) => Err(kind.clone()),
     }
 }
 
-/// The number a text stands for: a decimal number with an optional sign, fraction and exponent
-/// and, without an exponent, a percent sign; or `TRUE` or `FALSE`.
 /// The number a text writes: a decimal number with a sign, an exponent or a percent sign,
-/// `TRUE` or `FALSE`, or a date or a time (see `crate::datetext`).
+/// `TRUE` or `FALSE`, or a date or a time (see `crate::datetext`), and the negative forms of
+/// accounting: between parentheses, with the currency before or after them, or with the minus sign
+/// after. Only the space and the two no-break spaces surround a number.
 pub(crate) fn text_number(text: &str) -> Option<f64> {
-    plain_text_number(text).or_else(|| crate::datetext::parse(text))
+    let text = text.trim_matches(is_number_space);
+    let plain = |text: &str| plain_text_number(text).or_else(|| crate::datetext::parse(text));
+    let signless = |inner: &str| {
+        let inner = inner.trim_matches(is_number_space);
+        (!inner.starts_with(['+', '-']) && !inner.ends_with('%'))
+            .then(|| {
+                plain_text_number(inner).or_else(|| {
+                    crate::datetext::parse_parts(inner)
+                        .filter(|(_, is_date)| !is_date)
+                        .map(|(value, _)| value)
+                })
+            })
+            .flatten()
+    };
+    if let Some(value) = plain(text) {
+        return Some(value);
+    }
+    let symbol = crate::locale_scope::with(|locale| locale.currency_symbol().to_owned());
+    let (percent, body) = match text.strip_suffix('%') {
+        Some(body) if body.ends_with(')') => (true, body),
+        _ => (false, text),
+    };
+    let negative = if let Some(inner) = body.strip_prefix('(').and_then(|b| b.strip_suffix(')')) {
+        signless(inner)
+    } else if let Some(inner) = body
+        .strip_prefix(symbol.as_str())
+        .and_then(|b| b.strip_prefix('('))
+        .and_then(|b| b.strip_suffix(')'))
+    {
+        signless(inner)
+    } else if let Some(inner) = body.strip_suffix('-') {
+        if percent { None } else { signless(inner) }
+    } else {
+        None
+    };
+    negative.map(|value| if percent { -value / 100.0 } else { -value })
+}
+
+fn is_number_space(character: char) -> bool {
+    matches!(character, ' ' | '\u{a0}' | '\u{202f}')
 }
 
 /// The number a text writes as a number.
 fn plain_text_number(text: &str) -> Option<f64> {
-    let text = text.trim();
+    let text = text.trim_matches(is_number_space);
     if text.eq_ignore_ascii_case("true") {
         return Some(1.0);
     }
@@ -685,7 +829,7 @@ fn plain_text_number(text: &str) -> Option<f64> {
         };
         (locale.decimal(), locale.group(), length)
     });
-    let unsigned = unsigned[symbol_length..].trim_start();
+    let unsigned = unsigned[symbol_length..].trim_start_matches(is_number_space);
     let (mantissa, exponent) = match unsigned.find(['e', 'E']) {
         Some(at) => (&unsigned[..at], Some(&unsigned[at + 1..])),
         None => (unsigned, None),
@@ -754,7 +898,10 @@ pub(crate) fn same(a: f64, b: f64) -> bool {
     a.partial_cmp(&b) == Some(std::cmp::Ordering::Equal)
 }
 
-/// Whether two numbers differ by less than a relative `2^-48`, and are not zero.
+/// Whether two numbers are the same for the oracle's comparisons and additions: they differ by less
+/// than a relative `2^-48` of the smaller one, or by less than half a unit of the 15th significant
+/// digit of the smaller one. Whole numbers that are exactly represented, with a whole difference, are
+/// the same only when they are equal.
 pub(crate) fn approx_equal(a: f64, b: f64) -> bool {
     if same(a, b) {
         return true;
@@ -762,7 +909,36 @@ pub(crate) fn approx_equal(a: f64, b: f64) -> bool {
     if same(a, 0.0) || same(b, 0.0) {
         return false;
     }
-    (a - b).abs() < a.abs().max(b.abs()) * EQUAL_UNDER
+    let distance = (a - b).abs();
+    let (x, y) = (a.abs(), b.abs());
+    if !distance.is_finite() || distance > x * EQUAL_WIDE || distance > y * EQUAL_WIDE {
+        return false;
+    }
+    let whole = |number: f64| number < EXACT_WHOLE && number.fract() == 0.0;
+    if whole(distance) && whole(x) && whole(y) {
+        return false;
+    }
+    (distance < x * EQUAL_UNDER && distance < y * EQUAL_UNDER) || {
+        // Under half a unit of the 15th significant digit of the smaller number.
+        let exponent = sheetrs_io::fifteen_digits(x.min(y)).map_or(0, |found| found.exponent);
+        distance < half_unit(exponent)
+    }
+}
+
+/// Half a unit of the 15th significant digit of a number whose first digit is the power of ten
+/// `exponent`: `5E(exponent - 15)`, from the exact powers of ten that a double holds.
+fn half_unit(exponent: i32) -> f64 {
+    const POWERS: &[f64] = &[
+        1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16,
+        1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
+    ];
+    let power = exponent - 15;
+    match usize::try_from(power.unsigned_abs()) {
+        Ok(at) if at < POWERS.len() && power >= 0 => 5.0 * POWERS[at],
+        Ok(at) if at < POWERS.len() => 5.0 / POWERS[at],
+        // Beyond the exact powers, which only numbers far from 1 reach.
+        _ => 5.0 * fmath::powi(10.0, power),
+    }
 }
 
 pub(crate) fn add(a: f64, b: f64) -> f64 {
@@ -874,6 +1050,7 @@ impl Compiled {
     #[must_use]
     pub fn evaluate(&self, site: &Site<'_>) -> Value {
         crate::datetext::use_system(site.workbook.date_system());
+        crate::datetext::use_now(site.now);
         crate::locale_scope::use_locale(site.workbook.locale());
         let _scope = crate::functions::begin_cell();
         let site = &Site {
@@ -891,6 +1068,7 @@ impl Compiled {
     #[must_use]
     pub fn evaluate_unfilled(&self, site: &Site<'_>) -> Value {
         crate::datetext::use_system(site.workbook.date_system());
+        crate::datetext::use_now(site.now);
         crate::locale_scope::use_locale(site.workbook.locale());
         let _scope = crate::functions::begin_cell();
         let site = &Site {
@@ -906,6 +1084,7 @@ impl Compiled {
     #[must_use]
     pub fn evaluate_array(&self, site: &Site<'_>) -> Array {
         crate::datetext::use_system(site.workbook.date_system());
+        crate::datetext::use_now(site.now);
         crate::locale_scope::use_locale(site.workbook.locale());
         let _scope = crate::functions::begin_cell();
         let site = &Site {
@@ -994,9 +1173,17 @@ fn node(expression: &Expr, sheets: &[&str], sheet: usize) -> Node {
         }
         Kind::ReferenceError(None) => constant(error(ErrorKind::Ref)),
         Kind::Missing => constant(Operand::Scalar(Value::Empty)),
-        Kind::Reference(reference) => constant(
-            resolve(reference, sheets, sheet).map_or_else(|| error(ErrorKind::Ref), Operand::Area),
-        ),
+        Kind::Reference(reference) => match resolve(reference, sheets, sheet) {
+            None => constant(error(ErrorKind::Ref)),
+            Some(area) => Box::new(move |site, _| {
+                // A range that holds a cell that a `MULTIPLE.OPERATIONS` replaces is an error where it
+                // is read.
+                if site.reads_replaced(area) {
+                    return error(ErrorKind::Other("Err:504".into()));
+                }
+                Operand::Area(area)
+            }),
+        },
         Kind::Name { text, .. } => {
             let text = text.clone();
             Box::new(move |site, frame| name(&text, site, frame))
@@ -1008,8 +1195,9 @@ fn node(expression: &Expr, sheets: &[&str], sheet: usize) -> Node {
             Box::new(move |site, frame| {
                 let operand = inner(site, frame);
                 if frame.array
-                    && let Some(result) =
-                        map_items(&operand, site, |value| unary_value(unary, value.clone()))
+                    && let Some(result) = map_items(&operand, site, frame.inline_only, |value| {
+                        unary_value(unary, value.clone())
+                    })
                 {
                     return result;
                 }
@@ -1021,7 +1209,8 @@ fn node(expression: &Expr, sheets: &[&str], sheet: usize) -> Node {
             Box::new(move |site, frame| {
                 let operand = inner(site, frame);
                 if frame.array
-                    && let Some(result) = map_items(&operand, site, percent_value)
+                    && let Some(result) =
+                        map_items(&operand, site, frame.inline_only, percent_value)
                 {
                     return result;
                 }
@@ -1042,7 +1231,7 @@ fn node(expression: &Expr, sheets: &[&str], sheet: usize) -> Node {
             Box::new(move |site, frame| {
                 let first = left(site, frame);
                 let second = right(site, frame);
-                combine(op, first, second, site, frame.array)
+                combine(op, first, second, site, (frame.array, frame.inline_only))
             })
         }
         Kind::Call {
@@ -1051,6 +1240,96 @@ fn node(expression: &Expr, sheets: &[&str], sheet: usize) -> Node {
             ..
         } => call_node(function, arguments, sheets, sheet),
     }
+}
+
+/// Whether `expression` calls, anywhere in it, a function that does not exist with arguments.
+fn calls_unknown_with_arguments(expression: &Expr) -> bool {
+    match &expression.kind {
+        Kind::Call {
+            function,
+            arguments,
+            ..
+        } => {
+            (matches!(function, Function::Unknown(_)) && !arguments.is_empty())
+                || arguments
+                    .iter()
+                    .any(|argument| calls_unknown_with_arguments(&argument.value))
+        }
+        Kind::Unary(_, inner) | Kind::Percent(inner, _) | Kind::Group(inner, _) => {
+            calls_unknown_with_arguments(inner)
+        }
+        Kind::Binary { left, right, .. } => {
+            calls_unknown_with_arguments(left) || calls_unknown_with_arguments(right)
+        }
+        Kind::Array(rows, _) => rows
+            .iter()
+            .flatten()
+            .any(|(item, _)| calls_unknown_with_arguments(item)),
+        _ => false,
+    }
+}
+
+/// Whether the function `name` folds what its arguments stand for, so that the oracle calculates the arrays
+/// written in them item by item (see [`Frame::inline_only`]).
+fn folds_arrays(name: &str) -> bool {
+    matches!(
+        name,
+        "SUM"
+            | "SUMSQ"
+            | "PRODUCT"
+            | "AVERAGE"
+            | "MIN"
+            | "MAX"
+            | "COUNT"
+            | "COUNTA"
+            | "MEDIAN"
+            | "STDEV"
+            | "STDEVP"
+            | "VAR"
+            | "VARP"
+            | "SUBTOTAL"
+            | "GEOMEAN"
+            | "LARGE"
+            | "SMALL"
+            | "STDEV.S"
+            | "STDEV.P"
+            | "VAR.S"
+            | "VAR.P"
+            | "STDEVA"
+            | "STDEVPA"
+            | "VARA"
+            | "VARPA"
+            | "AVEDEV"
+            | "DEVSQ"
+            | "HARMEAN"
+            | "KURT"
+            | "SKEW"
+            | "SKEWP"
+            | "AVERAGEA"
+            | "MAXA"
+            | "MINA"
+            | "MODE"
+            | "MODE.SNGL"
+            | "TRIMMEAN"
+            | "PERCENTILE"
+            | "PERCENTILE.INC"
+            | "PERCENTILE.EXC"
+            | "QUARTILE"
+            | "QUARTILE.INC"
+            | "QUARTILE.EXC"
+            | "PERCENTRANK"
+            | "PERCENTRANK.INC"
+            | "PERCENTRANK.EXC"
+            | "CORREL"
+            | "PEARSON"
+            | "SLOPE"
+            | "INTERCEPT"
+            | "RSQ"
+            | "COVAR"
+            | "COVARIANCE.P"
+            | "COVARIANCE.S"
+            | "STEYX"
+    )
 }
 
 fn call_node(
@@ -1077,6 +1356,15 @@ fn call_node(
     if name == "LET" {
         return let_node(arguments, sheets, sheet);
     }
+    // The oracle cannot compile a function that does not exist, called with arguments, inside the
+    // calls that look at errors: the whole formula is a missing operator.
+    if matches!(name.as_str(), "IFERROR" | "ISERROR" | "ISNA")
+        && arguments
+            .first()
+            .is_some_and(|argument| calls_unknown_with_arguments(&argument.value))
+    {
+        return constant(error(ErrorKind::Other("Err:509".into())));
+    }
     let Some(spec) = crate::functions::lookup(name) else {
         return constant(error(ErrorKind::Name));
     };
@@ -1088,8 +1376,20 @@ fn call_node(
         .iter()
         .map(|argument| matches!(argument.value.kind, Kind::Missing))
         .collect();
+    // The functions that fold what their arguments stand for evaluate them in array mode: a function
+    // of one value called with an array writes an array, which the fold then takes item by item.
+    let forces_array = folds_arrays(name);
+    let forces_all = name == "SUMPRODUCT";
     Box::new(move |site, frame| {
-        crate::functions::call(
+        let (outer, outer_inline) = (frame.array, frame.inline_only);
+        if forces_all {
+            frame.array = true;
+            frame.inline_only = false;
+        } else if forces_array && !outer {
+            frame.array = true;
+            frame.inline_only = true;
+        }
+        let result = crate::functions::call(
             &spec,
             &mut crate::functions::Args {
                 site,
@@ -1098,7 +1398,10 @@ fn call_node(
                 fixed: &[],
                 frame,
             },
-        )
+        );
+        frame.array = outer;
+        frame.inline_only = outer_inline;
+        result
     })
 }
 
@@ -1135,11 +1438,28 @@ fn let_node(arguments: &[crate::ast::Argument], sheets: &[&str], sheet: usize) -
 }
 
 /// The node of an inline array. An error written inside it makes the array `Err:539`.
+/// Whether an item of an array written in a formula is a constant: a number with a sign, a text, a
+/// boolean or nothing. Any other expression is not allowed there.
+fn is_array_constant(expression: &Expr) -> bool {
+    match &expression.kind {
+        Kind::Number(_) | Kind::Text(_) | Kind::Boolean(_) | Kind::Missing => true,
+        Kind::Unary(_, inner) => matches!(inner.kind, Kind::Number(_)),
+        Kind::Call {
+            function: Function::Known(name),
+            arguments,
+            ..
+        } => arguments.is_empty() && matches!(name.as_str(), "TRUE" | "FALSE"),
+        _ => false,
+    }
+}
+
 fn array_node(rows: &[Vec<(Expr, String)>], sheets: &[&str], sheet: usize) -> Node {
-    if rows
-        .iter()
-        .flatten()
-        .any(|(item, _)| matches!(item.kind, Kind::Error(_)))
+    let ragged = rows.windows(2).any(|pair| pair[0].len() != pair[1].len());
+    if ragged
+        || rows
+            .iter()
+            .flatten()
+            .any(|(item, _)| matches!(item.kind, Kind::Error(_)) || !is_array_constant(item))
     {
         return constant(error(ErrorKind::Other("Err:539".into())));
     }
@@ -1165,4 +1485,24 @@ fn array_node(rows: &[Vec<(Expr, String)>], sheets: &[&str], sheet: usize) -> No
                 .collect(),
         )
     })
+}
+
+#[cfg(test)]
+mod half_unit_tests {
+    use super::half_unit;
+
+    fn close(value: f64, expected: f64) -> bool {
+        (value - expected).abs() <= expected * 1e-14
+    }
+
+    /// The three ways of reaching the unit: a power of ten of the table above 1, one below 1, and one past
+    /// the table on each side.
+    #[test]
+    fn half_unit_branches() {
+        assert!(half_unit(15).to_bits() == 5.0_f64.to_bits(), "1E15");
+        assert!(half_unit(20).to_bits() == 5e5_f64.to_bits(), "1E20");
+        assert!(half_unit(10).to_bits() == 5e-5_f64.to_bits(), "1E10");
+        assert!(close(half_unit(-20), 5e-35), "1E-20");
+        assert!(close(half_unit(40), 5e25), "1E40");
+    }
 }

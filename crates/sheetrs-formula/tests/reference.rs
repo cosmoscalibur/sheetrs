@@ -13,7 +13,7 @@ const TABLE: &str = concat!(
     "/../sheetrs-testkit/data/reference_observations.tsv"
 );
 
-/// The inputs that the parser does not read: the error `#GETTING_DATA`: M4.
+/// The inputs that the parser does not read: the error `#GETTING_DATA`: M2.
 const UNREAD: &[&str] = &[
     "ERROR.TYPE(#GETTING_DATA)",
     "_xlfn.ORG.OPENOFFICE.ERRORTYPE(#GETTING_DATA)",

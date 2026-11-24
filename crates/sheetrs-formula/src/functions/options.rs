@@ -3,7 +3,6 @@
 use crate::fmath;
 use sheetrs_core::ErrorKind;
 
-use super::distributions::normal_cdf;
 use super::{Args, Operand, Run, error, finite};
 
 /// The number of arguments and the calculation of the function called `name`, when it is one of
@@ -561,4 +560,53 @@ fn barrier(args: &mut Args<'_, '_>) -> Operand {
         Ok(value) => finite(value),
         Err(kind) => error(kind),
     }
+}
+
+const SQRT_PI: f64 = 1.772_453_850_905_516;
+
+/// The error function by its series with positive terms, for the arguments that are not large.
+fn erf_series(x: f64) -> f64 {
+    if x.abs() > 5.9 {
+        return x.signum();
+    }
+    if x.abs() > 2.5 {
+        return x.signum() * (1.0 - erfc_series(x.abs()));
+    }
+    if crate::eval::same(x, 0.0) {
+        return 0.0;
+    }
+    let squared = x * x;
+    let mut term = x;
+    let mut sum = x;
+    for n in 1..200 {
+        term *= 2.0 * squared / (2.0 * f64::from(n) + 1.0);
+        sum += term;
+        if term.abs() < sum.abs() * 1e-17 {
+            break;
+        }
+    }
+    2.0 / SQRT_PI * fmath::exp(-squared) * sum
+}
+
+/// The complementary error function: `1 - erf` up to 2.5 and the continued fraction of the tail from
+/// there.
+fn erfc_series(x: f64) -> f64 {
+    if x < 0.0 {
+        return 2.0 - erfc_series(-x);
+    }
+    if x < 2.5 {
+        return 1.0 - erf_series(x);
+    }
+    let squared = x * x;
+    let mut fraction = 0.0;
+    for k in (1..=60).rev() {
+        fraction = f64::from(k) / 2.0 / (x + fraction);
+    }
+    fmath::exp(-squared) / (SQRT_PI * (x + fraction))
+}
+
+/// The standard normal distribution function of the option functions, which stays within one unit of
+/// the last place of the oracle's where the one of the distributions (`0.5*erfc(-x*c)`) is 6 units away.
+fn normal_cdf(x: f64) -> f64 {
+    0.5 * erfc_series(-x / std::f64::consts::SQRT_2)
 }

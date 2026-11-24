@@ -20,7 +20,7 @@ const KNOWN_FILE: &str = concat!(
 
 #[test]
 fn options_calculate() -> Result<(), Box<dyn StdError>> {
-    // The last places of the series and the normal distribution: M4.
+    // The last places of the series and the normal distribution: M2.
     let known_file = fs::read_to_string(KNOWN_FILE)?;
     let known: Vec<&str> = known_file.lines().collect();
     let found = common::differences(INPUTS, TABLE, &known, &[], &[], &[])?;

@@ -1,7 +1,4 @@
-COLUMNS(LOOKUP("",{"a",""},{1,2}))
 COLUMNS(_xlfn.XLOOKUP(#N/A,{1,2},{3,4}))
-LOOKUP("",{"a",""},{1,2})
-LOOKUP(#N/A,{1,2})
 ROWS(_xlfn.XLOOKUP(#N/A,{1,2},{3,4}))
 ROWS(_xlfn.XMATCH(25,{10,20,30},1,2))
 ROWS(_xlfn.XMATCH(#N/A,{1,2}))

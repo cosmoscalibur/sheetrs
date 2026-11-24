@@ -175,3 +175,73 @@ fn es_mx_calculates() -> Result<(), Box<dyn StdError>> {
 fn es_es_calculates() -> Result<(), Box<dyn StdError>> {
     check("es-ES")
 }
+
+fn text_of(book: &Workbook, formula: &str) -> Result<String, Box<dyn StdError>> {
+    let expression = parse(formula, Dialect::Ooxml, Context { names: &[] })
+        .map_err(|_| format!("not read: {formula}"))?;
+    let site = Site {
+        workbook: book,
+        sheet: 0,
+        cell: CellPos { row: 0, col: 7 },
+        now: 46_000.5,
+        resolver: None,
+    };
+    Ok(match evaluate(&expression, &site) {
+        Value::Text(text) => text.to_string(),
+        Value::Number(number) => format!("n:{number}"),
+        other => format!("{other:?}"),
+    })
+}
+
+/// The separators and the symbol of the currency set apart from the locale are what the functions
+/// that write and read numbers use: with no locale of the tables that has them, the oracle has no
+/// observation, so the cases are the ones of `en_US` and `es_CO` that they stand for.
+#[test]
+fn separators_set_apart_are_used() -> Result<(), Box<dyn StdError>> {
+    let mut book = Workbook::new();
+    book.sheet_builder("S1").finish();
+    book.set_settings(Settings::xlsx_absent());
+    let formulas = [
+        "FIXED(1234.5,2)",
+        "FIXED(1234.5,2,TRUE)",
+        "DOLLAR(1234.5)",
+        "DOLLAR(-1234.5)",
+        "1.5&\"\"",
+        "VALUE(\"1.234,5\")",
+        "VALUE(\"1,5\")",
+        "_xlfn.NUMBERVALUE(\"1.234,5\",\",\",\".\")",
+        "TEXT(0.5,\"0%\")",
+    ];
+    let results = |locale: Locale| -> Result<Vec<String>, Box<dyn StdError>> {
+        let mut book = book.clone();
+        book.set_overrides(Overrides {
+            locale: Some(locale),
+            ..Overrides::default()
+        });
+        formulas
+            .iter()
+            .map(|formula| text_of(&book, formula))
+            .collect()
+    };
+    // `en_US` with the separators of `es_CO` gives the numbers of `es_CO`.
+    let spanish = Locale::from_tag("es-CO")?;
+    let set_apart = Locale::en_us()
+        .with_decimal(spanish.decimal())
+        .with_group(spanish.group());
+    let (a, b) = (results(spanish)?, results(set_apart)?);
+    assert_eq!(a[0], b[0]);
+    assert_eq!(a[1], b[1]);
+    assert_eq!(a[4], b[4]);
+    assert_eq!(a[5], b[5]);
+    assert_eq!(a[6], b[6]);
+    assert_eq!(a[7], b[7]);
+    assert_eq!(a[8], b[8]);
+    // The symbol of the currency set apart is the one written.
+    let euro = results(Locale::en_us().with_currency_symbol("EUR"))?;
+    assert!(
+        euro[2].contains("EUR") && euro[3].contains("EUR"),
+        "{euro:?}"
+    );
+    assert!(!euro[2].contains('$'), "{euro:?}");
+    Ok(())
+}

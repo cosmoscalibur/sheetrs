@@ -21,7 +21,7 @@ const KNOWN_FILE: &str = concat!(
 #[test]
 fn bonds_calculate() -> Result<(), Box<dyn StdError>> {
     // The inputs where the iteration for a yield stops elsewhere, where the sums of a duration add in
-    // another order, and where the oracle takes odd limits of a treasury bill: M4.
+    // another order, and where the oracle takes odd limits of a treasury bill: M2.
     let known_file = fs::read_to_string(KNOWN_FILE)?;
     let known: Vec<&str> = known_file.lines().collect();
     let found = common::differences(INPUTS, TABLE, &known, &[], &[], &[])?;

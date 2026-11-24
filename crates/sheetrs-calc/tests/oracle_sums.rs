@@ -1,0 +1,1479 @@
+//! Sums and comparisons give the bits and the errors that the oracle gives where numbers almost
+//! cancel and where an argument is an error.
+
+use std::collections::BTreeMap;
+
+use sheetrs_calc::{Clock, Options, recalculate};
+use sheetrs_core::{Cell, CellPos, Formula, Value, Workbook};
+use sheetrs_testkit::case::{Case, CellInput, Op, Read, SheetSpec};
+use sheetrs_testkit::oracle;
+use sheetrs_testkit::stale::{model_cell, oracle_cell};
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+/// The formulas go in column `K`, from the first row.
+const FORMULA_COLUMN: u32 = 10;
+
+/// A cell with data: a number, or a formula in a grammar that XLSX and the oracle share.
+#[derive(Clone, Debug)]
+enum Data {
+    Number(f64),
+    Text(&'static str),
+    Formula(&'static str),
+}
+
+/// A formula in the grammar of the oracle (`;` between arguments) and in the grammar of XLSX.
+fn call(name: &str, arguments: &[String]) -> (String, String) {
+    (
+        format!("={name}({})", arguments.join(";")),
+        format!("{name}({})", arguments.join(",")),
+    )
+}
+
+/// A formula of XLSX in the grammar of the oracle: `;` between arguments, and `;` and `|` between the
+/// columns and the rows of an array. What is quoted stays as it is.
+fn to_oracle(text: &str) -> String {
+    // The oracle writes `SKEW.P` as `SKEWP`.
+    let text = text
+        .replace("_xlfn.SKEW.P", "SKEWP")
+        .replace("_xlfn.", "")
+        .replace("_xlws.", "");
+    let (mut out, mut quoted, mut array) = (String::new(), false, false);
+    for character in text.chars() {
+        out.push(match character {
+            '"' => {
+                quoted = !quoted;
+                '"'
+            }
+            '{' if !quoted => {
+                array = true;
+                '{'
+            }
+            '}' if !quoted => {
+                array = false;
+                '}'
+            }
+            ',' if !quoted => ';',
+            ';' if !quoted && array => '|',
+            other => other,
+        });
+    }
+    out
+}
+
+fn letters(column: usize) -> String {
+    sheetrs_testkit::stale::column_letters(u32::try_from(column).unwrap_or(0))
+}
+
+/// Compares the engine with the oracle on `formulas` over `data`, and lists the differences.
+fn differences(
+    data: &BTreeMap<String, Data>,
+    formulas: &[(String, String)],
+) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let mut cells: BTreeMap<String, CellInput> = BTreeMap::new();
+    for (at, content) in data {
+        cells.insert(
+            at.clone(),
+            match content {
+                Data::Number(number) => CellInput::Number(*number),
+                Data::Text(text) => CellInput::Text((*text).to_owned()),
+                Data::Formula(text) => CellInput::Text(format!("={}", to_oracle(text))),
+            },
+        );
+    }
+    for (row, (oracle_text, _)) in formulas.iter().enumerate() {
+        cells.insert(
+            format!("K{}", row + 1),
+            CellInput::Text(oracle_text.clone()),
+        );
+    }
+    let case = Case {
+        name: "sums".to_owned(),
+        sheets: vec![SheetSpec {
+            name: "S1".to_owned(),
+            cells,
+        }],
+        ops: vec![Op::RecalculateHard],
+        reads: vec![Read {
+            sheet: "S1".to_owned(),
+            range: format!("K1:K{}", formulas.len()),
+        }],
+    };
+    let observed = oracle::run(&[case])?.into_observed()?;
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    let position = |at: &str| -> Result<CellPos, Box<dyn std::error::Error>> {
+        let split = at.find(|c: char| c.is_ascii_digit()).ok_or("address")?;
+        let column = at[..split]
+            .bytes()
+            .fold(0_u32, |n, b| n * 26 + u32::from(b - b'A' + 1))
+            - 1;
+        Ok(CellPos {
+            row: at[split..].parse::<u32>()? - 1,
+            col: column,
+        })
+    };
+    for (at, content) in data {
+        let cell = match content {
+            Data::Number(number) => Cell {
+                value: Value::Number(*number),
+                formula: None,
+                stale: false,
+            },
+            Data::Text(text) => Cell {
+                value: Value::Text((*text).into()),
+                formula: None,
+                stale: false,
+            },
+            Data::Formula(text) => Cell {
+                value: Value::Number(0.0),
+                formula: Some(Formula::Text((*text).to_owned())),
+                stale: true,
+            },
+        };
+        sheet.set(position(at)?, &cell)?;
+    }
+    for (row, (_, text)) in formulas.iter().enumerate() {
+        sheet.set(
+            CellPos {
+                row: u32::try_from(row)?,
+                col: FORMULA_COLUMN,
+            },
+            &Cell {
+                value: Value::Number(0.0),
+                formula: Some(Formula::Text(text.clone())),
+                stale: true,
+            },
+        )?;
+    }
+    sheet.finish();
+    recalculate(
+        &mut workbook,
+        Options {
+            now: Clock::Fixed(45_000.0),
+            all: true,
+        },
+    )?;
+    let mut found = Vec::new();
+    for (row, line) in observed[0].reads[0].cells.iter().enumerate() {
+        let pos = CellPos {
+            row: u32::try_from(row)?,
+            col: FORMULA_COLUMN,
+        };
+        let (ours, theirs) = (model_cell(&workbook, "S1", pos), oracle_cell(&line[0]));
+        if ours != theirs {
+            found.push(format!(
+                "{}: oracle {theirs}, model {ours}",
+                formulas[row].1
+            ));
+        }
+    }
+    Ok(found)
+}
+
+fn assert_none(found: &[String]) {
+    assert!(
+        found.is_empty(),
+        "{} differ\n{}",
+        found.len(),
+        found.join("\n")
+    );
+}
+
+/// A big number and its opposite among numbers that a plain sum loses: only the last number added
+/// cancels what the others add up to, in a column, a row and the arguments of a call.
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn sum_last_cancels() -> TestResult {
+    let mut data = BTreeMap::new();
+    let mut formulas = Vec::new();
+    for (index, count) in [5_usize, 17].into_iter().enumerate() {
+        for cancel in 1..count {
+            let slot = formulas.len();
+            for position in 0..count {
+                let value = match position {
+                    0 => 1e16,
+                    at if at == cancel => -1e16,
+                    _ => 1.0,
+                };
+                data.insert(
+                    format!("{}{}", letters(11 + slot), position + 1),
+                    Data::Number(value),
+                );
+                data.insert(
+                    format!("{}{}", letters(position), 100 + slot),
+                    Data::Number(value),
+                );
+            }
+            let column = letters(11 + slot);
+            formulas.push(call("SUM", &[format!("{column}1:{column}{count}")]));
+            let last = letters(count - 1);
+            formulas.push(call(
+                "SUM",
+                &[format!("A{}:{last}{}", 100 + slot, 100 + slot)],
+            ));
+            let _ = index;
+        }
+    }
+    for scale in ["1E15", "1E16", "1E10"] {
+        for small in ["0.5", "1", "3", "0.1", "1E-10"] {
+            for order in [
+                [0, 1, 2],
+                [0, 2, 1],
+                [1, 0, 2],
+                [1, 2, 0],
+                [2, 0, 1],
+                [2, 1, 0],
+            ] {
+                let terms = [scale.to_owned(), small.to_owned(), format!("-{scale}")];
+                let arguments: Vec<String> = order.iter().map(|at| terms[*at].clone()).collect();
+                formulas.push(call("SUM", &arguments));
+            }
+        }
+    }
+    assert_none(&differences(&data, &formulas)?);
+    Ok(())
+}
+
+/// Two numbers that differ by a few units of the last place are equal for an addition, a subtraction
+/// and a comparison under a relative `2^-48` and under half a unit of the 15th digit, and whole numbers
+/// are never equal.
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn near_equal_numbers() -> TestResult {
+    let mut data = BTreeMap::new();
+    let mut formulas = Vec::new();
+    let bases = [
+        1.0_f64, 1.5, 3.0, 10.0, 100.0, 0.1, 1e15, 3e15, 1e-5, 12345.678,
+    ];
+    let mut row = 1;
+    for base in bases {
+        let unit = ulp(base);
+        for steps in (1..=40).chain([64]) {
+            let other = base + f64::from(steps) * unit;
+            data.insert(format!("A{row}"), Data::Number(base));
+            data.insert(format!("B{row}"), Data::Number(other));
+            data.insert(format!("C{row}"), Data::Number(-other));
+            for text in [
+                format!("A{row}+C{row}"),
+                format!("B{row}-A{row}"),
+                format!("A{row}=B{row}"),
+                format!("A{row}<B{row}"),
+            ] {
+                formulas.push((format!("={text}"), text));
+            }
+            row += 1;
+        }
+    }
+    assert_none(&differences(&data, &formulas)?);
+    Ok(())
+}
+
+/// The distance between a number and the next one that is bigger.
+fn ulp(number: f64) -> f64 {
+    f64::from_bits(number.to_bits() + 1) - number
+}
+
+/// An error among the cells of the arguments: the oracle looks at the last argument first, takes the
+/// first column of a reference that has an error, and `SUM` gives the last error of that column
+/// where the others give the first.
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn sum_error_order() -> TestResult {
+    let mut data = BTreeMap::new();
+    for (at, content) in [
+        ("A1", Data::Formula("NA()")),
+        ("A2", Data::Number(1.0)),
+        ("A3", Data::Formula("1/0")),
+        ("A4", Data::Number(2.0)),
+        ("B1", Data::Formula("SQRT(-1)")),
+        ("B2", Data::Number(3.0)),
+        ("B3", Data::Formula("VALUE(\"x\")")),
+        ("B4", Data::Number(4.0)),
+        ("C1", Data::Number(1.0)),
+        ("C2", Data::Number(2.0)),
+    ] {
+        data.insert(at.to_owned(), content);
+    }
+    let mut formulas = Vec::new();
+    let references = [
+        "A1:A4", "A1:A3", "A1:A2", "A2:A4", "A1:B4", "A1:B2", "A3:B4", "B1:B4", "C1:C2", "A1",
+        "A3", "B1", "B3",
+    ];
+    for name in ["SUM", "AVERAGE", "MAX", "MIN"] {
+        for first in references {
+            formulas.push(call(name, &[first.to_owned()]));
+            for second in references {
+                formulas.push(call(name, &[first.to_owned(), second.to_owned()]));
+            }
+        }
+    }
+    assert_none(&differences(&data, &formulas)?);
+    Ok(())
+}
+
+/// A number that is not whole and reaches `1E15` is written with an exponent when it is joined to a
+/// text, and a whole one is written in full up to `2^53`.
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn joined_big_numbers() -> TestResult {
+    let mut data = BTreeMap::new();
+    let mut formulas = Vec::new();
+    let values = [
+        1_000_000_000_000_000.1,
+        3_000_000_000_000_000.5,
+        123_456_789_012_345.6,
+        1_234_567_890_123_456.5,
+        1e15,
+        99_999_999_999_999.99,
+        9_007_199_254_740_993.0,
+        1_234_567_890_123_456.0,
+    ];
+    for (row, value) in values.into_iter().enumerate() {
+        data.insert(format!("A{}", row + 1), Data::Number(value));
+        let text = format!("A{}&\"\"", row + 1);
+        formulas.push((format!("={text}"), text));
+    }
+    assert_none(&differences(&data, &formulas)?);
+    Ok(())
+}
+
+/// A cell that holds a text, a number written as a text, an error or nothing, read by the operators and
+/// by functions of every family, gives what the oracle gives.
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn input_types_agree() -> TestResult {
+    let mut data = BTreeMap::new();
+    let cells = [
+        Data::Text("abc"),
+        Data::Text("12"),
+        Data::Formula("NA()"),
+        Data::Number(5.0),
+        Data::Text("1e3"),
+        Data::Text("TRUE"),
+        Data::Text(" 7 "),
+        Data::Text("1,5"),
+        Data::Text("50%"),
+        Data::Text("2020-01-05"),
+        Data::Text("0x10"),
+        Data::Formula("1/0"),
+        Data::Formula("VALUE(\"x\")"),
+    ];
+    for (row, content) in cells.into_iter().enumerate() {
+        data.insert(format!("A{}", row + 1), content);
+    }
+    let mut formulas = Vec::new();
+    for row in 1..=14 {
+        let cell = format!("A{row}");
+        for template in [
+            "{}+1",
+            "SUM({})",
+            "IF({},1,2)",
+            "{}&\"x\"",
+            "ISNUMBER({})",
+            "COUNT({})",
+            "ISERROR({})",
+            "{}=0",
+            "{}=\"\"",
+            "{}*2",
+            "AVERAGE({})",
+            "MAX({})",
+            "ISTEXT({})",
+            "ISBLANK({})",
+            "LEN({})",
+            "VALUE({})",
+            "N({})",
+            "ABS({})",
+            "AND({},TRUE)",
+            "NOT({})",
+            "-{}",
+            "{}>1",
+            "COUNTA({})",
+        ] {
+            let text = template.replace("{}", &cell);
+            formulas.push((format!("={}", to_oracle(&text)), text));
+        }
+    }
+    assert_none(&differences(&data, &formulas)?);
+    Ok(())
+}
+
+/// A text read as a number: the spaces that surround it, the negative forms of accounting, times
+/// whose minutes and seconds go past 59, and dates before 1582-10-15, which are of the Julian calendar.
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn text_forms_read() -> TestResult {
+    let mut texts: Vec<String> = Vec::new();
+    for time in [
+        "10:60",
+        "10:999",
+        "10:30:60",
+        "10:30:999",
+        "10:60:60",
+        "10:30.5",
+        "10:61 PM",
+        "10000:00",
+        "25:00",
+        "13:00 PM",
+        "-1:00",
+    ] {
+        texts.push(format!("TIMEVALUE(\"{time}\")"));
+    }
+    for number in [
+        "(1)",
+        "(1.5)",
+        "(1,000)",
+        "( 1 )",
+        "(1)%",
+        "5-",
+        "5.5-",
+        "1,000-",
+        "$(5)",
+        "($5)",
+        "(1e3)",
+        "5e3-",
+        "(12:30)",
+        "5 -",
+        "5--",
+        "-5-",
+        "((1))",
+        "(-1)",
+        "(50%)",
+        "(1/2/2020)",
+        "()",
+    ] {
+        texts.push(format!("VALUE(\"{number}\")"));
+    }
+    for code in [9, 10, 13, 32, 133, 160, 5760, 8192, 8199, 8203, 8239, 12288] {
+        texts.push(format!("VALUE(_xlfn.UNICHAR({code})&\"5\")"));
+        texts.push(format!("VALUE(\"5\"&_xlfn.UNICHAR({code}))"));
+    }
+    for date in [
+        "1500-06-15",
+        "1582-10-04",
+        "1582-10-05",
+        "1582-10-14",
+        "1582-10-15",
+        "1000-01-01",
+        "0100-02-29",
+        "1500-02-29",
+        "1700-02-29",
+        "0001-01-01",
+        "0004-02-29",
+    ] {
+        texts.push(format!("DATEVALUE(\"{date}\")"));
+    }
+    let formulas: Vec<(String, String)> = texts
+        .into_iter()
+        .map(|text| (format!("={}", to_oracle(&text)), text))
+        .collect();
+    assert_none(&differences(&BTreeMap::new(), &formulas)?);
+    Ok(())
+}
+
+/// The items of an array written in a formula are constants and its rows have the same length; a
+/// function that does not exist, called with arguments in what an error trap looks at, makes the
+/// formula a missing operator; `AND` and `OR` refuse a text in an array written in the call, which
+/// `NOT` takes as true.
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn arrays_and_traps() -> TestResult {
+    let texts = [
+        "SUM({1+1})",
+        "SUM({A1})",
+        "SUM({SUM(1)})",
+        "SUM({\"a\"&\"b\"})",
+        "SUM({--1})",
+        "SUM({1%})",
+        "SUM({(1)})",
+        "SUM({2^2})",
+        "SUM({-1})",
+        "SUM({+1})",
+        "SUM({1,2;3})",
+        "SUM({1,2;3,4,5})",
+        "SUM({TRUE,2})",
+        "ROWS({1+1;2})",
+        "SUM({#N/A})",
+        "SUM({1,-2;3,4})",
+        "IFERROR(NOSUCH(1),3)",
+        "IFERROR(1+NOSUCH(1),3)",
+        "IFERROR(SUM(NOSUCH(1)),3)",
+        "IF(ISERROR(NOSUCH(1)),3,4)",
+        "ISERROR(NOSUCH(1))",
+        "ISNA(NOSUCH(1))",
+        "IFERROR(1/0,NOSUCH(1))",
+        "IFERROR(1,NOSUCH(1))",
+        "SUM(NOSUCH(1))",
+        "IF(TRUE,NOSUCH(1),2)",
+        "IFERROR(NOSUCH(),3)",
+        "AND({\"a\",1})",
+        "AND({1,\"a\"})",
+        "OR({\"a\",0})",
+        "AND({\"1\",1})",
+        "AND({\"\"})",
+        "OR({\"x\"})",
+        "NOT({\"a\"})",
+        "NOT({\"a\";1})",
+        "NOT({\"\"})",
+        "NOT({\"1\"})",
+        "NOT({\"0\"})",
+        "AND(B1:B2)",
+    ];
+    let mut data = BTreeMap::new();
+    data.insert("A1".to_owned(), Data::Number(1.0));
+    data.insert("B1".to_owned(), Data::Text("a"));
+    data.insert("B2".to_owned(), Data::Number(1.0));
+    let formulas: Vec<(String, String)> = texts
+        .iter()
+        .map(|text| (format!("={}", to_oracle(text)), (*text).to_owned()))
+        .collect();
+    assert_none(&differences(&data, &formulas)?);
+    Ok(())
+}
+
+/// The statistics that fold their arguments, called with an array written in them.
+fn folded_statistics() -> Vec<String> {
+    let mut texts: Vec<String> = Vec::new();
+    // The statistics that fold their arguments calculate an array written in them item by item.
+    let years = "YEAR({44200,45200,46000,47000,48000})";
+    for name in [
+        "SUM",
+        "AVERAGE",
+        "MIN",
+        "MAX",
+        "COUNT",
+        "MEDIAN",
+        "STDEV",
+        "VAR",
+        "GEOMEAN",
+        "HARMEAN",
+        "AVERAGEA",
+        "MINA",
+        "MAXA",
+        "_xlfn.VAR.S",
+        "_xlfn.VAR.P",
+        "_xlfn.STDEV.S",
+        "_xlfn.STDEV.P",
+        "VARA",
+        "STDEVA",
+        "VARPA",
+        "STDEVPA",
+        "DEVSQ",
+        "AVEDEV",
+        "KURT",
+        "SKEW",
+        "MODE",
+        "_xlfn.SKEW.P",
+        "_xlfn.MODE.SNGL",
+        "STDEVP",
+        "VARP",
+        "SUMSQ",
+        "PRODUCT",
+        "COUNTA",
+    ] {
+        texts.push(format!("{name}({years})"));
+    }
+    for extra in [
+        "PERCENTILE(%,0.5)",
+        "QUARTILE(%,2)",
+        "_xlfn.PERCENTILE.EXC(%,0.5)",
+        "TRIMMEAN(%,0.2)",
+        "PERCENTRANK(%,2021)",
+        "LARGE(%,2)",
+        "SMALL(%,2)",
+        "CORREL(%,{1,2,3,4,5})",
+        "SLOPE(%,{1,2,3,4,5})",
+        "INTERCEPT(%,{1,2,3,4,5})",
+        "RSQ(%,{1,2,3,4,5})",
+        "_xlfn.PERCENTILE.INC(%,0.5)",
+        "_xlfn.QUARTILE.INC(%,2)",
+        "_xlfn.QUARTILE.EXC(%,2)",
+        "_xlfn.PERCENTRANK.INC(%,2021)",
+        "_xlfn.PERCENTRANK.EXC(%,2021)",
+        "PEARSON(%,{1,2,3,4,5})",
+        "COVAR(%,{1,2,3,4,5})",
+        "_xlfn.COVARIANCE.P(%,{1,2,3,4,5})",
+        "_xlfn.COVARIANCE.S(%,{1,2,3,4,5})",
+        "STEYX(%,{2,1,4,3,5})",
+        "SUBTOTAL(9,%)",
+    ] {
+        texts.push(extra.replace('%', years));
+    }
+    texts
+}
+
+/// Rounding of the numbers just under a powers of ten.
+fn near_powers_of_ten() -> Vec<String> {
+    let mut texts: Vec<String> = Vec::new();
+    // Numbers just under a power of ten, where the exponent that the oracle takes from the logarithm
+    // is the one of the power.
+    for power in [1.0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8] {
+        let mut value: f64 = power;
+        for _ in 0..8 {
+            value = value.next_down();
+            for name in ["ROUND", "ROUNDUP"] {
+                texts.push(format!("{name}({value:?},0)"));
+                texts.push(format!("{name}({:?},2)", value / 100.0));
+            }
+        }
+    }
+    texts
+}
+
+/// Rounding of numbers of 15 digits or more, a header of another kind that an approximate lookup
+/// skips, texts with line breaks, the code pages of `CHAR`, and the numbers `UNIQUE` tells apart.
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn rounding_lookups_and_texts() -> TestResult {
+    let nl = "\"a\"&CHAR(10)&\"b\"";
+    let mut texts: Vec<String> = [
+        "ROUND(2^53+2,-1)",
+        "ROUNDUP(9007199254740994,-1)",
+        "ROUNDDOWN(9007199254740994,-1)",
+        "ROUND(1E15+4,-1)",
+        "ROUND(1E16+4,-1)",
+        "ROUND(5E15+5,-1)",
+        "ROUND(1234567890123455,-1)",
+        "ROUND(123456789012345.5,0)",
+        "ROUND(2.675,2)",
+        "ROUND(1.005,2)",
+        "ROUNDUP(5,-308)",
+        "MOD(2^53,3)",
+        "MOD(1E20,7)",
+        "MOD(1E15+1,2)",
+        "MOD(1E17+4,3)",
+        "MOD(1E22,10)",
+        "MATCH(2,{\"h\",5,3,1},-1)",
+        "MATCH(4,{\"h\",1,3,5},1)",
+        "MATCH(4,{1,3,5,\"h\"},1)",
+        "LOOKUP(2,{\"h\",1,3})",
+        "LOOKUP(4,{\"h\",1,3,5})",
+        "VLOOKUP(2,{\"h\",\"a\";1,\"b\";3,\"c\"},2,TRUE)",
+        "CODE(CHAR(128))",
+        "CODE(CHAR(200))",
+        "_xlfn.UNICODE(CHAR(255))",
+        "LEN(CHAR(150))",
+        "ROWS(_xlfn.UNIQUE({0;FALSE;\"\";0}))",
+        "ROWS(_xlfn.UNIQUE({1;1.0000000000000002;1.000000000000004;1.00000000000001}))",
+        "ROWS(_xlfn.UNIQUE({\"a\";\"A\";\"a\"}))",
+        "ROWS(_xlfn.UNIQUE(IF(A1:A3>1,A1:A3,\"\")))",
+        "0.1+0.2-0.3",
+        "1-0.9-0.1",
+        "0.57*100-57",
+        "4.35*100-435",
+        "1.005*1000-1005",
+        "3*0.1-0.3",
+        "1E15+0.3-1E15",
+        "0.1+0.2-0.3=0",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    for date in [
+        43830, 43831, 43832, 43833, 43834, 43835, 43836, 44196, 44197, 44198, 44199, 44200, 44201,
+        44202, 44203, 44562, 44563, 44564, 44565, 44566, 44567, 44568, 45291, 45292, 45293, 45296,
+    ] {
+        for mode in [1, 2, 21] {
+            texts.push(format!("WEEKNUM({date},{mode})"));
+        }
+        texts.push(format!("_xlfn.ISOWEEKNUM({date})"));
+    }
+    texts.extend(
+        [
+            "GCD(12,18)",
+            "GCD(0,0)",
+            "GCD(1.9,3)",
+            "GCD(-1,2)",
+            "LCM(4,6)",
+        ]
+        .map(str::to_owned),
+    );
+    for text in [
+        format!("LEN({nl})"),
+        format!("EXACT({nl},{nl})"),
+        format!("EXACT({nl},\"a b\")"),
+        format!("{nl}={nl}"),
+        format!("{nl}<>\"a b\""),
+        format!("SUBSTITUTE({nl},CHAR(10),\"-\")"),
+        format!("FIND(CHAR(10),{nl})"),
+        format!("LEN(TRIM({nl}))"),
+        format!("LEN(CLEAN({nl}))"),
+        format!("CODE(MID({nl},2,1))"),
+    ] {
+        texts.push(text);
+    }
+    texts.extend(folded_statistics());
+    texts.extend(near_powers_of_ten());
+    let mut data = BTreeMap::new();
+    for (row, value) in [1.0, 2.0, 3.0].into_iter().enumerate() {
+        data.insert(format!("A{}", row + 1), Data::Number(value));
+    }
+    let formulas: Vec<(String, String)> = texts
+        .into_iter()
+        .map(|text| (format!("={}", to_oracle(&text)), text))
+        .collect();
+    assert_none(&differences(&data, &formulas)?);
+    Ok(())
+}
+
+/// Functions that take ranges (or give arrays) inside the functions that fold their arguments: the
+/// array mode that a fold forces on an array written in its arguments does not reach what a nested
+/// function takes as a range.
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn ranges_nested_in_folds() -> TestResult {
+    let mut data = BTreeMap::new();
+    let values = [
+        [1.0, 4.0, 0.0, 7.0, 8.0],
+        [2.0, 5.0, 0.0, 9.0, 6.0],
+        [3.0, 6.0, 0.0, 1.0, 2.0],
+        [5.0, 2.0, 0.0, 3.0, 4.0],
+        [4.0, 1.0, 0.0, 2.0, 9.0],
+    ];
+    for (row, line) in values.iter().enumerate() {
+        for (column, value) in line.iter().enumerate() {
+            data.insert(
+                format!("{}{}", letters(column), row + 1),
+                Data::Number(*value),
+            );
+        }
+    }
+    let nested = [
+        "MMULT(A1:B2,D1:E2)",
+        "TRANSPOSE(A1:A3)",
+        "INDEX(A1:C3,2,0)",
+        "IF(A1:A3>1,1,0)",
+        "_xlfn._xlws.SORT(A1:A3)",
+        "_xlfn.UNIQUE(A1:A3)",
+        "FREQUENCY(A1:A3,{1,2})",
+        "LINEST(A1:A5,B1:B5)",
+        "OFFSET(A1,0,0,3,1)",
+        "SUBTOTAL(9,A1:A3)",
+        "SUMIF(A1:A3,\">1\")",
+        "LOOKUP(2,A1:A3)",
+        "MMULT({1,2},{1;2})",
+        "_xlfn.SEQUENCE(3)",
+        "CHOOSE(2,A1:A3,B1:B3)",
+        "VLOOKUP(2,A1:B3,2,0)",
+        "MATCH(2,A1:A3,0)",
+        "COUNTIF(A1:A3,\">1\")",
+        "MDETERM(A1:B2)",
+        "TREND(A1:A3,B1:B3)",
+        "SUMPRODUCT(A1:A3,B1:B3)",
+        "ROW(A1:A3)",
+        "LEN(A1:A3)",
+        "ABS(A1:A3)",
+        "SLOPE(A1:A3,B1:B3)",
+        "CORREL(A1:A3,B1:B3)",
+        "LARGE(A1:A3,1)",
+        "RANK(2,A1:A3)",
+        "PERCENTILE(A1:A3,0.5)",
+        "SUMSQ(A1:A3)",
+        "MMULT(TRANSPOSE(A1:A3),B1:B3)",
+        "SUMX2MY2(A1:A3,B1:B3)",
+        "INDEX(MMULT(A1:B2,D1:E2),1,1)",
+        "ISNUMBER(A1:A3)",
+        "N(A1:A3)",
+        "AND(A1:A3>0)",
+        "YEAR(A1:A3)",
+        "A1:A3*2",
+        "ABS(A1:A3)*2",
+    ];
+    let mut formulas = Vec::new();
+    for fold in ["SUM", "MAX", "COUNT", "AVERAGE", "SUMSQ", "PRODUCT"] {
+        for inner in nested {
+            formulas.push(call(fold, &[inner.to_owned()]));
+        }
+    }
+    let formulas: Vec<(String, String)> = formulas
+        .into_iter()
+        .map(|(_, xlsx)| (format!("={}", to_oracle(&xlsx)), xlsx))
+        .collect();
+    assert_none(&differences(&data, &formulas)?);
+    Ok(())
+}
+
+/// Which error is the result when two arguments are errors, by the family of the function: the
+/// operators, the functions that read numbers, texts, conditions, dates, lookups and statistics, with
+/// the errors of cells in each position.
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn error_precedence_by_family() -> TestResult {
+    let mut data = BTreeMap::new();
+    // `#N/A`, `#DIV/0!`, `#NUM!`, `#VALUE!`, `#NAME?`, `#REF!` and the `Err:504` that a call with
+    // arguments that do not fit gives.
+    let errors = [
+        "NA()",
+        "1/0",
+        "SQRT(-1)",
+        "VALUE(\"x\")",
+        "NOSUCH(1)",
+        "INDEX(L1:L2,5)",
+        "ROUND(1,2,3,4)",
+    ];
+    for (row, text) in errors.iter().enumerate() {
+        data.insert(format!("A{}", row + 1), Data::Formula(text));
+    }
+    data.insert("L1".to_owned(), Data::Number(1.0));
+    data.insert("L2".to_owned(), Data::Number(2.0));
+    let cells: Vec<String> = (1..=errors.len()).map(|row| format!("A{row}")).collect();
+    let mut formulas = Vec::new();
+    for first in &cells {
+        for second in &cells {
+            for template in [
+                "{1}",
+                "{1}+{2}",
+                "{1}-{2}",
+                "{1}*{2}",
+                "{1}/{2}",
+                "{1}^{2}",
+                "{1}&{2}",
+                "{1}={2}",
+                "{1}<{2}",
+                "-{1}+{2}",
+                "ROUND({1},{2})",
+                "MOD({1},{2})",
+                "POWER({1},{2})",
+                "ATAN2({1},{2})",
+                "LEFT({1},{2})",
+                "CONCATENATE({1},{2})",
+                "IF({1},{2},0)",
+                "IF(TRUE,{1},{2})",
+                "IFERROR({1},{2})",
+                "AND({1},{2})",
+                "OR({1},{2})",
+                "MAX({1},{2})",
+                "MIN({1},{2})",
+                "SUM({1},{2})",
+                "PRODUCT({1},{2})",
+                "AVERAGE({1},{2})",
+                "COUNT({1},{2})",
+                "SUMPRODUCT({1},{2})",
+                "DATE({1},{2},1)",
+                "TEXT({1},{2})",
+                "VLOOKUP({1},L1:L2,{2},FALSE)",
+                "MATCH({1},L1:L2,{2})",
+                "INDEX(L1:L2,{1},{2})",
+                "SUBSTITUTE({1},{2},\"a\")",
+                "REPT({1},{2})",
+                "LARGE(L1:L2,{1})+{2}",
+                "CHOOSE({1},{2},3)",
+                "_xlfn.SWITCH({1},{2},3)",
+                "_xlfn.XLOOKUP({1},L1:L2,L1:L2,{2})",
+                "COUNTIF(L1:L2,{1})+{2}",
+                "SUMIF(L1:L2,{1},{2})",
+            ] {
+                let text = template.replace("{1}", first).replace("{2}", second);
+                formulas.push((format!("={}", to_oracle(&text)), text));
+            }
+        }
+    }
+    assert_none(&differences(&data, &formulas)?);
+    Ok(())
+}
+
+/// The same as [`error_precedence_by_family`] for the other functions of two or three scalar arguments.
+/// Left out, because the oracle's order is not the one of a cell read last first and it is not known: `LOOKUP`,
+/// `CEILING`, `FLOOR` and a range between two cells that are errors (`SUM(A1:A2)`).
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn error_precedence_other_functions() -> TestResult {
+    let mut data = BTreeMap::new();
+    for (row, text) in [
+        "NA()",
+        "1/0",
+        "SQRT(-1)",
+        "VALUE(\"x\")",
+        "NOSUCH(1)",
+        "INDIRECT(\"zz\")",
+    ]
+    .iter()
+    .enumerate()
+    {
+        data.insert(format!("A{}", row + 1), Data::Formula(text));
+    }
+    data.insert("L1".to_owned(), Data::Number(1.0));
+    data.insert("L2".to_owned(), Data::Number(2.0));
+    let cells: Vec<String> = (1..=6).map(|row| format!("A{row}")).collect();
+    let mut formulas = Vec::new();
+    for first in &cells {
+        for second in &cells {
+            for template in [
+                "RIGHT({1},{2})",
+                "MID({1},{2},1)",
+                "MID(\"abc\",{1},{2})",
+                "FIND({1},{2})",
+                "SEARCH({1},{2})",
+                "REPLACE({1},{2},1,\"a\")",
+                "EXACT({1},{2})",
+                "COMBIN({1},{2})",
+                "PERMUT({1},{2})",
+                "TRUNC({1},{2})",
+                "LOG({1},{2})",
+                "FIXED({1},{2})",
+                "DOLLAR({1},{2})",
+                "QUOTIENT({1},{2})",
+                "GCD({1},{2})",
+                "LCM({1},{2})",
+                "_xlfn.IFNA({1},{2})",
+                "EDATE({1},{2})",
+                "EOMONTH({1},{2})",
+                "DATEDIF({1},{2},\"d\")",
+                "NETWORKDAYS({1},{2})",
+                "WORKDAY({1},{2})",
+                "YEARFRAC({1},{2})",
+                "PV({1},{2},1)",
+                "FV({1},{2},1)",
+                "PMT({1},{2},1)",
+                "NPV({1},{2})",
+                "_xlfn.BITAND({1},{2})",
+                "DELTA({1},{2})",
+                "SIGN({1})+{2}",
+                "TIME({1},{2},0)",
+                "RANK({1},L1:L2,{2})",
+                "COUNTIF(L1:L2,{1})+COUNTIF(L1:L2,{2})",
+                "SUMIFS(L1:L2,L1:L2,{1},L1:L2,{2})",
+                "HLOOKUP({1},L1:M2,{2},FALSE)",
+                "NORMDIST({1},{2},1,TRUE)",
+                "NORMDIST(1,{1},{2},TRUE)",
+                "BINOMDIST({1},{2},0.5,FALSE)",
+                "CONVERT({1},{2},\"m\")",
+                "_xlfn.TEXTJOIN({1},TRUE,{2})",
+                "_xlfn.CONCAT({1},{2})",
+                "_xlfn.MAXIFS(L1:L2,L1:L2,{1})+{2}",
+                "ROUND({1},0)+ROUND({2},0)",
+                "{1}+{2}+1",
+                "AVERAGEIF(L1:L2,{1},{2})",
+                "SMALL(L1:L2,{1})+LARGE(L1:L2,{2})",
+                "PERCENTILE(L1:L2,{1})+{2}",
+                "FORECAST({1},L1:L2,L1:L2)+{2}",
+                "ISERROR({1})&{2}",
+                "TEXT(1,{1})&{2}",
+            ] {
+                let text = template.replace("{1}", first).replace("{2}", second);
+                formulas.push((format!("={}", to_oracle(&text)), text));
+            }
+        }
+    }
+    assert_none(&differences(&data, &formulas)?);
+    Ok(())
+}
+
+/// `INDEX` with a position outside the range, in the forms that give one argument and two.
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn index_positions_outside() -> TestResult {
+    let mut data = BTreeMap::new();
+    for (at, value) in [("L1", 1.0), ("L2", 2.0), ("M1", 3.0), ("M2", 4.0)] {
+        data.insert(at.to_owned(), Data::Number(value));
+    }
+    let mut texts = Vec::new();
+    for range in ["L1:L2", "L1:M1", "L1:M2", "L1"] {
+        for arguments in [
+            "5", "0", "-1", "1.5", "3", "5,1", "1,5", "0,5", "5,0", "0,0", "1,0", "0,1", "-1,1",
+            "1,-1", "5,5", "2,2", "3,1", "1,3",
+        ] {
+            texts.push(format!("INDEX({range},{arguments})"));
+            texts.push(format!("SUM(INDEX({range},{arguments}))"));
+        }
+    }
+    let formulas: Vec<(String, String)> = texts
+        .iter()
+        .map(|text| (format!("={}", to_oracle(text)), text.clone()))
+        .collect();
+    assert_none(&differences(&data, &formulas)?);
+    Ok(())
+}
+
+/// What a cell of the grid of `aggregate_order_random` holds, and the area that an argument covers.
+mod random_grid {
+    use proptest::prelude::*;
+    use proptest::strategy::ValueTree;
+    use proptest::test_runner::{Config, RngAlgorithm, TestRng, TestRunner};
+
+    use super::Data;
+
+    pub const ROWS: usize = 6;
+    pub const COLUMNS: usize = 4;
+
+    fn cell() -> impl Strategy<Value = Option<Data>> {
+        prop_oneof![
+            3 => Just(None),
+            4 => (1_i32..50).prop_map(|n| Some(Data::Number(f64::from(n) / 4.0))),
+            1 => Just(Some(Data::Text("x"))),
+            1 => Just(Some(Data::Formula("1=1"))),
+            1 => Just(Some(Data::Formula("\"a\"&\"b\""))),
+            1 => Just(Some(Data::Formula("NA()"))),
+            1 => Just(Some(Data::Formula("1/0"))),
+            1 => Just(Some(Data::Formula("SQRT(-1)"))),
+            1 => Just(Some(Data::Formula("VALUE(\"x\")"))),
+        ]
+    }
+
+    /// An area of the grid: its first and last row and column.
+    fn area() -> impl Strategy<Value = (usize, usize, usize, usize)> {
+        (0..ROWS, 0..ROWS, 0..COLUMNS, 0..COLUMNS)
+            .prop_map(|(r1, r2, c1, c2)| (r1.min(r2), r1.max(r2), c1.min(c2), c1.max(c2)))
+    }
+
+    /// An argument: the text in the grammar of the oracle and in the one of XLSX.
+    fn argument() -> impl Strategy<Value = (String, String)> {
+        let reference = |(r1, r2, c1, c2): (usize, usize, usize, usize)| {
+            let name = |c: usize, r: usize| format!("{}{}", super::letters(c), r + 1);
+            if (r1, c1) == (r2, c2) {
+                name(c1, r1)
+            } else {
+                format!("{}:{}", name(c1, r1), name(c2, r2))
+            }
+        };
+        prop_oneof![
+            6 => area().prop_map(move |a| { let t = reference(a); (t.clone(), t) }),
+            2 => (area(), area()).prop_map(move |(a, b)| {
+                let (a, b) = (reference(a), reference(b));
+                (format!("{a}~{b}"), format!("({a},{b})"))
+            }),
+            1 => Just(("1".to_owned(), "1".to_owned())),
+            1 => Just(("\"x\"".to_owned(), "\"x\"".to_owned())),
+            1 => Just(("TRUE()".to_owned(), "TRUE".to_owned())),
+        ]
+    }
+
+    /// The data of a grid and the formulas over it, from a seed.
+    pub fn grid(
+        seed: u8,
+        formulas: usize,
+        names: &[&str],
+    ) -> (Vec<Option<Data>>, Vec<(String, String)>) {
+        let rng = TestRng::from_seed(RngAlgorithm::ChaCha, &[seed; 32]);
+        let mut runner = TestRunner::new_with_rng(Config::default(), rng);
+        let cells = proptest::collection::vec(cell(), ROWS * COLUMNS)
+            .new_tree(&mut runner)
+            .map(|tree| tree.current())
+            .unwrap_or_default();
+        let generated = proptest::collection::vec(
+            (0..names.len(), proptest::collection::vec(argument(), 1..4)),
+            formulas,
+        )
+        .new_tree(&mut runner)
+        .map(|tree| tree.current())
+        .unwrap_or_default();
+        let texts = generated
+            .into_iter()
+            .map(|(name, arguments)| {
+                let (oracle, engine): (Vec<_>, Vec<_>) = arguments.into_iter().unzip();
+                (
+                    format!("={}({})", names[name], oracle.join(";")),
+                    format!("{}({})", names[name], engine.join(",")),
+                )
+            })
+            .collect();
+        (cells, texts)
+    }
+}
+
+/// Random areas, unions and literals over random cells with errors, text, booleans and empty cells:
+/// every aggregate that folds its arguments gives the error and the bits of the oracle.
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn aggregate_order_random() -> TestResult {
+    let names = [
+        "SUM", "AVERAGE", "MAX", "MIN", "PRODUCT", "SUMSQ", "COUNT", "MEDIAN",
+    ];
+    let mut found = Vec::new();
+    for seed in 1..=24_u8 {
+        let (cells, formulas) = random_grid::grid(seed, 400, &names);
+        let mut data = BTreeMap::new();
+        for (index, content) in cells.into_iter().enumerate() {
+            if let Some(content) = content {
+                let (row, column) = (index / random_grid::COLUMNS, index % random_grid::COLUMNS);
+                data.insert(format!("{}{}", letters(column), row + 1), content);
+            }
+        }
+        for line in differences(&data, &formulas)? {
+            found.push(format!("grid {seed}: {line}"));
+        }
+    }
+    assert_none(&found);
+    Ok(())
+}
+
+/// Every column of four cells over numbers, formulas that give a number, empty cells and three kinds of
+/// error: `SUM`, `MAX` and `AVERAGE` of the column give the error of the oracle.
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn aggregate_column_patterns() -> TestResult {
+    let alphabet: [Option<Data>; 6] = [
+        None,
+        Some(Data::Number(2.0)),
+        Some(Data::Formula("1+1")),
+        Some(Data::Formula("NA()")),
+        Some(Data::Formula("1/0")),
+        Some(Data::Formula("SQRT(-1)")),
+    ];
+    let length = 4_usize;
+    let mut data = BTreeMap::new();
+    let mut formulas = Vec::new();
+    let mut shapes = BTreeMap::new();
+    for pattern in 0..alphabet.len().pow(u32::try_from(length)?) {
+        let column = letters(pattern);
+        let mut rest = pattern;
+        let mut shown = String::new();
+        for row in 0..length {
+            let at = rest % alphabet.len();
+            rest /= alphabet.len();
+            shown.push(['_', 'N', 'F', 'a', 'b', 'c'][at]);
+            if let Some(content) = &alphabet[at] {
+                data.insert(format!("{column}{}", row + 1), content.clone());
+            }
+        }
+        shapes.insert(column.clone(), shown.clone());
+        for name in ["SUM", "MAX"] {
+            let range = format!("{column}1:{column}{length}");
+            formulas.push((format!("={name}({range})"), format!("{name}({range})")));
+        }
+    }
+    let found: Vec<String> = differences(&data, &formulas)?
+        .into_iter()
+        .map(|line| {
+            let column = line.split(['(', '1']).nth(1).unwrap_or_default().to_owned();
+            let name = line.split('(').next().unwrap_or_default();
+            let rest = line.split_once(": ").map_or("", |(_, rest)| rest);
+            format!(
+                "{name} {} {rest}",
+                shapes.get(&column).map_or("?", String::as_str)
+            )
+        })
+        .collect();
+    assert_none(&found);
+    Ok(())
+}
+
+/// Functions of two and three arguments whose arguments are cells with errors, numbers, text and
+/// empty cells, or ranges of them: the error is the one of the oracle.
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn argument_error_order() -> TestResult {
+    let cells = [
+        Data::Formula("NA()"),
+        Data::Formula("1/0"),
+        Data::Formula("SQRT(-1)"),
+        Data::Formula("VALUE(\"x\")"),
+        Data::Number(2.0),
+        Data::Number(-3.0),
+        Data::Text("x"),
+        Data::Formula("1=1"),
+    ];
+    let mut data = BTreeMap::new();
+    for (row, content) in cells.iter().enumerate() {
+        // Two columns that hold the same, one of them with the numbers in the other order.
+        data.insert(format!("A{}", row + 1), content.clone());
+        data.insert(format!("B{}", 8 - row), content.clone());
+    }
+    let arguments = [
+        "A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "C1", "A1:A8", "B1:B8", "A1:B2", "A5:A6",
+    ];
+    let two = [
+        "CEILING.XCL",
+        "FLOOR.XCL",
+        "ROUND",
+        "ROUNDUP",
+        "ROUNDDOWN",
+        "POWER",
+        "ATAN2",
+        "LOG",
+        "QUOTIENT",
+        "TRUNC",
+        "MROUND",
+        "COMBIN",
+        "PERMUT",
+        "SEARCH",
+        "EXACT",
+    ];
+    let three = ["SUBSTITUTE", "REPLACE"];
+    let mut formulas = Vec::new();
+    for name in two {
+        for first in arguments {
+            for second in arguments {
+                let (oracle, engine) = call(name, &[first.to_owned(), second.to_owned()]);
+                // XLSX names `CEILING.XCL` and `FLOOR.XCL` as `CEILING` and `FLOOR`.
+                formulas.push((oracle, engine.replace(".XCL", "")));
+            }
+        }
+    }
+    for name in three {
+        for first in ["A1", "A2", "A5", "A1:A8", "B1:B8"] {
+            for second in arguments {
+                for third in ["A1", "A3", "A5", "B1:B8", "A1:A8", "C1"] {
+                    formulas.push(call(
+                        name,
+                        &[first.to_owned(), second.to_owned(), third.to_owned()],
+                    ));
+                }
+            }
+        }
+    }
+    // `LOOKUP` of a searched value that is an error in a cell.
+    for first in ["A1", "A2", "A3", "A4"] {
+        for second in arguments {
+            formulas.push(call("LOOKUP", &[first.to_owned(), second.to_owned()]));
+            for third in ["A1", "A3", "A5", "C1"] {
+                formulas.push(call(
+                    "LOOKUP",
+                    &[first.to_owned(), second.to_owned(), third.to_owned()],
+                ));
+            }
+        }
+    }
+    let mut found = Vec::new();
+    for (index, chunk) in formulas.chunks(3000).enumerate() {
+        for line in differences(&data, chunk)? {
+            found.push(format!("{index}: {line}"));
+        }
+    }
+    assert_none(&found);
+    Ok(())
+}
+
+/// The bits of a cell as `model_cell` and `oracle_cell` write them (`n:` and 16 hexadecimal digits).
+fn number_bits(text: &str) -> Option<u64> {
+    u64::from_str_radix(text.strip_prefix("n:")?, 16).ok()
+}
+
+/// The distance in units of the last place of two numbers of the same sign.
+fn bit_distance(first: u64, second: u64) -> u64 {
+    first.abs_diff(second)
+}
+
+/// `GAUSS` over random arguments: the oracle's series for each stretch of the argument (see
+/// `functions/gauss.rs`) agrees to the bit on nearly all of them and to two units on all of them.
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn gauss_follows_oracle() -> TestResult {
+    use proptest::prelude::*;
+    use proptest::strategy::ValueTree;
+    use proptest::test_runner::{Config, RngAlgorithm, TestRng, TestRunner};
+    let rng = TestRng::from_seed(RngAlgorithm::ChaCha, &[11; 32]);
+    let mut runner = TestRunner::new_with_rng(Config::default(), rng);
+    let arguments: Vec<f64> = proptest::collection::vec(-9.0_f64..9.0, 3000)
+        .new_tree(&mut runner)
+        .map_err(|error| error.to_string())?
+        .current();
+    let mut formulas: Vec<(String, String)> = arguments
+        .iter()
+        .map(|x| {
+            let text = format!("GAUSS({x:?})");
+            (format!("={text}"), format!("_xlfn.{text}"))
+        })
+        .collect();
+    for edge in [
+        0.0, 0.999_999, 1.0, 1.000_001, 2.999_999, 3.0, 4.999_999, 5.0, 5.000_001, -1.0, -3.0, -5.0,
+    ] {
+        let text = format!("GAUSS({edge:?})");
+        formulas.push((format!("={text}"), format!("_xlfn.{text}")));
+    }
+    let (found, worst) = distance_report(&formulas)?;
+    eprintln!(
+        "GAUSS: {} of {} differ, worst {worst} units",
+        found.len(),
+        formulas.len()
+    );
+    assert!(worst <= 1, "{}", found.join("\n"));
+    assert!(found.len() * 20 <= formulas.len(), "{}", found.join("\n"));
+    Ok(())
+}
+
+/// The formulas where the engine differs from the oracle, and the most units of the last place by which one
+/// does (`u64::MAX` for a result that is not a number in both).
+fn distance_report(
+    formulas: &[(String, String)],
+) -> Result<(Vec<String>, u64), Box<dyn std::error::Error>> {
+    let found = differences(&BTreeMap::new(), formulas)?;
+    let mut worst = 0;
+    for line in &found {
+        let (_, rest) = line.split_once(": oracle ").ok_or("line")?;
+        let (oracle, model) = rest.split_once(", model ").ok_or("line")?;
+        match (number_bits(oracle), number_bits(model)) {
+            (Some(a), Some(b)) => worst = worst.max(bit_distance(a, b)),
+            _ => worst = u64::MAX,
+        }
+    }
+    Ok((found, worst))
+}
+
+/// The error function, the normal distribution function and the quantile of the normal distribution over random
+/// arguments: the engine is at most two units of the last place from the oracle, which calls the library of
+/// mathematics of the platform for them (`libm` of the engine differs from it in the last place, and the tail of
+/// `erfc` multiplies two exponentials); calculated with glibc, the same formulas give the oracle's bits.
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn normal_family_follows_oracle() -> TestResult {
+    use proptest::prelude::*;
+    use proptest::strategy::ValueTree;
+    use proptest::test_runner::{Config, RngAlgorithm, TestRng, TestRunner};
+    let rng = TestRng::from_seed(RngAlgorithm::ChaCha, &[13; 32]);
+    let mut runner = TestRunner::new_with_rng(Config::default(), rng);
+    let points: Vec<f64> = proptest::collection::vec(-8.0_f64..8.0, 600)
+        .new_tree(&mut runner)
+        .map_err(|error| error.to_string())?
+        .current();
+    let probabilities: Vec<f64> = proptest::collection::vec(1e-9_f64..1.0, 600)
+        .new_tree(&mut runner)
+        .map_err(|error| error.to_string())?
+        .current();
+    let mut formulas = Vec::new();
+    for x in &points {
+        for text in [
+            format!("ERF({x:?})"),
+            format!("ERFC({x:?})"),
+            format!("NORMSDIST({x:?})"),
+        ] {
+            formulas.push((format!("={text}"), text));
+        }
+    }
+    for p in &probabilities {
+        let text = format!("NORMSINV({p:?})");
+        formulas.push((format!("={text}"), text));
+    }
+    let (found, worst) = distance_report(&formulas)?;
+    eprintln!(
+        "normal family: {} of {} differ, worst {worst} units",
+        found.len(),
+        formulas.len()
+    );
+    assert!(worst <= 2, "{}", found.join("\n"));
+    assert!(found.len() * 15 <= formulas.len(), "{}", found.join("\n"));
+    Ok(())
+}
+
+/// The cells that the calls of `table_operation_follows_oracle` read.
+fn table_data() -> BTreeMap<String, Data> {
+    let mut data = BTreeMap::new();
+    for (at, content) in [
+        ("A1", Data::Number(3.0)),
+        ("R1", Data::Number(10.0)),
+        ("R2", Data::Number(7.0)),
+        ("R3", Data::Number(5.0)),
+        ("B1", Data::Formula("A1*2")),
+        ("D1", Data::Formula("B1+1")),
+        ("C1", Data::Formula("TABLE(B1,A1,R1)")),
+        ("A2", Data::Formula("A1+1")),
+        ("B2", Data::Formula("A2*3")),
+        ("A3", Data::Number(1.0)),
+        ("A4", Data::Number(2.0)),
+        ("B3", Data::Formula("A3+A4*10")),
+        ("A5", Data::Number(5.0)),
+        ("B5", Data::Formula("SUM(A3:A5)")),
+        ("A6", Data::Formula("NA()")),
+        ("B6", Data::Formula("A6+1")),
+        ("X1", Data::Text("x")),
+        ("A7", Data::Formula("1/0")),
+        ("A8", Data::Formula("ROW()")),
+        ("B8", Data::Formula("A8+A1")),
+        ("A9", Data::Formula("INDIRECT(\"A1\")*2")),
+        ("C9", Data::Formula("OFFSET(A1,0,0)+1")),
+        ("B10", Data::Formula("A1+A1")),
+        ("B11", Data::Formula("TABLE(B1,A1,R1)*2")),
+        ("B12", Data::Formula("A1*A3")),
+        ("A13", Data::Formula("B13")),
+        ("B13", Data::Formula("A13+1")),
+        ("B14", Data::Formula("IF(A1>5,\"big\",\"small\")")),
+        ("B15", Data::Formula("A1&\"x\"")),
+        ("A16", Data::Formula("A1")),
+        ("B16", Data::Formula("A16*2")),
+        ("B20", Data::Formula("SUM(A1:A3)")),
+        ("B21", Data::Formula("SUM(A3:A4)")),
+        ("B22", Data::Formula("SUM(A2:A4)")),
+        ("B23", Data::Formula("COUNT(A2:A4)")),
+        ("B24", Data::Formula("COUNTA(A2:A4)")),
+        ("B25", Data::Formula("MAX(A2:A4)")),
+        ("B26", Data::Formula("SUM(A3)")),
+        ("Z9", Data::Number(9.0)),
+    ] {
+        data.insert(at.to_owned(), content);
+    }
+    data
+}
+
+/// The calls of `table_operation_follows_oracle`.
+const TABLE_CALLS: &[&str] = &[
+    "B1,A1,R1",
+    "D1,A1,R1",
+    "B2,A1,R1",
+    "B3,A3,R3,A4,R2",
+    "B3,A4,R2,A3,R3",
+    "B3,A3,R3",
+    "B3,A3",
+    "B3",
+    "B3,A3,R3,A4",
+    "B5,A4,R1",
+    "B5,A3:A5,R1",
+    "A5,A5,R2",
+    "R1,A5,R2",
+    "B3,A3,A4",
+    "B3,A3,R2+1",
+    "B6,A6,R3",
+    "B3,A3,A6",
+    "B3,A3,X1",
+    "B3,A3,X2",
+    "B6,A6,A7",
+    "B3,B3,R3",
+    "B3,A3,R3,A3,R2",
+    "C1,A1,R3",
+    "A99,A1,R3",
+    "B3,C99,R3",
+    "B8,A1,R3",
+    "B8,A8,R1",
+    "A9,A1,R2",
+    "C9,A1,R2",
+    "B10,A1,R1",
+    "B11,A1,R3",
+    "B12,A1,R3,A3,R2",
+    "B12,A3,R2,A1,R3",
+    "B12,A1,R3,A1,R2",
+    "B1,A1,B1",
+    "B1,A1,D13",
+    "B14,A1,R1",
+    "B15,A1,X1",
+    "B16,A1,R1",
+    "B16,A16,R1",
+    "B20,A2,R1",
+    "B20,A4,R1",
+    "B20,Z9,R1",
+    "B21,A2,R1",
+    "B21,A4,R1",
+    "B21,Z9,R1",
+    "B21,A3,R1,A4,R2",
+    "B22,A2,R1",
+    "B22,A4,R1",
+    "B22,Z9,R1",
+    "B22,A5,R1",
+    "B23,A2,R1",
+    "B24,A2,R1",
+    "B25,A2,R1",
+    "B26,A2,R1",
+    "B20,A1,R1,A2,R2",
+    "B3,A1:A2,R1",
+    "A1:A2,A2,R1",
+    "B3,A3,R1:R2",
+    "B3,A3,R3,A4,R2,A1,R1",
+    "B3,A3,R3,A4,R2,A1",
+];
+
+/// `MULTIPLE.OPERATIONS` (`TABLE` in XLSX) against the oracle: replacements through chains of formulas, two
+/// pairs, several kinds of argument, errors, text, circular replacements, nested calls and the ranges that
+/// hold a replaced cell (`Err:504`).
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn table_operation_follows_oracle() -> TestResult {
+    let formulas: Vec<(String, String)> = TABLE_CALLS
+        .iter()
+        .map(|call| {
+            (
+                format!("=TABLE({})", call.replace(',', ";")),
+                format!("TABLE({call})"),
+            )
+        })
+        .collect();
+    assert_none(&differences(&table_data(), &formulas)?);
+    Ok(())
+}

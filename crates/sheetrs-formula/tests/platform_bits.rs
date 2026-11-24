@@ -235,7 +235,7 @@ const CASES: &[(&str, u64, u64)] = &[
     ),
     (
         "PV(0.05,10,1000)",
-        0xc0be_29bc_2451_adac,
+        0xc0be_29bc_2451_adab,
         0xc0be_29bc_2451_adab,
     ),
     (
@@ -265,7 +265,7 @@ const CASES: &[(&str, u64, u64)] = &[
     ),
     (
         "PV(0.05,10,-1000)",
-        0x40be_29bc_2451_adac,
+        0x40be_29bc_2451_adab,
         0x40be_29bc_2451_adab,
     ),
     (

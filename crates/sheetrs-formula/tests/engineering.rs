@@ -17,7 +17,7 @@ const TABLE: &str = concat!(
 /// see `docs/specs/formulas/values.md`.
 const KNOWN: &[&str] = &[
     // Results that differ in the last of their 15 digits, from the way the oracle calculates them:
-    // M4.
+    // M2.
     "IMCOT(\"1E2+3i\")",
     "IMCOT(\"-2-3i\")",
     "IMSQRT(\"i\")",

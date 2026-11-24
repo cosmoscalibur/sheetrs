@@ -20,13 +20,12 @@ const KNOWN_FILE: &str = concat!(
 );
 
 /// The inputs that the parser does not read: the empty array written as `{}`, which the oracle
-/// takes as no coefficients: M4.
+/// takes as no coefficients: M2.
 const UNREAD: &[&str] = &["SERIESSUM(2,0,1,{})"];
 
 #[test]
 fn aggregates_rest_calculate() -> Result<(), Box<dyn StdError>> {
-    // The inputs where the oracle's deviation of a range with a position differs in the last
-    // places, and a text position of a percentile that it ignores: M4.
+    // The text position of a percentile, which the oracle ignores: stage M2.
     let known_file = fs::read_to_string(KNOWN_FILE)?;
     let known: Vec<&str> = known_file.lines().collect();
     let found = common::differences(INPUTS, TABLE, &known, &[], UNREAD, &[])?;

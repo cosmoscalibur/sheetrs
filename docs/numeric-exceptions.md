@@ -1,9 +1,10 @@
 # Numeric exceptions
 
 A number is compared with the oracle's to the bit. The exceptions are the rows of the data file
-`crates/sheetrs-testkit/data/numeric_tolerances.tsv`, which this document lists: a function row approves a
-difference of up to the units of the last place it says, an exception row is a cap on one input that is approved up
-to 25 units, and an open row is a cap on one input that is a defect nobody approved. A function row applies to a formula that is a call of that function at its root, seen through
+`crates/sheetrs-testkit/data/numeric_tolerances.tsv`, which this document lists in four tables: a function row approves
+a difference of one unit of the last place for every call of the function, a case row approves it for one input, an
+exception row is a cap of 2 units or more on one input, and an open row is a cap on one input that is a defect nobody
+approved. A function row applies to a formula that is a call of that function at its root, seen through
 parentheses, a sign and the `INDEX` that picks one item of its result, whose arguments are data or arithmetic over
 data with no call in them (`^` the same, over its operands); `A1+B1+EXP(1)`, `EXP(EXP(1))`, `SUM(A1:B2)^2` and a
 text that only mentions a function (`"a^b"`) have no tolerance. The test of a row fails when its case differs by more
@@ -14,131 +15,627 @@ The functions of the library of mathematics of the platform (`powf`, `exp`, `ln`
 `fmath` in `sheetrs-formula`, which delegates to the `libm` crate (pure Rust, MIT, version pinned), so that the engine
 gives the same bits on Linux, Windows, macOS and WASM (`transcendental_bits_platform_independent`). The oracle uses
 glibc, whose results differ from those of `libm` in the last places. `fmath::powi` is `libm::pow` with a whole
-exponent, which is what the oracle calls for one (changing it from repeated squaring moved no case of any table);
-`KURT` and `SKEW` multiply explicitly, as the oracle does (`SKEW` as `d*d*d`, `KURT` as the square of `d*d`), which
-the same tables show.
+exponent, which is what the oracle calls for one; `KURT` and `SKEW` multiply explicitly, as the oracle does (`SKEW` as
+`d*d*d`, `KURT` as the square of `d*d`).
 
 ## Policy
 
-Up to one unit of the last place is approved, from 2026-11-21, for the functions that depend on the library of
-mathematics, for iterative methods and for other effects of floating point. Up to 25 units are approved as recorded
-exceptions for the families derived from calculations with `libm`: the distributions, the financial functions and the
-matrices and regressions (`LOGEST`, `GROWTH`), and for a function whose difference is shown below to come from
-`libm`. An exception is a row of one input whose cap is the difference measured for it, so the test fails if the
-difference grows or shrinks, and the data file never holds more than 25 units in one. Every other function is exact to
-the bit, and more than one unit is an open defect with a stage and a technical reason.
+The cause of a difference is isolated by calculating the whole of the tables again with the functions of Rust's
+standard library, which call the glibc of the container (the same that the oracle uses), instead of `fmath`.
+
+- **Approved tolerance** (a function row, one unit): the function calls the library of mathematics and none of its
+  inputs in the tables is an open defect, so a difference of one unit is approved for every call. A function that does
+  not call it (`TREND`, `LINEST`) has no such row: the oracle's order of operations is not reproduced and its
+  distance on arbitrary inputs is far over one unit (see the measured caps below).
+- **Approved case** (one unit): the function calls the library of mathematics and has an input that is an open defect,
+  so the one unit of the other inputs is approved one by one; or the function does not call it, its algorithm is not the
+  oracle's and its other inputs differ by more (cause `order of operations`).
+- **Approved exception** (from 2 units to under 25, a cap on one input equal to its measurement): glibc leaves no more
+  units than the cap and fewer than 25, and either leaves one unit or none (the library is the cause) or the input
+  belongs to the distributions, the one family whose results are calculated with `libm` that the maintainer approves as
+  such. The financial functions and the matrices and regressions are not approved as families. If glibc leaves more
+  units than the engine gives, the cause is not the library.
+- **Open defect** (any cap, with the stage M2 and a technical reason): the rest, among them a difference of one unit
+  in a function that does not call the library, and every difference of 25 units or more.
+
+The ceiling of 25 units is the most that the maintainer accepts for an exception. Every function without a row is
+exact to the bit.
+
+## The normal distribution
+
+What the oracle calculates for the normal family, found by comparing its bits with the candidates over random
+arguments (`normal_family_follows_oracle` and `gauss_follows_oracle` in `sheetrs-calc`; the Python of the container, which
+calls glibc, gives the oracle's bits for the first three):
+
+- `ERF` and `ERFC` are the `erf` and `erfc` of the library of mathematics, and `NORMSDIST`, `NORM.S.DIST`, `NORMDIST` and
+  `NORM.DIST` are `0.5*erfc(-x*0.7071067811865476)`; the engine calls `erf` and `erfc` of `libm` (`fmath`), whose result
+  is the oracle's within one unit, and two in the tail of `erfc`, which multiplies two exponentials.
+- `NORMSINV`, `NORMINV` and the functions that rest on the quantile give the oracle's bits with the rational
+  approximations of the algorithm AS 241 (Wichura, 1988, `PPND16`), published, without a refinement step
+  (`functions/normal_inverse.rs`); a probability of 0 or 1 is `#VALUE!` and one outside 0 to 1 is `Err:502`.
+- `GAUSS` is not the distribution function minus a half: the oracle evaluates a series of its own for each stretch of the
+  argument, and the series are cut short, so between 0.5 and 1 it differs from the exact value by up to millions of
+  units of the last place. From the measures (`functions/gauss.rs`): up to 1 a series in `x` squared with the coefficients
+  of the mathematics, of which the one of `x^19` has the opposite sign, to `x^23`; from 1 to 3 the Taylor series around 2
+  to the power 23 of the distance; from 3 to 5 the one around 4 to the power 20; from 5 the first five terms of the
+  asymptotic expansion of the tail, `0.5 - density/x*(1 - 1/x^2 + 3/x^4 - 15/x^6 + 105/x^8)`. On 3012 random arguments the
+  engine is the oracle's to the bit in 97.8% and one unit away in the rest (the coefficients of the oracle's table are not
+  recovered to the last digit).
+- The option functions (`OPT_PROB_HIT`, `OPT_TOUCH`, `OPT_BARRIER`, `OPT_PROB_INMONEY`) keep the series of `erf` of the previous
+  engine for their distribution function: with `0.5*erfc(-x*c)` `OPT_PROB_HIT` is 6 units away. The formula of the oracle
+  for one barrier is not `N(a) + exp(2cb)N(b)` with that function (20% of 600 random cases agree to the bit).
+
+## The gamma function and the distributions that rest on it
+
+`GAMMA` and `GAMMALN` are the oracle's to the bit (596 of 600 `GAMMA` and 599 of 600 `GAMMALN` over random arguments from
+0.05 to 60, `functions/special.rs`): the approximation of Lanczos with `g = 6.0246800407767296` and the 13 coefficients of
+the numerator and denominator that Boost publishes (`lanczos13m53`), evaluated in `z` up to 1 and in `1/z` from there, the
+power taken in two halves (`z/2-0.25`) around the division by `exp`, a whole number up to 20 rounded, `x` from 0.5 to 1 as
+`gamma(x+1)/x`, from 0 to 0.5 as `gamma(x+2)/(x+1)/x`, and the logarithm as `log(gamma)` up to 171 and from the same sum
+with the logarithms beyond. The incomplete gamma function sums its series from `1/a` with each term the one before times
+`x` over the next denominator until a term is under half a unit of the last place of the sum, times
+`exp(a*ln(x) - x - lnGamma(a))` (148 of 148 random cases of `GAMMADIST`), and from `x > a+1` is one minus that factor times
+the continued fraction (427 of 452: the rest differ by one or two units, the form of the fraction that gives the last bit is
+not found). The regularized incomplete beta function with the same gamma gives at most 294 of 700 random `BETADIST` to the
+bit over every ordering of the logarithms of the beta function, the two conditions of reflection and four tolerances, so the
+beta, `T`, `F`, binomial and hypergeometric families keep the caps of the tables.
 
 ## Approved tolerances
 
 | Function | Case | Observed difference (units of the last place) | Cause | Test | Approved tolerance |
 | --- | --- | --- | --- | --- | --- |
-| `^` | `(-0.001)^(1/3)` | 1 | `libm` of Rust against glibc | `operators_calculate` | 1 |
-| `ACOSH` | `ACOSH("3")` | 1 | `libm` of Rust against glibc | `mathematical_functions_calculate` | 1 |
-| `ACOTH` | `_xlfn.ACOTH(2)` | 1 | `libm` of Rust against glibc | `mathematical_functions_calculate` | 1 |
-| `ATAN2` | `ATAN2(10,1)` | 1 | `libm` of Rust against glibc | `mathematical_functions_calculate` | 1 |
-| `ATANH` | `ATANH(-0.5)` | 1 | `libm` of Rust against glibc | `mathematical_functions_calculate` | 1 |
-| `BESSELI` | `BESSELI(0.1,5)` | 1 | `libm` of Rust against glibc | `bessel_calculate` | 1 |
-| `BESSELY` | `BESSELY(0.1,1)` | 1 | `libm` of Rust against glibc | `bessel_calculate` | 1 |
-| `BETAINV` | `BETAINV(0.5,10,10)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `BETA.INV` | `_xlfn.BETA.INV(0.001,2,3,-1,2)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `BINOMDIST` | `BINOMDIST(0,1,0.1,TRUE)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `BINOM.DIST` | `_xlfn.BINOM.DIST(0,10,0.1,FALSE)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `CHIINV` | `CHIINV(0.1,2)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `CHISQDIST` | `CHISQDIST(3.5,1,TRUE)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `CHISQ.DIST` | `_xlfn.CHISQ.DIST(0.1,1,FALSE)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `CHISQINV` | `CHISQINV(0.001,1)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `CHISQ.INV` | `_xlfn.CHISQ.INV(0.001,1)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `CHISQ.INV.RT` | `_xlfn.CHISQ.INV.RT(0.1,2)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `CONFIDENCE.T` | `_xlfn.CONFIDENCE.T(0.9,2,50)` | 1 | `libm` of Rust against glibc | `statistical_functions_calculate` | 1 |
-| `CONVERT` | `CONVERT(10,"Reau","F")` | 1 | `libm` of Rust against glibc | `convert_calculate` | 1 |
-| `COSH` | `COSH(-1)` | 1 | `libm` of Rust against glibc | `mathematical_functions_calculate` | 1 |
-| `COTH` | `_xlfn.COTH(1+1E-15)` | 1 | `libm` of Rust against glibc | `mathematical_functions_calculate` | 1 |
-| `CSCH` | `_xlfn.CSCH(170)` | 1 | `libm` of Rust against glibc | `mathematical_functions_calculate` | 1 |
-| `DDB` | `DDB(1000,0,5,2,3)` | 1 | `libm` of Rust against glibc | `financial_functions_calculate` | 1 |
-| `DOLLARDE` | `DOLLARDE(1.1,3)` | 1 | `libm` of Rust against glibc | `financial_functions_calculate` | 1 |
-| `DURATION` | `DURATION(43831,44562,0.05,0.06,1,0)` | 1 | `libm` of Rust against glibc | `bonds_calculate` | 1 |
-| `ERF` | `ERF(0,-0.5)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `ERFC` | `ERFC(0.1)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `ERFC.PRECISE` | `_xlfn.ERFC.PRECISE(0.1)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `ERF.PRECISE` | `_xlfn.ERF.PRECISE(-0.5)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `EXP` | `EXP(1)` | 1 | `libm` of Rust against glibc | `mathematical_functions_calculate` | 1 |
-| `FISHER` | `FISHER("0.5")` | 1 | `libm` of Rust against glibc | `statistical_functions_calculate` | 1 |
-| `FISHERINV` | `FISHERINV(0.5)` | 1 | `libm` of Rust against glibc | `statistical_functions_calculate` | 1 |
-| `GAMMADIST` | `GAMMADIST(1,0.5,0.5,TRUE)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(0.1,2,1,FALSE)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `GAMMALN` | `GAMMALN(0.1)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `GAMMALN.PRECISE` | `_xlfn.GAMMALN.PRECISE(0.1)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `GAUSS` | `_xlfn.GAUSS(-1)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `GEOMEAN` | `GEOMEAN({1,1,2,2,3})` | 1 | `libm` of Rust against glibc | `statistical_functions_calculate` | 1 |
-| `IMARGUMENT` | `IMARGUMENT("-2-3i")` | 1 | `libm` of Rust against glibc | `engineering_functions_calculate` | 1 |
-| `LOGINV` | `LOGINV(0.5,1,0.5)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `LOGNORMDIST` | `LOGNORMDIST(1,-1,0.5)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `LOGNORM.INV` | `_xlfn.LOGNORM.INV(0.5,1,0.5)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `MDURATION` | `MDURATION(43831,44562,0.05,0.06,1,0)` | 1 | `libm` of Rust against glibc | `bonds_calculate` | 1 |
-| `NORMDIST` | `NORMDIST(0,-1,0.5,TRUE)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `NORMINV` | `NORMINV(0.3,-3,0.1)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `NORM.INV` | `_xlfn.NORM.INV(0.3,10,2)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `NORMSDIST` | `NORMSDIST(0.3)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `NORM.S.DIST` | `_xlfn.NORM.S.DIST(0.3,TRUE)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `NORMSINV` | `NORMSINV(0.999)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `NORM.S.INV` | `_xlfn.NORM.S.INV(0.999)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `NPER` | `NPER(0.05,-100,500)` | 1 | `libm` of Rust against glibc | `financial_functions_calculate` | 1 |
-| `NPV` | `NPV(0.1,{-100,50,60,70})` | 1 | `libm` of Rust against glibc | `financial_functions_calculate` | 1 |
-| `OPT_BARRIER` | `OPT_BARRIER(100,0.2,0.05,0.02,1,100,0,110,0,"c","in","exp")` | 1 | `libm` of Rust against glibc | `options_calculate` | 1 |
-| `OPT_PROB_INMONEY` | `OPT_PROB_INMONEY(100,0.2,0.05,1,100,0,130,"c")` | 1 | `libm` of Rust against glibc | `options_calculate` | 1 |
-| `OPT_TOUCH` | `OPT_TOUCH(100,0.2,0.05,0.02,1,0,110,"dom","in","exp")` | 1 | `libm` of Rust against glibc | `options_calculate` | 1 |
-| `ORG.LIBREOFFICE.FOURIER` | `INDEX(_xlfn.ORG.LIBREOFFICE.FOURIER({1;2;3;4;5},1),2,2)` | 1 | `libm` of Rust against glibc | `fourier_calculate` | 1 |
-| `PHI` | `_xlfn.PHI(0.7)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `PMT` | `PMT(0.005,1,-1000,0,1)` | 1 | `libm` of Rust against glibc | `financial_functions_calculate` | 1 |
-| `PPMT` | `PPMT(-0.01,10,10,-1000)` | 1 | `libm` of Rust against glibc | `financial_functions_calculate` | 1 |
-| `PRICE` | `PRICE(43831,44562,0.05,0.06,100,2,3)` | 1 | `libm` of Rust against glibc | `bonds_calculate` | 1 |
-| `RATE` | `RATE(10,-100,0,0,1)` | 1 | `libm` of Rust against glibc | `financial_functions_calculate` | 1 |
-| `SECH` | `_xlfn.SECH(-1)` | 1 | `libm` of Rust against glibc | `mathematical_functions_calculate` | 1 |
-| `SIN` | `SIN(-2.5)` | 1 | `libm` of Rust against glibc | `mathematical_functions_calculate` | 1 |
-| `SINH` | `SINH(170)` | 1 | `libm` of Rust against glibc | `mathematical_functions_calculate` | 1 |
-| `TANH` | `TANH(1+1E-15)` | 1 | `libm` of Rust against glibc | `mathematical_functions_calculate` | 1 |
-| `TDIST` | `TDIST(2,1,1)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `T.DIST` | `_xlfn.T.DIST(0.5,3,TRUE)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `T.DIST.2T` | `_xlfn.T.DIST.2T(2,1)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `T.DIST.RT` | `_xlfn.T.DIST.RT(2,1)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `TINV` | `TINV(0.001,30)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `T.INV` | `_xlfn.T.INV(0.1,3)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `T.INV.2T` | `_xlfn.T.INV.2T(0.001,30)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `VDB` | `VDB(2400,300,10,3,7,1,FALSE)` | 1 | `libm` of Rust against glibc | `bonds_calculate` | 1 |
-| `WEIBULL` | `WEIBULL(3,0.5,2,TRUE)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `WEIBULL.DIST` | `_xlfn.WEIBULL.DIST(0.5,0.5,1,FALSE)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `BESSELK` | `BESSELK(10,0)` | 1 | `libm` of Rust against glibc | `bessel_calculate` | 1 |
-| `BESSELK` | `BESSELK(10,10)` | 1 | `libm` of Rust against glibc | `bessel_calculate` | 1 |
-| `BETA.DIST` | `_xlfn.BETA.DIST(0,0.5,0.5,TRUE,-1,2)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `CHIDIST` | `CHIDIST(0.1,1)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `CHISQ.DIST.RT` | `_xlfn.CHISQ.DIST.RT(0.1,1)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `CUMIPMT` | `CUMIPMT(0.09,30,125000,1,5,0)` | 1 | `libm` of Rust against glibc | `financial_functions_calculate` | 1 |
-| `F.DIST` | `_xlfn.F.DIST(0.5,1,1,FALSE)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `FV` | `FV(0.05,360,-1000)` | 1 | `libm` of Rust against glibc | `financial_functions_calculate` | 1 |
-| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.001,0.5,0.5)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `GAMMAINV` | `GAMMAINV(0.001,0.5,0.5)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `GROWTH` | `INDEX(GROWTH({2,4,6},{1,2,3}),1,3)` | 1 | `libm` of Rust against glibc | `matrix_functions_calculate` | 1 |
-| `IPMT` | `IPMT(-0.01,2.5,10,-1000)` | 1 | `libm` of Rust against glibc | `financial_functions_calculate` | 1 |
-| `LOGEST` | `INDEX(LOGEST({1,2,3},{1,1,1},FALSE,TRUE),1,1)` | 1 | `libm` of Rust against glibc | `matrix_functions_calculate` | 1 |
-| `LOGEST` | `INDEX(LOGEST({1,3,2,5,4},{1,2,3,4,5},TRUE,TRUE),2,2)` | 1 | `libm` of Rust against glibc | `matrix_functions_calculate` | 1 |
-| `LOGEST` | `INDEX(LOGEST({1,3,2,5,4},{1,2,3,4,5},TRUE,TRUE),3,2)` | 1 | `libm` of Rust against glibc | `matrix_functions_calculate` | 1 |
-| `LOGNORM.DIST` | `_xlfn.LOGNORM.DIST(0.5,0,0.5,FALSE)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `NORM.DIST` | `_xlfn.NORM.DIST(-0.1,1,2,FALSE)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `OPT_PROB_HIT` | `OPT_PROB_HIT(100,0.2,0.05,1,95,105)` | 1 | `libm` of Rust against glibc | `options_calculate` | 1 |
-| `POISSON` | `POISSON(10,1,TRUE)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `POISSON.DIST` | `_xlfn.POISSON.DIST(0,10,FALSE)` | 1 | `libm` of Rust against glibc | `distributions_functions_calculate` | 1 |
-| `PV` | `PV(0.005,360,-1000)` | 1 | `libm` of Rust against glibc | `financial_functions_calculate` | 1 |
-| `T.TEST` | `_xlfn.T.TEST({1,2,3,4},{4,5,6},1,3)` | 1 | `libm` of Rust against glibc | `statistical_functions_calculate` | 1 |
-| `TTEST` | `TTEST({1,2,3,4},{4,5,6},1,3)` | 1 | `libm` of Rust against glibc | `statistical_functions_calculate` | 1 |
+| `^` | `(-0.001)^(1/3)` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `operators_calculate` | 1 |
+| `ACOSH` | `ACOSH("3")` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `mathematical_functions_calculate` | 1 |
+| `ACOTH` | `_xlfn.ACOTH(2)` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `mathematical_functions_calculate` | 1 |
+| `ATAN2` | `ATAN2(10,1)` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `mathematical_functions_calculate` | 1 |
+| `ATANH` | `ATANH(-0.5)` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `mathematical_functions_calculate` | 1 |
+| `BESSELI` | `BESSELI(0.1,5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `bessel_calculate` | 1 |
+| `BESSELY` | `BESSELY(0.1,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `bessel_calculate` | 1 |
+| `CHISQDIST` | `CHISQDIST(3.5,1,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` | 1 |
+| `CHISQDIST` | `CHISQDIST(0.1,10,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` | 1 |
+| `CHISQDIST` | `CHISQDIST(2,1,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` | 1 |
+| `CONVERT` | `CONVERT(10,"Reau","F")` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `convert_calculate` | 1 |
+| `COSH` | `COSH(-1)` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `mathematical_functions_calculate` | 1 |
+| `COTH` | `_xlfn.COTH(1+1E-15)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `mathematical_functions_calculate` | 1 |
+| `CSCH` | `_xlfn.CSCH(170)` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `mathematical_functions_calculate` | 1 |
+| `DOLLARDE` | `DOLLARDE(1.1,3)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `financial_functions_calculate` | 1 |
+| `DURATION` | `DURATION(43831,44562,0.05,0.06,1,0)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `bonds_calculate` | 1 |
+| `ERFC` | `ERFC(0.1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` | 1 |
+| `ERFC` | `ERFC(3)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` | 1 |
+| `ERFC` | `ERFC(5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` | 1 |
+| `ERFC` | `ERFC(6)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` | 1 |
+| `ERFC` | `ERFC(20)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` | 1 |
+| `ERFC.PRECISE` | `_xlfn.ERFC.PRECISE(0.1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` | 1 |
+| `ERFC.PRECISE` | `_xlfn.ERFC.PRECISE(3)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` | 1 |
+| `ERFC.PRECISE` | `_xlfn.ERFC.PRECISE(5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` | 1 |
+| `ERFC.PRECISE` | `_xlfn.ERFC.PRECISE(6)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` | 1 |
+| `ERFC.PRECISE` | `_xlfn.ERFC.PRECISE(20)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` | 1 |
+| `EXP` | `EXP(1)` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `mathematical_functions_calculate` | 1 |
+| `FISHER` | `FISHER("0.5")` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `statistical_functions_calculate` | 1 |
+| `FISHERINV` | `FISHERINV(0.5)` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `statistical_functions_calculate` | 1 |
+| `GAMMADIST` | `GAMMADIST(0.1,5,0.5,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` | 1 |
+| `GAMMADIST` | `GAMMADIST(0.1,5,2,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` | 1 |
+| `GAMMADIST` | `GAMMADIST(0.5,0.5,0.5,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` | 1 |
+| `GAMMADIST` | `GAMMADIST(1,0.5,1,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` | 1 |
+| `GAMMADIST` | `GAMMADIST(2,0.5,2,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` | 1 |
+| `GAMMADIST` | `GAMMADIST(3.5,5,0.5,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` | 1 |
+| `GAMMADIST` | `GAMMADIST(30,10.5,2,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` | 1 |
+| `GAUSS` | `_xlfn.GAUSS(-1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` | 1 |
+| `GAUSS` | `_xlfn.GAUSS(0.5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` | 1 |
+| `GAUSS` | `_xlfn.GAUSS(-0.5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` | 1 |
+| `GEOMEAN` | `GEOMEAN({1,1,2,2,3})` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `statistical_functions_calculate` | 1 |
+| `IMARGUMENT` | `IMARGUMENT("-2-3i")` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `engineering_functions_calculate` | 1 |
+| `LOGINV` | `LOGINV(0.5,1,0.5)` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `distributions_functions_calculate` | 1 |
+| `LOGNORM.INV` | `_xlfn.LOGNORM.INV(0.5,1,0.5)` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `distributions_functions_calculate` | 1 |
+| `MDURATION` | `MDURATION(43831,44562,0.05,0.06,1,0)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `bonds_calculate` | 1 |
+| `NPER` | `NPER(0.05,-100,500)` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `financial_functions_calculate` | 1 |
+| `NPV` | `NPV(0.1,{-100,50,60,70})` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `financial_functions_calculate` | 1 |
+| `OPT_BARRIER` | `OPT_BARRIER(100,0.2,0.05,0.02,1,100,0,110,0,"c","in","exp")` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `options_calculate` | 1 |
+| `OPT_PROB_INMONEY` | `OPT_PROB_INMONEY(100,0.2,0.05,1,100,0,130,"c")` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `options_calculate` | 1 |
+| `OPT_TOUCH` | `OPT_TOUCH(100,0.2,0.05,0.02,1,0,110,"dom","in","exp")` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `options_calculate` | 1 |
+| `ORG.LIBREOFFICE.FOURIER` | `INDEX(_xlfn.ORG.LIBREOFFICE.FOURIER({1;2;3;4;5},1),2,2)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `fourier_calculate` | 1 |
+| `PHI` | `_xlfn.PHI(0.7)` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `distributions_functions_calculate` | 1 |
+| `PRICE` | `PRICE(43831,44562,0.05,0.06,100,2,3)` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `bonds_calculate` | 1 |
+| `SECH` | `_xlfn.SECH(-1)` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `mathematical_functions_calculate` | 1 |
+| `SIN` | `SIN(-2.5)` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `mathematical_functions_calculate` | 1 |
+| `SINH` | `SINH(170)` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `mathematical_functions_calculate` | 1 |
+| `TANH` | `TANH(1+1E-15)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `mathematical_functions_calculate` | 1 |
+| `VDB` | `VDB(2400,300,10,3,7,1,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `bonds_calculate` | 1 |
+| `WEIBULL` | `WEIBULL(3,0.5,2,TRUE)` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `distributions_functions_calculate` | 1 |
+| `WEIBULL.DIST` | `_xlfn.WEIBULL.DIST(0.5,0.5,1,FALSE)` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `distributions_functions_calculate` | 1 |
+| `BESSELK` | `BESSELK(10,0)` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `bessel_calculate` | 1 |
+| `CUMIPMT` | `CUMIPMT(0.09,30,125000,1,5,0)` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `financial_functions_calculate` | 1 |
+| `FV` | `FV(0.05,360,-1000)` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `financial_functions_calculate` | 1 |
+| `OPT_PROB_HIT` | `OPT_PROB_HIT(100,0.2,0.05,1,95,105)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `options_calculate` | 1 |
+| `BESSELJ` | `BESSELJ(0.5,0)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `bessel_calculate` | 1 |
+| `CONFIDENCE.NORM` | `_xlfn.CONFIDENCE.NORM(0.05,2,50)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` | 1 |
+| `CONFIDENCE.NORM` | `_xlfn.CONFIDENCE.NORM(0.05,2,50.9)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` | 1 |
+| `CONFIDENCE` | `CONFIDENCE(0.05,2,50)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` | 1 |
+
+## Approved cases
+
+A case is a difference of one unit in a function that calls the library of mathematics and that also has an open
+defect, so that no tolerance of the function is approved: the row approves that input alone, and the test fails if its
+difference is not one unit. The cases of `TREND` and `LINEST` are of the other kind: the function calls no
+function of the library, the difference is the order in which the engine runs the operations of its decomposition, and
+other inputs differ by more.
+
+The distance that the engine has on other inputs of these two functions is measured in the section
+`Matrix functions: measured caps`.
+
+| Function | Case | Cap (units of the last place) | Cause | Test |
+| --- | --- | --- | --- | --- |
+| `BETAINV` | `BETAINV(0.5,10,10)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETAINV` | `BETAINV(0.001,10,10)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETAINV` | `BETAINV(0.1,2,3)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETAINV` | `BETAINV(0.5,5,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETAINV` | `BETAINV(0.9,2,3)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETAINV` | `BETAINV(0.5,0.5,0.5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETAINV` | `BETAINV(0.9,1,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETAINV` | `BETAINV(0.9,5,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETAINV` | `BETAINV(0.999,1,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETAINV` | `BETAINV(0.999,0.5,0.5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETAINV` | `BETAINV(0.999,5,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETA.INV` | `_xlfn.BETA.INV(0.001,2,3,-1,2)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETA.INV` | `_xlfn.BETA.INV(0.001,10,10)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETA.INV` | `_xlfn.BETA.INV(0.1,2,3)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETA.INV` | `_xlfn.BETA.INV(0.1,2,3,-1,2)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETA.INV` | `_xlfn.BETA.INV(0.5,5,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETA.INV` | `_xlfn.BETA.INV(0.9,2,3)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETA.INV` | `_xlfn.BETA.INV(0.5,0.5,0.5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETA.INV` | `_xlfn.BETA.INV(0.5,10,10)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETA.INV` | `_xlfn.BETA.INV(0.9,1,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETA.INV` | `_xlfn.BETA.INV(0.9,5,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETA.INV` | `_xlfn.BETA.INV(0.999,1,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETA.INV` | `_xlfn.BETA.INV(0.999,0.5,0.5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETA.INV` | `_xlfn.BETA.INV(0.999,5,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BINOMDIST` | `BINOMDIST(1,5.5,0.1,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BINOM.DIST` | `_xlfn.BINOM.DIST(0,10,0.1,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BINOM.DIST` | `_xlfn.BINOM.DIST(1,1,0.1,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BINOM.DIST` | `_xlfn.BINOM.DIST(1,5.5,0.1,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BINOM.DIST` | `_xlfn.BINOM.DIST(1,5.5,0.1,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BINOM.DIST` | `_xlfn.BINOM.DIST(5,10,0.5,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BINOM.DIST` | `_xlfn.BINOM.DIST(2.5,10,0.5,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BINOM.DIST` | `_xlfn.BINOM.DIST(2.5,10,0.1,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BINOM.DIST` | `_xlfn.BINOM.DIST(2.5,5.5,0.1,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BINOM.DIST` | `_xlfn.BINOM.DIST(1,10,0.5,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BINOM.DIST` | `_xlfn.BINOM.DIST(2.5,5.5,0.1,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHIINV` | `CHIINV(0.1,2)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHIINV` | `CHIINV(0.1,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHIINV` | `CHIINV(0.1,10)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHIINV` | `CHIINV(0.5,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHIINV` | `CHIINV(0.5,2)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHIINV` | `CHIINV(0.5,2.5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHIINV` | `CHIINV(0.9,2)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHIINV` | `CHIINV(0.9,3)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHIINV` | `CHIINV(0.9,2.5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQ.DIST` | `_xlfn.CHISQ.DIST(0.1,1,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQ.DIST` | `_xlfn.CHISQ.DIST(0.1,10,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQ.DIST` | `_xlfn.CHISQ.DIST(0.5,1,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQ.DIST` | `_xlfn.CHISQ.DIST(2,1,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQ.DIST` | `_xlfn.CHISQ.DIST(2,2,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQ.DIST` | `_xlfn.CHISQ.DIST(2,2.5,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQ.DIST` | `_xlfn.CHISQ.DIST(3.5,1,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQ.DIST` | `_xlfn.CHISQ.DIST(3.5,2,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQ.DIST` | `_xlfn.CHISQ.DIST(3.5,2.5,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQ.DIST` | `_xlfn.CHISQ.DIST(5,2,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQ.DIST` | `_xlfn.CHISQ.DIST(5,2.5,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQINV` | `CHISQINV(0.001,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQINV` | `CHISQINV(0.001,10)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQINV` | `CHISQINV(0.5,2)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQINV` | `CHISQINV(0.5,2.5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQINV` | `CHISQINV(0.9,10)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQ.INV` | `_xlfn.CHISQ.INV(0.001,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQ.INV` | `_xlfn.CHISQ.INV(0.001,10)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQ.INV` | `_xlfn.CHISQ.INV(0.5,2)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQ.INV` | `_xlfn.CHISQ.INV(0.5,2.5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQ.INV` | `_xlfn.CHISQ.INV(0.9,10)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQ.INV.RT` | `_xlfn.CHISQ.INV.RT(0.1,2)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQ.INV.RT` | `_xlfn.CHISQ.INV.RT(0.1,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQ.INV.RT` | `_xlfn.CHISQ.INV.RT(0.1,10)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQ.INV.RT` | `_xlfn.CHISQ.INV.RT(0.5,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQ.INV.RT` | `_xlfn.CHISQ.INV.RT(0.5,2)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQ.INV.RT` | `_xlfn.CHISQ.INV.RT(0.5,2.5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQ.INV.RT` | `_xlfn.CHISQ.INV.RT(0.9,2)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQ.INV.RT` | `_xlfn.CHISQ.INV.RT(0.9,3)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQ.INV.RT` | `_xlfn.CHISQ.INV.RT(0.9,2.5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CONFIDENCE.T` | `_xlfn.CONFIDENCE.T(0.9,2,50)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `statistical_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(0.1,2,1,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(0.1,5,0.5,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(0.1,5,2,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(0.5,0.5,0.5,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(0.5,5,0.5,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(0.5,5,1,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(0.5,10.5,0.5,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(1,0.5,0.5,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(1,0.5,1,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(1,0.5,1,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(1,0.5,2,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(1,5,2,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(2,0.5,2,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(2,0.5,2,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(2,1,0.5,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(2,1,2,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(2,5,0.5,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(2,5,2,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(3.5,1,2,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(3.5,5,0.5,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(3.5,5,0.5,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(3.5,5,1,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(3.5,10.5,2,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(5,0.5,2,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(5,1,2,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(5,10.5,0.5,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(30,10.5,2,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(0.5,2,0.5,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(0.5,2,2,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(1,2,0.5,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(2,2,0.5,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(2,2,2,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(3.5,0.5,2,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(3.5,2,0.5,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(3.5,2,1,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(5,0.5,2,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(10,0.5,2,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(10,1,1,FALSE)` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(10,2,1,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `PMT` | `PMT(0.005,1,-1000,0,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `financial_functions_calculate` |
+| `PMT` | `PMT(0.05,10,1000,0,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `financial_functions_calculate` |
+| `PMT` | `PMT(0.05,10,-1000,0,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `financial_functions_calculate` |
+| `PMT` | `PMT(0.05,-3,1000)` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `financial_functions_calculate` |
+| `PMT` | `PMT(-0.01,5.5,1000,0,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `financial_functions_calculate` |
+| `PMT` | `PMT(-0.01,5.5,-1000,0,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `financial_functions_calculate` |
+| `PMT` | `PMT(0.005,1,1000,0,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `financial_functions_calculate` |
+| `PMT` | `PMT(0.005,5.5,1000,0,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `financial_functions_calculate` |
+| `PMT` | `PMT(0.005,5.5,-1000,0,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `financial_functions_calculate` |
+| `PMT` | `PMT(0.005,-3,1000,0,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `financial_functions_calculate` |
+| `PMT` | `PMT(0.005,-3,-1000,0,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `financial_functions_calculate` |
+| `PMT` | `PMT(0.005,360,1000,0,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `financial_functions_calculate` |
+| `PMT` | `PMT(0.005,360,-1000,0,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `financial_functions_calculate` |
+| `PMT` | `PMT(0.05,-3,-1000)` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `financial_functions_calculate` |
+| `PMT` | `PMT(0.05,-3,-1000,500)` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `financial_functions_calculate` |
+| `TDIST` | `TDIST(2,1,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `TDIST` | `TDIST(0.5,2,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `TDIST` | `TDIST(0.5,2,2)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `TDIST` | `TDIST(0.5,10,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `TDIST` | `TDIST(0.5,10,2)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `TDIST` | `TDIST(0.5,2.5,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `TDIST` | `TDIST(0.5,2.5,2)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `TDIST` | `TDIST(1,2,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `TDIST` | `TDIST(1,2,2)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `TDIST` | `TDIST(1,2.5,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `TDIST` | `TDIST(1,2.5,2)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.DIST` | `_xlfn.T.DIST(0.5,3,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.DIST` | `_xlfn.T.DIST(0.5,2,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.DIST` | `_xlfn.T.DIST(0.5,10,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.DIST` | `_xlfn.T.DIST(0.5,2.5,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.DIST` | `_xlfn.T.DIST(1,10,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.DIST` | `_xlfn.T.DIST(2,30,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.DIST` | `_xlfn.T.DIST(-1,2,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.DIST` | `_xlfn.T.DIST(-1,10,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.DIST` | `_xlfn.T.DIST(-1,2.5,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.DIST` | `_xlfn.T.DIST(-2,10,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.DIST` | `_xlfn.T.DIST(3.5,1,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.DIST` | `_xlfn.T.DIST(10,2,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.DIST` | `_xlfn.T.DIST(10,2.5,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.DIST` | `_xlfn.T.DIST(-10,2,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.DIST` | `_xlfn.T.DIST(-10,2.5,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.DIST` | `_xlfn.T.DIST(2,1,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.DIST` | `_xlfn.T.DIST(2,3,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.DIST` | `_xlfn.T.DIST(-2,1,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.DIST` | `_xlfn.T.DIST(-2,1,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.DIST` | `_xlfn.T.DIST(-2,3,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.DIST` | `_xlfn.T.DIST(3.5,1,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.DIST` | `_xlfn.T.DIST(3.5,3,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.DIST` | `_xlfn.T.DIST(10,1,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(2,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(0.5,2)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(0.5,10)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(0.5,2.5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(1,2)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(1,2.5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(2,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(0.5,2)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(0.5,10)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(0.5,2.5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(1,2)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(1,2.5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `TINV` | `TINV(0.001,30)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `TINV` | `TINV(0.025,10)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `TINV` | `TINV(0.025,30)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `TINV` | `TINV(0.1,30)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `TINV` | `TINV(0.9,2)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `TINV` | `TINV(0.9,10)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `TINV` | `TINV(0.9,30)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `TINV` | `TINV(0.9,2.5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `TINV` | `TINV(0.975,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `TINV` | `TINV(0.975,3)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `TINV` | `TINV(0.975,10)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `TINV` | `TINV(0.975,30)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `TINV` | `TINV(0.999,2)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `TINV` | `TINV(0.999,3)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `TINV` | `TINV(0.999,10)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `TINV` | `TINV(0.999,30)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `TINV` | `TINV(0.999,2.5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.INV` | `_xlfn.T.INV(0.1,3)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.INV.2T` | `_xlfn.T.INV.2T(0.001,30)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.INV.2T` | `_xlfn.T.INV.2T(0.025,10)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.INV.2T` | `_xlfn.T.INV.2T(0.025,30)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.INV.2T` | `_xlfn.T.INV.2T(0.1,30)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.INV.2T` | `_xlfn.T.INV.2T(0.9,2)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.INV.2T` | `_xlfn.T.INV.2T(0.9,10)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.INV.2T` | `_xlfn.T.INV.2T(0.9,30)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.INV.2T` | `_xlfn.T.INV.2T(0.9,2.5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.INV.2T` | `_xlfn.T.INV.2T(0.975,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.INV.2T` | `_xlfn.T.INV.2T(0.975,3)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.INV.2T` | `_xlfn.T.INV.2T(0.975,10)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.INV.2T` | `_xlfn.T.INV.2T(0.975,30)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.INV.2T` | `_xlfn.T.INV.2T(0.999,2)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.INV.2T` | `_xlfn.T.INV.2T(0.999,3)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.INV.2T` | `_xlfn.T.INV.2T(0.999,10)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.INV.2T` | `_xlfn.T.INV.2T(0.999,30)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.INV.2T` | `_xlfn.T.INV.2T(0.999,2.5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETA.DIST` | `_xlfn.BETA.DIST(0,0.5,0.5,TRUE,-1,2)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETA.DIST` | `_xlfn.BETA.DIST(0,1,1,TRUE,-1,2)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETA.DIST` | `_xlfn.BETA.DIST(0.1,1,1,TRUE,-1,2)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETA.DIST` | `_xlfn.BETA.DIST(0.1,2,3,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETA.DIST` | `_xlfn.BETA.DIST(0.1,2,3,TRUE,0,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETA.DIST` | `_xlfn.BETA.DIST(0.1,2,3,TRUE,-1,2)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETA.DIST` | `_xlfn.BETA.DIST(0.3,1,1,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETA.DIST` | `_xlfn.BETA.DIST(0.3,1,1,TRUE,0,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETA.DIST` | `_xlfn.BETA.DIST(0.3,1,1,TRUE,-1,2)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETA.DIST` | `_xlfn.BETA.DIST(0.3,2,3,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETA.DIST` | `_xlfn.BETA.DIST(0.3,2,3,TRUE,0,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETA.DIST` | `_xlfn.BETA.DIST(0.3,2,3,TRUE,-1,2)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETA.DIST` | `_xlfn.BETA.DIST(0.7,10,10,TRUE,-1,2)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETA.DIST` | `_xlfn.BETA.DIST(1,5,1,TRUE,-1,2)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETA.DIST` | `_xlfn.BETA.DIST(1,10,10,TRUE,-1,2)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETA.DIST` | `_xlfn.BETA.DIST(-0.1,1,1,TRUE,-1,2)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETA.DIST` | `_xlfn.BETA.DIST(-0.1,2,3,TRUE,-1,2)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETA.DIST` | `_xlfn.BETA.DIST(0.1,0.5,0.5,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETADIST` | `BETADIST(0.1,2,3)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETADIST` | `BETADIST(0.1,2,3,0,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETADIST` | `BETADIST(0.3,1,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETADIST` | `BETADIST(0.3,1,1,0,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETADIST` | `BETADIST(0.3,2,3)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BETADIST` | `BETADIST(0.3,2,3,0,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHIDIST` | `CHIDIST(30,10)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQ.DIST.RT` | `_xlfn.CHISQ.DIST.RT(30,10)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `F.DIST` | `_xlfn.F.DIST(0.5,1,1,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `F.DIST` | `_xlfn.F.DIST(1,2,3,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `F.DIST` | `_xlfn.F.DIST(1,2.5,3.5,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `F.DIST` | `_xlfn.F.DIST(2,2,3,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `F.DIST` | `_xlfn.F.DIST(2,2,3,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `F.DIST` | `_xlfn.F.DIST(2,2.5,3.5,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `F.DIST` | `_xlfn.F.DIST(2,2.5,3.5,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `F.DIST` | `_xlfn.F.DIST(0.5,1,1,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `F.DIST` | `_xlfn.F.DIST(2,1,1,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `F.INV` | `_xlfn.F.INV(0.9,10,5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.001,0.5,0.5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.001,5,0.5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.001,5,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.001,10.5,0.5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.001,10.5,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.5,1,0.5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.5,1,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.5,10.5,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.9,5,0.5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMAINV` | `GAMMAINV(0.001,0.5,0.5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMAINV` | `GAMMAINV(0.001,5,0.5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMAINV` | `GAMMAINV(0.001,5,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMAINV` | `GAMMAINV(0.001,10.5,0.5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMAINV` | `GAMMAINV(0.001,10.5,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMAINV` | `GAMMAINV(0.5,1,0.5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMAINV` | `GAMMAINV(0.5,1,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMAINV` | `GAMMAINV(0.5,10.5,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMAINV` | `GAMMAINV(0.9,5,0.5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GROWTH` | `INDEX(GROWTH({2,4,6},{1,2,3}),1,3)` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `matrix_functions_calculate` |
+| `GROWTH` | `INDEX(GROWTH({2,4,6}),1,3)` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `matrix_functions_calculate` |
+| `GROWTH` | `INDEX(GROWTH({3;5;8;9},{1,2;3,4;5,6;7,9}),2,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `matrix_functions_calculate` |
+| `GROWTH` | `INDEX(GROWTH({3;5;8;9},{1,2;3,4;5,6;7,9},{1,2;3,4}),2,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `matrix_functions_calculate` |
+| `GROWTH` | `INDEX(GROWTH({2,4,6},{TRUE,2,3}),1,3)` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `matrix_functions_calculate` |
+| `IPMT` | `IPMT(0.05,2.5,5,1000,0,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `financial_functions_calculate` |
+| `IPMT` | `IPMT(0.05,2.5,5,-1000,0,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `financial_functions_calculate` |
+| `LOGEST` | `INDEX(LOGEST({1,2,3},{1,1,1},FALSE,TRUE),1,1)` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `matrix_functions_calculate` |
+| `LOGEST` | `INDEX(LOGEST({1,3,2,5,4},{1,2,3,4,5},TRUE,TRUE),2,2)` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `matrix_functions_calculate` |
+| `LOGEST` | `INDEX(LOGEST({1,3,2,5,4},{1,2,3,4,5},TRUE,TRUE),3,2)` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `matrix_functions_calculate` |
+| `LOGEST` | `SUM(LOGEST({3,5,8,9},{1,2,3,4}))` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `matrix_functions_calculate` |
+| `LOGEST` | `INDEX(LOGEST({3,5,8,9},{1,2,3,4}),1,1)` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `matrix_functions_calculate` |
+| `LOGEST` | `INDEX(LOGEST({3,5,8,9},{1,2,3,4}),1,2)` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `matrix_functions_calculate` |
+| `LOGEST` | `INDEX(LOGEST(A1:A3,B1:B3,TRUE,TRUE),1,1)` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `matrix_functions_calculate` |
+| `LOGEST` | `INDEX(LOGEST({3;5;8;9},{1,2;3,4;5,6;7,9},TRUE,TRUE),1,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `matrix_functions_calculate` |
+| `LOGEST` | `INDEX(LOGEST({3;5;8;9},{1,2;3,4;5,6;7,9},FALSE,TRUE),3,2)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `matrix_functions_calculate` |
+| `LOGEST` | `INDEX(LOGEST({3;5;8;9},{1,2;3,4;5,6;7,9},FALSE,TRUE),4,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `matrix_functions_calculate` |
+| `LOGEST` | `INDEX(LOGEST({3;5;8;9},{1,2;3,4;5,6;7,9},FALSE,TRUE),5,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `matrix_functions_calculate` |
+| `LOGEST` | `INDEX(LOGEST({2,4,6,8,10},{1,2,3,4,5},TRUE,TRUE),1,1)` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `matrix_functions_calculate` |
+| `LOGEST` | `INDEX(LOGEST({1,3,2,5,4},{1,2,3,4,5},TRUE,TRUE),2,1)` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `matrix_functions_calculate` |
+| `LOGEST` | `INDEX(LOGEST({1,3,2,5,4},{1,2,3,4,5},TRUE,TRUE),3,1)` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `matrix_functions_calculate` |
+| `LOGEST` | `INDEX(LOGEST({1,2,3},{1,2,3},TRUE,TRUE),1,1)` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `matrix_functions_calculate` |
+| `LOGEST` | `INDEX(LOGEST({1,2,3},{1,2,3},TRUE,TRUE),1,2)` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `matrix_functions_calculate` |
+| `LOGEST` | `INDEX(LOGEST({1,2,3},{1,1,1},FALSE,TRUE),2,1)` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `matrix_functions_calculate` |
+| `LOGEST` | `INDEX(LOGEST({1,2,3},{1,1,1},FALSE,TRUE),3,2)` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `matrix_functions_calculate` |
+| `LOGNORM.DIST` | `_xlfn.LOGNORM.DIST(0.5,0,0.5,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `NEGBINOM.DIST` | `_xlfn.NEGBINOM.DIST(0,1,0.1,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `NEGBINOM.DIST` | `_xlfn.NEGBINOM.DIST(0,3,0.5,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `NEGBINOM.DIST` | `_xlfn.NEGBINOM.DIST(1,1,0.1,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `NEGBINOM.DIST` | `_xlfn.NEGBINOM.DIST(1,1,0.1,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `NEGBINOM.DIST` | `_xlfn.NEGBINOM.DIST(1,3,0.5,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `NEGBINOM.DIST` | `_xlfn.NEGBINOM.DIST(3,1,0.1,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `NEGBINOM.DIST` | `_xlfn.NEGBINOM.DIST(3,3,0.5,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `NEGBINOM.DIST` | `_xlfn.NEGBINOM.DIST(10,1,0.5,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `NEGBINOM.DIST` | `_xlfn.NEGBINOM.DIST(10,1,0.1,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `NEGBINOM.DIST` | `_xlfn.NEGBINOM.DIST(2.5,1,0.5,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `NEGBINOM.DIST` | `_xlfn.NEGBINOM.DIST(2.5,3,0.5,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `NORM.DIST` | `_xlfn.NORM.DIST(-0.1,1,2,FALSE)` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `distributions_functions_calculate` |
+| `NORM.DIST` | `_xlfn.NORM.DIST(-10,1,2,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `NORM.DIST` | `_xlfn.NORM.DIST(0.5,1,2,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `NORM.DIST` | `_xlfn.NORM.DIST(0.5,1,2,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `NORM.DIST` | `_xlfn.NORM.DIST(1,0,1,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `NORM.DIST` | `_xlfn.NORM.DIST(1.5,1,2,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `NORM.DIST` | `_xlfn.NORM.DIST(3,1,2,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `NORM.DIST` | `_xlfn.NORM.DIST(10,1,2,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `NORM.DIST` | `_xlfn.NORM.DIST(20,1,2,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `NORM.DIST` | `_xlfn.NORM.DIST(-1,0,1,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `NORM.DIST` | `_xlfn.NORM.DIST(-1,1,2,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `NORM.DIST` | `_xlfn.NORM.DIST(-8,1,2,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `NORM.DIST` | `_xlfn.NORM.DIST(40,1,2,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `NORM.DIST` | `_xlfn.NORM.DIST(0.7,1,2,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `NORM.DIST` | `_xlfn.NORM.DIST(TRUE,0,1,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `POISSON` | `POISSON(10,1,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `POISSON` | `POISSON(0,10,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `POISSON` | `POISSON(1,10,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `POISSON` | `POISSON(3,1,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `POISSON` | `POISSON(10,3,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `POISSON` | `POISSON(50,3,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `POISSON` | `POISSON(50,10,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `POISSON.DIST` | `_xlfn.POISSON.DIST(0,10,FALSE)` | 1 | `libm`: recalculated with glibc the engine gives the oracle's bits | `distributions_functions_calculate` |
+| `POISSON.DIST` | `_xlfn.POISSON.DIST(0,10,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `POISSON.DIST` | `_xlfn.POISSON.DIST(2.5,1,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `POISSON.DIST` | `_xlfn.POISSON.DIST(1,3,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `POISSON.DIST` | `_xlfn.POISSON.DIST(1,10,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `POISSON.DIST` | `_xlfn.POISSON.DIST(1,10,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `POISSON.DIST` | `_xlfn.POISSON.DIST(3,1,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `POISSON.DIST` | `_xlfn.POISSON.DIST(3,1,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `POISSON.DIST` | `_xlfn.POISSON.DIST(3,10,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `POISSON.DIST` | `_xlfn.POISSON.DIST(3,100,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `POISSON.DIST` | `_xlfn.POISSON.DIST(10,1,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `POISSON.DIST` | `_xlfn.POISSON.DIST(10,3,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `POISSON.DIST` | `_xlfn.POISSON.DIST(50,3,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `POISSON.DIST` | `_xlfn.POISSON.DIST(50,10,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.TEST` | `_xlfn.T.TEST({1,2,3,4},{4,5,6},1,3)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `statistical_functions_calculate` |
+| `TTEST` | `TTEST({1,2,3,4},{4,5,6},1,3)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `statistical_functions_calculate` |
+| `TREND` | `INDEX(TREND({3;5;8;9},{1,2;3,4;5,6;7,9}),1,1)` | 1 | order of operations: the function does not call the library of mathematics and the difference is one unit; the oracle's decomposition is not found (measured on matrices of pseudo-random numbers by `minverse_distance_by_order` and `regression_distance_by_order`), so no tolerance of the function is approved | `matrix_functions_calculate` |
+| `TREND` | `INDEX(TREND({3;5;8;9},{1,2;3,4;5,6;7,9}),2,1)` | 1 | order of operations: the function does not call the library of mathematics and the difference is one unit; the oracle's decomposition is not found (measured on matrices of pseudo-random numbers by `minverse_distance_by_order` and `regression_distance_by_order`), so no tolerance of the function is approved | `matrix_functions_calculate` |
+| `TREND` | `INDEX(TREND({3;5;8;9},{1,2;3,4;5,6;7,9},{1,2;3,4}),1,1)` | 1 | order of operations: the function does not call the library of mathematics and the difference is one unit; the oracle's decomposition is not found (measured on matrices of pseudo-random numbers by `minverse_distance_by_order` and `regression_distance_by_order`), so no tolerance of the function is approved | `matrix_functions_calculate` |
+| `TREND` | `INDEX(TREND({3;5;8;9},{1,2;3,4;5,6;7,9},{1,2;3,4}),2,1)` | 1 | order of operations: the function does not call the library of mathematics and the difference is one unit; the oracle's decomposition is not found (measured on matrices of pseudo-random numbers by `minverse_distance_by_order` and `regression_distance_by_order`), so no tolerance of the function is approved | `matrix_functions_calculate` |
+| `TREND` | `INDEX(TREND({3;5;8;9},{1,2;3,4;5,6;7,9},{1,2}),1,1)` | 1 | order of operations: the function does not call the library of mathematics and the difference is one unit; the oracle's decomposition is not found (measured on matrices of pseudo-random numbers by `minverse_distance_by_order` and `regression_distance_by_order`), so no tolerance of the function is approved | `matrix_functions_calculate` |
+| `LINEST` | `INDEX(LINEST({3;5;8;9},{1,2;3,4;5,6;7,9},FALSE,TRUE),3,2)` | 1 | order of operations: the function does not call the library of mathematics and the difference is one unit; the oracle's decomposition is not found (measured on matrices of pseudo-random numbers by `minverse_distance_by_order` and `regression_distance_by_order`), so no tolerance of the function is approved | `matrix_functions_calculate` |
+| `LINEST` | `INDEX(LINEST({3;5;8;9},{1,2;3,4;5,6;7,9},FALSE,TRUE),4,1)` | 1 | order of operations: the function does not call the library of mathematics and the difference is one unit; the oracle's decomposition is not found (measured on matrices of pseudo-random numbers by `minverse_distance_by_order` and `regression_distance_by_order`), so no tolerance of the function is approved | `matrix_functions_calculate` |
+| `LINEST` | `INDEX(LINEST({1,2,3},{1,1,1},FALSE,TRUE),2,1)` | 1 | order of operations: the function does not call the library of mathematics and the difference is one unit; the oracle's decomposition is not found (measured on matrices of pseudo-random numbers by `minverse_distance_by_order` and `regression_distance_by_order`), so no tolerance of the function is approved | `matrix_functions_calculate` |
+| `PPMT` | `PPMT(0.05,1,10,1000,0,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `financial_functions_calculate` |
+| `PPMT` | `PPMT(0.05,1,10,-1000,0,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `financial_functions_calculate` |
+| `PPMT` | `PPMT(0.05,5,10,1000,0,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `financial_functions_calculate` |
+| `PPMT` | `PPMT(0.05,5,10,-1000,0,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `financial_functions_calculate` |
+| `PPMT` | `PPMT(-0.01,1,5,1000,0,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `financial_functions_calculate` |
+| `PPMT` | `PPMT(-0.01,1,5,-1000,0,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `financial_functions_calculate` |
+| `PPMT` | `PPMT(-0.01,5,5,1000,0,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `financial_functions_calculate` |
+| `PPMT` | `PPMT(-0.01,5,5,-1000,0,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `financial_functions_calculate` |
+| `PPMT` | `PPMT(-0.01,2.5,5,1000,0,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `financial_functions_calculate` |
+| `PPMT` | `PPMT(-0.01,2.5,5,-1000,0,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `financial_functions_calculate` |
+| `RATE` | `RATE(10,100,1000,0,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `financial_functions_calculate` |
+| `GAMMA` | `_xlfn.GAMMA(-0.5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `F.INV.RT` | `_xlfn.F.INV.RT(0.1,2,3)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `FINV` | `FINV(0.1,2,3)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `NEGBINOMDIST` | `NEGBINOMDIST(1,1,0.1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `NEGBINOMDIST` | `NEGBINOMDIST(3,1,0.1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `NEGBINOMDIST` | `NEGBINOMDIST(3,3,0.5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `NEGBINOMDIST` | `NEGBINOMDIST(10,1,0.5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `NEGBINOMDIST` | `NEGBINOMDIST(10,1,0.1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `NEGBINOMDIST` | `NEGBINOMDIST(2.5,1,0.5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `NEGBINOMDIST` | `NEGBINOMDIST(2.5,3,0.5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `NORM.S.DIST` | `_xlfn.NORM.S.DIST(1,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `NORMSDIST` | `NORMSDIST(1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `NORMDIST` | `NORMDIST(-0.5,-1,0.5,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `NORM.S.DIST` | `_xlfn.NORM.S.DIST(-1,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `NORMSDIST` | `NORMSDIST(-1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `NORM.S.DIST` | `_xlfn.NORM.S.DIST(0.7,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `NORM.S.DIST` | `_xlfn.NORM.S.DIST(TRUE,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `NORMSDIST` | `NORMSDIST(TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `LOGNORM.DIST` | `_xlfn.LOGNORM.DIST(0.5,0,1,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `LOGNORM.DIST` | `_xlfn.LOGNORM.DIST(0.5,-1,1,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `LOGNORM.DIST` | `_xlfn.LOGNORM.DIST(1,1,1,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `LOGNORMDIST` | `LOGNORMDIST(1,1,1,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `LOGNORMDIST` | `LOGNORMDIST(1,1,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `LOGNORM.DIST` | `_xlfn.LOGNORM.DIST(1,-1,1,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `LOGNORMDIST` | `LOGNORMDIST(1,-1,1,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `LOGNORMDIST` | `LOGNORMDIST(1,-1,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `LOGNORM.DIST` | `_xlfn.LOGNORM.DIST(3,0,1,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `LOGNORM.DIST` | `_xlfn.LOGNORM.DIST(3,0,1,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `LOGNORMDIST` | `LOGNORMDIST(3,0,1,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `LOGNORMDIST` | `LOGNORMDIST(3,0,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `LOGNORM.DIST` | `_xlfn.LOGNORM.DIST(3,1,1,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `LOGNORMDIST` | `LOGNORMDIST(3,1,1,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `LOGNORMDIST` | `LOGNORMDIST(3,1,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `LOGNORM.DIST` | `_xlfn.LOGNORM.DIST(3,1,0.5,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `LOGNORMDIST` | `LOGNORMDIST(3,1,0.5,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `LOGNORMDIST` | `LOGNORMDIST(3,1,0.5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `LOGNORM.DIST` | `_xlfn.LOGNORM.DIST(10,0,1,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BINOMDIST` | `BINOMDIST(1,10,0.5,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `BINOMDIST` | `BINOMDIST(2.5,5.5,0.1,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.001,0.5,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMAINV` | `GAMMAINV(0.001,0.5,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.1,0.5,0.5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMAINV` | `GAMMAINV(0.1,0.5,0.5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.1,0.5,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMAINV` | `GAMMAINV(0.1,0.5,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.1,2,0.5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMAINV` | `GAMMAINV(0.1,2,0.5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.1,2,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMAINV` | `GAMMAINV(0.1,2,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.5,2,0.5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMAINV` | `GAMMAINV(0.5,2,0.5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.5,2,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMAINV` | `GAMMAINV(0.5,2,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.9,5,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `GAMMAINV` | `GAMMAINV(0.9,5,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQ.DIST` | `_xlfn.CHISQ.DIST(0.5,3,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQ.DIST` | `_xlfn.CHISQ.DIST(3.5,1,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQ.DIST` | `_xlfn.CHISQ.DIST(5,1,TRUE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQ.DIST` | `_xlfn.CHISQ.DIST(10,3,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQ.DIST` | `_xlfn.CHISQ.DIST(30,3,FALSE)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQ.INV` | `_xlfn.CHISQ.INV(0.001,3)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQINV` | `CHISQINV(0.001,3)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQ.INV` | `_xlfn.CHISQ.INV(0.1,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQINV` | `CHISQINV(0.1,1)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQ.INV.RT` | `_xlfn.CHISQ.INV.RT(0.1,3)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHIINV` | `CHIINV(0.1,3)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQ.INV.RT` | `_xlfn.CHISQ.INV.RT(0.1,2.5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHIINV` | `CHIINV(0.1,2.5)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQ.INV` | `_xlfn.CHISQ.INV(0.5,3)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQINV` | `CHISQINV(0.5,3)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQ.INV.RT` | `_xlfn.CHISQ.INV.RT(0.5,3)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHIINV` | `CHIINV(0.5,3)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQ.INV` | `_xlfn.CHISQ.INV(0.9,3)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQINV` | `CHISQINV(0.9,3)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHISQ.INV.RT` | `_xlfn.CHISQ.INV.RT(0.9,10)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `CHIINV` | `CHIINV(0.9,10)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `TDIST` | `TDIST(2,1,2)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.INV` | `_xlfn.T.INV(0.9,3)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `distributions_functions_calculate` |
+| `T.TEST` | `_xlfn.T.TEST({1,2,3,4},{4,5,6},2,3)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `statistical_functions_calculate` |
+| `TTEST` | `TTEST({1,2,3,4},{4,5,6},2,3)` | 1 | `libm`: the function calls the library of mathematics and the difference is one unit | `statistical_functions_calculate` |
+
+## Matrix functions: measured caps
+
+What the oracle gives on matrices of pseudo-random numbers (12 of each order, numbers
+between -9 and 9 with up to six decimals, `oracle_matrices` in `sheetrs-calc`) measures that distance, in units of the
+last place of the worst cell:
+
+| Function | Order of the matrix | Cells | Exact | Worst |
+| --- | --- | --- | --- | --- |
+| `LINEST` with statistics (two or more variables, one degree of freedom) | 4 | 180 | 88 | 101 |
+| `LINEST` with statistics | 5 | 240 | 126 | 19 |
+| `LINEST` with statistics | 6 | 300 | 151 | 90 |
+| `TREND` of several variables | 4 | 48 | 10 | 165 |
+| `TREND` of several variables | 5 | 60 | 14 | 52 |
+| `TREND` of several variables | 6 | 72 | 9 | 87 |
+
+`MINVERSE` and `MDETERM` are the oracle's to the bit on these matrices (orders 2 to 6, `minverse_distance_by_order`, and
+orders 2 to 8 on 720 matrices of `proptest` offline): the elimination of the decomposition updates an entry as the
+pivot times it, minus the entry under the pivot times the one over it, over the pivot, and both substitutions add the
+entry of the right side and the products, in that order, with a compensated sum.
+
+The distances of `LINEST` and `TREND` are over the ceiling of 25 units of an exception, so they are open defects of the
+two functions as a whole, with the measured cap above. The oracle's QR decomposition is not reproduced: the
+Householder reflections of the engine with plain sums and with compensated sums (the latter gives 51, 30 and 192 units
+for `LINEST` and 165, 58 and 58 for `TREND`, no better as a whole) are not the oracle's bits.
 
 ## Approved exceptions
 
-Recorded exceptions of up to 25 units of the last place, each a cap on one input equal to its measured difference.
-The maintainer approved the families whose results are calculated with `libm` and then add, divide or exponentiate
-them (the distributions, the financial functions, and the matrices and regressions `LOGEST` and `GROWTH`); for those
-rows the cause is not isolated, which the Cause column says. The probe of the oracle gives values, not the algorithm of
-glibc, so a `libm` difference cannot be removed without another implementation of its functions that has the oracle's
-bits.
+Recorded exceptions from 2 units to under 25 of the last place, each a cap on one input equal to its measured
+difference, in two classes: those where glibc leaves one unit or none, and those of the distributions, the family that
+the maintainer approves as derived from `libm` (see the policy above). The probe of the oracle gives values, not the
+algorithm of glibc, so a `libm` difference cannot be removed without another implementation of its functions that has
+the oracle's bits.
 
 Observed in these functions: the same calculation recomputed with the C library of the oracle's container (Python
 `math`, which calls glibc) gives the oracle's bits, or comes within one unit of them.
@@ -155,11 +652,24 @@ Observed in these functions: the same calculation recomputed with the C library 
   `POWER(0.7544721779171175,4)`, `POWER(1.048731485743604,3)` and `POWER(1.048731485743604,5)`, arguments of the
   iteration of `IRR({-100,0,0,0,121},-0.5)`, and the iteration recomputed with glibc gives the oracle's bits for the
   `IRR` inputs of `financial_observations.tsv`.
-- **`IPMT`, `CUMIPMT`.** Recomputed with glibc they come within one unit of the oracle
-  (`IPMT(0.05,5,5,1000,0,1)`: oracle `-10.475047534161831`, glibc `-10.475047534161833`, engine `-10.475047534161822`;
-  `CUMIPMT(0.09,30,125000,13,24,0)`: oracle `-94054.82032510931`, glibc `-94054.82032510932`, engine
-  `-94054.82032510935`). One unit of each is left that `libm` does not explain, and the order of the operations of the
-  oracle is not found.
+- **`PMT`, `IPMT`, `PPMT`, `CUMIPMT`, `CUMPRINC`, `RATE`.** `PMT` is `-(fv + pv*exp(n*ln1p(r)))*r/((1 + r*t)*expm1(n*ln1p(r)))`:
+  recomputed with glibc it gives the oracle's bits in the 39 of 39 random inputs with the payments at the end
+  (`t` = 0), and in 18 of 41 with them at the start; no arrangement of the terms that was tried reproduces the rest. The
+  balance of `IPMT`, `PPMT`, `CUMIPMT` and `CUMPRINC` is the future value with `pow`, and with `t` = 0 those functions
+  differ from the oracle in 1 of 40 inputs. `PV` is `-(fv*(1+r)^-n + pmt*(1 - (1+r)^(-n+t))/r + pmt*t)`: recomputed with
+  glibc it gives the oracle's bits in 260 of 260 inputs, and what differs in the engine is `libm::pow`. `RATE` is Newton's
+  method with the series and its derivative written apart; the payments at the start are moved into the present and the
+  future value (`fv - pmt*t`, `pv + pmt*t`) and the balance is that of payments at the end; `(1+x)^n` is
+  `(1+x)^(n-1)*(1+x)` for a whole number of periods and a `pow` of its own for a fraction; the series is the limit
+  (`n`, `n(n-1)/2`) only at `x == 0`, so a guess of `1E-20` gives `3E-20` as the oracle does; the answer is the first
+  iterate whose step is under `1e-7` or the one at which the balance is under `1e-14`; a number of periods that is not
+  over 0 is `Err:502`. Recalculated with glibc this gives the oracle's bits in the 25 inputs of the table with a
+  number of periods over 0 but `RATE(10,-100,0,100)`, whose answer is the root at -1 where the iterate has 5 units of
+  noise; with `libm::pow` the cases that remain are `RATE(12,-50,500,0,1)` (9 units), `RATE(12,-50,500,100)` and
+  `RATE(10.5,-100,1000)` (490 units), the three with the cause isolated as `pow`. `XIRR` is Newton's method with the
+  analytic derivative (`-(d/365) * flow / (1+x)^(d/365 + 1)`), stopping when the step or the value is at most `1e-10`
+  after at most 50 iterations, with no condition on the order of the dates; with glibc it gives the oracle's bits in all
+  the cases of the table, and with `libm::pow` it is 4 units off in one.
 
 **`IRR`.** The oracle iterates Newton's method on the net present value (each term `flow / (1 + rate)^i`, its derivative
 `-i * flow / (1 + rate)^(i + 1)`), adds the terms with its compensated sum (`Sum`), and answers the iterate at which the
@@ -170,91 +680,388 @@ iterations (`IRR({-100,110},g)` with `g = -1 + 5.1e-5` takes 20 and answers, wit
 
 | Function | Case | Cap (units of the last place) | Cause | Test |
 | --- | --- | --- | --- | --- |
-| `IRR` | `IRR({-100,0,0,0,121},-0.5)` | 21 | `libm` `pow` amplified, shown by recalculation with glibc | `financial_functions_calculate` |
-| `LOGNORM.DIST` | `_xlfn.LOGNORM.DIST(3,-1,0.5,FALSE)` | 21 | approved family, cause not isolated | `distributions_functions_calculate` |
-| `CUMPRINC` | `CUMPRINC(0.09,30,125000,1,1,0)` | 16 | approved family, cause not isolated | `financial_functions_calculate` |
-| `CUMPRINC` | `CUMPRINC(0.09,30,125000,1,5,0)` | 16 | approved family, cause not isolated | `financial_functions_calculate` |
-| `F.INV` | `_xlfn.F.INV(0.9,5,10)` | 12 | approved family, cause not isolated | `distributions_functions_calculate` |
-| `LOGEST` | `INDEX(LOGEST({1,2,3},{1,2,3},TRUE,TRUE),5,2)` | 12 | approved family, cause not isolated | `matrix_functions_calculate` |
-| `LOGEST` | `INDEX(LOGEST(A1:A3,B1:B3,TRUE,TRUE),5,2)` | 12 | approved family, cause not isolated | `matrix_functions_calculate` |
-| `LOGEST` | `INDEX(LOGEST({1,2,3},{1,2,3},TRUE,TRUE),4,1)` | 11 | approved family, cause not isolated | `matrix_functions_calculate` |
-| `LOGEST` | `INDEX(LOGEST(A1:A3,B1:B3,TRUE,TRUE),4,1)` | 11 | approved family, cause not isolated | `matrix_functions_calculate` |
-| `LOGEST` | `SUM(LOGEST(A1:A3,B1:B3,TRUE,TRUE))` | 11 | approved family, cause not isolated | `matrix_functions_calculate` |
-| `FV` | `FV(0.05,-3,-1000,-1000,1)` | 10 | approved family, cause not isolated | `financial_functions_calculate` |
-| `FV` | `FV(0.05,-3,1000,1000,1)` | 10 | approved family, cause not isolated | `financial_functions_calculate` |
-| `CUMPRINC` | `CUMPRINC(0.09,30,125000,13,24,0)` | 9 | approved family, cause not isolated | `financial_functions_calculate` |
-| `IRR` | `IRR({-100,0,0,0,121})` | 8 | `libm` `pow` amplified, shown by recalculation with glibc | `financial_functions_calculate` |
-| `LOGEST` | `INDEX(LOGEST(A1:A3,B1:B3,TRUE,TRUE),1,2)` | 8 | approved family, cause not isolated | `matrix_functions_calculate` |
-| `LOGNORM.DIST` | `_xlfn.LOGNORM.DIST(3,-1,1,FALSE)` | 8 | approved family, cause not isolated | `distributions_functions_calculate` |
-| `T.TEST` | `_xlfn.T.TEST({1,"a",3},{4,5,6},1,3)` | 8 | `libm` amplified, shown by recalculation with glibc | `statistical_functions_calculate` |
-| `T.TEST` | `_xlfn.T.TEST({1,"a",3},{4,5,6},2,3)` | 8 | `libm` amplified, shown by recalculation with glibc | `statistical_functions_calculate` |
-| `TTEST` | `TTEST({1,"a",3},{4,5,6},1,3)` | 8 | `libm` amplified, shown by recalculation with glibc | `statistical_functions_calculate` |
-| `TTEST` | `TTEST({1,"a",3},{4,5,6},2,3)` | 8 | `libm` amplified, shown by recalculation with glibc | `statistical_functions_calculate` |
-| `LOGEST` | `INDEX(LOGEST({1,2,3},{1,2,3},TRUE,TRUE),3,2)` | 7 | approved family, cause not isolated | `matrix_functions_calculate` |
-| `LOGEST` | `INDEX(LOGEST(A1:A3,B1:B3,TRUE,TRUE),2,2)` | 7 | approved family, cause not isolated | `matrix_functions_calculate` |
-| `LOGEST` | `INDEX(LOGEST(A1:A3,B1:B3,TRUE,TRUE),3,2)` | 7 | approved family, cause not isolated | `matrix_functions_calculate` |
-| `F.DIST.RT` | `_xlfn.F.DIST.RT(0.5,10,5)` | 6 | approved family, cause not isolated | `distributions_functions_calculate` |
-| `FDIST` | `FDIST(0.5,10,5)` | 6 | approved family, cause not isolated | `distributions_functions_calculate` |
-| `IRR` | `IRR({-100,30,40,50,60},-0.5)` | 6 | `libm` `pow` amplified, shown by recalculation with glibc | `financial_functions_calculate` |
-| `LOGNORM.DIST` | `_xlfn.LOGNORM.DIST(3,0,0.5,FALSE)` | 6 | approved family, cause not isolated | `distributions_functions_calculate` |
-| `PV` | `PV(0.05,-3,-1000)` | 6 | approved family, cause not isolated | `financial_functions_calculate` |
-| `PV` | `PV(0.05,-3,1000)` | 6 | approved family, cause not isolated | `financial_functions_calculate` |
-| `F.DIST` | `_xlfn.F.DIST(2,5,10,TRUE)` | 5 | approved family, cause not isolated | `distributions_functions_calculate` |
-| `FV` | `FV(0.05,-3,-1000)` | 5 | approved family, cause not isolated | `financial_functions_calculate` |
-| `FV` | `FV(0.05,-3,1000)` | 5 | approved family, cause not isolated | `financial_functions_calculate` |
-| `GROWTH` | `INDEX(GROWTH({3,5,8,9},{1,2,3,4},{5,6}),1,2)` | 5 | approved family, cause not isolated | `matrix_functions_calculate` |
-| `IPMT` | `IPMT(0.05,5,5,-1000,0,1)` | 5 | approved family; 1 ULP residual unexplained (order of operations of the oracle not found) | `financial_functions_calculate` |
-| `IPMT` | `IPMT(0.05,5,5,1000,0,1)` | 5 | approved family; 1 ULP residual unexplained (order of operations of the oracle not found) | `financial_functions_calculate` |
-| `LOGEST` | `INDEX(LOGEST({1,2,3},{1,2,3},TRUE,TRUE),2,1)` | 5 | approved family, cause not isolated | `matrix_functions_calculate` |
-| `LOGEST` | `INDEX(LOGEST({1,2,3},{1,2,3},TRUE,TRUE),2,2)` | 5 | approved family, cause not isolated | `matrix_functions_calculate` |
-| `LOGEST` | `INDEX(LOGEST(A1:A3,B1:B3,TRUE,TRUE),2,1)` | 5 | approved family, cause not isolated | `matrix_functions_calculate` |
-| `CUMIPMT` | `CUMIPMT(0.09,30,125000,13,24,0)` | 3 | approved family; 1 ULP residual unexplained (order of operations of the oracle not found) | `financial_functions_calculate` |
-| `FV` | `FV(0.05,10,-1000)` | 3 | approved family, cause not isolated | `financial_functions_calculate` |
-| `FV` | `FV(0.05,10,1000)` | 3 | approved family, cause not isolated | `financial_functions_calculate` |
-| `GROWTH` | `SUM(GROWTH(A1:A3,B1:B3))` | 3 | approved family, cause not isolated | `matrix_functions_calculate` |
-| `POISSON` | `POISSON(1,3,TRUE)` | 3 | approved family, cause not isolated | `distributions_functions_calculate` |
-| `POISSON.DIST` | `_xlfn.POISSON.DIST(1,3,TRUE)` | 3 | approved family, cause not isolated | `distributions_functions_calculate` |
-| `POISSON.DIST` | `_xlfn.POISSON.DIST(3,3,FALSE)` | 3 | approved family, cause not isolated | `distributions_functions_calculate` |
-| `BETA.DIST` | `_xlfn.BETA.DIST(0.5,0.5,0.5,FALSE)` | 2 | approved family, cause not isolated | `distributions_functions_calculate` |
-| `BETA.DIST` | `_xlfn.BETA.DIST(0.7,0.5,0.5,TRUE)` | 2 | approved family, cause not isolated | `distributions_functions_calculate` |
-| `BETA.DIST` | `_xlfn.BETA.DIST(0.7,0.5,0.5,TRUE,0,1)` | 2 | approved family, cause not isolated | `distributions_functions_calculate` |
-| `BETADIST` | `BETADIST(0.7,0.5,0.5)` | 2 | approved family, cause not isolated | `distributions_functions_calculate` |
-| `BETADIST` | `BETADIST(0.7,0.5,0.5,0,1)` | 2 | approved family, cause not isolated | `distributions_functions_calculate` |
-| `CHIDIST` | `CHIDIST(0.5,2)` | 2 | approved family, cause not isolated | `distributions_functions_calculate` |
-| `CHIDIST` | `CHIDIST(0.5,2.5)` | 2 | approved family, cause not isolated | `distributions_functions_calculate` |
-| `CHISQ.DIST.RT` | `_xlfn.CHISQ.DIST.RT(0.5,2)` | 2 | approved family, cause not isolated | `distributions_functions_calculate` |
-| `CHISQ.DIST.RT` | `_xlfn.CHISQ.DIST.RT(0.5,2.5)` | 2 | approved family, cause not isolated | `distributions_functions_calculate` |
-| `CSC` | `_xlfn.CSC(-2.5)` | 2 | `libm` amplified, shown by recalculation with glibc | `mathematical_functions_calculate` |
-| `EXPON.DIST` | `_xlfn.EXPON.DIST(1,10,FALSE)` | 2 | approved family, cause not isolated | `distributions_functions_calculate` |
-| `F.DIST` | `_xlfn.F.DIST(5,10,5,TRUE)` | 2 | approved family, cause not isolated | `distributions_functions_calculate` |
-| `FV` | `FV(0.05,10,-1000,-1000,1)` | 2 | approved family, cause not isolated | `financial_functions_calculate` |
-| `FV` | `FV(0.05,10,1000,1000,1)` | 2 | approved family, cause not isolated | `financial_functions_calculate` |
-| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.001,2,0.5)` | 2 | approved family, cause not isolated | `distributions_functions_calculate` |
-| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.001,2,1)` | 2 | approved family, cause not isolated | `distributions_functions_calculate` |
-| `GAMMAINV` | `GAMMAINV(0.001,2,0.5)` | 2 | approved family, cause not isolated | `distributions_functions_calculate` |
-| `GAMMAINV` | `GAMMAINV(0.001,2,1)` | 2 | approved family, cause not isolated | `distributions_functions_calculate` |
-| `GROWTH` | `INDEX(GROWTH(A1:A3,B1:B3),1,1)` | 2 | approved family, cause not isolated | `matrix_functions_calculate` |
-| `GROWTH` | `SUM(GROWTH({3,5,8,9},{1,2,3,4},{5,6}))` | 2 | approved family, cause not isolated | `matrix_functions_calculate` |
-| `IRR` | `IRR({-1000,300,400,500,100},-0.5)` | 2 | `libm` `pow` amplified, shown by recalculation with glibc | `financial_functions_calculate` |
-| `IRR` | `IRR({10,-100,120},-0.5)` | 2 | `libm` `pow` amplified, shown by recalculation with glibc | `financial_functions_calculate` |
-| `LOG` | `LOG("3")` | 2 | `libm` amplified, shown by recalculation with glibc | `mathematical_functions_calculate` |
-| `LOG` | `LOG("3",10)` | 2 | `libm` amplified, shown by recalculation with glibc | `mathematical_functions_calculate` |
-| `LOG` | `LOG(8,"3")` | 2 | `libm` amplified, shown by recalculation with glibc | `mathematical_functions_calculate` |
-| `LOGEST` | `INDEX(LOGEST({1,2,3},{1,1,1},FALSE,TRUE),4,1)` | 2 | approved family, cause not isolated | `matrix_functions_calculate` |
-| `LOGEST` | `INDEX(LOGEST({1,2,3},{1,1,1},FALSE,TRUE),5,2)` | 2 | approved family, cause not isolated | `matrix_functions_calculate` |
-| `LOGEST` | `INDEX(LOGEST({1,3},{1,2},TRUE,TRUE),1,1)` | 2 | approved family, cause not isolated | `matrix_functions_calculate` |
-| `LOGEST` | `INDEX(LOGEST({1,3},{1,2},TRUE,TRUE),5,1)` | 2 | approved family, cause not isolated | `matrix_functions_calculate` |
-| `LOGEST` | `INDEX(LOGEST({1,3,2,5,4},{1,2,3,4,5},TRUE,TRUE),4,1)` | 2 | approved family, cause not isolated | `matrix_functions_calculate` |
-| `LOGEST` | `INDEX(LOGEST({1,3,2,5,4},{1,2,3,4,5},TRUE,TRUE),5,2)` | 2 | approved family, cause not isolated | `matrix_functions_calculate` |
-| `LOGEST` | `INDEX(LOGEST({3;5;8;9},{1,2;3,4;5,6;7,9},TRUE,TRUE),1,2)` | 2 | approved family, cause not isolated | `matrix_functions_calculate` |
-| `LOGEST` | `INDEX(LOGEST(A1:A3,B1:B3,TRUE,TRUE),5,1)` | 2 | approved family, cause not isolated | `matrix_functions_calculate` |
-| `NEGBINOM.DIST` | `_xlfn.NEGBINOM.DIST(2.5,1,0.1,TRUE)` | 2 | approved family, cause not isolated | `distributions_functions_calculate` |
-| `NORM.DIST` | `_xlfn.NORM.DIST(-10,1,2,FALSE)` | 2 | approved family, cause not isolated | `distributions_functions_calculate` |
-| `POISSON` | `POISSON(3,3,TRUE)` | 2 | approved family, cause not isolated | `distributions_functions_calculate` |
-| `POISSON.DIST` | `_xlfn.POISSON.DIST(3,3,TRUE)` | 2 | approved family, cause not isolated | `distributions_functions_calculate` |
-| `PV` | `PV(0.05,10,-1000,-1000,1)` | 2 | approved family, cause not isolated | `financial_functions_calculate` |
-| `PV` | `PV(0.05,10,1000,1000,1)` | 2 | approved family, cause not isolated | `financial_functions_calculate` |
-| `LOGEST` | `INDEX(LOGEST({1,2,3},{1,2,3},TRUE,TRUE),5,1)` | 2 | approved family, cause not isolated | `matrix_functions_calculate` |
+| `BETAINV` | `BETAINV(0.001,0.5,0.5)` | 11 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 11 units | `distributions_functions_calculate` |
+| `BETAINV` | `BETAINV(0.1,0.5,0.5)` | 4 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 4 units | `distributions_functions_calculate` |
+| `BETAINV` | `BETAINV(0.999,2,3)` | 6 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 6 units | `distributions_functions_calculate` |
+| `BETA.INV` | `_xlfn.BETA.INV(0.001,0.5,0.5)` | 11 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 11 units | `distributions_functions_calculate` |
+| `BETA.INV` | `_xlfn.BETA.INV(0.1,0.5,0.5)` | 4 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 4 units | `distributions_functions_calculate` |
+| `BETA.INV` | `_xlfn.BETA.INV(0.5,10,10,-1,2)` | 4 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 4 units | `distributions_functions_calculate` |
+| `BETA.INV` | `_xlfn.BETA.INV(0.999,2,3)` | 6 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 6 units | `distributions_functions_calculate` |
+| `BETA.INV` | `_xlfn.BETA.INV(0.999,2,3,-1,2)` | 10 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 10 units | `distributions_functions_calculate` |
+| `BETA.INV` | `_xlfn.BETA.INV(0.999,0.5,0.5,-1,2)` | 2 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 2 units | `distributions_functions_calculate` |
+| `BETA.INV` | `_xlfn.BETA.INV(0.999,5,1,-1,2)` | 2 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 2 units | `distributions_functions_calculate` |
+| `BINOMDIST` | `BINOMDIST(1,10,0.1,TRUE)` | 2 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 2 units | `distributions_functions_calculate` |
+| `BINOMDIST` | `BINOMDIST(3,10,0.5,TRUE)` | 6 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 6 units | `distributions_functions_calculate` |
+| `BINOMDIST` | `BINOMDIST(3,10,0.1,TRUE)` | 3 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 3 units | `distributions_functions_calculate` |
+| `BINOMDIST` | `BINOMDIST(3,5.5,0.1,TRUE)` | 2 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 2 units | `distributions_functions_calculate` |
+| `BINOMDIST` | `BINOMDIST(5,10,0.1,TRUE)` | 4 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 4 units | `distributions_functions_calculate` |
+| `BINOM.DIST` | `_xlfn.BINOM.DIST(0,100,0.5,FALSE)` | 15 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 15 units | `distributions_functions_calculate` |
+| `BINOM.DIST` | `_xlfn.BINOM.DIST(0,100,0.1,FALSE)` | 6 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 6 units | `distributions_functions_calculate` |
+| `BINOM.DIST` | `_xlfn.BINOM.DIST(1,10,0.1,TRUE)` | 2 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 2 units | `distributions_functions_calculate` |
+| `BINOM.DIST` | `_xlfn.BINOM.DIST(3,10,0.5,TRUE)` | 6 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 6 units | `distributions_functions_calculate` |
+| `BINOM.DIST` | `_xlfn.BINOM.DIST(3,10,0.5,FALSE)` | 10 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 5 units | `distributions_functions_calculate` |
+| `BINOM.DIST` | `_xlfn.BINOM.DIST(3,10,0.1,TRUE)` | 3 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 3 units | `distributions_functions_calculate` |
+| `BINOM.DIST` | `_xlfn.BINOM.DIST(3,5.5,0.1,TRUE)` | 2 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 2 units | `distributions_functions_calculate` |
+| `BINOM.DIST` | `_xlfn.BINOM.DIST(3,5.5,0.1,FALSE)` | 4 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 4 units | `distributions_functions_calculate` |
+| `BINOM.DIST` | `_xlfn.BINOM.DIST(5,10,0.1,TRUE)` | 4 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 4 units | `distributions_functions_calculate` |
+| `BINOM.DIST` | `_xlfn.BINOM.DIST(5,10,0.1,FALSE)` | 12 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 7 units | `distributions_functions_calculate` |
+| `BINOM.DIST` | `_xlfn.BINOM.DIST(5,5.5,0.1,FALSE)` | 6 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 6 units | `distributions_functions_calculate` |
+| `BINOM.DIST` | `_xlfn.BINOM.DIST(10,10,0.1,FALSE)` | 20 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 20 units | `distributions_functions_calculate` |
+| `BINOM.DIST` | `_xlfn.BINOM.DIST(2.5,10,0.1,TRUE)` | 2 | `libm`: the function calls the library of mathematics and glibc leaves 2 units | `distributions_functions_calculate` |
+| `CHIINV` | `CHIINV(0.999,3)` | 10 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 10 units | `distributions_functions_calculate` |
+| `CHISQ.DIST` | `_xlfn.CHISQ.DIST(30,1,FALSE)` | 17 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 17 units | `distributions_functions_calculate` |
+| `CHISQINV` | `CHISQINV(0.999,3)` | 7 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 7 units | `distributions_functions_calculate` |
+| `CHISQ.INV` | `_xlfn.CHISQ.INV(0.999,3)` | 7 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 7 units | `distributions_functions_calculate` |
+| `CHISQ.INV.RT` | `_xlfn.CHISQ.INV.RT(0.999,3)` | 10 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 10 units | `distributions_functions_calculate` |
+| `GAMMADIST` | `GAMMADIST(1,0.5,0.5,TRUE)` | 2 | `libm`: the function calls the library of mathematics and glibc leaves 2 units | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(0.1,2,2,FALSE)` | 4 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 4 units | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(0.1,10.5,0.5,FALSE)` | 2 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 2 units | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(0.5,10.5,2,FALSE)` | 13 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 12 units | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(3.5,0.5,0.5,FALSE)` | 3 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 3 units | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(5,0.5,0.5,FALSE)` | 5 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 5 units | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(5,2,0.5,FALSE)` | 6 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 6 units | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(10,0.5,0.5,FALSE)` | 9 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 9 units | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(10,0.5,1,FALSE)` | 5 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 3 units | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(10,1,0.5,FALSE)` | 9 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 9 units | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(30,0.5,0.5,FALSE)` | 5 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 5 units | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(30,0.5,1,FALSE)` | 9 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 9 units | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(30,0.5,2,FALSE)` | 17 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 17 units | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(30,1,0.5,FALSE)` | 12 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 12 units | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(30,2,0.5,FALSE)` | 6 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 6 units | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(30,2,1,FALSE)` | 9 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 9 units | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(30,2,2,FALSE)` | 2 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 2 units | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(30,5,1,FALSE)` | 18 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 18 units | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(30,10.5,0.5,FALSE)` | 9 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 9 units | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(1,0.5,0.5,TRUE)` | 2 | `libm`: the function calls the library of mathematics and glibc leaves 2 units | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(2,0.5,1,TRUE)` | 2 | `libm`: the function calls the library of mathematics and glibc leaves 2 units | `distributions_functions_calculate` |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(2,0.5,1,FALSE)` | 2 | `libm`: the function calls the library of mathematics and glibc leaves 2 units | `distributions_functions_calculate` |
+| `TDIST` | `TDIST(0.5,3,1)` | 2 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 2 units | `distributions_functions_calculate` |
+| `TDIST` | `TDIST(0.5,3,2)` | 2 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 2 units | `distributions_functions_calculate` |
+| `TDIST` | `TDIST(1,1,1)` | 9 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 9 units | `distributions_functions_calculate` |
+| `TDIST` | `TDIST(1,1,2)` | 9 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 9 units | `distributions_functions_calculate` |
+| `TDIST` | `TDIST(1,3,1)` | 12 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 12 units | `distributions_functions_calculate` |
+| `TDIST` | `TDIST(1,3,2)` | 12 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 12 units | `distributions_functions_calculate` |
+| `TDIST` | `TDIST(2,3,1)` | 4 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 4 units | `distributions_functions_calculate` |
+| `TDIST` | `TDIST(2,3,2)` | 4 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 4 units | `distributions_functions_calculate` |
+| `TDIST` | `TDIST(3.5,1,1)` | 10 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 10 units | `distributions_functions_calculate` |
+| `TDIST` | `TDIST(3.5,1,2)` | 10 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 10 units | `distributions_functions_calculate` |
+| `TDIST` | `TDIST(3.5,2,1)` | 4 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 4 units | `distributions_functions_calculate` |
+| `TDIST` | `TDIST(3.5,2,2)` | 4 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 4 units | `distributions_functions_calculate` |
+| `TDIST` | `TDIST(3.5,3,1)` | 19 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 19 units | `distributions_functions_calculate` |
+| `TDIST` | `TDIST(3.5,3,2)` | 19 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 19 units | `distributions_functions_calculate` |
+| `TDIST` | `TDIST(3.5,2.5,1)` | 4 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 4 units | `distributions_functions_calculate` |
+| `TDIST` | `TDIST(3.5,2.5,2)` | 4 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 4 units | `distributions_functions_calculate` |
+| `TDIST` | `TDIST(10,1,1)` | 13 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 13 units | `distributions_functions_calculate` |
+| `TDIST` | `TDIST(10,1,2)` | 13 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 13 units | `distributions_functions_calculate` |
+| `T.DIST` | `_xlfn.T.DIST(1,1,TRUE)` | 2 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 2 units | `distributions_functions_calculate` |
+| `T.DIST` | `_xlfn.T.DIST(1,3,TRUE)` | 3 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 3 units | `distributions_functions_calculate` |
+| `T.DIST` | `_xlfn.T.DIST(2,3,FALSE)` | 2 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 2 units | `distributions_functions_calculate` |
+| `T.DIST` | `_xlfn.T.DIST(-1,3,TRUE)` | 14 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 14 units | `distributions_functions_calculate` |
+| `T.DIST` | `_xlfn.T.DIST(-2,3,FALSE)` | 2 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 2 units | `distributions_functions_calculate` |
+| `T.DIST` | `_xlfn.T.DIST(3.5,3,FALSE)` | 6 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 6 units | `distributions_functions_calculate` |
+| `T.DIST` | `_xlfn.T.DIST(10,1,FALSE)` | 2 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 2 units | `distributions_functions_calculate` |
+| `T.DIST` | `_xlfn.T.DIST(10,3,FALSE)` | 5 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 5 units | `distributions_functions_calculate` |
+| `T.DIST` | `_xlfn.T.DIST(-10,1,TRUE)` | 6 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 6 units | `distributions_functions_calculate` |
+| `T.DIST` | `_xlfn.T.DIST(-10,1,FALSE)` | 2 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 2 units | `distributions_functions_calculate` |
+| `T.DIST` | `_xlfn.T.DIST(-10,3,TRUE)` | 4 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 4 units | `distributions_functions_calculate` |
+| `T.DIST` | `_xlfn.T.DIST(-10,3,FALSE)` | 5 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 5 units | `distributions_functions_calculate` |
+| `T.DIST` | `_xlfn.T.DIST(100,1,FALSE)` | 8 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 8 units | `distributions_functions_calculate` |
+| `T.DIST` | `_xlfn.T.DIST(100,2,FALSE)` | 4 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 4 units | `distributions_functions_calculate` |
+| `T.DIST` | `_xlfn.T.DIST(100,3,FALSE)` | 5 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 5 units | `distributions_functions_calculate` |
+| `T.DIST` | `_xlfn.T.DIST(100,2.5,FALSE)` | 4 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 4 units | `distributions_functions_calculate` |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(0.5,3)` | 2 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 2 units | `distributions_functions_calculate` |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(1,1)` | 9 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 9 units | `distributions_functions_calculate` |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(1,3)` | 12 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 12 units | `distributions_functions_calculate` |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(2,3)` | 4 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 4 units | `distributions_functions_calculate` |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(3.5,1)` | 10 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 10 units | `distributions_functions_calculate` |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(3.5,2)` | 4 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 4 units | `distributions_functions_calculate` |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(3.5,3)` | 19 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 19 units | `distributions_functions_calculate` |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(3.5,2.5)` | 4 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 4 units | `distributions_functions_calculate` |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(10,1)` | 13 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 13 units | `distributions_functions_calculate` |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(0.5,3)` | 2 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 2 units | `distributions_functions_calculate` |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(1,1)` | 9 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 9 units | `distributions_functions_calculate` |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(1,3)` | 12 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 12 units | `distributions_functions_calculate` |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(2,3)` | 4 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 4 units | `distributions_functions_calculate` |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(3.5,1)` | 10 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 10 units | `distributions_functions_calculate` |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(3.5,2)` | 4 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 4 units | `distributions_functions_calculate` |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(3.5,3)` | 19 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 19 units | `distributions_functions_calculate` |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(3.5,2.5)` | 4 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 4 units | `distributions_functions_calculate` |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(10,1)` | 13 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 13 units | `distributions_functions_calculate` |
+| `TINV` | `TINV(0.001,2)` | 6 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 2 units | `distributions_functions_calculate` |
+| `TINV` | `TINV(0.001,3)` | 3 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 3 units | `distributions_functions_calculate` |
+| `TINV` | `TINV(0.001,10)` | 2 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 2 units | `distributions_functions_calculate` |
+| `TINV` | `TINV(0.001,2.5)` | 6 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 2 units | `distributions_functions_calculate` |
+| `TINV` | `TINV(0.025,1)` | 3 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 3 units | `distributions_functions_calculate` |
+| `TINV` | `TINV(0.025,2)` | 4 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 4 units | `distributions_functions_calculate` |
+| `TINV` | `TINV(0.025,2.5)` | 4 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 4 units | `distributions_functions_calculate` |
+| `TINV` | `TINV(0.1,1)` | 13 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 13 units | `distributions_functions_calculate` |
+| `TINV` | `TINV(0.1,2)` | 9 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 3 units | `distributions_functions_calculate` |
+| `TINV` | `TINV(0.1,3)` | 5 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 5 units | `distributions_functions_calculate` |
+| `TINV` | `TINV(0.1,2.5)` | 9 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 3 units | `distributions_functions_calculate` |
+| `TINV` | `TINV(0.5,1)` | 8 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 8 units | `distributions_functions_calculate` |
+| `T.INV` | `_xlfn.T.INV(0.025,1)` | 20 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 20 units | `distributions_functions_calculate` |
+| `T.INV` | `_xlfn.T.INV(0.025,2)` | 9 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 3 units | `distributions_functions_calculate` |
+| `T.INV` | `_xlfn.T.INV(0.025,3)` | 10 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 10 units | `distributions_functions_calculate` |
+| `T.INV` | `_xlfn.T.INV(0.025,10)` | 2 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 2 units | `distributions_functions_calculate` |
+| `T.INV` | `_xlfn.T.INV(0.025,2.5)` | 9 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 3 units | `distributions_functions_calculate` |
+| `T.INV` | `_xlfn.T.INV(0.1,1)` | 4 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 4 units | `distributions_functions_calculate` |
+| `T.INV` | `_xlfn.T.INV(0.9,1)` | 4 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 4 units | `distributions_functions_calculate` |
+| `T.INV` | `_xlfn.T.INV(0.975,1)` | 20 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 20 units | `distributions_functions_calculate` |
+| `T.INV` | `_xlfn.T.INV(0.975,2)` | 9 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 3 units | `distributions_functions_calculate` |
+| `T.INV` | `_xlfn.T.INV(0.975,3)` | 10 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 10 units | `distributions_functions_calculate` |
+| `T.INV` | `_xlfn.T.INV(0.975,10)` | 2 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 2 units | `distributions_functions_calculate` |
+| `T.INV` | `_xlfn.T.INV(0.975,2.5)` | 9 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 3 units | `distributions_functions_calculate` |
+| `T.INV.2T` | `_xlfn.T.INV.2T(0.001,2)` | 6 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 2 units | `distributions_functions_calculate` |
+| `T.INV.2T` | `_xlfn.T.INV.2T(0.001,3)` | 3 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 3 units | `distributions_functions_calculate` |
+| `T.INV.2T` | `_xlfn.T.INV.2T(0.001,10)` | 2 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 2 units | `distributions_functions_calculate` |
+| `T.INV.2T` | `_xlfn.T.INV.2T(0.001,2.5)` | 6 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 2 units | `distributions_functions_calculate` |
+| `T.INV.2T` | `_xlfn.T.INV.2T(0.025,1)` | 3 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 3 units | `distributions_functions_calculate` |
+| `T.INV.2T` | `_xlfn.T.INV.2T(0.025,2)` | 4 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 4 units | `distributions_functions_calculate` |
+| `T.INV.2T` | `_xlfn.T.INV.2T(0.025,2.5)` | 4 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 4 units | `distributions_functions_calculate` |
+| `T.INV.2T` | `_xlfn.T.INV.2T(0.1,1)` | 13 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 13 units | `distributions_functions_calculate` |
+| `T.INV.2T` | `_xlfn.T.INV.2T(0.1,2)` | 9 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 3 units | `distributions_functions_calculate` |
+| `T.INV.2T` | `_xlfn.T.INV.2T(0.1,3)` | 5 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 5 units | `distributions_functions_calculate` |
+| `T.INV.2T` | `_xlfn.T.INV.2T(0.1,2.5)` | 9 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 3 units | `distributions_functions_calculate` |
+| `T.INV.2T` | `_xlfn.T.INV.2T(0.5,1)` | 8 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 8 units | `distributions_functions_calculate` |
+| `BETA.DIST` | `_xlfn.BETA.DIST(0.5,0.5,0.5,FALSE)` | 2 | `libm`: recalculated with glibc the engine gives the oracle's bits | `distributions_functions_calculate` |
+| `BETA.DIST` | `_xlfn.BETA.DIST(0.7,0.5,0.5,TRUE)` | 2 | `libm`: recalculated with glibc the difference falls to 1 unit | `distributions_functions_calculate` |
+| `BETA.DIST` | `_xlfn.BETA.DIST(0.7,0.5,0.5,TRUE,0,1)` | 2 | `libm`: recalculated with glibc the difference falls to 1 unit | `distributions_functions_calculate` |
+| `BETA.DIST` | `_xlfn.BETA.DIST(0.1,0.5,0.5,TRUE)` | 6 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 6 units | `distributions_functions_calculate` |
+| `BETA.DIST` | `_xlfn.BETA.DIST(0.1,0.5,0.5,TRUE,0,1)` | 6 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 6 units | `distributions_functions_calculate` |
+| `BETA.DIST` | `_xlfn.BETA.DIST(0.1,0.5,0.5,TRUE,-1,2)` | 9 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 9 units | `distributions_functions_calculate` |
+| `BETA.DIST` | `_xlfn.BETA.DIST(0.3,0.5,0.5,TRUE,-1,2)` | 4 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 4 units | `distributions_functions_calculate` |
+| `BETA.DIST` | `_xlfn.BETA.DIST(0.7,0.5,0.5,TRUE,-1,2)` | 2 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 2 units | `distributions_functions_calculate` |
+| `BETA.DIST` | `_xlfn.BETA.DIST(1.5,0.5,0.5,TRUE,-1,2)` | 3 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 3 units | `distributions_functions_calculate` |
+| `BETADIST` | `BETADIST(0.7,0.5,0.5)` | 2 | `libm`: recalculated with glibc the difference falls to 1 unit | `distributions_functions_calculate` |
+| `BETADIST` | `BETADIST(0.7,0.5,0.5,0,1)` | 2 | `libm`: recalculated with glibc the difference falls to 1 unit | `distributions_functions_calculate` |
+| `BETADIST` | `BETADIST(0.1,0.5,0.5)` | 6 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 6 units | `distributions_functions_calculate` |
+| `BETADIST` | `BETADIST(0.1,0.5,0.5,0,1)` | 6 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 6 units | `distributions_functions_calculate` |
+| `CHIDIST` | `CHIDIST(3.5,1)` | 9 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 6 units | `distributions_functions_calculate` |
+| `CHIDIST` | `CHIDIST(10,1)` | 4 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 2 units | `distributions_functions_calculate` |
+| `CHIDIST` | `CHIDIST(30,1)` | 4 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 4 units | `distributions_functions_calculate` |
+| `CHIDIST` | `CHIDIST(30,3)` | 4 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 4 units | `distributions_functions_calculate` |
+| `CHISQ.DIST.RT` | `_xlfn.CHISQ.DIST.RT(3.5,1)` | 9 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 6 units | `distributions_functions_calculate` |
+| `CHISQ.DIST.RT` | `_xlfn.CHISQ.DIST.RT(10,1)` | 4 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 2 units | `distributions_functions_calculate` |
+| `CHISQ.DIST.RT` | `_xlfn.CHISQ.DIST.RT(30,1)` | 4 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 4 units | `distributions_functions_calculate` |
+| `CHISQ.DIST.RT` | `_xlfn.CHISQ.DIST.RT(30,3)` | 4 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 4 units | `distributions_functions_calculate` |
+| `CSC` | `_xlfn.CSC(-2.5)` | 2 | `libm`: recalculated with glibc the engine gives the oracle's bits | `mathematical_functions_calculate` |
+| `CUMIPMT` | `CUMIPMT(0.09,30,125000,13,24,0)` | 3 | `libm`: recalculated with glibc the difference falls to 1 unit | `financial_functions_calculate` |
+| `CUMPRINC` | `CUMPRINC(0.09,30,125000,1,1,0)` | 16 | `libm`: recalculated with glibc the engine gives the oracle's bits | `financial_functions_calculate` |
+| `CUMPRINC` | `CUMPRINC(0.09,30,125000,13,24,0)` | 9 | `libm`: recalculated with glibc the difference falls to 1 unit | `financial_functions_calculate` |
+| `CUMPRINC` | `CUMPRINC(0.09,30,125000,1,5,0)` | 16 | `libm`: recalculated with glibc the engine gives the oracle's bits | `financial_functions_calculate` |
+| `CUMPRINC` | `CUMPRINC(0.09,30,125000,1,5,1)` | 14 | `libm`: recalculated with glibc the engine gives the oracle's bits | `financial_functions_calculate` |
+| `EXPON.DIST` | `_xlfn.EXPON.DIST(1,10,FALSE)` | 2 | `libm`: recalculated with glibc the engine gives the oracle's bits | `distributions_functions_calculate` |
+| `F.DIST` | `_xlfn.F.DIST(2,5,10,TRUE)` | 2 | `libm`: recalculated with glibc the difference falls to 1 unit | `distributions_functions_calculate` |
+| `F.DIST` | `_xlfn.F.DIST(0.5,10,5,TRUE)` | 8 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 2 units | `distributions_functions_calculate` |
+| `F.DIST` | `_xlfn.F.DIST(1,1,1,TRUE)` | 6 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 4 units | `distributions_functions_calculate` |
+| `F.DIST` | `_xlfn.F.DIST(1,5,10,TRUE)` | 7 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 2 units | `distributions_functions_calculate` |
+| `F.DIST` | `_xlfn.F.DIST(2,10,5,TRUE)` | 2 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 2 units | `distributions_functions_calculate` |
+| `F.DIST` | `_xlfn.F.DIST(5,1,1,TRUE)` | 3 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 3 units | `distributions_functions_calculate` |
+| `F.DIST.RT` | `_xlfn.F.DIST.RT(0.5,10,5)` | 2 | `libm`: recalculated with glibc the difference falls to 1 unit | `distributions_functions_calculate` |
+| `F.DIST.RT` | `_xlfn.F.DIST.RT(1,1,1)` | 10 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 9 units | `distributions_functions_calculate` |
+| `F.DIST.RT` | `_xlfn.F.DIST.RT(2,1,1)` | 2 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 2 units | `distributions_functions_calculate` |
+| `F.DIST.RT` | `_xlfn.F.DIST.RT(2,5,10)` | 9 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 3 units | `distributions_functions_calculate` |
+| `F.DIST.RT` | `_xlfn.F.DIST.RT(5,1,1)` | 6 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 6 units | `distributions_functions_calculate` |
+| `F.DIST.RT` | `_xlfn.F.DIST.RT(5,5,10)` | 14 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 14 units | `distributions_functions_calculate` |
+| `F.INV` | `_xlfn.F.INV(0.9,5,10)` | 2 | `libm`: recalculated with glibc the engine gives the oracle's bits | `distributions_functions_calculate` |
+| `F.INV` | `_xlfn.F.INV(0.1,1,1)` | 8 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 8 units | `distributions_functions_calculate` |
+| `F.INV` | `_xlfn.F.INV(0.1,5,10)` | 3 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 3 units | `distributions_functions_calculate` |
+| `F.INV` | `_xlfn.F.INV(0.1,10,5)` | 7 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 3 units | `distributions_functions_calculate` |
+| `F.INV` | `_xlfn.F.INV(0.5,1,1)` | 6 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 6 units | `distributions_functions_calculate` |
+| `F.INV` | `_xlfn.F.INV(0.9,1,1)` | 5 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 5 units | `distributions_functions_calculate` |
+| `FDIST` | `FDIST(0.5,10,5)` | 2 | `libm`: recalculated with glibc the difference falls to 1 unit | `distributions_functions_calculate` |
+| `FDIST` | `FDIST(1,1,1)` | 10 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 9 units | `distributions_functions_calculate` |
+| `FDIST` | `FDIST(2,1,1)` | 2 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 2 units | `distributions_functions_calculate` |
+| `FDIST` | `FDIST(2,5,10)` | 9 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 3 units | `distributions_functions_calculate` |
+| `FDIST` | `FDIST(5,1,1)` | 6 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 6 units | `distributions_functions_calculate` |
+| `FDIST` | `FDIST(5,5,10)` | 14 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 14 units | `distributions_functions_calculate` |
+| `FV` | `FV(0.05,10,-1000)` | 3 | `libm`: recalculated with glibc the engine gives the oracle's bits | `financial_functions_calculate` |
+| `FV` | `FV(0.05,10,1000)` | 3 | `libm`: recalculated with glibc the engine gives the oracle's bits | `financial_functions_calculate` |
+| `FV` | `FV(0.05,10,-1000,-1000,1)` | 2 | `libm`: recalculated with glibc the engine gives the oracle's bits | `financial_functions_calculate` |
+| `FV` | `FV(0.05,10,1000,1000,1)` | 2 | `libm`: recalculated with glibc the engine gives the oracle's bits | `financial_functions_calculate` |
+| `FV` | `FV(0.05,-3,-1000)` | 5 | `libm`: recalculated with glibc the engine gives the oracle's bits | `financial_functions_calculate` |
+| `FV` | `FV(0.05,-3,1000)` | 5 | `libm`: recalculated with glibc the engine gives the oracle's bits | `financial_functions_calculate` |
+| `FV` | `FV(0.05,-3,-1000,-1000,1)` | 10 | `libm`: recalculated with glibc the engine gives the oracle's bits | `financial_functions_calculate` |
+| `FV` | `FV(0.05,-3,1000,1000,1)` | 10 | `libm`: recalculated with glibc the engine gives the oracle's bits | `financial_functions_calculate` |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.001,2,0.5)` | 2 | `libm`: recalculated with glibc the engine gives the oracle's bits | `distributions_functions_calculate` |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.001,2,1)` | 2 | `libm`: recalculated with glibc the engine gives the oracle's bits | `distributions_functions_calculate` |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.9,2,0.5)` | 3 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 3 units | `distributions_functions_calculate` |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.9,2,1)` | 3 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 3 units | `distributions_functions_calculate` |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.9,10.5,0.5)` | 5 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 5 units | `distributions_functions_calculate` |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.9,10.5,1)` | 5 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 5 units | `distributions_functions_calculate` |
+| `GAMMAINV` | `GAMMAINV(0.001,2,0.5)` | 2 | `libm`: recalculated with glibc the engine gives the oracle's bits | `distributions_functions_calculate` |
+| `GAMMAINV` | `GAMMAINV(0.001,2,1)` | 2 | `libm`: recalculated with glibc the engine gives the oracle's bits | `distributions_functions_calculate` |
+| `GAMMAINV` | `GAMMAINV(0.9,2,0.5)` | 3 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 3 units | `distributions_functions_calculate` |
+| `GAMMAINV` | `GAMMAINV(0.9,2,1)` | 3 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 3 units | `distributions_functions_calculate` |
+| `GAMMAINV` | `GAMMAINV(0.9,10.5,0.5)` | 5 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 5 units | `distributions_functions_calculate` |
+| `GAMMAINV` | `GAMMAINV(0.9,10.5,1)` | 5 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 5 units | `distributions_functions_calculate` |
+| `GROWTH` | `INDEX(GROWTH({3,5,8,9},{1,2,3,4},{5,6}),1,2)` | 5 | `libm`: recalculated with glibc the engine gives the oracle's bits | `matrix_functions_calculate` |
+| `GROWTH` | `INDEX(GROWTH(A1:A3,B1:B3),1,1)` | 2 | `libm`: recalculated with glibc the engine gives the oracle's bits | `matrix_functions_calculate` |
+| `GROWTH` | `SUM(GROWTH({3,5,8,9},{1,2,3,4},{5,6}))` | 2 | `libm`: recalculated with glibc the engine gives the oracle's bits | `matrix_functions_calculate` |
+| `GROWTH` | `SUM(GROWTH(A1:A3,B1:B3))` | 3 | `libm`: recalculated with glibc the engine gives the oracle's bits | `matrix_functions_calculate` |
+| `IRR` | `IRR({-100,30,40,50,60},-0.5)` | 6 | `libm`: recalculated with glibc the engine gives the oracle's bits | `financial_functions_calculate` |
+| `IRR` | `IRR({-1000,300,400,500,100},-0.5)` | 2 | `libm`: recalculated with glibc the engine gives the oracle's bits | `financial_functions_calculate` |
+| `IRR` | `IRR({-100,0,0,0,121})` | 8 | `libm`: recalculated with glibc the engine gives the oracle's bits | `financial_functions_calculate` |
+| `IRR` | `IRR({-100,0,0,0,121},-0.5)` | 21 | `libm`: recalculated with glibc the engine gives the oracle's bits | `financial_functions_calculate` |
+| `IRR` | `IRR({10,-100,120},-0.5)` | 2 | `libm`: recalculated with glibc the engine gives the oracle's bits | `financial_functions_calculate` |
+| `LOG` | `LOG("3")` | 2 | `libm`: recalculated with glibc the engine gives the oracle's bits | `mathematical_functions_calculate` |
+| `LOG` | `LOG("3",10)` | 2 | `libm`: recalculated with glibc the engine gives the oracle's bits | `mathematical_functions_calculate` |
+| `LOG` | `LOG(8,"3")` | 2 | `libm`: recalculated with glibc the engine gives the oracle's bits | `mathematical_functions_calculate` |
+| `LOGEST` | `INDEX(LOGEST({1,2,3},{1,1,1},FALSE,TRUE),4,1)` | 2 | `libm`: recalculated with glibc the engine gives the oracle's bits | `matrix_functions_calculate` |
+| `LOGEST` | `INDEX(LOGEST({1,2,3},{1,1,1},FALSE,TRUE),5,2)` | 2 | `libm`: recalculated with glibc the engine gives the oracle's bits | `matrix_functions_calculate` |
+| `LOGEST` | `INDEX(LOGEST({1,2,3},{1,2,3},TRUE,TRUE),2,1)` | 5 | `libm`: recalculated with glibc the engine gives the oracle's bits | `matrix_functions_calculate` |
+| `LOGEST` | `INDEX(LOGEST({1,2,3},{1,2,3},TRUE,TRUE),2,2)` | 5 | `libm`: recalculated with glibc the engine gives the oracle's bits | `matrix_functions_calculate` |
+| `LOGEST` | `INDEX(LOGEST({1,2,3},{1,2,3},TRUE,TRUE),3,2)` | 7 | `libm`: recalculated with glibc the engine gives the oracle's bits | `matrix_functions_calculate` |
+| `LOGEST` | `INDEX(LOGEST({1,2,3},{1,2,3},TRUE,TRUE),4,1)` | 11 | `libm`: recalculated with glibc the engine gives the oracle's bits | `matrix_functions_calculate` |
+| `LOGEST` | `INDEX(LOGEST({1,2,3},{1,2,3},TRUE,TRUE),5,2)` | 12 | `libm`: recalculated with glibc the engine gives the oracle's bits | `matrix_functions_calculate` |
+| `LOGEST` | `INDEX(LOGEST({1,3},{1,2},TRUE,TRUE),1,1)` | 2 | `libm`: recalculated with glibc the engine gives the oracle's bits | `matrix_functions_calculate` |
+| `LOGEST` | `INDEX(LOGEST({1,3},{1,2},TRUE,TRUE),5,1)` | 2 | `libm`: recalculated with glibc the engine gives the oracle's bits | `matrix_functions_calculate` |
+| `LOGEST` | `INDEX(LOGEST({1,3,2,5,4},{1,2,3,4,5},TRUE,TRUE),4,1)` | 2 | `libm`: recalculated with glibc the engine gives the oracle's bits | `matrix_functions_calculate` |
+| `LOGEST` | `INDEX(LOGEST({1,3,2,5,4},{1,2,3,4,5},TRUE,TRUE),5,2)` | 2 | `libm`: recalculated with glibc the engine gives the oracle's bits | `matrix_functions_calculate` |
+| `LOGEST` | `INDEX(LOGEST({3;5;8;9},{1,2;3,4;5,6;7,9},TRUE,TRUE),1,2)` | 2 | `libm`: recalculated with glibc the difference falls to 1 unit | `matrix_functions_calculate` |
+| `LOGEST` | `INDEX(LOGEST(A1:A3,B1:B3,TRUE,TRUE),1,2)` | 8 | `libm`: recalculated with glibc the engine gives the oracle's bits | `matrix_functions_calculate` |
+| `LOGEST` | `INDEX(LOGEST(A1:A3,B1:B3,TRUE,TRUE),2,1)` | 5 | `libm`: recalculated with glibc the engine gives the oracle's bits | `matrix_functions_calculate` |
+| `LOGEST` | `INDEX(LOGEST(A1:A3,B1:B3,TRUE,TRUE),2,2)` | 7 | `libm`: recalculated with glibc the engine gives the oracle's bits | `matrix_functions_calculate` |
+| `LOGEST` | `INDEX(LOGEST(A1:A3,B1:B3,TRUE,TRUE),3,2)` | 7 | `libm`: recalculated with glibc the engine gives the oracle's bits | `matrix_functions_calculate` |
+| `LOGEST` | `INDEX(LOGEST(A1:A3,B1:B3,TRUE,TRUE),4,1)` | 11 | `libm`: recalculated with glibc the engine gives the oracle's bits | `matrix_functions_calculate` |
+| `LOGEST` | `INDEX(LOGEST(A1:A3,B1:B3,TRUE,TRUE),5,1)` | 2 | `libm`: recalculated with glibc the engine gives the oracle's bits | `matrix_functions_calculate` |
+| `LOGEST` | `INDEX(LOGEST(A1:A3,B1:B3,TRUE,TRUE),5,2)` | 12 | `libm`: recalculated with glibc the engine gives the oracle's bits | `matrix_functions_calculate` |
+| `LOGEST` | `SUM(LOGEST(A1:A3,B1:B3,TRUE,TRUE))` | 11 | `libm`: recalculated with glibc the engine gives the oracle's bits | `matrix_functions_calculate` |
+| `LOGEST` | `INDEX(LOGEST({1,2,3},{1,2,3},TRUE,TRUE),5,1)` | 2 | `libm`: recalculated with glibc the engine gives the oracle's bits | `matrix_functions_calculate` |
+| `LOGNORM.DIST` | `_xlfn.LOGNORM.DIST(3,0,0.5,FALSE)` | 6 | `libm`: recalculated with glibc the difference falls to 1 unit | `distributions_functions_calculate` |
+| `LOGNORM.DIST` | `_xlfn.LOGNORM.DIST(3,-1,0.5,FALSE)` | 21 | `libm`: recalculated with glibc the engine gives the oracle's bits | `distributions_functions_calculate` |
+| `LOGNORM.DIST` | `_xlfn.LOGNORM.DIST(3,-1,1,FALSE)` | 8 | `libm`: recalculated with glibc the difference falls to 1 unit | `distributions_functions_calculate` |
+| `LOGNORM.DIST` | `_xlfn.LOGNORM.DIST(10,-1,0.5,FALSE)` | 2 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 2 units | `distributions_functions_calculate` |
+| `NEGBINOM.DIST` | `_xlfn.NEGBINOM.DIST(2.5,1,0.1,TRUE)` | 2 | `libm`: recalculated with glibc the difference falls to 1 unit | `distributions_functions_calculate` |
+| `NEGBINOM.DIST` | `_xlfn.NEGBINOM.DIST(0,3,0.1,TRUE)` | 3 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 3 units | `distributions_functions_calculate` |
+| `NEGBINOM.DIST` | `_xlfn.NEGBINOM.DIST(0,10,0.1,FALSE)` | 20 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 20 units | `distributions_functions_calculate` |
+| `NEGBINOM.DIST` | `_xlfn.NEGBINOM.DIST(1,3,0.1,FALSE)` | 2 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 2 units | `distributions_functions_calculate` |
+| `NEGBINOM.DIST` | `_xlfn.NEGBINOM.DIST(3,3,0.5,TRUE)` | 2 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 2 units | `distributions_functions_calculate` |
+| `NEGBINOM.DIST` | `_xlfn.NEGBINOM.DIST(3,10,0.5,TRUE)` | 19 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 16 units | `distributions_functions_calculate` |
+| `NEGBINOM.DIST` | `_xlfn.NEGBINOM.DIST(3,10,0.1,FALSE)` | 20 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 14 units | `distributions_functions_calculate` |
+| `NEGBINOM.DIST` | `_xlfn.NEGBINOM.DIST(10,3,0.1,TRUE)` | 18 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 8 units | `distributions_functions_calculate` |
+| `NEGBINOM.DIST` | `_xlfn.NEGBINOM.DIST(2.5,3,0.1,TRUE)` | 8 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 3 units | `distributions_functions_calculate` |
+| `NORM.DIST` | `_xlfn.NORM.DIST(-10,1,2,FALSE)` | 2 | `libm`: recalculated with glibc the engine gives the oracle's bits | `distributions_functions_calculate` |
+| `POISSON` | `POISSON(1,3,TRUE)` | 3 | `libm`: recalculated with glibc the difference falls to 1 unit | `distributions_functions_calculate` |
+| `POISSON` | `POISSON(3,3,TRUE)` | 2 | `libm`: recalculated with glibc the engine gives the oracle's bits | `distributions_functions_calculate` |
+| `POISSON` | `POISSON(1,100,TRUE)` | 24 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 24 units | `distributions_functions_calculate` |
+| `POISSON` | `POISSON(3,10,TRUE)` | 7 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 7 units | `distributions_functions_calculate` |
+| `POISSON` | `POISSON(10,10,TRUE)` | 5 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 2 units | `distributions_functions_calculate` |
+| `POISSON` | `POISSON(10,100,TRUE)` | 18 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 18 units | `distributions_functions_calculate` |
+| `POISSON` | `POISSON(2.5,100,TRUE)` | 12 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 12 units | `distributions_functions_calculate` |
+| `POISSON.DIST` | `_xlfn.POISSON.DIST(1,3,TRUE)` | 3 | `libm`: recalculated with glibc the difference falls to 1 unit | `distributions_functions_calculate` |
+| `POISSON.DIST` | `_xlfn.POISSON.DIST(3,3,FALSE)` | 3 | `libm`: recalculated with glibc the engine gives the oracle's bits | `distributions_functions_calculate` |
+| `POISSON.DIST` | `_xlfn.POISSON.DIST(3,3,TRUE)` | 2 | `libm`: recalculated with glibc the engine gives the oracle's bits | `distributions_functions_calculate` |
+| `POISSON.DIST` | `_xlfn.POISSON.DIST(1,100,TRUE)` | 24 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 24 units | `distributions_functions_calculate` |
+| `POISSON.DIST` | `_xlfn.POISSON.DIST(3,10,TRUE)` | 7 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 7 units | `distributions_functions_calculate` |
+| `POISSON.DIST` | `_xlfn.POISSON.DIST(10,10,TRUE)` | 5 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 2 units | `distributions_functions_calculate` |
+| `POISSON.DIST` | `_xlfn.POISSON.DIST(10,10,FALSE)` | 14 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 6 units | `distributions_functions_calculate` |
+| `POISSON.DIST` | `_xlfn.POISSON.DIST(10,100,TRUE)` | 18 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 18 units | `distributions_functions_calculate` |
+| `POISSON.DIST` | `_xlfn.POISSON.DIST(10,100,FALSE)` | 11 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 11 units | `distributions_functions_calculate` |
+| `POISSON.DIST` | `_xlfn.POISSON.DIST(2.5,100,TRUE)` | 12 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 12 units | `distributions_functions_calculate` |
+| `POISSON.DIST` | `_xlfn.POISSON.DIST(2.5,100,FALSE)` | 11 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 11 units | `distributions_functions_calculate` |
+| `PV` | `PV(0.05,10,-1000,-1000,1)` | 2 | `libm`: recalculated with glibc the engine gives the oracle's bits | `financial_functions_calculate` |
+| `PV` | `PV(0.05,10,1000,1000,1)` | 2 | `libm`: recalculated with glibc the engine gives the oracle's bits | `financial_functions_calculate` |
+| `PV` | `PV(0.05,5.5,1000)` | 3 | `libm`: recalculated with glibc the engine gives the oracle's bits | `financial_functions_calculate` |
+| `PV` | `PV(0.05,5.5,-1000)` | 3 | `libm`: recalculated with glibc the engine gives the oracle's bits | `financial_functions_calculate` |
+| `PV` | `PV(0.1,-3,1000,1000,1)` | 6 | `libm`: recalculated with glibc the engine gives the oracle's bits | `financial_functions_calculate` |
+| `PV` | `PV(0.1,-3,-1000,-1000,1)` | 6 | `libm`: recalculated with glibc the engine gives the oracle's bits | `financial_functions_calculate` |
+| `RATE` | `RATE(12,-50,500,0,1)` | 9 | `libm`: recalculated with glibc the engine gives the oracle's bits; the difference is the `pow` of `libm` in the last iteration of Newton's method | `financial_functions_calculate` |
+| `F.INV.RT` | `_xlfn.F.INV.RT(0.1,1,1)` | 2 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 2 units | `distributions_functions_calculate` |
+| `F.INV.RT` | `_xlfn.F.INV.RT(0.5,1,1)` | 6 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 6 units | `distributions_functions_calculate` |
+| `F.INV.RT` | `_xlfn.F.INV.RT(0.9,1,1)` | 8 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 8 units | `distributions_functions_calculate` |
+| `F.INV.RT` | `_xlfn.F.INV.RT(0.9,5,10)` | 3 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 3 units | `distributions_functions_calculate` |
+| `F.INV.RT` | `_xlfn.F.INV.RT(0.9,10,5)` | 7 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 3 units | `distributions_functions_calculate` |
+| `FINV` | `FINV(0.1,1,1)` | 2 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 2 units | `distributions_functions_calculate` |
+| `FINV` | `FINV(0.5,1,1)` | 6 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 6 units | `distributions_functions_calculate` |
+| `FINV` | `FINV(0.9,1,1)` | 8 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 8 units | `distributions_functions_calculate` |
+| `FINV` | `FINV(0.9,5,10)` | 3 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 3 units | `distributions_functions_calculate` |
+| `FINV` | `FINV(0.9,10,5)` | 7 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 3 units | `distributions_functions_calculate` |
+| `NEGBINOMDIST` | `NEGBINOMDIST(1,3,0.1)` | 2 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 2 units | `distributions_functions_calculate` |
+| `NEGBINOMDIST` | `NEGBINOMDIST(3,10,0.1)` | 20 | distributions family, derived from `libm` and approved as such by the maintainer; recalculated with glibc the difference stays at 14 units | `distributions_functions_calculate` |
+| `XIRR` | `XIRR({-100,30,40,50,60},{44927,45000,45100,45200,45300},0.1)` | 4 | `libm`: recalculated with glibc the engine gives the oracle's bits; the difference is the `pow` of `libm` in the iterations of Newton's method | `financial_functions_calculate` |
+| `OPT_PROB_HIT` | `OPT_PROB_HIT(100,0.2,0.05,1,90,110)` | 2 | `libm`: the function calls the library of mathematics and glibc leaves 2 units | `options_calculate` |
+| `GAMMADIST` | `GAMMADIST(2,0.5,1,TRUE)` | 2 | `libm`: the function calls the library of mathematics and glibc leaves 2 units | `distributions_functions_calculate` |
+| `CHISQ.DIST` | `_xlfn.CHISQ.DIST(0.1,3,FALSE)` | 3 | `libm`: the function calls the library of mathematics and glibc leaves 3 units | `distributions_functions_calculate` |
+| `CHISQ.DIST` | `_xlfn.CHISQ.DIST(5,3,FALSE)` | 3 | `libm`: the function calls the library of mathematics and glibc leaves 3 units | `distributions_functions_calculate` |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(1,10)` | 19 | `libm`: the function calls the library of mathematics and glibc leaves 19 units | `distributions_functions_calculate` |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(1,10)` | 19 | `libm`: the function calls the library of mathematics and glibc leaves 19 units | `distributions_functions_calculate` |
+| `TDIST` | `TDIST(1,10,1)` | 19 | `libm`: the function calls the library of mathematics and glibc leaves 19 units | `distributions_functions_calculate` |
+| `TDIST` | `TDIST(1,10,2)` | 19 | `libm`: the function calls the library of mathematics and glibc leaves 19 units | `distributions_functions_calculate` |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(2,30)` | 23 | `libm`: the function calls the library of mathematics and glibc leaves 23 units | `distributions_functions_calculate` |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(2,30)` | 23 | `libm`: the function calls the library of mathematics and glibc leaves 23 units | `distributions_functions_calculate` |
+| `TDIST` | `TDIST(2,30,1)` | 23 | `libm`: the function calls the library of mathematics and glibc leaves 23 units | `distributions_functions_calculate` |
+| `TDIST` | `TDIST(2,30,2)` | 23 | `libm`: the function calls the library of mathematics and glibc leaves 23 units | `distributions_functions_calculate` |
+| `T.INV` | `_xlfn.T.INV(0.1,10)` | 5 | `libm`: the function calls the library of mathematics and glibc leaves 5 units | `distributions_functions_calculate` |
+| `T.INV` | `_xlfn.T.INV(0.1,30)` | 18 | `libm`: the function calls the library of mathematics and glibc leaves 18 units | `distributions_functions_calculate` |
+| `T.INV` | `_xlfn.T.INV(0.9,10)` | 5 | `libm`: the function calls the library of mathematics and glibc leaves 5 units | `distributions_functions_calculate` |
+| `T.INV` | `_xlfn.T.INV(0.9,30)` | 18 | `libm`: the function calls the library of mathematics and glibc leaves 18 units | `distributions_functions_calculate` |
+| `BINOMDIST` | `BINOMDIST(0,10,0.1,TRUE)` | 5 | `libm`: the function calls the library of mathematics and glibc leaves 5 units | `distributions_functions_calculate` |
+| `BINOMDIST` | `BINOMDIST(1,100,0.5,TRUE)` | 22 | `libm`: the function calls the library of mathematics and glibc leaves 22 units | `distributions_functions_calculate` |
+| `BINOMDIST` | `BINOMDIST(1,100,0.1,TRUE)` | 12 | `libm`: the function calls the library of mathematics and glibc leaves 12 units | `distributions_functions_calculate` |
+| `BINOMDIST` | `BINOMDIST(10,100,0.5,TRUE)` | 13 | `libm`: the function calls the library of mathematics and glibc leaves 13 units | `distributions_functions_calculate` |
+| `BINOMDIST` | `BINOMDIST(10,100,0.1,TRUE)` | 10 | `libm`: the function calls the library of mathematics and glibc leaves 10 units | `distributions_functions_calculate` |
+| `BINOMDIST` | `BINOMDIST(11,100,0.1,TRUE)` | 14 | `libm`: the function calls the library of mathematics and glibc leaves 14 units | `distributions_functions_calculate` |
+| `BINOMDIST` | `BINOMDIST(2.5,10,0.1,TRUE)` | 2 | `libm`: the function calls the library of mathematics and glibc leaves 2 units | `distributions_functions_calculate` |
+| `T.TEST` | `_xlfn.T.TEST({1,2,3,4,5},{2,4,5,4,5},1,1)` | 6 | `libm`: the function calls the library of mathematics and glibc leaves 6 units | `statistical_functions_calculate` |
+| `TTEST` | `TTEST({1,2,3,4,5},{2,4,5,4,5},1,1)` | 6 | `libm`: the function calls the library of mathematics and glibc leaves 6 units | `statistical_functions_calculate` |
+| `T.TEST` | `_xlfn.T.TEST({1,2,3,4,5},{2,4,5,4,5},1,2)` | 6 | `libm`: the function calls the library of mathematics and glibc leaves 6 units | `statistical_functions_calculate` |
+| `TTEST` | `TTEST({1,2,3,4,5},{2,4,5,4,5},1,2)` | 6 | `libm`: the function calls the library of mathematics and glibc leaves 6 units | `statistical_functions_calculate` |
+| `T.TEST` | `_xlfn.T.TEST({1,2,3,4,5},{2,4,5,4,5},1,3)` | 10 | `libm`: the function calls the library of mathematics and glibc leaves 10 units | `statistical_functions_calculate` |
+| `TTEST` | `TTEST({1,2,3,4,5},{2,4,5,4,5},1,3)` | 10 | `libm`: the function calls the library of mathematics and glibc leaves 10 units | `statistical_functions_calculate` |
+| `T.TEST` | `_xlfn.T.TEST({1,2,3,4,5},{2,4,5,4,5},2,1)` | 6 | `libm`: the function calls the library of mathematics and glibc leaves 6 units | `statistical_functions_calculate` |
+| `TTEST` | `TTEST({1,2,3,4,5},{2,4,5,4,5},2,1)` | 6 | `libm`: the function calls the library of mathematics and glibc leaves 6 units | `statistical_functions_calculate` |
+| `T.TEST` | `_xlfn.T.TEST({1,2,3,4,5},{2,4,5,4,5},2,2)` | 6 | `libm`: the function calls the library of mathematics and glibc leaves 6 units | `statistical_functions_calculate` |
+| `TTEST` | `TTEST({1,2,3,4,5},{2,4,5,4,5},2,2)` | 6 | `libm`: the function calls the library of mathematics and glibc leaves 6 units | `statistical_functions_calculate` |
+| `T.TEST` | `_xlfn.T.TEST({1,2,3,4,5},{2,4,5,4,5},2,3)` | 10 | `libm`: the function calls the library of mathematics and glibc leaves 10 units | `statistical_functions_calculate` |
+| `TTEST` | `TTEST({1,2,3,4,5},{2,4,5,4,5},2,3)` | 10 | `libm`: the function calls the library of mathematics and glibc leaves 10 units | `statistical_functions_calculate` |
+| `T.TEST` | `_xlfn.T.TEST({1,2,3,4},{4,5,6},1,2)` | 8 | `libm`: the function calls the library of mathematics and glibc leaves 8 units | `statistical_functions_calculate` |
+| `TTEST` | `TTEST({1,2,3,4},{4,5,6},1,2)` | 8 | `libm`: the function calls the library of mathematics and glibc leaves 8 units | `statistical_functions_calculate` |
+| `T.TEST` | `_xlfn.T.TEST({1,2,3,4},{4,5,6},2,2)` | 8 | `libm`: the function calls the library of mathematics and glibc leaves 8 units | `statistical_functions_calculate` |
+| `TTEST` | `TTEST({1,2,3,4},{4,5,6},2,2)` | 8 | `libm`: the function calls the library of mathematics and glibc leaves 8 units | `statistical_functions_calculate` |
+| `T.TEST` | `_xlfn.T.TEST({1,"a",3},{4,5,6},1,2)` | 3 | `libm`: the function calls the library of mathematics and glibc leaves 3 units | `statistical_functions_calculate` |
+| `TTEST` | `TTEST({1,"a",3},{4,5,6},1,2)` | 3 | `libm`: the function calls the library of mathematics and glibc leaves 3 units | `statistical_functions_calculate` |
+| `T.TEST` | `_xlfn.T.TEST({1,"a",3},{4,5,6},2,2)` | 3 | `libm`: the function calls the library of mathematics and glibc leaves 3 units | `statistical_functions_calculate` |
+| `TTEST` | `TTEST({1,"a",3},{4,5,6},2,2)` | 3 | `libm`: the function calls the library of mathematics and glibc leaves 3 units | `statistical_functions_calculate` |
+| `T.TEST` | `_xlfn.T.TEST({5,5,5},{1,2,3},1,1)` | 11 | `libm`: the function calls the library of mathematics and glibc leaves 11 units | `statistical_functions_calculate` |
+| `TTEST` | `TTEST({5,5,5},{1,2,3},1,1)` | 11 | `libm`: the function calls the library of mathematics and glibc leaves 11 units | `statistical_functions_calculate` |
+| `T.TEST` | `_xlfn.T.TEST({5,5,5},{1,2,3},1,3)` | 11 | `libm`: the function calls the library of mathematics and glibc leaves 11 units | `statistical_functions_calculate` |
+| `TTEST` | `TTEST({5,5,5},{1,2,3},1,3)` | 11 | `libm`: the function calls the library of mathematics and glibc leaves 11 units | `statistical_functions_calculate` |
+| `T.TEST` | `_xlfn.T.TEST({5,5,5},{1,2,3},2,1)` | 11 | `libm`: the function calls the library of mathematics and glibc leaves 11 units | `statistical_functions_calculate` |
+| `TTEST` | `TTEST({5,5,5},{1,2,3},2,1)` | 11 | `libm`: the function calls the library of mathematics and glibc leaves 11 units | `statistical_functions_calculate` |
+| `T.TEST` | `_xlfn.T.TEST({5,5,5},{1,2,3},2,3)` | 11 | `libm`: the function calls the library of mathematics and glibc leaves 11 units | `statistical_functions_calculate` |
+| `TTEST` | `TTEST({5,5,5},{1,2,3},2,3)` | 11 | `libm`: the function calls the library of mathematics and glibc leaves 11 units | `statistical_functions_calculate` |
+| `T.TEST` | `_xlfn.T.TEST({1,2,3},{5,5,5},1,1)` | 11 | `libm`: the function calls the library of mathematics and glibc leaves 11 units | `statistical_functions_calculate` |
+| `TTEST` | `TTEST({1,2,3},{5,5,5},1,1)` | 11 | `libm`: the function calls the library of mathematics and glibc leaves 11 units | `statistical_functions_calculate` |
+| `T.TEST` | `_xlfn.T.TEST({1,2,3},{5,5,5},1,3)` | 11 | `libm`: the function calls the library of mathematics and glibc leaves 11 units | `statistical_functions_calculate` |
+| `TTEST` | `TTEST({1,2,3},{5,5,5},1,3)` | 11 | `libm`: the function calls the library of mathematics and glibc leaves 11 units | `statistical_functions_calculate` |
+| `T.TEST` | `_xlfn.T.TEST({1,2,3},{5,5,5},2,1)` | 11 | `libm`: the function calls the library of mathematics and glibc leaves 11 units | `statistical_functions_calculate` |
+| `TTEST` | `TTEST({1,2,3},{5,5,5},2,1)` | 11 | `libm`: the function calls the library of mathematics and glibc leaves 11 units | `statistical_functions_calculate` |
+| `T.TEST` | `_xlfn.T.TEST({1,2,3},{5,5,5},2,3)` | 11 | `libm`: the function calls the library of mathematics and glibc leaves 11 units | `statistical_functions_calculate` |
+| `TTEST` | `TTEST({1,2,3},{5,5,5},2,3)` | 11 | `libm`: the function calls the library of mathematics and glibc leaves 11 units | `statistical_functions_calculate` |
+| `T.TEST` | `_xlfn.T.TEST({2,3,9,1,8},{6,5,11,7,5},1,1)` | 16 | `libm`: the function calls the library of mathematics and glibc leaves 16 units | `statistical_functions_calculate` |
+| `TTEST` | `TTEST({2,3,9,1,8},{6,5,11,7,5},1,1)` | 16 | `libm`: the function calls the library of mathematics and glibc leaves 16 units | `statistical_functions_calculate` |
+| `T.TEST` | `_xlfn.T.TEST({2,3,9,1,8},{6,5,11,7,5},1,2)` | 3 | `libm`: the function calls the library of mathematics and glibc leaves 3 units | `statistical_functions_calculate` |
+| `TTEST` | `TTEST({2,3,9,1,8},{6,5,11,7,5},1,2)` | 3 | `libm`: the function calls the library of mathematics and glibc leaves 3 units | `statistical_functions_calculate` |
+| `T.TEST` | `_xlfn.T.TEST({2,3,9,1,8},{6,5,11,7,5},1,3)` | 5 | `libm`: the function calls the library of mathematics and glibc leaves 5 units | `statistical_functions_calculate` |
+| `TTEST` | `TTEST({2,3,9,1,8},{6,5,11,7,5},1,3)` | 5 | `libm`: the function calls the library of mathematics and glibc leaves 5 units | `statistical_functions_calculate` |
+| `T.TEST` | `_xlfn.T.TEST({2,3,9,1,8},{6,5,11,7,5},2,1)` | 16 | `libm`: the function calls the library of mathematics and glibc leaves 16 units | `statistical_functions_calculate` |
+| `TTEST` | `TTEST({2,3,9,1,8},{6,5,11,7,5},2,1)` | 16 | `libm`: the function calls the library of mathematics and glibc leaves 16 units | `statistical_functions_calculate` |
+| `T.TEST` | `_xlfn.T.TEST({2,3,9,1,8},{6,5,11,7,5},2,2)` | 3 | `libm`: the function calls the library of mathematics and glibc leaves 3 units | `statistical_functions_calculate` |
+| `TTEST` | `TTEST({2,3,9,1,8},{6,5,11,7,5},2,2)` | 3 | `libm`: the function calls the library of mathematics and glibc leaves 3 units | `statistical_functions_calculate` |
+| `T.TEST` | `_xlfn.T.TEST({2,3,9,1,8},{6,5,11,7,5},2,3)` | 5 | `libm`: the function calls the library of mathematics and glibc leaves 5 units | `statistical_functions_calculate` |
+| `TTEST` | `TTEST({2,3,9,1,8},{6,5,11,7,5},2,3)` | 5 | `libm`: the function calls the library of mathematics and glibc leaves 5 units | `statistical_functions_calculate` |
+| `T.TEST` | `_xlfn.T.TEST({1.5,2.5,3.5,10},{2,4,6,9,12},1,2)` | 14 | `libm`: the function calls the library of mathematics and glibc leaves 14 units | `statistical_functions_calculate` |
+| `TTEST` | `TTEST({1.5,2.5,3.5,10},{2,4,6,9,12},1,2)` | 14 | `libm`: the function calls the library of mathematics and glibc leaves 14 units | `statistical_functions_calculate` |
+| `T.TEST` | `_xlfn.T.TEST({1.5,2.5,3.5,10},{2,4,6,9,12},1,3)` | 10 | `libm`: the function calls the library of mathematics and glibc leaves 10 units | `statistical_functions_calculate` |
+| `TTEST` | `TTEST({1.5,2.5,3.5,10},{2,4,6,9,12},1,3)` | 10 | `libm`: the function calls the library of mathematics and glibc leaves 10 units | `statistical_functions_calculate` |
+| `T.TEST` | `_xlfn.T.TEST({1.5,2.5,3.5,10},{2,4,6,9,12},2,2)` | 14 | `libm`: the function calls the library of mathematics and glibc leaves 14 units | `statistical_functions_calculate` |
+| `TTEST` | `TTEST({1.5,2.5,3.5,10},{2,4,6,9,12},2,2)` | 14 | `libm`: the function calls the library of mathematics and glibc leaves 14 units | `statistical_functions_calculate` |
+| `T.TEST` | `_xlfn.T.TEST({1.5,2.5,3.5,10},{2,4,6,9,12},2,3)` | 10 | `libm`: the function calls the library of mathematics and glibc leaves 10 units | `statistical_functions_calculate` |
+| `TTEST` | `TTEST({1.5,2.5,3.5,10},{2,4,6,9,12},2,3)` | 10 | `libm`: the function calls the library of mathematics and glibc leaves 10 units | `statistical_functions_calculate` |
+| `CONFIDENCE.T` | `_xlfn.CONFIDENCE.T(0.05,2,50)` | 7 | `libm`: the function calls the library of mathematics and glibc leaves 7 units | `statistical_functions_calculate` |
+| `CONFIDENCE.T` | `_xlfn.CONFIDENCE.T(0.05,2,2)` | 9 | `libm`: the function calls the library of mathematics and glibc leaves 9 units | `statistical_functions_calculate` |
+| `CONFIDENCE.T` | `_xlfn.CONFIDENCE.T(0.05,2,50.9)` | 7 | `libm`: the function calls the library of mathematics and glibc leaves 7 units | `statistical_functions_calculate` |
 
 ## Open defects
 
@@ -268,12 +1075,9 @@ fails if it grows or shrinks.
   `0.9907013525341752` and the engine `0.9907013525341751`. `(100,0.3,0.05,1,90,110)` and `(100,0.2,0.05,1,95,105)` are
   not reproduced by the glibc recomputation. The series of `normal_cdf` is nearer to the oracle than `libm::erfc` for
   `GAUSS(1)`, `NORM.DIST(-2,1,2,TRUE)`, `NORM.INV(0.1,0,1)`, `LOGNORM.INV(0.1,-1,1)` and
-  `OPT_PROB_HIT(100,0.2,0.05,1,95,105)`, and farther for this input. Hypothesis, not tested: the oracle's normal
-  distribution for this function is neither that series nor the `erfc` of glibc.
-- **`BESSELK(1e-5,3)`.** The upward recurrence of `modified_second` is the oracle's: seeded with the oracle's own orders
-  0 and 1 it gives the oracle's values for the inputs of order 2 and above of `bessel_observations.tsv`. The engine's
-  order 1 at `1e-5` is one unit from the oracle's (the branch of `x <= 2`, with `ln` and the series of `I1`), which gives
-  this input two units. Cause not isolated.
+  `OPT_PROB_HIT(100,0.2,0.05,1,95,105)`, and farther for this input. Varying the number of images of the series, the order of the sum, the form of the normal
+  distribution and the way the two halves are added does not reproduce the oracle's value for two barriers, so what
+  differs is the structure of its series and not the order or the library; its expression is not identified.
 - **Order of the operations of the oracle in reductions and matrices.** `reduction_bits_random_data` (oracle test of
   `sheetrs-calc`) gives random data sets to `SUM`, `SUMSQ`, `PRODUCT`, `AVERAGE`, `COUNT`, `MAX`, `MIN`,
   `AVEDEV`, `KURT`, `SKEW`, `VAR`, `VARP`, `STDEV`, `STDEVP`, `DEVSQ`, `COVAR`, `SLOPE`, `INTERCEPT`, `RSQ`,
@@ -288,62 +1092,425 @@ fails if it grows or shrinks.
   the first of them. `LINEST` of one variable with an intercept takes the sums of the deviations from the means with
   compensation, `slope = sxy/sxx`, `intercept = ȳ - slope·x̄`, the explained sum `slope·slope·sxx`, the residual
   sum from the centered values, `sey/sqrt(sxx)` for the error of the slope and `sey·sqrt(1/n + x̄²/sxx)` for the
-  error of the intercept. What stays open is what has no probe yet: the regressions of several variables and
+  error of the intercept. `AGGREGATE` reads its data in the order of the columns with the arguments after the range first (`AGGREGATE(8,0,A1:B3,2)` takes the 2 before the six cells of the range), as the functions of deviation do, and gives the oracle's bits. What stays open is what has no probe that reproduces it: the regressions of several variables and
   those with no intercept (the oracle's Householder decomposition scales each column by its largest entry and
-  applies the reflections in an order that the engine does not follow), the inverse of a matrix (`MINVERSE`), the
-  series of `BESSELJ`, and `AGGREGATE` over a reference with a rank (`AGGREGATE(8,0,A1:B3,2)` and
-  `AGGREGATE(11,0,A1:B3,2)`).
+  applies the reflections in an order that the engine does not follow), and the series of `BESSELJ`.
 
-| Function | Case | Cap (units of the last place) | Stage | Test |
-| --- | --- | --- | --- | --- |
-| `BESSELK` | `BESSELK(1e-5,3)` | 2 | M2 | `bessel_calculate` |
-| `OPT_PROB_HIT` | `OPT_PROB_HIT(100,0.2,0.05,1,90,110)` | 2 | M2 | `options_calculate` |
-| `LOGEST` | `SUM(LOGEST({3,5,8,9},{1,2,3,4}))` | 1 | M2 | `matrix_functions_calculate` |
-| `BESSELJ` | `BESSELJ(0.5,0)` | 1 | M2 | `bessel_calculate` |
-| `BESSELJ` | `BESSELJ(0.5,2)` | 1 | M2 | `bessel_calculate` |
-| `BESSELJ` | `BESSELJ(0.5,3)` | 1 | M2 | `bessel_calculate` |
-| `BESSELJ` | `BESSELJ(0.5,0.5)` | 1 | M2 | `bessel_calculate` |
-| `BESSELJ` | `BESSELJ(1,3)` | 1 | M2 | `bessel_calculate` |
-| `BESSELJ` | `BESSELJ(1,5)` | 1 | M2 | `bessel_calculate` |
-| `BESSELJ` | `BESSELJ(1,10)` | 1 | M2 | `bessel_calculate` |
-| `BESSELJ` | `BESSELJ(1,20)` | 1 | M2 | `bessel_calculate` |
-| `BESSELJ` | `BESSELJ(2,10)` | 1 | M2 | `bessel_calculate` |
-| `BESSELJ` | `BESSELJ(2,50)` | 1 | M2 | `bessel_calculate` |
-| `BESSELJ` | `BESSELJ(2.5,2)` | 1 | M2 | `bessel_calculate` |
-| `BESSELJ` | `BESSELJ(2.5,10)` | 1 | M2 | `bessel_calculate` |
-| `BESSELJ` | `BESSELJ(2.5,20)` | 1 | M2 | `bessel_calculate` |
-| `BESSELJ` | `BESSELJ(10,2)` | 1 | M2 | `bessel_calculate` |
-| `BESSELJ` | `BESSELJ(10,20)` | 1 | M2 | `bessel_calculate` |
-| `BESSELJ` | `BESSELJ(20,50)` | 1 | M2 | `bessel_calculate` |
-| `BESSELJ` | `BESSELJ(-1,3)` | 1 | M2 | `bessel_calculate` |
-| `BESSELJ` | `BESSELJ(-1,5)` | 1 | M2 | `bessel_calculate` |
-| `BESSELJ` | `BESSELJ(-1,10)` | 1 | M2 | `bessel_calculate` |
-| `BESSELJ` | `BESSELJ(-0.5,0)` | 1 | M2 | `bessel_calculate` |
-| `BESSELJ` | `BESSELJ(-0.5,2)` | 1 | M2 | `bessel_calculate` |
-| `BESSELJ` | `BESSELJ(-0.5,3)` | 1 | M2 | `bessel_calculate` |
-| `BESSELJ` | `BESSELJ(-0.5,0.5)` | 1 | M2 | `bessel_calculate` |
-| `BESSELJ` | `BESSELJ(1e-5,10)` | 1 | M2 | `bessel_calculate` |
-| `BESSELJ` | `BESSELJ(1e-10,5)` | 1 | M2 | `bessel_calculate` |
-| `BESSELJ` | `BESSELJ(1e-10,10)` | 1 | M2 | `bessel_calculate` |
-| `BESSELJ` | `BESSELJ(0.1,3)` | 1 | M2 | `bessel_calculate` |
-| `BESSELJ` | `BESSELJ(3.7,1)` | 1 | M2 | `bessel_calculate` |
-| `BESSELJ` | `BESSELJ(3.7,2)` | 1 | M2 | `bessel_calculate` |
-| `BESSELJ` | `BESSELJ(3.7,3)` | 1 | M2 | `bessel_calculate` |
-| `BESSELJ` | `BESSELJ(3.7,1.9)` | 1 | M2 | `bessel_calculate` |
-| `AGGREGATE` | `_xlfn.AGGREGATE(8,0,A1:B3,2)` | 1 | M2 | `aggregates_rest_calculate` |
-| `AGGREGATE` | `_xlfn.AGGREGATE(11,0,A1:B3,2)` | 1 | M2 | `aggregates_rest_calculate` |
-| `MINVERSE` | `INDEX(MINVERSE({1,2;3,4}),1,1)` | 1 | M2 | `matrix_functions_calculate` |
-| `MINVERSE` | `INDEX(MINVERSE({1,2;3,4}),2,1)` | 1 | M2 | `matrix_functions_calculate` |
-| `MINVERSE` | `INDEX(MINVERSE({1,2;3,4}),2,2)` | 1 | M2 | `matrix_functions_calculate` |
-| `MINVERSE` | `INDEX(MINVERSE({1,2,3;4,5,6;7,8,10}),3,3)` | 1 | M2 | `matrix_functions_calculate` |
-| `MINVERSE` | `INDEX(MINVERSE({TRUE,2;3,4}),1,1)` | 1 | M2 | `matrix_functions_calculate` |
-| `MINVERSE` | `INDEX(MINVERSE({TRUE,2;3,4}),2,1)` | 1 | M2 | `matrix_functions_calculate` |
-| `MINVERSE` | `INDEX(MINVERSE({TRUE,2;3,4}),2,2)` | 1 | M2 | `matrix_functions_calculate` |
-| `TREND` | `INDEX(TREND({3;5;8;9},{1,2;3,4;5,6;7,9}),1,1)` | 1 | M2 | `matrix_functions_calculate` |
-| `TREND` | `INDEX(TREND({3;5;8;9},{1,2;3,4;5,6;7,9}),2,1)` | 1 | M2 | `matrix_functions_calculate` |
-| `TREND` | `INDEX(TREND({3;5;8;9},{1,2;3,4;5,6;7,9},{1,2;3,4}),1,1)` | 1 | M2 | `matrix_functions_calculate` |
-| `TREND` | `INDEX(TREND({3;5;8;9},{1,2;3,4;5,6;7,9},{1,2;3,4}),2,1)` | 1 | M2 | `matrix_functions_calculate` |
-| `TREND` | `INDEX(TREND({3;5;8;9},{1,2;3,4;5,6;7,9},{1,2}),1,1)` | 1 | M2 | `matrix_functions_calculate` |
-| `LINEST` | `INDEX(LINEST({3;5;8;9},{1,2;3,4;5,6;7,9},FALSE,TRUE),3,2)` | 1 | M2 | `matrix_functions_calculate` |
-| `LINEST` | `INDEX(LINEST({3;5;8;9},{1,2;3,4;5,6;7,9},FALSE,TRUE),4,1)` | 1 | M2 | `matrix_functions_calculate` |
-| `LINEST` | `INDEX(LINEST({1,2,3},{1,1,1},FALSE,TRUE),2,1)` | 1 | M2 | `matrix_functions_calculate` |
+| Function | Case | Cap (units of the last place) | Stage | Test | Technical reason |
+| --- | --- | --- | --- | --- | --- |
+| `BETAINV` | `BETAINV(0.001,1,1)` | 4 | M2 | `distributions_functions_calculate` | not libm: measured 4 units |
+| `BETAINV` | `BETAINV(0.001,2,3)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `BETAINV` | `BETAINV(0.1,10,10)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `BETAINV` | `BETAINV(0.5,2,3)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `BETAINV` | `BETAINV(0.999,10,10)` | 10 | M2 | `distributions_functions_calculate` | not libm: measured 10 units |
+| `BETA.INV` | `_xlfn.BETA.INV(0.001,1,1)` | 4 | M2 | `distributions_functions_calculate` | not libm: measured 4 units |
+| `BETA.INV` | `_xlfn.BETA.INV(0.001,2,3)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `BETA.INV` | `_xlfn.BETA.INV(0.001,10,10,-1,2)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `BETA.INV` | `_xlfn.BETA.INV(0.1,10,10)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `BETA.INV` | `_xlfn.BETA.INV(0.5,2,3)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `BETA.INV` | `_xlfn.BETA.INV(0.5,0.5,0.5,-1,2)` | 2 | M2 | `distributions_functions_calculate` | not libm: recalculated with glibc the difference grows to 16 units, more than the 2 of the engine; the series or continued fraction of the engine accumulates the rounding differently from the oracle's |
+| `BETA.INV` | `_xlfn.BETA.INV(0.5,5,1,-1,2)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `BETA.INV` | `_xlfn.BETA.INV(0.9,2,3,-1,2)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `BETA.INV` | `_xlfn.BETA.INV(0.999,10,10)` | 10 | M2 | `distributions_functions_calculate` | not libm: measured 10 units |
+| `BETA.INV` | `_xlfn.BETA.INV(0.999,10,10,-1,2)` | 14 | M2 | `distributions_functions_calculate` | not libm: measured 14 units |
+| `BINOMDIST` | `BINOMDIST(0,10,0.5,TRUE)` | 5 | M2 | `distributions_functions_calculate` | not libm: measured 5 units |
+| `BINOMDIST` | `BINOMDIST(0,5.5,0.5,TRUE)` | 3 | M2 | `distributions_functions_calculate` | not libm: measured 3 units |
+| `BINOMDIST` | `BINOMDIST(0,5.5,0.1,TRUE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `BINOMDIST` | `BINOMDIST(1,5.5,0.5,TRUE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `BINOMDIST` | `BINOMDIST(5,10,0.5,TRUE)` | 4 | M2 | `distributions_functions_calculate` | not libm: measured 4 units |
+| `BINOMDIST` | `BINOMDIST(2.5,10,0.5,TRUE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `BINOM.DIST` | `_xlfn.BINOM.DIST(0,10,0.5,TRUE)` | 5 | M2 | `distributions_functions_calculate` | not libm: measured 5 units |
+| `BINOM.DIST` | `_xlfn.BINOM.DIST(0,5.5,0.5,TRUE)` | 3 | M2 | `distributions_functions_calculate` | not libm: measured 3 units |
+| `BINOM.DIST` | `_xlfn.BINOM.DIST(0,5.5,0.1,TRUE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `BINOM.DIST` | `_xlfn.BINOM.DIST(1,10,0.5,FALSE)` | 6 | M2 | `distributions_functions_calculate` | not libm: measured 6 units |
+| `BINOM.DIST` | `_xlfn.BINOM.DIST(1,10,0.1,FALSE)` | 8 | M2 | `distributions_functions_calculate` | not libm: measured 8 units |
+| `BINOM.DIST` | `_xlfn.BINOM.DIST(1,5.5,0.5,TRUE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `BINOM.DIST` | `_xlfn.BINOM.DIST(1,5.5,0.5,FALSE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `BINOM.DIST` | `_xlfn.BINOM.DIST(3,10,0.1,FALSE)` | 7 | M2 | `distributions_functions_calculate` | not libm: measured 7 units |
+| `BINOM.DIST` | `_xlfn.BINOM.DIST(5,10,0.5,TRUE)` | 4 | M2 | `distributions_functions_calculate` | not libm: measured 4 units |
+| `BINOM.DIST` | `_xlfn.BINOM.DIST(2.5,10,0.5,TRUE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `CHISQ.DIST` | `_xlfn.CHISQ.DIST(0.5,10,FALSE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `CHISQ.DIST` | `_xlfn.CHISQ.DIST(2,10,FALSE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `CHISQ.DIST` | `_xlfn.CHISQ.DIST(5,10,FALSE)` | 4 | M2 | `distributions_functions_calculate` | not libm: measured 4 units |
+| `CHISQ.DIST` | `_xlfn.CHISQ.DIST(10,10,FALSE)` | 3 | M2 | `distributions_functions_calculate` | not libm: measured 3 units |
+| `CHISQ.DIST` | `_xlfn.CHISQ.DIST(30,10,FALSE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `CHISQINV` | `CHISQINV(0.1,3)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `CHISQINV` | `CHISQINV(0.5,1)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `CHISQINV` | `CHISQINV(0.9,1)` | 4 | M2 | `distributions_functions_calculate` | not libm: measured 4 units |
+| `CHISQ.INV` | `_xlfn.CHISQ.INV(0.1,3)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `CHISQ.INV` | `_xlfn.CHISQ.INV(0.5,1)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `CHISQ.INV` | `_xlfn.CHISQ.INV(0.9,1)` | 4 | M2 | `distributions_functions_calculate` | not libm: measured 4 units |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(0.1,10.5,1,FALSE)` | 17 | M2 | `distributions_functions_calculate` | not libm: measured 17 units |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(0.5,5,2,FALSE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(1,5,0.5,FALSE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(1,5,1,FALSE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(1,10.5,0.5,FALSE)` | 2 | M2 | `distributions_functions_calculate` | not libm: the difference of 25 units is over the ceiling of an exception and glibc leaves 25; the series or continued fraction of the engine accumulates the rounding differently from the oracle's |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(1,10.5,1,FALSE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(2,0.5,0.5,FALSE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(2,5,1,FALSE)` | 3 | M2 | `distributions_functions_calculate` | not libm: measured 3 units |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(2,10.5,1,FALSE)` | 2 | M2 | `distributions_functions_calculate` | not libm: the difference of 25 units is over the ceiling of an exception and glibc leaves 25; the series or continued fraction of the engine accumulates the rounding differently from the oracle's |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(2,10.5,2,FALSE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(3.5,0.5,1,FALSE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(3.5,10.5,0.5,FALSE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(3.5,10.5,1,FALSE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(5,5,0.5,FALSE)` | 3 | M2 | `distributions_functions_calculate` | not libm: measured 3 units |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(5,5,1,FALSE)` | 4 | M2 | `distributions_functions_calculate` | not libm: measured 4 units |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(5,5,2,FALSE)` | 3 | M2 | `distributions_functions_calculate` | not libm: measured 3 units |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(10,2,0.5,FALSE)` | 7 | M2 | `distributions_functions_calculate` | not libm: recalculated with glibc the difference grows to 8 units, more than the 7 of the engine; the series or continued fraction of the engine accumulates the rounding differently from the oracle's |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(10,5,1,FALSE)` | 4 | M2 | `distributions_functions_calculate` | not libm: measured 4 units |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(10,5,2,FALSE)` | 4 | M2 | `distributions_functions_calculate` | not libm: measured 4 units |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(10,10.5,0.5,FALSE)` | 7 | M2 | `distributions_functions_calculate` | not libm: measured 7 units |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(10,10.5,1,FALSE)` | 6 | M2 | `distributions_functions_calculate` | not libm: measured 6 units |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(10,10.5,2,FALSE)` | 11 | M2 | `distributions_functions_calculate` | not libm: measured 11 units |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(30,5,2,FALSE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(30,10.5,1,FALSE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(30,10.5,2,FALSE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `LOGNORMDIST` | `LOGNORMDIST(1,1,0.5,TRUE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `LOGNORMDIST` | `LOGNORMDIST(1,1,0.5)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `NORMDIST` | `NORMDIST(-2,-1,0.5,TRUE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `NORMSDIST` | `NORMSDIST(-2)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `NORM.S.DIST` | `_xlfn.NORM.S.DIST(-2,TRUE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `PMT` | `PMT(0.05,360,1000,0,1)` | 22 | M2 | `financial_functions_calculate` | not libm: recalculated with glibc the difference stays at 22 units and the input is not of the distributions; the payment of the annuity due (`type` 1) is not the oracle's |
+| `PMT` | `PMT(0.05,360,-1000,0,1)` | 22 | M2 | `financial_functions_calculate` | not libm: recalculated with glibc the difference stays at 22 units and the input is not of the distributions; the payment of the annuity due (`type` 1) is not the oracle's |
+| `PMT` | `PMT(0.1,360,1000,0,1)` | 19 | M2 | `financial_functions_calculate` | not libm: recalculated with glibc the difference stays at 19 units and the input is not of the distributions; the payment of the annuity due (`type` 1) is not the oracle's |
+| `PMT` | `PMT(0.1,360,-1000,0,1)` | 19 | M2 | `financial_functions_calculate` | not libm: recalculated with glibc the difference stays at 19 units and the input is not of the distributions; the payment of the annuity due (`type` 1) is not the oracle's |
+| `PMT` | `PMT(0.005,10,1000,0,1)` | 2 | M2 | `financial_functions_calculate` | not libm: recalculated with glibc the difference stays at 2 units and the input is not of the distributions; the payment of the annuity due (`type` 1) is not the oracle's |
+| `PMT` | `PMT(0.005,10,-1000,0,1)` | 2 | M2 | `financial_functions_calculate` | not libm: recalculated with glibc the difference stays at 2 units and the input is not of the distributions; the payment of the annuity due (`type` 1) is not the oracle's |
+| `TDIST` | `TDIST(0.5,30,1)` | 4 | M2 | `distributions_functions_calculate` | not libm: measured 4 units |
+| `TDIST` | `TDIST(0.5,30,2)` | 4 | M2 | `distributions_functions_calculate` | not libm: measured 4 units |
+| `TDIST` | `TDIST(2,10,1)` | 5 | M2 | `distributions_functions_calculate` | not libm: measured 5 units |
+| `TDIST` | `TDIST(2,10,2)` | 5 | M2 | `distributions_functions_calculate` | not libm: measured 5 units |
+| `T.DIST` | `_xlfn.T.DIST(0,3,FALSE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `T.DIST` | `_xlfn.T.DIST(0.5,3,FALSE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `T.DIST` | `_xlfn.T.DIST(0.5,30,TRUE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `T.DIST` | `_xlfn.T.DIST(1,3,FALSE)` | 3 | M2 | `distributions_functions_calculate` | not libm: measured 3 units |
+| `T.DIST` | `_xlfn.T.DIST(1,10,TRUE)` | 5 | M2 | `distributions_functions_calculate` | not libm: measured 5 units |
+| `T.DIST` | `_xlfn.T.DIST(1,30,TRUE)` | 7 | M2 | `distributions_functions_calculate` | not libm: measured 7 units |
+| `T.DIST` | `_xlfn.T.DIST(2,10,FALSE)` | 3 | M2 | `distributions_functions_calculate` | not libm: measured 3 units |
+| `T.DIST` | `_xlfn.T.DIST(-1,1,TRUE)` | 7 | M2 | `distributions_functions_calculate` | not libm: recalculated with glibc the difference grows to 9 units, more than the 7 of the engine; the series or continued fraction of the engine accumulates the rounding differently from the oracle's |
+| `T.DIST` | `_xlfn.T.DIST(-1,3,FALSE)` | 3 | M2 | `distributions_functions_calculate` | not libm: measured 3 units |
+| `T.DIST` | `_xlfn.T.DIST(-2,2,TRUE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `T.DIST` | `_xlfn.T.DIST(-2,10,FALSE)` | 3 | M2 | `distributions_functions_calculate` | not libm: measured 3 units |
+| `T.DIST` | `_xlfn.T.DIST(-2,2.5,TRUE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `T.DIST` | `_xlfn.T.DIST(3.5,2,FALSE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `T.DIST` | `_xlfn.T.DIST(3.5,10,FALSE)` | 5 | M2 | `distributions_functions_calculate` | not libm: measured 5 units |
+| `T.DIST` | `_xlfn.T.DIST(3.5,30,FALSE)` | 5 | M2 | `distributions_functions_calculate` | not libm: measured 5 units |
+| `T.DIST` | `_xlfn.T.DIST(3.5,2.5,FALSE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `T.DIST` | `_xlfn.T.DIST(10,10,FALSE)` | 5 | M2 | `distributions_functions_calculate` | not libm: measured 5 units |
+| `T.DIST` | `_xlfn.T.DIST(-10,2,TRUE)` | 5 | M2 | `distributions_functions_calculate` | not libm: measured 5 units |
+| `T.DIST` | `_xlfn.T.DIST(-10,10,FALSE)` | 5 | M2 | `distributions_functions_calculate` | not libm: measured 5 units |
+| `T.DIST` | `_xlfn.T.DIST(-10,2.5,TRUE)` | 5 | M2 | `distributions_functions_calculate` | not libm: measured 5 units |
+| `T.DIST` | `_xlfn.T.DIST(100,10,FALSE)` | 32 | M2 | `distributions_functions_calculate` | not libm: the difference of 25 units is over the ceiling of an exception and glibc leaves 24; the series or continued fraction of the engine accumulates the rounding differently from the oracle's |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(0.5,30)` | 4 | M2 | `distributions_functions_calculate` | not libm: measured 4 units |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(2,10)` | 5 | M2 | `distributions_functions_calculate` | not libm: measured 5 units |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(0.5,30)` | 4 | M2 | `distributions_functions_calculate` | not libm: measured 4 units |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(2,10)` | 5 | M2 | `distributions_functions_calculate` | not libm: measured 5 units |
+| `TINV` | `TINV(0.1,10)` | 5 | M2 | `distributions_functions_calculate` | not libm: measured 5 units |
+| `TINV` | `TINV(0.5,2)` | 4 | M2 | `distributions_functions_calculate` | not libm: measured 4 units |
+| `TINV` | `TINV(0.5,3)` | 5 | M2 | `distributions_functions_calculate` | not libm: recalculated with glibc the difference grows to 7 units, more than the 5 of the engine; the series or continued fraction of the engine accumulates the rounding differently from the oracle's |
+| `TINV` | `TINV(0.5,2.5)` | 4 | M2 | `distributions_functions_calculate` | not libm: measured 4 units |
+| `T.INV.2T` | `_xlfn.T.INV.2T(0.1,10)` | 5 | M2 | `distributions_functions_calculate` | not libm: measured 5 units |
+| `T.INV.2T` | `_xlfn.T.INV.2T(0.5,2)` | 4 | M2 | `distributions_functions_calculate` | not libm: measured 4 units |
+| `T.INV.2T` | `_xlfn.T.INV.2T(0.5,3)` | 5 | M2 | `distributions_functions_calculate` | not libm: recalculated with glibc the difference grows to 7 units, more than the 5 of the engine; the series or continued fraction of the engine accumulates the rounding differently from the oracle's |
+| `T.INV.2T` | `_xlfn.T.INV.2T(0.5,2.5)` | 4 | M2 | `distributions_functions_calculate` | not libm: measured 4 units |
+| `BETA.DIST` | `_xlfn.BETA.DIST(0,2,3,TRUE,-1,2)` | 4 | M2 | `distributions_functions_calculate` | not libm: measured 4 units |
+| `BETA.DIST` | `_xlfn.BETA.DIST(0,5,1,TRUE,-1,2)` | 3 | M2 | `distributions_functions_calculate` | not libm: measured 3 units |
+| `BETA.DIST` | `_xlfn.BETA.DIST(0.1,5,1,FALSE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `BETA.DIST` | `_xlfn.BETA.DIST(0.5,0.5,0.5,TRUE)` | 7 | M2 | `distributions_functions_calculate` | not libm: recalculated with glibc the difference grows to 9 units, more than the 7 of the engine; the series or continued fraction of the engine accumulates the rounding differently from the oracle's |
+| `BETA.DIST` | `_xlfn.BETA.DIST(0.5,0.5,0.5,TRUE,0,1)` | 7 | M2 | `distributions_functions_calculate` | not libm: recalculated with glibc the difference grows to 9 units, more than the 7 of the engine; the series or continued fraction of the engine accumulates the rounding differently from the oracle's |
+| `BETA.DIST` | `_xlfn.BETA.DIST(0.5,0.5,0.5,TRUE,-1,2)` | 7 | M2 | `distributions_functions_calculate` | not libm: recalculated with glibc the difference grows to 9 units, more than the 7 of the engine; the series or continued fraction of the engine accumulates the rounding differently from the oracle's |
+| `BETA.DIST` | `_xlfn.BETA.DIST(0.5,5,1,TRUE)` | 3 | M2 | `distributions_functions_calculate` | not libm: measured 3 units |
+| `BETA.DIST` | `_xlfn.BETA.DIST(0.5,5,1,TRUE,0,1)` | 3 | M2 | `distributions_functions_calculate` | not libm: measured 3 units |
+| `BETA.DIST` | `_xlfn.BETA.DIST(0.5,5,1,TRUE,-1,2)` | 3 | M2 | `distributions_functions_calculate` | not libm: measured 3 units |
+| `BETADIST` | `BETADIST(0.5,0.5,0.5)` | 7 | M2 | `distributions_functions_calculate` | not libm: recalculated with glibc the difference grows to 9 units, more than the 7 of the engine; the series or continued fraction of the engine accumulates the rounding differently from the oracle's |
+| `BETADIST` | `BETADIST(0.5,0.5,0.5,0,1)` | 7 | M2 | `distributions_functions_calculate` | not libm: recalculated with glibc the difference grows to 9 units, more than the 7 of the engine; the series or continued fraction of the engine accumulates the rounding differently from the oracle's |
+| `BETADIST` | `BETADIST(0.5,5,1)` | 3 | M2 | `distributions_functions_calculate` | not libm: measured 3 units |
+| `BETADIST` | `BETADIST(0.5,5,1,0,1)` | 3 | M2 | `distributions_functions_calculate` | not libm: measured 3 units |
+| `CHIDIST` | `CHIDIST(2,1)` | 4 | M2 | `distributions_functions_calculate` | not libm: measured 4 units |
+| `CHIDIST` | `CHIDIST(5,1)` | 28 | M2 | `distributions_functions_calculate` | not libm: the difference of 25 units is over the ceiling of an exception and glibc leaves 25; the series or continued fraction of the engine accumulates the rounding differently from the oracle's |
+| `CHIDIST` | `CHIDIST(10,3)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `CHISQ.DIST.RT` | `_xlfn.CHISQ.DIST.RT(2,1)` | 4 | M2 | `distributions_functions_calculate` | not libm: measured 4 units |
+| `CHISQ.DIST.RT` | `_xlfn.CHISQ.DIST.RT(5,1)` | 28 | M2 | `distributions_functions_calculate` | not libm: the difference of 25 units is over the ceiling of an exception and glibc leaves 25; the series or continued fraction of the engine accumulates the rounding differently from the oracle's |
+| `CHISQ.DIST.RT` | `_xlfn.CHISQ.DIST.RT(10,3)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `F.DIST` | `_xlfn.F.DIST(0.5,2,3,TRUE)` | 3 | M2 | `distributions_functions_calculate` | not libm: measured 3 units |
+| `F.DIST` | `_xlfn.F.DIST(0.5,2,3,FALSE)` | 3 | M2 | `distributions_functions_calculate` | not libm: recalculated with glibc the difference grows to 21 units, more than the 17 of the engine; the series or continued fraction of the engine accumulates the rounding differently from the oracle's |
+| `F.DIST` | `_xlfn.F.DIST(0.5,10,5,FALSE)` | 21 | M2 | `distributions_functions_calculate` | not libm: recalculated with glibc the difference grows to 16 units, more than the 5 of the engine; the series or continued fraction of the engine accumulates the rounding differently from the oracle's |
+| `F.DIST` | `_xlfn.F.DIST(0.5,2.5,3.5,TRUE)` | 3 | M2 | `distributions_functions_calculate` | not libm: measured 3 units |
+| `F.DIST` | `_xlfn.F.DIST(0.5,2.5,3.5,FALSE)` | 3 | M2 | `distributions_functions_calculate` | not libm: recalculated with glibc the difference grows to 21 units, more than the 17 of the engine; the series or continued fraction of the engine accumulates the rounding differently from the oracle's |
+| `F.DIST` | `_xlfn.F.DIST(1,2,3,TRUE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `F.DIST` | `_xlfn.F.DIST(1,2.5,3.5,TRUE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `F.DIST` | `_xlfn.F.DIST(2,10,5,FALSE)` | 18 | M2 | `distributions_functions_calculate` | not libm: recalculated with glibc the difference grows to 12 units, more than the 10 of the engine; the series or continued fraction of the engine accumulates the rounding differently from the oracle's |
+| `F.DIST` | `_xlfn.F.DIST(5,2,3,FALSE)` | 6 | M2 | `distributions_functions_calculate` | not libm: recalculated with glibc the difference grows to 23 units, more than the 22 of the engine; the series or continued fraction of the engine accumulates the rounding differently from the oracle's |
+| `F.DIST` | `_xlfn.F.DIST(5,2.5,3.5,FALSE)` | 6 | M2 | `distributions_functions_calculate` | not libm: recalculated with glibc the difference grows to 23 units, more than the 22 of the engine; the series or continued fraction of the engine accumulates the rounding differently from the oracle's |
+| `F.DIST` | `_xlfn.F.DIST(5,10,5,FALSE)` | 25 | M2 | `distributions_functions_calculate` | not libm: measured 25 units |
+| `F.DIST.RT` | `_xlfn.F.DIST.RT(0.5,2,3)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `F.DIST.RT` | `_xlfn.F.DIST.RT(0.5,2.5,3.5)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `F.DIST.RT` | `_xlfn.F.DIST.RT(1,2,3)` | 4 | M2 | `distributions_functions_calculate` | not libm: measured 4 units |
+| `F.DIST.RT` | `_xlfn.F.DIST.RT(1,2.5,3.5)` | 4 | M2 | `distributions_functions_calculate` | not libm: measured 4 units |
+| `F.DIST.RT` | `_xlfn.F.DIST.RT(2,2,3)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `F.DIST.RT` | `_xlfn.F.DIST.RT(2,2.5,3.5)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `F.INV` | `_xlfn.F.INV(0.001,5,10)` | 8 | M2 | `distributions_functions_calculate` | not libm: measured 8 units |
+| `F.INV` | `_xlfn.F.INV(0.001,10,5)` | 13 | M2 | `distributions_functions_calculate` | not libm: recalculated with glibc the difference grows to 11 units, more than the 5 of the engine; the series or continued fraction of the engine accumulates the rounding differently from the oracle's |
+| `F.INV` | `_xlfn.F.INV(0.9,2,3)` | 3 | M2 | `distributions_functions_calculate` | not libm: measured 3 units |
+| `FDIST` | `FDIST(0.5,2,3)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `FDIST` | `FDIST(0.5,2.5,3.5)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `FDIST` | `FDIST(1,2,3)` | 4 | M2 | `distributions_functions_calculate` | not libm: measured 4 units |
+| `FDIST` | `FDIST(1,2.5,3.5)` | 4 | M2 | `distributions_functions_calculate` | not libm: measured 4 units |
+| `FDIST` | `FDIST(2,2,3)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `FDIST` | `FDIST(2,2.5,3.5)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.5,0.5,0.5)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.5,0.5,1)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.5,10.5,0.5)` | 3 | M2 | `distributions_functions_calculate` | not libm: measured 3 units |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.9,0.5,0.5)` | 4 | M2 | `distributions_functions_calculate` | not libm: measured 4 units |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.9,0.5,1)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.999,10.5,0.5)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.999,10.5,1)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `GAMMAINV` | `GAMMAINV(0.5,0.5,0.5)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `GAMMAINV` | `GAMMAINV(0.5,0.5,1)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `GAMMAINV` | `GAMMAINV(0.5,10.5,0.5)` | 3 | M2 | `distributions_functions_calculate` | not libm: measured 3 units |
+| `GAMMAINV` | `GAMMAINV(0.9,0.5,0.5)` | 4 | M2 | `distributions_functions_calculate` | not libm: measured 4 units |
+| `GAMMAINV` | `GAMMAINV(0.9,0.5,1)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `GAMMAINV` | `GAMMAINV(0.999,10.5,0.5)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `GAMMAINV` | `GAMMAINV(0.999,10.5,1)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `GROWTH` | `INDEX(GROWTH({3;5;8;9},{1,2;3,4;5,6;7,9}),1,1)` | 3 | M2 | `matrix_functions_calculate` | not libm: recalculated with glibc the difference stays at 2 units and the input is not of the distributions; the oracle's decomposition runs its operations in an order that the engine does not follow |
+| `GROWTH` | `INDEX(GROWTH({3;5;8;9},{1,2;3,4;5,6;7,9},{1,2}),1,1)` | 3 | M2 | `matrix_functions_calculate` | not libm: recalculated with glibc the difference stays at 2 units and the input is not of the distributions; the oracle's decomposition runs its operations in an order that the engine does not follow |
+| `GROWTH` | `INDEX(GROWTH({3;5;8;9},{1,2;3,4;5,6;7,9},{1,2;3,4}),1,1)` | 3 | M2 | `matrix_functions_calculate` | not libm: recalculated with glibc the difference stays at 2 units and the input is not of the distributions; the oracle's decomposition runs its operations in an order that the engine does not follow |
+| `IPMT` | `IPMT(0.05,5,5,-1000,0,1)` | 8 | M2 | `financial_functions_calculate` | not libm: recalculated with glibc the difference stays at 8 units and the input is not of the distributions; the payment of the annuity due (`type` 1) is not the oracle's |
+| `IPMT` | `IPMT(0.05,5,5,1000,0,1)` | 8 | M2 | `financial_functions_calculate` | not libm: recalculated with glibc the difference stays at 8 units and the input is not of the distributions; the payment of the annuity due (`type` 1) is not the oracle's |
+| `IPMT` | `IPMT(-0.01,5,5,1000,0,1)` | 6 | M2 | `financial_functions_calculate` | not libm: recalculated with glibc the difference stays at 6 units and the input is not of the distributions; the payment of the annuity due (`type` 1) is not the oracle's |
+| `IPMT` | `IPMT(-0.01,5,5,-1000,0,1)` | 6 | M2 | `financial_functions_calculate` | not libm: recalculated with glibc the difference stays at 6 units and the input is not of the distributions; the payment of the annuity due (`type` 1) is not the oracle's |
+| `LOGEST` | `INDEX(LOGEST({3;5;8;9},{1,2;3,4;5,6;7,9},FALSE,FALSE),1,1)` | 3 | M2 | `matrix_functions_calculate` | not libm: recalculated with glibc the difference stays at 3 units and the input is not of the distributions; the oracle's decomposition runs its operations in an order that the engine does not follow |
+| `LOGEST` | `INDEX(LOGEST({3;5;8;9},{1,2;3,4;5,6;7,9},FALSE,FALSE),1,2)` | 3 | M2 | `matrix_functions_calculate` | not libm: recalculated with glibc the difference stays at 3 units and the input is not of the distributions; the oracle's decomposition runs its operations in an order that the engine does not follow |
+| `LOGEST` | `INDEX(LOGEST({3;5;8;9},{1,2;3,4;5,6;7,9},FALSE,TRUE),1,1)` | 3 | M2 | `matrix_functions_calculate` | not libm: recalculated with glibc the difference stays at 3 units and the input is not of the distributions; the oracle's decomposition runs its operations in an order that the engine does not follow |
+| `LOGEST` | `INDEX(LOGEST({3;5;8;9},{1,2;3,4;5,6;7,9},FALSE,TRUE),1,2)` | 3 | M2 | `matrix_functions_calculate` | not libm: recalculated with glibc the difference stays at 3 units and the input is not of the distributions; the oracle's decomposition runs its operations in an order that the engine does not follow |
+| `LOGEST` | `INDEX(LOGEST({3;5;8;9},{1,2;3,4;5,6;7,9},FALSE,TRUE),2,1)` | 12 | M2 | `matrix_functions_calculate` | not libm: recalculated with glibc the difference stays at 12 units and the input is not of the distributions; the oracle's decomposition runs its operations in an order that the engine does not follow |
+| `LOGEST` | `INDEX(LOGEST({3;5;8;9},{1,2;3,4;5,6;7,9},FALSE,TRUE),2,2)` | 15 | M2 | `matrix_functions_calculate` | not libm: recalculated with glibc the difference stays at 15 units and the input is not of the distributions; the oracle's decomposition runs its operations in an order that the engine does not follow |
+| `LOGEST` | `INDEX(LOGEST({3;5;8;9},{1,2;3,4;5,6;7,9},FALSE,TRUE),5,2)` | 2 | M2 | `matrix_functions_calculate` | not libm: recalculated with glibc the difference grows to 3 units, more than the 2 of the engine; the oracle's decomposition runs its operations in an order that the engine does not follow |
+| `LOGEST` | `INDEX(LOGEST({3;5;8;9},{1,2;3,4;5,6;7,9},TRUE,TRUE),1,3)` | 5 | M2 | `matrix_functions_calculate` | not libm: recalculated with glibc the difference stays at 3 units and the input is not of the distributions; the oracle's decomposition runs its operations in an order that the engine does not follow |
+| `LOGEST` | `INDEX(LOGEST({3;5;8;9},{1,2;3,4;5,6;7,9},TRUE,TRUE),5,1)` | 4 | M2 | `matrix_functions_calculate` | not libm: recalculated with glibc the difference stays at 2 units and the input is not of the distributions; the oracle's decomposition runs its operations in an order that the engine does not follow |
+| `LOGNORM.DIST` | `_xlfn.LOGNORM.DIST(1,1,0.5,TRUE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `NEGBINOM.DIST` | `_xlfn.NEGBINOM.DIST(0,1,0.1,TRUE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `NEGBINOM.DIST` | `_xlfn.NEGBINOM.DIST(0,10,0.5,TRUE)` | 5 | M2 | `distributions_functions_calculate` | not libm: measured 5 units |
+| `NEGBINOM.DIST` | `_xlfn.NEGBINOM.DIST(1,10,0.5,FALSE)` | 6 | M2 | `distributions_functions_calculate` | not libm: measured 6 units |
+| `NEGBINOM.DIST` | `_xlfn.NEGBINOM.DIST(1,10,0.1,FALSE)` | 43 | M2 | `distributions_functions_calculate` | not libm: measured 43 units |
+| `NEGBINOM.DIST` | `_xlfn.NEGBINOM.DIST(3,1,0.1,TRUE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `NEGBINOM.DIST` | `_xlfn.NEGBINOM.DIST(3,3,0.1,FALSE)` | 4 | M2 | `distributions_functions_calculate` | not libm: recalculated with glibc the difference grows to 11 units, more than the 10 of the engine; the series or continued fraction of the engine accumulates the rounding differently from the oracle's |
+| `NEGBINOM.DIST` | `_xlfn.NEGBINOM.DIST(10,1,0.1,TRUE)` | 5 | M2 | `distributions_functions_calculate` | not libm: measured 5 units |
+| `NEGBINOM.DIST` | `_xlfn.NEGBINOM.DIST(10,3,0.5,FALSE)` | 7 | M2 | `distributions_functions_calculate` | not libm: measured 7 units |
+| `NEGBINOM.DIST` | `_xlfn.NEGBINOM.DIST(10,10,0.5,TRUE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `NEGBINOM.DIST` | `_xlfn.NEGBINOM.DIST(2.5,3,0.1,FALSE)` | 5 | M2 | `distributions_functions_calculate` | not libm: measured 5 units |
+| `NEGBINOM.DIST` | `_xlfn.NEGBINOM.DIST(2.5,10,0.1,FALSE)` | 34 | M2 | `distributions_functions_calculate` | not libm: measured 34 units |
+| `NORM.DIST` | `_xlfn.NORM.DIST(-2,0,1,TRUE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `NORM.DIST` | `_xlfn.NORM.DIST(-3,1,2,TRUE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `POISSON` | `POISSON(0,1,TRUE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `POISSON` | `POISSON(0,3,TRUE)` | 2 | M2 | `distributions_functions_calculate` | not libm: recalculated with glibc the difference grows to 6 units, more than the 5 of the engine; the series or continued fraction of the engine accumulates the rounding differently from the oracle's |
+| `POISSON` | `POISSON(2.5,3,TRUE)` | 7 | M2 | `distributions_functions_calculate` | not libm: measured 7 units |
+| `POISSON` | `POISSON(2.5,10,TRUE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `POISSON.DIST` | `_xlfn.POISSON.DIST(0,1,TRUE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `POISSON.DIST` | `_xlfn.POISSON.DIST(0,3,TRUE)` | 2 | M2 | `distributions_functions_calculate` | not libm: recalculated with glibc the difference grows to 6 units, more than the 5 of the engine; the series or continued fraction of the engine accumulates the rounding differently from the oracle's |
+| `POISSON.DIST` | `_xlfn.POISSON.DIST(10,1,FALSE)` | 11 | M2 | `distributions_functions_calculate` | not libm: measured 11 units |
+| `POISSON.DIST` | `_xlfn.POISSON.DIST(2.5,3,TRUE)` | 7 | M2 | `distributions_functions_calculate` | not libm: measured 7 units |
+| `POISSON.DIST` | `_xlfn.POISSON.DIST(2.5,3,FALSE)` | 3 | M2 | `distributions_functions_calculate` | not libm: measured 3 units |
+| `POISSON.DIST` | `_xlfn.POISSON.DIST(2.5,10,TRUE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `POISSON.DIST` | `_xlfn.POISSON.DIST(2.5,10,FALSE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
+| `PPMT` | `PPMT(0.05,2.5,5,1000,0,1)` | 2 | M2 | `financial_functions_calculate` | not libm: recalculated with glibc the difference stays at 2 units and the input is not of the distributions; the payment of the annuity due (`type` 1) is not the oracle's |
+| `PPMT` | `PPMT(0.05,2.5,5,-1000,0,1)` | 2 | M2 | `financial_functions_calculate` | not libm: recalculated with glibc the difference stays at 2 units and the input is not of the distributions; the payment of the annuity due (`type` 1) is not the oracle's |
+| `PPMT` | `PPMT(0.05,1,5,1000,0,1)` | 2 | M2 | `financial_functions_calculate` | not libm: recalculated with glibc the difference stays at 2 units and the input is not of the distributions; the payment of the annuity due (`type` 1) is not the oracle's |
+| `PPMT` | `PPMT(0.05,1,5,-1000,0,1)` | 2 | M2 | `financial_functions_calculate` | not libm: recalculated with glibc the difference stays at 2 units and the input is not of the distributions; the payment of the annuity due (`type` 1) is not the oracle's |
+| `PPMT` | `PPMT(0.05,5,5,1000,0,1)` | 3 | M2 | `financial_functions_calculate` | not libm: recalculated with glibc the difference stays at 3 units and the input is not of the distributions; the payment of the annuity due (`type` 1) is not the oracle's |
+| `PPMT` | `PPMT(0.05,5,5,-1000,0,1)` | 3 | M2 | `financial_functions_calculate` | not libm: recalculated with glibc the difference stays at 3 units and the input is not of the distributions; the payment of the annuity due (`type` 1) is not the oracle's |
+| `RATE` | `RATE(10,-100,0,100)` | 5 | M2 | `financial_functions_calculate` | not libm: recalculated with glibc the difference stays at 5 units and the input is not of the distributions; the payment of the annuity due (`type` 1) is not the oracle's |
+| `RATE` | `RATE(12,-50,500,100)` | 781085510708884 | M2 | `financial_functions_calculate` | libm over the ceiling: recalculated with glibc the engine gives the oracle's bits; the root is 0 and the iterate that the oracle answers is 8.5E-10 against 9.3E-10 here, so the difference in units of the last place is not a measure of it (the difference is 8E-11) |
+| `RATE` | `RATE(10.5,-100,1000)` | 490 | M2 | `financial_functions_calculate` | libm over the ceiling: recalculated with glibc the engine gives the oracle's bits; `libm::pow` of a fractional exponent differs from glibc's in the last place and the iteration of Newton's method keeps the difference |
+| `GAMMA` | `_xlfn.GAMMA(-1.5)` | 7 | M2 | `distributions_functions_calculate` | not libm: recalculated with glibc the difference stays at 3 units and the input is not of the distributions; the series or the Lanczos approximation of the engine rounds differently from the oracle's |
+| `F.INV.RT` | `_xlfn.F.INV.RT(0.999,5,10)` | 4 | M2 | `distributions_functions_calculate` | not libm: measured 4 units |
+| `F.INV.RT` | `_xlfn.F.INV.RT(0.999,10,5)` | 13 | M2 | `distributions_functions_calculate` | not libm: recalculated with glibc the difference grows to 11 units, more than the 5 of the engine; the series or continued fraction of the engine accumulates the rounding differently from the oracle's |
+| `FINV` | `FINV(0.999,5,10)` | 4 | M2 | `distributions_functions_calculate` | not libm: measured 4 units |
+| `FINV` | `FINV(0.999,10,5)` | 13 | M2 | `distributions_functions_calculate` | not libm: recalculated with glibc the difference grows to 11 units, more than the 5 of the engine; the series or continued fraction of the engine accumulates the rounding differently from the oracle's |
+| `NEGBINOMDIST` | `NEGBINOMDIST(1,10,0.5)` | 6 | M2 | `distributions_functions_calculate` | not libm: measured 6 units |
+| `NEGBINOMDIST` | `NEGBINOMDIST(1,10,0.1)` | 43 | M2 | `distributions_functions_calculate` | not libm: measured 43 units |
+| `NEGBINOMDIST` | `NEGBINOMDIST(3,3,0.1)` | 4 | M2 | `distributions_functions_calculate` | not libm: recalculated with glibc the difference grows to 11 units, more than the 10 of the engine; the series or continued fraction of the engine accumulates the rounding differently from the oracle's |
+| `NEGBINOMDIST` | `NEGBINOMDIST(10,3,0.5)` | 7 | M2 | `distributions_functions_calculate` | not libm: measured 7 units |
+| `NEGBINOMDIST` | `NEGBINOMDIST(2.5,3,0.1)` | 5 | M2 | `distributions_functions_calculate` | not libm: measured 5 units |
+| `NEGBINOMDIST` | `NEGBINOMDIST(2.5,10,0.1)` | 34 | M2 | `distributions_functions_calculate` | not libm: measured 34 units |
+| `HYPGEOM.DIST` | `_xlfn.HYPGEOM.DIST(4,4,8,20,FALSE)` | 31 | M2 | `distributions_functions_calculate` | not libm: recalculated with glibc the difference grows to 75 units, more than the 16 of the engine; the sum of terms of the engine is not the oracle's algorithm |
+| `MIRR` | `MIRR({-1000,300,400,500,100},0.08,0.1)` | 16 | M2 | `financial_functions_calculate` | not libm: recalculated with glibc the difference stays at 16 units and the input is not of the distributions; the order of the operations of the oracle is not reproduced |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.999,0.5,0.5)` | 79 | M2 | `distributions_functions_calculate` | not libm: measured 79 units |
+| `GAMMAINV` | `GAMMAINV(0.999,0.5,0.5)` | 79 | M2 | `distributions_functions_calculate` | not libm: measured 79 units |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.999,0.5,1)` | 79 | M2 | `distributions_functions_calculate` | not libm: measured 79 units |
+| `GAMMAINV` | `GAMMAINV(0.999,0.5,1)` | 79 | M2 | `distributions_functions_calculate` | not libm: measured 79 units |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.999,1,0.5)` | 116 | M2 | `distributions_functions_calculate` | not libm: measured 116 units |
+| `GAMMAINV` | `GAMMAINV(0.999,1,0.5)` | 116 | M2 | `distributions_functions_calculate` | not libm: measured 116 units |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.999,1,1)` | 116 | M2 | `distributions_functions_calculate` | not libm: measured 116 units |
+| `GAMMAINV` | `GAMMAINV(0.999,1,1)` | 116 | M2 | `distributions_functions_calculate` | not libm: measured 116 units |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.999,2,0.5)` | 34 | M2 | `distributions_functions_calculate` | not libm: measured 34 units |
+| `GAMMAINV` | `GAMMAINV(0.999,2,0.5)` | 34 | M2 | `distributions_functions_calculate` | not libm: measured 34 units |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.999,2,1)` | 34 | M2 | `distributions_functions_calculate` | not libm: measured 34 units |
+| `GAMMAINV` | `GAMMAINV(0.999,2,1)` | 34 | M2 | `distributions_functions_calculate` | not libm: measured 34 units |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.999,5,0.5)` | 82 | M2 | `distributions_functions_calculate` | not libm: measured 82 units |
+| `GAMMAINV` | `GAMMAINV(0.999,5,0.5)` | 82 | M2 | `distributions_functions_calculate` | not libm: measured 82 units |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.999,5,1)` | 82 | M2 | `distributions_functions_calculate` | not libm: measured 82 units |
+| `GAMMAINV` | `GAMMAINV(0.999,5,1)` | 82 | M2 | `distributions_functions_calculate` | not libm: measured 82 units |
+| `CHISQ.INV.RT` | `_xlfn.CHISQ.INV.RT(0.001,1)` | 60 | M2 | `distributions_functions_calculate` | not libm: measured 60 units |
+| `CHIINV` | `CHIINV(0.001,1)` | 60 | M2 | `distributions_functions_calculate` | not libm: measured 60 units |
+| `CHISQ.INV.RT` | `_xlfn.CHISQ.INV.RT(0.001,2)` | 65 | M2 | `distributions_functions_calculate` | not libm: measured 65 units |
+| `CHIINV` | `CHIINV(0.001,2)` | 65 | M2 | `distributions_functions_calculate` | not libm: measured 65 units |
+| `CHISQ.INV.RT` | `_xlfn.CHISQ.INV.RT(0.001,3)` | 34 | M2 | `distributions_functions_calculate` | not libm: measured 34 units |
+| `CHIINV` | `CHIINV(0.001,3)` | 34 | M2 | `distributions_functions_calculate` | not libm: measured 34 units |
+| `CHISQ.INV.RT` | `_xlfn.CHISQ.INV.RT(0.001,10)` | 43 | M2 | `distributions_functions_calculate` | not libm: measured 43 units |
+| `CHIINV` | `CHIINV(0.001,10)` | 43 | M2 | `distributions_functions_calculate` | not libm: measured 43 units |
+| `CHISQ.INV.RT` | `_xlfn.CHISQ.INV.RT(0.001,2.5)` | 65 | M2 | `distributions_functions_calculate` | not libm: measured 65 units |
+| `CHIINV` | `CHIINV(0.001,2.5)` | 65 | M2 | `distributions_functions_calculate` | not libm: measured 65 units |
+| `CHISQ.INV` | `_xlfn.CHISQ.INV(0.999,1)` | 79 | M2 | `distributions_functions_calculate` | not libm: measured 79 units |
+| `CHISQINV` | `CHISQINV(0.999,1)` | 79 | M2 | `distributions_functions_calculate` | not libm: measured 79 units |
+| `CHISQ.INV.RT` | `_xlfn.CHISQ.INV.RT(0.999,1)` | 187 | M2 | `distributions_functions_calculate` | not libm: measured 187 units |
+| `CHIINV` | `CHIINV(0.999,1)` | 187 | M2 | `distributions_functions_calculate` | not libm: measured 187 units |
+| `CHISQ.INV` | `_xlfn.CHISQ.INV(0.999,2)` | 116 | M2 | `distributions_functions_calculate` | not libm: measured 116 units |
+| `CHISQINV` | `CHISQINV(0.999,2)` | 116 | M2 | `distributions_functions_calculate` | not libm: measured 116 units |
+| `CHISQ.INV.RT` | `_xlfn.CHISQ.INV.RT(0.999,2)` | 72 | M2 | `distributions_functions_calculate` | not libm: measured 72 units |
+| `CHIINV` | `CHIINV(0.999,2)` | 72 | M2 | `distributions_functions_calculate` | not libm: measured 72 units |
+| `CHISQ.INV` | `_xlfn.CHISQ.INV(0.999,10)` | 82 | M2 | `distributions_functions_calculate` | not libm: measured 82 units |
+| `CHISQINV` | `CHISQINV(0.999,10)` | 82 | M2 | `distributions_functions_calculate` | not libm: measured 82 units |
+| `CHISQ.INV.RT` | `_xlfn.CHISQ.INV.RT(0.999,10)` | 73 | M2 | `distributions_functions_calculate` | not libm: measured 73 units |
+| `CHIINV` | `CHIINV(0.999,10)` | 73 | M2 | `distributions_functions_calculate` | not libm: measured 73 units |
+| `CHISQ.INV` | `_xlfn.CHISQ.INV(0.999,2.5)` | 116 | M2 | `distributions_functions_calculate` | not libm: measured 116 units |
+| `CHISQINV` | `CHISQINV(0.999,2.5)` | 116 | M2 | `distributions_functions_calculate` | not libm: measured 116 units |
+| `CHISQ.INV.RT` | `_xlfn.CHISQ.INV.RT(0.999,2.5)` | 72 | M2 | `distributions_functions_calculate` | not libm: measured 72 units |
+| `CHIINV` | `CHIINV(0.999,2.5)` | 72 | M2 | `distributions_functions_calculate` | not libm: measured 72 units |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(0.5,1E10)` | 50710431253 | M2 | `distributions_functions_calculate` | not libm: measured 50710431253 units |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(0.5,1E10)` | 50710431253 | M2 | `distributions_functions_calculate` | not libm: measured 50710431253 units |
+| `TDIST` | `TDIST(0.5,1E10,1)` | 50710431253 | M2 | `distributions_functions_calculate` | not libm: measured 50710431253 units |
+| `TDIST` | `TDIST(0.5,1E10,2)` | 50710431253 | M2 | `distributions_functions_calculate` | not libm: measured 50710431253 units |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(1,30)` | 27 | M2 | `distributions_functions_calculate` | not libm: measured 27 units |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(1,30)` | 27 | M2 | `distributions_functions_calculate` | not libm: measured 27 units |
+| `TDIST` | `TDIST(1,30,1)` | 27 | M2 | `distributions_functions_calculate` | not libm: measured 27 units |
+| `TDIST` | `TDIST(1,30,2)` | 27 | M2 | `distributions_functions_calculate` | not libm: measured 27 units |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(1,1E10)` | 174250475689 | M2 | `distributions_functions_calculate` | not libm: measured 174250475689 units |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(1,1E10)` | 174250475689 | M2 | `distributions_functions_calculate` | not libm: measured 174250475689 units |
+| `TDIST` | `TDIST(1,1E10,1)` | 174250475689 | M2 | `distributions_functions_calculate` | not libm: measured 174250475689 units |
+| `TDIST` | `TDIST(1,1E10,2)` | 174250475689 | M2 | `distributions_functions_calculate` | not libm: measured 174250475689 units |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(2,1E10)` | 103529272730 | M2 | `distributions_functions_calculate` | not libm: measured 103529272730 units |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(2,1E10)` | 103529272730 | M2 | `distributions_functions_calculate` | not libm: measured 103529272730 units |
+| `TDIST` | `TDIST(2,1E10,1)` | 103529272730 | M2 | `distributions_functions_calculate` | not libm: measured 103529272730 units |
+| `TDIST` | `TDIST(2,1E10,2)` | 103529272730 | M2 | `distributions_functions_calculate` | not libm: measured 103529272730 units |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(3.5,10)` | 44 | M2 | `distributions_functions_calculate` | not libm: measured 44 units |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(3.5,10)` | 44 | M2 | `distributions_functions_calculate` | not libm: measured 44 units |
+| `TDIST` | `TDIST(3.5,10,1)` | 44 | M2 | `distributions_functions_calculate` | not libm: measured 44 units |
+| `TDIST` | `TDIST(3.5,10,2)` | 44 | M2 | `distributions_functions_calculate` | not libm: measured 44 units |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(3.5,30)` | 380 | M2 | `distributions_functions_calculate` | not libm: measured 380 units |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(3.5,30)` | 380 | M2 | `distributions_functions_calculate` | not libm: measured 380 units |
+| `TDIST` | `TDIST(3.5,30,1)` | 380 | M2 | `distributions_functions_calculate` | not libm: measured 380 units |
+| `TDIST` | `TDIST(3.5,30,2)` | 380 | M2 | `distributions_functions_calculate` | not libm: measured 380 units |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(3.5,1E10)` | 131373481964 | M2 | `distributions_functions_calculate` | not libm: measured 131373481964 units |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(3.5,1E10)` | 131373481964 | M2 | `distributions_functions_calculate` | not libm: measured 131373481964 units |
+| `TDIST` | `TDIST(3.5,1E10,1)` | 131373481964 | M2 | `distributions_functions_calculate` | not libm: measured 131373481964 units |
+| `TDIST` | `TDIST(3.5,1E10,2)` | 131373481964 | M2 | `distributions_functions_calculate` | not libm: measured 131373481964 units |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(10,2)` | 52 | M2 | `distributions_functions_calculate` | not libm: measured 52 units |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(10,2)` | 52 | M2 | `distributions_functions_calculate` | not libm: measured 52 units |
+| `TDIST` | `TDIST(10,2,1)` | 52 | M2 | `distributions_functions_calculate` | not libm: measured 52 units |
+| `TDIST` | `TDIST(10,2,2)` | 52 | M2 | `distributions_functions_calculate` | not libm: measured 52 units |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(10,3)` | 160 | M2 | `distributions_functions_calculate` | not libm: measured 160 units |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(10,3)` | 160 | M2 | `distributions_functions_calculate` | not libm: measured 160 units |
+| `TDIST` | `TDIST(10,3,1)` | 160 | M2 | `distributions_functions_calculate` | not libm: measured 160 units |
+| `TDIST` | `TDIST(10,3,2)` | 160 | M2 | `distributions_functions_calculate` | not libm: measured 160 units |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(10,10)` | 316223 | M2 | `distributions_functions_calculate` | not libm: measured 316223 units |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(10,10)` | 316223 | M2 | `distributions_functions_calculate` | not libm: measured 316223 units |
+| `TDIST` | `TDIST(10,10,1)` | 316223 | M2 | `distributions_functions_calculate` | not libm: measured 316223 units |
+| `TDIST` | `TDIST(10,10,2)` | 316223 | M2 | `distributions_functions_calculate` | not libm: measured 316223 units |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(10,30)` | 184590557 | M2 | `distributions_functions_calculate` | not libm: measured 184590557 units |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(10,30)` | 184590557 | M2 | `distributions_functions_calculate` | not libm: measured 184590557 units |
+| `TDIST` | `TDIST(10,30,1)` | 184590557 | M2 | `distributions_functions_calculate` | not libm: measured 184590557 units |
+| `TDIST` | `TDIST(10,30,2)` | 184590557 | M2 | `distributions_functions_calculate` | not libm: measured 184590557 units |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(10,2.5)` | 52 | M2 | `distributions_functions_calculate` | not libm: measured 52 units |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(10,2.5)` | 52 | M2 | `distributions_functions_calculate` | not libm: measured 52 units |
+| `TDIST` | `TDIST(10,2.5,1)` | 52 | M2 | `distributions_functions_calculate` | not libm: measured 52 units |
+| `TDIST` | `TDIST(10,2.5,2)` | 52 | M2 | `distributions_functions_calculate` | not libm: measured 52 units |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(10,1E10)` | 4261087451576157277 | M2 | `distributions_functions_calculate` | not libm: measured 4261087451576157277 units |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(10,1E10)` | 4265591051203527773 | M2 | `distributions_functions_calculate` | not libm: measured 4265591051203527773 units |
+| `TDIST` | `TDIST(10,1E10,1)` | 4261087451576157277 | M2 | `distributions_functions_calculate` | not libm: measured 4261087451576157277 units |
+| `TDIST` | `TDIST(10,1E10,2)` | 4265591051203527773 | M2 | `distributions_functions_calculate` | not libm: measured 4265591051203527773 units |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(100,1)` | 102 | M2 | `distributions_functions_calculate` | not libm: measured 102 units |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(100,1)` | 102 | M2 | `distributions_functions_calculate` | not libm: measured 102 units |
+| `TDIST` | `TDIST(100,1,1)` | 102 | M2 | `distributions_functions_calculate` | not libm: measured 102 units |
+| `TDIST` | `TDIST(100,1,2)` | 102 | M2 | `distributions_functions_calculate` | not libm: measured 102 units |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(100,2)` | 5437 | M2 | `distributions_functions_calculate` | not libm: measured 5437 units |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(100,2)` | 5437 | M2 | `distributions_functions_calculate` | not libm: measured 5437 units |
+| `TDIST` | `TDIST(100,2,1)` | 5437 | M2 | `distributions_functions_calculate` | not libm: measured 5437 units |
+| `TDIST` | `TDIST(100,2,2)` | 5437 | M2 | `distributions_functions_calculate` | not libm: measured 5437 units |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(100,3)` | 112371 | M2 | `distributions_functions_calculate` | not libm: measured 112371 units |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(100,3)` | 112371 | M2 | `distributions_functions_calculate` | not libm: measured 112371 units |
+| `TDIST` | `TDIST(100,3,1)` | 112371 | M2 | `distributions_functions_calculate` | not libm: measured 112371 units |
+| `TDIST` | `TDIST(100,3,2)` | 112371 | M2 | `distributions_functions_calculate` | not libm: measured 112371 units |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(100,10)` | 464961069110765 | M2 | `distributions_functions_calculate` | not libm: measured 464961069110765 units |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(100,10)` | 464961069110765 | M2 | `distributions_functions_calculate` | not libm: measured 464961069110765 units |
+| `TDIST` | `TDIST(100,10,1)` | 464961069110765 | M2 | `distributions_functions_calculate` | not libm: measured 464961069110765 units |
+| `TDIST` | `TDIST(100,10,2)` | 464961069110765 | M2 | `distributions_functions_calculate` | not libm: measured 464961069110765 units |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(100,30)` | 4023293685072150380 | M2 | `distributions_functions_calculate` | not libm: measured 4023293685072150380 units |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(100,30)` | 4027797284699520876 | M2 | `distributions_functions_calculate` | not libm: measured 4027797284699520876 units |
+| `TDIST` | `TDIST(100,30,1)` | 4023293685072150380 | M2 | `distributions_functions_calculate` | not libm: measured 4023293685072150380 units |
+| `TDIST` | `TDIST(100,30,2)` | 4027797284699520876 | M2 | `distributions_functions_calculate` | not libm: measured 4027797284699520876 units |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(100,2.5)` | 5437 | M2 | `distributions_functions_calculate` | not libm: measured 5437 units |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(100,2.5)` | 5437 | M2 | `distributions_functions_calculate` | not libm: measured 5437 units |
+| `TDIST` | `TDIST(100,2.5,1)` | 5437 | M2 | `distributions_functions_calculate` | not libm: measured 5437 units |
+| `TDIST` | `TDIST(100,2.5,2)` | 5437 | M2 | `distributions_functions_calculate` | not libm: measured 5437 units |
+| `T.INV` | `_xlfn.T.INV(0.001,1)` | 165 | M2 | `distributions_functions_calculate` | not libm: measured 165 units |
+| `T.INV` | `_xlfn.T.INV(0.001,2)` | 264 | M2 | `distributions_functions_calculate` | not libm: measured 264 units |
+| `T.INV` | `_xlfn.T.INV(0.001,3)` | 69 | M2 | `distributions_functions_calculate` | not libm: measured 69 units |
+| `T.INV` | `_xlfn.T.INV(0.001,10)` | 50 | M2 | `distributions_functions_calculate` | not libm: measured 50 units |
+| `T.INV` | `_xlfn.T.INV(0.001,30)` | 72 | M2 | `distributions_functions_calculate` | not libm: measured 72 units |
+| `T.INV` | `_xlfn.T.INV(0.001,2.5)` | 264 | M2 | `distributions_functions_calculate` | not libm: measured 264 units |
+| `T.INV` | `_xlfn.T.INV(0.999,1)` | 165 | M2 | `distributions_functions_calculate` | not libm: measured 165 units |
+| `T.INV` | `_xlfn.T.INV(0.999,2)` | 264 | M2 | `distributions_functions_calculate` | not libm: measured 264 units |
+| `T.INV` | `_xlfn.T.INV(0.999,3)` | 69 | M2 | `distributions_functions_calculate` | not libm: measured 69 units |
+| `T.INV` | `_xlfn.T.INV(0.999,10)` | 50 | M2 | `distributions_functions_calculate` | not libm: measured 50 units |
+| `T.INV` | `_xlfn.T.INV(0.999,30)` | 72 | M2 | `distributions_functions_calculate` | not libm: measured 72 units |
+| `T.INV` | `_xlfn.T.INV(0.999,2.5)` | 264 | M2 | `distributions_functions_calculate` | not libm: measured 264 units |
+| `F.INV` | `_xlfn.F.INV(1,2,3)` | 3069203120283189248 | M2 | `distributions_functions_calculate` | not libm: measured 3069203120283189248 units |
+| `F.INV` | `_xlfn.F.INV(1,10,5)` | 1841572600546886534 | M2 | `distributions_functions_calculate` | not libm: measured 1841572600546886534 units |
+| `BINOMDIST` | `BINOMDIST(0,100,0.5,TRUE)` | 205 | M2 | `distributions_functions_calculate` | not libm: measured 205 units |
+| `BINOMDIST` | `BINOMDIST(0,100,0.1,TRUE)` | 163 | M2 | `distributions_functions_calculate` | not libm: measured 163 units |
+| `BINOMDIST` | `BINOMDIST(3,100,0.5,TRUE)` | 151 | M2 | `distributions_functions_calculate` | not libm: measured 151 units |
+| `BINOMDIST` | `BINOMDIST(3,100,0.1,TRUE)` | 155 | M2 | `distributions_functions_calculate` | not libm: measured 155 units |
+| `BINOMDIST` | `BINOMDIST(5,100,0.5,TRUE)` | 75 | M2 | `distributions_functions_calculate` | not libm: measured 75 units |
+| `BINOMDIST` | `BINOMDIST(5,100,0.1,TRUE)` | 26 | M2 | `distributions_functions_calculate` | not libm: measured 26 units |
+| `BINOMDIST` | `BINOMDIST(11,100,0.5,TRUE)` | 32 | M2 | `distributions_functions_calculate` | not libm: measured 32 units |
+| `BINOMDIST` | `BINOMDIST(2.5,100,0.5,TRUE)` | 202 | M2 | `distributions_functions_calculate` | not libm: measured 202 units |
+| `BINOMDIST` | `BINOMDIST(2.5,100,0.1,TRUE)` | 317 | M2 | `distributions_functions_calculate` | not libm: measured 317 units |
+| `T.TEST` | `_xlfn.T.TEST({1,2,3},{4,5,6,7},1,2)` | 48 | M2 | `statistical_functions_calculate` | not libm: measured 48 units |
+| `TTEST` | `TTEST({1,2,3},{4,5,6,7},1,2)` | 48 | M2 | `statistical_functions_calculate` | not libm: measured 48 units |
+| `T.TEST` | `_xlfn.T.TEST({1,2,3},{4,5,6,7},1,3)` | 33 | M2 | `statistical_functions_calculate` | not libm: measured 33 units |
+| `TTEST` | `TTEST({1,2,3},{4,5,6,7},1,3)` | 33 | M2 | `statistical_functions_calculate` | not libm: measured 33 units |
+| `T.TEST` | `_xlfn.T.TEST({1,2,3},{4,5,6,7},2,2)` | 48 | M2 | `statistical_functions_calculate` | not libm: measured 48 units |
+| `TTEST` | `TTEST({1,2,3},{4,5,6,7},2,2)` | 48 | M2 | `statistical_functions_calculate` | not libm: measured 48 units |
+| `T.TEST` | `_xlfn.T.TEST({1,2,3},{4,5,6,7},2,3)` | 33 | M2 | `statistical_functions_calculate` | not libm: measured 33 units |
+| `TTEST` | `TTEST({1,2,3},{4,5,6,7},2,3)` | 33 | M2 | `statistical_functions_calculate` | not libm: measured 33 units |
+| `T.TEST` | `_xlfn.T.TEST(A1:A3,B1:B3,1,2)` | 34 | M2 | `statistical_functions_calculate` | not libm: measured 34 units |
+| `TTEST` | `TTEST(A1:A3,B1:B3,1,2)` | 34 | M2 | `statistical_functions_calculate` | not libm: measured 34 units |
+| `T.TEST` | `_xlfn.T.TEST(A1:A3,B1:B3,1,3)` | 34 | M2 | `statistical_functions_calculate` | not libm: measured 34 units |
+| `TTEST` | `TTEST(A1:A3,B1:B3,1,3)` | 34 | M2 | `statistical_functions_calculate` | not libm: measured 34 units |
+| `T.TEST` | `_xlfn.T.TEST(A1:A3,B1:B3,2,2)` | 34 | M2 | `statistical_functions_calculate` | not libm: measured 34 units |
+| `TTEST` | `TTEST(A1:A3,B1:B3,2,2)` | 34 | M2 | `statistical_functions_calculate` | not libm: measured 34 units |
+| `T.TEST` | `_xlfn.T.TEST(A1:A3,B1:B3,2,3)` | 34 | M2 | `statistical_functions_calculate` | not libm: measured 34 units |
+| `TTEST` | `TTEST(A1:A3,B1:B3,2,3)` | 34 | M2 | `statistical_functions_calculate` | not libm: measured 34 units |
+| `T.TEST` | `_xlfn.T.TEST({5,5,5},{1,2,3},1,2)` | 110 | M2 | `statistical_functions_calculate` | not libm: measured 110 units |
+| `TTEST` | `TTEST({5,5,5},{1,2,3},1,2)` | 110 | M2 | `statistical_functions_calculate` | not libm: measured 110 units |
+| `T.TEST` | `_xlfn.T.TEST({5,5,5},{1,2,3},2,2)` | 110 | M2 | `statistical_functions_calculate` | not libm: measured 110 units |
+| `TTEST` | `TTEST({5,5,5},{1,2,3},2,2)` | 110 | M2 | `statistical_functions_calculate` | not libm: measured 110 units |
+| `T.TEST` | `_xlfn.T.TEST({1,2,3},{5,5,5},1,2)` | 110 | M2 | `statistical_functions_calculate` | not libm: measured 110 units |
+| `TTEST` | `TTEST({1,2,3},{5,5,5},1,2)` | 110 | M2 | `statistical_functions_calculate` | not libm: measured 110 units |
+| `T.TEST` | `_xlfn.T.TEST({1,2,3},{5,5,5},2,2)` | 110 | M2 | `statistical_functions_calculate` | not libm: measured 110 units |
+| `TTEST` | `TTEST({1,2,3},{5,5,5},2,2)` | 110 | M2 | `statistical_functions_calculate` | not libm: measured 110 units |
+| `T.TEST` | `_xlfn.T.TEST(L1:L9,M1:M9,1,1)` | 998 | M2 | `statistical_functions_calculate` | not libm: measured 998 units |
+| `TTEST` | `TTEST(L1:L9,M1:M9,1,1)` | 998 | M2 | `statistical_functions_calculate` | not libm: measured 998 units |
+| `T.TEST` | `_xlfn.T.TEST(L1:L9,M1:M9,1,2)` | 110 | M2 | `statistical_functions_calculate` | not libm: measured 110 units |
+| `TTEST` | `TTEST(L1:L9,M1:M9,1,2)` | 110 | M2 | `statistical_functions_calculate` | not libm: measured 110 units |
+| `T.TEST` | `_xlfn.T.TEST(L1:L9,M1:M9,1,3)` | 109 | M2 | `statistical_functions_calculate` | not libm: measured 109 units |
+| `TTEST` | `TTEST(L1:L9,M1:M9,1,3)` | 109 | M2 | `statistical_functions_calculate` | not libm: measured 109 units |
+| `T.TEST` | `_xlfn.T.TEST(L1:L9,M1:M9,2,1)` | 998 | M2 | `statistical_functions_calculate` | not libm: measured 998 units |
+| `TTEST` | `TTEST(L1:L9,M1:M9,2,1)` | 998 | M2 | `statistical_functions_calculate` | not libm: measured 998 units |
+| `T.TEST` | `_xlfn.T.TEST(L1:L9,M1:M9,2,2)` | 110 | M2 | `statistical_functions_calculate` | not libm: measured 110 units |
+| `TTEST` | `TTEST(L1:L9,M1:M9,2,2)` | 110 | M2 | `statistical_functions_calculate` | not libm: measured 110 units |
+| `T.TEST` | `_xlfn.T.TEST(L1:L9,M1:M9,2,3)` | 109 | M2 | `statistical_functions_calculate` | not libm: measured 109 units |
+| `TTEST` | `TTEST(L1:L9,M1:M9,2,3)` | 109 | M2 | `statistical_functions_calculate` | not libm: measured 109 units |
+| `CONFIDENCE.T` | `_xlfn.CONFIDENCE.T(0.01,10,1000)` | 63 | M2 | `statistical_functions_calculate` | not libm: measured 63 units |
+| `CONFIDENCE.T` | `_xlfn.CONFIDENCE.T(0.05,2,1E6)` | 205438 | M2 | `statistical_functions_calculate` | not libm: measured 205438 units |
