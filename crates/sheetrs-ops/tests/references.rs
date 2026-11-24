@@ -354,7 +354,9 @@ fn the_kind_of_a_reference_decides_what_an_operation_takes() -> TestResult {
     };
     for (reference, kind) in [(cells("S1", (0, 0), (0, 0)), "cells"), (named, "name")] {
         let target = || Refs::Many(vec![rows("S1", 1, 1).into(), reference.clone().into()]);
-        unsupported(&Operation::Delete { target: target() }, kind)?;
+        if kind != "name" {
+            unsupported(&Operation::Delete { target: target() }, kind)?;
+        }
         unsupported(&Operation::Insert { target: target() }, kind)?;
         unsupported(&Operation::Hide { target: target() }, kind)?;
         unsupported(&Operation::Show { target: target() }, kind)?;
@@ -366,6 +368,62 @@ fn the_kind_of_a_reference_decides_what_an_operation_takes() -> TestResult {
         },
         "sheet",
     )?;
+    Ok(())
+}
+
+#[test]
+fn delete_takes_a_defined_name() -> TestResult {
+    let mut book = workbook()?;
+    let name = NameRef {
+        name: "block".to_owned(),
+        sheet: None,
+    };
+    run(
+        &mut book,
+        &Operation::AddName {
+            target: name.clone(),
+            expression: "S1!$B$3:$C$5".to_owned(),
+        },
+    )?;
+    run(
+        &mut book,
+        &Operation::Delete {
+            target: Refs::Many(vec![name.clone().into(), rows("S1", 8, 1).into()]),
+        },
+    )?;
+    // The name is gone and the cells it pointed at stay.
+    assert_eq!(book.names().len(), 0);
+    assert_eq!(value(&book, 3, 1), Some(Value::Number(13.0)));
+    let again = run(&mut book, &Operation::delete_name(name));
+    assert!(matches!(again, Err(Error::NoSuchName(_))), "{again:?}");
+    Ok(())
+}
+
+#[test]
+fn the_clipboard_takes_no_whole_sheet() -> TestResult {
+    let mut book = workbook()?;
+    let before = book.fingerprint();
+    for operation in [
+        Operation::Copy {
+            target: sheet("S1").into(),
+        },
+        Operation::Cut {
+            target: sheet("S1").into(),
+        },
+        Operation::Paste {
+            target: sheet("S1").into(),
+        },
+    ] {
+        let result = run(&mut book, &operation);
+        assert!(
+            matches!(
+                &result,
+                Err(Error::UnsupportedReference { kind: "sheet", .. })
+            ),
+            "{result:?}"
+        );
+    }
+    assert_eq!(book.fingerprint(), before);
     Ok(())
 }
 

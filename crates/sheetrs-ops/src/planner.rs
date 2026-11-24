@@ -677,7 +677,7 @@ impl<'a> Planner<'a> {
                     None => self.poisoned = true,
                 }
             }
-            Operation::Delete { target } => match target.literal() {
+            Operation::Delete { target } => match target.literal().or_else(|| target.mentioned()) {
                 Some(references) => {
                     for reference in references {
                         if let Reference::Sheet(deleted) = reference {

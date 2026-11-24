@@ -39,11 +39,11 @@ pub use replace::{SearchIn, find_replace};
 #[derive(Debug, Clone, PartialEq)]
 pub enum Operation {
     /// Deletes what `target` gives: the rows of a rows reference, the columns of a columns
-    /// reference and the sheet of a sheet reference, as the cells that follow move and the
-    /// formulas that read them follow. The references are those of the workbook before the
-    /// operation, so several references of one sheet delete as one: the runs of lines that
-    /// they name, joined, with the formulas written again once. A defined name, and cells,
-    /// are [`Error::UnsupportedReference`].
+    /// reference, the sheet of a sheet reference and the defined name of a name reference (not
+    /// the cells it points at). The cells that follow deleted lines move and the formulas that
+    /// read them follow. The references are those of the workbook before the operation, so
+    /// several references of one sheet delete as one: the runs of lines that they name, joined,
+    /// with the formulas written again once. Cells are [`Error::UnsupportedReference`].
     Delete {
         /// What is deleted.
         target: Refs,
@@ -92,11 +92,6 @@ pub enum Operation {
         target: NameRef,
         /// What the name stands for, without a leading `=`.
         expression: String,
-    },
-    /// Removes a defined name, not the cells it points at.
-    DeleteName {
-        /// The name removed.
-        target: NameRef,
     },
     /// Gives a defined name another name; what it stands for does not change.
     RenameName {
@@ -329,6 +324,14 @@ impl Operation {
                 sheet: sheet.to_owned(),
             }
             .into(),
+        }
+    }
+
+    /// Deletes the defined name `target`, not the cells it points at.
+    #[must_use]
+    pub fn delete_name(target: NameRef) -> Self {
+        Self::Delete {
+            target: target.into(),
         }
     }
 
@@ -645,7 +648,6 @@ pub fn apply_in(
         | Operation::Paste { .. }
         | Operation::PasteSpecial { .. } => apply_clipboard(workbook, operation, clipboard),
         Operation::AddName { .. }
-        | Operation::DeleteName { .. }
         | Operation::RenameName { .. }
         | Operation::AddSheet { .. }
         | Operation::DuplicateSheet { .. }
@@ -656,9 +658,13 @@ pub fn apply_in(
     }
 }
 
-/// The one reference that a clipboard operation acts on.
+/// The one reference that a clipboard operation acts on, which is not a whole sheet.
 fn one(operation: &'static str, references: Vec<Reference>) -> Result<Reference, Error> {
     match <[Reference; 1]>::try_from(references) {
+        Ok([Reference::Sheet(_)]) => Err(Error::UnsupportedReference {
+            operation,
+            kind: "sheet",
+        }),
         Ok([reference]) => Ok(reference),
         Err(found) => Err(Error::NotOneReference {
             operation,
@@ -720,7 +726,6 @@ fn apply_book(
 ) -> Result<(), Error> {
     match operation {
         Operation::AddName { target, expression } => names::add_name(workbook, target, expression),
-        Operation::DeleteName { target } => names::delete_name(workbook, target),
         Operation::RenameName { target, new_name } => {
             names::rename_name(workbook, target, new_name)
         }

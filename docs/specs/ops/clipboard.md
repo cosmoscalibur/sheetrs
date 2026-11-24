@@ -1,7 +1,7 @@
 # Copy, Cut and Paste
 
 `Operation::Copy`, `Operation::Cut` and `Operation::Paste` of `sheetrs-ops` act on one reference of an
-expression (cells, rows, columns or a whole sheet; a defined name is `Error::UnsupportedReference`, and
+expression (cells, rows or columns; a whole sheet and a defined name are `Error::UnsupportedReference`, and
 an expression that gives no reference or several is `Error::NotOneReference`; see
 [references](references.md)). Observed through
 `sheetrs-testkit` with LibreOffice 26.8 (`.uno:Copy`, `.uno:Cut` and `.uno:Paste`), in one document

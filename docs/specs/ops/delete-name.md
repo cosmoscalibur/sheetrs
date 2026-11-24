@@ -1,6 +1,6 @@
 # Delete Name
 
-Operation observed through `sheetrs-testkit`, applied by `sheetrs-ops` (`Operation::DeleteName`).
+Operation observed through `sheetrs-testkit`, applied by `sheetrs-ops` (`Operation::Delete` of a reference to a name, see [references](references.md)).
 
 ## Observations
 

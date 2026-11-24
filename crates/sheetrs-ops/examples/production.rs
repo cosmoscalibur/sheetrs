@@ -5,9 +5,7 @@ use std::fs::File;
 
 use sheetrs_calc::Clock;
 use sheetrs_core::CellPos;
-use sheetrs_ops::{
-    CellsRef, Matching, Operation, Reference, Refs, Rules, Search, SheetRef, execute, plan,
-};
+use sheetrs_ops::{CellsRef, Matching, Operation, Refs, Rules, Search, SheetRef, execute, plan};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut arguments = std::env::args().skip(1);
@@ -74,19 +72,19 @@ fn search_and_move() -> Vec<Operation> {
             ),
         },
         Operation::Cut {
-            target: (Reference::Cells(CellsRef {
+            target: CellsRef {
                 sheet: "INPUTS".to_owned(),
                 first: cell(0, 0),
                 last: cell(9, 3),
-            }))
+            }
             .into(),
         },
         Operation::Paste {
-            target: (Reference::Cells(CellsRef {
+            target: CellsRef {
                 sheet: "BIENES".to_owned(),
                 first: cell(0, 0),
                 last: cell(0, 0),
-            }))
+            }
             .into(),
         },
     ]

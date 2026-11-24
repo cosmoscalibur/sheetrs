@@ -856,11 +856,11 @@ fn deleting_name_marks_formulas() -> TestResult {
     )?;
     workbook.define_name(name_of("G", None));
     workbook.define_name(name_of("G", Some(0)));
-    let target = |sheet: Option<&str>| Operation::DeleteName {
-        target: sheetrs_ops::NameRef {
+    let target = |sheet: Option<&str>| {
+        Operation::delete_name(sheetrs_ops::NameRef {
             name: "g".to_owned(),
             sheet: sheet.map(str::to_owned),
-        },
+        })
     };
     apply(&mut workbook, &target(Some("S1")))?;
     assert_eq!(workbook.names().len(), 1);
@@ -883,11 +883,11 @@ fn deleting_missing_name_reported() {
         &mut workbook,
         &[(0, 1, Value::Number(2.0), Some("G+1"), false)],
     );
-    let delete = |sheet: Option<&str>| Operation::DeleteName {
-        target: sheetrs_ops::NameRef {
+    let delete = |sheet: Option<&str>| {
+        Operation::delete_name(sheetrs_ops::NameRef {
             name: "g".to_owned(),
             sheet: sheet.map(str::to_owned),
-        },
+        })
     };
     assert!(matches!(
         apply(&mut workbook, &delete(None)),

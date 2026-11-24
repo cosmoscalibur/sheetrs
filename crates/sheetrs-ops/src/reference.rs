@@ -258,6 +258,25 @@ impl Refs {
         }
     }
 
+    /// The references that the expression names without reading the workbook, a defined name
+    /// among them as the name it is: those of literals and extensions. `None` when it takes a part
+    /// of a reference or searches, whose result depends on what a name points at or what the
+    /// workbook holds.
+    #[must_use]
+    pub fn mentioned(&self) -> Option<Vec<Reference>> {
+        match self {
+            Self::One(reference) => Some(vec![reference.clone()]),
+            Self::Many(all) => {
+                let mut references = Vec::new();
+                for each in all {
+                    references.extend(each.mentioned()?);
+                }
+                Some(references)
+            }
+            Self::Select { .. } | Self::Find { .. } => None,
+        }
+    }
+
     /// The references that the expression gives when it needs nothing of the workbook: those
     /// of literals, extensions and parts of them. `None` when it reads the workbook, as a
     /// [`Refs::Find`] or a defined name does.

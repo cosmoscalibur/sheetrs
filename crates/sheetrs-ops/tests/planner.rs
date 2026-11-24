@@ -1024,7 +1024,6 @@ fn dirties(operation: &Operation) -> bool {
         | Operation::Cut { .. }
         | Operation::Paste { .. }
         | Operation::PasteSpecial { .. }
-        | Operation::DeleteName { .. }
         | Operation::AddName { .. }
         | Operation::RenameName { .. }
         | Operation::AddSheet { .. }

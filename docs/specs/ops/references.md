@@ -16,12 +16,12 @@ they are methods that return references.
 
 | Operation | Sheet | Columns | Rows | Cells | Name |
 | --- | --- | --- | --- | --- | --- |
-| `Delete` | the sheet goes | the columns go | the rows go | `UnsupportedReference` | `UnsupportedReference` |
-| `Insert` | `UnsupportedReference` | as many columns as it covers, before its first | as many rows as it covers, before its first | `UnsupportedReference` | `UnsupportedReference` |
+| `Delete` | the sheet goes | the columns go | the rows go | `UnsupportedReference` | the name goes, not the cells it points at |
+| `Insert` | `UnsupportedReference` (`AddSheet` adds a sheet) | as many columns as it covers, before its first | as many rows as it covers, before its first | `UnsupportedReference` | `UnsupportedReference` (`AddName` defines a name) |
 | `Hide`, `Show` | the sheet | the columns | the rows | `UnsupportedReference` | `UnsupportedReference` |
 | `Clear`, `ToValues` | every cell | its cells | its cells | its cells | the cells of its range |
-| `Copy`, `Cut` | its cells | its cells | its cells | its cells | `UnsupportedReference` |
-| `Paste`, `PasteSpecial` | its first cell | its first cell | its first cell | its first cell | `UnsupportedReference` |
+| `Copy`, `Cut` | `UnsupportedReference` | its cells | its cells | its cells | `UnsupportedReference` |
+| `Paste`, `PasteSpecial` | `UnsupportedReference` | its first cell | its first cell | its first cell | `UnsupportedReference` |
 | `find` and `FindReplace`, where they look | its cells | its cells | its cells | its cells | the cells of its range |
 
 An operation checks the kind of every reference that an expression gives before anything changes.
@@ -70,6 +70,8 @@ reads what it names to fuse the operations.
 | Only a search or a defined name needs the workbook to say what an expression gives. | `only_a_search_or_a_name_needs_the_workbook` in `sheetrs-ops` |
 | `Delete` takes the lines of a search, and several references of a sheet delete as one operation. | `delete_takes_the_lines_of_a_search` and `several_references_of_a_sheet_delete_as_one` in `sheetrs-ops` |
 | `Hide`, `Show` and `Insert` take the kinds of the table. | `hide_and_show_take_rows_columns_and_sheets` and `insert_takes_the_lines_it_covers` in `sheetrs-ops` |
+| `Delete` takes a defined name and leaves the cells it pointed at. | `delete_takes_a_defined_name` in `sheetrs-ops` |
+| The clipboard operations refuse a whole sheet. | `the_clipboard_takes_no_whole_sheet` in `sheetrs-ops` |
 | `Clear` and `ToValues` act on every reference, searches included. | `clear_and_to_values_act_on_every_reference` in `sheetrs-ops` |
 | An expression that gives nothing changes nothing. | `an_expression_that_gives_nothing_changes_nothing` in `sheetrs-ops` |
 | The kinds an operation does not take are `Error::UnsupportedReference` and the workbook does not change, whatever came before them. | `the_kind_of_a_reference_decides_what_an_operation_takes` in `sheetrs-ops` |

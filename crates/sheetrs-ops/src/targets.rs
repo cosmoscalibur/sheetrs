@@ -7,7 +7,7 @@ use sheetrs_core::Workbook;
 
 use crate::lines::{self, Axis};
 use crate::reference::located;
-use crate::{Clipboard, Error, Reference, clear, columns, rows, sheets, values};
+use crate::{Clipboard, Error, NameRef, Reference, clear, columns, names, rows, sheets, values};
 
 /// Whether hiding or showing is done.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,6 +32,7 @@ type Key = (String, Axis);
 /// axis, in the order each first appears, and the sheets.
 struct Named {
     lines: Vec<(Key, Vec<(u32, u32)>)>,
+    names: Vec<NameRef>,
     sheets: Vec<String>,
 }
 
@@ -50,9 +51,11 @@ fn name(
     references: &[Reference],
     operation: &'static str,
     take_sheets: bool,
+    take_names: bool,
 ) -> Result<Named, Error> {
     let mut named = Named {
         lines: Vec::new(),
+        names: Vec::new(),
         sheets: Vec::new(),
     };
     for reference in references {
@@ -83,6 +86,10 @@ fn name(
                 named.sheets.push(found.sheet.clone());
                 continue;
             }
+            Reference::Name(found) if take_names => {
+                named.names.push(found.clone());
+                continue;
+            }
             other => {
                 return Err(Error::UnsupportedReference {
                     operation,
@@ -99,15 +106,19 @@ fn name(
 }
 
 /// Deletes what `references` name: the runs of rows and of columns of each sheet at once, as
-/// they are before the operation, and then the sheets.
+/// they are before the operation, then the names and then the sheets.
 pub(crate) fn delete(
     workbook: &mut Workbook,
     clipboard: &Clipboard,
     references: &[Reference],
 ) -> Result<(), Error> {
-    let named = name(workbook, references, "delete", true)?;
+    let named = name(workbook, references, "delete", true, true)?;
     for ((sheet, axis), runs) in &named.lines {
         lines::delete_runs(workbook, sheet, *axis, runs)?;
+    }
+    // The names go before the sheets, since deleting a sheet takes the names scoped to it.
+    for found in &named.names {
+        names::delete_name(workbook, found)?;
     }
     for sheet in &named.sheets {
         sheets::delete_sheet(workbook, clipboard, sheet)?;
@@ -119,7 +130,7 @@ pub(crate) fn delete(
 /// first line; those of one sheet and axis from the last to the first, so that each names the
 /// lines as they were before the operation.
 pub(crate) fn insert(workbook: &mut Workbook, references: &[Reference]) -> Result<(), Error> {
-    let mut named = name(workbook, references, "insert", false)?;
+    let mut named = name(workbook, references, "insert", false, false)?;
     for ((sheet, axis), runs) in &mut named.lines {
         runs.sort_unstable_by(|a, b| b.cmp(a));
         for (first, count) in runs.iter() {
@@ -137,7 +148,7 @@ pub(crate) fn visibility(
     what: Visibility,
     session: &mut Session,
 ) -> Result<(), Error> {
-    let named = name(workbook, references, what.name(), true)?;
+    let named = name(workbook, references, what.name(), true, false)?;
     for ((sheet, axis), runs) in &named.lines {
         match (axis, what) {
             (Axis::Rows, Visibility::Hide) => rows::hide_rows_in(workbook, sheet, runs, session)?,

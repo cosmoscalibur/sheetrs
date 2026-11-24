@@ -610,12 +610,10 @@ fn deleting_name_errors_users() -> TestResult {
             |workbook| {
                 workbook.define_name(name(scope.map(|_| 0)));
             },
-            &[Operation::DeleteName {
-                target: sheetrs_ops::NameRef {
-                    name: "G".to_owned(),
-                    sheet: scope.map(str::to_owned),
-                },
-            }],
+            &[Operation::delete_name(sheetrs_ops::NameRef {
+                name: "G".to_owned(),
+                sheet: scope.map(str::to_owned),
+            })],
             |workbook| {
                 let options = sheetrs_calc::Options {
                     now: sheetrs_calc::Clock::Fixed(45_000.0),
