@@ -622,7 +622,7 @@ fn a_sheet_is_found_without_regard_to_case() -> TestResult {
 }
 
 #[test]
-fn clipboard_operations_take_one_reference() -> TestResult {
+fn paste_takes_one_reference() -> TestResult {
     let mut book = workbook()?;
     let before = book.fingerprint();
     for found in [0, 2] {
@@ -631,17 +631,31 @@ fn clipboard_operations_take_one_reference() -> TestResult {
                 .map(|row| cells("S1", (row, 0), (row, 0)).into())
                 .collect(),
         );
-        let result = run(&mut book, &Operation::Copy { target });
-        assert!(
-            matches!(result, Err(Error::NotOneReference { found: n, .. }) if n == found as usize),
-            "{result:?}"
-        );
+        for operation in [
+            Operation::Paste {
+                target: target.clone(),
+            },
+            Operation::PasteSpecial {
+                target,
+                what: sheetrs_ops::PasteWhat::ALL,
+                skip_empty: false,
+                operation: None,
+                transpose: false,
+                shift: None,
+            },
+        ] {
+            let result = run(&mut book, &operation);
+            assert!(
+                matches!(result, Err(Error::NotOneReference { found: n, .. }) if n == found as usize),
+                "{result:?}"
+            );
+        }
     }
     assert_eq!(book.fingerprint(), before);
     // A search that finds one cell gives the one reference.
     run(
         &mut book,
-        &Operation::Copy {
+        &Operation::Paste {
             target: Refs::find(
                 cells("S1", (0, 0), (1, 1)),
                 Search {

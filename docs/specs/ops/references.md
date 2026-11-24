@@ -22,7 +22,7 @@ references](#methods-that-return-references)).
 | `Insert` | `UnsupportedReference` (`AddSheet` adds a sheet) | as many columns as it covers, before its first | as many rows as it covers, before its first | `UnsupportedReference` | `UnsupportedReference` (`AddName` defines a name) |
 | `Hide`, `Show` | the sheet | the columns | the rows | `UnsupportedReference` | `UnsupportedReference` |
 | `Clear`, `ToValues` | every cell | its cells | its cells | its cells | the cells of its range |
-| `Copy` | every cell | its cells | its cells | its cells | the cells of its range |
+| `Copy` (one or several references, see [clipboard](clipboard.md)) | every cell | its cells | its cells | its cells | the cells of its range |
 | `Cut` | every cell | its cells | its cells | its cells | `UnsupportedReference` |
 | `Paste`, `PasteSpecial` | its first cell, `A1` | its first cell | its first cell | its first cell | the first cell of its range |
 | `FindReplace`, where it looks | its cells | its cells | its cells | its cells | the cells of its range |
@@ -119,7 +119,7 @@ the planner reads what it names to fuse the operations.
 | An expression that gives nothing changes nothing. | `an_expression_that_gives_nothing_changes_nothing` in `sheetrs-ops` |
 | The kinds an operation does not take are `Error::UnsupportedReference` and the workbook does not change, whatever came before them. | `the_kind_of_a_reference_decides_what_an_operation_takes` in `sheetrs-ops` |
 | A sheet that is not there changes nothing; a sheet is found without regard to case in the operations on sheets. | `an_unknown_sheet_changes_nothing` and `a_sheet_is_found_without_regard_to_case` in `sheetrs-ops` |
-| `Paste` and `PasteSpecial` take exactly one reference, from whose first cell they start: any other number is `Error::NotOneReference`. `Copy` and `Cut` take several references, as [clipboard](clipboard.md) says. | `clipboard_operations_take_one_reference` in `sheetrs-ops` (`Paste` and `PasteSpecial`), and the tests of [clipboard](clipboard.md) |
+| `Paste` and `PasteSpecial` take exactly one reference, from whose first cell they start: any other number is `Error::NotOneReference`. `Copy` and `Cut` take several references, as [clipboard](clipboard.md) says. | `paste_takes_one_reference` in `sheetrs-ops` (`Paste` and `PasteSpecial`), and the tests of [clipboard](clipboard.md) |
 | In a plan, the error of an operation comes as `Error::Operation` with its place. | `an_error_in_a_plan_names_the_operation` in `sheetrs-ops` |
 | A part of a literal reference fuses with the lines it names, and a search is a boundary the planner does not cross. | `a_part_of_a_literal_fuses_with_the_lines_it_names` and `a_search_is_a_boundary_of_the_plan` in `sheetrs-ops` |
 | The planned run leaves what the run in order leaves, on random plans whose references come from literals, parts, extensions and searches. | `short_plans_match_order`, `long_plans_match_order` and `the_planned_run_leaves_what_the_run_in_order_leaves` in `sheetrs-ops` |
