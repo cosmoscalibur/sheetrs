@@ -163,11 +163,16 @@ fn detail(
         status_kib("VmRSS").saturating_sub(before)
     );
     drop(dependencies);
+    // As the run decides it: a conversion calculates unless nothing has changed since the last
+    // calculation, and one that turns no formula into a value changes nothing. Each calculation
+    // here builds the graph of the formulas again, which the run keeps from one to the next.
+    let mut calculated = false;
     for (index, operation) in operations.iter().enumerate() {
         if matches!(
             operation,
             Operation::ToValues { .. } | Operation::ToValuesRanges { .. }
-        ) {
+        ) && !calculated
+        {
             let started = Instant::now();
             let report = recalculate(workbook, options)?;
             println!(
@@ -178,17 +183,26 @@ fn detail(
                 report.calculated
             );
             calculating += started.elapsed();
+            calculated = true;
         }
+        let fingerprint = workbook.fingerprint();
         let started = Instant::now();
         apply(workbook, operation)?;
         let elapsed = started.elapsed();
+        if !matches!(
+            operation,
+            Operation::ToValues { .. } | Operation::ToValuesRanges { .. }
+        ) || workbook.fingerprint() != fingerprint
+        {
+            calculated = false;
+        }
         println!(
             "operation\t{index}\t{}\t{}",
             label(operation),
             elapsed.as_millis()
         );
         match operation {
-            Operation::ToValues { .. } => converting += elapsed,
+            Operation::ToValues { .. } | Operation::ToValuesRanges { .. } => converting += elapsed,
             Operation::HideRows { .. } => hiding += elapsed,
             _ => deleting += elapsed,
         }

@@ -19,7 +19,11 @@ fn run(
 ) -> Result<(Stats, u128, u64), Box<dyn std::error::Error>> {
     let mut workbook = base.clone();
     let started = Instant::now();
-    let run = if planned { execute_in } else { execute_in_order_in };
+    let run = if planned {
+        execute_in
+    } else {
+        execute_in_order_in
+    };
     let stats = run(
         &mut workbook,
         operations,

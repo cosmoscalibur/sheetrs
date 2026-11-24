@@ -1,6 +1,9 @@
 //! The planned run against applying the operations one after the other, on random plans over workbooks with
 //! several sheets, formulas, defined names, hidden rows and stale caches.
 
+use proptest::prelude::*;
+use proptest::strategy::{Strategy, ValueTree};
+use proptest::test_runner::{TestCaseError, TestRunner};
 use sheetrs_calc::Clock;
 use sheetrs_core::{
     Cell, CellPos, Formula, LineAttrs, LineVisibility, NamedExpression, Value, Workbook,
@@ -15,7 +18,7 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 const SHEETS: [&str; 3] = ["S1", "S2", "S3"];
 const NOW: Clock = Clock::Fixed(45_000.5);
 
-/// A small generator of numbers, so that a failing plan can be run again from its seed.
+/// A small generator of numbers that builds the workbook of a seed.
 struct Rng(u64);
 
 impl Rng {
@@ -28,10 +31,6 @@ impl Rng {
 
     fn below(&mut self, limit: u32) -> u32 {
         u32::try_from(self.next() % u64::from(limit)).unwrap_or(0)
-    }
-
-    fn sheet(&mut self) -> String {
-        SHEETS[self.below(3) as usize].to_owned()
     }
 }
 
@@ -146,40 +145,40 @@ fn workbook(seed: u64) -> Result<Workbook, Box<dyn std::error::Error>> {
     Ok(workbook)
 }
 
-fn runs(rng: &mut Rng, limit: u32) -> Vec<(u32, u32)> {
-    let mut found = vec![(rng.below(limit), 1 + rng.below(2))];
-    if rng.below(3) == 0 {
-        found.push((rng.below(limit), 1 + rng.below(2)));
-    }
-    found
+fn sheet() -> impl Strategy<Value = String> {
+    prop::sample::select(SHEETS.to_vec()).prop_map(str::to_owned)
 }
 
-fn reference(rng: &mut Rng) -> Reference {
-    let sheet = rng.sheet();
-    match rng.below(4) {
-        0 => Reference::Sheet(SheetRef { sheet }),
-        1 => Reference::Rows(RowsRef {
+fn runs(limit: u32) -> impl Strategy<Value = Vec<(u32, u32)>> {
+    prop::collection::vec((0..limit, 1..3u32), 1..3)
+}
+
+fn reference() -> impl Strategy<Value = Reference> {
+    prop_oneof![
+        sheet().prop_map(|sheet| Reference::Sheet(SheetRef { sheet })),
+        (sheet(), 0..8u32, 1..3u32).prop_map(|(sheet, first, count)| Reference::Rows(RowsRef {
             sheet,
-            first: rng.below(8),
-            count: 1 + rng.below(2),
+            first,
+            count
+        })),
+        (sheet(), 0..6u32, 1..3u32).prop_map(|(sheet, first, count)| {
+            Reference::Columns(ColumnsRef {
+                sheet,
+                first,
+                count,
+            })
         }),
-        2 => Reference::Columns(ColumnsRef {
-            sheet,
-            first: rng.below(6),
-            count: 1 + rng.below(2),
-        }),
-        _ => {
-            let (row, col) = (rng.below(8), rng.below(6));
+        (sheet(), 0..8u32, 0..6u32, 0..3u32, 0..3u32).prop_map(|(sheet, row, col, rows, cols)| {
             Reference::Cells(CellsRef {
                 sheet,
                 first: CellPos { row, col },
                 last: CellPos {
-                    row: row + rng.below(3),
-                    col: col + rng.below(3),
+                    row: row + rows,
+                    col: col + cols,
                 },
             })
-        }
-    }
+        }),
+    ]
 }
 
 fn search(needle: Needle) -> Search {
@@ -192,96 +191,66 @@ fn search(needle: Needle) -> Search {
     }
 }
 
-fn operation(rng: &mut Rng, counter: &mut u32) -> Operation {
-    let sheet = rng.sheet();
-    match rng.below(24) {
-        0..=3 => Operation::DeleteRows {
+fn operation() -> impl Strategy<Value = Operation> {
+    let find = |needle: Needle| {
+        sheet().prop_map(move |sheet| Operation::Find {
+            target: Reference::Sheet(SheetRef { sheet }),
+            search: search(needle),
+            scope: None,
+        })
+    };
+    prop_oneof![
+        4 => (sheet(), 0..9u32, 1..3u32).prop_map(|(sheet, first, count)| Operation::DeleteRows {
             sheet,
-            first: rng.below(9),
-            count: 1 + rng.below(2),
-        },
-        4..=6 => Operation::DeleteColumns {
+            first,
+            count
+        }),
+        3 => (sheet(), 0..6u32, 1..3u32).prop_map(|(sheet, first, count)| Operation::DeleteColumns {
             sheet,
-            first: rng.below(6),
-            count: 1 + rng.below(2),
-        },
-        7 => Operation::AddRows {
+            first,
+            count
+        }),
+        1 => (sheet(), 0..8u32, 1..3u32).prop_map(|(sheet, first, count)| Operation::AddRows {
             sheet,
-            first: rng.below(8),
-            count: 1 + rng.below(2),
-        },
-        8 => Operation::AddColumns {
+            first,
+            count
+        }),
+        1 => (sheet(), 0..6u32).prop_map(|(sheet, first)| Operation::AddColumns {
             sheet,
-            first: rng.below(6),
-            count: 1,
-        },
-        9 | 10 => Operation::HideRows {
-            sheet,
-            runs: runs(rng, 9),
-        },
-        11 => Operation::ShowRows {
-            sheet,
-            runs: runs(rng, 9),
-        },
-        12 => Operation::HideColumns {
-            sheet,
-            runs: runs(rng, 6),
-        },
-        13 => Operation::ShowColumns {
-            sheet,
-            runs: runs(rng, 6),
-        },
-        14..=16 => {
-            let (row, col) = (rng.below(8), rng.below(6));
-            Operation::ToValues {
+            first,
+            count: 1
+        }),
+        2 => (sheet(), runs(9)).prop_map(|(sheet, runs)| Operation::HideRows { sheet, runs }),
+        1 => (sheet(), runs(9)).prop_map(|(sheet, runs)| Operation::ShowRows { sheet, runs }),
+        1 => (sheet(), runs(6)).prop_map(|(sheet, runs)| Operation::HideColumns { sheet, runs }),
+        1 => (sheet(), runs(6)).prop_map(|(sheet, runs)| Operation::ShowColumns { sheet, runs }),
+        3 => (sheet(), 0..8u32, 0..6u32, 0..3u32, 0..3u32).prop_map(
+            |(sheet, row, col, rows, cols)| Operation::ToValues {
                 sheet,
                 first: CellPos { row, col },
                 last: CellPos {
-                    row: row + rng.below(3),
-                    col: col + rng.below(3),
+                    row: row + rows,
+                    col: col + cols,
                 },
             }
-        }
-        17 => Operation::Clear {
-            target: reference(rng),
-        },
-        18 => Operation::Select {
-            references: vec![reference(rng), reference(rng)],
-        },
-        19 => Operation::Find {
-            target: Reference::Sheet(SheetRef { sheet }),
-            search: search(if rng.below(4) == 0 {
-                Needle::Computed
-            } else {
-                Needle::Constant
-            }),
-            scope: None,
-        },
-        20 => {
-            if rng.below(2) == 0 {
-                Operation::ClearSelected
-            } else {
-                Operation::ToValuesSelected
-            }
-        }
-        21 => {
-            if rng.below(2) == 0 {
-                Operation::Calculate { now: NOW }
-            } else {
-                Operation::CalculateAll { now: NOW }
-            }
-        }
-        22 => {
-            *counter += 1;
-            Operation::AddName {
-                target: sheetrs_ops::NameRef {
-                    name: format!("n{counter}"),
-                    sheet: None,
-                },
-                expression: "S1!$B$1:$B$3".to_owned(),
-            }
-        }
-        _ => Operation::FindReplace {
+        ),
+        1 => reference().prop_map(|target| Operation::Clear { target }),
+        1 => (reference(), reference())
+            .prop_map(|(a, b)| Operation::Select { references: vec![a, b] }),
+        1 => prop_oneof![3 => find(Needle::Constant), 1 => find(Needle::Computed)],
+        1 => prop_oneof![Just(Operation::ClearSelected), Just(Operation::ToValuesSelected)],
+        1 => prop_oneof![
+            Just(Operation::Calculate { now: NOW }),
+            Just(Operation::CalculateAll { now: NOW })
+        ],
+        1 => (0..1000u32).prop_map(|number| Operation::AddName {
+            target: sheetrs_ops::NameRef {
+                name: format!("n{number}"),
+                sheet: None,
+            },
+            expression: "S1!$B$1:$B$3".to_owned(),
+        }),
+        1 => sheet().prop_map(|sheet| Operation::FindReplace {
             target: Reference::Sheet(SheetRef { sheet }),
             search: Search {
                 text: "1".to_owned(),
@@ -290,16 +259,22 @@ fn operation(rng: &mut Rng, counter: &mut u32) -> Operation {
             replacement: "2".to_owned(),
             scope: None,
             mode: SearchIn::Formulas,
-        },
-    }
+        }),
+    ]
 }
 
-fn plan_of(seed: u64, length: u32) -> Vec<Operation> {
-    let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
-    let mut counter = 0;
-    (0..length)
-        .map(|_| operation(&mut rng, &mut counter))
-        .collect()
+/// A plan of up to `length` operations.
+fn plan_of(length: usize) -> impl Strategy<Value = Vec<Operation>> {
+    prop::collection::vec(operation(), 1..=length)
+}
+
+/// How many plans each test tries: `SHEETRS_PLAN_SEEDS` raises it for a longer search.
+fn cases(default: u32) -> ProptestConfig {
+    let cases = std::env::var("SHEETRS_PLAN_SEEDS")
+        .ok()
+        .and_then(|text| text.parse().ok())
+        .unwrap_or(default);
+    ProptestConfig::with_cases(cases)
 }
 
 /// What running `operations` leaves: the workbook, the selection and the counts, or that it
@@ -400,108 +375,68 @@ fn agrees(base: &Workbook, operations: &[Operation]) -> bool {
     }
 }
 
-/// The shortest plan, by dropping operations, that still disagrees.
-fn shrink(base: &Workbook, mut operations: Vec<Operation>) -> Vec<Operation> {
-    let mut index = 0;
-    while index < operations.len() {
-        let mut shorter = operations.clone();
-        shorter.remove(index);
-        if agrees(base, &shorter) {
-            index += 1;
-        } else {
-            operations = shorter;
-        }
+fn agreement(base: &Workbook, operations: &[Operation]) -> Result<(), TestCaseError> {
+    if agrees(base, operations) {
+        return Ok(());
     }
-    operations
+    let plan = optimize(base, operations);
+    Err(TestCaseError::fail(format!(
+        "in order: {operations:#?}\nplanned: {:#?}\n{}",
+        plan.operations(),
+        difference(base, operations)
+    )))
 }
 
-fn check(seeds: std::ops::Range<u64>, length: u32) -> TestResult {
-    for seed in seeds {
-        let base = workbook(seed)?;
-        let operations = plan_of(seed, length);
-        if !agrees(&base, &operations) {
-            let small = shrink(&base, operations);
-            let plan = optimize(&base, &small);
-            return Err(format!(
-                "seed {seed} disagrees\nin order: {small:#?}\nplanned: {:#?}\n{}",
-                plan.operations(),
-                difference(&base, &small)
-            )
-            .into());
-        }
+proptest! {
+    #![proptest_config(cases(300))]
+
+    #[test]
+    fn short_plans_match_order(seed in any::<u64>(), operations in plan_of(4)) {
+        agreement(&workbook(seed).expect("a workbook"), &operations)?;
     }
-    Ok(())
 }
 
-/// How many plans each test tries: `SHEETRS_LAZY_SEEDS` raises it for a longer search.
-fn seeds(default: u64) -> u64 {
-    std::env::var("SHEETRS_LAZY_SEEDS")
-        .ok()
-        .and_then(|text| text.parse().ok())
-        .unwrap_or(default)
-}
+proptest! {
+    #![proptest_config(cases(200))]
 
-/// The first seed of a longer search, `SHEETRS_LAZY_FROM`, to run a failing seed again.
-fn first(default: u64) -> u64 {
-    std::env::var("SHEETRS_LAZY_FROM")
-        .ok()
-        .and_then(|text| text.parse().ok())
-        .unwrap_or(default)
-}
+    #[test]
+    fn long_plans_match_order(seed in any::<u64>(), operations in plan_of(12)) {
+        agreement(&workbook(seed).expect("a workbook"), &operations)?;
+    }
 
-#[test]
-fn short_plans_match_order() -> TestResult {
-    let from = first(0);
-    check(from..from + seeds(300), 4)
-}
-
-#[test]
-fn long_plans_match_order() -> TestResult {
-    let from = first(1000);
-    check(from..from + seeds(200), 12)
+    #[test]
+    fn deletions_only_match_order(
+        seed in any::<u64>(),
+        operations in prop::collection::vec(
+            prop_oneof![
+                (sheet(), 0..9u32, 1..3u32).prop_map(|(sheet, first, count)| {
+                    Operation::DeleteRows { sheet, first, count }
+                }),
+                (sheet(), 0..6u32, 1..3u32).prop_map(|(sheet, first, count)| {
+                    Operation::DeleteColumns { sheet, first, count }
+                }),
+            ],
+            1..=8,
+        ),
+    ) {
+        agreement(&workbook(seed).expect("a workbook"), &operations)?;
+    }
 }
 
 #[test]
 fn rules_fire_on_random_plans() -> TestResult {
+    let mut runner = TestRunner::deterministic();
     let mut shorter = 0;
     for seed in 0..200 {
         let base = workbook(seed)?;
-        let operations = plan_of(seed, 12);
+        let operations = plan_of(12)
+            .new_tree(&mut runner)
+            .map_err(|reason| reason.to_string())?
+            .current();
         let plan = optimize(&base, &operations);
         shorter += usize::from(plan.operations().len() < operations.len());
     }
     assert!(shorter > 20, "{shorter} plans got shorter");
-    Ok(())
-}
-
-#[test]
-fn deletions_only_match_order() -> TestResult {
-    for seed in 0..150 {
-        let base = workbook(seed)?;
-        let mut rng = Rng(seed | 1);
-        let operations: Vec<Operation> = (0..8)
-            .map(|_| {
-                let sheet = rng.sheet();
-                if rng.below(2) == 0 {
-                    Operation::DeleteRows {
-                        sheet,
-                        first: rng.below(9),
-                        count: 1 + rng.below(2),
-                    }
-                } else {
-                    Operation::DeleteColumns {
-                        sheet,
-                        first: rng.below(6),
-                        count: 1 + rng.below(2),
-                    }
-                }
-            })
-            .collect();
-        if !agrees(&base, &operations) {
-            let small = shrink(&base, operations);
-            return Err(format!("seed {seed}: {small:#?}\n{}", difference(&base, &small)).into());
-        }
-    }
     Ok(())
 }
 
@@ -881,10 +816,7 @@ fn hiding_keeps_order_when_formulas_read_it() -> TestResult {
             runs: vec![(5, 2), (8, 1)],
         },
     ];
-    assert_eq!(
-        planned(&workbook(18535)?, &operations),
-        operations.to_vec()
-    );
+    assert_eq!(planned(&workbook(18535)?, &operations), operations.to_vec());
     assert!(agrees(&workbook(18535)?, &operations));
     Ok(())
 }
@@ -1226,31 +1158,25 @@ fn stepwise(base: &Workbook, operations: &[Operation]) -> Option<(u64, Selection
     Some((workbook.fingerprint(), selection, circular))
 }
 
-fn matches_stepwise(seeds: std::ops::Range<u64>, length: u32) -> TestResult {
-    for seed in seeds {
-        let base = workbook(seed)?;
-        let operations = plan_of(seed, length);
+proptest! {
+    #![proptest_config(cases(500))]
+
+    /// Applying a plan operation by operation, with the rule for when to calculate written out in
+    /// the test, leaves what the run leaves.
+    #[test]
+    fn kept_reads_match_stepwise(seed in any::<u64>(), operations in plan_of(12)) {
+        let base = workbook(seed).expect("a workbook");
         let kept = outcome(&base, &operations, false);
         let alone = stepwise(&base, &operations);
         match (kept, alone) {
             (Some((left, selected, order)), Some((right, chosen, circular))) => {
                 // Where a formula reads itself, what it holds depends on how often it was calculated.
                 if order.circular == 0 && circular == 0 {
-                    assert!(
-                        left == right && selected == chosen,
-                        "seed {seed}\n{operations:#?}"
-                    );
+                    prop_assert!(left == right && selected == chosen, "{operations:#?}");
                 }
             }
             (None, None) => {}
-            _ => return Err(format!("seed {seed} fails in one of them\n{operations:#?}").into()),
+            _ => prop_assert!(false, "one of them fails\n{operations:#?}"),
         }
     }
-    Ok(())
-}
-
-#[test]
-fn kept_reads_match_stepwise() -> TestResult {
-    matches_stepwise(0..seeds(300), 4)?;
-    matches_stepwise(1000..1000 + seeds(200), 12)
 }

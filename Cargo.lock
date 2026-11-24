@@ -649,6 +649,7 @@ dependencies = [
 name = "sheetrs-ops"
 version = "0.5.0"
 dependencies = [
+ "proptest",
  "sheetrs-calc",
  "sheetrs-core",
  "sheetrs-formula",

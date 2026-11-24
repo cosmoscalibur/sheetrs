@@ -1,7 +1,6 @@
 //! The lines of one axis of a sheet as a plan has changed them: which line of the workbook as it
-//! was read each place holds, so that coordinates written against the workbook as it was read
-//! (the original frame) and coordinates written against the workbook as the earlier operations
-//! left it (the sequential frame) can be told into each other.
+//! was read each place holds, so that the lines an operation names, in the workbook as the
+//! earlier operations left it, can be told from the lines of the workbook as it was read.
 
 /// A run of consecutive lines: either lines of the workbook as it was read, from `origin`, or
 /// lines that were inserted.
