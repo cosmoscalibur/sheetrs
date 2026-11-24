@@ -428,7 +428,10 @@ fn choose(args: &mut Args<'_, '_>) -> Operand {
             args.operand(at)
         })
     };
-    if let Some(grid) = grid_of(args.site, &index) {
+    // A range written as the index is read where it meets the cell of the formula, unless the formula is an array
+    // formula.
+    let by_items = args.frame.array || !matches!(index, Operand::Area(_));
+    if by_items && let Some(grid) = grid_of(args.site, &index) {
         let mut values = Vec::with_capacity(grid.values.len());
         for value in &grid.values {
             values.push(match pick(args, value) {

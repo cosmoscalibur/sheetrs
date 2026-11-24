@@ -435,9 +435,25 @@ fn whole_numbers(args: &mut Args<'_, '_>, combine: fn(f64, f64) -> f64) -> Opera
     match numbers_reading(args, true) {
         Err(ErrorKind::Value) => error(ErrorKind::Value),
         Err(_) => error(ErrorKind::Other("Err:504".into())),
-        Ok(found) => {
+        Ok(mut found) => {
             if found.iter().any(|x| *x < 0.0) {
                 return invalid();
+            }
+            // An empty cell written as an argument by itself is a zero, where one in a range is left out.
+            for at in 0..args.len() {
+                if !args.missing[at]
+                    && let Operand::Area(area) = args.operand(at)
+                    && area.sheets.0 == area.sheets.1
+                    && area.rows.0 == area.rows.1
+                    && area.columns.0 == area.columns.1
+                    && matches!(
+                        args.site
+                            .cell_value(area.sheets.0, area.rows.0, area.columns.0),
+                        Value::Empty
+                    )
+                {
+                    found.push(0.0);
+                }
             }
             let found: Vec<f64> = found.into_iter().map(f64::trunc).collect();
             finite(found.into_iter().reduce(combine).unwrap_or(0.0))

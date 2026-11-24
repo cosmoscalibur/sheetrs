@@ -161,13 +161,50 @@ enum ErrorOrder {
     /// Like `LastCell`, for a function whose parameters are all numbers: a text that is not a number
     /// is found, and fails the call, at the place of its argument in the same order.
     LastNumeric,
+    /// Like `LastCell`, for a function whose arguments are numbers that may not be negative and that take
+    /// ranges: the last argument with an error, a negative number or a text that is not a number decides, and
+    /// in a range the first cell with an error or a negative number.
+    LastNonNegative,
     /// Like `LastCell`, for a function whose parameters are all single values: a range in one is
     /// read where it meets the cell of the formula.
     LastScalar,
+    /// Like `LastScalar`, for a function whose parameters have the kinds listed: a number that does not fit its
+    /// kind is `Err:502` and a text that is not a number is `#VALUE!` where a number is wanted.
+    LastTyped(&'static [Param]),
+}
+
+/// What a parameter of a function of text takes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Param {
+    Any,
+    /// A number that is not negative (a zero that is not allowed is found after the arguments are read).
+    NonNegative,
+}
+
+/// The kinds of the parameters of the functions of text whose numbers are checked as the arguments are read.
+fn typed_kinds(name: &str) -> Option<&'static [Param]> {
+    Some(match name {
+        "LEFT" | "RIGHT" | "REPT" => &[Param::Any, Param::NonNegative],
+        "MID" => &[Param::Any, Param::NonNegative, Param::NonNegative],
+        "REPLACE" => &[
+            Param::Any,
+            Param::NonNegative,
+            Param::NonNegative,
+            Param::Any,
+        ],
+        "SUBSTITUTE" => &[Param::Any, Param::Any, Param::Any, Param::NonNegative],
+        _ => return None,
+    })
 }
 
 impl ErrorOrder {
     fn of(name: &str) -> Self {
+        if matches!(name, "GCD" | "LCM") {
+            return Self::LastNonNegative;
+        }
+        if let Some(kinds) = typed_kinds(name) {
+            return Self::LastTyped(kinds);
+        }
         if matches!(
             name,
             "ROUND"
@@ -410,7 +447,19 @@ pub(crate) fn call(spec: &Spec, args: &mut Args<'_, '_>) -> Operand {
     {
         return result;
     }
+    if spec.errors == ErrorOrder::LastNonNegative
+        && let Some(failure) = non_negative_error(args)
+    {
+        return failure;
+    }
     let result = (spec.run)(args);
+    // A range that a function builds (`OFFSET`, `INDIRECT`) is read as one written in the formula is: it is an error
+    // where a `MULTIPLE.OPERATIONS` replaces a cell of it.
+    if let Operand::Area(area) = &result
+        && args.site.reads_replaced(*area)
+    {
+        return error(ErrorKind::Other(EXTRA_ARGUMENT_IN_PAIR.into()));
+    }
     if spec.errors != ErrorOrder::Reading
         && count >= 2
         && matches!(result, Operand::Scalar(Value::Error(_)))
@@ -420,12 +469,53 @@ pub(crate) fn call(spec: &Spec, args: &mut Args<'_, '_>) -> Operand {
     result
 }
 
+/// The error of a call of `GCD` or `LCM` whose arguments are single values: the oracle takes the arguments from the
+/// last, and the first that is an error, a text that is not a number (also a cell that holds one) or a negative
+/// number (`Err:502`) decides. A range among the arguments is left to the calculation of the function.
+fn non_negative_error(args: &mut Args<'_, '_>) -> Option<Operand> {
+    let mut found = None;
+    for at in (0..args.len()).rev() {
+        if args.missing[at] {
+            continue;
+        }
+        let value = match args.operand(at) {
+            // An error written in the call is a wrong parameter, which the function decides.
+            Operand::Scalar(Value::Error(_)) => return None,
+            Operand::Scalar(value) => value,
+            Operand::Area(area)
+                if area.sheets.0 == area.sheets.1
+                    && area.rows.0 == area.rows.1
+                    && area.columns.0 == area.columns.1 =>
+            {
+                args.site
+                    .cell_value(area.sheets.0, area.rows.0, area.columns.0)
+            }
+            _ => return None,
+        };
+        if found.is_none() {
+            found = match &value {
+                Value::Error(kind) => Some(kind.clone()),
+                Value::Text(_) => number_of(&value).err(),
+                _ => None,
+            };
+            if found.is_none() && number_of(&value).is_ok_and(|n| n < 0.0) {
+                found = Some(ErrorKind::Other(INVALID_ARGUMENT.into()));
+            }
+        }
+    }
+    found.map(error)
+}
+
 /// The error that the oracle gives for a call whose arguments are cells that hold errors: the one of the
 /// last cell. `None` when no argument is such a cell, or one is an error written or calculated in the
 /// call, whose place in the order the function decides.
 fn last_error_of_arguments(args: &mut Args<'_, '_>, order: ErrorOrder) -> Option<Operand> {
     let numeric = order == ErrorOrder::LastNumeric;
-    let scalar = numeric || order == ErrorOrder::LastScalar;
+    let typed = match order {
+        ErrorOrder::LastTyped(kinds) => Some(kinds),
+        _ => None,
+    };
+    let scalar = numeric || typed.is_some() || order == ErrorOrder::LastScalar;
     let mut deferred: Option<Value> = None;
     for at in 0..args.len() {
         if args.missing[at] {
@@ -433,7 +523,7 @@ fn last_error_of_arguments(args: &mut Args<'_, '_>, order: ErrorOrder) -> Option
         }
         let value = match args.operand(at) {
             Operand::Scalar(Value::Error(_)) => return None,
-            Operand::Scalar(value) if numeric => value,
+            Operand::Scalar(value) if numeric || typed.is_some() => value,
             Operand::Area(area)
                 if scalar
                     || (area.sheets.0 == area.sheets.1
@@ -444,8 +534,17 @@ fn last_error_of_arguments(args: &mut Args<'_, '_>, order: ErrorOrder) -> Option
             }
             _ => continue,
         };
+        let kind = typed.and_then(|kinds| kinds.get(at).copied());
         match value {
             Value::Error(_) => deferred = Some(value),
+            _ if kind.is_some_and(|kind| kind != Param::Any) => match number_of(&value) {
+                Err(failure) => deferred = Some(Value::Error(failure)),
+                Ok(n) => {
+                    if n.trunc() < 0.0 {
+                        deferred = Some(Value::Error(ErrorKind::Other(INVALID_ARGUMENT.into())));
+                    }
+                }
+            },
             _ if numeric => {
                 if let Err(kind) = number_of(&value) {
                     deferred = Some(Value::Error(kind));
@@ -723,29 +822,34 @@ fn iferror(args: &mut Args<'_, '_>) -> Operand {
     }
 }
 
-/// `AND` and `OR`: the logical values of the arguments, and the last error among them.
+/// `AND` and `OR`: the logical values of the arguments, and the error of the last argument that has one (the first
+/// of its cells), where an error written in the call comes before the others.
 fn logical(args: &mut Args<'_, '_>, all: bool) -> Operand {
-    let mut error_found = None;
+    let mut written = None;
+    let mut from_cell = None;
     let mut seen = false;
     let mut result = all;
     args.frame.array_text = false;
-    args.walk(|item| {
+    let ats: Vec<usize> = (0..args.len()).rev().collect();
+    args.walk_units_of(&ats, |item| {
+        let Some(item) = item else { return };
         let flag = match item {
             Item::Direct(Value::Number(n)) => Some(!same(*n, 0.0)),
             Item::Direct(Value::Bool(b)) => Some(*b),
             Item::Direct(Value::Error(kind)) => {
-                error_found = Some(kind.clone());
+                // The first of those written, which is the last found from the end.
+                written = Some(kind.clone());
                 None
             }
             Item::Direct(Value::Empty | Value::EmptyResult) => Some(false),
             Item::Direct(Value::Text(_)) => {
-                error_found = Some(ErrorKind::Value);
+                written = Some(ErrorKind::Value);
                 None
             }
             Item::Cell(ValueRef::Number(n)) => Some(!same(n, 0.0)),
             Item::Cell(ValueRef::Bool(b)) => Some(b),
             Item::Cell(ValueRef::Error(kind)) => {
-                error_found = Some(kind);
+                from_cell.get_or_insert(kind);
                 None
             }
             Item::Cell(ValueRef::Empty | ValueRef::Text(_)) => None,
@@ -759,7 +863,7 @@ fn logical(args: &mut Args<'_, '_>, all: bool) -> Operand {
         // A text in an array written in the call is an invalid argument.
         return error(ErrorKind::Other("Err:502".into()));
     }
-    match error_found {
+    match written.or(from_cell) {
         Some(kind) => error(kind),
         None if seen => boolean(result),
         None => error(ErrorKind::Value),
@@ -1045,14 +1149,17 @@ fn round_scaled(scaled: f64, mode: Rounding) -> f64 {
 }
 
 fn modulo(args: &mut Args<'_, '_>) -> Operand {
-    let (dividend, divisor) = (args.number(0), args.number(1));
-    let (a, b) = match (dividend, divisor) {
-        (_, Err(kind)) | (Err(kind), _) => return error(kind),
-        (Ok(a), Ok(b)) => (a, b),
+    // The divisor is read first: an error in it, and then a zero in it, come before an error in the dividend.
+    let divisor = args.number(1);
+    let b = match divisor {
+        Ok(b) if same(b, 0.0) => return error(ErrorKind::DivZero),
+        Ok(b) => b,
+        Err(kind) => return error(kind),
     };
-    if same(b, 0.0) {
-        return error(ErrorKind::DivZero);
-    }
+    let a = match args.number(0) {
+        Ok(a) => a,
+        Err(kind) => return error(kind),
+    };
     if a.abs() >= 9_007_199_254_740_992.0 || (a / b).abs() >= 9_007_199_254_740_992.0 {
         return number(0.0);
     }

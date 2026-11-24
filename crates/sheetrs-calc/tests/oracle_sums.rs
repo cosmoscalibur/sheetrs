@@ -1188,8 +1188,12 @@ fn argument_error_order() -> TestResult {
         "PERMUT",
         "SEARCH",
         "EXACT",
+        "MOD",
+        "LEFT",
+        "RIGHT",
+        "REPT",
     ];
-    let three = ["SUBSTITUTE", "REPLACE"];
+    let three = ["SUBSTITUTE", "REPLACE", "MID", "AND", "CHOOSE"];
     let mut formulas = Vec::new();
     for name in two {
         for first in arguments {
@@ -1209,6 +1213,18 @@ fn argument_error_order() -> TestResult {
                         &[first.to_owned(), second.to_owned(), third.to_owned()],
                     ));
                 }
+            }
+        }
+    }
+    // `GCD` and `LCM` of single values: a negative number, a text and an error decide in the order of the arguments.
+    for name in ["GCD", "LCM"] {
+        for first in ["A1", "A2", "A3", "A5", "A6", "A7", "A8", "C1"] {
+            for second in ["A1", "A3", "A5", "A6", "A7", "A8", "C1"] {
+                formulas.push(call(name, &[first.to_owned(), second.to_owned()]));
+                formulas.push(call(
+                    name,
+                    &[first.to_owned(), second.to_owned(), "A5".to_owned()],
+                ));
             }
         }
     }
@@ -1387,6 +1403,11 @@ fn table_data() -> BTreeMap<String, Data> {
         ("B24", Data::Formula("COUNTA(A2:A4)")),
         ("B25", Data::Formula("MAX(A2:A4)")),
         ("B26", Data::Formula("SUM(A3)")),
+        ("B27", Data::Formula("SUM(OFFSET(A1,0,0,3,1))")),
+        ("B28", Data::Formula("SUM(INDIRECT(\"A1:A3\"))")),
+        ("B29", Data::Formula("SUM(OFFSET(A3,0,0,2,1))")),
+        ("B30", Data::Formula("SUM(INDIRECT(\"A3:A4\"))")),
+        ("B31", Data::Formula("INDEX(A1:A4,2)")),
         ("Z9", Data::Number(9.0)),
     ] {
         data.insert(at.to_owned(), content);
@@ -1452,6 +1473,17 @@ const TABLE_CALLS: &[&str] = &[
     "B25,A2,R1",
     "B26,A2,R1",
     "B20,A1,R1,A2,R2",
+    "B27,A2,R1",
+    "B27,Z9,R1",
+    "B28,A4,R1",
+    "B28,Z9,R1",
+    "B29,A2,R1",
+    "B29,A4,R1",
+    "B29,Z9,R1",
+    "B30,A2,R1",
+    "B30,A4,R1",
+    "B31,A2,R1",
+    "B31,A5,R1",
     "B3,A1:A2,R1",
     "A1:A2,A2,R1",
     "B3,A3,R1:R2",
