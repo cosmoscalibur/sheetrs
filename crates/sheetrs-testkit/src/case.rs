@@ -98,7 +98,8 @@ pub enum Op {
         range: String,
     },
     /// Puts the range on the clipboard, as Edit > Copy does. `range` is cells (`A1:C3`), rows
-    /// (`2:3`) or columns (`B:C`).
+    /// (`2:3`) or columns (`B:C`); several areas are written with commas (`A1:A3,C1:C3`) and are
+    /// one selection.
     Copy {
         sheet: String,
         range: String,

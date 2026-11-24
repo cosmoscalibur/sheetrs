@@ -224,6 +224,16 @@ def clipboard_range(sheet, spec):
     return sheet.getCellRangeByName(spec)
 
 
+def clipboard_selection(document, sheet, spec):
+    """What a clipboard operation selects: one range, or several areas as `A1:A3,C1:C3`."""
+    if "," not in spec:
+        return clipboard_range(sheet, spec)
+    selection = document.createInstance("com.sun.star.sheet.SheetCellRanges")
+    for part in spec.split(","):
+        selection.addRangeAddress(clipboard_range(sheet, part).RangeAddress, False)
+    return selection
+
+
 def text_filter_options(options):
     """The token string of the text import filter, which names every option explicitly."""
     flag = lambda value: "true" if value else "false"
@@ -402,7 +412,7 @@ def apply_op(desktop, document, dispatcher, op):
         elif kind in ("copy", "cut"):
             # The clipboard of the office, through the commands of the interface.
             controller = document.CurrentController
-            controller.select(clipboard_range(sheet, op["range"]))
+            controller.select(clipboard_selection(document, sheet, op["range"]))
             dispatcher.executeDispatch(
                 controller.Frame,
                 ".uno:Copy" if kind == "copy" else ".uno:Cut",

@@ -2,6 +2,7 @@
 //! follow a deleted or inserted row or column move and the formulas that read them follow,
 //! formulas become values, cells are emptied, copied, cut and pasted, and texts are searched.
 
+mod areas;
 mod arrays;
 mod axis;
 mod clear;
@@ -146,14 +147,22 @@ pub enum Operation {
     },
     /// Puts a snapshot of the cells that `target` covers on the clipboard, with their values,
     /// formulas, styles, formatted texts and array formulas; nothing in the workbook changes.
+    ///
+    /// Several references are the cells they cover together, as a selection of several areas is in
+    /// `LibreOffice`: cells covered twice count once, and the references that touch are one area.
+    /// Areas that cover the same rows go side by side, and areas that cover the same columns one
+    /// under the other, as one block, each in the order of the sheet; the formulas and the array
+    /// formulas of such a block are the values they calculated. Other areas are
+    /// [`Error::ClipboardAreas`], as are areas of more than one sheet.
     Copy {
-        /// What is copied: exactly one reference, or [`Error::NotOneReference`].
+        /// What is copied.
         target: Refs,
     },
     /// Puts a snapshot of the cells that `target` covers on the clipboard and empties them; the
-    /// formulas that read them follow them when they are pasted in the same workbook.
+    /// formulas that read them follow them when they are pasted in the same workbook. The
+    /// references have to cover one area, or [`Error::ClipboardAreas`].
     Cut {
-        /// What is cut: exactly one reference, or [`Error::NotOneReference`].
+        /// What is cut.
         target: Refs,
     },
     /// Writes what the clipboard holds with its first cell at the first cell of `target`, in any
@@ -430,6 +439,28 @@ impl std::fmt::Display for SheetNameFault {
     }
 }
 
+/// Why the areas that `Copy` or `Cut` took cannot be one block on the clipboard. `LibreOffice` copies
+/// several areas only when they cover the same rows or the same columns, and does not cut them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AreasFault {
+    /// The areas are in more than one sheet.
+    Sheets,
+    /// The areas neither cover the same rows nor the same columns.
+    Misaligned,
+    /// Several areas are cut: only copying them is possible.
+    Cut,
+}
+
+impl std::fmt::Display for AreasFault {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Sheets => "they are in more than one sheet",
+            Self::Misaligned => "they neither cover the same rows nor the same columns",
+            Self::Cut => "several areas cannot be cut",
+        })
+    }
+}
+
 /// Why an operation could not be applied.
 #[derive(Debug)]
 pub enum Error {
@@ -494,6 +525,8 @@ pub enum Error {
     /// A reference moved by `offset` leaves the sheet, or is columns moved down or rows moved
     /// sideways, which span all of the other lines.
     OffsetOutOfRange,
+    /// The references that `Copy` or `Cut` took do not make one block on the clipboard.
+    ClipboardAreas(AreasFault),
     /// The operation acts on one reference and the expression gave `found`.
     NotOneReference {
         /// The operation.
@@ -556,6 +589,9 @@ impl std::fmt::Display for Error {
             }
             Self::OffsetOutOfRange => {
                 formatter.write_str("the offset leaves the sheet or moves lines across their span")
+            }
+            Self::ClipboardAreas(fault) => {
+                write!(formatter, "the clipboard cannot hold the areas: {fault}")
             }
             Self::NotOneReference { operation, found } => {
                 write!(
@@ -668,7 +704,7 @@ pub fn apply_in(
     }
 }
 
-/// The one reference that a clipboard operation acts on.
+/// The one reference that a paste starts at.
 fn one(operation: &'static str, references: Vec<Reference>) -> Result<Reference, Error> {
     match <[Reference; 1]>::try_from(references) {
         Ok([reference]) => Ok(reference),
@@ -687,12 +723,10 @@ fn apply_clipboard(
 ) -> Result<(), Error> {
     match operation {
         Operation::Copy { target } => {
-            let target = one("copy", target.resolve(workbook)?)?;
-            clipboard::copy(workbook, clipboard, &target)
+            clipboard::copy(workbook, clipboard, &target.resolve(workbook)?)
         }
         Operation::Cut { target } => {
-            let target = one("cut", target.resolve(workbook)?)?;
-            clipboard::cut(workbook, clipboard, &target)
+            clipboard::cut(workbook, clipboard, &target.resolve(workbook)?)
         }
         Operation::Paste { target } => {
             let target = one("paste", target.resolve(workbook)?)?;

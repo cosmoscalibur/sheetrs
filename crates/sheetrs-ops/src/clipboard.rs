@@ -1,5 +1,7 @@
 //! The clipboard: copying or cutting the cells of a reference and pasting them somewhere else.
 //!
+//! Several areas that cover the same rows, or the same columns, copy as one block of values.
+//!
 //! Copying keeps what the cells hold: values, formulas, styles, formatted texts and array
 //! formulas. Cutting keeps the same and empties the cells at once; the formulas that read them
 //! follow them when they are pasted. A paste writes what the clipboard holds over the cells it
@@ -20,10 +22,11 @@ use sheetrs_formula::{
     relocate, resolve, shift as shift_formula,
 };
 
+use crate::areas::{Layout, Rectangle, layout};
 use crate::reference::located;
 use crate::sheets::{after_deletion, sheet_after_rename};
 use crate::texts::{Reader, body, dialect, text_of, unshare};
-use crate::{Error, Reference, arrays};
+use crate::{AreasFault, Error, Reference, arrays};
 
 /// A handle to a clipboard: what `Copy` and `Cut` took, until the next of them. A clone of a
 /// handle is another handle to the same clipboard.
@@ -108,6 +111,8 @@ struct Held {
     /// [`Workbook::structure_fingerprint`] of the workbook right after a cut emptied the cells: the
     /// formulas that read them follow only while it still has it.
     fingerprint: Option<u64>,
+    /// The block joins several areas of the sheet, and holds the values of their formulas.
+    areas: bool,
 }
 
 /// The index of the sheet called `name`.
@@ -165,32 +170,72 @@ fn take_block(
     })
 }
 
-/// Takes the cells that `target` covers; `None` when it covers no cell. The index of the sheet
-/// comes with them.
+/// Takes the cells that `targets` cover together; `None` when they cover no cell. The index of the
+/// sheet comes with them.
 fn take(
     workbook: &Workbook,
-    target: &Reference,
+    targets: &[Reference],
     cut: bool,
 ) -> Result<Option<(usize, Held)>, Error> {
-    if cut && matches!(target, Reference::Name(_)) {
+    if cut
+        && targets
+            .iter()
+            .any(|target| matches!(target, Reference::Name(_)))
+    {
         return Err(Error::UnsupportedReference {
             operation: "cut",
             kind: "name",
         });
     }
-    let Some((sheet, first, last)) = located(workbook, target)? else {
+    let mut sheet: Option<(usize, String)> = None;
+    let mut rectangles: Vec<Rectangle> = Vec::new();
+    for target in targets {
+        let Some((name, first, last)) = located(workbook, target)? else {
+            continue;
+        };
+        let index = index_of(workbook, &name)?;
+        match &sheet {
+            Some((found, _)) if *found != index => {
+                return Err(Error::ClipboardAreas(AreasFault::Sheets));
+            }
+            Some(_) => {}
+            None => sheet = Some((index, name)),
+        }
+        rectangles.push((first, last));
+    }
+    let Some((index, _)) = sheet else {
         return Ok(None);
     };
-    let index = index_of(workbook, &sheet)?;
+    let Some(areas) = layout(&rectangles).map_err(Error::ClipboardAreas)? else {
+        return Ok(None);
+    };
+    if cut && !matches!(areas, Layout::Single(_)) {
+        return Err(Error::ClipboardAreas(AreasFault::Cut));
+    }
     let view = workbook
         .sheets()
         .nth(index)
-        .ok_or_else(|| Error::NoSuchSheet(sheet.clone()))?;
+        .ok_or_else(|| Error::NoSuchSheet(index.to_string()))?;
     let dialect = dialect(workbook);
     let names = name_texts(workbook);
     let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
     let mut reader = Reader::new(dialect, &name_refs);
-    let block = take_block(&view, first, last, &mut reader)?;
+    let (first, last, block, joined) = match areas {
+        Layout::Single((first, last)) => (
+            first,
+            last,
+            take_block(&view, first, last, &mut reader)?,
+            false,
+        ),
+        Layout::Beside(areas) => {
+            let (first, last, block) = join_areas(&view, &areas, true)?;
+            (first, last, block, true)
+        }
+        Layout::Below(areas) => {
+            let (first, last, block) = join_areas(&view, &areas, false)?;
+            (first, last, block, true)
+        }
+    };
     let origin = Origin {
         workbook: workbook.identity(),
         sheets: workbook
@@ -208,8 +253,91 @@ fn take(
         block,
         cut,
         fingerprint: None,
+        areas: joined,
     };
     Ok(Some((index, held)))
+}
+
+/// The one block that `areas` make, with the first cell of the first area where it starts: the
+/// areas side by side when `beside`, one under the other when not. It holds the values of the
+/// formulas and of the array formulas, and the styles and formatted texts of the cells. Gives the
+/// first and the last cell of the block.
+fn join_areas(
+    view: &SheetView<'_>,
+    areas: &[Rectangle],
+    beside: bool,
+) -> Result<(CellPos, CellPos, Block), Error> {
+    let origin = areas[0].0;
+    let mut block = Block::default();
+    // The place where the next area starts, as a distance from the origin.
+    let (mut down, mut right) = (0_u32, 0_u32);
+    for (first, last) in areas {
+        let rows_by = i64::from(origin.row) + i64::from(down) - i64::from(first.row);
+        let cols_by = i64::from(origin.col) + i64::from(right) - i64::from(first.col);
+        let to = |pos: CellPos| CellPos {
+            row: shifted(pos.row, rows_by),
+            col: shifted(pos.col, cols_by),
+        };
+        for (pos, cell) in view.cells_in(*first, *last) {
+            if cell.formula.is_some() && cell.stale {
+                return Err(Error::NotCalculated);
+            }
+            let value = cell.to_cell().value;
+            if value == Value::Empty {
+                continue;
+            }
+            block.cells.push((
+                to(pos),
+                Cell {
+                    value,
+                    formula: None,
+                    stale: false,
+                },
+            ));
+        }
+        for run in view.styles_in(*first, *last) {
+            let at = to(CellPos {
+                row: run.first,
+                col: run.col,
+            });
+            block.styles.push(StyleRun {
+                col: at.col,
+                first: at.row,
+                last: shifted(run.last, rows_by),
+                style: run.style,
+            });
+        }
+        for (pos, plain, formatted) in view.rich_in(*first, *last) {
+            block
+                .rich
+                .push((to(pos), plain.to_owned(), formatted.to_owned()));
+        }
+        if beside {
+            right += last.col - first.col + 1;
+        } else {
+            down += last.row - first.row + 1;
+        }
+    }
+    block.cells.sort_by_key(|(pos, _)| (pos.col, pos.row));
+    block.styles.sort_by_key(|run| (run.col, run.first));
+    let (first, last) = areas[0];
+    let end = if beside {
+        CellPos {
+            row: origin.row + (last.row - first.row),
+            col: origin.col + right - 1,
+        }
+    } else {
+        CellPos {
+            row: origin.row + down - 1,
+            col: origin.col + (last.col - first.col),
+        }
+    };
+    Ok((origin, end, block))
+}
+
+/// `position` moved by `by` rows or columns, inside the sheet by construction of the areas.
+fn shifted(position: u32, by: i64) -> u32 {
+    u32::try_from(i64::from(position) + by).unwrap_or(0)
 }
 
 fn name_texts(workbook: &Workbook) -> Vec<String> {
@@ -225,14 +353,15 @@ fn name_texts(workbook: &Workbook) -> Vec<String> {
 /// # Errors
 ///
 /// [`Error::NoSuchSheet`], [`Error::NoSuchName`] and [`Error::NotARange`] for a defined name,
-/// [`Error::ArrayFormula`] when the rectangle cuts an array formula and [`Error::SharedFormula`]
+/// [`Error::ClipboardAreas`] for areas that are not one block, [`Error::NotCalculated`] for a
+/// formula of several areas that has no result, [`Error::ArrayFormula`] when the rectangle cuts an array formula and [`Error::SharedFormula`]
 /// when a shared formula cannot be read. The clipboard keeps what it held.
 pub(crate) fn copy(
     workbook: &Workbook,
     clipboard: &Clipboard,
-    target: &Reference,
+    targets: &[Reference],
 ) -> Result<(), Error> {
-    if let Some((_, held)) = take(workbook, target, false)? {
+    if let Some((_, held)) = take(workbook, targets, false)? {
         clipboard.put(held);
     }
     Ok(())
@@ -249,9 +378,9 @@ pub(crate) fn copy(
 pub(crate) fn cut(
     workbook: &mut Workbook,
     clipboard: &Clipboard,
-    target: &Reference,
+    targets: &[Reference],
 ) -> Result<(), Error> {
-    let Some((index, mut held)) = take(workbook, target, true)? else {
+    let Some((index, mut held)) = take(workbook, targets, true)? else {
         return Ok(());
     };
     let (first, last) = (held.first, held.last);
@@ -1302,6 +1431,11 @@ pub(crate) fn paste_with(
     let intact =
         same_workbook && held.cut && held.fingerprint == Some(workbook.structure_fingerprint());
     if (held.cut || !same_workbook) && special.is_some_and(Special::needs_own_copy) {
+        return Err(Error::UnsupportedPaste);
+    }
+    // `LibreOffice` fills every cell with `#VALUE!` when it skips the empty cells of several areas,
+    // and the cells that a shift moves were measured only for one area.
+    if held.areas && special.is_some_and(|chosen| chosen.skip_empty || chosen.shift.is_some()) {
         return Err(Error::UnsupportedPaste);
     }
     let (block, following) = if !same_workbook {

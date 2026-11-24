@@ -4564,3 +4564,130 @@ fn hiding_rows_recalculates_same_formulas() -> TestResult {
     assert!(found.is_empty(), "after showing:\n{}", found.join("\n"));
     Ok(())
 }
+
+/// A copy or a cut of several areas of a sheet: the oracle selects them all, and the model gets one
+/// reference for each. A step that `refused` is one that the oracle does not do and the model
+/// refuses.
+fn areas_step(
+    cut: bool,
+    sheet: &str,
+    ranges: &[&str],
+    refused: bool,
+) -> Result<Clip, Box<dyn std::error::Error>> {
+    let references = ranges
+        .iter()
+        .map(|range| Ok(sheetrs_ops::Refs::One(clip_reference(sheet, range)?)))
+        .collect::<Result<Vec<_>, Box<dyn std::error::Error>>>()?;
+    let (sheet, range) = (sheet.to_owned(), ranges.join(","));
+    let target = sheetrs_ops::Refs::Many(references);
+    Ok(if cut {
+        Clip {
+            oracle: Op::Cut { sheet, range },
+            model: Operation::Cut { target },
+            refused,
+        }
+    } else {
+        Clip {
+            oracle: Op::Copy { sheet, range },
+            model: Operation::Copy { target },
+            refused,
+        }
+    })
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn several_areas_make_one_block() -> TestResult {
+    let cells = block_cells();
+    let reads = [("S1", "A1:G17")];
+    let scenario = |name: &'static str, steps: Vec<Clip>| {
+        Scenario::new(name, clip_sheets(&cells), steps, &reads)
+    };
+    // Areas that cover the same rows go side by side, and the formulas are their values.
+    let mut beside = scenario(
+        "areas_beside",
+        vec![
+            areas_step(false, "S1", &["A1:A3", "C1:C3"], false)?,
+            paste_step("S1", "A12")?,
+        ],
+    );
+    beside.backgrounds = vec![("S1", "A1", 7), ("S1", "C2", 9)];
+    // Areas that cover the same columns go one under the other.
+    let below = scenario(
+        "areas_below",
+        vec![
+            areas_step(false, "S1", &["A1:C1", "A3:C3"], false)?,
+            paste_step("S1", "A12")?,
+        ],
+    );
+    // The order of the references does not matter: the areas keep the order of the sheet.
+    let reversed = scenario(
+        "areas_reversed",
+        vec![
+            areas_step(false, "S1", &["C1:C3", "A1:A3"], false)?,
+            paste_step("S1", "A12")?,
+        ],
+    );
+    // References that touch or overlap are one area, an ordinary copy that keeps the formulas.
+    let touching = scenario(
+        "areas_touching",
+        vec![
+            areas_step(false, "S1", &["A1:A3", "B1:B3"], false)?,
+            paste_step("S1", "A12")?,
+        ],
+    );
+    let overlapping = scenario(
+        "areas_overlapping",
+        vec![
+            areas_step(false, "S1", &["A1:B3", "B1:C3"], false)?,
+            paste_step("S1", "A12")?,
+        ],
+    );
+    // Areas that cover neither the same rows nor the same columns are refused, and the clipboard
+    // keeps what it held.
+    let misaligned = scenario(
+        "areas_misaligned",
+        vec![
+            copy_step("S1", "A1")?,
+            areas_step(false, "S1", &["A1:B2", "D5:E7"], true)?,
+            paste_step("S1", "A12")?,
+        ],
+    );
+    let heights = scenario(
+        "areas_of_other_heights",
+        vec![
+            copy_step("S1", "A1")?,
+            areas_step(false, "S1", &["A1:A3", "C1:C2"], true)?,
+            paste_step("S1", "A12")?,
+        ],
+    );
+    // Several areas are not cut; one area made of references that touch is.
+    let cut_several = scenario(
+        "cut_several_areas",
+        vec![
+            copy_step("S1", "A1")?,
+            areas_step(true, "S1", &["A1:A3", "C1:C3"], true)?,
+            paste_step("S1", "A12")?,
+        ],
+    );
+    let cut_touching = scenario(
+        "cut_touching_areas",
+        vec![
+            areas_step(true, "S1", &["A1:A2", "B1:B2"], false)?,
+            paste_step("S1", "A12")?,
+        ],
+    );
+    let found = clipboard_differences(vec![
+        beside,
+        below,
+        reversed,
+        touching,
+        overlapping,
+        misaligned,
+        heights,
+        cut_several,
+        cut_touching,
+    ])?;
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}

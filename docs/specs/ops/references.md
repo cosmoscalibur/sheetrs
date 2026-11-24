@@ -119,13 +119,11 @@ the planner reads what it names to fuse the operations.
 | An expression that gives nothing changes nothing. | `an_expression_that_gives_nothing_changes_nothing` in `sheetrs-ops` |
 | The kinds an operation does not take are `Error::UnsupportedReference` and the workbook does not change, whatever came before them. | `the_kind_of_a_reference_decides_what_an_operation_takes` in `sheetrs-ops` |
 | A sheet that is not there changes nothing; a sheet is found without regard to case in the operations on sheets. | `an_unknown_sheet_changes_nothing` and `a_sheet_is_found_without_regard_to_case` in `sheetrs-ops` |
-| The clipboard operations take exactly one reference: any other number is `Error::NotOneReference`. | `clipboard_operations_take_one_reference` in `sheetrs-ops` |
+| `Paste` and `PasteSpecial` take exactly one reference, from whose first cell they start: any other number is `Error::NotOneReference`. `Copy` and `Cut` take several references, as [clipboard](clipboard.md) says. | `clipboard_operations_take_one_reference` in `sheetrs-ops` (`Paste` and `PasteSpecial`), and the tests of [clipboard](clipboard.md) |
 | In a plan, the error of an operation comes as `Error::Operation` with its place. | `an_error_in_a_plan_names_the_operation` in `sheetrs-ops` |
 | A part of a literal reference fuses with the lines it names, and a search is a boundary the planner does not cross. | `a_part_of_a_literal_fuses_with_the_lines_it_names` and `a_search_is_a_boundary_of_the_plan` in `sheetrs-ops` |
 | The planned run leaves what the run in order leaves, on random plans whose references come from literals, parts, extensions and searches. | `short_plans_match_order`, `long_plans_match_order` and `the_planned_run_leaves_what_the_run_in_order_leaves` in `sheetrs-ops` |
 
 ## Open defects
 
-| Stage | Depends on | Why it is open |
-| --- | --- | --- |
-| M3 operations | the clipboard | `Copy`, `Cut`, `Paste` and `PasteSpecial` take exactly one reference, and LibreOffice 26.8 takes several: areas that share their rows, or share their columns, are copied as one block with the areas side by side (those that share rows) or one under the other (those that share columns); areas that share neither are refused and the clipboard stays as it was. Probe: `.uno:Copy` over a `SheetCellRanges` selection of `A1:A3` and `C1:C3` pastes two columns, of `A1:C1` and `A3:C3` two rows, and of `A1:B2` and `D5:E7` pastes nothing. |
+None known.
