@@ -9,4 +9,4 @@
 ## Open defects
 
 - A formula with such a reference is recalculated by LibreOffice, which gives `Err:540` while the
-  document cannot be opened; the reader keeps the cached value, flagged stale.
+  document cannot be opened; the reader keeps the cached value, flagged stale. Stage: M2, cached results on load.

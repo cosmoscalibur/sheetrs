@@ -23,4 +23,4 @@ How `LibreOffice` 26.8 reads the value of a `<c>` element (`sheetrs-xlsx`).
 - The value of an error cell whose text is not an error name (`1` gives 1, `TRUE` gives true,
   `"a"` gives a text, `A1` gives the value of the cell) is the error `#NAME?` or `Err:509` of the
   reader until the formula is calculated: the cell is flagged stale, and the calculation of
-  `sheetrs-formula` (M2) decides its value.
+  `sheetrs-formula` (M2) decides its value. Stage: M2, cached results on load.

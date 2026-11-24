@@ -34,8 +34,8 @@ workbook of the private sets needs it for correct behaviour.
 | Defect | Stage | Depends on | Why it is open |
 | --- | --- | --- | --- |
 | A workbook written in a format other than the one it was read from loses its opaque content: the fonts, fills, borders, alignment and protection of styles, the drawings, the themes and the document properties. The number formats and the styles of cells, rows and columns are in the model and are written (see [ODS](../io/ods/styles.md) and [XLSX](../io/xlsx/styles.md) number formats). | Opaque content | the model of each kind of content | See above. |
-| The formatting of a text that was changed after it was read is dropped. | Opaque content | the operations of the model (M3) | Which formatting a changed text keeps is what the operations that edit cells define. |
-| Opaque references to cells (defined names, merged cells, conditional formats, data validations (which the model also reads, see [validation](validation.md)), hyperlinks, drawing anchors) are not adjusted when rows, columns or sheets are deleted. | Opaque content | the operations of the model (M3) | The adjustment is the semantics of those operations. |
+| The formatting of a text that was changed after it was read is dropped. | M3 operations | the opaque content of the model | Which formatting a changed text keeps is what the operations that edit cells define. |
+| Opaque references to cells (defined names, merged cells, conditional formats, data validations (which the model also reads, see [validation](validation.md)), hyperlinks, drawing anchors) are not adjusted when rows, columns or sheets are deleted. | M3 operations | the opaque content of the model | The adjustment is the semantics of those operations. |
 
 ## Deliberate differences
 

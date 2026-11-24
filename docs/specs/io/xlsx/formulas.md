@@ -26,6 +26,6 @@ Formula elements read by `sheetrs-xlsx`: types, cached results, shared groups an
   so such a cell keeps the cached number until `sheetrs_calc` recalculates it (M2). The text that
   does not compile and the functions that are calculated on load are handled (see above), judged
   by the scanner of `sheetrs-formula` with the separators of XLSX put in its terms: a text it
-  judges differently from the office, in forms that were not measured, is flagged the other way.
+  judges differently from the office, in forms that were not measured, is flagged the other way. Stage: M2, cached results on load.
 - An array formula over the whole sheet (`A1:XFD1048576`) makes LibreOffice fail to load the
   file, and the reader refuses it; see [storage limits](../../model/storage.md).
