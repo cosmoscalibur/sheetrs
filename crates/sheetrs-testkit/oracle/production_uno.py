@@ -120,6 +120,19 @@ def apply_plan(document, dispatcher, plan):
             dispatcher.executeDispatch(
                 controller.Frame, ".uno:ConvertFormulaToValue", "", 0, ()
             )
+        elif kind == "to_values_ranges":
+            # One range after the other, calculating before each, as the conversions it
+            # stands for run in the application.
+            for r0, c0, r1, c1 in op["ranges"]:
+                document.calculate()
+                area = sheet.getCellRangeByName(
+                    f"{column_name(c0)}{r0 + 1}:{column_name(c1)}{r1 + 1}"
+                )
+                controller = document.CurrentController
+                controller.select(area)
+                dispatcher.executeDispatch(
+                    controller.Frame, ".uno:ConvertFormulaToValue", "", 0, ()
+                )
         else:
             raise ValueError(f"unknown operation {kind}")
     document.calculate()

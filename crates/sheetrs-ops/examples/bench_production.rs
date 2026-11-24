@@ -5,7 +5,7 @@
 //! peak of a phase is the high-water mark of the resident set (`VmHWM` of `/proc/self/status`),
 //! which is reset before the phase through `/proc/self/clear_refs`, so it is the peak reached by
 //! that phase alone (it includes what earlier phases left in memory). `FIXED_NOW=<serial>` freezes the clock and `PLAN_JSON=<path>` writes
-//! the plan as lines of JSON for `production_uno.py`. `LAZY=1` executes the plan optimized (`execute_planned_in`) instead of in order. `DETAIL=1` runs the operations one at a time
+//! the plan as lines of JSON for `production_uno.py`. `ORDER=1` applies the plan one operation after the other (`execute_in_order_in`) instead of planning the run (`execute_in`). `DETAIL=1` runs the operations one at a time
 //! and prints how long the calculations and each kind of operation take. `WORKERS=<n>` sets the
 //! threads that read the large sheets (the number the machine gives, by default).
 
@@ -15,8 +15,7 @@ use std::time::{Duration, Instant};
 use sheetrs_calc::{Clock, Dependencies, Options, recalculate};
 use sheetrs_core::Workbook;
 use sheetrs_ops::{
-    Caches, Clipboard, Frame, Operation, PlanError, Rules, Selection, apply, execute_in,
-    execute_planned_in, plan,
+    Clipboard, Operation, PlanError, Rules, Selection, apply, execute_in, execute_in_order_in, plan,
 };
 
 /// Reads a field of kibibytes of `/proc/self/status`.
@@ -101,12 +100,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let stats = if std::env::var("DETAIL").is_ok() {
         detail(&mut workbook, &operations, now)?;
         None
-    } else if std::env::var("LAZY").is_ok() {
-        Some(execute_planned_in(
+    } else if std::env::var("ORDER").is_ok() {
+        Some(execute_in_order_in(
             &mut workbook,
             &operations,
-            Frame::Sequential,
-            Caches::Verified,
             now,
             &Clipboard::new(),
             &mut Selection::new(),
@@ -156,7 +153,6 @@ fn detail(
         Duration::ZERO,
         Duration::ZERO,
     );
-    let mut calculated = false;
     // The graph alone: the formulas of the workbook read and their dependencies found.
     let before = status_kib("VmRSS");
     let started = Instant::now();
@@ -167,30 +163,34 @@ fn detail(
         status_kib("VmRSS").saturating_sub(before)
     );
     drop(dependencies);
-    for operation in operations {
-        if matches!(operation, Operation::ToValues { .. }) && !calculated {
+    for (index, operation) in operations.iter().enumerate() {
+        if matches!(
+            operation,
+            Operation::ToValues { .. } | Operation::ToValuesRanges { .. }
+        ) {
             let started = Instant::now();
             let report = recalculate(workbook, options)?;
             println!(
-                "calculation\t{}\tformulas={}\tstale={}\tcalculated={}",
+                "calculation\tbefore operation {index}\t{}\tformulas={}\tstale={}\tcalculated={}",
                 started.elapsed().as_millis(),
                 report.formulas,
                 report.stale,
                 report.calculated
             );
             calculating += started.elapsed();
-            calculated = true;
         }
         let started = Instant::now();
         apply(workbook, operation)?;
         let elapsed = started.elapsed();
+        println!(
+            "operation\t{index}\t{}\t{}",
+            label(operation),
+            elapsed.as_millis()
+        );
         match operation {
             Operation::ToValues { .. } => converting += elapsed,
             Operation::HideRows { .. } => hiding += elapsed,
-            _ => {
-                deleting += elapsed;
-                calculated = false;
-            }
+            _ => deleting += elapsed,
         }
     }
     let started = Instant::now();
@@ -213,6 +213,18 @@ fn detail(
     Ok(())
 }
 
+fn label(operation: &Operation) -> String {
+    match operation {
+        Operation::HideRows { sheet, .. } => format!("hide_rows {sheet}"),
+        Operation::ToValues { sheet, .. } | Operation::ToValuesRanges { sheet, .. } => {
+            format!("to_values {sheet}")
+        }
+        Operation::DeleteColumns { sheet, count, .. } => format!("delete_columns {sheet} x{count}"),
+        Operation::DeleteRows { sheet, count, .. } => format!("delete_rows {sheet} x{count}"),
+        other => format!("{other:?}").chars().take(30).collect(),
+    }
+}
+
 /// The plan as lines of JSON for the script that applies it through UNO.
 fn plan_json(operations: &[Operation]) -> String {
     let lines: Vec<String> = operations
@@ -232,6 +244,18 @@ fn plan_json(operations: &[Operation]) -> String {
                 "{{\"op\":\"to_values\",\"sheet\":\"{sheet}\",\"first\":[{},{}],\"last\":[{},{}]}}",
                 first.row, first.col, last.row, last.col
             )),
+            Operation::ToValuesRanges { sheet, ranges } => {
+                let ranges: Vec<String> = ranges
+                    .iter()
+                    .map(|(first, last)| {
+                        format!("[{},{},{},{}]", first.row, first.col, last.row, last.col)
+                    })
+                    .collect();
+                Some(format!(
+                    "{{\"op\":\"to_values_ranges\",\"sheet\":\"{sheet}\",\"ranges\":[{}]}}",
+                    ranges.join(",")
+                ))
+            }
             Operation::DeleteColumns {
                 sheet,
                 first,

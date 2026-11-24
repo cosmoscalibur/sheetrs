@@ -61,12 +61,12 @@ pub(crate) fn prepare(
 }
 
 /// Replaces the formulas that `prepared` found by their values, and flags stale the formulas that
-/// read them.
+/// read them. Gives whether any formula became a value: when none did, nothing changed.
 pub(crate) fn run(
     workbook: &mut Workbook,
     prepared: Prepared,
     session: &mut Session,
-) -> Result<(), Error> {
+) -> Result<bool, Error> {
     let Prepared {
         index,
         first,
@@ -90,6 +90,7 @@ pub(crate) fn run(
     for pos in &cleared {
         workbook.clear_formula(index, *pos)?;
     }
+    let converted_any = !cleared.is_empty();
     let converted: std::collections::HashSet<CellPos> = cleared.iter().copied().collect();
     for (sheet, pos) in readers {
         if sheet != index || !converted.contains(&pos) {
@@ -103,7 +104,7 @@ pub(crate) fn run(
         // The oracle turns a formula that evaluates to an error into an empty text.
         workbook.set_result(index, pos, &Value::Text("".into()))?;
     }
-    Ok(())
+    Ok(converted_any)
 }
 
 /// Replaces the formulas of the rectangle by their cached results, which have to be calculated.
@@ -113,17 +114,47 @@ pub(crate) fn to_values(
     first: CellPos,
     last: CellPos,
 ) -> Result<(), Error> {
-    to_values_in(workbook, sheet, first, last, &mut Session::new())
+    to_values_in(workbook, sheet, first, last, &mut Session::new()).map(|_| ())
 }
 
-/// Like [`to_values`], reading the dependencies of the formulas through `session`.
+/// Like [`to_values`], over several rectangles of the sheet.
+pub(crate) fn to_values_ranges(
+    workbook: &mut Workbook,
+    sheet: &str,
+    ranges: &[(CellPos, CellPos)],
+) -> Result<(), Error> {
+    to_values_ranges_in(workbook, sheet, ranges, &mut Session::new()).map(|_| ())
+}
+
+/// Like [`to_values`], reading the dependencies of the formulas through `session`. Gives whether
+/// any formula became a value.
 pub(crate) fn to_values_in(
     workbook: &mut Workbook,
     sheet: &str,
     first: CellPos,
     last: CellPos,
     session: &mut Session,
-) -> Result<(), Error> {
+) -> Result<bool, Error> {
     let prepared = prepare(workbook, sheet, first, last)?;
     run(workbook, prepared, session)
+}
+
+/// Replaces the formulas of several rectangles of one sheet by the values they cache, all
+/// checked before any changes, as [`crate::Selection`] does. Gives whether any formula became a
+/// value.
+pub(crate) fn to_values_ranges_in(
+    workbook: &mut Workbook,
+    sheet: &str,
+    ranges: &[(CellPos, CellPos)],
+    session: &mut Session,
+) -> Result<bool, Error> {
+    let prepared = ranges
+        .iter()
+        .map(|(first, last)| prepare(workbook, sheet, *first, *last))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut converted = false;
+    for one in prepared {
+        converted |= run(workbook, one, session)?;
+    }
+    Ok(converted)
 }

@@ -103,40 +103,6 @@ impl AxisMap {
         }
         Some(found)
     }
-
-    /// The places that the lines of `run`, in the workbook as it was read, hold now, in order and
-    /// with consecutive places joined; the lines that were deleted have none.
-    pub(crate) fn currents(&self, (first, count): Run) -> Vec<Run> {
-        let end = first + count;
-        let mut found: Vec<Run> = Vec::new();
-        let mut start = 0;
-        for segment in &self.segments {
-            if let Some(origin) = segment.origin {
-                let stop = origin + segment.len;
-                let (low, high) = (origin.max(first), stop.min(end));
-                if low < high {
-                    join(&mut found, (start + (low - origin), high - low));
-                }
-            }
-            start += segment.len;
-        }
-        found
-    }
-
-    /// The place where lines inserted before the line `first` of the workbook as it was read go:
-    /// where that line is, or where the next one that was not deleted is.
-    pub(crate) fn insertion_point(&self, first: u64) -> u64 {
-        let mut start = 0;
-        for segment in &self.segments {
-            if let Some(origin) = segment.origin
-                && origin + segment.len > first
-            {
-                return start + first.saturating_sub(origin);
-            }
-            start += segment.len;
-        }
-        start
-    }
 }
 
 /// Adds `run` after the last of `runs`, joined to it when they touch.
@@ -172,7 +138,6 @@ mod tests {
         assert_eq!(map.delete((2, 1)), vec![(2, 1)]);
         assert_eq!(map.delete((2, 1)), vec![(3, 1)]);
         assert_eq!(map.originals((0, 4)), Some(vec![(0, 2), (4, 2)]));
-        assert_eq!(map.currents((1, 4)), vec![(1, 2)]);
     }
 
     #[test]
@@ -181,7 +146,6 @@ mod tests {
         map.insert(1, 2);
         assert_eq!(map.originals((0, 2)), None);
         assert_eq!(map.originals((3, 2)), Some(vec![(1, 2)]));
-        assert_eq!(map.insertion_point(1), 3);
     }
 
     #[test]

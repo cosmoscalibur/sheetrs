@@ -26,9 +26,9 @@ mod values;
 use sheetrs_core::{CellPos, LimitError, Workbook};
 
 pub use clipboard::{Clipboard, PasteOperation, PasteShift, PasteWhat};
-pub use execute::{Stats, execute, execute_in, execute_with};
+pub use execute::{Stats, execute, execute_in, execute_in_order_in, execute_with};
 pub use find::{Matching, Needle, Search, find};
-pub use lazy::{Caches, Frame, Plan, execute_planned, execute_planned_in, optimize};
+pub use lazy::{Plan, optimize};
 pub use plan::{PlanError, Rules, plan};
 pub use reference::{CellsRef, ColumnsRef, NameRef, Reference, RowsRef, SheetRef};
 pub use replace::{SearchIn, find_replace};
@@ -292,6 +292,18 @@ pub enum Operation {
         /// The last cell of the rectangle.
         last: CellPos,
     },
+    /// Replaces the formulas of several rectangles of the sheet called `sheet`, each from its
+    /// first cell to its last, by the values they cache, all as they are before the operation:
+    /// a formula of one rectangle that reads another is converted with the value it cached. A
+    /// plan that converts several rectangles of a sheet one after the other leaves the same
+    /// workbook as this operation does when no formula of a rectangle depends on the ones
+    /// before it, and runs one calculation less.
+    ToValuesRanges {
+        /// The name of the sheet.
+        sheet: String,
+        /// The first and the last cell of each rectangle.
+        ranges: Vec<(CellPos, CellPos)>,
+    },
 }
 
 /// Why a name is not one that `LibreOffice` accepts for a defined name.
@@ -382,9 +394,6 @@ pub enum Error {
     SharedFormula,
     /// A formula the operation replaces by its value has no calculated result.
     NotCalculated,
-    /// An operation of a plan in the original frame names cells that the frame cannot tell
-    /// apart from the ones the plan changes; the number is its place in the plan.
-    FrameUnsupported(usize),
     /// The selection names places that an operation after `Select` or `Find` changed (lines
     /// inserted or deleted, cells cut and pasted, a sheet renamed or deleted), so it no longer
     /// says what was selected; it is not adjusted, and it cannot be added to or acted on.
@@ -442,10 +451,6 @@ impl std::fmt::Display for Error {
             Self::PasteOutOfRange => formatter.write_str("the paste does not fit the sheet"),
             Self::SharedFormula => formatter.write_str("a shared formula cannot be read"),
             Self::NotCalculated => formatter.write_str("a formula has no calculated result"),
-            Self::FrameUnsupported(index) => write!(
-                formatter,
-                "operation {index} has no meaning in the original frame"
-            ),
             Self::StaleSelection => {
                 formatter.write_str("the selection names places that a later operation changed")
             }
@@ -609,6 +614,9 @@ fn apply_other(
         Operation::CalculateAll { now } => calculate(workbook, *now, true),
         Operation::ToValues { sheet, first, last } => {
             values::to_values(workbook, sheet, *first, *last)
+        }
+        Operation::ToValuesRanges { sheet, ranges } => {
+            values::to_values_ranges(workbook, sheet, ranges)
         }
     }
 }

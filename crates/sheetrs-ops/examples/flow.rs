@@ -105,6 +105,7 @@ fn plan_json(operations: &[Operation]) -> String {
             | Operation::Paste { .. }
             | Operation::PasteSpecial { .. }
             | Operation::ToValuesSelected
+            | Operation::ToValuesRanges { .. }
             | Operation::Select { .. }
             | Operation::Find { .. }
             | Operation::FindReplace { .. }
@@ -179,7 +180,9 @@ fn run_timed(
                 deleting += elapsed;
                 calculated = false;
             }
-            Operation::ToValues { .. } => converting += elapsed,
+            Operation::ToValues { .. } | Operation::ToValuesRanges { .. } => {
+                converting += elapsed;
+            }
             Operation::HideRows { .. } => hiding += elapsed,
             Operation::Clear { .. }
             | Operation::ClearSelected

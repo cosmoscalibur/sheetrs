@@ -1,4 +1,4 @@
-//! The lazy plan against running the operations in order, on random plans over workbooks with
+//! The planned run against applying the operations one after the other, on random plans over workbooks with
 //! several sheets, formulas, defined names, hidden rows and stale caches.
 
 use sheetrs_calc::Clock;
@@ -6,9 +6,8 @@ use sheetrs_core::{
     Cell, CellPos, Formula, LineAttrs, LineVisibility, NamedExpression, Value, Workbook,
 };
 use sheetrs_ops::{
-    Caches, CellsRef, Clipboard, ColumnsRef, Frame, Matching, Needle, Operation, Reference,
-    RowsRef, Search, SearchIn, Selection, SheetRef, Stats, execute_in, execute_planned_in,
-    optimize,
+    CellsRef, Clipboard, ColumnsRef, Matching, Needle, Operation, Reference, RowsRef, Search,
+    SearchIn, Selection, SheetRef, Stats, execute_in, execute_in_order_in, optimize,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -308,23 +307,15 @@ fn plan_of(seed: u64, length: u32) -> Vec<Operation> {
 fn outcome(
     base: &Workbook,
     operations: &[Operation],
-    lazy: bool,
+    planned: bool,
 ) -> Option<(u64, Selection, Stats)> {
     let mut workbook = base.clone();
     let mut selection = Selection::new();
     let clipboard = Clipboard::new();
-    let stats = if lazy {
-        execute_planned_in(
-            &mut workbook,
-            operations,
-            Frame::Sequential,
-            Caches::Verified,
-            NOW,
-            &clipboard,
-            &mut selection,
-        )
-    } else {
+    let stats = if planned {
         execute_in(&mut workbook, operations, NOW, &clipboard, &mut selection)
+    } else {
+        execute_in_order_in(&mut workbook, operations, NOW, &clipboard, &mut selection)
     }
     .ok()?;
     Some((workbook.fingerprint(), selection, stats))
@@ -368,18 +359,16 @@ fn dump(workbook: &Workbook) -> Vec<String> {
 
 fn difference(base: &Workbook, operations: &[Operation]) -> String {
     let (mut left, mut right) = (base.clone(), base.clone());
-    let _ = execute_in(
+    let _ = execute_in_order_in(
         &mut left,
         operations,
         NOW,
         &Clipboard::new(),
         &mut Selection::new(),
     );
-    let _ = execute_planned_in(
+    let _ = execute_in(
         &mut right,
         operations,
-        Frame::Sequential,
-        Caches::Verified,
         NOW,
         &Clipboard::new(),
         &mut Selection::new(),
@@ -432,7 +421,7 @@ fn check(seeds: std::ops::Range<u64>, length: u32) -> TestResult {
         let operations = plan_of(seed, length);
         if !agrees(&base, &operations) {
             let small = shrink(&base, operations);
-            let plan = optimize(&base, &small, Frame::Sequential, Caches::Verified)?;
+            let plan = optimize(&base, &small);
             return Err(format!(
                 "seed {seed} disagrees\nin order: {small:#?}\nplanned: {:#?}\n{}",
                 plan.operations(),
@@ -474,21 +463,14 @@ fn long_plans_match_order() -> TestResult {
 
 #[test]
 fn rules_fire_on_random_plans() -> TestResult {
-    let (mut shorter, mut lifted) = (0, 0);
+    let mut shorter = 0;
     for seed in 0..200 {
         let base = workbook(seed)?;
         let operations = plan_of(seed, 12);
-        let plan = optimize(&base, &operations, Frame::Sequential, Caches::Verified)?;
+        let plan = optimize(&base, &operations);
         shorter += usize::from(plan.operations().len() < operations.len());
-        lifted += usize::from(plan.operations().iter().zip(&operations).any(
-            |(planned, written)| {
-                matches!(planned, Operation::ToValues { .. })
-                    && !matches!(written, Operation::ToValues { .. })
-            },
-        ));
     }
     assert!(shorter > 20, "{shorter} plans got shorter");
-    assert!(lifted > 5, "{lifted} plans moved a conversion");
     Ok(())
 }
 
@@ -553,15 +535,8 @@ fn convert(sheet: &str, first: (u32, u32), last: (u32, u32)) -> Operation {
     }
 }
 
-fn planned(
-    base: &Workbook,
-    operations: &[Operation],
-) -> Result<Vec<Operation>, sheetrs_ops::Error> {
-    Ok(
-        optimize(base, operations, Frame::Sequential, Caches::Verified)?
-            .operations()
-            .to_vec(),
-    )
+fn planned(base: &Workbook, operations: &[Operation]) -> Vec<Operation> {
+    optimize(base, operations).operations().to_vec()
 }
 
 /// A workbook that caches what its formulas calculate and has none stale.
@@ -609,7 +584,7 @@ fn simple() -> Result<Workbook, Box<dyn std::error::Error>> {
 fn same_sheet_deletes_fuse() -> TestResult {
     let base = fresh()?;
     let operations = [rows("S1", 3, 1), rows("S1", 3, 1)];
-    assert_eq!(planned(&base, &operations)?, vec![rows("S1", 3, 2)]);
+    assert_eq!(planned(&base, &operations), vec![rows("S1", 3, 2)]);
     assert!(agrees(&base, &operations));
     Ok(())
 }
@@ -619,7 +594,7 @@ fn deletes_fuse_past_other_sheet() -> TestResult {
     let base = fresh()?;
     let operations = [rows("S1", 3, 1), columns("S2", 0, 1), rows("S1", 3, 1)];
     assert_eq!(
-        planned(&base, &operations)?,
+        planned(&base, &operations),
         vec![rows("S1", 3, 2), columns("S2", 0, 1)]
     );
     assert!(agrees(&base, &operations));
@@ -631,7 +606,7 @@ fn disjoint_deletes_make_runs() -> TestResult {
     let base = fresh()?;
     let operations = [rows("S1", 5, 1), rows("S1", 0, 1)];
     assert_eq!(
-        planned(&base, &operations)?,
+        planned(&base, &operations),
         vec![Operation::DeleteRowRuns {
             sheet: "S1".to_owned(),
             runs: vec![(0, 1), (5, 1)],
@@ -723,45 +698,7 @@ fn insertion_stops_fusion() -> TestResult {
         count: 1,
     };
     let operations = [rows("S1", 3, 1), insert, rows("S1", 3, 1)];
-    assert_eq!(planned(&base, &operations)?, operations.to_vec());
-    Ok(())
-}
-
-#[test]
-fn conversion_goes_before_deletion() -> TestResult {
-    let base = simple()?;
-    // The formulas of S1 read only cells of S1 that the deletions leave, so the cone of what is
-    // converted is out of reach of both.
-    let operations = [
-        rows("S2", 0, 1),
-        columns("S1", 2, 1),
-        convert("S1", (1, 2), (3, 3)),
-    ];
-    let plan = planned(&base, &operations)?;
-    assert!(matches!(plan[0], Operation::ToValues { .. }), "{plan:?}");
-    assert!(agrees(&base, &operations));
-    Ok(())
-}
-
-#[test]
-fn conversion_stays_after_read_deleted() -> TestResult {
-    let base = simple()?;
-    let operations = [rows("S1", 2, 1), convert("S1", (0, 3), (0, 3))];
-    assert_eq!(planned(&base, &operations)?, operations.to_vec());
-    assert!(agrees(&base, &operations));
-    Ok(())
-}
-
-#[test]
-fn conversion_stays_with_stale_caches() -> TestResult {
-    let base = workbook(1)?;
-    let operations = [
-        rows("S2", 0, 1),
-        columns("S1", 0, 1),
-        convert("S1", (0, 2), (3, 4)),
-    ];
-    assert_eq!(planned(&base, &operations)?, operations.to_vec());
-    assert!(agrees(&base, &operations));
+    assert_eq!(planned(&base, &operations), operations.to_vec());
     Ok(())
 }
 
@@ -777,13 +714,13 @@ fn hidden_runs_fuse() -> TestResult {
         runs: vec![(first, count)],
     };
     let operations = [hide(1, 2), hide(3, 1), show(2, 1)];
-    assert!(planned(&base, &operations)?.len() < operations.len());
+    assert!(planned(&base, &operations).len() < operations.len());
     assert!(agrees(&base, &operations));
     Ok(())
 }
 
 #[test]
-fn calculations_fuse_and_trailing_goes() -> TestResult {
+fn calculations_fuse() -> TestResult {
     let base = fresh()?;
     let calculate = Operation::Calculate { now: NOW };
     let operations = [
@@ -792,9 +729,15 @@ fn calculations_fuse_and_trailing_goes() -> TestResult {
         rows("S1", 0, 1),
         calculate,
     ];
+    // The one that ends the plan stays: a `Calculate` leaves a selection stale, which the run that
+    // ends with its own calculation does not.
     assert_eq!(
-        planned(&base, &operations)?,
-        vec![Operation::Calculate { now: NOW }, rows("S1", 0, 1)]
+        planned(&base, &operations),
+        vec![
+            Operation::Calculate { now: NOW },
+            rows("S1", 0, 1),
+            Operation::Calculate { now: NOW }
+        ]
     );
     assert!(agrees(&base, &operations));
     Ok(())
@@ -809,7 +752,7 @@ fn select_blocks_delete_moves() -> TestResult {
         })],
     };
     let operations = [rows("S1", 3, 1), select, rows("S1", 3, 1)];
-    assert_eq!(planned(&base, &operations)?, operations.to_vec());
+    assert_eq!(planned(&base, &operations), operations.to_vec());
     assert!(agrees(&base, &operations));
     Ok(())
 }
@@ -835,7 +778,7 @@ fn unicode_sheet_names_keep_order() -> TestResult {
         };
         let operations = [rows("Ñandú", 1, 1), clear, rows("Ñandú", 1, 1)];
         assert_eq!(
-            planned(&base, &operations)?,
+            planned(&base, &operations),
             operations.to_vec(),
             "{cleared}"
         );
@@ -855,7 +798,7 @@ fn find_keeps_order_with_deleted_sheet() -> TestResult {
         scope: None,
     };
     let operations = [rows("S1", 3, 1), find, rows("S1", 3, 1)];
-    assert_eq!(planned(&base, &operations)?, operations.to_vec());
+    assert_eq!(planned(&base, &operations), operations.to_vec());
     Ok(())
 }
 
@@ -923,7 +866,7 @@ fn hiding_keeps_order_when_formulas_read_it() -> TestResult {
         runs: vec![(6, 2), (4, 2)],
     };
     let operations = [hide, show];
-    assert_eq!(planned(&base, &operations)?, operations.to_vec());
+    assert_eq!(planned(&base, &operations), operations.to_vec());
     assert!(agrees(&base, &operations));
     // Past a deletion of another sheet the formulas that depend on hidden rows are found in a
     // different workbook, so the order is kept too.
@@ -939,7 +882,7 @@ fn hiding_keeps_order_when_formulas_read_it() -> TestResult {
         },
     ];
     assert_eq!(
-        planned(&workbook(18535)?, &operations)?,
+        planned(&workbook(18535)?, &operations),
         operations.to_vec()
     );
     assert!(agrees(&workbook(18535)?, &operations));
@@ -952,7 +895,7 @@ fn find_keeps_order_past_read_sheet_delete() -> TestResult {
     // only, which the second deletion would change if it went before the search.
     let base = text_result("SUM(S2!B2:B5)>6")?;
     let operations = [rows("S2", 1, 1), find_in("S1"), rows("S2", 1, 1)];
-    assert_eq!(planned(&base, &operations)?, operations.to_vec());
+    assert_eq!(planned(&base, &operations), operations.to_vec());
     assert!(agrees(&base, &operations));
     Ok(())
 }
@@ -965,7 +908,7 @@ fn find_keeps_order_past_hiding_it_reads() -> TestResult {
         runs: vec![(first, 1)],
     };
     let operations = [hide(0), find_in("S1"), hide(1)];
-    assert_eq!(planned(&base, &operations)?, operations.to_vec());
+    assert_eq!(planned(&base, &operations), operations.to_vec());
     assert!(agrees(&base, &operations));
     Ok(())
 }
@@ -978,7 +921,7 @@ fn find_keeps_order_past_hiding_through_indirect() -> TestResult {
         runs: vec![(first, 1)],
     };
     let operations = [hide(0), find_in("S1"), hide(1)];
-    assert_eq!(planned(&base, &operations)?, operations.to_vec());
+    assert_eq!(planned(&base, &operations), operations.to_vec());
     Ok(())
 }
 
@@ -988,7 +931,7 @@ fn find_blocks_delete_moves() -> TestResult {
     // follows it, so no deletion crosses the search.
     let base = text_result("SUM(B1:B4)>3")?;
     let operations = [rows("S2", 1, 1), find_in("S1"), rows("S2", 1, 1)];
-    assert_eq!(planned(&base, &operations)?, operations.to_vec());
+    assert_eq!(planned(&base, &operations), operations.to_vec());
     assert!(agrees(&base, &operations));
     Ok(())
 }
@@ -1001,155 +944,8 @@ fn find_blocks_hiding_moves() -> TestResult {
         runs: vec![(first, 1)],
     };
     let operations = [hide(0), find_in("S1"), hide(1)];
-    assert_eq!(planned(&base, &operations)?, operations.to_vec());
+    assert_eq!(planned(&base, &operations), operations.to_vec());
     assert!(agrees(&base, &operations));
-    Ok(())
-}
-
-#[test]
-fn original_frame_numbers_first_book() -> TestResult {
-    let base = fresh()?;
-    let sequential = optimize(
-        &base,
-        &[rows("S1", 3, 1), rows("S1", 3, 1)],
-        Frame::Sequential,
-        Caches::Verified,
-    )?;
-    let original = optimize(
-        &base,
-        &[rows("S1", 3, 2)],
-        Frame::Original,
-        Caches::Verified,
-    )?;
-    assert_eq!(sequential.operations(), original.operations());
-    let twice = optimize(
-        &base,
-        &[rows("S1", 3, 1), rows("S1", 3, 1)],
-        Frame::Original,
-        Caches::Verified,
-    )?;
-    assert_eq!(twice.operations(), [rows("S1", 3, 1)]);
-    Ok(())
-}
-
-#[test]
-fn original_frame_matches_sequential() -> TestResult {
-    let base = fresh()?;
-    let hide = |first, count| Operation::HideRows {
-        sheet: "S1".to_owned(),
-        runs: vec![(first, count)],
-    };
-    let original = [rows("S1", 2, 1), hide(5, 1), convert("S1", (4, 3), (6, 4))];
-    let sequential = [rows("S1", 2, 1), hide(4, 1), convert("S1", (3, 3), (5, 4))];
-    let (mut left, mut right) = (base.clone(), base.clone());
-    execute_planned_in(
-        &mut left,
-        &original,
-        Frame::Original,
-        Caches::Verified,
-        NOW,
-        &Clipboard::new(),
-        &mut Selection::new(),
-    )?;
-    execute_in(
-        &mut right,
-        &sequential,
-        NOW,
-        &Clipboard::new(),
-        &mut Selection::new(),
-    )?;
-    assert_eq!(left.fingerprint(), right.fingerprint());
-    Ok(())
-}
-
-#[test]
-fn original_frame_refuses_cell_find() -> TestResult {
-    let base = fresh()?;
-    let find = Operation::Find {
-        target: Reference::Rows(RowsRef {
-            sheet: "S1".to_owned(),
-            first: 1,
-            count: 1,
-        }),
-        search: search(Needle::Constant),
-        scope: None,
-    };
-    assert!(matches!(
-        optimize(&base, &[find], Frame::Original, Caches::Verified),
-        Err(sheetrs_ops::Error::FrameUnsupported(0))
-    ));
-    Ok(())
-}
-
-#[test]
-fn original_frame_refuses_what_it_cannot_translate() -> TestResult {
-    let base = fresh()?;
-    let refused =
-        |operations: &[Operation]| optimize(&base, operations, Frame::Original, Caches::Verified);
-    let paste_special = Operation::PasteSpecial {
-        target: Reference::Rows(RowsRef {
-            sheet: "S1".to_owned(),
-            first: 1,
-            count: 1,
-        }),
-        what: sheetrs_ops::PasteWhat::ALL,
-        skip_empty: false,
-        operation: None,
-        transpose: false,
-        shift: None,
-    };
-    assert!(matches!(
-        refused(&[paste_special]),
-        Err(sheetrs_ops::Error::FrameUnsupported(0))
-    ));
-    // The expression of a name holds coordinates, which are those of the original frame only
-    // until a line is deleted or inserted.
-    let name = Operation::AddName {
-        target: sheetrs_ops::NameRef {
-            name: "later".to_owned(),
-            sheet: None,
-        },
-        expression: "S1!$B$1:$B$3".to_owned(),
-    };
-    assert!(refused(&[name.clone(), rows("S1", 0, 1)]).is_ok());
-    assert!(matches!(
-        refused(&[rows("S1", 0, 1), name]),
-        Err(sheetrs_ops::Error::FrameUnsupported(1))
-    ));
-    Ok(())
-}
-
-#[test]
-fn original_frame_refuses_numbers_past_u32() -> TestResult {
-    let base = fresh()?;
-    let insert = Operation::AddRows {
-        sheet: "S1".to_owned(),
-        first: 0,
-        count: u32::MAX,
-    };
-    // Row 10 of the workbook that was read is, after the insertion, a row that no operation can
-    // name.
-    let operations = [insert, convert("S1", (10, 0), (10, 0))];
-    assert!(matches!(
-        optimize(&base, &operations, Frame::Original, Caches::Verified),
-        Err(sheetrs_ops::Error::FrameUnsupported(1))
-    ));
-    let hide = Operation::HideRows {
-        sheet: "S1".to_owned(),
-        runs: vec![(10, 1)],
-    };
-    let operations = [
-        Operation::AddRows {
-            sheet: "S1".to_owned(),
-            first: 0,
-            count: u32::MAX,
-        },
-        hide,
-    ];
-    assert!(matches!(
-        optimize(&base, &operations, Frame::Original, Caches::Verified),
-        Err(sheetrs_ops::Error::FrameUnsupported(1))
-    ));
     Ok(())
 }
 
@@ -1167,7 +963,7 @@ fn calculations_kept_when_iterating() -> TestResult {
         vec![calculate.clone(), all],
         vec![rows("S1", 0, 1), calculate],
     ] {
-        assert_eq!(planned(&base, &operations)?, operations);
+        assert_eq!(planned(&base, &operations), operations);
     }
     Ok(())
 }
@@ -1176,11 +972,9 @@ fn calculations_kept_when_iterating() -> TestResult {
 fn failure_names_written_operation() -> TestResult {
     let mut base = fresh()?;
     let operations = [rows("S1", 3, 1), rows("S2", 3, 1), rows("Nope", 0, 1)];
-    let failed = execute_planned_in(
+    let failed = execute_in(
         &mut base,
         &operations,
-        Frame::Sequential,
-        Caches::Verified,
         NOW,
         &Clipboard::new(),
         &mut Selection::new(),
@@ -1190,13 +984,101 @@ fn failure_names_written_operation() -> TestResult {
 }
 
 #[test]
-fn conversions_fuse() -> TestResult {
+fn conversions_fuse_into_one_operation() -> TestResult {
     let base = simple()?;
-    let operations = [convert("S1", (0, 3), (3, 3)), convert("S1", (0, 4), (3, 4))];
+    // The formulas of D5:D8 read the cells of their own rows in A and B, which D1:D4 does not hold.
+    let operations = [convert("S1", (0, 3), (3, 3)), convert("S1", (4, 3), (7, 3))];
     assert_eq!(
-        planned(&base, &operations)?,
-        vec![convert("S1", (0, 3), (3, 4))]
+        planned(&base, &operations),
+        vec![Operation::ToValuesRanges {
+            sheet: "S1".to_owned(),
+            ranges: vec![
+                (CellPos { row: 0, col: 3 }, CellPos { row: 3, col: 3 }),
+                (CellPos { row: 4, col: 3 }, CellPos { row: 7, col: 3 }),
+            ],
+        }]
     );
+    assert!(agrees(&base, &operations));
+    Ok(())
+}
+
+#[test]
+fn conversions_apart_fuse_too() -> TestResult {
+    let base = simple()?;
+    let operations = [convert("S1", (2, 3), (3, 3)), convert("S1", (6, 4), (7, 4))];
+    assert_eq!(
+        planned(&base, &operations),
+        vec![Operation::ToValuesRanges {
+            sheet: "S1".to_owned(),
+            ranges: vec![
+                (CellPos { row: 2, col: 3 }, CellPos { row: 3, col: 3 }),
+                (CellPos { row: 6, col: 4 }, CellPos { row: 7, col: 4 }),
+            ],
+        }]
+    );
+    assert!(agrees(&base, &operations));
+    Ok(())
+}
+
+#[test]
+fn conversion_of_a_reader_keeps_order() -> TestResult {
+    let base = simple()?;
+    // E1:E4 read D1:D4: the calculation between the two conversions gives them what D holds
+    // once converted.
+    let operations = [convert("S1", (0, 3), (3, 3)), convert("S1", (0, 4), (3, 4))];
+    assert_eq!(planned(&base, &operations), operations.to_vec());
+    assert!(agrees(&base, &operations));
+    Ok(())
+}
+
+#[test]
+fn conversions_with_a_boundary_between_keep_order() -> TestResult {
+    let base = simple()?;
+    let operations = [
+        convert("S1", (2, 3), (3, 3)),
+        Operation::Calculate { now: NOW },
+        convert("S1", (6, 3), (7, 3)),
+    ];
+    assert_eq!(planned(&base, &operations), operations.to_vec());
+    Ok(())
+}
+
+fn array_sheet() -> Result<Workbook, Box<dyn std::error::Error>> {
+    let mut workbook = Workbook::new();
+    let mut builder = workbook.sheet_builder("S1");
+    builder.fill_array(
+        CellPos { row: 0, col: 0 },
+        CellPos { row: 2, col: 0 },
+        "ROW(1:3)",
+    )?;
+    for row in 5..12 {
+        builder.set(
+            CellPos { row, col: 0 },
+            &cell(Value::Number(f64::from(row)), None, false),
+        )?;
+    }
+    builder.finish();
+    Ok(workbook)
+}
+
+#[test]
+fn deletes_fuse_beside_an_array_formula() -> TestResult {
+    let base = array_sheet()?;
+    let operations = [rows("S1", 6, 1), rows("S1", 6, 1), rows("S1", 6, 1)];
+    assert_eq!(planned(&base, &operations), vec![rows("S1", 6, 3)]);
+    assert!(agrees(&base, &operations));
+    Ok(())
+}
+
+#[test]
+fn deletes_cutting_an_array_formula_keep_order() -> TestResult {
+    let base = array_sheet()?;
+    // Neither deletion covers the array formula alone, and together they would.
+    let operations = [rows("S1", 0, 1), rows("S1", 0, 2)];
+    assert_eq!(planned(&base, &operations), operations.to_vec());
+    assert!(agrees(&base, &operations));
+    // A deletion that covers it whole fuses with one beside it.
+    let operations = [rows("S1", 6, 1), rows("S1", 0, 3)];
     assert!(agrees(&base, &operations));
     Ok(())
 }
@@ -1289,6 +1171,7 @@ fn stepwise(base: &Workbook, operations: &[Operation]) -> Option<(u64, Selection
         if matches!(
             operation,
             Operation::ToValues { .. }
+                | Operation::ToValuesRanges { .. }
                 | Operation::ToValuesSelected
                 | Operation::Find { .. }
                 | Operation::FindReplace { .. }
@@ -1297,9 +1180,14 @@ fn stepwise(base: &Workbook, operations: &[Operation]) -> Option<(u64, Selection
             circular += recalculate(&mut workbook, options).ok()?.circular;
             calculated = true;
         }
+        let before = workbook.fingerprint();
         sheetrs_ops::apply_in(&mut workbook, operation, &mut selection, &clipboard).ok()?;
         // What changes the cells the formulas read, or marks them stale, makes the next conversion
-        // calculate again, and so does a conversion.
+        // calculate again, and so does a conversion that turned formulas into values: one that
+        // left the workbook as it was changed nothing.
+        if matches!(operation, Operation::ToValues { .. }) && workbook.fingerprint() != before {
+            calculated = false;
+        }
         if matches!(
             operation,
             Operation::DeleteRows { .. }
@@ -1323,7 +1211,6 @@ fn stepwise(base: &Workbook, operations: &[Operation]) -> Option<(u64, Selection
                 | Operation::DuplicateSheet { .. }
                 | Operation::MoveSheet { .. }
                 | Operation::DeleteSheet { .. }
-                | Operation::ToValues { .. }
                 | Operation::ToValuesSelected
         ) {
             calculated = false;
