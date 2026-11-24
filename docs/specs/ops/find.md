@@ -3,7 +3,7 @@
 Search of `sheetrs-ops` (`find`), measured against the oracle (`LibreOffice` 26.8,
 `XSearchable` with `SearchByRow`). It returns [references](references.md) to cells, one for each
 cell that matches, whatever it looked in; `Refs::find` is the expression that gives them to an
-operation.
+operation. `find_number` makes the same visit for a number (see [references](references.md)).
 
 ## Observations
 

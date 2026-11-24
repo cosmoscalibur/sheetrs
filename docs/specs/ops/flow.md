@@ -1,16 +1,35 @@
 # Production flow
 
-`sheetrs-ops` plans and runs the preparation of the workbook of a production flow: the columns
-are found by their headers, the rows are filtered, the formulas of the columns that stay become
-values and the columns before them are deleted. The plan is a list of operations on the
-coordinates of the workbook as it is read, and the run applies them in order.
+The preparation of the workbook of a production flow is not a function of `sheetrs-ops`: the caller
+composes it from [references](references.md) and the library runs the operations. The composition of
+the flow of the production books is `crates/sheetrs-ops/examples/support/production_flow.rs`, which
+the examples and the tests share. It is written with the methods that return references:
+
+| Step | Composition |
+| --- | --- |
+| The columns of the headers | `select(Columns, find(header row, header))`: the search is over the row that holds the headers, which the caller gives (`header_row`, from zero), and the column of the cell it finds is the reference. The header has to be in exactly one cell of that row. |
+| The rows to hide | `select(Rows, find_number(filter column, hidden_value))`: the rows of the cells of the filter column whose **value is the number** `hidden_value` (1). |
+| The columns that become values | the key column, and `span(offset(0, 1 + columns_kept, key), select(LastColumn, used_range(table)))`: from the first column after the kept ones to the last column with data. |
+| The columns that are deleted | `span(column B, offset(0, -1, key))` in the table, and `span(column B, offset(0, -1, select(FirstColumn, used_range(sheet))))` in each other sheet: from `B` to the column before the key, or before the first column with data. |
+
+The references are resolved on the workbook as it is read, so the operations that come back name
+rows, columns and cells, and the planner can fuse them. The flow adds a deletion only when it has
+columns to delete (the key, or the first column with data, after `B`), and a conversion of the
+columns after the kept ones only when the table reaches them.
+
+The rule of the rows to hide, as the flow applies it. A row of the table is hidden when its cell in
+the filter column has a **value that is the number** `hidden_value`, compared by the bits of the
+number (a formula has the number it caches). These cells are not hidden: one that holds the text
+`"1"` (a text that reads as the number is a text), one that holds another number (`0`, `2`), one that
+is empty, one that holds an error, and the header cell. Rows are hidden, not deleted, so the rows
+of the data keep their order.
 
 ## Observations
 
 | Behaviour | Test |
 | --- | --- |
-| The plan finds the key column and the filter column by the exact text of their headers in the first row, and a missing header stops the plan. | `missing_header_stops_plan` in `sheetrs-ops` |
-| Rows whose filter column holds the number of the rules (not a text that reads as it) are hidden, in runs, and are not deleted; the rows of the data keep their order. | `plan_hides_converts_deletes` in `sheetrs-ops` |
+| The key column and the filter column are found by the exact text of their headers in the row that holds them, and a header that is missing, or in more than one cell of the row, stops the flow. | `a_missing_header_stops_the_flow` in `sheetrs-ops` |
+| Rows whose filter column holds the number of the rules (not a text that reads as it) are hidden, in runs, and are not deleted; the rows of the data keep their order. | `the_flow_hides_converts_and_deletes` in `sheetrs-ops` |
 | The formulas of the key column and of the columns after the ones that are kept become values; the columns between are not changed. | same |
 | The columns from `B` up to the one before the key are deleted when the key is after `B`, and each other sheet loses its columns from `B` up to the one before its first column with data. | same |
 | The run calculates the formulas that need it before the first replacement by values, and once more at the end, because the deletions change what some formulas read. | `execute` in `sheetrs-ops` |

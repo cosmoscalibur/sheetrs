@@ -5,7 +5,11 @@ use std::fs::File;
 
 use sheetrs_calc::Clock;
 use sheetrs_core::CellPos;
-use sheetrs_ops::{CellsRef, Matching, Operation, Refs, Rules, Search, SheetRef, execute, plan};
+use sheetrs_ops::{CellsRef, Matching, Operation, Refs, Search, SheetRef, execute};
+
+#[path = "support/production_flow.rs"]
+mod production_flow;
+use production_flow::Flow;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut arguments = std::env::args().skip(1);
@@ -17,9 +21,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         utc_offset_minutes: -300,
     };
 
-    // 1. The planner builds the operations from the headers of the table.
-    let rules = Rules {
+    // 1. The operations are composed from the headers of the table.
+    let flow = Flow {
         table: "INPUTS",
+        header_row: 0,
         key_header: "Code",
         filter_header: "Resumen Contadia",
         hidden_value: 1.0,
@@ -31,7 +36,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Ok("by-hand") => by_hand(),
         // 3. Operations on what a search finds, and on the clipboard.
         Ok("search") => search_and_move(),
-        _ => plan(&workbook, &rules)?,
+        _ => production_flow::operations(&workbook, &flow)?,
     };
 
     // The executor calculates what each operation needs, and once more at the end.

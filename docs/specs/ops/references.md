@@ -38,7 +38,14 @@ None of them changes the workbook, and each takes the references it works on and
 | --- | --- | --- |
 | `find` | looks for a text inside the cells that the reference covers: the search is narrowed to the reference | references to cells (`CellsRef`, one per cell that matches), whatever it looked in. See [Find](find.md) |
 | `select` | widens the reference to a part of what it spans: its sheet (`Part::Sheet`), its columns (`Part::Columns`) or its rows (`Part::Rows`) | the reference to that part |
+| `find_number` | looks for a number inside the cells that the reference covers: only a cell whose value is a number with the same bits matches (a text that reads as the number does not, a formula matches by the number it caches) | references to cells, like `find` |
 | `offset` | moves the reference a number of rows and columns, with the same size | the reference at the place it moved to |
+| `used_range` | takes the sheet of the reference | the rectangle of cells that holds a value or a formula, from the first to the last of them in rows and columns; none for an empty sheet |
+| `span` | takes two references of the same kind (both columns, both rows or both cells) in the same sheet | the reference from the start of the first to the end of the second, whichever comes first: the columns, the rows or the rectangle that holds both |
+
+`select` takes also the line at an end of what the reference spans: `Part::FirstColumn`, `Part::LastColumn`,
+`Part::FirstRow` and `Part::LastRow`, each as one column or one row. So `select(LastColumn, used_range(sheet))`
+is the column where the data ends.
 
 `select` spans every row of its columns and every column of its rows, and a sheet spans all of
 both; a defined name is the range it points at, and its part is that of the range.
@@ -48,9 +55,13 @@ sideways and rows only up and down, since they span all of the other lines. A sh
 move (`UnsupportedReference`), and a result that leaves the sheet, or columns moved down or rows
 moved sideways, is `Error::OffsetOutOfRange`.
 
-A composition is the use of these methods one after the other: `find` over the first row of a
-sheet, `select` of the columns of the cell it found, and `offset` of that column to the one some
-places after it.
+A composition is the use of these methods one after the other: `find` over the row that holds the
+headers, `select` of the columns of the cell it found, `offset` of that column to the one some places
+after it, and `span` from there to the end of the data. [Production flow](flow.md) is one.
+
+`span` of references of different kinds is `UnsupportedReference`, of different sheets
+`Error::SpanAcrossSheets`; in an expression each side has to give exactly one reference
+(`Error::NotOneReference`).
 
 ## Shortcuts
 
@@ -71,6 +82,9 @@ they come:
 | `Refs::Many` | the references of each expression, one after the other: an extension |
 | `Refs::select(part, of)` | the part of every reference of `of` |
 | `Refs::offset(rows, columns, of)` | every reference of `of` moved |
+| `Refs::used(of)` | the used range of the sheet of every reference of `of` |
+| `Refs::span(from, to)` | the reference from the start of the one `from` gives to the end of the one `to` gives |
+| `Refs::find_number(within, number)` | the cells that hold the number in the cells that `within` covers |
 | `Refs::find(within, search)` | the cells that match in the cells that `within` covers |
 
 An expression that gives no reference changes nothing. A reference is not its own operation: with
@@ -96,6 +110,10 @@ the planner reads what it names to fuse the operations.
 | `Hide`, `Show` and `Insert` take the kinds of the table. | `hide_and_show_take_rows_columns_and_sheets` and `insert_takes_the_lines_it_covers` in `sheetrs-ops` |
 | `Delete` takes a defined name and leaves the cells it pointed at. | `delete_takes_a_defined_name` in `sheetrs-ops` |
 | `Copy` takes a sheet as every cell and a name as the cells of its range, `Paste` starts at the first cell of a sheet or of a name, and `Cut` of a name is `UnsupportedReference`. | `the_clipboard_takes_a_sheet_and_a_name` in `sheetrs-ops` |
+| `select` takes the line at an end of what a reference spans. | `select_takes_the_line_at_an_end` in `sheetrs-ops` |
+| The used range is the rectangle that holds a value or a formula; an empty sheet has none. | `the_used_range_is_where_the_sheet_holds_something` in `sheetrs-ops` |
+| `span` reaches from the start of one reference to the end of the other, whichever comes first, and refuses other kinds and other sheets. | `a_span_reaches_from_the_start_of_one_to_the_end_of_the_other` and `a_span_composes_with_offset_and_the_used_range` in `sheetrs-ops` |
+| `find_number` matches numbers and not texts that read as them. | `find_number_matches_numbers_and_not_texts` in `sheetrs-ops` |
 | `offset` moves a reference with its size, the range of a name included, and refuses a sheet and what leaves the sheet. | `offset_moves_a_reference_without_changing_its_size`, `offset_refuses_what_cannot_move` and `offset_follows_a_search_in_an_expression` in `sheetrs-ops` |
 | `Clear` and `ToValues` act on every reference, searches included. | `clear_and_to_values_act_on_every_reference` in `sheetrs-ops` |
 | An expression that gives nothing changes nothing. | `an_expression_that_gives_nothing_changes_nothing` in `sheetrs-ops` |

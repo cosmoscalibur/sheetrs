@@ -12,7 +12,6 @@ mod find;
 mod frame;
 mod lines;
 mod names;
-mod plan;
 mod planner;
 mod reference;
 mod replace;
@@ -27,11 +26,11 @@ use sheetrs_core::{CellPos, LimitError, Workbook};
 
 pub use clipboard::{Clipboard, PasteOperation, PasteShift, PasteWhat};
 pub use execute::{Stats, execute, execute_in, execute_in_order_in, execute_with};
-pub use find::{Matching, Search, find};
-pub use plan::{PlanError, Rules, plan};
+pub use find::{Matching, Search, find, find_number};
 pub use planner::{Plan, optimize};
 pub use reference::{
-    CellsRef, ColumnsRef, NameRef, Part, Reference, Refs, RowsRef, SheetRef, offset, select,
+    CellsRef, ColumnsRef, NameRef, Part, Reference, Refs, RowsRef, SheetRef, offset, select, span,
+    used_range,
 };
 pub use replace::{SearchIn, find_replace};
 
@@ -490,6 +489,8 @@ pub enum Error {
         /// The kind of reference.
         kind: &'static str,
     },
+    /// `span` joins references that are in different sheets.
+    SpanAcrossSheets,
     /// A reference moved by `offset` leaves the sheet, or is columns moved down or rows moved
     /// sideways, which span all of the other lines.
     OffsetOutOfRange,
@@ -549,6 +550,9 @@ impl std::fmt::Display for Error {
             }
             Self::UnsupportedReference { operation, kind } => {
                 write!(formatter, "{operation} does not take a reference to {kind}")
+            }
+            Self::SpanAcrossSheets => {
+                formatter.write_str("the span joins references of two sheets")
             }
             Self::OffsetOutOfRange => {
                 formatter.write_str("the offset leaves the sheet or moves lines across their span")

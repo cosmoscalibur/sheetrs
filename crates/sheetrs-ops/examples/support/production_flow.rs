@@ -1,0 +1,171 @@
+//! The production flow written as a composition of references: the columns are found by their
+//! headers with `find` over the row that holds them and `select`, the columns that stay are
+//! reached with `offset`, the extent of the data is `used_range`, and a run of columns is `span`.
+//! The references are resolved on the workbook as it is read, so the operations that come back
+//! name lines and cells and can be fused.
+
+use sheetrs_core::Workbook;
+use sheetrs_ops::{
+    ColumnsRef, Matching, Operation, Part, Reference, Refs, RowsRef, Search, SheetRef, used_range,
+};
+
+/// What the flow looks for.
+#[derive(Debug, Clone, Copy)]
+pub struct Flow<'a> {
+    /// The sheet with the table that is filtered.
+    pub table: &'a str,
+    /// The row of the table (from zero) that holds the headers; the headers are looked for in
+    /// this row alone.
+    pub header_row: u32,
+    /// The header of the column that the columns before it are deleted up to.
+    pub key_header: &'a str,
+    /// The header of the column that decides which rows are hidden.
+    pub filter_header: &'a str,
+    /// The number that a cell of the filter column holds in the rows that are hidden: only a
+    /// cell whose value is that number, not a text that reads as it. The rows up to the header row
+    /// are never hidden.
+    pub hidden_value: f64,
+    /// How many columns after the key stay as they are, with their formulas.
+    pub columns_kept: u32,
+    /// The sheets that only lose their first columns.
+    pub other_sheets: &'a [&'a str],
+}
+
+/// Why the flow could not be composed.
+#[derive(Debug)]
+pub enum FlowError {
+    /// The header row has no cell with exactly that text, or has several.
+    Header(String),
+    /// A reference could not be resolved, for instance a sheet that is not there.
+    Reference(sheetrs_ops::Error),
+}
+
+impl std::fmt::Display for FlowError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Header(text) => write!(formatter, "{text}"),
+            Self::Reference(error) => write!(formatter, "{error}"),
+        }
+    }
+}
+
+impl std::error::Error for FlowError {}
+
+impl From<sheetrs_ops::Error> for FlowError {
+    fn from(error: sheetrs_ops::Error) -> Self {
+        Self::Reference(error)
+    }
+}
+
+/// The operations of the flow for `workbook`.
+///
+/// Hide the rows whose filter column holds the number; convert the key column and the columns
+/// after the kept ones to values; delete the columns from `B` to the one before the key (when the
+/// key is after `B`); and delete, in each other sheet, the columns from `B` to the one before its
+/// first column with data (when that is after `B`).
+///
+/// # Errors
+///
+/// [`FlowError`] when a sheet or a header is not there, or a header is in more than one place of
+/// its row.
+pub fn operations(workbook: &Workbook, flow: &Flow<'_>) -> Result<Vec<Operation>, FlowError> {
+    let table = Reference::from(SheetRef {
+        sheet: flow.table.to_owned(),
+    });
+    let header = Refs::from(RowsRef {
+        sheet: flow.table.to_owned(),
+        first: flow.header_row,
+        count: 1,
+    });
+    let column_of = |text: &str| -> Result<Reference, FlowError> {
+        let search = Search {
+            text: text.to_owned(),
+            matching: Matching::Whole,
+            case_sensitive: true,
+            by_row: false,
+        };
+        let mut found =
+            Refs::select(Part::Columns, Refs::find(header.clone(), search)).resolve(workbook)?;
+        match found.len() {
+            1 => Ok(found.remove(0)),
+            0 => Err(FlowError::Header(format!("the header row has no {text:?}"))),
+            _ => Err(FlowError::Header(format!(
+                "the header row has {text:?} more than once"
+            ))),
+        }
+    };
+    let key = column_of(flow.key_header)?;
+    let filter = column_of(flow.filter_header)?;
+    let Reference::Columns(key_columns) = &key else {
+        unreachable!("select of the columns gives columns")
+    };
+    let mut operations = Vec::new();
+
+    let mut hidden =
+        Refs::select(Part::Rows, Refs::find_number(filter, flow.hidden_value)).resolve(workbook)?;
+    // The rows above the data, and the header row, are never hidden.
+    hidden.retain(|row| matches!(row, Reference::Rows(found) if found.first > flow.header_row));
+    if !hidden.is_empty() {
+        operations.push(Operation::Hide {
+            target: Refs::of(hidden),
+        });
+    }
+
+    operations.push(Operation::ToValues {
+        target: key.clone().into(),
+    });
+    // From the first column after the ones that stay to the last column that holds data.
+    let last_column = Refs::select(Part::LastColumn, Refs::used(table.clone()));
+    if used_range(workbook, &table)?
+        .is_some_and(|used| key_columns.first + 1 + flow.columns_kept <= used.last.col)
+    {
+        operations.push(Operation::ToValues {
+            target: Refs::span(
+                Refs::offset(0, i64::from(1 + flow.columns_kept), key.clone()),
+                last_column,
+            )
+            .resolve(workbook)
+            .map(Refs::of)?,
+        });
+    }
+    if key_columns.first > 1 {
+        operations.push(Operation::Delete {
+            target: Refs::of(
+                Refs::span(
+                    ColumnsRef {
+                        sheet: flow.table.to_owned(),
+                        first: 1,
+                        count: 1,
+                    },
+                    Refs::offset(0, -1, key),
+                )
+                .resolve(workbook)?,
+            ),
+        });
+    }
+    for name in flow.other_sheets {
+        let sheet = Reference::from(SheetRef {
+            sheet: (*name).to_owned(),
+        });
+        let first_data =
+            Refs::select(Part::FirstColumn, Refs::used(sheet.clone())).resolve(workbook)?;
+        if let Some(Reference::Columns(first)) = first_data.first()
+            && first.first > 1
+        {
+            operations.push(Operation::Delete {
+                target: Refs::of(
+                    Refs::span(
+                        ColumnsRef {
+                            sheet: (*name).to_owned(),
+                            first: 1,
+                            count: 1,
+                        },
+                        Refs::offset(0, -1, first_data[0].clone()),
+                    )
+                    .resolve(workbook)?,
+                ),
+            });
+        }
+    }
+    Ok(operations)
+}

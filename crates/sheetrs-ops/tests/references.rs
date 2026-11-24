@@ -5,7 +5,8 @@ use sheetrs_calc::Clock;
 use sheetrs_core::{Cell, CellPos, Value, Workbook};
 use sheetrs_ops::{
     CellsRef, Clipboard, ColumnsRef, Error, Matching, NameRef, Operation, Part, Reference, Refs,
-    RowsRef, Search, SheetRef, apply_in, execute_with, find, offset, optimize, select,
+    RowsRef, Search, SheetRef, apply_in, execute_with, find, find_number, offset, optimize, select,
+    span, used_range,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -720,5 +721,160 @@ fn the_planned_run_leaves_what_the_run_in_order_leaves() -> TestResult {
     sheetrs_ops::execute_in(&mut planned, &operations, now, &Clipboard::new())?;
     sheetrs_ops::execute_in_order_in(&mut in_order, &operations, now, &Clipboard::new())?;
     assert_eq!(planned.fingerprint(), in_order.fingerprint());
+    Ok(())
+}
+
+#[test]
+fn select_takes_the_line_at_an_end() -> TestResult {
+    let book = workbook()?;
+    let block = cells("S1", (2, 1), (4, 3));
+    assert_eq!(
+        select(&book, &block, Part::FirstColumn)?,
+        columns("S1", 1, 1)
+    );
+    assert_eq!(
+        select(&book, &block, Part::LastColumn)?,
+        columns("S1", 3, 1)
+    );
+    assert_eq!(select(&book, &block, Part::FirstRow)?, rows("S1", 2, 1));
+    assert_eq!(select(&book, &block, Part::LastRow)?, rows("S1", 4, 1));
+    // Columns span all the rows, and a sheet spans all of both.
+    assert_eq!(
+        select(&book, &columns("S1", 2, 3), Part::LastColumn)?,
+        columns("S1", 4, 1)
+    );
+    assert_eq!(
+        select(&book, &columns("S1", 2, 3), Part::LastRow)?,
+        rows("S1", sheetrs_core::MAX_ROWS - 1, 1)
+    );
+    assert_eq!(
+        select(&book, &sheet("S1"), Part::LastColumn)?,
+        columns("S1", sheetrs_core::MAX_COLS - 1, 1)
+    );
+    Ok(())
+}
+
+#[test]
+fn the_used_range_is_where_the_sheet_holds_something() -> TestResult {
+    let book = workbook()?;
+    // `S1` holds numbers in rows 0 to 8 and columns 0 to 3.
+    assert_eq!(
+        used_range(&book, &columns("S1", 2, 1))?,
+        Some(CellsRef {
+            sheet: "S1".to_owned(),
+            first: CellPos { row: 0, col: 0 },
+            last: CellPos { row: 8, col: 3 }
+        })
+    );
+    // An empty sheet has none, and the last column of a used range is the end of the data.
+    assert_eq!(used_range(&book, &sheet("S2"))?, None);
+    let end = Refs::select(Part::LastColumn, Refs::used(sheet("S1")));
+    assert_eq!(end.resolve(&book)?, [columns("S1", 3, 1)]);
+    assert!(matches!(
+        used_range(&book, &sheet("Nope")),
+        Err(Error::NoSuchSheet(_))
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_span_reaches_from_the_start_of_one_to_the_end_of_the_other() -> TestResult {
+    let book = workbook()?;
+    assert_eq!(
+        span(&book, &columns("S1", 1, 1), &columns("S1", 3, 2))?,
+        columns("S1", 1, 4)
+    );
+    // Whichever comes first.
+    assert_eq!(
+        span(&book, &columns("S1", 3, 2), &columns("S1", 1, 1))?,
+        columns("S1", 1, 4)
+    );
+    assert_eq!(
+        span(&book, &rows("S1", 5, 1), &rows("S1", 2, 1))?,
+        rows("S1", 2, 4)
+    );
+    assert_eq!(
+        span(
+            &book,
+            &cells("S1", (1, 3), (1, 3)),
+            &cells("S1", (4, 0), (4, 0))
+        )?,
+        cells("S1", (1, 0), (4, 3))
+    );
+    for (from, to) in [
+        (columns("S1", 0, 1), rows("S1", 0, 1)),
+        (sheet("S1"), sheet("S1")),
+    ] {
+        let joined = span(&book, &from, &to);
+        assert!(
+            matches!(
+                &joined,
+                Err(Error::UnsupportedReference {
+                    operation: "span",
+                    ..
+                })
+            ),
+            "{joined:?}"
+        );
+    }
+    let across = span(&book, &columns("S1", 0, 1), &columns("S2", 0, 1));
+    assert!(
+        matches!(&across, Err(Error::SpanAcrossSheets)),
+        "{across:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_span_composes_with_offset_and_the_used_range() -> TestResult {
+    let book = workbook()?;
+    // From the column after column B to the end of the data.
+    let expression = Refs::span(
+        Refs::offset(0, 1, columns("S1", 1, 1)),
+        Refs::select(Part::LastColumn, Refs::used(sheet("S1"))),
+    );
+    assert!(!expression.finds());
+    assert_eq!(expression.resolve(&book)?, [columns("S1", 2, 2)]);
+    // Each side has to give one reference.
+    let two = Refs::span(
+        Refs::Many(vec![columns("S1", 0, 1).into(), columns("S1", 1, 1).into()]),
+        columns("S1", 3, 1),
+    );
+    assert!(matches!(
+        two.resolve(&book),
+        Err(Error::NotOneReference {
+            operation: "span",
+            found: 2
+        })
+    ));
+    // A literal span needs nothing of the workbook.
+    let literal = Refs::span(columns("S1", 1, 1), columns("S1", 3, 1));
+    assert_eq!(literal.literal(), Some(vec![columns("S1", 1, 3)]));
+    Ok(())
+}
+
+#[test]
+fn find_number_matches_numbers_and_not_texts() -> TestResult {
+    let mut book = Workbook::new();
+    let mut table = book.sheet_builder("S1");
+    table.set(CellPos { row: 0, col: 0 }, &number(1.0))?;
+    table.set(CellPos { row: 1, col: 0 }, &text("1"))?;
+    table.set(CellPos { row: 2, col: 0 }, &number(2.0))?;
+    table.set(CellPos { row: 3, col: 0 }, &number(1.0))?;
+    table.finish();
+    let found = find_number(&book, &[sheet("S1")], 1.0)?;
+    let found: Vec<Reference> = found.into_iter().map(Reference::from).collect();
+    assert_eq!(
+        found,
+        [cells("S1", (0, 0), (0, 0)), cells("S1", (3, 0), (3, 0))]
+    );
+    // The rows that hold the number, as an expression.
+    let rows_of = Refs::select(Part::Rows, Refs::find_number(columns("S1", 0, 1), 1.0));
+    assert!(rows_of.finds());
+    assert_eq!(
+        rows_of.resolve(&book)?,
+        [rows("S1", 0, 1), rows("S1", 3, 1)]
+    );
+    assert!(find_number(&book, &[sheet("Nope")], 1.0).is_err());
     Ok(())
 }

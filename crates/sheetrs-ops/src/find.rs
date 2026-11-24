@@ -49,18 +49,54 @@ pub fn find(
     within: &[Reference],
     search: &Search,
 ) -> Result<Vec<CellsRef>, Error> {
-    let regions = regions(workbook, within)?;
     if search.text.is_empty() {
+        // The sheets are still checked, as a search that looks at them is.
+        regions(workbook, within)?;
         return Ok(Vec::new());
     }
-    // One region visits each cell once; only several can cover a cell again.
-    let several = regions.len() > 1;
-    let mut seen: HashSet<(String, CellPos)> = HashSet::new();
     let wanted = if search.case_sensitive {
         search.text.clone()
     } else {
         search.text.to_lowercase()
     };
+    visit(workbook, within, search.by_row, |value| match value {
+        ValueRef::Text(text) => matches(text, &wanted, search),
+        _ => false,
+    })
+}
+
+/// The cells of `workbook` whose value is the number `number`, one reference each, in the order of
+/// the visit of [`find`] (column by column). Only a cell whose value is a number matches: a text
+/// that reads as the number does not, and a formula matches by the number it caches. The number
+/// matches when it has the same bits, so `-0.0` is not `0.0`.
+///
+/// # Errors
+///
+/// The errors of [`find`].
+pub fn find_number(
+    workbook: &Workbook,
+    within: &[Reference],
+    number: f64,
+) -> Result<Vec<CellsRef>, Error> {
+    visit(
+        workbook,
+        within,
+        false,
+        |value| matches!(value, ValueRef::Number(found) if found.to_bits() == number.to_bits()),
+    )
+}
+
+/// The cells that `within` covers whose value `wanted` accepts, in the order of the visit.
+fn visit(
+    workbook: &Workbook,
+    within: &[Reference],
+    by_row: bool,
+    wanted: impl Fn(&ValueRef<'_>) -> bool,
+) -> Result<Vec<CellsRef>, Error> {
+    let regions = regions(workbook, within)?;
+    // One region visits each cell once; only several can cover a cell again.
+    let several = regions.len() > 1;
+    let mut seen: HashSet<(String, CellPos)> = HashSet::new();
     let mut found: Vec<CellsRef> = Vec::new();
     for (sheet, first, last) in regions {
         let view = workbook
@@ -68,13 +104,10 @@ pub fn find(
             .ok_or_else(|| Error::NoSuchSheet(sheet.clone()))?;
         let mut hits: Vec<CellPos> = view
             .cells_in(first, last)
-            .filter(|(_, cell)| match cell.value {
-                ValueRef::Text(text) => matches(text, &wanted, search),
-                _ => false,
-            })
+            .filter(|(_, cell)| wanted(&cell.value))
             .map(|(pos, _)| pos)
             .collect();
-        if search.by_row {
+        if by_row {
             hits.sort_unstable();
         }
         for pos in hits {

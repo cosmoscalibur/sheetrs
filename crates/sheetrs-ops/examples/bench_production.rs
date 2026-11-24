@@ -13,10 +13,15 @@ use std::fs::File;
 use std::time::{Duration, Instant};
 
 use sheetrs_calc::{Clock, Dependencies, Options, recalculate};
-use sheetrs_core::Workbook;
+use sheetrs_core::{CellPos, Workbook};
 use sheetrs_ops::{
-    Clipboard, Operation, PlanError, Reference, Rules, apply, execute_in, execute_in_order_in, plan,
+    CellsRef, Clipboard, Operation, Reference, SheetRef, apply, execute_in, execute_in_order_in,
+    used_range,
 };
+
+#[path = "support/production_flow.rs"]
+mod production_flow;
+use production_flow::{Flow, FlowError};
 
 /// Reads a field of kibibytes of `/proc/self/status`.
 fn status_kib(field: &str) -> u64 {
@@ -46,9 +51,10 @@ fn end_phase(name: &str, started: Instant, total: &mut u128, peak: &mut u64) {
     *peak = (*peak).max(phase_peak);
 }
 
-fn rules() -> Rules<'static> {
-    Rules {
+fn flow() -> Flow<'static> {
+    Flow {
         table: "INPUTS",
+        header_row: 0,
         key_header: "Code",
         filter_header: "Resumen Contadia",
         hidden_value: 1.0,
@@ -83,9 +89,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let started = start_phase();
     // A workbook without the filter column (an input book of the engine) has no production plan;
     // its flow is the round trip: read, calculate what is due and write.
-    let operations = match plan(&workbook, &rules()) {
+    let operations = match production_flow::operations(&workbook, &flow()) {
         Ok(operations) => operations,
-        Err(PlanError::NoSuchHeader(_)) => {
+        Err(FlowError::Header(_)) => {
             println!("flow\troundtrip");
             Vec::new()
         }
@@ -93,7 +99,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     end_phase("plan", started, &mut total, &mut peak);
     if let Ok(path) = std::env::var("PLAN_JSON") {
-        std::fs::write(path, plan_json(&operations))?;
+        std::fs::write(path, plan_json(&workbook, &operations))?;
     }
 
     let started = start_phase();
@@ -237,7 +243,7 @@ fn label(operation: &Operation) -> String {
 
 /// The plan as lines of JSON for the script that applies it through UNO: one line for each
 /// run of rows or columns that is deleted or hidden and each rectangle that is converted.
-fn plan_json(operations: &[Operation]) -> String {
+fn plan_json(workbook: &Workbook, operations: &[Operation]) -> String {
     let mut lines: Vec<String> = Vec::new();
     for operation in operations {
         match operation {
@@ -263,12 +269,35 @@ fn plan_json(operations: &[Operation]) -> String {
             }
             Operation::ToValues { target } => {
                 for reference in target.literal().unwrap_or_default() {
-                    if let Reference::Cells(cells) = reference {
-                        lines.push(format!(
-                            "{{\"op\":\"to_values\",\"sheet\":\"{}\",\"first\":[{},{}],\"last\":[{},{}]}}",
-                            cells.sheet, cells.first.row, cells.first.col, cells.last.row, cells.last.col
-                        ));
-                    }
+                    // Columns are converted down to the last row that holds data.
+                    let cells = match reference {
+                        Reference::Cells(cells) => cells,
+                        Reference::Columns(columns) => {
+                            let sheet = Reference::Sheet(SheetRef {
+                                sheet: columns.sheet.clone(),
+                            });
+                            let last_row = used_range(workbook, &sheet)
+                                .ok()
+                                .flatten()
+                                .map_or(0, |used| used.last.row);
+                            CellsRef {
+                                sheet: columns.sheet,
+                                first: CellPos {
+                                    row: 0,
+                                    col: columns.first,
+                                },
+                                last: CellPos {
+                                    row: last_row,
+                                    col: columns.first + columns.count - 1,
+                                },
+                            }
+                        }
+                        _ => continue,
+                    };
+                    lines.push(format!(
+                        "{{\"op\":\"to_values\",\"sheet\":\"{}\",\"first\":[{},{}],\"last\":[{},{}]}}",
+                        cells.sheet, cells.first.row, cells.first.col, cells.last.row, cells.last.col
+                    ));
                 }
             }
             Operation::Delete { target } => {

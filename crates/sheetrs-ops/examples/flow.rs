@@ -8,8 +8,12 @@ use std::time::Instant;
 use std::time::Duration;
 
 use sheetrs_calc::{Clock, Options, recalculate};
-use sheetrs_core::Workbook;
-use sheetrs_ops::{Operation, Reference, Rules, apply, plan};
+use sheetrs_core::{CellPos, Workbook};
+use sheetrs_ops::{CellsRef, Operation, Reference, SheetRef, apply, used_range};
+
+#[path = "support/production_flow.rs"]
+mod production_flow;
+use production_flow::Flow;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut arguments = std::env::args().skip(1);
@@ -19,8 +23,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let started = Instant::now();
     let mut workbook = sheetrs_xlsx::read(File::open(input)?)?;
     println!("read {:?}", started.elapsed());
-    let rules = Rules {
+    let flow = Flow {
         table: "INPUTS",
+        header_row: 0,
         key_header: "Code",
         filter_header: "Resumen Contadia",
         hidden_value: 1.0,
@@ -35,7 +40,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ],
     };
     let started = Instant::now();
-    let operations = plan(&workbook, &rules)?;
+    let operations = production_flow::operations(&workbook, &flow)?;
     println!("planned {:?}", started.elapsed());
     let hidden = rows_hidden(&operations);
     println!("operations {}, rows hidden {hidden}", operations.len());
@@ -65,7 +70,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     if let Ok(path) = std::env::var("PLAN_JSON") {
-        std::fs::write(path, plan_json(&operations))?;
+        std::fs::write(path, plan_json(&workbook, &operations))?;
     }
     if std::env::var("PLAN_ONLY").is_ok() {
         return Ok(());
@@ -79,7 +84,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 /// The plan as lines of JSON for the script that applies it with the oracle: one line for each
 /// run of rows or columns that is deleted or hidden and each rectangle that is converted.
-fn plan_json(operations: &[Operation]) -> String {
+fn plan_json(workbook: &Workbook, operations: &[Operation]) -> String {
     let mut lines: Vec<String> = Vec::new();
     for operation in operations {
         match operation {
@@ -105,12 +110,35 @@ fn plan_json(operations: &[Operation]) -> String {
             }
             Operation::ToValues { target } => {
                 for reference in target.literal().unwrap_or_default() {
-                    if let Reference::Cells(cells) = reference {
-                        lines.push(format!(
-                            "{{\"op\":\"to_values\",\"sheet\":\"{}\",\"first\":[{},{}],\"last\":[{},{}]}}",
-                            cells.sheet, cells.first.row, cells.first.col, cells.last.row, cells.last.col
-                        ));
-                    }
+                    // Columns are converted down to the last row that holds data.
+                    let cells = match reference {
+                        Reference::Cells(cells) => cells,
+                        Reference::Columns(columns) => {
+                            let sheet = Reference::Sheet(SheetRef {
+                                sheet: columns.sheet.clone(),
+                            });
+                            let last_row = used_range(workbook, &sheet)
+                                .ok()
+                                .flatten()
+                                .map_or(0, |used| used.last.row);
+                            CellsRef {
+                                sheet: columns.sheet,
+                                first: CellPos {
+                                    row: 0,
+                                    col: columns.first,
+                                },
+                                last: CellPos {
+                                    row: last_row,
+                                    col: columns.first + columns.count - 1,
+                                },
+                            }
+                        }
+                        _ => continue,
+                    };
+                    lines.push(format!(
+                        "{{\"op\":\"to_values\",\"sheet\":\"{}\",\"first\":[{},{}],\"last\":[{},{}]}}",
+                        cells.sheet, cells.first.row, cells.first.col, cells.last.row, cells.last.col
+                    ));
                 }
             }
             Operation::Delete { target } => {
