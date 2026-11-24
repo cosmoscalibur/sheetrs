@@ -20,7 +20,7 @@ use sheetrs_formula::{
     relocate, resolve, shift as shift_formula,
 };
 
-use crate::reference::rectangle;
+use crate::reference::located;
 use crate::sheets::{after_deletion, sheet_after_rename};
 use crate::texts::{Reader, body, dialect, text_of, unshare};
 use crate::{Error, Reference, arrays};
@@ -172,7 +172,13 @@ fn take(
     target: &Reference,
     cut: bool,
 ) -> Result<Option<(usize, Held)>, Error> {
-    let Some((sheet, first, last)) = rectangle(target)? else {
+    if cut && matches!(target, Reference::Name(_)) {
+        return Err(Error::UnsupportedReference {
+            operation: "cut",
+            kind: "name",
+        });
+    }
+    let Some((sheet, first, last)) = located(workbook, target)? else {
         return Ok(None);
     };
     let index = index_of(workbook, &sheet)?;
@@ -218,7 +224,7 @@ fn name_texts(workbook: &Workbook) -> Vec<String> {
 ///
 /// # Errors
 ///
-/// [`Error::NoSuchSheet`], [`Error::UnsupportedReference`] for a defined name,
+/// [`Error::NoSuchSheet`], [`Error::NoSuchName`] and [`Error::NotARange`] for a defined name,
 /// [`Error::ArrayFormula`] when the rectangle cuts an array formula and [`Error::SharedFormula`]
 /// when a shared formula cannot be read. The clipboard keeps what it held.
 pub(crate) fn copy(
@@ -238,7 +244,7 @@ pub(crate) fn copy(
 ///
 /// # Errors
 ///
-/// The same as [`copy`]. The clipboard stays as it was and the workbook holds what it held (its
+/// The same as [`copy`], and [`Error::UnsupportedReference`] for a defined name. The clipboard stays as it was and the workbook holds what it held (its
 /// shared formulas may have been written out as the text they stand for, which is the same content).
 pub(crate) fn cut(
     workbook: &mut Workbook,
@@ -666,8 +672,8 @@ fn carried_block(
 /// [`Error::PasteOutOfRange`] when the cells do not fit the sheet from the first cell of `target`,
 /// [`Error::ArrayFormula`] when the rectangle they cover cuts an array formula,
 /// [`Error::NoSuchSheet`] for the sheet of `target`,
-/// [`Error::UnsupportedReference`] for a defined name, [`Error::SharedFormula`] when a shared
-/// formula cannot be read, [`Error::ExternalReference`] when a formula pasted into another
+/// [`Error::NoSuchName`] and [`Error::NotARange`] for a defined name, [`Error::SharedFormula`]
+/// when a shared formula cannot be read, [`Error::ExternalReference`] when a formula pasted into another
 /// workbook reads a sheet, or a defined name that the workbook lacks, outside the block, and
 /// [`Error::Limit`] when a text does not fit the tables. The workbook holds what it held, except
 /// that when a paste that makes no formula follow fails while writing, the sheet pasted into may
@@ -1265,7 +1271,7 @@ pub(crate) fn paste_with(
     let Some(held) = clipboard.held() else {
         return Ok(());
     };
-    let Some((sheet, corner, _)) = rectangle(target)? else {
+    let Some((sheet, corner, _)) = located(workbook, target)? else {
         return Ok(());
     };
     let dest = index_of(workbook, &sheet)?;

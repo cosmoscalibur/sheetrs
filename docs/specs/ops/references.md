@@ -1,8 +1,10 @@
 # References
 
 What an operation of `sheetrs-ops` acts on is a reference, and the kind of the reference decides
-which operations take it. `select` and `find` are not kinds of reference and are not operations:
-they are methods that return references.
+which operations take it. `find`, `select` and `offset` are not kinds of reference and are not
+operations that change the workbook: they are methods that take a reference and return references,
+so they are not in the table of what each kind supports (see [Methods that return
+references](#methods-that-return-references)).
 
 | Kind | Type | What it names |
 | --- | --- | --- |
@@ -20,22 +22,43 @@ they are methods that return references.
 | `Insert` | `UnsupportedReference` (`AddSheet` adds a sheet) | as many columns as it covers, before its first | as many rows as it covers, before its first | `UnsupportedReference` | `UnsupportedReference` (`AddName` defines a name) |
 | `Hide`, `Show` | the sheet | the columns | the rows | `UnsupportedReference` | `UnsupportedReference` |
 | `Clear`, `ToValues` | every cell | its cells | its cells | its cells | the cells of its range |
-| `Copy`, `Cut` | `UnsupportedReference` | its cells | its cells | its cells | `UnsupportedReference` |
-| `Paste`, `PasteSpecial` | `UnsupportedReference` | its first cell | its first cell | its first cell | `UnsupportedReference` |
-| `find` and `FindReplace`, where they look | its cells | its cells | its cells | its cells | the cells of its range |
+| `Copy` | every cell | its cells | its cells | its cells | the cells of its range |
+| `Cut` | every cell | its cells | its cells | its cells | `UnsupportedReference` |
+| `Paste`, `PasteSpecial` | its first cell, `A1` | its first cell | its first cell | its first cell | the first cell of its range |
+| `FindReplace`, where it looks | its cells | its cells | its cells | its cells | the cells of its range |
 
 An operation checks the kind of every reference that an expression gives before anything changes.
 A kind it does not take is `Error::UnsupportedReference`, which names the operation and the kind.
 
 ## Methods that return references
 
-`find` always returns references to cells (`CellsRef`, one per cell that matches), whatever it
-looked in. See [Find](find.md).
+None of them changes the workbook, and each takes the references it works on and gives references.
 
-`select` takes a reference and returns a part of it: its sheet (`Part::Sheet`), the columns it spans
-(`Part::Columns`) or the rows it spans (`Part::Rows`). A reference spans every row of its columns
-and every column of its rows, and a sheet spans all of both; a defined name is the range it
-points at, and its part is that of the range.
+| Method | What it does with a reference | What it gives |
+| --- | --- | --- |
+| `find` | looks for a text inside the cells that the reference covers: the search is narrowed to the reference | references to cells (`CellsRef`, one per cell that matches), whatever it looked in. See [Find](find.md) |
+| `select` | widens the reference to a part of what it spans: its sheet (`Part::Sheet`), its columns (`Part::Columns`) or its rows (`Part::Rows`) | the reference to that part |
+| `offset` | moves the reference a number of rows and columns, with the same size | the reference at the place it moved to |
+
+`select` spans every row of its columns and every column of its rows, and a sheet spans all of
+both; a defined name is the range it points at, and its part is that of the range.
+
+`offset` moves cells, and the range a defined name points at, in both directions; columns only
+sideways and rows only up and down, since they span all of the other lines. A sheet has nowhere to
+move (`UnsupportedReference`), and a result that leaves the sheet, or columns moved down or rows
+moved sideways, is `Error::OffsetOutOfRange`.
+
+A composition is the use of these methods one after the other: `find` over the first row of a
+sheet, `select` of the columns of the cell it found, and `offset` of that column to the one some
+places after it.
+
+## Shortcuts
+
+`Operation::delete_rows`, `delete_columns`, `add_rows`, `hide_columns`, `to_values` and the others
+that name a sheet and numbers are not other operations: each builds the reference those numbers
+name (`RowsRef`, `ColumnsRef` or `CellsRef`) and gives it to the operation of its verb (`Delete`,
+`Insert`, `Hide`, `ToValues`). `Operation::delete_rows("S1", 2, 3)` is
+`Operation::Delete { target: RowsRef { sheet: "S1", first: 2, count: 3 }.into() }`.
 
 ## Expressions
 
@@ -47,6 +70,7 @@ they come:
 | `Refs::One` | the reference |
 | `Refs::Many` | the references of each expression, one after the other: an extension |
 | `Refs::select(part, of)` | the part of every reference of `of` |
+| `Refs::offset(rows, columns, of)` | every reference of `of` moved |
 | `Refs::find(within, search)` | the cells that match in the cells that `within` covers |
 
 An expression that gives no reference changes nothing. A reference is not its own operation: with
@@ -55,8 +79,8 @@ no action after it, it is what the expression gives.
 Everything an expression names is read when its operation runs, in the workbook as the operations
 before it left it. A `find` reads the calculated cells, so a plan calculates before an operation
 whose expression has one, and the planner does not move anything across it. The rest of an
-expression, a literal reference and a part of one, needs nothing of the workbook, and the planner
-reads what it names to fuse the operations.
+expression, a literal reference and a part or an offset of one, needs nothing of the workbook, and
+the planner reads what it names to fuse the operations.
 
 ## Observations
 
@@ -71,7 +95,8 @@ reads what it names to fuse the operations.
 | `Delete` takes the lines of a search, and several references of a sheet delete as one operation. | `delete_takes_the_lines_of_a_search` and `several_references_of_a_sheet_delete_as_one` in `sheetrs-ops` |
 | `Hide`, `Show` and `Insert` take the kinds of the table. | `hide_and_show_take_rows_columns_and_sheets` and `insert_takes_the_lines_it_covers` in `sheetrs-ops` |
 | `Delete` takes a defined name and leaves the cells it pointed at. | `delete_takes_a_defined_name` in `sheetrs-ops` |
-| The clipboard operations refuse a whole sheet. | `the_clipboard_takes_no_whole_sheet` in `sheetrs-ops` |
+| `Copy` takes a sheet as every cell and a name as the cells of its range, `Paste` starts at the first cell of a sheet or of a name, and `Cut` of a name is `UnsupportedReference`. | `the_clipboard_takes_a_sheet_and_a_name` in `sheetrs-ops` |
+| `offset` moves a reference with its size, the range of a name included, and refuses a sheet and what leaves the sheet. | `offset_moves_a_reference_without_changing_its_size`, `offset_refuses_what_cannot_move` and `offset_follows_a_search_in_an_expression` in `sheetrs-ops` |
 | `Clear` and `ToValues` act on every reference, searches included. | `clear_and_to_values_act_on_every_reference` in `sheetrs-ops` |
 | An expression that gives nothing changes nothing. | `an_expression_that_gives_nothing_changes_nothing` in `sheetrs-ops` |
 | The kinds an operation does not take are `Error::UnsupportedReference` and the workbook does not change, whatever came before them. | `the_kind_of_a_reference_decides_what_an_operation_takes` in `sheetrs-ops` |
@@ -85,4 +110,4 @@ reads what it names to fuse the operations.
 
 | Stage | Depends on | Why it is open |
 | --- | --- | --- |
-| M3 operations | the clipboard | `Copy`, `Cut`, `Paste` and `PasteSpecial` take exactly one reference: a clipboard that holds several areas is not modelled. |
+| M3 operations | the clipboard | `Copy`, `Cut`, `Paste` and `PasteSpecial` take exactly one reference, and LibreOffice 26.8 takes several: areas that share their rows, or share their columns, are copied as one block with the areas side by side (those that share rows) or one under the other (those that share columns); areas that share neither are refused and the clipboard stays as it was. Probe: `.uno:Copy` over a `SheetCellRanges` selection of `A1:A3` and `C1:C3` pastes two columns, of `A1:C1` and `A3:C3` two rows, and of `A1:B2` and `D5:E7` pastes nothing. |

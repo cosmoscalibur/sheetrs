@@ -4,7 +4,7 @@
 
 use sheetrs_core::{CellPos, ValueRef, Workbook};
 
-use crate::{Matching, Operation, RowsRef, Search, find};
+use crate::{Matching, Operation, Part, Reference, Refs, RowsRef, Search};
 
 /// What the flow looks for.
 #[derive(Debug, Clone, Copy)]
@@ -46,8 +46,8 @@ impl std::fmt::Display for PlanError {
 
 impl std::error::Error for PlanError {}
 
-/// The column of the cell of the first row that holds exactly `header`: the first cell that a
-/// `find` over the first row of the sheet gives.
+/// The column of the first cell of the first row that holds exactly `header`: the composition of
+/// a `find` over the first row of the sheet and the `select` of the columns of what it found.
 fn header_column(workbook: &Workbook, sheet: &str, header: &str) -> Result<u32, PlanError> {
     let first_row = RowsRef {
         sheet: sheet.to_owned(),
@@ -60,12 +60,12 @@ fn header_column(workbook: &Workbook, sheet: &str, header: &str) -> Result<u32, 
         case_sensitive: true,
         by_row: false,
     };
-    match find(workbook, &[first_row.into()], &search) {
-        Ok(found) => found
-            .first()
-            .map(|cell| cell.first.col)
-            .ok_or_else(|| PlanError::NoSuchHeader(header.to_owned())),
-        Err(_) => Err(PlanError::NoSuchSheet(sheet.to_owned())),
+    let column = Refs::select(Part::Columns, Refs::find(first_row, search))
+        .resolve(workbook)
+        .map_err(|_| PlanError::NoSuchSheet(sheet.to_owned()))?;
+    match column.first() {
+        Some(Reference::Columns(found)) => Ok(found.first),
+        _ => Err(PlanError::NoSuchHeader(header.to_owned())),
     }
 }
 

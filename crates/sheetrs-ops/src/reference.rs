@@ -2,9 +2,10 @@
 //! expressions that give references.
 //!
 //! Every reference has a kind, and the kind decides which operations take it (see the table in
-//! `docs/specs/ops/references.md`). `select` and `find` are not kinds of their own: they are
-//! methods that return references. `find` returns references to cells; `select` takes a
-//! reference and returns a part of it, the reference to its sheet, to its columns or to its rows.
+//! `docs/specs/ops/references.md`). `select`, `find` and `offset` are not kinds of their own: they
+//! are methods that return references and change nothing in the workbook. `find` narrows a
+//! reference to the cells that hold a text; `select` widens it to its sheet, its columns or its
+//! rows; `offset` moves it by a number of rows and columns.
 
 use sheetrs_core::{CellPos, MAX_COLS, MAX_ROWS, Workbook};
 
@@ -184,10 +185,97 @@ fn part_of(of: &Reference, part: Part) -> Reference {
     }
 }
 
+/// The reference `of` moved `rows` down and `columns` to the right (up and to the left when
+/// negative), with the same size. Columns move only sideways and rows only down or up, since they
+/// span all of the other lines; a defined name moves the range it points at.
+///
+/// # Errors
+///
+/// [`Error::UnsupportedReference`] for a sheet, which has nowhere to move,
+/// [`Error::OffsetOutOfRange`] when the result leaves the sheet or when columns move down or rows
+/// move sideways, and for a defined name [`Error::NoSuchName`] and [`Error::NotARange`].
+pub fn offset(
+    workbook: &Workbook,
+    of: &Reference,
+    rows: i64,
+    columns: i64,
+) -> Result<Reference, Error> {
+    match of {
+        Reference::Name(name) => {
+            let (sheet, first, last) = rectangle_of(workbook, name)?;
+            moved(
+                &Reference::Cells(CellsRef { sheet, first, last }),
+                rows,
+                columns,
+            )
+        }
+        Reference::Sheet(_) => {
+            return Err(Error::UnsupportedReference {
+                operation: "offset",
+                kind: "sheet",
+            });
+        }
+        other => moved(other, rows, columns),
+    }
+    .ok_or(Error::OffsetOutOfRange)
+}
+
+/// `of` moved, as [`offset`] says, for a reference that is not a defined name; `None` when it
+/// leaves the sheet or cannot move that way.
+fn moved(of: &Reference, rows: i64, columns: i64) -> Option<Reference> {
+    let shift = |position: u32, by: i64, limit: u32| {
+        u32::try_from(i64::from(position).checked_add(by)?)
+            .ok()
+            .filter(|moved| *moved < limit)
+    };
+    match of {
+        Reference::Cells(found) => Some(
+            CellsRef {
+                sheet: found.sheet.clone(),
+                first: CellPos {
+                    row: shift(found.first.row, rows, MAX_ROWS)?,
+                    col: shift(found.first.col, columns, MAX_COLS)?,
+                },
+                last: CellPos {
+                    row: shift(found.last.row, rows, MAX_ROWS)?,
+                    col: shift(found.last.col, columns, MAX_COLS)?,
+                },
+            }
+            .into(),
+        ),
+        Reference::Columns(found) if rows == 0 => {
+            let first = shift(found.first, columns, MAX_COLS)?;
+            shift(first, i64::from(found.count.saturating_sub(1)), MAX_COLS)?;
+            Some(
+                ColumnsRef {
+                    sheet: found.sheet.clone(),
+                    first,
+                    count: found.count,
+                }
+                .into(),
+            )
+        }
+        Reference::Rows(found) if columns == 0 => {
+            let first = shift(found.first, rows, MAX_ROWS)?;
+            shift(first, i64::from(found.count.saturating_sub(1)), MAX_ROWS)?;
+            Some(
+                RowsRef {
+                    sheet: found.sheet.clone(),
+                    first,
+                    count: found.count,
+                }
+                .into(),
+            )
+        }
+        _ => None,
+    }
+}
+
 /// An expression that gives references, which an operation acts on, in the order they come.
 ///
 /// A literal reference and an extension (`Many`) need nothing but themselves; [`Refs::Select`]
-/// of those too. [`Refs::Find`] reads the calculated cells of the workbook when the operation
+/// and [`Refs::Offset`] of those too, unless the offset leaves the sheet or moves a sheet or a
+/// defined name, which [`Refs::literal`] leaves to the run. [`Refs::Find`] reads the calculated cells of the workbook when the operation
 /// runs, so what it gives is what the workbook holds at that place of a plan.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Refs {
@@ -200,6 +288,15 @@ pub enum Refs {
         /// What is taken of each reference.
         part: Part,
         /// The references it is taken of.
+        of: Box<Refs>,
+    },
+    /// Every reference that `of` gives, moved `rows` down and `columns` to the right.
+    Offset {
+        /// Rows down (up when negative).
+        rows: i64,
+        /// Columns to the right (to the left when negative).
+        columns: i64,
+        /// The references that move.
         of: Box<Refs>,
     },
     /// The cells that hold the text `search` looks for, in the cells that `within` covers.
@@ -238,6 +335,16 @@ impl Refs {
         }
     }
 
+    /// Every reference of `of` moved `rows` down and `columns` to the right.
+    #[must_use]
+    pub fn offset(rows: i64, columns: i64, of: impl Into<Refs>) -> Self {
+        Self::Offset {
+            rows,
+            columns,
+            of: Box::new(of.into()),
+        }
+    }
+
     /// The cells that hold `search` in the cells that `within` covers.
     #[must_use]
     pub fn find(within: impl Into<Refs>, search: Search) -> Self {
@@ -253,7 +360,7 @@ impl Refs {
         match self {
             Self::One(_) => false,
             Self::Many(all) => all.iter().any(Self::finds),
-            Self::Select { of, .. } => of.finds(),
+            Self::Select { of, .. } | Self::Offset { of, .. } => of.finds(),
             Self::Find { .. } => true,
         }
     }
@@ -273,7 +380,7 @@ impl Refs {
                 }
                 Some(references)
             }
-            Self::Select { .. } | Self::Find { .. } => None,
+            Self::Select { .. } | Self::Offset { .. } | Self::Find { .. } => None,
         }
     }
 
@@ -296,6 +403,11 @@ impl Refs {
                 .literal()?
                 .iter()
                 .map(|reference| Some(part_of(reference, *part)))
+                .collect(),
+            Self::Offset { rows, columns, of } => of
+                .literal()?
+                .iter()
+                .map(|reference| moved(reference, *rows, *columns))
                 .collect(),
         }
     }
@@ -323,6 +435,11 @@ impl Refs {
                 .iter()
                 .map(|reference| select(workbook, reference, *part))
                 .collect::<Result<_, _>>()?,
+            Self::Offset { rows, columns, of } => of
+                .resolve(workbook)?
+                .iter()
+                .map(|reference| offset(workbook, reference, *rows, *columns))
+                .collect::<Result<_, _>>()?,
             Self::Find { within, search } => {
                 let within = within.resolve(workbook)?;
                 find(workbook, &within, search)?
@@ -337,9 +454,7 @@ impl Refs {
 
 /// The sheet and the corners, in order, of the rectangle that `reference` covers; `None` when it
 /// covers no cell.
-pub(crate) fn rectangle(
-    reference: &Reference,
-) -> Result<Option<(String, CellPos, CellPos)>, Error> {
+fn rectangle(reference: &Reference) -> Option<(String, CellPos, CellPos)> {
     let corners = |sheet: &str, first: CellPos, last: CellPos| {
         Some((
             sheet.to_owned(),
@@ -354,15 +469,15 @@ pub(crate) fn rectangle(
         ))
     };
     match reference {
-        Reference::Sheet(sheet) => Ok(corners(
+        Reference::Sheet(sheet) => corners(
             &sheet.sheet,
             CellPos { row: 0, col: 0 },
             CellPos {
                 row: MAX_ROWS - 1,
                 col: MAX_COLS - 1,
             },
-        )),
-        Reference::Columns(columns) if columns.count > 0 => Ok(corners(
+        ),
+        Reference::Columns(columns) if columns.count > 0 => corners(
             &columns.sheet,
             CellPos {
                 row: 0,
@@ -375,8 +490,8 @@ pub(crate) fn rectangle(
                     .saturating_add(columns.count - 1)
                     .min(MAX_COLS - 1),
             },
-        )),
-        Reference::Rows(rows) if rows.count > 0 => Ok(corners(
+        ),
+        Reference::Rows(rows) if rows.count > 0 => corners(
             &rows.sheet,
             CellPos {
                 row: rows.first,
@@ -386,13 +501,10 @@ pub(crate) fn rectangle(
                 row: rows.first.saturating_add(rows.count - 1).min(MAX_ROWS - 1),
                 col: MAX_COLS - 1,
             },
-        )),
-        Reference::Columns(_) | Reference::Rows(_) => Ok(None),
-        Reference::Cells(cells) => Ok(corners(&cells.sheet, cells.first, cells.last)),
-        Reference::Name(_) => Err(Error::UnsupportedReference {
-            operation: "a clipboard operation",
-            kind: "name",
-        }),
+        ),
+        Reference::Columns(_) | Reference::Rows(_) => None,
+        Reference::Cells(cells) => corners(&cells.sheet, cells.first, cells.last),
+        Reference::Name(_) => unreachable!("`located` resolves a defined name first"),
     }
 }
 
@@ -403,7 +515,7 @@ pub(crate) fn located(
 ) -> Result<Option<(String, CellPos, CellPos)>, Error> {
     match reference {
         Reference::Name(name) => rectangle_of(workbook, name).map(Some),
-        other => rectangle(other),
+        other => Ok(rectangle(other)),
     }
 }
 

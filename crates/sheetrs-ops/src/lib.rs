@@ -31,7 +31,7 @@ pub use find::{Matching, Search, find};
 pub use plan::{PlanError, Rules, plan};
 pub use planner::{Plan, optimize};
 pub use reference::{
-    CellsRef, ColumnsRef, NameRef, Part, Reference, Refs, RowsRef, SheetRef, select,
+    CellsRef, ColumnsRef, NameRef, Part, Reference, Refs, RowsRef, SheetRef, offset, select,
 };
 pub use replace::{SearchIn, find_replace};
 
@@ -490,6 +490,9 @@ pub enum Error {
         /// The kind of reference.
         kind: &'static str,
     },
+    /// A reference moved by `offset` leaves the sheet, or is columns moved down or rows moved
+    /// sideways, which span all of the other lines.
+    OffsetOutOfRange,
     /// The operation acts on one reference and the expression gave `found`.
     NotOneReference {
         /// The operation.
@@ -546,6 +549,9 @@ impl std::fmt::Display for Error {
             }
             Self::UnsupportedReference { operation, kind } => {
                 write!(formatter, "{operation} does not take a reference to {kind}")
+            }
+            Self::OffsetOutOfRange => {
+                formatter.write_str("the offset leaves the sheet or moves lines across their span")
             }
             Self::NotOneReference { operation, found } => {
                 write!(
@@ -658,13 +664,9 @@ pub fn apply_in(
     }
 }
 
-/// The one reference that a clipboard operation acts on, which is not a whole sheet.
+/// The one reference that a clipboard operation acts on.
 fn one(operation: &'static str, references: Vec<Reference>) -> Result<Reference, Error> {
     match <[Reference; 1]>::try_from(references) {
-        Ok([Reference::Sheet(_)]) => Err(Error::UnsupportedReference {
-            operation,
-            kind: "sheet",
-        }),
         Ok([reference]) => Ok(reference),
         Err(found) => Err(Error::NotOneReference {
             operation,

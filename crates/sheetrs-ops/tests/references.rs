@@ -5,7 +5,7 @@ use sheetrs_calc::Clock;
 use sheetrs_core::{Cell, CellPos, Value, Workbook};
 use sheetrs_ops::{
     CellsRef, Clipboard, ColumnsRef, Error, Matching, NameRef, Operation, Part, Reference, Refs,
-    RowsRef, Search, SheetRef, apply_in, execute_with, find, optimize, select,
+    RowsRef, Search, SheetRef, apply_in, execute_with, find, offset, optimize, select,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -399,31 +399,185 @@ fn delete_takes_a_defined_name() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn the_clipboard_takes_no_whole_sheet() -> TestResult {
-    let mut book = workbook()?;
-    let before = book.fingerprint();
-    for operation in [
-        Operation::Copy {
-            target: sheet("S1").into(),
-        },
-        Operation::Cut {
-            target: sheet("S1").into(),
-        },
-        Operation::Paste {
-            target: sheet("S1").into(),
-        },
-    ] {
-        let result = run(&mut book, &operation);
-        assert!(
-            matches!(
-                &result,
-                Err(Error::UnsupportedReference { kind: "sheet", .. })
-            ),
-            "{result:?}"
-        );
+fn name(text: &str) -> NameRef {
+    NameRef {
+        name: text.to_owned(),
+        sheet: None,
     }
+}
+
+fn value_of(book: &Workbook, sheet: &str, row: u32, col: u32) -> Option<Value> {
+    Some(
+        book.sheet(sheet)?
+            .get(CellPos { row, col })?
+            .to_cell()
+            .value,
+    )
+}
+
+#[test]
+fn the_clipboard_takes_a_sheet_and_a_name() -> TestResult {
+    let mut book = workbook()?;
+    for (target, expression) in [("block", "S1!$B$3:$C$5"), ("destination", "S2!$C$3:$D$4")] {
+        run(
+            &mut book,
+            &Operation::AddName {
+                target: name(target),
+                expression: expression.to_owned(),
+            },
+        )?;
+    }
+    let clipboard = Clipboard::new();
+    // A sheet copied is every cell of it, and a sheet pasted into starts at its first cell.
+    apply_in(
+        &mut book,
+        &Operation::Copy {
+            target: sheet("S1").into(),
+        },
+        &clipboard,
+    )?;
+    apply_in(
+        &mut book,
+        &Operation::Paste {
+            target: sheet("S2").into(),
+        },
+        &clipboard,
+    )?;
+    assert_eq!(value_of(&book, "S2", 0, 0), Some(Value::Number(0.0)));
+    assert_eq!(value_of(&book, "S2", 8, 3), Some(Value::Number(35.0)));
+    // A name copied is every cell of its range, and a name pasted into starts at the first cell
+    // of its range.
+    apply_in(
+        &mut book,
+        &Operation::Copy {
+            target: Reference::from(name("block")).into(),
+        },
+        &clipboard,
+    )?;
+    apply_in(
+        &mut book,
+        &Operation::Paste {
+            target: Reference::from(name("destination")).into(),
+        },
+        &clipboard,
+    )?;
+    assert_eq!(value_of(&book, "S2", 2, 2), Some(Value::Number(9.0)));
+    assert_eq!(value_of(&book, "S2", 4, 3), Some(Value::Number(18.0)));
+    // A name is not cut: the cells that it points at move through the range it names.
+    let before = book.fingerprint();
+    let result = apply_in(
+        &mut book,
+        &Operation::Cut {
+            target: Reference::from(name("block")).into(),
+        },
+        &clipboard,
+    );
+    assert!(
+        matches!(
+            &result,
+            Err(Error::UnsupportedReference { kind: "name", .. })
+        ),
+        "{result:?}"
+    );
     assert_eq!(book.fingerprint(), before);
+    Ok(())
+}
+
+#[test]
+fn offset_moves_a_reference_without_changing_its_size() -> TestResult {
+    let mut book = workbook()?;
+    run(
+        &mut book,
+        &Operation::AddName {
+            target: name("block"),
+            expression: "S1!$B$3:$C$5".to_owned(),
+        },
+    )?;
+    let block = cells("S1", (2, 1), (4, 2));
+    assert_eq!(offset(&book, &block, 1, 2)?, cells("S1", (3, 3), (5, 4)));
+    assert_eq!(offset(&book, &block, -2, -1)?, cells("S1", (0, 0), (2, 1)));
+    assert_eq!(
+        offset(&book, &columns("S1", 1, 2), 0, 3)?,
+        columns("S1", 4, 2)
+    );
+    assert_eq!(offset(&book, &rows("S1", 4, 2), -1, 0)?, rows("S1", 3, 2));
+    // A name moves the range it points at, and what comes back is a reference to cells.
+    assert_eq!(
+        offset(&book, &name("block").into(), 0, 1)?,
+        cells("S1", (2, 2), (4, 3))
+    );
+    Ok(())
+}
+
+#[test]
+fn offset_refuses_what_cannot_move() -> TestResult {
+    let book = workbook()?;
+    let sheet_moved = offset(&book, &sheet("S1"), 1, 0);
+    assert!(
+        matches!(
+            &sheet_moved,
+            Err(Error::UnsupportedReference { kind: "sheet", .. })
+        ),
+        "{sheet_moved:?}"
+    );
+    for (reference, rows_by, columns_by) in [
+        (cells("S1", (0, 0), (0, 0)), -1, 0),
+        (cells("S1", (0, 0), (0, 0)), 0, -1),
+        (
+            cells("S1", (0, 0), (0, 0)),
+            i64::from(sheetrs_core::MAX_ROWS),
+            0,
+        ),
+        (columns("S1", 0, 2), 1, 0),
+        (rows("S1", 0, 2), 0, 1),
+        (
+            columns("S1", 0, 2),
+            0,
+            i64::from(sheetrs_core::MAX_COLS) - 1,
+        ),
+    ] {
+        let moved = offset(&book, &reference, rows_by, columns_by);
+        assert!(matches!(&moved, Err(Error::OffsetOutOfRange)), "{moved:?}");
+    }
+    // An offset beyond what a row or column number holds is out of range, not an overflow.
+    for extreme in [i64::MAX, i64::MIN] {
+        for (rows_by, columns_by) in [(extreme, 0), (0, extreme)] {
+            let moved = offset(&book, &cells("S1", (1, 1), (1, 1)), rows_by, columns_by);
+            assert!(matches!(&moved, Err(Error::OffsetOutOfRange)), "{moved:?}");
+        }
+    }
+    // A name that is not defined, or does not point at a range, cannot move.
+    let missing = offset(&book, &name("missing").into(), 0, 1);
+    assert!(matches!(&missing, Err(Error::NoSuchName(_))), "{missing:?}");
+    Ok(())
+}
+
+#[test]
+fn offset_follows_a_search_in_an_expression() -> TestResult {
+    let mut book = workbook()?;
+    // The cell that holds `x` first is B2: one column to its right is C2, and its row moved
+    // down by one is the row of C3.
+    let expression = Refs::offset(1, 1, Refs::find(cells("S1", (0, 0), (8, 3)), search()));
+    assert!(expression.finds());
+    assert_eq!(expression.literal(), None);
+    assert_eq!(
+        expression.resolve(&book)?,
+        [cells("S1", (2, 2), (2, 2)), cells("S1", (3, 3), (3, 3))]
+    );
+    // A literal needs nothing of the workbook, and an offset that leaves the sheet is an error
+    // only when it runs.
+    let literal = Refs::offset(1, 0, cells("S1", (0, 0), (0, 0)));
+    assert_eq!(literal.literal(), Some(vec![cells("S1", (1, 0), (1, 0))]));
+    let outside = Refs::offset(-1, 0, cells("S1", (0, 0), (0, 0)));
+    assert_eq!(outside.literal(), None);
+    assert!(matches!(
+        run(&mut book, &Operation::Clear { target: outside }),
+        Err(Error::OffsetOutOfRange)
+    ));
+    // The search moved is where an operation acts.
+    run(&mut book, &Operation::Clear { target: expression })?;
+    assert_eq!(value(&book, 2, 2), Some(Value::Empty));
+    assert_eq!(value(&book, 3, 3), Some(Value::Empty));
     Ok(())
 }
 

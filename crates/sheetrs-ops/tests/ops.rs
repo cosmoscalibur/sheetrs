@@ -3442,10 +3442,8 @@ fn missing_target_refused_clipboard_kept() -> TestResult {
     for operation in [
         copy(cell_at("Nope", 0, 0)),
         cut(cell_at("Nope", 0, 0)),
-        copy(name.clone()),
-        cut(name.clone()),
+        cut(name),
         paste(cell_at("Nope", 0, 0)),
-        paste(name),
     ] {
         let before = workbook.fingerprint();
         let refused = run(&mut workbook, &clipboard, &[operation]);

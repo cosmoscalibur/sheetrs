@@ -1,9 +1,8 @@
 # Copy, Cut and Paste
 
 `Operation::Copy`, `Operation::Cut` and `Operation::Paste` of `sheetrs-ops` act on one reference of an
-expression (cells, rows or columns; a whole sheet and a defined name are `Error::UnsupportedReference`, and
-an expression that gives no reference or several is `Error::NotOneReference`; see
-[references](references.md)). Observed through
+expression (an expression that gives no reference or several is `Error::NotOneReference`; a sheet and
+a defined name are taken as [references](references.md) says: `Cut` does not take a literal name; the cells that a name points at, reached through `select` or `offset`, are cells). Observed through
 `sheetrs-testkit` with LibreOffice 26.8 (`.uno:Copy`, `.uno:Cut` and `.uno:Paste`), in one document
 and, with two documents open, from one to the other.
 
