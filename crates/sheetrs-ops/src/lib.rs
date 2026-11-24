@@ -25,7 +25,7 @@ mod values;
 
 use sheetrs_core::{CellPos, LimitError, Workbook};
 
-pub use clipboard::{Clipboard, PasteWhat};
+pub use clipboard::{Clipboard, PasteOperation, PasteShift, PasteWhat};
 pub use execute::{Stats, execute, execute_in, execute_with};
 pub use find::{Matching, Needle, Search, find};
 pub use lazy::{Caches, Frame, Plan, execute_planned, execute_planned_in, optimize};
@@ -264,14 +264,24 @@ pub enum Operation {
     },
     /// Writes what the clipboard holds as [`Operation::Paste`] does, but only what `what` takes:
     /// the cells that it does not take keep what they hold. With `skip_empty` the empty cells of
-    /// the clipboard leave alone the cells they cover.
+    /// the clipboard leave alone the cells they cover. An `operation`, a `transpose` and a `shift`
+    /// need a clipboard filled by a [`Operation::Copy`] in the same workbook; they are
+    /// [`Error::UnsupportedPaste`] over a cut or a copy of another workbook.
     PasteSpecial {
         /// Where the first cell of what is pasted goes: the first cell of this reference.
         target: Reference,
         /// What is written.
         what: PasteWhat,
-        /// Whether the empty cells of the clipboard are skipped.
+        /// Whether the empty cells of the clipboard are skipped. An operation ignores it.
         skip_empty: bool,
+        /// How what is pasted combines with what the cell holds, when it does; with an operation
+        /// `what` has to take strings, numbers and formulas.
+        operation: Option<PasteOperation>,
+        /// Whether rows and columns of what is pasted are exchanged.
+        transpose: bool,
+        /// Where the cells that the paste covers go, when they are pushed away instead of being
+        /// replaced; the formulas of the workbook must not read the cells that move.
+        shift: Option<PasteShift>,
     },
     /// Replaces the formulas of the rectangle from `first` to `last` by the values they cache.
     ToValues {
@@ -375,7 +385,16 @@ pub enum Error {
     /// An operation of a plan in the original frame names cells that the frame cannot tell
     /// apart from the ones the plan changes; the number is its place in the plan.
     FrameUnsupported(usize),
-    /// A special paste over or of an array formula, which it does not model.
+    /// The selection names places that an operation after `Select` or `Find` changed (lines
+    /// inserted or deleted, cells cut and pasted, a sheet renamed or deleted), so it no longer
+    /// says what was selected; it is not adjusted, and it cannot be added to or acted on.
+    StaleSelection,
+    /// A special paste that is not modelled: one over or of an array formula, an operation that
+    /// does not take strings, numbers and formulas, a cell with a boolean or an error under an
+    /// operation, a number that cannot be written the same in every dialect, a transposed
+    /// formula that reads a range with an absolute coordinate, a sheet or whole lines, a shift in
+    /// a workbook with defined names or with a formula in the cells that move or reading them,
+    /// and an operation, a transposition or a shift over a cut or a copy of another workbook.
     UnsupportedPaste,
     /// The operation does not read a defined name; the clipboard operations do not.
     UnsupportedReference,
@@ -427,8 +446,11 @@ impl std::fmt::Display for Error {
                 formatter,
                 "operation {index} has no meaning in the original frame"
             ),
+            Self::StaleSelection => {
+                formatter.write_str("the selection names places that a later operation changed")
+            }
             Self::UnsupportedPaste => {
-                formatter.write_str("a special paste does not handle array formulas")
+                formatter.write_str("the special paste is not modelled for these cells")
             }
             Self::UnsupportedReference => {
                 formatter.write_str("the operation does not read a defined name")
@@ -498,40 +520,56 @@ pub fn apply_in(
     clipboard: &Clipboard,
 ) -> Result<(), Error> {
     match operation {
-        Operation::DeleteRows {
-            sheet,
-            first,
-            count,
-        } => delete_runs(
-            workbook,
-            selection,
-            sheet,
-            lines::Axis::Rows,
-            &[(*first, *count)],
-        ),
-        Operation::DeleteColumns {
-            sheet,
-            first,
-            count,
-        } => delete_runs(
-            workbook,
-            selection,
-            sheet,
-            lines::Axis::Columns,
-            &[(*first, *count)],
-        ),
-        Operation::DeleteRowRuns { sheet, runs } => {
-            delete_runs(workbook, selection, sheet, lines::Axis::Rows, runs)
-        }
-        Operation::DeleteColumnRuns { sheet, runs } => {
-            delete_runs(workbook, selection, sheet, lines::Axis::Columns, runs)
-        }
         Operation::Select { references } => selection.select(workbook, references),
         Operation::Find {
             target,
             search,
             scope,
         } => selection.find(workbook, target, search, scope.as_deref()),
+        Operation::ClearSelected | Operation::ToValuesSelected => {
+            // The action consumes the selection: the next use finds it stale.
+            let done = if matches!(operation, Operation::ClearSelected) {
+                selection.clear(workbook)
+            } else {
+                selection.to_values(workbook)
+            };
+            selection.invalidate();
+            done
+        }
+        _ => {
+            selection.invalidate();
+            apply_other(workbook, operation, clipboard)
+        }
+    }
+}
+
+/// Applies the operations that are not on the selection.
+fn apply_other(
+    workbook: &mut Workbook,
+    operation: &Operation,
+    clipboard: &Clipboard,
+) -> Result<(), Error> {
+    match operation {
+        Operation::Select { .. }
+        | Operation::Find { .. }
+        | Operation::ClearSelected
+        | Operation::ToValuesSelected => Ok(()),
+        Operation::DeleteRows {
+            sheet,
+            first,
+            count,
+        } => delete_runs(workbook, sheet, lines::Axis::Rows, &[(*first, *count)]),
+        Operation::DeleteColumns {
+            sheet,
+            first,
+            count,
+        } => delete_runs(workbook, sheet, lines::Axis::Columns, &[(*first, *count)]),
+        Operation::DeleteRowRuns { sheet, runs } => {
+            delete_runs(workbook, sheet, lines::Axis::Rows, runs)
+        }
+        Operation::DeleteColumnRuns { sheet, runs } => {
+            delete_runs(workbook, sheet, lines::Axis::Columns, runs)
+        }
         Operation::FindReplace {
             target,
             search,
@@ -547,18 +585,12 @@ pub fn apply_in(
             *mode,
         )
         .map(|_| ()),
-        Operation::ClearSelected => selection.clear(workbook),
-        Operation::ToValuesSelected => selection.to_values(workbook),
-        Operation::AddRows { .. } | Operation::AddColumns { .. } => {
-            insert_op(workbook, selection, operation)
-        }
+        Operation::AddRows { .. } | Operation::AddColumns { .. } => insert_op(workbook, operation),
         Operation::Clear { target } => clear::clear(workbook, target),
         Operation::Copy { .. }
         | Operation::Cut { .. }
         | Operation::Paste { .. }
-        | Operation::PasteSpecial { .. } => {
-            apply_clipboard(workbook, operation, selection, clipboard)
-        }
+        | Operation::PasteSpecial { .. } => apply_clipboard(workbook, operation, clipboard),
         Operation::AddName { .. }
         | Operation::DeleteName { .. }
         | Operation::RenameName { .. }
@@ -568,7 +600,7 @@ pub fn apply_in(
         | Operation::RenameSheet { .. }
         | Operation::DeleteSheet { .. }
         | Operation::HideSheet { .. }
-        | Operation::ShowSheet { .. } => apply_book(workbook, operation, selection, clipboard),
+        | Operation::ShowSheet { .. } => apply_book(workbook, operation, clipboard),
         Operation::HideRows { sheet, runs } => rows::hide_rows(workbook, sheet, runs),
         Operation::HideColumns { sheet, runs } => columns::hide_columns(workbook, sheet, runs),
         Operation::ShowColumns { sheet, runs } => columns::show_columns(workbook, sheet, runs),
@@ -585,23 +617,30 @@ pub fn apply_in(
 fn apply_clipboard(
     workbook: &mut Workbook,
     operation: &Operation,
-    selection: &mut Selection,
     clipboard: &Clipboard,
 ) -> Result<(), Error> {
     match operation {
         Operation::Copy { target } => clipboard::copy(workbook, clipboard, target),
         Operation::Cut { target } => clipboard::cut(workbook, clipboard, target),
-        Operation::Paste { target } => clipboard::paste(workbook, clipboard, selection, target),
+        Operation::Paste { target } => clipboard::paste(workbook, clipboard, target),
         Operation::PasteSpecial {
             target,
             what,
             skip_empty,
+            operation,
+            transpose,
+            shift,
         } => clipboard::paste_with(
             workbook,
             clipboard,
-            selection,
             target,
-            Some((*what, *skip_empty)),
+            Some(clipboard::Special {
+                what: *what,
+                skip_empty: *skip_empty,
+                operation: *operation,
+                transpose: *transpose,
+                shift: *shift,
+            }),
         ),
         _ => Ok(()),
     }
@@ -611,7 +650,6 @@ fn apply_clipboard(
 fn apply_book(
     workbook: &mut Workbook,
     operation: &Operation,
-    selection: &mut Selection,
     clipboard: &Clipboard,
 ) -> Result<(), Error> {
     match operation {
@@ -628,11 +666,9 @@ fn apply_book(
         } => sheets::duplicate_sheet(workbook, sheet, name.as_deref(), *position),
         Operation::MoveSheet { sheet, position } => sheets::move_sheet(workbook, sheet, *position),
         Operation::RenameSheet { sheet, name } => {
-            sheets::rename_sheet(workbook, selection, clipboard, sheet, name)
+            sheets::rename_sheet(workbook, clipboard, sheet, name)
         }
-        Operation::DeleteSheet { sheet } => {
-            sheets::delete_sheet(workbook, selection, clipboard, sheet)
-        }
+        Operation::DeleteSheet { sheet } => sheets::delete_sheet(workbook, clipboard, sheet),
         Operation::HideSheet { sheet } => sheets::hide_sheet(workbook, sheet),
         Operation::ShowSheet { sheet } => sheets::show_sheet(workbook, sheet),
         _ => Ok(()),
@@ -640,63 +676,30 @@ fn apply_book(
 }
 
 /// Applies an insertion of rows or columns.
-fn insert_op(
-    workbook: &mut Workbook,
-    selection: &mut Selection,
-    operation: &Operation,
-) -> Result<(), Error> {
+fn insert_op(workbook: &mut Workbook, operation: &Operation) -> Result<(), Error> {
     match operation {
         Operation::AddRows {
             sheet,
             first,
             count,
-        } => insert_lines(
-            workbook,
-            selection,
-            sheet,
-            lines::Axis::Rows,
-            (*first, *count),
-        ),
+        } => lines::insert_lines(workbook, sheet, lines::Axis::Rows, *first, *count),
         Operation::AddColumns {
             sheet,
             first,
             count,
-        } => insert_lines(
-            workbook,
-            selection,
-            sheet,
-            lines::Axis::Columns,
-            (*first, *count),
-        ),
+        } => lines::insert_lines(workbook, sheet, lines::Axis::Columns, *first, *count),
         _ => Ok(()),
     }
 }
 
-/// Inserts `count` lines before `first` and moves the selection with the cells.
-fn insert_lines(
-    workbook: &mut Workbook,
-    selection: &mut Selection,
-    sheet: &str,
-    axis: lines::Axis,
-    (first, count): (u32, u32),
-) -> Result<(), Error> {
-    lines::insert_lines(workbook, sheet, axis, first, count)?;
-    selection.after_insertion(sheet, axis == lines::Axis::Rows, first, count);
-    Ok(())
-}
-
-/// Deletes the runs of rows or columns and moves the selection with them.
+/// Deletes the runs of rows or columns.
 fn delete_runs(
     workbook: &mut Workbook,
-    selection: &mut Selection,
     sheet: &str,
     axis: lines::Axis,
     runs: &[(u32, u32)],
 ) -> Result<(), Error> {
-    let deleted = lines::delete_runs(workbook, sheet, axis, runs)?;
-    for (first, count) in deleted.iter().rev() {
-        selection.after_deletion(sheet, axis == lines::Axis::Rows, *first, *count);
-    }
+    lines::delete_runs(workbook, sheet, axis, runs)?;
     Ok(())
 }
 

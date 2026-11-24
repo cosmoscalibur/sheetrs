@@ -114,6 +114,7 @@ fn workbook(seed: u64) -> Result<Workbook, Box<dyn std::error::Error>> {
                         visibility: LineVisibility::Hidden,
                         size: None,
                         custom: false,
+                        style: None,
                         extra: String::new(),
                     },
                 )?;
@@ -800,7 +801,7 @@ fn calculations_fuse_and_trailing_goes() -> TestResult {
 }
 
 #[test]
-fn selection_passes_other_sheet_delete() -> TestResult {
+fn select_blocks_delete_moves() -> TestResult {
     let base = fresh()?;
     let select = Operation::Select {
         references: vec![Reference::Sheet(SheetRef {
@@ -808,9 +809,38 @@ fn selection_passes_other_sheet_delete() -> TestResult {
         })],
     };
     let operations = [rows("S1", 3, 1), select, rows("S1", 3, 1)];
-    let plan = planned(&base, &operations)?;
-    assert_eq!(plan.len(), 2);
+    assert_eq!(planned(&base, &operations)?, operations.to_vec());
     assert!(agrees(&base, &operations));
+    Ok(())
+}
+
+#[test]
+fn unicode_sheet_names_keep_order() -> TestResult {
+    let mut base = Workbook::new();
+    let mut sheet = base.sheet_builder("Ñandú");
+    for row in 0..6 {
+        sheet.set(
+            CellPos { row, col: 0 },
+            &cell(Value::Number(f64::from(row)), None, false),
+        )?;
+    }
+    sheet.finish();
+    for cleared in ["Ñandú", "ñandú"] {
+        let clear = Operation::Clear {
+            target: Reference::Cells(CellsRef {
+                sheet: cleared.to_owned(),
+                first: CellPos { row: 4, col: 0 },
+                last: CellPos { row: 4, col: 0 },
+            }),
+        };
+        let operations = [rows("Ñandú", 1, 1), clear, rows("Ñandú", 1, 1)];
+        assert_eq!(
+            planned(&base, &operations)?,
+            operations.to_vec(),
+            "{cleared}"
+        );
+        assert!(agrees(&base, &operations));
+    }
     Ok(())
 }
 
@@ -953,36 +983,25 @@ fn find_keeps_order_past_hiding_through_indirect() -> TestResult {
 }
 
 #[test]
-fn find_passes_delete_nothing_reads() -> TestResult {
-    // No formula of `S1` reads `S2`, so searching `S1` does not see the deletions.
+fn find_blocks_delete_moves() -> TestResult {
+    // No formula of `S1` reads `S2`, but a selection is valid only for the operation that
+    // follows it, so no deletion crosses the search.
     let base = text_result("SUM(B1:B4)>3")?;
     let operations = [rows("S2", 1, 1), find_in("S1"), rows("S2", 1, 1)];
-    assert_eq!(
-        planned(&base, &operations)?,
-        vec![rows("S2", 1, 2), find_in("S1")]
-    );
+    assert_eq!(planned(&base, &operations)?, operations.to_vec());
     assert!(agrees(&base, &operations));
     Ok(())
 }
 
 #[test]
-fn find_passes_hiding_nothing_reads() -> TestResult {
+fn find_blocks_hiding_moves() -> TestResult {
     let base = text_result("SUM(B1:B4)>3")?;
     let hide = |first| Operation::HideRows {
         sheet: "S1".to_owned(),
         runs: vec![(first, 1)],
     };
     let operations = [hide(0), find_in("S1"), hide(1)];
-    assert_eq!(
-        planned(&base, &operations)?,
-        vec![
-            Operation::HideRows {
-                sheet: "S1".to_owned(),
-                runs: vec![(0, 2)],
-            },
-            find_in("S1")
-        ]
-    );
+    assert_eq!(planned(&base, &operations)?, operations.to_vec());
     assert!(agrees(&base, &operations));
     Ok(())
 }
@@ -1075,6 +1094,9 @@ fn original_frame_refuses_what_it_cannot_translate() -> TestResult {
         }),
         what: sheetrs_ops::PasteWhat::ALL,
         skip_empty: false,
+        operation: None,
+        transpose: false,
+        shift: None,
     };
     assert!(matches!(
         refused(&[paste_special]),

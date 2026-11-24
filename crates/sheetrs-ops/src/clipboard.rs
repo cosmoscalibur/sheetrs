@@ -11,8 +11,8 @@
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use sheetrs_core::{
-    AxisRef, Block, Cell, CellPos, Formula, MAX_COLS, MAX_ROWS, NamedExpression, SheetView,
-    StyleRun, Value, Workbook,
+    AxisRef, Block, Cell, CellPos, ErrorKind, Formula, MAX_COLS, MAX_ROWS, NamedExpression,
+    SheetView, StyleRun, Value, Workbook,
 };
 use sheetrs_formula::ast::{self, Area, Expr, Kind, Reference as Cells, Sheets};
 use sheetrs_formula::{
@@ -23,7 +23,7 @@ use sheetrs_formula::{
 use crate::reference::rectangle;
 use crate::sheets::{after_deletion, sheet_after_rename};
 use crate::texts::{Reader, body, dialect, text_of, unshare};
-use crate::{Error, Reference, Selection, arrays};
+use crate::{Error, Reference, arrays};
 
 /// A handle to a clipboard: what `Copy` and `Cut` took, until the next of them. A clone of a
 /// handle is another handle to the same clipboard.
@@ -108,21 +108,6 @@ struct Held {
     /// [`Workbook::structure_fingerprint`] of the workbook right after a cut emptied the cells: the
     /// formulas that read them follow only while it still has it.
     fingerprint: Option<u64>,
-}
-
-impl Held {
-    /// Moves what `selection` holds of the cells that were cut to where they were pasted.
-    fn selection_follows(&self, selection: &mut Selection, to_sheet: &str, away: (i64, i64)) {
-        selection.after_cut(
-            &self.origin.sheets[self.origin.sheet],
-            (
-                (self.first.row, self.last.row),
-                (self.first.col, self.last.col),
-            ),
-            to_sheet,
-            away,
-        );
-    }
 }
 
 /// The index of the sheet called `name`.
@@ -575,7 +560,8 @@ impl Carry<'_> {
             })));
         }
         if self.keep {
-            let leaves_sheet = !origin.sheets[origin.sheet].eq_ignore_ascii_case(self.dest_name);
+            let leaves_sheet =
+                origin.sheets[origin.sheet].to_lowercase() != self.dest_name.to_lowercase();
             return Ok((reference.sheets.is_none() && leaves_sheet).then(|| {
                 Kind::Reference(Cells {
                     sheets: Some(Sheets {
@@ -690,10 +676,9 @@ fn carried_block(
 pub(crate) fn paste(
     workbook: &mut Workbook,
     clipboard: &Clipboard,
-    selection: &mut Selection,
     target: &Reference,
 ) -> Result<(), Error> {
-    paste_with(workbook, clipboard, selection, target, None)
+    paste_with(workbook, clipboard, target, None)
 }
 
 /// What a special paste writes of the cells on the clipboard, as a set of the kinds of content it
@@ -732,13 +717,178 @@ impl std::ops::BitOr for PasteWhat {
     }
 }
 
-/// The block that a special paste writes: what the clipboard holds where `what` takes it, and
-/// what the cells hold now everywhere else.
+/// The operation of a special paste: what is pasted is combined with what the cell holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PasteOperation {
+    /// The cell plus what is pasted.
+    Add,
+    /// The cell minus what is pasted.
+    Subtract,
+    /// The cell times what is pasted.
+    Multiply,
+    /// The cell divided by what is pasted.
+    Divide,
+}
+
+impl PasteOperation {
+    fn symbol(self) -> char {
+        match self {
+            Self::Add => '+',
+            Self::Subtract => '-',
+            Self::Multiply => '*',
+            Self::Divide => '/',
+        }
+    }
+
+    /// The result of the operation over two numbers; `None` is the error `#VALUE!` that a
+    /// division by zero gives.
+    fn apply(self, cell: f64, pasted: f64) -> Option<f64> {
+        match self {
+            Self::Add => Some(cell + pasted),
+            Self::Subtract => Some(cell - pasted),
+            Self::Multiply => Some(cell * pasted),
+            Self::Divide => (pasted != 0.0).then(|| cell / pasted),
+        }
+    }
+}
+
+/// Where the cells that a special paste covers go to make room for it: they are pushed away from
+/// the first cell of the paste, and the cells that stay are only the ones that the paste does not
+/// reach.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PasteShift {
+    /// The cells below the paste, in its columns, move down by its height.
+    Down,
+    /// The cells to the right of the paste, in its rows, move right by its width.
+    Right,
+}
+
+/// What a special paste does besides writing the cells.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Special {
+    pub(crate) what: PasteWhat,
+    pub(crate) skip_empty: bool,
+    pub(crate) operation: Option<PasteOperation>,
+    pub(crate) transpose: bool,
+    pub(crate) shift: Option<PasteShift>,
+}
+
+impl Special {
+    /// Whether it needs the clipboard to come from a copy in the same workbook: what it does with
+    /// the cells that stay, and with the formulas of another place, is measured only for that.
+    fn needs_own_copy(self) -> bool {
+        self.operation.is_some() || self.transpose || self.shift.is_some()
+    }
+}
+
+/// A number as it is written in a formula, when it is written the same in every dialect: at most
+/// fifteen significant digits and no exponent.
+fn number_text(number: f64) -> Result<String, Error> {
+    let text = format!("{number}");
+    let digits = text
+        .chars()
+        .filter(char::is_ascii_digit)
+        .skip_while(|digit| *digit == '0')
+        .count();
+    let plain = number == 0.0 || (1e-7..1e15).contains(&number.abs());
+    if number.is_finite() && plain && digits <= 15 {
+        Ok(text)
+    } else {
+        Err(Error::UnsupportedPaste)
+    }
+}
+
+/// What a cell holds, as far as an operation tells apart.
+enum Content<'a> {
+    Empty,
+    Number(f64),
+    Text,
+    Formula(&'a str),
+}
+
+fn content(dialect: Dialect, cell: Option<&Cell>) -> Result<Content<'_>, Error> {
+    let Some(cell) = cell else {
+        return Ok(Content::Empty);
+    };
+    match (&cell.formula, &cell.value) {
+        (Some(Formula::Text(text)), _) => body(dialect, text)
+            .map(Content::Formula)
+            .ok_or(Error::UnsupportedPaste),
+        (Some(_), _) | (None, Value::Bool(_) | Value::Error(_) | Value::EmptyResult) => {
+            Err(Error::UnsupportedPaste)
+        }
+        (None, Value::Empty) => Ok(Content::Empty),
+        (None, Value::Number(number)) => Ok(Content::Number(*number)),
+        (None, Value::Text(_)) => Ok(Content::Text),
+    }
+}
+
+/// The cell that an operation leaves where the clipboard has `pasted` and the sheet has `cell`;
+/// `None` when it leaves the cell as it is.
+fn operated(
+    (operation, dialect): (PasteOperation, Dialect),
+    cell: Option<&Cell>,
+    pasted: Option<&Cell>,
+) -> Result<Option<Cell>, Error> {
+    let symbol = operation.symbol();
+    let formula = |text: String| {
+        Some(Cell {
+            value: Value::Empty,
+            formula: Some(Formula::Text(match dialect {
+                Dialect::Ooxml => text,
+                Dialect::OpenFormula => format!("of:={text}"),
+            })),
+            stale: true,
+        })
+    };
+    let number = |value: Option<f64>| {
+        let value = match value {
+            Some(result) if result.is_finite() => Value::Number(result),
+            Some(_) => return Err(Error::UnsupportedPaste),
+            None => Value::Error(ErrorKind::Value),
+        };
+        Ok(Some(Cell {
+            value,
+            formula: None,
+            stale: false,
+        }))
+    };
+    match (content(dialect, pasted)?, content(dialect, cell)?) {
+        (Content::Empty, Content::Empty | Content::Formula(_) | Content::Text)
+        | (Content::Text, Content::Number(_) | Content::Formula(_) | Content::Text)
+        | (Content::Number(_) | Content::Formula(_), Content::Text) => Ok(None),
+        (Content::Empty, Content::Number(held)) => number(operation.apply(held, 0.0)),
+        (Content::Text, Content::Empty) => Ok(pasted.cloned()),
+        (Content::Number(value), Content::Empty) => number(operation.apply(0.0, value)),
+        (Content::Number(value), Content::Number(held)) => number(operation.apply(held, value)),
+        (Content::Number(value), Content::Formula(held)) => {
+            Ok(formula(format!("({held}){symbol}{}", number_text(value)?)))
+        }
+        (Content::Formula(text), Content::Empty) => Ok(formula(format!("({text}){symbol}0"))),
+        (Content::Formula(text), Content::Number(held)) => {
+            Ok(formula(format!("{}{symbol}({text})", number_text(held)?)))
+        }
+        (Content::Formula(text), Content::Formula(held)) => {
+            Ok(formula(format!("({held}){symbol}({text})")))
+        }
+    }
+}
+
+/// The block that a special paste writes: what the clipboard holds where `special` takes it,
+/// combined with what the cells hold now where it has an operation, and what the cells hold now
+/// everywhere else.
 fn special_block(
     current: Block,
     block: Block,
-    (what, skip_empty): (PasteWhat, bool),
+    special: Special,
+    dialect: Dialect,
 ) -> Result<Block, Error> {
+    let Special {
+        what,
+        skip_empty,
+        operation,
+        ..
+    } = special;
     if !current.arrays.is_empty() || !block.arrays.is_empty() {
         return Err(Error::UnsupportedPaste);
     }
@@ -749,30 +899,50 @@ fn special_block(
         .cloned()
         .map(|(pos, cell)| (pos, (cell, false)))
         .collect();
-    for (pos, cell) in &held {
-        let allowed = if matches!(cell.value, Value::Text(_)) {
-            what.contains(PasteWhat::STRINGS)
-        } else {
-            what.contains(PasteWhat::NUMBERS)
-        };
-        let written = if cell.formula.is_some() && what.contains(PasteWhat::FORMULAS) {
-            Some(cell.clone())
-        } else if allowed {
-            Some(Cell {
-                formula: None,
-                stale: false,
-                ..cell.clone()
-            })
-        } else {
-            None
-        };
-        if let Some(written) = written {
-            cells.insert(*pos, (written, true));
+    if let Some(operation) = operation {
+        // Only the paste of everything that a cell can hold is measured with an operation.
+        let values = PasteWhat::STRINGS | PasteWhat::NUMBERS | PasteWhat::FORMULAS;
+        if !what.contains(values) {
+            return Err(Error::UnsupportedPaste);
         }
-    }
-    // The cells of the clipboard that are empty empty the ones they cover, as numbers do.
-    if what.contains(PasteWhat::NUMBERS) && !skip_empty {
-        cells.retain(|pos, (_, pasted)| *pasted || held.contains_key(pos));
+        let positions: std::collections::BTreeSet<CellPos> =
+            held.keys().chain(cells.keys()).copied().collect();
+        for pos in positions {
+            let result = operated(
+                (operation, dialect),
+                cells.get(&pos).map(|(cell, _)| cell),
+                held.get(&pos),
+            )?;
+            if let Some(cell) = result {
+                cells.insert(pos, (cell, true));
+            }
+        }
+    } else {
+        for (pos, cell) in &held {
+            let allowed = if matches!(cell.value, Value::Text(_)) {
+                what.contains(PasteWhat::STRINGS)
+            } else {
+                what.contains(PasteWhat::NUMBERS)
+            };
+            let written = if cell.formula.is_some() && what.contains(PasteWhat::FORMULAS) {
+                Some(cell.clone())
+            } else if allowed {
+                Some(Cell {
+                    formula: None,
+                    stale: false,
+                    ..cell.clone()
+                })
+            } else {
+                None
+            };
+            if let Some(written) = written {
+                cells.insert(*pos, (written, true));
+            }
+        }
+        // The cells of the clipboard that are empty empty the ones they cover, as numbers do.
+        if what.contains(PasteWhat::NUMBERS) && !skip_empty {
+            cells.retain(|pos, (_, pasted)| *pasted || held.contains_key(pos));
+        }
     }
     let kept = |pos: &CellPos| cells.get(pos).is_some_and(|(_, pasted)| !pasted);
     let pasted = |pos: &CellPos| cells.get(pos).is_some_and(|(_, pasted)| *pasted);
@@ -798,14 +968,299 @@ fn special_block(
     })
 }
 
+/// The formula text of a cell that moved from `from` to `to` in a transposed paste. A reference
+/// with both coordinates relative keeps its distance from the cell with rows and columns
+/// exchanged; one with a single relative coordinate keeps that distance on its own axis, and the
+/// absolute ones stay. Measured only for references to one cell and ranges with every
+/// coordinate relative, on the same sheet.
+fn transposed_text(
+    dialect: Dialect,
+    names: &[&str],
+    text: &str,
+    from: CellPos,
+    to: CellPos,
+) -> Result<String, Error> {
+    let expression = body(dialect, text)
+        .and_then(|source| parse(source, dialect, Context { names }).ok())
+        .ok_or(Error::UnsupportedPaste)?;
+    let moved = |axis: sheetrs_core::AxisRef, limit: u32, index: i64| {
+        u32::try_from(index)
+            .ok()
+            .filter(|moved| *moved < limit)
+            .map(|moved| sheetrs_core::AxisRef {
+                index: moved,
+                absolute: axis.absolute,
+            })
+            .ok_or(Error::PasteOutOfRange)
+    };
+    let distance = |index: u32, base: u32| i64::from(index) - i64::from(base);
+    let cell_at = |cell: &sheetrs_formula::ast::Cell| {
+        let (col, row) = match (cell.col.absolute, cell.row.absolute) {
+            (true, true) => (cell.col, cell.row),
+            (false, false) => (
+                moved(
+                    cell.col,
+                    MAX_COLS,
+                    i64::from(to.col) + distance(cell.row.index, from.row),
+                )?,
+                moved(
+                    cell.row,
+                    MAX_ROWS,
+                    i64::from(to.row) + distance(cell.col.index, from.col),
+                )?,
+            ),
+            (true, false) => (
+                cell.col,
+                moved(
+                    cell.row,
+                    MAX_ROWS,
+                    i64::from(to.row) + distance(cell.row.index, from.row),
+                )?,
+            ),
+            (false, true) => (
+                moved(
+                    cell.col,
+                    MAX_COLS,
+                    i64::from(to.col) + distance(cell.col.index, from.col),
+                )?,
+                cell.row,
+            ),
+        };
+        Ok::<_, Error>(sheetrs_formula::ast::Cell { col, row })
+    };
+    let rewritten = map_leaves(&expression, &mut |leaf| match leaf {
+        Kind::Reference(Cells {
+            sheets: None,
+            area: Area::Cell(cell),
+        }) => Ok(Some(Kind::Reference(Cells {
+            sheets: None,
+            area: Area::Cell(cell_at(cell)?),
+        }))),
+        // A range is measured only with every coordinate relative.
+        Kind::Reference(Cells {
+            sheets: None,
+            area: Area::Range(a, b),
+        }) if ![a, b]
+            .iter()
+            .any(|cell| cell.col.absolute || cell.row.absolute) =>
+        {
+            Ok(Some(Kind::Reference(Cells {
+                sheets: None,
+                area: Area::Range(cell_at(a)?, cell_at(b)?),
+            })))
+        }
+        Kind::Reference(_) => Err(Error::UnsupportedPaste),
+        _ => Ok(None),
+    })?;
+    Ok(text_of(dialect, &rewritten))
+}
+
+/// The block that the clipboard holds with rows and columns exchanged, its first cell at `corner`.
+fn transposed_block(
+    held: &Held,
+    corner: CellPos,
+    dialect: Dialect,
+    names: &[&str],
+) -> Result<Block, Error> {
+    if !held.block.arrays.is_empty() {
+        return Err(Error::UnsupportedPaste);
+    }
+    let to = |pos: CellPos| CellPos {
+        row: corner.row + (pos.col - held.first.col),
+        col: corner.col + (pos.row - held.first.row),
+    };
+    let mut block = Block::default();
+    for (pos, cell) in &held.block.cells {
+        let formula = match &cell.formula {
+            Some(Formula::Text(text)) => Some(Formula::Text(transposed_text(
+                dialect,
+                names,
+                text,
+                *pos,
+                to(*pos),
+            )?)),
+            other => other.clone(),
+        };
+        block.cells.push((
+            to(*pos),
+            Cell {
+                value: cell.value.clone(),
+                formula,
+                stale: cell.stale || cell.formula.is_some(),
+            },
+        ));
+    }
+    for run in &held.block.styles {
+        for row in run.first..=run.last {
+            let at = to(CellPos { row, col: run.col });
+            block.styles.push(StyleRun {
+                col: at.col,
+                first: at.row,
+                last: at.row,
+                style: run.style,
+            });
+        }
+    }
+    for (pos, plain, formatted) in &held.block.rich {
+        block
+            .rich
+            .push((to(*pos), plain.clone(), formatted.clone()));
+    }
+    block.styles.sort_by_key(|run| (run.col, run.first));
+    Ok(block)
+}
+
+/// Whether a shift of the cells of `region` in the sheet at index `dest` leaves every formula of
+/// the workbook as it is: the workbook defines no name, no formula lies in the region, and none
+/// reads a cell of it, so that nothing has to follow the cells that move.
+fn shift_leaves_formulas(
+    workbook: &Workbook,
+    dialect: Dialect,
+    names: &[&str],
+    dest: usize,
+    region: (CellPos, CellPos),
+) -> bool {
+    if !workbook.names().is_empty() {
+        return false;
+    }
+    let (first, last) = region;
+    let sheet_names: Vec<&str> = workbook.sheets().map(|view| view.name()).collect();
+    let overlaps = |area: Area| {
+        let (rows, cols) = match area {
+            Area::Cell(cell) => (
+                (cell.row.index, cell.row.index),
+                (cell.col.index, cell.col.index),
+            ),
+            Area::Range(a, b) => (
+                (a.row.index.min(b.row.index), a.row.index.max(b.row.index)),
+                (a.col.index.min(b.col.index), a.col.index.max(b.col.index)),
+            ),
+            Area::Columns(a, b) => (
+                (0, MAX_ROWS - 1),
+                (a.index.min(b.index), a.index.max(b.index)),
+            ),
+            Area::Rows(a, b) => (
+                (a.index.min(b.index), a.index.max(b.index)),
+                (0, MAX_COLS - 1),
+            ),
+        };
+        rows.0 <= last.row && first.row <= rows.1 && cols.0 <= last.col && first.col <= cols.1
+    };
+    for (index, view) in workbook.sheets().enumerate() {
+        let mut reader = Reader::new(dialect, names);
+        for (pos, cell) in view.cells_by_column() {
+            let Some(formula) = cell.formula else {
+                continue;
+            };
+            let inside = pos.row >= first.row
+                && pos.row <= last.row
+                && pos.col >= first.col
+                && pos.col <= last.col;
+            if index == dest && inside {
+                return false;
+            }
+            let Some(expression) = reader.text(&view, pos, formula).and_then(|(text, _)| {
+                parse(body(dialect, &text)?, dialect, Context { names }).ok()
+            }) else {
+                return false;
+            };
+            let mut reaches = false;
+            sheetrs_formula::visit(&expression, &mut |kind| {
+                let Kind::Reference(reference) = kind else {
+                    return;
+                };
+                let on = match &reference.sheets {
+                    None => Some(index),
+                    Some(Sheets { first, last: None }) => sheet_names
+                        .iter()
+                        .position(|name| name.to_lowercase() == first.to_lowercase()),
+                    Some(_) => Some(dest),
+                };
+                reaches |= on == Some(dest) && overlaps(reference.area);
+            });
+            if reaches {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// What the cells of the rectangle from `first` to `last` hold, `down` rows and `right` columns
+/// further, as a block that makes room for a paste. A cell that would leave the sheet is
+/// [`Error::PasteOutOfRange`]; the styles that reach the edge of the sheet are cut there.
+fn pushed_block(
+    view: &SheetView<'_>,
+    (first, last): (CellPos, CellPos),
+    (down, right): (u32, u32),
+    reader: &mut Reader<'_>,
+) -> Result<Block, Error> {
+    let block = take_block(view, first, last, reader)?;
+    let inside = |pos: CellPos| {
+        let row = pos.row.checked_add(down).filter(|row| *row < MAX_ROWS);
+        let col = pos.col.checked_add(right).filter(|col| *col < MAX_COLS);
+        row.zip(col).map(|(row, col)| CellPos { row, col })
+    };
+    let mut pushed = Block::default();
+    for (pos, cell) in block.cells {
+        pushed
+            .cells
+            .push((inside(pos).ok_or(Error::PasteOutOfRange)?, cell));
+    }
+    for (pos, plain, formatted) in block.rich {
+        pushed
+            .rich
+            .push((inside(pos).ok_or(Error::PasteOutOfRange)?, plain, formatted));
+    }
+    for run in block.styles {
+        let col = run.col.checked_add(right).filter(|col| *col < MAX_COLS);
+        let Some(col) = col else {
+            continue;
+        };
+        let first = run.first.saturating_add(down);
+        if first >= MAX_ROWS {
+            continue;
+        }
+        pushed.styles.push(StyleRun {
+            col,
+            first,
+            last: run.last.saturating_add(down).min(MAX_ROWS - 1),
+            style: run.style,
+        });
+    }
+    Ok(pushed)
+}
+
+/// The last cell of what the clipboard pastes with its first cell at `corner`, with rows and
+/// columns exchanged when `transpose` is set.
+fn pasted_end(held: &Held, corner: CellPos, transpose: bool) -> Result<CellPos, Error> {
+    let (rows, cols) = (
+        held.last.row - held.first.row,
+        held.last.col - held.first.col,
+    );
+    let (rows, cols) = if transpose {
+        (cols, rows)
+    } else {
+        (rows, cols)
+    };
+    let end_row = u64::from(corner.row) + u64::from(rows);
+    let end_col = u64::from(corner.col) + u64::from(cols);
+    if end_row >= u64::from(MAX_ROWS) || end_col >= u64::from(MAX_COLS) {
+        return Err(Error::PasteOutOfRange);
+    }
+    Ok(CellPos {
+        row: u32::try_from(end_row).map_err(|_| Error::PasteOutOfRange)?,
+        col: u32::try_from(end_col).map_err(|_| Error::PasteOutOfRange)?,
+    })
+}
+
 /// Pastes as [`paste`] does, or, with `special`, only what it takes, and not the empty cells of
 /// the clipboard when it says to skip them.
 pub(crate) fn paste_with(
     workbook: &mut Workbook,
     clipboard: &Clipboard,
-    selection: &mut Selection,
     target: &Reference,
-    special: Option<(PasteWhat, bool)>,
+    special: Option<Special>,
 ) -> Result<(), Error> {
     let Some(held) = clipboard.held() else {
         return Ok(());
@@ -814,15 +1269,8 @@ pub(crate) fn paste_with(
         return Ok(());
     };
     let dest = index_of(workbook, &sheet)?;
-    let end_row = u64::from(corner.row) + u64::from(held.last.row - held.first.row);
-    let end_col = u64::from(corner.col) + u64::from(held.last.col - held.first.col);
-    if end_row >= u64::from(MAX_ROWS) || end_col >= u64::from(MAX_COLS) {
-        return Err(Error::PasteOutOfRange);
-    }
-    let end = CellPos {
-        row: u32::try_from(end_row).map_err(|_| Error::PasteOutOfRange)?,
-        col: u32::try_from(end_col).map_err(|_| Error::PasteOutOfRange)?,
-    };
+    let transpose = special.is_some_and(|chosen| chosen.transpose);
+    let end = pasted_end(&held, corner, transpose)?;
     let rows = i64::from(corner.row) - i64::from(held.first.row);
     let columns = i64::from(corner.col) - i64::from(held.first.col);
     let view = workbook
@@ -847,6 +1295,9 @@ pub(crate) fn paste_with(
     let same_workbook = held.origin.workbook == workbook.identity();
     let intact =
         same_workbook && held.cut && held.fingerprint == Some(workbook.structure_fingerprint());
+    if (held.cut || !same_workbook) && special.is_some_and(Special::needs_own_copy) {
+        return Err(Error::UnsupportedPaste);
+    }
     let (block, following) = if !same_workbook {
         (
             carried_block(&held, workbook, (dest, &dest_name), rows, columns, false)?,
@@ -885,7 +1336,12 @@ pub(crate) fn paste_with(
         )
     } else {
         let rewrite = |text: &str| Ok(shifted_text(dialect, &name_refs, text, rows, columns));
-        (moved_block(&held.block, rows, columns, &rewrite)?, None)
+        let block = if transpose {
+            transposed_block(&held, corner, dialect, &name_refs)?
+        } else {
+            moved_block(&held.block, rows, columns, &rewrite)?
+        };
+        (block, None)
     };
 
     // What can fail from here on is a text that no longer fits the tables. A cut that makes the
@@ -893,31 +1349,75 @@ pub(crate) fn paste_with(
     // if a step fails. Any other paste only writes shared formulas out as the text they stand
     // for, which keeps the content, and then writes the block in one step that changes nothing
     // when it fails.
-    let block = match special {
-        Some(chosen) => {
-            let view = workbook
-                .sheets()
-                .nth(dest)
-                .ok_or_else(|| Error::NoSuchSheet(sheet.clone()))?;
-            let current = take_block(&view, corner, end, &mut Reader::new(dialect, &name_refs))?;
-            special_block(current, block, chosen)?
-        }
-        None => block,
+    let (block, written_end) = match special {
+        Some(chosen) => special_written(
+            workbook,
+            (dest, &sheet),
+            (corner, end),
+            (block, chosen),
+            (dialect, &name_refs),
+        )?,
+        None => (block, end),
     };
     let backup = following.is_some().then(|| workbook.clone());
-    let written = write_pasted(workbook, following, dest, (corner, end), &block);
+    let written = write_pasted(workbook, following, dest, (corner, written_end), &block);
     if let Err(error) = written {
         if let Some(backup) = backup {
             workbook.restore(backup);
         }
         return Err(error);
     }
-    if intact {
-        held.selection_follows(selection, &dest_name, (rows, columns));
-    }
     workbook.mark_formulas_stale();
     clipboard.settle(&held);
     Ok(())
+}
+
+/// The block that a special paste writes over the rectangle from `corner` to `end` of the sheet
+/// at index `dest`, called `sheet`, and the last cell of the rectangle that it replaces: the one
+/// of a shift reaches the edge of the sheet.
+fn special_written(
+    workbook: &Workbook,
+    (dest, sheet): (usize, &str),
+    (corner, end): (CellPos, CellPos),
+    (block, chosen): (Block, Special),
+    (dialect, names): (Dialect, &[&str]),
+) -> Result<(Block, CellPos), Error> {
+    let view = workbook
+        .sheets()
+        .nth(dest)
+        .ok_or_else(|| Error::NoSuchSheet(sheet.to_owned()))?;
+    let mut reader = Reader::new(dialect, names);
+    let Some(shift) = chosen.shift else {
+        let current = take_block(&view, corner, end, &mut reader)?;
+        return Ok((special_block(current, block, chosen, dialect)?, end));
+    };
+    let (reach, away) = match shift {
+        PasteShift::Down => (
+            CellPos {
+                row: MAX_ROWS - 1,
+                col: end.col,
+            },
+            (end.row - corner.row + 1, 0),
+        ),
+        PasteShift::Right => (
+            CellPos {
+                row: end.row,
+                col: MAX_COLS - 1,
+            },
+            (0, end.col - corner.col + 1),
+        ),
+    };
+    if !shift_leaves_formulas(workbook, dialect, names, dest, (corner, reach)) {
+        return Err(Error::UnsupportedPaste);
+    }
+    arrays::inside(&view, corner, reach)?;
+    let pushed = pushed_block(&view, (corner, reach), away, &mut reader)?;
+    let mut whole = special_block(Block::default(), block, chosen, dialect)?;
+    whole.cells.extend(pushed.cells);
+    whole.rich.extend(pushed.rich);
+    whole.styles.extend(pushed.styles);
+    whole.styles.sort_by_key(|run| (run.col, run.first));
+    Ok((whole, reach))
 }
 
 /// Writes the rewritten formulas and names that follow a cut, and the `block` at the corners

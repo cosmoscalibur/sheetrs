@@ -5,8 +5,13 @@
 use std::collections::HashMap;
 
 use sheetrs_calc::Clock;
-use sheetrs_core::{Cell, CellPos, Formula, FormulaRef, Value, ValueRef, Workbook};
-use sheetrs_ops::{CellsRef, Clipboard, Operation, PasteWhat, Reference, execute_with};
+use sheetrs_core::{
+    Cell, CellPos, ErrorKind, Formula, FormulaRef, MAX_ROWS, Value, ValueRef, Workbook,
+};
+use sheetrs_ops::{
+    CellsRef, Clipboard, Error, Operation, PasteOperation, PasteShift, PasteWhat, Reference,
+    execute_with,
+};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -15,17 +20,49 @@ const OBSERVATIONS: &str = include_str!(concat!(
     "/../sheetrs-testkit/data/paste_special_observations.tsv"
 ));
 
-fn put(
-    workbook: &mut Workbook,
-    cells: &[(u32, u32, Value, Option<&str>)],
-) -> Result<(), Box<dyn std::error::Error>> {
+/// A cell of the probe: where, what it holds, and its formula.
+type Entry = (&'static str, Value, Option<&'static str>);
+
+/// The first cell of a range as the probe writes it, in rows and columns from zero.
+fn at(address: &str) -> (u32, u32) {
+    let letters = address
+        .chars()
+        .take_while(char::is_ascii_alphabetic)
+        .count();
+    let col = address[..letters]
+        .bytes()
+        .fold(0, |col, letter| col * 26 + u32::from(letter - b'A') + 1);
+    let row: u32 = address[letters..].parse().unwrap_or(1);
+    (row - 1, col - 1)
+}
+
+fn num(address: &'static str, value: f64) -> Entry {
+    (address, Value::Number(value), None)
+}
+
+fn text(address: &'static str, value: &str) -> Entry {
+    (address, Value::Text(value.into()), None)
+}
+
+fn form(address: &'static str, value: Value, formula: &'static str) -> Entry {
+    (address, value, Some(formula))
+}
+
+fn n(value: f64) -> Value {
+    Value::Number(value)
+}
+
+fn zero_division() -> Value {
+    Value::Error(ErrorKind::DivZero)
+}
+
+fn workbook_of(entries: &[Entry]) -> Result<Workbook, Box<dyn std::error::Error>> {
+    let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
-    for (row, col, value, formula) in cells {
+    for (address, value, formula) in entries {
+        let (row, col) = at(address);
         sheet.set(
-            CellPos {
-                row: *row,
-                col: *col,
-            },
+            CellPos { row, col },
             &Cell {
                 value: value.clone(),
                 formula: formula.map(|text| Formula::Text(text.to_owned())),
@@ -34,40 +71,304 @@ fn put(
         )?;
     }
     sheet.finish();
-    Ok(())
-}
-
-fn number(value: f64) -> Value {
-    Value::Number(value)
-}
-
-/// The sheet of the probe: numbers, a text, an empty cell and formulas to copy, and cells with
-/// their own content to paste over.
-fn probe_workbook() -> Result<Workbook, Box<dyn std::error::Error>> {
-    let mut workbook = Workbook::new();
-    put(
-        &mut workbook,
-        &[
-            (0, 0, number(1.0), None),
-            (0, 1, number(2.0), None),
-            (0, 2, number(3.0), None),
-            (1, 0, number(10.0), None),
-            (1, 1, Value::Text("t".into()), None),
-            (2, 0, number(3.0), Some("A1+B1")),
-            (2, 1, number(11.0), Some("SUM(A1:A2)")),
-            (2, 2, number(2.0), Some("A1*2")),
-            (5, 0, number(100.0), None),
-            (5, 1, number(200.0), None),
-            (5, 2, number(300.0), None),
-            (5, 3, number(55.0), None),
-            (6, 0, number(400.0), None),
-            (6, 1, Value::Text("dest".into()), None),
-            (6, 2, number(600.0), None),
-            (7, 0, number(7.0), None),
-            (8, 0, number(8.0), None),
-        ],
-    )?;
     Ok(workbook)
+}
+
+/// The cells of the probe to copy: numbers, a text, an empty cell and formulas.
+fn probe_source() -> Vec<Entry> {
+    vec![
+        num("A1", 1.0),
+        num("B1", 2.0),
+        num("C1", 3.0),
+        num("A2", 10.0),
+        text("B2", "t"),
+        form("A3", n(3.0), "A1+B1"),
+        form("B3", n(11.0), "SUM(A1:A2)"),
+        form("C3", n(2.0), "A1*2"),
+    ]
+}
+
+/// Cells with their own content to paste over.
+fn probe_destination() -> Vec<Entry> {
+    vec![
+        num("A6", 100.0),
+        num("B6", 200.0),
+        num("C6", 300.0),
+        num("D6", 55.0),
+        num("A7", 400.0),
+        text("B7", "dest"),
+        num("C7", 600.0),
+        num("A8", 7.0),
+        num("A9", 8.0),
+    ]
+}
+
+/// More cells around the destination, to see which of them move.
+fn wide_extra() -> Vec<Entry> {
+    vec![
+        num("E6", 71.0),
+        num("F7", 72.0),
+        num("D9", 73.0),
+        num("B12", 74.0),
+        num("A10", 75.0),
+        num("H7", 76.0),
+        num("K6", 81.0),
+        num("L8", 82.0),
+    ]
+}
+
+fn probe() -> Vec<Entry> {
+    [probe_source(), probe_destination()].concat()
+}
+
+fn wide() -> Vec<Entry> {
+    [probe(), wide_extra()].concat()
+}
+
+/// A source and a destination with every kind of cell: numbers, texts, empty cells and formulas
+/// of a number, a text and an error.
+fn kinds() -> Vec<Entry> {
+    vec![
+        num("A1", 5.0),
+        text("B1", "x"),
+        form("A2", n(10.0), "A1*2"),
+        form("B2", Value::Text("xy".into()), "B1&\"y\""),
+        num("C2", 7.0),
+        form("A3", zero_division(), "1/0"),
+        num("C3", 2.0),
+        num("A6", 10.0),
+        num("B6", 20.0),
+        num("C6", 30.0),
+        text("A7", "t"),
+        text("B7", "u"),
+        form("A8", n(6.0), "A1+1"),
+        num("B8", 4.0),
+        form("C8", zero_division(), "1/0"),
+    ]
+}
+
+/// Empty cells, texts and zeros against formulas, numbers and texts.
+fn kinds_two() -> Vec<Entry> {
+    vec![
+        text("B1", "x"),
+        num("C1", 0.0),
+        form("A2", n(6.0), "2*3"),
+        text("C2", "q"),
+        text("A3", "z"),
+        num("B3", 0.0),
+        form("C6", n(5.0), "2+3"),
+        form("A7", n(5.0), "2+3"),
+        form("B7", n(5.0), "2+3"),
+        form("C7", n(5.0), "2+3"),
+        num("A8", 8.0),
+        num("B8", 9.0),
+        text("C8", "w"),
+    ]
+}
+
+/// Numbers that are written in a formula, with and without a sign and an exponent.
+fn kinds_three(huge: f64) -> Vec<Entry> {
+    vec![
+        num("A1", -2.5),
+        num("B1", 0.1),
+        num("C1", huge),
+        num("A2", 1e-7),
+        num("B2", 0.0),
+        form("C2", n(6.0), "2*3"),
+        num("A3", 0.0),
+        form("B3", n(6.0), "2*3"),
+        form("A6", n(5.0), "2+3"),
+        form("B6", n(5.0), "2+3"),
+        form("C6", n(5.0), "2+3"),
+        form("A7", n(5.0), "2+3"),
+        num("A8", -3.5),
+        num("B8", 0.1),
+        num("C8", 1e21),
+        num("C7", -3.5),
+    ]
+}
+
+/// Numbers whose sum or difference has a rounding error.
+fn near() -> Vec<Entry> {
+    vec![
+        num("A1", 0.2),
+        num("B1", 0.3),
+        num("C1", 0.300_000_000_000_000_04),
+        num("A2", 3.0),
+        num("B2", 0.1),
+        num("C2", 3.0),
+        num("A3", 1.0),
+        num("B3", 1e-17),
+        num("C3", 0.3),
+        num("A6", 0.1),
+        num("B6", 0.300_000_000_000_000_04),
+        num("C6", 0.3),
+        num("A7", 0.1),
+        num("B7", 0.3),
+        num("C7", 0.9),
+        num("A8", 1.000_000_000_000_000_2),
+        num("B8", 0.1),
+        num("C8", 0.3),
+    ]
+}
+
+/// Formulas that read inside and outside the block, with relative references and with absolute
+/// ones.
+fn reads() -> Vec<Entry> {
+    vec![
+        num("A1", 1.0),
+        num("B1", 2.0),
+        num("C1", 3.0),
+        form("A2", n(3.0), "$A$1+B1"),
+        form("B2", n(6.0), "SUM(A1:C1)"),
+        form("C2", n(5.0), "Z1*A1"),
+        form("A3", n(12.0), "Z$9+C1"),
+        form("B3", n(2.0), "B1"),
+        num("Z1", 5.0),
+        num("Z9", 9.0),
+    ]
+}
+
+/// References with one absolute coordinate, to cells inside and outside the block.
+fn mixed() -> Vec<Entry> {
+    vec![
+        num("A1", 1.0),
+        num("B1", 2.0),
+        num("C1", 3.0),
+        form("A2", n(2.0), "$B1"),
+        form("B2", n(2.0), "B$1"),
+        form("C2", n(5.0), "$Z1"),
+        form("A3", n(9.0), "Z$9+0"),
+        form("B3", n(2.0), "A$1+$A1"),
+        form("C3", n(2.0), "$A$2"),
+        num("Z1", 5.0),
+        num("Z9", 9.0),
+    ]
+}
+
+/// What a special paste does and where, over the cells of a probe.
+#[derive(Clone)]
+struct Case {
+    name: &'static str,
+    cells: Vec<Entry>,
+    copy: ((u32, u32), (u32, u32)),
+    target: (u32, u32),
+    what: PasteWhat,
+    skip_empty: bool,
+    operation: Option<PasteOperation>,
+    transpose: bool,
+    shift: Option<PasteShift>,
+    window: (u32, u32),
+    ignore: &'static [&'static str],
+}
+
+impl Case {
+    fn new(name: &'static str, cells: Vec<Entry>) -> Self {
+        Self {
+            name,
+            cells,
+            copy: ((0, 0), (2, 2)),
+            target: (5, 0),
+            what: PasteWhat::ALL,
+            skip_empty: false,
+            operation: None,
+            transpose: false,
+            shift: None,
+            window: (5, 6),
+            ignore: &[],
+        }
+    }
+
+    fn what(mut self, what: PasteWhat) -> Self {
+        self.what = what;
+        self
+    }
+
+    fn skip(mut self) -> Self {
+        self.skip_empty = true;
+        self
+    }
+
+    fn op(mut self, operation: PasteOperation) -> Self {
+        self.operation = Some(operation);
+        self
+    }
+
+    fn transposed(mut self) -> Self {
+        self.transpose = true;
+        self
+    }
+
+    fn shifted(mut self, shift: PasteShift) -> Self {
+        self.shift = Some(shift);
+        self.window = (11, 12);
+        self
+    }
+
+    fn copying(mut self, last: (u32, u32)) -> Self {
+        self.copy.1 = last;
+        self
+    }
+
+    fn at(mut self, target: &str) -> Self {
+        self.target = at(target);
+        self
+    }
+
+    fn window(mut self, rows: u32, cols: u32) -> Self {
+        self.window = (rows, cols);
+        self
+    }
+
+    fn ignoring(mut self, addresses: &'static [&'static str]) -> Self {
+        self.ignore = addresses;
+        self
+    }
+
+    fn plan(&self) -> Vec<Operation> {
+        vec![
+            Operation::Copy {
+                target: cells(self.copy.0, self.copy.1),
+            },
+            Operation::PasteSpecial {
+                target: cells(self.target, self.target),
+                what: self.what,
+                skip_empty: self.skip_empty,
+                operation: self.operation,
+                transpose: self.transpose,
+                shift: self.shift,
+            },
+        ]
+    }
+
+    /// Runs the plan and gives the workbook it leaves.
+    fn run(&self) -> Result<Workbook, Box<dyn std::error::Error>> {
+        let mut workbook = workbook_of(&self.cells)?;
+        execute_with(
+            &mut workbook,
+            &self.plan(),
+            Clock::Fixed(45_000.5),
+            &Clipboard::new(),
+        )?;
+        Ok(workbook)
+    }
+
+    /// The error of the paste, which is the second operation of the plan.
+    fn refused(&self) -> Result<Error, Box<dyn std::error::Error>> {
+        let mut workbook = workbook_of(&self.cells)?;
+        let before = workbook.fingerprint();
+        let result = execute_with(
+            &mut workbook,
+            &self.plan(),
+            Clock::Fixed(45_000.5),
+            &Clipboard::new(),
+        );
+        assert_eq!(workbook.fingerprint(), before);
+        match result {
+            Err(Error::Operation(1, cause)) => Ok(*cause),
+            other => Err(format!("{other:?}").into()),
+        }
+    }
 }
 
 fn cells(first: (u32, u32), last: (u32, u32)) -> Reference {
@@ -84,20 +385,49 @@ fn cells(first: (u32, u32), last: (u32, u32)) -> Reference {
     })
 }
 
-/// What a cell holds as the probe writes it, and its formula.
-fn observed(workbook: &Workbook, row: u32, col: u32) -> (String, String) {
+/// What a cell holds, as the probe writes it: an empty cell, a number, a text or an error.
+#[derive(Debug, PartialEq)]
+enum Held {
+    Empty,
+    Number(f64),
+    Text(String),
+    Error(String),
+}
+
+fn parse_held(observation: &str) -> Result<Held, Box<dyn std::error::Error>> {
+    if observation == "empty" {
+        return Ok(Held::Empty);
+    }
+    let (kind, rest) = observation
+        .split_once(':')
+        .ok_or_else(|| observation.to_string())?;
+    Ok(match kind {
+        "n" => Held::Number(rest.parse()?),
+        "s" => Held::Text(rest.to_owned()),
+        // The code of the error comes before its text.
+        "e" => Held::Error(
+            rest.split_once(':')
+                .map_or(rest, |(_, error)| error)
+                .to_owned(),
+        ),
+        other => return Err(other.into()),
+    })
+}
+
+/// What a cell holds, and its formula.
+fn observed(workbook: &Workbook, row: u32, col: u32) -> (Held, String) {
     let Some(view) = workbook.sheet("S1") else {
-        return (String::new(), String::new());
+        return (Held::Empty, String::new());
     };
     let Some(found) = view.get(CellPos { row, col }) else {
-        return ("empty".to_owned(), String::new());
+        return (Held::Empty, String::new());
     };
     let value = match found.value {
-        ValueRef::Empty => "empty".to_owned(),
-        ValueRef::Number(number) => format!("n:{number:?}"),
-        ValueRef::Text(text) => format!("s:{text}"),
-        ValueRef::Bool(flag) => format!("n:{}", if flag { "1.0" } else { "0.0" }),
-        ValueRef::Error(kind) => format!("e:{}", kind.as_text()),
+        ValueRef::Empty => Held::Empty,
+        ValueRef::Number(number) => Held::Number(number),
+        ValueRef::Text(text) => Held::Text(text.to_owned()),
+        ValueRef::Bool(flag) => Held::Number(f64::from(u8::from(flag))),
+        ValueRef::Error(kind) => Held::Error(kind.as_text().to_owned()),
     };
     let formula = match found.formula {
         Some(FormulaRef::Text(text)) => format!("={text}"),
@@ -106,12 +436,21 @@ fn observed(workbook: &Workbook, row: u32, col: u32) -> (String, String) {
     (value, formula)
 }
 
-fn check(case: &str, chosen: PasteWhat, skip_empty: bool) -> TestResult {
+fn address(row: u32, col: u32) -> Result<String, Box<dyn std::error::Error>> {
+    Ok(format!(
+        "{}{}",
+        char::from(b'A' + u8::try_from(col)?),
+        row + 1
+    ))
+}
+
+/// Compares the window of the workbook with what the oracle left in it.
+fn matches_observed(case: &Case, workbook: &Workbook) -> TestResult {
     let mut table: HashMap<String, (String, String)> = HashMap::new();
     for line in OBSERVATIONS.lines() {
         let fields: Vec<&str> = line.split('\t').collect();
         if let [name, address, value, formula, _] = fields.as_slice()
-            && *name == case
+            && *name == case.name
         {
             table.insert(
                 (*address).to_owned(),
@@ -119,92 +458,719 @@ fn check(case: &str, chosen: PasteWhat, skip_empty: bool) -> TestResult {
             );
         }
     }
-    assert!(!table.is_empty(), "no observations of {case}");
-    let mut workbook = probe_workbook()?;
-    execute_with(
-        &mut workbook,
-        &[
-            Operation::Copy {
-                target: cells((0, 0), (2, 2)),
-            },
-            Operation::PasteSpecial {
-                target: cells((5, 0), (5, 0)),
-                what: chosen,
-                skip_empty,
-            },
-        ],
-        Clock::Fixed(45_000.5),
-        &Clipboard::new(),
-    )?;
-    for row in 5..10 {
-        for col in 0..6 {
-            let address = format!("{}{}", char::from(b'A' + u8::try_from(col)?), row + 1);
-            let expected = table.get(&address).cloned().unwrap_or_default();
-            assert_eq!(observed(&workbook, row, col), expected, "{case} {address}");
+    assert!(!table.is_empty(), "no observations of {}", case.name);
+    for row in 5..5 + case.window.0 {
+        for col in 0..case.window.1 {
+            let place = address(row, col)?;
+            if case.ignore.contains(&place.as_str()) {
+                continue;
+            }
+            let (value, formula) = table
+                .get(&place)
+                .cloned()
+                .unwrap_or_else(|| ("empty".to_owned(), String::new()));
+            // The oracle gives a cell that holds an error as a formula with no `=`.
+            let formula = if formula.starts_with('=') {
+                formula
+            } else {
+                String::new()
+            };
+            assert_eq!(
+                observed(workbook, row, col),
+                (parse_held(&value)?, formula),
+                "{} {place}",
+                case.name
+            );
         }
     }
     Ok(())
 }
 
+fn check(case: &Case) -> TestResult {
+    matches_observed(case, &case.run()?)
+}
+
 #[test]
 fn everything_pastes_all() -> TestResult {
-    check("all", PasteWhat::ALL, false)
+    check(&Case::new("all", probe()))
 }
 
 #[test]
 fn values_drop_formulas() -> TestResult {
-    check("values", PasteWhat::STRINGS | PasteWhat::NUMBERS, false)
+    check(&Case::new("values", probe()).what(PasteWhat::STRINGS | PasteWhat::NUMBERS))
 }
 
 #[test]
 fn values_formulas_both() -> TestResult {
     check(
-        "values_formulas",
-        PasteWhat::STRINGS | PasteWhat::NUMBERS | PasteWhat::FORMULAS,
-        false,
+        &Case::new("values_formulas", probe())
+            .what(PasteWhat::STRINGS | PasteWhat::NUMBERS | PasteWhat::FORMULAS),
     )
 }
 
 #[test]
 fn formulas_only_keep_constants() -> TestResult {
-    check("formulas", PasteWhat::FORMULAS, false)
+    check(&Case::new("formulas", probe()).what(PasteWhat::FORMULAS))
 }
 
 #[test]
 fn text_only() -> TestResult {
-    check("text", PasteWhat::STRINGS, false)
+    check(&Case::new("text", probe()).what(PasteWhat::STRINGS))
 }
 
 #[test]
 fn numbers_only_empty_cells() -> TestResult {
-    check("numbers", PasteWhat::NUMBERS, false)
+    check(&Case::new("numbers", probe()).what(PasteWhat::NUMBERS))
 }
 
 #[test]
 fn dates_alone_paste_nothing() -> TestResult {
-    check("dates", PasteWhat::NOTHING, false)
+    check(&Case::new("dates", probe()).what(PasteWhat::NOTHING))
 }
 
 #[test]
 fn formats_only_keep_values() -> TestResult {
-    check("formats", PasteWhat::FORMATS, false)
+    check(&Case::new("formats", probe()).what(PasteWhat::FORMATS))
 }
 
 #[test]
 fn values_formats() -> TestResult {
     check(
-        "values_formats",
-        PasteWhat::STRINGS | PasteWhat::NUMBERS | PasteWhat::FORMATS,
-        false,
+        &Case::new("values_formats", probe())
+            .what(PasteWhat::STRINGS | PasteWhat::NUMBERS | PasteWhat::FORMATS),
     )
 }
 
 #[test]
 fn skip_empty_keeps_cells() -> TestResult {
-    check("skip_empty", PasteWhat::ALL, true)
+    check(&Case::new("skip_empty", probe()).skip())
 }
 
 #[test]
 fn skip_empty_values() -> TestResult {
-    check("skip_values", PasteWhat::STRINGS | PasteWhat::NUMBERS, true)
+    check(
+        &Case::new("skip_values", probe())
+            .what(PasteWhat::STRINGS | PasteWhat::NUMBERS)
+            .skip(),
+    )
+}
+
+/// Strings, numbers and formulas, as an operation takes them.
+fn values_formulas() -> PasteWhat {
+    PasteWhat::STRINGS | PasteWhat::NUMBERS | PasteWhat::FORMULAS
+}
+
+#[test]
+fn add_numbers_wraps_formulas() -> TestResult {
+    check(
+        &Case::new("add", probe())
+            .what(values_formulas())
+            .op(PasteOperation::Add),
+    )
+}
+
+#[test]
+fn subtract_numbers_wraps_formulas() -> TestResult {
+    check(
+        &Case::new("subtract", probe())
+            .what(values_formulas())
+            .op(PasteOperation::Subtract),
+    )
+}
+
+#[test]
+fn multiply_numbers_wraps_formulas() -> TestResult {
+    check(
+        &Case::new("multiply", probe())
+            .what(values_formulas())
+            .op(PasteOperation::Multiply),
+    )
+}
+
+#[test]
+fn divide_numbers_wraps_formulas() -> TestResult {
+    check(
+        &Case::new("divide", probe())
+            .what(values_formulas())
+            .op(PasteOperation::Divide),
+    )
+}
+
+#[test]
+fn add_everything() -> TestResult {
+    check(&Case::new("add_all", probe()).op(PasteOperation::Add))
+}
+
+#[test]
+fn add_ignores_skip_empty() -> TestResult {
+    check(
+        &Case::new("add_skip", probe())
+            .what(values_formulas())
+            .op(PasteOperation::Add)
+            .skip(),
+    )
+}
+
+#[test]
+fn add_transposed() -> TestResult {
+    check(
+        &Case::new("add_transpose", probe())
+            .what(values_formulas())
+            .op(PasteOperation::Add)
+            .transposed(),
+    )
+}
+
+#[test]
+fn kinds_add() -> TestResult {
+    check(&Case::new("kinds_add", kinds()).op(PasteOperation::Add))
+}
+
+#[test]
+fn kinds_subtract() -> TestResult {
+    check(&Case::new("kinds_subtract", kinds()).op(PasteOperation::Subtract))
+}
+
+#[test]
+fn kinds_multiply() -> TestResult {
+    check(&Case::new("kinds_multiply", kinds()).op(PasteOperation::Multiply))
+}
+
+#[test]
+fn kinds_divide() -> TestResult {
+    check(&Case::new("kinds_divide", kinds()).op(PasteOperation::Divide))
+}
+
+#[test]
+fn kinds_two_add() -> TestResult {
+    check(&Case::new("kinds2_add", kinds_two()).op(PasteOperation::Add))
+}
+
+#[test]
+fn kinds_two_subtract() -> TestResult {
+    check(&Case::new("kinds2_subtract", kinds_two()).op(PasteOperation::Subtract))
+}
+
+#[test]
+fn kinds_two_multiply() -> TestResult {
+    check(&Case::new("kinds2_multiply", kinds_two()).op(PasteOperation::Multiply))
+}
+
+#[test]
+fn kinds_two_divide() -> TestResult {
+    check(&Case::new("kinds2_divide", kinds_two()).op(PasteOperation::Divide))
+}
+
+/// `C6` is the formula that the number `1E+21` is written into, which is not modelled.
+const HUGE_READ: &[&str] = &["C6"];
+
+#[test]
+fn numbers_in_formulas_add() -> TestResult {
+    check(
+        &Case::new("kinds3_add", kinds_three(0.0))
+            .op(PasteOperation::Add)
+            .ignoring(HUGE_READ),
+    )
+}
+
+#[test]
+fn numbers_in_formulas_subtract() -> TestResult {
+    check(
+        &Case::new("kinds3_subtract", kinds_three(0.0))
+            .op(PasteOperation::Subtract)
+            .ignoring(HUGE_READ),
+    )
+}
+
+#[test]
+fn numbers_in_formulas_divide() -> TestResult {
+    check(
+        &Case::new("kinds3_divide", kinds_three(0.0))
+            .op(PasteOperation::Divide)
+            .ignoring(HUGE_READ),
+    )
+}
+
+#[test]
+fn huge_number_in_formula_refused() -> TestResult {
+    let case = Case::new("kinds3_add", kinds_three(1e21)).op(PasteOperation::Add);
+    assert!(matches!(case.refused()?, Error::UnsupportedPaste));
+    Ok(())
+}
+
+#[test]
+fn plain_float_add() -> TestResult {
+    check(&Case::new("near_add", near()).op(PasteOperation::Add))
+}
+
+#[test]
+fn plain_float_subtract() -> TestResult {
+    check(&Case::new("near_subtract", near()).op(PasteOperation::Subtract))
+}
+
+#[test]
+fn plain_float_multiply() -> TestResult {
+    check(&Case::new("near_multiply", near()).op(PasteOperation::Multiply))
+}
+
+#[test]
+fn plain_float_divide() -> TestResult {
+    check(&Case::new("near_divide", near()).op(PasteOperation::Divide))
+}
+
+#[test]
+fn operation_needs_all_kinds() -> TestResult {
+    for what in [
+        PasteWhat::NUMBERS,
+        PasteWhat::STRINGS,
+        PasteWhat::FORMULAS,
+        PasteWhat::STRINGS | PasteWhat::NUMBERS,
+        PasteWhat::NOTHING,
+    ] {
+        let case = Case::new("kinds_add", kinds())
+            .what(what)
+            .op(PasteOperation::Add);
+        assert!(matches!(case.refused()?, Error::UnsupportedPaste));
+    }
+    Ok(())
+}
+
+#[test]
+fn operation_refuses_boolean_and_error() -> TestResult {
+    let mut cells = kinds();
+    cells.push(("C1", Value::Error(ErrorKind::Na), None));
+    let case = Case::new("kinds_add", cells).op(PasteOperation::Add);
+    assert!(matches!(case.refused()?, Error::UnsupportedPaste));
+    let mut cells = kinds();
+    cells.push(("C1", Value::Bool(true), None));
+    let case = Case::new("kinds_add", cells).op(PasteOperation::Add);
+    assert!(matches!(case.refused()?, Error::UnsupportedPaste));
+    Ok(())
+}
+
+#[test]
+fn transpose_all() -> TestResult {
+    check(&Case::new("transpose", probe()).transposed())
+}
+
+#[test]
+fn transpose_values() -> TestResult {
+    check(
+        &Case::new("transpose_values", probe())
+            .what(PasteWhat::STRINGS | PasteWhat::NUMBERS)
+            .transposed(),
+    )
+}
+
+#[test]
+fn transpose_formulas_exchange_distances() -> TestResult {
+    check(&Case::new("reads_transpose", reads()).transposed())
+}
+
+#[test]
+fn transpose_values_of_reads() -> TestResult {
+    check(
+        &Case::new("reads_transpose_values", reads())
+            .what(PasteWhat::STRINGS | PasteWhat::NUMBERS)
+            .transposed(),
+    )
+}
+
+#[test]
+fn copy_keeps_reads() -> TestResult {
+    check(&Case::new("reads_copy", reads()))
+}
+
+#[test]
+fn mixed_references_keep_axis() -> TestResult {
+    check(&Case::new("mixed_transpose", mixed()).transposed())
+}
+
+#[test]
+fn mixed_references_copy() -> TestResult {
+    check(&Case::new("mixed_copy", mixed()))
+}
+
+#[test]
+fn transpose_rectangle() -> TestResult {
+    check(
+        &Case::new("wide_transpose", wide())
+            .copying((1, 2))
+            .transposed()
+            .window(11, 12),
+    )
+}
+
+#[test]
+fn transpose_rectangle_adds() -> TestResult {
+    check(
+        &Case::new("wide_add_transpose", wide())
+            .copying((1, 2))
+            .op(PasteOperation::Add)
+            .transposed()
+            .window(11, 12),
+    )
+}
+
+#[test]
+fn transpose_refuses_unmeasured_reads() -> TestResult {
+    for formula in ["S2!A1+1", "SUM($A$1:C1)", "SUM(A:A)", "SUM(1:1)"] {
+        let case = Case::new(
+            "transpose",
+            vec![num("A1", 1.0), form("B1", n(1.0), formula)],
+        )
+        .copying((0, 1))
+        .transposed();
+        assert!(
+            matches!(case.refused()?, Error::UnsupportedPaste),
+            "{formula}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn shift_down_makes_room() -> TestResult {
+    check(&Case::new("shift_down", wide()).shifted(PasteShift::Down))
+}
+
+#[test]
+fn shift_right_makes_room() -> TestResult {
+    check(&Case::new("shift_right", wide()).shifted(PasteShift::Right))
+}
+
+#[test]
+fn shift_down_values_only() -> TestResult {
+    check(
+        &Case::new("shift_down_values", wide())
+            .what(PasteWhat::STRINGS | PasteWhat::NUMBERS)
+            .shifted(PasteShift::Down),
+    )
+}
+
+#[test]
+fn shift_right_formulas_only() -> TestResult {
+    check(
+        &Case::new("shift_right_formulas", wide())
+            .what(PasteWhat::FORMULAS)
+            .shifted(PasteShift::Right),
+    )
+}
+
+#[test]
+fn shift_down_skip_empty() -> TestResult {
+    check(
+        &Case::new("shift_down_skip", wide())
+            .skip()
+            .shifted(PasteShift::Down),
+    )
+}
+
+#[test]
+fn shift_down_transposed() -> TestResult {
+    check(
+        &Case::new("shift_down_transpose", wide())
+            .transposed()
+            .shifted(PasteShift::Down),
+    )
+}
+
+#[test]
+fn shift_down_by_rows_copied() -> TestResult {
+    check(
+        &Case::new("shift_down_copy", wide())
+            .copying((1, 2))
+            .shifted(PasteShift::Down),
+    )
+}
+
+#[test]
+fn shift_right_by_columns_copied() -> TestResult {
+    check(
+        &Case::new("shift_right_copy", wide())
+            .copying((1, 2))
+            .shifted(PasteShift::Right),
+    )
+}
+
+#[test]
+fn shift_down_by_columns_transposed() -> TestResult {
+    check(
+        &Case::new("shift_down_copy_transpose", wide())
+            .copying((1, 2))
+            .transposed()
+            .shifted(PasteShift::Down),
+    )
+}
+
+#[test]
+fn shift_right_by_rows_transposed() -> TestResult {
+    check(
+        &Case::new("shift_right_copy_transpose", wide())
+            .copying((1, 2))
+            .transposed()
+            .shifted(PasteShift::Right),
+    )
+}
+
+#[test]
+fn shift_down_from_inner_column() -> TestResult {
+    check(
+        &Case::new("shift_down_mid", wide())
+            .at("C6")
+            .shifted(PasteShift::Down),
+    )
+}
+
+#[test]
+fn shift_right_from_inner_column() -> TestResult {
+    check(
+        &Case::new("shift_right_mid", wide())
+            .at("C6")
+            .shifted(PasteShift::Right),
+    )
+}
+
+#[test]
+fn shift_then_operation_over_empty_cells() -> TestResult {
+    check(
+        &Case::new("shift_down_add", wide())
+            .op(PasteOperation::Add)
+            .shifted(PasteShift::Down),
+    )
+}
+
+#[test]
+fn shift_refuses_formulas_that_read_moved_cells() -> TestResult {
+    // A formula far from the paste that reads a cell that moves, one that moves, and a name.
+    for extra in [
+        form("H1", n(8.0), "A9+1"),
+        form("H1", n(8.0), "SUM(A1:A12)"),
+        form("A12", n(1.0), "A1"),
+        form("H1", n(8.0), "SUM(9:9)"),
+    ] {
+        let mut cells = wide();
+        cells.push(extra);
+        let case = Case::new("shift_down", cells).shifted(PasteShift::Down);
+        assert!(matches!(case.refused()?, Error::UnsupportedPaste));
+    }
+    Ok(())
+}
+
+#[test]
+fn shift_refuses_defined_names() -> TestResult {
+    let mut workbook = workbook_of(&wide())?;
+    workbook.define_name(sheetrs_core::NamedExpression {
+        name: "Moved".to_owned(),
+        scope: None,
+        expression: "S1!$A$9".to_owned(),
+        hidden: false,
+    });
+    let plan = Case::new("shift_down", wide())
+        .shifted(PasteShift::Down)
+        .plan();
+    let result = execute_with(
+        &mut workbook,
+        &plan,
+        Clock::Fixed(45_000.5),
+        &Clipboard::new(),
+    );
+    assert!(
+        matches!(&result, Err(Error::Operation(1, cause)) if matches!(**cause, Error::UnsupportedPaste)),
+        "{result:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn shift_keeps_formulas_that_read_other_cells() -> TestResult {
+    let mut cells = wide();
+    cells.push(form("H1", n(8.0), "E6+1"));
+    cells.push(form("H2", n(8.0), "A1+B1"));
+    let workbook = Case::new("shift_down", cells)
+        .shifted(PasteShift::Down)
+        .run()?;
+    assert_eq!(
+        observed(&workbook, 0, 7),
+        (Held::Number(72.0), "=E6+1".to_owned())
+    );
+    Ok(())
+}
+
+#[test]
+fn shift_past_sheet_refused() -> TestResult {
+    let mut workbook = workbook_of(&probe())?;
+    let mut sheet = workbook.sheet_builder("S2");
+    sheet.set(
+        CellPos {
+            row: MAX_ROWS - 1,
+            col: 0,
+        },
+        &Cell {
+            value: Value::Number(1.0),
+            formula: None,
+            stale: false,
+        },
+    )?;
+    sheet.finish();
+    let plan = Case::new("shift_down", probe())
+        .shifted(PasteShift::Down)
+        .plan();
+    let Operation::PasteSpecial {
+        what,
+        skip_empty,
+        operation,
+        transpose,
+        shift,
+        ..
+    } = plan[1].clone()
+    else {
+        return Err("plan".into());
+    };
+    let paste = Operation::PasteSpecial {
+        target: Reference::Cells(CellsRef {
+            sheet: "S2".to_owned(),
+            first: CellPos { row: 0, col: 0 },
+            last: CellPos { row: 0, col: 0 },
+        }),
+        what,
+        skip_empty,
+        operation,
+        transpose,
+        shift,
+    };
+    let result = execute_with(
+        &mut workbook,
+        &[plan[0].clone(), paste],
+        Clock::Fixed(45_000.5),
+        &Clipboard::new(),
+    );
+    assert!(
+        matches!(&result, Err(Error::Operation(1, cause)) if matches!(**cause, Error::PasteOutOfRange)),
+        "{result:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn cut_and_other_workbooks_refuse_new_options() -> TestResult {
+    let cut_then = |transpose: bool| -> Result<Error, Box<dyn std::error::Error>> {
+        let mut workbook = workbook_of(&probe())?;
+        let result = execute_with(
+            &mut workbook,
+            &[
+                Operation::Cut {
+                    target: cells((0, 0), (2, 2)),
+                },
+                Operation::PasteSpecial {
+                    target: cells((5, 0), (5, 0)),
+                    what: PasteWhat::ALL,
+                    skip_empty: false,
+                    operation: None,
+                    transpose,
+                    shift: None,
+                },
+            ],
+            Clock::Fixed(45_000.5),
+            &Clipboard::new(),
+        );
+        match result {
+            Err(Error::Operation(1, cause)) => Ok(*cause),
+            other => Err(format!("{other:?}").into()),
+        }
+    };
+    assert!(matches!(cut_then(true)?, Error::UnsupportedPaste));
+    let clipboard = Clipboard::new();
+    let mut source = workbook_of(&probe())?;
+    execute_with(
+        &mut source,
+        &[Operation::Copy {
+            target: cells((0, 0), (2, 2)),
+        }],
+        Clock::Fixed(45_000.5),
+        &clipboard,
+    )?;
+    let mut other = workbook_of(&[num("A1", 1.0)])?;
+    let result = execute_with(
+        &mut other,
+        &[Operation::PasteSpecial {
+            target: cells((5, 0), (5, 0)),
+            what: PasteWhat::ALL,
+            skip_empty: false,
+            operation: Some(PasteOperation::Add),
+            transpose: false,
+            shift: None,
+        }],
+        Clock::Fixed(45_000.5),
+        &clipboard,
+    );
+    assert!(
+        matches!(&result, Err(Error::Operation(0, cause)) if matches!(**cause, Error::UnsupportedPaste)),
+        "{result:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn shift_reads_sheet_name_other_case() -> TestResult {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("Ñandú");
+    for (address, value, _) in probe() {
+        let (row, col) = at(address);
+        sheet.set(
+            CellPos { row, col },
+            &Cell {
+                value,
+                formula: None,
+                stale: false,
+            },
+        )?;
+    }
+    sheet.finish();
+    let mut other = workbook.sheet_builder("Otra");
+    other.set(
+        CellPos { row: 0, col: 0 },
+        &Cell {
+            value: Value::Number(0.0),
+            formula: Some(Formula::Text("'ñandú'!A9+1".to_owned())),
+            stale: false,
+        },
+    )?;
+    other.finish();
+    let on = |first: (u32, u32), last: (u32, u32)| {
+        Reference::Cells(CellsRef {
+            sheet: "Ñandú".to_owned(),
+            first: CellPos {
+                row: first.0,
+                col: first.1,
+            },
+            last: CellPos {
+                row: last.0,
+                col: last.1,
+            },
+        })
+    };
+    let result = execute_with(
+        &mut workbook,
+        &[
+            Operation::Copy {
+                target: on((0, 0), (2, 2)),
+            },
+            Operation::PasteSpecial {
+                target: on((5, 0), (5, 0)),
+                what: PasteWhat::ALL,
+                skip_empty: false,
+                operation: None,
+                transpose: false,
+                shift: Some(PasteShift::Down),
+            },
+        ],
+        Clock::Fixed(45_000.5),
+        &Clipboard::new(),
+    );
+    assert!(
+        matches!(&result, Err(Error::Operation(1, cause)) if matches!(**cause, Error::UnsupportedPaste)),
+        "{result:?}"
+    );
+    Ok(())
 }

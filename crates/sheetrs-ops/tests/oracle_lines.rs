@@ -67,6 +67,7 @@ fn sized(size: i32) -> LineAttrs {
         visibility: LineVisibility::Shown,
         size: Some(points(size)),
         custom: true,
+        style: None,
         extra: String::new(),
     }
 }

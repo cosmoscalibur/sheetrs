@@ -7,7 +7,6 @@ use sheetrs_formula::ast::{Expr, Kind, Sheets};
 use sheetrs_formula::{Context, Dialect, map_leaves, map_sheets, parse, parse_name, print};
 
 use crate::rewrite::{Change, rewrite_formulas};
-use crate::selection::Selection;
 use crate::texts::dialect;
 use crate::{Clipboard, Error, SheetNameFault, clipboard, frame};
 
@@ -287,11 +286,9 @@ fn rewrite_packaged_formulas(
 /// Gives the sheet called `sheet` the name `name`. Every reference to it, in the formulas of all
 /// sheets, in the names and in the formulas of the XML around the cells, reads the new name,
 /// whatever the case it was written in; the text of `INDIRECT` stays. No result is calculated
-/// again. What the clipboard and the selection hold follows the sheet. Nothing changes when the
-/// sheet cannot be renamed.
+/// again. What the clipboard holds follows the sheet. Nothing changes when the sheet cannot be renamed.
 pub(crate) fn rename_sheet(
     workbook: &mut Workbook,
-    selection: &mut Selection,
     held: &Clipboard,
     sheet: &str,
     name: &str,
@@ -374,7 +371,6 @@ pub(crate) fn rename_sheet(
         workbook.restore(backup);
         return Err(error);
     }
-    selection.after_sheet_rename(sheet, name);
     clipboard::after_sheet_rename(workbook, held, pending_cut, sheet, name);
     Ok(())
 }
@@ -441,11 +437,9 @@ pub(crate) fn after_deletion(expression: &Expr, order: &[String], deleted: usize
 /// Deletes the sheet called `sheet`, found without regard to case, with the names scoped to it.
 /// What the formulas, the names and the XML around the cells read of it is the error of a
 /// reference that is not there, and a run of sheets that has it at one end loses it. Every formula
-/// is calculated again. When no other sheet is shown, the first one that is left is. What the
-/// selection holds of the sheet is dropped. Nothing changes when the sheet cannot be deleted.
+/// is calculated again. When no other sheet is shown, the first one that is left is. Nothing changes when the sheet cannot be deleted.
 pub(crate) fn delete_sheet(
     workbook: &mut Workbook,
-    selection: &mut Selection,
     held: &Clipboard,
     sheet: &str,
 ) -> Result<(), Error> {
@@ -528,7 +522,6 @@ pub(crate) fn delete_sheet(
         return Err(error);
     }
     workbook.mark_formulas_stale();
-    selection.after_sheet_deletion(&order[index]);
     clipboard::after_sheet_deletion(workbook, held, pending_cut, &order, index);
     Ok(())
 }

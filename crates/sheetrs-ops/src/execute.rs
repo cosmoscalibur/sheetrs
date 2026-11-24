@@ -131,10 +131,17 @@ fn apply_with(
 ) -> Result<(), Error> {
     match operation {
         Operation::ToValues { sheet, first, last } => {
+            selection.invalidate();
             values::to_values_in(workbook, sheet, *first, *last, session)
         }
-        Operation::HideRows { sheet, runs } => rows::hide_rows_in(workbook, sheet, runs, session),
-        Operation::ShowRows { sheet, runs } => rows::show_rows_in(workbook, sheet, runs, session),
+        Operation::HideRows { sheet, runs } => {
+            selection.invalidate();
+            rows::hide_rows_in(workbook, sheet, runs, session)
+        }
+        Operation::ShowRows { sheet, runs } => {
+            selection.invalidate();
+            rows::show_rows_in(workbook, sheet, runs, session)
+        }
         Operation::HideColumns { .. }
         | Operation::ShowColumns { .. }
         | Operation::Select { .. }

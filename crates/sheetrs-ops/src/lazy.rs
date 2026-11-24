@@ -13,9 +13,7 @@ use sheetrs_core::{CellPos, MAX_COLS, MAX_ROWS, Workbook};
 use crate::axis::{AxisMap, Run, merged};
 use crate::execute::{Stats, dirties, run};
 use crate::lines::Axis;
-use crate::{
-    CellsRef, Clipboard, ColumnsRef, Error, Needle, Operation, Reference, RowsRef, Selection,
-};
+use crate::{CellsRef, Clipboard, ColumnsRef, Error, Operation, Reference, RowsRef, Selection};
 
 /// The frame the coordinates of a plan are written in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -218,10 +216,6 @@ enum Class<'a> {
     Lines(&'a str, Axis),
     /// Hides or shows lines of a sheet.
     Hide(&'a str, Axis),
-    /// Adds to the selection, with no reading of the workbook, and what sheets it names.
-    Select(Vec<&'a str>),
-    /// Adds to the selection what a text that is fixed finds, and the sheets it looks in.
-    Find(Vec<&'a str>),
     /// Empties the cells of a sheet.
     Clear(&'a str),
     /// Calculates.
@@ -230,21 +224,25 @@ enum Class<'a> {
     Other,
 }
 
-/// Whether two operations of these classes leave the same workbook in either order.
+/// Whether two names are of the same sheet: sheet names are compared without regard to case.
+fn same_sheet(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
+/// Whether two operations of these classes leave the same workbook in either order. `Select` and
+/// `Find` are of no class: a selection is valid only for the operation that follows it, so no
+/// operation crosses them.
 fn commute(a: &Class<'_>, b: &Class<'_>) -> bool {
-    use Class::{Calc, Clear, Find, Hide, Lines, Select};
+    use Class::{Calc, Clear, Hide, Lines};
     match (a, b) {
-        (Lines(x, _), Lines(y, _) | Clear(y)) | (Clear(y), Lines(x, _)) => x != y,
+        (Lines(x, _), Lines(y, _) | Clear(y)) | (Clear(y), Lines(x, _)) => !same_sheet(x, y),
         (Lines(x, left), Hide(y, right)) | (Hide(y, right), Lines(x, left)) => {
-            x != y || left != right
+            !same_sheet(x, y) || left != right
         }
-        (Hide(x, left), Hide(y, right)) => x != y || left != right,
-        (Lines(x, _), Select(sheets) | Find(sheets))
-        | (Select(sheets) | Find(sheets), Lines(x, _)) => !sheets.contains(x),
-        (Hide(_, Axis::Columns), Select(_) | Find(_) | Clear(_) | Calc)
-        | (Select(_) | Find(_) | Clear(_) | Calc, Hide(_, Axis::Columns))
-        | (Hide(_, Axis::Rows), Select(_) | Find(_))
-        | (Select(_) | Find(_), Hide(_, Axis::Rows)) => true,
+        (Hide(x, left), Hide(y, right)) => !same_sheet(x, y) || left != right,
+        (Hide(_, Axis::Columns), Clear(_) | Calc) | (Clear(_) | Calc, Hide(_, Axis::Columns)) => {
+            true
+        }
         _ => false,
     }
 }
@@ -271,8 +269,6 @@ struct Planner<'a> {
     caches: Caches,
     /// Whether the caches of the workbook are fresh, once known.
     fresh: Option<bool>,
-    /// What the formulas of each sheet depend on, found once, for the searches.
-    reads: HashMap<String, Cone>,
     /// Whether some formula depends on which rows are hidden, once known.
     hidden_readers: Option<bool>,
 }
@@ -282,7 +278,6 @@ impl<'a> Planner<'a> {
         Self {
             caches,
             fresh: None,
-            reads: HashMap::new(),
             hidden_readers: None,
             workbook,
             dependencies: None,
@@ -331,24 +326,6 @@ impl<'a> Planner<'a> {
             return Class::Hide(hiding.sheet, hiding.axis);
         }
         match op {
-            Operation::Select { references } => sheets_of(references)
-                .filter(|sheets| sheets.iter().all(|sheet| self.known(sheet)))
-                .map_or(Class::Other, Class::Select),
-            Operation::Find {
-                target,
-                search,
-                scope,
-            } if search.needle == Needle::Constant => {
-                let sheets = sheets_of(std::slice::from_ref(target))
-                    .zip(scope.as_deref().map_or_else(|| Some(Vec::new()), sheets_of));
-                sheets
-                    .map(|(mut all, more)| {
-                        all.extend(more);
-                        all
-                    })
-                    .filter(|all| all.iter().all(|sheet| self.known(sheet)))
-                    .map_or(Class::Other, Class::Find)
-            }
             Operation::Clear { target } => match target {
                 Reference::Name(_) => Class::Other,
                 other => sheets_of(std::slice::from_ref(other))
@@ -366,9 +343,7 @@ impl<'a> Planner<'a> {
         self.workbook.config().iteration.enabled
     }
 
-    /// Whether two operations leave the same workbook and selection in either order: the classes
-    /// say so, and a search, which reads the results of the formulas, also needs that no formula
-    /// of the sheets it looks in depends on what the other operation changes.
+    /// Whether two operations leave the same workbook in either order: the classes say so.
     fn commutes(&mut self, a: &Operation, b: &Operation) -> bool {
         let (left, right) = (self.class(a), self.class(b));
         if !commute(&left, &right) {
@@ -387,47 +362,7 @@ impl<'a> Planner<'a> {
         {
             return false;
         }
-        match (&left, &right) {
-            (Class::Find(sheets), Class::Lines(over, _))
-            | (Class::Lines(over, _), Class::Find(sheets)) => {
-                !self.search_depends(sheets, Some(over))
-            }
-            (Class::Find(sheets), Class::Hide(_, Axis::Rows))
-            | (Class::Hide(_, Axis::Rows), Class::Find(sheets)) => {
-                !self.search_depends(sheets, None)
-            }
-            _ => true,
-        }
-    }
-
-    /// Whether the results of the formulas of `sheets`, which a search reads, may depend on the
-    /// lines of the sheet `over` or, with `None`, on which rows are hidden: some formula reads
-    /// them, directly or through others, or has a result that depends on the place of cells.
-    /// Anything the planner cannot show is a dependence.
-    fn search_depends(&mut self, sheets: &[&str], over: Option<&str>) -> bool {
-        if !self.unchanged_shape {
-            return true;
-        }
-        let over = match over {
-            Some(name) => match self.sheet_index(name) {
-                Some(index) => Some(index),
-                None => return true,
-            },
-            None => None,
-        };
-        sheets.iter().any(|sheet| {
-            let Some(cone) = self.sheet_reads(sheet) else {
-                return true;
-            };
-            cone.opaque
-                || match over {
-                    Some(index) => cone
-                        .areas
-                        .iter()
-                        .any(|area| area.sheets.0 <= index && index <= area.sheets.1),
-                    None => cone.reads_hidden,
-                }
-        })
+        true
     }
 
     /// Whether some formula of the workbook depends on which rows are hidden, or the planner
@@ -440,35 +375,6 @@ impl<'a> Planner<'a> {
         *self.hidden_readers.get_or_insert_with(|| {
             !sheetrs_calc::formulas_that_read_rows(workbook, true, true).is_empty()
         })
-    }
-
-    /// What the formulas of the sheet depend on, in the workbook as it was read.
-    fn sheet_reads(&mut self, sheet: &str) -> Option<&Cone> {
-        if !self.reads.contains_key(sheet) {
-            let index = self.sheet_index(sheet)?;
-            let workbook = self.workbook;
-            let dependencies = self
-                .dependencies
-                .get_or_insert_with(|| Dependencies::of(workbook));
-            let found = dependencies.cone(
-                workbook,
-                index,
-                CellPos { row: 0, col: 0 },
-                CellPos {
-                    row: MAX_ROWS - 1,
-                    col: MAX_COLS - 1,
-                },
-            );
-            self.reads.insert(
-                sheet.to_owned(),
-                Cone {
-                    areas: found.areas,
-                    opaque: found.opaque,
-                    reads_hidden: found.reads_hidden,
-                },
-            );
-        }
-        self.reads.get(sheet)
     }
 
     /// Whether the operation leaves the formulas of the workbook reading what they read, or less:
@@ -792,7 +698,7 @@ impl<'a> Planner<'a> {
         for before in (target + 1..=at).rev() {
             let crossed = self.out[before - 1].op.clone();
             let passes = match self.class(&crossed) {
-                Class::Select(_) | Class::Hide(_, Axis::Columns) => true,
+                Class::Hide(_, Axis::Columns) => true,
                 Class::Hide(_, Axis::Rows) => {
                     self.pure_prefix() >= before
                         && !self
