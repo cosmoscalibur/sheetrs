@@ -13,8 +13,12 @@ Where `sheetrs-ods` places the cells of a table.
 | A row inside a row, a cell inside a cell, columns and shapes add no cells and no rows. | `rows_columns_repeats` in `sheetrs-ods` |
 | A repeated cell or row that reaches the edge of the sheet is cut there. | `repeats_matrices_sheet_edge` in `sheetrs-ods` |
 
+## Deliberate differences
+
+| Difference | Reason |
+| --- | --- |
+| The reader refuses a table of more than 134217728 cells (`MAX_TABLE_CELLS`, 2^27), repeated and array cells included, with `Error::TooManyCells`, where `LibreOffice` loads 256 million cells. | A repeat count makes a small file stand for far more cells than it has bytes. Measured in the 4 GiB container (`table_limit_observations.tsv`): 134 million repeated cells take 2258 MiB at the peak of the reader (about 17 bytes a cell) and 128 million take 2094 MiB; `LibreOffice` loads 256 million with 3107 MiB and is killed by the memory limit at 512 million. The cap is a choice under the memory of the container and an explicit error; on WebAssembly it is 2^25 (see [storage limits](../../model/storage.md)). `table_repeat_past_cap_refused` in `sheetrs-ods` covers the error. |
+
 ## Open defects
 
-- The reader refuses a table that holds more than 67108864 cells, repeated and array cells
-  included, because repeat counts make a small file stand for far more cells than it has bytes;
-  LibreOffice loads them, as far as memory allows.
+None known.

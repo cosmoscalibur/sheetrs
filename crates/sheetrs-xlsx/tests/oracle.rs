@@ -1444,8 +1444,8 @@ const IMPLIED: [&str; 9] = [
     "=#SPILL!",
 ];
 
-/// `LibreOffice` compiles the text of an error cell as a formula; the reader implies that
-/// formula only for the names above, so other error constants may lack it.
+/// `LibreOffice` compiles the text of an error cell as a formula, and the reader gives the cell
+/// that formula: the one of the names above is the name, and the text of any other is the text.
 fn leniency(expected: &CellValue, actual: Option<&Cell>, implied_values: bool) -> Leniency {
     let known = compare::formula_of(expected).is_some_and(|text| IMPLIED.contains(&text.as_str()));
     if known {
@@ -1463,14 +1463,7 @@ fn leniency(expected: &CellValue, actual: Option<&Cell>, implied_values: bool) -
             Leniency::Strict
         };
     }
-    if matches!(
-        actual.map(|cell| (&cell.value, cell.formula.is_none())),
-        Some((Value::Error(_), true))
-    ) {
-        Leniency::FormulaOptional
-    } else {
-        Leniency::Strict
-    }
+    Leniency::Strict
 }
 
 /// Typed cell values of hand-written parts read as the oracle gives them.
@@ -1682,6 +1675,268 @@ const FORMULA_CACHES: &[(&str, &str, Option<f64>, Option<bool>)] = &[
         Some(2.0),
         Some(true),
     ),
+    // A function that the office calculates again whenever it loads the cell, whatever the cache.
+    (
+        "call_now",
+        "<c><f>NOW()*0+3</f><v>7</v></c>",
+        Some(3.0),
+        Some(true),
+    ),
+    (
+        "call_today",
+        "<c><f>TODAY()*0+3</f><v>7</v></c>",
+        Some(3.0),
+        Some(true),
+    ),
+    (
+        "call_rand",
+        "<c><f>RAND()*0+3</f><v>7</v></c>",
+        Some(3.0),
+        Some(true),
+    ),
+    (
+        "call_randbetween",
+        "<c><f>RANDBETWEEN(1,1)*0+3</f><v>7</v></c>",
+        Some(3.0),
+        Some(true),
+    ),
+    (
+        "call_offset",
+        "<c><f>OFFSET(B2,0,0)*0+3</f><v>7</v></c>",
+        Some(3.0),
+        Some(true),
+    ),
+    (
+        "call_indirect",
+        r#"<c><f>INDIRECT("B2")*0+3</f><v>7</v></c>"#,
+        Some(3.0),
+        Some(true),
+    ),
+    (
+        "call_info",
+        r#"<c><f>INFO("numfile")*0+3</f><v>7</v></c>"#,
+        Some(3.0),
+        Some(true),
+    ),
+    (
+        "call_cell",
+        r#"<c><f>CELL("row",B2)*0+3</f><v>7</v></c>"#,
+        Some(3.0),
+        Some(true),
+    ),
+    (
+        "call_hyperlink",
+        r#"<c><f>HYPERLINK("x",1)*0+3</f><v>7</v></c>"#,
+        Some(3.0),
+        Some(true),
+    ),
+    (
+        "call_randarray",
+        "<c><f>_xlfn.RANDARRAY(1)*0+3</f><v>7</v></c>",
+        Some(3.0),
+        Some(true),
+    ),
+    (
+        "call_formulatext",
+        "<c><f>_xlfn.FORMULATEXT(B2)</f><v>7</v></c>",
+        None,
+        Some(true),
+    ),
+    // A text that does not compile is an error in the office, whatever the cache.
+    ("text_blank", "<c><f>  </f><v>7</v></c>", None, Some(true)),
+    (
+        "text_dangling_operator",
+        "<c><f>1+</f><v>7</v></c>",
+        None,
+        Some(true),
+    ),
+    (
+        "text_unclosed_call",
+        "<c><f>SUM(1,2</f><v>7</v></c>",
+        Some(7.0),
+        Some(false),
+    ),
+    (
+        "text_double_operator",
+        "<c><f>1**2</f><v>7</v></c>",
+        None,
+        Some(true),
+    ),
+    (
+        "text_unknown_function",
+        "<c><f>NOSUCH(1)</f><v>7</v></c>",
+        Some(7.0),
+        Some(false),
+    ),
+    (
+        "form_leading_operator",
+        r"<c><f>*2</f><v>7</v></c>",
+        None,
+        Some(true),
+    ),
+    (
+        "form_two_operands",
+        r"<c><f>1 2</f><v>7</v></c>",
+        None,
+        Some(true),
+    ),
+    (
+        "form_closing_paren",
+        r"<c><f>1+1)</f><v>7</v></c>",
+        None,
+        Some(true),
+    ),
+    (
+        "form_open_group",
+        r"<c><f>(1+1</f><v>7</v></c>",
+        Some(7.0),
+        Some(false),
+    ),
+    (
+        "form_empty_group",
+        r"<c><f>()</f><v>7</v></c>",
+        None,
+        Some(true),
+    ),
+    (
+        "form_open_empty_call",
+        r"<c><f>SUM(</f><v>7</v></c>",
+        Some(7.0),
+        Some(false),
+    ),
+    (
+        "form_trailing_comma",
+        r"<c><f>SUM(1,</f><v>7</v></c>",
+        None,
+        Some(true),
+    ),
+    (
+        "form_semicolon_call",
+        r"<c><f>SUM(1;2)</f><v>7</v></c>",
+        None,
+        Some(true),
+    ),
+    (
+        "form_union",
+        r"<c><f>SUM((1,2))</f><v>7</v></c>",
+        Some(7.0),
+        Some(false),
+    ),
+    (
+        "form_open_text",
+        r#"<c><f>"a</f><v>7</v></c>"#,
+        Some(7.0),
+        Some(false),
+    ),
+    (
+        "form_range_end",
+        r"<c><f>A1:</f><v>7</v></c>",
+        None,
+        Some(true),
+    ),
+    (
+        "form_array_ok",
+        r"<c><f>SUM({1,2;3,4})</f><v>7</v></c>",
+        Some(7.0),
+        Some(false),
+    ),
+    (
+        "form_array_ragged",
+        r"<c><f>SUM({1,2;3})</f><v>7</v></c>",
+        None,
+        Some(true),
+    ),
+    (
+        "form_percent",
+        r"<c><f>1%</f><v>7</v></c>",
+        Some(7.0),
+        Some(false),
+    ),
+    (
+        "form_unary",
+        r"<c><f>-1</f><v>7</v></c>",
+        Some(7.0),
+        Some(false),
+    ),
+    (
+        "form_lone_equals",
+        r"<c><f>=1</f><v>7</v></c>",
+        Some(7.0),
+        Some(false),
+    ),
+    (
+        "form_sheet_ref",
+        r"<c><f>S1!A1+0</f><v>7</v></c>",
+        Some(7.0),
+        Some(false),
+    ),
+    (
+        "form_bad_sheet",
+        r"<c><f>Nope!A1</f><v>7</v></c>",
+        Some(7.0),
+        Some(false),
+    ),
+    (
+        "form_name",
+        r"<c><f>undefined_name+1</f><v>7</v></c>",
+        Some(7.0),
+        Some(false),
+    ),
+    (
+        "form_concat",
+        r"<c><f>1&amp;2</f><v>7</v></c>",
+        Some(7.0),
+        Some(false),
+    ),
+    (
+        "form_dotted",
+        r"<c><f>1.2.3</f><v>7</v></c>",
+        None,
+        Some(true),
+    ),
+    (
+        "form_error_literal",
+        r"<c><f>#N/A</f><v>7</v></c>",
+        Some(7.0),
+        Some(false),
+    ),
+    (
+        "form_bad_error",
+        r"<c><f>#NOPE!</f><v>7</v></c>",
+        Some(7.0),
+        Some(false),
+    ),
+    (
+        "form_newline",
+        "<c><f>ROUND(\n  1+\n 1,\n 0)</f><v>7</v></c>",
+        Some(7.0),
+        Some(false),
+    ),
+    (
+        "form_tab",
+        "<c><f>1+\t1</f><v>7</v></c>",
+        Some(7.0),
+        Some(false),
+    ),
+    (
+        "form_carriage_return",
+        "<c><f>1+&#13;1</f><v>7</v></c>",
+        Some(7.0),
+        Some(false),
+    ),
+    (
+        "form_text_with_newline",
+        "<c><f>LEN(\"a\nb\")</f><v>7</v></c>",
+        Some(7.0),
+        Some(false),
+    ),
+    // A call that is not one of those keeps its cache: the name only looks like a volatile one.
+    (
+        "call_name_in_text",
+        r#"<c><f>LEN("NOW()")*0+3</f><v>7</v></c>"#,
+        Some(7.0),
+        Some(false),
+    ),
 ];
 
 #[test]
@@ -1709,6 +1964,7 @@ fn plain_number_cache_trusted() -> Result<(), Box<dyn StdError>> {
         });
     }
     let observed = oracle::run(&cases)?.into_observed()?;
+    let mut differences = Vec::new();
     for (index, ((name, _, number, stale), case)) in
         FORMULA_CACHES.iter().zip(&observed).enumerate()
     {
@@ -1716,19 +1972,25 @@ fn plain_number_cache_trusted() -> Result<(), Box<dyn StdError>> {
             CellValue::Number { v, .. } => Some(*v),
             _ => None,
         };
-        assert_eq!(shown, *number, "{name}: what the oracle shows");
+        if shown != *number {
+            differences.push(format!(
+                "{name}: the oracle shows {shown:?}, expected {number:?}"
+            ));
+        }
 
         let workbook =
             sheetrs_xlsx::read(File::open(format!("{CRAFTED_DIR}/cache_{index}.xlsx"))?)?;
         let cell = workbook
             .sheet("S1")
             .and_then(|sheet| sheet.get(CellPos { row: 0, col: 0 }));
-        assert_eq!(
-            cell.map(|cell| cell.stale),
-            *stale,
-            "{name}: what the reader flags"
-        );
+        let flagged = cell.map(|cell| cell.stale);
+        if flagged != *stale {
+            differences.push(format!(
+                "{name}: the reader flags {flagged:?}, expected {stale:?}"
+            ));
+        }
     }
+    assert!(differences.is_empty(), "\n{}", differences.join("\n"));
     Ok(())
 }
 
@@ -2065,6 +2327,15 @@ fn external_package(
     references: &[&str],
     links: &[Link],
 ) -> Result<std::io::Cursor<Vec<u8>>, Box<dyn StdError>> {
+    external_package_with(references, links, r#"<c r="A1"><v>42</v></c>"#)
+}
+
+/// As [`external_package`], with `first_cell` as the cell `A1`.
+fn external_package_with(
+    references: &[&str],
+    links: &[Link],
+    first_cell: &str,
+) -> Result<std::io::Cursor<Vec<u8>>, Box<dyn StdError>> {
     let mut references_xml = String::new();
     for id in references {
         write!(references_xml, r#"<externalReference r:id="{id}"/>"#)?;
@@ -2081,7 +2352,9 @@ fn external_package(
     let mut files = vec![
         (
             "xl/worksheets/sheet1.xml".to_owned(),
-            worksheet_xml(r#"<row r="1"><c r="A1"><v>42</v></c><c r="B1"><v>43</v></c></row>"#),
+            worksheet_xml(&format!(
+                r#"<row r="1">{first_cell}<c r="B1"><v>43</v></c></row>"#
+            )),
         ),
         (
             "_rels/.rels".to_owned(),
@@ -2157,6 +2430,20 @@ fn external_link_cases() -> Vec<(String, Vec<&'static str>, Vec<Link>)> {
         ("trailing_space", "file:///tmp/other.xlsx "),
         ("empty", ""),
         ("absolute_path", "/tmp/other.xlsx"),
+        ("relative_folder", "sub/other.xlsx"),
+        ("relative_space", "my book.xlsx"),
+        ("windows_path_space", "C:\\my dir\\a.xlsx"),
+        ("windows_slashes", "C:/x/a.xlsx"),
+        ("windows_lower_drive", "c:\\x\\a.xlsx"),
+        ("unc_path", "\\\\server\\share\\a.xlsx"),
+        ("non_ascii", "file:///tmp/ä b.xlsx"),
+        ("brackets", "file:///tmp/a[1].xlsx"),
+        ("question_mark", "file:///tmp/a.xlsx?x=1"),
+        ("upper_scheme", "FILE:///tmp/a.xlsx"),
+        ("one_slash", "file:/tmp/a.xlsx"),
+        ("dot_segments", "file:///tmp/x/../a.xlsx"),
+        ("http_space", "http://x/a b.xlsx"),
+        ("escaped_letter", "file:///tmp/a%41.xlsx"),
     ] {
         cases.push((
             format!("target[{name}]"),
@@ -2290,6 +2577,90 @@ fn external_links() -> Result<(), Box<dyn StdError>> {
         &packages,
         |path| Ok(sheetrs_xlsx::read(File::open(path)?)?),
         |_: &CellValue, _: Option<&Cell>| Leniency::Strict,
+    )
+}
+
+/// A formula that refers to a document by its number makes the office name the document by the
+/// number when no link of the package names it.
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn external_documents_named_by_number() -> Result<(), Box<dyn StdError>> {
+    let formula = |text: &str| format!(r#"<c r="A1"><f>{text}</f><v>1</v></c>"#);
+    let unterminated = || Link {
+        xml: link_xml(r#"<externalBook r:id="rId1"</externalLink>"#),
+        relationship: Some(("externalLinkPath", "file:///tmp/a.xlsx".to_owned(), true)),
+        relationships_text: None,
+    };
+    let cases: Vec<(&str, Vec<&str>, Vec<Link>, String)> = vec![
+        (
+            "listed_book",
+            vec!["rId2"],
+            vec![link_to("file:///tmp/a.xlsx")],
+            formula("[1]Sheet1!A1"),
+        ),
+        ("unlisted_book", vec![], vec![], formula("[1]Sheet1!A1")),
+        (
+            "unlisted_second_book",
+            vec!["rId2"],
+            vec![link_to("file:///tmp/a.xlsx")],
+            formula("[2]Sheet1!A1+[1]Sheet1!A1"),
+        ),
+        (
+            "two_unlisted",
+            vec![],
+            vec![],
+            formula("[2]Sheet1!A1+[1]Sheet1!B1"),
+        ),
+        (
+            "book_zero",
+            vec!["rId2"],
+            vec![link_to("file:///tmp/a.xlsx")],
+            formula("[0]Sheet1!A1"),
+        ),
+        (
+            "quoted_sheet_name",
+            vec![],
+            vec![],
+            formula("'[3]My Sheet'!A1"),
+        ),
+        (
+            "inside_a_text",
+            vec![],
+            vec![],
+            formula(r#"CONCATENATE("[1]Sheet1!A1")"#),
+        ),
+        (
+            "link_that_names_no_document",
+            vec!["rId2"],
+            vec![unterminated()],
+            formula("[1]Sheet1!A1"),
+        ),
+        (
+            "unterminated_link_not_used",
+            vec!["rId2"],
+            vec![unterminated()],
+            r#"<c r="A1"><v>42</v></c>"#.to_owned(),
+        ),
+    ];
+    let packages = cases
+        .iter()
+        .map(|(name, references, links, cell)| {
+            Ok(Package {
+                name: (*name).to_owned(),
+                bytes: external_package_with(references, links, cell)?.into_inner(),
+                sheet: "S1".to_owned(),
+                range: "A1:B1".to_owned(),
+            })
+        })
+        .collect::<Result<Vec<_>, Box<dyn StdError>>>()?;
+    crafted::assert_reads_as_the_oracle(
+        CRAFTED_DIR,
+        "external_numbers",
+        "xlsx",
+        None,
+        &packages,
+        |path| Ok(sheetrs_xlsx::read(File::open(path)?)?),
+        |expected, actual| leniency(expected, actual, true),
     )
 }
 
@@ -2899,5 +3270,272 @@ fn very_hidden_sheets_saved_hidden() -> Result<(), Box<dyn StdError>> {
     sheetrs_xlsx::write(&workbook, &mut written)?;
     assert_eq!(sheet_states(written.into_inner())?, theirs);
     assert_eq!(theirs, ["visible", "hidden", "hidden"]);
+    Ok(())
+}
+
+/// Worksheet parts whose elements are in another namespace, nested or closed in another order,
+/// as (name, the whole part).
+fn part_variants() -> Vec<(&'static str, String)> {
+    [
+        namespace_variants(),
+        nesting_variants(),
+        malformed_variants(),
+    ]
+    .concat()
+}
+
+/// Parts whose elements are in another namespace than the one of spreadsheets, or in none.
+fn namespace_variants() -> Vec<(&'static str, String)> {
+    let main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+    let sheet = |inner: &str| format!(r#"<worksheet xmlns="{main}">{inner}</worksheet>"#);
+    let cell = |address: &str, value: &str| format!(r#"<c r="{address}"><v>{value}</v></c>"#);
+    vec![
+        (
+            "child_of_foreign_element",
+            sheet(
+                r#"<sheetData><row r="1"><c r="A1"><x:ext xmlns:x="urn:other"><v>9</v></x:ext></c><c r="B1"><x:ext xmlns:x="urn:other"><v>9</v></x:ext><v>1</v></c></row></sheetData>"#,
+            ),
+        ),
+        (
+            "inline_text_foreign",
+            sheet(
+                r#"<sheetData><row r="1"><c r="A1" t="inlineStr"><is><x:t xmlns:x="urn:other">a</x:t><t>b</t></is></c><c r="B1" t="inlineStr"><is><x:r xmlns:x="urn:other"><t>c</t></x:r></is></c></row></sheetData>"#,
+            ),
+        ),
+        (
+            "repeated_attribute_in_formula",
+            sheet(
+                r#"<sheetData><row r="1"><c r="A1"><f t="normal" t="shared">1+1</f><v>2</v></c><c r="B1"><v>3</v></c></row></sheetData>"#,
+            ),
+        ),
+        (
+            "repeated_attribute_dimension",
+            sheet(
+                r#"<dimension ref="A1" ref="B2"/><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData>"#,
+            ),
+        ),
+        (
+            "prefixed_elements",
+            format!(
+                r#"<x:worksheet xmlns:x="{main}"><x:sheetData><x:row r="1"><x:c r="A1"><x:v>5</x:v></x:c></x:row></x:sheetData></x:worksheet>"#
+            ),
+        ),
+        (
+            "prefixed_value_only",
+            sheet(
+                r#"<sheetData xmlns:x="x"><row r="1"><c r="A1"><x:v>5</x:v></c><c r="B1"><v>6</v></c></row></sheetData>"#,
+            ),
+        ),
+        (
+            "foreign_namespace_row",
+            sheet(&format!(
+                r#"<sheetData><row xmlns="urn:other" r="1">{}</row><row r="2">{}</row></sheetData>"#,
+                cell("A1", "1"),
+                cell("A2", "2")
+            )),
+        ),
+        (
+            "no_namespace",
+            format!(
+                r#"<worksheet><sheetData><row r="1">{}</row></sheetData></worksheet>"#,
+                cell("A1", "1")
+            ),
+        ),
+        (
+            "prefix_rebound_inside",
+            sheet(&format!(
+                r#"<sheetData><row r="1" xmlns="urn:other">{}</row><row r="2">{}</row></sheetData>"#,
+                cell("A1", "1"),
+                cell("A2", "2")
+            )),
+        ),
+        (
+            "foreign_root",
+            format!(
+                r#"<worksheet xmlns="urn:other"><sheetData><row r="1">{}</row></sheetData></worksheet>"#,
+                cell("A1", "1")
+            ),
+        ),
+    ]
+}
+
+/// Parts with cells and rows where the format does not put them.
+fn nesting_variants() -> Vec<(&'static str, String)> {
+    let main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+    let sheet = |inner: &str| format!(r#"<worksheet xmlns="{main}">{inner}</worksheet>"#);
+    let cell = |address: &str, value: &str| format!(r#"<c r="{address}"><v>{value}</v></c>"#);
+    vec![
+        (
+            "cell_outside_row",
+            sheet(&format!("<sheetData>{}</sheetData>", cell("A1", "1"))),
+        ),
+        (
+            "row_outside_sheet_data",
+            sheet(&format!(r#"<row r="1">{}</row>"#, cell("A1", "1"))),
+        ),
+        (
+            "nested_rows",
+            sheet(&format!(
+                r#"<sheetData><row r="1"><row r="2">{}</row>{}</row></sheetData>"#,
+                cell("A2", "2"),
+                cell("B1", "1")
+            )),
+        ),
+        (
+            "nested_cells",
+            sheet(
+                r#"<sheetData><row r="1"><c r="A1"><c r="B1"><v>2</v></c><v>1</v></c></row></sheetData>"#,
+            ),
+        ),
+        (
+            "two_sheet_data",
+            sheet(&format!(
+                "<sheetData><row>{}</row></sheetData><sheetData><row>{}</row></sheetData>",
+                cell("A1", "1"),
+                cell("B1", "2")
+            )),
+        ),
+        (
+            "last_value_kept",
+            sheet(
+                r#"<sheetData><row r="1"><c r="A1"><v>1</v><v>2</v><v></v></c></row></sheetData>"#,
+            ),
+        ),
+        (
+            "mismatched_end_tags",
+            sheet(
+                r#"<sheetData><row r="1"><c r="A1"><v>1</v></row></c><row r="2"><c r="A2"><v>2</v></c></row></sheetData>"#,
+            ),
+        ),
+        (
+            "repeated_attributes",
+            sheet(r#"<sheetData><row r="1" r="2"><c r="A1" r="B1"><v>1</v></c></row></sheetData>"#),
+        ),
+    ]
+}
+
+/// Parts that are not well-formed XML, or that overwrite the cells of an array.
+fn malformed_variants() -> Vec<(&'static str, String)> {
+    let main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+    let sheet = |inner: &str| format!(r#"<worksheet xmlns="{main}">{inner}</worksheet>"#);
+    vec![
+        (
+            "control_char_in_text",
+            sheet(
+                "<sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t>a\u{b}b</t></is></c><c r=\"B1\" t=\"str\"><v>a\u{b}b</v></c><c r=\"C1\"><v>1\u{b}</v></c></row></sheetData>",
+            ),
+        ),
+        (
+            "control_char_reference",
+            sheet(
+                r#"<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>a&#11;b</t></is></c><c r="B1" t="str"><v>a&#1;b</v></c></row></sheetData>"#,
+            ),
+        ),
+        (
+            "undefined_entity",
+            sheet(
+                r#"<sheetData><row r="1"><c r="A1" t="str"><v>a&foo;b</v></c><c r="B1"><v>2</v></c></row></sheetData>"#,
+            ),
+        ),
+        (
+            "repeated_attribute_on_row",
+            sheet(r#"<sheetData><row r="1" r="2"><c r="A1"><v>1</v></c></row></sheetData>"#),
+        ),
+        (
+            "repeated_attribute_on_cell",
+            sheet(
+                r#"<sheetData><row r="1"><c r="A1" r="B1"><v>1</v></c><c r="C1"><v>2</v></c></row></sheetData>"#,
+            ),
+        ),
+        (
+            "repeated_cell_type",
+            sheet(
+                r#"<sheetData><row r="1"><c r="A1" t="str" t="n"><v>1</v></c></row></sheetData>"#,
+            ),
+        ),
+        (
+            "repeated_attribute_after_sheet_data",
+            sheet(
+                r#"<sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData><sheetPr a="1" a="2"/>"#,
+            ),
+        ),
+        (
+            "end_tag_closes_other_in_cell",
+            sheet(
+                r#"<sheetData><row r="1"><c r="A1"><v>1</c><c r="B1"><v>2</v></c></row></sheetData>"#,
+            ),
+        ),
+        (
+            "end_tag_closes_other_in_row",
+            sheet(
+                r#"<sheetData><row r="1"><c r="A1"><v>1</v></c></x><c r="B1"><v>2</v></c></row></sheetData>"#,
+            ),
+        ),
+        (
+            "end_tag_closes_other_after_sheet_data",
+            sheet(r#"<sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData><sheetPr></x>"#),
+        ),
+        (
+            "unfinished_tag_after_sheet_data",
+            format!(
+                r#"<worksheet xmlns="{main}"><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData><sheetPr a="1"</worksheet>"#
+            ),
+        ),
+        (
+            "boolean_over_array",
+            sheet(
+                r#"<sheetData><row r="1"><c r="A1"><f t="array" ref="A1:A2">1+1</f><v>2</v></c></row><row r="2"><c r="A2" t="b"><v>1</v></c></row></sheetData>"#,
+            ),
+        ),
+        (
+            "error_over_array",
+            sheet(
+                r#"<sheetData><row r="1"><c r="A1"><f t="array" ref="A1:A2">1+1</f><v>2</v></c></row><row r="2"><c r="A2" t="e"><v>#N/A</v></c></row></sheetData>"#,
+            ),
+        ),
+        (
+            "number_over_array",
+            sheet(
+                r#"<sheetData><row r="1"><c r="A1"><f t="array" ref="A1:A2">1+1</f><v>2</v></c></row><row r="2"><c r="A2"><v>7</v></c></row></sheetData>"#,
+            ),
+        ),
+    ]
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn worksheet_part_variants() -> Result<(), Box<dyn StdError>> {
+    let mut failures = Vec::new();
+    for (name, part) in part_variants() {
+        let package = common::package(&[
+            ("[Content_Types].xml", "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/><Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/></Types>".to_owned()),
+            ("_rels/.rels", rels_xml(&format!(r#"<Relationship Id="rId1" Type="{REL_NS}/officeDocument" Target="xl/workbook.xml"/>"#))),
+            ("xl/workbook.xml", workbook_xml(r#"<sheet name="S1" sheetId="1" r:id="rId1"/>"#, "")),
+            ("xl/_rels/workbook.xml.rels", rels_xml(&format!(r#"<Relationship Id="rId1" Type="{REL_NS}/worksheet" Target="worksheets/sheet1.xml"/>"#))),
+            ("xl/worksheets/sheet1.xml", part),
+        ])?;
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            crafted::assert_reads_as_the_oracle(
+                CRAFTED_DIR,
+                &format!("variant_{name}"),
+                "xlsx",
+                None,
+                &[Package {
+                    name: name.to_owned(),
+                    bytes: package.into_inner(),
+                    sheet: "S1".to_owned(),
+                    range: "A1:C3".to_owned(),
+                }],
+                |path| Ok(sheetrs_xlsx::read(File::open(path)?)?),
+                |expected, actual| leniency(expected, actual, false),
+            )
+        }));
+        match outcome {
+            Err(_) => failures.push(name.to_owned()),
+            Ok(Err(error)) => failures.push(format!("{name}: {error}")),
+            Ok(Ok(())) => {}
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
     Ok(())
 }

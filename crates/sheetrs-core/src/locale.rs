@@ -38,6 +38,8 @@ pub(crate) struct LocaleData {
     pub currency_symbol_first: bool,
     pub currency_parentheses: bool,
     pub date_order: DateOrder,
+    /// The patterns that a date is accepted in, with `D`, `M` and `Y` for its parts.
+    pub date_patterns: &'static [&'static str],
 }
 
 /// A tag that names no locale of the tables.
@@ -276,6 +278,13 @@ impl Locale {
         found(&self.time.months)
             .or_else(|| found(&self.time.months_short))
             .map(|at| at + 1)
+    }
+
+    /// The patterns that a date is accepted in, with `D`, `M` and `Y` for its parts and any other
+    /// character as it is (`D.M.Y`, `M/D/Y`, `Y年M月D日`).
+    #[must_use]
+    pub fn date_patterns(&self) -> &'static [&'static str] {
+        self.time.date_patterns
     }
 
     /// The order of the parts of a date written with numbers.

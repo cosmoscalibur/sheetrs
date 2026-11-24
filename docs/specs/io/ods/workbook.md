@@ -7,8 +7,8 @@
 | Serial numbers count days from the `table:date-value` of `table:null-date`, any valid date; text that is not a date leaves the zero at 1899-12-30. | `dates_follow_null_date` in `sheetrs-ods` |
 | A table is hidden when the first table style of its name has `table:display` exactly `false` in its table properties; any other value, a missing style and a style of another family leave it visible. No table is shown for being the one the document opens on. | `hidden_tables` in `sheetrs-ods` |
 | A document that is cut short, has end tags that do not match, has content after the root element or an undefined entity cannot be loaded; whitespace after the root is fine. | `malformed_documents` in `sheetrs-ods` |
+| `LibreOffice` names a table that it cannot use as it names a sheet of XLSX with one difference (`sheet_names_observations.tsv`, `ods_` cases): a name with one of `[ ] * ? : / \`, an apostrophe at either end or no characters becomes `Sheet` and the number of the tables there are plus one, up to the first that is free (`a/b` is `Sheet1`; `a/b`, `a/b` is `Sheet1`, `Sheet2`), and a name that is taken, in any case, gets `_2`, `_3`... after it. The reader names the tables so. | `names_follow_observations` in `sheetrs-io` |
 
 ## Open defects
 
-- Table names are kept as stored, without the renaming that `LibreOffice` applies to names it
-  cannot use.
+- Not measured: a table name of more than 31 characters stays in both formats; names of tables that `LibreOffice` renames when a formula refers to them are not rewritten (the defined names and formulas keep the name of the file).

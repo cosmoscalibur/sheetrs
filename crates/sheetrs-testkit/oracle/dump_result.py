@@ -24,6 +24,8 @@ oracle = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(oracle)
 
 CHUNK_ROWS = 2000
+# `com.sun.star.sheet.CellFlags.FORMULA`, the cells that hold a formula.
+FORMULA_CELLS = 16
 # The functions that the office calculates again every time it loads a file.
 VOLATILE = ("NOW(", "TODAY(", "RAND(", "RANDBETWEEN(")
 # The seconds between the two calculations that tell what depends on the clock.
@@ -61,6 +63,12 @@ def dump_sheet(index, sheet):
         for row in range(address.StartRow, address.EndRow + 1):
             for column in range(address.StartColumn, address.EndColumn + 1):
                 errors[(row, column)] = sheet.getCellByPosition(column, row).getString()
+    # The cells that hold a formula are asked of the office: a text cell that starts with `=` is not one.
+    holds_formula = set()
+    for address in sheet.queryContentCells(FORMULA_CELLS).getRangeAddresses():
+        for row in range(address.StartRow, address.EndRow + 1):
+            for column in range(address.StartColumn, address.EndColumn + 1):
+                holds_formula.add((row, column))
     formulas = cells = 0
     lines = []
     volatile = []
@@ -71,8 +79,8 @@ def dump_sheet(index, sheet):
         texts = area.getFormulaArray()
         for r, line in enumerate(values):
             for c, value in enumerate(line):
-                formula = texts[r][c].startswith(("=", "{="))
                 row = start + r
+                formula = (row, c) in holds_formula
                 if (row, c) in errors:
                     kind, shown = "e", errors[(row, c)]
                 elif isinstance(value, str):

@@ -57,8 +57,15 @@ pub enum LimitError {
     ArrayCells,
 }
 
-/// The most cells one array formula may fill.
-pub const MAX_ARRAY_CELLS: u64 = 1 << 26;
+/// The most cells one array formula, or one table of a file, may hold. A cell takes about 17.5
+/// bytes at the peak of a read, so 2^27 cells are the 2258 MiB that were measured, which the 4 GiB of the container hold;
+/// on WebAssembly, where the memory of the tests is 2 GiB and a read of 67 million cells fails to allocate, the
+/// cap is 2^25 (33 million cells, 856 MiB measured).
+pub const MAX_ARRAY_CELLS: u64 = if cfg!(target_family = "wasm") {
+    1 << 25
+} else {
+    1 << 27
+};
 
 /// The table index a stored number stands for.
 fn index_of(number: u32) -> usize {
@@ -489,6 +496,10 @@ pub(crate) struct Sheet {
     history: FxHashMap<CellPos, Vec<(Encoded, Option<u32>)>>,
     /// Whether a cell belongs to a shared group.
     has_shared: bool,
+    /// The data validations the file had.
+    validations: Vec<crate::Validation>,
+    /// The automatic filter the file had.
+    autofilter: Option<crate::AutoFilter>,
     /// What the sheet carries from its package.
     appearance: Appearance,
     /// The index in `columns` of the column used last; cells come mostly down one column at a
@@ -498,6 +509,11 @@ pub(crate) struct Sheet {
 }
 
 impl Sheet {
+    /// Sets the automatic filter of the sheet.
+    pub(crate) fn set_autofilter(&mut self, filter: crate::AutoFilter) {
+        self.autofilter = Some(filter);
+    }
+
     pub(crate) fn name(&self) -> &str {
         &self.name
     }
@@ -546,7 +562,7 @@ impl Sheet {
         }
     }
 
-    fn seal(&mut self) {
+    pub(crate) fn seal(&mut self) {
         for (_, column) in &mut self.columns {
             column.seal();
         }
@@ -833,6 +849,78 @@ impl Column {
 }
 
 impl Sheet {
+    /// Whether a cell of the rectangle from `first` to `last` belongs to a shared formula group,
+    /// as a dependent or as the cell that carries the text.
+    fn shared_in(&self, first: CellPos, last: CellPos) -> bool {
+        if !self.has_shared {
+            return false;
+        }
+        let start = self.columns.partition_point(|(col, _)| *col < first.col);
+        let end = self.columns.partition_point(|(col, _)| *col <= last.col);
+        self.columns[start..end].iter().any(|(_, column)| {
+            let from = column.rows.partition_point(|row| *row < first.row);
+            let to = column.rows.partition_point(|row| *row <= last.row);
+            column.tags[from..to]
+                .iter()
+                .any(|tag| tag & (SHARED_BIT | ANCHOR_BIT) != 0)
+        })
+    }
+
+    /// The shared groups whose anchor lies in the rectangle from `first` to `last`, each with
+    /// whether a dependent of it lies outside the rectangle.
+    pub(crate) fn anchors_in(&self, first: CellPos, last: CellPos) -> Vec<(u32, bool)> {
+        if !self.shared_in(first, last) {
+            return Vec::new();
+        }
+        let inside = |pos: CellPos| {
+            (first.row..=last.row).contains(&pos.row) && (first.col..=last.col).contains(&pos.col)
+        };
+        let groups: Vec<u32> = self
+            .shared_anchors
+            .iter()
+            .filter(|(_, anchor)| inside(**anchor))
+            .map(|(group, _)| *group)
+            .collect();
+        if groups.is_empty() {
+            return Vec::new();
+        }
+        let mut left = vec![false; groups.len()];
+        for (col, column) in &self.columns {
+            for ((row, tag), slot) in column.rows.iter().zip(&column.tags).zip(&column.formulas) {
+                if tag & SHARED_BIT == 0
+                    || inside(CellPos {
+                        row: *row,
+                        col: *col,
+                    })
+                {
+                    continue;
+                }
+                if let Ok(at) = groups.binary_search(slot) {
+                    left[at] = true;
+                }
+            }
+        }
+        groups.into_iter().zip(left).collect()
+    }
+
+    /// Forgets that the cell that carried the text of each of `groups` is an anchor; it keeps the
+    /// text as its own. The dependents of the group have to be written out already.
+    pub(crate) fn forget_groups(&mut self, groups: &[u32]) {
+        for group in groups {
+            let Some(anchor) = self.shared_anchors.remove(group) else {
+                continue;
+            };
+            if let Some((_, column)) = self
+                .columns
+                .iter_mut()
+                .find(|(number, _)| *number == anchor.col)
+                && let Ok(row) = column.rows.binary_search(&anchor.row)
+            {
+                column.tags[row] &= !ANCHOR_BIT;
+            }
+        }
+    }
+
     /// Replaces everything inside the rectangle from `first` to `last` by `block`: the cells
     /// there are emptied, their styles and formatted texts and the array formulas inside go, and
     /// the block is written. Nothing changes when it cannot be.
@@ -844,7 +932,14 @@ impl Sheet {
         block: &Block,
     ) -> Result<(), EditError> {
         let shared = |cell: &Cell| matches!(cell.formula, Some(Formula::Shared { .. }));
-        if self.has_shared || block.cells.iter().any(|(_, cell)| shared(cell)) {
+        self.seal();
+        if block.cells.iter().any(|(_, cell)| shared(cell)) {
+            return Err(EditError::SharedFormulas);
+        }
+        // Dependents of a group go like any cell; the text of the group goes with its anchor, so
+        // an anchor with dependents left outside needs them written out first.
+        let anchors = self.anchors_in(first, last);
+        if anchors.iter().any(|(_, left)| *left) {
             return Err(EditError::SharedFormulas);
         }
         let covers = |pos: CellPos| {
@@ -893,6 +988,9 @@ impl Sheet {
                 column.payloads[index] = 0;
                 column.formulas[index] = 0;
             }
+        }
+        for (group, _) in &anchors {
+            self.shared_anchors.remove(group);
         }
         self.arrays.retain(|(a, _)| !dissolved.contains(a));
         self.dynamic_arrays.retain(|pos| !dissolved.contains(pos));
@@ -1239,11 +1337,23 @@ impl<'a> SheetBuilder<'a> {
                 shared_texts: FxHashMap::default(),
                 history: FxHashMap::default(),
                 has_shared: false,
+                validations: Vec::new(),
+                autofilter: None,
                 appearance: Appearance::default(),
                 last_column: 0,
                 len: 0,
             },
         }
+    }
+
+    /// Sets the automatic filter of the sheet.
+    pub fn set_autofilter(&mut self, filter: crate::AutoFilter) {
+        self.sheet.autofilter = Some(filter);
+    }
+
+    /// Adds a data validation of the sheet.
+    pub fn add_validation(&mut self, validation: crate::Validation) {
+        self.sheet.validations.push(validation);
     }
 
     /// Sets what the sheet carries from its package.
@@ -1283,6 +1393,23 @@ impl<'a> SheetBuilder<'a> {
     /// value or not.
     pub fn set_cell_style(&mut self, pos: CellPos, style: u32) {
         self.sheet.appearance.set_style(pos, style);
+    }
+
+    /// Records the style of the cells from the row `first` to the row `last` of column `col`,
+    /// whether they hold a value or not.
+    pub fn set_style_run(&mut self, col: u32, first: u32, last: u32, style: u32) {
+        self.sheet.appearance.set_style_run(&StyleRun {
+            col,
+            first,
+            last,
+            style,
+        });
+    }
+
+    /// Whether the row or the column of `pos` has a style that its cells take when they have none.
+    #[must_use]
+    pub fn line_style_at(&self, pos: CellPos) -> bool {
+        self.sheet.appearance.line_style(pos).is_some()
     }
 
     /// Sets whether the sheet is shown.
@@ -1693,6 +1820,16 @@ impl<'a> SheetView<'a> {
         self.sheet.appearance.column_attrs(col)
     }
 
+    /// The style that the cell at `pos` takes: its own, else that of its row, else that of its
+    /// column.
+    #[must_use]
+    pub fn style_at(&self, pos: CellPos) -> Option<u32> {
+        self.styles_in(pos, pos)
+            .first()
+            .map(|run| run.style)
+            .or_else(|| self.sheet.appearance.line_style(pos))
+    }
+
     /// The first and last cell of the smallest rectangle that holds every cell that has a value
     /// or a style, or `None` when there is none.
     #[must_use]
@@ -1763,6 +1900,18 @@ impl<'a> SheetView<'a> {
     #[must_use]
     pub fn array_areas(&self) -> &'a [(CellPos, CellPos)] {
         &self.sheet.arrays
+    }
+
+    /// The automatic filter the file had, which the operations do not change.
+    #[must_use]
+    pub fn autofilter(&self) -> Option<&'a crate::AutoFilter> {
+        self.sheet.autofilter.as_ref()
+    }
+
+    /// The data validations the file had, which the operations do not change.
+    #[must_use]
+    pub fn validations(&self) -> &'a [crate::Validation] {
+        &self.sheet.validations
     }
 
     /// The first cells of the array formulas that the file marks as dynamic.

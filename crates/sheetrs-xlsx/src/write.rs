@@ -30,6 +30,36 @@ const RELATIONSHIPS_NAMESPACE: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const FLUSH_BYTES: usize = 1 << 16;
 
+/// Refuses a workbook that cannot be written without saying so.
+fn check_writable(workbook: &Workbook) -> Result<(), Error> {
+    if matches!(workbook.date_system(), DateSystem::Custom { .. }) {
+        return Err(Error::Unsupported(
+            "XLSX counts dates from 1899-12-30 or from 1904-01-01".to_owned(),
+        ));
+    }
+    if workbook.formula_grammar() == FormulaGrammar::Native && !workbook.names().is_empty() {
+        return Err(Error::Unsupported(
+            "a name is not in a grammar that is read".to_owned(),
+        ));
+    }
+    if let Some(issue) = workbook.default_font_issue()
+        && workbook
+            .opaque()
+            .is_some_and(|package| package.format == PackageFormat::Xlsx)
+        && workbook.has_column_sizes(false)
+    {
+        return Err(Error::Unsupported(format!(
+            "the sizes of the columns count with a default font that was not applied: {issue}"
+        )));
+    }
+    if let Some(reason) = workbook.uncarried() {
+        return Err(Error::Unsupported(format!(
+            "the package the workbook was read from is not carried with it: {reason}"
+        )));
+    }
+    Ok(())
+}
+
 /// Writes `workbook` to `destination` as an XLSX package.
 ///
 /// A workbook read from an XLSX package is written back into it: the entries the model does not
@@ -44,16 +74,7 @@ const FLUSH_BYTES: usize = 1 << 16;
 /// written. A sheet that has no part in the package, because it was added after the package
 /// was read, gets one.
 pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(), Error> {
-    if matches!(workbook.date_system(), DateSystem::Custom { .. }) {
-        return Err(Error::Unsupported(
-            "XLSX counts dates from 1899-12-30 or from 1904-01-01".to_owned(),
-        ));
-    }
-    if workbook.formula_grammar() == FormulaGrammar::Native && !workbook.names().is_empty() {
-        return Err(Error::Unsupported(
-            "a name is not in a grammar that is read".to_owned(),
-        ));
-    }
+    check_writable(workbook)?;
     let package = workbook
         .opaque()
         .filter(|package| package.format == PackageFormat::Xlsx);
@@ -75,8 +96,8 @@ pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(),
         let mut parts: Vec<_> = package.parts.iter().collect();
         parts.sort_by_key(|part| part.name != "[Content_Types].xml");
         for part in parts.into_iter().filter(|part| layout.keeps(&part.name)) {
-            archive.start_file(part.name.as_str(), options)?;
-            archive.write_all(&layout.patch(part))?;
+            archive.start_file(layout.named(&part.name).as_ref(), options)?;
+            archive.write_all(&layout.patch(part)?)?;
         }
         part(
             &mut archive,
@@ -94,6 +115,7 @@ pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(),
                 &translator,
                 &mut strings,
                 Some((slot.opaque.unwrap_or(&unframed), inline)),
+                usize::MAX,
             )?;
         }
         if let Some(path) = &package.shared_strings {
@@ -120,10 +142,22 @@ pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(),
             "xl/_rels/workbook.xml.rels",
             &workbook_relationships(sheets),
         )?;
-        part(&mut archive, options, "xl/styles.xml", STYLES)?;
+        part(
+            &mut archive,
+            options,
+            "xl/styles.xml",
+            &crate::styles::part(workbook.number_formats()),
+        )?;
         for (index, sheet) in workbook.sheets().enumerate() {
             archive.start_file(format!("xl/worksheets/sheet{}.xml", index + 1), options)?;
-            write_sheet(&mut archive, sheet, &translator, &mut strings, None)?;
+            write_sheet(
+                &mut archive,
+                sheet,
+                &translator,
+                &mut strings,
+                None,
+                workbook.number_formats().len().max(1),
+            )?;
         }
         part(
             &mut archive,
@@ -285,8 +319,6 @@ fn part<W: Write + Seek>(
     archive.write_all(content.as_bytes())?;
     Ok(())
 }
-
-const STYLES: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs></styleSheet>"#;
 
 fn content_types(sheets: usize) -> String {
     let mut out = String::from(
@@ -464,11 +496,22 @@ struct Translator {
     from: FormulaGrammar,
     /// The names the workbook defines, which stand in the place of a reference with their spelling.
     names: Vec<String>,
+    /// The twips of the digit of the default font of the styles the package has: the one the
+    /// package read had, or Calibri 11 of the styles the writer builds.
+    digit: f64,
 }
 
 impl Translator {
     fn new(workbook: &Workbook) -> Self {
+        let kept = workbook
+            .opaque()
+            .is_some_and(|package| package.format == PackageFormat::Xlsx);
         Self {
+            digit: if kept {
+                workbook.digit_twips()
+            } else {
+                sheetrs_core::digit_twips("Calibri", 11.0).expect("Calibri 11 is measured")
+            },
             from: workbook.formula_grammar(),
             names: workbook
                 .names()
@@ -493,6 +536,20 @@ impl Translator {
                 .text
             }
             _ => expression.to_owned(),
+        }
+    }
+
+    /// The body of a formula of a data validation, in the grammar of XLSX.
+    fn validation_formula(&self, body: &str) -> Result<String, Error> {
+        if body.is_empty() {
+            return Ok(String::new());
+        }
+        match self.from {
+            FormulaGrammar::OpenFormula => self.text(&format!("of:={body}")).map(Cow::into_owned),
+            FormulaGrammar::Ooxml => Ok(body.to_owned()),
+            FormulaGrammar::Native => Err(Error::Unsupported(
+                "a formula is not in the grammar of XLSX".to_owned(),
+            )),
         }
     }
 
@@ -536,6 +593,7 @@ fn write_sheet<W: Write>(
     translator: &Translator,
     strings: &mut StringTable,
     framing: Framing<'_>,
+    style_count: usize,
 ) -> Result<(), Error> {
     let context = CellContext {
         sheet,
@@ -548,18 +606,17 @@ fn write_sheet<W: Write>(
         translator,
         inline: framing.is_some_and(|(_, inline)| inline),
     };
-    let mut out = sheet_head(sheet, framing);
+    let mut out = sheet_head(sheet, framing, translator.digit);
     out.push_str("<sheetData>");
     let framed = framing.is_some();
     let mut cells = sheet.cells().peekable();
-    let mut styled = sheet.styled_cells().peekable();
+    let mut styled = sheet
+        .styled_cells()
+        .filter(|(_, style)| usize::try_from(*style).is_ok_and(|style| style < style_count))
+        .peekable();
     let mut attributes = RowAttributes::new(sheet.row_attrs().collect());
     loop {
-        let styled_row = if framed {
-            styled.peek().map(|(pos, _)| pos.row)
-        } else {
-            None
-        };
+        let styled_row = styled.peek().map(|(pos, _)| pos.row);
         let cell_row = cells.peek().map(|(pos, _)| pos.row);
         let Some(row) = [cell_row, styled_row, attributes.next_row()]
             .into_iter()
@@ -578,14 +635,10 @@ fn write_sheet<W: Write>(
                 .peek()
                 .filter(|(pos, _)| pos.row == row)
                 .map(|(pos, _)| pos.col);
-            let next_style = if framed {
-                styled
-                    .peek()
-                    .filter(|(pos, _)| pos.row == row)
-                    .map(|(pos, _)| pos.col)
-            } else {
-                None
-            };
+            let next_style = styled
+                .peek()
+                .filter(|(pos, _)| pos.row == row)
+                .map(|(pos, _)| pos.col);
             let col = match (next_cell, next_style) {
                 (None, None) => break,
                 (Some(col), None) | (None, Some(col)) => col,
@@ -621,7 +674,15 @@ fn write_sheet<W: Write>(
         Some((opaque, _)) if !opaque.frame.tail.is_empty() => {
             out.push_str(&String::from_utf8_lossy(&opaque.frame.tail));
         }
-        _ => out.push_str("</worksheet>"),
+        _ => {
+            if let Some(filter) = sheet.autofilter() {
+                out.push_str(&crate::autofilter::render(filter));
+            }
+            out.push_str(&crate::validation::render(sheet.validations(), &|body| {
+                translator.validation_formula(body)
+            })?);
+            out.push_str("</worksheet>");
+        }
     }
     destination.write_all(out.as_bytes())?;
     Ok(())
@@ -673,6 +734,9 @@ fn write_row_attributes(out: &mut String, attrs: &LineAttrs, extra: bool) {
     if attrs.visibility.is_hidden() {
         out.push_str(r#" hidden="1""#);
     }
+    if let Some(style) = attrs.style {
+        let _ = write!(out, r#" s="{style}" customFormat="1""#);
+    }
     if extra && !attrs.extra.is_empty() {
         out.push(' ');
         out.push_str(&attrs.extra);
@@ -680,12 +744,13 @@ fn write_row_attributes(out: &mut String, attrs: &LineAttrs, extra: bool) {
 }
 
 /// The part of the sheet before its cells.
-fn sheet_head(sheet: SheetView<'_>, framing: Framing<'_>) -> String {
+fn sheet_head(sheet: SheetView<'_>, framing: Framing<'_>, digit: f64) -> String {
     match framing {
         Some((opaque, _)) if !opaque.frame.head.is_empty() => columns::put(
             &with_dimension(&String::from_utf8_lossy(&opaque.frame.head), sheet),
             sheet,
             true,
+            digit,
         ),
         _ => columns::put(
             &format!(
@@ -693,6 +758,7 @@ fn sheet_head(sheet: SheetView<'_>, framing: Framing<'_>) -> String {
             ),
             sheet,
             framing.is_some(),
+            digit,
         ),
     }
 }

@@ -11,6 +11,7 @@ use sheetrs_io::{DateRules, integer_prefix, iso_day};
 
 use crate::Error;
 use crate::calculation;
+use crate::numstyle::NumberStyles;
 use crate::tokens::{Attrs, Tag, Token, Tokens};
 use crate::value::{Scalar, scalar};
 
@@ -37,7 +38,7 @@ const SPILL_ERROR: &str = "#SPILL!";
 /// The most columns an array formula may span; a greater count drops the cell.
 const MAX_MATRIX_COLUMNS: u32 = 32_767;
 /// The most cells that a table may hold, repeated ones included.
-pub(crate) const MAX_TABLE_CELLS: u64 = 1 << 26;
+pub(crate) const MAX_TABLE_CELLS: u64 = sheetrs_core::MAX_ARRAY_CELLS;
 
 /// What the reader knows of the document while it reads the tables.
 struct Document {
@@ -48,6 +49,10 @@ struct Document {
     row_styles: HashMap<String, Extent>,
     /// The size that each column style gives, as its first definition says.
     column_styles: HashMap<String, Extent>,
+    /// The data validations the document defines, by name.
+    validations: HashMap<String, crate::validation::Definition>,
+    /// The cell style of each cell style name: the style of its number format, 0 for `General`.
+    formats: HashMap<String, u32>,
 }
 
 /// The size that a row or column style gives.
@@ -96,7 +101,11 @@ fn line_visibility(visibility: Option<&str>, row: bool) -> LineVisibility {
 }
 
 /// The attributes of a row or column from its `table:visibility` and the style it names.
-fn line_attrs(visibility: LineVisibility, extent: Option<&Extent>) -> LineAttrs {
+fn line_attrs(
+    visibility: LineVisibility,
+    extent: Option<&Extent>,
+    style: Option<u32>,
+) -> LineAttrs {
     let size = extent
         .filter(|extent| !extent.optimal)
         .and_then(|extent| extent.points);
@@ -104,6 +113,7 @@ fn line_attrs(visibility: LineVisibility, extent: Option<&Extent>) -> LineAttrs 
         visibility,
         size: size.map(Size::Points),
         custom: size.is_some(),
+        style: style.filter(|style| *style != 0),
         extra: String::new(),
     }
 }
@@ -145,6 +155,8 @@ struct CellData {
     spill_cached: bool,
     /// The columns the cell stands for.
     repeat: u64,
+    /// The cell style of the cell: the number of the style of its number format.
+    style: Option<u32>,
 }
 
 /// Adds to `links` the documents that the references of `formula` name: a quoted address
@@ -190,14 +202,59 @@ fn external_documents(formula: &str, links: &mut Links) {
     }
 }
 
-pub(crate) fn parse<R: BufRead>(source: R, workbook: &mut Workbook) -> Result<(), Error> {
+impl Document {
+    /// Records what a `table-properties`, `row-properties` or `column-properties` element says
+    /// about the style `name` of `family`; the first definition of a name is the one that counts.
+    fn note_properties(&mut self, tag: Tag, name: &str, family: &str, attrs: &Attrs) {
+        match (tag, family) {
+            (Tag::TableProperties, "table") => {
+                self.shown_styles
+                    .entry(name.to_owned())
+                    .or_insert(attrs.display.as_deref() != Some("false"));
+            }
+            (Tag::RowProperties, "table-row") => {
+                self.row_styles.entry(name.to_owned()).or_insert_with(|| {
+                    Extent::of(
+                        attrs.row_height.as_deref(),
+                        attrs.optimal_row_height.as_deref(),
+                    )
+                });
+            }
+            (Tag::ColumnProperties, "table-column") => {
+                self.column_styles
+                    .entry(name.to_owned())
+                    .or_insert_with(|| {
+                        Extent::of(
+                            attrs.column_width.as_deref(),
+                            attrs.optimal_column_width.as_deref(),
+                        )
+                    });
+            }
+            _ => {}
+        }
+    }
+}
+
+pub(crate) fn parse<R: BufRead>(
+    source: R,
+    workbook: &mut Workbook,
+    number_styles: &NumberStyles,
+) -> Result<(), Error> {
     let mut tokens = Tokens::new(source, crate::CONTENT_PART);
     let mut document = Document {
         system: DateSystem::Date1900,
         shown_styles: HashMap::new(),
         row_styles: HashMap::new(),
         column_styles: HashMap::new(),
+        validations: HashMap::new(),
+        formats: HashMap::new(),
     };
+    for name in number_styles.cell_style_names() {
+        let style = number_styles
+            .format_of(name)
+            .map_or(0, |code| workbook.style_for_format(&code));
+        document.formats.insert(name.to_owned(), style);
+    }
     let mut style: Option<(String, String)> = None;
     let mut links = Links::default();
     let mut settings = Settings::ods_absent();
@@ -216,43 +273,16 @@ pub(crate) fn parse<R: BufRead>(source: R, workbook: &mut Workbook) -> Result<()
                     .map(|name| (name, attrs.family.unwrap_or_default()));
             }
             Token::End(Tag::Style) => style = None,
-            Token::Start(Tag::TableProperties, attrs)
-            | Token::Empty(Tag::TableProperties, attrs) => {
-                if let Some((name, family)) = &style
-                    && family == "table"
-                {
-                    document
-                        .shown_styles
-                        .entry(name.clone())
-                        .or_insert(attrs.display.as_deref() != Some("false"));
-                }
-            }
-            Token::Start(Tag::RowProperties, attrs) | Token::Empty(Tag::RowProperties, attrs) => {
-                if let Some((name, family)) = &style
-                    && family == "table-row"
-                {
-                    document.row_styles.entry(name.clone()).or_insert_with(|| {
-                        Extent::of(
-                            attrs.row_height.as_deref(),
-                            attrs.optimal_row_height.as_deref(),
-                        )
-                    });
-                }
-            }
-            Token::Start(Tag::ColumnProperties, attrs)
-            | Token::Empty(Tag::ColumnProperties, attrs) => {
-                if let Some((name, family)) = &style
-                    && family == "table-column"
-                {
-                    document
-                        .column_styles
-                        .entry(name.clone())
-                        .or_insert_with(|| {
-                            Extent::of(
-                                attrs.column_width.as_deref(),
-                                attrs.optimal_column_width.as_deref(),
-                            )
-                        });
+            Token::Start(
+                tag @ (Tag::TableProperties | Tag::RowProperties | Tag::ColumnProperties),
+                attrs,
+            )
+            | Token::Empty(
+                tag @ (Tag::TableProperties | Tag::RowProperties | Tag::ColumnProperties),
+                attrs,
+            ) => {
+                if let Some((name, family)) = &style {
+                    document.note_properties(tag, name, family, &attrs);
                 }
             }
             Token::Start(Tag::CalculationSettings, attrs)
@@ -267,6 +297,15 @@ pub(crate) fn parse<R: BufRead>(source: R, workbook: &mut Workbook) -> Result<()
             Token::Start(Tag::NullDate, attrs) | Token::Empty(Tag::NullDate, attrs) => {
                 document.system = null_date(attrs.null_date.as_deref());
                 workbook.set_date_system(document.system);
+            }
+            Token::Start(Tag::ContentValidations, _) => {
+                document.validations = crate::validation::read_definitions(&mut tokens)?;
+            }
+            Token::Start(Tag::DatabaseRange, attrs) => {
+                crate::filter::read(&mut tokens, &attrs, false, workbook)?;
+            }
+            Token::Empty(Tag::DatabaseRange, attrs) => {
+                crate::filter::read(&mut tokens, &attrs, true, workbook)?;
             }
             Token::Start(Tag::NamedExpressions, _) => {
                 for (name, expression) in read_names(&mut tokens)? {
@@ -309,7 +348,15 @@ fn parse_table<R: BufRead>(
     empty: bool,
     links: &mut Links,
 ) -> Result<(), Error> {
-    let mut sheet = workbook.sheet_builder(attrs.name.clone().unwrap_or_default());
+    let name = sheetrs_io::sheet_name(
+        &workbook
+            .sheets()
+            .map(|sheet| sheet.name())
+            .collect::<Vec<_>>(),
+        attrs.name.as_deref().unwrap_or_default(),
+        sheetrs_io::SheetNaming::Ods,
+    );
+    let mut sheet = workbook.sheet_builder(name);
     if attrs
         .style_name
         .as_ref()
@@ -318,8 +365,12 @@ fn parse_table<R: BufRead>(
         sheet.set_visibility(Visibility::Hidden);
     }
     let mut names = Vec::new();
+    let mut marks = crate::validation::Marks::default();
     if !empty {
-        parse_rows(tokens, document, &mut sheet, links, &mut names)?;
+        parse_rows(tokens, document, &mut sheet, links, &mut names, &mut marks)?;
+    }
+    for validation in marks.validations(&document.validations) {
+        sheet.add_validation(validation);
     }
     sheet.finish();
     let scope = workbook.sheets().len().checked_sub(1);
@@ -373,6 +424,7 @@ fn parse_rows<R: BufRead>(
     sheet: &mut SheetBuilder<'_>,
     links: &mut Links,
     names: &mut Vec<(String, String)>,
+    marks: &mut crate::validation::Marks,
 ) -> Result<(), Error> {
     let mut next_row: u64 = 0;
     let mut next_column: u64 = 0;
@@ -382,7 +434,10 @@ fn parse_rows<R: BufRead>(
             Token::Start(Tag::Row, attrs) => {
                 let repeat = repeated(attrs.rows_repeated.as_deref());
                 record_rows(sheet, document, next_row, repeat, &attrs);
-                let cells = parse_row(tokens, document, links)?;
+                let (cells, marked) = parse_row(tokens, document, links)?;
+                for (column, columns, name) in &marked {
+                    marks.add(name, next_row, repeat, *column, *columns);
+                }
                 emit_row(sheet, next_row, repeat, &cells, &mut written)?;
                 next_row += repeat;
             }
@@ -409,6 +464,14 @@ fn parse_rows<R: BufRead>(
     Ok(())
 }
 
+/// The cell style that the row or column of `attrs` gives its cells.
+fn line_format(attrs: &Attrs, document: &Document) -> Option<u32> {
+    attrs
+        .default_cell_style
+        .as_ref()
+        .and_then(|name| document.formats.get(name).copied())
+}
+
 /// Records the attributes of the `repeat` rows that start at `first`.
 fn record_rows(
     sheet: &mut SheetBuilder<'_>,
@@ -423,6 +486,7 @@ fn record_rows(
             .style_name
             .as_ref()
             .and_then(|name| document.row_styles.get(name)),
+        line_format(attrs, document),
     );
     if let Some(range) = clamp(first, repeat, MAX_ROWS)
         && !found.is_default()
@@ -446,6 +510,7 @@ fn record_columns(
             .style_name
             .as_ref()
             .and_then(|name| document.column_styles.get(name)),
+        line_format(attrs, document),
     );
     if let Some(range) = clamp(first, repeat, MAX_COLS)
         && !found.is_default()
@@ -466,13 +531,18 @@ fn clamp(first: u64, repeat: u64, limit: u32) -> Option<(u32, u32)> {
         .filter(|(first, last)| first <= last)
 }
 
+/// What a row holds: its cells, each with the column it starts at, and the runs of cells that
+/// name a validation, as the column they start at, their number and the name.
+type RowRead = (Vec<(u64, CellData)>, Vec<(u64, u64, String)>);
+
 /// The cells of the row just opened, each with the column it starts at.
 fn parse_row<R: BufRead>(
     tokens: &mut Tokens<R>,
     document: &Document,
     links: &mut Links,
-) -> Result<Vec<(u64, CellData)>, Error> {
+) -> Result<RowRead, Error> {
     let mut cells = Vec::new();
+    let mut marked = Vec::new();
     let mut column: u64 = 0;
     loop {
         let (attrs, paragraphs) = match tokens.next()? {
@@ -485,15 +555,22 @@ fn parse_row<R: BufRead>(
                 tokens.skip()?;
                 continue;
             }
-            Token::End(Tag::Row) | Token::Eof => return Ok(cells),
+            Token::End(Tag::Row) | Token::Eof => return Ok((cells, marked)),
             _ => continue,
         };
+        if let Some(name) = &attrs.validation_name {
+            marked.push((
+                column,
+                repeated(attrs.columns_repeated.as_deref()),
+                name.clone(),
+            ));
+        }
         let cell = cell_data(&attrs, &paragraphs, document);
         if let Some(text) = &cell.formula {
             external_documents(text, links);
         }
         let repeat = cell.repeat;
-        if cell.scalar != Scalar::Empty || cell.formula.is_some() {
+        if cell.scalar != Scalar::Empty || cell.formula.is_some() || cell.style.is_some() {
             cells.push((column, cell));
         }
         column += repeat;
@@ -632,6 +709,10 @@ fn cell_data(attrs: &Attrs, paragraphs: &[String], document: &Document) -> CellD
         }
     };
     CellData {
+        style: attrs
+            .style_name
+            .as_ref()
+            .and_then(|name| document.formats.get(name).copied()),
         // A formula cell is read once, whatever the repeat count says.
         repeat: if formula.is_some() {
             1
@@ -673,6 +754,44 @@ fn cell_count(start: u64, cell: &CellData) -> u64 {
     }
 }
 
+/// Whether the cell holds neither a value nor a formula.
+fn is_blank(cell: &CellData) -> bool {
+    cell.scalar == Scalar::Empty && cell.formula.is_none()
+}
+
+/// Records the style of the cell at `pos`; the style 0 is recorded only where the row or the
+/// column gives its cells a style it replaces.
+fn style_cell(sheet: &mut SheetBuilder<'_>, pos: CellPos, style: Option<u32>) {
+    if let Some(style) = style
+        && (style != 0 || sheet.line_style_at(pos))
+    {
+        sheet.set_cell_style(pos, style);
+    }
+}
+
+/// Records the styles of the blank cells of a row repeated `repeat` times.
+fn style_blank_cells(
+    sheet: &mut SheetBuilder<'_>,
+    first_row: u64,
+    repeat: u64,
+    cells: &[(u64, CellData)],
+) {
+    let Some((first, last)) = clamp(first_row, repeat, MAX_ROWS) else {
+        return;
+    };
+    for (start, cell) in cells.iter().filter(|(_, cell)| is_blank(cell)) {
+        let Some(style) = cell.style else { continue };
+        let Some((from, to)) = clamp(*start, cell.repeat, MAX_COLS) else {
+            continue;
+        };
+        for col in from..=to {
+            if style != 0 || sheet.line_style_at(CellPos { row: first, col }) {
+                sheet.set_style_run(col, first, last, style);
+            }
+        }
+    }
+}
+
 /// Writes the cells of a row, repeated `repeat` times, into `sheet`.
 fn emit_row(
     sheet: &mut SheetBuilder<'_>,
@@ -684,11 +803,13 @@ fn emit_row(
     if cells.is_empty() {
         return Ok(());
     }
+    style_blank_cells(sheet, first_row, repeat, cells);
     // The cells are counted before any is written, so that a file that stands for far more cells
     // than it has bytes is refused at once.
     let rows = repeat.min(u64::from(MAX_ROWS).saturating_sub(first_row));
     let per_row: u64 = cells
         .iter()
+        .filter(|(_, cell)| !is_blank(cell))
         .map(|(start, cell)| cell_count(*start, cell))
         .sum();
     *written = written.saturating_add(rows.saturating_mul(per_row));
@@ -700,7 +821,7 @@ fn emit_row(
         if row >= MAX_ROWS {
             break;
         }
-        for (start, cell) in cells {
+        for (start, cell) in cells.iter().filter(|(_, cell)| !is_blank(cell)) {
             for column in *start..start.saturating_add(cell.repeat) {
                 let Ok(col) = u32::try_from(column) else {
                     break;
@@ -740,5 +861,6 @@ fn emit_cell(sheet: &mut SheetBuilder<'_>, pos: CellPos, cell: &CellData) -> Res
             sheet.load_view(pos, &value, formula, cell.stale, None)?;
         }
     }
+    style_cell(sheet, pos, cell.style);
     Ok(())
 }

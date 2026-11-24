@@ -13,8 +13,10 @@ use sheetrs_core::{
 use crate::Error;
 use crate::capture::{Tee, without_start_tag};
 use crate::lexical;
+use crate::namespaces::Namespaces;
 use crate::xml::{
-    ROW_NAMES, attribute, element_text, line_attributes, skip_element, unescape_xstring,
+    ROW_NAMES, attribute, element_text, has_forbidden_character, line_attributes, skip_element,
+    unescape_xstring,
 };
 
 /// A `<c>` element while its children are read.
@@ -36,6 +38,21 @@ struct PendingFormula {
     kind: FormulaKind,
     /// The `ref` attribute, which marks the anchor of a shared group.
     reference: Option<String>,
+    /// What a data table says: its `ref`, its dimensions and its input cells.
+    table: Option<DataTable>,
+}
+
+/// The attributes of a data table (`<f t="dataTable">`).
+struct DataTable {
+    reference: String,
+    /// `dt2D`: the table has an input cell for the row and one for the column.
+    two_dimensions: bool,
+    /// `dtr`: the input cell of a table of one dimension is for a row of values.
+    row_input: bool,
+    r1: Option<CellPos>,
+    r2: Option<CellPos>,
+    /// `del1`: the first input cell was deleted.
+    deleted: bool,
 }
 
 /// What the `t` attribute of a formula makes of it.
@@ -61,111 +78,296 @@ struct Cursor {
     next_col: u32,
 }
 
+/// How a worksheet part is read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReadMode {
+    /// The whole part in one piece, which stops at what is not well-formed XML and keeps the cells
+    /// before it.
+    Whole,
+    /// The first block of a part read in blocks: it opens the root, and what is not well-formed
+    /// XML is an error, so that the part is read again in one piece.
+    FirstBlock,
+    /// A block after the first: it starts at a row inside `sheetData`, and what is not
+    /// well-formed XML is an error.
+    NextBlock,
+}
+
 /// Reads the cells of a worksheet part into `sheet`, and returns the part around its cells; the
-/// start of the part is kept only when `from_start` says the part begins in `source`.
+/// start of the part is kept unless `mode` says the part begins after its start.
 pub(crate) fn parse_worksheet<R: BufRead>(
     source: R,
     sheet: &mut SheetBuilder<'_>,
     context: &ValueContext<'_>,
     part: &str,
-    from_start: bool,
+    mode: ReadMode,
 ) -> Result<Frame, Error> {
+    let from_start = mode != ReadMode::NextBlock;
+    let tolerant = mode == ReadMode::Whole;
     let mut reader = Reader::from_reader(Tee::new(source, from_start));
-    let mut head = Vec::new();
-    let mut has_data = false;
-    let mut prefixed = false;
-    // A block of rows is a fragment: its closing tags may have no opening tag in it.
-    reader.config_mut().check_end_names = false;
-    reader.config_mut().allow_unmatched_ends = true;
+    let mut found = Found::default();
+    // A block of rows is a fragment: its closing tags may have no opening tag in it, and it starts
+    // inside the rows; the ones that do have one have to match it.
+    reader.config_mut().check_end_names = true;
+    reader.config_mut().allow_unmatched_ends = !from_start;
+    match scan(&mut reader, sheet, context, part, from_start, &mut found) {
+        Ok(()) => {}
+        // `LibreOffice` reads a part up to the first thing that is not well-formed XML (an end tag
+        // that closes another element, an unknown entity, a character that XML forbids) and keeps
+        // the cells that were complete before it.
+        Err(Error::Xml { .. } | Error::Malformed { .. }) if tolerant => {}
+        Err(error) => return Err(error),
+    }
+    // A part that has no cells is all head, which is not kept.
+    if from_start && !found.has_data {
+        return Ok(Frame::default());
+    }
+    let tail = reader.get_mut().take();
+    Ok(Frame {
+        head: found.head,
+        tail,
+        prefixed: found.prefixed,
+    })
+}
+
+/// What the scan of a worksheet part found around the cells.
+#[derive(Default)]
+struct Found {
+    head: Vec<u8>,
+    has_data: bool,
+    prefixed: bool,
+}
+
+/// The text of the element just opened, which has to be text that XML allows.
+fn allowed_text<R: BufRead>(
+    reader: &mut Reader<R>,
+    scratch: &mut Vec<u8>,
+    part: &str,
+) -> Result<String, Error> {
+    let text = element_text(reader, scratch, part)?;
+    if has_forbidden_character(&text) {
+        return Err(Error::malformed(part, "a character that XML forbids"));
+    }
+    Ok(text)
+}
+
+/// Reads the child of the cell `cell` that `element` opens: its formula, its value or its inline
+/// text.
+fn read_child<R: BufRead>(
+    reader: &mut Reader<R>,
+    element: &BytesStart<'_>,
+    cell: &mut PendingCell,
+    (scratch, part, ns): (&mut Vec<u8>, &str, Option<&mut Namespaces>),
+) -> Result<(), Error> {
+    match element.local_name().as_ref() {
+        "f" => {
+            let (kind, reference, table) = formula_header(element, part)?;
+            let text = allowed_text(reader, scratch, part)?;
+            // A formula that is the error alone waits for `refquirk::settle`.
+            let text = match sheetrs_formula::loaded_ooxml(&text) {
+                std::borrow::Cow::Owned(loaded) if text != crate::refquirk::ALONE => loaded,
+                _ => text,
+            };
+            cell.formula = Some(PendingFormula {
+                text,
+                kind,
+                reference,
+                table,
+            });
+        }
+        // The last value that is not empty is the one kept.
+        "v" => {
+            let text = allowed_text(reader, scratch, part)?;
+            if !text.is_empty() || cell.value.is_none() {
+                cell.value = Some(text);
+            }
+        }
+        "is" => cell.inline_text = Some(inline_string(reader, part, ns)?),
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Where the scan of a part is: the cursor of the cells, the cell being read and whether it is
+/// inside the rows and inside `sheetData`.
+struct Scan {
+    cursor: Cursor,
+    pending: Option<PendingCell>,
+    in_data: bool,
+    in_row: bool,
+}
+
+/// Handles an element with no content: a `sheetData`, a row, a cell or a formula of a cell.
+fn empty_element<R: BufRead>(
+    reader: &mut Reader<Tee<R>>,
+    element: &BytesStart<'_>,
+    state: &mut Scan,
+    sheet: &mut SheetBuilder<'_>,
+    found: &mut Found,
+    part: &str,
+) -> Result<(), Error> {
+    match (element.local_name().as_ref(), state.pending.as_mut()) {
+        ("sheetData", _) => {
+            found.has_data = true;
+            found.prefixed = element.name().as_ref().contains(':');
+            found.head = without_start_tag(reader.get_mut().pause(), element.name().as_ref());
+            reader.get_mut().resume();
+        }
+        ("row", _) if state.in_row || !state.in_data => {}
+        ("c", cell) if cell.is_some() || !state.in_row => {}
+        ("row", _) => start_row(element, &mut state.cursor, sheet, part)?,
+        // A cell without children holds nothing, but it still advances the cursor.
+        ("c", _) => {
+            let cell = start_cell(element, &mut state.cursor, part)?;
+            record_style(&cell, sheet);
+        }
+        ("f", Some(cell)) => {
+            let (kind, reference, table) = formula_header(element, part)?;
+            cell.formula = Some(PendingFormula {
+                text: String::new(),
+                kind,
+                reference,
+                table,
+            });
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Handles the end of an element: a cell is complete, a row or `sheetData` is over.
+fn end_element<R: BufRead>(
+    reader: &mut Reader<Tee<R>>,
+    name: &str,
+    state: &mut Scan,
+    sheet: &mut SheetBuilder<'_>,
+    context: &ValueContext<'_>,
+) -> Result<(), Error> {
+    match name {
+        "c" => {
+            if let Some(cell) = state.pending.take() {
+                record_style(&cell, sheet);
+                finish_cell(&cell, sheet, context)?;
+            }
+        }
+        "row" => state.in_row = false,
+        "sheetData" => {
+            state.in_data = false;
+            state.in_row = false;
+            reader.get_mut().resume();
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Handles the start of an element that is in the namespace of spreadsheets, and says whether it
+/// read the element to its end.
+fn start_element<R: BufRead>(
+    reader: &mut Reader<Tee<R>>,
+    element: &BytesStart<'_>,
+    state: &mut Scan,
+    sheet: &mut SheetBuilder<'_>,
+    found: &mut Found,
+    (scratch, part, ns): (&mut Vec<u8>, &str, Option<&mut Namespaces>),
+) -> Result<bool, Error> {
+    let consumed = match (element.local_name().as_ref(), state.pending.as_mut()) {
+        ("sheetData", _) => {
+            found.has_data = true;
+            state.in_data = true;
+            found.prefixed = element.name().as_ref().contains(':');
+            found.head = without_start_tag(reader.get_mut().pause(), element.name().as_ref());
+            false
+        }
+        // A row inside a row, a row outside `sheetData`, a cell outside a row and a cell inside a
+        // cell are not read, nor is what they hold.
+        ("row", _) if state.in_row || !state.in_data => {
+            skip_element(reader, element, part)?;
+            true
+        }
+        ("c", cell) if cell.is_some() || !state.in_row => {
+            skip_element(reader, element, part)?;
+            true
+        }
+        ("row", _) => {
+            state.in_row = true;
+            start_row(element, &mut state.cursor, sheet, part)?;
+            false
+        }
+        ("c", _) => {
+            state.pending = Some(start_cell(element, &mut state.cursor, part)?);
+            false
+        }
+        (_, Some(cell)) => {
+            read_child(reader, element, cell, (scratch, part, ns))?;
+            true
+        }
+        _ => false,
+    };
+    Ok(consumed)
+}
+
+fn scan<R: BufRead>(
+    reader: &mut Reader<Tee<R>>,
+    sheet: &mut SheetBuilder<'_>,
+    context: &ValueContext<'_>,
+    part: &str,
+    from_start: bool,
+    found: &mut Found,
+) -> Result<(), Error> {
     let mut buf = Vec::new();
     let mut scratch = Vec::new();
-    let mut cursor = Cursor {
-        row: 0,
-        next_row: 0,
-        next_col: 0,
+    // Rows are read where `sheetData` holds them; a block of rows starts inside it.
+    let mut state = Scan {
+        cursor: Cursor {
+            row: 0,
+            next_row: 0,
+            next_col: 0,
+        },
+        pending: None,
+        in_data: !from_start,
+        in_row: false,
     };
-    let mut pending: Option<PendingCell> = None;
+    let mut ns = Namespaces::default();
     loop {
         buf.clear();
         match reader
             .read_event_into(&mut buf)
             .map_err(|source| Error::xml(part, source))?
         {
-            Event::Start(element) => match (element.local_name().as_ref(), pending.as_mut()) {
-                ("sheetData", _) => {
-                    has_data = true;
-                    prefixed = element.name().as_ref().contains(':');
-                    head = without_start_tag(reader.get_mut().pause(), element.name().as_ref());
-                }
-                ("row", _) => start_row(&element, &mut cursor, sheet, part)?,
-                ("c", _) => pending = Some(start_cell(&element, &mut cursor, part)?),
-                ("f", Some(cell)) => {
-                    let (kind, reference) = formula_header(&element, part)?;
-                    let text = element_text(&mut reader, &mut scratch, part)?;
-                    // A formula that is the error alone waits for `refquirk::settle`.
-                    let text = match sheetrs_formula::loaded_ooxml(&text) {
-                        std::borrow::Cow::Owned(loaded) if text != crate::refquirk::ALONE => loaded,
-                        _ => text,
-                    };
-                    cell.formula = Some(PendingFormula {
-                        text,
-                        kind,
-                        reference,
-                    });
-                }
-                ("v", Some(cell)) => {
-                    cell.value = Some(element_text(&mut reader, &mut scratch, part)?);
-                }
-                ("is", Some(cell)) => {
-                    cell.inline_text = Some(inline_string(&mut reader, part)?);
-                }
-                _ => {}
-            },
-            Event::Empty(element) => match (element.local_name().as_ref(), pending.as_mut()) {
-                ("sheetData", _) => {
-                    has_data = true;
-                    prefixed = element.name().as_ref().contains(':');
-                    head = without_start_tag(reader.get_mut().pause(), element.name().as_ref());
-                    reader.get_mut().resume();
-                }
-                ("row", _) => start_row(&element, &mut cursor, sheet, part)?,
-                // A cell without children holds nothing, but it still advances the cursor.
-                ("c", _) => {
-                    let cell = start_cell(&element, &mut cursor, part)?;
-                    record_style(&cell, sheet);
-                }
-                ("f", Some(cell)) => {
-                    let (kind, reference) = formula_header(&element, part)?;
-                    cell.formula = Some(PendingFormula {
-                        text: String::new(),
-                        kind,
-                        reference,
-                    });
-                }
-                _ => {}
-            },
-            Event::End(element) if element.local_name().as_ref() == "c" => {
-                if let Some(cell) = pending.take() {
-                    record_style(&cell, sheet);
-                    finish_cell(&cell, sheet, context)?;
+            Event::Start(element) => {
+                well_formed(&element, part)?;
+                if !from_start || ns.open(&element, part)? {
+                    let args = (&mut scratch, part, from_start.then_some(&mut ns));
+                    let consumed = start_element(reader, &element, &mut state, sheet, found, args)?;
+                    if consumed && from_start {
+                        ns.close();
+                    }
                 }
             }
-            Event::End(element) if element.local_name().as_ref() == "sheetData" => {
-                reader.get_mut().resume();
+            Event::Empty(element) => {
+                well_formed(&element, part)?;
+                let inside = !from_start || {
+                    let inside = ns.open(&element, part)?;
+                    ns.close();
+                    inside
+                };
+                if inside {
+                    empty_element(reader, &element, &mut state, sheet, found, part)?;
+                }
+            }
+            Event::End(element) => {
+                if !from_start || ns.close() {
+                    end_element(
+                        reader,
+                        element.local_name().as_ref(),
+                        &mut state,
+                        sheet,
+                        context,
+                    )?;
+                }
             }
             // A worksheet cut short keeps the cells read before the cut, as `LibreOffice` does.
-            Event::Eof => {
-                // A part that has no cells is all head, which is not kept.
-                if from_start && !has_data {
-                    return Ok(Frame::default());
-                }
-                let tail = reader.get_mut().take();
-                return Ok(Frame {
-                    head,
-                    tail,
-                    prefixed,
-                });
-            }
+            Event::Eof => return Ok(()),
             _ => {}
         }
     }
@@ -189,7 +391,11 @@ fn start_row(
     cursor.next_row = cursor.row.saturating_add(1);
     cursor.next_col = 0;
     if let Some(row) = u32::try_from(cursor.row).ok().filter(|row| *row < MAX_ROWS) {
-        let attrs = line_attributes(element, &["r", "spans"], &ROW_NAMES, part)?;
+        let mut attrs = line_attributes(element, &["r", "spans"], &ROW_NAMES, part)?;
+        // `LibreOffice` takes the height of a row whose `ht` is not marked as set from its contents.
+        if !attrs.custom {
+            attrs.size = None;
+        }
         if !attrs.is_default() {
             sheet.set_row_attrs(row, &attrs);
         }
@@ -197,10 +403,23 @@ fn start_row(
     Ok(())
 }
 
+/// Fails when an element repeats an attribute, which is not well-formed XML. The elements that the
+/// scan reads one by one are checked, not those inside the text of a formula, a value or an inline
+/// string.
+fn well_formed(element: &BytesStart<'_>, part: &str) -> Result<(), Error> {
+    for attribute in element.attributes() {
+        attribute.map_err(|source| Error::xml(part, source.into()))?;
+    }
+    Ok(())
+}
+
 /// Records the style of a cell that has one.
 fn record_style(cell: &PendingCell, sheet: &mut SheetBuilder<'_>) {
-    if let (Some(pos), Some(style)) = (cell.pos, cell.style.filter(|style| *style != 0)) {
-        sheet.set_cell_style(pos, style);
+    if let (Some(pos), Some(style)) = (cell.pos, cell.style) {
+        // A cell without a style takes that of its line, so one with the style 0 says so.
+        if style != 0 || sheet.line_style_at(pos) {
+            sheet.set_cell_style(pos, style);
+        }
     }
 }
 
@@ -244,14 +463,36 @@ fn start_cell(
 fn formula_header(
     element: &BytesStart<'_>,
     part: &str,
-) -> Result<(FormulaKind, Option<String>), Error> {
+) -> Result<(FormulaKind, Option<String>, Option<DataTable>), Error> {
     let kind = formula_kind(element, part)?;
+    if kind == FormulaKind::DataTable {
+        let flag = |name: &str| -> Result<bool, Error> {
+            Ok(attribute(element, name, part)?.is_some_and(|text| lexical::workbook_flag(&text)))
+        };
+        let input = |name: &str| -> Result<Option<CellPos>, Error> {
+            Ok(attribute(element, name, part)?
+                .and_then(|address| CellRef::from_a1(&address).ok())
+                .map(|cell| CellPos {
+                    row: cell.row.index,
+                    col: cell.col.index,
+                }))
+        };
+        let table = DataTable {
+            reference: attribute(element, "ref", part)?.unwrap_or_default(),
+            two_dimensions: flag("dt2D")?,
+            row_input: flag("dtr")?,
+            r1: input("r1")?,
+            r2: input("r2")?,
+            deleted: flag("del1")?,
+        };
+        return Ok((kind, None, Some(table)));
+    }
     // Only an anchor is told apart by its `ref`.
     let reference = match kind {
         FormulaKind::Shared(_) | FormulaKind::Array => attribute(element, "ref", part)?,
         _ => None,
     };
-    Ok((kind, reference))
+    Ok((kind, reference, None))
 }
 
 /// What the `t` and `si` attributes of a formula make of it.
@@ -271,28 +512,63 @@ fn formula_kind(element: &BytesStart<'_>, part: &str) -> Result<FormulaKind, Err
     })
 }
 
-/// The text of an `<is>` element, with rich-text runs joined and phonetic runs dropped.
-fn inline_string<R: BufRead>(reader: &mut Reader<R>, part: &str) -> Result<String, Error> {
+/// The text of an `<is>` element, with rich-text runs joined and phonetic runs dropped. The elements
+/// that are not in the namespace of spreadsheets, with what they hold, are not read when `ns` is
+/// given.
+fn inline_string<R: BufRead>(
+    reader: &mut Reader<R>,
+    part: &str,
+    mut ns: Option<&mut Namespaces>,
+) -> Result<String, Error> {
     let mut text = String::new();
     let mut buf = Vec::new();
     let mut scratch = Vec::new();
+    // The elements opened inside `<is>` that are not closed yet.
+    let mut depth = 0_usize;
     loop {
         buf.clear();
         match reader
             .read_event_into(&mut buf)
             .map_err(|source| Error::xml(part, source))?
         {
-            Event::Start(element) => match element.local_name().as_ref() {
-                "t" => text.push_str(&unescape_xstring(&element_text(
-                    reader,
-                    &mut scratch,
-                    part,
-                )?)),
-                "rPh" => skip_element(reader, &element, part)?,
-                _ => {}
-            },
-            Event::End(element) if element.local_name().as_ref() == "is" => {
+            Event::Start(element) => {
+                let inside = match ns.as_deref_mut() {
+                    Some(ns) => ns.open(&element, part)?,
+                    None => true,
+                };
+                let consumed = if inside {
+                    match element.local_name().as_ref() {
+                        "t" => {
+                            let chunk = allowed_text(reader, &mut scratch, part)?;
+                            text.push_str(&unescape_xstring(&chunk));
+                            true
+                        }
+                        "rPh" => {
+                            skip_element(reader, &element, part)?;
+                            true
+                        }
+                        _ => false,
+                    }
+                } else {
+                    skip_element(reader, &element, part)?;
+                    true
+                };
+                if consumed {
+                    if let Some(ns) = ns.as_deref_mut() {
+                        ns.close();
+                    }
+                } else {
+                    depth += 1;
+                }
+            }
+            Event::End(_) if depth == 0 => {
                 return Ok(lexical::normalize_line_breaks(&text).into_owned());
+            }
+            Event::End(_) => {
+                depth -= 1;
+                if let Some(ns) = ns.as_deref_mut() {
+                    ns.close();
+                }
             }
             Event::Eof => return Err(Error::malformed(part, "unexpected end of file")),
             _ => {}
@@ -310,6 +586,38 @@ fn cache_is_trusted(kind: Option<FormulaKind>, cached_text: bool, cached_number:
     }
 }
 
+/// Loads the cell if it holds a formula that fills an area (an array formula or a data table),
+/// and says whether it did.
+fn load_filling_formula(
+    cell: &PendingCell,
+    pos: CellPos,
+    kind: Option<FormulaKind>,
+    sheet: &mut SheetBuilder<'_>,
+) -> Result<bool, Error> {
+    // A data table makes a formula of every cell of its area.
+    if kind == Some(FormulaKind::DataTable) {
+        if let Some(table) = cell
+            .formula
+            .as_ref()
+            .and_then(|formula| formula.table.as_ref())
+        {
+            load_data_table(pos, table, sheet)?;
+        }
+        return Ok(true);
+    }
+    if let Some(PendingFormula {
+        kind: FormulaKind::Array,
+        text,
+        reference,
+        ..
+    }) = &cell.formula
+    {
+        load_array(pos, text, reference.as_deref(), cell.dynamic, sheet)?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
 fn finish_cell(
     cell: &PendingCell,
     sheet: &mut SheetBuilder<'_>,
@@ -319,17 +627,8 @@ fn finish_cell(
         return Ok(());
     };
     let kind = cell.formula.as_ref().map(|formula| formula.kind);
-    // A data table holds no cell of its own.
-    if kind == Some(FormulaKind::DataTable) {
+    if load_filling_formula(cell, pos, kind, sheet)? {
         return Ok(());
-    }
-    if let Some(PendingFormula {
-        kind: FormulaKind::Array,
-        text,
-        reference,
-    }) = &cell.formula
-    {
-        return load_array(pos, text, reference.as_deref(), cell.dynamic, sheet);
     }
     // The text or the `ref` makes the cell an anchor; the group is only kept when an anchor's
     // `ref` covers the anchor itself.
@@ -338,6 +637,7 @@ fn finish_cell(
             kind: FormulaKind::Shared(group),
             text,
             reference,
+            ..
         }) => Some(SharedMember {
             group: *group,
             anchor_covers_itself: (!text.is_empty() || reference.is_some()).then(|| {
@@ -388,10 +688,11 @@ fn finish_cell(
     let cached_number =
         matches!(cell.kind.as_deref(), None | Some("n")) && matches!(&value, ValueRef::Number(_));
     let trusted = cache_is_trusted(kind, cached_text, cached_number)
-        && !cell
-            .formula
-            .as_ref()
-            .is_some_and(|formula| lexical::recalculated_on_load(&formula.text));
+        && !cell.formula.as_ref().is_some_and(|formula| {
+            lexical::recalculated_on_load(&formula.text)
+                    // A member of a shared group that has no text of its own is not looked at.
+                    || (!formula.text.is_empty() && !lexical::compiles(&formula.text))
+        });
     if trusted {
         let zero = matches!(&value, ValueRef::Number(number) if number.abs() == 0.0);
         let seen = if zero {
@@ -418,6 +719,64 @@ fn finish_cell(
             if let Some(formatted) = formatted {
                 sheet.set_rich_text(pos, plain, formatted);
             }
+        }
+    }
+    Ok(())
+}
+
+/// The formulas that `LibreOffice` makes of the cells of a data table: `TABLE`, which is the
+/// function `MULTIPLE.OPERATIONS` of the office, with the cell of the formula, the input cells and
+/// the cells that hold the values to try (`observe_datatable.py`). A table whose area does not start at
+/// the cell that holds it, that has no input cell, or whose input cell is deleted or is not a cell,
+/// makes no formula.
+fn load_data_table(
+    pos: CellPos,
+    table: &DataTable,
+    sheet: &mut SheetBuilder<'_>,
+) -> Result<(), Error> {
+    let Some(area) =
+        lexical::area(&table.reference).filter(|area| area.starts_at(pos.row, pos.col))
+    else {
+        return Ok(());
+    };
+    let (_, last) = area.corners(MAX_ROWS, MAX_COLS);
+    // The formulas are above the first row and to the left of the first column.
+    let (Some(above), Some(left)) = (pos.row.checked_sub(1), pos.col.checked_sub(1)) else {
+        return Ok(());
+    };
+    let Some(first_input) = table.r1.filter(|_| !table.deleted) else {
+        return Ok(());
+    };
+    let absolute =
+        |cell: CellPos| format!("${}${}", lexical::column_letters(cell.col), cell.row + 1);
+    for row in pos.row..=last.row {
+        for col in pos.col..=last.col {
+            let letters = lexical::column_letters(col);
+            let top = format!("{letters}${}", above + 1);
+            let side = format!("${}{}", lexical::column_letters(left), row + 1);
+            let text = if table.two_dimensions {
+                let Some(second_input) = table.r2 else {
+                    return Ok(());
+                };
+                format!(
+                    "TABLE(${}${},{},{side},{},{top})",
+                    lexical::column_letters(left),
+                    above + 1,
+                    absolute(second_input),
+                    absolute(first_input)
+                )
+            } else if table.row_input {
+                format!("TABLE({side},{},{top})", absolute(first_input))
+            } else {
+                format!("TABLE({top},{},{side})", absolute(first_input))
+            };
+            sheet.load_view(
+                CellPos { row, col },
+                &ValueRef::Number(0.0),
+                Some(FormulaRef::Text(&text)),
+                true,
+                None,
+            )?;
         }
     }
     Ok(())
@@ -450,11 +809,11 @@ fn load_array(
 
 /// The formula `LibreOffice` makes of a boolean or error cell that has none: the cell is
 /// loaded as `=TRUE()`, `=FALSE()` or the formula that its error text is.
-fn implied_formula(
+fn implied_formula<'a>(
     kind: Option<&str>,
-    stored: Option<&str>,
+    stored: Option<&'a str>,
     value: &ValueRef<'_>,
-) -> Option<&'static str> {
+) -> Option<&'a str> {
     match (kind, value) {
         (Some("b"), ValueRef::Bool(true)) => Some("TRUE()"),
         (Some("b"), ValueRef::Bool(false)) => Some("FALSE()"),

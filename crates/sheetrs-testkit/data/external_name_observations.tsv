@@ -1,0 +1,34 @@
+# The name that LibreOffice 26.8 gives (`ExternalDocLinks.ElementNames`) to the document that the relationship of an external link targets (`observe` with the target in `xl/externalLinks/_rels/externalLink1.xml.rels`).
+# A relative path is named with the folder of the workbook, here file:///home/cosmoscalibur/.cache/sheetrs-work/p2
+file:///tmp/other.xlsx	file:///tmp/other.xlsx
+/tmp/other.xlsx	file:///tmp/other.xlsx
+https://example.com/book.xlsx	https://example.com/book.xlsx
+file:///tmp/my%20book.xlsx	file:///tmp/my%20book.xlsx
+C:\x\a.xlsx	file:///C:/x/a.xlsx
+C:/x/a.xlsx	file:///C:/x/a.xlsx
+c:\x\a.xlsx	file:///c:/x/a.xlsx
+C:\my dir\a.xlsx	file:///C:/my%20dir/a.xlsx
+file:///C:/x/a.xlsx	file:///C:/x/a.xlsx
+\\server\share\a.xlsx	file://server/share/a.xlsx
+file:///tmp/other.xlsx#Sheet1	file:///tmp/other.xlsx#Sheet1
+file:///tmp/a b.xlsx	file:///tmp/a%20b.xlsx
+file:///tmp/ä b.xlsx	file:///tmp/%C3%A4%20b.xlsx
+file:///tmp/a#b.xlsx	file:///tmp/a#b.xlsx
+file:///tmp/a%41.xlsx	file:///tmp/a%41.xlsx
+file:///tmp/a.xlsx?x=1	file:///tmp/a.xlsx%3Fx=1
+http://x/a b.xlsx	http://x/a%20b.xlsx
+FILE:///tmp/a.xlsx	file:///tmp/a.xlsx
+file:/tmp/a.xlsx	file:///tmp/a.xlsx
+file:///tmp/a[1].xlsx	file:///tmp/a%5B1%5D.xlsx
+file:///tmp/a'b.xlsx	file:///tmp/a'b.xlsx
+file:///tmp/a+b.xlsx	file:///tmp/a+b.xlsx
+file:///tmp/a&b.xlsx	file:///tmp/a&b.xlsx
+file:///tmp/x/../a.xlsx	file:///tmp/a.xlsx
+file:///tmp/./a.xlsx	file:///tmp/a.xlsx
+other.xlsx	file:///home/cosmoscalibur/.cache/sheetrs-work/p2/other.xlsx
+./other.xlsx	file:///home/cosmoscalibur/.cache/sheetrs-work/p2/other.xlsx
+sub/other.xlsx	file:///home/cosmoscalibur/.cache/sheetrs-work/p2/sub/other.xlsx
+sub\other.xlsx	file:///home/cosmoscalibur/.cache/sheetrs-work/p2/sub/other.xlsx
+../other.xlsx	file:///home/cosmoscalibur/.cache/sheetrs-work/other.xlsx
+my book.xlsx	file:///home/cosmoscalibur/.cache/sheetrs-work/p2/my%20book.xlsx
+é.xlsx	file:///home/cosmoscalibur/.cache/sheetrs-work/p2/%C3%A9.xlsx

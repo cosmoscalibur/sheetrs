@@ -11,16 +11,21 @@ use sheetrs_core::{DateSystem, Frame, Settings, Visibility};
 use crate::Error;
 use crate::capture::{Tee, without_start_tag};
 use crate::lexical;
-use crate::xml::{attribute, element_text, raw_attributes, skip_element, unescape_xstring};
+use crate::namespaces::Namespaces;
+use crate::xml::{
+    attribute, checked_attributes, element_text, has_forbidden_character, raw_attributes,
+    skip_element, unescape_xstring,
+};
 
 pub(crate) const WORKBOOK_PART: &str = "xl/workbook.xml";
 pub(crate) const RELATIONSHIPS_PART: &str = "xl/_rels/workbook.xml.rels";
-pub(crate) const SHARED_STRINGS_PART: &str = "xl/sharedStrings.xml";
 
 /// A relationship of a part: what it is, and what it points at.
 pub(crate) struct Relationship {
     pub kind: String,
     pub target: String,
+    /// Whether the target is outside the package (`TargetMode="External"`).
+    pub external: bool,
 }
 
 /// A `<sheet>` entry of the workbook part.
@@ -53,6 +58,9 @@ pub(crate) struct WorkbookPart {
     pub external_references: Vec<String>,
     /// The part around the list of sheets.
     pub frame: Frame,
+    /// Whether the root element is in no namespace of spreadsheets, so that the part holds
+    /// nothing that is read.
+    pub root_foreign: bool,
 }
 
 /// The index of the sheet the workbook opens on, as `LibreOffice` reads the `activeTab`
@@ -79,15 +87,30 @@ pub(crate) fn parse_workbook<R: BufRead>(source: R) -> Result<WorkbookPart, Erro
         settings: Settings::xlsx_absent(),
         external_references: Vec::new(),
         frame: Frame::default(),
+        root_foreign: false,
     };
     let mut complete = false;
     let mut active_tab: Option<String> = None;
+    let mut namespaces = Namespaces::default();
     loop {
         buf.clear();
-        match reader
+        let event = reader
             .read_event_into(&mut buf)
-            .map_err(|source| Error::xml(part, source))?
-        {
+            .map_err(|source| Error::xml(part, source))?;
+        // `LibreOffice` reads the elements of the namespace of spreadsheets and no others; a part
+        // whose root is in another namespace has no sheets.
+        let root_foreign =
+            matches!(&event, Event::Start(_) | Event::Empty(_)) && namespaces.depth() == 0;
+        if !namespaces.filter(&mut reader, &event, part)? {
+            complete |= root_foreign;
+            workbook.root_foreign |= root_foreign;
+            continue;
+        }
+        // The office does not load a workbook part that is not well formed in any place.
+        if let Event::Start(element) | Event::Empty(element) = &event {
+            checked_attributes(element, part)?;
+        }
+        match event {
             Event::Empty(element) if element.local_name().as_ref() == "workbook" => {
                 complete = true;
             }
@@ -104,6 +127,10 @@ pub(crate) fn parse_workbook<R: BufRead>(source: R) -> Result<WorkbookPart, Erro
             }
             Event::Start(element) if element.local_name().as_ref() == "definedName" => {
                 let text = element_text(&mut reader, &mut scratch, part)?;
+                namespaces.close();
+                if has_forbidden_character(&text) {
+                    return Err(Error::malformed(part, "a forbidden character in a name"));
+                }
                 workbook
                     .defined_names
                     .push(defined_name(&element, text, part)?);
@@ -113,29 +140,9 @@ pub(crate) fn parse_workbook<R: BufRead>(source: R) -> Result<WorkbookPart, Erro
                     .defined_names
                     .push(defined_name(&element, String::new(), part)?);
             }
-            Event::Start(element) | Event::Empty(element) => match element.local_name().as_ref() {
-                "workbookPr" => {
-                    // The last properties element wins.
-                    let on = attribute(&element, "date1904", part)?
-                        .is_some_and(|text| lexical::workbook_flag(&text));
-                    workbook.date_system = if on {
-                        DateSystem::Date1904
-                    } else {
-                        DateSystem::Date1900
-                    };
-                }
-                "calcPr" => crate::calc::read(&element, &mut workbook.settings, part)?,
-                "workbookView" if active_tab.is_none() => {
-                    active_tab = Some(attribute(&element, "activeTab", part)?.unwrap_or_default());
-                }
-                "sheet" => workbook.sheets.push(sheet_entry(&element, part)?),
-                "externalReference" => {
-                    if let Some(id) = attribute(&element, "id", part)? {
-                        workbook.external_references.push(id);
-                    }
-                }
-                _ => {}
-            },
+            Event::Start(element) | Event::Empty(element) => {
+                read_property(&element, &mut workbook, &mut active_tab, part)?;
+            }
             Event::End(element) if element.local_name().as_ref() == "workbook" => complete = true,
             Event::Eof if complete => {
                 // The sheet the workbook opens on is shown, whatever its state says.
@@ -154,6 +161,40 @@ pub(crate) fn parse_workbook<R: BufRead>(source: R) -> Result<WorkbookPart, Erro
             _ => {}
         }
     }
+}
+
+/// Reads what the element `element` of the workbook part says about the properties, the
+/// calculation, the view, a sheet or an external reference.
+fn read_property(
+    element: &quick_xml::events::BytesStart<'_>,
+    workbook: &mut WorkbookPart,
+    active_tab: &mut Option<String>,
+    part: &str,
+) -> Result<(), Error> {
+    match element.local_name().as_ref() {
+        "workbookPr" => {
+            // The last properties element wins.
+            let on = attribute(element, "date1904", part)?
+                .is_some_and(|text| lexical::workbook_flag(&text));
+            workbook.date_system = if on {
+                DateSystem::Date1904
+            } else {
+                DateSystem::Date1900
+            };
+        }
+        "calcPr" => crate::calc::read(element, &mut workbook.settings, part)?,
+        "workbookView" if active_tab.is_none() => {
+            *active_tab = Some(attribute(element, "activeTab", part)?.unwrap_or_default());
+        }
+        "sheet" => workbook.sheets.push(sheet_entry(element, part)?),
+        "externalReference" => {
+            if let Some(id) = attribute(element, "id", part)? {
+                workbook.external_references.push(id);
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 fn defined_name(
@@ -192,41 +233,58 @@ fn sheet_entry(
     })
 }
 
-/// Maps each relationship id of the part `part` to its target.
+/// Maps each relationship id of the part `part` to its target. `LibreOffice` stops reading the
+/// part at the first thing in it that is not well formed (a repeated attribute, an end tag that
+/// closes another element, an entity that is not defined, a part cut short) and keeps the
+/// relationships it read before; a relationship with no `Id` or no `Target` is not kept.
 pub(crate) fn parse_relationships<R: BufRead>(
     source: R,
     part: &str,
 ) -> Result<HashMap<String, Relationship>, Error> {
+    let mut targets = HashMap::new();
+    match scan_relationships(source, part, &mut targets) {
+        Ok(()) | Err(Error::Xml { .. } | Error::Malformed { .. }) => Ok(targets),
+        Err(other) => Err(other),
+    }
+}
+
+fn scan_relationships<R: BufRead>(
+    source: R,
+    part: &str,
+    targets: &mut HashMap<String, Relationship>,
+) -> Result<(), Error> {
     let mut reader = Reader::from_reader(source);
     let mut buf = Vec::new();
-    let mut targets = HashMap::new();
-    let mut complete = false;
     loop {
         buf.clear();
         match reader
             .read_event_into(&mut buf)
             .map_err(|source| Error::xml(part, source))?
         {
-            Event::Start(element) | Event::Empty(element)
-                if element.local_name().as_ref() == "Relationship" =>
-            {
+            Event::Start(element) | Event::Empty(element) => {
+                checked_attributes(&element, part)?;
+                if element.local_name().as_ref() != "Relationship" {
+                    continue;
+                }
                 let (Some(id), Some(target)) = (
                     attribute(&element, "Id", part)?,
                     attribute(&element, "Target", part)?,
                 ) else {
-                    return Err(Error::malformed(part, "a relationship has no Id or Target"));
+                    continue;
                 };
                 let kind = attribute(&element, "Type", part)?.unwrap_or_default();
-                targets.insert(id, Relationship { kind, target });
+                let external =
+                    attribute(&element, "TargetMode", part)?.as_deref() == Some("External");
+                targets.insert(
+                    id,
+                    Relationship {
+                        kind,
+                        target,
+                        external,
+                    },
+                );
             }
-            Event::Empty(element) if element.local_name().as_ref() == "Relationships" => {
-                complete = true;
-            }
-            Event::End(element) if element.local_name().as_ref() == "Relationships" => {
-                complete = true;
-            }
-            Event::Eof if complete => return Ok(targets),
-            Event::Eof => return Err(Error::malformed(part, "unexpected end of file")),
+            Event::Eof => return Ok(()),
             _ => {}
         }
     }
@@ -241,28 +299,55 @@ pub(crate) struct SharedStrings {
     pub formatted: HashMap<usize, String>,
 }
 
-pub(crate) fn parse_shared_strings<R: BufRead>(source: R) -> Result<SharedStrings, Error> {
-    let part = SHARED_STRINGS_PART;
-    let mut reader = Reader::from_reader(Tee::new(source, true));
-    let mut buf = Vec::new();
+pub(crate) fn parse_shared_strings<R: BufRead>(
+    source: R,
+    part: &str,
+) -> Result<SharedStrings, Error> {
     let mut strings = SharedStrings {
         plain: Vec::new(),
         formatted: HashMap::new(),
     };
+    let mut prefixed = false;
+    // `LibreOffice` stops reading the part at the first thing in it that is not well formed and
+    // keeps the strings it read before; a string that was not finished is not kept.
+    match scan_strings(source, part, &mut strings, &mut prefixed) {
+        Ok(()) | Err(Error::Xml { .. } | Error::Malformed { .. }) => {}
+        Err(other) => return Err(other),
+    }
+    // Formatted text is written under unprefixed elements, which a prefixed part does not have.
+    if prefixed {
+        strings.formatted.clear();
+    }
+    Ok(strings)
+}
+
+fn scan_strings<R: BufRead>(
+    source: R,
+    part: &str,
+    strings: &mut SharedStrings,
+    prefixed: &mut bool,
+) -> Result<(), Error> {
+    let mut reader = Reader::from_reader(Tee::new(source, true));
+    let mut buf = Vec::new();
     let mut current: Option<String> = None;
     let mut start_tag = String::new();
     let mut has_runs = false;
-    let mut prefixed = false;
-    let mut complete = false;
+    let mut namespaces = Namespaces::default();
     loop {
         buf.clear();
-        match reader
+        let event = reader
             .read_event_into(&mut buf)
-            .map_err(|source| Error::xml(part, source))?
-        {
+            .map_err(|source| Error::xml(part, source))?;
+        if !namespaces.filter(&mut reader, &event, part)? {
+            continue;
+        }
+        if let Event::Start(element) | Event::Empty(element) = &event {
+            checked_attributes(element, part)?;
+        }
+        match event {
             Event::Start(element) => match (element.local_name().as_ref(), current.as_mut()) {
                 ("si", _) => {
-                    prefixed |= element.name().as_ref().contains(':');
+                    *prefixed |= element.name().as_ref().contains(':');
                     current = Some(String::new());
                     has_runs = false;
                     // What is kept of the element is its start tag and what follows it.
@@ -275,14 +360,18 @@ pub(crate) fn parse_shared_strings<R: BufRead>(source: R) -> Result<SharedString
                     };
                 }
                 ("r", Some(_)) => has_runs = true,
-                ("rPh", Some(_)) => skip_element(&mut reader, &element, part)?,
+                ("rPh", Some(_)) => {
+                    skip_element(&mut reader, &element, part)?;
+                    namespaces.close();
+                }
                 ("t", Some(text)) => {
                     let mut scratch = Vec::new();
-                    text.push_str(&unescape_xstring(&element_text(
-                        &mut reader,
-                        &mut scratch,
-                        part,
-                    )?));
+                    let raw = element_text(&mut reader, &mut scratch, part)?;
+                    if has_forbidden_character(&raw) {
+                        return Err(Error::malformed(part, "a forbidden character"));
+                    }
+                    text.push_str(&unescape_xstring(&raw));
+                    namespaces.close();
                 }
                 _ => {}
             },
@@ -301,17 +390,7 @@ pub(crate) fn parse_shared_strings<R: BufRead>(source: R) -> Result<SharedString
                     .plain
                     .push(Arc::from(lexical::normalize_line_breaks(&text).as_ref()));
             }
-            Event::Empty(element) if element.local_name().as_ref() == "sst" => complete = true,
-            Event::End(element) if element.local_name().as_ref() == "sst" => complete = true,
-            Event::Eof if complete => {
-                // Formatted text is written under unprefixed elements, which a prefixed part
-                // does not have.
-                if prefixed {
-                    strings.formatted.clear();
-                }
-                return Ok(strings);
-            }
-            Event::Eof => return Err(Error::malformed(part, "unexpected end of file")),
+            Event::Eof => return Ok(()),
             _ => {}
         }
     }
@@ -335,10 +414,137 @@ pub(crate) fn parse_external_link<R: BufRead>(
             Event::Start(element) | Event::Empty(element)
                 if element.local_name().as_ref() == "externalBook" =>
             {
+                // A tag that is not well formed names no document.
+                checked_attributes(&element, part)?;
                 return attribute(&element, "id", part);
             }
             Event::Eof => return Ok(None),
             _ => {}
         }
+    }
+}
+
+/// The name and size in points of the first font of a styles part, which is the default font of
+/// the document; a font without `sz` is 11 points, as the office reads it. `None` when the part
+/// has no font with a name.
+pub(crate) fn parse_default_font<R: BufRead>(source: R) -> Result<Option<(String, f64)>, String> {
+    let mut reader = Reader::from_reader(source);
+    let mut buf = Vec::new();
+    let (mut fonts, mut inside, mut name, mut size) = (false, false, None, None);
+    loop {
+        buf.clear();
+        match reader
+            .read_event_into(&mut buf)
+            .map_err(|error| error.to_string())?
+        {
+            Event::Start(element) if element.local_name().as_ref() == "fonts" => fonts = true,
+            // The element of the fonts ends before any other `font` of the part, such as the ones
+            // of the differential styles, which are not the default font.
+            Event::End(element) if element.local_name().as_ref() == "fonts" => return Ok(None),
+            Event::Empty(element) if element.local_name().as_ref() == "fonts" => return Ok(None),
+            Event::Start(element) if fonts && element.local_name().as_ref() == "font" => {
+                inside = true;
+            }
+            // A first font with nothing in it names no font.
+            Event::Empty(element)
+                if fonts && !inside && element.local_name().as_ref() == "font" =>
+            {
+                return Ok(None);
+            }
+            Event::Empty(element) | Event::Start(element) if inside => {
+                let value = attribute(&element, "val", "styles").ok().flatten();
+                match element.local_name().as_ref() {
+                    "name" if name.is_none() => name = value,
+                    "sz" if size.is_none() => {
+                        size = Some(
+                            value
+                                .and_then(|text| text.trim().parse::<f64>().ok())
+                                .ok_or("the size of the first font is not a number")?,
+                        );
+                    }
+                    _ => {}
+                }
+            }
+            Event::End(element) if element.local_name().as_ref() == "font" => {
+                return Ok(name.map(|name| (name, size.unwrap_or(11.0))));
+            }
+            Event::Eof => return Ok(None),
+            _ => {}
+        }
+    }
+}
+
+/// The number format of each cell style (`cellXfs`) of a styles part, as the office shows its
+/// code: the `numFmtId` of the style is a built-in format or one that `numFmts` defines, and a
+/// style with neither is `General`.
+pub(crate) fn parse_number_formats<R: BufRead>(source: R) -> Result<Vec<String>, String> {
+    let mut reader = Reader::from_reader(source);
+    let mut buf = Vec::new();
+    let mut defined: HashMap<u32, String> = HashMap::new();
+    let mut formats = Vec::new();
+    let mut in_xfs = false;
+    loop {
+        buf.clear();
+        match reader
+            .read_event_into(&mut buf)
+            .map_err(|error| error.to_string())?
+        {
+            Event::Empty(element) | Event::Start(element)
+                if element.local_name().as_ref() == "numFmt" =>
+            {
+                let id = attribute(&element, "numFmtId", "styles").ok().flatten();
+                let code = attribute(&element, "formatCode", "styles").ok().flatten();
+                if let (Some(id), Some(code)) = (id, code)
+                    && let Ok(id) = id.trim().parse::<u32>()
+                {
+                    defined.insert(id, sheetrs_io::office_number_format(&code));
+                }
+            }
+            Event::Start(element) if element.local_name().as_ref() == "cellXfs" => in_xfs = true,
+            Event::End(element) if element.local_name().as_ref() == "cellXfs" => {
+                return Ok(formats);
+            }
+            Event::Empty(element) | Event::Start(element)
+                if in_xfs && element.local_name().as_ref() == "xf" =>
+            {
+                let id = attribute(&element, "numFmtId", "styles")
+                    .ok()
+                    .flatten()
+                    .and_then(|text| text.trim().parse::<u32>().ok())
+                    .unwrap_or(0);
+                let code = defined
+                    .get(&id)
+                    .cloned()
+                    .or_else(|| sheetrs_io::built_in_number_format(id).map(str::to_owned))
+                    .unwrap_or_else(|| "General".to_owned());
+                formats.push(code);
+            }
+            Event::Eof => return Ok(formats),
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod default_font_tests {
+    use super::parse_default_font;
+
+    fn font(styles: &str) -> Result<Option<(String, f64)>, String> {
+        parse_default_font(styles.as_bytes())
+    }
+
+    #[test]
+    fn first_font_only() {
+        let first = r#"<fonts count="2"><font><sz val="12"/><name val="Arial"/></font><font><sz val="30"/><name val="Calibri"/></font></fonts>"#;
+        assert_eq!(font(first), Ok(Some(("Arial".to_owned(), 12.0))));
+        // A differential style has fonts too, which are not the default font.
+        for empty in [
+            r#"<fonts count="0"></fonts><dxfs><dxf><font><sz val="20"/><name val="Arial"/></font></dxf></dxfs>"#,
+            r#"<fonts count="0"/><dxfs><dxf><font><sz val="20"/><name val="Arial"/></font></dxf></dxfs>"#,
+            r#"<dxfs><dxf><font><sz val="20"/><name val="Arial"/></font></dxf></dxfs>"#,
+        ] {
+            assert_eq!(font(empty), Ok(None), "{empty}");
+        }
+        assert_eq!(font(r"<fonts><font/></fonts>"), Ok(None));
     }
 }

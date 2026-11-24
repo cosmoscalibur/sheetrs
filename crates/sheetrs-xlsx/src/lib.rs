@@ -14,9 +14,12 @@ mod columns;
 mod error;
 mod lexical;
 mod names;
+mod namespaces;
 mod parallel;
 mod parts;
 mod refquirk;
+mod styles;
+mod validation;
 mod vba;
 mod worksheet;
 mod write;
@@ -25,7 +28,8 @@ mod xml;
 use std::io::{BufReader, Read, Seek};
 
 use sheetrs_core::{
-    Frame, OpaquePackage, OpaquePart, PackageFormat, SheetBuilder, SheetOpaque, Workbook,
+    DateSystem, FormulaRef, Frame, OpaquePackage, OpaquePart, PackageFormat, SheetBuilder,
+    SheetOpaque, Workbook,
 };
 use zip::ZipArchive;
 use zip::result::ZipError;
@@ -34,10 +38,10 @@ pub use error::Error;
 pub use write::write;
 
 use parts::{
-    RELATIONSHIPS_PART, SHARED_STRINGS_PART, WORKBOOK_PART, parse_external_link,
-    parse_relationships, parse_shared_strings, parse_workbook,
+    RELATIONSHIPS_PART, WORKBOOK_PART, parse_external_link, parse_relationships,
+    parse_shared_strings, parse_workbook,
 };
-use worksheet::{ValueContext, parse_worksheet};
+use worksheet::{ReadMode, ValueContext, parse_worksheet};
 
 /// The most bytes of package entries that a workbook carries to write them back.
 const MAX_OPAQUE_BYTES: u64 = 1 << 29;
@@ -61,11 +65,25 @@ pub fn read<R: Read + Seek>(source: R) -> Result<Workbook, Error> {
     read_with_workers(source, 1)
 }
 
+/// How many worksheets `read_parallel` has read in blocks so far in this process, which is what the
+/// tests of the reader look at to tell that a worksheet was read that way and not in one piece.
+#[doc(hidden)]
+#[must_use]
+pub fn worksheets_read_in_blocks() -> usize {
+    parallel::READ_IN_BLOCKS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Reads a workbook like [`read`], parsing the large worksheets in blocks of rows on up to
-/// `workers` threads, and leaves the same workbook. One worker, or a target without threads, reads
-/// like [`read`]; the number to give is what `std::thread::available_parallelism` says, which is
-/// an error, and so one worker, where the target has no threads. A worksheet whose blocks hold a
-/// cell at the same address, or that has a row without its `r` attribute, is read in order.
+/// `workers` threads. One worker, or a target without threads, reads like [`read`]; the number to
+/// give is what `std::thread::available_parallelism` says, which is an error, and so one worker,
+/// where the target has no threads.
+///
+/// A worksheet is read in blocks only while its blocks are plain: whatever makes the reading
+/// depend on what came before a block, it is read in one piece instead, so that the workbook and
+/// the errors are those of [`read`]. That is the case for a worksheet whose blocks hold a cell at
+/// the same address, a row without its `r` attribute, a row inside a row, a declaration of a
+/// namespace or a prefixed row, a `sheetData` that ends before the last block, or anything that
+/// is not well-formed XML.
 ///
 /// # Errors
 ///
@@ -83,17 +101,19 @@ pub fn read_parallel<R: Read + Seek>(source: R, workers: usize) -> Result<Workbo
 fn read_with_workers<R: Read + Seek>(source: R, workers: usize) -> Result<Workbook, Error> {
     let mut archive = ZipArchive::new(source)?;
 
-    let workbook_part = parse_workbook(open(&mut archive, WORKBOOK_PART)?)?;
+    let mut workbook_part = parse_workbook(
+        open_part(&mut archive, WORKBOOK_PART, false)?
+            .ok_or_else(|| Error::MissingPart(WORKBOOK_PART.to_owned()))?,
+    )?;
+    if workbook_part.frame.prefixed {
+        // A prefix declared below the root: the part is read again with its prefixes removed.
+        workbook_part = parse_workbook(
+            open_part(&mut archive, WORKBOOK_PART, true)?
+                .ok_or_else(|| Error::MissingPart(WORKBOOK_PART.to_owned()))?,
+        )?;
+    }
     let targets = parse_relationships(open(&mut archive, RELATIONSHIPS_PART)?, RELATIONSHIPS_PART)?;
-    let shared_strings_part = open_optional(&mut archive, SHARED_STRINGS_PART)?;
-    let has_shared_strings = shared_strings_part.is_some();
-    let shared_strings = shared_strings_part
-        .map(parse_shared_strings)
-        .transpose()?
-        .unwrap_or_else(|| parts::SharedStrings {
-            plain: Vec::new(),
-            formatted: std::collections::HashMap::new(),
-        });
+    let (shared_strings, shared_path) = read_shared_strings(&mut archive, &targets)?;
 
     let known_generator = generator_is_known(&mut archive);
     let context = ValueContext {
@@ -107,84 +127,290 @@ fn read_with_workers<R: Read + Seek>(source: R, workers: usize) -> Result<Workbo
     let mut workbook = Workbook::new();
     workbook.set_date_system(workbook_part.date_system);
     workbook.set_settings(workbook_part.settings.clone());
+    read_default_font(&mut archive, &targets, &mut workbook)?;
     let mut sheet_parts = std::collections::HashSet::new();
     let mut prefixed = workbook_part.frame.prefixed;
     for (position, entry) in workbook_part.sheets.into_iter().enumerate() {
-        let target = targets
+        let name = unused_sheet_name(&workbook, &entry.name);
+        // A sheet whose relationship is missing is an empty sheet.
+        let Some(target) = targets
             .get(&entry.relationship_id)
             .map(|found| &found.target)
-            .ok_or_else(|| {
-                Error::malformed(
-                    WORKBOOK_PART,
-                    format!("sheet {:?} refers to an unknown relationship", entry.name),
-                )
-            })?;
+        else {
+            add_empty_sheet(&mut workbook, name, entry.visibility);
+            continue;
+        };
         let part = resolve_target(target);
-        let mut sheet = workbook.sheet_builder(entry.name.clone());
-        sheet.set_visibility(entry.visibility);
-        let file = open(&mut archive, &part)?;
-        let frame = if workers > 1 && file.get_ref().size() >= PARALLEL_MIN_BYTES {
-            parallel::parse_worksheet(file, &mut sheet, &context, &part, workers)?
-        } else {
-            Some(parse_worksheet(file, &mut sheet, &context, &part, true)?)
-        };
-        let frame = if let Some(frame) = frame {
-            frame
-        } else {
-            // The blocks overlapped: only reading the part in order resolves the addresses.
-            sheet.discard();
-            sheet = workbook.sheet_builder(entry.name);
-            sheet.set_visibility(entry.visibility);
-            let file = open(&mut archive, &part)?;
-            parse_worksheet(file, &mut sheet, &context, &part, true)?
-        };
-        prefixed |= carry(&mut sheet, frame, &part, entry.attributes, position)?;
+        // A sheet whose part is missing is an empty sheet too.
+        if matches!(archive.by_name(&part), Err(ZipError::FileNotFound)) {
+            add_empty_sheet(&mut workbook, name, entry.visibility);
+            continue;
+        }
+        prefixed |= read_sheet(
+            &mut archive,
+            &mut workbook,
+            &context,
+            (workers, position),
+            (name, entry),
+            &part,
+        )?;
         sheet_parts.insert(part);
-        sheet.finish_loaded();
+    }
+    // A workbook with no sheet has the one that `LibreOffice` makes.
+    if workbook.sheets().len() == 0 {
+        add_empty_sheet(
+            &mut workbook,
+            "Sheet1".to_owned(),
+            sheetrs_core::Visibility::Visible,
+        );
     }
     refquirk::settle(&mut workbook)?;
-    // `LibreOffice` calculates every formula of a workbook whose plain formulas cache zeros and
-    // nothing else that it trusts.
-    if context
-        .zero_cache_seen
-        .load(std::sync::atomic::Ordering::Relaxed)
-        && !context
-            .evidence_cache_seen
-            .load(std::sync::atomic::Ordering::Relaxed)
-    {
+    mark_stale_on_zero_caches(&context, &mut workbook);
+    let named = read_external_links(
+        &mut archive,
+        &targets,
+        &workbook_part.external_references,
+        &mut workbook,
+    )?;
+    let built_in_names = names::load_names(&mut workbook, &workbook_part.defined_names, &named)?;
+    name_unlisted_documents(&mut workbook, &named);
+    list_vba_project(&mut archive, &targets, &mut workbook)?;
+    // Entries too large to keep are not carried: the workbook says so, and the writer of XLSX
+    // refuses to write what it would lose without saying.
+    let carried = if prefixed {
+        Err("a part of the package names its elements with a prefix")
+    } else {
+        unread_parts(&mut archive, &sheet_parts, shared_path.as_deref())?.ok_or(
+            "the entries of the package that are not interpreted add up to more than 512 MiB",
+        )
+    };
+    match carried {
+        // A workbook part that holds nothing that is read leaves nothing to carry.
+        _ if workbook_part.root_foreign => {}
+        Ok(parts) => workbook.set_opaque(OpaquePackage {
+            parts,
+            ..opaque_package(
+                workbook_part.frame,
+                workbook_part.date_system,
+                built_in_names,
+                shared_path,
+                sheet_parts,
+            )
+        }),
+        Err(reason) => workbook.set_uncarried(reason),
+    }
+    Ok(workbook)
+}
+
+/// Reads the sheet `name` of the workbook from `part`, and says whether the part names its
+/// elements with a prefix that the model cannot carry.
+fn read_sheet<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+    workbook: &mut Workbook,
+    context: &ValueContext<'_>,
+    (workers, position): (usize, usize),
+    (name, entry): (String, parts::SheetEntry),
+    part: &str,
+) -> Result<bool, Error> {
+    let part = part.to_owned();
+    let name_again = name.clone();
+    let mut sheet = workbook.sheet_builder(name.clone());
+    sheet.set_visibility(entry.visibility);
+    let frame = {
+        let source =
+            open_part(archive, &part, false)?.ok_or_else(|| Error::MissingPart(part.clone()))?;
+        match source {
+            namespaces::Source::Entry(file)
+                if workers > 1 && file.get_ref().size() >= PARALLEL_MIN_BYTES =>
+            {
+                parallel::parse_worksheet(file, &mut sheet, context, &part, workers)?
+            }
+            source => Some(parse_worksheet(
+                source,
+                &mut sheet,
+                context,
+                &part,
+                ReadMode::Whole,
+            )?),
+        }
+    };
+    let frame = if let Some(frame) = frame {
+        frame
+    } else {
+        // The blocks overlapped: only reading the part in order resolves the addresses.
+        sheet.discard();
+        sheet = workbook.sheet_builder(name);
+        sheet.set_visibility(entry.visibility);
+        let file =
+            open_part(archive, &part, false)?.ok_or_else(|| Error::MissingPart(part.clone()))?;
+        parse_worksheet(file, &mut sheet, context, &part, ReadMode::Whole)?
+    };
+    // A prefix that is declared below the root is not found by the first look at the part:
+    // the part is read again with its prefixes removed.
+    let frame = if frame.prefixed {
+        sheet.discard();
+        sheet = workbook.sheet_builder(name_again);
+        sheet.set_visibility(entry.visibility);
+        let source =
+            open_part(archive, &part, true)?.ok_or_else(|| Error::MissingPart(part.clone()))?;
+        parse_worksheet(source, &mut sheet, context, &part, ReadMode::Whole)?
+    } else {
+        frame
+    };
+    let prefixed = carry(&mut sheet, frame, &part, entry.attributes, position)?;
+    sheet.finish_loaded();
+    Ok(prefixed)
+}
+
+/// The shared strings of the package and the part that holds them. The part is the one that the
+/// relationship of type `sharedStrings` with the smallest id names, whatever its place in the part
+/// of the relationships; `LibreOffice` reads no other, and a relationship whose part is missing
+/// gives no strings.
+fn read_shared_strings<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+    targets: &std::collections::HashMap<String, parts::Relationship>,
+) -> Result<(parts::SharedStrings, Option<String>), Error> {
+    let path = targets
+        .iter()
+        .filter(|(_, found)| {
+            !found.external && found.kind.to_ascii_lowercase().ends_with("/sharedstrings")
+        })
+        .min_by_key(|(id, _)| id.as_str())
+        .map(|(_, found)| resolve_target(&found.target));
+    let strings = match &path {
+        Some(path) => open_part(archive, path, false)?
+            .map(|source| parse_shared_strings(source, path))
+            .transpose()?,
+        None => None,
+    };
+    let path = path.filter(|_| strings.is_some());
+    Ok((
+        strings.unwrap_or_else(|| parts::SharedStrings {
+            plain: Vec::new(),
+            formatted: std::collections::HashMap::new(),
+        }),
+        path,
+    ))
+}
+
+/// Adds to `workbook` a sheet with no cells, called `name`.
+fn add_empty_sheet(workbook: &mut Workbook, name: String, visibility: sheetrs_core::Visibility) {
+    let mut sheet = workbook.sheet_builder(name);
+    sheet.set_visibility(visibility);
+    sheet.finish_loaded();
+}
+
+/// The name that the next sheet of `workbook` gets when the package names it `name`.
+fn unused_sheet_name(workbook: &Workbook, name: &str) -> String {
+    let existing: Vec<&str> = workbook.sheets().map(|sheet| sheet.name()).collect();
+    sheetrs_io::sheet_name(&existing, name, sheetrs_io::SheetNaming::Xlsx)
+}
+
+/// The package a workbook was read from, without the entries that it carries.
+fn opaque_package(
+    frame: Frame,
+    date_system: DateSystem,
+    defined_names: Vec<String>,
+    shared_strings: Option<String>,
+    sheet_parts: std::collections::HashSet<String>,
+) -> OpaquePackage {
+    OpaquePackage {
+        format: PackageFormat::Xlsx,
+        parts: Vec::new(),
+        frame,
+        date_system,
+        defined_names,
+        pristine: None,
+        shared_strings,
+        sheet_parts: sheet_parts.into_iter().collect(),
+    }
+}
+
+/// `LibreOffice` calculates every formula of a workbook whose plain formulas cache zeros and
+/// nothing else that it trusts.
+fn mark_stale_on_zero_caches(context: &ValueContext<'_>, workbook: &mut Workbook) {
+    let order = std::sync::atomic::Ordering::Relaxed;
+    if context.zero_cache_seen.load(order) && !context.evidence_cache_seen.load(order) {
         workbook.mark_formulas_stale();
     }
-    let built_in_names = names::load_names(
-        &mut workbook,
-        &workbook_part.defined_names,
-        workbook_part.external_references.len(),
-    )?;
-    for reference in &workbook_part.external_references {
+}
+
+/// Lists in `workbook` the documents that the external links of the package name, and says for
+/// each link, in order, whether it names one.
+fn read_external_links<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+    targets: &std::collections::HashMap<String, parts::Relationship>,
+    references: &[String],
+    workbook: &mut Workbook,
+) -> Result<Vec<bool>, Error> {
+    let mut named = Vec::with_capacity(references.len());
+    for reference in references {
         // A link that cannot be read names no document, and the workbook loads without it.
-        let target = match external_target(&mut archive, &targets, reference) {
+        let target = match external_target(archive, targets, reference) {
             Err(Error::Xml { .. } | Error::Malformed { .. }) => None,
             other => other?,
         };
+        named.push(target.is_some());
         if let Some(target) = target {
-            workbook.add_external_link(&target);
+            workbook.add_external_link(&sheetrs_io::external_document_name(&target));
         }
     }
-    list_vba_project(&mut archive, &targets, &mut workbook)?;
-    // A part with prefixed names, or entries too large to keep, is not carried: the writer then
-    // builds the package from the model.
-    if !prefixed && let Some(parts) = unread_parts(&mut archive, &sheet_parts)? {
-        workbook.set_opaque(OpaquePackage {
-            format: PackageFormat::Xlsx,
-            parts,
-            frame: workbook_part.frame,
-            date_system: workbook_part.date_system,
-            defined_names: built_in_names,
-            pristine: None,
-            shared_strings: has_shared_strings.then(|| SHARED_STRINGS_PART.to_owned()),
-            sheet_parts: sheet_parts.into_iter().collect(),
-        });
+    Ok(named)
+}
+
+/// Lists the documents that the formulas of the cells refer to by a number that no link of the
+/// package names: `LibreOffice` names such a document by the number.
+fn name_unlisted_documents(workbook: &mut Workbook, named: &[bool]) {
+    let mut unlisted = std::collections::BTreeSet::new();
+    for sheet in workbook.sheets() {
+        for (_, cell) in sheet.cells() {
+            let Some(FormulaRef::Text(text)) = cell.formula else {
+                continue;
+            };
+            if !text.contains('[') {
+                continue;
+            }
+            for index in lexical::external_indices(text) {
+                if index == 0 || !named.get(index - 1).copied().unwrap_or(false) {
+                    unlisted.insert(index);
+                }
+            }
+        }
     }
-    Ok(workbook)
+    for index in unlisted {
+        workbook.add_external_link(&index.to_string());
+    }
+}
+
+/// Gives `workbook` the default font that the styles part of the package names, if it names one.
+fn read_default_font<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+    targets: &std::collections::HashMap<String, parts::Relationship>,
+    workbook: &mut Workbook,
+) -> Result<(), Error> {
+    // With two relationships of styles the one with the smaller id is read.
+    let styles = targets
+        .iter()
+        .filter(|(_, found)| found.kind.ends_with("/styles"))
+        .min_by_key(|(id, _)| id.as_str())
+        .map(|(_, found)| resolve_target(&found.target));
+    let Some(styles) = styles else {
+        return Ok(());
+    };
+    if let Some(part) = open_optional(archive, &styles)?
+        && let Ok(formats) = parts::parse_number_formats(part)
+    {
+        workbook.set_number_formats(formats);
+    }
+    let Some(part) = open_optional(archive, &styles)? else {
+        return Ok(());
+    };
+    match parts::parse_default_font(part) {
+        Ok(Some((font, size))) => workbook.set_default_font(&font, size),
+        Ok(None) => {}
+        Err(reason) => workbook.set_default_font_issue(&format!("{styles}: {reason}")),
+    }
+    Ok(())
 }
 
 /// Gives `sheet` what it carries from the part at `part`, whose columns the model reads; returns
@@ -199,6 +425,8 @@ fn carry(
     let prefixed = frame.prefixed;
     columns::take(&mut frame.head, sheet, part)?;
     autofilter::mark(&frame.tail, sheet, part)?;
+    autofilter::read(&frame.tail, sheet, part)?;
+    validation::read(&frame.tail, sheet, part)?;
     sheet.set_opaque(SheetOpaque {
         frame,
         part: part.to_owned(),
@@ -215,6 +443,7 @@ fn carry(
 fn unread_parts<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
     sheet_parts: &std::collections::HashSet<String>,
+    shared_strings: Option<&str>,
 ) -> Result<Option<Vec<OpaquePart>>, Error> {
     let mut parts = Vec::new();
     let mut total: u64 = 0;
@@ -223,7 +452,7 @@ fn unread_parts<R: Read + Seek>(
         let name = file.name()?.into_owned();
         if file.is_dir()
             || name == WORKBOOK_PART
-            || name == SHARED_STRINGS_PART
+            || shared_strings == Some(name.as_str())
             || sheet_parts.contains(&name)
         {
             continue;
@@ -360,6 +589,37 @@ fn open<'a, R: Read + Seek>(
     name: &str,
 ) -> Result<BufReader<zip::read::ZipFile<'a, R>>, Error> {
     open_optional(archive, name)?.ok_or_else(|| Error::MissingPart(name.to_owned()))
+}
+
+/// Opens the part `name` of the package, rewritten without prefixes when it names its elements
+/// with one, so that what the readers and the writer know by name is what the part has.
+fn open_part<'a, R: Read + Seek>(
+    archive: &'a mut ZipArchive<R>,
+    name: &str,
+    force: bool,
+) -> Result<Option<namespaces::Source<'a, R>>, Error> {
+    let mut start = Vec::new();
+    match archive.by_name(name) {
+        Ok(file) => {
+            file.take(namespaces::ROOT_BYTES as u64)
+                .read_to_end(&mut start)
+                .map_err(|error| Error::Zip(ZipError::Io(error)))?;
+        }
+        Err(ZipError::FileNotFound) => return Ok(None),
+        Err(error) => return Err(error.into()),
+    }
+    if !force && !namespaces::names_with_prefix(&start) {
+        return Ok(open_optional(archive, name)?.map(namespaces::Source::Entry));
+    }
+    let Some(mut part) = open_optional(archive, name)? else {
+        return Ok(None);
+    };
+    let mut bytes = Vec::new();
+    part.read_to_end(&mut bytes)
+        .map_err(|error| Error::Zip(ZipError::Io(error)))?;
+    Ok(Some(namespaces::Source::Rewritten(std::io::Cursor::new(
+        namespaces::unprefixed(&bytes, name)?,
+    ))))
 }
 
 /// Whether the package says it was saved by Excel or by `LibreOffice`, whose cached texts

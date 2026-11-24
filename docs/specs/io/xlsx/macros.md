@@ -15,4 +15,4 @@
 - The reader does not look at a project of more than 64 MiB, at a `dir` stream of more than
   16 MiB of text, or at a compound file whose header lies about its sectors; it lists no module
   for them. The limits of LibreOffice are not known.
-- XLM macro sheets are read as sheets and not listed.
+- XLM macro sheets are read as sheets and not listed. Blocked: no producer that the project has (LibreOffice saves no macro sheets) makes one, and a hand-written `xl/macrosheets` part would measure the writer of the test and not a file from Excel.

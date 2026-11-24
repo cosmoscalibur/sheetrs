@@ -12,19 +12,20 @@ use quick_xml::events::Event;
 use quick_xml::{Reader, XmlVersion};
 use sheetrs_core::{
     CellPos, CellView, DateSystem, ErrorKind, FormulaGrammar, FormulaRef, LineAttrs,
-    LineVisibility, NamedExpression, OpaquePackage, PackageFormat, SheetView, ValueRef, Visibility,
-    Workbook,
+    LineVisibility, MAX_COLS, MAX_ROWS, NamedExpression, OpaquePackage, PackageFormat, SheetView,
+    ValueRef, Visibility, Workbook,
 };
 use zip::CompressionMethod;
 use zip::ZipArchive;
 use zip::write::{SimpleFileOptions, ZipWriter};
 
 use crate::Error;
+use crate::validation::Bands;
 
-const NAMESPACES: &str = r#"xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:calcext="urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0" xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2""#;
+const NAMESPACES: &str = r#"xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:calcext="urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0" xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2" xmlns:number="urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0""#;
 const MIME_TYPE: &str = "application/vnd.oasis.opendocument.spreadsheet";
 /// The version of the format of the packages the writer starts.
-const ODF_VERSION: &str = "1.3";
+const ODF_VERSION: &str = "1.4";
 const MANIFEST_PART: &str = "META-INF/manifest.xml";
 const FLUSH_BYTES: usize = 1 << 16;
 /// The name of the style that hides a table.
@@ -39,6 +40,8 @@ struct LineStyles {
     columns: Vec<(u64, bool)>,
     /// The number of the style of each size, for rows and for columns.
     numbers: HashMap<(Axis, (u64, bool)), usize>,
+    /// The twips of the digit of the default font of the workbook.
+    digit: f64,
 }
 
 /// Whether a style is for rows or for columns.
@@ -50,7 +53,10 @@ enum Axis {
 
 impl LineStyles {
     fn new(workbook: &Workbook) -> Self {
-        let mut styles = Self::default();
+        let mut styles = Self {
+            digit: workbook.digit_twips(),
+            ..Self::default()
+        };
         for sheet in workbook.sheets() {
             for (_, _, attrs) in sheet.row_attrs() {
                 styles.note(Axis::Rows, attrs);
@@ -62,14 +68,14 @@ impl LineStyles {
         styles
     }
 
-    fn key(attrs: &LineAttrs) -> Option<(u64, bool)> {
+    fn key(&self, attrs: &LineAttrs) -> Option<(u64, bool)> {
         attrs
             .size
-            .map(|size| (size.in_points().to_bits(), attrs.custom))
+            .map(|size| (size.in_points_with(self.digit).to_bits(), attrs.custom))
     }
 
     fn note(&mut self, axis: Axis, attrs: &LineAttrs) {
-        let Some(key) = Self::key(attrs) else { return };
+        let Some(key) = self.key(attrs) else { return };
         let known = match axis {
             Axis::Rows => &mut self.rows,
             Axis::Columns => &mut self.columns,
@@ -112,8 +118,14 @@ impl LineStyles {
             Axis::Columns => "co",
         };
         let mut out = String::new();
-        if let Some(number) = Self::key(attrs).and_then(|key| self.numbers.get(&(axis, key))) {
+        if let Some(number) = self
+            .key(attrs)
+            .and_then(|key| self.numbers.get(&(axis, key)))
+        {
             let _ = write!(out, r#" table:style-name="{prefix}{number}""#);
+        }
+        if let Some(style) = attrs.style {
+            let _ = write!(out, r#" table:default-cell-style-name="ce{style}""#);
         }
         match attrs.visibility {
             LineVisibility::Shown => {}
@@ -122,6 +134,28 @@ impl LineStyles {
         }
         out
     }
+}
+
+/// The number styles of the number formats of the workbook, and the cell style of each, named
+/// `ce` and the number of the style.
+fn cell_styles(workbook: &Workbook) -> String {
+    let mut out = String::new();
+    for (index, code) in workbook.number_formats().iter().enumerate() {
+        let data = format!("NF{index}");
+        let styled = crate::numwrite::render(&data, code);
+        if let Some(elements) = &styled {
+            out.push_str(elements);
+        }
+        let _ = write!(
+            out,
+            r#"<style:style style:name="ce{index}" style:family="table-cell""#
+        );
+        if styled.is_some() {
+            let _ = write!(out, r#" style:data-style-name="{data}""#);
+        }
+        out.push_str("/>");
+    }
+    out
 }
 
 /// A length in points as ODS writes it, in centimeters.
@@ -165,6 +199,17 @@ impl Translator {
                 (found.text, found.is_range)
             }
             _ => (expression.to_owned(), is_range_address(expression)),
+        }
+    }
+
+    /// The body of a formula of a validation, without `=` or `of:=`, in the grammar of ODS.
+    fn body(&self, text: &str) -> Result<String, Error> {
+        match self.from {
+            FormulaGrammar::OpenFormula => Ok(text.to_owned()),
+            _ => Ok(self
+                .text(text)?
+                .strip_prefix("of:=")
+                .map_or_else(|| text.to_owned(), str::to_owned)),
         }
     }
 
@@ -229,9 +274,17 @@ impl Translator {
 ///
 /// # Errors
 ///
-/// [`Error::Unsupported`] when the workbook has formulas that are not in the grammar of ODS,
+/// [`Error::Unsupported`] when the workbook has formulas that are not in the grammar of ODS, or
+/// widths in digits of a default font that was not applied (`Workbook::default_font_issue`),
 /// and [`Error::Zip`] or [`Error::Io`] when the package cannot be written.
 pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(), Error> {
+    if let Some(issue) = workbook.default_font_issue()
+        && workbook.has_column_sizes(true)
+    {
+        return Err(Error::Unsupported(format!(
+            "the widths of the columns count with a default font that was not applied: {issue}"
+        )));
+    }
     if workbook.formula_grammar() == FormulaGrammar::Native && !workbook.names().is_empty() {
         return Err(Error::Unsupported(
             "a name is not in a grammar that is read".to_owned(),
@@ -267,7 +320,7 @@ pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(),
         archive.write_all(manifest(workbook.settings().locale.is_some()).as_bytes())?;
         if let Some(locale) = &workbook.settings().locale {
             archive.start_file("styles.xml", deflated)?;
-            archive.write_all(crate::styles::part(locale).as_bytes())?;
+            archive.write_all(crate::styles::part(locale, &version).as_bytes())?;
         }
         archive.start_file("content.xml", deflated)?;
         write_content(&mut archive, workbook, &version)?;
@@ -342,8 +395,11 @@ fn write_content<W: Write>(
         r#"<style:style style:name="{HIDDEN_STYLE}" style:family="table"><style:table-properties table:display="false"/></style:style>"#
     );
     out.push_str(&line_styles.elements());
+    out.push_str(&cell_styles(workbook));
     out.push_str("</office:automatic-styles><office:body><office:spreadsheet>");
     out.push_str(&calculation_settings(workbook));
+    let validations = crate::validation::written(workbook, &|text| translator.body(text))?;
+    out.push_str(&validations.definitions);
     for (index, sheet) in workbook.sheets().enumerate() {
         out.push_str(r#"<table:table table:name=""#);
         push_attribute(&mut out, sheet.name());
@@ -353,11 +409,19 @@ fn write_content<W: Write>(
         }
         out.push('>');
         write_columns(&mut out, sheet, &line_styles);
-        write_rows(destination, &mut out, sheet, &translator, &line_styles)?;
+        write_rows(
+            destination,
+            &mut out,
+            sheet,
+            &translator,
+            &line_styles,
+            &validations.sheets[index],
+        )?;
         out.push_str(&names(workbook.names(), Some(index), workbook, &translator));
         out.push_str("</table:table>");
     }
     out.push_str(&names(workbook.names(), None, workbook, &translator));
+    out.push_str(&crate::filter::render(workbook));
     out.push_str("</office:spreadsheet></office:body></office:document-content>");
     destination.write_all(out.as_bytes())?;
     Ok(())
@@ -429,6 +493,9 @@ fn push_repeated(out: &mut String, element: &str, plural: &str, count: u32, attr
 struct RowRuns<'a> {
     runs: Vec<(u32, u32, &'a LineAttrs)>,
     next: u32,
+    /// Whether every row holds cells across the sheet, as the office writes them when rows or
+    /// columns have a cell style: only the cells of a row take the style of its row or column.
+    full: bool,
 }
 
 impl RowRuns<'_> {
@@ -442,8 +509,9 @@ impl RowRuns<'_> {
     }
 
     /// Writes the empty rows from the next one up to `until`, which are plain where they have no
-    /// attributes and repeated where they share them.
-    fn empty_until(&mut self, out: &mut String, until: u32, styles: &LineStyles) {
+    /// attributes and repeated where they share them, and hold the cells that name a validation
+    /// where the sheet has some.
+    fn empty_until(&mut self, out: &mut String, until: u32, styles: &LineStyles, marks: &Bands) {
         while self.next < until {
             let index = self.runs.partition_point(|(_, last, _)| *last < self.next);
             let (end, attributes) = match self.runs.get(index) {
@@ -455,9 +523,81 @@ impl RowRuns<'_> {
                     String::new(),
                 ),
             };
-            push_repeated(out, "table-row", "rows", end - self.next, &attributes);
+            let end = marks
+                .boundary_after(self.next)
+                .map_or(end, |at| end.min(at));
+            let count = end - self.next;
+            let _ = write!(out, "<table:table-row{attributes}");
+            if count > 1 {
+                let _ = write!(out, r#" table:number-rows-repeated="{count}""#);
+            }
+            match marks.at(self.next) {
+                Some(band) => {
+                    out.push('>');
+                    write_marked(out, 0, None, &band.columns, self.full);
+                    out.push_str("</table:table-row>");
+                }
+                None if self.full => {
+                    out.push('>');
+                    write_marked(out, 0, None, &[], true);
+                    out.push_str("</table:table-row>");
+                }
+                None => out.push_str("/>"),
+            }
             self.next = end;
         }
+    }
+}
+
+/// Writes the cells from column `from` up to column `to` (or on, when there is none) that hold
+/// nothing: plain where no validation applies and naming it where one does. Plain cells after the
+/// last validation are left out when `to` is `None`, unless `full` says the row holds cells to the
+/// last column.
+fn write_marked(
+    out: &mut String,
+    from: u32,
+    to: Option<u32>,
+    columns: &[(u32, u32, usize)],
+    full: bool,
+) {
+    let mut at = from;
+    for (first, last, number) in columns {
+        if *last < at || to.is_some_and(|to| *first >= to) {
+            continue;
+        }
+        let first = (*first).max(at);
+        let last = to.map_or(*last, |to| (*last).min(to - 1));
+        if first > at {
+            let _ = write!(
+                out,
+                r#"<table:table-cell table:number-columns-repeated="{}"/>"#,
+                first - at
+            );
+        }
+        let _ = write!(
+            out,
+            r#"<table:table-cell table:content-validation-name="val{number}""#
+        );
+        if last > first {
+            let _ = write!(
+                out,
+                r#" table:number-columns-repeated="{}""#,
+                last - first + 1
+            );
+        }
+        out.push_str("/>");
+        at = last + 1;
+    }
+    // Plain cells to the end of the row are written when the row must have cells all across.
+    let to = to.or(full.then_some(MAX_COLS));
+    if let Some(to) = to
+        && to > at
+    {
+        let _ = write!(
+            out,
+            r#"<table:table-cell table:number-columns-repeated="{}"/>"#,
+            to - at
+        );
     }
 }
 
@@ -468,6 +608,7 @@ fn write_rows<W: Write>(
     sheet: SheetView<'_>,
     translator: &Translator,
     styles: &LineStyles,
+    marks: &Bands,
 ) -> Result<(), Error> {
     let members = sheet.array_members();
     let areas: HashMap<CellPos, (u32, u32)> = sheet
@@ -475,18 +616,26 @@ fn write_rows<W: Write>(
         .iter()
         .map(|(first, last)| (*first, (last.col - first.col + 1, last.row - first.row + 1)))
         .collect();
+    let full = sheet.row_attrs().any(|(_, _, attrs)| attrs.style.is_some())
+        || sheet
+            .column_attrs()
+            .any(|(_, _, attrs)| attrs.style.is_some());
     let mut rows = RowRuns {
         runs: sheet.row_attrs().collect(),
         next: 0,
+        full,
     };
     let mut open_row: Option<u32> = None;
     let mut next_col = 0;
-    for (pos, cell) in sheet.cells() {
+    let mut columns: &[(u32, u32, usize)] = &[];
+    let mut merged = merged(sheet).peekable();
+    while let Some((pos, cell, style)) = merged.next() {
         if open_row != Some(pos.row) {
             if open_row.is_some() {
+                write_marked(out, next_col, None, columns, rows.full);
                 out.push_str("</table:table-row>");
             }
-            rows.empty_until(out, pos.row, styles);
+            rows.empty_until(out, pos.row, styles, marks);
             let attributes = rows
                 .at(pos.row)
                 .map_or_else(String::new, |attrs| styles.attributes(attrs, Axis::Rows));
@@ -494,24 +643,50 @@ fn write_rows<W: Write>(
             open_row = Some(pos.row);
             rows.next = pos.row + 1;
             next_col = 0;
+            columns = marks
+                .at(pos.row)
+                .map_or(&[], |band| band.columns.as_slice());
         }
         if pos.col > next_col {
-            let _ = write!(
-                out,
-                r#"<table:table-cell table:number-columns-repeated="{}"/>"#,
-                pos.col - next_col
-            );
+            write_marked(out, next_col, Some(pos.col), columns, false);
         }
-        next_col = pos.col + 1;
         let matrix = areas.get(&pos).copied();
+        let validation_at = |col: u32| {
+            columns
+                .iter()
+                .find(|(first, last, _)| *first <= col && col <= *last)
+                .map(|(_, _, number)| *number)
+        };
+        let validation = validation_at(pos.col);
+        // Blank cells of one style next to each other are written once.
+        let mut repeat = 1;
+        if style.is_some() && is_blank(&cell) && validation.is_none() && matrix.is_none() {
+            while let Some((next, view, next_style)) = merged.peek()
+                && next.row == pos.row
+                && next.col == pos.col + repeat
+                && *next_style == style
+                && is_blank(view)
+                && validation_at(next.col).is_none()
+                && !members.contains(next)
+            {
+                repeat += 1;
+                merged.next();
+            }
+        }
+        next_col = pos.col + repeat;
         write_cell(
             out,
             sheet,
             translator,
             pos,
             &cell,
-            matrix,
-            members.contains(&pos),
+            Placement {
+                matrix,
+                covered: members.contains(&pos),
+                validation,
+                style,
+                repeat,
+            },
         )?;
         if out.len() >= FLUSH_BYTES {
             destination.write_all(out.as_bytes())?;
@@ -519,13 +694,93 @@ fn write_rows<W: Write>(
         }
     }
     if open_row.is_some() {
+        write_marked(out, next_col, None, columns, rows.full);
         out.push_str("</table:table-row>");
     }
-    if let Some((_, last, _)) = rows.runs.last() {
-        let until = *last + 1;
-        rows.empty_until(out, until, styles);
-    }
+    let until = if full {
+        MAX_ROWS
+    } else {
+        rows.runs
+            .last()
+            .map_or(0, |(_, last, _)| *last + 1)
+            .max(marks.end())
+    };
+    rows.empty_until(out, until, styles, marks);
     Ok(())
+}
+
+/// What the place of a cell says about how it is written.
+#[derive(Clone, Copy)]
+struct Placement {
+    /// The columns and rows of the matrix that the cell starts.
+    matrix: Option<(u32, u32)>,
+    /// Whether the cell is covered by a matrix that starts elsewhere.
+    covered: bool,
+    /// The number of the validation that the cell names.
+    validation: Option<usize>,
+    /// The cell style of the cell.
+    style: Option<u32>,
+    /// How many cells of one row, side by side, the element stands for: more than one only for
+    /// cells that hold nothing.
+    repeat: u32,
+}
+
+/// Whether the cell holds neither a value nor a formula.
+fn is_blank(cell: &CellView<'_>) -> bool {
+    matches!(cell.value, ValueRef::Empty) && cell.formula.is_none()
+}
+
+/// The cells of a sheet and the cells that only have a style, in the order of the rows.
+struct Merged<'a, C: Iterator<Item = (CellPos, CellView<'a>)>, S: Iterator<Item = (CellPos, u32)>> {
+    cells: std::iter::Peekable<C>,
+    styled: std::iter::Peekable<S>,
+}
+
+/// The cells of `sheet`, and those that only have a style, in the order of the rows.
+fn merged(
+    sheet: SheetView<'_>,
+) -> impl Iterator<Item = (CellPos, CellView<'_>, Option<u32>)> + use<'_> {
+    Merged {
+        cells: sheet.cells().peekable(),
+        styled: sheet.styled_cells().peekable(),
+    }
+}
+
+impl<'a, C: Iterator<Item = (CellPos, CellView<'a>)>, S: Iterator<Item = (CellPos, u32)>> Iterator
+    for Merged<'a, C, S>
+{
+    type Item = (CellPos, CellView<'a>, Option<u32>);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let key = |pos: &CellPos| (pos.row, pos.col);
+        let cell = self.cells.peek().map(|(pos, _)| key(pos));
+        let style = self.styled.peek().map(|(pos, _)| key(pos));
+        match (cell, style) {
+            (None, None) => None,
+            (Some(cell_at), style_at) if style_at.is_none_or(|at| cell_at <= at) => {
+                let (pos, view) = self.cells.next()?;
+                let style = if style_at == Some(cell_at) {
+                    self.styled.next().map(|(_, style)| style)
+                } else {
+                    None
+                };
+                Some((pos, view, style))
+            }
+            _ => {
+                let (pos, style) = self.styled.next()?;
+                Some((
+                    pos,
+                    CellView {
+                        value: ValueRef::Empty,
+                        formula: None,
+                        stale: false,
+                        from_load: false,
+                    },
+                    Some(style),
+                ))
+            }
+        }
+    }
 }
 
 fn write_cell(
@@ -534,9 +789,15 @@ fn write_cell(
     translator: &Translator,
     pos: CellPos,
     cell: &CellView<'_>,
-    matrix: Option<(u32, u32)>,
-    covered: bool,
+    placement: Placement,
 ) -> Result<(), Error> {
+    let Placement {
+        matrix,
+        covered,
+        validation,
+        style,
+        repeat,
+    } = placement;
     let text = match cell.formula {
         None => None,
         Some(FormulaRef::Text(text)) => Some(translator.text(text)?),
@@ -564,6 +825,12 @@ fn write_cell(
         "table:table-cell"
     };
     let _ = write!(out, "<{element}");
+    if let Some(number) = validation.filter(|_| !covered) {
+        let _ = write!(out, r#" table:content-validation-name="val{number}""#);
+    }
+    if let Some(style) = style.filter(|_| !covered) {
+        let _ = write!(out, r#" table:style-name="ce{style}""#);
+    }
     if covered {
         // Nothing but the value.
     } else if let Some(text) = text {
@@ -581,7 +848,12 @@ fn write_cell(
         let _ = write!(out, r#" table:formula="of:={}""#, error_text(kind));
     }
     match value {
-        ValueRef::Empty => out.push_str("/>"),
+        ValueRef::Empty => {
+            if repeat > 1 {
+                let _ = write!(out, r#" table:number-columns-repeated="{repeat}""#);
+            }
+            out.push_str("/>");
+        }
         ValueRef::Number(number) => {
             let _ = write!(
                 out,
@@ -629,7 +901,7 @@ fn is_xml_character(character: char) -> bool {
 
 /// Appends `text` as the content of an element, with the characters that XML does not allow
 /// left out.
-fn push_inline(out: &mut String, text: &str) {
+pub(crate) fn push_inline(out: &mut String, text: &str) {
     for character in text
         .chars()
         .filter(|character| is_xml_character(*character))
@@ -705,7 +977,7 @@ fn flush_spaces(out: &mut String, spaces: &mut usize) {
     *spaces = 0;
 }
 
-fn push_attribute(out: &mut String, text: &str) {
+pub(crate) fn push_attribute(out: &mut String, text: &str) {
     for character in text
         .chars()
         .filter(|character| is_xml_character(*character))

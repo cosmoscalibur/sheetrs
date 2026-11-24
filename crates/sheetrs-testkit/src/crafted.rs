@@ -51,6 +51,53 @@ pub fn assert_reads_as_the_oracle(
     read: impl Fn(&str) -> Result<Workbook, Box<dyn StdError>>,
     leniency: impl Fn(&crate::case::CellValue, Option<&sheetrs_core::Cell>) -> Leniency,
 ) -> Result<(), Box<dyn StdError>> {
+    let run = Run {
+        locale: None,
+        dir,
+        group,
+        extension,
+        filter,
+    };
+    assert_reads_in(&run, packages, read, leniency)
+}
+
+/// Where the files of a run are written, how the oracle opens them and in which locale.
+pub struct Run<'a> {
+    /// The system locale of the oracle for the run, a tag such as `es-CO`; `None` for the one
+    /// that has no language of its own.
+    pub locale: Option<&'a str>,
+    /// The directory of the files.
+    pub dir: &'a str,
+    /// The name that the files of the run start with.
+    pub group: &'a str,
+    /// The extension of the files.
+    pub extension: &'a str,
+    /// The import filter of a text file.
+    pub filter: Option<&'a TextFilter>,
+}
+
+/// As [`assert_reads_as_the_oracle`], for the run `run`, which can fix the locale of the oracle.
+///
+/// # Errors
+///
+/// As [`assert_reads_as_the_oracle`].
+///
+/// # Panics
+///
+/// As [`assert_reads_as_the_oracle`].
+pub fn assert_reads_in(
+    run: &Run<'_>,
+    packages: &[Package],
+    read: impl Fn(&str) -> Result<Workbook, Box<dyn StdError>>,
+    leniency: impl Fn(&crate::case::CellValue, Option<&sheetrs_core::Cell>) -> Leniency,
+) -> Result<(), Box<dyn StdError>> {
+    let Run {
+        locale,
+        dir,
+        group,
+        extension,
+        filter,
+    } = *run;
     let _guard = ORACLE.lock().unwrap_or_else(PoisonError::into_inner);
     let filter = filter.cloned();
     let path = |index: usize| format!("{dir}/{group}_{index}.{extension}");
@@ -73,7 +120,7 @@ pub fn assert_reads_as_the_oracle(
             }],
         });
     }
-    let report = oracle::run(&cases)?;
+    let report = oracle::run_in_locale(&cases, locale)?;
 
     let mut differences = Vec::new();
     for (index, (outcome, package)) in report.results.iter().zip(packages).enumerate() {
@@ -132,30 +179,16 @@ pub fn assert_reads_as_the_oracle(
     Ok(())
 }
 
-/// How the oracle names the document at `target`: a Windows path is a `file` address, and
-/// spaces are escaped.
-fn oracle_name(target: &str) -> String {
-    let mut characters = target.chars();
-    let windows = matches!(
-        (characters.next(), characters.next(), characters.next()),
-        (Some(drive), Some(':'), Some('\\' | '/')) if drive.is_ascii_alphabetic()
-    );
-    let named = if windows {
-        format!("file:///{}", target.replace('\\', "/"))
-    } else {
-        target.to_owned()
-    };
-    named.replace(' ', "%20")
-}
-
 /// Whether the documents the workbook refers to are those the oracle names, each document
-/// matching a different name. The oracle names a document by its address, which for a path
-/// relative to the workbook is the path as it finds it.
+/// matching a different name. A path relative to the workbook is the end of the address that the
+/// oracle gives it.
 fn same_links(workbook: &Workbook, observed: &[String]) -> bool {
     let mut unused: Vec<&String> = observed.iter().collect();
     for link in workbook.external_links() {
-        let target = oracle_name(&link.target);
-        let suffix = format!("/{}", target.trim_start_matches("./"));
+        // A path relative to the workbook is named by the oracle with the folder it found the
+        // workbook in; the reader does not know that folder.
+        let target = link.target.clone();
+        let suffix = format!("/{target}");
         let Some(position) = unused
             .iter()
             .position(|name| **name == target || name.ends_with(&suffix))

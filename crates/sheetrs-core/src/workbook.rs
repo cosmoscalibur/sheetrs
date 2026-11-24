@@ -8,7 +8,8 @@ use crate::Locale;
 use crate::opaque::OpaquePackage;
 use crate::settings::{Environment, Overrides, Settings};
 use crate::store::{
-    Block, EditError, LimitError, Line, Sheet, SheetBuilder, SheetView, Tables, ValueRef,
+    Block, EditError, FormulaRef, LimitError, Line, Sheet, SheetBuilder, SheetView, Tables,
+    ValueRef,
 };
 
 /// A spreadsheet error value, identified by the text a file stores for it.
@@ -174,6 +175,22 @@ pub struct MacroModule {
     pub name: String,
 }
 
+/// The security warning that `LibreOffice` gives for a document that holds macros: the title and
+/// the message of its macro warning, as its English strings have them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SecurityWarning {
+    /// What the title says.
+    pub title: &'static str,
+    /// What the message says.
+    pub message: &'static str,
+}
+
+/// The warning of a document with macros, which the model never runs.
+pub const MACRO_WARNING: SecurityWarning = SecurityWarning {
+    title: "Macros disabled",
+    message: "Macros are disabled due to the Macro Security settings.",
+};
+
 /// A name that stands for an expression, such as a range, that formulas can use.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NamedExpression {
@@ -232,9 +249,120 @@ pub struct Workbook {
     /// The locale the calculation reads and shows values in: the explicit one, else the one of the
     /// document, else the one of the system.
     locale: Arc<Locale>,
+    /// The width in twips of the digit of the default font, when the document names the font.
+    digit_twips: Option<f64>,
+    /// Why the package the workbook was read from is not carried with it, when it is not.
+    uncarried: Option<String>,
+    /// Why the default font of the document was not applied, when it was not.
+    default_font_issue: Option<String>,
+    /// The number format of each cell style of the package, as the office shows its code.
+    number_formats: Vec<Arc<str>>,
 }
 
 impl Workbook {
+    /// Sets the number format of each cell style: `formats[style]` is the code of the format of
+    /// the style of that number, as the office shows it.
+    pub fn set_number_formats(&mut self, formats: Vec<String>) {
+        self.number_formats = formats.into_iter().map(Arc::from).collect();
+    }
+
+    /// The style whose number format is `code`, as the office shows it: the first style that has
+    /// it, or a new one. `General` is the style 0, which a workbook has from the start.
+    pub fn style_for_format(&mut self, code: &str) -> u32 {
+        if self.number_formats.is_empty() {
+            self.number_formats.push(Arc::from("General"));
+        }
+        let found = self
+            .number_formats
+            .iter()
+            .position(|known| &**known == code);
+        let index = found.unwrap_or_else(|| {
+            self.number_formats.push(Arc::from(code));
+            self.number_formats.len() - 1
+        });
+        u32::try_from(index).unwrap_or(0)
+    }
+
+    /// The number format of each cell style, in the order of the styles, as the office shows its
+    /// code.
+    #[must_use]
+    pub fn number_formats(&self) -> &[Arc<str>] {
+        &self.number_formats
+    }
+
+    /// The code of the number format of the cell at `pos` of the sheet `sheet`, as the office
+    /// shows it: the style of the cell, else that of its row, else that of its column;
+    /// `General` when none is set or the workbook knows no formats.
+    #[must_use]
+    pub fn number_format_of(&self, sheet: usize, pos: CellPos) -> &str {
+        self.sheets()
+            .nth(sheet)
+            .and_then(|view| view.style_at(pos))
+            .and_then(|style| self.number_formats.get(usize::try_from(style).ok()?))
+            .map_or("General", |format| &**format)
+    }
+
+    /// The width in twips of the digit of the default font of the document, by which the width in
+    /// characters of an XLSX column becomes a size (see [`Size::in_points_with`](crate::Size::in_points_with)).
+    /// It is that of Arial 10 and Calibri 11 until [`Workbook::set_default_font`] says otherwise.
+    #[must_use]
+    pub fn digit_twips(&self) -> f64 {
+        self.digit_twips.unwrap_or(crate::digit::DEFAULT_TWIPS)
+    }
+
+    /// Why the package that the workbook was read from could not be carried with it (its opaque
+    /// content), when the reader says so: the writer of that format cannot put back what it did
+    /// not keep.
+    #[must_use]
+    pub fn uncarried(&self) -> Option<&str> {
+        self.uncarried.as_deref()
+    }
+
+    /// Records why the package is not carried with the workbook.
+    pub fn set_uncarried(&mut self, reason: &str) {
+        self.uncarried = Some(reason.to_owned());
+    }
+
+    /// Sets the default font of the document, `font` at `points`, which fixes
+    /// [`Workbook::digit_twips`]. A size that was not measured with the oracle leaves the digit as it
+    /// was and is recorded in [`Workbook::default_font_issue`].
+    pub fn set_default_font(&mut self, font: &str, points: f64) {
+        match crate::digit::digit_twips(font, points) {
+            Some(digit) => self.digit_twips = Some(digit),
+            None => self.set_default_font_issue(&format!(
+                "the digit of {font} at {points} points is not measured"
+            )),
+        }
+    }
+
+    /// Why the default font of the document was not applied to the sizes of the columns, when it was
+    /// not: its size was not measured, or the part that names it could not be read. The sizes then
+    /// count with the digit of Arial 10 and Calibri 11.
+    #[must_use]
+    pub fn default_font_issue(&self) -> Option<&str> {
+        self.default_font_issue.as_deref()
+    }
+
+    /// Whether a column of some sheet has a size in digits of the default font (`characters`) or in
+    /// points: the sizes that a writer converts to the other unit with [`Workbook::digit_twips`].
+    #[must_use]
+    pub fn has_column_sizes(&self, characters: bool) -> bool {
+        self.sheets().any(|sheet| {
+            sheet.column_attrs().any(|(_, _, attrs)| {
+                matches!(
+                    (attrs.size, characters),
+                    (Some(crate::Size::Characters(_)), true)
+                        | (Some(crate::Size::Points(_)), false)
+                )
+            })
+        })
+    }
+
+    /// Records why the default font was not applied.
+    pub fn set_default_font_issue(&mut self, reason: &str) {
+        self.default_font_issue = Some(reason.to_owned());
+    }
+
     /// The settings the calculation reads: those of the document with the explicit parameters on
     /// top.
     #[must_use]
@@ -389,8 +517,10 @@ impl Workbook {
     ///
     /// # Errors
     ///
-    /// [`EditError`] when the sheet is not there, it has shared formulas or the block has a cell
-    /// with one, the rectangle cuts an array formula, or the block does not fit the tables.
+    /// [`EditError`] when the sheet is not there, the rectangle holds the anchor of a shared group
+    /// that has dependents outside it (see [`Workbook::write_block_resolving`]) or the block has a
+    /// cell with a shared formula, the rectangle cuts an array formula, or the block does not fit
+    /// the tables. Dependents of a shared group inside the rectangle are emptied like any cell.
     pub fn write_block(
         &mut self,
         sheet: usize,
@@ -400,6 +530,67 @@ impl Workbook {
     ) -> Result<(), EditError> {
         let found = self.sheets.get_mut(sheet).ok_or(EditError::NoSheet)?;
         found.write_block(&mut self.tables, first, last, block)
+    }
+
+    /// Like [`Workbook::write_block`], and when the rectangle holds the anchor of a shared
+    /// formula group that has dependents outside it, those dependents are given the text that
+    /// `resolve` returns from the sheet, the position of the cell and its formula (as in
+    /// [`Workbook::unshare_formulas`]) before the block is written. A group that is not touched
+    /// stays shared. The values of the cells outside the rectangle do not change, so an error of
+    /// the write leaves the workbook as it was except for the groups that were written out.
+    ///
+    /// # Errors
+    ///
+    /// [`EditError`] as [`Workbook::write_block`], and [`EditError::SharedFormulas`] when
+    /// `resolve` gives no text for a dependent.
+    pub fn write_block_resolving<F>(
+        &mut self,
+        sheet: usize,
+        first: CellPos,
+        last: CellPos,
+        block: &Block,
+        mut resolve: F,
+    ) -> Result<(), EditError>
+    where
+        F: FnMut(&SheetView<'_>, CellPos, FormulaRef<'_>) -> Option<String>,
+    {
+        let found = self.sheets.get_mut(sheet).ok_or(EditError::NoSheet)?;
+        found.seal();
+        let groups: Vec<u32> = found
+            .anchors_in(first, last)
+            .into_iter()
+            .filter_map(|(group, left)| left.then_some(group))
+            .collect();
+        if !groups.is_empty() {
+            let view = self.sheets().nth(sheet).ok_or(EditError::NoSheet)?;
+            let inside = |pos: CellPos| {
+                (first.row..=last.row).contains(&pos.row)
+                    && (first.col..=last.col).contains(&pos.col)
+            };
+            let mut members = Vec::new();
+            for (pos, cell) in view.cells_by_column() {
+                let Some(formula @ FormulaRef::Shared { index }) = cell.formula else {
+                    continue;
+                };
+                if inside(pos) || !groups.contains(&index) {
+                    continue;
+                }
+                members.push((
+                    pos,
+                    resolve(&view, pos, formula).ok_or(EditError::SharedFormulas)?,
+                ));
+            }
+            let bytes = members.iter().map(|(_, text)| text.len()).sum();
+            self.check_formula_room(members.len(), bytes)?;
+            for (pos, text) in members {
+                self.set_formula_text(sheet, pos, &text, false)?;
+            }
+            self.sheets
+                .get_mut(sheet)
+                .ok_or(EditError::NoSheet)?
+                .forget_groups(&groups);
+        }
+        self.write_block(sheet, first, last, block)
     }
 
     /// Turns the formula of the cell at `pos` of the sheet at index `sheet` into the value it
@@ -610,6 +801,41 @@ impl Workbook {
             .check_insertion(line, first, count)
     }
 
+    /// Gives every member of a shared formula group of the sheet at index `sheet` the text of
+    /// its own formula, which `resolve` returns from the sheet, the position of the cell and its
+    /// formula, and forgets the groups. Nothing changes when `resolve` gives no text for a member
+    /// (the group has no valid anchor or its text cannot be read) or a text does not fit the tables.
+    ///
+    /// The core cannot read the grammar of a formula, so the caller supplies the text a member
+    /// has once the anchor text is shifted to it.
+    ///
+    /// # Errors
+    ///
+    /// [`EditError`] when the sheet is not there, `resolve` gives nothing for a member
+    /// ([`EditError::SharedFormulas`]) or the texts do not fit the tables.
+    pub fn unshare_formulas<F>(&mut self, sheet: usize, mut resolve: F) -> Result<(), EditError>
+    where
+        F: FnMut(&SheetView<'_>, CellPos, FormulaRef<'_>) -> Option<String>,
+    {
+        let view = self.sheets().nth(sheet).ok_or(EditError::NoSheet)?;
+        let mut members = Vec::new();
+        for (pos, cell) in view.cells_by_column() {
+            let Some(formula @ FormulaRef::Shared { .. }) = cell.formula else {
+                continue;
+            };
+            members.push((
+                pos,
+                resolve(&view, pos, formula).ok_or(EditError::SharedFormulas)?,
+            ));
+        }
+        let bytes = members.iter().map(|(_, text)| text.len()).sum();
+        self.check_formula_room(members.len(), bytes)?;
+        for (pos, text) in members {
+            self.set_formula_text(sheet, pos, &text, false)?;
+        }
+        self.drop_shared_groups(sheet)
+    }
+
     /// Forgets the shared formula groups of the sheet at index `sheet` once none of its cells
     /// belongs to one.
     ///
@@ -802,6 +1028,13 @@ impl Workbook {
         &self.macro_modules
     }
 
+    /// The security warning of the workbook: [`MACRO_WARNING`] when it holds macro code, which
+    /// the model reads and lists and never runs, and `None` otherwise.
+    #[must_use]
+    pub fn security_warning(&self) -> Option<SecurityWarning> {
+        (!self.macro_modules.is_empty()).then_some(MACRO_WARNING)
+    }
+
     /// Records a module of macro code.
     pub fn add_macro_module(&mut self, module: MacroModule) {
         self.macro_modules.push(module);
@@ -836,6 +1069,14 @@ impl Workbook {
         }
         self.names.push(name);
         self.names.last().map_or("", |stored| stored.name.as_str())
+    }
+
+    /// Sets the automatic filter of the sheet at `index`, which a format that lists the filters
+    /// after the sheets says; a position that is no sheet is ignored.
+    pub fn set_sheet_autofilter(&mut self, index: usize, filter: crate::AutoFilter) {
+        if let Some(sheet) = self.sheets.get_mut(index) {
+            sheet.set_autofilter(filter);
+        }
     }
 
     /// Defines a name as `LibreOffice` loads it from an ODS document: when its scope already has a
@@ -932,6 +1173,11 @@ impl Workbook {
                 (first, last).hash(&mut hasher);
             }
             sheet.dynamic_arrays().hash(&mut hasher);
+            sheet.validations().hash(&mut hasher);
+            sheet.autofilter().hash(&mut hasher);
+            for (pos, style) in sheet.styled_cells() {
+                (pos.row, pos.col, style).hash(&mut hasher);
+            }
             for (first, last, attrs) in sheet.row_attrs() {
                 (0_u8, first, last, attrs).hash(&mut hasher);
             }
@@ -939,6 +1185,7 @@ impl Workbook {
                 (1_u8, first, last, attrs).hash(&mut hasher);
             }
         }
+        self.number_formats.hash(&mut hasher);
         for name in &self.names {
             (&name.name, name.scope, &name.expression, name.hidden).hash(&mut hasher);
         }

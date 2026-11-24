@@ -18,7 +18,7 @@ The writer exports the sheet it is given: the choice of the sheet is the caller'
 
 ## Open defects
 
-| Defect | Closes in | Why it waits |
-| --- | --- | --- |
-| A formula whose result `LibreOffice` calculates again when it loads is shown with the result that the workbook holds, not with the one `LibreOffice` calculates. | M4 | `sheetrs_calc::recalculate` calculates it before the workbook is written; the rounds of the closure compare what the writers write with what the oracle writes. |
-| Character sets other than UTF-8, saving formulas instead of results, and the choice between the value and the text of a cell as shown by its format are not options of the writer. | M4 | They depend on the locale and on number formats, which M4 maps (see [localization](../../model/l10n.md)). |
+| Defect | Stage | Depends on | Why it is open |
+| --- | --- | --- | --- |
+| A formula whose result `LibreOffice` calculates again when it loads is shown with the result that the workbook holds, not with the one `LibreOffice` calculates. | CSV writer | the formula engine (M2) | The value is the calculation of `sheetrs_calc::recalculate`, which a caller runs before writing; the last digit is the numeric policy of the formula crate (libm is the reference, one ulp accepted for the functions that depend on it). |
+| Character sets other than UTF-8, saving formulas instead of results, and the choice between the value and the text of a cell as shown by its format are not options of the writer. | CSV writer | the formula engine (M2) | They depend on the locale and on number formats, which M2 maps (see [localization](../../model/l10n.md)). |

@@ -32,6 +32,73 @@ impl DateSystem {
     }
 }
 
+/// The quotient of `year` by `divisor` as the date class of `LibreOffice` takes it: the one of a
+/// division that truncates towards zero, less one for a negative year between `-divisor` and zero.
+fn office_quotient(year: i64, divisor: i64) -> i64 {
+    let quotient = year / divisor;
+    if year < 0 && year > -divisor {
+        quotient - 1
+    } else {
+        quotient
+    }
+}
+
+/// Whether `LibreOffice` counts February of `year` as 29 days when it counts the days of the year
+/// (truncated remainders, so that the leap years before 1 are the multiples of 4).
+fn office_counts_leap_day(year: i64) -> bool {
+    year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+}
+
+/// Whether `LibreOffice` accepts 29 February in `year`: a year before 1 is leap when the one after
+/// it would be.
+fn office_accepts_leap_day(year: i64) -> bool {
+    office_counts_leap_day(if year < 0 { year + 1 } else { year })
+}
+
+/// The day count of the date class of `LibreOffice`: the days from the start of its calendar to
+/// the date, which for the years from 1 are those of the proleptic Gregorian calendar and before
+/// them are not.
+fn office_days(year: i64, month: u32, day: u32) -> Option<i64> {
+    const BEFORE_MONTH: [i64; 12] = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
+    let before = *BEFORE_MONTH.get(usize::try_from(month.checked_sub(1)?).ok()?)?;
+    let leap = i64::from(month > 2 && office_counts_leap_day(year));
+    let years = year.checked_sub(1)?;
+    years
+        .checked_mul(365)?
+        .checked_add(office_quotient(years, 4))?
+        .checked_sub(office_quotient(years, 100))?
+        .checked_add(office_quotient(years, 400))?
+        .checked_add(before + leap + i64::from(day))
+}
+
+impl DateSystem {
+    /// The serial number of a date as the oracle gives it to the date of a cell of type `d` of an
+    /// XLSX worksheet, or `None` when it refuses the date.
+    ///
+    /// For the years from 1 it is [`DateSystem::serial_of_date`]. Before year 1 the date class of
+    /// `LibreOffice` is not a calendar: the days of the years count with truncated divisions,
+    /// except that the quotient of a negative year that is closer to zero than the divisor is one
+    /// less, and the February of a year counts its days by the leap years of the divisions but
+    /// accepts the 29th in the years that precede a multiple of 4 (so `-0001-02-29` is accepted
+    /// and has the day of 1 March). The rule reproduces every date of the observations
+    /// (`xlsx_dates_before_year_one.tsv`, `xlsx_jan1_years_before_one.tsv`).
+    #[must_use]
+    pub fn serial_of_office_date(self, year: i64, month: u32, day: u32) -> Option<i64> {
+        if year > 0 {
+            return self.serial_of_date(year, month, day);
+        }
+        let limit = match month {
+            2 if office_accepts_leap_day(year) => 29,
+            _ => days_in_month(1, month)?,
+        };
+        if day == 0 || day > limit {
+            return None;
+        }
+        let epoch_days = office_days(year, month, day)? - office_days(1970, 1, 1)?;
+        self.serial_of_epoch_day(epoch_days)
+    }
+}
+
 fn is_leap_year(year: i64) -> bool {
     year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
 }
@@ -80,6 +147,19 @@ mod tests {
         assert_eq!(serial(1900, 3, 1), Some(61));
         assert_eq!(serial(1, 1, 1), Some(-693_593));
         assert_eq!(serial(9999, 12, 31), Some(2_958_465));
+    }
+
+    #[test]
+    fn office_dates_before_year_one() {
+        let serial = |y, m, d| DateSystem::Date1900.serial_of_office_date(y, m, d);
+        assert_eq!(serial(2020, 1, 2), Some(43_832));
+        assert_eq!(serial(1, 1, 1), Some(-693_593));
+        // A few of the observations.
+        assert_eq!(serial(-4, 1, 1), Some(-695_419));
+        assert_eq!(serial(-375, 1, 1), Some(-830_925));
+        assert_eq!(serial(-1, 2, 29), Some(-694_265));
+        assert_eq!(serial(-4, 2, 29), None);
+        assert_eq!(serial(-32768, 1, 1), Some(-12_662_224));
     }
 
     #[test]

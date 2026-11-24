@@ -225,7 +225,7 @@ fn unbounded_spaces_refused() -> TestResult {
 
 #[test]
 fn table_repeat_past_cap_refused() -> TestResult {
-    let rows = r#"<table:table-row table:number-rows-repeated="1048576"><table:table-cell office:value-type="float" office:value="1" table:number-columns-repeated="100"/></table:table-row>"#;
+    let rows = r#"<table:table-row table:number-rows-repeated="1048576"><table:table-cell office:value-type="float" office:value="1" table:number-columns-repeated="200"/></table:table-row>"#;
     let outcome = read(package_with(&content_xml(rows, "", ""), &[])?);
     assert!(matches!(outcome, Err(Error::TooManyCells(_))));
     Ok(())

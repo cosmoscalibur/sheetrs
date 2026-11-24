@@ -362,5 +362,469 @@
    "D/M",
    "D/M/Y"
   ]
+ },
+ {
+  "tag": "de-DE",
+  "standard_formats": {
+   "date_short": "TT.MM.JJ",
+   "date_long": "TT.MM.JJ",
+   "time": "HH:MM:SS",
+   "currency": "#.##0,00 [$€-407];[ROT]-#.##0,00 [$€-407]",
+   "number": "Standard"
+  },
+  "decimal": ",",
+  "group": ".",
+  "list": ";",
+  "date_separator": ".",
+  "time_separator": ":",
+  "time_100sec_separator": ",",
+  "am": "vorm.",
+  "pm": "nachm.",
+  "long_date_day_of_week_separator": ", ",
+  "long_date_day_separator": ". ",
+  "long_date_month_separator": " ",
+  "long_date_year_separator": " ",
+  "measurement": "metric",
+  "quotation_start": "‚",
+  "quotation_end": "‘",
+  "currency": {
+   "symbol": "€",
+   "bank_symbol": "EUR",
+   "decimals": 2
+  },
+  "months_wide": [
+   "Januar",
+   "Februar",
+   "März",
+   "April",
+   "Mai",
+   "Juni",
+   "Juli",
+   "August",
+   "September",
+   "Oktober",
+   "November",
+   "Dezember"
+  ],
+  "months_abbr": [
+   "Jan",
+   "Feb",
+   "Mär",
+   "Apr",
+   "Mai",
+   "Jun",
+   "Jul",
+   "Aug",
+   "Sep",
+   "Okt",
+   "Nov",
+   "Dez"
+  ],
+  "days_wide": [
+   "Sonntag",
+   "Montag",
+   "Dienstag",
+   "Mittwoch",
+   "Donnerstag",
+   "Freitag",
+   "Samstag"
+  ],
+  "days_abbr": [
+   "So",
+   "Mo",
+   "Di",
+   "Mi",
+   "Do",
+   "Fr",
+   "Sa"
+  ],
+  "days_order": [
+   "sun",
+   "mon",
+   "tue",
+   "wed",
+   "thu",
+   "fri",
+   "sat"
+  ],
+  "start_of_week": "mon",
+  "minimum_days_in_first_week": 4,
+  "date_acceptance_patterns": [
+   "D.M.",
+   "D.M.Y"
+  ]
+ },
+ {
+  "tag": "fr-FR",
+  "standard_formats": {
+   "date_short": "JJ/MM/AA",
+   "date_long": "JJ/MM/AA",
+   "time": "HH:MM:SS",
+   "currency": "# ##0,00 [$€-40C];[RED]-# ##0,00 [$€-40C]",
+   "number": "Standard"
+  },
+  "decimal": ",",
+  "group": " ",
+  "list": ";",
+  "date_separator": "/",
+  "time_separator": ":",
+  "time_100sec_separator": ",",
+  "am": "AM",
+  "pm": "PM",
+  "long_date_day_of_week_separator": " ",
+  "long_date_day_separator": " ",
+  "long_date_month_separator": " ",
+  "long_date_year_separator": " ",
+  "measurement": "metric",
+  "quotation_start": "‘",
+  "quotation_end": "’",
+  "currency": {
+   "symbol": "€",
+   "bank_symbol": "EUR",
+   "decimals": 2
+  },
+  "months_wide": [
+   "janvier",
+   "février",
+   "mars",
+   "avril",
+   "mai",
+   "juin",
+   "juillet",
+   "août",
+   "septembre",
+   "octobre",
+   "novembre",
+   "décembre"
+  ],
+  "months_abbr": [
+   "janv.",
+   "févr.",
+   "mars",
+   "avr.",
+   "mai",
+   "juin",
+   "juil.",
+   "août",
+   "sept.",
+   "oct.",
+   "nov.",
+   "déc."
+  ],
+  "days_wide": [
+   "dimanche",
+   "lundi",
+   "mardi",
+   "mercredi",
+   "jeudi",
+   "vendredi",
+   "samedi"
+  ],
+  "days_abbr": [
+   "dim.",
+   "lun.",
+   "mar.",
+   "mer.",
+   "jeu.",
+   "ven.",
+   "sam."
+  ],
+  "days_order": [
+   "sun",
+   "mon",
+   "tue",
+   "wed",
+   "thu",
+   "fri",
+   "sat"
+  ],
+  "start_of_week": "mon",
+  "minimum_days_in_first_week": 4,
+  "date_acceptance_patterns": [
+   "D/M",
+   "D.M.Y",
+   "D-M-Y",
+   "D/M/Y"
+  ]
+ },
+ {
+  "tag": "en-GB",
+  "standard_formats": {
+   "date_short": "DD/MM/YY",
+   "date_long": "DD/MM/YY",
+   "time": "HH:MM:SS",
+   "currency": "[$£-809]#,##0.00;[RED]-[$£-809]#,##0.00",
+   "number": "General"
+  },
+  "decimal": ".",
+  "group": ",",
+  "list": ";",
+  "date_separator": "/",
+  "time_separator": ":",
+  "time_100sec_separator": ".",
+  "am": "AM",
+  "pm": "PM",
+  "long_date_day_of_week_separator": " ",
+  "long_date_day_separator": " ",
+  "long_date_month_separator": " ",
+  "long_date_year_separator": " ",
+  "measurement": "Metric",
+  "quotation_start": "‘",
+  "quotation_end": "’",
+  "currency": {
+   "symbol": "£",
+   "bank_symbol": "GBP",
+   "decimals": 2
+  },
+  "months_wide": [
+   "January",
+   "February",
+   "March",
+   "April",
+   "May",
+   "June",
+   "July",
+   "August",
+   "September",
+   "October",
+   "November",
+   "December"
+  ],
+  "months_abbr": [
+   "Jan",
+   "Feb",
+   "Mar",
+   "Apr",
+   "May",
+   "Jun",
+   "Jul",
+   "Aug",
+   "Sep",
+   "Oct",
+   "Nov",
+   "Dec"
+  ],
+  "days_wide": [
+   "Sunday",
+   "Monday",
+   "Tuesday",
+   "Wednesday",
+   "Thursday",
+   "Friday",
+   "Saturday"
+  ],
+  "days_abbr": [
+   "Sun",
+   "Mon",
+   "Tue",
+   "Wed",
+   "Thu",
+   "Fri",
+   "Sat"
+  ],
+  "days_order": [
+   "sun",
+   "mon",
+   "tue",
+   "wed",
+   "thu",
+   "fri",
+   "sat"
+  ],
+  "start_of_week": "mon",
+  "minimum_days_in_first_week": 4,
+  "date_acceptance_patterns": [
+   "D/M",
+   "D-M",
+   "D/M/Y"
+  ]
+ },
+ {
+  "tag": "pt-BR",
+  "standard_formats": {
+   "date_short": "DD/MM/AA",
+   "date_long": "DD/MM/AA",
+   "time": "HH:MM:SS",
+   "currency": "[$R$-416] #.##0,00;[RED]-[$R$-416] #.##0,00",
+   "number": "Geral"
+  },
+  "decimal": ",",
+  "group": ".",
+  "list": ";",
+  "date_separator": "/",
+  "time_separator": ":",
+  "time_100sec_separator": ",",
+  "am": "AM",
+  "pm": "PM",
+  "long_date_day_of_week_separator": ", ",
+  "long_date_day_separator": " de ",
+  "long_date_month_separator": " de ",
+  "long_date_year_separator": " ",
+  "measurement": "Metric",
+  "quotation_start": "‘",
+  "quotation_end": "’",
+  "currency": {
+   "symbol": "R$",
+   "bank_symbol": "BRL",
+   "decimals": 2
+  },
+  "months_wide": [
+   "janeiro",
+   "fevereiro",
+   "março",
+   "abril",
+   "maio",
+   "junho",
+   "julho",
+   "agosto",
+   "setembro",
+   "outubro",
+   "novembro",
+   "dezembro"
+  ],
+  "months_abbr": [
+   "jan",
+   "fev",
+   "mar",
+   "abr",
+   "mai",
+   "jun",
+   "jul",
+   "ago",
+   "set",
+   "out",
+   "nov",
+   "dez"
+  ],
+  "days_wide": [
+   "domingo",
+   "segunda-feira",
+   "terça-feira",
+   "quarta-feira",
+   "quinta-feira",
+   "sexta-feira",
+   "sábado"
+  ],
+  "days_abbr": [
+   "dom",
+   "seg",
+   "ter",
+   "qua",
+   "qui",
+   "sex",
+   "sáb"
+  ],
+  "days_order": [
+   "sun",
+   "mon",
+   "tue",
+   "wed",
+   "thu",
+   "fri",
+   "sat"
+  ],
+  "start_of_week": "mon",
+  "minimum_days_in_first_week": 4,
+  "date_acceptance_patterns": [
+   "D/M",
+   "D/M/Y"
+  ]
+ },
+ {
+  "tag": "ja-JP",
+  "standard_formats": {
+   "date_short": "M\"月\"D\"日\"",
+   "date_long": "M\"月\"D\"日\"",
+   "time": "HH:MM:SS",
+   "currency": "[$￥-411]#,##0;[RED]-[$￥-411]#,##0",
+   "number": "Standard"
+  },
+  "decimal": ".",
+  "group": ",",
+  "list": ";",
+  "date_separator": "/",
+  "time_separator": ":",
+  "time_100sec_separator": ".",
+  "am": "午前",
+  "pm": "午後",
+  "long_date_day_of_week_separator": ", ",
+  "long_date_day_separator": "日",
+  "long_date_month_separator": "月",
+  "long_date_year_separator": "年",
+  "measurement": "metric",
+  "quotation_start": "‘",
+  "quotation_end": "’",
+  "currency": {
+   "symbol": "￥",
+   "bank_symbol": "JPY",
+   "decimals": 0
+  },
+  "months_wide": [
+   "一月",
+   "二月",
+   "三月",
+   "四月",
+   "五月",
+   "六月",
+   "七月",
+   "八月",
+   "九月",
+   "十月",
+   "十一月",
+   "十二月"
+  ],
+  "months_abbr": [
+   "1月",
+   "2月",
+   "3月",
+   "4月",
+   "5月",
+   "6月",
+   "7月",
+   "8月",
+   "9月",
+   "10月",
+   "11月",
+   "12月"
+  ],
+  "days_wide": [
+   "日曜日",
+   "月曜日",
+   "火曜日",
+   "水曜日",
+   "木曜日",
+   "金曜日",
+   "土曜日"
+  ],
+  "days_abbr": [
+   "日",
+   "月",
+   "火",
+   "水",
+   "木",
+   "金",
+   "土"
+  ],
+  "days_order": [
+   "sun",
+   "mon",
+   "tue",
+   "wed",
+   "thu",
+   "fri",
+   "sat"
+  ],
+  "start_of_week": "sun",
+  "minimum_days_in_first_week": 1,
+  "date_acceptance_patterns": [
+   "M-D",
+   "M/D",
+   "M／D",
+   "Y.M.D",
+   "Y／M／D",
+   "Y年M月D日",
+   "M月D日",
+   "Y/M/D"
+  ]
  }
 ]

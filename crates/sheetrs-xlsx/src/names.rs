@@ -42,7 +42,7 @@ const FILTER_DATABASE: &str = "_FilterDatabase";
 pub(crate) fn load_names(
     workbook: &mut Workbook,
     defined: &[DefinedName],
-    external_documents: usize,
+    named: &[bool],
 ) -> Result<Vec<String>, Error> {
     let sheets = workbook.sheets().len();
     let mut unread = Vec::new();
@@ -81,8 +81,8 @@ pub(crate) fn load_names(
             continue;
         }
         for index in lexical::external_indices(expression) {
-            // `LibreOffice` names a document that the package does not list by the number.
-            if index == 0 || index > external_documents {
+            // `LibreOffice` names a document that the package does not name by the number.
+            if index == 0 || !named.get(index - 1).copied().unwrap_or(false) {
                 workbook.add_external_link(&index.to_string());
             }
         }
@@ -133,7 +133,7 @@ mod tests {
                 entry("_xlnm.Print_Titles", None, "S1!$1:$1"),
                 entry("_xlnm._FilterDatabase", Some("0"), "S1!$A$1:$B$2"),
             ],
-            0,
+            &[],
         )?;
         assert_eq!(unread.len(), 1);
         let names: Vec<_> = book.names().iter().map(|name| name.name.as_str()).collect();
@@ -154,7 +154,7 @@ mod tests {
                 entry("B", Some("1x"), "1"),
                 entry("C", Some("-1"), "1"),
             ],
-            0,
+            &[],
         )?;
         let scopes: Vec<_> = book.names().iter().map(|name| name.scope).collect();
         assert_eq!(scopes, vec![Some(0), Some(1), None]);
@@ -164,13 +164,13 @@ mod tests {
     #[test]
     fn missing_sheet_name_refused() {
         let mut book = workbook();
-        assert!(load_names(&mut book, &[entry("A", Some("9"), "1")], 0).is_err());
+        assert!(load_names(&mut book, &[entry("A", Some("9"), "1")], &[]).is_err());
     }
 
     #[test]
     fn expressions_lose_equal_sign_spaces() -> Result<(), Error> {
         let mut book = workbook();
-        load_names(&mut book, &[entry("A", None, "  =S1!$A$1 ")], 0)?;
+        load_names(&mut book, &[entry("A", None, "  =S1!$A$1 ")], &[])?;
         assert_eq!(book.names()[0].expression, "S1!$A$1");
         Ok(())
     }

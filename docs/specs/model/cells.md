@@ -12,6 +12,8 @@ A formula keeps the text the file stores, so that its grammar is the one of the 
 
 | Behaviour | Test |
 | --- | --- |
+| A value is written into an empty cell of a sheet that has shared formulas, and the groups stay; a rectangle that holds a member of a group (the cell that carries its text or a dependent) is refused with `EditError::SharedFormulas`, because the others would lose their text. | `block_in_shared_sheet_free_cell` in `sheetrs-core` |
+| `Workbook::unshare_formulas` gives every member of a group the text of its own formula, which the caller computes (the core does not read the grammar of a formula), and forgets the groups. | `unshare_gives_own_text` in `sheetrs-core` |
 
 ## Open defects
 

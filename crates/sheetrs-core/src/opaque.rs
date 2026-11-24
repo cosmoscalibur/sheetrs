@@ -568,6 +568,13 @@ impl Appearance {
         runs.set(run.first, run.last, run.style);
     }
 
+    /// The style that the row of `pos` gives its cells, else that of its column.
+    pub(crate) fn line_style(&self, pos: CellPos) -> Option<u32> {
+        self.row_attrs(pos.row)
+            .and_then(|attrs| attrs.style)
+            .or_else(|| self.column_attrs(pos.col).and_then(|attrs| attrs.style))
+    }
+
     pub(crate) fn set_style(&mut self, pos: CellPos, style: u32) {
         self.styles
             .entry(pos.col)
@@ -733,6 +740,7 @@ mod tests {
             visibility,
             size: Some(Size::Points(30.0)),
             custom: true,
+            style: None,
             extra: String::new(),
         }
     }

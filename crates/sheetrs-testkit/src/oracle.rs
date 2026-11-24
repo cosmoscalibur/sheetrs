@@ -82,6 +82,17 @@ impl Report {
 /// cannot be started, [`Error::Script`] when it
 /// exits with a failure and [`Error::Json`] when its output cannot be read.
 pub fn run(cases: &[Case]) -> Result<Report, Error> {
+    run_in_locale(cases, None)
+}
+
+/// As [`run`], with the system locale of the office fixed to `locale`, a tag such as `es-CO`
+/// (`None` leaves the office in the locale that has no language of its own). The cases of a run
+/// share the locale, because the office starts once for a run.
+///
+/// # Errors
+///
+/// As [`run`].
+pub fn run_in_locale(cases: &[Case], locale: Option<&str>) -> Result<Report, Error> {
     ensure_finite(cases)?;
     let input = serde_json::to_vec(&serde_json::json!({ "cases": cases }))?;
     if std::env::var("SHEETRS_ORACLE_RUNNER").as_deref() != Ok(LOCAL_RUNNER) {
@@ -89,6 +100,9 @@ pub fn run(cases: &[Case]) -> Result<Report, Error> {
     }
     let mut command = Command::new("python3");
     command.arg(format!("{SCRIPT_DIR}/oracle.py"));
+    if let Some(locale) = locale {
+        command.env("SHEETRS_ORACLE_LOCALE", locale);
+    }
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

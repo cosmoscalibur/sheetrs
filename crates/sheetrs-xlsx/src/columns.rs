@@ -35,19 +35,31 @@ fn span(head: &str) -> Option<(usize, usize)> {
     None
 }
 
-/// Moves the elements `<col>` of `frame_head` into the attributes of the columns of `sheet`. An
-/// element whose `min` and `max` are not numbers of columns of the sheet is dropped, and where
-/// the columns overlap the first element keeps them.
+/// Moves the elements `<col>` of `frame_head` into the attributes of the columns of `sheet`, from
+/// every element `<cols>` it has. An element whose `min` and `max` are not numbers of columns of
+/// the sheet is dropped (a `max` past the last column stops at it), and where the columns overlap
+/// the first element keeps them.
 pub(crate) fn take(
     frame_head: &mut Vec<u8>,
     sheet: &mut SheetBuilder<'_>,
     part: &str,
 ) -> Result<(), Error> {
-    let head = String::from_utf8_lossy(frame_head).into_owned();
-    let Some((start, end)) = span(&head) else {
-        return Ok(());
-    };
-    let mut reader = Reader::from_str(&head[start..end]);
+    let mut head = String::from_utf8_lossy(frame_head).into_owned();
+    let mut taken = false;
+    while let Some((start, end)) = span(&head) {
+        taken = true;
+        read_cols(&head[start..end], sheet, part)?;
+        head.replace_range(start..end, "");
+    }
+    if taken {
+        *frame_head = head.into_bytes();
+    }
+    Ok(())
+}
+
+/// Reads the elements `<col>` of the element `<cols>` `text` into the columns of `sheet`.
+fn read_cols(text: &str, sheet: &mut SheetBuilder<'_>, part: &str) -> Result<(), Error> {
+    let mut reader = Reader::from_str(text);
     reader.config_mut().check_end_names = false;
     loop {
         match reader
@@ -66,28 +78,25 @@ pub(crate) fn take(
                 if let [Some(min), Some(max)] = bounds
                     && 1 <= min
                     && min <= max
-                    && max <= MAX_COLS
+                    && min <= MAX_COLS
                     && !attrs.is_default()
                 {
-                    sheet.set_column_attrs(min - 1, max - 1, &attrs);
+                    sheet.set_column_attrs(min - 1, max.min(MAX_COLS) - 1, &attrs);
                 }
             }
             Event::Eof => break,
             _ => {}
         }
     }
-    let mut kept = head[..start].to_owned();
-    kept.push_str(&head[end..]);
-    *frame_head = kept.into_bytes();
     Ok(())
 }
 
-fn write_col(out: &mut String, first: u32, last: u32, attrs: &LineAttrs, extra: bool) {
+fn write_col(out: &mut String, first: u32, last: u32, attrs: &LineAttrs, extra: bool, digit: f64) {
     let _ = write!(out, r#"<col min="{}" max="{}""#, first + 1, last + 1);
     let width = attrs
         .size
         .unwrap_or(WIDTH_WITHOUT_ATTRIBUTE)
-        .in_characters();
+        .in_characters_with(digit);
     let _ = write!(out, r#" width="{width}""#);
     if extra && !attrs.extra.is_empty() {
         out.push(' ');
@@ -99,19 +108,23 @@ fn write_col(out: &mut String, first: u32, last: u32, attrs: &LineAttrs, extra: 
     if attrs.custom {
         out.push_str(r#" customWidth="1""#);
     }
+    if let Some(style) = attrs.style {
+        let _ = write!(out, r#" style="{style}""#);
+    }
     out.push_str("/>");
 }
 
 /// `head` with the `<cols>` of the columns of `sheet` written where the schema puts it, before the
-/// cells; the attributes that the model does not interpret are written when `extra` is set.
-pub(crate) fn put(head: &str, sheet: SheetView<'_>, extra: bool) -> String {
+/// cells, with the widths in characters of a digit of `digit` twips; the attributes that the model
+/// does not interpret are written when `extra` is set.
+pub(crate) fn put(head: &str, sheet: SheetView<'_>, extra: bool, digit: f64) -> String {
     let mut out = match span(head) {
         Some((start, end)) => format!("{}{}", &head[..start], &head[end..]),
         None => head.to_owned(),
     };
     let mut cols = String::new();
     for (first, last, attrs) in sheet.column_attrs() {
-        write_col(&mut cols, first, last, attrs, extra);
+        write_col(&mut cols, first, last, attrs, extra, digit);
     }
     if !cols.is_empty() {
         out.push_str("<cols>");

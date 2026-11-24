@@ -1,6 +1,11 @@
 //! Lexical rules that the format readers share, as `LibreOffice` 26.8 applies them to the
 //! text of a file.
 
+mod number_format;
+pub use number_format::{
+    NumberFormatKind, built_in_number_format, number_format_kind, office_number_format,
+};
+
 use sheetrs_core::DateSystem;
 
 /// The whitespace skipped around a shared string reference and a date: XML whitespace, the
@@ -97,11 +102,14 @@ fn date_time(text: &str, system: DateSystem, rules: DateRules) -> Option<DateTim
     } else {
         year
     };
-    let days = system.serial_of_date(
-        astronomical_year,
-        u32::try_from(month).ok()?,
-        u32::try_from(day).ok()?,
-    )?;
+    let (month, day) = (u32::try_from(month).ok()?, u32::try_from(day).ok()?);
+    // A cell of type `d` of an XLSX worksheet goes through the date class of the office, which
+    // before year 1 is not a calendar; the date of ODS is the astronomical one.
+    let days = if rules.no_year_zero {
+        system.serial_of_date(astronomical_year, month, day)?
+    } else {
+        system.serial_of_office_date(astronomical_year, month, day)?
+    };
     let (seconds_of_day, fraction_digits, rest) = match rest.strip_prefix(['T', 't']) {
         Some(time) => time_of_day(time)?,
         None => (0, "", rest),
@@ -436,8 +444,303 @@ pub fn calls_any(formula: &str, functions: &[&str]) -> bool {
     false
 }
 
+/// How a format names the sheet that replaces one with a name that cannot be used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SheetNaming {
+    /// XLSX: an empty name is `Sheet`, and the number of the replacement counts the sheet that the
+    /// office starts with.
+    Xlsx,
+    /// ODS: an empty name is replaced like one that cannot be used.
+    Ods,
+}
+
+/// Whether a name is one that a sheet can have: none of `[ ] * ? : / \`, and no apostrophe at
+/// either end.
+fn usable_sheet_name(name: &str) -> bool {
+    !name.contains(['[', ']', '*', '?', ':', '/', '\\'])
+        && !name.starts_with('\'')
+        && !name.ends_with('\'')
+}
+
+/// The name that the next sheet of a workbook gets when its file names it `name` and the sheets
+/// `existing` are already there, as `LibreOffice` names it.
+///
+/// A name that cannot be used becomes `Sheet` and a number: the count of the sheets there are
+/// plus one (in XLSX at least two), up to the first that is free. An empty name is `Sheet` in XLSX
+/// and a name that cannot be used in ODS. A name that is taken, in any case, gets `_2`, `_3` and
+/// so on after it, up to the first that is free.
+#[must_use]
+pub fn sheet_name(existing: &[&str], name: &str, naming: SheetNaming) -> String {
+    let taken = |candidate: &str| {
+        let lower = candidate.to_lowercase();
+        existing.iter().any(|other| other.to_lowercase() == lower)
+    };
+    let replaced = !usable_sheet_name(name) || (name.is_empty() && naming == SheetNaming::Ods);
+    let name = if replaced {
+        let count = existing.len();
+        let mut number = match naming {
+            SheetNaming::Xlsx => count.max(1) + 1,
+            SheetNaming::Ods => count + 1,
+        };
+        while taken(&format!("Sheet{number}")) {
+            number += 1;
+        }
+        format!("Sheet{number}")
+    } else if name.is_empty() {
+        "Sheet".to_owned()
+    } else {
+        name.to_owned()
+    };
+    let mut given = name.clone();
+    let mut number = 2;
+    while taken(&given) {
+        given = format!("{name}_{number}");
+        number += 1;
+    }
+    given
+}
+
+/// Whether `byte` stays as it is in the path of an address: the characters that the office does
+/// not escape (`%` is kept so that an escape that is there stays, and `#` is the start of a
+/// fragment).
+fn address_byte_stays(byte: u8, query: bool) -> bool {
+    byte.is_ascii_alphanumeric()
+        || b"-._~!$&'()*+,;=:@/%#".contains(&byte)
+        || (query && byte == b'?')
+}
+
+/// `path` with its `.` and `..` segments removed, which the office does for the address of a
+/// document.
+fn without_dot_segments(path: &str) -> String {
+    let absolute = path.starts_with('/');
+    let mut kept: Vec<&str> = Vec::new();
+    for segment in path.split('/') {
+        match segment {
+            "." => {}
+            ".." if kept.last().is_some_and(|last| *last != "..") => {
+                kept.pop();
+            }
+            ".." if absolute => {}
+            other => kept.push(other),
+        }
+    }
+    let joined = kept.join("/");
+    // A path that ended in a segment of dots ends in a slash.
+    let ends_in_dots = path.ends_with("/.") || path.ends_with("/..");
+    if ends_in_dots && !joined.ends_with('/') {
+        format!("{joined}/")
+    } else {
+        joined
+    }
+}
+
+fn escape_address(text: &str, query: bool) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if address_byte_stays(byte, query) {
+            out.push(char::from(byte));
+        } else {
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
+}
+
+/// The address by which `LibreOffice` names the document that a link of an XLSX package targets
+/// (`ExternalDocLinks`, observed in `external_name_observations.tsv`): a path of Windows is a
+/// `file` address (`C:\x\a.xlsx` is `file:///C:/x/a.xlsx`, `\\host\share\a.xlsx` is
+/// `file://host/share/a.xlsx`), an absolute path is a `file` address, the scheme is in lower
+/// case, the characters that an address does not hold as they are (a space, `[`, `]`, a character
+/// that is not ASCII, and `?` in a `file` address) are escaped and the segments `.` and `..` are
+/// removed. A path relative to the workbook stays relative, because the place of the workbook is
+/// not known to a reader of a stream; the office names it by its address in the folder of the
+/// workbook.
+#[must_use]
+pub fn external_document_name(target: &str) -> String {
+    let slashed = |text: &str| text.replace('\\', "/");
+    let bytes = target.as_bytes();
+    // `C:\x` and `C:/x`.
+    if bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/')
+    {
+        let path = without_dot_segments(&slashed(&target[2..]));
+        return format!("file:///{}:{}", &target[..1], escape_address(&path, false));
+    }
+    if let Some(unc) = target.strip_prefix("\\\\") {
+        let (host, path) = slashed(unc)
+            .split_once('/')
+            .map_or((slashed(unc), String::new()), |(host, path)| {
+                (host.to_owned(), format!("/{path}"))
+            });
+        return format!(
+            "file://{host}{}",
+            escape_address(&without_dot_segments(&path), false)
+        );
+    }
+    let scheme_end = target.find(':').filter(|at| {
+        *at > 1
+            && target[..*at].starts_with(|first: char| first.is_ascii_alphabetic())
+            && target[..*at]
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+    });
+    if let Some(at) = scheme_end {
+        let scheme = target[..at].to_ascii_lowercase();
+        let rest = &target[at + 1..];
+        let file = scheme == "file";
+        let (authority, path) = match rest.strip_prefix("//") {
+            Some(after) => after
+                .find('/')
+                .map_or((after, ""), |slash| (&after[..slash], &after[slash..])),
+            None => ("", rest),
+        };
+        if file || !authority.is_empty() || rest.starts_with("//") {
+            let path = without_dot_segments(&slashed(path));
+            let path = if path.starts_with('/') || path.is_empty() {
+                path
+            } else {
+                format!("/{path}")
+            };
+            return format!("{scheme}://{authority}{}", escape_address(&path, !file));
+        }
+        return format!("{scheme}:{}", escape_address(rest, true));
+    }
+    if target.starts_with('/') {
+        return format!(
+            "file://{}",
+            escape_address(&without_dot_segments(target), false)
+        );
+    }
+    escape_address(&without_dot_segments(&slashed(target)), false)
+}
+
+/// The address by which the office names the document that `name` (as [`external_document_name`]
+/// gives it) stands for, when the workbook is in `folder`, which is an address such as
+/// `file:///home/someone/books`: a path relative to the workbook is looked for in the folder.
+#[must_use]
+pub fn external_document_in(name: &str, folder: &str) -> String {
+    let has_scheme = name.find(':').is_some_and(|at| {
+        at > 1
+            && name[..at]
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"+-.".contains(&b))
+    });
+    // The name that the office gives a document by its number is not an address.
+    if has_scheme || name.starts_with('/') || name.bytes().all(|byte| byte.is_ascii_digit()) {
+        return name.to_owned();
+    }
+    external_document_name(&format!("{}/{name}", folder.trim_end_matches('/')))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn relative_documents_are_looked_for_in_the_folder() {
+        let folder = "file:///home/someone/.cache/work/p2";
+        for (name, found) in [
+            (
+                "other.xlsx",
+                "file:///home/someone/.cache/work/p2/other.xlsx",
+            ),
+            (
+                "sub/other.xlsx",
+                "file:///home/someone/.cache/work/p2/sub/other.xlsx",
+            ),
+            (
+                "../other.xlsx",
+                "file:///home/someone/.cache/work/other.xlsx",
+            ),
+            (
+                "my%20book.xlsx",
+                "file:///home/someone/.cache/work/p2/my%20book.xlsx",
+            ),
+            ("file:///tmp/a.xlsx", "file:///tmp/a.xlsx"),
+            ("1", "1"),
+        ] {
+            assert_eq!(external_document_in(name, folder), found, "{name}");
+        }
+    }
+
+    #[test]
+    fn dates_before_year_one_follow_the_observations() {
+        let directory = concat!(env!("CARGO_MANIFEST_DIR"), "/../sheetrs-testkit/data");
+        let mut checked = 0;
+        // XLSX: the date class of the office; 0 is a date that the office refuses.
+        for file in [
+            "xlsx_dates_before_year_one.tsv",
+            "xlsx_jan1_years_before_one.tsv",
+        ] {
+            let text = std::fs::read_to_string(format!("{directory}/{file}")).expect("data");
+            for line in text.lines() {
+                let (date, serial) = line.split_once('\t').expect("a date and a serial");
+                let serial: f64 = serial.parse().expect("a number");
+                let found = iso_date(date, DateSystem::Date1900, DateRules::XLSX).unwrap_or(0.0);
+                assert_eq!(found, serial, "{file} {date}");
+                checked += 1;
+            }
+        }
+        // ODS: the astronomical calendar, a year before 1 counted without a year 0.
+        let text = std::fs::read_to_string(format!("{directory}/ods_dates_before_year_one.tsv"))
+            .expect("data");
+        for line in text.lines() {
+            let (date, serial) = line.split_once('\t').expect("a date and a serial");
+            let serial: f64 = serial.parse().expect("a number");
+            let found = iso_date(date, DateSystem::Date1900, DateRules::ODS).unwrap_or(0.0);
+            assert_eq!(found, serial, "ods {date}");
+            checked += 1;
+        }
+        assert!(checked > 1_800, "{checked}");
+    }
+
+    #[test]
+    fn document_names_follow_the_office() {
+        // From `external_name_observations.tsv`: the target in the package and the name the office gives.
+        for (target, name) in [
+            ("file:///tmp/other.xlsx", "file:///tmp/other.xlsx"),
+            ("/tmp/other.xlsx", "file:///tmp/other.xlsx"),
+            (
+                "https://example.com/book.xlsx",
+                "https://example.com/book.xlsx",
+            ),
+            ("file:///tmp/my%20book.xlsx", "file:///tmp/my%20book.xlsx"),
+            ("C:\\x\\a.xlsx", "file:///C:/x/a.xlsx"),
+            ("C:/x/a.xlsx", "file:///C:/x/a.xlsx"),
+            ("c:\\x\\a.xlsx", "file:///c:/x/a.xlsx"),
+            ("C:\\my dir\\a.xlsx", "file:///C:/my%20dir/a.xlsx"),
+            ("file:///C:/x/a.xlsx", "file:///C:/x/a.xlsx"),
+            ("\\\\server\\share\\a.xlsx", "file://server/share/a.xlsx"),
+            (
+                "file:///tmp/other.xlsx#Sheet1",
+                "file:///tmp/other.xlsx#Sheet1",
+            ),
+            ("file:///tmp/a b.xlsx", "file:///tmp/a%20b.xlsx"),
+            ("file:///tmp/ä b.xlsx", "file:///tmp/%C3%A4%20b.xlsx"),
+            ("file:///tmp/a#b.xlsx", "file:///tmp/a#b.xlsx"),
+            ("file:///tmp/a%41.xlsx", "file:///tmp/a%41.xlsx"),
+            ("file:///tmp/a.xlsx?x=1", "file:///tmp/a.xlsx%3Fx=1"),
+            ("http://x/a b.xlsx", "http://x/a%20b.xlsx"),
+            ("FILE:///tmp/a.xlsx", "file:///tmp/a.xlsx"),
+            ("file:/tmp/a.xlsx", "file:///tmp/a.xlsx"),
+            ("file:///tmp/a[1].xlsx", "file:///tmp/a%5B1%5D.xlsx"),
+            ("file:///tmp/a'b.xlsx", "file:///tmp/a'b.xlsx"),
+            ("file:///tmp/a+b.xlsx", "file:///tmp/a+b.xlsx"),
+            ("file:///tmp/a&b.xlsx", "file:///tmp/a&b.xlsx"),
+            ("file:///tmp/x/../a.xlsx", "file:///tmp/a.xlsx"),
+            ("file:///tmp/./a.xlsx", "file:///tmp/a.xlsx"),
+            ("other.xlsx", "other.xlsx"),
+            ("./other.xlsx", "other.xlsx"),
+            ("sub/other.xlsx", "sub/other.xlsx"),
+            ("sub\\other.xlsx", "sub/other.xlsx"),
+            ("my book.xlsx", "my%20book.xlsx"),
+            ("é.xlsx", "%C3%A9.xlsx"),
+        ] {
+            assert_eq!(external_document_name(target), name, "{target}");
+        }
+    }
+
     use super::*;
 
     #[test]
@@ -542,5 +845,53 @@ mod tests {
         );
         assert_eq!(fifteen_digits(0.0), None);
         assert_eq!(fifteen_digits(f64::NAN), None);
+    }
+}
+
+#[cfg(test)]
+mod sheet_name_tests {
+    use super::{SheetNaming, sheet_name};
+
+    fn given(names: &[&str], naming: SheetNaming) -> Vec<String> {
+        let mut all: Vec<String> = Vec::new();
+        for name in names {
+            let known: Vec<&str> = all.iter().map(String::as_str).collect();
+            let next = sheet_name(&known, name, naming);
+            all.push(next);
+        }
+        all
+    }
+
+    #[test]
+    fn names_follow_observations() {
+        use SheetNaming::{Ods, Xlsx};
+        // `sheet_names_observations.tsv`, as the oracle gave them.
+        assert_eq!(given(&["A", "A"], Xlsx), ["A", "A_2"]);
+        assert_eq!(given(&["a", "A"], Xlsx), ["a", "A_2"]);
+        assert_eq!(given(&["a/b"], Xlsx), ["Sheet2"]);
+        assert_eq!(given(&["'x"], Xlsx), ["Sheet2"]);
+        assert_eq!(given(&["x'", "S1"], Xlsx), ["Sheet2", "S1"]);
+        assert_eq!(given(&["S1", "a/b"], Xlsx), ["S1", "Sheet2"]);
+        assert_eq!(given(&["a/b", "a/b"], Xlsx), ["Sheet2", "Sheet3"]);
+        assert_eq!(
+            given(&["S1", "a/b", "c:d"], Xlsx),
+            ["S1", "Sheet2", "Sheet3"]
+        );
+        assert_eq!(given(&["", "S2", ""], Xlsx), ["Sheet", "S2", "Sheet_2"]);
+        assert_eq!(given(&["Sheet2", "a/b"], Xlsx), ["Sheet2", "Sheet3"]);
+        assert_eq!(
+            given(&["A", "A", "A_2", "a"], Xlsx),
+            ["A", "A_2", "A_2_2", "a_3"]
+        );
+        assert_eq!(given(&["History", "x"], Xlsx), ["History", "x"]);
+        assert_eq!(given(&["a/b"], Ods), ["Sheet1"]);
+        assert_eq!(given(&["a/b", "a/b"], Ods), ["Sheet1", "Sheet2"]);
+        assert_eq!(given(&["", "S2", ""], Ods), ["Sheet1", "S2", "Sheet3"]);
+        assert_eq!(given(&["x'", "S1"], Ods), ["Sheet1", "S1"]);
+        assert_eq!(given(&["Sheet2", "a/b"], Ods), ["Sheet2", "Sheet3"]);
+        assert_eq!(
+            given(&["A", "A", "A_2", "a"], Ods),
+            ["A", "A_2", "A_2_2", "a_3"]
+        );
     }
 }

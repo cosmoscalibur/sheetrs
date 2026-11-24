@@ -85,6 +85,24 @@ pub(crate) enum Tag {
     NamedRange,
     /// A name that stands for an expression.
     NamedExpression,
+    /// The list of the data validations of the document.
+    ContentValidations,
+    /// A data validation.
+    ContentValidation,
+    /// The database range of a filter.
+    DatabaseRange,
+    /// The conditions of a filter that a row has to meet all of.
+    FilterAnd,
+    /// The conditions of a filter that a row has to meet one of.
+    FilterOr,
+    /// A condition of a filter.
+    FilterCondition,
+    /// One of the values that a condition lets through.
+    FilterSetItem,
+    /// The message a validation shows when a cell is selected.
+    HelpMessage,
+    /// The alert a validation gives for a value that does not meet it.
+    ErrorMessage,
     Other,
 }
 
@@ -108,6 +126,8 @@ pub(crate) struct Attrs {
     pub matrix_rows: Option<String>,
     pub name: Option<String>,
     pub style_name: Option<String>,
+    /// The `table:default-cell-style-name` of a row or a column.
+    pub default_cell_style: Option<String>,
     pub display: Option<String>,
     /// The `table:visibility` of a row or a column.
     pub visibility: Option<String>,
@@ -129,6 +149,30 @@ pub(crate) struct Attrs {
     pub range_address: Option<String>,
     /// The `table:expression` of a named expression.
     pub expression: Option<String>,
+    /// The `table:condition` of a data validation.
+    pub condition: Option<String>,
+    /// The `table:allow-empty-cell` of a data validation.
+    pub allow_empty: Option<String>,
+    /// The `table:display-list` of a data validation.
+    pub display_list: Option<String>,
+    /// The `table:message-type` of an error message.
+    pub message_type: Option<String>,
+    /// The `table:title` of a help or error message.
+    pub title: Option<String>,
+    /// The `table:content-validation-name` of a cell.
+    pub validation_name: Option<String>,
+    /// The `table:target-range-address` of a database range.
+    pub target_range: Option<String>,
+    /// The `table:display-filter-buttons` of a database range.
+    pub filter_buttons: Option<String>,
+    /// The `table:operator` of a condition of a filter.
+    pub operator: Option<String>,
+    /// The `table:field-number` of a condition of a filter.
+    pub field_number: Option<String>,
+    /// The `table:value` of a condition of a filter or of one of its items.
+    pub filter_value: Option<String>,
+    /// The `table:data-type` of a condition of a filter.
+    pub data_type: Option<String>,
 }
 
 pub(crate) enum Token {
@@ -274,12 +318,25 @@ fn attributes<R: BufRead>(
             (TABLE, "formula") => &mut attrs.formula,
             (TABLE, "cell-range-address") => &mut attrs.range_address,
             (TABLE, "expression") => &mut attrs.expression,
+            (TABLE, "condition") => &mut attrs.condition,
+            (TABLE, "allow-empty-cell") => &mut attrs.allow_empty,
+            (TABLE, "display-list") => &mut attrs.display_list,
+            (TABLE, "message-type") => &mut attrs.message_type,
+            (TABLE, "title") => &mut attrs.title,
+            (TABLE, "content-validation-name") => &mut attrs.validation_name,
+            (TABLE, "target-range-address") => &mut attrs.target_range,
+            (TABLE, "display-filter-buttons") => &mut attrs.filter_buttons,
+            (TABLE, "operator") => &mut attrs.operator,
+            (TABLE, "field-number") => &mut attrs.field_number,
+            (TABLE, "value") => &mut attrs.filter_value,
+            (TABLE, "data-type") => &mut attrs.data_type,
             (TABLE, "number-columns-repeated") => &mut attrs.columns_repeated,
             (TABLE, "number-rows-repeated") => &mut attrs.rows_repeated,
             (TABLE, "number-matrix-columns-spanned") => &mut attrs.matrix_columns,
             (TABLE, "number-matrix-rows-spanned") => &mut attrs.matrix_rows,
             (TABLE | STYLE, "name") => &mut attrs.name,
             (TABLE, "style-name") => &mut attrs.style_name,
+            (TABLE, "default-cell-style-name") => &mut attrs.default_cell_style,
             (TABLE, "display") => &mut attrs.display,
             (TABLE, "visibility") => &mut attrs.visibility,
             (STYLE, "row-height") => &mut attrs.row_height,
@@ -327,6 +384,15 @@ fn classify(resolved: &ResolveResult<'_>, local: &str) -> Tag {
         (TABLE, "named-expressions") => Tag::NamedExpressions,
         (TABLE, "named-range") => Tag::NamedRange,
         (TABLE, "named-expression") => Tag::NamedExpression,
+        (TABLE, "content-validations") => Tag::ContentValidations,
+        (TABLE, "content-validation") => Tag::ContentValidation,
+        (TABLE, "database-range") => Tag::DatabaseRange,
+        (TABLE, "filter-and") => Tag::FilterAnd,
+        (TABLE, "filter-or") => Tag::FilterOr,
+        (TABLE, "filter-condition") => Tag::FilterCondition,
+        (TABLE, "filter-set-item") => Tag::FilterSetItem,
+        (TABLE, "help-message") => Tag::HelpMessage,
+        (TABLE, "error-message") => Tag::ErrorMessage,
         (TEXT, "p") => Tag::Paragraph,
         (TEXT, "s") => Tag::Space,
         (TEXT, "tab") => Tag::Tab,

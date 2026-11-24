@@ -1,0 +1,150 @@
+{"kind": "b", "src": 0, "fmt": "General", "type": 16, "shown": "1234.5"}
+{"kind": "b", "src": 1, "fmt": "0", "type": 16, "shown": "1235"}
+{"kind": "b", "src": 2, "fmt": "0.00", "type": 16, "shown": "1234.50"}
+{"kind": "b", "src": 3, "fmt": "#,##0", "type": 16, "shown": "1,235"}
+{"kind": "b", "src": 4, "fmt": "#,##0.00", "type": 16, "shown": "1,234.50"}
+{"kind": "b", "src": 5, "fmt": "$#,##0_);($#,##0)", "type": 9, "shown": "$1,235 "}
+{"kind": "b", "src": 6, "fmt": "$#,##0_);[RED]($#,##0)", "type": 9, "shown": "$1,235 "}
+{"kind": "b", "src": 7, "fmt": "$#,##0.00_);($#,##0.00)", "type": 9, "shown": "$1,234.50 "}
+{"kind": "b", "src": 8, "fmt": "$#,##0.00_);[RED]($#,##0.00)", "type": 9, "shown": "$1,234.50 "}
+{"kind": "b", "src": 9, "fmt": "0%", "type": 128, "shown": "123450%"}
+{"kind": "b", "src": 10, "fmt": "0.00%", "type": 128, "shown": "123450.00%"}
+{"kind": "b", "src": 11, "fmt": "0.00E+00", "type": 32, "shown": "1.23E+03"}
+{"kind": "b", "src": 12, "fmt": "# ?/?", "type": 64, "shown": "1234 1/2"}
+{"kind": "b", "src": 13, "fmt": "# ??/??", "type": 64, "shown": "1234  1/2 "}
+{"kind": "b", "src": 14, "fmt": "M/D/YYYY", "type": 3, "shown": "5/18/1903"}
+{"kind": "b", "src": 15, "fmt": "D-MMM-YY", "type": 3, "shown": "18-May-03"}
+{"kind": "b", "src": 16, "fmt": "D-MMM", "type": 3, "shown": "18-May"}
+{"kind": "b", "src": 17, "fmt": "MMM-YY", "type": 3, "shown": "May-03"}
+{"kind": "b", "src": 18, "fmt": "H:MM AM/PM", "type": 5, "shown": "12:00 PM"}
+{"kind": "b", "src": 19, "fmt": "H:MM:SS AM/PM", "type": 5, "shown": "12:00:00 PM"}
+{"kind": "b", "src": 20, "fmt": "H:MM", "type": 5, "shown": "12:00"}
+{"kind": "b", "src": 21, "fmt": "H:MM:SS", "type": 5, "shown": "12:00:00"}
+{"kind": "b", "src": 22, "fmt": "M/D/YYYY H:MM", "type": 7, "shown": "5/18/1903 12:00"}
+{"kind": "b", "src": 23, "fmt": "General", "type": 16, "shown": "1234.5"}
+{"kind": "b", "src": 24, "fmt": "General", "type": 16, "shown": "1234.5"}
+{"kind": "b", "src": 25, "fmt": "General", "type": 16, "shown": "1234.5"}
+{"kind": "b", "src": 26, "fmt": "General", "type": 16, "shown": "1234.5"}
+{"kind": "b", "src": 27, "fmt": "M/D/YYYY", "type": 3, "shown": "5/18/1903"}
+{"kind": "b", "src": 28, "fmt": "M/D/YYYY", "type": 3, "shown": "5/18/1903"}
+{"kind": "b", "src": 29, "fmt": "M/D/YYYY", "type": 3, "shown": "5/18/1903"}
+{"kind": "b", "src": 30, "fmt": "M/D/YYYY", "type": 3, "shown": "5/18/1903"}
+{"kind": "b", "src": 31, "fmt": "M/D/YYYY", "type": 3, "shown": "5/18/1903"}
+{"kind": "b", "src": 32, "fmt": "H:MM:SS", "type": 5, "shown": "12:00:00"}
+{"kind": "b", "src": 33, "fmt": "H:MM:SS", "type": 5, "shown": "12:00:00"}
+{"kind": "b", "src": 34, "fmt": "H:MM:SS", "type": 5, "shown": "12:00:00"}
+{"kind": "b", "src": 35, "fmt": "H:MM:SS", "type": 5, "shown": "12:00:00"}
+{"kind": "b", "src": 36, "fmt": "M/D/YYYY", "type": 3, "shown": "5/18/1903"}
+{"kind": "b", "src": 37, "fmt": "#,##0_);(#,##0)", "type": 16, "shown": "1,235 "}
+{"kind": "b", "src": 38, "fmt": "#,##0_);[RED](#,##0)", "type": 17, "shown": "1,235 "}
+{"kind": "b", "src": 39, "fmt": "#,##0.00_);(#,##0.00)", "type": 16, "shown": "1,234.50 "}
+{"kind": "b", "src": 40, "fmt": "#,##0.00_);[RED](#,##0.00)", "type": 17, "shown": "1,234.50 "}
+{"kind": "b", "src": 41, "fmt": "_(* #,##0_);_(* (#,##0);_(* \"-\"_);_(@_)", "type": 1, "shown": " 1,235 "}
+{"kind": "b", "src": 42, "fmt": "_($* #,##0_);_($* (#,##0);_($* \"-\"_);_(@_)", "type": 9, "shown": " $1,235 "}
+{"kind": "b", "src": 43, "fmt": "_(* #,##0.00_);_(* (#,##0.00);_(* \"-\"??_);_(@_)", "type": 17, "shown": " 1,234.50 "}
+{"kind": "b", "src": 44, "fmt": "_($* #,##0.00_);_($* (#,##0.00);_($* \"-\"??_);_(@_)", "type": 9, "shown": " $1,234.50 "}
+{"kind": "b", "src": 45, "fmt": "MM:SS", "type": 5, "shown": "00:00"}
+{"kind": "b", "src": 46, "fmt": "[H]:MM:SS", "type": 5, "shown": "29628:00:00"}
+{"kind": "b", "src": 47, "fmt": "MM:SS.0", "type": 5, "shown": "00:00.0"}
+{"kind": "b", "src": 48, "fmt": "##0.0E+0", "type": 33, "shown": "1.2E+3"}
+{"kind": "b", "src": 49, "fmt": "@", "type": 256, "shown": "1234.5"}
+{"kind": "c", "src": "General", "fmt": "General", "type": 16, "shown": "1234.5"}
+{"kind": "c", "src": "0", "fmt": "0", "type": 16, "shown": "1235"}
+{"kind": "c", "src": "0.00", "fmt": "0.00", "type": 16, "shown": "1234.50"}
+{"kind": "c", "src": "#,##0", "fmt": "#,##0", "type": 16, "shown": "1,235"}
+{"kind": "c", "src": "#,##0.00", "fmt": "#,##0.00", "type": 16, "shown": "1,234.50"}
+{"kind": "c", "src": "0%", "fmt": "0%", "type": 128, "shown": "123450%"}
+{"kind": "c", "src": "0.00%", "fmt": "0.00%", "type": 128, "shown": "123450.00%"}
+{"kind": "c", "src": "0.00E+00", "fmt": "0.00E+00", "type": 32, "shown": "1.23E+03"}
+{"kind": "c", "src": "# ?/?", "fmt": "# ?/?", "type": 64, "shown": "1234 1/2"}
+{"kind": "c", "src": "# ??/??", "fmt": "# ??/??", "type": 64, "shown": "1234  1/2 "}
+{"kind": "c", "src": "mm-dd-yy", "fmt": "MM-DD-YY", "type": 3, "shown": "05-18-03"}
+{"kind": "c", "src": "d-mmm-yy", "fmt": "D-MMM-YY", "type": 3, "shown": "18-May-03"}
+{"kind": "c", "src": "d-mmm", "fmt": "D-MMM", "type": 3, "shown": "18-May"}
+{"kind": "c", "src": "mmm-yy", "fmt": "MMM-YY", "type": 3, "shown": "May-03"}
+{"kind": "c", "src": "h:mm AM/PM", "fmt": "H:MM AM/PM", "type": 5, "shown": "12:00 PM"}
+{"kind": "c", "src": "h:mm:ss AM/PM", "fmt": "H:MM:SS AM/PM", "type": 5, "shown": "12:00:00 PM"}
+{"kind": "c", "src": "h:mm", "fmt": "H:MM", "type": 5, "shown": "12:00"}
+{"kind": "c", "src": "h:mm:ss", "fmt": "H:MM:SS", "type": 5, "shown": "12:00:00"}
+{"kind": "c", "src": "m/d/yy h:mm", "fmt": "M/D/YY H:MM", "type": 7, "shown": "5/18/03 12:00"}
+{"kind": "c", "src": "yyyy-mm-dd", "fmt": "YYYY-MM-DD", "type": 2, "shown": "1903-05-18"}
+{"kind": "c", "src": "yyyy/mm/dd", "fmt": "YYYY/MM/DD", "type": 3, "shown": "1903/05/18"}
+{"kind": "c", "src": "dd/mm/yyyy", "fmt": "DD/MM/YYYY", "type": 3, "shown": "18/05/1903"}
+{"kind": "c", "src": "mm/dd/yyyy", "fmt": "MM/DD/YYYY", "type": 2, "shown": "05/18/1903"}
+{"kind": "c", "src": "dd-mmm-yyyy", "fmt": "DD-MMM-YYYY", "type": 3, "shown": "18-May-1903"}
+{"kind": "c", "src": "mmmm d, yyyy", "fmt": "MMMM D, YYYY", "type": 2, "shown": "May 18, 1903"}
+{"kind": "c", "src": "dddd", "fmt": "DDDD", "type": 3, "shown": "Monday"}
+{"kind": "c", "src": "ddd", "fmt": "DDD", "type": 3, "shown": "Mon"}
+{"kind": "c", "src": "yyyy-mm-dd hh:mm:ss", "fmt": "YYYY-MM-DD HH:MM:SS", "type": 6, "shown": "1903-05-18 12:00:00"}
+{"kind": "c", "src": "hh:mm:ss.000", "fmt": "HH:MM:SS.000", "type": 5, "shown": "12:00:00.000"}
+{"kind": "c", "src": "[h]:mm:ss", "fmt": "[H]:MM:SS", "type": 5, "shown": "29628:00:00"}
+{"kind": "c", "src": "[m]:ss", "fmt": "[M]:SS", "type": 5, "shown": "1777680:00"}
+{"kind": "c", "src": "mm:ss.0", "fmt": "MM:SS.0", "type": 5, "shown": "00:00.0"}
+{"kind": "c", "src": "@", "fmt": "@", "type": 256, "shown": "1234.5"}
+{"kind": "c", "src": "\"text\"0", "fmt": "\"text\"0", "type": 17, "shown": "text1235"}
+{"kind": "c", "src": "0\" units\"", "fmt": "0\" units\"", "type": 17, "shown": "1235 units"}
+{"kind": "c", "src": "#,##0;[Red]-#,##0", "fmt": "#,##0;[RED]-#,##0", "type": 17, "shown": "1,235"}
+{"kind": "c", "src": "#,##0.00;[Red](#,##0.00)", "fmt": "#,##0.00;[RED](#,##0.00)", "type": 17, "shown": "1,234.50"}
+{"kind": "c", "src": "$#,##0.00", "fmt": "$#,##0.00", "type": 9, "shown": "$1,234.50"}
+{"kind": "c", "src": "[$$-409]#,##0.00", "fmt": "[$$-409]#,##0.00", "type": 9, "shown": "$1,234.50"}
+{"kind": "c", "src": "[$€-407] #,##0.00", "fmt": "[$€-407] #,##0.00", "type": 9, "shown": "€ 1,234.50"}
+{"kind": "c", "src": "#,##0.00 [$€-1]", "fmt": "#,##0.00 [$€-1]", "type": 9, "shown": "1,234.50 €"}
+{"kind": "c", "src": "\"$\"#,##0.00_);(\"$\"#,##0.00)", "fmt": "\"$\"#,##0.00_);(\"$\"#,##0.00)", "type": 17, "shown": "$1,234.50 "}
+{"kind": "c", "src": "_(* #,##0.00_);_(* (#,##0.00);_(* \"-\"??_);_(@_)", "fmt": "_(* #,##0.00_);_(* (#,##0.00);_(* \"-\"??_);_(@_)", "type": 17, "shown": " 1,234.50 "}
+{"kind": "c", "src": "0.0;-0.0;;@", "fmt": "0.0;-0.0;;@", "type": 17, "shown": "1234.5"}
+{"kind": "c", "src": "[Blue]0.0;[Red]-0.0", "fmt": "[BLUE]0.0;[RED]-0.0", "type": 17, "shown": "1234.5"}
+{"kind": "c", "src": "[>100]0.0;0.00", "fmt": "[>100]0.0;0.00", "type": 17, "shown": "1234.5"}
+{"kind": "c", "src": "[<=1]0%;0.0", "fmt": "[<=1]0%;0.0", "type": 1, "shown": "1234.5"}
+{"kind": "c", "src": "[$-409]mmmm d, yyyy", "fmt": "MMMM D, YYYY", "type": 2, "shown": "May 18, 1903"}
+{"kind": "c", "src": "[$-F800]dddd, mmmm dd, yyyy", "fmt": "[$-F800]DDDD, MMMM DD, YYYY", "type": 3, "shown": "Monday, May 18, 1903"}
+{"kind": "c", "src": "[$-F400]h:mm:ss AM/PM", "fmt": "[$-F400]H:MM:SS AM/PM", "type": 5, "shown": "12:00:00 PM"}
+{"kind": "c", "src": "yy", "fmt": "YY", "type": 3, "shown": "03"}
+{"kind": "c", "src": "m", "fmt": "M", "type": 3, "shown": "5"}
+{"kind": "c", "src": "mmm", "fmt": "MMM", "type": 3, "shown": "May"}
+{"kind": "c", "src": "mmmmm", "fmt": "MMMMM", "type": 3, "shown": "M"}
+{"kind": "c", "src": "y", "fmt": "y", "type": 1, "shown": "y"}
+{"kind": "c", "src": "d", "fmt": "D", "type": 3, "shown": "18"}
+{"kind": "c", "src": "dd", "fmt": "DD", "type": 3, "shown": "18"}
+{"kind": "c", "src": "ss", "fmt": "SS", "type": 5, "shown": "00"}
+{"kind": "c", "src": "s.00", "fmt": "S.00", "type": 5, "shown": "0.00"}
+{"kind": "c", "src": "AM/PM", "fmt": "AM/PM", "type": 5, "shown": "PM"}
+{"kind": "c", "src": "A/P", "fmt": "A/P", "type": 5, "shown": "p"}
+{"kind": "c", "src": "0.0E+0", "fmt": "0.0E+0", "type": 33, "shown": "1.2E+3"}
+{"kind": "c", "src": "##0.0E+0", "fmt": "##0.0E+0", "type": 33, "shown": "1.2E+3"}
+{"kind": "c", "src": "?/?", "fmt": "?/?", "type": 65, "shown": "2469/2"}
+{"kind": "c", "src": "# ?/8", "fmt": "# ?/8", "type": 64, "shown": "1234 4/8"}
+{"kind": "c", "src": "0_)", "fmt": "0_)", "type": 17, "shown": "1235 "}
+{"kind": "c", "src": "0*-", "fmt": "0*-", "type": 17, "shown": "1235"}
+{"kind": "c", "src": "*x0", "fmt": "*x0", "type": 17, "shown": "1235"}
+{"kind": "c", "src": "\\0", "fmt": "\\0", "type": 1, "shown": "0"}
+{"kind": "c", "src": "\\$0.00", "fmt": "\\$0.00", "type": 17, "shown": "$1234.50"}
+{"kind": "c", "src": "0\\ \"x\"", "fmt": "0 \"x\"", "type": 17, "shown": "1235 x"}
+{"kind": "c", "src": "00000", "fmt": "00000", "type": 17, "shown": "01235"}
+{"kind": "c", "src": "000-00-0000", "fmt": "000-00-0000", "type": 17, "shown": "000-00-1235"}
+{"kind": "c", "src": "[DBNum1]0", "fmt": "[DBNum1]0", "type": 17, "shown": "1235"}
+{"kind": "c", "src": "General\"x\"", "fmt": "General\"x\"", "type": 17, "shown": "1234.5x"}
+{"kind": "c", "src": "0;-0;\"zero\"", "fmt": "0;-0;\"zero\"", "type": 1, "shown": "1235"}
+{"kind": "c", "src": "m/d/yyyy", "fmt": "M/D/YYYY", "type": 3, "shown": "5/18/1903"}
+{"kind": "c", "src": "d.m.yyyy", "fmt": "D.M.YYYY", "type": 3, "shown": "18.5.1903"}
+{"kind": "c", "src": "e", "fmt": "E", "type": 3, "shown": "663"}
+{"kind": "c", "src": "ee", "fmt": "EE", "type": 3, "shown": "5663"}
+{"kind": "c", "src": "ggg", "fmt": "GGG", "type": 3, "shown": "CE"}
+{"kind": "c", "src": "b1", "fmt": "b1", "type": 1, "shown": "b1"}
+{"kind": "c", "src": "[$-411]ge.m.d", "fmt": "GE.M.D", "type": 2, "shown": "M36.5.18"}
+{"kind": "c", "src": "#,##0,", "fmt": "#,##0,", "type": 17, "shown": "1"}
+{"kind": "c", "src": "#,##0,,", "fmt": "#,##0,,", "type": 17, "shown": "0"}
+{"kind": "c", "src": "0.00,,\"M\"", "fmt": "0.00,,\"M\"", "type": 17, "shown": "0.00M"}
+{"kind": "c", "src": "\"€\"0", "fmt": "\"€\"0", "type": 17, "shown": "€1235"}
+{"kind": "c", "src": "€0", "fmt": "€0", "type": 17, "shown": "€1235"}
+{"kind": "c", "src": "$0", "fmt": "$0", "type": 9, "shown": "$1235"}
+{"kind": "c", "src": "#.##", "fmt": "#.##", "type": 17, "shown": "1234.5"}
+{"kind": "c", "src": "#,#", "fmt": "##", "type": 17, "shown": "1,235"}
+{"kind": "c", "src": "# ??/16", "fmt": "# ??/16", "type": 64, "shown": "1234  8/16"}
+{"kind": "c", "src": "[Red]0", "fmt": "[RED]0", "type": 17, "shown": "1235"}
+{"kind": "c", "src": "[Color3]0", "fmt": "[COLOR3]0", "type": 17, "shown": "1235"}
+{"kind": "c", "src": "[Black]0", "fmt": "[BLACK]0", "type": 17, "shown": "1235"}
+{"kind": "c", "src": "[hh]:mm", "fmt": "[HH]:MM", "type": 5, "shown": "29628:00"}
+{"kind": "c", "src": "hh:mm AM/PM", "fmt": "HH:MM AM/PM", "type": 4, "shown": "12:00 PM"}
+{"kind": "c", "src": "h AM/PM", "fmt": "H AM/PM", "type": 5, "shown": "12 PM"}
+{"kind": "c", "src": "mm/dd/yy", "fmt": "MM/DD/YY", "type": 2, "shown": "05/18/03"}
+{"kind": "c", "src": "dd\"/\"mm", "fmt": "DD\"/\"MM", "type": 3, "shown": "18/05"}

@@ -87,7 +87,7 @@ fn is_gregorian_leap(year: i64) -> bool {
 }
 
 /// The serial number of a calendar date, or `None` when it does not exist.
-fn serial(year: i64, month: u32, day: u32) -> Option<i64> {
+pub(crate) fn serial(year: i64, month: u32, day: u32) -> Option<i64> {
     let astronomical = if year < 0 { year + 1 } else { year };
     let longest = match month {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,

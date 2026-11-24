@@ -1,0 +1,4 @@
+none	provider=error AttributeError	events_bound=	basic=[]
+script	provider=error AttributeError	events_bound=	basic=[]
+event	provider=error AttributeError	events_bound=	basic=[]
+both	provider=error AttributeError	events_bound=	basic=[]

@@ -46,13 +46,38 @@ pub(crate) fn boolean(text: &str) -> bool {
     value.is_nan() || value.abs() > 0.0
 }
 
+/// The index in `[1]` at the start of `text`, if it starts so.
+fn bracketed_index(text: &str) -> Option<usize> {
+    let rest = text.strip_prefix('[')?;
+    let (digits, _) = rest.split_once(']')?;
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
+}
+
+/// Whether the text between single quotes that `text` starts with (a quote inside is doubled) is
+/// followed by `!`, which makes it the name of a sheet.
+fn quoted_name_ends_before_bang(text: &str) -> bool {
+    let mut characters = text.char_indices().peekable();
+    while let Some((at, character)) = characters.next() {
+        if character == '\'' {
+            if characters.next_if(|(_, next)| *next == '\'').is_some() {
+                continue;
+            }
+            return text[at + 1..].starts_with('!');
+        }
+    }
+    false
+}
+
 /// The numbers between brackets that the expression uses to refer to other documents, such as
-/// the 1 of `[1]Sheet!A1`, outside quoted text.
+/// the 1 of `[1]Sheet!A1` and of `'[1]My Sheet'!A1`, outside text between double quotes.
 pub(crate) fn external_indices(expression: &str) -> Vec<usize> {
     let mut found = Vec::new();
     let mut quote: Option<char> = None;
     let mut digits: Option<String> = None;
-    for character in expression.chars() {
+    for (at, character) in expression.char_indices() {
         if let Some(open) = quote {
             if character == open {
                 quote = None;
@@ -69,6 +94,13 @@ pub(crate) fn external_indices(expression: &str) -> Vec<usize> {
                 digits = None;
             }
         } else if character == '"' || character == '\'' {
+            // A name of a sheet in quotes starts with the number of the document.
+            if character == '\''
+                && let Some(index) = bracketed_index(&expression[at + 1..])
+                && quoted_name_ends_before_bang(&expression[at + 1..])
+            {
+                found.push(index);
+            }
             quote = Some(character);
         } else if character == '[' {
             digits = Some(String::new());
@@ -122,12 +154,17 @@ pub(crate) fn shared_string_index(text: &str) -> Option<usize> {
     usize::try_from(integer_prefix_skipping(text, is_wide_whitespace)).ok()
 }
 
-/// The error a cell of type `e` without a formula holds, and the formula `LibreOffice`
-/// makes of its text when that text is the name of an error.
+/// The error a cell of type `e` without a formula holds, and the formula `LibreOffice` makes of
+/// its text, which is every text:
 ///
-/// The six classic errors are matched ignoring case and surrounding whitespace; other text
-/// is read as the formula it would be, so most of it is `#NAME?` and has no formula here.
-pub(crate) fn constant_error(text: &str) -> (ErrorKind, Option<&'static str>) {
+/// - the classic errors and `#SPILL!` give their name;
+/// - a blank text gives an empty formula (`Err:520`);
+/// - any other text gives itself, without the `=` that opens a formula.
+///
+/// The six classic errors are matched ignoring case and surrounding whitespace; other text is read
+/// as the formula it would be, so most of it is `#NAME?`, and what it gives once the formula is
+/// calculated (`1` is the number 1) is left to the calculation, which the cell is flagged for.
+pub(crate) fn constant_error(text: &str) -> (ErrorKind, Option<&str>) {
     const CLASSIC: [(&str, ErrorKind); 6] = [
         ("#NULL!", ErrorKind::Null),
         ("#DIV/0!", ErrorKind::DivZero),
@@ -136,22 +173,25 @@ pub(crate) fn constant_error(text: &str) -> (ErrorKind, Option<&'static str>) {
         ("#N/A", ErrorKind::Na),
         ("#NAME?", ErrorKind::Name),
     ];
-    let upper = text.trim_matches(XML_WHITESPACE).to_ascii_uppercase();
-    if upper.is_empty() {
-        return (ErrorKind::Other("Err:520".into()), None);
+    let trimmed = text.trim_matches(XML_WHITESPACE);
+    let formula = trimmed.strip_prefix('=').unwrap_or(trimmed);
+    // A blank text is a formula that does not compile, with no text to keep.
+    if formula.is_empty() {
+        return (ErrorKind::Other("Err:520".into()), Some(""));
     }
+    let upper = trimmed.to_ascii_uppercase();
     for (name, kind) in CLASSIC {
         if upper == name {
             return (kind, Some(name));
         }
         if upper.starts_with(name) {
-            return (ErrorKind::Other("Err:509".into()), None);
+            return (ErrorKind::Other("Err:509".into()), Some(formula));
         }
     }
     match upper.as_str() {
         "#SPILL!" => (ErrorKind::Other("#SPILL!".into()), Some("#SPILL!")),
-        "#GETTING_DATA" => (ErrorKind::Other("Err:509".into()), None),
-        _ => (ErrorKind::Name, None),
+        "#GETTING_DATA" => (ErrorKind::Other("Err:509".into()), Some(formula)),
+        _ => (ErrorKind::Name, Some(formula)),
     }
 }
 
@@ -175,6 +215,69 @@ const RECALCULATED_FUNCTIONS: [&str; 12] = [
 /// Whether `formula` calls a function that `LibreOffice` calculates again when it loads the cell.
 pub(crate) fn recalculated_on_load(formula: &str) -> bool {
     sheetrs_io::calls_any(formula, &RECALCULATED_FUNCTIONS)
+}
+
+/// Whether `formula` is the text of an error: `#`, letters, digits, `/`, `!` and `?`.
+fn error_literal(formula: &str) -> bool {
+    formula.strip_prefix('#').is_some_and(|rest| {
+        rest.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '!' | '?'))
+    })
+}
+
+/// Whether `LibreOffice` keeps the result cached with a formula of this text: a text that does
+/// not compile is an error in the office, whatever the cell caches.
+///
+/// The scanner of `sheetrs-formula` reads the texts of ODS, so the text is put in its terms: its
+/// separator of arguments and of the cells of a row is `;`, and `|` separates the rows. In XLSX
+/// `,` separates arguments and the cells of a row and `;` the rows, a `;` outside an array is an
+/// error, the line breaks and tabs between the tokens are spaces, and the text of an error
+/// compiles.
+pub(crate) fn compiles(formula: &str) -> bool {
+    const PREFIX: &str = "xlsx";
+    let body = formula.trim_matches(' ');
+    if body.is_empty() {
+        return false;
+    }
+    if error_literal(body) {
+        return true;
+    }
+    let mut text = String::with_capacity(PREFIX.len() + 1 + body.len());
+    text.push_str(PREFIX);
+    text.push(':');
+    let mut quote: Option<char> = None;
+    let mut array = false;
+    for character in body.chars() {
+        match (quote, character) {
+            (Some(open), c) => {
+                if c == open {
+                    quote = None;
+                }
+                text.push(c);
+            }
+            (None, '"' | '\'') => {
+                quote = Some(character);
+                text.push(character);
+            }
+            (None, '{') => {
+                array = true;
+                text.push('{');
+            }
+            (None, '}') => {
+                array = false;
+                text.push('}');
+            }
+            (None, '\n' | '\t' | '\r') => text.push(' '),
+            (None, ',') => text.push(';'),
+            (None, ';') if array => text.push('|'),
+            (None, ';') => return false,
+            (None, c) => text.push(c),
+        }
+    }
+    if text.trim_end_matches(' ').ends_with(',') {
+        return false;
+    }
+    sheetrs_formula::keeps_cached_result(&text, &[(PREFIX, sheetrs_formula::Grammar::Excel)])
 }
 
 /// The text of a shared or inline string with its line breaks normalized: a carriage return
@@ -223,6 +326,24 @@ impl Area {
     /// Whether the cell at zero-based `row` and `col` is the first row and column of the area.
     pub(crate) fn starts_at(&self, row: u32, col: u32) -> bool {
         self.first_row == u64::from(row) + 1 && self.first_col == col + 1
+    }
+
+    /// The first and last cell of the area, zero-based and cut at `rows` and `cols`.
+    pub(crate) fn corners(
+        &self,
+        rows: u32,
+        cols: u32,
+    ) -> (sheetrs_core::CellPos, sheetrs_core::CellPos) {
+        let (row, col) = self.end_within(rows, cols);
+        (
+            sheetrs_core::CellPos {
+                row: u32::try_from(self.first_row - 1)
+                    .unwrap_or(u32::MAX)
+                    .min(row),
+                col: (self.first_col - 1).min(col),
+            },
+            sheetrs_core::CellPos { row, col },
+        )
     }
 
     /// The last row and column of the area, zero-based and cut at `rows` and `cols`.
@@ -470,6 +591,10 @@ mod tests {
             external_indices("SUM([1]S1!A1,[12]S!B2)+'[3]x'"),
             vec![1, 12]
         );
+        assert_eq!(
+            external_indices("'[3]My Sheet'!A1+'[4]a''b'!B1"),
+            vec![3, 4]
+        );
         assert_eq!(external_indices("S1!A1"), Vec::<usize>::new());
     }
 
@@ -548,6 +673,22 @@ mod tests {
             ("#NULL!x", other("Err:509")),
         ] {
             assert_eq!(constant_error(text).0, expected, "{text:?}");
+        }
+        for (text, formula) in [
+            ("#N/A", Some("#N/A")),
+            (" #div/0! ", Some("#DIV/0!")),
+            ("#REF!", Some("#REF!")),
+            ("x", Some("x")),
+            ("=1", Some("1")),
+            ("==1", Some("=1")),
+            ("#NULL!x", Some("#NULL!x")),
+            ("#getting_data", Some("#getting_data")),
+            ("#Spill!", Some("#SPILL!")),
+            ("", Some("")),
+            (" ", Some("")),
+            ("=", Some("")),
+        ] {
+            assert_eq!(constant_error(text).1, formula, "{text:?}");
         }
     }
 
@@ -643,4 +784,55 @@ mod tests {
         assert!(!area("A2:A3").is_some_and(|area| area.contains(0, 0)));
         assert!(area("A2:A3").is_some_and(|area| area.contains(2, 0)));
     }
+}
+
+#[cfg(test)]
+mod compile_tests {
+    use super::compiles;
+
+    #[test]
+    fn plain_formulas_compile() {
+        for text in [
+            "$CU$10",
+            "CONCATENATE(CV2,CW2,CX2,CY2,CZ2)",
+            r#"IF(BC1086>0,"Sí","No")"#,
+            r#"$CU$115&";"&$CU$116"#,
+            "ROUND(INGRESOS!BC$162*G6,-3)",
+            "SUM(A1:B2)",
+            "SUM({1,2;3,4})",
+            "#N/A",
+        ] {
+            assert!(compiles(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn broken_formulas_do_not() {
+        for text in [
+            "",
+            "  ",
+            "1+",
+            "*2",
+            "1 2",
+            "SUM(1;2)",
+            "SUM(1,",
+            "SUM({1,2;3})",
+            "1)",
+            "()",
+        ] {
+            assert!(!compiles(text), "{text:?}");
+        }
+    }
+}
+
+/// The letters of the column at zero-based `col`.
+pub(crate) fn column_letters(col: u32) -> String {
+    let mut number = col + 1;
+    let mut letters = Vec::new();
+    while number > 0 {
+        let rest = u8::try_from((number - 1) % 26).unwrap_or(0);
+        letters.push(char::from(b'A' + rest));
+        number = (number - 1) / 26;
+    }
+    letters.iter().rev().collect()
 }

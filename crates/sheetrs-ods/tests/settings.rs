@@ -205,3 +205,55 @@ fn opaque_attribute_with_markup_written_back() -> Result<(), Box<dyn StdError>> 
     );
     Ok(())
 }
+
+fn with_styles(styles: &str) -> Result<sheetrs_core::Workbook, Box<dyn StdError>> {
+    let mut writer = zip::write::ZipWriter::new(Cursor::new(Vec::new()));
+    let options =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let base = package("")?.into_inner();
+    let mut archive = zip::ZipArchive::new(Cursor::new(base))?;
+    for index in 0..archive.len() {
+        let mut file = archive.by_index(index)?;
+        let name = file.name()?.into_owned();
+        let mut data = Vec::new();
+        std::io::Read::read_to_end(&mut file, &mut data)?;
+        writer.start_file(name, options)?;
+        std::io::Write::write_all(&mut writer, &data)?;
+    }
+    writer.start_file("styles.xml", options)?;
+    std::io::Write::write_all(&mut writer, styles.as_bytes())?;
+    Ok(read(Cursor::new(writer.finish()?.into_inner()))?)
+}
+
+#[test]
+fn default_font_gives_digit() -> Result<(), Box<dyn StdError>> {
+    let styles = |face: &str, size: &str| {
+        format!(
+            r#"<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"><office:font-face-decls><style:font-face style:name="F1" svg:font-family="&apos;{face}&apos;"/></office:font-face-decls><office:styles><style:default-style style:family="table-cell"><style:text-properties style:font-name="F1"{size}/></style:default-style></office:styles></office:document-styles>"#
+        )
+    };
+    let read_digit = |face: &str, size: &str| -> Result<f64, Box<dyn StdError>> {
+        Ok(with_styles(&styles(face, size))?.digit_twips())
+    };
+    assert_eq!(read_digit("Arial", r#" fo:font-size="12pt""#)?, 133.0);
+    // Without a size the default style is 10 points.
+    assert_eq!(read_digit("Calibri", "")?, 101.0);
+    assert_eq!(read_digit("DejaVu Sans", r#" fo:font-size="10pt""#)?, 127.0);
+    // A unit that is not a length of print leaves the digit of Arial 10, and says why.
+    let odd = with_styles(&styles("Arial", r#" fo:font-size="150%""#))?;
+    assert_eq!(odd.digit_twips(), 111.0);
+    assert!(odd.default_font_issue().is_some());
+    // A size that was not measured is not extrapolated.
+    let large = with_styles(&styles("Arial", r#" fo:font-size="1000pt""#))?;
+    assert_eq!(large.digit_twips(), 111.0);
+    assert!(large.default_font_issue().is_some());
+    // The family can be the attribute of the style, with no face, as the oracle measured.
+    let attribute = with_styles(
+        &styles("Arial", r#" fo:font-size="12pt""#)
+            .replace(r#"style:font-name="F1""#, r#"fo:font-family="Arial""#),
+    )?;
+    assert_eq!(attribute.digit_twips(), 133.0);
+    assert_eq!(read(package("")?)?.digit_twips(), 111.0);
+    assert_eq!(read(package("")?)?.default_font_issue(), None);
+    Ok(())
+}

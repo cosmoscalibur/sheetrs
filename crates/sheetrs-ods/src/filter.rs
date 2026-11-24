@@ -1,0 +1,241 @@
+//! The automatic filter of a sheet: the `table:database-range` that `LibreOffice` makes for it, with
+//! the conditions of its `table:filter`.
+
+use std::io::BufRead;
+
+use sheetrs_core::{AutoFilter, CellPos, CellRef, FilterCondition, FilterOperator, Workbook};
+
+use crate::Error;
+use crate::tokens::{Attrs, Tag, Token, Tokens};
+
+/// The name that the office gives the database range of the filter of the sheet that is the `n`th.
+const ANONYMOUS: &str = "__Anonymous_Sheet_DB__";
+
+const OPERATORS: [(&str, FilterOperator); 18] = [
+    ("=", FilterOperator::Equal),
+    ("!=", FilterOperator::NotEqual),
+    ("<", FilterOperator::Less),
+    (">", FilterOperator::Greater),
+    ("<=", FilterOperator::LessEqual),
+    (">=", FilterOperator::GreaterEqual),
+    ("begins-with", FilterOperator::BeginsWith),
+    ("ends-with", FilterOperator::EndsWith),
+    ("contains", FilterOperator::Contains),
+    ("does-not-contain", FilterOperator::DoesNotContain),
+    ("does-not-begin-with", FilterOperator::DoesNotBeginWith),
+    ("does-not-end-with", FilterOperator::DoesNotEndWith),
+    ("empty", FilterOperator::Empty),
+    ("!empty", FilterOperator::NotEmpty),
+    ("top values", FilterOperator::TopValues),
+    ("top percent", FilterOperator::TopPercent),
+    ("bottom values", FilterOperator::BottomValues),
+    ("bottom percent", FilterOperator::BottomPercent),
+];
+
+fn operator_of(text: &str) -> Option<FilterOperator> {
+    OPERATORS
+        .iter()
+        .find(|(name, _)| *name == text)
+        .map(|(_, operator)| *operator)
+}
+
+fn operator_name(operator: FilterOperator) -> &'static str {
+    OPERATORS
+        .iter()
+        .find(|(_, other)| *other == operator)
+        .map_or("=", |(name, _)| name)
+}
+
+/// The sheet name and the cell of one end of an address such as `'S1'.A1`.
+fn end_of(text: &str) -> Option<(String, CellPos)> {
+    let (sheet, cell) = text.rsplit_once('.')?;
+    let sheet = sheet.trim_start_matches('$');
+    let sheet = match sheet
+        .strip_prefix('\'')
+        .and_then(|rest| rest.strip_suffix('\''))
+    {
+        Some(inner) => inner.replace("''", "'"),
+        None => sheet.to_owned(),
+    };
+    let cell = CellRef::from_a1(&cell.replace('$', "")).ok()?;
+    Some((
+        sheet,
+        CellPos {
+            row: cell.row.index,
+            col: cell.col.index,
+        },
+    ))
+}
+
+/// Reads the `table:database-range` just opened, up to its end, and gives its filter to the sheet
+/// it covers.
+pub(crate) fn read<R: BufRead>(
+    tokens: &mut Tokens<R>,
+    attrs: &Attrs,
+    empty: bool,
+    workbook: &mut Workbook,
+) -> Result<(), Error> {
+    let mut conditions: Vec<FilterCondition> = Vec::new();
+    let mut any = false;
+    if !empty {
+        loop {
+            match tokens.next()? {
+                Token::Start(Tag::FilterOr, _) => any = true,
+                Token::Start(Tag::FilterCondition, condition) => {
+                    let mut items = Vec::new();
+                    loop {
+                        match tokens.next()? {
+                            Token::Empty(Tag::FilterSetItem, item) => {
+                                items.extend(item.filter_value);
+                            }
+                            Token::Start(..) => tokens.skip()?,
+                            Token::End(_) | Token::Eof => break,
+                            _ => {}
+                        }
+                    }
+                    push(&mut conditions, &condition, items);
+                }
+                Token::Empty(Tag::FilterCondition, condition) => {
+                    push(&mut conditions, &condition, Vec::new());
+                }
+                Token::End(Tag::DatabaseRange) | Token::Eof => break,
+                Token::Start(Tag::Other | Tag::FilterAnd, _) => {}
+                Token::Start(..) => tokens.skip()?,
+                _ => {}
+            }
+        }
+    }
+    let Some(address) = attrs.target_range.as_deref() else {
+        return Ok(());
+    };
+    let Some((first, last)) = address.split_once(':') else {
+        return Ok(());
+    };
+    let (Some((sheet, first)), Some((_, last))) = (end_of(first), end_of(last)) else {
+        return Ok(());
+    };
+    // The filter that the office makes for a sheet; a named range of the database is another thing.
+    if !attrs
+        .name
+        .as_deref()
+        .is_some_and(|name| name.starts_with(ANONYMOUS))
+    {
+        return Ok(());
+    }
+    let Some(index) = workbook.sheets().position(|view| view.name() == sheet) else {
+        return Ok(());
+    };
+    workbook.set_sheet_autofilter(
+        index,
+        AutoFilter {
+            first,
+            last,
+            buttons: attrs.filter_buttons.as_deref() == Some("true"),
+            any,
+            conditions,
+        },
+    );
+    Ok(())
+}
+
+fn push(conditions: &mut Vec<FilterCondition>, attrs: &Attrs, items: Vec<String>) {
+    let Some(operator) = attrs.operator.as_deref().and_then(operator_of) else {
+        return;
+    };
+    conditions.push(FilterCondition {
+        field: attrs
+            .field_number
+            .as_deref()
+            .and_then(|text| text.trim().parse().ok())
+            .unwrap_or(0),
+        operator,
+        value: attrs.filter_value.clone().unwrap_or_default(),
+        number: attrs.data_type.as_deref() == Some("number"),
+        items,
+    });
+}
+
+fn escape(text: &str) -> String {
+    let mut out = String::new();
+    crate::write::push_attribute(&mut out, text);
+    out
+}
+
+/// The `table:database-ranges` element of the filters of the sheets of `workbook`, empty when no
+/// sheet has one.
+pub(crate) fn render(workbook: &Workbook) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    for (index, sheet) in workbook.sheets().enumerate() {
+        let Some(filter) = sheet.autofilter() else {
+            continue;
+        };
+        let name = sheet.name().replace('\'', "''");
+        let cell = |pos: CellPos| format!("{}{}", column_letters(pos.col), pos.row + 1);
+        let _ = write!(
+            out,
+            r#"<table:database-range table:name="{ANONYMOUS}{index}" table:target-range-address="'{}'.{}:'{}'.{}" table:display-filter-buttons="{}""#,
+            escape(&name),
+            cell(filter.first),
+            escape(&name),
+            cell(filter.last),
+            filter.buttons
+        );
+        if filter.conditions.is_empty() {
+            out.push_str("/>");
+            continue;
+        }
+        let group = if filter.any {
+            "filter-or"
+        } else {
+            "filter-and"
+        };
+        let _ = write!(out, "><table:filter><table:{group}>");
+        for condition in &filter.conditions {
+            out.push_str("<table:filter-condition");
+            if condition.number {
+                out.push_str(r#" table:data-type="number""#);
+            }
+            let _ = write!(
+                out,
+                r#" table:value="{}" table:operator="{}" table:field-number="{}""#,
+                escape(&condition.value),
+                escape(operator_name(condition.operator)),
+                condition.field
+            );
+            if condition.items.is_empty() {
+                out.push_str("/>");
+            } else {
+                out.push('>');
+                for item in &condition.items {
+                    let _ = write!(
+                        out,
+                        r#"<table:filter-set-item table:value="{}"/>"#,
+                        escape(item)
+                    );
+                }
+                out.push_str("</table:filter-condition>");
+            }
+        }
+        let _ = write!(
+            out,
+            "</table:{group}></table:filter></table:database-range>"
+        );
+    }
+    if out.is_empty() {
+        out
+    } else {
+        format!("<table:database-ranges>{out}</table:database-ranges>")
+    }
+}
+
+fn column_letters(col: u32) -> String {
+    let mut number = col + 1;
+    let mut letters = Vec::new();
+    while number > 0 {
+        let rest = u8::try_from((number - 1) % 26).unwrap_or(0);
+        letters.push(char::from(b'A' + rest));
+        number = (number - 1) / 26;
+    }
+    letters.iter().rev().collect()
+}

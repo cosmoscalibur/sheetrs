@@ -174,3 +174,16 @@ fn column_filter_refused() -> Result<(), sheetrs_core::EditError> {
     );
     Ok(())
 }
+
+#[test]
+fn macros_give_security_warning() {
+    use sheetrs_core::{MACRO_WARNING, MacroKind, MacroModule};
+    let mut workbook = Workbook::new();
+    assert_eq!(workbook.security_warning(), None);
+    workbook.add_macro_module(MacroModule {
+        kind: MacroKind::Basic,
+        library: "Standard".to_owned(),
+        name: "Module1".to_owned(),
+    });
+    assert_eq!(workbook.security_warning(), Some(MACRO_WARNING));
+}

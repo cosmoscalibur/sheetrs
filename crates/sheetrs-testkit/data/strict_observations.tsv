@@ -1,0 +1,5 @@
+transitional	yes	S1	7	=A1+1
+strict_all	yes	S1	7	=A1+1
+strict_sheet_only	yes	S1	7	=A1+1
+strict_workbook_only	yes	S1	7	=A1+1
+strict_types_transitional_parts	yes	S1	7	=A1+1

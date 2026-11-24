@@ -18,7 +18,8 @@ pub(crate) fn attribute(
     part: &str,
 ) -> Result<Option<String>, Error> {
     let mut attributes = start.attributes();
-    // A repeated attribute is not an error: `LibreOffice` reads it too.
+    // A repeated attribute is not an error here: the worksheets, where `LibreOffice` stops at one,
+    // are checked by the scan of the part; the other parts have not been measured.
     attributes.with_checks(false);
     for attribute in attributes {
         let attribute = attribute.map_err(|error| Error::malformed(part, error.to_string()))?;
@@ -30,6 +31,34 @@ pub(crate) fn attribute(
         }
     }
     Ok(None)
+}
+
+/// Whether text holds a character that XML 1.0 forbids.
+pub(crate) fn has_forbidden_character(text: &str) -> bool {
+    text.chars()
+        .any(|character| character < ' ' && !matches!(character, '\t' | '\n' | '\r'))
+}
+
+/// Checks that the attributes of `start` are well formed as `LibreOffice` needs them to be to go on
+/// reading the part: none is repeated, their entities are defined and none holds a character that
+/// XML 1.0 forbids, which a character reference can give it.
+pub(crate) fn checked_attributes(start: &BytesStart<'_>, part: &str) -> Result<(), Error> {
+    if start.attributes_raw().is_empty() {
+        return Ok(());
+    }
+    for attribute in start.attributes() {
+        let attribute = attribute.map_err(|error| Error::malformed(part, error.to_string()))?;
+        let value = attribute
+            .normalized_value(XmlVersion::Implicit1_0)
+            .map_err(|source| Error::xml(part, source))?;
+        if has_forbidden_character(&value) {
+            return Err(Error::malformed(
+                part,
+                "a forbidden character in an attribute",
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The attributes of `start` as XML text, in order and with their values as written, except
@@ -67,18 +96,27 @@ pub(crate) struct LineNames {
     pub custom: &'static str,
     /// Whether the size is a width in characters, and not a height in points.
     pub characters: bool,
+    /// The attribute that holds the cell style of the line.
+    pub style: &'static str,
+    /// The attribute that says the line has its own cell style, when the line needs one: a row
+    /// takes its style only when it is set.
+    pub style_flag: Option<&'static str>,
 }
 
 pub(crate) const ROW_NAMES: LineNames = LineNames {
     size: "ht",
     custom: "customHeight",
     characters: false,
+    style: "s",
+    style_flag: Some("customFormat"),
 };
 
 pub(crate) const COLUMN_NAMES: LineNames = LineNames {
     size: "width",
     custom: "customWidth",
     characters: true,
+    style: "style",
+    style_flag: None,
 };
 
 fn is_set(value: &str) -> bool {
@@ -96,6 +134,8 @@ pub(crate) fn line_attributes(
     let mut attributes = start.attributes();
     attributes.with_checks(false);
     let mut attrs = LineAttrs::default();
+    let mut style: Option<(u32, String)> = None;
+    let mut flag = false;
     for attribute in attributes {
         let attribute = attribute.map_err(|error| Error::malformed(part, error.to_string()))?;
         let key = attribute.key.as_ref();
@@ -107,7 +147,14 @@ pub(crate) fn line_attributes(
         let value = attribute
             .normalized_value(XmlVersion::Implicit1_0)
             .map_err(|source| Error::xml(part, source))?;
-        if local == "hidden" && key == local {
+        if key == local
+            && local == names.style
+            && let Ok(number) = value.trim().parse::<u32>()
+        {
+            style = Some((number, names.style.to_owned()));
+        } else if key == local && names.style_flag == Some(local) {
+            flag = is_set(&value);
+        } else if local == "hidden" && key == local {
             attrs.visibility = if is_set(&value) {
                 LineVisibility::Hidden
             } else {
@@ -135,6 +182,13 @@ pub(crate) fn line_attributes(
                 .extra
                 .push_str(&attribute.value.replace('"', "&quot;"));
             attrs.extra.push('"');
+        }
+    }
+    if let Some((number, key)) = style {
+        if names.style_flag.is_none() || flag {
+            attrs.style = Some(number).filter(|number| *number != 0);
+        } else {
+            attrs.push_extra(&format!(r#"{key}="{number}""#));
         }
     }
     Ok(attrs)

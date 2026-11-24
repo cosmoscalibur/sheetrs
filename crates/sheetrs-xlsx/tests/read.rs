@@ -223,7 +223,7 @@ fn unaddressed_cells_follow_previous() -> TestResult {
 }
 
 #[test]
-fn missing_worksheet_part_named() -> TestResult {
+fn missing_worksheet_part_is_an_empty_sheet() -> TestResult {
     let source = package(&[
         (
             "xl/workbook.xml",
@@ -234,10 +234,10 @@ fn missing_worksheet_part_named() -> TestResult {
             rels_xml(r#"<Relationship Id="rId1" Type="worksheet" Target="worksheets/gone.xml"/>"#),
         ),
     ])?;
-    assert!(matches!(
-        read(source),
-        Err(Error::MissingPart(part)) if part == "xl/worksheets/gone.xml"
-    ));
+    // The oracle loads the sheet as an empty one when the part its relationship names is not there.
+    let workbook = read(source)?;
+    let sheet = workbook.sheet("S1").ok_or("the sheet")?;
+    assert_eq!(sheet.extent(), None);
     Ok(())
 }
 
@@ -390,7 +390,9 @@ fn truncated_worksheet(content: &str) -> Result<Cursor<Vec<u8>>, Box<dyn StdErro
 
 #[test]
 fn worksheet_cut_tag_boundary_keeps_cells() -> TestResult {
-    let source = truncated_worksheet(r#"<worksheet><sheetData><row r="1"><c r="A1"><v>1</v></c>"#)?;
+    let source = truncated_worksheet(
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1"><v>1</v></c>"#,
+    )?;
     let workbook = read(source)?;
     assert_eq!(
         cell_at(&sheet_of(&workbook)?, at(0, 0)),
@@ -524,13 +526,23 @@ fn leading_whitespace_skips_except_nbsp() -> TestResult {
     Ok(())
 }
 #[test]
-fn empty_workbook_root_has_no_sheets() -> TestResult {
+fn empty_workbook_root_has_the_default_sheet() -> TestResult {
     let source = package(&[
         ("xl/workbook.xml", "<workbook/>".to_owned()),
         ("xl/_rels/workbook.xml.rels", rels_xml("")),
     ])?;
+    // The oracle loads a workbook with no sheet, or whose root is in no namespace, as a workbook
+    // of one empty sheet called `Sheet1`.
     let workbook = read(source)?;
-    assert!(workbook.sheets().next().is_none());
+    let names: Vec<_> = workbook
+        .sheets()
+        .map(|sheet| sheet.name().to_owned())
+        .collect();
+    assert_eq!(names, ["Sheet1"]);
+    assert_eq!(
+        workbook.sheets().next().and_then(|sheet| sheet.extent()),
+        None
+    );
     Ok(())
 }
 
@@ -623,9 +635,12 @@ fn boolean_error_cells_carry_formula() -> TestResult {
         ("e", "#N/A", Some("#N/A")),
         ("e", " #div/0! ", Some("#DIV/0!")),
         ("e", "#SPILL!", Some("#SPILL!")),
-        ("e", "x", None),
-        ("e", "#GETTING_DATA", None),
-        ("e", "#N/A!", None),
+        ("e", "x", Some("x")),
+        ("e", "#GETTING_DATA", Some("#GETTING_DATA")),
+        ("e", "#N/A!", Some("#N/A!")),
+        ("e", "=1", Some("1")),
+        ("e", "=", Some("")),
+        ("e", " ", Some("")),
     ] {
         let cell = only_cell(
             &cell_xml(&format!(r#" t="{kind}""#), &format!("<v>{stored}</v>")),
@@ -729,5 +744,224 @@ fn one_cell_array_cm_dynamic() -> TestResult {
     let workbook = single_sheet(rows, None)?;
     let sheet = sheet_of(&workbook)?;
     assert_eq!(sheet.dynamic_arrays(), [CellPos { row: 0, col: 0 }]);
+    Ok(())
+}
+
+fn workbook_with_sheets(
+    sheets: &str,
+    relationships: &str,
+) -> Result<Cursor<Vec<u8>>, Box<dyn StdError>> {
+    let sheet = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1"><v>7</v></c></row></sheetData></worksheet>"#;
+    package(&[
+        ("xl/workbook.xml", workbook_xml(sheets, "")),
+        ("xl/_rels/workbook.xml.rels", rels_xml(relationships)),
+        ("xl/worksheets/sheet1.xml", sheet.to_owned()),
+        ("xl/worksheets/sheet2.xml", sheet.to_owned()),
+    ])
+}
+
+#[test]
+fn sheet_without_relationship_empty() -> TestResult {
+    let source = workbook_with_sheets(
+        r#"<sheet name="A" sheetId="1" r:id="rId1"/><sheet name="B" sheetId="2" r:id="rId9"/>"#,
+        r#"<Relationship Id="rId1" Type="worksheet" Target="worksheets/sheet1.xml"/>"#,
+    )?;
+    let workbook = read(source)?;
+    let names: Vec<_> = workbook
+        .sheets()
+        .map(|view| view.name().to_owned())
+        .collect();
+    assert_eq!(names, ["A", "B"]);
+    assert_eq!(workbook.sheets().nth(1).map(|view| view.len()), Some(0));
+    assert_eq!(workbook.sheets().next().map(|view| view.len()), Some(1));
+    Ok(())
+}
+
+#[test]
+fn sheet_names_unusable_repeated_replaced() -> TestResult {
+    let source = workbook_with_sheets(
+        r#"<sheet name="a/b" sheetId="1" r:id="rId1"/><sheet name="A" sheetId="2" r:id="rId2"/><sheet name="a" sheetId="3" r:id="rId2"/>"#,
+        r#"<Relationship Id="rId1" Type="worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="worksheet" Target="worksheets/sheet2.xml"/>"#,
+    )?;
+    let workbook = read(source)?;
+    let names: Vec<_> = workbook
+        .sheets()
+        .map(|view| view.name().to_owned())
+        .collect();
+    assert_eq!(names, ["Sheet2", "A", "a_2"]);
+    Ok(())
+}
+
+#[test]
+fn workbook_part_unknown_entity_refused() {
+    let source = workbook_with_sheets(
+        r#"<sheet name="a&foo;b" sheetId="1" r:id="rId1"/>"#,
+        r#"<Relationship Id="rId1" Type="worksheet" Target="worksheets/sheet1.xml"/>"#,
+    );
+    assert!(source.is_ok_and(|source| read(source).is_err()));
+}
+
+#[test]
+fn malformed_part_keeps_cells_before() -> TestResult {
+    // `LibreOffice` reads up to the first thing that is not well-formed XML and keeps the cells
+    // that were complete before it (`worksheet_part_variants` measures it).
+    let main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+    let first = r#"<row r="1"><c r="A1"><v>1</v></c></row>"#;
+    for (name, bad) in [
+        (
+            "forbidden character",
+            "<row r=\"2\"><c r=\"A2\" t=\"inlineStr\"><is><t>a\u{b}b</t></is></c><c r=\"B2\"><v>5</v></c></row>",
+        ),
+        (
+            "forbidden reference",
+            r#"<row r="2"><c r="A2" t="str"><v>a&#1;b</v></c><c r="B2"><v>5</v></c></row>"#,
+        ),
+        (
+            "unknown entity",
+            r#"<row r="2"><c r="A2" t="str"><v>a&foo;b</v></c><c r="B2"><v>5</v></c></row>"#,
+        ),
+        (
+            "crossed end tag",
+            r#"<row r="2"><c r="A2"><v>1</v></row></c><c r="B2"><v>5</v>"#,
+        ),
+        (
+            "repeated attribute",
+            r#"<row r="2"><c r="A2" r="B2"><v>1</v></c><c r="B2"><v>5</v></c></row>"#,
+        ),
+    ] {
+        let part =
+            format!(r#"<worksheet xmlns="{main}"><sheetData>{first}{bad}</sheetData></worksheet>"#);
+        let workbook = read(truncated_worksheet(&part)?)?;
+        let sheet = sheet_of(&workbook)?;
+        assert_eq!(
+            cell_at(&sheet, at(0, 0)),
+            Some(constant(Value::Number(1.0))),
+            "{name}"
+        );
+        assert_eq!(cell_at(&sheet, at(1, 0)), None, "{name}");
+        assert_eq!(cell_at(&sheet, at(1, 1)), None, "{name}");
+    }
+    Ok(())
+}
+
+#[test]
+fn children_of_foreign_element_ignored() -> TestResult {
+    // As the oracle reads them (`worksheet_part_variants`): an element of another namespace is not
+    // read, nor is anything inside it, whichever namespace the inside has.
+    let main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+    let part = format!(
+        r#"<worksheet xmlns="{main}"><sheetData><row r="1"><c r="A1"><x:ext xmlns:x="urn:other"><v>9</v></x:ext></c><c r="B1"><x:ext xmlns:x="urn:other"><v>9</v></x:ext><v>1</v></c><c r="C1" t="inlineStr"><is><x:t xmlns:x="urn:other">a</x:t><t>b</t></is></c><c r="D1" t="inlineStr"><is><x:r xmlns:x="urn:other"><t>c</t></x:r></is></c></row></sheetData></worksheet>"#
+    );
+    let workbook = read(truncated_worksheet(&part)?)?;
+    let sheet = sheet_of(&workbook)?;
+    assert_eq!(cell_at(&sheet, at(0, 0)), None);
+    assert_eq!(
+        cell_at(&sheet, at(0, 1)),
+        Some(constant(Value::Number(1.0)))
+    );
+    assert_eq!(cell_at(&sheet, at(0, 2)), Some(constant(text("b"))));
+    assert_eq!(cell_at(&sheet, at(0, 3)), None);
+    Ok(())
+}
+
+#[test]
+fn strict_namespace_read() -> TestResult {
+    // `LibreOffice` reads the namespaces of Strict Open XML as the ones of Transitional, in the
+    // worksheet, in the workbook part and in the types of the relationships (`strict_observations.tsv`:
+    // `strict_all`, `strict_sheet_only`, `strict_workbook_only`, `strict_types_transitional_parts`).
+    let transitional = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+    let strict = "http://purl.oclc.org/ooxml/spreadsheetml/main";
+    let strict_rels = "http://purl.oclc.org/ooxml/officeDocument/relationships";
+    let transitional_rels = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    for (case, workbook_ns, rels_ns, sheet_ns, type_ns) in [
+        ("strict_all", strict, strict_rels, strict, strict_rels),
+        (
+            "strict_sheet_only",
+            transitional,
+            transitional_rels,
+            strict,
+            transitional_rels,
+        ),
+        (
+            "strict_workbook_only",
+            strict,
+            strict_rels,
+            transitional,
+            strict_rels,
+        ),
+        (
+            "strict_types_transitional_parts",
+            transitional,
+            transitional_rels,
+            transitional,
+            strict_rels,
+        ),
+    ] {
+        let sheet = format!(
+            r#"<worksheet xmlns="{sheet_ns}"><sheetData><row r="1"><c r="A1"><v>7</v></c></row></sheetData></worksheet>"#
+        );
+        let source = package(&[
+            (
+                "xl/workbook.xml",
+                format!(
+                    r#"<workbook xmlns="{workbook_ns}" xmlns:r="{rels_ns}"><sheets><sheet name="S1" sheetId="1" r:id="rId1"/></sheets></workbook>"#
+                ),
+            ),
+            (
+                "xl/_rels/workbook.xml.rels",
+                format!(
+                    r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{type_ns}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#
+                ),
+            ),
+            ("xl/worksheets/sheet1.xml", sheet),
+        ])?;
+        let workbook = read(source)?;
+        let sheet = sheet_of(&workbook)?;
+        assert_eq!(sheet.name(), "S1", "{case}");
+        assert_eq!(
+            cell_at(&sheet, at(0, 0)),
+            Some(constant(Value::Number(7.0))),
+            "{case}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn text_starting_with_equals_is_not_a_formula() -> TestResult {
+    let workbook = single_sheet(
+        r#"<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row>"#,
+        Some(
+            r#"<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><t>=}Pick yes</t></si><si><t>={1}</t></si></sst>"#,
+        ),
+    )?;
+    let sheet = sheet_of(&workbook)?;
+    let cell = cell_at(&sheet, at(0, 0)).ok_or("A1")?;
+    assert_eq!(
+        (cell.value, cell.formula),
+        (Value::Text("=}Pick yes".into()), None)
+    );
+    let cell = cell_at(&sheet, at(0, 1)).ok_or("B1")?;
+    assert_eq!(
+        (cell.value, cell.formula),
+        (Value::Text("={1}".into()), None)
+    );
+    Ok(())
+}
+
+#[test]
+fn names_by_number() -> TestResult {
+    // A formula of a cell that refers to a document no link names makes the office name the
+    // document by the number; so does a quoted name of a sheet, and not a text.
+    let workbook = single_sheet(
+        r#"<row r="1"><c r="A1"><f>[1]Sheet1!A1+'[3]My Sheet'!B2</f><v>1</v></c><c r="B1"><f>CONCATENATE("[2]x")</f><v>1</v></c></row>"#,
+        None,
+    )?;
+    let targets: Vec<_> = workbook
+        .external_links()
+        .iter()
+        .map(|link| link.target.as_str())
+        .collect();
+    assert_eq!(targets, ["1", "3"]);
     Ok(())
 }

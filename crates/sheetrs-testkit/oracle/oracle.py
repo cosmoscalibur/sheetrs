@@ -53,7 +53,21 @@ def property_value(name, value):
     return prop
 
 
+LOCALE_PROFILE = """<?xml version="1.0" encoding="UTF-8"?>
+<oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+<item oor:path="/org.openoffice.Setup/L10N"><prop oor:name="ooSetupSystemLocale" oor:op="fuse"><value>{tag}</value></prop></item>
+</oor:items>
+"""
+
+
 def start_office(work_dir, pipe):
+    # A run can fix the system locale of the office (`SHEETRS_ORACLE_LOCALE`, a tag such as `es-CO`),
+    # which the formats of a new document and the reading of texts follow.
+    tag = os.environ.get("SHEETRS_ORACLE_LOCALE")
+    if tag:
+        user = work_dir / "profile" / "user"
+        user.mkdir(parents=True, exist_ok=True)
+        (user / "registrymodifications.xcu").write_text(LOCALE_PROFILE.format(tag=tag), encoding="utf-8")
     command = [
         "soffice",
         f"-env:UserInstallation={(work_dir / 'profile').as_uri()}",

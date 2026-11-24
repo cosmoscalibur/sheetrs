@@ -19,6 +19,7 @@ writer puts it back while the workbook still has the fingerprint it had when it 
 | The formatting runs of a shared string stay with the cell that holds the string while its text is as it was; the value of the cell is the text without formatting. | `formatted_text_keeps_formatting` in `sheetrs-xlsx` |
 | `LibreOffice` drops the cell attributes `cm`, `vm` and `ph` when it saves a workbook that has them. | `cell_metadata_not_saved` in `sheetrs-xlsx` |
 | `LibreOffice` loads a package that was read and written back with the same cells as the original. | `written_back_package_loads` in `sheetrs-xlsx` |
+| A part of the package whose elements have a namespace prefix (`<x:worksheet xmlns:x=...>`, or a prefix declared below the root) is read rewritten without prefixes, each element of the namespace of spreadsheets unprefixed and every other element in the namespace it had (`namespaced_parts` tests), so that the readers and the writer know its elements by name and the package is carried and written back like any other. Entries that the model does not interpret that add up to more than 512 MiB are not carried: the workbook says why (`Workbook::uncarried`) and the writer of XLSX refuses to write it with `Error::Unsupported`, instead of writing a package without what it did not keep; the cells can be written to the other formats. A workbook part whose root is in no namespace of spreadsheets has nothing to carry (the oracle loads an empty `Sheet1`), and the writer builds a new package for it. | `parts_read_as_the_oracle` and `written_parts_read_as_the_source` in `sheetrs-xlsx` (oracle), `prefixed_package_is_carried_and_written` in `sheetrs-xlsx`, `prefixed_elements_lose_their_prefix` and `foreign_children_keep_their_namespace` in `namespaces.rs` |
 
 `LibreOffice` writes none of the cell attributes `cm`, `vm` and `ph` of a cell it loaded, nor the row
 attribute `spans` it can derive, so not writing them is what it does.
@@ -27,18 +28,17 @@ attribute `spans` it can derive, so not writing them is what it does.
 
 An object the model does not interpret travels as opaque content and survives only when the
 workbook is written in the format it was read from; written in another format it is lost.
-Interpreting such objects in a neutral form, one kind at a time, is roadmap work after M7 (a
-version after 0.5.1): it changes no other part of the design, because opaque content sits beside
-the cells and not in them. A kind of object moves out of the opaque content earlier when a
+Interpreting such objects in a neutral form, one kind at a time, is M1 work: it changes no other part of the design, because opaque content sits beside the cells and not in them. A kind of object moves out of the opaque content earlier when a
 workbook of the private sets needs it for correct behaviour.
 
-| Defect | Closes in | Why it waits |
-| --- | --- | --- |
-| A workbook written in a format other than the one it was read from loses its opaque content. | Roadmap after M7 | See above. |
-| The formatting of a text that was changed after it was read is dropped. | M3 | Which formatting a changed text keeps is what the operations that edit cells define. |
-| The styles of rows and columns and of cells are kept as XLSX text and ids, so they are lost on conversion although Calc models them. | Roadmap after M7 | Their neutral form is the first kind to interpret; it needs the stage that defines the style model. |
-| The calculation chain is copied as it was read and no longer matches a workbook whose cells changed. | M3 | The operations that change cells decide whether to drop or rebuild it. |
-| Opaque references to cells (defined names, merged cells, conditional formats, data validations, hyperlinks, drawing anchors) are not adjusted when rows, columns or sheets are deleted. | M3 | The adjustment is the semantics of those operations. |
-| A date system that differs from the package's is refused with `Error::Unsupported`. A sheet without a part in the package gets one when it is written (see [Sheets](../ops/sheets.md)). | M3 | XLSX has no flag for a date system other than the two it counts from. |
-| A package whose workbook, sheet or shared strings part names its elements with a namespace prefix is not carried: it is written from the model, as a workbook that was not read from a package. | Roadmap after M7 | `LibreOffice` and Excel do not write such parts, and carrying them needs the writer to build every element with the prefix of the part. |
-| Package entries that add up to more than 512 MiB are not carried. | Roadmap after M7 | The alternative is to keep the compressed entries, as ODS does for `content.xml`, and copy them when writing; it changes the reader of every part and the limit has not been reached by any workbook of the private sets. |
+| Defect | Stage | Depends on | Why it is open |
+| --- | --- | --- | --- |
+| A workbook written in a format other than the one it was read from loses its opaque content: the fonts, fills, borders, alignment and protection of styles, the drawings, the themes and the document properties. The number formats and the styles of cells, rows and columns are in the model and are written (see [ODS](../io/ods/styles.md) and [XLSX](../io/xlsx/styles.md) number formats). | Opaque content | the model of each kind of content | See above. |
+| The formatting of a text that was changed after it was read is dropped. | Opaque content | the operations of the model (M3) | Which formatting a changed text keeps is what the operations that edit cells define. |
+| Opaque references to cells (defined names, merged cells, conditional formats, data validations (which the model also reads, see [validation](validation.md)), hyperlinks, drawing anchors) are not adjusted when rows, columns or sheets are deleted. | Opaque content | the operations of the model (M3) | The adjustment is the semantics of those operations. |
+
+## Deliberate differences
+
+| Difference | Reason |
+| --- | --- |
+| A date system that differs from the package's is refused with `Error::Unsupported`. A sheet without a part in the package gets one when it is written (see [Sheets](../ops/sheets.md)). | XLSX has no flag for a date system other than the two it counts from. |

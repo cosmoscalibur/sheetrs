@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::ops::ControlFlow;
 
-use crate::{FormulaFields, Options, QuotedFields, Spaces, date, number};
+use crate::{FormulaFields, Options, QuotedFields, Spaces, date};
 
 /// What the fields read so far show about the quotes ahead.
 #[derive(Default)]
@@ -83,8 +83,9 @@ fn field<'a>(
 ) -> (Field<'a>, usize) {
     let rest = text.get(at..).unwrap_or_default();
     if let Some(delimiter) = options.delimiter {
-        // A space that separates fields is not one of the spaces around a quoted field.
-        let spaces = if options.separator == ' ' {
+        // A space that separates fields, or quotes them, is not one of the spaces around a quoted
+        // field.
+        let spaces = if options.separator == ' ' || delimiter == ' ' {
             0
         } else {
             rest.len() - rest.trim_start_matches(' ').len()
@@ -147,7 +148,7 @@ fn quoted<'a>(
     // The spaces after a quote and the position that follows them, if what follows ends a field.
     let ends_field = |after: usize| {
         let tail = text.get(after..)?;
-        let spaces = if separator == ' ' {
+        let spaces = if separator == ' ' || delimiter == ' ' {
             0
         } else {
             tail.len() - tail.trim_start_matches(' ').len()
@@ -225,8 +226,20 @@ pub(crate) fn cell<'a>(field: &'a Field<'_>, options: &Options) -> Content<'a> {
         return Content::Formula(text);
     }
     let as_text = field.quoted && options.quoted_fields == QuotedFields::Text;
-    if !as_text && let Some(value) = number::number(text).or_else(|| date::iso_date(text)) {
-        return Content::Number(value);
+    if !as_text {
+        let context = crate::special::Context {
+            locale: &options.locale,
+            current_year: options.current_year,
+        };
+        let plain = crate::special::plain_number(text, &context).or_else(|| date::iso_date(text));
+        let found = plain.or_else(|| {
+            (options.special_numbers == crate::SpecialNumbers::Detected)
+                .then(|| crate::special::special_number(text, &context))
+                .flatten()
+        });
+        if let Some(value) = found {
+            return Content::Number(value);
+        }
     }
     Content::Text(text)
 }

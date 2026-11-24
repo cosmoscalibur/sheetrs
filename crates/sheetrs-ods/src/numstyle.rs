@@ -1,0 +1,897 @@
+//! The number formats and cell styles of an ODS, and the number format code that `LibreOffice`
+//! shows for each cell style.
+
+use std::collections::HashMap;
+use std::fmt::Write as _;
+use std::io::BufRead;
+
+use quick_xml::escape::resolve_xml_entity;
+use quick_xml::events::{BytesStart, Event};
+use quick_xml::{Reader, XmlVersion};
+use sheetrs_core::Locale;
+
+/// How deep the chain of parent styles of a cell style is followed.
+const MAX_PARENTS: usize = 32;
+/// How many sections a number format has at most; a style that maps more is cut there.
+const MAX_SECTIONS: usize = 4;
+
+/// What a number style formats.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Kind {
+    #[default]
+    Number,
+    Currency,
+    Percentage,
+    Date,
+    Time,
+    Boolean,
+    Text,
+}
+
+/// A part of a number style.
+#[derive(Debug, Clone, PartialEq)]
+enum Part {
+    Number(Digits),
+    Scientific {
+        digits: Digits,
+        exponent_digits: u32,
+        forced_sign: bool,
+        interval: u32,
+    },
+    Fraction {
+        integer: Option<u32>,
+        numerator: u32,
+        denominator: u32,
+        fixed: Option<u32>,
+    },
+    Text {
+        content: String,
+        blank: Option<String>,
+    },
+    Fill(String),
+    TextContent,
+    Currency {
+        symbol: String,
+        language: Option<String>,
+        country: Option<String>,
+    },
+    Day(bool),
+    DayOfWeek(bool),
+    Month {
+        long: bool,
+        textual: bool,
+    },
+    Year(bool),
+    Era(bool),
+    Quarter(bool),
+    Week,
+    Hours(bool),
+    Minutes(bool),
+    Seconds {
+        long: bool,
+        decimals: u32,
+    },
+    AmPm,
+    Boolean,
+}
+
+/// The digits of a number part.
+#[derive(Debug, Clone, PartialEq)]
+struct Digits {
+    /// The places after the point, when the style says: `None` is `General`.
+    decimals: Option<u32>,
+    min_decimals: u32,
+    min_integer: u32,
+    grouping: bool,
+    /// How many thousands the number is divided by (a power of 1000).
+    factor: u32,
+    /// How many of the places of the integer part that show are blank when the digit is zero.
+    blank_integer: u32,
+    /// The text that stands for the places after the point that have no digit.
+    replacement: Option<String>,
+    /// The texts inside the digits, each with the position it is at.
+    embedded: Vec<(i32, String)>,
+}
+
+/// A number style: its parts, the sections it maps to, and what applies to all of them.
+#[derive(Debug, Clone, Default)]
+struct DataStyle {
+    kind: Kind,
+    language: Option<String>,
+    country: Option<String>,
+    parts: Vec<Part>,
+    /// The condition and the style of each section before this style's own, which is the last.
+    maps: Vec<(String, String)>,
+    color: Option<String>,
+    /// Whether hours, minutes and seconds count past their usual end (`[H]`).
+    elapsed: bool,
+    /// The calendar that the dates of the style are in, when it is not the Gregorian one.
+    calendar: Option<String>,
+    /// The `number:transliteration-format` of the style.
+    transliteration: Option<String>,
+}
+
+/// A cell style: the number style it names and the style it extends.
+#[derive(Debug, Clone, Default)]
+struct CellStyle {
+    data: Option<String>,
+    parent: Option<String>,
+}
+
+/// The number styles and cell styles of a document.
+#[derive(Debug, Default)]
+pub(crate) struct NumberStyles {
+    data: HashMap<String, DataStyle>,
+    cells: HashMap<String, CellStyle>,
+    locale: Option<(String, String)>,
+}
+
+fn attribute(tag: &BytesStart<'_>, name: &str) -> Option<String> {
+    tag.attributes()
+        .with_checks(false)
+        .flatten()
+        .find(|attribute| attribute.key.local_name().as_ref() == name)
+        .and_then(|attribute| {
+            attribute
+                .normalized_value(XmlVersion::Implicit1_0)
+                .ok()
+                .map(std::borrow::Cow::into_owned)
+        })
+}
+
+/// Where the text being read goes: a part, and in a number the text embedded in it.
+type Target = (usize, Option<usize>);
+
+/// Adds `value` to the text of the part that the text being read belongs to.
+fn append(current: &mut Option<(String, DataStyle)>, at: Option<Target>, value: &str) {
+    let Some(((index, inner), (_, style))) = at.zip(current.as_mut()) else {
+        return;
+    };
+    let Some(part) = style.parts.get_mut(index) else {
+        return;
+    };
+    match (part, inner) {
+        (Part::Number(digits) | Part::Scientific { digits, .. }, Some(embedded)) => {
+            if let Some((_, text)) = digits.embedded.get_mut(embedded) {
+                text.push_str(value);
+            }
+        }
+        (Part::Text { content, .. }, None) => content.push_str(value),
+        (Part::Fill(text), None) => text.push_str(value),
+        (Part::Currency { symbol, .. }, None) => symbol.push_str(value),
+        _ => {}
+    }
+}
+
+fn number(tag: &BytesStart<'_>, name: &str) -> Option<u32> {
+    attribute(tag, name).and_then(|text| text.trim().parse().ok())
+}
+
+fn flag(tag: &BytesStart<'_>, name: &str) -> bool {
+    attribute(tag, name).as_deref() == Some("true")
+}
+
+fn long(tag: &BytesStart<'_>) -> bool {
+    attribute(tag, "style").as_deref() == Some("long")
+}
+
+fn digits(tag: &BytesStart<'_>) -> Digits {
+    let factor = number(tag, "display-factor").unwrap_or(1);
+    Digits {
+        decimals: number(tag, "decimal-places"),
+        min_decimals: number(tag, "min-decimal-places").unwrap_or_else(|| {
+            // A style that gives the places and not how many are required requires all of them.
+            number(tag, "decimal-places").unwrap_or(0)
+        }),
+        min_integer: number(tag, "min-integer-digits").unwrap_or(1),
+        grouping: flag(tag, "grouping"),
+        factor,
+        blank_integer: number(tag, "max-blank-integer-digits").unwrap_or(0),
+        replacement: attribute(tag, "decimal-replacement"),
+        embedded: Vec::new(),
+    }
+}
+
+/// The part that the element `name` with the attributes of `tag` is, when it is one.
+fn part_of(name: &str, tag: &BytesStart<'_>) -> Option<Part> {
+    Some(match name {
+        "number" => Part::Number(digits(tag)),
+        "scientific-number" => Part::Scientific {
+            digits: digits(tag),
+            exponent_digits: number(tag, "min-exponent-digits").unwrap_or(1),
+            forced_sign: flag(tag, "forced-exponent-sign"),
+            interval: number(tag, "exponent-interval").unwrap_or(1),
+        },
+        "fraction" => Part::Fraction {
+            integer: number(tag, "min-integer-digits"),
+            numerator: number(tag, "min-numerator-digits").unwrap_or(1),
+            denominator: number(tag, "min-denominator-digits").unwrap_or(1),
+            fixed: number(tag, "denominator-value"),
+        },
+        "fill-character" => Part::Fill(String::new()),
+        "text-content" => Part::TextContent,
+        "currency-symbol" => Part::Currency {
+            symbol: String::new(),
+            language: attribute(tag, "language"),
+            country: attribute(tag, "country"),
+        },
+        "day" => Part::Day(long(tag)),
+        "day-of-week" => Part::DayOfWeek(long(tag)),
+        "month" => Part::Month {
+            long: long(tag),
+            textual: flag(tag, "textual"),
+        },
+        "year" => Part::Year(long(tag)),
+        "era" => Part::Era(long(tag)),
+        "quarter" => Part::Quarter(long(tag)),
+        "week-of-year" => Part::Week,
+        "hours" => Part::Hours(long(tag)),
+        "minutes" => Part::Minutes(long(tag)),
+        "seconds" => Part::Seconds {
+            long: long(tag),
+            decimals: number(tag, "decimal-places").unwrap_or(0),
+        },
+        "am-pm" => Part::AmPm,
+        "boolean" => Part::Boolean,
+        _ => return None,
+    })
+}
+
+fn kind_of(name: &str) -> Option<Kind> {
+    Some(match name {
+        "number-style" => Kind::Number,
+        "currency-style" => Kind::Currency,
+        "percentage-style" => Kind::Percentage,
+        "date-style" => Kind::Date,
+        "time-style" => Kind::Time,
+        "boolean-style" => Kind::Boolean,
+        "text-style" => Kind::Text,
+        _ => return None,
+    })
+}
+
+/// The color names of `LibreOffice` formats, by the color they stand for.
+pub(crate) const NAMED_COLORS: [(&str, &str); 8] = [
+    ("#000000", "BLACK"),
+    ("#0000ff", "BLUE"),
+    ("#00ffff", "CYAN"),
+    ("#008000", "GREEN"),
+    ("#ff00ff", "MAGENTA"),
+    ("#ff0000", "RED"),
+    ("#ffffff", "WHITE"),
+    ("#ffff00", "YELLOW"),
+];
+
+/// The Windows language identifier, in hexadecimal as `[$-409]` has it, of each locale, and of
+/// each language alone.
+pub(crate) const LANGUAGE_IDS: [(&str, Option<&str>, &str); 38] = [
+    ("en", Some("US"), "409"),
+    ("en", Some("GB"), "809"),
+    ("en", Some("AU"), "C09"),
+    ("en", Some("CA"), "1009"),
+    ("de", Some("DE"), "407"),
+    ("de", Some("AT"), "C07"),
+    ("de", Some("CH"), "807"),
+    ("fr", Some("FR"), "40C"),
+    ("fr", Some("CA"), "C0C"),
+    ("fr", Some("CH"), "100C"),
+    ("es", Some("ES"), "C0A"),
+    ("es", Some("MX"), "80A"),
+    ("es", Some("AR"), "2C0A"),
+    ("it", Some("IT"), "410"),
+    ("pt", Some("BR"), "416"),
+    ("pt", Some("PT"), "816"),
+    ("nl", Some("NL"), "413"),
+    ("ru", Some("RU"), "419"),
+    ("pl", Some("PL"), "415"),
+    ("ja", Some("JP"), "411"),
+    ("zh", Some("CN"), "804"),
+    ("zh", Some("TW"), "404"),
+    ("ko", Some("KR"), "412"),
+    ("sv", Some("SE"), "41D"),
+    ("tr", Some("TR"), "41F"),
+    ("ar", None, "1"),
+    ("en", None, "9"),
+    ("de", None, "7"),
+    ("fr", None, "C"),
+    ("es", None, "A"),
+    ("it", None, "10"),
+    ("pt", None, "16"),
+    ("nl", None, "13"),
+    ("ru", None, "19"),
+    ("pl", None, "15"),
+    ("ja", None, "11"),
+    ("ko", None, "12"),
+    ("sv", None, "1D"),
+];
+
+/// The Windows language identifier of the locale, or of the language when `country` is `None`.
+fn language_id(language: &str, country: Option<&str>) -> Option<&'static str> {
+    let language = language.to_ascii_lowercase();
+    let country = country.map(str::to_ascii_uppercase);
+    LANGUAGE_IDS
+        .iter()
+        .find(|(known, region, _)| *known == language && region.map(str::to_owned) == country)
+        .map(|(_, _, id)| *id)
+}
+
+/// What `text` stands for in a format code: the text itself when it is made of characters that
+/// need no quotes, else between quotes.
+fn literal(text: &str, kind: Kind) -> String {
+    let bare = |c: char| match kind {
+        Kind::Currency | Kind::Date => {
+            matches!(c, '-' | '+' | '/' | ':' | ' ' | '(' | ')' | '%' | ',' | '.')
+        }
+        _ => matches!(c, '-' | '+' | '/' | ':' | ' ' | '(' | ')' | '%'),
+    };
+    if !text.is_empty() && text.chars().all(bare) {
+        return text.to_owned();
+    }
+    quoted(text)
+}
+
+fn quoted(text: &str) -> String {
+    let mut out = String::from("\"");
+    for character in text.chars() {
+        if character == '"' {
+            out.push_str("\\\"");
+        } else {
+            out.push(character);
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// The text of the part `Text`, with the blank that `blank` marks written as `_` and the
+/// character, and the rest between quotes.
+fn text_code(content: &str, blank: Option<&str>, kind: Kind) -> String {
+    let Some(blank) = blank else {
+        return literal(content, kind);
+    };
+    let mut characters = blank.chars();
+    let Some(shown) = characters.next() else {
+        return literal(content, kind);
+    };
+    let at: usize = characters.as_str().parse().unwrap_or(0);
+    let before: String = content.chars().take(at).collect();
+    let after: String = content.chars().skip(at + 1).collect();
+    let mut out = String::new();
+    if !before.is_empty() {
+        out.push_str(&quoted(&before));
+    }
+    out.push('_');
+    out.push(shown);
+    if !after.is_empty() {
+        out.push_str(&quoted(&after));
+    }
+    out
+}
+
+/// The places of the integer part of `digits`, with the commas of the groups and the texts
+/// embedded in them.
+fn integer_digits(digits: &Digits, scientific: bool) -> String {
+    let minimum = digits.min_integer as usize;
+    let grouping = digits.grouping && !scientific;
+    let blank = digits.blank_integer as usize;
+    let zeros = minimum.saturating_sub(blank);
+    let shown = zeros + blank;
+    let width = if grouping { shown.max(4) } else { shown.max(1) };
+    let mut out = String::new();
+    for place in (0..width).rev() {
+        out.push(if place < zeros {
+            '0'
+        } else if place < shown {
+            '?'
+        } else {
+            '#'
+        });
+        for (position, text) in &digits.embedded {
+            if usize::try_from(*position).is_ok_and(|position| position == place && place > 0) {
+                out.push_str(&quoted(text));
+            }
+        }
+        if grouping && place > 0 && place % 3 == 0 {
+            out.push(',');
+        }
+    }
+    out
+}
+
+fn decimal_digits(digits: &Digits) -> String {
+    let places = digits.decimals.unwrap_or(0) as usize;
+    if places == 0 {
+        return String::new();
+    }
+    let required = (digits.min_decimals as usize).min(places);
+    let optional = if digits.replacement.as_deref() == Some(" ") {
+        '?'
+    } else {
+        '#'
+    };
+    let mut out = String::from(".");
+    for index in 0..places {
+        for (position, text) in &digits.embedded {
+            let at = -i64::from(*position) - 1;
+            if *position < 0 && at == i64::try_from(index).unwrap_or(-1) {
+                out.push_str(&quoted(text));
+            }
+        }
+        out.push(if index < required { '0' } else { optional });
+    }
+    out
+}
+
+fn scaling(factor: u32) -> String {
+    let mut commas = String::new();
+    let mut rest = factor;
+    while rest >= 1000 {
+        commas.push(',');
+        rest /= 1000;
+    }
+    commas
+}
+
+fn number_code(digits: &Digits) -> String {
+    if digits.decimals.is_none() {
+        return "General".to_owned();
+    }
+    format!(
+        "{}{}{}",
+        integer_digits(digits, false),
+        decimal_digits(digits),
+        scaling(digits.factor)
+    )
+}
+
+fn scientific_code(
+    digits: &Digits,
+    exponent_digits: u32,
+    forced_sign: bool,
+    interval: u32,
+) -> String {
+    let minimum = digits.min_integer as usize;
+    let places = (interval as usize).max(minimum);
+    let integer = if places > minimum && interval > 1 {
+        format!("{}{}", "#".repeat(places - minimum), "0".repeat(minimum))
+    } else {
+        integer_digits(digits, true)
+    };
+    format!(
+        "{integer}{}E{}{}",
+        decimal_digits(digits),
+        if forced_sign { '+' } else { '-' },
+        "0".repeat(exponent_digits as usize)
+    )
+}
+
+fn fraction_code(
+    integer: Option<u32>,
+    numerator: u32,
+    denominator: u32,
+    fixed: Option<u32>,
+) -> String {
+    let mut out = String::new();
+    match integer {
+        Some(0) => out.push_str("#\" \""),
+        Some(places) => {
+            out.push_str(&"0".repeat(places as usize));
+            out.push_str("\" \"");
+        }
+        None => {}
+    }
+    out.push_str(&"?".repeat(numerator as usize));
+    out.push('/');
+    match fixed {
+        Some(value) => {
+            let _ = write!(out, "{value}");
+        }
+        None => out.push_str(&"?".repeat(denominator as usize)),
+    }
+    out
+}
+
+impl DataStyle {
+    /// The code of the parts of the style, without its section marks.
+    fn body(&self) -> String {
+        let mut out = String::new();
+        let mut elapsed_open = self.elapsed;
+        for part in &self.parts {
+            let elapsed = |letters: &str, out: &mut String, open: &mut bool| {
+                if *open {
+                    *open = false;
+                    let _ = write!(out, "[{letters}]");
+                } else {
+                    out.push_str(letters);
+                }
+            };
+            match part {
+                Part::Number(digits) => out.push_str(&number_code(digits)),
+                Part::Scientific {
+                    digits,
+                    exponent_digits,
+                    forced_sign,
+                    interval,
+                } => out.push_str(&scientific_code(
+                    digits,
+                    *exponent_digits,
+                    *forced_sign,
+                    *interval,
+                )),
+                Part::Fraction {
+                    integer,
+                    numerator,
+                    denominator,
+                    fixed,
+                } => out.push_str(&fraction_code(*integer, *numerator, *denominator, *fixed)),
+                Part::Text { content, blank } if content.is_empty() && blank.is_none() => {
+                    out.push_str("\"\"");
+                }
+                Part::Text { content, blank } => {
+                    out.push_str(&text_code(content, blank.as_deref(), self.kind));
+                }
+                Part::Fill(fill) => {
+                    out.push('*');
+                    out.push_str(fill);
+                }
+                Part::TextContent => out.push('@'),
+                Part::Currency {
+                    symbol,
+                    language,
+                    country,
+                } => out.push_str(&self.currency_code(
+                    symbol,
+                    language.as_deref(),
+                    country.as_deref(),
+                )),
+                Part::Day(long) => out.push_str(if *long { "DD" } else { "D" }),
+                Part::DayOfWeek(long) => out.push_str(if *long { "NNN" } else { "NN" }),
+                Part::Month { long, textual } => out.push_str(match (textual, long) {
+                    (true, true) => "MMMM",
+                    (true, false) => "MMM",
+                    (false, true) => "MM",
+                    (false, false) => "M",
+                }),
+                Part::Year(long) => out.push_str(if *long { "YYYY" } else { "YY" }),
+                Part::Era(long) => out.push_str(if *long { "GGG" } else { "G" }),
+                Part::Quarter(long) => out.push_str(if *long { "QQ" } else { "Q" }),
+                Part::Week => out.push_str("WW"),
+                Part::Hours(long) => {
+                    elapsed(if *long { "HH" } else { "H" }, &mut out, &mut elapsed_open);
+                }
+                Part::Minutes(long) => {
+                    elapsed(if *long { "MM" } else { "M" }, &mut out, &mut elapsed_open);
+                }
+                Part::Seconds { long, decimals } => {
+                    elapsed(if *long { "SS" } else { "S" }, &mut out, &mut elapsed_open);
+                    if *decimals > 0 {
+                        out.push('.');
+                        out.push_str(&"0".repeat(*decimals as usize));
+                    }
+                }
+                Part::AmPm => out.push_str("AM/PM"),
+                Part::Boolean => out.push_str("BOOLEAN"),
+            }
+        }
+        out
+    }
+
+    fn currency_code(&self, symbol: &str, language: Option<&str>, country: Option<&str>) -> String {
+        if symbol.is_empty() {
+            return self
+                .language
+                .as_deref()
+                .zip(self.country.as_deref())
+                .and_then(|(language, country)| {
+                    Locale::from_tag(&format!("{language}-{country}")).ok()
+                })
+                .map_or_else(
+                    || "$".to_owned(),
+                    |locale| locale.currency_symbol().to_owned(),
+                );
+        }
+        match language.and_then(|language| language_id(language, country)) {
+            Some(id) => format!("[${symbol}-{id}]"),
+            None => format!("[${symbol}]"),
+        }
+    }
+
+    /// The marks before the code of a section: the system format, the transliteration and the
+    /// color.
+    fn marks(&self, document: Option<&(String, String)>) -> String {
+        let mut out = String::new();
+        if let (Some(language), Some(country)) = (&self.language, &self.country)
+            && let Some(id) = language_id(language, Some(country))
+            && document != Some(&(language.clone(), country.clone()))
+            && !(document.is_none() && (language.as_str(), country.as_str()) == ("en", "US"))
+        {
+            let _ = write!(out, "[$-{id}]");
+        }
+        if let Some(calendar) = &self.calendar {
+            let _ = write!(out, "[~{calendar}]");
+        }
+        if self.transliteration.is_some() {
+            out.push_str("[NatNum0]");
+        }
+        if let Some(color) = &self.color {
+            let name = NAMED_COLORS
+                .iter()
+                .find(|(hex, _)| hex.eq_ignore_ascii_case(color))
+                .map(|(_, name)| (*name).to_owned());
+            if let Some(name) = name {
+                let _ = write!(out, "[{name}]");
+            }
+        }
+        out
+    }
+}
+
+/// What the condition of a map says as a mark of a section: `value()>100` is `[>100]`.
+fn condition_mark(condition: &str) -> Option<String> {
+    let test = condition.trim().strip_prefix("value()")?;
+    Some(format!("[{}]", test.trim()))
+}
+
+/// Whether a section that has `condition` and is the `index`-th of `count` is given that
+/// condition by its place, so that the code does not write it.
+fn is_positional(condition: &str, index: usize, count: usize) -> bool {
+    let Some(test) = condition.trim().strip_prefix("value()") else {
+        return false;
+    };
+    let test: String = test.split_whitespace().collect();
+    match (count, index) {
+        (2, 0) => test == ">=0",
+        (4, 2) => test == "=0",
+        _ => false,
+    }
+}
+
+impl NumberStyles {
+    /// Reads the number styles and the cell styles of `source`, the part `styles.xml` or the
+    /// automatic styles at the start of `content.xml`, and stops at the body of the document.
+    pub(crate) fn read<R: BufRead>(&mut self, source: R) {
+        let mut reader = Reader::from_reader(source);
+        let mut buffer = Vec::new();
+        let mut current: Option<(String, DataStyle)> = None;
+        let mut text: Option<Target> = None;
+        loop {
+            buffer.clear();
+            let Ok(event) = reader.read_event_into(&mut buffer) else {
+                return;
+            };
+            let (tag, empty) = match &event {
+                Event::Start(tag) => (Some(tag), false),
+                Event::Empty(tag) => (Some(tag), true),
+                _ => (None, false),
+            };
+            if let Some(tag) = tag {
+                let local = tag.local_name().as_ref().to_owned();
+                if local == "body" {
+                    return;
+                }
+                self.element(&local, tag, &mut current, &mut text, empty);
+            }
+            match event {
+                Event::Text(content) => {
+                    let value = content.xml10_content().into_owned();
+                    append(&mut current, text, &value);
+                }
+                Event::GeneralRef(reference) => {
+                    let value = match reference.resolve_char_ref() {
+                        Ok(Some(character)) => Some(character.to_string()),
+                        _ => resolve_xml_entity(&reference.xml10_content()).map(str::to_owned),
+                    };
+                    if let Some(value) = value {
+                        append(&mut current, text, &value);
+                    }
+                }
+                Event::End(end) => {
+                    let local = end.local_name();
+                    let local = local.as_ref();
+                    if kind_of(local).is_some()
+                        && let Some((name, style)) = current.take()
+                    {
+                        self.data.entry(name).or_insert(style);
+                    }
+                    if matches!(
+                        local,
+                        "text" | "fill-character" | "currency-symbol" | "embedded-text"
+                    ) {
+                        text = None;
+                    }
+                }
+                Event::Eof => return,
+                _ => {}
+            }
+        }
+    }
+
+    fn element(
+        &mut self,
+        local: &str,
+        tag: &BytesStart<'_>,
+        current: &mut Option<(String, DataStyle)>,
+        text: &mut Option<Target>,
+        empty: bool,
+    ) {
+        if let Some(kind) = kind_of(local) {
+            let style = DataStyle {
+                kind,
+                language: attribute(tag, "language"),
+                country: attribute(tag, "country"),
+                elapsed: attribute(tag, "truncate-on-overflow").as_deref() == Some("false"),
+                calendar: None,
+                transliteration: attribute(tag, "transliteration-format"),
+                ..DataStyle::default()
+            };
+            let name = attribute(tag, "name").unwrap_or_default();
+            if empty {
+                self.data.entry(name).or_insert(style);
+            } else {
+                *current = Some((name, style));
+            }
+            return;
+        }
+        if local == "style"
+            && attribute(tag, "family").as_deref() == Some("table-cell")
+            && let Some(name) = attribute(tag, "name")
+        {
+            self.cells.entry(name).or_insert(CellStyle {
+                data: attribute(tag, "data-style-name"),
+                parent: attribute(tag, "parent-style-name"),
+            });
+            return;
+        }
+        let Some((_, style)) = current.as_mut() else {
+            return;
+        };
+        match local {
+            "map" => {
+                if let (Some(condition), Some(apply)) = (
+                    attribute(tag, "condition"),
+                    attribute(tag, "apply-style-name"),
+                ) && style.maps.len() < MAX_SECTIONS
+                {
+                    style.maps.push((condition, apply));
+                }
+            }
+            "text-properties" => {
+                style.color = attribute(tag, "color");
+            }
+            "text" => {
+                style.parts.push(Part::Text {
+                    content: String::new(),
+                    blank: attribute(tag, "blank-width-char"),
+                });
+                *text = (!empty).then(|| (style.parts.len() - 1, None));
+            }
+            "embedded-text" => {
+                let part = style.parts.len().checked_sub(1);
+                if let Some(Part::Number(digits) | Part::Scientific { digits, .. }) =
+                    style.parts.last_mut()
+                {
+                    let position = attribute(tag, "position")
+                        .and_then(|text| text.trim().parse::<i32>().ok())
+                        .unwrap_or(0);
+                    digits.embedded.push((position, String::new()));
+                    *text = part
+                        .filter(|_| !empty)
+                        .map(|part| (part, Some(digits.embedded.len() - 1)));
+                }
+            }
+            _ => {
+                if let Some(calendar) = attribute(tag, "calendar") {
+                    style.calendar = Some(calendar).filter(|name| name != "gregorian");
+                }
+                if let Some(part) = part_of(local, tag) {
+                    style.parts.push(part);
+                    *text = (!empty && matches!(local, "fill-character" | "currency-symbol"))
+                        .then(|| (style.parts.len() - 1, None));
+                }
+            }
+        }
+    }
+
+    /// The code of the number style `name`, with its sections.
+    fn code(&self, name: &str, depth: usize) -> Option<String> {
+        let style = self.data.get(name)?;
+        if depth > 1 {
+            return Some(style.marks(self.locale.as_ref()) + &style.body());
+        }
+        let count = style.maps.len() + 1;
+        let mut sections = Vec::new();
+        for (index, (condition, apply)) in style.maps.iter().enumerate() {
+            let section = self.code(apply, depth + 1)?;
+            let mark = if is_positional(condition, index, count) {
+                String::new()
+            } else {
+                condition_mark(condition).unwrap_or_default()
+            };
+            sections.push(insert_mark(&section, &mark));
+        }
+        sections.push(style.marks(self.locale.as_ref()) + &style.body());
+        Some(sections.join(";"))
+    }
+
+    /// The code of the number format of the cell style `name`: its own number style, else that
+    /// of the style it extends. `None` when no style on the way names one, which is `General`.
+    pub(crate) fn format_of(&self, name: &str) -> Option<String> {
+        let mut next = Some(name);
+        for _ in 0..MAX_PARENTS {
+            let style = self.cells.get(next?)?;
+            if let Some(data) = &style.data {
+                return self.code(data, 0);
+            }
+            next = style.parent.as_deref();
+        }
+        None
+    }
+
+    /// The names of the cell styles.
+    pub(crate) fn cell_style_names(&self) -> impl Iterator<Item = &str> {
+        self.cells.keys().map(String::as_str)
+    }
+
+    /// Sets the locale of the document, which a number style of another locale marks.
+    pub(crate) fn set_locale(&mut self, locale: Option<&Locale>) {
+        self.locale = locale.and_then(|locale| {
+            let tag = locale.tag();
+            let (language, country) = tag.split_once('-')?;
+            Some((language.to_owned(), country.to_owned()))
+        });
+    }
+}
+
+/// `mark` placed in `section` after the marks of locale, transliteration and color it starts
+/// with.
+fn insert_mark(section: &str, mark: &str) -> String {
+    if mark.is_empty() {
+        return section.to_owned();
+    }
+    let mut at = 0;
+    while section[at..].starts_with('[') {
+        let Some(end) = section[at..].find(']') else {
+            break;
+        };
+        at += end + 1;
+    }
+    format!("{}{mark}{}", &section[..at], &section[at..])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn styles(xml: &str) -> NumberStyles {
+        let mut found = NumberStyles::default();
+        found.read(xml.as_bytes());
+        found
+    }
+
+    const SHEET: &str = r##"<doc xmlns:style="s" xmlns:number="n" xmlns:fo="f" xmlns:loext="l">
+        <number:number-style style:name="N1"><number:number number:decimal-places="2" number:min-decimal-places="2" number:min-integer-digits="1" number:grouping="true"/></number:number-style>
+        <number:number-style style:name="N2P0" style:volatile="true"><number:number number:decimal-places="0" number:min-integer-digits="1"/><number:text loext:blank-width-char=")"> </number:text></number:number-style>
+        <number:number-style style:name="N2"><style:text-properties fo:color="#ff0000"/><number:text>(</number:text><number:number number:decimal-places="0" number:min-integer-digits="1"/><number:text>)</number:text><style:map style:condition="value()&gt;=0" style:apply-style-name="N2P0"/></number:number-style>
+        <number:date-style style:name="N3"><number:day number:style="long"/><number:text>.</number:text><number:month number:style="long"/><number:text>.</number:text><number:year number:style="long"/></number:date-style>
+        <style:style style:name="ce1" style:family="table-cell" style:data-style-name="N1"/>
+        <style:style style:name="ce2" style:family="table-cell" style:data-style-name="N2"/>
+        <style:style style:name="ce3" style:family="table-cell" style:parent-style-name="ce1"/>
+        <style:style style:name="ce4" style:family="table-cell" style:data-style-name="N3"/>
+        <style:style style:name="ce5" style:family="table-cell"/>
+    </doc>"##;
+
+    #[test]
+    fn cell_styles_give_codes() {
+        let found = styles(SHEET);
+        assert_eq!(found.format_of("ce1").as_deref(), Some("#,##0.00"));
+        assert_eq!(found.format_of("ce2").as_deref(), Some("0_);[RED](0)"));
+        assert_eq!(found.format_of("ce4").as_deref(), Some("DD.MM.YYYY"));
+    }
+
+    #[test]
+    fn parent_gives_the_number_style() {
+        assert_eq!(styles(SHEET).format_of("ce3").as_deref(), Some("#,##0.00"));
+        assert_eq!(styles(SHEET).format_of("ce5"), None);
+        assert_eq!(styles(SHEET).format_of("missing"), None);
+    }
+}

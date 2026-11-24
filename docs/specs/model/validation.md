@@ -1,0 +1,87 @@
+# Data validation
+
+A data validation is the rule that limits what a cell accepts. The model reads it from XLSX
+(`<dataValidations>` of the sheet part) and from ODS (`table:content-validations` and the
+`table:content-validation-name` of the cells) into `Validation` values of the sheet
+(`SheetView::validations`): the rectangles it covers, the kind (any value, whole number, decimal,
+date, time, text length, list, custom formula), the operator and the two limits, the items of a
+literal list, whether empty cells meet it, whether a list shows its arrow, the alert (shown or not,
+`Stop`, `Warning` or `Information`, title and text) and the input message (shown or not, title
+and text). The formulas of the limits are bodies, without `=` or `of:=`, in the grammar of the
+formulas of the workbook it was read from.
+
+The validation is the one the file had: the operations that move or delete cells do not adjust
+its areas or its references (see [opaque content](opaque.md)), and the list of a sheet is not
+changed by them.
+
+## Behaviour of the model
+
+- XLSX: `type` (`none`, `whole`, `decimal`, `date`, `time`, `textLength`, `list`, `custom`),
+  `operator`, `errorStyle`, `allowBlank`, `showDropDown` (true hides the arrow), `showInputMessage`,
+  `showErrorMessage`, `errorTitle`, `error`, `promptTitle`, `prompt`, `sqref` (any number of
+  areas) and `formula1` and `formula2`. A list whose first formula is a text between quotes is a
+  literal list, split at the commas.
+- ODS: the condition is read in the grammar `of:` as the office writes it
+  (`cell-content-is-whole-number() and cell-content-is-between(1,10)`,
+  `cell-content-is-in-list(...)`, `is-true-formula(...)`, `cell-content()<=...`,
+  `cell-content-text-length()...`); a definition whose condition is in another grammar or is not
+  one of those is left out. The oracle reads `table:display-list="no"` as a hidden arrow,
+  `sort-ascending` as a sorted list and every other value (`none`, `unsorted`, one it does not know)
+  as a shown one (`display_list_values_read_as_the_oracle`); `ListDisplay` of the model is that.
+  `table:allow-empty-cell` is true unless it says `false` (the oracle reads `yes`, `1` and `TRUE` as true).
+  A condition is only read by the oracle when the document declares the namespace `of`. The cells that name a validation are joined into rectangles, whatever
+  their repeat counts. `table:allow-empty-cell` absent is true, as in the file format, where an
+  XLSX `allowBlank` absent is false; the empty cells do not matter to a validation of any value.
+- XLSX `extLst`: the `x14:dataValidations` of `ext` (the form for lists that refer to other sheets,
+  with the formulas in `xm:f` and the areas in the `xm:sqref` element) are read like the ones of the
+  sheet, in the order they come; the oracle reads them too (`ext_validations_cover_the_cells_the_oracle_reads`).
+- Writing ODS: every validation is written in `table:content-validations` as `val1`, `val2`... with the
+  condition in `of:`, `table:allow-empty-cell`, the arrow (`no`, `sort-ascending`, or `unsorted` for a
+  list), the base cell (the top-left cell of its areas) and its messages, and each cell it covers names it,
+  also an empty one: the runs of rows and columns with the same validation are written with repeat counts,
+  so that a whole column is one repeated row. Where areas overlap the later validation applies, as in XLSX.
+  The sorted list has no setting in XLSX: written there it is an unsorted list.
+- Writing XLSX: a workbook that was read from an XLSX package writes the text of the part as it
+  was read, with the validations in it once; a sheet that has no part (read from ODS, or added)
+  writes its validations from the model, with the formulas translated to the grammar of XLSX. A
+  literal list with an item that has a comma cannot be written in XLSX and gives
+  `Error::Unsupported`.
+
+## What the oracle does with a value that does not meet a validation
+
+Observed with `LibreOffice` 26.8 (`observe_validation.py`, `validation_observations.tsv`):
+
+- The API stores the value and keeps it: `setValue(20)` over `whole between 1 and 10`, with every
+  alert style and with the alert shown or not, leaves 20 in the cell, as does `.uno:EnterString`
+  of a document with a frame. The check is in the input line of the interface, which the oracle
+  does not drive (no screen); the alert dialog is not measured.
+- A calculation never checks a cell: the results of formulas are not validated, and a value that
+  is already in a cell is not removed when a validation is added or read.
+
+## Decision for compiled execution (M3, M4)
+
+Execution puts the inputs into the cells as the API does: a value is stored whatever the
+validation of its cell says, the result of a formula is never checked, and the validations are
+not consulted. Checking a value against its
+validation is the work of a person at the interface, which the engine does not replicate, so a
+failing validation is not an error of the run. The model gives `Validation::covers` to find the
+validation of a cell and the fields above to apply it; a linter that wants to report cells that
+fail their validation (M6) builds on them.
+
+## Observations
+
+| Behaviour | Test |
+| --- | --- |
+| `LibreOffice` reads from an XLSX part the type, operator, formulas (`"a,b,c"` is the list `"a";"b";"c"`), alert style, `showErrorMessage`, error and prompt texts, `allowBlank`, `showDropDown` and every area of `sqref`; the model reads the same for the oracle's file. | `validations_read_as_oracle` in `sheetrs-xlsx` |
+| The oracle saves the same validations in ODS; the reader of ODS gives the model the same validations as the file in XLSX, except for the grammar of the formulas. | `ods_validations_equal_xlsx_ones` in `sheetrs-xlsx`; `conditions_of_the_office` in `sheetrs-ods` |
+| The oracle reads from the ODS and XLSX that the writers give the same validations, cell by cell, as from the source: through ODS and back to XLSX, to XLSX again, and a model with a whole column, a block over empty and full cells, overlapping areas, a literal list with quotes, a sorted and a hidden list, a custom formula and messages of two lines. | `written_validations_read_as_the_source` and `empty_validated_cells_and_big_areas_are_written` in `sheetrs-xlsx` (oracle) |
+| A line break in a message is written in XLSX as a character reference, because the oracle reads one written as it is as a space (found by loading the written file). | same |
+| A package read and written keeps its validations once; a workbook read from ODS writes them to XLSX with the formulas in its grammar. | `validations_survive_writing_the_package` and `ods_validations_written_to_xlsx` in `sheetrs-xlsx` |
+
+## Open defects
+
+- The areas and references of a validation are not adjusted when operations move or delete cells
+  (the operations of M3, see [opaque content](opaque.md)). In an XLSX package the text of the part is
+  the one the operations adjust, and the validations of the model are the ones read.
+- A validation of an ODS package that the reader leaves out (a condition that is not one of the forms
+  above) is lost when the workbook is written again after a change.

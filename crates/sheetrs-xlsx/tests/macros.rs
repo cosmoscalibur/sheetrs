@@ -522,6 +522,10 @@ fn modules_listed_project_name() -> Result<(), Box<dyn StdError>> {
             (MacroKind::Vba, "VBAProject", "Module2"),
         ]
     );
+    assert_eq!(
+        workbook.security_warning(),
+        Some(sheetrs_core::MACRO_WARNING)
+    );
     Ok(())
 }
 
@@ -552,6 +556,7 @@ fn no_vba_project_no_modules() -> Result<(), Box<dyn StdError>> {
         "",
     )?)?;
     assert_eq!(workbook.macro_modules(), []);
+    assert_eq!(workbook.security_warning(), None);
     Ok(())
 }
 

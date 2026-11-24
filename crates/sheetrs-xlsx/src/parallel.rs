@@ -4,11 +4,13 @@
 //! partial sheets that are appended in order as they arrive, so that only the blocks being parsed
 //! and those waiting for an earlier one are in memory besides the sheet. A row without its `r`
 //! attribute would lose the count of the rows before it, so a part with such a row is left to the
-//! sequential reader.
+//! sequential reader, as is a part whose blocks are not plain (see `plain_block`) or whose XML is
+//! not well-formed.
 
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, sync_channel};
 use std::thread;
 
@@ -16,10 +18,13 @@ use sheetrs_core::{AbsorbError, Frame, SheetBuilder, Workbook};
 use zip::result::ZipError;
 
 use crate::Error;
-use crate::worksheet::{ValueContext, parse_worksheet as parse_sequentially};
+use crate::worksheet::{ReadMode, ValueContext, parse_worksheet as parse_sequentially};
 
 /// A block's index and what parsing it gave: its cells as a workbook, and the part around them.
 type Block = (usize, Result<(Workbook, Frame), Error>);
+
+/// How many worksheets were read in blocks, for the tests to tell that one was.
+pub(crate) static READ_IN_BLOCKS: AtomicUsize = AtomicUsize::new(0);
 
 /// Bytes of inflated XML a block holds, roughly.
 const BLOCK_BYTES: usize = 1 << 20;
@@ -28,6 +33,8 @@ const BLOCK_BYTES: usize = 1 << 20;
 enum Stop {
     /// Two blocks held a cell at the same address.
     Overlap,
+    /// A block is not plain XML: only a read in one piece gives what `LibreOffice` reads.
+    Unplain,
     /// A block could not be read or does not fit the tables.
     Failed(Error),
 }
@@ -59,7 +66,10 @@ impl Assembly<'_, '_> {
 
     /// Appends a block to the sheet.
     fn append(&mut self, outcome: Result<(Workbook, Frame), Error>) -> Result<(), Stop> {
-        let (partial, block) = outcome.map_err(Stop::Failed)?;
+        let (partial, block) = outcome.map_err(|error| match error {
+            Error::Xml { .. } | Error::Malformed { .. } => Stop::Unplain,
+            other => Stop::Failed(other),
+        })?;
         if self.frame.head.is_empty() {
             self.frame.head = block.head;
         }
@@ -108,7 +118,11 @@ pub(crate) fn parse_worksheet<R: Read>(
                         &mut builder,
                         context,
                         part,
-                        index == 0,
+                        if index == 0 {
+                            ReadMode::FirstBlock
+                        } else {
+                            ReadMode::NextBlock
+                        },
                     );
                     builder.finish();
                     let outcome = outcome.map(|frame| (partial, frame));
@@ -129,6 +143,7 @@ pub(crate) fn parse_worksheet<R: Read>(
         };
         let mut unaddressed = false;
         let mut sent = 0;
+        let mut data_closed = false;
         let produced = produce_blocks(&mut source, |index, block| {
             // The blocks that are done are appended while the next ones are cut.
             while let Ok(arrived) = result_receiver.try_recv() {
@@ -137,10 +152,12 @@ pub(crate) fn parse_worksheet<R: Read>(
             if assembly.stopped.is_some() {
                 return false;
             }
-            if !rows_addressed(&block) {
+            // A block after the one that closes `sheetData` is not inside it.
+            if !rows_addressed(&block) || data_closed || !plain_block(&block, index) {
                 unaddressed = true;
                 return false;
             }
+            data_closed = contains(&block, b"</sheetData>");
             sent += 1;
             job_sender.send((index, block)).is_ok()
         });
@@ -153,16 +170,23 @@ pub(crate) fn parse_worksheet<R: Read>(
             return Ok(None);
         }
         match assembly.stopped {
-            Some(Stop::Overlap) => return Ok(None),
+            Some(Stop::Overlap | Stop::Unplain) => return Ok(None),
             Some(Stop::Failed(error)) => return Err(error),
             None => {}
         }
         debug_assert_eq!(assembly.next, sent);
+        // A part whose first block has no `sheetData` that is read (the root is in another namespace)
+        // has no rows to read in the blocks that follow.
+        if assembly.frame.head.is_empty() {
+            return Ok(None);
+        }
+        READ_IN_BLOCKS.fetch_add(1, Ordering::Relaxed);
         Ok(Some(assembly.frame))
     })
 }
 
-/// Whether every row that starts in `block` says which row it is.
+/// Whether every row that starts in `block` says which row it is: an `r` that is not the one that
+/// stands for no `r` at all (`-1`), which a row takes from the rows before it.
 fn rows_addressed(block: &[u8]) -> bool {
     let mut rest = block;
     while let Some(at) = rest.windows(4).position(|window| window == b"<row") {
@@ -175,15 +199,21 @@ fn rows_addressed(block: &[u8]) -> bool {
                     .unwrap_or(rest.len());
                 let tag = &rest[..end];
                 let named = |quote: u8| {
-                    tag.windows(4).any(|window| {
+                    let at = tag.windows(4).position(|window| {
                         window[0].is_ascii_whitespace()
                             && window[1] == b'r'
                             && window[2] == b'='
                             && window[3] == quote
-                    })
+                    })?;
+                    let value = &tag[at + 4..];
+                    let length = value.iter().position(|byte| *byte == quote)?;
+                    Some(String::from_utf8_lossy(&value[..length]).into_owned())
                 };
-                if !named(b'"') && !named(b'\'') {
-                    return false;
+                match named(b'"').or_else(|| named(b'\'')) {
+                    // A reference to a character is read as the character, which this does not.
+                    Some(value)
+                        if !value.contains('&') && sheetrs_io::integer_prefix(&value) != -1 => {}
+                    _ => return false,
                 }
             }
             // `<row>` has no attributes, and `<rowBreaks` is another element.
@@ -192,6 +222,81 @@ fn rows_addressed(block: &[u8]) -> bool {
         }
     }
     true
+}
+
+fn contains(bytes: &[u8], needle: &[u8]) -> bool {
+    bytes.windows(needle.len()).any(|window| window == needle)
+}
+
+/// The part of a block before the end of `sheetData`, which is what the cells are read from; the
+/// tails of Excel (`extLst`, `mc:AlternateContent`) declare namespaces and are read one by one.
+fn before_data_end(block: &[u8]) -> &[u8] {
+    let end = block
+        .windows(12)
+        .position(|window| window == b"</sheetData>")
+        .unwrap_or(block.len());
+    &block[..end]
+}
+
+/// The name of each element that opens in `bytes`, as the text between `<` and the first
+/// whitespace, `/` or `>`.
+fn opening_names(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
+    bytes
+        .split(|byte| *byte == b'<')
+        .skip(1)
+        .filter_map(|piece| {
+            if matches!(piece.first(), None | Some(b'/' | b'!' | b'?')) {
+                return None;
+            }
+            let end = piece
+                .iter()
+                .position(|byte| byte.is_ascii_whitespace() || matches!(byte, b'/' | b'>'))
+                .unwrap_or(piece.len());
+            Some(&piece[..end])
+        })
+}
+
+/// Whether a block can be read without what came before it: nothing in it is read by a prefix or
+/// a declaration of a namespace (after the first block, which is read with its root), `sheetData`
+/// does not start in it (after the first block), and its rows are not nested, which the cut at a
+/// row start would split. A cut inside a comment or a CDATA section leaves a block that is not
+/// well-formed, which fails and is read again in one piece.
+fn plain_block(block: &[u8], index: usize) -> bool {
+    let cells = before_data_end(block);
+    if index > 0
+        && (contains(cells, b"xmlns")
+            || opening_names(cells).any(|name| name.contains(&b':'))
+            // Also after the first `</sheetData>` of the block: a part that opens it again.
+            || contains(block, b"<sheetData"))
+    {
+        return false;
+    }
+    let mut depth = 0_i32;
+    for piece in cells.split(|byte| *byte == b'<').skip(1) {
+        let named = |name: &[u8]| {
+            piece.starts_with(name)
+                && matches!(
+                    piece.get(name.len()),
+                    Some(b' ' | b'>' | b'/' | b'\t' | b'\n' | b'\r')
+                )
+        };
+        if named(b"row") {
+            // A row that starts inside a row, closed or not, is nested.
+            if depth > 0 {
+                return false;
+            }
+            let end = piece
+                .iter()
+                .position(|byte| *byte == b'>')
+                .unwrap_or(piece.len());
+            if !piece[..end].ends_with(b"/") {
+                depth += 1;
+            }
+        } else if named(b"/row") {
+            depth -= 1;
+        }
+    }
+    depth == 0
 }
 
 /// Reads `source` in blocks that end where a row starts and hands each to `send`, which
@@ -244,4 +349,87 @@ fn last_row_start(bytes: &[u8]) -> Option<usize> {
     bytes
         .windows(5)
         .rposition(|window| window == b"<row " || window == b"<row>")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{plain_block, rows_addressed};
+
+    const ROW: &str = r#"<row r="2"><c r="A2"><v>1</v></c></row>"#;
+
+    #[test]
+    fn prefixed_or_declared_names_not_plain_after_first_block() {
+        for odd in [
+            r#"<row r="2"><c r="A2"><v>1</v><x:ext><v>9</v></x:ext></c></row>"#,
+            r#"<x:row r="2"><x:c r="A2"><x:v>1</x:v></x:c></x:row>"#,
+            "<row r=\"2\"><x:c\tr=\"A2\"/></row>",
+            r#"<row r="2"><x:c>1</x:c></row>"#,
+            r#"<row r="2" xmlns="urn:other"><c r="A2"><v>1</v></c></row>"#,
+            r#"<row r="2"><c r="A2"><x:ext xmlns:x="urn:other"><v>9</v></x:ext></c></row>"#,
+        ] {
+            assert!(!plain_block(odd.as_bytes(), 1), "{odd}");
+        }
+        // The first block opens the root, with its namespaces.
+        assert!(plain_block(
+            br#"<worksheet xmlns="urn:main" xmlns:x="u"><sheetData><row r="1"/>"#,
+            0
+        ));
+        assert!(plain_block(ROW.as_bytes(), 1));
+    }
+
+    #[test]
+    fn tail_after_sheet_data_is_not_looked_at() {
+        let tail = format!(
+            r#"{ROW}</sheetData><extLst><ext xmlns:x14="urn:x"><x14:id>1</x14:id></ext></extLst></worksheet>"#
+        );
+        assert!(plain_block(tail.as_bytes(), 3));
+        let before = format!("{ROW}<mc:AlternateContent/></sheetData>");
+        assert!(!plain_block(before.as_bytes(), 3));
+    }
+
+    #[test]
+    fn data_start_and_nesting_not_plain() {
+        assert!(!plain_block(format!("<sheetData>{ROW}").as_bytes(), 1));
+        // Opened again in the same block that closes it.
+        assert!(!plain_block(
+            format!("{ROW}</sheetData><sheetData>{ROW}").as_bytes(),
+            1
+        ));
+        assert!(plain_block(format!("<sheetData>{ROW}").as_bytes(), 0));
+        for nested in [
+            r#"<row r="2"><c r="A2"><v>1</v></c><row r="3"/></row>"#,
+            r#"<row r="2"><row r="3"><c r="A3"/></row ></row >"#,
+            r#"<row r="2"><c r="A2"/>"#,
+        ] {
+            assert!(!plain_block(nested.as_bytes(), 1), "{nested}");
+        }
+        assert!(plain_block(
+            br#"<row r="2"><c r="A2"/></row ><row r="3"/>"#,
+            1
+        ));
+    }
+
+    #[test]
+    fn rows_without_their_place_not_addressed() {
+        for odd in [
+            "<row>",
+            r#"<row spans="1:2">"#,
+            r#"<row r="-1">"#,
+            r#"<row r=" -1x" spans="1:1">"#,
+            r"<row r='-1'>",
+            r#"<row r="&#45;1">"#,
+            r#"<row r="&#x2d;1">"#,
+        ] {
+            assert!(!rows_addressed(odd.as_bytes()), "{odd}");
+        }
+        for fine in [
+            r#"<row r="5">"#,
+            r"<row r='5'>",
+            r#"<row r="0">"#,
+            r#"<row r="abc">"#,
+            r#"<rowBreaks count="1">"#,
+        ] {
+            assert!(rows_addressed(fine.as_bytes()), "{fine}");
+        }
+    }
 }

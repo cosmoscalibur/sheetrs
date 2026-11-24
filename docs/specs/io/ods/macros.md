@@ -10,4 +10,9 @@
 ## Open defects
 
 - Scripts in other languages (`Scripts/`) and the scripts that events call in `content.xml` are
-  not listed; the oracle reports Basic libraries only.
+  not listed. Blocked by what the oracle exposes (`observe_scripts.py`, `script_observations.tsv`):
+  through the API of the document `LibreOffice` gives no script provider to list them (the
+  attribute is absent) and reports no bound event for a package that has an `office:event-listeners`
+  with a script, with or without `Scripts/python/x.py`; the Basic libraries are the only inventory
+  it gives, so a listing of the others would have nothing to be compared with. M1, once the oracle
+  can read them (a dispatch of the macro dialog needs a screen).

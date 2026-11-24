@@ -3,12 +3,13 @@
 //! names and the active tab give to the sheets that moved.
 
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
 use sheetrs_core::{OpaquePackage, OpaquePart, SheetOpaque, Visibility, Workbook};
 
 use crate::CONTENT_TYPES_PART;
+use crate::Error;
 use crate::parts::RELATIONSHIPS_PART;
 
 const RELATIONSHIPS_NAMESPACE: &str =
@@ -32,18 +33,49 @@ pub(super) struct Layout<'a> {
     added: Vec<(String, String)>,
     /// The parts of the sheets the package had and the workbook no longer has.
     gone: Vec<String>,
+    /// The new path of the part of each sheet that is not named by its place.
+    renames: HashMap<String, String>,
+}
+
+/// The part that `LibreOffice` gives the sheet at `index` when it saves a workbook: sheets are
+/// numbered in the order of the tabs, from 1, in the directory `xl/worksheets`. A number that an
+/// entry of the package that is not a sheet already has, or that another sheet took, is skipped.
+fn numbered_part(index: usize, used: &mut HashSet<String>) -> String {
+    let part = (index + 1..=index + 1 + used.len())
+        .map(|number| format!("xl/worksheets/sheet{number}.xml"))
+        .find(|part| !used.contains(part))
+        .expect("among one more candidate than there are used names, one is free");
+    used.insert(part.clone());
+    part
+}
+
+/// Whether a part is directly in `xl/worksheets`, where the relative targets of its relationships
+/// stay valid after the part is renamed in the same directory.
+fn in_worksheets(part: &str) -> bool {
+    part.strip_prefix("xl/worksheets/")
+        .is_some_and(|file| !file.contains('/'))
+}
+
+/// Where the value of the first attribute `name` in `text` is, between double or single quotes.
+fn attribute_span(text: &str, name: &str) -> Option<(usize, usize)> {
+    ['"', '\'']
+        .into_iter()
+        .filter_map(|quote| {
+            let needle = format!(" {name}={quote}");
+            let at = text.find(&needle)? + needle.len();
+            let end = at + text[at..].find(quote)?;
+            Some((at, end))
+        })
+        .min()
 }
 
 /// The values of the attribute `name` in `text`, in order.
 fn values<'a>(text: &'a str, name: &str) -> Vec<&'a str> {
-    let needle = format!(" {name}=\"");
     let mut found = Vec::new();
     let mut rest = text;
-    while let Some(at) = rest.find(&needle) {
-        let after = &rest[at + needle.len()..];
-        let Some(end) = after.find('"') else { break };
-        found.push(&after[..end]);
-        rest = &after[end..];
+    while let Some((at, end)) = attribute_span(rest, name) {
+        found.push(&rest[at..end]);
+        rest = &rest[end..];
     }
     found
 }
@@ -62,11 +94,8 @@ fn relationship_prefix(head: &str) -> &str {
 
 impl<'a> Layout<'a> {
     pub(super) fn new(workbook: &'a Workbook, package: &OpaquePackage) -> Self {
-        let mut parts: HashSet<String> = package.parts.iter().map(|p| p.name.clone()).collect();
-        parts.extend(package.sheet_parts.iter().cloned());
         let mut sheet_ids: u64 = 0;
         for opaque in workbook.sheets().filter_map(|sheet| sheet.opaque()) {
-            parts.insert(opaque.part.clone());
             sheet_ids = sheet_ids.max(
                 values(&format!(" {}", opaque.entry), "sheetId")
                     .iter()
@@ -93,25 +122,33 @@ impl<'a> Layout<'a> {
             .collect();
         let mut slots = Vec::new();
         let mut added = Vec::new();
-        for sheet in workbook.sheets() {
+        let mut renames = HashMap::new();
+        let mut used: HashSet<String> = package.parts.iter().map(|p| p.name.clone()).collect();
+        for (index, sheet) in workbook.sheets().enumerate() {
             if let Some(opaque) = sheet.opaque() {
+                // A sheet outside `xl/worksheets` keeps its part: its relationships have targets
+                // relative to the directory it is in.
+                let part = if in_worksheets(&opaque.part) {
+                    numbered_part(index, &mut used)
+                } else {
+                    opaque.part.clone()
+                };
+                if part != opaque.part {
+                    renames.insert(opaque.part.clone(), part.clone());
+                }
                 slots.push(Slot {
-                    part: opaque.part.clone(),
+                    part,
                     entry: opaque.entry.clone(),
                     opaque: Some(opaque),
                 });
                 continue;
             }
-            let part = (1..=u32::MAX)
-                .map(|number| format!("xl/worksheets/sheet{number}.xml"))
-                .find(|part| !parts.contains(part))
-                .unwrap_or_default();
+            let part = numbered_part(index, &mut used);
             let id = (1..=u32::MAX)
                 .map(|number| format!("rId{number}"))
                 .find(|id| !ids.contains(id))
-                .unwrap_or_default();
+                .expect("there are more numbers than relationships");
             sheet_ids += 1;
-            parts.insert(part.clone());
             ids.insert(id.clone());
             slots.push(Slot {
                 entry: format!(r#"sheetId="{sheet_ids}" {prefix}:id="{id}""#),
@@ -123,6 +160,7 @@ impl<'a> Layout<'a> {
         Self {
             slots,
             added,
+            renames,
             gone: package
                 .sheet_parts
                 .iter()
@@ -141,13 +179,60 @@ impl<'a> Layout<'a> {
         })
     }
 
-    /// The bytes of `part` with the sheets that were added registered in it, when it is a part
-    /// that lists the sheets of the package.
-    pub(super) fn patch<'b>(&self, part: &'b OpaquePart) -> Cow<'b, [u8]> {
+    /// The name `name` has in the package written: the relationships of a sheet go with its part.
+    pub(super) fn named<'b>(&self, name: &'b str) -> Cow<'b, str> {
+        let renamed = name
+            .strip_prefix("xl/worksheets/_rels/")
+            .and_then(|file| file.strip_suffix(".rels"))
+            .and_then(|file| self.renames.get(&format!("xl/worksheets/{file}")))
+            .and_then(|new| new.strip_prefix("xl/worksheets/"));
+        match renamed {
+            Some(file) => Cow::Owned(format!("xl/worksheets/_rels/{file}.rels")),
+            None => Cow::Borrowed(name),
+        }
+    }
+
+    /// The bytes of `part` with the sheets that were added registered in it and the sheets that
+    /// were renamed under their new names, when it is a part that lists the sheets of the package.
+    pub(super) fn patch<'b>(&self, part: &'b OpaquePart) -> Result<Cow<'b, [u8]>, Error> {
         let end = match part.name.as_str() {
             RELATIONSHIPS_PART => "</Relationships>",
             CONTENT_TYPES_PART => "</Types>",
-            _ => return Cow::Borrowed(&part.bytes),
+            _ => return Ok(Cow::Borrowed(&part.bytes)),
+        };
+        let lossy = String::from_utf8_lossy(&part.bytes);
+        let (tag, attribute) = if part.name == RELATIONSHIPS_PART {
+            ("Relationship", "Target")
+        } else {
+            ("Override", "PartName")
+        };
+        let rewrites = !self.renames.is_empty() || !self.gone.is_empty();
+        if rewrites && !all_have(&lossy, tag, attribute) {
+            return Err(Error::Unsupported(format!(
+                "an element {tag} of {} has no {attribute} in quotes, so the sheets cannot be renamed or removed in it",
+                part.name
+            )));
+        }
+        let moved = if part.name == RELATIONSHIPS_PART {
+            let kept = without_elements(&lossy, "Relationship", "Target", |target| {
+                self.gone.contains(&crate::resolve_target(target))
+            });
+            mapped_values(&kept, "Relationship", "Target", |target| {
+                self.renames
+                    .get(&crate::resolve_target(target))
+                    .map(|new| new.strip_prefix("xl/").unwrap_or(new).to_owned())
+            })
+        } else {
+            let kept = without_elements(&lossy, "Override", "PartName", |name| {
+                self.gone
+                    .iter()
+                    .any(|gone| name.strip_prefix('/') == Some(gone))
+            });
+            mapped_values(&kept, "Override", "PartName", |name| {
+                name.strip_prefix('/')
+                    .and_then(|old| self.renames.get(old))
+                    .map(|new| format!("/{new}"))
+            })
         };
         let mut elements = String::new();
         for (path, id) in &self.added {
@@ -157,36 +242,71 @@ impl<'a> Layout<'a> {
                     r#"<Relationship Id="{id}" Type="{RELATIONSHIPS_NAMESPACE}/worksheet" Target="{}"/>"#,
                     path.strip_prefix("xl/").unwrap_or(path)
                 );
-            } else if !String::from_utf8_lossy(&part.bytes)
-                .contains(&format!(r#"PartName="/{path}""#))
-            {
+            } else if !values(&moved, "PartName").contains(&format!("/{path}").as_str()) {
                 let _ = write!(
                     elements,
                     r#"<Override PartName="/{path}" ContentType="{WORKSHEET_CONTENT_TYPE}"/>"#
                 );
             }
         }
-        let lossy = String::from_utf8_lossy(&part.bytes);
-        let text = if part.name == RELATIONSHIPS_PART {
-            without_elements(&lossy, "Relationship", "Target", |target| {
-                self.gone.contains(&crate::resolve_target(target))
-            })
-        } else {
-            without_elements(&lossy, "Override", "PartName", |name| {
-                self.gone
-                    .iter()
-                    .any(|gone| name.strip_prefix('/') == Some(gone))
-            })
-        };
-        let changed = text != lossy;
-        match text.rfind(end) {
+        let changed = moved != lossy;
+        Ok(match moved.rfind(end) {
             Some(at) if !elements.is_empty() => {
-                Cow::Owned(format!("{}{elements}{}", &text[..at], &text[at..]).into_bytes())
+                Cow::Owned(format!("{}{elements}{}", &moved[..at], &moved[at..]).into_bytes())
             }
-            _ if changed => Cow::Owned(text.into_bytes()),
+            _ if changed => Cow::Owned(moved.into_bytes()),
             _ => Cow::Borrowed(&part.bytes),
-        }
+        })
     }
+}
+
+/// Whether every element `tag` of `text` has the attribute `attribute`.
+fn all_have(text: &str, tag: &str, attribute: &str) -> bool {
+    let open = format!("<{tag}");
+    text.split(&open).skip(1).all(|rest| {
+        let named = rest.starts_with([' ', '/', '>', '\n', '\t', '\r']);
+        let element = rest.split('>').next().unwrap_or_default();
+        !named || attribute_span(element, attribute).is_some()
+    })
+}
+
+/// `text` with the value of the attribute `attribute` of each element `tag` replaced by what
+/// `renamed` gives for it, when it gives one.
+fn mapped_values(
+    text: &str,
+    tag: &str,
+    attribute: &str,
+    renamed: impl Fn(&str) -> Option<String>,
+) -> String {
+    let open = format!("<{tag}");
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find(&open) {
+        let after = &rest[start + open.len()..];
+        let Some(tag_end) = after
+            .starts_with([' ', '/', '>', '\n', '\t', '\r'])
+            .then(|| after.find('>'))
+            .flatten()
+            .map(|at| start + open.len() + at + 1)
+        else {
+            out.push_str(&rest[..start + open.len()]);
+            rest = &rest[start + open.len()..];
+            continue;
+        };
+        let element = &rest[start..tag_end];
+        let value = attribute_span(element, attribute);
+        match value.and_then(|(from, to)| renamed(&element[from..to]).map(|new| (from, to, new))) {
+            Some((from, to, new)) => {
+                out.push_str(&rest[..start + from]);
+                out.push_str(&new);
+                out.push_str(&rest[start + to..tag_end]);
+            }
+            None => out.push_str(&rest[..tag_end]),
+        }
+        rest = &rest[tag_end..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// `text` without the elements `tag` whose attribute `attribute` is one that `gone` accepts; an
@@ -235,11 +355,9 @@ fn current_index(workbook: &Workbook, position: usize) -> Option<usize> {
 
 /// Where the value of the attribute `name` that follows `marker` is in `text`.
 fn value_span(text: &str, marker: &str, name: &str) -> Option<(usize, usize)> {
-    let needle = format!(" {name}=\"");
     let start = text.find(marker)?;
-    let at = start + text[start..].find(&needle)? + needle.len();
-    let end = at + text[at..].find('"')?;
-    Some((at, end))
+    let (at, end) = attribute_span(&text[start..], name)?;
+    Some((start + at, start + end))
 }
 
 /// `text` with the value of the attribute `name` that follows `marker` replaced by the index

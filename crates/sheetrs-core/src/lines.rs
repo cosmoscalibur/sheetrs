@@ -3,9 +3,7 @@
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
-/// The twips (twentieths of a point) that one unit of the width of an XLSX column stands for in
-/// `LibreOffice` 26.8 when the default font of the package is Arial 10 or Calibri 11.
-const TWIPS_PER_CHARACTER: f64 = 111.0;
+use crate::digit::DEFAULT_TWIPS as TWIPS_PER_CHARACTER;
 
 const TWIPS_PER_POINT: f64 = 20.0;
 
@@ -32,12 +30,17 @@ impl Size {
     /// is the standard width of a column.
     #[must_use]
     pub fn in_points(self) -> f64 {
+        self.in_points_with(TWIPS_PER_CHARACTER)
+    }
+
+    /// Like [`Size::in_points`], with a digit of `digit` twips: the one of the default font of the
+    /// document (see [`Workbook::digit_twips`](crate::Workbook::digit_twips)).
+    #[must_use]
+    pub fn in_points_with(self, digit: f64) -> f64 {
         match self {
             Self::Points(points) => points + 0.0,
             Self::Characters(0.0) => STANDARD_COLUMN_POINTS,
-            Self::Characters(characters) => {
-                (characters * TWIPS_PER_CHARACTER).round() / TWIPS_PER_POINT
-            }
+            Self::Characters(characters) => (characters * digit).round() / TWIPS_PER_POINT,
         }
     }
 
@@ -46,13 +49,18 @@ impl Size {
     /// is the text of the width that `LibreOffice` writes for it.
     #[must_use]
     pub fn in_characters(self) -> f64 {
+        self.in_characters_with(TWIPS_PER_CHARACTER)
+    }
+
+    /// Like [`Size::in_characters`], with a digit of `digit` twips.
+    #[must_use]
+    pub fn in_characters_with(self, digit: f64) -> f64 {
         match self {
             Self::Points(points) => {
                 let twips = (points * TWIPS_PER_POINT).round();
                 let hundredths =
                     (twips * HUNDREDTHS_OF_MILLIMETER_PER_INCH / TWIPS_PER_INCH).round();
-                let digit =
-                    TWIPS_PER_CHARACTER * HUNDREDTHS_OF_MILLIMETER_PER_INCH / TWIPS_PER_INCH;
+                let digit = digit * HUNDREDTHS_OF_MILLIMETER_PER_INCH / TWIPS_PER_INCH;
                 (hundredths / digit * 100.0).round() / 100.0
             }
             Self::Characters(characters) => characters + 0.0,
@@ -125,16 +133,31 @@ pub struct LineAttrs {
     pub size: Option<Size>,
     /// Whether the size was set, as opposed to fitted to the contents by the program.
     pub custom: bool,
+    /// The cell style (see [`Workbook::set_number_formats`](crate::Workbook::set_number_formats))
+    /// that the cells of the line without a style of their own have.
+    pub style: Option<u32>,
     /// The attributes of an XLSX package that the model does not interpret, as the package
     /// writes them; an ODS package has none.
     pub extra: String,
 }
 
 impl LineAttrs {
+    /// Appends an attribute of an XLSX package, as it writes it, to those the model does not
+    /// interpret.
+    pub fn push_extra(&mut self, attribute: &str) {
+        if !self.extra.is_empty() {
+            self.extra.push(' ');
+        }
+        self.extra.push_str(attribute);
+    }
+
     /// Whether the line has nothing that sets it apart from one that has no attributes.
     #[must_use]
     pub fn is_default(&self) -> bool {
-        self.visibility == LineVisibility::Shown && self.size.is_none() && self.extra.is_empty()
+        self.visibility == LineVisibility::Shown
+            && self.size.is_none()
+            && self.style.is_none()
+            && self.extra.is_empty()
     }
 }
 

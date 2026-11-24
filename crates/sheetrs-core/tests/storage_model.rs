@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use proptest::prelude::*;
 use sheetrs_core::{
-    AbsorbError, Cell, CellPos, ErrorKind, Formula, FormulaRef, LimitError, SharedMember,
+    AbsorbError, Block, Cell, CellPos, ErrorKind, Formula, FormulaRef, LimitError, SharedMember,
     SheetBuilder, Value, ValueRef, Visibility, Workbook,
 };
 
@@ -768,4 +768,140 @@ fn array_fill_over_cap_refused() {
     assert_eq!(refused, Err(LimitError::ArrayCells));
     builder.finish();
     assert_eq!(workbook.sheet("S1").unwrap().len(), 0);
+}
+
+#[test]
+fn block_in_shared_sheet_free_cell() {
+    let mut workbook = grouped_sheet();
+    let block = |row, col| Block {
+        cells: vec![(
+            at(row, col),
+            Cell {
+                value: Value::Number(5.0),
+                formula: None,
+                stale: false,
+            },
+        )],
+        ..Block::default()
+    };
+    workbook
+        .write_block(0, at(9, 9), at(9, 9), &block(9, 9))
+        .expect("free cell");
+    let sheet = workbook.sheet("S1").expect("sheet");
+    assert_eq!(
+        sheet.get(at(9, 9)).map(|c| c.to_cell().value),
+        Some(Value::Number(5.0))
+    );
+    assert!(sheet.has_shared_groups());
+}
+
+fn number_block(row: u32, col: u32) -> Block {
+    Block {
+        cells: vec![(
+            at(row, col),
+            Cell {
+                value: Value::Number(5.0),
+                formula: None,
+                stale: false,
+            },
+        )],
+        ..Block::default()
+    }
+}
+
+fn formula_text(workbook: &Workbook, pos: CellPos) -> Option<String> {
+    match workbook.sheet("S1")?.get(pos)?.formula? {
+        FormulaRef::Text(text) => Some(text.to_owned()),
+        FormulaRef::Shared { index } => Some(format!("shared {index}")),
+    }
+}
+
+#[test]
+fn block_over_dependent_keeps_group() {
+    let mut workbook = grouped_sheet();
+    workbook
+        .write_block(0, at(1, 0), at(1, 0), &number_block(1, 0))
+        .expect("dependent replaced");
+    let sheet = workbook.sheet("S1").expect("sheet");
+    assert_eq!(
+        sheet.get(at(1, 0)).map(|c| c.to_cell().value),
+        Some(Value::Number(5.0))
+    );
+    assert_eq!(sheet.get(at(1, 0)).and_then(|c| c.formula), None);
+    // The anchor is untouched.
+    assert_eq!(formula_text(&workbook, at(0, 0)).as_deref(), Some("1+1"));
+    assert_eq!(sheet.shared_anchor(0), Some(at(0, 0)));
+}
+
+#[test]
+fn block_over_anchor_needs_dependents_written_out() {
+    let mut workbook = grouped_sheet();
+    assert_eq!(
+        workbook.write_block(0, at(0, 0), at(0, 0), &number_block(0, 0)),
+        Err(sheetrs_core::EditError::SharedFormulas)
+    );
+    // A rectangle that holds the anchor and every dependent needs nothing.
+    workbook
+        .write_block(0, at(0, 0), at(1, 0), &number_block(0, 0))
+        .expect("whole group replaced");
+    let sheet = workbook.sheet("S1").expect("sheet");
+    assert_eq!(sheet.shared_anchor(0), None);
+}
+
+#[test]
+fn block_over_anchor_resolves_dependents() {
+    let mut workbook = grouped_sheet();
+    workbook
+        .write_block_resolving(0, at(0, 0), at(0, 0), &number_block(0, 0), |_, pos, _| {
+            Some(format!("R{}", pos.row))
+        })
+        .expect("anchor replaced");
+    let sheet = workbook.sheet("S1").expect("sheet");
+    assert_eq!(
+        sheet.get(at(0, 0)).map(|c| c.to_cell().value),
+        Some(Value::Number(5.0))
+    );
+    assert_eq!(formula_text(&workbook, at(0, 0)), None);
+    assert_eq!(formula_text(&workbook, at(1, 0)).as_deref(), Some("R1"));
+    assert_eq!(sheet.shared_anchor(0), None);
+    // A resolver that gives nothing leaves the workbook as it was.
+    let mut refused = grouped_sheet();
+    assert_eq!(
+        refused.write_block_resolving(0, at(0, 0), at(0, 0), &number_block(0, 0), |_, _, _| None),
+        Err(sheetrs_core::EditError::SharedFormulas)
+    );
+    assert_eq!(formula_text(&refused, at(0, 0)).as_deref(), Some("1+1"));
+    assert_eq!(
+        formula_text(&refused, at(1, 0)).as_deref(),
+        Some("shared 0")
+    );
+}
+
+#[test]
+fn unshare_gives_own_text() {
+    let mut workbook = grouped_sheet();
+    workbook
+        .unshare_formulas(0, |_, pos, _| Some(format!("R{}", pos.row)))
+        .expect("unshared");
+    let sheet = workbook.sheet("S1").expect("sheet");
+    assert!(!sheet.has_shared_groups());
+    let text = sheet.get(at(1, 0)).and_then(|c| match c.formula {
+        Some(FormulaRef::Text(text)) => Some(text.to_owned()),
+        _ => None,
+    });
+    assert_eq!(text.as_deref(), Some("R1"));
+}
+
+/// The cap is under the memory of the platform that runs it. This checks the constants against the
+/// peak that was measured (2258 MiB for 2^27 cells, 856 MiB for 2^25 on WebAssembly, in the docs of
+/// the storage limits); it does not measure anything.
+#[test]
+fn cell_cap_fits_platform_memory() {
+    const MEASURED_BYTES_PER_CELL: u64 = 18; // 17.5 rounded up
+    let memory: u64 = if cfg!(target_family = "wasm") {
+        2 << 30
+    } else {
+        4 << 30
+    };
+    assert!(sheetrs_core::MAX_ARRAY_CELLS * MEASURED_BYTES_PER_CELL < memory * 6 / 10);
 }

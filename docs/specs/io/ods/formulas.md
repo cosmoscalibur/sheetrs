@@ -44,14 +44,15 @@ until the formula engine exists.
   an error text with `//` (`#DIV//0!`), an array that takes `$` after a number in `oooc:` and
   `msoxl:` (`{1$`), `2.5:` followed by a quote (`2.5:"a`), `$$` followed by a quote (`$$'`), a
   `[` after `.,` (`.,[`), a name in single quotes followed by `..` or `#.` (`'a'..A1`), and
-  brackets with quotes in them (`[.A"1]`). Closes when those
-  forms have a rule.
+  brackets with quotes in them (`[.A"1]`). Stage: the scan of the text of a formula
+  (`loaded.rs`); the forms stay open until each has a rule measured with the oracle.
 - The attributes of `table:calculation-settings` that the format defines (null year, precision as
   shown, regular expressions and wildcards, and others) say nothing about calculating on load,
   and no other flag of the document that does so is known; whether one exists is not measured,
-  and a workbook that asks for it in XLSX (`fullCalcOnLoad`) is loaded as any other. Closes in
-  M4.
+  and a workbook that asks for it in XLSX (`fullCalcOnLoad`) is loaded as any other. Stage: loading of formulas; depends on the formula
+  engine (M2) to calculate what the cached results do not say.
 - A formula that reads a volatile one (`NOW()`, `OFFSET`) is recalculated even with a cached
   string, as in XLSX; a formula that reads a formula without cache is not recalculated in XLSX
   in a document of a few formulas, but is in the private books, so the reader and the
-  recalculation keep the formulas that read a stale one as due. Closes in M4.
+  recalculation keep the formulas that read a stale one as due. Stage: loading of formulas; depends on the
+  formula engine (M2).

@@ -32,7 +32,7 @@ fn archive() -> Result<Cursor<Vec<u8>>, Box<dyn StdError>> {
         ),
         (
             "xl/_rels/workbook.xml.rels",
-            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#.to_owned(),
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/></Relationships>"#.to_owned(),
         ),
         ("xl/styles.xml", "<styleSheet/>".to_owned()),
         ("xl/drawings/drawing1.xml", "<drawing>\u{1F600}</drawing>".to_owned()),
@@ -114,7 +114,7 @@ fn formatted_text_keeps_formatting() -> Result<(), Box<dyn StdError>> {
         ),
         (
             "xl/_rels/workbook.xml.rels",
-            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#.to_owned(),
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/></Relationships>"#.to_owned(),
         ),
         (
             "xl/sharedStrings.xml",
@@ -237,31 +237,27 @@ fn ods_grammar_names_translate() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn prefixed_package_written_model() -> Result<(), Box<dyn StdError>> {
+fn prefixed_package_is_carried_and_written() -> Result<(), Box<dyn StdError>> {
     let workbook_part = format!(
-        r#"<x:workbook xmlns:x="{MAIN}" xmlns:r="{RELS}"><x:sheets><x:sheet name="S1" sheetId="1" r:id="rId1"/></x:sheets></x:workbook>"#
+        r#"<x:workbook xmlns:x="{MAIN}" xmlns:r="{RELS}"><x:sheets><x:sheet name="S1" sheetId="1" r:id="rId1"/></x:sheets><x:definedNames><x:definedName name="N">S1!$A$1</x:definedName></x:definedNames></x:workbook>"#
     );
     let sheet = format!(
-        r#"<x:worksheet xmlns:x="{MAIN}"><x:sheetData><x:row r="1"><x:c r="A1"><x:v>3</x:v></x:c></x:row></x:sheetData></x:worksheet>"#
+        r#"<x:worksheet xmlns:x="{MAIN}"><x:sheetData><x:row r="1"><x:c r="A1"><x:v>3</x:v></x:c><x:c r="B1" t="inlineStr"><x:is><x:t>a</x:t></x:is></x:c></x:row></x:sheetData><x:extLst><x:ext uri="u"/></x:extLst></x:worksheet>"#
     );
     let workbook = sheetrs_xlsx::read(small_package(&workbook_part, &sheet, &[])?)?;
-    let parts = written(&workbook)?;
-    let again = {
-        let mut bytes = Cursor::new(Vec::new());
-        sheetrs_xlsx::write(&workbook, &mut bytes)?;
-        sheetrs_xlsx::read(Cursor::new(bytes.into_inner()))?
+    assert_eq!(workbook.uncarried(), None);
+    let mut bytes = Cursor::new(Vec::new());
+    sheetrs_xlsx::write(&workbook, &mut bytes)?;
+    let again = sheetrs_xlsx::read(Cursor::new(bytes.into_inner()))?;
+    let cell = |book: &sheetrs_core::Workbook, col| {
+        book.sheet("S1")
+            .and_then(|sheet| sheet.get(CellPos { row: 0, col }))
+            .map(|cell| cell.to_cell().value)
     };
-    let value = again
-        .sheet("S1")
-        .and_then(|sheet| sheet.get(CellPos { row: 0, col: 0 }))
-        .map(|cell| cell.to_cell().value);
-    assert_eq!(value, Some(Value::Number(3.0)));
-    assert!(
-        !parts
-            .get("xl/workbook.xml")
-            .ok_or("workbook")?
-            .contains("x:")
-    );
+    assert_eq!(cell(&workbook, 0), Some(Value::Number(3.0)));
+    assert_eq!(cell(&again, 0), Some(Value::Number(3.0)));
+    assert_eq!(cell(&again, 1), Some(Value::Text("a".into())));
+    assert_eq!(again.names().len(), 1);
     Ok(())
 }
 

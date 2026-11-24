@@ -2,7 +2,9 @@ use std::error::Error as StdError;
 use std::fs::File;
 
 use sheetrs_core::{Cell, CellPos, CellRef, ErrorKind, Formula, Value, Workbook};
-use sheetrs_csv::{FormulaFields, Options, QuotedFields, Spaces, WriteOptions};
+use sheetrs_csv::{
+    Charset, FormulaFields, Options, QuotedFields, Spaces, SpecialNumbers, WriteOptions,
+};
 use sheetrs_testkit::case::{
     self, Case, CellInput, CellValue, Format, Op, Read, SheetSpec, TextFilter,
 };
@@ -279,6 +281,11 @@ fn filter(options: &Options) -> TextFilter {
         QuotedFields::Detected => case::QuotedFields::Detected,
         QuotedFields::Text => case::QuotedFields::Text,
     };
+    filter.charset = options.charset.code();
+    filter.special_numbers = match options.special_numbers {
+        SpecialNumbers::Text => case::SpecialNumbers::Text,
+        SpecialNumbers::Detected => case::SpecialNumbers::Detected,
+    };
     filter.formula_fields = match options.formula_fields {
         FormulaFields::Text => case::FormulaFields::Text,
         FormulaFields::Evaluated => case::FormulaFields::Evaluated,
@@ -306,7 +313,7 @@ fn assert_reads_as_the_oracle(
             range: (*range).to_owned(),
         })
         .collect();
-    let options = *options;
+    let options = options.clone();
     crafted::assert_reads_as_the_oracle(
         DIR,
         group,
@@ -437,6 +444,30 @@ fn separators_delimiters() -> Result<(), Box<dyn StdError>> {
                 (name, written.replace('\u{2}', ",").into_bytes(), range)
             })
             .collect();
+        assert_reads_as_the_oracle(group, &options, &files)?;
+    }
+    Ok(())
+}
+
+/// Separators and delimiters that the text of the files itself uses: the same character for
+/// both, a letter and a space.
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn odd_separators_delimiters() -> Result<(), Box<dyn StdError>> {
+    for (group, separator, delimiter, text) in [
+        ("same_quote", '"', Some('"'), "a\"b\"\"c,d\n\"x\",y\n"),
+        ("same_comma", ',', Some(','), "a,b,,c\n,x,y,\n"),
+        ("letter_separator", 'a', Some('"'), "1a2a3\nbab\"cad\"\n"),
+        ("letter_delimiter", ',', Some('b'), "1,b2,3b,4\nab,c\n"),
+        ("space_delimiter", ',', Some(' '), "1, 2 ,3\n a ,b\n"),
+        ("space_both", ' ', Some(' '), "1 2  3\n a b\n"),
+    ] {
+        let options = Options {
+            separator,
+            delimiter,
+            ..Options::comma_separated()
+        };
+        let files = vec![(group.to_owned(), text.as_bytes().to_vec(), "A1:E3")];
         assert_reads_as_the_oracle(group, &options, &files)?;
     }
     Ok(())
@@ -741,5 +772,623 @@ fn exported_text() -> Result<(), Box<dyn StdError>> {
         }
     }
     assert!(differences.is_empty(), "\n{}", differences.join("\n"));
+    Ok(())
+}
+
+/// Fields that the detection of special numbers reads as numbers or as text, for the language
+/// English (United States).
+const SPECIAL: &[&str] = &[
+    "2020-01-02",
+    "1/2/2020",
+    "1/2/20",
+    "2020/01/02",
+    "Jan 2 2020",
+    "2 Jan 2020",
+    "1-Jan-2020",
+    "01.02.2020",
+    "12:30",
+    "12:30:45",
+    "1:30 PM",
+    "12:30:45.5",
+    "25:00",
+    "100%",
+    "12.5%",
+    "$1",
+    "$1.00",
+    "1,000",
+    "1,000.5",
+    "1.000,5",
+    "1 000",
+    "€1",
+    "1 €",
+    "-$1",
+    "($1)",
+    "(1)",
+    "TRUE",
+    "FALSE",
+    "true",
+    "True",
+    "#N/A",
+    "#DIV/0!",
+    "1e5",
+    "1E5",
+    "0x10",
+    "inf",
+    "nan",
+    "007",
+    "1,5",
+    "1.5.5",
+    "12/31/2020",
+    "13/1/2020",
+    "31/12/2020",
+    "2020-1-2",
+    "20200102",
+    "1/2",
+    "5/3",
+    "Jan",
+    "1900-02-29",
+    "1899-12-30",
+    "0000-01-01",
+    "-0004-01-01",
+    "-5/6/2020",
+    "1.5e3",
+    "1 000,5",
+    "+1",
+    "-1",
+    "+$1",
+    "$-1",
+    "1,0",
+    ",5",
+    "5,",
+    "1,00,0",
+    "12,345,678",
+    "12,34",
+    "1,2,3",
+    " 1",
+    "1 ",
+    " 12:30",
+    "10:5",
+    "24:00",
+    "0:00:00",
+    "12:60",
+    "2020-01-02T10:30:00",
+    "2020-01-02 10:30:00",
+    "1/1/1900",
+    "12/30/1899",
+    "2/29/1900",
+    "3/1/1900",
+    "12/31/9999",
+    "1/1/10000",
+    "1/1/00",
+    "1/1/29",
+    "1/1/30",
+    "1/1/99",
+    "AM",
+    "12 AM",
+    "12:00 AM",
+    "12:00 PM",
+    "13:00 PM",
+    "00:00 AM",
+    "Jan 5",
+    "5 Jan",
+    "January 5, 2020",
+    "Monday",
+    "Jan-20",
+    "1-2",
+    "1-2-3",
+    "2-1-2020",
+    "50%",
+    "-50%",
+    "%50",
+    "5 %",
+    "5%%",
+    "1e2%",
+    "$1e2",
+    "1,5%",
+    ".5%",
+    "1.%",
+    "(5)%",
+    "€ 1",
+    "EUR 1",
+    "1EUR",
+    "USD 1",
+    "£1",
+    "¥1",
+    "100 $",
+    "$ 100",
+    "1.234,56 €",
+    "€1,234.56",
+    "1/1/01",
+    "1/1/02",
+    "1/1/03",
+    "1/1/04",
+    "1/1/05",
+    "1/1/06",
+    "1/1/07",
+    "1/1/08",
+    "1/1/09",
+    "1/1/10",
+    "1/1/11",
+    "1/1/12",
+    "1/1/13",
+    "1/1/14",
+    "1/1/15",
+    "1/1/16",
+    "1/1/17",
+    "1/1/18",
+    "1/1/19",
+    "1/1/20",
+    "1/1/21",
+    "1/1/22",
+    "1/1/23",
+    "1/1/24",
+    "1/1/25",
+    "1/1/26",
+    "1/1/27",
+    "1/1/28",
+    "1/1/31",
+    "1/1/32",
+    "1/1/33",
+    "1/1/34",
+    "1/1/35",
+    "1/1/36",
+    "1/1/37",
+    "1/1/38",
+    "1/1/39",
+    "1/1/40",
+    "1/1/41",
+    "1/1/42",
+    "1/1/43",
+    "1/1/44",
+    "1/1/45",
+    "1/1/46",
+    "1/1/47",
+    "1/1/48",
+    "1/1/49",
+    "1/1/50",
+    "1/1/51",
+    "1/1/52",
+    "1/1/53",
+    "1/1/54",
+    "1/1/55",
+    "1/1/56",
+    "1/1/57",
+    "1/1/58",
+    "1/1/59",
+    "1/1/60",
+    "1/1/61",
+    "1/1/62",
+    "1/1/63",
+    "1/1/64",
+    "1/1/65",
+    "1/1/66",
+    "1/1/67",
+    "1/1/68",
+    "1/1/69",
+    "1/1/70",
+    "1/1/71",
+    "1/1/72",
+    "1/1/73",
+    "1/1/74",
+    "1/1/75",
+    "1/1/76",
+    "1/1/77",
+    "1/1/78",
+    "1/1/79",
+    "1/1/80",
+    "1/1/81",
+    "1/1/82",
+    "1/1/83",
+    "1/1/84",
+    "1/1/85",
+    "1/1/86",
+    "1/1/87",
+    "1/1/88",
+    "1/1/89",
+    "1/1/90",
+    "1/1/91",
+    "1/1/92",
+    "1/1/93",
+    "1/1/94",
+    "1/1/95",
+    "1/1/96",
+    "1/1/97",
+    "1/1/98",
+    "1/1/1",
+    "1/1/001",
+    "1/1/0001",
+    "1/1/100",
+    "1/1/999",
+    "1/1/1000",
+    "1/1/20200",
+    "1/1/1899",
+    "1/1/0000",
+    "01/01/2020",
+    "1/32/2020",
+    "2/30/2020",
+    "0/1/2020",
+    "1/0/2020",
+    "1//2020",
+    "1/2/3/4",
+    "1/2/2020 10:30",
+    "1/2/2020 10:30:45",
+    "1/2/2020 1:30 PM",
+    "2020-01-02 10:30",
+    "10:30 1/2/2020",
+    "1,000%",
+    "1,000.5%",
+    "$1,000",
+    "$1,000.50",
+    "1,000$",
+    "$1,00",
+    "$1.5.5",
+    "$$1",
+    "$1$",
+    "$",
+    "$.5",
+    "$5.",
+    "(1,000)",
+    "( 1 )",
+    "(1",
+    "1)",
+    "-(1)",
+    "(-1)",
+    "(+1)",
+    "+(1)",
+    "1,000,000",
+    "1,000,00",
+    "1000,000",
+    "0,001",
+    "0,000",
+    "01,000",
+    "1,000e3",
+    "1e3,000",
+    "12:30:45 PM",
+    "12:30 pm",
+    "12:30 Pm",
+    "12:30PM",
+    "12:30 P",
+    "0:30 PM",
+    "0 PM",
+    "13 PM",
+    "1 PM",
+    "1pm",
+    "12:30:45.123456",
+    "12:30:45.",
+    "12:30:45,5",
+    "12.30",
+    "12:3",
+    "1:2:3",
+    "1:2:3:4",
+    "-12:30",
+    "+12:30",
+    "12:-30",
+    "99:59:59",
+    "1000:00",
+    "100:00:00.5",
+    "TRUE ",
+    "  FALSE",
+    "TRUEE",
+    "T",
+    "yes",
+    "1.0",
+    "0.0e0",
+    "-0",
+    "+0",
+    "1_0",
+    "١٢",
+    "1E+5",
+    "1e-5",
+    "1.e5",
+    ".e5",
+    "1e5.5",
+    "1d5",
+    "1D5",
+    "Infinity",
+    "-inf",
+    "+inf",
+    "-nan",
+    "NaN",
+    "#VALUE!",
+    "#NAME?",
+    "Err:502",
+    "1/2/3",
+    "Jan 2020",
+    "Jan 2, 2020",
+    "Jan 2 20",
+    "2 Jan",
+    "Jan 32",
+    "Jan 1 1899",
+    "Mon Jan 2 2020",
+    "1-Jan",
+    "1-Jan-20",
+    "1-Jan-1900",
+    "01-Jan-2020",
+    "1 Jan 2020",
+    "Jan.2.2020",
+    "1/Jan/2020",
+    "2020-Jan-1",
+    "2020-01",
+    "2020-1",
+    "2020",
+    "1.2.2020",
+    "1.2.20",
+    "1.2",
+    "2020.01.02",
+    "2020-01-02Z",
+    "2020-01-02+01:00",
+    "2020-13-01",
+    "2020-02-30",
+    "2020-00-10",
+    "20-01-02",
+    "200-01-02",
+    "10000-01-01",
+    "-2020-01-01",
+    "2020-01-02T",
+    "2020-01-02T10:30",
+    "2020-01-02T10:30:00.5",
+    "2020-01-02T10:30:00Z",
+    "2020-01-02 10:30:00 PM",
+    "T10:30",
+    "12/12/12",
+    "1900/1/1",
+    "1899-12-29",
+    "1899-12-31",
+    "0001-01-01",
+    "9999-12-31",
+    "99999-01-01",
+];
+
+/// The year of the moment of the import, which a date without a year takes.
+fn current_year() -> Result<i64, Box<dyn StdError>> {
+    let days = i64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_secs()
+            / 86_400,
+    )?;
+    let shifted = days + 719_468;
+    let era = shifted.div_euclid(146_097);
+    let day_of_era = shifted.rem_euclid(146_097);
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    Ok(year_of_era + era * 400 + i64::from((5 * day_of_year + 2) / 153 >= 10))
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn special_numbers() -> Result<(), Box<dyn StdError>> {
+    let year = current_year()?;
+    let options = Options {
+        separator: ';',
+        special_numbers: SpecialNumbers::Detected,
+        current_year: Some(year),
+        ..Options::comma_separated()
+    };
+    assert_reads_as_the_oracle("special", &options, &field_files(SPECIAL))
+}
+
+/// The same text in each character set that the filter reads, as the bytes of the set.
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn character_sets() -> Result<(), Box<dyn StdError>> {
+    let text = "é€ñ;ab\n1;ü;\u{9f}\n";
+    let latin1: Vec<u8> = text
+        .chars()
+        .filter_map(|character| u8::try_from(u32::from(character)).ok())
+        .collect();
+    let cp1252: Vec<u8> = vec![
+        0xe9, 0x80, 0xf1, b';', b'a', b'b', b'\n', b'1', b';', 0xfc, b';', 0x81, 0x8d, 0x8f, 0x90,
+        0x9d, 0x9f, 0xff, b'\n',
+    ];
+    let utf16 = |bom: &[u8], big: bool| {
+        let mut bytes = bom.to_vec();
+        for unit in text.encode_utf16() {
+            bytes.extend(if big {
+                unit.to_be_bytes()
+            } else {
+                unit.to_le_bytes()
+            });
+        }
+        bytes
+    };
+    let utf8: Vec<u8> = text.as_bytes().to_vec();
+    let mut utf8_bom = vec![0xef, 0xbb, 0xbf];
+    utf8_bom.extend(&utf8);
+    let cases: Vec<(Charset, &str, Vec<u8>)> = vec![
+        (Charset::Utf8, "utf8", utf8.clone()),
+        (Charset::Utf8, "utf8_bom", utf8_bom.clone()),
+        (Charset::Utf8, "utf8_on_latin1", latin1.clone()),
+        (Charset::Latin1, "latin1", latin1),
+        (Charset::Latin1, "latin1_on_utf8", utf8.clone()),
+        (Charset::Windows1252, "cp1252", cp1252),
+        (Charset::Windows1252, "cp1252_on_utf8", utf8.clone()),
+        (Charset::Utf16, "utf16_le_bom", utf16(&[0xff, 0xfe], false)),
+        (Charset::Utf16, "utf16_be_bom", utf16(&[0xfe, 0xff], true)),
+        (Charset::Utf16, "utf16_le", utf16(&[], false)),
+        (Charset::Utf16, "utf16_on_utf8_bom", utf8_bom),
+    ];
+    for (charset, name, bytes) in cases {
+        let options = Options {
+            separator: ';',
+            charset,
+            ..Options::comma_separated()
+        };
+        let files = vec![(format!("charset[{name}]"), bytes, "A1:C2")];
+        assert_reads_as_the_oracle(&format!("charset_{name}"), &options, &files)?;
+    }
+    Ok(())
+}
+
+/// Every year from -1000 to -1, with its first day and the 29th of February, which the filter
+/// reads as the dates of the Julian calendar, without a year 0.
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn dates_before_year_one() -> Result<(), Box<dyn StdError>> {
+    let fields: Vec<String> = (1..=1000)
+        .flat_map(|year| [format!("-{year:04}-01-01"), format!("-{year:04}-02-29")])
+        .collect();
+    let borrowed: Vec<&str> = fields.iter().map(String::as_str).collect();
+    assert_reads_as_the_oracle(
+        "early_dates",
+        &Options::comma_separated(),
+        &field_files(&borrowed),
+    )
+}
+
+/// The languages of the filter that have a table, with the number that the filter takes for them.
+const LANGUAGES: &[(&str, u32)] = &[
+    ("en-US", 1033),
+    ("en-GB", 2057),
+    ("de-DE", 1031),
+    ("fr-FR", 1036),
+    ("es-ES", 1034),
+    ("es-CO", 9226),
+    ("es-MX", 2058),
+    ("pt-BR", 1046),
+    ("ja-JP", 1041),
+];
+
+/// Fields whose reading depends on the language: separators, order of dates, currency.
+const LOCALIZED: &[&str] = &[
+    "1,5",
+    "1.5",
+    "1.000,5",
+    "1,000.5",
+    "1 000,5",
+    "1 000.5",
+    "1.000",
+    "1,000",
+    "1\u{a0}000,5",
+    "1\u{202f}000,5",
+    "12.345.678",
+    "12,345,678",
+    "1.5e3",
+    "1,5e3",
+    "50%",
+    "50 %",
+    "1.5%",
+    "1,5%",
+    "€1",
+    "1 €",
+    "$1",
+    "£1",
+    "R$ 1",
+    "R$1",
+    "￥1",
+    "1.234,56 €",
+    "(1,5)",
+    "(1.5)",
+    "-1,5",
+    "-1.5",
+    "TRUE",
+    "WAHR",
+    "VRAI",
+    "VERDADEIRO",
+    "31/12/2020",
+    "12/31/2020",
+    "1/2/2020",
+    "31.12.2020",
+    "31-12-2020",
+    "12-31-2020",
+    "2020/12/31",
+    "2020.12.31",
+    "2020-12-31",
+    "2020年12月31日",
+    "31.12.",
+    "31/12",
+    "12:30",
+    "12:30:45,5",
+    "12:30:45.5",
+    "12:30 PM",
+    "12:30 p. m.",
+    "1.1.2020",
+    "1.1.20",
+    "1/1/20",
+    "5. März 2020",
+    "5 mars 2020",
+    "5 de marzo de 2020",
+    "March 5, 2020",
+    "Mar 5 2020",
+    "5-Mar-2020",
+    "5 Mar 2020",
+    "5 March 2020",
+    "5 marzo 2020",
+    "marzo 5 2020",
+    "5-marzo-2020",
+    "Mar 2020",
+    "mars 2020",
+    "März 2020",
+    "5-März-2020",
+    "WAHR",
+    "FALSCH",
+    "FAUX",
+    "VERDADERO",
+    "FALSO",
+    "Wahr",
+    "5.März.2020",
+];
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn special_numbers_by_language() -> Result<(), Box<dyn StdError>> {
+    let mut failures = Vec::new();
+    for (tag, code) in LANGUAGES {
+        for detected in [SpecialNumbers::Text, SpecialNumbers::Detected] {
+            let options = Options {
+                separator: '|',
+                special_numbers: detected,
+                locale: sheetrs_core::Locale::from_tag(tag)?,
+                current_year: Some(current_year()?),
+                ..Options::comma_separated()
+            };
+            let mut filter = filter(&options);
+            filter.language = *code;
+            let packages: Vec<Package> = LOCALIZED
+                .iter()
+                .enumerate()
+                .map(|(index, field)| Package {
+                    name: format!("{tag} {detected:?} field[{field}]"),
+                    bytes: format!("{field}\n").into_bytes(),
+                    sheet: format!("lang_{tag}_{detected:?}_{index}"),
+                    range: "A1:A1".to_owned(),
+                })
+                .collect();
+            let group = format!("lang_{tag}_{detected:?}");
+            let reader_options = options.clone();
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                crafted::assert_reads_as_the_oracle(
+                    DIR,
+                    &group,
+                    "csv",
+                    Some(&filter),
+                    &packages,
+                    move |path| {
+                        let stem = path
+                            .rsplit('/')
+                            .next()
+                            .and_then(|name| name.strip_suffix(".csv"))
+                            .unwrap_or("S");
+                        Ok(sheetrs_csv::read(File::open(path)?, stem, &reader_options)?)
+                    },
+                    |_, _| Leniency::Strict,
+                )
+            }));
+            match outcome {
+                Err(payload) => {
+                    let text = payload
+                        .downcast_ref::<String>()
+                        .cloned()
+                        .or_else(|| payload.downcast_ref::<&str>().map(ToString::to_string))
+                        .unwrap_or_default();
+                    failures.push(text);
+                }
+                Ok(Err(error)) => failures.push(error.to_string()),
+                Ok(Ok(())) => {}
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
     Ok(())
 }

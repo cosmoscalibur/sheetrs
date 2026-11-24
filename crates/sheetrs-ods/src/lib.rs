@@ -8,9 +8,13 @@
 mod calculation;
 mod content;
 mod error;
+mod filter;
 mod macros;
+mod numstyle;
+mod numwrite;
 mod styles;
 mod tokens;
+mod validation;
 mod value;
 mod write;
 
@@ -39,6 +43,18 @@ pub fn read<R: Read + Seek>(source: R) -> Result<Workbook, Error> {
     let mut archive = ZipArchive::new(source)?;
     let mut workbook = Workbook::new();
     workbook.set_formula_grammar(sheetrs_core::FormulaGrammar::OpenFormula);
+    let mut number_styles = numstyle::NumberStyles::default();
+    let locale = archive
+        .by_name("styles.xml")
+        .ok()
+        .and_then(|part| styles::document_locale(BufReader::new(part)));
+    number_styles.set_locale(locale.as_ref());
+    if let Ok(part) = archive.by_name("styles.xml") {
+        number_styles.read(BufReader::with_capacity(BUFFER_BYTES, part));
+    }
+    if let Ok(part) = archive.by_name(CONTENT_PART) {
+        number_styles.read(BufReader::with_capacity(BUFFER_BYTES, part));
+    }
     {
         let part = match archive.by_name(CONTENT_PART) {
             Ok(part) => part,
@@ -47,7 +63,11 @@ pub fn read<R: Read + Seek>(source: R) -> Result<Workbook, Error> {
             }
             Err(error) => return Err(error.into()),
         };
-        content::parse(BufReader::with_capacity(BUFFER_BYTES, part), &mut workbook)?;
+        content::parse(
+            BufReader::with_capacity(BUFFER_BYTES, part),
+            &mut workbook,
+            &number_styles,
+        )?;
     }
     macros::list(&mut archive, &mut workbook)?;
     if let Ok(part) = archive.by_name("styles.xml")
@@ -56,6 +76,13 @@ pub fn read<R: Read + Seek>(source: R) -> Result<Workbook, Error> {
         let mut settings = workbook.settings().clone();
         settings.locale = Some(locale);
         workbook.set_settings(settings);
+    }
+    if let Ok(part) = archive.by_name("styles.xml") {
+        match styles::default_font(BufReader::new(part)) {
+            Ok(Some((font, size))) => workbook.set_default_font(&font, size),
+            Ok(None) => {}
+            Err(reason) => workbook.set_default_font_issue(&format!("styles.xml: {reason}")),
+        }
     }
     // Entries too large to keep are not carried: the writer then builds the package.
     if let Some((parts, entry)) = unread_parts(&mut archive)? {

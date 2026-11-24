@@ -17,6 +17,7 @@ thiserror.workspace = true
 zip.workspace = true
 
 [dev-dependencies]
+serde_json.workspace = true
 dhat.workspace = true
 sheetrs-testkit.workspace = true
 sheetrs-ods = { path = "../sheetrs-ods" }
