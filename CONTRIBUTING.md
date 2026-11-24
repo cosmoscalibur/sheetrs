@@ -62,7 +62,7 @@ target, so one failing test hides the ones after it in its file.
   [WebAssembly](docs/specs/compile/wasm.md)).
 - The browser target, `wasm32-unknown-unknown`, is only compiled (`cargo check`), since running it needs a JavaScript host.
 
-### Windows and macOS
+### Windows
 
 The cross-compilation above only compiles. `scripts/ci-vm.sh` runs the steps of the GitHub job (format, clippy, tests) on the
 real operating system, in a virtual machine of [Dockur](https://github.com/dockur) that runs under KVM in Docker. It needs
@@ -70,7 +70,6 @@ Docker and an accessible `/dev/kvm`. It is slow, so `scripts/ci-local.sh` does n
 
 ```bash
 scripts/ci-vm.sh windows   # copies the tree, runs the CI, exits with its exit code
-scripts/ci-vm.sh macos     # starts the macOS machine; once it answers on SSH, copies the tree and runs the CI
 scripts/ci-vm.sh status    # state and disk usage of the machines
 scripts/ci-vm.sh stop      # shuts the machines down; the disks stay
 scripts/ci-vm.sh clean     # deletes the machines and their disks
@@ -85,23 +84,8 @@ scripts/ci-vm.sh clean     # deletes the machines and their disks
 - Everything lives in `~/.cache/sheetrs-vm` (`SHEETRS_VM_HOME`). Ports are published on `127.0.0.1` only: `8006` shows the
   screen of the machine in a browser and `2222` is its SSH. Authentication is by a key that the script generates in that
   directory.
-- `macos` starts `dockurr/macos` (macOS 15 Sequoia) with 3 GB of RAM for the guest and 2 cores inside the 4 GB, 2 CPU limit of the
-  container; the image refuses less than 4 GB, so the script sets `RAM_MINIMUM=3G`. The screen is at `http://127.0.0.1:8007`
-  (Windows uses `8006`) and SSH is `127.0.0.1:2223`, account `sheetrs`. The machine is Intel (x86_64), while `macos-latest` of
-  GitHub is Apple Silicon. Apple limits macOS to Apple hardware.
-- The first start downloads the recovery system and boots it (about 12 minutes), and "Reinstall macOS Sequoia" downloads about
-  16 GB from Apple and installs it (about 50 minutes, 16 GB of disk afterwards). On the screen: the disk (volume `Untitled`,
-  APFS) is already formatted in the stored disk, accept the license agreement, choose that disk, wait for the installation, and
-  in Setup Assistant choose a country, "Set up as new"/"Not now" in the transfer, accessibility and sign-in screens, and
-  create the account `sheetrs` without Apple Account. The Setup Assistant needs the machine to be responsive: each click takes
-  several seconds to show.
-- The account password is typed by the maintainer, once, and is not kept in the repository. Then, in Terminal inside the
-  machine, type the line that `scripts/ci-vm.sh macos` leaves in `~/.cache/sheetrs-vm/macos/bootstrap-line.txt` (it authorizes
-  the SSH key of the machine, turns Remote Login on and lets the account use `sudo` without a password so that the Command
-  Line Tools can be installed). From then on `scripts/ci-vm.sh macos` provisions (`scripts/ci-vm/macos-provision.sh`: Command
-  Line Tools from the Apple update catalog, Rust 1.99 with clippy and rustfmt, checksum of `rustup-init` verified) and runs the
-  three steps of the job (`scripts/ci-vm/macos-ci.sh`) in `~/sheetrs`.
-- The oracle tests do not run there, since LibreOffice is only in the Linux image.
+- macOS has no machine: Apple does not support macOS on emulated x86_64 hardware. Its local criterion is `cargo check` for
+  `aarch64-apple-darwin` (in `scripts/ci-local.sh`); its tests run in the GitHub CI.
 
 ## Compiled workbooks
 

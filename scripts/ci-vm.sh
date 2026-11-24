@@ -2,7 +2,6 @@
 # Runs the CI of GitHub on the other operating systems, in virtual machines of Dockur (KVM, in Docker).
 #
 #   scripts/ci-vm.sh windows   start the machine (the first time it installs Windows), copy the tree, run the CI
-#   scripts/ci-vm.sh macos     start the macOS machine; once it answers on SSH, copy the tree and run the CI (else say what is left to do by hand)
 #   scripts/ci-vm.sh stop      shut the machines down (their disks stay)
 #   scripts/ci-vm.sh status    state and size of each machine
 #   scripts/ci-vm.sh clean     delete the machines and their disks
@@ -125,60 +124,6 @@ run_windows() {
   return "$status"
 }
 
-# The line that the maintainer types once in Terminal inside the macOS machine, after creating the account: it authorizes the key
-# of the machine over SSH, turns Remote Login on and lets the account use sudo without a password (the provisioning installs the
-# Command Line Tools with it). It is the only step that needs the account password, which only the maintainer types.
-macos_bootstrap_line() {
-  printf "mkdir -p ~/.ssh && chmod 700 ~/.ssh && (grep -qxF '%s' ~/.ssh/authorized_keys 2>/dev/null || echo '%s' >> ~/.ssh/authorized_keys) && chmod 600 ~/.ssh/authorized_keys" "$(cat "$key.pub")" "$(cat "$key.pub")"
-  printf ' && echo "$USER ALL=(ALL) NOPASSWD: ALL" | sudo tee /etc/sudoers.d/sheetrs >/dev/null && sudo chmod 440 /etc/sudoers.d/sheetrs'
-  printf ' && sudo launchctl enable system/com.openssh.sshd && sudo launchctl bootstrap system /System/Library/LaunchDaemons/ssh.plist\n'
-}
-
-# macOS asks the Apple license agreement and the local account on the screen of the machine, so the installation is by hand; when
-# the machine already answers on SSH (account `sheetrs`, port 2223) this runs the CI there like in Windows.
-run_macos() {
-  local container=sheetrs-vm-macos state="$home/macos" ssh_port=2223 ssh_user=sheetrs
-  mkdir -p "$state/storage"
-  ensure_key
-  launch_macos() {
-  guard_machine macos
-  # A machine made before the limits existed keeps its memory and CPUs when it is only started: it is
-  # replaced (the disk stays in $state) so that the cap of the container holds.
-  if [ -n "$(docker ps -aq --filter "name=^${container}$")" ] \
-    && [ "$(docker inspect --format '{{.HostConfig.Memory}}' "$container")" != "$(numfmt --from=iec "${CONTAINER_MEMORY%g}G")" ]; then
-    docker rm -f "$container" >/dev/null
-  fi
-  if [ -z "$(docker ps -aq --filter "name=^${container}$")" ]; then
-    docker run -d --name "$container" \
-      --device /dev/kvm --device /dev/net/tun --cap-add NET_ADMIN --stop-timeout 120 \
-      --memory "$CONTAINER_MEMORY" --memory-swap "$CONTAINER_MEMORY" --cpus "$CONTAINER_CPUS" \
-      --publish 127.0.0.1:8007:8006 --publish 127.0.0.1:2223:22 \
-      --volume "$state/storage":/storage \
-      --env "VERSION=${SHEETRS_VM_MACOS_VERSION:-15}" --env "RAM_SIZE=$ram" --env RAM_MINIMUM=3G --env "CPU_CORES=$cores" --env DISK_SIZE=48G \
-      dockurr/macos >/dev/null
-  elif [ -z "$(docker ps -q --filter "name=^${container}$")" ]; then
-    docker start "$container" >/dev/null
-  fi
-  }
-  with_start_lock launch_macos
-  if ! ssh_to "$ssh_port" "$ssh_user" exit 0 2>/dev/null; then
-    macos_bootstrap_line > "$state/bootstrap-line.txt"
-    echo "ci-vm: macOS runs at http://127.0.0.1:8007 but does not answer on SSH as $ssh_user@127.0.0.1:$ssh_port." >&2
-    echo "ci-vm: finish the installation on that screen (license, account $ssh_user without Apple ID or iCloud, Setup Assistant)," >&2
-    echo "ci-vm: then type in Terminal of the machine the line in $state/bootstrap-line.txt and run this again." >&2
-    return 3
-  fi
-  ssh_to "$ssh_port" "$ssh_user" 'mkdir -p ~/sheetrs'
-  scp -i "$key" -P "$ssh_port" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
-    scripts/ci-vm/macos-provision.sh scripts/ci-vm/macos-ci.sh "$ssh_user@127.0.0.1:sheetrs/"
-  ssh_to "$ssh_port" "$ssh_user" "bash ~/sheetrs/macos-provision.sh $rust_version"
-  ssh_to "$ssh_port" "$ssh_user" 'rm -rf ~/sheetrs/src && mkdir -p ~/sheetrs/src && tar -xf - -C ~/sheetrs/src' < <(tree_tar)
-  local status=0
-  ssh_to "$ssh_port" "$ssh_user" 'bash ~/sheetrs/macos-ci.sh' || status=$?
-  echo "ci-vm: macos exit code $status"
-  return "$status"
-}
-
 stop_all() {
   local c
   for c in $(docker ps -q --filter 'name=^sheetrs-vm-'); do docker stop "$c" >/dev/null && echo "stopped $c"; done
@@ -199,9 +144,8 @@ clean_all() {
 
 case "${1:-}" in
   windows) one_heavy_job; run_windows ;;
-  macos)   one_heavy_job; run_macos ;;
   stop)    stop_all ;;
   status)  show_status ;;
   clean)   clean_all ;;
-  *)       die "usage: $0 windows|macos|stop|status|clean" ;;
+  *)       die "usage: $0 windows|stop|status|clean" ;;
 esac

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the CI checks, and the oracle tests that need LibreOffice, in the Linux container of the
-# project (scripts/run.sh), which the agents share. Windows and macOS: scripts/ci-vm.sh.
+# project (scripts/run.sh), which the agents share. Windows: scripts/ci-vm.sh.
 # WASM: the tests of the engine crates run compiled for wasm32-wasip1 under wasmtime, and the crates also compile for
 # wasm32-unknown-unknown (the browser), which has no runner yet.
 set -euo pipefail
