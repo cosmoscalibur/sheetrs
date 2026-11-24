@@ -98,11 +98,55 @@ fn detect_formulas_outputs_constants_inputs() -> TestResult {
     Ok(())
 }
 
+/// A blank cell that a formula names by itself is an input; a blank cell inside a range is not.
+/// When a formula reads cells that its text does not name, every constant is an input.
+#[test]
+fn detect_blank_cells_and_unknown_reads() -> TestResult {
+    let book = workbook(
+        &[(
+            "S",
+            vec![
+                ("A1", formula("B1+SUM(C1:C3)")),
+                ("C1", num(1.0)),
+                ("C3", num(3.0)),
+                ("E1", text("label")),
+            ],
+        )],
+        &[],
+        &[],
+    )?;
+    let inputs: Vec<String> = detect(&book)?
+        .inputs
+        .into_iter()
+        .map(|input| input.reference)
+        .collect();
+    assert_eq!(inputs, ["S!B1:C1", "S!C3"]);
+    let book = workbook(
+        &[(
+            "S",
+            vec![
+                ("A1", formula("INDIRECT(\"C\"&2)")),
+                ("C2", num(2.0)),
+                ("E1", text("label")),
+            ],
+        )],
+        &[],
+        &[],
+    )?;
+    let inputs: Vec<String> = detect(&book)?
+        .inputs
+        .into_iter()
+        .map(|input| input.reference)
+        .collect();
+    assert_eq!(inputs, ["S!C2", "S!E1"]);
+    Ok(())
+}
+
 #[test]
 fn manifest_json_roundtrip() -> TestResult {
     let manifest = detect(&model()?)?;
     assert_eq!(
-        Manifest::from_json(manifest.to_json().as_bytes())?,
+        Manifest::from_json(manifest.to_json()?.as_bytes())?,
         manifest
     );
     Ok(())
@@ -420,6 +464,10 @@ fn sheets_count_keeps_all() -> TestResult {
         &[],
     )?;
     let compiled = compile(&mut book, None, None)?;
+    // `S3` is read by nothing and counted by nothing, so it goes.
+    let kept = sheetrs_compile::workbook_of(&compiled.payload)?;
+    let names: Vec<_> = kept.sheets().map(|view| view.name().to_owned()).collect();
+    assert_eq!(names, ["S1", "S2"]);
     let mut program = Program::load(&compiled.payload)?;
     assert_eq!(
         scalar(&program.run(&Values::default(), &clock())?, "S1!A1"),
@@ -428,14 +476,16 @@ fn sheets_count_keeps_all() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn formula_probe_keeps_all() -> TestResult {
-    let mut book = workbook(
+/// `S!A1` and `S!A2` look at the formula of `S!B1`, in the spelling of XLSX and of ODS; `T` is
+/// read by nothing. The output cells read nothing, so the probed cell stays only because it is named.
+fn probes(first: &str, second: &str) -> Result<Workbook, Box<dyn std::error::Error>> {
+    workbook(
         &[
             (
                 "S",
                 vec![
-                    ("A1", formula("_xlfn.ISFORMULA(B1)")),
+                    ("A1", formula(first)),
+                    ("A2", formula(second)),
                     ("B1", formula("C1+1")),
                     ("C1", num(5.0)),
                 ],
@@ -443,6 +493,101 @@ fn formula_probe_keeps_all() -> TestResult {
             ("T", vec![("A1", num(1.0))]),
         ],
         &[],
+        &[],
+    )
+}
+
+#[test]
+fn formula_probe_keeps_the_probed_cell() -> TestResult {
+    for (first, second) in [
+        ("_xlfn.ISFORMULA(B1)", "_xlfn.FORMULATEXT(B1)"),
+        ("_xlfn.isformula(B1)", "_xlfn.formulatext( B1 )"),
+    ] {
+        let manifest = Manifest::from_json(br#"{"version": 2, "outputs": [{"ref": "S!A1:A2"}]}"#)?;
+        let compiled = compile(&mut probes(first, second)?, Some(&manifest), None)?;
+        let kept = sheetrs_compile::workbook_of(&compiled.payload)?;
+        // The probed cell stays with its formula; what that formula reads and the sheet nothing
+        // names go.
+        let probed = kept
+            .sheet("S")
+            .and_then(|view| view.get(at("B1").expect("cell")))
+            .map(|cell| cell.formula.is_some());
+        assert_eq!(probed, Some(true), "{first}");
+        assert!(
+            kept.sheet("S")
+                .and_then(|view| view.get(at("C1").expect("cell")))
+                .is_none(),
+            "{first}"
+        );
+        assert!(kept.sheet("T").is_none(), "{first}");
+        assert!(compiled.report.warnings.is_empty(), "{first}");
+        let mut program = Program::load(&compiled.payload)?;
+        let outputs = program.run(&Values::default(), &clock())?;
+        let rows = match outputs.0.first() {
+            Some((_, Data::Table(rows))) => rows.clone(),
+            _ => Vec::new(),
+        };
+        assert_eq!(
+            rows,
+            vec![
+                vec![Scalar::Bool(true)],
+                vec![Scalar::Text("=C1+1".to_owned())]
+            ],
+            "{first}"
+        );
+    }
+    Ok(())
+}
+
+/// A sheet that a formula names only for the place of its cells is not read, and stays: it is
+/// after the last sheet that a value is read from.
+#[test]
+fn sheet_named_only_for_its_place_stays() -> TestResult {
+    for (call, want) in [
+        ("ROWS(Aux!A1:A10)", 110.0),
+        ("COLUMNS(Aux!A1:C1)", 103.0),
+        ("ROW(Aux!A4)", 104.0),
+        ("COLUMN(Aux!D1)", 104.0),
+    ] {
+        let mut book = workbook(
+            &[
+                ("Out", vec![("A1", formula(&format!("{call}+Data!A1")))]),
+                ("Data", vec![("A1", num(100.0))]),
+                ("Aux", vec![("A1", text("x"))]),
+            ],
+            &[],
+            &[],
+        )?;
+        let compiled = compile(&mut book, None, None)?;
+        let kept = sheetrs_compile::workbook_of(&compiled.payload)?;
+        assert_eq!(kept.sheets().count(), 3, "{call}");
+        let mut program = Program::load(&compiled.payload)?;
+        assert_eq!(
+            scalar(&program.run(&Values::default(), &clock())?, "Out!A1"),
+            Some(number(want)),
+            "{call}"
+        );
+    }
+    Ok(())
+}
+
+/// A defined name that looks at formulas cannot be followed to the cells it names, and a name
+/// that counts the sheets keeps them all.
+#[test]
+fn names_that_probe_keep_what_they_cannot_tell() -> TestResult {
+    let mut book = workbook(
+        &[
+            (
+                "S",
+                vec![
+                    ("A1", formula("Probe")),
+                    ("B1", formula("C1+1")),
+                    ("C1", num(5.0)),
+                ],
+            ),
+            ("T", vec![("A1", num(1.0))]),
+        ],
+        &[("Probe", "_xlfn.ISFORMULA(S!$B$1)")],
         &[],
     )?;
     let manifest = Manifest::from_json(br#"{"version": 2, "outputs": [{"ref": "S!A1"}]}"#)?;
@@ -453,7 +598,61 @@ fn formula_probe_keeps_all() -> TestResult {
             .report
             .warnings
             .iter()
-            .any(|w| w.contains("ISFORMULA"))
+            .any(|warning| warning.contains("ISFORMULA"))
+    );
+    let mut program = Program::load(&compiled.payload)?;
+    assert_eq!(
+        scalar(&program.run(&Values::default(), &clock())?, "S!A1"),
+        Some(Scalar::Bool(true))
+    );
+    // A name that counts the sheets keeps them.
+    let mut book = workbook(
+        &[
+            ("S", vec![("A1", formula("Count"))]),
+            ("T", vec![("A1", num(1.0))]),
+            ("U", vec![("A1", num(1.0))]),
+        ],
+        &[("Count", "_xlfn.SHEETS()")],
+        &[],
+    )?;
+    let compiled = compile(&mut book, Some(&manifest), None)?;
+    assert_eq!(
+        sheetrs_compile::workbook_of(&compiled.payload)?
+            .sheets()
+            .count(),
+        3
+    );
+    Ok(())
+}
+
+/// A call that counts the sheets is found after text that holds the name of the function and a
+/// sheet name with a quote, and the sheet after the last one that is read stays.
+#[test]
+fn counting_call_is_found_by_the_parser() -> TestResult {
+    let mut book = workbook(
+        &[
+            (
+                "S1",
+                vec![("A1", formula("\"SHEETS()\"&_xlfn.SHEETS(  )&'a''b'!A1"))],
+            ),
+            ("S2", vec![("A1", num(2.0))]),
+            ("a'b", vec![("A1", num(3.0))]),
+            ("S4", vec![("A1", num(4.0))]),
+        ],
+        &[],
+        &[],
+    )?;
+    let compiled = compile(&mut book, None, None)?;
+    assert_eq!(
+        sheetrs_compile::workbook_of(&compiled.payload)?
+            .sheets()
+            .count(),
+        4
+    );
+    let mut program = Program::load(&compiled.payload)?;
+    assert_eq!(
+        scalar(&program.run(&Values::default(), &clock())?, "S1!A1"),
+        Some(Scalar::Text("SHEETS()43".to_owned()))
     );
     Ok(())
 }
@@ -953,5 +1152,42 @@ fn macro_warning_follows_the_formulas_that_stay() -> TestResult {
     // Without macro code a call to a name that does not exist is not a macro.
     let plain = compile(&mut three("MYMACRO(In!A1)")?, Some(&manifest), None)?;
     assert_eq!(plain.report.security_warning, None);
+    Ok(())
+}
+
+/// The number formats of the workbook that a compiled workbook carries come out of the embedded
+/// file, with the values of the inputs put in, while the compiled form holds values only.
+#[test]
+fn embedded_book_keeps_number_formats() -> TestResult {
+    use sheetrs_compile::{Book, BookFormat, read_book};
+    let mut original = Workbook::new();
+    let percent = original.style_for_format("0.00%");
+    let mut builder = original.sheet_builder("S");
+    builder.set(at("A1")?, &num(0.25))?;
+    builder.set_cell_style(at("A1")?, percent);
+    builder.set(at("B1")?, &formula("A1*2"))?;
+    builder.finish();
+    recalculate(
+        &mut original,
+        Options {
+            now: Clock::Fixed(45_000.5),
+            all: true,
+        },
+    )?;
+    let book = Book {
+        format: BookFormat::Xlsx,
+        sheet: String::new(),
+        bytes: xlsx_of(&original)?,
+    };
+    let compiled = compile(&mut read_book(&book)?, None, Some(book))?;
+    let program = Program::load(&compiled.payload)?;
+    let inputs = Values::from_json(br#"{"S!A1": 0.5}"#)?;
+    let whole = program.run_book(&inputs, &clock())?;
+    assert_eq!(whole.number_format_of(0, at("A1")?), "0.00%");
+    let view = whole.sheet("S").expect("sheet");
+    assert_eq!(
+        view.get(at("B1")?).map(|cell| cell.to_cell().value),
+        Some(Value::Number(1.0))
+    );
     Ok(())
 }

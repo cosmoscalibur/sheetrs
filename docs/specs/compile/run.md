@@ -10,7 +10,7 @@ run puts the inputs in, calculates what depends on the inputs that changed, and 
   An input that is given the value it already has changes nothing. An input that is not given keeps the value it has, which is
   the one of the compiled workbook or the one of the last run.
 - **Clock and seed.** `RunOptions::now` is a [`Clock`](../../../crates/sheetrs-calc/src/lib.rs) (the system one or a serial date)
-  and `seed` the seed of the random functions; with both given, a run reproduces. `--now`, `--utc-offset` and `--seed` of the
+  and `seed` the seed of the random functions; with both given, a run reproduces. `--now`, `--utc-offset`, `--timezone` (native targets) and `--seed` of the
   program give them. `--locale TAG` sets the locale of the calculation.
 - **Input data.** A JSON object from a name or a reference to a value: a number, a boolean, a text, `null` for an empty cell or
   `{"error": "#N/A"}`; a range takes a list of rows (a flat list for one row or one column). A reference inside the rectangle

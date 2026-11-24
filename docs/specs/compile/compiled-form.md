@@ -25,6 +25,12 @@ formulas of a shared group are written out, each cell with its own text, and an 
 the values of its cells.
 The row of a cell is the distance to the one before it in its column.
 
+The form holds what a calculation reads and no more. The styles and number formats of the cells, the validations, the filters,
+the widths and heights, the comments, the settings that no calculation reads (`Settings::opaque`) and the opaque parts of the
+package are not stored: no function of the engine reads them (`CELL` gives a constant for `"format"`, `"color"`, `"parentheses"`,
+`"protect"` and `"width"`), so the pruned workbook gives the same results. The embedded workbook (`--embed-book`) is the
+original file, and the workbook that an artifact writes out of it keeps them.
+
 ## The payload
 
 ```text
@@ -61,15 +67,15 @@ section named `sheetrs.payload` appended to the module, so that the artifact is 
 | A WebAssembly module with the payload is a module followed by a custom section, and the payload is found at its end. | `wasm_custom_section` in `sheetrs-compile` |
 | A program loaded from the payload of an artifact gives the outputs of the workbook it was compiled from. | `payload_artifact_roundtrip` in `sheetrs-compile` |
 | The macro modules of the workbook travel with the compiled form, and the macro warning (`Compiled.report.security_warning` when compiling, `Program::security_warning` when loading) is given only when a formula that survived the pruning, or a defined name, calls a function that LibreOffice does not have, in a workbook that holds macro code. | `macro_warning_follows_the_formulas_that_stay` in `sheetrs-compile` |
+| The workbook that the artifact writes out of the embedded file keeps the number format of a cell. | `embedded_book_keeps_number_formats` in `sheetrs-compile` |
 | The values of the cells of an array formula come back with it, and the cells are not waiting to be calculated. | `model_roundtrip` and `only_dependents_of_changed_inputs_calculated` in `sheetrs-compile` |
 | The dependencies read back as the bytes they were written as; cut ones, ones that name more sheets than the workbook has and ones with bytes after the end are refused. | `changed_inputs_calculate_their_dependents` and `cut_dependencies_are_refused` in `sheetrs-calc` |
 
 ## Open defects
 
-| Defect | Closes in | Why it waits |
+| Defect | Closes in | Depends on |
 | --- | --- | --- |
 | The index that finds the formulas that read a cell is built when the first input changes (`Reverse` in `sheetrs-calc`), which costs time and memory proportional to the rectangles; the payload could store the index. | M8 | Whether the index in the payload pays for its size is for M8 to measure. |
 | The formula of each cell is stored as its text, so a workbook whose file shares one formula over many cells is larger in this form than in the file, even deflated. | M8 | A form that stores the formula once with the cells that share it, or in R1C1 so that equal formulas are equal texts, costs a rewrite of the text of each formula when the form is loaded; whether that pays is for M8 to measure. |
 | The locale of the document is stored as the tag of its numeric locale, so a locale whose separators or symbols were set apart from its table is stored as its table. | M3 (configuration and localization) | The locale owns which of its parts the calculation reads. |
-| The settings that no calculation reads (`Settings::opaque`), the styles, the widths and heights, the comments and the opaque parts of the package are not stored. | M4 | They do not change a result; the embedded workbook is what keeps them. |
 | A query for the formulas that read a cell looks through every rectangle of 64 or more columns one by one, so a workbook with very many wide rectangles makes each wave of the propagation proportional to them. | M8 | The index by column does not hold wide rectangles; none of the books measured has more than a few. |

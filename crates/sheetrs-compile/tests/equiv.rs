@@ -644,8 +644,10 @@ fn file_chain_ods() -> TestResult {
     check_file(&sheets_names_and_hidden_rows(), "chain", BookFormat::Ods)
 }
 
-#[test]
-fn equiv_formula_probes() -> TestResult {
+/// Formulas that look at other cells for their place or their formula (`ISFORMULA`, `FORMULATEXT`,
+/// `ROW`, `ROWS`), with the outputs declared so that nothing but those formulas names the cells they
+/// probe: `Calc!B1` is probed and read by no output, and `Aux` is named only by `ROWS`.
+fn probes() -> Result<(Spec, Manifest), Box<dyn std::error::Error>> {
     let book = Spec {
         sheets: vec![
             sheet("Inputs", &[("A1", n(5.0))]),
@@ -657,8 +659,11 @@ fn equiv_formula_probes() -> TestResult {
                     ("A2", t("=_xlfn.ISFORMULA($Calc.B1)")),
                     ("A3", t("=_xlfn.ISFORMULA($Calc.C1)")),
                     ("A4", t("=ROW($Calc.B5)+$Inputs.A1")),
+                    ("A5", t("=_xlfn.FORMULATEXT($Calc.B1)")),
+                    ("A6", t("=ROWS($Aux.A1:A10)+$Inputs.A1")),
                 ],
             ),
+            sheet("Aux", &[("A1", t("unread"))]),
         ],
         names: vec![],
         arrays: vec![],
@@ -666,7 +671,35 @@ fn equiv_formula_probes() -> TestResult {
         scenarios: vec![vec![("Inputs", "A1", n(9.0))]],
     };
     let manifest = Manifest::from_json(
-        br#"{"version": 2, "inputs": [{"ref": "Inputs!A1"}], "outputs": [{"ref": "Out!A1:A4"}]}"#,
+        br#"{"version": 2, "inputs": [{"ref": "Inputs!A1"}], "outputs": [{"ref": "Out!A1:A6"}]}"#,
     )?;
+    Ok((book, manifest))
+}
+
+#[test]
+fn equiv_formula_probes() -> TestResult {
+    let (book, manifest) = probes()?;
     check(&book, Some(&manifest), "probes", Source::Built)
+}
+
+#[test]
+fn file_formula_probes_xlsx() -> TestResult {
+    let (book, manifest) = probes()?;
+    check(
+        &book,
+        Some(&manifest),
+        "probes_xlsx",
+        Source::Saved(BookFormat::Xlsx),
+    )
+}
+
+#[test]
+fn file_formula_probes_ods() -> TestResult {
+    let (book, manifest) = probes()?;
+    check(
+        &book,
+        Some(&manifest),
+        "probes_ods",
+        Source::Saved(BookFormat::Ods),
+    )
 }

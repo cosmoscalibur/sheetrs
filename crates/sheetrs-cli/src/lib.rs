@@ -15,6 +15,7 @@ use sheetrs_core::Workbook;
 
 pub mod cli;
 pub mod runtime;
+pub mod zone;
 
 /// What a command can fail with, as the text it prints.
 pub type Failure = Box<dyn std::error::Error>;
@@ -30,7 +31,8 @@ pub struct RunArgs {
     pub output_book: Option<PathBuf>,
     /// The moment of the calculation as a serial date; the clock of the system when it is not given.
     pub now: Option<f64>,
-    /// The minutes east of UTC of the clock of the system.
+    /// The minutes east of UTC of the clock of the system, as `--utc-offset` gives them or as the
+    /// zone of `--timezone` has them now; the one that comes last wins.
     pub utc_offset: i32,
     /// The seed of the random functions.
     pub seed: Option<u64>,
@@ -78,6 +80,7 @@ impl RunArgs {
                     .parse()
                     .map_err(|_| "--utc-offset is minutes")?;
             }
+            "--timezone" => self.utc_offset = zone::offset_minutes_now(&value(name)?)?,
             "--seed" => self.seed = Some(value(name)?.parse().map_err(|_| "--seed is a number")?),
             "--locale" => self.locale = Some(value(name)?),
             "--payload" => self.payload = Some(PathBuf::from(value(name)?)),
@@ -231,7 +234,7 @@ pub fn execute(payload: Vec<u8>, args: &RunArgs) -> Result<(), Failure> {
     // The bytes of the file are not needed once the program is loaded.
     drop(payload);
     if args.print_manifest {
-        print!("{}", program.manifest().to_json());
+        print!("{}", program.manifest().to_json()?);
         return Ok(());
     }
     if args.print_template {

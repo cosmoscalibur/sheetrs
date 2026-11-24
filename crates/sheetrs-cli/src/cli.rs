@@ -12,7 +12,7 @@ const USAGE: &str = "usage:
   sheetrs compile <book> -o <artifact> [--manifest m.json] [--embed-book]
                   [--target <triple>] [--runtime <path>] [--payload-only] [--now SERIAL]
   sheetrs run <artifact|payload|book> [--input FILE|-] [--output FILE|-]
-              [--output-book FILE.xlsx|.ods|.csv] [--now SERIAL] [--utc-offset MINUTES]
+              [--output-book FILE.xlsx|.ods|.csv] [--now SERIAL] [--utc-offset MINUTES | --timezone NAME]
               [--seed N] [--locale TAG] [--manifest] [--template] [--from-book BOOK] [--report]";
 
 fn inspect(arguments: Vec<String>) -> Result<(), Failure> {
@@ -27,7 +27,7 @@ fn inspect(arguments: Vec<String>) -> Result<(), Failure> {
     }
     let book = book.ok_or(USAGE)?;
     let (workbook, _) = read_book_file(&book)?;
-    let text = detect(&workbook)?.to_json();
+    let text = detect(&workbook)?.to_json()?;
     match output {
         Some(path) => std::fs::write(path, text)?,
         None => print!("{text}"),

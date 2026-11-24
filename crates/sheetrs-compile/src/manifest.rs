@@ -75,9 +75,13 @@ impl Manifest {
 
     /// The manifest as JSON text, indented so that a person edits it.
     ///
-    #[must_use]
-    pub fn to_json(&self) -> String {
-        serde_json::to_string_pretty(self).unwrap_or_default() + "\n"
+    /// # Errors
+    ///
+    /// [`Error::Manifest`] when the manifest cannot be serialized.
+    pub fn to_json(&self) -> Result<String, Error> {
+        serde_json::to_string_pretty(self)
+            .map(|text| text + "\n")
+            .map_err(|error| Error::Manifest(error.to_string()))
     }
 
     /// Checks the version, the references and that no name is used twice among the inputs or

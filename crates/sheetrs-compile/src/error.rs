@@ -9,7 +9,7 @@ pub enum Error {
     /// A reference names a sheet that the workbook does not have.
     #[error("the workbook has no sheet called {0:?}")]
     NoSuchSheet(String),
-    /// The manifest is not valid JSON of the format of version 1.
+    /// The manifest is not valid JSON of the format of the manifest.
     #[error("the manifest cannot be read: {0}")]
     Manifest(String),
     /// The manifest is of a version this build does not read.

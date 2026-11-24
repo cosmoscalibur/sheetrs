@@ -5,6 +5,7 @@ use std::error::Error as StdError;
 use std::io::{Cursor, Write as _};
 
 use sheetrs_calc::{Clock, Options, recalculate};
+use sheetrs_compile::{Manifest, Program, RunOptions, Values, compile, reference_run};
 use sheetrs_core::{CellPos, CellRef, ValueRef, Workbook};
 use zip::CompressionMethod;
 use zip::write::{SimpleFileOptions, ZipWriter};
@@ -128,5 +129,61 @@ fn data_tables_calculate_as_the_oracle() -> Result<(), Box<dyn StdError>> {
             );
         }
     }
+    Ok(())
+}
+
+/// A data table in a compiled workbook gives the values that the workbook gives without compiling
+/// it, with the inputs of the table and the cell it substitutes moved, pruned to the table.
+#[test]
+fn compiled_data_table_is_the_workbook_without_compiling() -> Result<(), Box<dyn StdError>> {
+    let rows = format!(
+        r#"<row r="1">{}{}</row><row r="2">{}</row><row r="3">{}{}</row><row r="4">{}{}</row><row r="5">{}{}</row><row r="9">{}</row>"#,
+        n("A1", 10.0),
+        n("D1", 3.0),
+        f("B2", "A1*2+D1", 23.0),
+        n("A3", 1.0),
+        table("B3", r#"ref="B3:B5" dt2D="0" dtr="0" r1="A1""#),
+        n("A4", 2.0),
+        n("B4", 7.0),
+        n("A5", 3.0),
+        n("B5", 9.0),
+        n("A9", 99.0)
+    );
+    let mut workbook = read(&rows)?;
+    let manifest = Manifest::from_json(
+        br#"{"version": 2,
+             "inputs": [{"ref": "S1!A3:A5"}, {"ref": "S1!D1"}],
+             "outputs": [{"ref": "S1!B3:B5"}]}"#,
+    )?;
+    let compiled = compile(&mut workbook, Some(&manifest), None)?;
+    let kept = sheetrs_compile::workbook_of(&compiled.payload)?;
+    let view = kept.sheet("S1").ok_or("a sheet")?;
+    // The formula that the table substitutes into stays, and the constant nothing reads goes.
+    assert!(view.get(CellPos { row: 1, col: 1 }).is_some());
+    assert!(view.get(CellPos { row: 8, col: 0 }).is_none());
+    let options = RunOptions {
+        now: Clock::Fixed(45_000.5),
+        seed: Some(1),
+        locale: None,
+    };
+    let base = Program::load(&compiled.payload)?.run(&Values::default(), &options)?;
+    let mut changed = 0;
+    for inputs in [
+        r#"{"S1!A4": 5}"#,
+        r#"{"S1!D1": 100}"#,
+        r#"{"S1!A3:A5": [4, 5, 6], "S1!D1": 1}"#,
+    ] {
+        let values = Values::from_json(inputs.as_bytes())?;
+        let mut program = Program::load(&compiled.payload)?;
+        let (want, _) = reference_run(&compiled.payload.manifest, read(&rows)?, &values, &options)?;
+        let got = program.run(&values, &options)?;
+        assert_eq!(
+            serde_json::to_string(&got)?,
+            serde_json::to_string(&want)?,
+            "{inputs}"
+        );
+        changed += usize::from(got != base);
+    }
+    assert_eq!(changed, 3, "every set of inputs moves the table");
     Ok(())
 }

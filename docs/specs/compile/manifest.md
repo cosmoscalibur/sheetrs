@@ -24,11 +24,6 @@ but letters, digits and `_` (or one that starts with a digit) is written between
 | A field that is not part of the format (`prune`, `type` and `sheets` among them), a version other than 2, a reference that is not a cell or a range and a name used twice (as a name or as a reference) are refused; a file of version 1 is refused by its version. | `manifest_rejects_unknown` in `sheetrs-compile` |
 | A reference prints as it was written, with the corners in order; `A1`, `S!`, `S!A:A` (a whole column or row), `'S!A1` and a cell outside the sheet are refused. | `reference_parse_display_roundtrip` and `reference_rejects_bad_text` in `sheetrs-compile` |
 | Without a declaration, every cell with a formula is an output and every constant that a formula reads, directly or through other formulas, is an input; labels and cells that no formula reads are not. | `detect_formulas_outputs_constants_inputs` in `sheetrs-compile` |
-| Neighbouring cells are one entry: the cells of a column with a formula are a range, and so are the columns that have the same rows. | same |
+| Neighbouring cells are one entry: the cells of a column with a formula are a range, and so are the columns that have the same rows. | `detect_formulas_outputs_constants_inputs` in `sheetrs-compile` |
+| A blank cell that a formula names by itself (`=B1+1` with `B1` empty) is an input; a blank cell inside a range is not. When a formula in the cone reads cells that its text does not name (`INDIRECT`, `OFFSET`, a text the parser does not read), every constant of the workbook is an input. | `detect_blank_cells_and_unknown_reads` in `sheetrs-compile` |
 | An input that holds a formula is refused when the workbook is compiled. | `bad_inputs_refused` in `sheetrs-compile` |
-
-## Open defects
-
-| Defect | Closes in | Why it waits |
-| --- | --- | --- |
-| The detection does not list as inputs the constants that formulas read through `INDIRECT` or `OFFSET` or from a formula whose text is not read, nor the blank cells that formulas read, and it does not warn. | M4 | The cone says that such reads exist (`unknown_reads`) but not which cells; the manifest of a workbook with them is narrowed by hand. |

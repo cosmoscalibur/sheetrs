@@ -157,8 +157,24 @@ fn clock_options_parsed() -> TestResult {
         run_today(&book, &["--utc-offset", "1440", "--now", "45000.5"])?,
         45_000.0
     );
-    // A value that does not read is refused, and `compile` has no offset.
+    // A zone of the system database gives its offset now: Etc/GMT-14 is fourteen hours east.
+    if cfg!(unix) && Path::new("/usr/share/zoneinfo/Etc/GMT-14").exists() {
+        let (before, got) = (
+            today(840)?,
+            run_today(&book, &["--timezone", "Etc/GMT-14"])?,
+        );
+        assert!((before..=today(840)?).contains(&got), "{got}");
+    }
+    // A value that does not read, a name that is not a zone and a zone that does not exist are
+    // refused, and `compile` has no offset.
     for arguments in [
+        vec!["run", book.to_str().expect("path"), "--timezone", "../x"],
+        vec![
+            "run",
+            book.to_str().expect("path"),
+            "--timezone",
+            "Nowhere/Land",
+        ],
         vec!["run", book.to_str().expect("path"), "--now", "x"],
         vec!["run", book.to_str().expect("path"), "--utc-offset", "x"],
         vec!["compile", book.to_str().expect("path"), "--now", "x"],

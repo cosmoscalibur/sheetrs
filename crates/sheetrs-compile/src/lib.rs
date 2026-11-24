@@ -141,7 +141,7 @@ pub fn compile_at(
             security_warning,
         },
         payload: Payload {
-            manifest: manifest.to_json().into_bytes(),
+            manifest: manifest.to_json()?.into_bytes(),
             model,
             graph: Some(graph),
             book,

@@ -7,7 +7,7 @@ use std::process::ExitCode;
 use crate::{Failure, RunArgs, execute, payload_in};
 
 const USAGE: &str = "usage: <program> [--input FILE|-] [--output FILE|-] [--output-book FILE.xlsx|.ods|.csv]
-       [--now SERIAL] [--utc-offset MINUTES] [--seed N] [--locale TAG] [--payload FILE] [--manifest] [--template]
+       [--now SERIAL] [--utc-offset MINUTES | --timezone NAME] [--seed N] [--locale TAG] [--payload FILE] [--manifest] [--template]
        [--from-book BOOK] [--report]";
 
 /// The files the program may be: its own path where the system gives it, the first argument

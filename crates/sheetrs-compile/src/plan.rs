@@ -1,10 +1,12 @@
 //! What the compiled workbook keeps: the detection of the inputs and the outputs of a workbook
 //! and the pruning of what no output depends on.
 
+use std::collections::BTreeSet;
+
 use sheetrs_calc::Dependencies;
 use sheetrs_core::{CellPos, FormulaRef, ValueRef, Workbook};
 use sheetrs_formula::ast::{Function, Kind};
-use sheetrs_formula::{Context, Dialect, parse, visit};
+use sheetrs_formula::{Context, Dialect, parse, parse_name, visit};
 
 use crate::cells::CellSet;
 use crate::manifest::{Input, Manifest, Output, VERSION};
@@ -64,7 +66,10 @@ fn column_runs<L: Ord + Copy>(
 
 /// The inputs and the outputs of `workbook` when nothing is declared: every cell with a formula
 /// is an output, and every constant that a formula reads, directly or through other formulas, is
-/// an input. A rectangle of neighbouring cells is one entry.
+/// an input, and so is a blank cell that a formula names by itself (`=A1+1` with `A1` empty). When
+/// a formula in the cone reads cells that its text does not name (`INDIRECT`, `OFFSET`, a text that
+/// is not read) any constant may be read, and every constant is an input. A rectangle of
+/// neighbouring cells is one entry.
 ///
 /// # Errors
 ///
@@ -72,6 +77,8 @@ fn column_runs<L: Ord + Copy>(
 pub fn detect(workbook: &Workbook) -> Result<Manifest, Error> {
     let dependencies = Dependencies::of(workbook);
     let mut reads = CellSet::new();
+    let mut blanks: BTreeSet<(usize, u32, u32)> = BTreeSet::new();
+    let mut any_constant = false;
     let mut outputs = Vec::new();
     for (index, view) in workbook.sheets().enumerate() {
         let formulas = column_runs(
@@ -84,8 +91,15 @@ pub fn detect(workbook: &Workbook) -> Result<Manifest, Error> {
         }
         if let Some((first, last)) = view.extent() {
             let cone = dependencies.cone(workbook, index, first, last);
+            any_constant |= cone.unknown_reads;
             for area in &cone.areas {
                 reads.add(area.sheets, area.rows, area.columns);
+                if area.sheets.0 == area.sheets.1
+                    && area.rows.0 == area.rows.1
+                    && area.columns.0 == area.columns.1
+                {
+                    blanks.insert((area.sheets.0, area.columns.0, area.rows.0));
+                }
             }
         }
         for (first, last, ()) in rectangles(formulas) {
@@ -98,12 +112,38 @@ pub fn detect(workbook: &Workbook) -> Result<Manifest, Error> {
     reads.seal();
     let mut inputs = Vec::new();
     for (index, view) in workbook.sheets().enumerate() {
-        let constants = column_runs(view.cells_by_column().filter_map(|(pos, cell)| {
-            (cell.formula.is_none()
-                && !matches!(cell.value, ValueRef::Empty)
-                && reads.contains(index, pos))
-            .then_some((pos, ()))
-        }));
+        let mut cells: BTreeSet<(u32, u32)> = view
+            .cells_by_column()
+            .filter(|(pos, cell)| {
+                cell.formula.is_none()
+                    && !matches!(cell.value, ValueRef::Empty)
+                    && (any_constant || reads.contains(index, *pos))
+            })
+            .map(|(pos, _)| (pos.col, pos.row))
+            .collect();
+        // A blank cell that a formula names by itself is where a value can be put in.
+        for (sheet, col, row) in &blanks {
+            let pos = CellPos {
+                row: *row,
+                col: *col,
+            };
+            let in_array = view.array_areas().iter().any(|(first, last)| {
+                (first.row..=last.row).contains(row) && (first.col..=last.col).contains(col)
+            });
+            if *sheet == index
+                && !in_array
+                && view.get(pos).is_none_or(|cell| {
+                    cell.formula.is_none() && matches!(cell.value, ValueRef::Empty)
+                })
+            {
+                cells.insert((*col, *row));
+            }
+        }
+        let constants = column_runs(
+            cells
+                .into_iter()
+                .map(|(col, row)| (CellPos { row, col }, ())),
+        );
         for (first, last, ()) in rectangles(constants) {
             inputs.push(Input {
                 name: None,
@@ -118,74 +158,83 @@ pub fn detect(workbook: &Workbook) -> Result<Manifest, Error> {
     })
 }
 
-/// What a formula text asks of the workbook besides the values of its references.
+/// What the formulas that stay and the defined names ask of the workbook besides the values of
+/// the cells they read and the cells they name as places.
 #[derive(Default, Clone, Copy)]
 struct Sees {
-    /// It counts the sheets of the workbook (`SHEETS()` with no argument, `INFO`).
+    /// A call counts the sheets of the workbook (`SHEETS()` with no argument, `INFO`).
     all_sheets: bool,
-    /// It looks at whether other cells hold a formula or at their properties (`ISFORMULA`,
-    /// `FORMULA`, `CELL`), which no value that the cone reads tells.
-    places: bool,
+    /// A defined name looks at whether cells hold a formula or at what formula they hold
+    /// (`ISFORMULA`, `FORMULA`). The cone does not follow names into the places they name, so no
+    /// cell can be said to stay for it.
+    names_probe_formulas: bool,
+    /// A text that stays is not read by the parser, so what it calls is not known.
+    unread: bool,
 }
 
 impl Sees {
     fn join(&mut self, other: Self) {
         self.all_sheets |= other.all_sheets;
-        self.places |= other.places;
+        self.names_probe_formulas |= other.names_probe_formulas;
+        self.unread |= other.unread;
     }
 }
 
-/// The calls in `text` that look at more than the values of cells, by the exact name of the
-/// function. Text in quotes is skipped.
-fn sees(text: &str) -> Sees {
-    let bytes = text.as_bytes();
-    let mut found = Sees::default();
-    let mut at = 0;
-    while at < bytes.len() {
-        let byte = bytes[at];
-        if byte == b'"' || byte == b'\'' {
-            at += 1;
-            while at < bytes.len() {
-                if bytes[at] == byte {
-                    if bytes.get(at + 1) == Some(&byte) {
-                        at += 1;
-                    } else {
-                        break;
-                    }
-                }
-                at += 1;
-            }
-            at += 1;
-        } else if byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'.' {
-            let start = at;
-            while at < bytes.len()
-                && (bytes[at].is_ascii_alphanumeric() || bytes[at] == b'_' || bytes[at] == b'.')
-            {
-                at += 1;
-            }
-            let mut open = at;
-            while bytes.get(open) == Some(&b' ') {
-                open += 1;
-            }
-            if bytes.get(open) == Some(&b'(') {
-                let name = text[start..at].rsplit('.').next().unwrap_or_default();
-                match name.to_ascii_uppercase().as_str() {
-                    "SHEETS" => {
-                        let mut inner = open + 1;
-                        while bytes.get(inner) == Some(&b' ') {
-                            inner += 1;
-                        }
-                        found.all_sheets |= bytes.get(inner) == Some(&b')');
-                    }
-                    "INFO" => found.all_sheets = true,
-                    "ISFORMULA" | "FORMULA" | "CELL" => found.places = true,
-                    _ => {}
-                }
-            }
-        } else {
-            at += 1;
-        }
+/// The text of a formula or of a name as the parser takes it in the grammar of the workbook.
+fn body_of(text: &str, dialect: Dialect) -> &str {
+    match dialect {
+        Dialect::Ooxml => text,
+        Dialect::OpenFormula => text.strip_prefix("of:=").unwrap_or(text),
     }
+}
+
+/// Whether `text` holds `word` in any case, which is a cheap way to leave out the formulas that
+/// cannot call a function before the parser reads them.
+fn mentions(text: &str, word: &str) -> bool {
+    text.as_bytes()
+        .windows(word.len())
+        .any(|window| window.eq_ignore_ascii_case(word.as_bytes()))
+}
+
+/// The calls of the expression `text` that ask more than the values of cells, found by the
+/// parser, so that every spelling of a function (`_xlfn.FORMULATEXT`, `FORMULA`) is the one call
+/// and text in quotes or in the name of a sheet is not a call. A text that the parser does not
+/// read is `unread`. `name` tells that `text` is the expression of a defined name.
+fn sees(text: &str, dialect: Dialect, names: &[&str], name: bool) -> Sees {
+    let mut found = Sees::default();
+    if !name && !["SHEETS", "INFO"].iter().any(|word| mentions(text, word)) {
+        return found;
+    }
+    let body = body_of(text, dialect);
+    let context = Context { names };
+    let parsed = if name {
+        parse_name(body, dialect, context)
+    } else {
+        parse(body, dialect, context)
+    };
+    let Ok(expression) = parsed else {
+        found.unread = true;
+        return found;
+    };
+    visit(&expression, &mut |kind| {
+        if let Kind::Call {
+            function: Function::Known(function),
+            arguments,
+            ..
+        } = kind
+        {
+            match function.as_str() {
+                "SHEETS" => {
+                    found.all_sheets |= arguments
+                        .iter()
+                        .all(|argument| matches!(argument.value.kind, Kind::Missing));
+                }
+                "INFO" => found.all_sheets = true,
+                "ISFORMULA" | "FORMULA" => found.names_probe_formulas |= name,
+                _ => {}
+            }
+        }
+    });
     found
 }
 
@@ -219,11 +268,19 @@ fn each_formula(workbook: &Workbook, set: Option<&CellSet>, mut visit: impl FnMu
 
 /// What the formulas that stay and the defined names ask of the workbook.
 fn what_stays_sees(workbook: &Workbook, set: &CellSet) -> Sees {
+    let dialect = dialect_of(workbook);
+    let names: Vec<&str> = workbook
+        .names()
+        .iter()
+        .map(|name| name.name.as_str())
+        .collect();
     let mut found = Sees::default();
     for name in workbook.names() {
-        found.join(sees(&name.expression));
+        found.join(sees(&name.expression, dialect, &names, true));
     }
-    each_formula(workbook, Some(set), |text| found.join(sees(text)));
+    each_formula(workbook, Some(set), |text| {
+        found.join(sees(text, dialect, &names, false));
+    });
     found
 }
 
@@ -270,10 +327,12 @@ pub(crate) fn uses_macro(workbook: &Workbook, set: Option<&CellSet>) -> bool {
 
 /// The cells that the compiled workbook keeps for `manifest`: the outputs, the inputs and every
 /// cell that an output reads, directly or through other formulas; a sheet with none of them goes.
-/// A workbook where what a formula reads is not known from the references it holds (`INDIRECT`,
-/// `OFFSET`, a formula whose text is not read) keeps every cell and every sheet, and so does a
-/// formula that looks at whether other cells hold formulas or at their properties (`ISFORMULA`,
-/// `FORMULA`, `CELL`). A formula that counts the sheets (`SHEETS()`, `INFO`) keeps every sheet.
+/// The cells that a formula of the cone only names for their place (`ROW`, `COLUMN`, `ROWS`,
+/// `COLUMNS`, `ISFORMULA`, `FORMULA`) stay as well, with the formula they hold. A workbook where
+/// what a formula reads is not known from the references it holds (`INDIRECT`, `OFFSET`, a
+/// formula whose text is not read), a defined name that looks at formulas and a text that stays
+/// and the parser does not read keep every cell and every sheet. A call that counts the sheets
+/// (`SHEETS()`, `INFO`) keeps every sheet.
 ///
 /// When a formula of the cone looks at where the sheets are, or at anything else that its
 /// references do not tell (`SHEET`, `ROW`, a volatile function), every sheet before the last one
@@ -308,7 +367,9 @@ pub(crate) fn keep(workbook: &Workbook, manifest: &Manifest) -> Result<Kept, Err
         let cone = dependencies.cone_of(workbook, &std::mem::take(&mut seeds));
         opaque |= cone.opaque;
         let unknown_reads = cone.unknown_reads;
-        for area in &cone.areas {
+        // A cell that a formula only names for its place (`ROW`, `ROWS`, `ISFORMULA`, `FORMULA`) stays
+        // with the formula it holds, and so does its sheet; what that formula reads does not.
+        for area in cone.areas.iter().chain(&cone.places) {
             set.add(area.sheets, area.rows, area.columns);
         }
         if unknown_reads {
@@ -339,12 +400,15 @@ pub(crate) fn keep(workbook: &Workbook, manifest: &Manifest) -> Result<Kept, Err
         }
     }
     let seen = what_stays_sees(workbook, &set);
-    if seen.places {
-        warnings.push(
-            "a formula looks at whether cells hold formulas or at their properties \
-             (ISFORMULA, FORMULA, CELL): every cell is kept"
-                .to_owned(),
-        );
+    if seen.unread || seen.names_probe_formulas {
+        warnings.push(if seen.unread {
+            "a formula or a name that stays is not read by the parser, so what it calls is not \
+             known: every cell is kept"
+        } else {
+            "a defined name looks at whether cells hold formulas (ISFORMULA, FORMULA), which the \
+             cells it names do not tell: every cell is kept"
+        }
+        .to_owned());
         return Ok(Kept {
             cells: None,
             warnings,
