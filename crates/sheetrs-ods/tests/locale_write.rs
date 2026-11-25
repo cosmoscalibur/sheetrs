@@ -1,0 +1,127 @@
+//! The locale of a workbook read from an ODS package is written into the `styles.xml` of the
+//! package, which keeps the rest of the part.
+
+use std::error::Error as StdError;
+use std::io::{Cursor, Read, Write};
+
+use sheetrs_core::Locale;
+use sheetrs_ods::{read, write};
+
+type TestResult = Result<(), Box<dyn StdError>>;
+
+/// A package of one empty sheet, with the manifest, and `styles.xml` when `styles` is given.
+fn package(styles: Option<&str>) -> Result<Cursor<Vec<u8>>, Box<dyn StdError>> {
+    let content = r#"<?xml version="1.0" encoding="UTF-8"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" office:version="1.3"><office:body><office:spreadsheet><table:table table:name="S1"/></office:spreadsheet></office:body></office:document-content>"#;
+    let entry = if styles.is_some() {
+        r#"<manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/>"#
+    } else {
+        ""
+    };
+    let manifest = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"><manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.spreadsheet"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>{entry}</manifest:manifest>"#
+    );
+    let mut writer = zip::write::ZipWriter::new(Cursor::new(Vec::new()));
+    let options =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    writer.start_file("mimetype", options)?;
+    writer.write_all(b"application/vnd.oasis.opendocument.spreadsheet")?;
+    writer.start_file("content.xml", options)?;
+    writer.write_all(content.as_bytes())?;
+    if let Some(styles) = styles {
+        writer.start_file("styles.xml", options)?;
+        writer.write_all(styles.as_bytes())?;
+    }
+    writer.start_file("META-INF/manifest.xml", options)?;
+    writer.write_all(manifest.as_bytes())?;
+    Ok(writer.finish()?)
+}
+
+fn styles(default_style: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:version="1.3"><office:font-face-decls><style:font-face style:name="Liberation Sans" svg:font-family="Liberation Sans"/></office:font-face-decls><office:styles>{default_style}<style:style style:name="Heading" style:family="table-cell"><style:text-properties fo:font-weight="bold"/></style:style></office:styles></office:document-styles>"#
+    )
+}
+
+const SPANISH: &str = r#"<style:default-style style:family="table-cell"><style:paragraph-properties style:tab-stop-distance="1.25cm"/><style:text-properties style:font-name="Liberation Sans" fo:language="es" fo:country="CO" style:language-asian="zh"/></style:default-style>"#;
+
+/// The workbook of a package whose `styles.xml` is `styles`, written again with `locale`; the text
+/// of the `styles.xml` that comes out and the workbook read from the result.
+fn rewritten(
+    styles: Option<&str>,
+    locale: &str,
+) -> Result<(Option<String>, sheetrs_core::Workbook), Box<dyn StdError>> {
+    let mut workbook = read(package(styles)?)?;
+    let mut settings = workbook.settings().clone();
+    settings.locale = Some(Locale::from_tag(locale)?);
+    workbook.set_settings(settings);
+    let mut bytes = Cursor::new(Vec::new());
+    write(&workbook, &mut bytes)?;
+    let bytes = bytes.into_inner();
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes.clone()))?;
+    let part = match archive.by_name("styles.xml") {
+        Ok(mut part) => {
+            let mut text = String::new();
+            part.read_to_string(&mut text)?;
+            Some(text)
+        }
+        Err(_) => None,
+    };
+    Ok((part, read(Cursor::new(bytes))?))
+}
+
+#[test]
+fn a_changed_locale_replaces_the_language_and_keeps_the_rest_of_the_part() -> TestResult {
+    let (part, again) = rewritten(Some(&styles(SPANISH)), "en-US")?;
+    let part = part.ok_or("the package lost its styles.xml")?;
+    assert!(part.contains(r#"fo:language="en""#) && part.contains(r#"fo:country="US""#));
+    assert!(!part.contains(r#"fo:language="es""#));
+    // The fonts, the tab stops, the other language attributes and the other styles stay.
+    for kept in [
+        r#"svg:font-family="Liberation Sans""#,
+        r#"style:tab-stop-distance="1.25cm""#,
+        r#"style:language-asian="zh""#,
+        r#"style:name="Heading""#,
+        r#"style:font-name="Liberation Sans""#,
+    ] {
+        assert!(part.contains(kept), "{kept} is not in {part}");
+    }
+    assert_eq!(again.locale().tag(), "en-US");
+    Ok(())
+}
+
+#[test]
+fn the_same_locale_leaves_the_part_as_it_was() -> TestResult {
+    let original = styles(SPANISH);
+    let (part, again) = rewritten(Some(&original), "es-CO")?;
+    assert_eq!(part.as_deref(), Some(original.as_str()));
+    assert_eq!(again.locale().tag(), "es-CO");
+    Ok(())
+}
+
+#[test]
+fn a_default_style_without_language_gets_it() -> TestResult {
+    for default_style in [
+        r#"<style:default-style style:family="table-cell"/>"#,
+        r#"<style:default-style style:family="table-cell"><style:paragraph-properties style:tab-stop-distance="1cm"/></style:default-style>"#,
+        r#"<style:default-style style:family="table-cell"><style:text-properties style:font-name="Liberation Sans"/></style:default-style>"#,
+        "",
+    ] {
+        let (part, again) = rewritten(Some(&styles(default_style)), "es-MX")?;
+        let part = part.ok_or("the package lost its styles.xml")?;
+        assert!(
+            part.contains(r#"fo:language="es""#),
+            "{default_style}: {part}"
+        );
+        assert_eq!(again.locale().tag(), "es-MX", "{default_style}");
+        assert!(part.contains(r#"style:name="Heading""#));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_package_without_styles_gets_the_part_and_its_manifest_entry() -> TestResult {
+    let (part, again) = rewritten(None, "es-CO")?;
+    assert!(part.is_some_and(|text| text.contains(r#"fo:country="CO""#)));
+    assert_eq!(again.locale().tag(), "es-CO");
+    Ok(())
+}

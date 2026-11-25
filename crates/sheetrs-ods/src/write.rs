@@ -301,9 +301,22 @@ pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(),
     archive.start_file("mimetype", stored)?;
     archive.write_all(MIME_TYPE.as_bytes())?;
     if let Some(package) = package {
+        let locale = workbook.settings().locale.as_ref();
+        let styles = locale.map(|locale| package_styles(package, locale, &version));
+        let styles = styles.transpose()?.flatten();
         for part in package.parts.iter().filter(|part| part.name != "mimetype") {
             archive.start_file(part.name.as_str(), deflated)?;
-            archive.write_all(&part.bytes)?;
+            match (&styles, part.name.as_str()) {
+                (Some(changed), "styles.xml") => archive.write_all(changed)?,
+                (Some(_), MANIFEST_PART) if !has_part(package, "styles.xml") => {
+                    archive.write_all(&manifest_with_styles(&part.bytes)?)?;
+                }
+                _ => archive.write_all(&part.bytes)?,
+            }
+        }
+        if let (Some(changed), false) = (&styles, has_part(package, "styles.xml")) {
+            archive.start_file("styles.xml", deflated)?;
+            archive.write_all(changed)?;
         }
         match &package.pristine {
             Some(pristine) if pristine.fingerprint == workbook.fingerprint() => {
@@ -327,6 +340,43 @@ pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(),
     }
     archive.finish()?;
     Ok(())
+}
+
+fn has_part(package: &OpaquePackage, name: &str) -> bool {
+    package.parts.iter().any(|part| part.name == name)
+}
+
+/// The `styles.xml` that holds `locale`, or `None` when the one of the package already holds it:
+/// that part is edited and the rest of it kept, and a package without one gets the part that
+/// `styles::part` writes.
+fn package_styles(
+    package: &OpaquePackage,
+    locale: &sheetrs_core::Locale,
+    version: &str,
+) -> Result<Option<Vec<u8>>, Error> {
+    let Some(existing) = package.parts.iter().find(|part| part.name == "styles.xml") else {
+        return Ok(Some(crate::styles::part(locale, version).into_bytes()));
+    };
+    if crate::styles::document_locale(existing.bytes.as_slice()).as_ref() == Some(locale) {
+        return Ok(None);
+    }
+    crate::styles::with_locale(&existing.bytes, locale)
+        .map(Some)
+        .map_err(|message| Error::Unsupported(format!("the locale cannot be written: {message}")))
+}
+
+/// The manifest of a package with the entry of `styles.xml` added before the end of the manifest.
+fn manifest_with_styles(manifest: &[u8]) -> Result<Vec<u8>, Error> {
+    let text = String::from_utf8_lossy(manifest);
+    let entry =
+        r#"<manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/>"#;
+    let end = "</manifest:manifest>";
+    let Some(at) = text.rfind(end) else {
+        return Err(Error::Unsupported(
+            "the locale cannot be written: the manifest does not end as expected".to_owned(),
+        ));
+    };
+    Ok(format!("{}{entry}{}", &text[..at], &text[at..]).into_bytes())
 }
 
 fn manifest(styles: bool) -> String {
