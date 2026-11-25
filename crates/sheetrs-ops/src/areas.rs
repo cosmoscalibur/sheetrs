@@ -19,7 +19,8 @@ pub(crate) enum Layout {
     Below(Vec<Rectangle>),
 }
 
-/// The rows, from the first to the last, that cover the columns `from` to `to`.
+/// A piece of the cells that are covered: the columns from the first to the last, and the runs of
+/// rows, each from its first to its last row, that cover them.
 type Piece = (u32, u32, Vec<(u32, u32)>);
 
 /// The cells that `rectangles` cover, as disjoint rectangles: cells that are covered twice count

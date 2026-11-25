@@ -301,6 +301,12 @@ fn nothing_to_copy_leaves_the_clipboard_as_it_was() -> TestResult {
 fn a_formula_without_a_result_cannot_be_copied_with_other_areas() -> TestResult {
     let mut book = workbook()?;
     let clipboard = Clipboard::new();
+    // What the clipboard held stays after the refusal.
+    apply_in(
+        &mut book,
+        &copy(vec![area("S1", (1, 1), (1, 1))]),
+        &clipboard,
+    )?;
     book.mark_formulas_stale();
     let result = apply_in(
         &mut book,
@@ -308,7 +314,7 @@ fn a_formula_without_a_result_cannot_be_copied_with_other_areas() -> TestResult 
         &clipboard,
     );
     assert!(matches!(result, Err(Error::NotCalculated)), "{result:?}");
-    assert!(clipboard.is_empty());
+    assert!(!clipboard.is_empty());
     Ok(())
 }
 

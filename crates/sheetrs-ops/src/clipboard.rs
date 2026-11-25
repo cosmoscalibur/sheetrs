@@ -187,23 +187,23 @@ fn take(
             kind: "name",
         });
     }
-    let mut sheet: Option<(usize, String)> = None;
+    let mut sheet: Option<usize> = None;
     let mut rectangles: Vec<Rectangle> = Vec::new();
     for target in targets {
         let Some((name, first, last)) = located(workbook, target)? else {
             continue;
         };
         let index = index_of(workbook, &name)?;
-        match &sheet {
-            Some((found, _)) if *found != index => {
+        match sheet {
+            Some(found) if found != index => {
                 return Err(Error::ClipboardAreas(AreasFault::Sheets));
             }
             Some(_) => {}
-            None => sheet = Some((index, name)),
+            None => sheet = Some(index),
         }
         rectangles.push((first, last));
     }
-    let Some((index, _)) = sheet else {
+    let Some(index) = sheet else {
         return Ok(None);
     };
     let Some(areas) = layout(&rectangles).map_err(Error::ClipboardAreas)? else {
@@ -337,7 +337,7 @@ fn join_areas(
 
 /// `position` moved by `by` rows or columns, inside the sheet by construction of the areas.
 fn shifted(position: u32, by: i64) -> u32 {
-    u32::try_from(i64::from(position) + by).unwrap_or(0)
+    u32::try_from(i64::from(position) + by).expect("the areas lie inside the sheet")
 }
 
 fn name_texts(workbook: &Workbook) -> Vec<String> {
@@ -354,8 +354,9 @@ fn name_texts(workbook: &Workbook) -> Vec<String> {
 ///
 /// [`Error::NoSuchSheet`], [`Error::NoSuchName`] and [`Error::NotARange`] for a defined name,
 /// [`Error::ClipboardAreas`] for areas that are not one block, [`Error::NotCalculated`] for a
-/// formula of several areas that has no result, [`Error::ArrayFormula`] when the rectangle cuts an array formula and [`Error::SharedFormula`]
-/// when a shared formula cannot be read. The clipboard keeps what it held.
+/// formula of several areas that has no result, [`Error::ArrayFormula`] when the rectangle cuts
+/// an array formula and [`Error::SharedFormula`] when a shared formula cannot be read. The
+/// clipboard keeps what it held.
 pub(crate) fn copy(
     workbook: &Workbook,
     clipboard: &Clipboard,
