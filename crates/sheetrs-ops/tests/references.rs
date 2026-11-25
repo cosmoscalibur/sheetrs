@@ -5,8 +5,8 @@ use sheetrs_calc::Clock;
 use sheetrs_core::{Cell, CellPos, Value, Workbook};
 use sheetrs_ops::{
     CellsRef, Clipboard, ColumnsRef, Error, Matching, NameRef, Operation, Part, Reference, Refs,
-    RowsRef, Search, SheetRef, apply_in, execute_with, find, find_number, offset, optimize, select,
-    span, used_range,
+    RowsRef, Search, SheetRef, apply_in, execute_with, find, offset, optimize, select, span,
+    used_range,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -868,27 +868,51 @@ fn a_span_composes_with_offset_and_the_used_range() -> TestResult {
 }
 
 #[test]
-fn find_number_matches_numbers_and_not_texts() -> TestResult {
+fn find_looks_at_the_text_of_the_edit_line() -> TestResult {
     let mut book = Workbook::new();
+    let two_decimals = book.style_for_format("0.00");
+    let percent = book.style_for_format("0%");
     let mut table = book.sheet_builder("S1");
     table.set(CellPos { row: 0, col: 0 }, &number(1.0))?;
     table.set(CellPos { row: 1, col: 0 }, &text("1"))?;
     table.set(CellPos { row: 2, col: 0 }, &number(2.0))?;
     table.set(CellPos { row: 3, col: 0 }, &number(1.0))?;
+    table.set(CellPos { row: 4, col: 0 }, &number(0.5))?;
+    table.set_cell_style(CellPos { row: 3, col: 0 }, two_decimals);
+    table.set_cell_style(CellPos { row: 4, col: 0 }, percent);
     table.finish();
-    let found = find_number(&book, &[sheet("S1")], 1.0)?;
+    let whole = |text: &str| Search {
+        text: text.to_owned(),
+        matching: Matching::Whole,
+        case_sensitive: false,
+        by_row: false,
+    };
+    // A number and a text that read the same are found alike, and a format that writes `1.00`
+    // does not change what the edit line shows.
+    let found = find(&book, &[sheet("S1")], &whole("1"))?;
     let found: Vec<Reference> = found.into_iter().map(Reference::from).collect();
     assert_eq!(
         found,
-        [cells("S1", (0, 0), (0, 0)), cells("S1", (3, 0), (3, 0))]
+        [
+            cells("S1", (0, 0), (0, 0)),
+            cells("S1", (1, 0), (1, 0)),
+            cells("S1", (3, 0), (3, 0))
+        ]
     );
-    // The rows that hold the number, as an expression.
-    let rows_of = Refs::select(Part::Rows, Refs::find_number(columns("S1", 0, 1), 1.0));
+    // A percentage shows its hundredths with the sign.
+    let found = find(&book, &[sheet("S1")], &whole("50%"))?;
+    assert_eq!(
+        found.into_iter().map(Reference::from).collect::<Vec<_>>(),
+        [cells("S1", (4, 0), (4, 0))]
+    );
+    assert_eq!(find(&book, &[sheet("S1")], &whole("1.00"))?, []);
+    // The rows of the matches, as an expression.
+    let rows_of = Refs::select(Part::Rows, Refs::find(columns("S1", 0, 1), whole("1")));
     assert!(rows_of.finds());
     assert_eq!(
         rows_of.resolve(&book)?,
-        [rows("S1", 0, 1), rows("S1", 3, 1)]
+        [rows("S1", 0, 1), rows("S1", 1, 1), rows("S1", 3, 1)]
     );
-    assert!(find_number(&book, &[sheet("Nope")], 1.0).is_err());
+    assert!(find(&book, &[sheet("Nope")], &whole("1")).is_err());
     Ok(())
 }

@@ -163,6 +163,73 @@ fn mark_minutes(found: &mut [Piece]) {
     }
 }
 
+/// The text that the edit line of the office shows for a serial number whose format is one of dates
+/// and times, in the English of the United States, the only locale measured (the date takes the
+/// first pattern of the locale):
+///
+/// - A format with a date writes the date, as `YYYY-MM-DD` when the format is that of ISO 8601 and
+///   as the locale writes it otherwise, and adds ` HH:MM:SS` when the serial has a time of the day
+///   or the format has a time.
+/// - A format with only a time writes the time of a serial below 1 with the 12-hour clock
+///   (`06:00:00 AM`), and the date and the time of any other serial.
+/// - A format of elapsed time writes the hours, minutes and seconds that have elapsed for a serial
+///   below `ELAPSED_LIMIT`, and the date and the time of any other.
+pub(crate) fn edit(section: &str, serial: f64, locale: &Locale) -> String {
+    let (mut found, _, _) = pieces(section);
+    mark_minutes(&mut found);
+    let has = |wanted: fn(&Piece) -> bool| found.iter().any(wanted);
+    let has_date = has(|p| matches!(p, Piece::Day(_) | Piece::Month(_) | Piece::Year(_)));
+    let has_time = has(|p| {
+        matches!(
+            p,
+            Piece::Hour(_) | Piece::Minute(_) | Piece::Second(_) | Piece::Elapsed(..)
+        )
+    });
+    let elapsed = has(|p| matches!(p, Piece::Elapsed(..)));
+    let timed = ((serial - serial.floor()) * 86_400.0 + 1e-6).floor() > 0.0;
+    let iso = matches!(
+        found
+            .iter()
+            .find(|piece| !matches!(piece, Piece::Literal(_))),
+        Some(Piece::Year(_))
+    ) && found.windows(3).any(|three| {
+        matches!(three, [Piece::Year(_), Piece::Literal(dash), Piece::Month(2)] if dash == "-")
+    });
+    let date = if iso {
+        "YYYY-MM-DD".to_owned()
+    } else {
+        locale
+            .date_patterns()
+            .iter()
+            .find(|pattern| pattern.contains('Y'))
+            .copied()
+            .unwrap_or("M/D/Y")
+            .replace('D', "DD")
+            .replace('M', "MM")
+            .replace('Y', "YYYY")
+    };
+    let date_and_time = || write(&format!("{date} HH:MM:SS"), serial, locale);
+    if !has_date {
+        if elapsed && serial.abs() < ELAPSED_LIMIT {
+            return write("[HH]:MM:SS", serial, locale);
+        }
+        if !elapsed && (0.0..1.0).contains(&serial) {
+            return write("HH:MM:SS AM/PM", serial, locale);
+        }
+        return date_and_time();
+    }
+    if timed || has_time {
+        date_and_time()
+    } else {
+        write(&date, serial, locale)
+    }
+}
+
+/// The serial below which a format of elapsed time is written as elapsed time by `edit`. The office
+/// is measured with serials of 1.25 and 45000.5, which are on each side; where it changes is not
+/// known.
+const ELAPSED_LIMIT: f64 = 10_000.0;
+
 /// The serial number written with the section of a format of dates and times.
 pub(crate) fn write(section: &str, serial: f64, locale: &Locale) -> String {
     let (mut found, twelve, english) = pieces(section);

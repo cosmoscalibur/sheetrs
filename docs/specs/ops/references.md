@@ -36,9 +36,8 @@ None of them changes the workbook, and each takes the references it works on and
 
 | Method | What it does with a reference | What it gives |
 | --- | --- | --- |
-| `find` | looks for a text inside the cells that the reference covers: the search is narrowed to the reference | references to cells (`CellsRef`, one per cell that matches), whatever it looked in. See [Find](find.md) |
+| `find` | looks for a text inside the cells that the reference covers, in the text that the edit line of each cell shows (a number is looked at as its digits, a date as its date): the search is narrowed to the reference | references to cells (`CellsRef`, one per cell that matches), whatever it looked in. See [Find](find.md) |
 | `select` | widens the reference to a part of what it spans: its sheet (`Part::Sheet`), its columns (`Part::Columns`) or its rows (`Part::Rows`) | the reference to that part |
-| `find_number` | looks for a number inside the cells that the reference covers: only a cell whose value is a number with the same bits matches (a text that reads as the number does not, a formula matches by the number it caches) | references to cells, like `find` |
 | `offset` | moves the reference a number of rows and columns, with the same size | the reference at the place it moved to |
 | `used_range` | takes the sheet of the reference | the rectangle of cells that holds a value or a formula, from the first to the last of them in rows and columns; none for an empty sheet |
 | `span` | takes two references of the same kind (both columns, both rows or both cells) in the same sheet | the reference from the start of the first to the end of the second, whichever comes first: the columns, the rows or the rectangle that holds both |
@@ -84,7 +83,6 @@ they come:
 | `Refs::offset(rows, columns, of)` | every reference of `of` moved |
 | `Refs::used(of)` | the used range of the sheet of every reference of `of` |
 | `Refs::span(from, to)` | the reference from the start of the one `from` gives to the end of the one `to` gives |
-| `Refs::find_number(within, number)` | the cells that hold the number in the cells that `within` covers |
 | `Refs::find(within, search)` | the cells that match in the cells that `within` covers |
 
 An expression that gives no reference changes nothing. A reference is not its own operation: with
@@ -113,7 +111,7 @@ the planner reads what it names to fuse the operations.
 | `select` takes the line at an end of what a reference spans. | `select_takes_the_line_at_an_end` in `sheetrs-ops` |
 | The used range is the rectangle that holds a value or a formula; an empty sheet has none. | `the_used_range_is_where_the_sheet_holds_something` in `sheetrs-ops` |
 | `span` reaches from the start of one reference to the end of the other, whichever comes first, and refuses other kinds and other sheets. | `a_span_reaches_from_the_start_of_one_to_the_end_of_the_other` and `a_span_composes_with_offset_and_the_used_range` in `sheetrs-ops` |
-| `find_number` matches numbers and not texts that read as them. | `find_number_matches_numbers_and_not_texts` in `sheetrs-ops` |
+| `find` matches the text of the edit line of a cell, whatever its format: a number and a text that read the same are found alike. | `find_looks_at_the_text_of_the_edit_line` in `sheetrs-ops` and `searching_values_looks_at_the_edit_line` in `sheetrs-ops` (oracle) |
 | `offset` moves a reference with its size, the range of a name included, and refuses a sheet and what leaves the sheet. | `offset_moves_a_reference_without_changing_its_size`, `offset_refuses_what_cannot_move` and `offset_follows_a_search_in_an_expression` in `sheetrs-ops` |
 | `Clear` and `ToValues` act on every reference, searches included. | `clear_and_to_values_act_on_every_reference` in `sheetrs-ops` |
 | An expression that gives nothing changes nothing. | `an_expression_that_gives_nothing_changes_nothing` in `sheetrs-ops` |

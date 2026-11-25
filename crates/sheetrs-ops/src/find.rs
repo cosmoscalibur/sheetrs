@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use sheetrs_core::{CellPos, ValueRef, Workbook};
+use sheetrs_core::{CellPos, Workbook};
 
 use crate::reference::regions;
 use crate::{CellsRef, Error, Reference};
@@ -32,12 +32,17 @@ pub struct Search {
 /// The cells of `workbook` whose text matches `search`, one reference each, in the order of the
 /// visit.
 ///
-/// The visit covers the references of `within`, each in the order it is given. Inside a rectangle the visit goes column by column, each
-/// from the top, or row by row when [`Search::by_row`] is set. A cell that a later reference
-/// covers again appears only where it was first found. Only cells whose value is a text match; a
-/// formula matches by the text it caches, which is out of date when the formula is stale. An empty
-/// text matches no cell. A rectangle whose corners are swapped covers the same cells as the
-/// rectangle in order, and a reference of no columns or no rows covers none.
+/// The text of a cell is the one that its edit line shows (see
+/// [`sheetrs_formula::edit_text`]): a number is looked at as its text, the digits of its value and
+/// not the ones its format writes, and a boolean as `TRUE` or `FALSE`. An empty cell and an error
+/// match nothing.
+///
+/// The visit covers the references of `within`, each in the order it is given. Inside a rectangle
+/// the visit goes column by column, each from the top, or row by row when [`Search::by_row`] is
+/// set. A cell that a later reference covers again appears only where it was first found. A formula
+/// matches by the value it caches, which is out of date when the formula is stale. An empty text
+/// matches no cell. A rectangle whose corners are swapped covers the same cells as the rectangle in
+/// order, and a reference of no columns or no rows covers none.
 ///
 /// # Errors
 ///
@@ -49,9 +54,8 @@ pub fn find(
     within: &[Reference],
     search: &Search,
 ) -> Result<Vec<CellsRef>, Error> {
+    let regions = regions(workbook, within)?;
     if search.text.is_empty() {
-        // The sheets are still checked, as a search that looks at them is.
-        regions(workbook, within)?;
         return Ok(Vec::new());
     }
     let wanted = if search.case_sensitive {
@@ -59,55 +63,32 @@ pub fn find(
     } else {
         search.text.to_lowercase()
     };
-    visit(workbook, within, search.by_row, |value| match value {
-        ValueRef::Text(text) => matches(text, &wanted, search),
-        _ => false,
-    })
-}
-
-/// The cells of `workbook` whose value is the number `number`, one reference each, in the order of
-/// the visit of [`find`] (column by column). Only a cell whose value is a number matches: a text
-/// that reads as the number does not, and a formula matches by the number it caches. The number
-/// matches when it has the same bits, so `-0.0` is not `0.0`.
-///
-/// # Errors
-///
-/// The errors of [`find`].
-pub fn find_number(
-    workbook: &Workbook,
-    within: &[Reference],
-    number: f64,
-) -> Result<Vec<CellsRef>, Error> {
-    visit(
-        workbook,
-        within,
-        false,
-        |value| matches!(value, ValueRef::Number(found) if found.to_bits() == number.to_bits()),
-    )
-}
-
-/// The cells that `within` covers whose value `wanted` accepts, in the order of the visit.
-fn visit(
-    workbook: &Workbook,
-    within: &[Reference],
-    by_row: bool,
-    wanted: impl Fn(&ValueRef<'_>) -> bool,
-) -> Result<Vec<CellsRef>, Error> {
-    let regions = regions(workbook, within)?;
     // One region visits each cell once; only several can cover a cell again.
     let several = regions.len() > 1;
     let mut seen: HashSet<(String, CellPos)> = HashSet::new();
     let mut found: Vec<CellsRef> = Vec::new();
     for (sheet, first, last) in regions {
+        let index = workbook
+            .sheets()
+            .position(|view| view.name() == sheet)
+            .ok_or_else(|| Error::NoSuchSheet(sheet.clone()))?;
         let view = workbook
-            .sheet(&sheet)
+            .sheets()
+            .nth(index)
             .ok_or_else(|| Error::NoSuchSheet(sheet.clone()))?;
         let mut hits: Vec<CellPos> = view
             .cells_in(first, last)
-            .filter(|(_, cell)| wanted(&cell.value))
+            .filter(|(pos, cell)| {
+                sheetrs_formula::edit_text(
+                    workbook.number_format_of(index, *pos),
+                    &cell.value,
+                    workbook.locale(),
+                )
+                .is_some_and(|text| matches(&text, &wanted, search))
+            })
             .map(|(pos, _)| pos)
             .collect();
-        if by_row {
+        if search.by_row {
             hits.sort_unstable();
         }
         for pos in hits {

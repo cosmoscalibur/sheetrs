@@ -1095,6 +1095,183 @@ fn replacing_values_makes_constants() -> TestResult {
     Ok(())
 }
 
+/// The cells of a column with the number formats they have in the oracle: what a number, a
+/// percentage, a date and a time show is not what a search looks at.
+const EDIT_LINE_CELLS: &[(&str, f64, &str)] = &[
+    ("A1", 1.0, "General"),
+    ("A2", 1.0, "0.00"),
+    ("A3", 1.0, "0%"),
+    ("A4", 0.5, "0%"),
+    ("A5", 0.125, "0.00%"),
+    ("A8", 45_000.0, "YYYY-MM-DD"),
+    ("A9", 45_000.5, "YYYY-MM-DD"),
+    ("A10", 45_000.0, "DD/MM/YYYY"),
+    ("A11", 0.25, "HH:MM:SS"),
+    ("A12", 0.75, "H:MM"),
+    ("A13", 0.5, "HH:MM:SS AM/PM"),
+    ("A14", 1.25, "[HH]:MM:SS"),
+    ("A15", 45_000.5, "DD/MM/YYYY HH:MM"),
+    ("A16", 45_000.0, "DD/MM/YYYY HH:MM"),
+    ("A17", 1e-10, "General"),
+    ("A18", 1e-20, "General"),
+    ("A19", 1e15, "General"),
+    ("A20", 1e16, "General"),
+    ("A21", 0.1 + 0.2, "General"),
+    ("A22", 1234.5, "#,##0.00"),
+    ("A23", 1.0 / 3.0, "0.00"),
+    ("A24", 45_000.0, "MMMM D, YYYY"),
+    ("A25", 1.0, "\"x\"0"),
+    ("A26", 0.5, "HH:MM:SS"),
+    ("A27", 45_000.25, "HH:MM:SS"),
+    ("A28", 45_000.0, "D-M-YYYY"),
+    ("A29", -1.5, "0.0;(0.0)"),
+    ("A30", 0.0, "0;-0;\"zero\""),
+    ("A31", -0.5, "0.0;0%"),
+    ("A32", -0.5, "0%;0.0"),
+];
+
+/// The whole texts searched for in the cells of [`EDIT_LINE_CELLS`].
+const EDIT_LINE_SEARCHES: &[&str] = &[
+    "1",
+    "1.00",
+    "100%",
+    "50%",
+    "12.5%",
+    "2023-03-15",
+    "2023-03-15 12:00:00",
+    "03/15/2023",
+    "03/15/2023 12:00:00",
+    "03/15/2023 00:00:00",
+    "12/30/1899",
+    "06:00:00 AM",
+    "06:00:00 PM",
+    "12:00:00 PM",
+    "12:00:00",
+    "30:00:00",
+    "0.0000000001",
+    "1E-020",
+    "1000000000000000",
+    "1E+016",
+    "0.3",
+    "1234.5",
+    "0.333333333333333",
+    "x1",
+    "100.00%",
+    "15/03/2023",
+    "March 15, 2023",
+    "-1.5",
+    "0",
+    "zero",
+    "-0.5",
+    "-50%",
+];
+
+/// The model of the cells of [`EDIT_LINE_CELLS`], with the number formats the oracle was given, and
+/// the texts of `cells` besides.
+fn edit_line_workbook(cells: &[(&str, CellInput)]) -> Result<Workbook, Box<dyn std::error::Error>> {
+    let mut workbook = Workbook::new();
+    let styles: Vec<(&str, u32)> = EDIT_LINE_CELLS
+        .iter()
+        .map(|(address, _, format)| (*address, workbook.style_for_format(format)))
+        .collect();
+    let mut builder = workbook.sheet_builder("S1");
+    for (address, style) in &styles {
+        builder.set_cell_style(at(address)?, *style);
+    }
+    for (address, content) in cells {
+        let value = match content {
+            CellInput::Number(number) => Value::Number(*number),
+            CellInput::Text(text) => Value::Text(text.as_str().into()),
+        };
+        builder.set(
+            at(address)?,
+            &Cell {
+                value,
+                formula: None,
+                stale: false,
+            },
+        )?;
+    }
+    builder.finish();
+    Ok(workbook)
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn searching_values_looks_at_the_edit_line() -> TestResult {
+    let mut cells: Vec<(&str, CellInput)> = EDIT_LINE_CELLS
+        .iter()
+        .map(|(address, value, _)| (*address, CellInput::Number(*value)))
+        .collect();
+    cells.push(("A6", CellInput::Text("1".to_owned())));
+    cells.push(("A7", CellInput::Text("1.00".to_owned())));
+    let searches = EDIT_LINE_SEARCHES;
+    let case = |search: &str| Case {
+        name: format!("edit_line_{search}"),
+        sheets: vec![sheet("S1", &cells)],
+        ops: EDIT_LINE_CELLS
+            .iter()
+            .map(|(address, _, format)| Op::SetNumberFormat {
+                sheet: "S1".to_owned(),
+                range: (*address).to_owned(),
+                format: (*format).to_owned(),
+            })
+            .chain([Op::FindReplace {
+                sheet: "S1".to_owned(),
+                range: "A1:A32".to_owned(),
+                search: search.to_owned(),
+                replace: "hit".to_owned(),
+                case_sensitive: false,
+                whole_cell: true,
+                values: true,
+            }])
+            .collect(),
+        reads: vec![read("S1", "A1:A32")],
+    };
+    let cases: Vec<Case> = searches.iter().map(|search| case(search)).collect();
+    let observed = oracle::run(&cases)?.into_observed()?;
+    let mut found = Vec::new();
+    for (search, observed) in searches.iter().zip(&observed) {
+        let mut workbook = edit_line_workbook(&cells)?;
+        apply(
+            &mut workbook,
+            &Operation::FindReplace {
+                within: sheetrs_ops::CellsRef {
+                    sheet: "S1".to_owned(),
+                    first: CellPos { row: 0, col: 0 },
+                    last: CellPos { row: 31, col: 0 },
+                }
+                .into(),
+                search: sheetrs_ops::Search {
+                    text: (*search).to_owned(),
+                    matching: sheetrs_ops::Matching::Whole,
+                    case_sensitive: false,
+                    by_row: false,
+                },
+                replacement: "hit".to_owned(),
+                mode: sheetrs_ops::SearchIn::Values,
+            },
+        )?;
+        for (row, line) in observed.reads[0].cells.iter().enumerate() {
+            let pos = CellPos {
+                row: u32::try_from(row)?,
+                col: 0,
+            };
+            let ours = shown(&workbook, "S1", pos);
+            let oracle_hit = matches!(&line[0], CellValue::String { v, .. } if v == "hit");
+            let our_hit = matches!(&ours, CellValue::String { v, .. } if v == "hit");
+            if oracle_hit != our_hit {
+                found.push(format!(
+                    "search {search:?}, A{}: oracle {oracle_hit}, ours {our_hit}",
+                    row + 1
+                ));
+            }
+        }
+    }
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
 fn showing_rows_undoes_hiding_them() -> TestResult {

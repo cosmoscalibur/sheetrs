@@ -26,8 +26,8 @@ fn text(value: &str) -> Cell {
 }
 
 /// A table whose headers are in row 2, with the key in column F (5), the filter in column D (3)
-/// and the last column M (12); the rows with the number 1 in the filter column are hidden, and a
-/// text "1" in it is not that number.
+/// and the last column M (12); the rows whose cell of the filter column shows "1" are hidden, a
+/// text "1" as well as the number.
 fn workbook() -> Result<Workbook, Box<dyn std::error::Error>> {
     workbook_with(&[])
 }
@@ -71,7 +71,7 @@ fn flow<'a>() -> Flow<'a> {
         header_row: 2,
         key_header: "Key",
         filter_header: "Filter",
-        hidden_value: 1.0,
+        hidden_text: "1",
         columns_kept: 5,
         other_sheets: &["OTHER", "FIRST"],
     }
@@ -92,7 +92,7 @@ fn the_flow_hides_converts_and_deletes() -> TestResult {
     assert_eq!(
         operations,
         vec![
-            Operation::hide_rows("INPUTS", &[(3, 1), (6, 1)]),
+            Operation::hide_rows("INPUTS", &[(3, 1), (6, 1), (8, 1)]),
             Operation::ToValues {
                 target: columns("INPUTS", 5, 1)
             },
@@ -135,7 +135,7 @@ fn rows_up_to_the_header_are_never_hidden() -> TestResult {
     let operations = operations(&book, &flow())?;
     assert_eq!(
         operations[0],
-        Operation::hide_rows("INPUTS", &[(3, 1), (6, 1)])
+        Operation::hide_rows("INPUTS", &[(3, 1), (6, 1), (8, 1)])
     );
     Ok(())
 }
@@ -163,7 +163,7 @@ fn no_hidden_row_and_no_column_to_delete_leave_no_operation() -> TestResult {
         header_row: 0,
         key_header: "Key",
         filter_header: "Filter",
-        hidden_value: 1.0,
+        hidden_text: "1",
         columns_kept: 5,
         other_sheets: &[],
     };

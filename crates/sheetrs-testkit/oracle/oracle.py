@@ -24,6 +24,7 @@ from pathlib import Path
 import uno
 from com.sun.star.beans import PropertyValue
 from com.sun.star.connection import NoConnectException
+from com.sun.star.lang import Locale
 from com.sun.star.sheet.FilterOperator import GREATER
 from com.sun.star.sheet.FormulaResult import STRING as FORMULA_RESULT_STRING
 from com.sun.star.table.CellContentType import EMPTY, FORMULA, TEXT, VALUE
@@ -424,6 +425,13 @@ def apply_op(desktop, document, dispatcher, op):
             controller = document.CurrentController
             controller.select(sheet.getCellRangeByName(op["cell"]))
             dispatcher.executeDispatch(controller.Frame, ".uno:Paste", "", 0, ())
+        elif kind == "set_number_format":
+            locale = Locale("en", "US", "")
+            formats = document.NumberFormats
+            key = formats.queryKey(op["format"], locale, False)
+            if key == -1:
+                key = formats.addNew(op["format"], locale)
+            clipboard_range(sheet, op["range"]).NumberFormat = key
         elif kind == "set_array":
             sheet.getCellRangeByName(op["range"]).setArrayFormula(op["formula"])
         elif kind == "set_background":

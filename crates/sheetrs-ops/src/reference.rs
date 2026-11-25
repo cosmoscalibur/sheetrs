@@ -13,7 +13,7 @@
 use sheetrs_core::{CellPos, MAX_COLS, MAX_ROWS, ValueRef, Workbook};
 
 use crate::names::rectangle_of;
-use crate::{Error, Search, find, find_number};
+use crate::{Error, Search, find};
 
 /// A whole sheet.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -439,8 +439,8 @@ pub fn span(workbook: &Workbook, from: &Reference, to: &Reference) -> Result<Ref
 ///
 /// A literal reference and an extension (`Many`) need nothing but themselves; [`Refs::Select`]
 /// and [`Refs::Offset`] of those too, unless the offset leaves the sheet or moves a sheet or a
-/// defined name, which [`Refs::literal`] leaves to the run. [`Refs::Find`] and [`Refs::FindNumber`]
-/// read the calculated cells of the workbook when the operation runs, and [`Refs::Used`] its cells
+/// defined name, which [`Refs::literal`] leaves to the run. [`Refs::Find`] reads the
+/// calculated cells of the workbook when the operation runs, and [`Refs::Used`] its cells
 /// that hold something, so what they give is what the workbook holds at that place of a plan.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Refs {
@@ -477,13 +477,6 @@ pub enum Refs {
         from: Box<Refs>,
         /// Where it ends.
         to: Box<Refs>,
-    },
-    /// The cells that hold the number `number`, in the cells that `within` covers.
-    FindNumber {
-        /// Where to look, in the order the references come.
-        within: Box<Refs>,
-        /// The number, matched by its bits.
-        number: f64,
     },
     /// The cells that hold the text `search` looks for, in the cells that `within` covers.
     Find {
@@ -538,15 +531,6 @@ impl Refs {
         }
     }
 
-    /// The cells that hold the number `number` in the cells that `within` covers.
-    #[must_use]
-    pub fn find_number(within: impl Into<Refs>, number: f64) -> Self {
-        Self::FindNumber {
-            within: Box::new(within.into()),
-            number,
-        }
-    }
-
     /// Every reference of `of` moved `rows` down and `columns` to the right.
     #[must_use]
     pub fn offset(rows: i64, columns: i64, of: impl Into<Refs>) -> Self {
@@ -574,7 +558,7 @@ impl Refs {
             Self::Many(all) => all.iter().any(Self::finds),
             Self::Select { of, .. } | Self::Offset { of, .. } | Self::Used { of } => of.finds(),
             Self::Span { from, to } => from.finds() || to.finds(),
-            Self::Find { .. } | Self::FindNumber { .. } => true,
+            Self::Find { .. } => true,
         }
     }
 
@@ -597,7 +581,6 @@ impl Refs {
             | Self::Offset { .. }
             | Self::Used { .. }
             | Self::Span { .. }
-            | Self::FindNumber { .. }
             | Self::Find { .. } => None,
         }
     }
@@ -608,10 +591,7 @@ impl Refs {
     #[must_use]
     pub fn literal(&self) -> Option<Vec<Reference>> {
         match self {
-            Self::One(Reference::Name(_))
-            | Self::Used { .. }
-            | Self::FindNumber { .. }
-            | Self::Find { .. } => None,
+            Self::One(Reference::Name(_)) | Self::Used { .. } | Self::Find { .. } => None,
             Self::One(reference) => Some(vec![reference.clone()]),
             Self::Many(all) => {
                 let mut references = Vec::new();
@@ -685,13 +665,6 @@ impl Refs {
                 };
                 let ([from], [to]) = (one(from)?, one(to)?);
                 vec![span(workbook, &from, &to)?]
-            }
-            Self::FindNumber { within, number } => {
-                let within = within.resolve(workbook)?;
-                find_number(workbook, &within, *number)?
-                    .into_iter()
-                    .map(Reference::from)
-                    .collect()
             }
             Self::Find { within, search } => {
                 let within = within.resolve(workbook)?;

@@ -123,6 +123,13 @@ pub enum Op {
         range: String,
         color: u32,
     },
+    /// Gives the cells of the range a number format, in the English of the United States
+    /// (`0.00`, `0%`, `YYYY-MM-DD`).
+    SetNumberFormat {
+        sheet: String,
+        range: String,
+        format: String,
+    },
     /// Fills the range with an array formula, in the UNO grammar.
     SetArray {
         sheet: String,

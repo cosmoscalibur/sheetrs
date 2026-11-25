@@ -157,7 +157,16 @@ fn collect(
             } else {
                 let shown = match cell.value {
                     ValueRef::Text(text) => text.to_owned(),
-                    ValueRef::Number(number) => shown_number(number),
+                    ValueRef::Number(_) => {
+                        let Some(shown) = sheetrs_formula::edit_text(
+                            workbook.number_format_of(index, pos),
+                            &cell.value,
+                            workbook.locale(),
+                        ) else {
+                            continue;
+                        };
+                        shown
+                    }
                     _ => continue,
                 };
                 if has_formula && cell.stale {
@@ -181,12 +190,6 @@ fn collect(
         }
     }
     Ok(sheets)
-}
-
-/// The text of a number as the search sees it: its 15 significant digits.
-fn shown_number(number: f64) -> String {
-    let rounded: f64 = format!("{number:.14e}").parse().unwrap_or(number);
-    rounded.to_string()
 }
 
 /// The text after the replacement, or `None` when `search` does not match it.

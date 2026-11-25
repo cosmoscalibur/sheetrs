@@ -16,6 +16,7 @@ Operation observed through `sheetrs-testkit`, applied by `sheetrs-ops` (`find_re
 | Everything is checked before anything changes: a sheet that is not there, or a formula that is not calculated in the search for values, leaves the workbook as it was. | `failed_replacement_changes_nothing` in `sheetrs-ops` |
 | The cells of an array formula do not change. | `replacing_skips_array_formula_cells` in `sheetrs-ops` |
 | The formulas of the workbook are marked to calculate again when a cell changes. | `replacing_formulas_keeps_formulas` in `sheetrs-ops` |
+| A number is searched as the text of its edit line, the same as in [Find](find.md): its digits whatever its format, its hundredths with `%` for a percentage, and its date or time. | `searching_values_looks_at_the_edit_line` in `sheetrs-ops` (oracle) |
 | A defined name among the references to look in is the range it points at, as in [Clear](clear.md): the same resolution and the same errors (`Error::NoSuchName`, `Error::NotARange`). The oracle replaces in the range of a name of one area. | `replacing_name_changes_range` in `sheetrs-ops` (oracle and model) |
 
 ## Open defects
@@ -24,7 +25,6 @@ Operation observed through `sheetrs-testkit`, applied by `sheetrs-ops` (`find_re
 | --- | --- | --- |
 | Searching values compares the results that were calculated before the operation; the oracle recalculates the cells that read a replaced cell as it goes, so a formula whose result stops matching stays a formula there and becomes a constant here. | M3 | It needs the dependents recalculated after each cell. |
 | The text that results is read as a plain decimal number only; dates, times, percentages, booleans, a leading apostrophe and text that starts with `=` stay text, where the oracle gives them their type or a formula. Cells with the Text format also keep text there. | M3 | It needs the number formats of the cells and the parsing of what is typed. |
-| The oracle can also search with regular expressions and wildcards, search the shown text of formatted numbers, and skip filtered rows; none of them is offered. | M3 | They are options of the search that no plan needs yet. |
+| The oracle can also search with regular expressions and wildcards, and skip filtered rows; none of them is offered. | M3 | They are options of the search that no plan needs yet. |
 | A search for an empty text finds nothing; the oracle is measured for it only by its return of 0. | M3 | None. |
-| A number is searched as its 15 significant digits written in decimal; the oracle writes large and small numbers with an exponent. | M3 | It needs the number-to-text rules of the oracle. |
 | The oracle marks as stale only the dependents of the changed cells; every formula is marked here. | M3 | `Clear` and `ToValues` already flag only the readers of the cells they change (`sheetrs_calc::formulas_that_read`); a replacement changes the text of formulas as well, and no scenario with results that no formula gives measures which readers the oracle calculates again. |

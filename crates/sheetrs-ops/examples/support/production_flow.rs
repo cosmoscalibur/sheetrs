@@ -4,9 +4,10 @@
 //! The references are resolved on the workbook as it is read, so the operations that come back
 //! name lines and cells and can be fused.
 
-use sheetrs_core::Workbook;
+use sheetrs_core::{CellPos, Workbook};
 use sheetrs_ops::{
-    ColumnsRef, Matching, Operation, Part, Reference, Refs, RowsRef, Search, SheetRef, used_range,
+    CellsRef, ColumnsRef, Matching, Operation, Part, Reference, Refs, RowsRef, Search, SheetRef,
+    used_range,
 };
 
 /// What the flow looks for.
@@ -21,10 +22,9 @@ pub struct Flow<'a> {
     pub key_header: &'a str,
     /// The header of the column that decides which rows are hidden.
     pub filter_header: &'a str,
-    /// The number that a cell of the filter column holds in the rows that are hidden: only a
-    /// cell whose value is that number, not a text that reads as it. The rows up to the header row
-    /// are never hidden.
-    pub hidden_value: f64,
+    /// The whole text that a search finds in a cell of the filter column, below the header row,
+    /// whose row is hidden (see [`sheetrs_ops::find`] for the text of a cell).
+    pub hidden_text: &'a str,
     /// How many columns after the key stay as they are, with their formulas.
     pub columns_kept: u32,
     /// The sheets that only lose their first columns.
@@ -59,8 +59,8 @@ impl From<sheetrs_ops::Error> for FlowError {
 
 /// The operations of the flow for `workbook`.
 ///
-/// Hide the rows whose filter column holds the number; convert the key column and the columns
-/// after the kept ones to values; delete the columns from `B` to the one before the key (when the
+/// Hide the rows whose filter column, below the header row, holds the text; convert the key column
+/// and the columns after the kept ones to values; delete the columns from `B` to the one before the key (when the
 /// key is after `B`); and delete, in each other sheet, the columns from `B` to the one before its
 /// first column with data (when that is after `B`).
 ///
@@ -101,10 +101,7 @@ pub fn operations(workbook: &Workbook, flow: &Flow<'_>) -> Result<Vec<Operation>
     };
     let mut operations = Vec::new();
 
-    let mut hidden =
-        Refs::select(Part::Rows, Refs::find_number(filter, flow.hidden_value)).resolve(workbook)?;
-    // The rows above the data, and the header row, are never hidden.
-    hidden.retain(|row| matches!(row, Reference::Rows(found) if found.first > flow.header_row));
+    let hidden = rows_to_hide(workbook, flow, &table, &filter)?;
     if !hidden.is_empty() {
         operations.push(Operation::Hide {
             target: Refs::of(hidden),
@@ -168,4 +165,40 @@ pub fn operations(workbook: &Workbook, flow: &Flow<'_>) -> Result<Vec<Operation>
         }
     }
     Ok(operations)
+}
+
+/// The rows whose cell of the filter column, below the header row, shows the text that hides them:
+/// a search for that whole text in the cells of the column from the row after the headers to the
+/// last row with data.
+fn rows_to_hide(
+    workbook: &Workbook,
+    flow: &Flow<'_>,
+    table: &Reference,
+    filter: &Reference,
+) -> Result<Vec<Reference>, FlowError> {
+    let Reference::Columns(filter_columns) = filter else {
+        unreachable!("select of the columns gives columns")
+    };
+    let Some(used) = used_range(workbook, table)?.filter(|used| flow.header_row < used.last.row)
+    else {
+        return Ok(Vec::new());
+    };
+    let cells = CellsRef {
+        sheet: flow.table.to_owned(),
+        first: CellPos {
+            row: flow.header_row + 1,
+            col: filter_columns.first,
+        },
+        last: CellPos {
+            row: used.last.row,
+            col: filter_columns.first,
+        },
+    };
+    let search = Search {
+        text: flow.hidden_text.to_owned(),
+        matching: Matching::Whole,
+        case_sensitive: false,
+        by_row: false,
+    };
+    Ok(Refs::select(Part::Rows, Refs::find(cells, search)).resolve(workbook)?)
 }

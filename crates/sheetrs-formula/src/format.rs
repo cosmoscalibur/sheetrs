@@ -1,5 +1,6 @@
 //! Numbers written with a number format, as `TEXT` and `DOLLAR` write them.
 
+use sheetrs_core::{Locale, ValueRef};
 use sheetrs_io::fifteen_digits;
 
 /// What a place of a digit without a digit writes: a space as wide as a digit.
@@ -557,6 +558,61 @@ pub(crate) fn has_fraction(format: &str) -> bool {
 /// and times write the date.
 pub(crate) fn number_with(format: &str, value: f64) -> String {
     write_number(format, value, Marks::of(format))
+}
+
+/// The text that a search of values compares with a cell: the one that its edit line shows, which is
+/// not the one that its number format writes. A text is itself and a boolean is `TRUE` or `FALSE`;
+/// an empty cell, an error and a number that is not finite are no text. A number is written with 15 significant digits whatever
+/// its format (the notation of `General`), except that a percentage is the number of hundredths with
+/// `%`, and a date or a time is written in the form that the edit line gives it: the date of the
+/// locale, or ISO 8601 when the format is that, and the time of the day when the number has one.
+#[must_use]
+pub fn edit_text(format: &str, value: &ValueRef<'_>, locale: &Locale) -> Option<String> {
+    match value {
+        ValueRef::Text(text) => Some((*text).to_owned()),
+        ValueRef::Bool(flag) => Some(if *flag { "TRUE" } else { "FALSE" }.to_owned()),
+        ValueRef::Number(number) if number.is_finite() => {
+            Some(edit_number(format, *number, locale))
+        }
+        ValueRef::Number(_) | ValueRef::Empty | ValueRef::Error(_) => None,
+    }
+}
+
+/// `general` as the edit line writes it: an exponent has three digits and the mantissa has no
+/// trailing zeros (`1E-020`, `1.5E+016`).
+fn edit_general(number: f64) -> String {
+    let text = general(number);
+    let Some((mantissa, exponent)) = text.split_once('E') else {
+        return text;
+    };
+    let mantissa = if mantissa.contains('.') {
+        mantissa.trim_end_matches('0').trim_end_matches('.')
+    } else {
+        mantissa
+    };
+    let (sign, digits) = exponent.split_at(1);
+    format!("{mantissa}E{sign}{digits:0>3}")
+}
+
+fn edit_number(format: &str, number: f64, locale: &Locale) -> String {
+    let sections = split_sections(format);
+    // The type of the format, which decides the text, is that of its first section.
+    let chosen = sections.first().map_or("", String::as_str);
+    if crate::datefmt::is_date_format(chosen) {
+        return crate::datefmt::edit(chosen, number, locale);
+    }
+    let percent = parse_section(chosen, Marks::of(format))
+        .tokens
+        .contains(&Token::Percent);
+    let text = if percent {
+        format!("{}%", edit_general(number * 100.0))
+    } else {
+        edit_general(number)
+    };
+    match locale.decimal() {
+        '.' => text,
+        point => text.replace('.', &point.to_string()),
+    }
 }
 
 /// A number written with a format that is in English notation (`.` for the decimal point and `,` for the

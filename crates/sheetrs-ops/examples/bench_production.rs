@@ -57,7 +57,7 @@ fn flow() -> Flow<'static> {
         header_row: 0,
         key_header: "Code",
         filter_header: "Resumen Contadia",
-        hidden_value: 1.0,
+        hidden_text: "1",
         columns_kept: 5,
         other_sheets: &["INFO_PERSONAL", "BIENES", "DEUDAS"],
     }

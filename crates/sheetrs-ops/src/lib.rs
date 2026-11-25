@@ -27,7 +27,7 @@ use sheetrs_core::{CellPos, LimitError, Workbook};
 
 pub use clipboard::{Clipboard, PasteOperation, PasteShift, PasteWhat};
 pub use execute::{Stats, execute, execute_in, execute_in_order_in, execute_with};
-pub use find::{Matching, Search, find, find_number};
+pub use find::{Matching, Search, find};
 pub use planner::{Plan, optimize};
 pub use reference::{
     CellsRef, ColumnsRef, NameRef, Part, Reference, Refs, RowsRef, SheetRef, offset, select, span,
