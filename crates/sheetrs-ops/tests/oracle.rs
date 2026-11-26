@@ -4342,6 +4342,66 @@ fn clipboard_recalculates_only_what_it_changes() -> TestResult {
     Ok(())
 }
 
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_cut_rewrites_the_names_that_read_its_cells() -> TestResult {
+    let sheets = || {
+        vec![
+            sheet(
+                "S1",
+                &[
+                    ("A1", CellInput::Number(1.0)),
+                    ("B1", CellInput::Number(2.0)),
+                    ("A2", CellInput::Number(3.0)),
+                    ("B2", CellInput::Number(4.0)),
+                    ("D1", formula("=SUM(inside)")),
+                    ("E1", formula("=SUM(partial)")),
+                    ("F1", formula("=single")),
+                ],
+            ),
+            sheet("S2", &[("A1", CellInput::Number(9.0))]),
+        ]
+    };
+    let names = [
+        ("before", None, "S1!$D$4"),
+        ("inside", None, "S1!$A$1:$B$2"),
+        ("partial", None, "S1!$A$1:$C$1"),
+        ("single", None, "S1!$B$2"),
+        ("other_sheet", None, "S2!$A$1"),
+        ("local", Some(0), "S1!$A$1"),
+        ("after", None, "S1!$D$5"),
+    ];
+    for (label, steps) in [
+        (
+            "cut_and_paste",
+            vec![cut_step("S1", "A1:B2")?, paste_step("S1", "A10")?],
+        ),
+        (
+            "cut_and_paste_in_another_sheet",
+            vec![cut_step("S1", "A1:B2")?, paste_step("S2", "C3")?],
+        ),
+        (
+            "copy_and_paste",
+            vec![copy_step("S1", "A1:B2")?, paste_step("S1", "A10")?],
+        ),
+    ] {
+        let book = stale_book(sheets(), &[], &names)?;
+        let (ops, operations): (Vec<Op>, Vec<Operation>) = steps
+            .into_iter()
+            .map(|step| (step.oracle, step.model))
+            .unzip();
+        let (found, _) = opened_differences(
+            &format!("clipboard_names_{label}"),
+            &book,
+            ops,
+            &operations,
+            &[("S1", "A1:F12"), ("S2", "A1:D4")],
+        )?;
+        assert!(found.is_empty(), "{label}\n{}", found.join("\n"));
+    }
+    Ok(())
+}
+
 /// The sheets `S1` and `S2` with a text in each cell of `A1:C3`.
 fn lettered_sheets() -> Vec<SheetSpec> {
     ["S1", "S2"]
