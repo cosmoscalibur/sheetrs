@@ -58,6 +58,7 @@ compared byte by byte:
 | Two threads read the formulas that a deletion rewrites | `TC2025` −18 %, `PT2026` −17 % | +3 % |
 | Two threads read what the formulas read, to build the graph | `TC2025` −22 %, `usuario 5` −13 % | +4 % |
 | Shared formulas written out in batches of 16 columns that share one text buffer, when a conversion to values needs them as text | none | −8 % in `PT2026` (398 to 367 MB), −2 % in `TC2025` (483 to 472 MB) |
+| An entry of the graph of 24 bytes (the extent of array formulas in a table of its own) and an index of cells of 12 bytes | none (interleaved A/B: +0.2 % and +1.6 %, the control book +1.7 %) | −0.6 % in `PT2026`, −0.5 % in `TC2025`; the memory the first graph keeps drops 19 MB and 15 MB |
 | The graph keeps the parsed expression of at most 1024 shared groups at a time | none (interleaved A/B: −0.3 % and +1.1 %, within the 2 % noise of a control book) | −7.6 % in `PT2026` (369 to 341 MB), −3.1 % in `TC2025` (481 to 466 MB) |
 
 Not done, with the reason: the graph is already built once for hiding rows, the conversions and the

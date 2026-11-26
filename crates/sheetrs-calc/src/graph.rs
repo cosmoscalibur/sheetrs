@@ -95,8 +95,6 @@ fn reads_by_text(text: &str) -> bool {
 struct Entry {
     sheet: u32,
     pos: CellPos,
-    /// The first and last cell of the array that the formula fills.
-    extent: Option<Box<(CellPos, CellPos)>>,
     /// Where its precedents are among the places of `Graph::area_ids`.
     precedents: (u32, u32),
     stale: bool,
@@ -127,10 +125,6 @@ impl Entry {
 
     fn sheet(&self) -> usize {
         usize::try_from(self.sheet).unwrap_or(usize::MAX)
-    }
-
-    fn extent(&self) -> Option<(CellPos, CellPos)> {
-        self.extent.as_deref().copied()
     }
 
     /// Where its precedents are among the places of `Graph::area_ids`.
@@ -187,14 +181,43 @@ fn intern(areas: &mut Vec<Resolved>, interner: &mut Interner, area: Resolved) ->
 /// A sheet and the rows and columns of a rectangle in it, each from its first to its last.
 pub(crate) type Rect = (usize, (u32, u32), (u32, u32));
 
+/// The key of a cell and the place of the formula that holds it.
+// Packed so that it takes the sizes of its two fields, with no padding to the alignment of the key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(C, packed)]
+struct Held {
+    key: u64,
+    id: u32,
+}
+
+impl Held {
+    fn new(key: u64, id: u32) -> Self {
+        Self { key, id }
+    }
+
+    fn key(self) -> u64 {
+        self.key
+    }
+
+    fn id(self) -> u32 {
+        self.id
+    }
+}
+
+/// The first and last cell of the array that each array formula fills, by the place of the formula,
+/// in ascending order of the places: [`Graph::extent`] searches it by bisection.
+type Extents = Vec<(u32, (CellPos, CellPos))>;
+
 pub(crate) struct Graph {
     entries: Vec<Entry>,
+    /// The extent of each array formula.
+    extents: Extents,
     /// The rectangles that formulas read, each once.
     areas: Vec<Resolved>,
     /// The rectangles that each formula reads, in the order of its text, as places in `areas`.
     area_ids: Vec<u32>,
     /// The cells that hold a formula, as their keys and the formula they hold, in order.
-    index: Vec<(u64, u32)>,
+    index: Vec<Held>,
     unread: usize,
     /// The formulas whose text is not read, which have no precedents on the graph.
     unreadable: Vec<usize>,
@@ -562,6 +585,7 @@ impl Graph {
             .collect();
         let mut graph = Self {
             entries: Vec::new(),
+            extents: Vec::new(),
             areas: Vec::new(),
             area_ids: Vec::new(),
             index: Vec::new(),
@@ -585,6 +609,26 @@ impl Graph {
         }
         graph.index.sort_unstable();
         graph
+    }
+
+    /// The first and last cell of the array that formula `id` fills, when it fills one.
+    fn extent(&self, id: usize) -> Option<(CellPos, CellPos)> {
+        let id = u32::try_from(id).ok()?;
+        let at = self
+            .extents
+            .binary_search_by_key(&id, |(owner, _)| *owner)
+            .ok()?;
+        Some(self.extents[at].1)
+    }
+
+    /// The cells formula `id` fills: its own, or those of its array.
+    fn cells_of(&self, id: usize) -> Vec<CellPos> {
+        match self.extent(id) {
+            None => vec![self.entries[id].pos],
+            Some((first, last)) => (first.row..=last.row)
+                .flat_map(|row| (first.col..=last.col).map(move |col| CellPos { row, col }))
+                .collect(),
+        }
     }
 
     /// The rectangles that `entry` reads, in the order of its text.
@@ -652,7 +696,6 @@ impl Graph {
                 self.entries.push(Entry {
                     sheet: u32::try_from(sheet).unwrap_or(u32::MAX),
                     pos,
-                    extent: extent.map(Box::new),
                     precedents: (
                         u32::try_from(start).unwrap_or(u32::MAX),
                         u32::try_from(self.area_ids.len()).unwrap_or(u32::MAX),
@@ -663,8 +706,10 @@ impl Graph {
                     holds: Holds::Formula,
                 });
                 let id32 = u32::try_from(id).unwrap_or(u32::MAX);
-                self.index.push((key(sheet, pos.col, pos.row), id32));
-                if extent.is_some() {
+                self.index
+                    .push(Held::new(key(sheet, pos.col, pos.row), id32));
+                if let Some(extent) = extent {
+                    self.extents.push((id32, extent));
                     anchors.insert(pos, id);
                 }
             }
@@ -684,7 +729,8 @@ impl Graph {
                 self.entries[id].flagged |= !cell.from_load;
             }
             let id32 = u32::try_from(id).unwrap_or(u32::MAX);
-            self.index.push((key(sheet, member.col, member.row), id32));
+            self.index
+                .push(Held::new(key(sheet, member.col, member.row), id32));
         }
     }
 
@@ -778,7 +824,7 @@ impl Graph {
         }
         let entries = &self.entries;
         self.index
-            .retain(|(_, id)| usize::try_from(*id).is_ok_and(|id| entries[id].live()));
+            .retain(|held| usize::try_from(held.id()).is_ok_and(|id| entries[id].live()));
         true
     }
 
@@ -787,9 +833,9 @@ impl Graph {
         let wanted = key(sheet, pos.col, pos.row);
         let at = self
             .index
-            .binary_search_by_key(&wanted, |(found, _)| *found)
+            .binary_search_by_key(&wanted, |held| held.key())
             .ok()?;
-        usize::try_from(self.index[at].1).ok()
+        usize::try_from(self.index[at].id()).ok()
     }
 
     /// The formulas that hold a cell of the rectangle.
@@ -799,9 +845,9 @@ impl Graph {
             (columns.0..=columns.1).flat_map(move |col| {
                 let low = key(sheet, col, rows.0);
                 let high = key(sheet, col, rows.1);
-                let start = self.index.partition_point(|(found, _)| *found < low);
-                let end = self.index.partition_point(|(found, _)| *found <= high);
-                self.index[start..end].iter().map(|(_, id)| *id)
+                let start = self.index.partition_point(|held| held.key() < low);
+                let end = self.index.partition_point(|held| held.key() <= high);
+                self.index[start..end].iter().map(|held| held.id())
             })
         })
     }
@@ -863,7 +909,8 @@ impl Graph {
     fn next_read(&self, cursor: &mut Cursor) -> Option<usize> {
         loop {
             while cursor.at < cursor.end {
-                let (found, read) = self.index[cursor.at];
+                let held = self.index[cursor.at];
+                let (found, read) = (held.key(), held.id());
                 cursor.at += 1;
                 // A walk over several columns at once keeps the formulas that are in the rows.
                 if let Some((first, last)) = cursor.rows {
@@ -906,9 +953,9 @@ impl Graph {
                     cursor.col,
                 )
             };
-            cursor.at = self.index.partition_point(|(found, _)| *found < low);
+            cursor.at = self.index.partition_point(|held| held.key() < low);
             cursor.end =
-                cursor.at + self.index[cursor.at..].partition_point(|(found, _)| *found <= high);
+                cursor.at + self.index[cursor.at..].partition_point(|held| held.key() <= high);
             // The rows are all of them for a whole column, and no formula is left out.
             cursor.rows = (wide && area.rows != (0, ROW_MASK_U32)).then_some(area.rows);
             if last_column >= area.columns.1 {
@@ -1241,7 +1288,7 @@ impl Graph {
             wave.clear();
             for id in next.drain(..) {
                 let entry = &self.entries[id];
-                match entry.extent() {
+                match self.extent(id) {
                     None => wave.push((entry.sheet(), entry.pos.col, entry.pos.row, entry.pos.row)),
                     Some((first, last)) => {
                         for col in first.col..=last.col {
@@ -1397,13 +1444,13 @@ impl Graph {
             let entry = &self.entries[id];
             match slot {
                 Slot::Unset => {}
-                Slot::One(value) if entry.extent.is_none() => {
+                Slot::One(value) if self.extent(id).is_none() => {
                     calculated += 1;
                     workbook.set_result(entry.sheet(), entry.pos, &value)?;
                 }
                 other => {
                     calculated += 1;
-                    for (pos, value) in cells_of(entry).into_iter().zip(other.into_values()) {
+                    for (pos, value) in self.cells_of(id).into_iter().zip(other.into_values()) {
                         workbook.set_result(entry.sheet(), pos, &value)?;
                     }
                 }
@@ -1457,16 +1504,6 @@ const LONGEST_CHAIN: usize = if cfg!(target_family = "wasm") {
 } else {
     1_100_000
 };
-
-/// The cells a formula fills: its own, or those of its array.
-fn cells_of(entry: &Entry) -> Vec<CellPos> {
-    match entry.extent() {
-        None => vec![entry.pos],
-        Some((first, last)) => (first.row..=last.row)
-            .flat_map(|row| (first.col..=last.col).map(move |col| CellPos { row, col }))
-            .collect(),
-    }
-}
 
 /// What a calculation gave for a formula: nothing yet, the one value of a formula of one cell, or
 /// the values of the cells of an array. A formula of one cell keeps its value without a table.
@@ -1578,11 +1615,10 @@ impl Resolution<'_> {
         }
         self.states.borrow_mut()[id] = State::Calculating;
         self.stack.borrow_mut().push(id);
-        let entry = &self.graph.entries[id];
-        let calculated = self.calculate(entry);
+        let calculated = self.calculate(id);
         self.stack.borrow_mut().pop();
         self.results.borrow_mut()[id] = if self.looped.borrow()[id] {
-            Slot::of(vec![circular(); cells_of(entry).len()])
+            Slot::of(vec![circular(); self.graph.cells_of(id).len()])
         } else {
             calculated.unwrap_or_default()
         };
@@ -1603,8 +1639,7 @@ impl Resolution<'_> {
     fn iterate(&self, members: &[usize]) {
         let settings = self.workbook.config().iteration;
         let steps = usize::from(settings.steps);
-        let zeros =
-            |member: &usize| vec![Value::Number(0.0); cells_of(&self.graph.entries[*member]).len()];
+        let zeros = |member: &usize| vec![Value::Number(0.0); self.graph.cells_of(*member).len()];
         let mut previous: Vec<Vec<Value>> = members.iter().map(zeros).collect();
         let mut small: Vec<bool> = members
             .iter()
@@ -1622,7 +1657,7 @@ impl Resolution<'_> {
         loop {
             for (at, member) in members.iter().enumerate() {
                 let values = self
-                    .calculate(&self.graph.entries[*member])
+                    .calculate(*member)
                     .map(Slot::into_values)
                     .unwrap_or_default();
                 small[at] = change(&previous[at..=at], std::slice::from_ref(&values))
@@ -1637,7 +1672,7 @@ impl Resolution<'_> {
             if calculations > steps {
                 if !small.iter().all(|small| *small) {
                     for member in members {
-                        let cells = cells_of(&self.graph.entries[*member]).len();
+                        let cells = self.graph.cells_of(*member).len();
                         self.results.borrow_mut()[*member] = Slot::of(vec![not_converged(); cells]);
                         self.looped.borrow_mut()[*member] = true;
                     }
@@ -1648,7 +1683,8 @@ impl Resolution<'_> {
     }
 
     /// The values of a formula, one for each of its cells; `None` when its text is not read.
-    fn calculate(&self, entry: &Entry) -> Option<Slot> {
+    fn calculate(&self, id: usize) -> Option<Slot> {
+        let entry = &self.graph.entries[id];
         let view = self.workbook.sheets().nth(entry.sheet())?;
         let formula = view.get(entry.pos)?.formula?;
         let expression = self
@@ -1663,7 +1699,8 @@ impl Resolution<'_> {
             now: self.now,
             resolver: Some(self),
         };
-        let Some((first, last)) = entry.extent() else {
+        let extent = self.graph.extent(id);
+        let Some((first, last)) = extent else {
             return Some(Slot::One(match compiled.evaluate_unfilled(&site) {
                 Value::Empty => Value::EmptyResult,
                 value => value,
@@ -1674,16 +1711,16 @@ impl Resolution<'_> {
         let rows = array.values.len() / columns;
         // A formula of one cell that the file marks as dynamic spills a result of several items over
         // the cells next to it.
-        let dynamic = entry.extent().is_some_and(|(first, last)| {
+        let dynamic = extent.is_some_and(|(first, last)| {
             first == last && view.dynamic_arrays().contains(&entry.pos)
         });
-        if dynamic && array.values.len() > 1 && self.spill_blocked(entry, rows, columns) {
+        if dynamic && array.values.len() > 1 && self.spill_blocked(id, rows, columns) {
             return Some(Slot::One(Value::Error(sheetrs_core::ErrorKind::Other(
                 SPILL_ERROR.into(),
             ))));
         }
         let width = usize::try_from(last.col - first.col + 1).unwrap_or(usize::MAX);
-        let count = cells_of(entry).len();
+        let count = self.graph.cells_of(id).len();
         Some(Slot::of(
             (0..count)
                 .map(|at| {
@@ -1719,7 +1756,8 @@ impl Resolution<'_> {
 impl Resolution<'_> {
     /// Whether a cell of the rectangle that a dynamic array of `rows` and `columns` would spill
     /// over, other than the cell of the formula, holds a value or a formula.
-    fn spill_blocked(&self, entry: &Entry, rows: usize, columns: usize) -> bool {
+    fn spill_blocked(&self, id: usize, rows: usize, columns: usize) -> bool {
+        let entry = &self.graph.entries[id];
         let Some(view) = self.workbook.sheets().nth(entry.sheet()) else {
             return false;
         };
@@ -1755,7 +1793,6 @@ impl Resolver for Resolution<'_> {
             return None;
         }
         self.ensure(id);
-        let entry = &self.graph.entries[id];
         let results = self.results.borrow();
         let Some(values) = results[id].as_slice() else {
             // It is being calculated, or its text is not read; in a loop that is iterated its first
@@ -1768,7 +1805,7 @@ impl Resolver for Resolution<'_> {
                 }
             });
         };
-        let at = match entry.extent() {
+        let at = match self.graph.extent(id) {
             None => 0,
             Some((first, last)) => {
                 let width = usize::try_from(last.col - first.col + 1).ok()?;
@@ -1786,6 +1823,39 @@ mod tests {
     use sheetrs_core::{Cell, Formula, NamedExpression, SharedMember};
 
     use super::*;
+
+    #[test]
+    fn the_extents_of_arrays_survive_the_frozen_form() {
+        let mut workbook = Workbook::new();
+        let mut builder = workbook.sheet_builder("S");
+        builder
+            .fill_array(
+                CellPos { row: 0, col: 0 },
+                CellPos { row: 2, col: 0 },
+                "ROW(1:3)",
+            )
+            .expect("the array fits");
+        let cell = Cell {
+            value: Value::Number(1.0),
+            formula: Some(Formula::Text("A1".to_owned())),
+            stale: false,
+        };
+        builder
+            .set(CellPos { row: 0, col: 1 }, &cell)
+            .expect("one cell fits");
+        builder.finish();
+        let graph = Graph::of(&workbook);
+        assert_eq!(graph.extents.len(), 1);
+        let read = Graph::from_bytes(&graph.to_bytes(), 1).expect("the bytes read back");
+        assert_eq!(read.extents, graph.extents);
+    }
+
+    #[test]
+    fn the_graph_holds_few_bytes_for_each_formula() {
+        // The layout of the entry of a formula and of the index of cells.
+        assert_eq!(std::mem::size_of::<Entry>(), 24);
+        assert_eq!(std::mem::size_of::<Held>(), 12);
+    }
 
     #[test]
     fn shared_groups_beyond_the_kept_ones_read_as_the_first() {

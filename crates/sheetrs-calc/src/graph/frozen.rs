@@ -8,7 +8,7 @@
 use sheetrs_core::CellPos;
 use sheetrs_formula::Resolved;
 
-use super::{Entry, Graph, Holds};
+use super::{Entry, Extents, Graph, Held, Holds};
 
 const STALE: u8 = 1;
 const FLAGGED: u8 = 2;
@@ -113,7 +113,7 @@ impl Graph {
         let mut out = Vec::new();
         put_usize(&mut out, self.entries.len());
         let (mut sheet, mut col, mut row) = (0_usize, 0_u32, 0_u32);
-        for entry in &self.entries {
+        for (id, entry) in self.entries.iter().enumerate() {
             let same_sheet = entry.sheet() == sheet;
             let same_column = same_sheet && entry.pos.col == col;
             put_usize(&mut out, entry.sheet() - sheet);
@@ -144,11 +144,12 @@ impl Graph {
             if entry.volatile {
                 flags |= VOLATILE;
             }
-            if entry.extent.is_some() {
+            let extent = self.extent(id);
+            if extent.is_some() {
                 flags |= EXTENT;
             }
             out.push(flags);
-            if let Some((first, last)) = entry.extent() {
+            if let Some((first, last)) = extent {
                 for number in [first.row, first.col, last.row, last.col] {
                     put(&mut out, u64::from(number));
                 }
@@ -164,10 +165,10 @@ impl Graph {
         }
         put_usize(&mut out, self.index.len());
         let mut before = 0_u64;
-        for (key, id) in &self.index {
-            put(&mut out, key - before);
-            before = *key;
-            put(&mut out, u64::from(*id));
+        for held in &self.index {
+            put(&mut out, held.key() - before);
+            before = held.key();
+            put(&mut out, u64::from(held.id()));
         }
         for ids in [&self.unreadable, &self.hidden_rows, &self.filtered_rows] {
             put_usize(&mut out, ids.len());
@@ -201,7 +202,7 @@ impl Graph {
             at: 0,
             sheets,
         };
-        let (entries, area_count) = read_entries(&mut reader)?;
+        let (entries, extents, area_count) = read_entries(&mut reader)?;
         let count = entries.len();
         let mut areas: Vec<Resolved> = Vec::new();
         let mut area_ids = Vec::with_capacity(area_count);
@@ -220,7 +221,7 @@ impl Graph {
             if usize::try_from(id).ok()? >= count {
                 return None;
             }
-            index.push((key, id));
+            index.push(Held::new(key, id));
         }
         let mut lists: [Vec<usize>; 3] = [Vec::new(), Vec::new(), Vec::new()];
         for list in &mut lists {
@@ -255,6 +256,7 @@ impl Graph {
         Some(Self {
             unread: unreadable.len(),
             entries,
+            extents,
             areas,
             area_ids,
             index,
@@ -269,9 +271,10 @@ impl Graph {
 }
 
 /// The formulas of a graph, and how many rectangles they read in all.
-fn read_entries(reader: &mut Reader<'_>) -> Option<(Vec<Entry>, usize)> {
+fn read_entries(reader: &mut Reader<'_>) -> Option<(Vec<Entry>, Extents, usize)> {
     let count = reader.count()?;
     let mut entries: Vec<Entry> = Vec::with_capacity(count);
+    let mut extents = Vec::new();
     let (mut sheet, mut col, mut row) = (0_usize, 0_u32, 0_u32);
     let mut start = 0_u32;
     for _ in 0..count {
@@ -310,21 +313,23 @@ fn read_entries(reader: &mut Reader<'_>) -> Option<(Vec<Entry>, usize)> {
             {
                 return None;
             }
-            Some(Box::new((first, last)))
+            Some((first, last))
         };
         let end = start.checked_add(reader.small()?)?;
         entries.push(Entry {
             sheet: u32::try_from(sheet).ok()?,
             pos: CellPos { row, col },
-            extent,
             precedents: (start, end),
             stale: flags & STALE != 0,
             flagged: flags & FLAGGED != 0,
             volatile: flags & VOLATILE != 0,
             holds: Holds::Formula,
         });
+        if let Some(extent) = extent {
+            extents.push((u32::try_from(entries.len() - 1).ok()?, extent));
+        }
         start = end;
     }
     let area_count = reader.count()?;
-    (usize::try_from(start).ok()? == area_count).then_some((entries, area_count))
+    (usize::try_from(start).ok()? == area_count).then_some((entries, extents, area_count))
 }

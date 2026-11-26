@@ -123,7 +123,7 @@ impl<'r, 'a> Table<'r, 'a> {
             .base
             .graph
             .find(sheet, pos)
-            .is_some_and(|id| self.base.graph.entries[id].extent().is_some());
+            .is_some_and(|id| self.base.graph.extent(id).is_some());
         if in_array {
             return self.base.resolve(sheet, pos).unwrap_or(stored);
         }
