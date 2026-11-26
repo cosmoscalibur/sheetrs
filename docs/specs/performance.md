@@ -6,19 +6,27 @@ flow is `bench_production` (`crates/sheetrs-ops/examples/bench_production.rs`): 
 that the book needs, calculation, write. A book that is not a workbook of production only goes
 through read, calculation and write.
 
+## Output size
+
+The size of the file that the flow writes is a constraint, not a variable to trade: a change that
+makes the output of a book more than 5 % larger than the accepted size does not go in, whatever it
+saves in time or memory, because the files are stored and storage is billed. Compression level,
+dictionary sharing and any other way of paying for speed with bytes are inside this limit.
+
 ## Guard against regressions
 
 `docs/specs/performance-budget.tsv` has, for each book of the rounds of `scripts/bench-production.sh`,
 what the office took (`uno_ms`, `uno_mb`, measured once) and the most that sheetrs may take
 (`budget_ms`, `budget_mb`): the least time and the greatest peak of the last accepted round, with a
-margin of 10 % in time (the machine drifts by up to 8 % between sessions) and 3 % in memory.
+margin of 10 % in time (the machine drifts by up to 8 % between sessions) and 3 % in memory. The
+size of the output (`out_bytes`, the accepted round) has a budget of 5 % over it (`budget_bytes`).
 
 ```bash
 scripts/bench-production.sh sheetrs <round> 7 7    # sheetrs alone, with the books of the seed 7
 scripts/bench-production.sh check <round>          # fails when a book is over its budget
 ```
 
-`check` also prints the share of the office that each book takes, which is the distance to the
+`check` also prints the size against the accepted one and the share of the office that each book takes, which is the distance to the
 goal. A change that lowers a figure lowers its budget in the same commit, so the budget only goes
 down until it reaches the goal. The books are private, so the guard runs on the machine of whoever
 changes the flow and not in GitHub CI.
@@ -61,6 +69,6 @@ calculation and the deletion costs about 1.8 KB for each formula (905 MB in `usu
 
 | Defect | Closes in | Why it waits |
 | --- | --- | --- |
-| The time of the books of `motor usuario` is 25–26 % of the office, above the goal of 15 %: reading takes 1.0 s, the flow 1.8 s and writing 1.1 s of 3.8 s in `usuario 5`. | M7 | Writing with the fastest compression level takes 0.5 s less and makes the file 55 % larger (11.0 MB to 17.1 MB); that is a decision about the files, and without it the goal is not reachable by calculation alone. |
+| The time of the books of `motor usuario` is 25–26 % of the office, above the goal of 15 %: reading takes 1.0 s, the flow 1.8 s and writing 1.1 s of 3.8 s in `usuario 5`. | M7 | Writing with the fastest compression level takes 0.5 s less but makes the file 55 % larger (11.0 MB to 17.1 MB), far over the 5 % limit of the output size, so it is not an option; the goal has to come from reading and calculation. |
 | The peak memory of the production books is 16–17 % of the office (`TC2025` 495 MB, `PT2026` 404 MB), above the goal of 15 %. | M7 | What remains is the model (177 MB after the read), the graph (190 MB), the texts of the formulas that a deletion wrote again, which are added to the arena without freeing the earlier ones, and the memory that the second thread of the reads keeps. |
 | The graph of reads is built again after the deletions, and each formula is read again to do it. | M7 | A deletion already reads and adjusts the formulas it changes; giving their reads to the graph is a change of the planner. |

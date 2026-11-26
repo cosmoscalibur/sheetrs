@@ -127,6 +127,12 @@ kernel excluded) and `rustfilt` over the reports (the `perf` of the image does n
 names that Rust gives by default). Profile one book at a time and do not compare times of a profile with those of
 `scripts/bench-production.sh`: sampling and the debug information slow the run.
 
+### Performance changes
+
+A change that makes the file written for a book more than 5 % larger than the accepted size is
+rejected, even when it saves time or memory. `scripts/bench-production.sh check` enforces it
+together with the budgets of time and memory (see [performance](docs/specs/performance.md)).
+
 ## Oracle tests
 
 Everything runs in the container: the machine only edits code. The oracle tests run through
