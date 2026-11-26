@@ -20,12 +20,13 @@ and `1` in the edit line). That is what the oracle compares in a search of value
 | A reference of no columns or no rows covers no cell, a rectangle with swapped corners covers the same cells as in order, and an empty text matches no cell; the oracle is not measured for the empty text. | `find_covers_lines_swapped_corners` in `sheetrs-ops` |
 | A sheet that is not there is `Error::NoSuchSheet`. | `find_missing_target_errors` in `sheetrs-ops` |
 | A defined name among the references is searched as the range it points at, as in [Clear](clear.md): the same resolution and the same errors (`Error::NoSuchName`, `Error::NotARange`). | `find_visits_name_range`, `name_lookup_own_scope_only` and `non_reference_name_refused` in `sheetrs-ops` |
+| The number of an elapsed-time format is written as an elapsed time below 32 767 hours (1 365.29 days, including the negative serials measured) and as a date and a time from there; the sweep of the oracle runs from 2.5 to 20 000 days and is exact between 32 766.5 and 32 767 hours. | `searching_values_looks_at_the_edit_line` in `sheetrs-ops` (oracle) |
 
 ## Open defects
 
 | Defect | Closes in | Why it waits |
 | --- | --- | --- |
 | The edit line is measured in the English of the United States only: the date patterns, the 12-hour clock and the decimal point of other locales are not compared with the oracle. | M3 | The oracle has to be started in each locale (`run_in_locale`). |
-| The number of an elapsed-time format is written as an elapsed time below 10 000 and as a date and a time from there; the oracle is measured at 1.25 and 45000.5, which are on each side, and where it changes is not known. A negative serial of a date or a time, and the numbers that need 17 digits (`1.7976931348623157E+308`), are not compared with the oracle. | M3 | The oracle has to be measured on a sweep of serials. |
+| A negative serial of a date or a time other than the elapsed-time format, and the numbers that need 17 digits (`1.7976931348623157E+308`), are not compared with the oracle. | M3 | The oracle has to be measured on a sweep of serials of those formats. |
 | A search of formulas, the search of the text a formula shows (the oracle compares the result as it is shown), regular expressions and wildcards are not offered. | M3 | None of them is needed by a plan yet. |
 | The order is measured on the oracle in the probes, but no oracle test compares the results of `find` with it yet. | M3 | The test needs the search operation in the oracle bench. |

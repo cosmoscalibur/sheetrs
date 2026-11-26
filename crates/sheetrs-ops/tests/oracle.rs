@@ -529,7 +529,7 @@ fn hidden_rows_stay_hidden_follow_rows() -> TestResult {
                 rows: "5".to_owned(),
             },
         ],
-        reads: vec![read("S1", "A1:A5")],
+        reads: vec![read("S1", "A1:A39")],
     };
     let mut workbook = workbook_of(&case, &[])?;
     for operation in [
@@ -566,7 +566,7 @@ fn clearing_range_empties_cells() -> TestResult {
         ops: vec![
             Op::Clear {
                 sheet: "S1".to_owned(),
-                range: "A1:A3".to_owned(),
+                range: "A1:A39".to_owned(),
             },
             Op::Recalculate,
         ],
@@ -1182,6 +1182,13 @@ const EDIT_LINE_CELLS: &[(&str, f64, &str)] = &[
     ("A30", 0.0, "0;-0;\"zero\""),
     ("A31", -0.5, "0.0;0%"),
     ("A32", -0.5, "0%;0.0"),
+    ("A33", -1.5, "[HH]:MM:SS"),
+    ("A34", -1365.25, "[HH]:MM:SS"),
+    ("A35", -1365.5, "[HH]:MM:SS"),
+    ("A36", -1365.2916666666667, "[HH]:MM:SS"),
+    ("A37", 1365.2708333333333, "[HH]:MM:SS"),
+    ("A38", 1365.2916666666667, "[HH]:MM:SS"),
+    ("A39", 1365.5, "[HH]:MM:SS"),
 ];
 
 /// The whole texts searched for in the cells of [`EDIT_LINE_CELLS`].
@@ -1218,6 +1225,20 @@ const EDIT_LINE_SEARCHES: &[&str] = &[
     "zero",
     "-0.5",
     "-50%",
+    "-36:00:00",
+    "12/28/1899 12:00:00",
+    "-32766:00:00",
+    "04/03/1896 18:00:00",
+    "-32772:00:00",
+    "04/03/1896 12:00:00",
+    "-32767:00:00",
+    "04/03/1896 17:00:00",
+    "32766:30:00",
+    "09/26/1903 06:30:00",
+    "32767:00:00",
+    "09/26/1903 07:00:00",
+    "32772:00:00",
+    "09/26/1903 12:00:00",
 ];
 
 /// The model of the cells of [`EDIT_LINE_CELLS`], with the number formats the oracle was given, and
@@ -1272,7 +1293,7 @@ fn searching_values_looks_at_the_edit_line() -> TestResult {
             })
             .chain([Op::FindReplace {
                 sheet: "S1".to_owned(),
-                range: "A1:A32".to_owned(),
+                range: "A1:A44".to_owned(),
                 search: search.to_owned(),
                 replace: "hit".to_owned(),
                 case_sensitive: false,
@@ -1280,7 +1301,7 @@ fn searching_values_looks_at_the_edit_line() -> TestResult {
                 values: true,
             }])
             .collect(),
-        reads: vec![read("S1", "A1:A32")],
+        reads: vec![read("S1", "A1:A44")],
     };
     let cases: Vec<Case> = searches.iter().map(|search| case(search)).collect();
     let observed = oracle::run(&cases)?.into_observed()?;
@@ -1293,7 +1314,7 @@ fn searching_values_looks_at_the_edit_line() -> TestResult {
                 within: sheetrs_ops::CellsRef {
                     sheet: "S1".to_owned(),
                     first: CellPos { row: 0, col: 0 },
-                    last: CellPos { row: 31, col: 0 },
+                    last: CellPos { row: 38, col: 0 },
                 }
                 .into(),
                 search: sheetrs_ops::Search {

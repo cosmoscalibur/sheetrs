@@ -173,7 +173,7 @@ fn mark_minutes(found: &mut [Piece]) {
 /// - A format with only a time writes the time of a serial below 1 with the 12-hour clock
 ///   (`06:00:00 AM`), and the date and the time of any other serial.
 /// - A format of elapsed time writes the hours, minutes and seconds that have elapsed for a serial
-///   below `ELAPSED_LIMIT`, and the date and the time of any other.
+///   below `ELAPSED_LIMIT_HOURS`, and the date and the time of any other.
 pub(crate) fn edit(section: &str, serial: f64, locale: &Locale) -> String {
     let (mut found, _, _) = pieces(section);
     mark_minutes(&mut found);
@@ -210,7 +210,7 @@ pub(crate) fn edit(section: &str, serial: f64, locale: &Locale) -> String {
     };
     let date_and_time = || write(&format!("{date} HH:MM:SS"), serial, locale);
     if !has_date {
-        if elapsed && serial.abs() < ELAPSED_LIMIT {
+        if elapsed && serial.abs() * 24.0 < ELAPSED_LIMIT_HOURS {
             return write("[HH]:MM:SS", serial, locale);
         }
         if !elapsed && (0.0..1.0).contains(&serial) {
@@ -225,10 +225,9 @@ pub(crate) fn edit(section: &str, serial: f64, locale: &Locale) -> String {
     }
 }
 
-/// The serial below which a format of elapsed time is written as elapsed time by `edit`. The office
-/// is measured with serials of 1.25 and 45000.5, which are on each side; where it changes is not
-/// known.
-const ELAPSED_LIMIT: f64 = 10_000.0;
+/// The hours below which a format of elapsed time is written as elapsed time by `edit`: the office
+/// writes the date and the time from 32 767 hours (1 365.29 days), measured between 32 766.5 and 32 767.
+const ELAPSED_LIMIT_HOURS: f64 = 32_767.0;
 
 /// The serial number written with the section of a format of dates and times.
 pub(crate) fn write(section: &str, serial: f64, locale: &Locale) -> String {
