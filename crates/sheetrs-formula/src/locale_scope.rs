@@ -19,6 +19,11 @@ pub(crate) fn use_locale(locale: &Arc<Locale>) {
     });
 }
 
+/// The locale of this thread, to put back with [`use_locale`].
+pub(crate) fn current() -> Arc<Locale> {
+    CURRENT.with(|current| Arc::clone(&current.borrow()))
+}
+
 /// Runs `read` with the locale of the calculation.
 pub(crate) fn with<T>(read: impl FnOnce(&Locale) -> T) -> T {
     CURRENT.with(|current| read(&current.borrow()))

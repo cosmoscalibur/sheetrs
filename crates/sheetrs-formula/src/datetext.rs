@@ -25,6 +25,17 @@ pub(crate) fn use_now(now: f64) {
     TODAY.with(|today| today.set(serial + ZERO.with(Cell::get)));
 }
 
+/// The moment and the zero of the dates of this thread, to put back with [`restore`].
+pub(crate) fn snapshot() -> (i64, i64) {
+    (TODAY.with(Cell::get), ZERO.with(Cell::get))
+}
+
+/// Puts back what [`snapshot`] gave.
+pub(crate) fn restore((today, zero): (i64, i64)) {
+    TODAY.with(|cell| cell.set(today));
+    ZERO.with(|cell| cell.set(zero));
+}
+
 /// The day, from 1970, of the serial number 0 of the workbook being calculated.
 pub(crate) fn zero_day() -> i64 {
     ZERO.with(Cell::get)

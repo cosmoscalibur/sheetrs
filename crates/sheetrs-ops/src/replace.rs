@@ -153,7 +153,7 @@ fn cascades(
 
 /// Replaces the cells one at a time, in the order the oracle visits them, and calculates the
 /// formulas that read each cell it changes before it looks at the next, as the office does with
-/// automatic calculation on.
+/// automatic calculation on. A failure puts the workbook back as it was.
 fn replace_cell_by_cell(
     workbook: &mut Workbook,
     regions: &[(String, CellPos, CellPos)],
@@ -161,50 +161,83 @@ fn replace_cell_by_cell(
     replacement: &str,
     cells: &mut Vec<(usize, CellPos, CellPos)>,
 ) -> Result<usize, Error> {
-    let mut visited: HashSet<(String, CellPos)> = HashSet::new();
-    let mut changed = 0;
-    for (sheet, first, last) in regions {
-        let positions: Vec<CellPos> = workbook
-            .sheet(sheet)
-            .ok_or_else(|| Error::NoSuchSheet(sheet.clone()))?
-            .cells_in(*first, *last)
-            .map(|(pos, _)| pos)
-            .collect();
-        for pos in positions {
-            if !visited.insert((sheet.clone(), pos)) {
-                continue;
-            }
-            let one = [(sheet.clone(), pos, pos)];
-            let edits = collect(workbook, &one, search, replacement, SearchIn::Values)?;
-            let before = cells.len();
-            changed += apply(workbook, edits, cells)?;
-            if cells.len() > before {
-                recalculate_readers(workbook, &cells[before..])?;
+    let backup = workbook.clone();
+    let stale_before = stale_formulas(workbook);
+    let mut session = sheetrs_calc::Session::new();
+    let done = (|| {
+        let mut visited: HashSet<(String, CellPos)> = HashSet::new();
+        let mut changed = 0;
+        for (sheet, first, last) in regions {
+            let positions: Vec<CellPos> = workbook
+                .sheet(sheet)
+                .ok_or_else(|| Error::NoSuchSheet(sheet.clone()))?
+                .cells_in(*first, *last)
+                .map(|(pos, _)| pos)
+                .collect();
+            for pos in positions {
+                if !visited.insert((sheet.clone(), pos)) {
+                    continue;
+                }
+                let one = [(sheet.clone(), pos, pos)];
+                let edits = collect(workbook, &one, search, replacement, SearchIn::Values)?;
+                let before = cells.len();
+                changed += apply(workbook, edits, cells)?;
+                if cells.len() > before {
+                    recalculate_readers(workbook, &mut session, &cells[before..])?;
+                }
             }
         }
+        Ok(changed)
+    })();
+    match done {
+        Ok(changed) => {
+            // What was calculated on the way gave the next cell something to look at, with a
+            // clock that is not the one of the calculation that follows; the formulas that were
+            // waiting for a calculation wait for it again.
+            for (sheet, pos) in stale_before {
+                workbook.mark_formula_stale(sheet, pos)?;
+            }
+            Ok(changed)
+        }
+        Err(error) => {
+            workbook.restore(backup);
+            Err(error)
+        }
     }
-    Ok(changed)
+}
+
+/// The formulas of the workbook that wait for a calculation.
+fn stale_formulas(workbook: &Workbook) -> Vec<(usize, CellPos)> {
+    workbook
+        .sheets()
+        .enumerate()
+        .flat_map(|(index, view)| {
+            view.cells_by_column()
+                .filter(|(_, cell)| cell.formula.is_some() && cell.stale)
+                .map(|(pos, _)| (index, pos))
+                .collect::<Vec<_>>()
+        })
+        .collect()
 }
 
 /// Calculates the formulas that read `cells`, and those that read them in turn.
 fn recalculate_readers(
     workbook: &mut Workbook,
+    session: &mut sheetrs_calc::Session,
     cells: &[(usize, CellPos, CellPos)],
 ) -> Result<(), Error> {
-    let readers = sheetrs_calc::Session::new().formulas_that_read_any(workbook, cells);
+    let readers = session.formulas_that_read_any(workbook, cells);
     if readers.is_empty() {
         return Ok(());
     }
     for (sheet, pos) in readers {
         workbook.mark_formula_stale(sheet, pos)?;
     }
-    // The results are only what the next cell is compared with: the formulas stay marked, and the
-    // calculation that follows the replacement gives them the values of its own clock.
     let options = sheetrs_calc::Options {
         now: sheetrs_calc::Clock::Fixed(0.0),
         all: false,
     };
-    sheetrs_calc::recalculate(workbook, options).map_err(|_| Error::NotCalculated)?;
+    session.recalculate(workbook, options)?;
     Ok(())
 }
 

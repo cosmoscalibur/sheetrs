@@ -803,13 +803,19 @@ pub fn typed_input(
     if let Some(rest) = text.strip_prefix('\'') {
         return Value::Text(rest.into());
     }
+    // The settings of this thread are the caller's, so they are put back.
+    let dates = crate::datetext::snapshot();
+    let before = crate::locale_scope::current();
     crate::datetext::use_system(system);
     crate::datetext::use_now(now);
     crate::locale_scope::use_locale(locale);
-    match text_number(text) {
+    let typed = match text_number(text) {
         Some(number) if number.is_finite() => Value::Number(number + 0.0),
         _ => Value::Text(text.into()),
-    }
+    };
+    crate::datetext::restore(dates);
+    crate::locale_scope::use_locale(&before);
+    typed
 }
 
 fn is_number_space(character: char) -> bool {

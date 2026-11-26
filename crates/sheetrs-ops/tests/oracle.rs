@@ -4550,6 +4550,55 @@ fn clipboard_recalculates_only_what_it_changes() -> TestResult {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn formulas_that_name_the_place_of_a_cell_calculate_again_when_it_changes_kind() -> TestResult {
+    // B1 and B2 read only whether A1 holds a formula, and its row.
+    let sheets = || {
+        vec![sheet(
+            "S1",
+            &[
+                ("A1", formula("=1+1")),
+                ("B1", formula("=IF(ISFORMULA(A1),1,0)")),
+                ("B2", formula("=ROW(A1)+0")),
+                ("C1", CellInput::Number(5.0)),
+                ("D1", formula("=IF(ISFORMULA(C1),1,0)")),
+            ],
+        )]
+    };
+    let values = [
+        ("S1", "A1", 901.0),
+        ("S1", "B1", 902.0),
+        ("S1", "B2", 903.0),
+        ("S1", "D1", 904.0),
+    ];
+    for (label, steps) in [
+        (
+            "a_constant_over_a_formula",
+            vec![copy_step("S1", "C1")?, paste_step("S1", "A1")?],
+        ),
+        (
+            "a_formula_over_a_constant",
+            vec![copy_step("S1", "A1")?, paste_step("S1", "C1")?],
+        ),
+    ] {
+        let book = stale_book(sheets(), &values, &[])?;
+        let (ops, operations): (Vec<Op>, Vec<Operation>) = steps
+            .into_iter()
+            .map(|step| (step.oracle, step.model))
+            .unzip();
+        let (found, _) = opened_differences(
+            &format!("clipboard_place_{label}"),
+            &book,
+            ops,
+            &operations,
+            &[("S1", "A1:D2")],
+        )?;
+        assert!(found.is_empty(), "{label}\n{}", found.join("\n"));
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
 fn a_cut_rewrites_the_names_that_read_its_cells() -> TestResult {
     let sheets = || {
         vec![
@@ -4677,6 +4726,7 @@ fn a_name_deleted_between_a_cut_and_its_paste() -> TestResult {
     let names = [
         ("gone", None, "S1!$A$1:$A$2"),
         ("scoped", Some(0), "S1!$B$1"),
+        ("scoped", None, "S1!$B$2"),
     ];
     for (label, name, scope) in [
         ("global", "gone", None),
