@@ -1643,6 +1643,59 @@ fn recalculated(workbook: &mut Workbook, all: bool) -> TestResult {
 }
 
 #[test]
+fn hiding_rows_marks_only_the_formulas_that_read_them() -> TestResult {
+    let mut workbook = workbook_of_subtotals()?;
+    // The subtotals read `A1:A5`: rows far below do not reach them, so nothing is marked.
+    apply(&mut workbook, &Operation::hide_rows("S1", &[(100, 3)]))?;
+    assert_eq!(stale_in_column_c(&workbook)?, Vec::<u32>::new());
+    apply(&mut workbook, &Operation::show_rows("S1", &[(100, 3)]))?;
+    assert_eq!(stale_in_column_c(&workbook)?, Vec::<u32>::new());
+    // One of the rows that they read marks them, as it always did.
+    apply(&mut workbook, &Operation::hide_rows("S1", &[(4, 1)]))?;
+    assert_ne!(stale_in_column_c(&workbook)?, Vec::<u32>::new());
+    Ok(())
+}
+
+#[test]
+fn hiding_rows_marks_the_subtotals_that_can_read_them() -> TestResult {
+    let mut workbook = Workbook::new();
+    let mut cells: Vec<(u32, u32, Value, Option<&str>, bool)> = (0..5)
+        .map(|row| (row, 0, Value::Number(f64::from(1_u32 << row)), None, false))
+        .collect();
+    for (row, text) in [
+        "SUBTOTAL(109,A:A)",
+        "SUBTOTAL(109,A1:A5)",
+        r#"SUBTOTAL(109,INDIRECT("A1:A5"))"#,
+        "SUBTOTAL(109,OFFSET(A1,0,0,5,1))",
+        "SUBTOTAL(109,A200:A205)",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        cells.push((
+            u32::try_from(row)?,
+            2,
+            Value::Number(-1.0),
+            Some(text),
+            false,
+        ));
+    }
+    put(&mut workbook, &cells)?;
+    recalculated(&mut workbook, true)?;
+    // Row 101 is read by the whole column, and by the formulas whose reads are not in their text.
+    apply(&mut workbook, &Operation::hide_rows("S1", &[(100, 1)]))?;
+    let view = workbook.sheet("S1").ok_or("no sheet")?;
+    let stale: Vec<u32> = (0..5)
+        .filter(|row| {
+            view.get(CellPos { row: *row, col: 2 })
+                .is_some_and(|cell| cell.stale)
+        })
+        .collect();
+    assert_eq!(stale, [0, 2, 3]);
+    Ok(())
+}
+
+#[test]
 fn hiding_rows_marks_only_dependent_formulas() -> TestResult {
     let mut workbook = workbook_of_subtotals()?;
     assert_eq!(stale_in_column_c(&workbook)?, Vec::<u32>::new());

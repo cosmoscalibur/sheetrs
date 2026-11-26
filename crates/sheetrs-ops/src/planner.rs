@@ -413,7 +413,7 @@ impl<'a> Planner<'a> {
         }
         let workbook = self.workbook;
         *self.hidden_readers.get_or_insert_with(|| {
-            !sheetrs_calc::formulas_that_read_rows(workbook, true, true).is_empty()
+            !sheetrs_calc::formulas_that_read_rows(workbook, true, true, None).is_empty()
         })
     }
 

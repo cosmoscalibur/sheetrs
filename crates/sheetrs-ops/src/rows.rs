@@ -50,13 +50,18 @@ fn set_hidden(
         runs_with(workbook, index, LineVisibility::Hidden),
         runs_with(workbook, index, LineVisibility::Filtered),
     );
-    for (first, last) in ranges {
-        toggle(workbook, index, first, last, hidden)?;
+    for (first, last) in &ranges {
+        toggle(workbook, index, *first, *last, hidden)?;
     }
+    let changed: Vec<(usize, u32, u32)> = ranges
+        .iter()
+        .map(|(first, last)| (index, *first, *last))
+        .collect();
     let dependents = session.formulas_that_read_rows(
         workbook,
         runs_with(workbook, index, LineVisibility::Hidden) != before.0,
         runs_with(workbook, index, LineVisibility::Filtered) != before.1,
+        Some(&changed),
     );
     for (sheet, pos) in dependents {
         workbook.mark_formula_stale(sheet, pos)?;

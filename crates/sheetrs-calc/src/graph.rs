@@ -178,6 +178,9 @@ fn intern(areas: &mut Vec<Resolved>, interner: &mut Interner, area: Resolved) ->
     Some(place)
 }
 
+/// A sheet and the first and the last of some of its rows.
+pub(crate) type RowSpan = (usize, u32, u32);
+
 /// A sheet and the rows and columns of a rectangle in it, each from its first to its last.
 pub(crate) type Rect = (usize, (u32, u32), (u32, u32));
 
@@ -1055,15 +1058,59 @@ impl Graph {
     }
 
     /// The formulas whose result changes when rows are hidden or shown by hand: those that depend
-    /// on which rows are hidden and those that read them, directly or through others.
-    pub(crate) fn hidden_rows_dependents(&self) -> Vec<(usize, CellPos)> {
-        self.dependents_of(&self.hidden_rows)
+    /// on which rows are hidden and read some of the rows that changed (any rows, when `changed`
+    /// is `None`), and those that read them, directly or through others.
+    pub(crate) fn hidden_rows_dependents(
+        &self,
+        changed: Option<&[RowSpan]>,
+    ) -> Vec<(usize, CellPos)> {
+        self.dependents_of(&self.reaching(&self.hidden_rows, changed))
     }
 
     /// The formulas whose result changes when a filter hides or shows rows: those that depend on
-    /// which rows are filtered and those that read them, directly or through others.
-    pub(crate) fn filtered_rows_dependents(&self) -> Vec<(usize, CellPos)> {
-        self.dependents_of(&self.filtered_rows)
+    /// which rows are filtered and read some of the rows that changed (any rows, when `changed` is
+    /// `None`), and those that read them, directly or through others.
+    pub(crate) fn filtered_rows_dependents(
+        &self,
+        changed: Option<&[RowSpan]>,
+    ) -> Vec<(usize, CellPos)> {
+        self.dependents_of(&self.reaching(&self.filtered_rows, changed))
+    }
+
+    /// The formulas of `roots` that read a cell of the rows `changed`. A formula that calls a
+    /// function that is calculated again on every load, which can read any row, always counts.
+    fn reaching(&self, roots: &[usize], changed: Option<&[RowSpan]>) -> Vec<usize> {
+        let Some(changed) = changed else {
+            return roots.to_vec();
+        };
+        let mut spans = changed.to_vec();
+        spans.sort_unstable();
+        let mut merged: Vec<RowSpan> = Vec::new();
+        for span in spans {
+            match merged.last_mut() {
+                Some((sheet, _, last)) if *sheet == span.0 && span.1 <= last.saturating_add(1) => {
+                    *last = (*last).max(span.2);
+                }
+                _ => merged.push(span),
+            }
+        }
+        roots
+            .iter()
+            .copied()
+            .filter(|id| {
+                let entry = &self.entries[*id];
+                entry.volatile
+                    || self.precedent_areas(entry).any(|area| {
+                        let start = merged.partition_point(|(sheet, _, last)| {
+                            (*sheet, *last) < (area.sheets.0, area.rows.0)
+                        });
+                        merged[start..]
+                            .iter()
+                            .take_while(|(sheet, _, _)| *sheet <= area.sheets.1)
+                            .any(|(_, first, last)| *first <= area.rows.1 && *last >= area.rows.0)
+                    })
+            })
+            .collect()
     }
 
     /// The formulas `roots` and those that read them, directly or through others.

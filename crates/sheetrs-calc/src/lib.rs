@@ -219,6 +219,7 @@ impl Session {
         workbook: &Workbook,
         by_hand: bool,
         by_filter: bool,
+        changed: Option<&[(usize, u32, u32)]>,
     ) -> Vec<(usize, CellPos)> {
         if !by_hand && !by_filter {
             return Vec::new();
@@ -226,10 +227,10 @@ impl Session {
         let graph = self.graph(workbook);
         let mut found = Vec::new();
         if by_hand {
-            found.extend(graph.hidden_rows_dependents());
+            found.extend(graph.hidden_rows_dependents(changed));
         }
         if by_filter {
-            found.extend(graph.filtered_rows_dependents());
+            found.extend(graph.filtered_rows_dependents(changed));
         }
         found.sort_unstable();
         found.dedup();
@@ -348,13 +349,18 @@ pub fn formulas_that_read(
 /// `AGGREGATE` with an option that leaves out hidden rows, and those that read them. A code or an
 /// option that is not a number written in the formula counts as one that leaves them out. A
 /// formula that both kinds change is listed once.
+///
+/// `changed` are the rows that changed, each as its sheet and its first and last row: of the
+/// formulas that depend on which rows are hidden, only those that read some of them are listed.
+/// With `None`, any rows count.
 #[must_use]
 pub fn formulas_that_read_rows(
     workbook: &Workbook,
     by_hand: bool,
     by_filter: bool,
+    changed: Option<&[(usize, u32, u32)]>,
 ) -> Vec<(usize, CellPos)> {
-    Session::new().formulas_that_read_rows(workbook, by_hand, by_filter)
+    Session::new().formulas_that_read_rows(workbook, by_hand, by_filter, changed)
 }
 
 /// The dialect that the formulas of a workbook are written in.
