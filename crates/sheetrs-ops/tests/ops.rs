@@ -382,6 +382,69 @@ fn a_cut_stays_a_cut_when_a_repeat_of_its_paste_fails() -> TestResult {
 }
 
 #[test]
+fn a_copy_repeats_into_another_sheet_and_a_cut_repoints_the_readers() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(
+        &mut workbook,
+        &[
+            (0, 0, Value::Number(1.0), None, false),
+            (0, 1, Value::Number(2.0), None, false),
+            (3, 0, Value::Number(2.0), Some("A1+1"), false),
+        ],
+    )?;
+    workbook.add_sheet("S2", 1);
+    let clipboard = Clipboard::new();
+    run(
+        &mut workbook,
+        &clipboard,
+        &[
+            copy(rect("S1", (0, 0), (0, 1))),
+            paste(rect("S2", (0, 0), (0, 4))),
+        ],
+    )?;
+    for (col, value) in [(0, 1.0), (1, 2.0), (2, 1.0), (3, 2.0), (4, 1.0)] {
+        assert_eq!(held(&workbook, "S2", 0, col).0, Value::Number(value));
+    }
+    // The formula that reads the cut cells follows them to the first place only.
+    run(
+        &mut workbook,
+        &clipboard,
+        &[
+            cut(rect("S1", (0, 0), (0, 1))),
+            paste(rect("S1", (5, 0), (5, 4))),
+        ],
+    )?;
+    assert_eq!(clip_formula(&workbook, "S1", 3, 0).as_deref(), Some("A6+1"));
+    assert_eq!(held(&workbook, "S1", 5, 2).0, Value::Number(1.0));
+    assert_eq!(clip_formula(&workbook, "S1", 5, 2), None);
+    Ok(())
+}
+
+#[test]
+fn a_paste_of_part_of_an_array_over_a_larger_range_is_refused_and_changes_nothing() -> TestResult {
+    let mut workbook = Workbook::new();
+    let mut builder = workbook.sheet_builder("S1");
+    builder.fill_array(
+        CellPos { row: 0, col: 0 },
+        CellPos { row: 1, col: 0 },
+        "ROW(1:2)",
+    )?;
+    builder.finish();
+    let clipboard = Clipboard::new();
+    let result = run(
+        &mut workbook,
+        &clipboard,
+        &[
+            copy(rect("S1", (0, 0), (0, 0))),
+            paste(rect("S1", (4, 2), (6, 3))),
+        ],
+    );
+    assert!(matches!(result, Err(Error::UnsupportedPaste)));
+    assert_eq!(held(&workbook, "S1", 4, 2).0, Value::Empty);
+    Ok(())
+}
+
+#[test]
 fn deletion_cutting_array_refused() -> TestResult {
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("S1");

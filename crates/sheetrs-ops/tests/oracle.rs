@@ -2621,6 +2621,17 @@ fn a_paste_into_a_range_larger_than_the_clipboard() -> TestResult {
         ("a_block_into_a_wider_range", "A1:B2", "A5:F5"),
         ("a_block_into_a_taller_range", "A1:B2", "A5:A9"),
         ("a_block_into_a_range_wider_by_one", "A1:B2", "A5:C6"),
+        (
+            "a_block_into_a_range_larger_both_ways_not_a_multiple",
+            "A1:B2",
+            "A5:E7",
+        ),
+        (
+            "a_block_into_a_range_larger_both_ways_a_multiple",
+            "A1:B2",
+            "A5:D8",
+        ),
+        ("a_column_into_a_taller_range", "A1:A2", "C5:C9"),
     ] {
         scenarios.push(Scenario::new(
             name,
@@ -2635,6 +2646,14 @@ fn a_paste_into_a_range_larger_than_the_clipboard() -> TestResult {
         vec![cut_step("S1", "A1:B1")?, paste_step("S1", "A5:D5")?],
         &[("S1", "A1:F9")],
     ));
+    let mut styled = Scenario::new(
+        "a_styled_block_into_a_larger_range",
+        clip_sheets(&cells),
+        vec![copy_step("S1", "A1:B2")?, paste_step("S1", "A5:E7")?],
+        &[("S1", "A1:F9")],
+    );
+    styled.backgrounds = vec![("S1", "A1", 6), ("S1", "B2", 4)];
+    scenarios.push(styled);
     let found = clipboard_differences(scenarios)?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
