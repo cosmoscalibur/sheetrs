@@ -242,6 +242,54 @@ fn converting_part_of_an_array_is_refused() -> TestResult {
 }
 
 #[test]
+fn a_copy_repeats_over_a_range_larger_than_it_and_the_last_repeat_is_cut() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(
+        &mut workbook,
+        &[
+            (0, 0, Value::Number(1.0), None, false),
+            (0, 1, Value::Number(2.0), Some("A1+1"), false),
+        ],
+    )?;
+    let clipboard = Clipboard::new();
+    run(
+        &mut workbook,
+        &clipboard,
+        &[
+            copy(rect("S1", (0, 0), (0, 1))),
+            paste(rect("S1", (4, 0), (4, 4))),
+        ],
+    )?;
+    // The two cells repeat over five columns: the third repeat has only its first cell.
+    assert_eq!(held(&workbook, "S1", 4, 0).0, Value::Number(1.0));
+    assert_eq!(clip_formula(&workbook, "S1", 4, 1).as_deref(), Some("A5+1"));
+    assert_eq!(clip_formula(&workbook, "S1", 4, 3).as_deref(), Some("C5+1"));
+    assert_eq!(held(&workbook, "S1", 4, 4).0, Value::Number(1.0));
+    assert_eq!(clip_formula(&workbook, "S1", 4, 5), None);
+    Ok(())
+}
+
+#[test]
+fn a_cut_goes_in_the_first_place_of_a_larger_range_and_is_a_copy_in_the_others() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(&mut workbook, &[(0, 0, Value::Number(7.0), None, false)])?;
+    let clipboard = Clipboard::new();
+    run(
+        &mut workbook,
+        &clipboard,
+        &[
+            cut(rect("S1", (0, 0), (0, 0))),
+            paste(rect("S1", (3, 0), (3, 2))),
+        ],
+    )?;
+    assert_eq!(held(&workbook, "S1", 0, 0).0, Value::Empty);
+    for col in 0..3 {
+        assert_eq!(held(&workbook, "S1", 3, col).0, Value::Number(7.0), "{col}");
+    }
+    Ok(())
+}
+
+#[test]
 fn deletion_cutting_array_refused() -> TestResult {
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("S1");

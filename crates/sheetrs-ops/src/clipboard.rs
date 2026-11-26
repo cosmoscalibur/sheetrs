@@ -27,7 +27,7 @@ use crate::line_sizes::{self, Sizes};
 use crate::reference::located;
 use crate::sheets::{after_deletion, sheet_after_rename};
 use crate::texts::{Reader, body, dialect, text_of, unshare};
-use crate::{AreasFault, Error, Reference, arrays};
+use crate::{AreasFault, CellsRef, Error, Reference, arrays};
 
 /// A handle to a clipboard: what `Copy` and `Cut` took, until the next of them. A clone of a
 /// handle is another handle to the same clipboard.
@@ -836,7 +836,86 @@ pub(crate) fn paste(
     clipboard: &Clipboard,
     target: &Reference,
 ) -> Result<(), Error> {
-    paste_with(workbook, clipboard, target, None)
+    let tiles = match clipboard.held() {
+        Some(held) => tiles_over(workbook, &held, target)?,
+        None => None,
+    };
+    let Some(tiles) = tiles else {
+        return paste_clipped(workbook, clipboard, target, None, None);
+    };
+    // A paste that fails in a tile leaves the tiles before it written, so the workbook is put back.
+    let backup = workbook.clone();
+    for (corner, clip) in tiles {
+        if let Err(error) = paste_clipped(workbook, clipboard, &corner, None, Some(clip)) {
+            workbook.restore(backup);
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
+/// The places where the clipboard is pasted when the target is a range larger than it in a
+/// direction, each as the reference of its first cell and the last cell that it may write: the
+/// cells repeat over the range from its first cell, the last repeat is cut at the edge of the
+/// range, and in a direction where the range is not larger the cells are pasted whole. A cut
+/// goes in its first place and is a copy for the others. `None` when the cells are pasted once, at
+/// the first cell of the target: cells of several areas, whole lines, and a target that is not
+/// larger than the cells in any direction.
+fn tiles_over(
+    workbook: &Workbook,
+    held: &Held,
+    target: &Reference,
+) -> Result<Option<Vec<(Reference, CellPos)>>, Error> {
+    let whole_lines = held.last.col + 1 == MAX_COLS || held.last.row + 1 == MAX_ROWS;
+    if held.areas || whole_lines {
+        return Ok(None);
+    }
+    let Some((sheet, first, last)) = located(workbook, target)? else {
+        return Ok(None);
+    };
+    let (height, width) = (
+        held.last.row - held.first.row + 1,
+        held.last.col - held.first.col + 1,
+    );
+    let (taller, wider) = (
+        last.row - first.row >= height,
+        last.col - first.col >= width,
+    );
+    if !taller && !wider {
+        return Ok(None);
+    }
+    let starts = |from: u32, to: u32, size: u32, repeated: bool| -> Vec<u32> {
+        if repeated {
+            (from..=to).step_by(size as usize).collect()
+        } else {
+            vec![from]
+        }
+    };
+    let mut tiles = Vec::new();
+    for row in starts(first.row, last.row, height, taller) {
+        for col in starts(first.col, last.col, width, wider) {
+            let corner = CellPos { row, col };
+            let clip = CellPos {
+                row: if taller {
+                    (row + height - 1).min(last.row)
+                } else {
+                    row + height - 1
+                },
+                col: if wider {
+                    (col + width - 1).min(last.col)
+                } else {
+                    col + width - 1
+                },
+            };
+            let at = CellsRef {
+                sheet: sheet.clone(),
+                first: corner,
+                last: corner,
+            };
+            tiles.push((Reference::from(at), clip));
+        }
+    }
+    Ok(Some(tiles))
 }
 
 /// What a special paste writes of the cells on the clipboard, as a set of the kinds of content it
@@ -1420,6 +1499,19 @@ pub(crate) fn paste_with(
     target: &Reference,
     special: Option<Special>,
 ) -> Result<(), Error> {
+    paste_clipped(workbook, clipboard, target, special, None)
+}
+
+/// Pastes as [`paste_with`] does, and, with `clip`, only what falls on or before that cell of the
+/// sheet: a cell of the block past it is not written and the rectangle that the paste replaces
+/// ends there.
+fn paste_clipped(
+    workbook: &mut Workbook,
+    clipboard: &Clipboard,
+    target: &Reference,
+    special: Option<Special>,
+    clip: Option<CellPos>,
+) -> Result<(), Error> {
     let Some(held) = clipboard.held() else {
         return Ok(());
     };
@@ -1428,7 +1520,7 @@ pub(crate) fn paste_with(
     };
     let dest = index_of(workbook, &sheet)?;
     let transpose = special.is_some_and(|chosen| chosen.transpose);
-    let end = pasted_end(&held, corner, transpose)?;
+    let end = stopped_at(pasted_end(&held, corner, transpose)?, clip);
     let rows = i64::from(corner.row) - i64::from(held.first.row);
     let columns = i64::from(corner.col) - i64::from(held.first.col);
     let view = workbook
@@ -1453,14 +1545,7 @@ pub(crate) fn paste_with(
     let same_workbook = held.origin.workbook == workbook.identity();
     let intact =
         same_workbook && held.cut && held.fingerprint == Some(workbook.structure_fingerprint());
-    if (held.cut || !same_workbook) && special.is_some_and(Special::needs_own_copy) {
-        return Err(Error::UnsupportedPaste);
-    }
-    // `LibreOffice` fills every cell with `#VALUE!` when it skips the empty cells of several areas,
-    // and the cells that a shift moves were measured only for one area.
-    if held.areas && special.is_some_and(|chosen| chosen.skip_empty || chosen.shift.is_some()) {
-        return Err(Error::UnsupportedPaste);
-    }
+    refuse_unmeasured_special(&held, special, same_workbook)?;
     let (block, following) = if !same_workbook {
         (
             carried_block(&held, workbook, (dest, &dest_name), rows, columns, false)?,
@@ -1507,6 +1592,10 @@ pub(crate) fn paste_with(
         (block, None)
     };
 
+    let block = match clip {
+        Some(clip) => clipped_block(block, clip)?,
+        None => block,
+    };
     // What can fail from here on is a text that no longer fits the tables. A cut that makes the
     // formulas follow rewrites cells outside the destination first, so the workbook is put back
     // if a step fails. Any other paste only writes shared formulas out as the text they stand
@@ -1528,8 +1617,52 @@ pub(crate) fn paste_with(
         &held,
         following,
         (dest, corner, written_end),
-        (&block, special.is_none()),
+        (&block, special.is_none() && clip.is_none()),
     )
+}
+
+/// The last cell of a paste that ends at `end` when it may not write past `clip`.
+fn stopped_at(end: CellPos, clip: Option<CellPos>) -> CellPos {
+    clip.map_or(end, |clip| CellPos {
+        row: end.row.min(clip.row),
+        col: end.col.min(clip.col),
+    })
+}
+
+/// Refuses the special pastes whose result in the oracle was measured only over a copy in the same
+/// workbook, or over cells of one area: `LibreOffice` fills every cell with `#VALUE!` when it skips
+/// the empty cells of several areas, and the cells that a shift moves were measured for one area.
+fn refuse_unmeasured_special(
+    held: &Held,
+    special: Option<Special>,
+    same_workbook: bool,
+) -> Result<(), Error> {
+    let own_copy_only =
+        (held.cut || !same_workbook) && special.is_some_and(Special::needs_own_copy);
+    let one_area_only =
+        held.areas && special.is_some_and(|chosen| chosen.skip_empty || chosen.shift.is_some());
+    if own_copy_only || one_area_only {
+        return Err(Error::UnsupportedPaste);
+    }
+    Ok(())
+}
+
+/// The cells of `block` that are on or before `clip`, which is the last cell that a paste may
+/// write: an array formula that `clip` would cut is [`Error::UnsupportedPaste`].
+fn clipped_block(mut block: Block, clip: CellPos) -> Result<Block, Error> {
+    let inside = |pos: &CellPos| pos.row <= clip.row && pos.col <= clip.col;
+    if block.arrays.iter().any(|(_, last, _)| !inside(last)) {
+        return Err(Error::UnsupportedPaste);
+    }
+    block.cells.retain(|(pos, _)| inside(pos));
+    block.rich.retain(|(pos, _, _)| inside(pos));
+    block
+        .styles
+        .retain(|run| run.col <= clip.col && run.first <= clip.row);
+    for run in &mut block.styles {
+        run.last = run.last.min(clip.row);
+    }
+    Ok(block)
 }
 
 /// Writes `block` at `corner` of the sheet `dest` with the rewrites that follow a cut, gives the

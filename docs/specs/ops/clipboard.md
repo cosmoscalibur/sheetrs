@@ -40,7 +40,11 @@ The next `Copy` or `Cut`, in any workbook, replaces the snapshot; a paste does n
 - `Copy { target }` and `Cut { target }` put the cells that `target` covers on the clipboard: values,
   formulas, styles, formatted texts and array formulas.
 - `Paste { target }` writes the clipboard with its first cell at the first cell of `target`, in any
-  sheet of any workbook. For a row (or a column) it is the first cell of the row (or column).
+  sheet of any workbook. For a row (or a column) it is the first cell of the row (or column). When
+  `target` is a range that is larger than the cells in a direction, the cells repeat over the range
+  from its first cell, the last repeat is cut at the edge of the range, and in a direction where the
+  range is not larger the cells are pasted whole; a cut goes in the first place and is a copy in the
+  others.
 - What `Paste` writes replaces what it covers: the cells that the clipboard holds empty empty the
   cells they cover, and the styles are those of the clipboard when the workbook is the one the cells
   come from (a copy, or a cut whether or not the workbook changed since); in another workbook the
@@ -136,6 +140,7 @@ also shows that the cut stays pending). The refusals of `UnsupportedPaste` are t
 | A copy or a cut of whole columns gives the columns where it is pasted the widths of the ones copied, and one of whole rows the heights, a line without a size of its own giving the default size; a copy of cells carries none and a cut leaves the sizes of its source where they were. A special paste carries none; it is not measured. | `copying_whole_lines_carries_their_sizes` in `sheetrs-ops` (oracle) |
 | A reference that covers only cells of the block and has one absolute axis (`$A1`, `B$1`, `$A1:B2`) follows the block when it is copied or cut to another workbook, as in the oracle. | `references_with_one_absolute_axis_follow_the_block_in_another_document` in `sheetrs-ops` (oracle) |
 | Cells are cut or copied between sheets whose names need quotes (`My Sheet`, `O'Brien`, with the apostrophe written twice), with formulas that read the other sheet, their own sheet by name and ranges, and the formulas that read the block follow it as in the oracle. | `cut_and_copy_between_sheets_whose_names_need_quotes` in `sheetrs-ops` (oracle) |
+| A paste into a range larger than the clipboard repeats the cells over the range from its first cell, as the oracle does: in a direction where the range is larger the repeats go as far as the range and the last one is cut at its edge (two cells into five columns give two repeats and the first cell of a third); in a direction where it is not larger the cells go whole; a cut is placed in the first repeat and is a copy in the others. A paste that would cut an array formula is `Error::UnsupportedPaste`. | `a_paste_into_a_range_larger_than_the_clipboard` in `sheetrs-ops` (oracle), and `a_copy_repeats_over_a_range_larger_than_it_and_the_last_repeat_is_cut` and `a_cut_goes_in_the_first_place_of_a_larger_range_and_is_a_copy_in_the_others` in `sheetrs-ops` |
 
 ## Open defects
 
@@ -148,7 +153,6 @@ also shows that the cut stays pending). The refusals of `UnsupportedPaste` are t
 | A special paste over or of an array formula is `Error::UnsupportedPaste`. | M4 | It needs a probe of what the oracle leaves of a partly pasted array. |
 | The references that the model carries without reading (conditional formats, data validations and what else the part of the sheet around its cells holds) do not follow a cut. | M3 | They need `relocate` over the formulas of that text, as `frame::adjust` does for insertions and deletions. |
 | A relative reference that leaves the sheet when pasted is `#REF!` in the model; the oracle writes the error for each coordinate of the reference, and no test compares that text. | M3 | The printer has no form for a reference with one coordinate lost. |
-| A target that is a range larger than the clipboard is read only at its first cell; no test measures what the oracle does with it. | M3 | It needs a probe of the repeat of the clipboard over a selection and a decision on how a plan names it. |
 | Notes, merged cells, conditional formats and validations of the cells copied or cut are outside the model, so they are not copied or moved. | M3 | The model has no counterpart for them. |
 | The formulas of every sheet are marked to calculate after a cut or a paste, where the oracle calculates only the dependents of the cells. | M3 | `Clear` and `ToValues` already flag only the readers of the cells they change (`sheetrs_calc::formulas_that_read`); a cut and a paste also move formulas and rewrite what reads them, and the rule of the oracle for those has no scenario with results that no formula gives (as `stale_after_structure_edits` has for lines, sheets, clears and conversions). |
 | A paste whose text does not fit the tables of the workbook (`Error::Limit`) leaves the workbook with the content it had, as the table of errors says (a paste that makes no formula follow may leave the shared formulas of the sheet written out as text); no test makes the limit fail. | M3 | The capacities are those that `sheetrs_core::LimitError` names, fixed by the types of the store; no workbook a test can build reaches them, and making them configurable for a test would add a setting that nothing else needs. |

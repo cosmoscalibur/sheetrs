@@ -2604,6 +2604,44 @@ fn cut_and_copy_between_sheets_whose_names_need_quotes() -> TestResult {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_paste_into_a_range_larger_than_the_clipboard() -> TestResult {
+    let cells = [
+        ("A1", number(1.0)),
+        ("B1", number(2.0)),
+        ("A2", number(3.0)),
+        ("B2", formula("=A1+A2")),
+    ];
+    let mut scenarios = Vec::new();
+    for (name, copied, target) in [
+        ("two_cells_into_a_multiple", "A1:B1", "A5:D5"),
+        ("two_cells_into_a_non_multiple", "A1:B1", "A5:E5"),
+        ("a_block_into_a_multiple", "A1:B2", "A5:D8"),
+        ("one_cell_into_a_range", "A1", "A5:B6"),
+        ("a_block_into_a_smaller_range", "A1:B2", "A5"),
+        ("a_block_into_a_wider_range", "A1:B2", "A5:F5"),
+        ("a_block_into_a_taller_range", "A1:B2", "A5:A9"),
+        ("a_block_into_a_range_wider_by_one", "A1:B2", "A5:C6"),
+    ] {
+        scenarios.push(Scenario::new(
+            name,
+            clip_sheets(&cells),
+            vec![copy_step("S1", copied)?, paste_step("S1", target)?],
+            &[("S1", "A1:F9")],
+        ));
+    }
+    scenarios.push(Scenario::new(
+        "a_cut_into_a_larger_range",
+        clip_sheets(&cells),
+        vec![cut_step("S1", "A1:B1")?, paste_step("S1", "A5:D5")?],
+        &[("S1", "A1:F9")],
+    ));
+    let found = clipboard_differences(scenarios)?;
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
 fn paste_replaces_cells_moves_styles() -> TestResult {
     let cells = [
         ("A3", number(5.0)),
