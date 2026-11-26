@@ -800,6 +800,39 @@ fn adding_rows_rewrites_formulas_names() -> TestResult {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn adding_rows_pushes_the_cells_that_are_read_out_of_the_sheet() -> TestResult {
+    let mut all = Vec::new();
+    for (span, first, count) in [("5", 4, 1), ("5:7", 4, 3), ("1048570", 1_048_569, 1)] {
+        let case = Case {
+            name: "add_rows_past_the_end".to_owned(),
+            sheets: vec![sheet(
+                "S1",
+                &[
+                    ("A1", formula("=A1048576")),
+                    ("A2", formula("=SUM(A1048570:A1048576)")),
+                    ("A3", formula("=SUM(A1048575:A1048576)")),
+                    ("B3", formula("=SUM(A1048576:C1048576)")),
+                    ("C1", CellInput::Number(1.0)),
+                ],
+            )],
+            ops: vec![
+                Op::AddRows {
+                    sheet: "S1".to_owned(),
+                    rows: span.to_owned(),
+                },
+                Op::RecalculateHard,
+            ],
+            reads: vec![read("S1", "A1:D6")],
+        };
+        let found = differences(case, &[Operation::add_rows("S1", first, count)], &[])?;
+        all.extend(found.iter().map(|line| format!("rows {span}: {line}")));
+    }
+    assert!(all.is_empty(), "\n{}", all.join("\n"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
 fn adding_columns_rewrites_formulas_names() -> TestResult {
     let case = |span: &str| Case {
         name: "add_columns".to_owned(),
