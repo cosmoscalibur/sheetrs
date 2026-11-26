@@ -462,6 +462,11 @@ fn read_chunk(
         .collect()
 }
 
+/// The most shared groups whose unshifted expression a [`Reader`] keeps. A reader that kept every
+/// group of a sheet would hold their expressions until it is dropped, and the heap keeps that memory
+/// resident; past this count the cache is emptied and a group read again is parsed from its anchor.
+const GROUPS_KEPT: usize = 1024;
+
 /// Reads the text of the formulas of a workbook.
 struct Reader<'a> {
     dialect: sheetrs_formula::Dialect,
@@ -503,6 +508,9 @@ impl<'a> Reader<'a> {
             FormulaRef::Text(text) => parse(self.body(text)?, self.dialect, context).ok(),
             FormulaRef::Shared { index } => {
                 let anchor = view.shared_anchor(index)?;
+                if self.groups.len() >= GROUPS_KEPT && !self.groups.contains_key(&(sheet, index)) {
+                    self.groups.clear();
+                }
                 let base = self.groups.entry((sheet, index)).or_insert_with(|| {
                     let FormulaRef::Text(text) = view.get(anchor)?.formula? else {
                         return None;
@@ -1775,9 +1783,76 @@ impl Resolver for Resolution<'_> {
 
 #[cfg(test)]
 mod tests {
-    use sheetrs_core::{Cell, Formula, NamedExpression};
+    use sheetrs_core::{Cell, Formula, NamedExpression, SharedMember};
 
     use super::*;
+
+    #[test]
+    fn shared_groups_beyond_the_kept_ones_read_as_the_first() {
+        // Past the groups a reader keeps, so that it empties its cache at least once.
+        let groups = u32::try_from(GROUPS_KEPT).expect("a small number") + 76;
+        let mut workbook = Workbook::new();
+        let mut builder = workbook.sheet_builder("S");
+        for group in 0..groups {
+            let anchor = CellPos {
+                row: 2 * group,
+                col: 0,
+            };
+            let text = format!("B{}", 2 * group + 1);
+            builder
+                .load_view(
+                    anchor,
+                    &ValueRef::Number(0.0),
+                    Some(FormulaRef::Text(&text)),
+                    false,
+                    Some(SharedMember {
+                        group,
+                        anchor_covers_itself: Some(true),
+                    }),
+                )
+                .expect("the anchor fits");
+            builder.set_shared_anchor(group, anchor);
+            builder
+                .load_view(
+                    CellPos {
+                        row: 2 * group + 1,
+                        col: 0,
+                    },
+                    &ValueRef::Number(0.0),
+                    Some(FormulaRef::Shared { index: group }),
+                    false,
+                    Some(SharedMember {
+                        group,
+                        anchor_covers_itself: None,
+                    }),
+                )
+                .expect("the member fits");
+        }
+        builder.finish_loaded();
+        let graph = Graph::of(&workbook);
+        for group in 0..groups {
+            let row = 2 * group + 1;
+            assert_eq!(
+                graph.readers_of(0, (row, row), (1, 1)),
+                vec![(0, CellPos { row, col: 0 })],
+                "the member of group {group} reads the cell below its anchor's"
+            );
+        }
+        let view = workbook.sheet("S").expect("the sheet");
+        let mut reader = Reader::new(dialect(&workbook), &[]);
+        for group in 0..groups {
+            let member = CellPos {
+                row: 2 * group + 1,
+                col: 0,
+            };
+            assert!(
+                reader
+                    .read(&view, 0, member, FormulaRef::Shared { index: group })
+                    .is_some()
+            );
+            assert!(reader.groups.len() <= GROUPS_KEPT);
+        }
+    }
 
     fn workbook() -> Workbook {
         let mut workbook = Workbook::new();
