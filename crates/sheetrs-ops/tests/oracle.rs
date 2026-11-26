@@ -4608,6 +4608,46 @@ fn a_sheet_deleted_between_a_clip_and_its_paste() -> TestResult {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_search_for_an_empty_text_changes_nothing() -> TestResult {
+    for values in [false, true] {
+        let case = Case {
+            name: "find_replace_empty".to_owned(),
+            sheets: vec![sheet(
+                "S1",
+                &[
+                    ("A1", CellInput::Text("foo".to_owned())),
+                    ("A2", CellInput::Number(12.0)),
+                    ("B1", formula("=LEN(A1)")),
+                    ("B2", formula("=\"x\"&A2")),
+                ],
+            )],
+            ops: vec![
+                Op::FindReplace {
+                    sheet: "S1".to_owned(),
+                    range: "A1:B4".to_owned(),
+                    search: String::new(),
+                    replace: "zap".to_owned(),
+                    case_sensitive: false,
+                    whole_cell: false,
+                    values,
+                },
+                Op::Recalculate,
+            ],
+            reads: vec![read("S1", "A1:B4")],
+        };
+        let mode = if values {
+            sheetrs_ops::SearchIn::Values
+        } else {
+            sheetrs_ops::SearchIn::Formulas
+        };
+        let found = differences(case, &[replace_in_model("", "zap", mode)], &[])?;
+        assert!(found.is_empty(), "values {values}\n{}", found.join("\n"));
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
 fn find_replace_recalculates_only_what_reads_what_it_changes() -> TestResult {
     // Every formula has a cached result that it would not give, so a formula that is calculated
     // again shows.

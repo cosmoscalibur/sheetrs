@@ -19,6 +19,7 @@ Operation observed through `sheetrs-testkit`, applied by `sheetrs-ops` (`find_re
 | A number is searched as the text of its edit line, the same as in [Find](find.md): its digits whatever its format, its hundredths with `%` for a percentage, and its date or time. | `searching_values_looks_at_the_edit_line` in `sheetrs-ops` (oracle) |
 | A defined name among the references to look in is the range it points at, as in [Clear](clear.md): the same resolution and the same errors (`Error::NoSuchName`, `Error::NotARange`). The oracle replaces in the range of a name of one area. | `replacing_name_changes_range` in `sheetrs-ops` (oracle and model) |
 | A replacement marks to calculate again the formulas that read a cell that it changed, and the formulas whose text it changed, as the oracle calculates only those; the formulas that read nothing that changed keep their results. | `find_replace_recalculates_only_what_reads_what_it_changes` in `sheetrs-ops` (oracle, with results that no formula gives) |
+| A search for an empty text changes nothing in either mode, as the oracle leaves the cells. | `a_search_for_an_empty_text_changes_nothing` in `sheetrs-ops` (oracle) |
 
 ## Open defects
 
@@ -27,4 +28,3 @@ Operation observed through `sheetrs-testkit`, applied by `sheetrs-ops` (`find_re
 | Searching values compares the results that were calculated before the operation; the oracle recalculates the cells that read a replaced cell as it goes, so a formula whose result stops matching stays a formula there and becomes a constant here. | M3 | It needs the dependents recalculated after each cell. |
 | The text that results is read as a plain decimal number only; dates, times, percentages, booleans, a leading apostrophe and text that starts with `=` stay text, where the oracle gives them their type or a formula. Cells with the Text format also keep text there. | M3 | It needs the number formats of the cells and the parsing of what is typed. |
 | The oracle can also search with regular expressions and wildcards, and skip filtered rows; none of them is offered. | M3 | They are options of the search that no plan needs yet. |
-| A search for an empty text finds nothing; the oracle is measured for it only by its return of 0. | M3 | None. |
