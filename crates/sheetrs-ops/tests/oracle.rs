@@ -119,6 +119,27 @@ fn to_xlsx(body: &str) -> String {
                     out.push_str(&name);
                 }
             }
+            '$' if chars.peek() == Some(&'\'') => {
+                // A name between quotes, with an apostrophe written twice.
+                chars.next();
+                let mut name = String::from("'");
+                while let Some(next) = chars.next() {
+                    name.push(next);
+                    if next == '\'' && chars.next_if_eq(&'\'').is_none() {
+                        break;
+                    }
+                    if next == '\'' {
+                        name.push('\'');
+                    }
+                }
+                if chars.next_if_eq(&'.').is_some() {
+                    out.push_str(&name);
+                    out.push('!');
+                } else {
+                    out.push('$');
+                    out.push_str(&name);
+                }
+            }
             other => out.push(other),
         }
     }
@@ -2531,6 +2552,58 @@ fn cut_empties_cells_readers_follow_paste() -> TestResult {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn cut_and_copy_between_sheets_whose_names_need_quotes() -> TestResult {
+    let books = || {
+        vec![
+            sheet(
+                "My Sheet",
+                &[
+                    ("A1", number(1.0)),
+                    ("B1", number(2.0)),
+                    ("C1", formula("=A1+B1")),
+                    ("A2", formula("=$'O''Brien'.A1")),
+                    ("B2", formula("=SUM($'My Sheet'.A1:B1)")),
+                ],
+            ),
+            sheet(
+                "O'Brien",
+                &[
+                    ("A1", number(10.0)),
+                    ("D1", formula("=$'My Sheet'.A1*2")),
+                    ("D2", formula("=SUM($'My Sheet'.A1:C1)")),
+                ],
+            ),
+        ]
+    };
+    let reads = [("My Sheet", "A1:G9"), ("O'Brien", "A1:G9")];
+    let cut_over = Scenario::new(
+        "cut_to_a_sheet_with_an_apostrophe",
+        books(),
+        vec![cut_step("My Sheet", "A1:C2")?, paste_step("O'Brien", "B5")?],
+        &reads,
+    );
+    let copy_over = Scenario::new(
+        "copy_to_a_sheet_with_an_apostrophe",
+        books(),
+        vec![
+            copy_step("My Sheet", "A1:C2")?,
+            paste_step("O'Brien", "B5")?,
+        ],
+        &reads,
+    );
+    let cut_back = Scenario::new(
+        "cut_from_a_sheet_with_an_apostrophe",
+        books(),
+        vec![cut_step("O'Brien", "A1:D2")?, paste_step("My Sheet", "E4")?],
+        &reads,
+    );
+    let found = clipboard_differences(vec![cut_over, copy_over, cut_back])?;
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
 fn paste_replaces_cells_moves_styles() -> TestResult {
     let cells = [
         ("A3", number(5.0)),
@@ -3073,6 +3146,46 @@ fn block_sheet_name_becomes_paste_sheet() -> TestResult {
         ],
     );
     let found = pair_differences(vec![pair])?;
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn references_with_one_absolute_axis_follow_the_block_in_another_document() -> TestResult {
+    let cells = [
+        ("A1", number(1.0)),
+        ("B1", number(2.0)),
+        ("A2", number(3.0)),
+        ("B2", number(4.0)),
+        ("C1", formula("=SUM($A1:B2)")),
+        ("C2", formula("=$A1+B$1+A$2")),
+    ];
+    let source = Book::new(vec![sheet("S1", &cells)], &[], &[("S1", "A1:E6")]);
+    let other = Book::new(
+        vec![sheet("S1", &[("A9", number(5.0))])],
+        &[],
+        &[("S1", "A1:H12")],
+    );
+    let copy_over = Pair::new(
+        "copy_with_one_absolute_axis_to_another_document",
+        source,
+        other,
+        vec![(0, copy_step("S1", "A1:C2")?), (1, paste_step("S1", "E5")?)],
+    );
+    let source = Book::new(vec![sheet("S1", &cells)], &[], &[("S1", "A1:E6")]);
+    let other = Book::new(
+        vec![sheet("S1", &[("A9", number(5.0))])],
+        &[],
+        &[("S1", "A1:H12")],
+    );
+    let cut_over = Pair::new(
+        "cut_with_one_absolute_axis_to_another_document",
+        source,
+        other,
+        vec![(0, cut_step("S1", "A1:C2")?), (1, paste_step("S1", "E5")?)],
+    );
+    let found = pair_differences(vec![copy_over, cut_over])?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
 }
