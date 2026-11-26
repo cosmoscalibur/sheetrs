@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use sheetrs_core::{
     AxisRef, Block, Cell, CellPos, ErrorKind, Formula, MAX_COLS, MAX_ROWS, NamedExpression,
-    SheetView, StyleRun, Value, Workbook, folded_name, same_name,
+    SheetView, StyleRun, Value, Workbook, is_same_name, uppercase_name,
 };
 use sheetrs_formula::ast::{self, Area, Expr, Kind, Reference as Cells, Sheets};
 use sheetrs_formula::{
@@ -121,7 +121,7 @@ struct Held {
 /// The index of the sheet called `name`.
 fn index_of(workbook: &Workbook, name: &str) -> Result<usize, Error> {
     workbook
-        .sheet_position(name)
+        .find_sheet_position(name)
         .ok_or_else(|| Error::NoSuchSheet(name.to_owned()))
 }
 
@@ -450,7 +450,7 @@ pub(crate) fn after_sheet_rename(
     if held.origin.workbook != workbook.identity() {
         return;
     }
-    let folded = folded_name(old);
+    let folded = uppercase_name(old);
     let mut origin = held.origin.clone();
     for sheet in &mut origin.sheets {
         *sheet = sheet_after_rename(sheet, &folded, new);
@@ -603,7 +603,7 @@ fn find_followers(
     sheet_refs: &[&str],
     moved: Relocation,
 ) -> Result<Following, Error> {
-    let mention = folded_name(&sheet_refs[moved.from_sheet].replace('\'', "''"));
+    let mention = uppercase_name(&sheet_refs[moved.from_sheet].replace('\'', "''"));
     let mut rewrites = Vec::new();
     for (index, view) in workbook.sheets().enumerate() {
         let mut reader = Reader::new(dialect, name_refs);
@@ -614,7 +614,7 @@ fn find_followers(
             let (text, _) = reader
                 .text(&view, pos, formula)
                 .ok_or(Error::SharedFormula)?;
-            if index != moved.from_sheet && !folded_name(&text).contains(&mention) {
+            if index != moved.from_sheet && !uppercase_name(&text).contains(&mention) {
                 continue;
             }
             let Some(expression) = body(dialect, &text)
@@ -719,7 +719,7 @@ impl Carry<'_> {
             })));
         }
         if self.keep {
-            let leaves_sheet = !same_name(&origin.sheets[origin.sheet], self.dest_name);
+            let leaves_sheet = !is_same_name(&origin.sheets[origin.sheet], self.dest_name);
             return Ok((reference.sheets.is_none() && leaves_sheet).then(|| {
                 Kind::Reference(Cells {
                     sheets: Some(Sheets {
@@ -1329,9 +1329,9 @@ fn shift_leaves_formulas(
                 };
                 let on = match &reference.sheets {
                     None => Some(index),
-                    Some(Sheets { first, last: None }) => {
-                        sheet_names.iter().position(|name| same_name(name, first))
-                    }
+                    Some(Sheets { first, last: None }) => sheet_names
+                        .iter()
+                        .position(|name| is_same_name(name, first)),
                     Some(_) => Some(dest),
                 };
                 reaches |= on == Some(dest) && overlaps(reference.area);

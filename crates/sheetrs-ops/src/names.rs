@@ -3,7 +3,7 @@
 use std::cell::Cell;
 use std::convert::Infallible;
 
-use sheetrs_core::{CellPos, CellRef, NamedExpression, Workbook, folded_name, same_name};
+use sheetrs_core::{CellPos, CellRef, NamedExpression, Workbook, is_same_name, uppercase_name};
 use sheetrs_formula::ast::Kind;
 use sheetrs_formula::{Context, find_name, map_leaves, parse, parse_name, print, resolve};
 
@@ -33,7 +33,7 @@ pub(crate) fn add_name(
     if workbook
         .names()
         .iter()
-        .any(|other| other.scope == scope && same_name(&other.name, &target.name))
+        .any(|other| other.scope == scope && is_same_name(&other.name, &target.name))
     {
         return Err(Error::NameExists(target.name.clone()));
     }
@@ -90,7 +90,7 @@ pub(crate) fn rectangle_of(
     let defined = workbook
         .names()
         .iter()
-        .find(|other| other.scope == scope && same_name(&other.name, &target.name))
+        .find(|other| other.scope == scope && is_same_name(&other.name, &target.name))
         .ok_or_else(|| Error::NoSuchName(target.name.clone()))?;
     let not_a_range = || Error::NotARange(target.name.clone());
     let texts: Vec<&str> = workbook
@@ -126,7 +126,7 @@ pub(crate) fn rectangle_of(
 fn scope_of(workbook: &Workbook, target: &NameRef) -> Result<Option<usize>, Error> {
     match &target.sheet {
         Some(sheet) => workbook
-            .sheet_position(sheet)
+            .find_sheet_position(sheet)
             .map(Some)
             .ok_or_else(|| Error::NoSuchSheet(sheet.clone())),
         None => Ok(None),
@@ -174,7 +174,7 @@ pub(crate) fn rename_name(
     let position = workbook
         .names()
         .iter()
-        .position(|other| other.scope == scope && same_name(&other.name, &target.name))
+        .position(|other| other.scope == scope && is_same_name(&other.name, &target.name))
         .ok_or_else(|| Error::NoSuchName(target.name.clone()))?;
     if let Some(fault) = name_fault(new_name) {
         return Err(Error::InvalidName {
@@ -183,7 +183,7 @@ pub(crate) fn rename_name(
         });
     }
     if workbook.names().iter().enumerate().any(|(other, name)| {
-        other != position && name.scope == scope && same_name(&name.name, new_name)
+        other != position && name.scope == scope && is_same_name(&name.name, new_name)
     }) {
         return Err(Error::NameExists(new_name.to_owned()));
     }
@@ -225,7 +225,7 @@ pub(crate) fn rename_name(
             })
         })
         .collect();
-    let readers = formulas_that_read_names(workbook, &name_refs, &folded_name(new_name));
+    let readers = formulas_that_read_names(workbook, &name_refs, &uppercase_name(new_name));
     for owner in renamed {
         workbook.set_name_expression(owner.scope, &owner.name, &owner.expression);
     }
@@ -244,7 +244,7 @@ fn formulas_that_read_names(
     new_folded: &str,
 ) -> Vec<(usize, CellPos)> {
     let dialect = dialect(workbook);
-    let folded_names: Vec<String> = names.iter().map(|name| folded_name(name)).collect();
+    let folded_names: Vec<String> = names.iter().map(|name| uppercase_name(name)).collect();
     let mut found = Vec::new();
     for (index, view) in workbook.sheets().enumerate() {
         let mut reader = Reader::new(dialect, names);
@@ -255,7 +255,7 @@ fn formulas_that_read_names(
             let Some((text, _)) = reader.text(&view, pos, formula) else {
                 continue;
             };
-            let folded = folded_name(&text);
+            let folded = uppercase_name(&text);
             if !folded_names.iter().any(|name| folded.contains(name))
                 && !folded.contains(new_folded)
             {
@@ -267,7 +267,7 @@ fn formulas_that_read_names(
             if let Some(expression) = parsed {
                 let Ok(_) = map_leaves(&expression, &mut |leaf| {
                     if let Kind::Name { text, defined } = leaf
-                        && (*defined || folded_name(text) == new_folded)
+                        && (*defined || uppercase_name(text) == new_folded)
                     {
                         reads.set(true);
                     }

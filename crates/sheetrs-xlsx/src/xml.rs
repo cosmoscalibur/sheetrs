@@ -37,7 +37,7 @@ pub(crate) fn attribute(
 /// The attributes of `start` whose local names are `local_names`, whatever their prefix, in that
 /// order and with their values as written: [`value`] resolves one. When a name repeats, its first
 /// attribute counts, as in [`attribute`].
-pub(crate) fn attributes<'a, const N: usize>(
+pub(crate) fn read_attributes<'a, const N: usize>(
     start: &'a BytesStart<'_>,
     local_names: [&str; N],
     part: &str,
@@ -63,7 +63,7 @@ pub(crate) fn attributes<'a, const N: usize>(
 
 /// The value of an attribute that [`attributes`] found, with its entities resolved and its line
 /// breaks and tabs as spaces.
-pub(crate) fn value(
+pub(crate) fn resolve_attribute_value(
     attribute: Option<&Attribute<'_>>,
     part: &str,
 ) -> Result<Option<String>, Error> {
@@ -375,7 +375,7 @@ fn push_reference(text: &mut String, reference: &BytesRef<'_>, part: &str) -> Re
 mod tests {
     use quick_xml::events::BytesStart;
 
-    use super::{attributes, value};
+    use super::{read_attributes, resolve_attribute_value};
 
     fn element(attributes: &str) -> BytesStart<'_> {
         BytesStart::from_content(format!("c {attributes}"), 1)
@@ -384,14 +384,14 @@ mod tests {
     #[test]
     fn attributes_come_in_the_order_asked_and_the_first_of_a_name_counts() {
         let start = element(r#"s="2" x:r="1" r="9""#);
-        let [r, t, s] = attributes(&start, ["r", "t", "s"], "sheet").expect("well formed");
+        let [r, t, s] = read_attributes(&start, ["r", "t", "s"], "sheet").expect("well formed");
         assert_eq!(
-            value(r.as_ref(), "sheet").expect("a value"),
+            resolve_attribute_value(r.as_ref(), "sheet").expect("a value"),
             Some("1".to_owned())
         );
         assert!(t.is_none());
         assert_eq!(
-            value(s.as_ref(), "sheet").expect("a value"),
+            resolve_attribute_value(s.as_ref(), "sheet").expect("a value"),
             Some("2".to_owned())
         );
     }
@@ -399,17 +399,17 @@ mod tests {
     #[test]
     fn a_value_is_resolved_only_when_it_is_asked_for() {
         let start = element(r#"r="a&amp;b" ref="&bogus;""#);
-        let [r, reference] = attributes(&start, ["r", "ref"], "sheet").expect("well formed");
+        let [r, reference] = read_attributes(&start, ["r", "ref"], "sheet").expect("well formed");
         assert_eq!(
-            value(r.as_ref(), "sheet").expect("a value"),
+            resolve_attribute_value(r.as_ref(), "sheet").expect("a value"),
             Some("a&b".to_owned())
         );
-        assert!(value(reference.as_ref(), "sheet").is_err());
+        assert!(resolve_attribute_value(reference.as_ref(), "sheet").is_err());
     }
 
     #[test]
     fn a_malformed_attribute_is_an_error() {
         let start = element(r#"r="1" s=2"#);
-        assert!(attributes(&start, ["r"], "sheet").is_err());
+        assert!(read_attributes(&start, ["r"], "sheet").is_err());
     }
 }

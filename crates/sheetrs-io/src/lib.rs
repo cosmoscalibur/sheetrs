@@ -474,7 +474,7 @@ pub fn sheet_name(existing: &[&str], name: &str, naming: SheetNaming) -> String 
     let taken = |candidate: &str| {
         existing
             .iter()
-            .any(|other| sheetrs_core::same_name(other, candidate))
+            .any(|other| sheetrs_core::is_same_name(other, candidate))
     };
     let replaced = !usable_sheet_name(name) || (name.is_empty() && naming == SheetNaming::Ods);
     let name = if replaced {

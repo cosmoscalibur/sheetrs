@@ -15,8 +15,8 @@ use crate::capture::{Tee, without_start_tag};
 use crate::lexical;
 use crate::namespaces::Namespaces;
 use crate::xml::{
-    ROW_NAMES, attribute, attributes, element_text, has_forbidden_character, line_attributes,
-    skip_element, unescape_xstring, value,
+    ROW_NAMES, attribute, element_text, has_forbidden_character, line_attributes, read_attributes,
+    resolve_attribute_value, skip_element, unescape_xstring,
 };
 
 /// A `<c>` element while its children are read.
@@ -335,7 +335,7 @@ fn scan<R: BufRead>(
             .map_err(|source| Error::xml(part, source))?
         {
             Event::Start(element) => {
-                well_formed(&element, part)?;
+                ensure_well_formed(&element, part)?;
                 if !from_start || ns.open(&element, part)? {
                     let args = (&mut scratch, part, from_start.then_some(&mut ns));
                     let consumed = start_element(reader, &element, &mut state, sheet, found, args)?;
@@ -345,7 +345,7 @@ fn scan<R: BufRead>(
                 }
             }
             Event::Empty(element) => {
-                well_formed(&element, part)?;
+                ensure_well_formed(&element, part)?;
                 let inside = !from_start || {
                     let inside = ns.open(&element, part)?;
                     ns.close();
@@ -406,8 +406,8 @@ fn start_row(
 /// Fails when an element repeats an attribute, which is not well-formed XML. The elements that the
 /// scan reads one by one are checked, not those inside the text of a formula, a value or an inline
 /// string.
-fn well_formed(element: &BytesStart<'_>, part: &str) -> Result<(), Error> {
-    if distinct_attributes(element) {
+fn ensure_well_formed(element: &BytesStart<'_>, part: &str) -> Result<(), Error> {
+    if has_distinct_attributes(element) {
         return Ok(());
     }
     for attribute in element.attributes() {
@@ -416,13 +416,13 @@ fn well_formed(element: &BytesStart<'_>, part: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// The most attributes that [`distinct_attributes`] accepts.
+/// The most attributes that [`has_distinct_attributes`] accepts.
 const COMPARED_ATTRIBUTES: usize = 8;
 
 /// Whether `element` has at most [`COMPARED_ATTRIBUTES`] attributes, all well formed and with
-/// different names: the cases in which [`well_formed`] needs no error. A name is its text with
+/// different names: the cases in which [`ensure_well_formed`] needs no error. A name is its text with
 /// the prefix, as `quick_xml` compares them.
-fn distinct_attributes(element: &BytesStart<'_>) -> bool {
+fn has_distinct_attributes(element: &BytesStart<'_>) -> bool {
     let mut attributes = element.attributes();
     attributes.with_checks(false);
     let mut names = [""; COMPARED_ATTRIBUTES];
@@ -454,8 +454,8 @@ fn start_cell(
     cursor: &mut Cursor,
     part: &str,
 ) -> Result<PendingCell, Error> {
-    let [address, kind, style, dynamic] = attributes(element, ["r", "t", "s", "cm"], part)?;
-    let addressed = value(address.as_ref(), part)?
+    let [address, kind, style, dynamic] = read_attributes(element, ["r", "t", "s", "cm"], part)?;
+    let addressed = resolve_attribute_value(address.as_ref(), part)?
         .and_then(|address| CellRef::from_a1(&address).ok())
         .map(|cell| CellPos {
             row: cell.row.index,
@@ -476,9 +476,10 @@ fn start_cell(
     };
     Ok(PendingCell {
         pos,
-        kind: value(kind.as_ref(), part)?,
-        style: value(style.as_ref(), part)?.and_then(|style| style.trim().parse().ok()),
-        dynamic: value(dynamic.as_ref(), part)?.is_some(),
+        kind: resolve_attribute_value(kind.as_ref(), part)?,
+        style: resolve_attribute_value(style.as_ref(), part)?
+            .and_then(|style| style.trim().parse().ok()),
+        dynamic: resolve_attribute_value(dynamic.as_ref(), part)?.is_some(),
         value: None,
         inline_text: None,
         formula: None,
@@ -490,10 +491,10 @@ fn formula_header(
     element: &BytesStart<'_>,
     part: &str,
 ) -> Result<(FormulaKind, Option<String>, Option<DataTable>), Error> {
-    let [kind, group, reference] = attributes(element, ["t", "si", "ref"], part)?;
-    let kind = value(kind.as_ref(), part)?;
+    let [kind, group, reference] = read_attributes(element, ["t", "si", "ref"], part)?;
+    let kind = resolve_attribute_value(kind.as_ref(), part)?;
     let group = match kind.as_deref() {
-        Some("shared") => value(group.as_ref(), part)?,
+        Some("shared") => resolve_attribute_value(group.as_ref(), part)?,
         _ => None,
     };
     let kind = formula_kind(kind.as_deref(), group.as_deref());
@@ -521,7 +522,9 @@ fn formula_header(
     }
     // Only an anchor is told apart by its `ref`.
     let reference = match kind {
-        FormulaKind::Shared(_) | FormulaKind::Array => value(reference.as_ref(), part)?,
+        FormulaKind::Shared(_) | FormulaKind::Array => {
+            resolve_attribute_value(reference.as_ref(), part)?
+        }
         _ => None,
     };
     Ok((kind, reference, None))
@@ -911,7 +914,7 @@ fn cell_value<'a>(
 mod tests {
     use quick_xml::events::BytesStart;
 
-    use super::{FormulaKind, formula_kind, well_formed};
+    use super::{FormulaKind, ensure_well_formed, formula_kind};
 
     fn element(attributes: &str) -> BytesStart<'_> {
         BytesStart::from_content(format!("c {attributes}"), 1)
@@ -919,37 +922,37 @@ mod tests {
 
     #[test]
     fn distinct_attributes_are_well_formed() {
-        assert!(well_formed(&element(r#"r="A1" s="1" t="n""#), "sheet").is_ok());
-        assert!(well_formed(&element(""), "sheet").is_ok());
+        assert!(ensure_well_formed(&element(r#"r="A1" s="1" t="n""#), "sheet").is_ok());
+        assert!(ensure_well_formed(&element(""), "sheet").is_ok());
     }
 
     #[test]
     fn a_repeated_attribute_is_not_well_formed() {
-        assert!(well_formed(&element(r#"r="A1" s="1" r="B2""#), "sheet").is_err());
+        assert!(ensure_well_formed(&element(r#"r="A1" s="1" r="B2""#), "sheet").is_err());
     }
 
     #[test]
     fn more_attributes_than_are_compared_are_still_checked() {
         let names: Vec<String> = (0..12).map(|n| format!(r#"a{n}="1""#)).collect();
         let distinct = names.join(" ");
-        assert!(well_formed(&element(&distinct), "sheet").is_ok());
+        assert!(ensure_well_formed(&element(&distinct), "sheet").is_ok());
         let repeated = format!(r#"{distinct} a3="2""#);
-        assert!(well_formed(&element(&repeated), "sheet").is_err());
+        assert!(ensure_well_formed(&element(&repeated), "sheet").is_err());
     }
 
     #[test]
     fn the_limit_of_compared_attributes_is_not_a_limit_of_attributes() {
         let names: Vec<String> = (0..8).map(|n| format!(r#"a{n}="1""#)).collect();
         let eight = names.join(" ");
-        assert!(well_formed(&element(&eight), "sheet").is_ok());
-        assert!(well_formed(&element(&format!(r#"{eight} a7="2""#)), "sheet").is_err());
-        assert!(well_formed(&element(&format!(r#"{eight} a9="2""#)), "sheet").is_ok());
+        assert!(ensure_well_formed(&element(&eight), "sheet").is_ok());
+        assert!(ensure_well_formed(&element(&format!(r#"{eight} a7="2""#)), "sheet").is_err());
+        assert!(ensure_well_formed(&element(&format!(r#"{eight} a9="2""#)), "sheet").is_ok());
     }
 
     #[test]
     fn a_prefix_is_part_of_the_name_of_an_attribute() {
-        assert!(well_formed(&element(r#"x:a="1" x:a="2""#), "sheet").is_err());
-        assert!(well_formed(&element(r#"x:a="1" y:a="2""#), "sheet").is_ok());
+        assert!(ensure_well_formed(&element(r#"x:a="1" x:a="2""#), "sheet").is_err());
+        assert!(ensure_well_formed(&element(r#"x:a="1" y:a="2""#), "sheet").is_ok());
     }
 
     #[test]
@@ -980,6 +983,6 @@ mod tests {
 
     #[test]
     fn a_malformed_attribute_is_not_well_formed() {
-        assert!(well_formed(&element(r#"r="A1" s=1"#), "sheet").is_err());
+        assert!(ensure_well_formed(&element(r#"r="A1" s=1"#), "sheet").is_err());
     }
 }

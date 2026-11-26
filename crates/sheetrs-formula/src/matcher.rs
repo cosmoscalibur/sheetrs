@@ -5,7 +5,7 @@
 //!
 //! The oracle folds letters in two ways, and both are reproduced. A pattern with no wildcard
 //! character (`*`, `?`, `~`) and every plain text pattern is compared letter by letter with the
-//! criterion fold ([`criterion_key`]): `ς`, `σ` and `Σ` are one letter, `i`, `I` and `ı` are one,
+//! criterion fold ([`sheetrs_core::push_comparison_letters`]): `ς`, `σ` and `Σ` are one letter, `i`, `I` and `ı` are one,
 //! and `ß`, `İ` and the Kelvin, Ohm and Angstrom signs stay what they are. A pattern with
 //! wildcards, and every search, is matched over the search fold ([`search_fold`]), which spells
 //! `ß` as `ss` and keeps `ı` and `İ`; there `?` stands for one letter of the spelled text and the
@@ -47,23 +47,6 @@ pub(crate) enum Tok {
     /// `*`: any letters.
     Many,
     Literal(char),
-}
-
-/// The letters the criterion fold keeps as they are, whose upper case is another letter in the
-/// oracle's reading: the Kelvin, Ohm and Angstrom signs, the capital theta symbol, two Coptic
-/// letters and the dotted capital `İ`.
-const KEPT: [char; 7] = [
-    '\u{212A}', '\u{2126}', '\u{212B}', '\u{3F4}', '\u{2CEB}', '\u{2CEC}', '\u{130}',
-];
-
-/// The letters of `c` in the criterion fold: its upper case, with `ß` and `ẞ` one letter and the
-/// letters of [`KEPT`] themselves.
-fn criterion_key(c: char, out: &mut Vec<char>) {
-    match c {
-        'ß' | 'ẞ' => out.push('ß'),
-        other if KEPT.contains(&other) => out.push(other),
-        other => out.extend(other.to_uppercase()),
-    }
 }
 
 /// The letters of `c` in the search fold: its lower case spelled out through its upper case (`ß`
@@ -289,7 +272,7 @@ pub(crate) fn wildcard_whole(pattern: &str, text: &str) -> bool {
 fn criterion_key_of(text: &str) -> Vec<char> {
     let mut key = Vec::with_capacity(text.len());
     for c in text.chars() {
-        criterion_key(c, &mut key);
+        sheetrs_core::push_comparison_letters(c, &mut key);
     }
     key
 }

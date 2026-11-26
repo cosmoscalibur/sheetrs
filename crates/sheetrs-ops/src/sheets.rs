@@ -2,7 +2,7 @@
 
 use std::convert::Infallible;
 
-use sheetrs_core::{NamedExpression, Visibility, Workbook, folded_name, same_name};
+use sheetrs_core::{NamedExpression, Visibility, Workbook, is_same_name, uppercase_name};
 use sheetrs_formula::ast::{Expr, Kind, Sheets};
 use sheetrs_formula::{Context, Dialect, map_leaves, map_sheets, parse, parse_name, print};
 
@@ -14,7 +14,7 @@ use crate::{Clipboard, Error, SheetNameFault, clipboard, frame};
 /// oracle, which ignores the request without an error.
 pub(crate) fn hide_sheet(workbook: &mut Workbook, sheet: &str) -> Result<(), Error> {
     let index = workbook
-        .sheet_position(sheet)
+        .find_sheet_position(sheet)
         .ok_or_else(|| Error::NoSuchSheet(sheet.to_owned()))?;
     let others_shown = workbook
         .sheets()
@@ -29,7 +29,7 @@ pub(crate) fn hide_sheet(workbook: &mut Workbook, sheet: &str) -> Result<(), Err
 /// Shows the sheet called `sheet`, whether it was hidden or very hidden.
 pub(crate) fn show_sheet(workbook: &mut Workbook, sheet: &str) -> Result<(), Error> {
     let index = workbook
-        .sheet_position(sheet)
+        .find_sheet_position(sheet)
         .ok_or_else(|| Error::NoSuchSheet(sheet.to_owned()))?;
     workbook.set_sheet_visibility(index, Visibility::Visible)?;
     Ok(())
@@ -61,7 +61,7 @@ fn check_new_name(workbook: &Workbook, name: &str) -> Result<(), Error> {
 
 /// Whether a sheet of the workbook is called `name`, without regard to case.
 fn sheet_exists(workbook: &Workbook, name: &str) -> bool {
-    workbook.sheet_position(name).is_some()
+    workbook.find_sheet_position(name).is_some()
 }
 
 /// Adds a copy of the sheet called `sheet` at `position`, or last when `position` is beyond the
@@ -77,7 +77,7 @@ pub(crate) fn duplicate_sheet(
     position: usize,
 ) -> Result<(), Error> {
     let from = workbook
-        .sheet_position(sheet)
+        .find_sheet_position(sheet)
         .ok_or_else(|| Error::NoSuchSheet(sheet.to_owned()))?;
     let name = match name {
         Some(name) => {
@@ -123,7 +123,7 @@ fn copied_names(
     let dialect = dialect(workbook);
     let sheets: Vec<String> = workbook
         .sheets()
-        .map(|view| folded_name(view.name()))
+        .map(|view| uppercase_name(view.name()))
         .collect();
     let originals: Vec<String> = workbook
         .sheets()
@@ -136,7 +136,7 @@ fn copied_names(
         .map(|name| name.name.as_str())
         .collect();
     let index_of = |sheet: &str| {
-        let folded = folded_name(sheet);
+        let folded = uppercase_name(sheet);
         sheets.iter().position(|other| *other == folded)
     };
     let moved = |sheet: &str| match index_of(sheet) {
@@ -169,7 +169,7 @@ fn copied_names(
     for name in workbook.names().iter().filter(|name| name.scope.is_none()) {
         let shadowed = copied[..own]
             .iter()
-            .any(|local| same_name(&local.name, &name.name));
+            .any(|local| is_same_name(&local.name, &name.name));
         if let Some((expression, true)) = rewrite(name).filter(|_| !shadowed) {
             copied.push(NamedExpression {
                 expression,
@@ -203,7 +203,7 @@ pub(crate) fn move_sheet(
     position: usize,
 ) -> Result<(), Error> {
     let index = workbook
-        .sheet_position(sheet)
+        .find_sheet_position(sheet)
         .ok_or_else(|| Error::NoSuchSheet(sheet.to_owned()))?;
     let before: Vec<String> = workbook
         .sheets()
@@ -221,9 +221,9 @@ pub(crate) fn move_sheet(
 }
 
 /// The name that a reference to the sheet `reference` has after the sheet called `old`, folded
-/// by [`folded_name`], is called `name`: formulas name a sheet without regard to case.
+/// by [`uppercase_name`], is called `name`: formulas name a sheet without regard to case.
 pub(crate) fn sheet_after_rename(reference: &str, old: &str, name: &str) -> String {
-    if folded_name(reference) == old {
+    if uppercase_name(reference) == old {
         name.to_owned()
     } else {
         reference.to_owned()
@@ -240,7 +240,7 @@ fn rewrite_packaged_formulas(
     change: &dyn Fn(&Expr) -> Expr,
 ) -> Result<(), Error> {
     let rewrite_text = |formula: &str| {
-        if !folded_name(formula).contains(mention) {
+        if !uppercase_name(formula).contains(mention) {
             return formula.to_owned();
         }
         parse(formula, Dialect::Ooxml, Context { names: name_refs }).map_or_else(
@@ -286,7 +286,7 @@ pub(crate) fn rename_sheet(
     name: &str,
 ) -> Result<(), Error> {
     let index = workbook
-        .sheet_position(sheet)
+        .find_sheet_position(sheet)
         .ok_or_else(|| Error::NoSuchSheet(sheet.to_owned()))?;
     if let Some(fault) = sheet_name_fault(name) {
         return Err(Error::InvalidSheetName {
@@ -297,7 +297,7 @@ pub(crate) fn rename_sheet(
     if workbook
         .sheets()
         .enumerate()
-        .any(|(other, view)| other != index && same_name(view.name(), name))
+        .any(|(other, view)| other != index && is_same_name(view.name(), name))
     {
         return Err(Error::SheetExists(name.to_owned()));
     }
@@ -306,8 +306,8 @@ pub(crate) fn rename_sheet(
     }
     let pending_cut = clipboard::pending_cut(workbook, held);
     let dialect = dialect(workbook);
-    let old = folded_name(sheet);
-    let mention = folded_name(&sheet.replace('\'', "''"));
+    let old = uppercase_name(sheet);
+    let mention = uppercase_name(&sheet.replace('\'', "''"));
     let name_texts: Vec<String> = workbook
         .names()
         .iter()
@@ -317,7 +317,7 @@ pub(crate) fn rename_sheet(
     let renamed_names: Vec<NamedExpression> = workbook
         .names()
         .iter()
-        .filter(|defined| folded_name(&defined.expression).contains(&mention))
+        .filter(|defined| uppercase_name(&defined.expression).contains(&mention))
         .filter_map(|defined| {
             let parsed =
                 parse_name(&defined.expression, dialect, Context { names: &name_refs }).ok()?;
@@ -334,7 +334,7 @@ pub(crate) fn rename_sheet(
     let renamed = rewrite_formulas(
         workbook,
         &name_refs,
-        &|text| folded_name(text).contains(&mention),
+        &|text| uppercase_name(text).contains(&mention),
         &|expression, stale| {
             let renamed = map_sheets(expression, &mut |reference| {
                 sheet_after_rename(reference, &old, name)
@@ -375,7 +375,7 @@ fn reading_after_deletion(leaf: &Kind, order: &[String], deleted: usize) -> Opti
         return None;
     };
     let sheets = reference.sheets.as_ref()?;
-    let index_of = |name: &str| order.iter().position(|sheet| same_name(sheet, name));
+    let index_of = |name: &str| order.iter().position(|sheet| is_same_name(sheet, name));
     let first = index_of(&sheets.first)?;
     let last = match &sheets.last {
         Some(last) => index_of(last)?,
@@ -399,7 +399,7 @@ fn reading_after_deletion(leaf: &Kind, order: &[String], deleted: usize) -> Opti
     } else {
         (sheets.first.clone(), neighbour)
     };
-    let one = same_name(&first_name, &last_name);
+    let one = is_same_name(&first_name, &last_name);
     Some(Kind::Reference(sheetrs_formula::ast::Reference {
         sheets: Some(Sheets {
             first: first_name,
@@ -429,7 +429,7 @@ pub(crate) fn delete_sheet(
     sheet: &str,
 ) -> Result<(), Error> {
     let index = workbook
-        .sheet_position(sheet)
+        .find_sheet_position(sheet)
         .ok_or_else(|| Error::NoSuchSheet(sheet.to_owned()))?;
     if workbook.sheets().len() == 1 {
         return Err(Error::LastSheet);
@@ -443,7 +443,7 @@ pub(crate) fn delete_sheet(
         .enumerate()
         .all(|(other, view)| other == index || view.visibility() != Visibility::Visible);
     let dialect = dialect(workbook);
-    let mention = folded_name(&order[index].replace('\'', "''"));
+    let mention = uppercase_name(&order[index].replace('\'', "''"));
     let name_texts: Vec<String> = workbook
         .names()
         .iter()
@@ -454,7 +454,7 @@ pub(crate) fn delete_sheet(
         .names()
         .iter()
         .filter(|defined| {
-            defined.scope != Some(index) && folded_name(&defined.expression).contains(&mention)
+            defined.scope != Some(index) && uppercase_name(&defined.expression).contains(&mention)
         })
         .filter_map(|defined| {
             let parsed =
@@ -478,7 +478,7 @@ pub(crate) fn delete_sheet(
             rewrite_formulas(
                 workbook,
                 &name_refs,
-                &|text| folded_name(text).contains(&mention),
+                &|text| uppercase_name(text).contains(&mention),
                 &|expression, _| {
                     let changed = after_deletion(expression, &order, index);
                     (changed != *expression).then_some(Change {

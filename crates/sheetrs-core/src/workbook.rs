@@ -445,19 +445,19 @@ impl Workbook {
     }
 
     /// The sheet that the office finds under `name`: the first one whose name is the same as
-    /// `name` for [`same_name`](crate::same_name), which ignores case.
+    /// `name` for [`is_same_name`](crate::is_same_name), which ignores case.
     #[must_use]
     pub fn sheet(&self, name: &str) -> Option<SheetView<'_>> {
-        self.sheet_position(name)
+        self.find_sheet_position(name)
             .and_then(|index| self.sheets().nth(index))
     }
 
     /// The place of the sheet that the office finds under `name` (see [`Workbook::sheet`]).
     #[must_use]
-    pub fn sheet_position(&self, name: &str) -> Option<usize> {
+    pub fn find_sheet_position(&self, name: &str) -> Option<usize> {
         self.sheets
             .iter()
-            .position(|sheet| crate::same_name(sheet.name(), name))
+            .position(|sheet| crate::is_same_name(sheet.name(), name))
     }
 
     /// Starts a sheet called `name`; it joins the workbook when the builder is finished.
@@ -1057,13 +1057,13 @@ impl Workbook {
     }
 
     /// Defines a name as `LibreOffice` loads it: when its scope already has a name that is the same
-    /// by [`same_name`](crate::same_name), the new one is stored with `_0` after it, or `_1` and so on until
+    /// by [`is_same_name`](crate::is_same_name), the new one is stored with `_0` after it, or `_1` and so on until
     /// it is unique. Returns the name as stored.
     pub fn define_name(&mut self, mut name: NamedExpression) -> &str {
         let taken = |names: &[NamedExpression], candidate: &str| {
-            names
-                .iter()
-                .any(|other| other.scope == name.scope && crate::same_name(&other.name, candidate))
+            names.iter().any(|other| {
+                other.scope == name.scope && crate::is_same_name(&other.name, candidate)
+            })
         };
         if taken(&self.names, &name.name) {
             let base = name.name.clone();
@@ -1090,31 +1090,31 @@ impl Workbook {
     }
 
     /// Defines a name as `LibreOffice` loads it from an ODS document: when its scope already has a
-    /// name that is the same by [`same_name`](crate::same_name), the new definition replaces it.
+    /// name that is the same by [`is_same_name`](crate::is_same_name), the new definition replaces it.
     pub fn define_name_replacing(&mut self, name: NamedExpression) {
         self.names.retain(|other| {
-            other.scope != name.scope || !crate::same_name(&other.name, &name.name)
+            other.scope != name.scope || !crate::is_same_name(&other.name, &name.name)
         });
         self.names.push(name);
     }
 
-    /// Removes the name `name`, compared by [`same_name`](crate::same_name), that belongs to `scope`. Returns
+    /// Removes the name `name`, compared by [`is_same_name`](crate::is_same_name), that belongs to `scope`. Returns
     /// `false` when its scope has no such name.
     pub fn remove_name(&mut self, name: &str, scope: Option<usize>) -> bool {
         let before = self.names.len();
         self.names
-            .retain(|other| other.scope != scope || !crate::same_name(&other.name, name));
+            .retain(|other| other.scope != scope || !crate::is_same_name(&other.name, name));
         self.names.len() != before
     }
 
-    /// The name `name`, compared by [`same_name`](crate::same_name), that belongs to `scope`.
+    /// The name `name`, compared by [`is_same_name`](crate::is_same_name), that belongs to `scope`.
     fn name_mut(&mut self, scope: Option<usize>, name: &str) -> Option<&mut NamedExpression> {
         self.names
             .iter_mut()
-            .find(|other| other.scope == scope && crate::same_name(&other.name, name))
+            .find(|other| other.scope == scope && crate::is_same_name(&other.name, name))
     }
 
-    /// Gives the name `name`, compared by [`same_name`](crate::same_name), that belongs to `scope` the name
+    /// Gives the name `name`, compared by [`is_same_name`](crate::is_same_name), that belongs to `scope` the name
     /// `new_name`, in the place it has in the list. Returns `false` when its scope has no such
     /// name.
     pub fn rename_name(&mut self, scope: Option<usize>, name: &str, new_name: &str) -> bool {
@@ -1123,7 +1123,7 @@ impl Workbook {
             .is_some()
     }
 
-    /// Gives the name `name`, compared by [`same_name`](crate::same_name), that belongs to `scope` the
+    /// Gives the name `name`, compared by [`is_same_name`](crate::is_same_name), that belongs to `scope` the
     /// expression `expression`, in the place it has in the list. Returns `false` when its scope
     /// has no such name.
     pub fn set_name_expression(

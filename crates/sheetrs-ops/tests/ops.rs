@@ -93,7 +93,7 @@ fn missing_sheet_reported() {
 }
 
 /// A workbook whose sheet `S1` has the array formula `ROW(1:3)` over `first` to `last`.
-fn lone_array_formula(
+fn make_workbook_with_lone_array(
     first: (u32, u32),
     last: (u32, u32),
 ) -> Result<Workbook, Box<dyn std::error::Error>> {
@@ -154,7 +154,7 @@ fn array_formula_edits_are_refused_as_the_office_refuses_them() -> TestResult {
         ((0, 3), (1, 4), Operation::add_rows("S1", 1, 1), true),
     ];
     for (first, last, operation, refused) in cases {
-        let mut workbook = lone_array_formula(first, last)?;
+        let mut workbook = make_workbook_with_lone_array(first, last)?;
         let result = apply(&mut workbook, &operation);
         assert_eq!(
             matches!(result, Err(Error::ArrayFormula)),
@@ -218,14 +218,14 @@ fn sheet_and_sheets_of_a_copy_give_its_place_and_the_count() -> TestResult {
 
 #[test]
 fn an_array_that_is_deleted_whole_goes_and_one_below_moves_up() -> TestResult {
-    let mut workbook = lone_array_formula((0, 0), (2, 0))?;
+    let mut workbook = make_workbook_with_lone_array((0, 0), (2, 0))?;
     apply(&mut workbook, &Operation::delete_rows("S1", 0, 3))?;
     assert_eq!(array_rows(&workbook)?, Vec::<(u32, u32)>::new());
     assert_eq!(workbook.sheet("S1").ok_or("no sheet")?.len(), 0);
-    let mut workbook = lone_array_formula((4, 0), (6, 0))?;
+    let mut workbook = make_workbook_with_lone_array((4, 0), (6, 0))?;
     apply(&mut workbook, &Operation::delete_rows("S1", 1, 2))?;
     assert_eq!(array_rows(&workbook)?, vec![(2, 4)]);
-    let mut workbook = lone_array_formula((0, 3), (1, 4))?;
+    let mut workbook = make_workbook_with_lone_array((0, 3), (1, 4))?;
     apply(&mut workbook, &Operation::delete_columns("S1", 3, 2))?;
     assert_eq!(array_rows(&workbook)?, Vec::<(u32, u32)>::new());
     Ok(())
@@ -233,7 +233,7 @@ fn an_array_that_is_deleted_whole_goes_and_one_below_moves_up() -> TestResult {
 
 #[test]
 fn converting_part_of_an_array_is_refused() -> TestResult {
-    let mut workbook = lone_array_formula((0, 0), (2, 0))?;
+    let mut workbook = make_workbook_with_lone_array((0, 0), (2, 0))?;
     let cell = |row| CellPos { row, col: 0 };
     let result = apply(&mut workbook, &Operation::to_values("S1", cell(1), cell(1)));
     assert!(matches!(result, Err(Error::ArrayFormula)));

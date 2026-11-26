@@ -201,7 +201,7 @@ enum Class {
 
 /// Whether two names are of the same sheet: sheet names are compared as the office compares them.
 fn same_sheet(a: &str, b: &str) -> bool {
-    sheetrs_core::same_name(a, b)
+    sheetrs_core::is_same_name(a, b)
 }
 
 /// Whether two operations of these classes leave the same workbook in either order. An operation
@@ -697,7 +697,7 @@ impl<'a> Planner<'a> {
     }
 
     fn sheet_index(&self, sheet: &str) -> Option<usize> {
-        self.workbook.sheet_position(sheet)
+        self.workbook.find_sheet_position(sheet)
     }
 
     /// The lines of the workbook as it was read that the output up to `upto` leaves at each place,

@@ -118,7 +118,7 @@ impl Target {
 /// The index of the sheet called `name`.
 pub(crate) fn sheet_index(workbook: &Workbook, name: &str) -> Result<usize, Error> {
     workbook
-        .sheet_position(name)
+        .find_sheet_position(name)
         .ok_or_else(|| Error::NoSuchSheet(name.to_owned()))
 }
 

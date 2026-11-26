@@ -12,6 +12,16 @@ series is promoted to stable.
 `unsafe_code` is `forbid`. A lint suppression (an `allow` attribute or a
 configuration that disables a rule) needs prior approval from the maintainer.
 
+### Naming
+
+A function or method that does something is named with the verb that best says the action, and
+with the word the office uses for it when the office has one (`uppercase_name`, `is_same_name`,
+`find_sheet_position`); a noun names what is an object: a type, a value, a constant, a fixture that
+is only data. A noun joins the verb when the verb alone is vague or could collide with another
+name later, and a predicate reads as a question (`is_`, `has_`). Two things never share their two
+nouns in swapped order (`array_book` and `book_with_array`): that is a collision of meaning, not
+only of spelling. A word of jargon, like "fold", is replaced by what the operation does.
+
 ### Numbers to integers
 
 `cast_possible_truncation` and its relatives forbid `as` between a float and an

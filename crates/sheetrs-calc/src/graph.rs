@@ -188,12 +188,12 @@ pub(crate) type Rect = (usize, (u32, u32), (u32, u32));
 // Packed so that it takes the sizes of its two fields, with no padding to the alignment of the key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(C, packed)]
-struct Held {
+struct CellHolder {
     key: u64,
     id: u32,
 }
 
-impl Held {
+impl CellHolder {
     fn new(key: u64, id: u32) -> Self {
         Self { key, id }
     }
@@ -209,18 +209,18 @@ impl Held {
 
 /// The first and last cell of the array that each array formula fills, by the place of the formula,
 /// in ascending order of the places: [`Graph::extent`] searches it by bisection.
-type Extents = Vec<(u32, (CellPos, CellPos))>;
+type ArrayExtents = Vec<(u32, (CellPos, CellPos))>;
 
 pub(crate) struct Graph {
     entries: Vec<Entry>,
     /// The extent of each array formula.
-    extents: Extents,
+    array_extents: ArrayExtents,
     /// The rectangles that formulas read, each once.
     areas: Vec<Resolved>,
     /// The rectangles that each formula reads, in the order of its text, as places in `areas`.
     area_ids: Vec<u32>,
     /// The cells that hold a formula, as their keys and the formula they hold, in order.
-    index: Vec<Held>,
+    index: Vec<CellHolder>,
     unread: usize,
     /// The formulas whose text is not read, which have no precedents on the graph.
     unreadable: Vec<usize>,
@@ -588,7 +588,7 @@ impl Graph {
             .collect();
         let mut graph = Self {
             entries: Vec::new(),
-            extents: Vec::new(),
+            array_extents: Vec::new(),
             areas: Vec::new(),
             area_ids: Vec::new(),
             index: Vec::new(),
@@ -615,18 +615,18 @@ impl Graph {
     }
 
     /// The first and last cell of the array that formula `id` fills, when it fills one.
-    fn extent(&self, id: usize) -> Option<(CellPos, CellPos)> {
+    fn array_extent(&self, id: usize) -> Option<(CellPos, CellPos)> {
         let id = u32::try_from(id).ok()?;
         let at = self
-            .extents
+            .array_extents
             .binary_search_by_key(&id, |(owner, _)| *owner)
             .ok()?;
-        Some(self.extents[at].1)
+        Some(self.array_extents[at].1)
     }
 
     /// The cells formula `id` fills: its own, or those of its array.
-    fn cells_of(&self, id: usize) -> Vec<CellPos> {
-        match self.extent(id) {
+    fn cells_filled_by(&self, id: usize) -> Vec<CellPos> {
+        match self.array_extent(id) {
             None => vec![self.entries[id].pos],
             Some((first, last)) => (first.row..=last.row)
                 .flat_map(|row| (first.col..=last.col).map(move |col| CellPos { row, col }))
@@ -710,9 +710,9 @@ impl Graph {
                 });
                 let id32 = u32::try_from(id).unwrap_or(u32::MAX);
                 self.index
-                    .push(Held::new(key(sheet, pos.col, pos.row), id32));
+                    .push(CellHolder::new(key(sheet, pos.col, pos.row), id32));
                 if let Some(extent) = extent {
-                    self.extents.push((id32, extent));
+                    self.array_extents.push((id32, extent));
                     anchors.insert(pos, id);
                 }
             }
@@ -733,7 +733,7 @@ impl Graph {
             }
             let id32 = u32::try_from(id).unwrap_or(u32::MAX);
             self.index
-                .push(Held::new(key(sheet, member.col, member.row), id32));
+                .push(CellHolder::new(key(sheet, member.col, member.row), id32));
         }
     }
 
@@ -982,13 +982,13 @@ impl Graph {
             .names()
             .iter()
             .filter(|name| by_position(&name.expression))
-            .map(|name| sheetrs_core::folded_name(&name.name))
+            .map(|name| sheetrs_core::uppercase_name(&name.name))
             .collect();
         let dynamic_names: Vec<String> = workbook
             .names()
             .iter()
             .filter(|name| reads_by_text(&name.expression))
-            .map(|name| sheetrs_core::folded_name(&name.name))
+            .map(|name| sheetrs_core::uppercase_name(&name.name))
             .collect();
         let mut reader = Reader::new(dialect(workbook), &names);
         let mut seen_areas: HashSet<Resolved> = HashSet::new();
@@ -1033,7 +1033,7 @@ impl Graph {
                 && let Some(expression) = reader.read(&view, entry.sheet(), entry.pos, formula)
             {
                 let text = print(&expression, sheetrs_formula::Dialect::Ooxml);
-                let lowered = sheetrs_core::folded_name(&text);
+                let lowered = sheetrs_core::uppercase_name(&text);
                 cone.opaque |= by_position(&text)
                     || positional_names
                         .iter()
@@ -1064,7 +1064,7 @@ impl Graph {
         &self,
         changed: Option<&[RowSpan]>,
     ) -> Vec<(usize, CellPos)> {
-        self.dependents_of(&self.reaching(&self.hidden_rows, changed))
+        self.dependents_of(&self.select_roots_reading(&self.hidden_rows, changed))
     }
 
     /// The formulas whose result changes when a filter hides or shows rows: those that depend on
@@ -1074,12 +1074,12 @@ impl Graph {
         &self,
         changed: Option<&[RowSpan]>,
     ) -> Vec<(usize, CellPos)> {
-        self.dependents_of(&self.reaching(&self.filtered_rows, changed))
+        self.dependents_of(&self.select_roots_reading(&self.filtered_rows, changed))
     }
 
     /// The formulas of `roots` that read a cell of the rows `changed`. A formula that calls a
     /// function that is calculated again on every load, which can read any row, always counts.
-    fn reaching(&self, roots: &[usize], changed: Option<&[RowSpan]>) -> Vec<usize> {
+    fn select_roots_reading(&self, roots: &[usize], changed: Option<&[RowSpan]>) -> Vec<usize> {
         let Some(changed) = changed else {
             return roots.to_vec();
         };
@@ -1335,7 +1335,7 @@ impl Graph {
             wave.clear();
             for id in next.drain(..) {
                 let entry = &self.entries[id];
-                match self.extent(id) {
+                match self.array_extent(id) {
                     None => wave.push((entry.sheet(), entry.pos.col, entry.pos.row, entry.pos.row)),
                     Some((first, last)) => {
                         for col in first.col..=last.col {
@@ -1491,13 +1491,17 @@ impl Graph {
             let entry = &self.entries[id];
             match slot {
                 Slot::Unset => {}
-                Slot::One(value) if self.extent(id).is_none() => {
+                Slot::One(value) if self.array_extent(id).is_none() => {
                     calculated += 1;
                     workbook.set_result(entry.sheet(), entry.pos, &value)?;
                 }
                 other => {
                     calculated += 1;
-                    for (pos, value) in self.cells_of(id).into_iter().zip(other.into_values()) {
+                    for (pos, value) in self
+                        .cells_filled_by(id)
+                        .into_iter()
+                        .zip(other.into_values())
+                    {
                         workbook.set_result(entry.sheet(), pos, &value)?;
                     }
                 }
@@ -1665,7 +1669,7 @@ impl Resolution<'_> {
         let calculated = self.calculate(id);
         self.stack.borrow_mut().pop();
         self.results.borrow_mut()[id] = if self.looped.borrow()[id] {
-            Slot::of(vec![circular(); self.graph.cells_of(id).len()])
+            Slot::of(vec![circular(); self.graph.cells_filled_by(id).len()])
         } else {
             calculated.unwrap_or_default()
         };
@@ -1686,7 +1690,8 @@ impl Resolution<'_> {
     fn iterate(&self, members: &[usize]) {
         let settings = self.workbook.config().iteration;
         let steps = usize::from(settings.steps);
-        let zeros = |member: &usize| vec![Value::Number(0.0); self.graph.cells_of(*member).len()];
+        let zeros =
+            |member: &usize| vec![Value::Number(0.0); self.graph.cells_filled_by(*member).len()];
         let mut previous: Vec<Vec<Value>> = members.iter().map(zeros).collect();
         let mut small: Vec<bool> = members
             .iter()
@@ -1719,7 +1724,7 @@ impl Resolution<'_> {
             if calculations > steps {
                 if !small.iter().all(|small| *small) {
                     for member in members {
-                        let cells = self.graph.cells_of(*member).len();
+                        let cells = self.graph.cells_filled_by(*member).len();
                         self.results.borrow_mut()[*member] = Slot::of(vec![not_converged(); cells]);
                         self.looped.borrow_mut()[*member] = true;
                     }
@@ -1746,7 +1751,7 @@ impl Resolution<'_> {
             now: self.now,
             resolver: Some(self),
         };
-        let extent = self.graph.extent(id);
+        let extent = self.graph.array_extent(id);
         let Some((first, last)) = extent else {
             return Some(Slot::One(match compiled.evaluate_unfilled(&site) {
                 Value::Empty => Value::EmptyResult,
@@ -1767,7 +1772,7 @@ impl Resolution<'_> {
             ))));
         }
         let width = usize::try_from(last.col - first.col + 1).unwrap_or(usize::MAX);
-        let count = self.graph.cells_of(id).len();
+        let count = self.graph.cells_filled_by(id).len();
         Some(Slot::of(
             (0..count)
                 .map(|at| {
@@ -1852,7 +1857,7 @@ impl Resolver for Resolution<'_> {
                 }
             });
         };
-        let at = match self.graph.extent(id) {
+        let at = match self.graph.array_extent(id) {
             None => 0,
             Some((first, last)) => {
                 let width = usize::try_from(last.col - first.col + 1).ok()?;
@@ -1892,16 +1897,16 @@ mod tests {
             .expect("one cell fits");
         builder.finish();
         let graph = Graph::of(&workbook);
-        assert_eq!(graph.extents.len(), 1);
+        assert_eq!(graph.array_extents.len(), 1);
         let read = Graph::from_bytes(&graph.to_bytes(), 1).expect("the bytes read back");
-        assert_eq!(read.extents, graph.extents);
+        assert_eq!(read.array_extents, graph.array_extents);
     }
 
     #[test]
     fn the_graph_holds_few_bytes_for_each_formula() {
         // The layout of the entry of a formula and of the index of cells.
         assert_eq!(std::mem::size_of::<Entry>(), 24);
-        assert_eq!(std::mem::size_of::<Held>(), 12);
+        assert_eq!(std::mem::size_of::<CellHolder>(), 12);
     }
 
     #[test]

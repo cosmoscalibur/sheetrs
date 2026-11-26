@@ -8,7 +8,7 @@
 use sheetrs_core::CellPos;
 use sheetrs_formula::Resolved;
 
-use super::{Entry, Extents, Graph, Held, Holds};
+use super::{ArrayExtents, CellHolder, Entry, Graph, Holds};
 
 const STALE: u8 = 1;
 const FLAGGED: u8 = 2;
@@ -144,7 +144,7 @@ impl Graph {
             if entry.volatile {
                 flags |= VOLATILE;
             }
-            let extent = self.extent(id);
+            let extent = self.array_extent(id);
             if extent.is_some() {
                 flags |= EXTENT;
             }
@@ -202,7 +202,7 @@ impl Graph {
             at: 0,
             sheets,
         };
-        let (entries, extents, area_count) = read_entries(&mut reader)?;
+        let (entries, array_extents, area_count) = read_entries(&mut reader)?;
         let count = entries.len();
         let mut areas: Vec<Resolved> = Vec::new();
         let mut area_ids = Vec::with_capacity(area_count);
@@ -221,7 +221,7 @@ impl Graph {
             if usize::try_from(id).ok()? >= count {
                 return None;
             }
-            index.push(Held::new(key, id));
+            index.push(CellHolder::new(key, id));
         }
         let mut lists: [Vec<usize>; 3] = [Vec::new(), Vec::new(), Vec::new()];
         for list in &mut lists {
@@ -256,7 +256,7 @@ impl Graph {
         Some(Self {
             unread: unreadable.len(),
             entries,
-            extents,
+            array_extents,
             areas,
             area_ids,
             index,
@@ -271,10 +271,10 @@ impl Graph {
 }
 
 /// The formulas of a graph, and how many rectangles they read in all.
-fn read_entries(reader: &mut Reader<'_>) -> Option<(Vec<Entry>, Extents, usize)> {
+fn read_entries(reader: &mut Reader<'_>) -> Option<(Vec<Entry>, ArrayExtents, usize)> {
     let count = reader.count()?;
     let mut entries: Vec<Entry> = Vec::with_capacity(count);
-    let mut extents = Vec::new();
+    let mut array_extents = Vec::new();
     let (mut sheet, mut col, mut row) = (0_usize, 0_u32, 0_u32);
     let mut start = 0_u32;
     for _ in 0..count {
@@ -326,10 +326,10 @@ fn read_entries(reader: &mut Reader<'_>) -> Option<(Vec<Entry>, Extents, usize)>
             holds: Holds::Formula,
         });
         if let Some(extent) = extent {
-            extents.push((u32::try_from(entries.len() - 1).ok()?, extent));
+            array_extents.push((u32::try_from(entries.len() - 1).ok()?, extent));
         }
         start = end;
     }
     let area_count = reader.count()?;
-    (usize::try_from(start).ok()? == area_count).then_some((entries, extents, area_count))
+    (usize::try_from(start).ok()? == area_count).then_some((entries, array_extents, area_count))
 }

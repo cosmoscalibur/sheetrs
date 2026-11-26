@@ -19,7 +19,7 @@ pub struct Resolved {
 fn position(sheets: &[&str], name: &str) -> Option<usize> {
     sheets
         .iter()
-        .position(|sheet| sheetrs_core::same_name(sheet, name))
+        .position(|sheet| sheetrs_core::is_same_name(sheet, name))
 }
 
 fn ordered(a: u32, b: u32) -> (u32, u32) {
@@ -69,7 +69,7 @@ pub fn find_name(name: &str, current: usize, defined: &[(&str, Option<usize>)]) 
     let matching = |scope: Option<usize>| {
         defined
             .iter()
-            .position(|(other, sheet)| *sheet == scope && sheetrs_core::same_name(other, name))
+            .position(|(other, sheet)| *sheet == scope && sheetrs_core::is_same_name(other, name))
     };
     matching(Some(current)).or_else(|| matching(None))
 }
