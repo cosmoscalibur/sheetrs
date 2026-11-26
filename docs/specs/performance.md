@@ -82,3 +82,17 @@ its row in `performance-budget.tsv`, so each of them can only improve.
 | Time of the books of `motor usuario` | 25–27 % of the office, over the goal of 15 % | Not a point of pain for the maintainer. Writing with the fastest compression takes 0.5 s less but makes the file 55 % larger, over the 5 % limit of the output size. |
 | Time of the read of `TC2025` and `usuario 5` | 0.24 s and 0.18 s over the reader before the XLSX read fix of 23 November | What remains is spread in pieces of 1 % to 6 % of the read (the scanner of `compiles`, `well_formed`, `calls_any`, decoding), none worth more than 0.05 s alone. |
 | The graph built again after the deletions | 0.33 s in `PT2026`, 0.65 s in `TC2025` | The last calculation needs it. Giving it the reads of the deletion saves only the reading of the texts. |
+
+## Optimization candidates (M8)
+
+Optimization of the compiled workbook and measurements that M7 left, none of them a defect of the
+compiler (whose acceptance is that it gives what the flow without compiling gives).
+
+| Candidate | What it needs |
+| --- | --- |
+| A workbook with one `INDIRECT` or `OFFSET` in the cone of the outputs is not pruned at all, and the detected manifest makes every formula an output. | A measure of how much a real workbook gains from keeping only the cells that those functions can reach (the rectangle of their base reference plus the offsets that the constants of the formula allow). |
+| A place rectangle (`ROW(A:A)`, `ROWS(Aux!A1:A100000)`) keeps the cells it holds, constants included, though only the sheet and the formulas are needed. | `Cone::places` of `sheetrs-calc` saying which call named each rectangle, so that only `ISFORMULA` and `FORMULA` keep cells. |
+| The index that finds the formulas that read a cell is built when the first input changes, which costs time and memory proportional to the rectangles. | Whether storing the index in the payload pays for its size. |
+| The formula of each cell is stored as its text, so a workbook whose file shares one formula over many cells is larger in the compiled form. | A form that stores the formula once with its cells, or in R1C1; whether the rewrite when loading pays. |
+| A query for the formulas that read a cell looks through every rectangle of 64 or more columns one by one. | An index that holds wide rectangles; none of the books measured has more than a few. |
+| Time and peak memory against UNO on Windows, macOS and WebAssembly; the guard failing by threshold per platform; the full calculation of the `motor usuario` books besides the calculation on opening. | The UNO of the containers of each platform. |

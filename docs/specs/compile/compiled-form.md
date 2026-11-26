@@ -75,7 +75,4 @@ section named `sheetrs.payload` appended to the module, so that the artifact is 
 
 | Defect | Closes in | Depends on |
 | --- | --- | --- |
-| The index that finds the formulas that read a cell is built when the first input changes (`Reverse` in `sheetrs-calc`), which costs time and memory proportional to the rectangles; the payload could store the index. | M8 | Whether the index in the payload pays for its size is for M8 to measure. |
-| The formula of each cell is stored as its text, so a workbook whose file shares one formula over many cells is larger in this form than in the file, even deflated. | M8 | A form that stores the formula once with the cells that share it, or in R1C1 so that equal formulas are equal texts, costs a rewrite of the text of each formula when the form is loaded; whether that pays is for M8 to measure. |
 | The locale of the document is stored as the tag of its numeric locale, so a locale whose separators or symbols were set apart from its table is stored as its table. | M3 (configuration and localization) | The locale owns which of its parts the calculation reads. |
-| A query for the formulas that read a cell looks through every rectangle of 64 or more columns one by one, so a workbook with very many wide rectangles makes each wave of the propagation proportional to them. | M8 | The index by column does not hold wide rectangles; none of the books measured has more than a few. |

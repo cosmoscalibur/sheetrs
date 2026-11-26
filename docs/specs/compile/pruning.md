@@ -58,10 +58,3 @@ A formula that mentions neither `SHEETS` nor `INFO` is not read again by the com
 | The hidden rows of each sheet that stays stay, because `SUBTOTAL` and `AGGREGATE` skip them. | `hidden_rows_kept` in `sheetrs-compile` |
 | The pruned workbook gives what the same workbook gives without compiling it, for each synthetic workbook with its detected outputs and with only its first output. | `equiv_finance`, `equiv_lookups`, `equiv_text_dates`, `equiv_math_arrays` and `equiv_chain_names_hidden` in `sheetrs-compile` |
 | `sheetrs compile` prunes with no flag, and the flag `--prune` is no longer an option. | `compile_prunes_no_prune_flag` in `sheetrs-cli` |
-
-## Open defects
-
-| Defect | Closes in | Depends on |
-| --- | --- | --- |
-| A workbook with one `INDIRECT` or `OFFSET` anywhere in the cone of the outputs is not pruned at all, and the detected manifest makes every formula an output, so a book with one such formula keeps every cell. | M8 | A measure of how much a real workbook gains from keeping only the cells that those functions can reach (the rectangle of their base reference plus the offsets that the constants of the formula allow). |
-| A place rectangle (`ROW(A:A)`, `ROWS(Aux!A1:A100000)`) keeps the cells it holds, constants included, though only the sheet and the formulas are needed. | M8 | `Cone::places` of `sheetrs-calc` (M2) saying which call named each rectangle, so that only `ISFORMULA` and `FORMULA` keep cells. |
