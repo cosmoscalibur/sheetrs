@@ -189,7 +189,7 @@ pub(crate) fn parse_worksheet<R: Read>(
 /// stands for no `r` at all (`-1`), which a row takes from the rows before it.
 fn rows_addressed(block: &[u8]) -> bool {
     let mut rest = block;
-    while let Some(at) = rest.windows(4).position(|window| window == b"<row") {
+    while let Some(at) = memchr::memmem::find(rest, b"<row") {
         rest = &rest[at + 4..];
         match rest.first() {
             Some(b' ' | b'\t' | b'\n' | b'\r') => {
@@ -225,35 +225,37 @@ fn rows_addressed(block: &[u8]) -> bool {
 }
 
 fn contains(bytes: &[u8], needle: &[u8]) -> bool {
-    bytes.windows(needle.len()).any(|window| window == needle)
+    memchr::memmem::find(bytes, needle).is_some()
 }
 
 /// The part of a block before the end of `sheetData`, which is what the cells are read from; the
 /// tails of Excel (`extLst`, `mc:AlternateContent`) declare namespaces and are read one by one.
 fn before_data_end(block: &[u8]) -> &[u8] {
-    let end = block
-        .windows(12)
-        .position(|window| window == b"</sheetData>")
-        .unwrap_or(block.len());
+    let end = memchr::memmem::find(block, b"</sheetData>").unwrap_or(block.len());
     &block[..end]
 }
 
-/// The name of each element that opens in `bytes`, as the text between `<` and the first
-/// whitespace, `/` or `>`.
-fn opening_names(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
-    bytes
-        .split(|byte| *byte == b'<')
-        .skip(1)
-        .filter_map(|piece| {
-            if matches!(piece.first(), None | Some(b'/' | b'!' | b'?')) {
-                return None;
-            }
-            let end = piece
-                .iter()
-                .position(|byte| byte.is_ascii_whitespace() || matches!(byte, b'/' | b'>'))
-                .unwrap_or(piece.len());
-            Some(&piece[..end])
-        })
+/// The text after each `<` of `bytes`, up to the next `<`.
+fn after_lt(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let mut starts = memchr::memchr_iter(b'<', bytes).peekable();
+    std::iter::from_fn(move || {
+        let start = starts.next()?;
+        let end = starts.peek().copied().unwrap_or(bytes.len());
+        Some(&bytes[start + 1..end])
+    })
+}
+
+/// Whether the text after a `<` opens an element whose name has a prefix: the text between `<`
+/// and the first whitespace, `/` or `>` has a `:`.
+fn opens_prefixed(piece: &[u8]) -> bool {
+    if matches!(piece.first(), None | Some(b'/' | b'!' | b'?')) {
+        return false;
+    }
+    let end = piece
+        .iter()
+        .position(|byte| byte.is_ascii_whitespace() || matches!(byte, b'/' | b'>'))
+        .unwrap_or(piece.len());
+    memchr::memchr(b':', &piece[..end]).is_some()
 }
 
 /// Whether a block can be read without what came before it: nothing in it is read by a prefix or
@@ -263,16 +265,18 @@ fn opening_names(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
 /// well-formed, which fails and is read again in one piece.
 fn plain_block(block: &[u8], index: usize) -> bool {
     let cells = before_data_end(block);
-    if index > 0
-        && (contains(cells, b"xmlns")
-            || opening_names(cells).any(|name| name.contains(&b':'))
-            // Also after the first `</sheetData>` of the block: a part that opens it again.
-            || contains(block, b"<sheetData"))
+    let after_first = index > 0;
+    if after_first
+        // Also after the first `</sheetData>` of the block: a part that opens it again.
+        && (contains(cells, b"xmlns") || contains(block, b"<sheetData"))
     {
         return false;
     }
     let mut depth = 0_i32;
-    for piece in cells.split(|byte| *byte == b'<').skip(1) {
+    for piece in after_lt(cells) {
+        if after_first && opens_prefixed(piece) {
+            return false;
+        }
         let named = |name: &[u8]| {
             piece.starts_with(name)
                 && matches!(
@@ -285,10 +289,7 @@ fn plain_block(block: &[u8], index: usize) -> bool {
             if depth > 0 {
                 return false;
             }
-            let end = piece
-                .iter()
-                .position(|byte| *byte == b'>')
-                .unwrap_or(piece.len());
+            let end = memchr::memchr(b'>', piece).unwrap_or(piece.len());
             if !piece[..end].ends_with(b"/") {
                 depth += 1;
             }

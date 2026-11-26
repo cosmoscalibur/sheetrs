@@ -13,6 +13,7 @@ sheetrs-core.workspace = true
 sheetrs-io.workspace = true
 sheetrs-formula.workspace = true
 quick-xml.workspace = true
+memchr.workspace = true
 thiserror.workspace = true
 zip.workspace = true
 

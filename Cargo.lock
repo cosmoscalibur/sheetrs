@@ -675,6 +675,7 @@ name = "sheetrs-xlsx"
 version = "0.5.0"
 dependencies = [
  "dhat",
+ "memchr",
  "quick-xml",
  "serde_json",
  "sheetrs-core",

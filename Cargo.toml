@@ -25,6 +25,7 @@ flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 libm = { version = "=0.2.16", default-features = false }
 proptest = { version = "1", default-features = false, features = ["std", "bit-set"] }
 quick-xml = "0.42"
+memchr = "2"
 regex = { version = "1", default-features = false, features = ["std", "unicode"] }
 rustc-hash = "2"
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
