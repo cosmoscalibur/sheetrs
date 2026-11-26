@@ -73,6 +73,11 @@ impl Clipboard {
         *self.lock() = Some(Arc::new(held));
     }
 
+    /// Puts back what the clipboard held before a paste that failed.
+    fn reinstate(&self, held: Option<Arc<Held>>) {
+        *self.lock() = held;
+    }
+
     /// Makes what `pasted` was a copy, unless something else was put on the clipboard since.
     fn settle(&self, pasted: &Arc<Held>) {
         let mut slot = self.lock();
@@ -843,16 +848,23 @@ pub(crate) fn paste(
     let Some(tiles) = tiles else {
         return paste_clipped(workbook, clipboard, target, None, None);
     };
-    // A paste that fails in a tile leaves the tiles before it written, so the workbook is put back.
+    // A paste that fails in a tile leaves the tiles before it written, and a cut that the first one
+    // made a copy, so the workbook and the clipboard are put back.
     let backup = workbook.clone();
+    let before = clipboard.held();
     for (corner, clip) in tiles {
         if let Err(error) = paste_clipped(workbook, clipboard, &corner, None, Some(clip)) {
             workbook.restore(backup);
+            clipboard.reinstate(before);
             return Err(error);
         }
     }
     Ok(())
 }
+
+/// The most times that a paste repeats the cells over a larger range; a paste that would repeat them
+/// more is [`Error::UnsupportedPaste`], because each repeat is a paste of its own.
+const MAX_PASTE_REPEATS: u64 = 10_000;
 
 /// The places where the clipboard is pasted when the target is a range larger than it in a
 /// direction, each as the reference of its first cell and the last cell that it may write: the
@@ -866,8 +878,9 @@ fn tiles_over(
     held: &Held,
     target: &Reference,
 ) -> Result<Option<Vec<(Reference, CellPos)>>, Error> {
-    let whole_lines = held.last.col + 1 == MAX_COLS || held.last.row + 1 == MAX_ROWS;
-    if held.areas || whole_lines {
+    let whole_rows = held.first.col == 0 && held.last.col + 1 == MAX_COLS;
+    let whole_columns = held.first.row == 0 && held.last.row + 1 == MAX_ROWS;
+    if held.areas || whole_rows || whole_columns {
         return Ok(None);
     }
     let Some((sheet, first, last)) = located(workbook, target)? else {
@@ -883,6 +896,18 @@ fn tiles_over(
     );
     if !taller && !wider {
         return Ok(None);
+    }
+    let repeats = |from: u32, to: u32, size: u32, repeated: bool| -> u64 {
+        if repeated {
+            u64::from(to - from) / u64::from(size) + 1
+        } else {
+            1
+        }
+    };
+    if repeats(first.row, last.row, height, taller) * repeats(first.col, last.col, width, wider)
+        > MAX_PASTE_REPEATS
+    {
+        return Err(Error::UnsupportedPaste);
     }
     let starts = |from: u32, to: u32, size: u32, repeated: bool| -> Vec<u32> {
         if repeated {
@@ -1470,7 +1495,12 @@ fn pushed_block(
 
 /// The last cell of what the clipboard pastes with its first cell at `corner`, with rows and
 /// columns exchanged when `transpose` is set.
-fn pasted_end(held: &Held, corner: CellPos, transpose: bool) -> Result<CellPos, Error> {
+fn pasted_end(
+    held: &Held,
+    corner: CellPos,
+    transpose: bool,
+    clip: Option<CellPos>,
+) -> Result<CellPos, Error> {
     let (rows, cols) = (
         held.last.row - held.first.row,
         held.last.col - held.first.col,
@@ -1480,8 +1510,12 @@ fn pasted_end(held: &Held, corner: CellPos, transpose: bool) -> Result<CellPos, 
     } else {
         (rows, cols)
     };
-    let end_row = u64::from(corner.row) + u64::from(rows);
-    let end_col = u64::from(corner.col) + u64::from(cols);
+    let mut end_row = u64::from(corner.row) + u64::from(rows);
+    let mut end_col = u64::from(corner.col) + u64::from(cols);
+    if let Some(clip) = clip {
+        end_row = end_row.min(u64::from(clip.row));
+        end_col = end_col.min(u64::from(clip.col));
+    }
     if end_row >= u64::from(MAX_ROWS) || end_col >= u64::from(MAX_COLS) {
         return Err(Error::PasteOutOfRange);
     }
@@ -1520,7 +1554,7 @@ fn paste_clipped(
     };
     let dest = index_of(workbook, &sheet)?;
     let transpose = special.is_some_and(|chosen| chosen.transpose);
-    let end = stopped_at(pasted_end(&held, corner, transpose)?, clip);
+    let end = pasted_end(&held, corner, transpose, clip)?;
     let rows = i64::from(corner.row) - i64::from(held.first.row);
     let columns = i64::from(corner.col) - i64::from(held.first.col);
     let view = workbook
@@ -1619,14 +1653,6 @@ fn paste_clipped(
         (dest, corner, written_end),
         (&block, special.is_none() && clip.is_none()),
     )
-}
-
-/// The last cell of a paste that ends at `end` when it may not write past `clip`.
-fn stopped_at(end: CellPos, clip: Option<CellPos>) -> CellPos {
-    clip.map_or(end, |clip| CellPos {
-        row: end.row.min(clip.row),
-        col: end.col.min(clip.col),
-    })
 }
 
 /// Refuses the special pastes whose result in the oracle was measured only over a copy in the same

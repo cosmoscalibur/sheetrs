@@ -290,6 +290,98 @@ fn a_cut_goes_in_the_first_place_of_a_larger_range_and_is_a_copy_in_the_others()
 }
 
 #[test]
+fn the_last_repeat_of_a_paste_near_the_edge_of_the_sheet_is_cut_and_fits() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(
+        &mut workbook,
+        &[
+            (0, 0, Value::Number(1.0), None, false),
+            (1, 0, Value::Number(2.0), None, false),
+            (2, 0, Value::Number(3.0), None, false),
+        ],
+    )?;
+    let clipboard = Clipboard::new();
+    // The block has three rows and the range five, up to the last row of the sheet: the second
+    // repeat has two rows to go on, which fit.
+    let last = sheetrs_core::MAX_ROWS - 1;
+    run(
+        &mut workbook,
+        &clipboard,
+        &[
+            copy(rect("S1", (0, 0), (2, 0))),
+            paste(rect("S1", (last - 4, 2), (last, 2))),
+        ],
+    )?;
+    assert_eq!(held(&workbook, "S1", last - 1, 2).0, Value::Number(1.0));
+    assert_eq!(held(&workbook, "S1", last, 2).0, Value::Number(2.0));
+    Ok(())
+}
+
+#[test]
+fn a_paste_that_would_repeat_the_cells_too_many_times_is_refused_and_changes_nothing() -> TestResult
+{
+    let mut workbook = Workbook::new();
+    put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
+    let clipboard = Clipboard::new();
+    let result = run(
+        &mut workbook,
+        &clipboard,
+        &[
+            copy(rect("S1", (0, 0), (0, 0))),
+            paste(rect("S1", (0, 2), (20_000, 2))),
+        ],
+    );
+    assert!(matches!(result, Err(Error::UnsupportedPaste)));
+    assert_eq!(held(&workbook, "S1", 0, 2).0, Value::Empty);
+    Ok(())
+}
+
+#[test]
+fn a_cut_stays_a_cut_when_a_repeat_of_its_paste_fails() -> TestResult {
+    // An array formula of the destination in the way of the second repeat refuses the paste.
+    let mut workbook = Workbook::new();
+    let mut builder = workbook.sheet_builder("S1");
+    for (row, value) in [(0, 1.0), (1, 2.0)] {
+        builder.set(
+            CellPos { row, col: 0 },
+            &Cell {
+                value: Value::Number(value),
+                formula: None,
+                stale: false,
+            },
+        )?;
+    }
+    builder.fill_array(
+        CellPos { row: 6, col: 4 },
+        CellPos { row: 7, col: 5 },
+        "ROW(1:2)",
+    )?;
+    builder.finish();
+    let clipboard = Clipboard::new();
+    run(
+        &mut workbook,
+        &clipboard,
+        &[cut(rect("S1", (0, 0), (1, 0)))],
+    )?;
+    let result = run(
+        &mut workbook,
+        &clipboard,
+        &[paste(rect("S1", (5, 4), (8, 5)))],
+    );
+    assert!(matches!(result, Err(Error::ArrayFormula)));
+    // Nothing was written, and the clipboard still holds the cut: pasting again puts it down.
+    assert_eq!(held(&workbook, "S1", 5, 4).0, Value::Empty);
+    run(
+        &mut workbook,
+        &clipboard,
+        &[paste(rect("S1", (0, 2), (0, 2)))],
+    )?;
+    assert_eq!(held(&workbook, "S1", 0, 2).0, Value::Number(1.0));
+    assert_eq!(held(&workbook, "S1", 1, 2).0, Value::Number(2.0));
+    Ok(())
+}
+
+#[test]
 fn deletion_cutting_array_refused() -> TestResult {
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("S1");

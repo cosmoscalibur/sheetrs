@@ -62,14 +62,14 @@ while writing are marked below.
 
 | Error | When | What the workbook holds |
 | --- | --- | --- |
-| `PasteOutOfRange` | The cells do not fit the sheet from the first cell of `target`. | Unchanged. |
+| `PasteOutOfRange` | The cells do not fit the sheet from the first cell of `target`; in a paste that repeats them over a larger range, a repeat is cut at the edge of the range and fails only if what it writes does not fit the sheet. | Unchanged. |
 | `ArrayFormula` | The rectangle the cells would cover cuts an array formula of the destination. | Unchanged. |
 | `NoSuchSheet` | The sheet of `target` is not in the workbook. | Unchanged. |
-| `UnsupportedReference` | `target` is a defined name. | Unchanged. |
+| `UnsupportedReference` | The reference that `Copy` or `Cut` takes is a defined name. | Unchanged. |
 | `NotOneReference` | `target` gives no reference or several. | Unchanged. |
 | `SharedFormula` | A shared formula that the paste has to read (the formulas that follow a cut) cannot be read; found before writing. | Unchanged. |
 | `SharedFormula` | The shared formulas of a sheet that the paste writes in cannot be written out; found while writing. | A paste that makes the formulas follow a cut puts back a copy of the workbook taken before writing; any other paste may have written some shared formulas out as the text they stand for, which keeps the content. No test reaches it. |
-| `UnsupportedPaste` | A special paste that is not modelled: see the open defects. | Unchanged. |
+| `UnsupportedPaste` | A special paste that is not modelled (see the open defects); a paste over a larger range that would repeat the cells more than 10 000 times, or whose last repeat would cut an array formula of the clipboard. | Unchanged, and the clipboard holds what it held: a paste that fails in a repeat puts back the workbook and the cut that an earlier repeat had made a copy. |
 | `ExternalReference` | Only in another workbook: a formula reads a sheet other than the one the cells came from, or that sheet outside the block, or a defined name that the destination does not define. Never in the workbook the cells come from. | Unchanged. |
 | `Limit` | A text does not fit the tables of the workbook (the capacities that `sheetrs_core::LimitError` names); found while writing. | As for the second `SharedFormula`. No test reaches it. |
 
@@ -146,6 +146,8 @@ also shows that the cut stays pending). The refusals of `UnsupportedPaste` are t
 
 | Defect | Closes in | Why it waits |
 | --- | --- | --- |
+| A target that is a range larger than the clipboard is read only at its first cell when the clipboard holds cells of several areas or whole rows or columns; the oracle is not measured for them. | M3 | It needs a probe of the repeat for those clipboards. |
+| A range that would repeat the cells more than 10 000 times (a whole column for one cell) is `Error::UnsupportedPaste`; the oracle pastes it. | M3 | Each repeat is a paste of its own with the work that a paste has; writing the repeats in one pass needs the block expanded over the range. |
 | Dates are not told from numbers by the flags of a special paste (they need number formats). | M4 | The model has no number formats to tell them. |
 | The results of an operation over only values, only texts or only formulas are recorded (`kinds_add_values`, `kinds_add_text` and `kinds_add_formulas` in `paste_special_observations.tsv`) and are odd, with cells that change although nothing was pasted over them; they are not modelled. | M4 | The rule is not known. |
 | An operation, a transposition or a shift over a cut or over a copy of another workbook, a transposed formula that reads a sheet, whole lines or a range with an absolute coordinate, a shift in a workbook that has names, formulas in the cells that move or formulas that read them, and an operation over a boolean or an error are `Error::UnsupportedPaste`. | M4 | They were not measured; the oracle rewrites the references of a shift as it does for an insertion of cells. |
