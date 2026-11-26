@@ -26,7 +26,7 @@ and `1` in the edit line). That is what the oracle compares in a search of value
 
 | Defect | Closes in | Why it waits |
 | --- | --- | --- |
-| The edit line is measured in the English of the United States only: the date patterns, the 12-hour clock and the decimal point of other locales are not compared with the oracle. | M3 | The oracle has to be started in each locale (`run_in_locale`). |
+| The edit line is measured in the English of the United States only. Measured with the office started in `de-DE`, `es-CO` and `fr-FR`, a document that the bench makes keeps the edit line of its own default locale (`1.5`, `03/15/2023`, `06:00:00 AM`), so the system locale does not change it and the model, which follows the locale of the workbook, differs from it in that setup. Comparing another locale needs a document that carries its own (an ODS file with a language on its number formats). | M3 | The bench has to open a file whose number formats name the locale. |
 | A negative serial of a date or a time other than the elapsed-time format, and the numbers that need 17 digits (`1.7976931348623157E+308`), are not compared with the oracle. | M3 | The oracle has to be measured on a sweep of serials of those formats. |
 | A search of formulas, the search of the text a formula shows (the oracle compares the result as it is shown), regular expressions and wildcards are not offered. | M3 | None of them is needed by a plan yet. |
 | The order is measured on the oracle in the probes, but no oracle test compares the results of `find` with it yet. | M3 | The test needs the search operation in the oracle bench. |
