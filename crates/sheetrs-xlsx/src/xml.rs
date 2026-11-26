@@ -4,6 +4,7 @@ use std::borrow::Cow;
 use std::io::BufRead;
 
 use quick_xml::escape::resolve_xml_entity;
+use quick_xml::events::attributes::Attribute;
 use quick_xml::events::{BytesRef, BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
 
@@ -31,6 +32,49 @@ pub(crate) fn attribute(
         }
     }
     Ok(None)
+}
+
+/// The attributes of `start` whose local names are `local_names`, whatever their prefix, in that
+/// order and with their values as written: [`value`] resolves one. When a name repeats, its first
+/// attribute counts, as in [`attribute`].
+pub(crate) fn attributes<'a, const N: usize>(
+    start: &'a BytesStart<'_>,
+    local_names: [&str; N],
+    part: &str,
+) -> Result<[Option<Attribute<'a>>; N], Error> {
+    let mut found: [Option<Attribute<'a>>; N] = std::array::from_fn(|_| None);
+    let mut attributes = start.attributes();
+    attributes.with_checks(false);
+    for attribute in attributes {
+        let attribute = attribute.map_err(|error| Error::malformed(part, error.to_string()))?;
+        let local_name = attribute.key.local_name();
+        let Some(at) = local_names
+            .iter()
+            .position(|name| *name == local_name.as_ref())
+        else {
+            continue;
+        };
+        if found[at].is_none() {
+            found[at] = Some(attribute);
+        }
+    }
+    Ok(found)
+}
+
+/// The value of an attribute that [`attributes`] found, with its entities resolved and its line
+/// breaks and tabs as spaces.
+pub(crate) fn value(
+    attribute: Option<&Attribute<'_>>,
+    part: &str,
+) -> Result<Option<String>, Error> {
+    attribute
+        .map(|attribute| {
+            attribute
+                .normalized_value(XmlVersion::Implicit1_0)
+                .map(Cow::into_owned)
+                .map_err(|source| Error::xml(part, source))
+        })
+        .transpose()
 }
 
 /// Whether text holds a character that XML 1.0 forbids.
@@ -325,4 +369,47 @@ fn push_reference(text: &mut String, reference: &BytesRef<'_>, part: &str) -> Re
         .ok_or_else(|| Error::malformed(part, format!("unknown entity &{name};")))?;
     text.push_str(resolved);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use quick_xml::events::BytesStart;
+
+    use super::{attributes, value};
+
+    fn element(attributes: &str) -> BytesStart<'_> {
+        BytesStart::from_content(format!("c {attributes}"), 1)
+    }
+
+    #[test]
+    fn attributes_come_in_the_order_asked_and_the_first_of_a_name_counts() {
+        let start = element(r#"s="2" x:r="1" r="9""#);
+        let [r, t, s] = attributes(&start, ["r", "t", "s"], "sheet").expect("well formed");
+        assert_eq!(
+            value(r.as_ref(), "sheet").expect("a value"),
+            Some("1".to_owned())
+        );
+        assert!(t.is_none());
+        assert_eq!(
+            value(s.as_ref(), "sheet").expect("a value"),
+            Some("2".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_value_is_resolved_only_when_it_is_asked_for() {
+        let start = element(r#"r="a&amp;b" ref="&bogus;""#);
+        let [r, reference] = attributes(&start, ["r", "ref"], "sheet").expect("well formed");
+        assert_eq!(
+            value(r.as_ref(), "sheet").expect("a value"),
+            Some("a&b".to_owned())
+        );
+        assert!(value(reference.as_ref(), "sheet").is_err());
+    }
+
+    #[test]
+    fn a_malformed_attribute_is_an_error() {
+        let start = element(r#"r="1" s=2"#);
+        assert!(attributes(&start, ["r"], "sheet").is_err());
+    }
 }

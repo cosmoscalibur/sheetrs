@@ -15,8 +15,8 @@ use crate::capture::{Tee, without_start_tag};
 use crate::lexical;
 use crate::namespaces::Namespaces;
 use crate::xml::{
-    ROW_NAMES, attribute, element_text, has_forbidden_character, line_attributes, skip_element,
-    unescape_xstring,
+    ROW_NAMES, attribute, attributes, element_text, has_forbidden_character, line_attributes,
+    skip_element, unescape_xstring, value,
 };
 
 /// A `<c>` element while its children are read.
@@ -56,7 +56,7 @@ struct DataTable {
 }
 
 /// What the `t` attribute of a formula makes of it.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FormulaKind {
     /// An ordinary formula, written `normal` or without a type.
     Plain,
@@ -454,7 +454,8 @@ fn start_cell(
     cursor: &mut Cursor,
     part: &str,
 ) -> Result<PendingCell, Error> {
-    let addressed = attribute(element, "r", part)?
+    let [address, kind, style, dynamic] = attributes(element, ["r", "t", "s", "cm"], part)?;
+    let addressed = value(address.as_ref(), part)?
         .and_then(|address| CellRef::from_a1(&address).ok())
         .map(|cell| CellPos {
             row: cell.row.index,
@@ -475,9 +476,9 @@ fn start_cell(
     };
     Ok(PendingCell {
         pos,
-        kind: attribute(element, "t", part)?,
-        style: attribute(element, "s", part)?.and_then(|style| style.trim().parse().ok()),
-        dynamic: attribute(element, "cm", part)?.is_some(),
+        kind: value(kind.as_ref(), part)?,
+        style: value(style.as_ref(), part)?.and_then(|style| style.trim().parse().ok()),
+        dynamic: value(dynamic.as_ref(), part)?.is_some(),
         value: None,
         inline_text: None,
         formula: None,
@@ -489,7 +490,13 @@ fn formula_header(
     element: &BytesStart<'_>,
     part: &str,
 ) -> Result<(FormulaKind, Option<String>, Option<DataTable>), Error> {
-    let kind = formula_kind(element, part)?;
+    let [kind, group, reference] = attributes(element, ["t", "si", "ref"], part)?;
+    let kind = value(kind.as_ref(), part)?;
+    let group = match kind.as_deref() {
+        Some("shared") => value(group.as_ref(), part)?,
+        _ => None,
+    };
+    let kind = formula_kind(kind.as_deref(), group.as_deref());
     if kind == FormulaKind::DataTable {
         let flag = |name: &str| -> Result<bool, Error> {
             Ok(attribute(element, name, part)?.is_some_and(|text| lexical::workbook_flag(&text)))
@@ -514,19 +521,19 @@ fn formula_header(
     }
     // Only an anchor is told apart by its `ref`.
     let reference = match kind {
-        FormulaKind::Shared(_) | FormulaKind::Array => attribute(element, "ref", part)?,
+        FormulaKind::Shared(_) | FormulaKind::Array => value(reference.as_ref(), part)?,
         _ => None,
     };
     Ok((kind, reference, None))
 }
 
 /// What the `t` and `si` attributes of a formula make of it.
-fn formula_kind(element: &BytesStart<'_>, part: &str) -> Result<FormulaKind, Error> {
-    Ok(match attribute(element, "t", part)?.as_deref() {
+fn formula_kind(kind: Option<&str>, group: Option<&str>) -> FormulaKind {
+    match kind {
         None | Some("normal") => FormulaKind::Plain,
-        Some("shared") => match attribute(element, "si", part)? {
+        Some("shared") => match group {
             None => FormulaKind::Plain,
-            Some(group) => match u32::try_from(sheetrs_io::integer_prefix(&group)) {
+            Some(group) => match u32::try_from(sheetrs_io::integer_prefix(group)) {
                 Ok(group) => FormulaKind::Shared(group),
                 Err(_) => FormulaKind::Ignored,
             },
@@ -534,7 +541,7 @@ fn formula_kind(element: &BytesStart<'_>, part: &str) -> Result<FormulaKind, Err
         Some("array") => FormulaKind::Array,
         Some("dataTable") => FormulaKind::DataTable,
         Some(_) => FormulaKind::Ignored,
-    })
+    }
 }
 
 /// The text of an `<is>` element, with rich-text runs joined and phonetic runs dropped. The elements
@@ -904,7 +911,7 @@ fn cell_value<'a>(
 mod tests {
     use quick_xml::events::BytesStart;
 
-    use super::well_formed;
+    use super::{FormulaKind, formula_kind, well_formed};
 
     fn element(attributes: &str) -> BytesStart<'_> {
         BytesStart::from_content(format!("c {attributes}"), 1)
@@ -943,6 +950,32 @@ mod tests {
     fn a_prefix_is_part_of_the_name_of_an_attribute() {
         assert!(well_formed(&element(r#"x:a="1" x:a="2""#), "sheet").is_err());
         assert!(well_formed(&element(r#"x:a="1" y:a="2""#), "sheet").is_ok());
+    }
+
+    #[test]
+    fn a_formula_kind_follows_its_type_and_group() {
+        assert_eq!(formula_kind(None, None), FormulaKind::Plain);
+        assert_eq!(formula_kind(Some("normal"), None), FormulaKind::Plain);
+        assert_eq!(formula_kind(Some("shared"), None), FormulaKind::Plain);
+        assert_eq!(
+            formula_kind(Some("shared"), Some("4")),
+            FormulaKind::Shared(4)
+        );
+        assert_eq!(
+            formula_kind(Some("shared"), Some("-1")),
+            FormulaKind::Ignored
+        );
+        // A group beyond 32 bits reads as zero, as `integer_prefix` gives it.
+        assert_eq!(
+            formula_kind(Some("shared"), Some("4294967296")),
+            FormulaKind::Shared(0)
+        );
+        assert_eq!(formula_kind(Some("array"), None), FormulaKind::Array);
+        assert_eq!(
+            formula_kind(Some("dataTable"), None),
+            FormulaKind::DataTable
+        );
+        assert_eq!(formula_kind(Some("other"), None), FormulaKind::Ignored);
     }
 
     #[test]
