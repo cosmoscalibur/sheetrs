@@ -2,7 +2,7 @@
 //! formulas and names that read them.
 
 use sheetrs_core::{
-    CellPos, EditError, FormulaRef, Line, MAX_COLS, MAX_ROWS, NamedExpression, Workbook,
+    CellPos, EditError, FormulaRef, Line, MAX_COLS, MAX_ROWS, NamedExpression, SheetView, Workbook,
 };
 use sheetrs_formula::{
     Axis as FormulaAxis, Context, Dialect, Edit, adjust_span, parse, parse_name, print,
@@ -143,80 +143,212 @@ fn collect(
     name_refs: &[&str],
     moved_names: &[String],
 ) -> Result<Collected, Error> {
-    let insertion = edits.iter().any(|edit| edit.is_insertion());
-    let mention = sheet_refs[target].replace('\'', "''").to_lowercase();
+    let scope = Scope {
+        target,
+        edits,
+        dialect,
+        sheet_refs,
+        name_refs,
+        moved_names,
+        insertion: edits.iter().any(|edit| edit.is_insertion()),
+        mention: sheet_refs[target].replace('\'', "''").to_lowercase(),
+    };
     let mut collected = Collected {
         rewrites: Vec::new(),
         unshared: Vec::new(),
     };
     for (index, view) in workbook.sheets().enumerate() {
-        let mut reader = Reader::new(dialect, name_refs);
-        let mut changes: Vec<Rewrite> = Vec::new();
-        let mut members: Vec<Rewrite> = Vec::new();
-        let mut unreadable = false;
-        for (pos, cell) in view.cells_by_column() {
-            let Some(formula) = cell.formula else {
-                continue;
-            };
-            let Some((text, shared)) = reader.text_in(&view, pos, formula) else {
-                unreadable |= matches!(formula, FormulaRef::Shared { .. });
-                continue;
-            };
-            // A range of sheets may take in the target without naming it, so any range is read
-            // for an insertion.
-            let lowered = Lowered::new(&text);
-            let names_target = lowered.contains(&mention);
-            // A name that stands for other cells gives another result to the formulas that use it.
-            let uses_moved_name = moved_names.iter().any(|name| lowered.contains(name));
-            let mentions = index == target
-                || names_target
-                || uses_moved_name
-                || (insertion && text.contains(':'));
-            let parsed = mentions
-                .then(|| body(dialect, &text))
-                .flatten()
-                .and_then(|source| parse(source, dialect, Context { names: name_refs }).ok())
-                .map(keep_reference_errors);
-            if let Some(expression) = parsed {
-                let after = edits.iter().fold(expression.clone(), |current, edit| {
-                    adjust_span(&current, sheet_refs, index, *edit)
+        let scanned = scan_sheet(&scope, &view, index);
+        if index == scope.target || !scanned.changes.is_empty() {
+            if scanned.unreadable {
+                return Err(Error::SharedFormula);
+            }
+            collected.unshared.push(index);
+            collected.rewrites.extend(scanned.members);
+            collected.rewrites.extend(scanned.changes);
+        }
+    }
+    Ok(collected)
+}
+
+/// What a change of lines in the sheet `target` asks of the formulas of every sheet.
+struct Scope<'a> {
+    target: usize,
+    edits: &'a [Edit],
+    dialect: Dialect,
+    sheet_refs: &'a [&'a str],
+    name_refs: &'a [&'a str],
+    moved_names: &'a [String],
+    insertion: bool,
+    /// How a formula names the target sheet, in lowercase.
+    mention: String,
+}
+
+/// The formulas of one sheet to give their text again, and the shared ones that are written out.
+struct Scanned {
+    changes: Vec<Rewrite>,
+    members: Vec<Rewrite>,
+    unreadable: bool,
+}
+
+/// A sheet with this many cells is read by two threads, each taking the formulas of one parity.
+const PARALLEL_CELLS: usize = 20_000;
+
+/// The formulas of the sheet at `index` that have to be given their text again. A sheet with many
+/// cells is read by two threads, which find the same formulas that one thread would, in the same
+/// order.
+fn scan_sheet(scope: &Scope<'_>, view: &SheetView<'_>, index: usize) -> Scanned {
+    let threads = if cfg!(target_family = "wasm") || view.len() < PARALLEL_CELLS {
+        1
+    } else {
+        std::thread::available_parallelism()
+            .map_or(1, usize::from)
+            .min(2)
+    };
+    if threads == 1 {
+        let parts = scan_part(scope, view, index, (0, 1));
+        return Scanned {
+            changes: parts
+                .changes
+                .into_iter()
+                .map(|(_, change)| change)
+                .collect(),
+            members: parts
+                .members
+                .into_iter()
+                .map(|(_, change)| change)
+                .collect(),
+            unreadable: parts.unreadable,
+        };
+    }
+    let parts: Vec<Part> = std::thread::scope(|threads_scope| {
+        let handles: Vec<_> = (0..threads)
+            .map(|turn| threads_scope.spawn(move || scan_part(scope, view, index, (turn, threads))))
+            .collect();
+        handles
+            .into_iter()
+            .filter_map(|handle| handle.join().ok())
+            .collect()
+    });
+    let mut changes: Vec<(usize, Rewrite)> = Vec::new();
+    let mut members: Vec<(usize, Rewrite)> = Vec::new();
+    let mut unreadable = false;
+    for part in parts {
+        changes.extend(part.changes);
+        members.extend(part.members);
+        unreadable |= part.unreadable;
+    }
+    changes.sort_by_key(|(ordinal, _)| *ordinal);
+    members.sort_by_key(|(ordinal, _)| *ordinal);
+    Scanned {
+        changes: changes.into_iter().map(|(_, change)| change).collect(),
+        members: members.into_iter().map(|(_, change)| change).collect(),
+        unreadable,
+    }
+}
+
+/// What one thread found: the formulas, each with its place among the formulas of the sheet.
+struct Part {
+    changes: Vec<(usize, Rewrite)>,
+    members: Vec<(usize, Rewrite)>,
+    unreadable: bool,
+}
+
+/// The formulas of the sheet at `index` that the thread number `turn` of `turns` reads: the ones
+/// whose place among the formulas of the sheet leaves `turn` when divided by `turns`.
+fn scan_part(
+    scope: &Scope<'_>,
+    view: &SheetView<'_>,
+    index: usize,
+    (turn, turns): (usize, usize),
+) -> Part {
+    let mut reader = Reader::new(scope.dialect, scope.name_refs);
+    let mut part = Part {
+        changes: Vec::new(),
+        members: Vec::new(),
+        unreadable: false,
+    };
+    let formulas = view
+        .cells_by_column()
+        .filter_map(|(pos, cell)| cell.formula.map(|formula| (pos, cell, formula)))
+        .enumerate()
+        .filter(|(ordinal, _)| ordinal % turns == turn);
+    for (ordinal, (pos, cell, formula)) in formulas {
+        let Some((text, shared)) = reader.text_in(view, pos, formula) else {
+            part.unreadable |= matches!(formula, FormulaRef::Shared { .. });
+            continue;
+        };
+        // A range of sheets may take in the target without naming it, so any range is read
+        // for an insertion.
+        let lowered = Lowered::new(&text);
+        let names_target = lowered.contains(&scope.mention);
+        // A name that stands for other cells gives another result to the formulas that use it.
+        let uses_moved_name = scope.moved_names.iter().any(|name| lowered.contains(name));
+        let mentions = index == scope.target
+            || names_target
+            || uses_moved_name
+            || (scope.insertion && text.contains(':'));
+        let parsed = mentions
+            .then(|| body(scope.dialect, &text))
+            .flatten()
+            .and_then(|source| {
+                parse(
+                    source,
+                    scope.dialect,
+                    Context {
+                        names: scope.name_refs,
+                    },
+                )
+                .ok()
+            })
+            .map(keep_reference_errors);
+        if let Some(expression) = parsed {
+            let after = scope
+                .edits
+                .iter()
+                .fold(expression.clone(), |current, edit| {
+                    adjust_span(&current, scope.sheet_refs, index, *edit)
                 });
-                let dirty = is_dirtied(&expression, index, pos, edits, sheet_refs, moved_names);
-                if after != expression || dirty {
-                    changes.push(Rewrite {
+            let dirty = is_dirtied(
+                &expression,
+                index,
+                pos,
+                scope.edits,
+                scope.sheet_refs,
+                scope.moved_names,
+            );
+            if after != expression || dirty {
+                part.changes.push((
+                    ordinal,
+                    Rewrite {
                         sheet: index,
                         pos,
                         text: if after == expression {
                             text.into_owned()
                         } else {
-                            text_of(dialect, &after)
+                            text_of(scope.dialect, &after)
                         },
                         stale: cell.stale,
                         dirty,
-                    });
-                    continue;
-                }
+                    },
+                ));
+                continue;
             }
-            if shared {
-                members.push(Rewrite {
+        }
+        if shared {
+            part.members.push((
+                ordinal,
+                Rewrite {
                     sheet: index,
                     pos,
                     text: text.into_owned(),
                     stale: cell.stale,
                     dirty: false,
-                });
-            }
-        }
-        if index == target || !changes.is_empty() {
-            if unreadable {
-                return Err(Error::SharedFormula);
-            }
-            collected.unshared.push(index);
-            collected.rewrites.extend(members);
-            collected.rewrites.extend(changes);
+                },
+            ));
         }
     }
-    Ok(collected)
+    part
 }
 
 /// `runs` as the disjoint runs, in order, that delete the same lines: a run of no line goes, and
