@@ -14,6 +14,7 @@ and not fixed. Every such difference is a defect.
 | [`io/csv/`](io/csv/) | `sheetrs-csv` | Fields and dates of delimited text |
 | [`formulas/`](formulas/) | `sheetrs-testkit` and the formula crates | The text of formulas and what they calculate |
 | [`ops/`](ops/) | `sheetrs-testkit` and the planner | Operations applied to a workbook |
+| [`performance.md`](performance.md) | the flow of production | The goal for time and memory, the guard against regressions and where the time goes |
 
 A page belongs to the lowest area whose crate owns the behaviour: a limit of the store is a
 `model/` page even when a format triggers it. A behaviour that holds for several formats moves

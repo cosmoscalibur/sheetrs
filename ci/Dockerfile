@@ -64,8 +64,23 @@ RUN curl --proto '=https' --tlsv1.2 -fsSL -o /tmp/wasmtime.tar.xz \
  && rm -rf /tmp/wasmtime.tar.xz /tmp/wasmtime \
  && wasmtime --version | grep -q "^wasmtime ${WASMTIME_VERSION} "
 
+# The sampling profiler: `perf` of the Ubuntu kernel tools (it runs on the kernel of the machine
+# although it was built for another, so it is called by its path) and `cargo flamegraph`, which
+# draws what `perf` samples, and `rustfilt`, which turns the names that `perf` prints into Rust names.
+# `scripts/profile.sh` starts the container that is allowed to sample.
+ARG FLAMEGRAPH_VERSION=0.6.15
+ARG RUSTFILT_VERSION=0.2.1
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends linux-tools-common linux-tools-generic \
+ && rm -rf /var/lib/apt/lists/* \
+ && ln -s "$(ls -d /usr/lib/linux-tools/*/perf | head -1)" /usr/local/bin/perf \
+ && perf --version
+RUN /opt/cargo/bin/cargo install flamegraph --version ${FLAMEGRAPH_VERSION} --locked --root /opt/flamegraph \
+ && /opt/cargo/bin/cargo install rustfilt --version ${RUSTFILT_VERSION} --locked --root /opt/flamegraph \
+ && chmod -R a+rX /opt/flamegraph
+
 # Cargo reads its binaries from the toolchain; the home of cargo is a cache that the caller mounts.
-ENV PATH=/opt/rustup/toolchains/${RUST_VERSION}-x86_64-unknown-linux-gnu/bin:$PATH \
+ENV PATH=/opt/rustup/toolchains/${RUST_VERSION}-x86_64-unknown-linux-gnu/bin:/opt/flamegraph/bin:$PATH \
     PYTHONPATH=/opt/libreoffice${LIBREOFFICE_SERIES}/program \
     UNO_PATH=/opt/libreoffice${LIBREOFFICE_SERIES}/program \
     URE_BOOTSTRAP=vnd.sun.star.pathname:/opt/libreoffice${LIBREOFFICE_SERIES}/program/fundamentalrc \

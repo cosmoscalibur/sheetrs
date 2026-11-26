@@ -100,6 +100,33 @@ scripts/bench-compile.sh summary <round>                  # compiled path agains
 scripts/bench-compile.sh clean <round>
 ```
 
+## Profiling
+
+`perf`, `cargo flamegraph` and `rustfilt` (versions in `ci/Dockerfile`) are development dependencies
+of the project: the image has them, and nothing is installed on the machine. `perf`
+needs a capability that the shared container does not have, so `scripts/profile.sh` starts a container
+of its own (`sheetrs-profile-*`, counted among the containers of `scripts/guard.sh`):
+
+```bash
+scripts/profile.sh <book.xlsx> <label>   # the production flow on a book, sampled at 499 Hz
+scripts/profile.sh --stop                # stops the profiling container
+```
+
+It builds `bench_production` with line tables in the target directory `/cache/target/profile` (the
+release build that the benchmarks use is not touched) and writes `~/.cache/sheetrs-work/m7/profile/<label>.*`:
+`.svg` is the flamegraph (open it in a browser and search for a function), `.txt` lists the functions by
+the time spent in themselves, `.children.txt` by the time including what they call, `.callers.txt` adds
+who calls them. `.perf.data` stays for `perf script` and `perf report`; it takes tens of megabytes, so
+delete it when done.
+
+What the script does about the limits of the container, which matter if `perf` is run by hand:
+`-e cpu-clock:u` (a software clock in user space: the machine has `kernel.perf_event_paranoid=2`
+and the container no hardware counters), `--call-graph dwarf,8192 --user-callchains` (the standard
+library has no frame pointers, and `--user-callchains` is what lets a call graph be recorded with the
+kernel excluded) and `rustfilt` over the reports (the `perf` of the image does not demangle the
+names that Rust gives by default). Profile one book at a time and do not compare times of a profile with those of
+`scripts/bench-production.sh`: sampling and the debug information slow the run.
+
 ## Oracle tests
 
 Everything runs in the container: the machine only edits code. The oracle tests run through

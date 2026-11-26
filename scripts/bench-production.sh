@@ -6,6 +6,7 @@
 #   scripts/bench-production.sh compare <round>                  dumps the two outputs of each book and compares them
 #   scripts/bench-production.sh sheetrs <round> [seed] [count]   sheetrs alone, once per book, with the same books
 #   scripts/bench-production.sh summary <round>                  least time and greatest peak of each book
+#   scripts/bench-production.sh check <round>                    fails when a book is over its budget (docs/specs/performance-budget.tsv)
 #   scripts/bench-production.sh same <round> <other>             compares byte by byte the outputs of two rounds
 #   scripts/bench-production.sh clean <round>                    removes the copies and outputs of the round
 # Everything lands in ~/.cache/sheetrs-work/m7/<round>; only counts, times and memory are written
@@ -115,6 +116,24 @@ PY
     # The least total time and the greatest peak of memory of the runs of each book.
     awk -F'\t' '$4=="total"{ if(!($1 in t)||$5<t[$1]) t[$1]=$5; if($6>m[$1]) m[$1]=$6; if(!($1 in o)){o[$1]=++n; names[n]=$1} }
       END{for(i=1;i<=n;i++){b=names[i]; printf "%s\t%d ms\t%d MB\n", b, t[b], m[b]/1024}}' "$work/results.tsv"
+    ;;
+  check)
+    # The guard against regressions: the least time and the greatest peak of each book of the round against the
+    # budget of the book, and how far each is from the goal of 15 % of what the office takes (docs/specs/performance.md).
+    awk -F'\t' -v budget="docs/specs/performance-budget.tsv" '
+      BEGIN { while ((getline line < budget) > 0) { if (line ~ /^#/) continue; split(line, f, "\t"); uno_ms[f[1]] = f[2]; uno_mb[f[1]] = f[3]; max_ms[f[1]] = f[4]; max_mb[f[1]] = f[5] } }
+      $2=="sheetrs" && $4=="total" { if(!($1 in t)||$5<t[$1]) t[$1]=$5; if($6>m[$1]) m[$1]=$6; if(!($1 in o)){o[$1]=++n; names[n]=$1} }
+      END {
+        bad = 0
+        for (i = 1; i <= n; i++) {
+          b = names[i]; mb = m[b] / 1024
+          if (!(b in max_ms)) { printf "%s\tno budget\n", b; bad = 1; continue }
+          status = (t[b] <= max_ms[b] && mb <= max_mb[b]) ? "ok" : "OVER"
+          if (status == "OVER") bad = 1
+          printf "%s\t%s\t%d ms (budget %d, %.0f%% of the office)\t%.0f MB (budget %d, %.0f%% of the office)\n", b, status, t[b], max_ms[b], 100 * t[b] / uno_ms[b], mb, max_mb[b], 100 * mb / uno_mb[b]
+        }
+        exit bad
+      }' "$work/results.tsv"
     ;;
   same)
     other="${3:?other round}"

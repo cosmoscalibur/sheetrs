@@ -19,6 +19,13 @@ cache="${XDG_CACHE_HOME:-$HOME/.cache}/sheetrs-ci"
 work="${XDG_CACHE_HOME:-$HOME/.cache}/sheetrs-work"
 tree_id="$(printf %s "$PWD" | md5sum | cut -c1-8)"
 container="sheetrs-linux-$tree_id"
+# A container that may sample with `perf` (`scripts/profile.sh`) is another one, so that the container that
+# the agents share keeps the capabilities it has.
+extra_flags=()
+if [ "${SHEETRS_PROFILE:-}" = 1 ]; then
+  container="sheetrs-profile-$tree_id"
+  extra_flags=(--cap-add=PERFMON)
+fi
 
 if [ "${1:-}" = "--stop" ]; then
   docker rm -f "$container" >/dev/null 2>&1 && echo "stopped $container" || echo "$container is not running"
@@ -50,6 +57,7 @@ start_container() {
   local books_mount=()
   if [ -d "$books" ]; then books_mount=(--volume "$books":/books:ro); else echo "run.sh: no books directory at $books (SHEETRS_BOOKS), /books is not mounted." >&2; fi
   docker run -d --name "$container" --user "$(id -u):$(id -g)" \
+    "${extra_flags[@]}" \
     --memory "$CONTAINER_MEMORY" --memory-swap "$CONTAINER_MEMORY" --cpus "$CONTAINER_CPUS" \
     --env CARGO_BUILD_JOBS="$CONTAINER_CPUS" \
     --volume "$PWD":/work \
