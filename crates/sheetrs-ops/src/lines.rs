@@ -576,7 +576,8 @@ fn change_span(workbook: &mut Workbook, target: usize, edits: &[Edit]) -> Result
     Ok(())
 }
 
-#[cfg(test)]
+// A target without threads cannot start the second thread that these tests compare with one.
+#[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
     use sheetrs_core::{Cell, Formula, Value};
 
@@ -620,8 +621,6 @@ mod tests {
         workbook
     }
 
-    // A target without threads cannot start the second one.
-    #[cfg(not(target_family = "wasm"))]
     #[test]
     fn the_threads_that_read_the_formulas_find_what_one_thread_finds() {
         let workbook = crowded();
