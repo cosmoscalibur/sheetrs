@@ -373,6 +373,7 @@ fn indirect(args: &mut Args<'_, '_>) -> Operand {
         ),
         _ => (None, reference.as_str()),
     };
+    let names_a_sheet = name.is_some();
     let sheet = match name {
         None => args.site.sheet,
         Some(name) => {
@@ -389,7 +390,18 @@ fn indirect(args: &mut Args<'_, '_>) -> Operand {
         }
     };
     let from = (args.site.cell.row, args.site.cell.col);
-    parse_reference(body, a1, from, sheet).map_or_else(|| error(ErrorKind::Ref), Operand::Area)
+    if let Some(area) = parse_reference(body, a1, from, sheet) {
+        return Operand::Area(area);
+    }
+    // A text that is no reference may name a defined name, which gives what the name stands for;
+    // one that is not defined is a reference that is not there.
+    if !names_a_sheet && a1 {
+        let named = crate::eval::name(&reference, args.site, &mut crate::eval::Frame::default());
+        if !matches!(&named, Operand::Scalar(Value::Error(ErrorKind::Name))) {
+            return named;
+        }
+    }
+    error(ErrorKind::Ref)
 }
 
 fn style(args: &mut Args<'_, '_>) -> Operand {

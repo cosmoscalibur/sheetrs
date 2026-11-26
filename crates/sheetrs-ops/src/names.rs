@@ -172,10 +172,12 @@ pub(crate) fn delete_name(
 /// called that, without regard to case; the workbook does not change.
 pub(crate) fn rename_name(
     workbook: &mut Workbook,
+    clipboard: &Clipboard,
     target: &NameRef,
     new_name: &str,
 ) -> Result<(), Error> {
     let scope = scope_of(workbook, target)?;
+    let pending = clipboard::pending_cut(workbook, clipboard);
     let position = workbook
         .names()
         .iter()
@@ -235,6 +237,13 @@ pub(crate) fn rename_name(
         workbook.set_name_expression(owner.scope, &owner.name, &owner.expression);
     }
     workbook.rename_name(scope, &target.name, new_name);
+    clipboard::after_name_rename(
+        workbook,
+        clipboard,
+        pending,
+        (&target.name, new_name),
+        scope,
+    );
     for (sheet, pos) in readers {
         workbook.mark_formula_stale(sheet, pos)?;
     }

@@ -773,7 +773,7 @@ fn apply_book(
     match operation {
         Operation::AddName { target, expression } => names::add_name(workbook, target, expression),
         Operation::RenameName { target, new_name } => {
-            names::rename_name(workbook, target, new_name)
+            names::rename_name(workbook, clipboard, target, new_name)
         }
         Operation::AddSheet { name, position } => sheets::add_sheet(workbook, name, *position),
         Operation::DuplicateSheet {

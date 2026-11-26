@@ -371,7 +371,7 @@ pub(crate) fn assemble(rows: Vec<Vec<Value>>) -> Operand {
     Operand::Array(Array { columns, values })
 }
 
-fn name(text: &str, site: &Site<'_>, frame: &mut Frame) -> Operand {
+pub(crate) fn name(text: &str, site: &Site<'_>, frame: &mut Frame) -> Operand {
     // The names of a `LET` do mind their case.
     if let Some((_, bound)) = frame.bindings.iter().rev().find(|(bound, _)| bound == text) {
         return bound.clone();

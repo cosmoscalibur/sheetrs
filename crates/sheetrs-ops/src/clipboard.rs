@@ -616,6 +616,78 @@ pub(crate) fn after_name_deletion(
     }
 }
 
+/// Makes what the clipboard holds from `workbook` read the name `new` where its formulas read the
+/// name `old` of `scope` (a sheet, or `None` for the workbook), as a name renamed after the cells
+/// were taken, and keeps a cut followed. `intact` is [`pending_cut`] from before the rename.
+pub(crate) fn after_name_rename(
+    workbook: &Workbook,
+    clipboard: &Clipboard,
+    intact: bool,
+    (old, new): (&str, &str),
+    scope: Option<usize>,
+) {
+    let Some(held) = clipboard.held() else {
+        return;
+    };
+    if held.origin.workbook != workbook.identity() {
+        return;
+    }
+    let fingerprint = if intact {
+        Some(workbook.structure_fingerprint())
+    } else {
+        held.fingerprint
+    };
+    // A name of the sheet of the cells hides the one of the workbook with its name.
+    let hidden = scope.is_none()
+        && workbook
+            .names()
+            .iter()
+            .any(|other| other.scope == Some(held.origin.sheet) && is_same_name(&other.name, new));
+    let other_sheet = scope.is_some_and(|sheet| sheet != held.origin.sheet);
+    let dialect = held.origin.dialect;
+    let mut origin = held.origin.clone();
+    let mut block = held.block.clone();
+    if !hidden && !other_sheet {
+        for name in &mut origin.names {
+            if is_same_name(name, old) {
+                new.clone_into(name);
+            }
+        }
+        let names: Vec<&str> = held.origin.names.iter().map(String::as_str).collect();
+        for (_, cell) in &mut block.cells {
+            let Some(Formula::Text(text)) = &mut cell.formula else {
+                continue;
+            };
+            let Some(expression) = body(dialect, text)
+                .and_then(|source| parse(source, dialect, Context { names: &names }).ok())
+            else {
+                continue;
+            };
+            let renamed = map_leaves(&expression, &mut |kind| {
+                Ok::<_, Error>(match kind {
+                    Kind::Name {
+                        text,
+                        defined: true,
+                    } if is_same_name(text, old) => Some(Kind::Name {
+                        text: new.to_owned(),
+                        defined: true,
+                    }),
+                    _ => None,
+                })
+            });
+            if let Ok(renamed) = renamed {
+                *text = text_of(dialect, &renamed);
+            }
+        }
+    }
+    clipboard.put(Held {
+        origin,
+        block,
+        fingerprint,
+        ..Held::clone(&held)
+    });
+}
+
 /// Keeps a cut of `workbook` followed after rows or columns were inserted or deleted. `intact` is
 /// [`pending_cut`] from before the change. The cells of the cut stay at the coordinates they had
 /// and the block keeps the formulas it was cut with, so the formulas that read those coordinates

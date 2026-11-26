@@ -38,6 +38,7 @@ The maintainer decided on 2026-11-26 to keep these differences from the oracle: 
 | Difference | Why |
 | --- | --- |
 | A rename to a sheet name that is not valid or that another sheet has, and a rename of a defined name to a name that is not valid or that the scope has, are refused with `Error::InvalidSheetName`, `Error::SheetExists`, `Error::InvalidName` and `Error::NameExists`, and change nothing. The oracle ignores the sheet name without an error, and for a defined name accepts the invalid name and replaces the taken one. | An invalid request is an error, and a name that no formula can write, or a name that replaces another without being asked, makes the workbook invalid. |
+| A rename of a name between a `Cut` and its `Paste` keeps the formulas following the cut and the block reads the new name where it read the old one; a rename of a name that `INDIRECT` reads gives `#REF!` as the oracle does, and one that hides a global name is read by `INDIRECT` as the oracle reads it. | `a_rename_of_a_name_between_a_cut_and_its_paste` and `names_read_through_indirect_and_hidden_by_a_local_name` in `sheetrs-ops` (oracle) |
 
 ## Open defects
 
@@ -47,7 +48,5 @@ The maintainer decided on 2026-11-26 to keep these differences from the oracle: 
 | The parts of an XLSX package that the writer copies as bytes (charts, pivot caches, drawings) and the formulas of the `extLst` of a sheet name the old sheet after a rename; the oracle was not measured on them. | M3 | The model reads none of those parts, so the references in them cannot be found. |
 | The XLSX that the model writes after a rename is not compared with the one that the oracle saves, and the oracle's handling of the XML around the cells (rewritten formulas, hyperlink location left as text) was read by hand only. | M3 | The bench has no reader of the parts of a saved XLSX that compares formulas in both. |
 | The ODS that the model writes after a rename is not compared with the oracle's. | M3 | The writer of ODS reaches parity in M3. |
-| A rename of a name between a `Cut` and its `Paste` makes the paste stop making the formulas follow, as any change of the names does; the oracle was not measured. | M3 | The probe has to run a rename of a name between the two commands. |
 | The formulas of the XML around the cells that read the renamed name are not rewritten or marked, and the oracle was not measured on them. | M3 | The model keeps that XML as text and no probe has a validation that reads a name. |
 | The binding of the expression of a name of the workbook as if it were in the first sheet was measured for names loaded from a file and for names defined with a cell of the first sheet as origin; one defined with another origin was not. | M3 | The oracle script defines every name with the origin on the first sheet. |
-| A rename of a name that is also read through `INDIRECT("G")` gives `#REF!` in the oracle; the result of the model on it is not compared. | M3 | No oracle case has `INDIRECT` over a name. |

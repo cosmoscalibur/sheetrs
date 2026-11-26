@@ -4597,6 +4597,125 @@ fn formulas_that_name_the_place_of_a_cell_calculate_again_when_it_changes_kind()
     Ok(())
 }
 
+/// The sheet of the probes of the names that formulas read through `INDIRECT` or that a local name
+/// hides.
+fn names_read_sheet() -> Vec<SheetSpec> {
+    vec![sheet(
+        "S1",
+        &[
+            ("A1", CellInput::Number(1.0)),
+            ("A2", CellInput::Number(2.0)),
+            ("B1", formula("=G+10")),
+            ("B2", formula("=INDIRECT(\"G\")")),
+            ("B3", formula("=H+100")),
+            ("B4", formula("=INDIRECT(\"H\")")),
+        ],
+    )]
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn names_read_through_indirect_and_hidden_by_a_local_name() -> TestResult {
+    // G is a name of the workbook and H one of the workbook that a local name of the sheet hides.
+    let names = [
+        ("G", None, "S1!$A$1"),
+        ("H", None, "S1!$A$1"),
+        ("H", Some(0), "S1!$A$2"),
+    ];
+    let values = [
+        ("S1", "B1", 901.0),
+        ("S1", "B2", 902.0),
+        ("S1", "B3", 903.0),
+        ("S1", "B4", 904.0),
+    ];
+    let mut all = Vec::new();
+    for (label, ops, operations) in [
+        (
+            "delete_the_name",
+            vec![Op::DeleteName {
+                name: "G".to_owned(),
+                sheet: None,
+            }],
+            vec![Operation::delete_name(sheetrs_ops::NameRef {
+                name: "G".to_owned(),
+                sheet: None,
+            })],
+        ),
+        (
+            "delete_the_local_name_that_hides",
+            vec![Op::DeleteName {
+                name: "H".to_owned(),
+                sheet: Some("S1".to_owned()),
+            }],
+            vec![Operation::delete_name(sheetrs_ops::NameRef {
+                name: "H".to_owned(),
+                sheet: Some("S1".to_owned()),
+            })],
+        ),
+        (
+            "rename_the_name",
+            vec![rename_name_op("G", None, "K")],
+            vec![rename_name_operation("G", None, "K")],
+        ),
+        (
+            "rename_the_local_name_that_hides",
+            vec![rename_name_op("H", Some("S1"), "K")],
+            vec![rename_name_operation("H", Some("S1"), "K")],
+        ),
+    ] {
+        let book = stale_book(names_read_sheet(), &values, &names)?;
+        let (found, _) = opened_differences(
+            &format!("names_indirect_{label}"),
+            &book,
+            ops,
+            &operations,
+            &[("S1", "A1:B4")],
+        )?;
+        all.extend(found.iter().map(|line| format!("{label}: {line}")));
+    }
+    assert!(all.is_empty(), "\n{}", all.join("\n"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_rename_of_a_name_between_a_cut_and_its_paste() -> TestResult {
+    let sheets = || {
+        vec![sheet(
+            "S1",
+            &[
+                ("A1", CellInput::Number(1.0)),
+                ("A2", CellInput::Number(2.0)),
+                ("B2", formula("=SUM(g)")),
+                ("D1", formula("=A1*10")),
+                ("E1", formula("=SUM(g)")),
+            ],
+        )]
+    };
+    let names = [("g", None, "S1!$A$1:$A$2")];
+    let values = [
+        ("S1", "B2", 901.0),
+        ("S1", "D1", 902.0),
+        ("S1", "E1", 903.0),
+    ];
+    let book = stale_book(sheets(), &values, &names)?;
+    let cut = cut_step("S1", "A1:B2")?;
+    let paste = paste_step("S1", "A10")?;
+    let (found, _) = opened_differences(
+        "rename_name_between_cut_and_paste",
+        &book,
+        vec![cut.oracle, rename_name_op("g", None, "h"), paste.oracle],
+        &[
+            cut.model,
+            rename_name_operation("g", None, "h"),
+            paste.model,
+        ],
+        &[("S1", "A1:E12")],
+    )?;
+    assert!(found.is_empty(), "{}", found.join("\n"));
+    Ok(())
+}
+
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
 fn a_cut_rewrites_the_names_that_read_its_cells() -> TestResult {
