@@ -148,6 +148,10 @@ fn array_formula_edits_are_refused_as_the_office_refuses_them() -> TestResult {
         ((0, 3), (1, 4), Operation::add_columns("S1", 4, 1), true),
         ((0, 3), (1, 4), Operation::add_columns("S1", 3, 1), true),
         ((0, 3), (1, 4), Operation::add_columns("S1", 2, 1), false),
+        ((0, 3), (1, 4), Operation::delete_rows("S1", 0, 2), false),
+        ((0, 3), (1, 4), Operation::delete_rows("S1", 0, 1), true),
+        ((0, 3), (1, 4), Operation::delete_columns("S1", 4, 1), true),
+        ((0, 3), (1, 4), Operation::add_rows("S1", 1, 1), true),
     ];
     for (first, last, operation, refused) in cases {
         let mut workbook = lone_array_formula(first, last)?;
@@ -209,6 +213,31 @@ fn sheet_and_sheets_of_a_copy_give_its_place_and_the_count() -> TestResult {
     assert_eq!(value("Copy", 0), Some(Value::Number(1.0)));
     assert_eq!(value("S1", 0), Some(Value::Number(2.0)));
     assert_eq!(value("S1", 1), Some(Value::Number(3.0)));
+    Ok(())
+}
+
+#[test]
+fn an_array_that_is_deleted_whole_goes_and_one_below_moves_up() -> TestResult {
+    let mut workbook = lone_array_formula((0, 0), (2, 0))?;
+    apply(&mut workbook, &Operation::delete_rows("S1", 0, 3))?;
+    assert_eq!(array_rows(&workbook)?, Vec::<(u32, u32)>::new());
+    assert_eq!(workbook.sheet("S1").ok_or("no sheet")?.len(), 0);
+    let mut workbook = lone_array_formula((4, 0), (6, 0))?;
+    apply(&mut workbook, &Operation::delete_rows("S1", 1, 2))?;
+    assert_eq!(array_rows(&workbook)?, vec![(2, 4)]);
+    let mut workbook = lone_array_formula((0, 3), (1, 4))?;
+    apply(&mut workbook, &Operation::delete_columns("S1", 3, 2))?;
+    assert_eq!(array_rows(&workbook)?, Vec::<(u32, u32)>::new());
+    Ok(())
+}
+
+#[test]
+fn converting_part_of_an_array_is_refused() -> TestResult {
+    let mut workbook = lone_array_formula((0, 0), (2, 0))?;
+    let cell = |row| CellPos { row, col: 0 };
+    let result = apply(&mut workbook, &Operation::to_values("S1", cell(1), cell(1)));
+    assert!(matches!(result, Err(Error::ArrayFormula)));
+    assert_eq!(array_rows(&workbook)?, vec![(0, 2)]);
     Ok(())
 }
 

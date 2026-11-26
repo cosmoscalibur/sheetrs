@@ -794,7 +794,8 @@ impl Workbook {
     /// # Errors
     ///
     /// [`EditError`] when the sheet is not there, the lines do not fit the sheet or would push a
-    /// cell out of it, or the insertion cuts an array formula.
+    /// cell out of it, or the insertion is at a line that an array formula covers, its first one
+    /// included.
     pub fn check_insertion(
         &self,
         sheet: usize,
@@ -944,7 +945,8 @@ impl Workbook {
     ///
     /// # Errors
     ///
-    /// [`EditError`] when the sheet has shared formulas, or the deletion cuts an array formula.
+    /// [`EditError`] when the sheet has shared formulas, or the deletion reaches part of an array
+    /// formula; an array formula that lies whole inside the lines deleted is removed with them.
     pub fn delete_lines(
         &mut self,
         sheet: usize,
@@ -967,7 +969,8 @@ impl Workbook {
     /// # Errors
     ///
     /// [`EditError`] when the sheet has shared formulas, the lines do not fit the sheet or would
-    /// push a cell out of it, or the insertion cuts an array formula.
+    /// push a cell out of it, or the insertion is at a line that an array formula covers, its
+    /// first one included.
     pub fn insert_lines(
         &mut self,
         sheet: usize,
