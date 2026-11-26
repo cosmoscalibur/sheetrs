@@ -39,7 +39,7 @@ struct SheetEdits {
 /// every occurrence otherwise. The text that results is read as it would be typed: a plain
 /// decimal number is a number, an empty text empties the cell and any other text is text. A
 /// number is looked at as its text with 15 significant digits. Cells of an array formula do not
-/// change. The formulas of the workbook are marked to calculate again. Everything is checked
+/// change. The formulas that read a cell that changed are marked to calculate again. Everything is checked
 /// before anything changes, so an error leaves the workbook holding what it held (its shared
 /// formulas may have been written out as the text they stand for, which is the same content).
 ///
@@ -63,6 +63,7 @@ pub fn find_replace(
     }
     let sheets = collect(workbook, &regions, search, replacement, mode)?;
     let mut changed = 0;
+    let mut cells: Vec<(usize, CellPos, CellPos)> = Vec::new();
     for SheetEdits {
         index,
         has_groups,
@@ -89,12 +90,13 @@ pub fn find_replace(
                     workbook.set_result(index, pos, &value)?;
                 }
             }
+            cells.push((index, pos, pos));
             changed += 1;
         }
     }
-    if changed > 0 {
-        // The formulas of every sheet may read what changed.
-        workbook.mark_formulas_stale();
+    // The formulas that read a cell that changed calculate again, and no others.
+    for (sheet, pos) in sheetrs_calc::Session::new().formulas_that_read_any(workbook, &cells) {
+        workbook.mark_formula_stale(sheet, pos)?;
     }
     Ok(changed)
 }

@@ -4606,6 +4606,63 @@ fn a_sheet_deleted_between_a_clip_and_its_paste() -> TestResult {
     Ok(())
 }
 
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn find_replace_recalculates_only_what_reads_what_it_changes() -> TestResult {
+    // Every formula has a cached result that it would not give, so a formula that is calculated
+    // again shows.
+    let sheets = vec![sheet(
+        "S1",
+        &[
+            ("A1", CellInput::Text("foo".to_owned())),
+            ("A2", CellInput::Number(12.0)),
+            ("B1", formula("=LEN(A1)")),
+            ("B2", formula("=A2*10")),
+            ("C1", formula("=1+1")),
+            ("D1", formula("=LEN(\"foo\")")),
+            ("E1", formula("=D1+1")),
+        ],
+    )];
+    let book = stale_book(
+        sheets,
+        &[
+            ("S1", "B1", 901.0),
+            ("S1", "B2", 902.0),
+            ("S1", "C1", 903.0),
+            ("S1", "D1", 904.0),
+            ("S1", "E1", 905.0),
+        ],
+        &[],
+    )?;
+    let (found, _) = opened_differences(
+        "find_replace_stale",
+        &book,
+        vec![Op::FindReplace {
+            sheet: "S1".to_owned(),
+            range: "A1:E2".to_owned(),
+            search: "foo".to_owned(),
+            replace: "zap".to_owned(),
+            case_sensitive: false,
+            whole_cell: false,
+            values: false,
+        }],
+        &[Operation::FindReplace {
+            within: cells_ref("S1", "A1", "E2")?.into(),
+            search: sheetrs_ops::Search {
+                text: "foo".to_owned(),
+                matching: sheetrs_ops::Matching::Contains,
+                case_sensitive: false,
+                by_row: false,
+            },
+            replacement: "zap".to_owned(),
+            mode: sheetrs_ops::SearchIn::Formulas,
+        }],
+        &[("S1", "A1:E2")],
+    )?;
+    assert!(found.is_empty(), "{}", found.join("\n"));
+    Ok(())
+}
+
 /// The sheets `S1` and `S2` with a text in each cell of `A1:C3`.
 fn lettered_sheets() -> Vec<SheetSpec> {
     ["S1", "S2"]
