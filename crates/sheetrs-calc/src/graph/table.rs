@@ -65,7 +65,7 @@ impl<'r, 'a> Table<'r, 'a> {
         self.reached.borrow_mut().insert(id, false);
         let graph = self.base.graph;
         let entry = &graph.entries[id];
-        let direct = graph.areas[entry.precedents()].iter().any(|area| {
+        let direct = graph.precedent_areas(entry).any(|area| {
             self.pairs.iter().any(|((sheet, pos), _)| {
                 (area.sheets.0..=area.sheets.1).contains(sheet)
                     && (area.rows.0..=area.rows.1).contains(&pos.row)

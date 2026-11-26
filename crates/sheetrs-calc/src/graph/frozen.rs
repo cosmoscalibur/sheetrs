@@ -155,9 +155,12 @@ impl Graph {
             }
             put_usize(&mut out, entry.precedents().len());
         }
-        put_usize(&mut out, self.areas.len());
-        for area in &self.areas {
-            put_area(&mut out, area);
+        // The rectangles come once for each formula that reads them, in the order of the formulas.
+        put_usize(&mut out, self.area_ids.len());
+        for entry in &self.entries {
+            for area in self.precedent_areas(entry) {
+                put_area(&mut out, area);
+            }
         }
         put_usize(&mut out, self.index.len());
         let mut before = 0_u64;
@@ -200,9 +203,13 @@ impl Graph {
         };
         let (entries, area_count) = read_entries(&mut reader)?;
         let count = entries.len();
-        let mut areas = Vec::with_capacity(area_count);
+        let mut areas: Vec<Resolved> = Vec::new();
+        let mut area_ids = Vec::with_capacity(area_count);
+        let mut interner = super::Interner::default();
         for _ in 0..area_count {
-            areas.push(reader.area()?);
+            let area = reader.area()?;
+            let place = super::intern(&mut areas, &mut interner, area)?;
+            area_ids.push(place);
         }
         let index_count = reader.count()?;
         let mut index = Vec::with_capacity(index_count);
@@ -249,6 +256,7 @@ impl Graph {
             unread: unreadable.len(),
             entries,
             areas,
+            area_ids,
             index,
             unreadable,
             hidden_rows,

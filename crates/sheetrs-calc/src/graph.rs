@@ -96,7 +96,7 @@ struct Entry {
     pos: CellPos,
     /// The first and last cell of the array that the formula fills.
     extent: Option<Box<(CellPos, CellPos)>>,
-    /// Where its precedents are among the rectangles of the graph.
+    /// Where its precedents are among the places of `Graph::area_ids`.
     precedents: (u32, u32),
     stale: bool,
     /// Whether an operation flagged it stale, so that the formulas that read it are due too, as
@@ -132,11 +132,55 @@ impl Entry {
         self.extent.as_deref().copied()
     }
 
-    /// Where its precedents are among the rectangles of the graph.
+    /// Where its precedents are among the places of `Graph::area_ids`.
     fn precedents(&self) -> std::ops::Range<usize> {
         let (start, end) = self.precedents;
         usize::try_from(start).unwrap_or(usize::MAX)..usize::try_from(end).unwrap_or(usize::MAX)
     }
+}
+
+/// A hasher for keys made of a few integers, which the rectangles of the graph are: the default
+/// hasher is made to resist a key chosen by an attacker and is several times slower on them.
+#[derive(Default)]
+struct IntegerHasher(u64);
+
+impl std::hash::Hasher for IntegerHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for byte in bytes {
+            self.write_u64(u64::from(*byte));
+        }
+    }
+
+    fn write_u32(&mut self, number: u32) {
+        self.write_u64(u64::from(number));
+    }
+
+    fn write_usize(&mut self, number: usize) {
+        self.write_u64(number as u64);
+    }
+
+    fn write_u64(&mut self, number: u64) {
+        self.0 = (self.0.rotate_left(5) ^ number).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
+/// The places in `Graph::areas` of the rectangles that were found, by rectangle.
+type Interner = HashMap<Resolved, u32, std::hash::BuildHasherDefault<IntegerHasher>>;
+
+/// The place in `areas` of `area`, which is added when no formula read it before; `None` when the
+/// places no longer fit 32 bits.
+fn intern(areas: &mut Vec<Resolved>, interner: &mut Interner, area: Resolved) -> Option<u32> {
+    if let Some(place) = interner.get(&area) {
+        return Some(*place);
+    }
+    let place = u32::try_from(areas.len()).ok()?;
+    areas.push(area);
+    interner.insert(area, place);
+    Some(place)
 }
 
 /// A sheet and the rows and columns of a rectangle in it, each from its first to its last.
@@ -144,7 +188,10 @@ pub(crate) type Rect = (usize, (u32, u32), (u32, u32));
 
 pub(crate) struct Graph {
     entries: Vec<Entry>,
+    /// The rectangles that formulas read, each once.
     areas: Vec<Resolved>,
+    /// The rectangles that each formula reads, in the order of its text, as places in `areas`.
+    area_ids: Vec<u32>,
     /// The cells that hold a formula, as their keys and the formula they hold, in order.
     index: Vec<(u64, u32)>,
     unread: usize,
@@ -186,7 +233,7 @@ impl Reverse {
                 continue;
             }
             let owner = u32::try_from(id).unwrap_or(u32::MAX);
-            for area in &graph.areas[entry.precedents()] {
+            for area in graph.precedent_areas(entry) {
                 if area.columns.1 - area.columns.0 >= NARROW {
                     wide.push((*area, owner));
                     continue;
@@ -361,6 +408,9 @@ struct Cursor {
     end: usize,
     /// The rows that the formulas of a stretch over several columns have to be in.
     rows: Option<(u32, u32)>,
+    /// The one rectangle of `areas` to walk, for a walk over what a rectangle holds and not over
+    /// what a formula reads.
+    pool: Option<usize>,
 }
 
 /// Reads the text of the formulas of a workbook.
@@ -450,6 +500,7 @@ impl Graph {
         let mut graph = Self {
             entries: Vec::new(),
             areas: Vec::new(),
+            area_ids: Vec::new(),
             index: Vec::new(),
             unread: 0,
             unreadable: Vec::new(),
@@ -459,20 +510,32 @@ impl Graph {
             base: None,
             reverse: OnceLock::new(),
         };
+        let mut interner = Interner::default();
         for (sheet, view) in workbook.sheets().enumerate() {
-            graph.add_sheet(&view, sheet, &sheets, &defined, &mut reader);
+            graph.add_sheet(
+                &view,
+                sheet,
+                (&sheets, &defined),
+                (&mut reader, &mut interner),
+            );
         }
         graph.index.sort_unstable();
         graph
+    }
+
+    /// The rectangles that `entry` reads, in the order of its text.
+    fn precedent_areas<'a>(&'a self, entry: &Entry) -> impl Iterator<Item = &'a Resolved> + 'a {
+        self.area_ids[entry.precedents()]
+            .iter()
+            .map(|place| &self.areas[usize::try_from(*place).unwrap_or(usize::MAX)])
     }
 
     fn add_sheet(
         &mut self,
         view: &SheetView<'_>,
         sheet: usize,
-        sheets: &[&str],
-        defined: &[Defined],
-        reader: &mut Reader<'_>,
+        (sheets, defined): (&[&str], &[Defined]),
+        (reader, interner): (&mut Reader<'_>, &mut Interner),
     ) {
         let members = view.array_members();
         let mut anchors: HashMap<CellPos, usize> = HashMap::new();
@@ -486,7 +549,7 @@ impl Graph {
             }
             let id = self.entries.len();
             let extent = areas.iter().copied().find(|(first, _)| *first == pos);
-            let start = self.areas.len();
+            let start = self.area_ids.len();
             let mut volatile = false;
             let mut hidden_rows = false;
             let mut filtered_rows = false;
@@ -495,7 +558,10 @@ impl Graph {
                 volatile = found.volatile;
                 hidden_rows = found.hand_hidden;
                 filtered_rows = found.filtered;
-                self.areas.extend(found.areas);
+                for area in found.areas {
+                    let place = intern(&mut self.areas, interner, area).unwrap_or(u32::MAX);
+                    self.area_ids.push(place);
+                }
                 self.places
                     .extend(found.places.into_iter().map(|place| (id, place)));
             } else {
@@ -514,7 +580,7 @@ impl Graph {
                 extent: extent.map(Box::new),
                 precedents: (
                     u32::try_from(start).unwrap_or(u32::MAX),
-                    u32::try_from(self.areas.len()).unwrap_or(u32::MAX),
+                    u32::try_from(self.area_ids.len()).unwrap_or(u32::MAX),
                 ),
                 stale: cell.stale,
                 flagged: cell.stale && !cell.from_load,
@@ -565,7 +631,7 @@ impl Graph {
         let mut found: Vec<(usize, CellPos)> = self
             .entries
             .iter()
-            .filter(|entry| entry.live() && self.areas[entry.precedents()].iter().any(overlaps))
+            .filter(|entry| entry.live() && self.precedent_areas(entry).any(overlaps))
             .map(|entry| (entry.sheet(), entry.pos))
             .collect();
         found.extend(
@@ -692,9 +758,29 @@ impl Graph {
             at: 0,
             end: 0,
             rows: None,
+            pool: None,
         }
     }
+}
 
+impl Cursor {
+    /// Where the walk over the formulas that hold a cell of the rectangle at `place` of `areas` starts.
+    fn over(place: usize) -> Self {
+        Self {
+            area: 0,
+            end_area: 1,
+            sheet: 0,
+            col: 0,
+            loaded: false,
+            at: 0,
+            end: 0,
+            rows: None,
+            pool: Some(place),
+        }
+    }
+}
+
+impl Graph {
     /// The next formula that `cursor` reaches among those a formula reads, each rectangle in turn,
     /// with the formulas that two rectangles share, or an array that spans them, met more than
     /// once.
@@ -715,7 +801,10 @@ impl Graph {
             if cursor.area >= cursor.end_area {
                 return None;
             }
-            let area = &self.areas[cursor.area];
+            let place = cursor.pool.unwrap_or_else(|| {
+                usize::try_from(self.area_ids[cursor.area]).unwrap_or(usize::MAX)
+            });
+            let area = &self.areas[place];
             if !cursor.loaded {
                 cursor.sheet = area.sheets.0;
                 cursor.col = area.columns.0;
@@ -828,7 +917,7 @@ impl Graph {
                         .iter()
                         .any(|name| lowered.contains(name.as_str()));
             }
-            for area in &self.areas[entry.precedents()] {
+            for area in self.precedent_areas(entry) {
                 if !seen_areas.insert(*area) {
                     continue;
                 }
@@ -893,28 +982,67 @@ impl Graph {
             .collect()
     }
 
+    /// Whether a group of nodes that read each other reaches its readers, and whether it is due, given
+    /// whether something it read does reach its readers. The formulas that read each other reach their
+    /// readers like the volatile ones.
+    fn settle(&self, group: &[usize], reads_dirty: bool) -> (bool, bool) {
+        let is_dirty = if let [member] = group {
+            match self.entries.get(*member) {
+                Some(entry) => entry.flagged || entry.volatile || reads_dirty,
+                None => reads_dirty,
+            }
+        } else {
+            true
+        };
+        let is_stale = group
+            .iter()
+            .any(|member| self.entries.get(*member).is_some_and(|entry| entry.stale));
+        (is_dirty, is_dirty || is_stale)
+    }
+
     /// The formulas that are due: the stale ones, the volatile ones, and those that read a
     /// volatile formula, a loop of formulas or a formula that an operation flagged stale, directly
     /// or not. A formula that is stale only because of what its file held when it loaded does
     /// not make its readers due. A group of formulas that read each other is due when any of them
     /// is.
     fn due(&self) -> Vec<bool> {
+        // The walk goes over formulas and over the rectangles that formulas read, which are the
+        // nodes after the formulas: a formula reads the rectangles of its text, and a rectangle
+        // reads the formulas that hold its cells. A rectangle that many formulas read is walked
+        // once, where one edge for each formula and each cell would walk it once for each formula.
+        // Two formulas read each other exactly when they are in a group of nodes that read each
+        // other, and a formula that reads itself is in a group with the rectangle that holds it.
+        enum Walk {
+            Formula { at: usize, end: usize },
+            Area(Cursor),
+        }
         struct Visit {
-            id: usize,
-            cursor: Cursor,
-            low: usize,
-            /// Whether a formula it read, other than itself, is one that reaches its readers, or
-            /// it reads itself.
+            node: usize,
+            walk: Walk,
+            low: u32,
+            /// Whether a formula it read, other than itself, is one that reaches its readers.
             reads_dirty: bool,
         }
         let count = self.entries.len();
-        let unvisited = usize::MAX;
-        let mut number = vec![unvisited; count];
-        let mut done = vec![false; count];
+        let nodes = count + self.areas.len();
+        let unvisited = u32::MAX;
+        let mut number = vec![unvisited; nodes];
+        let mut done = vec![false; nodes];
+        let mut dirty = vec![false; nodes];
         let mut due = vec![false; count];
-        let mut dirty = vec![false; count];
-        let mut counter = 0;
+        let mut counter = 0_u32;
         let mut open: Vec<usize> = Vec::new();
+        let walk_of = |node: usize| {
+            if node < count {
+                let places = self.entries[node].precedents();
+                Walk::Formula {
+                    at: places.start,
+                    end: places.end,
+                }
+            } else {
+                Walk::Area(Cursor::over(node - count))
+            }
+        };
         for start in 0..count {
             if number[start] != unvisited || !self.entries[start].live() {
                 continue;
@@ -923,23 +1051,28 @@ impl Graph {
             counter += 1;
             open.push(start);
             let mut stack = vec![Visit {
-                id: start,
-                cursor: self.cursor(start),
+                node: start,
+                walk: walk_of(start),
                 low: number[start],
                 reads_dirty: false,
             }];
             while let Some(top) = stack.last_mut() {
-                let read = self.next_read(&mut top.cursor);
+                let read = match &mut top.walk {
+                    Walk::Formula { at, end } => (*at < *end).then(|| {
+                        let place = usize::try_from(self.area_ids[*at]).unwrap_or(usize::MAX);
+                        *at += 1;
+                        count + place
+                    }),
+                    Walk::Area(cursor) => self.next_read(cursor),
+                };
                 if let Some(read) = read {
-                    if read == top.id {
-                        top.reads_dirty = true;
-                    } else if number[read] == unvisited {
+                    if number[read] == unvisited {
                         number[read] = counter;
                         counter += 1;
                         open.push(read);
                         stack.push(Visit {
-                            id: read,
-                            cursor: self.cursor(read),
+                            node: read,
+                            walk: walk_of(read),
                             low: number[read],
                             reads_dirty: false,
                         });
@@ -954,30 +1087,24 @@ impl Graph {
                 if let Some(parent) = stack.last_mut() {
                     parent.low = parent.low.min(finished.low);
                 }
-                if finished.low != number[finished.id] {
+                if finished.low != number[finished.node] {
                     continue;
                 }
-                // `finished` leads a group of formulas that read each other.
+                // `finished` leads a group of nodes that read each other.
                 let first = open
                     .iter()
-                    .rposition(|member| *member == finished.id)
+                    .rposition(|member| *member == finished.node)
                     .unwrap_or(0);
                 let group: Vec<usize> = open.split_off(first);
-                // The formulas that read each other reach their readers like the volatile ones.
-                let is_dirty = if let [member] = group.as_slice() {
-                    let entry = &self.entries[*member];
-                    entry.flagged || entry.volatile || finished.reads_dirty
-                } else {
-                    true
-                };
-                let is_stale = group.iter().any(|member| self.entries[*member].stale);
-                let is_due = is_dirty || is_stale;
+                let (is_dirty, is_due) = self.settle(&group, finished.reads_dirty);
                 for member in group {
                     done[member] = true;
                     dirty[member] = is_dirty;
-                    due[member] = is_due;
+                    if member < count {
+                        due[member] = is_due;
+                    }
                 }
-                // The formula that read this group learns whether it reaches its readers.
+                // The node that read this group learns whether it reaches its readers.
                 if let Some(parent) = stack.last_mut() {
                     parent.reads_dirty |= is_dirty;
                 }
