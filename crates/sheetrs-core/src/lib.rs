@@ -8,6 +8,7 @@ mod filter;
 mod lines;
 mod locale;
 mod locale_data;
+mod name_key;
 mod opaque;
 mod settings;
 mod store;
@@ -35,6 +36,7 @@ pub use digit::digit_twips;
 pub use filter::{AutoFilter, FilterCondition, FilterOperator};
 pub use lines::{LineAttrs, LineVisibility, Size};
 pub use locale::{DateOrder, Locale, UnknownLocale};
+pub use name_key::{folded_name, same_name};
 pub use opaque::{
     Frame, OpaquePackage, OpaquePart, PackageFormat, Pristine, SheetOpaque, StyleRun, StyledCells,
 };

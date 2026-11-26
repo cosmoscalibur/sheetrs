@@ -118,8 +118,7 @@ fn collect(
     let mut sheets: Vec<SheetEdits> = Vec::new();
     for (sheet, first, last) in regions {
         let index = workbook
-            .sheets()
-            .position(|view| view.name() == sheet)
+            .sheet_position(sheet)
             .ok_or_else(|| Error::NoSuchSheet(sheet.clone()))?;
         let Some(view) = workbook.sheet(sheet) else {
             return Err(Error::NoSuchSheet(sheet.clone()));

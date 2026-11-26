@@ -30,8 +30,7 @@ pub(crate) fn prepare(workbook: &Workbook, target: &Reference) -> Result<Option<
         return Ok(None);
     };
     let index = workbook
-        .sheets()
-        .position(|view| view.name() == sheet)
+        .sheet_position(&sheet)
         .ok_or_else(|| Error::NoSuchSheet(sheet.clone()))?;
     let Some(view) = workbook.sheet(&sheet) else {
         return Err(Error::NoSuchSheet(sheet));

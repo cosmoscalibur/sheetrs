@@ -4349,6 +4349,20 @@ fn renaming_sheet_keeps_marks() -> TestResult {
 }
 
 #[test]
+fn a_sheet_is_found_as_the_office_finds_it() -> TestResult {
+    let mut workbook = Workbook::new();
+    workbook.sheet_builder("Istanbul").finish();
+    workbook.sheet_builder("Σ").finish();
+    // The office takes `ıstanbul` for `Istanbul` and `ς` for `Σ`, and a sheet is found without
+    // regard to case.
+    apply(&mut workbook, &rename_sheet("ıSTANBUL", "Z"))?;
+    apply(&mut workbook, &rename_sheet("ς", "Y"))?;
+    let names: Vec<&str> = workbook.sheets().map(|view| view.name()).collect();
+    assert_eq!(names, ["Z", "Y"]);
+    Ok(())
+}
+
+#[test]
 fn unrenamable_sheet_refused_untouched() -> TestResult {
     let mut workbook = book(&[
         ("S1", &[(0, 0, Value::Number(1.0), None, false)]),
@@ -4369,11 +4383,10 @@ fn unrenamable_sheet_refused_untouched() -> TestResult {
         ("S1", "'q"),
         ("S1", "q'"),
         ("Missing", "Z"),
-        ("s1", "Z"),
     ] {
         let result = apply(&mut workbook, &rename_sheet(sheet, name));
         match (sheet, name) {
-            ("Missing" | "s1", _) => assert!(matches!(result, Err(Error::NoSuchSheet(_)))),
+            ("Missing", _) => assert!(matches!(result, Err(Error::NoSuchSheet(_)))),
             (_, "s2" | "S2") => assert!(matches!(result, Err(Error::SheetExists(_)))),
             _ => assert!(
                 matches!(result, Err(Error::InvalidSheetName { .. })),

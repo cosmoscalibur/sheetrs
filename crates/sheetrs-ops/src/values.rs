@@ -26,8 +26,7 @@ pub(crate) fn prepare(
     last: CellPos,
 ) -> Result<Prepared, Error> {
     let index = workbook
-        .sheets()
-        .position(|view| view.name() == sheet)
+        .sheet_position(sheet)
         .ok_or_else(|| Error::NoSuchSheet(sheet.to_owned()))?;
     let Some(view) = workbook.sheet(sheet) else {
         return Err(Error::NoSuchSheet(sheet.to_owned()));

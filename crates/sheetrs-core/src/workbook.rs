@@ -444,13 +444,20 @@ impl Workbook {
             .map(|sheet| SheetView::new(&self.tables, sheet))
     }
 
-    /// The first sheet called `name`, compared exactly (case-sensitive).
+    /// The sheet that the office finds under `name`: the first one whose name is the same as
+    /// `name` for [`same_name`](crate::same_name), which ignores case.
     #[must_use]
     pub fn sheet(&self, name: &str) -> Option<SheetView<'_>> {
+        self.sheet_position(name)
+            .and_then(|index| self.sheets().nth(index))
+    }
+
+    /// The place of the sheet that the office finds under `name` (see [`Workbook::sheet`]).
+    #[must_use]
+    pub fn sheet_position(&self, name: &str) -> Option<usize> {
         self.sheets
             .iter()
-            .find(|sheet| sheet.name() == name)
-            .map(|sheet| SheetView::new(&self.tables, sheet))
+            .position(|sheet| crate::same_name(sheet.name(), name))
     }
 
     /// Starts a sheet called `name`; it joins the workbook when the builder is finished.

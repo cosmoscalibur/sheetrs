@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use sheetrs_core::{
     AxisRef, Block, Cell, CellPos, ErrorKind, Formula, MAX_COLS, MAX_ROWS, NamedExpression,
-    SheetView, StyleRun, Value, Workbook,
+    SheetView, StyleRun, Value, Workbook, folded_name, same_name,
 };
 use sheetrs_formula::ast::{self, Area, Expr, Kind, Reference as Cells, Sheets};
 use sheetrs_formula::{
@@ -121,8 +121,7 @@ struct Held {
 /// The index of the sheet called `name`.
 fn index_of(workbook: &Workbook, name: &str) -> Result<usize, Error> {
     workbook
-        .sheets()
-        .position(|view| view.name().to_lowercase() == name.to_lowercase())
+        .sheet_position(name)
         .ok_or_else(|| Error::NoSuchSheet(name.to_owned()))
 }
 
@@ -451,10 +450,10 @@ pub(crate) fn after_sheet_rename(
     if held.origin.workbook != workbook.identity() {
         return;
     }
-    let lowered = old.to_lowercase();
+    let folded = folded_name(old);
     let mut origin = held.origin.clone();
     for sheet in &mut origin.sheets {
-        *sheet = sheet_after_rename(sheet, &lowered, new);
+        *sheet = sheet_after_rename(sheet, &folded, new);
     }
     let names: Vec<&str> = origin.names.iter().map(String::as_str).collect();
     let mut block = held.block.clone();
@@ -466,7 +465,7 @@ pub(crate) fn after_sheet_rename(
             .and_then(|source| parse(source, origin.dialect, Context { names: &names }).ok())
         {
             let renamed = map_sheets(&expression, &mut |sheet| {
-                sheet_after_rename(sheet, &lowered, new)
+                sheet_after_rename(sheet, &folded, new)
             });
             *text = text_of(origin.dialect, &renamed);
         }
@@ -604,9 +603,7 @@ fn find_followers(
     sheet_refs: &[&str],
     moved: Relocation,
 ) -> Result<Following, Error> {
-    let mention = sheet_refs[moved.from_sheet]
-        .replace('\'', "''")
-        .to_lowercase();
+    let mention = folded_name(&sheet_refs[moved.from_sheet].replace('\'', "''"));
     let mut rewrites = Vec::new();
     for (index, view) in workbook.sheets().enumerate() {
         let mut reader = Reader::new(dialect, name_refs);
@@ -617,7 +614,7 @@ fn find_followers(
             let (text, _) = reader
                 .text(&view, pos, formula)
                 .ok_or(Error::SharedFormula)?;
-            if index != moved.from_sheet && !text.to_lowercase().contains(&mention) {
+            if index != moved.from_sheet && !folded_name(&text).contains(&mention) {
                 continue;
             }
             let Some(expression) = body(dialect, &text)
@@ -722,8 +719,7 @@ impl Carry<'_> {
             })));
         }
         if self.keep {
-            let leaves_sheet =
-                origin.sheets[origin.sheet].to_lowercase() != self.dest_name.to_lowercase();
+            let leaves_sheet = !same_name(&origin.sheets[origin.sheet], self.dest_name);
             return Ok((reference.sheets.is_none() && leaves_sheet).then(|| {
                 Kind::Reference(Cells {
                     sheets: Some(Sheets {
@@ -1333,9 +1329,9 @@ fn shift_leaves_formulas(
                 };
                 let on = match &reference.sheets {
                     None => Some(index),
-                    Some(Sheets { first, last: None }) => sheet_names
-                        .iter()
-                        .position(|name| name.to_lowercase() == first.to_lowercase()),
+                    Some(Sheets { first, last: None }) => {
+                        sheet_names.iter().position(|name| same_name(name, first))
+                    }
                     Some(_) => Some(dest),
                 };
                 reaches |= on == Some(dest) && overlaps(reference.area);

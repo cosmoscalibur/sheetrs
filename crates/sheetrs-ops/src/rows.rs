@@ -35,8 +35,7 @@ fn set_hidden(
     session: &mut Session,
 ) -> Result<(), Error> {
     let index = workbook
-        .sheets()
-        .position(|view| view.name() == sheet)
+        .sheet_position(sheet)
         .ok_or_else(|| Error::NoSuchSheet(sheet.to_owned()))?;
     let mut ranges = Vec::new();
     for (first, count) in runs.iter().filter(|(_, count)| *count > 0) {

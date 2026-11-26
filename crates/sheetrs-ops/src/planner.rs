@@ -698,7 +698,7 @@ impl<'a> Planner<'a> {
     }
 
     fn sheet_index(&self, sheet: &str) -> Option<usize> {
-        self.workbook.sheets().position(|view| view.name() == sheet)
+        self.workbook.sheet_position(sheet)
     }
 
     /// The lines of the workbook as it was read that the output up to `upto` leaves at each place,

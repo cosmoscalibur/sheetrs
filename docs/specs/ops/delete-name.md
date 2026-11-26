@@ -15,7 +15,6 @@ Operation observed through `sheetrs-testkit`, applied by `sheetrs-ops` (`Operati
 | Defect | Closes in | Why it waits |
 | --- | --- | --- |
 | The oracle writes the text of the formulas that used the name in lower case (`g+1`); the formulas here keep the case they had, and the test compares them without case. | M3 | The text of those formulas has to be rewritten with the lower case name. |
-| Sheet names are compared exactly, as in the other operations; the oracle ignores case when it finds the sheet. | M3 | It changes every operation at once. |
 | `INDIRECT` of the deleted name gives `#REF!` in the oracle; the evaluation of that case is not compared. | M3 | It needs a case with `INDIRECT` calculated on both sides. |
 | A local name that hides a global one: deleting the local makes the formulas read the global in the oracle; only the removal is tested here. | M3 | It needs a calculated case on both sides. |
 | The formulas of every sheet are marked to calculate; the oracle calculates all of them too (measured with a stale XLSX), so no difference is known. | M3 | None until a case shows one. |

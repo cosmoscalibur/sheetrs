@@ -232,14 +232,14 @@ pub fn reads_own_position(expression: &Expr) -> bool {
     found
 }
 
-/// Whether a formula uses one of `names`, written in lower case.
+/// Whether a formula uses one of `names`, each folded by [`sheetrs_core::folded_name`].
 #[must_use]
 pub fn uses_name(expression: &Expr, names: &[String]) -> bool {
     let mut found = false;
     visit(expression, &mut |kind| {
         if let Kind::Name { text, .. } = kind {
-            let lowered = text.to_lowercase();
-            found |= names.contains(&lowered);
+            let folded = sheetrs_core::folded_name(text);
+            found |= names.contains(&folded);
         }
     });
     found
@@ -668,7 +668,7 @@ mod tests {
         assert!(reads_own_position(&read("1+ROW(A1)")?));
         assert!(reads_own_position(&read("COLUMN()")?));
         assert!(!reads_own_position(&read("ROWS(A1:A2)+SUM(A1)")?));
-        let names = vec!["total".to_owned()];
+        let names = vec![sheetrs_core::folded_name("total")];
         assert!(uses_name(&read("SUM(total)")?, &names));
         assert!(!uses_name(&read("SUM(A1)")?, &names));
         Ok(())

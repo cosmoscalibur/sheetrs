@@ -69,8 +69,7 @@ pub fn find(
     let mut found: Vec<CellsRef> = Vec::new();
     for (sheet, first, last) in regions {
         let index = workbook
-            .sheets()
-            .position(|view| view.name() == sheet)
+            .sheet_position(&sheet)
             .ok_or_else(|| Error::NoSuchSheet(sheet.clone()))?;
         let view = workbook
             .sheets()

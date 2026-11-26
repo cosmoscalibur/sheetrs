@@ -3,6 +3,7 @@
 
 use sheetrs_core::{
     CellPos, EditError, FormulaRef, Line, MAX_COLS, MAX_ROWS, NamedExpression, SheetView, Workbook,
+    folded_name,
 };
 use sheetrs_formula::{
     Axis as FormulaAxis, Context, Dialect, Edit, adjust_span, parse, parse_name, print,
@@ -93,27 +94,27 @@ fn is_dirtied(
     dirty
 }
 
-/// The text of a formula to be searched for names in lowercase, which is lowercased only when it
-/// holds characters beyond ASCII: ASCII text is compared as it is, without case.
-struct Lowered<'a> {
+/// The text of a formula to be searched for names as the office tells them apart, which is folded
+/// only when it holds characters beyond ASCII: ASCII text is compared as it is, without case.
+struct Folded<'a> {
     text: &'a str,
-    lowered: Option<String>,
+    folded: Option<String>,
 }
 
-impl<'a> Lowered<'a> {
+impl<'a> Folded<'a> {
     fn new(text: &'a str) -> Self {
         Self {
             text,
-            lowered: (!text.is_ascii()).then(|| text.to_lowercase()),
+            folded: (!text.is_ascii()).then(|| folded_name(text)),
         }
     }
 
-    /// Whether the lowercase text holds `needle`, which is lowercase.
+    /// Whether the folded text holds `needle`, which is folded.
     fn contains(&self, needle: &str) -> bool {
-        if let Some(lowered) = &self.lowered {
-            return lowered.contains(needle);
+        if let Some(folded) = &self.folded {
+            return folded.contains(needle);
         }
-        // ASCII text lowercases to ASCII, so a needle beyond ASCII is not in it.
+        // ASCII text folds to ASCII, so a needle beyond ASCII is not in it.
         needle.is_ascii()
             && (needle.is_empty()
                 || self
@@ -151,7 +152,7 @@ fn collect(
         name_refs,
         moved_names,
         insertion: edits.iter().any(|edit| edit.is_insertion()),
-        mention: sheet_refs[target].replace('\'', "''").to_lowercase(),
+        mention: folded_name(&sheet_refs[target].replace('\'', "''")),
     };
     let mut collected = Collected {
         rewrites: Vec::new(),
@@ -262,10 +263,10 @@ fn scan_part(
         };
         // A range of sheets may take in the target without naming it, so any range is read
         // for an insertion.
-        let lowered = Lowered::new(&text);
-        let names_target = lowered.contains(&scope.mention);
+        let folded = Folded::new(&text);
+        let names_target = folded.contains(&scope.mention);
         // A name that stands for other cells gives another result to the formulas that use it.
-        let uses_moved_name = scope.moved_names.iter().any(|name| lowered.contains(name));
+        let uses_moved_name = scope.moved_names.iter().any(|name| folded.contains(name));
         let mentions = index == scope.target
             || names_target
             || uses_moved_name
@@ -369,8 +370,7 @@ pub(crate) fn delete_runs(
     runs: &[(u32, u32)],
 ) -> Result<Vec<(u32, u32)>, Error> {
     let target = workbook
-        .sheets()
-        .position(|view| view.name() == sheet)
+        .sheet_position(sheet)
         .ok_or_else(|| Error::NoSuchSheet(sheet.to_owned()))?;
     let runs = normalized(runs)?;
     for (first, count) in &runs {
@@ -402,8 +402,7 @@ pub(crate) fn insert_lines(
     count: u32,
 ) -> Result<(), Error> {
     let target = workbook
-        .sheets()
-        .position(|view| view.name() == sheet)
+        .sheet_position(sheet)
         .ok_or_else(|| Error::NoSuchSheet(sheet.to_owned()))?;
     if count == 0 {
         return Err(Error::EmptyInsertion);
@@ -456,21 +455,21 @@ fn names_after(
                 let after = edits.iter().fold(expression.clone(), |current, edit| {
                     adjust_span(&current, sheet_refs, scope, *edit)
                 });
-                let lowered = name.name.to_lowercase();
+                let folded = folded_name(&name.name);
                 if after != *expression {
-                    moved_names.push(lowered.clone());
+                    moved_names.push(folded.clone());
                 }
                 let mut here = expression.clone();
                 for edit in edits {
                     if reads_changed_cells(&here, sheet_refs, scope, *edit) {
-                        reading.push(lowered.clone());
+                        reading.push(folded.clone());
                         break;
                     }
                     here = adjust_span(&here, sheet_refs, scope, *edit);
                 }
                 print(&after, dialect)
             });
-            parsed_names.push((name.name.to_lowercase(), expression));
+            parsed_names.push((folded_name(&name.name), expression));
             NamedExpression {
                 expression: rewritten.unwrap_or_else(|| name.expression.clone()),
                 ..name.clone()
