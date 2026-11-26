@@ -25,7 +25,7 @@ use sheetrs_formula::{
 use crate::areas::{Layout, Rectangle, layout};
 use crate::line_sizes::{self, Sizes};
 use crate::reference::located;
-use crate::sheets::{after_deletion, sheet_after_rename};
+use crate::sheets::{after_deletion_by_position, sheet_after_rename};
 use crate::texts::{Reader, body, dialect, text_of, unshare};
 use crate::{AreasFault, CellsRef, Error, Reference, arrays};
 
@@ -536,7 +536,10 @@ pub(crate) fn after_sheet_deletion(
         if let Some(expression) = body(origin.dialect, text)
             .and_then(|source| parse(source, origin.dialect, Context { names: &names }).ok())
         {
-            *text = text_of(origin.dialect, &after_deletion(&expression, order, deleted));
+            *text = text_of(
+                origin.dialect,
+                &after_deletion_by_position(&expression, order, deleted),
+            );
         }
     }
     let fingerprint = if intact {

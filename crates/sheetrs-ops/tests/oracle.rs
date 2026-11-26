@@ -4505,6 +4505,74 @@ fn a_name_deleted_between_a_cut_and_its_paste() -> TestResult {
     Ok(())
 }
 
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_sheet_deleted_between_a_clip_and_its_paste() -> TestResult {
+    let sheets = || {
+        vec![
+            sheet(
+                "S1",
+                &[
+                    ("A1", CellInput::Number(1.0)),
+                    ("B1", formula("=A1+$S2.A1")),
+                    ("D1", formula("=$S3.A1*2")),
+                ],
+            ),
+            sheet("S2", &[("A1", CellInput::Number(5.0))]),
+            sheet("S3", &[("A1", CellInput::Number(7.0))]),
+            sheet("S4", &[("A1", CellInput::Number(11.0))]),
+        ]
+    };
+    let mut all = Vec::new();
+    for (label, cutting, deleted, to) in [
+        ("copy_delete_the_read_sheet", false, "S2", ("S1", "A10")),
+        ("cut_delete_the_read_sheet", true, "S2", ("S1", "A10")),
+        ("copy_delete_the_last_sheet", false, "S4", ("S1", "A10")),
+        ("copy_delete_the_target_sheet", false, "S4", ("S2", "A10")),
+        ("cut_delete_the_last_sheet", true, "S4", ("S2", "A10")),
+        (
+            "copy_delete_the_sheet_read_by_a_part",
+            false,
+            "S3",
+            ("S1", "A10"),
+        ),
+    ] {
+        let step = if cutting {
+            cut_step("S1", "A1:D1")?
+        } else {
+            copy_step("S1", "A1:D1")?
+        };
+        let paste = paste_step(to.0, to.1)?;
+        let case = Case {
+            name: format!("sheet_between_{label}"),
+            sheets: sheets(),
+            ops: vec![
+                step.oracle,
+                Op::DeleteSheet {
+                    sheet: deleted.to_owned(),
+                },
+                paste.oracle,
+            ],
+            reads: std::iter::once("S1")
+                .chain(
+                    ["S2", "S3", "S4"]
+                        .into_iter()
+                        .filter(|name| *name != deleted),
+                )
+                .map(|name| read(name, "A1:H12"))
+                .collect(),
+        };
+        let found = differences(
+            case,
+            &[step.model, Operation::delete_sheet(deleted), paste.model],
+            &[],
+        )?;
+        all.extend(found.iter().map(|line| format!("{label}: {line}")));
+    }
+    assert!(all.is_empty(), "\n{}", all.join("\n"));
+    Ok(())
+}
+
 /// The sheets `S1` and `S2` with a text in each cell of `A1:C3`.
 fn lettered_sheets() -> Vec<SheetSpec> {
     ["S1", "S2"]

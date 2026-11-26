@@ -419,6 +419,57 @@ pub(crate) fn after_deletion(expression: &Expr, order: &[String], deleted: usize
     }
 }
 
+/// What a reference to sheets reads once the sheet at `deleted` of `order` is gone, as a formula
+/// of the clipboard reads it: the clipboard keeps the position of each sheet, so a reference reads
+/// whatever sheet now has the position, and the error of a reference that is not there when no
+/// sheet does.
+fn reading_by_position(leaf: &Kind, order: &[String], deleted: usize) -> Option<Kind> {
+    let Kind::Reference(reference) = leaf else {
+        return None;
+    };
+    let sheets = reference.sheets.as_ref()?;
+    let index_of = |name: &str| order.iter().position(|sheet| is_same_name(sheet, name));
+    let now = |position: usize| {
+        let shifted = if position < deleted {
+            position
+        } else {
+            position + 1
+        };
+        order.get(shifted).cloned()
+    };
+    let first = index_of(&sheets.first)?;
+    let last = match &sheets.last {
+        Some(last) => index_of(last)?,
+        None => first,
+    };
+    let (Some(first_name), Some(last_name)) = (now(first), now(last)) else {
+        return Some(Kind::ReferenceError(None));
+    };
+    let one = is_same_name(&first_name, &last_name);
+    Some(Kind::Reference(sheetrs_formula::ast::Reference {
+        sheets: Some(Sheets {
+            first: first_name,
+            last: (!one).then_some(last_name),
+        }),
+        area: reference.area,
+    }))
+}
+
+/// The expression of a formula of the clipboard with what each reference to sheets reads after the
+/// sheet at `deleted` is gone, as [`reading_by_position`] says.
+pub(crate) fn after_deletion_by_position(
+    expression: &Expr,
+    order: &[String],
+    deleted: usize,
+) -> Expr {
+    match map_leaves(expression, &mut |leaf| {
+        Ok::<_, Infallible>(reading_by_position(leaf, order, deleted))
+    }) {
+        Ok(changed) => changed,
+        Err(never) => match never {},
+    }
+}
+
 /// Deletes the sheet called `sheet`, found without regard to case, with the names scoped to it.
 /// What the formulas, the names and the XML around the cells read of it is the error of a
 /// reference that is not there, and a run of sheets that has it at one end loses it. Every formula

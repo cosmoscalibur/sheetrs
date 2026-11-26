@@ -5719,7 +5719,7 @@ fn plan_calculates_before_values_after_hiding() -> TestResult {
 }
 
 #[test]
-fn pasting_deleted_sheet_reads_ref() -> TestResult {
+fn pasting_a_deleted_sheet_reads_the_sheet_that_has_its_position() -> TestResult {
     let mut workbook = book(&[
         ("S1", &[(0, 0, Value::Number(1.0), None, false)]),
         ("S2", &[(0, 0, Value::Number(2.0), Some("S1!A1"), false)]),
@@ -5741,7 +5741,7 @@ fn pasting_deleted_sheet_reads_ref() -> TestResult {
         formula_text(&workbook, "S3", 0, 0)
             .map(|text| text.to_uppercase())
             .as_deref(),
-        Some("#REF!")
+        Some("'S2'!A1")
     );
     Ok(())
 }
