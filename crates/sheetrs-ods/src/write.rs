@@ -268,7 +268,9 @@ impl Translator {
 /// Writes `workbook` to `destination` as an ODS package.
 ///
 /// A workbook read from an ODS package is written back into it: the entries other than
-/// `content.xml` are copied as they were read, and `content.xml` is copied as it was read while
+/// `content.xml` are copied as they were read, except `styles.xml` (and the manifest, when it has to
+/// list a `styles.xml` that the package lacked), which hold the locale of the workbook when it is not
+/// the one they had, and `content.xml` is copied as it was read while
 /// the workbook is as it was read (see [`sheetrs_core::Workbook::fingerprint`]), and is written
 /// from the model otherwise.
 ///
@@ -357,7 +359,9 @@ fn package_styles(
     let Some(existing) = package.parts.iter().find(|part| part.name == "styles.xml") else {
         return Ok(Some(crate::styles::part(locale, version).into_bytes()));
     };
-    if crate::styles::document_locale(existing.bytes.as_slice()).as_ref() == Some(locale) {
+    if crate::styles::document_locale(existing.bytes.as_slice()).map(|read| read.tag())
+        == Some(locale.tag())
+    {
         return Ok(None);
     }
     crate::styles::with_locale(&existing.bytes, locale)
@@ -365,18 +369,83 @@ fn package_styles(
         .map_err(|message| Error::Unsupported(format!("the locale cannot be written: {message}")))
 }
 
-/// The manifest of a package with the entry of `styles.xml` added before the end of the manifest.
+/// The manifest of a package with the entry of `styles.xml` added before the end of its root
+/// element, with the prefix that the root has; the manifest as it was when it lists that part
+/// already.
 fn manifest_with_styles(manifest: &[u8]) -> Result<Vec<u8>, Error> {
-    let text = String::from_utf8_lossy(manifest);
-    let entry =
-        r#"<manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/>"#;
-    let end = "</manifest:manifest>";
-    let Some(at) = text.rfind(end) else {
-        return Err(Error::Unsupported(
-            "the locale cannot be written: the manifest does not end as expected".to_owned(),
-        ));
+    let fail =
+        |message: String| Error::Unsupported(format!("the locale cannot be written: {message}"));
+    let mut reader = Reader::from_reader(manifest);
+    let mut events = Vec::new();
+    let mut buffer = Vec::new();
+    loop {
+        buffer.clear();
+        match reader
+            .read_event_into(&mut buffer)
+            .map_err(|error| fail(error.to_string()))?
+        {
+            Event::Eof => break,
+            event => events.push(event.into_owned()),
+        }
+    }
+    let lists_styles = events.iter().any(|event| match event {
+        Event::Start(tag) | Event::Empty(tag) => {
+            tag.local_name().as_ref() == "file-entry"
+                && tag
+                    .attributes()
+                    .flatten()
+                    .any(|attribute| attribute.value.as_ref() == "styles.xml")
+        }
+        _ => false,
+    });
+    if lists_styles {
+        return Ok(manifest.to_vec());
+    }
+    let entry = |root: &str| {
+        let prefix = root
+            .split_once(':')
+            .map_or(String::new(), |(prefix, _)| format!("{prefix}:"));
+        format!(
+            r#"<{prefix}file-entry {prefix}full-path="styles.xml" {prefix}media-type="text/xml"/>"#
+        )
     };
-    Ok(format!("{}{entry}{}", &text[..at], &text[at..]).into_bytes())
+    let mut writer = quick_xml::Writer::new(Vec::new());
+    let mut depth = 0_usize;
+    for event in events {
+        let write = |writer: &mut quick_xml::Writer<Vec<u8>>, event: Event<'_>| {
+            writer
+                .write_event(event)
+                .map_err(|error| fail(error.to_string()))
+        };
+        let raw = |writer: &mut quick_xml::Writer<Vec<u8>>, text: &str| {
+            std::io::Write::write_all(writer.get_mut(), text.as_bytes())
+                .map_err(|error| fail(error.to_string()))
+        };
+        match &event {
+            Event::Start(_) => depth += 1,
+            Event::End(end) => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    raw(&mut writer, &entry(end.name().as_ref()))?;
+                }
+            }
+            Event::Empty(tag) if depth == 0 => {
+                // An empty root is opened to hold the entry.
+                write(&mut writer, Event::Start(tag.borrow()))?;
+                raw(&mut writer, &entry(tag.name().as_ref()))?;
+                write(
+                    &mut writer,
+                    Event::End(quick_xml::events::BytesEnd::new(
+                        tag.name().as_ref().to_owned(),
+                    )),
+                )?;
+                continue;
+            }
+            _ => {}
+        }
+        write(&mut writer, event)?;
+    }
+    Ok(writer.into_inner())
 }
 
 fn manifest(styles: bool) -> String {

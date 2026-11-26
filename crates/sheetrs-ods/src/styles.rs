@@ -248,8 +248,8 @@ fn has_default_style(source: &[u8]) -> bool {
     }
 }
 
-/// `tag` with the values of its `language` and `country` attributes replaced, and the attributes
-/// added when it has none.
+/// `tag` with the values of its `fo:language` and `fo:country` attributes replaced, and the
+/// attributes added when it has none. The other attributes are copied as they are.
 fn replace_language(
     tag: &BytesStart<'_>,
     language: &str,
@@ -260,21 +260,20 @@ fn replace_language(
     for found in tag.attributes() {
         let found = found.map_err(|error| error.to_string())?;
         let key = found.key.as_ref().to_owned();
-        let value = match found.key.local_name().as_ref() {
-            "language" => {
+        match found.key.as_ref() {
+            "fo:language" => {
                 has_language = true;
-                language.to_owned()
+                rewritten.push_attribute((key.as_str(), language));
             }
-            "country" => {
+            "fo:country" => {
                 has_country = true;
-                country.to_owned()
+                rewritten.push_attribute((key.as_str(), country));
             }
-            _ => found
-                .normalized_value(XmlVersion::Implicit1_0)
-                .map_err(|error| error.to_string())?
-                .into_owned(),
-        };
-        rewritten.push_attribute((key.as_str(), value.as_str()));
+            _ => rewritten.push_attribute(quick_xml::events::attributes::Attribute {
+                key: found.key,
+                value: std::borrow::Cow::Owned(found.value.into_owned()),
+            }),
+        }
     }
     if !has_language {
         rewritten.push_attribute(("fo:language", language));

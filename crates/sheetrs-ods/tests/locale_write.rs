@@ -11,13 +11,21 @@ type TestResult = Result<(), Box<dyn StdError>>;
 
 /// A package of one empty sheet, with the manifest, and `styles.xml` when `styles` is given.
 fn package(styles: Option<&str>) -> Result<Cursor<Vec<u8>>, Box<dyn StdError>> {
+    package_with_manifest(styles, None)
+}
+
+/// As `package`, with the text of the manifest given instead of the usual one.
+fn package_with_manifest(
+    styles: Option<&str>,
+    manifest: Option<&str>,
+) -> Result<Cursor<Vec<u8>>, Box<dyn StdError>> {
     let content = r#"<?xml version="1.0" encoding="UTF-8"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" office:version="1.3"><office:body><office:spreadsheet><table:table table:name="S1"/></office:spreadsheet></office:body></office:document-content>"#;
     let entry = if styles.is_some() {
         r#"<manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/>"#
     } else {
         ""
     };
-    let manifest = format!(
+    let usual = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"><manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.spreadsheet"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>{entry}</manifest:manifest>"#
     );
     let mut writer = zip::write::ZipWriter::new(Cursor::new(Vec::new()));
@@ -32,7 +40,7 @@ fn package(styles: Option<&str>) -> Result<Cursor<Vec<u8>>, Box<dyn StdError>> {
         writer.write_all(styles.as_bytes())?;
     }
     writer.start_file("META-INF/manifest.xml", options)?;
-    writer.write_all(manifest.as_bytes())?;
+    writer.write_all(manifest.unwrap_or(&usual).as_bytes())?;
     Ok(writer.finish()?)
 }
 
@@ -50,7 +58,14 @@ fn rewritten(
     styles: Option<&str>,
     locale: &str,
 ) -> Result<(Option<String>, sheetrs_core::Workbook), Box<dyn StdError>> {
-    let mut workbook = read(package(styles)?)?;
+    rewritten_in(package(styles)?, locale)
+}
+
+fn rewritten_in(
+    package: Cursor<Vec<u8>>,
+    locale: &str,
+) -> Result<(Option<String>, sheetrs_core::Workbook), Box<dyn StdError>> {
+    let mut workbook = read(package)?;
     let mut settings = workbook.settings().clone();
     settings.locale = Some(Locale::from_tag(locale)?);
     workbook.set_settings(settings);
@@ -123,5 +138,49 @@ fn a_package_without_styles_gets_the_part_and_its_manifest_entry() -> TestResult
     let (part, again) = rewritten(None, "es-CO")?;
     assert!(part.is_some_and(|text| text.contains(r#"fo:country="CO""#)));
     assert_eq!(again.locale().tag(), "es-CO");
+    Ok(())
+}
+
+#[test]
+fn an_empty_element_of_styles_gets_the_default_style() -> TestResult {
+    let document = r#"<?xml version="1.0" encoding="UTF-8"?><office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" office:version="1.3"><office:styles/></office:document-styles>"#;
+    let (part, again) = rewritten(Some(document), "de-DE")?;
+    assert!(part.is_some_and(|text| text.contains(r#"fo:language="de""#)));
+    assert_eq!(again.locale().tag(), "de-DE");
+    Ok(())
+}
+
+#[test]
+fn a_part_without_styles_cannot_hold_a_locale() -> TestResult {
+    let document = r#"<?xml version="1.0" encoding="UTF-8"?><office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" office:version="1.3"/>"#;
+    let mut workbook = read(package(Some(document))?)?;
+    let mut settings = workbook.settings().clone();
+    settings.locale = Some(Locale::from_tag("de-DE")?);
+    workbook.set_settings(settings);
+    let error = write(&workbook, Cursor::new(Vec::new()));
+    assert!(matches!(error, Err(sheetrs_ods::Error::Unsupported(_))));
+    Ok(())
+}
+
+#[test]
+fn the_attributes_of_the_text_properties_are_copied_as_they_are() -> TestResult {
+    let default_style = r#"<style:default-style style:family="table-cell"><style:text-properties style:font-name="A &amp; B" style:note="line&#10;two" fo:language="es" fo:country="CO"/></style:default-style>"#;
+    let (part, _) = rewritten(Some(&styles(default_style)), "en-US")?;
+    let part = part.ok_or("the package lost its styles.xml")?;
+    assert!(part.contains(r#"style:font-name="A &amp; B""#), "{part}");
+    assert!(part.contains("style:note=\"line&#10;two\""), "{part}");
+    Ok(())
+}
+
+#[test]
+fn the_manifest_is_extended_with_its_own_prefix() -> TestResult {
+    for manifest in [
+        r#"<?xml version="1.0" encoding="UTF-8"?><m:manifest xmlns:m="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" m:version="1.3"><m:file-entry m:full-path="/" m:media-type="application/vnd.oasis.opendocument.spreadsheet"/><m:file-entry m:full-path="content.xml" m:media-type="text/xml"/></m:manifest>"#,
+        r#"<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"/>"#,
+    ] {
+        let (part, again) = rewritten_in(package_with_manifest(None, Some(manifest))?, "es-CO")?;
+        assert!(part.is_some());
+        assert_eq!(again.locale().tag(), "es-CO", "{manifest}");
+    }
     Ok(())
 }
