@@ -1155,6 +1155,41 @@ fn macro_warning_follows_the_formulas_that_stay() -> TestResult {
     Ok(())
 }
 
+/// The data validations of the book reach the written book through the embedded template.
+#[test]
+fn embedded_book_keeps_data_validations() -> TestResult {
+    use sheetrs_compile::{Book, BookFormat, read_book};
+    use sheetrs_core::{Validation, ValidationKind};
+    let mut original = Workbook::new();
+    let mut builder = original.sheet_builder("S");
+    builder.set(at("A1")?, &num(1.0))?;
+    builder.set(at("B1")?, &formula("A1*2"))?;
+    let mut list = Validation::new(vec![(at("C1")?, at("C3")?)], ValidationKind::List);
+    list.items = vec!["yes".to_owned(), "no".to_owned()];
+    list.allow_blank = true;
+    builder.add_validation(list.clone());
+    builder.finish();
+    recalculate(
+        &mut original,
+        Options {
+            now: Clock::Fixed(45_000.5),
+            all: true,
+        },
+    )?;
+    let book = Book {
+        format: BookFormat::Xlsx,
+        sheet: String::new(),
+        bytes: xlsx_of(&original)?,
+    };
+    let compiled = compile(&mut read_book(&book)?, None, Some(book))?;
+    let program = Program::load(&compiled.payload)?;
+    let inputs = Values::from_json(br#"{"S!A1": 4}"#)?;
+    let whole = program.run_book(&inputs, &clock())?;
+    let view = whole.sheet("S").expect("sheet");
+    assert_eq!(view.validations(), [list]);
+    Ok(())
+}
+
 /// The number formats of the workbook that a compiled workbook carries come out of the embedded
 /// file, with the values of the inputs put in, while the compiled form holds values only.
 #[test]

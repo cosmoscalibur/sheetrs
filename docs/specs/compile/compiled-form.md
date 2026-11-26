@@ -68,6 +68,7 @@ section named `sheetrs.payload` appended to the module, so that the artifact is 
 | A program loaded from the payload of an artifact gives the outputs of the workbook it was compiled from. | `payload_artifact_roundtrip` in `sheetrs-compile` |
 | The macro modules of the workbook travel with the compiled form, and the macro warning (`Compiled.report.security_warning` when compiling, `Program::security_warning` when loading) is given only when a formula that survived the pruning, or a defined name, calls a function that LibreOffice does not have, in a workbook that holds macro code. | `macro_warning_follows_the_formulas_that_stay` in `sheetrs-compile` |
 | The workbook that the artifact writes out of the embedded file keeps the number format of a cell. | `embedded_book_keeps_number_formats` in `sheetrs-compile` |
+| The workbook that the artifact writes out of the embedded file keeps the data validations of its sheets. | `embedded_book_keeps_data_validations` in `sheetrs-compile` |
 | The values of the cells of an array formula come back with it, and the cells are not waiting to be calculated. | `model_roundtrip` and `only_dependents_of_changed_inputs_calculated` in `sheetrs-compile` |
 | The dependencies read back as the bytes they were written as; cut ones, ones that name more sheets than the workbook has and ones with bytes after the end are refused. | `changed_inputs_calculate_their_dependents` and `cut_dependencies_are_refused` in `sheetrs-calc` |
 
