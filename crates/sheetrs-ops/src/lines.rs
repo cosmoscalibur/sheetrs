@@ -158,7 +158,7 @@ fn collect(
         unshared: Vec::new(),
     };
     for (index, view) in workbook.sheets().enumerate() {
-        let scanned = scan_sheet(&scope, &view, index);
+        let scanned = scan_sheet(&scope, &view, index, sheetrs_core::threads_for(view.len()));
         if index == scope.target || !scanned.changes.is_empty() {
             if scanned.unreadable {
                 return Err(Error::SharedFormula);
@@ -191,45 +191,27 @@ struct Scanned {
     unreadable: bool,
 }
 
-/// A sheet with this many cells is read by two threads, each taking the formulas of one parity.
-const PARALLEL_CELLS: usize = 20_000;
-
-/// The formulas of the sheet at `index` that have to be given their text again. A sheet with many
-/// cells is read by two threads, which find the same formulas that one thread would, in the same
-/// order.
-fn scan_sheet(scope: &Scope<'_>, view: &SheetView<'_>, index: usize) -> Scanned {
-    let threads = if cfg!(target_family = "wasm") || view.len() < PARALLEL_CELLS {
-        1
+/// The formulas of the sheet at `index` that have to be given their text again, read by `threads`
+/// threads that find the same formulas, in the same order, that one thread would.
+fn scan_sheet(scope: &Scope<'_>, view: &SheetView<'_>, index: usize, threads: usize) -> Scanned {
+    let parts: Vec<Part> = if threads == 1 {
+        vec![scan_part(scope, view, index, (0, 1))]
     } else {
-        std::thread::available_parallelism()
-            .map_or(1, usize::from)
-            .min(2)
+        std::thread::scope(|threads_scope| {
+            let handles: Vec<_> = (0..threads)
+                .map(|turn| {
+                    threads_scope.spawn(move || scan_part(scope, view, index, (turn, threads)))
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| match handle.join() {
+                    Ok(part) => part,
+                    Err(panic) => std::panic::resume_unwind(panic),
+                })
+                .collect()
+        })
     };
-    if threads == 1 {
-        let parts = scan_part(scope, view, index, (0, 1));
-        return Scanned {
-            changes: parts
-                .changes
-                .into_iter()
-                .map(|(_, change)| change)
-                .collect(),
-            members: parts
-                .members
-                .into_iter()
-                .map(|(_, change)| change)
-                .collect(),
-            unreadable: parts.unreadable,
-        };
-    }
-    let parts: Vec<Part> = std::thread::scope(|threads_scope| {
-        let handles: Vec<_> = (0..threads)
-            .map(|turn| threads_scope.spawn(move || scan_part(scope, view, index, (turn, threads))))
-            .collect();
-        handles
-            .into_iter()
-            .filter_map(|handle| handle.join().ok())
-            .collect()
-    });
     let mut changes: Vec<(usize, Rewrite)> = Vec::new();
     let mut members: Vec<(usize, Rewrite)> = Vec::new();
     let mut unreadable = false;
@@ -592,4 +574,101 @@ fn change_span(workbook: &mut Workbook, target: usize, edits: &[Edit]) -> Result
         workbook.define_name_replacing(name);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use sheetrs_core::{Cell, Formula, Value};
+
+    use super::*;
+
+    /// A sheet whose formulas read the columns that are deleted and the ones that are not, with a
+    /// shared group, and a second sheet that reads the first.
+    fn crowded() -> Workbook {
+        let mut workbook = Workbook::new();
+        let cell = |formula: String| Cell {
+            value: Value::Number(0.0),
+            formula: Some(Formula::Text(formula)),
+            stale: false,
+        };
+        let mut first = workbook.sheet_builder("S1");
+        for row in 0..400_u32 {
+            let rows = row + 1;
+            for (col, text) in [
+                (0, format!("D{rows}+1")),
+                (1, format!("SUM(C{rows}:F{rows})")),
+                (2, format!("A{rows}*2")),
+                (5, format!("$B$1+G{rows}")),
+                (6, format!("COLUMN()+A{rows}")),
+            ] {
+                first
+                    .set(CellPos { row, col }, &cell(text))
+                    .expect("a formula");
+            }
+        }
+        first.finish();
+        let mut second = workbook.sheet_builder("S2");
+        for row in 0..100_u32 {
+            second
+                .set(
+                    CellPos { row, col: 0 },
+                    &cell(format!("S1!D{}+S1!B{}", row + 1, row + 1)),
+                )
+                .expect("a formula");
+        }
+        second.finish();
+        workbook
+    }
+
+    #[test]
+    fn the_threads_that_read_the_formulas_find_what_one_thread_finds() {
+        let workbook = crowded();
+        let sheet_names: Vec<String> = workbook
+            .sheets()
+            .map(|view| view.name().to_owned())
+            .collect();
+        let sheet_refs: Vec<&str> = sheet_names.iter().map(String::as_str).collect();
+        let edits = [Edit::delete(0, FormulaAxis::Columns, 3, 2)];
+        let scope = Scope {
+            target: 0,
+            edits: &edits,
+            dialect: Dialect::Ooxml,
+            sheet_refs: &sheet_refs,
+            name_refs: &[],
+            moved_names: &[],
+            insertion: false,
+            mention: "s1".to_owned(),
+        };
+        let found = |threads: usize| {
+            workbook
+                .sheets()
+                .enumerate()
+                .map(|(index, view)| {
+                    let scanned = scan_sheet(&scope, &view, index, threads);
+                    let keep = |rewrites: Vec<Rewrite>| {
+                        rewrites
+                            .into_iter()
+                            .map(|change| {
+                                (
+                                    change.sheet,
+                                    change.pos,
+                                    change.text,
+                                    change.stale,
+                                    change.dirty,
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                    };
+                    (
+                        keep(scanned.changes),
+                        keep(scanned.members),
+                        scanned.unreadable,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let one = found(1);
+        assert!(one.iter().any(|(changes, _, _)| changes.len() > 100));
+        assert_eq!(one, found(2));
+    }
 }

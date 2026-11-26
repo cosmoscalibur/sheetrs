@@ -14,6 +14,22 @@ mod store;
 mod validation;
 mod workbook;
 
+/// How many threads read a sheet of `cells` cells in the steps that split their work by formula: one
+/// for a small sheet and for a target without threads, and two, the most that the project uses, for a
+/// sheet with so many cells that the second thread pays for itself.
+#[must_use]
+pub fn threads_for(cells: usize) -> usize {
+    /// The cells of a sheet from which a second thread is worth starting.
+    const PARALLEL_CELLS: usize = 20_000;
+    if cfg!(target_family = "wasm") || cells < PARALLEL_CELLS {
+        1
+    } else {
+        std::thread::available_parallelism()
+            .map_or(1, usize::from)
+            .min(2)
+    }
+}
+
 pub use coord::{AxisRef, CellPos, CellRef, MAX_COLS, MAX_ROWS, RefError};
 pub use digit::digit_twips;
 pub use filter::{AutoFilter, FilterCondition, FilterOperator};

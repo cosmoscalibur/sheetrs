@@ -414,9 +414,6 @@ struct Cursor {
     pool: Option<usize>,
 }
 
-/// A sheet with this many cells has what its formulas read found by two threads.
-const PARALLEL_CELLS: usize = 20_000;
-
 /// How many formulas are read at a time, so that what two threads found waits in memory only for
 /// this many.
 const CHUNK_FORMULAS: usize = 20_000;
@@ -524,6 +521,12 @@ impl<'a> Reader<'a> {
 
 impl Graph {
     pub(crate) fn of(workbook: &Workbook) -> Self {
+        Self::build(workbook, None)
+    }
+
+    /// The graph of `workbook`, whose formulas are read by `threads` threads, or by as many as each sheet
+    /// calls for when that is `None`.
+    fn build(workbook: &Workbook, threads: Option<usize>) -> Self {
         let sheets: Vec<&str> = workbook.sheets().map(|view| view.name()).collect();
         let owned: Vec<&str> = workbook
             .names()
@@ -569,6 +572,7 @@ impl Graph {
                 sheet,
                 (&sheets, &defined),
                 (&mut reader, &mut interner),
+                threads,
             );
         }
         graph.index.sort_unstable();
@@ -588,17 +592,12 @@ impl Graph {
         sheet: usize,
         (sheets, defined): (&[&str], &[Defined]),
         (reader, interner): (&mut Reader<'_>, &mut Interner),
+        threads: Option<usize>,
     ) {
         let members = view.array_members();
         let mut anchors: HashMap<CellPos, usize> = HashMap::new();
         let areas = view.array_areas();
-        let threads = if cfg!(target_family = "wasm") || view.len() < PARALLEL_CELLS {
-            1
-        } else {
-            std::thread::available_parallelism()
-                .map_or(1, usize::from)
-                .min(2)
-        };
+        let threads = threads.unwrap_or_else(|| sheetrs_core::threads_for(view.len()));
         let mut helper = (threads > 1).then(|| Reader::new(reader.dialect, reader.names));
         let mut pending = view.cells_by_column().filter_map(|(pos, cell)| {
             let formula = cell.formula?;
@@ -1895,5 +1894,205 @@ mod tests {
             read.sort_unstable();
             assert_eq!(kept, read);
         }
+    }
+
+    impl Graph {
+        /// The formulas that are due, found by walking from each formula to the formulas that it reads, one
+        /// by one: what `due` finds through the rectangles.
+        fn due_by_formulas(&self) -> Vec<bool> {
+            struct Visit {
+                id: usize,
+                cursor: Cursor,
+                low: usize,
+                /// Whether a formula it read, other than itself, is one that reaches its readers, or
+                /// it reads itself.
+                reads_dirty: bool,
+            }
+            let count = self.entries.len();
+            let unvisited = usize::MAX;
+            let mut number = vec![unvisited; count];
+            let mut done = vec![false; count];
+            let mut due = vec![false; count];
+            let mut dirty = vec![false; count];
+            let mut counter = 0;
+            let mut open: Vec<usize> = Vec::new();
+            for start in 0..count {
+                if number[start] != unvisited || !self.entries[start].live() {
+                    continue;
+                }
+                number[start] = counter;
+                counter += 1;
+                open.push(start);
+                let mut stack = vec![Visit {
+                    id: start,
+                    cursor: self.cursor(start),
+                    low: number[start],
+                    reads_dirty: false,
+                }];
+                while let Some(top) = stack.last_mut() {
+                    let read = self.next_read(&mut top.cursor);
+                    if let Some(read) = read {
+                        if read == top.id {
+                            top.reads_dirty = true;
+                        } else if number[read] == unvisited {
+                            number[read] = counter;
+                            counter += 1;
+                            open.push(read);
+                            stack.push(Visit {
+                                id: read,
+                                cursor: self.cursor(read),
+                                low: number[read],
+                                reads_dirty: false,
+                            });
+                        } else if done[read] {
+                            top.reads_dirty |= dirty[read];
+                        } else {
+                            top.low = top.low.min(number[read]);
+                        }
+                        continue;
+                    }
+                    let Some(finished) = stack.pop() else { break };
+                    if let Some(parent) = stack.last_mut() {
+                        parent.low = parent.low.min(finished.low);
+                    }
+                    if finished.low != number[finished.id] {
+                        continue;
+                    }
+                    // `finished` leads a group of formulas that read each other.
+                    let first = open
+                        .iter()
+                        .rposition(|member| *member == finished.id)
+                        .unwrap_or(0);
+                    let group: Vec<usize> = open.split_off(first);
+                    // The formulas that read each other reach their readers like the volatile ones.
+                    let is_dirty = if let [member] = group.as_slice() {
+                        let entry = &self.entries[*member];
+                        entry.flagged || entry.volatile || finished.reads_dirty
+                    } else {
+                        true
+                    };
+                    let is_stale = group.iter().any(|member| self.entries[*member].stale);
+                    let is_due = is_dirty || is_stale;
+                    for member in group {
+                        done[member] = true;
+                        dirty[member] = is_dirty;
+                        due[member] = is_due;
+                    }
+                    // The formula that read this group learns whether it reaches its readers.
+                    if let Some(parent) = stack.last_mut() {
+                        parent.reads_dirty |= is_dirty;
+                    }
+                }
+            }
+            due
+        }
+    }
+
+    /// A workbook of formulas that read each other in the ways the walk has to tell: chains, ranges
+    /// that many formulas read, a formula that reads itself, two that read each other, a volatile one
+    /// and stale cells.
+    fn crowded() -> Workbook {
+        let mut workbook = Workbook::new();
+        let cell = |value, formula: Option<String>, stale| Cell {
+            value,
+            formula: formula.map(Formula::Text),
+            stale,
+        };
+        let mut first = workbook.sheet_builder("S1");
+        for row in 0..300_u32 {
+            let at = |col| CellPos { row, col };
+            first
+                .set(at(0), &cell(Value::Number(f64::from(row)), None, false))
+                .expect("a cell");
+            let rows = row + 1;
+            for (col, text, stale) in [
+                (1, format!("A{rows}*2"), row % 17 == 0),
+                (2, format!("SUM(B1:B{rows})"), false),
+                (3, format!("SUM($B$1:$B$300)+C{rows}"), row % 41 == 0),
+                (4, format!("IF(A{rows}>5,E{},1)", row.max(1)), false),
+            ] {
+                first
+                    .set(at(col), &cell(Value::Number(0.0), Some(text), stale))
+                    .expect("a formula");
+            }
+        }
+        for (col, row, text) in [
+            (6, 0, "H1+1"),
+            (7, 0, "G1"),
+            (8, 0, "NOW()"),
+            (9, 0, "SUM(I1:I2)"),
+        ] {
+            first
+                .set(
+                    CellPos { row, col },
+                    &cell(Value::Number(0.0), Some(text.to_owned()), false),
+                )
+                .expect("a formula");
+        }
+        first.finish();
+        let mut second = workbook.sheet_builder("S2");
+        for row in 0..50_u32 {
+            second
+                .set(
+                    CellPos { row, col: 0 },
+                    &cell(
+                        Value::Number(0.0),
+                        Some(format!("SUM(S1!B1:B{})", row + 1)),
+                        false,
+                    ),
+                )
+                .expect("a formula");
+        }
+        second.finish();
+        workbook
+    }
+
+    #[test]
+    fn the_walk_over_rectangles_finds_what_the_walk_over_formulas_finds() {
+        let mut graph = Graph::of(&crowded());
+        assert_eq!(graph.due(), graph.due_by_formulas());
+        // Flagged formulas, and formulas whose cell no longer holds one, reach their readers or not
+        // as before.
+        for id in (0..graph.entries.len()).step_by(37) {
+            graph.entries[id].flagged = true;
+        }
+        for id in (5..graph.entries.len()).step_by(101) {
+            graph.entries[id].holds = Holds::Value;
+        }
+        assert_eq!(graph.due(), graph.due_by_formulas());
+        assert!(graph.due().iter().any(|due| *due));
+        assert!(graph.due().iter().any(|due| !*due));
+    }
+
+    #[test]
+    fn the_threads_that_read_the_formulas_do_not_change_the_graph() {
+        let workbook = crowded();
+        let (one, two) = (
+            Graph::build(&workbook, Some(1)),
+            Graph::build(&workbook, Some(2)),
+        );
+        let shape = |graph: &Graph| {
+            graph
+                .entries
+                .iter()
+                .map(|entry| {
+                    (
+                        entry.sheet,
+                        entry.pos,
+                        entry.precedents,
+                        entry.stale,
+                        entry.flagged,
+                        entry.volatile,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(shape(&one), shape(&two));
+        assert_eq!(one.areas, two.areas);
+        assert_eq!(one.area_ids, two.area_ids);
+        assert_eq!(one.index, two.index);
+        assert_eq!(one.places, two.places);
+        assert_eq!(one.unreadable, two.unreadable);
+        assert_eq!(one.due(), two.due());
     }
 }
