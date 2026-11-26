@@ -10,7 +10,8 @@ mod table;
 use sheetrs_core::{CellPos, FormulaRef, SheetView, Value, ValueRef, Workbook};
 use sheetrs_formula::ast::Expr;
 use sheetrs_formula::{
-    Context, Defined, Resolved, Resolver, Site, compile, parse, parse_name, print, reads, shift,
+    Context, Defined, Reads, Resolved, Resolver, Site, compile, parse, parse_name, print, reads,
+    shift,
 };
 
 use crate::{Error, Options, circular, dialect};
@@ -413,6 +414,57 @@ struct Cursor {
     pool: Option<usize>,
 }
 
+/// A sheet with this many cells has what its formulas read found by two threads.
+const PARALLEL_CELLS: usize = 20_000;
+
+/// How many formulas are read at a time, so that what two threads found waits in memory only for
+/// this many.
+const CHUNK_FORMULAS: usize = 20_000;
+
+/// What the formulas of `chunk`, each as its cell, its formula and whether it is stale, read, in the
+/// order of the chunk, `None` for one whose text is not read. With a `helper` the formulas of
+/// odd places are read by a second thread.
+fn read_chunk(
+    chunk: &[(CellPos, FormulaRef<'_>, bool, bool)],
+    (view, sheet): (&SheetView<'_>, usize),
+    (sheets, defined): (&[&str], &[Defined]),
+    (main, helper): (&mut Reader<'_>, Option<&mut Reader<'_>>),
+) -> Vec<Option<Reads>> {
+    let read_all = |reader: &mut Reader<'_>, first: usize, step: usize| -> Vec<Option<Reads>> {
+        chunk
+            .iter()
+            .skip(first)
+            .step_by(step)
+            .map(|(pos, formula, _, _)| {
+                let expression = reader.read(view, sheet, *pos, *formula)?;
+                Some(reads(&expression, sheets, sheet, defined))
+            })
+            .collect()
+    };
+    let Some(helper) = helper else {
+        return read_all(main, 0, 1);
+    };
+    let (even, odd) = std::thread::scope(|scope| {
+        let handle = scope.spawn(|| read_all(helper, 1, 2));
+        let even = read_all(main, 0, 2);
+        match handle.join() {
+            Ok(odd) => (even, odd),
+            Err(panic) => std::panic::resume_unwind(panic),
+        }
+    });
+    let (mut even, mut odd) = (even.into_iter(), odd.into_iter());
+    (0..chunk.len())
+        .map(|place| {
+            if place % 2 == 0 {
+                even.next()
+            } else {
+                odd.next()
+            }
+            .flatten()
+        })
+        .collect()
+}
+
 /// Reads the text of the formulas of a workbook.
 struct Reader<'a> {
     dialect: sheetrs_formula::Dialect,
@@ -540,57 +592,74 @@ impl Graph {
         let members = view.array_members();
         let mut anchors: HashMap<CellPos, usize> = HashMap::new();
         let areas = view.array_areas();
-        for (pos, cell) in view.cells_by_column() {
-            let Some(formula) = cell.formula else {
-                continue;
-            };
-            if members.contains(&pos) {
-                continue;
+        let threads = if cfg!(target_family = "wasm") || view.len() < PARALLEL_CELLS {
+            1
+        } else {
+            std::thread::available_parallelism()
+                .map_or(1, usize::from)
+                .min(2)
+        };
+        let mut helper = (threads > 1).then(|| Reader::new(reader.dialect, reader.names));
+        let mut pending = view.cells_by_column().filter_map(|(pos, cell)| {
+            let formula = cell.formula?;
+            (!members.contains(&pos)).then_some((pos, formula, cell.stale, cell.from_load))
+        });
+        loop {
+            let chunk: Vec<_> = pending.by_ref().take(CHUNK_FORMULAS).collect();
+            if chunk.is_empty() {
+                break;
             }
-            let id = self.entries.len();
-            let extent = areas.iter().copied().find(|(first, _)| *first == pos);
-            let start = self.area_ids.len();
-            let mut volatile = false;
-            let mut hidden_rows = false;
-            let mut filtered_rows = false;
-            if let Some(expression) = reader.read(view, sheet, pos, formula) {
-                let found = reads(&expression, sheets, sheet, defined);
-                volatile = found.volatile;
-                hidden_rows = found.hand_hidden;
-                filtered_rows = found.filtered;
-                for area in found.areas {
-                    let place = intern(&mut self.areas, interner, area).unwrap_or(u32::MAX);
-                    self.area_ids.push(place);
+            let found = read_chunk(
+                &chunk,
+                (view, sheet),
+                (sheets, defined),
+                (reader, helper.as_mut()),
+            );
+            for ((pos, _, stale, from_load), found) in chunk.into_iter().zip(found) {
+                let id = self.entries.len();
+                let extent = areas.iter().copied().find(|(first, _)| *first == pos);
+                let start = self.area_ids.len();
+                let mut volatile = false;
+                let mut hidden_rows = false;
+                let mut filtered_rows = false;
+                if let Some(found) = found {
+                    volatile = found.volatile;
+                    hidden_rows = found.hand_hidden;
+                    filtered_rows = found.filtered;
+                    for area in found.areas {
+                        let place = intern(&mut self.areas, interner, area).unwrap_or(u32::MAX);
+                        self.area_ids.push(place);
+                    }
+                    self.places
+                        .extend(found.places.into_iter().map(|place| (id, place)));
+                } else {
+                    self.unread += 1;
+                    self.unreadable.push(id);
                 }
-                self.places
-                    .extend(found.places.into_iter().map(|place| (id, place)));
-            } else {
-                self.unread += 1;
-                self.unreadable.push(id);
-            }
-            if hidden_rows {
-                self.hidden_rows.push(id);
-            }
-            if filtered_rows {
-                self.filtered_rows.push(id);
-            }
-            self.entries.push(Entry {
-                sheet: u32::try_from(sheet).unwrap_or(u32::MAX),
-                pos,
-                extent: extent.map(Box::new),
-                precedents: (
-                    u32::try_from(start).unwrap_or(u32::MAX),
-                    u32::try_from(self.area_ids.len()).unwrap_or(u32::MAX),
-                ),
-                stale: cell.stale,
-                flagged: cell.stale && !cell.from_load,
-                volatile,
-                holds: Holds::Formula,
-            });
-            let id32 = u32::try_from(id).unwrap_or(u32::MAX);
-            self.index.push((key(sheet, pos.col, pos.row), id32));
-            if extent.is_some() {
-                anchors.insert(pos, id);
+                if hidden_rows {
+                    self.hidden_rows.push(id);
+                }
+                if filtered_rows {
+                    self.filtered_rows.push(id);
+                }
+                self.entries.push(Entry {
+                    sheet: u32::try_from(sheet).unwrap_or(u32::MAX),
+                    pos,
+                    extent: extent.map(Box::new),
+                    precedents: (
+                        u32::try_from(start).unwrap_or(u32::MAX),
+                        u32::try_from(self.area_ids.len()).unwrap_or(u32::MAX),
+                    ),
+                    stale,
+                    flagged: stale && !from_load,
+                    volatile,
+                    holds: Holds::Formula,
+                });
+                let id32 = u32::try_from(id).unwrap_or(u32::MAX);
+                self.index.push((key(sheet, pos.col, pos.row), id32));
+                if extent.is_some() {
+                    anchors.insert(pos, id);
+                }
             }
         }
         for member in members {
