@@ -14,5 +14,4 @@ Operation observed through `sheetrs-testkit`, applied by `sheetrs-ops`.
 
 ## Open defects
 
-| Defect | Closes in | Why it waits |
-| --- | --- | --- |
+None.
