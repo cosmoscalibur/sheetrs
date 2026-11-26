@@ -26,22 +26,41 @@ changes the flow and not in GitHub CI.
 ## Where the time goes
 
 Sampled with `scripts/profile.sh` (see [CONTRIBUTING.md](../../CONTRIBUTING.md)) on the production
-flow of `TC2025`: shares of the CPU time of all threads, inclusive of what each step calls.
+flow of `TC2025` after the changes of this page: shares of the CPU time of all threads, inclusive of
+what each step calls.
 
 | Step | Share | What it does |
 | --- | --- | --- |
-| Deleting columns (`lines::change_span`, `delete_runs`) | 17.6 % | Reads, rewrites (`adjust`) and prints again the text of every formula that reads the columns |
-| Calculation (`Resolution::calculate`) | 16.6 % | Compiles each formula by reading its text (`parse`), then evaluates |
-| Reading the sheets (`parse_worksheet`) | 12.7 % | Parallel reader; `lexical::compiles` per formula is part of it |
-| Building the graph of reads (`Graph::of`) | 8.7 % | 4.6 % for hiding rows (`formulas_that_read_rows`), 2.6 % for the calculation |
-| Finding the formulas that read a cell (`Graph::next_read`) | 7.7 % | A linear walk over the index of reads, filtered by row, for the rectangles of many columns |
-| Reading the text of formulas (`formula::parse`) | 11.3 % | Called by deleting, by the graph and by the calculation: each of them reads the same text again |
-| Writing | 5.4 % | |
+| Deleting columns (`lines::scan_part`) | 27.3 % | Reads, rewrites (`adjust`) and prints again the text of every formula that reads the columns; two threads |
+| Calculation (`Resolution::calculate`) | 19.9 % | Evaluates each formula that is due |
+| Reading the sheets (`parse_worksheet`) | 15.4 % | Parallel reader |
+| Reading the text of formulas (`formula::parse`) | 14.8 % | Called by the deletion, by the graph and by the calculation |
+| Building the graph of reads (`Graph::of`) | 13.2 % | Mostly `parse` (10.9 %); built twice, before the first calculation and after the deletions |
+| Writing | 5–6 % | In small books the compression (zlib) is 10 % |
+
+## Changes and what they gave
+
+Measured on the same session against the build before each change, with the output of every book
+compared byte by byte:
+
+| Change | Time | Peak memory |
+| --- | --- | --- |
+| The scan that cuts the blocks of a sheet with `memchr` (the regression of the reader since M1) | `TC2025` read −0.5 s | none |
+| Each rectangle that formulas read once in the graph, and the walk over rectangles | `TC2025` −5.6 %, `usuario 5` −7.5 %, `usuario 4` −8 % | −22 % in `TC2025`, −25 % in `usuario 5` |
+| Two threads read the formulas that a deletion rewrites | `TC2025` −18 %, `PT2026` −17 % | +3 % |
+| Two threads read what the formulas read, to build the graph | `TC2025` −22 %, `usuario 5` −13 % | +4 % |
+
+Not done, with the reason: the graph is already built once for hiding rows, the conversions and the
+first calculation, and once after the deletions (a count of the builds, 2); 94 % of the formulas that
+a deletion reads have to be rewritten (849 431 read, 796 894 changed in `TC2025`), so reading only the
+affected ones saves at most 6 % of that step; keeping the parsed formulas for the graph, the
+calculation and the deletion costs about 1.8 KB for each formula (905 MB in `usuario 5`, 1.8 GB in
+`PT2026`), which is five times the memory of the flow, for a share of at most 11 % of the CPU time.
 
 ## Open defects
 
 | Defect | Closes in | Why it waits |
 | --- | --- | --- |
-| The time is 18 % to 35 % of the office and the peak memory 10 % to 20 %: above the goal of 15 %, except the memory of the small books. | M7 | The steps above, in the order of their share. |
-| The text of a formula is read again by each step that needs its structure (the graph, the calculation, the rewrite of a deletion and the print that follows it). | M7 | A reading kept between steps, or references that a deletion does not rewrite. |
-| Hiding rows builds a graph of reads of its own. | M7 | The graph of the calculation is kept between operations; the one of `formulas_that_read_rows` is not that one. |
+| The time of the books of `motor usuario` is 25–26 % of the office, above the goal of 15 %: reading takes 1.0 s, the flow 1.8 s and writing 1.1 s of 3.8 s in `usuario 5`. | M7 | Writing with the fastest compression level takes 0.5 s less and makes the file 55 % larger (11.0 MB to 17.1 MB); that is a decision about the files, and without it the goal is not reachable by calculation alone. |
+| The peak memory of the production books is 16–17 % of the office (`TC2025` 495 MB, `PT2026` 404 MB), above the goal of 15 %. | M7 | What remains is the model (177 MB after the read), the graph (190 MB), the texts of the formulas that a deletion wrote again, which are added to the arena without freeing the earlier ones, and the memory that the second thread of the reads keeps. |
+| The graph of reads is built again after the deletions, and each formula is read again to do it. | M7 | A deletion already reads and adjusts the formulas it changes; giving their reads to the graph is a change of the planner. |
