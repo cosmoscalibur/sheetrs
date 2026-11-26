@@ -1430,6 +1430,87 @@ fn hiding_sheet_keeps_last_shown() -> TestResult {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_very_hidden_sheet_is_shown_and_copied_as_the_office_does() -> TestResult {
+    let mut all = Vec::new();
+    for (label, ops, operations) in [
+        (
+            "show_it",
+            vec![Op::ShowSheet {
+                sheet: "S2".to_owned(),
+            }],
+            vec![Operation::show_sheet("S2")],
+        ),
+        (
+            "hide_a_shown_sheet",
+            vec![Op::HideSheet {
+                sheet: "S1".to_owned(),
+            }],
+            vec![Operation::hide_sheet("S1")],
+        ),
+        (
+            "copy_it",
+            vec![Op::DuplicateSheet {
+                sheet: "S2".to_owned(),
+                name: Some("C".to_owned()),
+                position: 3,
+            }],
+            vec![Operation::DuplicateSheet {
+                sheet: "S2".to_owned(),
+                name: Some("C".to_owned()),
+                position: 3,
+            }],
+        ),
+    ] {
+        let case = Case {
+            name: format!("very_hidden_{label}"),
+            sheets: vec![sheet("S1", &[]), sheet("S2", &[]), sheet("S3", &[])],
+            ops: Vec::new(),
+            reads: Vec::new(),
+        };
+        let mut workbook = workbook_of(&case, &[])?;
+        workbook.set_sheet_visibility(1, sheetrs_core::Visibility::VeryHidden)?;
+        let path = format!("{}/very_hidden_{label}.xlsx", env!("CARGO_TARGET_TMPDIR"));
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        sheetrs_xlsx::write(&workbook, &mut bytes)?;
+        std::fs::write(&path, bytes.get_ref())?;
+        let mut all_ops = vec![Op::Open { path, filter: None }];
+        all_ops.extend(ops);
+        let opened = Case {
+            name: format!("very_hidden_{label}"),
+            sheets: vec![sheet("Dummy", &[])],
+            ops: all_ops,
+            reads: Vec::new(),
+        };
+        let observed = oracle::run(&[opened])?.into_observed()?.remove(0);
+        bytes.set_position(0);
+        let mut model = sheetrs_xlsx::read(bytes)?;
+        for operation in &operations {
+            apply(&mut model, operation)?;
+        }
+        let ours: Vec<(String, bool)> = model
+            .sheets()
+            .map(|view| {
+                (
+                    view.name().to_owned(),
+                    view.visibility() == sheetrs_core::Visibility::Visible,
+                )
+            })
+            .collect();
+        let theirs: Vec<(String, bool)> = observed
+            .sheets
+            .iter()
+            .map(|state| (state.name.clone(), state.visible))
+            .collect();
+        if ours != theirs {
+            all.push(format!("{label}: oracle {theirs:?}, ours {ours:?}"));
+        }
+    }
+    assert!(all.is_empty(), "\n{}", all.join("\n"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
 fn sheets_added_moved_positions() -> TestResult {
     let case = Case {
         name: "sheet_order".to_owned(),
