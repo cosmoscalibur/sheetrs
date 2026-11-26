@@ -31,11 +31,18 @@ Operations observed through `sheetrs-testkit`, applied by `sheetrs-ops` (`Operat
 | A plan calculates again before it replaces by values what a rename of a name made stale. | `plan_recalculates_after_name_rename` in `sheetrs-ops` |
 | `frame::rewrite_formulas` and `frame::rewrite_element_text` write again the formulas of the elements of a part and nothing else. | `element_formulas_rewritten` in `sheetrs-ops` |
 
+## Deliberate differences
+
+The maintainer decided on 2026-11-26 to keep these differences from the oracle: what the oracle does leads to an invalid workbook or to a change that nobody asked for.
+
+| Difference | Why |
+| --- | --- |
+| A rename to a sheet name that is not valid or that another sheet has, and a rename of a defined name to a name that is not valid or that the scope has, are refused with `Error::InvalidSheetName`, `Error::SheetExists`, `Error::InvalidName` and `Error::NameExists`, and change nothing. The oracle ignores the sheet name without an error, and for a defined name accepts the invalid name and replaces the taken one. | An invalid request is an error, and a name that no formula can write, or a name that replaces another without being asked, makes the workbook invalid. |
+
 ## Open defects
 
 | Defect | Closes in | Why it waits |
 | --- | --- | --- |
-| The oracle ignores, through `XNamed.setName`, a sheet name that is not valid or that another sheet has, and accepts, through `XNamedRange.setName`, names that are not valid and names that are taken (it replaces the name that was there). The model refuses all of them with an error and changes nothing. | Not closed | The model is atomic by design: a refused operation changes nothing, and the interface of the oracle refuses them with a message. |
 | A formula that names a sheet that is not there (the oracle shows `#NAME?` with the text in lower case) is not read again when a sheet takes that name: the oracle keeps it unresolved, and the model resolves the text by name when it calculates. | M3 | The model keeps a formula as text, with no mark for a reference that was unresolved when it was written. |
 | The parts of an XLSX package that the writer copies as bytes (charts, pivot caches, drawings) and the formulas of the `extLst` of a sheet name the old sheet after a rename; the oracle was not measured on them. | M3 | The model reads none of those parts, so the references in them cannot be found. |
 | The XLSX that the model writes after a rename is not compared with the one that the oracle saves, and the oracle's handling of the XML around the cells (rewritten formulas, hyperlink location left as text) was read by hand only. | M3 | The bench has no reader of the parts of a saved XLSX that compares formulas in both. |

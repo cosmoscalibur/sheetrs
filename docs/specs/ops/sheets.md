@@ -34,6 +34,15 @@
 | A deletion that fails once the sheet is gone (a shared formula that cannot be read) leaves the workbook as it was. | `failed_deletion_after_sheet_gone_intact` in `sheetrs-ops` |
 | What the clipboard holds of the workbook reads, after a deletion, as the formulas do: a block copied with a formula that reads the deleted sheet pastes it as `#REF!`. | `pasting_deleted_sheet_reads_ref` in `sheetrs-ops` |
 
+## Deliberate differences
+
+The maintainer decided on 2026-11-26 to keep these differences from the oracle: what the oracle does leads to an invalid workbook or to a change that nobody asked for.
+
+| Difference | Why |
+| --- | --- |
+| A copy of a sheet to a name that a sheet has or that is not valid is refused with `Error::SheetExists` or `Error::InvalidSheetName` and nothing changes. The oracle raises an error as well but leaves a copy under the name it gives a copy without one. | The copy that the caller did not ask for would be a change that nobody requested. |
+| A sheet name of more than 31 UTF-16 units is accepted in the model and in ODS, and writing it to XLSX is `Error::Unsupported`. The oracle cuts the name to 31 units when it saves XLSX, without splitting a pair of surrogates, and, when the cut name is the name of another sheet (as it is, or cut before it), replaces the last two characters of the one it is cutting by `-1`, and writes the formulas of the file with the cut names; `sheet_name_observations.tsv` holds what it did. | Cutting renames the sheet and rewrites formulas without a request of the caller. | 
+
 ## Open defects
 
 | Defect | Closes in | Why it waits |
@@ -42,13 +51,11 @@
 | The `firstSheet` of the workbook view, `docProps/app.xml` (the titles of the sheets) and the `sheetId` of the sheets that are not added are not changed when sheets are added or moved. | M3 | No case compares what a package writes for them. |
 | The names that the package keeps as text are renumbered by the `localSheetId` of their element; no case compares them with the oracle because the bench cannot create an automatic filter. | M3 | The oracle's bench has no operation that sets an automatic filter. |
 | A very hidden sheet is written as hidden, as the oracle does; no oracle test shows a very hidden sheet being shown. | M3 | The bench has no case that loads a very hidden sheet. |
-| A sheet name longer than 31 UTF-16 units is accepted, as in the oracle, which cuts it to 31 units when it saves XLSX, without splitting a pair of surrogates, and, when the cut name is the name of another sheet (as it is, or cut before it), replaces the last two characters of the one it is cutting by `-1`; the formulas of the file it saves name the cut names. The writer here writes the name as it is. | M3 | Cutting needs the formulas that name the sheet written with the new name at the same time, as a rename does; `sheet_name_observations.tsv` holds what the oracle did with 30 to 40 characters, with two names that collide after the cut and with an emoji at the end (`-1` was the only suffix observed). |
 | The 3D ranges that cover sheets by position (`S:U`) are not compared after adding or moving a sheet, although the oracle changes which sheets they cover. | M3 | It needs a case with a calculated 3D range on both sides. |
 | In ODS the visibility of a sheet is written as `table:display`; the writer is not compared with the oracle for it. | M3 | The writer of ODS reaches parity in M3. |
 | A lost reference is written `#REF!` alone, which the calculation reads back as a name that is not found (`#NAME?`) in XLSX, as the oracle does when it opens a file; right after the deletion, in the same session, the oracle shows `#REF!`. The oracle test leaves out of the comparison the error value of those cells; the formulas and every other result are compared. | M3 | The text of a formula is the only record of the lost reference, and `#REF!` alone is how the oracle saves it. |
 | The names that the package keeps as text and that read the deleted sheet from the scope of another sheet are rewritten as the XML around the cells is, and the oracle is not compared on them. | M3 | The oracle's bench cannot create an automatic filter or a print area. |
 | A formula that cannot be read, for instance `S2!B1:S2!B3`, keeps its text after a deletion. | M3 | The parser does not read a range whose two ends name the same sheet. |
-| The oracle, when `copyByName` is given a name that a sheet has or that is not valid, raises an error but leaves a copy of the sheet under the name it gives a copy without one; the model does not leave it: it refuses the operation and changes nothing. | Not closed | The model is atomic by design: a refused operation changes nothing. |
 | The copy keeps the cell styles and the attributes of the rows and columns of the sheet, as the model carries them; the oracle is compared on its hidden rows only. What the model keeps in the part of the sheet that it carries without reading (notes, tab colours and whatever else that part holds) is not in the copy. | M3 | No oracle case reads formats, and the copy has no such part. |
 | The shared formulas and the array formulas of the copy are written as the sheet has them; the oracle, in a probe, wrote the same text in each cell, but no oracle case compares them because a case builds its cells by the UNO grammar and has no shared formula. | M3 | It needs a case that loads an XLSX with shared formulas on both sides. |
 | A name of the workbook whose expression names the sheet only inside a range of sheets (`S1:S3!A1` with the sheet in the middle) is not copied, and the oracle was not measured on it. | M3 | It needs a probe with a name over a range of sheets. |
@@ -56,4 +63,3 @@
 | A sheet that is very hidden is copied shown in the model; the oracle is not compared on that case. | M3 | The bench has no case that loads a very hidden sheet. |
 | A global name that refers to another global name that names the copied sheet is not copied, so it resolves against the global one of the workbook; the oracle is not measured on chains of names. | M3 | No case yet has a name that reads another name. |
 | The order of the errors when the sheet is not there and the new name is also not valid or already taken is `NoSuchSheet` first; the oracle is not measured on it. | M3 | No case yet combines the two. |
-| A default name of a sheet with 30 characters or more is longer than the 31 that Excel accepts; the model and the oracle accept it, and a workbook written to XLSX may not open in Excel. | M3 | The limit is not a rule of the oracle, and no writer checks it yet. |
