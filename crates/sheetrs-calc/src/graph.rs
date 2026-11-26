@@ -982,13 +982,13 @@ impl Graph {
             .names()
             .iter()
             .filter(|name| by_position(&name.expression))
-            .map(|name| name.name.to_lowercase())
+            .map(|name| sheetrs_core::folded_name(&name.name))
             .collect();
         let dynamic_names: Vec<String> = workbook
             .names()
             .iter()
             .filter(|name| reads_by_text(&name.expression))
-            .map(|name| name.name.to_lowercase())
+            .map(|name| sheetrs_core::folded_name(&name.name))
             .collect();
         let mut reader = Reader::new(dialect(workbook), &names);
         let mut seen_areas: HashSet<Resolved> = HashSet::new();
@@ -1033,7 +1033,7 @@ impl Graph {
                 && let Some(expression) = reader.read(&view, entry.sheet(), entry.pos, formula)
             {
                 let text = print(&expression, sheetrs_formula::Dialect::Ooxml);
-                let lowered = text.to_lowercase();
+                let lowered = sheetrs_core::folded_name(&text);
                 cone.opaque |= by_position(&text)
                     || positional_names
                         .iter()

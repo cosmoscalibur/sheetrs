@@ -4363,6 +4363,36 @@ fn a_sheet_is_found_as_the_office_finds_it() -> TestResult {
 }
 
 #[test]
+fn a_defined_name_is_found_as_the_office_finds_it() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
+    workbook.define_name(name_of("Σ", None));
+    // `ς` is the same name as `Σ`: it is found to rename and to delete, and it is a duplicate.
+    assert!(matches!(
+        apply(&mut workbook, &rename_name("Σ", None, "ς")),
+        Ok(())
+    ));
+    assert_eq!(workbook.names()[0].name, "ς");
+    apply(&mut workbook, &rename_name("σ", None, "Total"))?;
+    assert_eq!(workbook.names()[0].name, "Total");
+    workbook.define_name(name_of("Σ", None));
+    apply(
+        &mut workbook,
+        &Operation::delete_name(sheetrs_ops::NameRef {
+            name: "ς".to_owned(),
+            sheet: None,
+        }),
+    )?;
+    let names: Vec<&str> = workbook
+        .names()
+        .iter()
+        .map(|name| name.name.as_str())
+        .collect();
+    assert_eq!(names, ["Total"]);
+    Ok(())
+}
+
+#[test]
 fn unrenamable_sheet_refused_untouched() -> TestResult {
     let mut workbook = book(&[
         ("S1", &[(0, 0, Value::Number(1.0), None, false)]),

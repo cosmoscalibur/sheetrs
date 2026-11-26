@@ -671,6 +671,10 @@ mod tests {
         let names = vec![sheetrs_core::folded_name("total")];
         assert!(uses_name(&read("SUM(total)")?, &names));
         assert!(!uses_name(&read("SUM(A1)")?, &names));
+        // A name that the office takes for another is used by a formula that writes the other.
+        let context = Context { names: &["Σ"] };
+        let names = vec![sheetrs_core::folded_name("Σ")];
+        assert!(uses_name(&parse("ς+1", Dialect::Ooxml, context)?, &names));
         Ok(())
     }
 

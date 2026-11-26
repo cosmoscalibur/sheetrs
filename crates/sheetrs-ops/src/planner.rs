@@ -199,9 +199,9 @@ enum Class {
     Other,
 }
 
-/// Whether two names are of the same sheet: sheet names are compared without regard to case.
+/// Whether two names are of the same sheet: sheet names are compared as the office compares them.
 fn same_sheet(a: &str, b: &str) -> bool {
-    a.to_lowercase() == b.to_lowercase()
+    sheetrs_core::same_name(a, b)
 }
 
 /// Whether two operations of these classes leave the same workbook in either order. An operation
@@ -672,7 +672,7 @@ impl<'a> Planner<'a> {
         match op {
             Operation::AddSheet { name, .. } => self.names.push(name.clone()),
             Operation::RenameSheet { sheet, name } => {
-                match self.names.iter_mut().find(|found| *found == sheet) {
+                match self.names.iter_mut().find(|found| same_sheet(found, sheet)) {
                     Some(found) => name.clone_into(found),
                     None => self.poisoned = true,
                 }
@@ -681,8 +681,7 @@ impl<'a> Planner<'a> {
                 Some(references) => {
                     for reference in references {
                         if let Reference::Sheet(deleted) = reference {
-                            let lowered = deleted.sheet.to_lowercase();
-                            self.names.retain(|name| name.to_lowercase() != lowered);
+                            self.names.retain(|name| !same_sheet(name, &deleted.sheet));
                         }
                     }
                 }

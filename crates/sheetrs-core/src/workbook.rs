@@ -1054,13 +1054,13 @@ impl Workbook {
     }
 
     /// Defines a name as `LibreOffice` loads it: when its scope already has a name that is the same
-    /// without regard to case, the new one is stored with `_0` after it, or `_1` and so on until
+    /// by [`same_name`](crate::same_name), the new one is stored with `_0` after it, or `_1` and so on until
     /// it is unique. Returns the name as stored.
     pub fn define_name(&mut self, mut name: NamedExpression) -> &str {
         let taken = |names: &[NamedExpression], candidate: &str| {
-            names.iter().any(|other| {
-                other.scope == name.scope && other.name.to_lowercase() == candidate.to_lowercase()
-            })
+            names
+                .iter()
+                .any(|other| other.scope == name.scope && crate::same_name(&other.name, candidate))
         };
         if taken(&self.names, &name.name) {
             let base = name.name.clone();
@@ -1087,33 +1087,31 @@ impl Workbook {
     }
 
     /// Defines a name as `LibreOffice` loads it from an ODS document: when its scope already has a
-    /// name that is the same without regard to case, the new definition replaces it.
+    /// name that is the same by [`same_name`](crate::same_name), the new definition replaces it.
     pub fn define_name_replacing(&mut self, name: NamedExpression) {
-        let lowered = name.name.to_lowercase();
-        self.names
-            .retain(|other| other.scope != name.scope || other.name.to_lowercase() != lowered);
+        self.names.retain(|other| {
+            other.scope != name.scope || !crate::same_name(&other.name, &name.name)
+        });
         self.names.push(name);
     }
 
-    /// Removes the name `name`, compared without regard to case, that belongs to `scope`. Returns
+    /// Removes the name `name`, compared by [`same_name`](crate::same_name), that belongs to `scope`. Returns
     /// `false` when its scope has no such name.
     pub fn remove_name(&mut self, name: &str, scope: Option<usize>) -> bool {
-        let lowered = name.to_lowercase();
         let before = self.names.len();
         self.names
-            .retain(|other| other.scope != scope || other.name.to_lowercase() != lowered);
+            .retain(|other| other.scope != scope || !crate::same_name(&other.name, name));
         self.names.len() != before
     }
 
-    /// The name `name`, compared without regard to case, that belongs to `scope`.
+    /// The name `name`, compared by [`same_name`](crate::same_name), that belongs to `scope`.
     fn name_mut(&mut self, scope: Option<usize>, name: &str) -> Option<&mut NamedExpression> {
-        let lowered = name.to_lowercase();
         self.names
             .iter_mut()
-            .find(|other| other.scope == scope && other.name.to_lowercase() == lowered)
+            .find(|other| other.scope == scope && crate::same_name(&other.name, name))
     }
 
-    /// Gives the name `name`, compared without regard to case, that belongs to `scope` the name
+    /// Gives the name `name`, compared by [`same_name`](crate::same_name), that belongs to `scope` the name
     /// `new_name`, in the place it has in the list. Returns `false` when its scope has no such
     /// name.
     pub fn rename_name(&mut self, scope: Option<usize>, name: &str, new_name: &str) -> bool {
@@ -1122,7 +1120,7 @@ impl Workbook {
             .is_some()
     }
 
-    /// Gives the name `name`, compared without regard to case, that belongs to `scope` the
+    /// Gives the name `name`, compared by [`same_name`](crate::same_name), that belongs to `scope` the
     /// expression `expression`, in the place it has in the list. Returns `false` when its scope
     /// has no such name.
     pub fn set_name_expression(

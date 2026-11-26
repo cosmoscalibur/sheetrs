@@ -472,8 +472,9 @@ fn usable_sheet_name(name: &str) -> bool {
 #[must_use]
 pub fn sheet_name(existing: &[&str], name: &str, naming: SheetNaming) -> String {
     let taken = |candidate: &str| {
-        let lower = candidate.to_lowercase();
-        existing.iter().any(|other| other.to_lowercase() == lower)
+        existing
+            .iter()
+            .any(|other| sheetrs_core::same_name(other, candidate))
     };
     let replaced = !usable_sheet_name(name) || (name.is_empty() && naming == SheetNaming::Ods);
     let name = if replaced {
