@@ -531,6 +531,22 @@ pub(crate) fn after_sheet_deletion(
     });
 }
 
+/// Keeps a cut of `workbook` followed after rows or columns were inserted or deleted. `intact` is
+/// [`pending_cut`] from before the change. The cells of the cut stay at the coordinates they had
+/// and the block keeps the formulas it was cut with, so the formulas that read those coordinates
+/// follow it when it is pasted, as the oracle does.
+pub(crate) fn after_lines_changed(workbook: &Workbook, clipboard: &Clipboard, intact: bool) {
+    let Some(held) = clipboard.held() else {
+        return;
+    };
+    if intact && held.cut && held.origin.workbook == workbook.identity() {
+        clipboard.put(Held {
+            fingerprint: Some(workbook.structure_fingerprint()),
+            ..Held::clone(&held)
+        });
+    }
+}
+
 /// The formula text of a cell moved by `rows` and `columns`, the references that are not absolute
 /// moving with it; a text that cannot be read stays as it is.
 fn shifted_text(dialect: Dialect, names: &[&str], text: &str, rows: i64, columns: i64) -> String {

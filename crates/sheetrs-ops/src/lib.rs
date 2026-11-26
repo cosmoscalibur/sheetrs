@@ -664,7 +664,9 @@ pub fn apply_in(
         Operation::Delete { target } => {
             targets::delete(workbook, clipboard, &target.resolve(workbook)?)
         }
-        Operation::Insert { target } => targets::insert(workbook, &target.resolve(workbook)?),
+        Operation::Insert { target } => {
+            targets::insert(workbook, clipboard, &target.resolve(workbook)?)
+        }
         Operation::Hide { target } => targets::visibility(
             workbook,
             &target.resolve(workbook)?,

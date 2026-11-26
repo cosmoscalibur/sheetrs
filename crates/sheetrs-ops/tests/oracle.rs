@@ -4060,6 +4060,122 @@ fn copied_block_follows_sheet_rename() -> TestResult {
     Ok(())
 }
 
+/// A change of the rows or columns of the sheet `S1` for the oracle and for the model.
+fn lines_step(
+    inserting: bool,
+    columns: bool,
+    span: &str,
+) -> Result<(Op, Operation), Box<dyn std::error::Error>> {
+    let sheet = "S1".to_owned();
+    let (span_text, target) = (span.to_owned(), clip_reference("S1", span)?.into());
+    let op = match (inserting, columns) {
+        (true, false) => Op::AddRows {
+            sheet,
+            rows: span_text,
+        },
+        (true, true) => Op::AddColumns {
+            sheet,
+            columns: span_text,
+        },
+        (false, false) => Op::DeleteRows {
+            sheet,
+            rows: span_text,
+        },
+        (false, true) => Op::DeleteColumns {
+            sheet,
+            columns: span_text,
+        },
+    };
+    let operation = if inserting {
+        Operation::Insert { target }
+    } else {
+        Operation::Delete { target }
+    };
+    Ok((op, operation))
+}
+
+/// The steps of a copy or a cut of `A1:B2`, a change in between and a paste at `A10`.
+fn clip_between(
+    cutting: bool,
+    between: (Op, Operation),
+) -> Result<(Vec<Op>, Vec<Operation>), Box<dyn std::error::Error>> {
+    let step = if cutting {
+        cut_step("S1", "A1:B2")?
+    } else {
+        copy_step("S1", "A1:B2")?
+    };
+    let paste = paste_step("S1", "A10")?;
+    Ok((
+        vec![step.oracle, between.0, paste.oracle],
+        vec![step.model, between.1, paste.model],
+    ))
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn lines_changed_between_a_clip_and_its_paste() -> TestResult {
+    let sheets = || {
+        vec![
+            sheet(
+                "S1",
+                &[
+                    ("A1", CellInput::Number(1.0)),
+                    ("B1", CellInput::Number(2.0)),
+                    ("A2", CellInput::Number(3.0)),
+                    ("B2", formula("=A1+A2")),
+                    ("D1", formula("=A1*10")),
+                    ("C6", formula("=B2+1")),
+                ],
+            ),
+            sheet("S2", &[("A1", formula("=$S1.A1+1"))]),
+        ]
+    };
+    let mut scenarios = Vec::new();
+    for (label, cutting, inserting, columns, span) in [
+        ("copy_insert_above", false, true, false, "1"),
+        ("cut_insert_above", true, true, false, "1"),
+        ("cut_insert_inside", true, true, false, "2"),
+        ("cut_delete_above", true, false, false, "5"),
+        ("cut_delete_the_source", true, false, false, "1:2"),
+        ("copy_delete_the_source", false, false, false, "1:2"),
+        ("cut_delete_one_source_row", true, false, false, "2"),
+        ("cut_insert_columns_before", true, true, true, "A"),
+        ("cut_insert_columns_inside", true, true, true, "B"),
+        ("cut_delete_columns_after", true, false, true, "E"),
+        ("cut_delete_the_source_columns", true, false, true, "A:B"),
+    ] {
+        let (ops, operations) = clip_between(cutting, lines_step(inserting, columns, span)?)?;
+        scenarios.push((label, ops, operations));
+    }
+    for (label, cutting) in [("cut_move_sheet", true), ("copy_move_sheet", false)] {
+        let moved = (
+            Op::MoveSheet {
+                sheet: "S1".to_owned(),
+                position: 1,
+            },
+            Operation::MoveSheet {
+                sheet: "S1".to_owned(),
+                position: 1,
+            },
+        );
+        let (ops, operations) = clip_between(cutting, moved)?;
+        scenarios.push((label, ops, operations));
+    }
+    let mut all = Vec::new();
+    for (label, ops, operations) in scenarios {
+        let case = Case {
+            name: format!("lines_between_{label}"),
+            sheets: sheets(),
+            ops,
+            reads: vec![read("S1", "A1:F14"), read("S2", "A1:A2")],
+        };
+        let found = differences(case, &operations, &[])?;
+        all.extend(found.iter().map(|line| format!("{label}: {line}")));
+    }
+    assert!(all.is_empty(), "\n{}", all.join("\n"));
+    Ok(())
+}
+
 fn cells_ref(
     sheet: &str,
     first: &str,

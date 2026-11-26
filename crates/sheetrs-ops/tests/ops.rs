@@ -477,6 +477,38 @@ fn whole_rows_repeat_over_rows_and_are_refused_over_several_columns() -> TestRes
 }
 
 #[test]
+fn a_cut_is_still_followed_after_lines_are_inserted_or_deleted() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(
+        &mut workbook,
+        &[
+            (0, 0, Value::Number(1.0), None, false),
+            (0, 3, Value::Number(10.0), Some("A1*10"), false),
+        ],
+    )?;
+    let clipboard = Clipboard::new();
+    // The cut keeps the coordinates of its cells: the reader, now in the second row, reads the
+    // second row of the first column, which is not what was cut, so it stays; deleting the row
+    // that was added puts it back on the cut cell, and it follows.
+    run(
+        &mut workbook,
+        &clipboard,
+        &[
+            cut(rect("S1", (0, 0), (0, 0))),
+            Operation::add_rows("S1", 0, 1),
+            Operation::delete_rows("S1", 0, 1),
+            paste(rect("S1", (8, 0), (8, 0))),
+        ],
+    )?;
+    assert_eq!(held(&workbook, "S1", 8, 0).0, Value::Number(1.0));
+    assert_eq!(
+        clip_formula(&workbook, "S1", 0, 3).as_deref(),
+        Some("A9*10")
+    );
+    Ok(())
+}
+
+#[test]
 fn deletion_cutting_array_refused() -> TestResult {
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("S1");
@@ -4333,15 +4365,12 @@ fn two_workbooks_share_clipboard() -> TestResult {
 }
 
 #[test]
-fn cut_after_rows_change_arrives_intact() -> TestResult {
-    for change in [
-        Operation::add_rows("S1", 0, 2),
-        Operation::delete_rows("S1", 2, 1),
-        Operation::MoveSheet {
+fn cut_after_a_sheet_move_arrives_intact() -> TestResult {
+    {
+        let change = Operation::MoveSheet {
             sheet: "S1".to_owned(),
             position: 1,
-        },
-    ] {
+        };
         let mut workbook = clip_book()?;
         let clipboard = Clipboard::new();
         run(

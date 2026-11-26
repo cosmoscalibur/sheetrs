@@ -5,6 +5,7 @@
 use sheetrs_calc::Session;
 use sheetrs_core::Workbook;
 
+use crate::clipboard;
 use crate::lines::{self, Axis};
 use crate::reference::located;
 use crate::{Clipboard, Error, NameRef, Reference, clear, columns, names, rows, sheets, values};
@@ -113,9 +114,11 @@ pub(crate) fn delete(
     references: &[Reference],
 ) -> Result<(), Error> {
     let named = name(workbook, references, "delete", true, true)?;
+    let intact = clipboard::pending_cut(workbook, clipboard);
     for ((sheet, axis), runs) in &named.lines {
         lines::delete_runs(workbook, sheet, *axis, runs)?;
     }
+    clipboard::after_lines_changed(workbook, clipboard, intact);
     // The names go before the sheets, since deleting a sheet takes the names scoped to it.
     for found in &named.names {
         names::delete_name(workbook, found)?;
@@ -129,14 +132,20 @@ pub(crate) fn delete(
 /// Inserts the lines that the rows and columns references of `references` cover, each before its
 /// first line; those of one sheet and axis from the last to the first, so that each names the
 /// lines as they were before the operation.
-pub(crate) fn insert(workbook: &mut Workbook, references: &[Reference]) -> Result<(), Error> {
+pub(crate) fn insert(
+    workbook: &mut Workbook,
+    clipboard: &Clipboard,
+    references: &[Reference],
+) -> Result<(), Error> {
     let mut named = name(workbook, references, "insert", false, false)?;
+    let intact = clipboard::pending_cut(workbook, clipboard);
     for ((sheet, axis), runs) in &mut named.lines {
         runs.sort_unstable_by(|a, b| b.cmp(a));
         for (first, count) in runs.iter() {
             lines::insert_lines(workbook, sheet, *axis, *first, *count)?;
         }
     }
+    clipboard::after_lines_changed(workbook, clipboard, intact);
     Ok(())
 }
 
