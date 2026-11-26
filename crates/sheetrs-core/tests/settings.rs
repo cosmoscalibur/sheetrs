@@ -111,3 +111,18 @@ fn formula_room_checks_tables() -> Result<(), Box<dyn std::error::Error>> {
     assert!(workbook.check_formula_room(largest, 1).is_err());
     Ok(())
 }
+
+#[test]
+fn every_supported_locale_is_found_by_its_tag() -> Result<(), Box<dyn std::error::Error>> {
+    for tag in Locale::supported() {
+        let locale = Locale::from_tag(&tag)?;
+        assert_eq!(locale.tag(), tag);
+        assert_ne!(locale.decimal(), locale.group(), "{tag}");
+        assert!(!locale.date_patterns().is_empty(), "{tag}");
+        assert!(
+            (0..12).all(|month| !locale.month_name(month + 1, false).is_empty()),
+            "{tag}"
+        );
+    }
+    Ok(())
+}
