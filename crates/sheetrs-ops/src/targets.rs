@@ -122,7 +122,7 @@ pub(crate) fn delete(
             lines::delete_runs(workbook, sheet, *axis, runs)?;
         }
         for found in &named.names {
-            names::delete_name(workbook, found)?;
+            names::delete_name(workbook, clipboard, found)?;
         }
         Ok::<(), Error>(())
     })();

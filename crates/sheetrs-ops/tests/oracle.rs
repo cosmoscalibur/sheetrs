@@ -4402,6 +4402,109 @@ fn a_cut_rewrites_the_names_that_read_its_cells() -> TestResult {
     Ok(())
 }
 
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_paste_of_a_formula_that_reads_a_name_that_is_not_defined() -> TestResult {
+    let sheets = || {
+        vec![
+            sheet(
+                "S1",
+                &[
+                    ("A1", CellInput::Number(1.0)),
+                    ("B1", formula("=SUM(nodef)")),
+                    ("C1", formula("=nodef+1")),
+                ],
+            ),
+            sheet("S2", &[]),
+        ]
+    };
+    for (label, steps) in [
+        (
+            "copy",
+            vec![copy_step("S1", "B1:C1")?, paste_step("S1", "A10")?],
+        ),
+        (
+            "cut",
+            vec![cut_step("S1", "B1:C1")?, paste_step("S1", "A10")?],
+        ),
+        (
+            "copy_to_another_sheet",
+            vec![copy_step("S1", "B1:C1")?, paste_step("S2", "A10")?],
+        ),
+    ] {
+        let book = stale_book(sheets(), &[], &[])?;
+        let (ops, operations): (Vec<Op>, Vec<Operation>) = steps
+            .into_iter()
+            .map(|step| (step.oracle, step.model))
+            .unzip();
+        let (found, _) = opened_differences(
+            &format!("clipboard_undefined_name_{label}"),
+            &book,
+            ops,
+            &operations,
+            &[("S1", "A1:F12"), ("S2", "A1:D12")],
+        )?;
+        assert!(found.is_empty(), "{label}\n{}", found.join("\n"));
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_name_deleted_between_a_cut_and_its_paste() -> TestResult {
+    let sheets = || {
+        vec![
+            sheet(
+                "S1",
+                &[
+                    ("A1", CellInput::Number(1.0)),
+                    ("B1", CellInput::Number(2.0)),
+                    ("A2", CellInput::Number(3.0)),
+                    ("B2", formula("=SUM(gone)+scoped")),
+                    ("D1", formula("=SUM(gone)")),
+                    ("E1", formula("=scoped")),
+                ],
+            ),
+            sheet("S2", &[]),
+        ]
+    };
+    let names = [
+        ("gone", None, "S1!$A$1:$A$2"),
+        ("scoped", Some(0), "S1!$B$1"),
+    ];
+    for (label, name, scope) in [
+        ("global", "gone", None),
+        ("scoped_to_the_sheet", "scoped", Some("S1")),
+    ] {
+        let book = stale_book(sheets(), &[], &names)?;
+        let cut = cut_step("S1", "A1:B2")?;
+        let paste = paste_step("S1", "A10")?;
+        let (found, _) = opened_differences(
+            &format!("clipboard_name_deleted_{label}"),
+            &book,
+            vec![
+                cut.oracle,
+                Op::DeleteName {
+                    name: name.to_owned(),
+                    sheet: scope.map(str::to_owned),
+                },
+                paste.oracle,
+            ],
+            &[
+                cut.model,
+                Operation::delete_name(sheetrs_ops::NameRef {
+                    name: name.to_owned(),
+                    sheet: scope.map(str::to_owned),
+                }),
+                paste.model,
+            ],
+            &[("S1", "A1:F12")],
+        )?;
+        assert!(found.is_empty(), "{label}\n{}", found.join("\n"));
+    }
+    Ok(())
+}
+
 /// The sheets `S1` and `S2` with a text in each cell of `A1:C3`.
 fn lettered_sheets() -> Vec<SheetSpec> {
     ["S1", "S2"]

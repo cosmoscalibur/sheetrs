@@ -509,6 +509,49 @@ fn a_cut_is_still_followed_after_lines_are_inserted_or_deleted() -> TestResult {
 }
 
 #[test]
+fn a_name_deleted_after_a_copy_is_read_as_an_error_by_the_paste() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(
+        &mut workbook,
+        &[
+            (0, 0, Value::Number(1.0), None, false),
+            (0, 1, Value::Number(1.0), Some("SUM(gone)+scoped"), false),
+        ],
+    )?;
+    for (name, scope) in [("gone", None), ("scoped", Some(0))] {
+        workbook.define_name_replacing(sheetrs_core::NamedExpression {
+            name: name.to_owned(),
+            scope,
+            expression: "S1!$A$1".to_owned(),
+            hidden: false,
+        });
+    }
+    let clipboard = Clipboard::new();
+    run(
+        &mut workbook,
+        &clipboard,
+        &[
+            copy(rect("S1", (0, 1), (0, 1))),
+            Operation::delete_name(sheetrs_ops::NameRef {
+                name: "gone".to_owned(),
+                sheet: None,
+            }),
+            paste(rect("S1", (4, 1), (4, 1))),
+        ],
+    )?;
+    assert_eq!(
+        clip_formula(&workbook, "S1", 4, 1).as_deref(),
+        Some("SUM(#NAME?)+scoped")
+    );
+    // The formula of the sheet keeps the name it read.
+    assert_eq!(
+        clip_formula(&workbook, "S1", 0, 1).as_deref(),
+        Some("SUM(gone)+scoped")
+    );
+    Ok(())
+}
+
+#[test]
 fn deletion_cutting_array_refused() -> TestResult {
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("S1");

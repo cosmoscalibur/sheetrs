@@ -8,7 +8,7 @@ use sheetrs_formula::ast::Kind;
 use sheetrs_formula::{Context, find_name, map_leaves, parse, parse_name, print, resolve};
 
 use crate::texts::{Reader, body, dialect};
-use crate::{Error, NameFault, NameRef};
+use crate::{Clipboard, Error, NameFault, NameRef, clipboard};
 
 /// Defines the name that `target` points at as `expression`, in the grammar of the workbook;
 /// the formulas that used the name before it was defined are calculated again.
@@ -140,11 +140,16 @@ fn scope_of(workbook: &Workbook, target: &NameRef) -> Result<Option<usize>, Erro
 ///
 /// [`Error::NoSuchSheet`] when the sheet that scopes the name is not there and
 /// [`Error::NoSuchName`] when the scope has no such name.
-pub(crate) fn delete_name(workbook: &mut Workbook, target: &NameRef) -> Result<(), Error> {
+pub(crate) fn delete_name(
+    workbook: &mut Workbook,
+    clipboard: &Clipboard,
+    target: &NameRef,
+) -> Result<(), Error> {
     let scope = scope_of(workbook, target)?;
     if !workbook.remove_name(&target.name, scope) {
         return Err(Error::NoSuchName(target.name.clone()));
     }
+    clipboard::after_name_deletion(workbook, clipboard, &target.name, scope);
     // Every formula may use the name.
     workbook.mark_formulas_stale();
     Ok(())

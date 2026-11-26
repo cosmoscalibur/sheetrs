@@ -552,6 +552,67 @@ pub(crate) fn after_sheet_deletion(
     });
 }
 
+/// Makes what the clipboard holds from `workbook` read `#NAME?` where its formulas read the name
+/// called `name` of `scope` (a sheet, or `None` for the workbook), as a name deleted after the
+/// cells were taken: the oracle writes the formulas of the clipboard that way, and leaves those of
+/// the sheets as they were.
+pub(crate) fn after_name_deletion(
+    workbook: &Workbook,
+    clipboard: &Clipboard,
+    name: &str,
+    scope: Option<usize>,
+) {
+    let Some(held) = clipboard.held() else {
+        return;
+    };
+    if held.origin.workbook != workbook.identity() {
+        return;
+    }
+    // A name of the sheet of the cells hides the one of the workbook with its name.
+    let hidden = scope.is_none()
+        && workbook
+            .names()
+            .iter()
+            .any(|other| other.scope == Some(held.origin.sheet) && is_same_name(&other.name, name));
+    if hidden || scope.is_some_and(|sheet| sheet != held.origin.sheet) {
+        return;
+    }
+    let dialect = held.origin.dialect;
+    let names: Vec<&str> = held.origin.names.iter().map(String::as_str).collect();
+    let mut block = held.block.clone();
+    let mut changed = false;
+    for (_, cell) in &mut block.cells {
+        let Some(Formula::Text(text)) = &mut cell.formula else {
+            continue;
+        };
+        let Some(expression) = body(dialect, text)
+            .and_then(|source| parse(source, dialect, Context { names: &names }).ok())
+        else {
+            continue;
+        };
+        let rewritten = map_leaves(&expression, &mut |kind| {
+            Ok::<_, Error>(match kind {
+                Kind::Name {
+                    text,
+                    defined: true,
+                } if is_same_name(text, name) => Some(Kind::Error("#NAME?".to_owned())),
+                _ => None,
+            })
+        });
+        if let Ok(rewritten) = rewritten {
+            let printed = text_of(dialect, &rewritten);
+            changed |= printed != *text;
+            *text = printed;
+        }
+    }
+    if changed {
+        clipboard.put(Held {
+            block,
+            ..Held::clone(&held)
+        });
+    }
+}
+
 /// Keeps a cut of `workbook` followed after rows or columns were inserted or deleted. `intact` is
 /// [`pending_cut`] from before the change. The cells of the cut stay at the coordinates they had
 /// and the block keeps the formulas it was cut with, so the formulas that read those coordinates
