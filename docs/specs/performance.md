@@ -70,10 +70,15 @@ affected ones saves at most 6 % of that step; keeping the parsed formulas for th
 calculation and the deletion costs about 1.8 KB for each formula (905 MB in `usuario 5`, 1.8 GB in
 `PT2026`), which is five times the memory of the flow, for a share of at most 11 % of the CPU time.
 
-## Open defects
+## Accepted limits
 
-| Defect | Closes in | Why it waits |
+The maintainer closed M7 with these figures. The guard (`scripts/bench-production.sh check`) fails
+a change that makes a book slower, larger in memory or larger in its output than the budget of
+its row in `performance-budget.tsv`, so each of them can only improve.
+
+| Limit | Figure | Why it stays |
 | --- | --- | --- |
-| The time of the books of `motor usuario` is 25–26 % of the office, above the goal of 15 %: reading takes 1.0 s, the flow 1.8 s and writing 1.1 s of 3.8 s in `usuario 5`. | M7 | Writing with the fastest compression level takes 0.5 s less but makes the file 55 % larger (11.0 MB to 17.1 MB), far over the 5 % limit of the output size, so it is not an option; the goal has to come from reading and calculation. |
-| The peak memory of `TC2025` is 16 % of the office (473 MB), above the goal of 15 %; that of `PT2026` (343 MB) is below it. | M7 | The peak is the graph built for hiding rows (about 145 MB in `PT2026`, 185 MB in `TC2025`, held until the first deletion) on top of the model (115 MB after the read), and in `TC2025` the graph built again for the last calculation (+55 MB). Compacting the texts of the formulas that a deletion wrote again (70 MB and 105 MB unread at the end) left the peak as it was, because the peak is reached before the deletions. |
-| The graph of reads is built again after the deletions, and each formula is read again to do it. | M7 | A deletion already reads and adjusts the formulas it changes; giving their reads to the graph is a change of the planner. |
+| Peak memory of `TC2025` | 16 % of the office (464 MB), over the goal of 15 %; `PT2026` is at 13 % | Accepted by the maintainer. The peak is the graph built for hiding rows (about 170 MB, held until the first deletion) on top of the model (115 MB after the read), and in `TC2025` the graph built again for the last calculation (+55 MB), which the calculation after the deletions needs. Compacting the formula texts that a deletion wrote again left the peak as it was, because it is reached before the deletions. |
+| Time of the books of `motor usuario` | 25–27 % of the office, over the goal of 15 % | Not a point of pain for the maintainer. Writing with the fastest compression takes 0.5 s less but makes the file 55 % larger, over the 5 % limit of the output size. |
+| Time of the read of `TC2025` and `usuario 5` | 0.24 s and 0.18 s over the reader before the XLSX read fix of 23 November | What remains is spread in pieces of 1 % to 6 % of the read (the scanner of `compiles`, `well_formed`, `calls_any`, decoding), none worth more than 0.05 s alone. |
+| The graph built again after the deletions | 0.33 s in `PT2026`, 0.65 s in `TC2025` | The last calculation needs it. Giving it the reads of the deletion saves only the reading of the texts. |
