@@ -11,6 +11,7 @@ mod columns;
 mod execute;
 mod find;
 mod frame;
+mod line_sizes;
 mod lines;
 mod names;
 mod planner;
@@ -153,14 +154,17 @@ pub enum Operation {
     /// Areas that cover the same rows go side by side, and areas that cover the same columns one
     /// under the other, as one block, each in the order of the sheet; the formulas and the array
     /// formulas of such a block are the values they calculated. Other areas are
-    /// [`Error::ClipboardAreas`], as are areas of more than one sheet.
+    /// [`Error::ClipboardAreas`], as are areas of more than one sheet. In a single area, an array
+    /// formula whose first cell is in it is taken whole and the cells of one that it cuts are left
+    /// out, and whole columns or whole rows take their widths or heights with them.
     Copy {
         /// What is copied.
         target: Refs,
     },
     /// Puts a snapshot of the cells that `target` covers on the clipboard and empties them; the
     /// formulas that read them follow them when they are pasted in the same workbook. The
-    /// references have to cover one area, or [`Error::ClipboardAreas`].
+    /// references have to cover one area, or [`Error::ClipboardAreas`]; a cut that covers only a part
+    /// of an array formula is [`Error::ArrayFormula`].
     Cut {
         /// What is cut.
         target: Refs,

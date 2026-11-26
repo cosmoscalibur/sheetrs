@@ -1345,3 +1345,171 @@ fn package_deletion_differences(format: Format) -> Result<Vec<String>, Box<dyn s
     }
     Ok(found)
 }
+
+/// What a scenario of the clipboard does with whole lines: the range that is copied or cut and the
+/// cell where it is pasted.
+struct SizeScenario {
+    name: &'static str,
+    cut: bool,
+    from: &'static str,
+    to: &'static str,
+}
+
+const fn scenario(
+    name: &'static str,
+    cut: bool,
+    from: &'static str,
+    to: &'static str,
+) -> SizeScenario {
+    SizeScenario {
+        name,
+        cut,
+        from,
+        to,
+    }
+}
+
+/// The reference of the model for the range of the oracle `range`: rows (`3:3`), columns (`C:C`)
+/// or cells (`C1:C3`).
+fn model_range(range: &str) -> Result<sheetrs_ops::Refs, Box<dyn std::error::Error>> {
+    let (from, to) = range.split_once(':').ok_or("a range")?;
+    let sheet = "S1".to_owned();
+    Ok(if from.chars().all(|c| c.is_ascii_digit()) {
+        let (a, b) = (from.parse::<u32>()?, to.parse::<u32>()?);
+        sheetrs_ops::RowsRef {
+            sheet,
+            first: a - 1,
+            count: b - a + 1,
+        }
+        .into()
+    } else if from.chars().all(|c| c.is_ascii_uppercase()) {
+        let (a, b) = (at(&format!("{from}1"))?.col, at(&format!("{to}1"))?.col);
+        sheetrs_ops::ColumnsRef {
+            sheet,
+            first: a,
+            count: b - a + 1,
+        }
+        .into()
+    } else {
+        sheetrs_ops::CellsRef {
+            sheet,
+            first: at(from)?,
+            last: at(to)?,
+        }
+        .into()
+    })
+}
+
+/// The model after the steps of `scenario`, from the starting sizes.
+fn sized_after(scenario: &SizeScenario) -> Result<Workbook, Box<dyn std::error::Error>> {
+    let mut workbook = starting_workbook()?;
+    let target = model_range(scenario.from)?;
+    let clipboard = sheetrs_ops::Clipboard::new();
+    let taken = if scenario.cut {
+        Operation::Cut { target }
+    } else {
+        Operation::Copy { target }
+    };
+    sheetrs_ops::apply_in(&mut workbook, &taken, &clipboard)?;
+    let corner = at(scenario.to)?;
+    let pasted = Operation::Paste {
+        target: sheetrs_ops::CellsRef {
+            sheet: "S1".to_owned(),
+            first: corner,
+            last: corner,
+        }
+        .into(),
+    };
+    sheetrs_ops::apply_in(&mut workbook, &pasted, &clipboard)?;
+    Ok(workbook)
+}
+
+/// The lines where the sizes of the model differ from those of the oracle. A line without a size
+/// of its own has the size of the second line, which nothing touches.
+fn size_differences(
+    name: &str,
+    workbook: &Workbook,
+    state: &sheetrs_testkit::case::SheetState,
+) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let view = workbook.sheet("S1").ok_or("no sheet")?;
+    let mut found = Vec::new();
+    for (kind, sizes, rows) in [
+        ("column", &state.column_widths, false),
+        ("row", &state.row_heights, true),
+    ] {
+        let default = f64::from(*sizes.get(1).ok_or("no sizes")?);
+        for (line, size) in sizes.iter().enumerate() {
+            let index = u32::try_from(line)?;
+            let attrs = if rows {
+                view.row_attrs_at(index)
+            } else {
+                view.column_attrs_at(index)
+            };
+            let ours = attrs
+                .and_then(|attrs| attrs.size)
+                .map_or(default, |size| size.in_points() * 2540.0 / 72.0);
+            if (ours - f64::from(*size)).abs() >= 1.5 {
+                found.push(format!(
+                    "{name}: {kind} {line}: oracle {size}, ours {ours:.0}"
+                ));
+            }
+        }
+    }
+    Ok(found)
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn copying_whole_lines_carries_their_sizes() -> TestResult {
+    let scenarios = [
+        scenario("column", false, "C:C", "H1"),
+        scenario("columns", false, "E:F", "H1"),
+        scenario("cut_column", true, "C:C", "H1"),
+        scenario("over_a_sized_column", false, "C:C", "E1"),
+        scenario("default_over_a_sized_column", false, "D:D", "E1"),
+        scenario("row", false, "3:3", "A12"),
+        scenario("rows", false, "5:6", "A12"),
+        scenario("cut_row", true, "3:3", "A12"),
+        scenario("cells", false, "C1:C3", "H1"),
+    ];
+    let cases: Vec<Case> = scenarios
+        .iter()
+        .map(|scenario| {
+            let (sheet, range) = ("S1".to_owned(), scenario.from.to_owned());
+            let mut ops = starting_ops();
+            ops.push(if scenario.cut {
+                Op::Cut {
+                    sheet: sheet.clone(),
+                    range,
+                }
+            } else {
+                Op::Copy {
+                    sheet: sheet.clone(),
+                    range,
+                }
+            });
+            ops.push(Op::Paste {
+                sheet,
+                cell: scenario.to.to_owned(),
+            });
+            Case {
+                name: format!("sizes_{}", scenario.name),
+                sheets: vec![spec("S1")],
+                ops,
+                reads: vec![],
+            }
+        })
+        .collect();
+    let observed = oracle::run(&cases)?.into_observed()?;
+    let mut found = Vec::new();
+    for (scenario, observed) in scenarios.iter().zip(&observed) {
+        let state = observed.sheets.first().ok_or("no sheet")?;
+        found.extend(size_differences(
+            scenario.name,
+            &sized_after(scenario)?,
+            state,
+        )?);
+    }
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}

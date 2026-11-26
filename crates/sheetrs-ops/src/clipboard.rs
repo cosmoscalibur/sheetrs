@@ -23,6 +23,7 @@ use sheetrs_formula::{
 };
 
 use crate::areas::{Layout, Rectangle, layout};
+use crate::line_sizes::{self, Sizes};
 use crate::reference::located;
 use crate::sheets::{after_deletion, sheet_after_rename};
 use crate::texts::{Reader, body, dialect, text_of, unshare};
@@ -113,6 +114,8 @@ struct Held {
     fingerprint: Option<u64>,
     /// The block joins several areas of the sheet, and holds the values of their formulas.
     areas: bool,
+    /// The widths and heights of the whole columns and rows that were taken.
+    sizes: Sizes,
 }
 
 /// The index of the sheet called `name`.
@@ -129,10 +132,22 @@ fn take_block(
     first: CellPos,
     last: CellPos,
     reader: &mut Reader<'_>,
+    copying: bool,
 ) -> Result<Block, Error> {
-    let arrays = arrays::inside(view, first, last)?;
+    let (arrays, left) = if copying {
+        arrays::copied(view, first, last)
+    } else {
+        (arrays::inside(view, first, last)?, Vec::new())
+    };
+    let in_left = |pos: CellPos| {
+        left.iter()
+            .any(|(a, b)| (a.row..=b.row).contains(&pos.row) && (a.col..=b.col).contains(&pos.col))
+    };
     let mut cells = Vec::new();
     for (pos, cell) in view.cells_in(first, last) {
+        if in_left(pos) {
+            continue;
+        }
         let formula = match cell.formula {
             None => None,
             Some(formula) => {
@@ -220,20 +235,30 @@ fn take(
     let names = name_texts(workbook);
     let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
     let mut reader = Reader::new(dialect, &name_refs);
-    let (first, last, block, joined) = match areas {
-        Layout::Single((first, last)) => (
-            first,
-            last,
-            take_block(&view, first, last, &mut reader)?,
-            false,
-        ),
+    let (first, last, block, joined, sizes) = match areas {
+        Layout::Single((first, last)) => {
+            // A copy takes the whole of an array whose first cell it holds, and leaves out the
+            // cells of an array that it cuts; a cut that cuts an array is refused.
+            let (first, last) = if cut {
+                (first, last)
+            } else {
+                arrays::grown(&view, first, last)
+            };
+            (
+                first,
+                last,
+                take_block(&view, first, last, &mut reader, !cut)?,
+                false,
+                line_sizes::taken(&view, first, last),
+            )
+        }
         Layout::Beside(areas) => {
             let (first, last, block) = join_areas(&view, &areas, true)?;
-            (first, last, block, true)
+            (first, last, block, true, Sizes::default())
         }
         Layout::Below(areas) => {
             let (first, last, block) = join_areas(&view, &areas, false)?;
-            (first, last, block, true)
+            (first, last, block, true, Sizes::default())
         }
     };
     let origin = Origin {
@@ -254,6 +279,7 @@ fn take(
         cut,
         fingerprint: None,
         areas: joined,
+        sizes,
     };
     Ok(Some((index, held)))
 }
@@ -1331,7 +1357,7 @@ fn pushed_block(
     (down, right): (u32, u32),
     reader: &mut Reader<'_>,
 ) -> Result<Block, Error> {
-    let block = take_block(view, first, last, reader)?;
+    let block = take_block(view, first, last, reader, false)?;
     let inside = |pos: CellPos| {
         let row = pos.row.checked_add(down).filter(|row| *row < MAX_ROWS);
         let col = pos.col.checked_add(right).filter(|col| *col < MAX_COLS);
@@ -1489,7 +1515,7 @@ pub(crate) fn paste_with(
     // formulas follow rewrites cells outside the destination first, so the workbook is put back
     // if a step fails. Any other paste only writes shared formulas out as the text they stand
     // for, which keeps the content, and then writes the block in one step that changes nothing
-    // when it fails.
+    // when it fails. The sizes of whole lines go last, and cannot fail.
     let (block, written_end) = match special {
         Some(chosen) => special_written(
             workbook,
@@ -1500,16 +1526,45 @@ pub(crate) fn paste_with(
         )?,
         None => (block, end),
     };
+    write_and_settle(
+        workbook,
+        clipboard,
+        &held,
+        following,
+        (dest, corner, written_end),
+        (&block, special.is_none()),
+    )
+}
+
+/// Writes `block` at `corner` of the sheet `dest` with the rewrites that follow a cut, gives the
+/// lines the sizes that the clipboard holds when `sizes` is set, and makes the cut a copy. A failure
+/// of the write puts the workbook back as it was when a cut makes formulas follow; the sizes cannot
+/// fail once the sheet is known.
+fn write_and_settle(
+    workbook: &mut Workbook,
+    clipboard: &Clipboard,
+    held: &Arc<Held>,
+    following: Option<Following>,
+    (dest, corner, written_end): (usize, CellPos, CellPos),
+    (block, sizes): (&Block, bool),
+) -> Result<(), Error> {
     let backup = following.is_some().then(|| workbook.clone());
-    let written = write_pasted(workbook, following, dest, (corner, written_end), &block);
+    let written = write_pasted(workbook, following, dest, (corner, written_end), block);
     if let Err(error) = written {
         if let Some(backup) = backup {
             workbook.restore(backup);
         }
         return Err(error);
     }
+    if sizes {
+        let extent = (
+            held.last.col - held.first.col + 1,
+            held.last.row - held.first.row + 1,
+        );
+        line_sizes::put(workbook, dest, corner, extent, &held.sizes)?;
+    }
     workbook.mark_formulas_stale();
-    clipboard.settle(&held);
+    clipboard.settle(held);
     Ok(())
 }
 
@@ -1529,7 +1584,7 @@ fn special_written(
         .ok_or_else(|| Error::NoSuchSheet(sheet.to_owned()))?;
     let mut reader = Reader::new(dialect, names);
     let Some(shift) = chosen.shift else {
-        let current = take_block(&view, corner, end, &mut reader)?;
+        let current = take_block(&view, corner, end, &mut reader, false)?;
         return Ok((special_block(current, block, chosen, dialect)?, end));
     };
     let (reach, away) = match shift {

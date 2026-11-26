@@ -3516,19 +3516,31 @@ fn array_copy_cut_take_whole_area() -> TestResult {
         clip_formula(&workbook, "S1", 3, 0).as_deref(),
         Some("A5:A6*2")
     );
-    let refused = run(
+    // A copy takes the whole of an array whose first cell it holds, and leaves out the cells of
+    // an array that it cuts; a cut that cuts an array is refused.
+    run(
         &mut workbook,
         &clipboard,
-        &[copy(rect("S1", (0, 3), (0, 3)))],
-    );
-    assert!(matches!(refused, Err(Error::ArrayFormula)));
+        &[copy(rect("S1", (0, 3), (0, 3))), paste(cell_at("S1", 8, 0))],
+    )?;
+    assert_eq!(areas(&workbook).last().copied(), Some(((8, 0), (9, 1))));
+    run(
+        &mut workbook,
+        &clipboard,
+        &[
+            copy(rect("S1", (1, 3), (1, 4))),
+            paste(cell_at("S1", 12, 0)),
+        ],
+    )?;
+    assert_eq!(areas(&workbook).len(), 3);
+    assert_eq!(held(&workbook, "S1", 12, 0), (Value::Empty, None));
     let refused = run(
         &mut workbook,
         &clipboard,
         &[cut(rect("S1", (0, 3), (0, 3)))],
     );
     assert!(matches!(refused, Err(Error::ArrayFormula)));
-    assert_eq!(areas(&workbook).len(), 2);
+    assert_eq!(areas(&workbook).len(), 3);
     Ok(())
 }
 

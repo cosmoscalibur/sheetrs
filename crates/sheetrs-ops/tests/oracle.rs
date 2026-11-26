@@ -2748,9 +2748,24 @@ fn sheet_ranges_arrays_copy_cut() -> TestResult {
         "paste_over_a_whole_array",
         vec![copy_step("S1", "G1:H2")?, paste_step("S1", "A1")?],
     );
-    let found = clipboard_differences(vec![
+    let parts = [
+        ("copy_the_first_cell_of_an_array", "A1"),
+        ("copy_the_top_right_of_an_array", "B1"),
+        ("copy_the_bottom_left_of_an_array", "A2"),
+        ("copy_the_row_of_the_first_cell", "A1:B1"),
+        ("copy_the_row_below_the_first_cell", "A2:B2"),
+        ("copy_the_column_beside_the_first_cell", "B1:B2"),
+    ];
+    let mut scenarios = vec![
         copy_3d, cut_3d, inside_3d, copy_array, cut_array, over_part, over_whole,
-    ])?;
+    ];
+    for (name, range) in parts {
+        scenarios.push(array_of(
+            name,
+            vec![copy_step("S1", range)?, paste_step("S1", "D4")?],
+        ));
+    }
+    let found = clipboard_differences(scenarios)?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
 }
