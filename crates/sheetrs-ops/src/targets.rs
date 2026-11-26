@@ -115,14 +115,19 @@ pub(crate) fn delete(
 ) -> Result<(), Error> {
     let named = name(workbook, references, "delete", true, true)?;
     let intact = clipboard::pending_cut(workbook, clipboard);
-    for ((sheet, axis), runs) in &named.lines {
-        lines::delete_runs(workbook, sheet, *axis, runs)?;
-    }
+    // The names go before the sheets, since deleting a sheet takes the names scoped to it. What
+    // was deleted before a failure stays deleted, so a cut stays followed in either case.
+    let deleted = (|| {
+        for ((sheet, axis), runs) in &named.lines {
+            lines::delete_runs(workbook, sheet, *axis, runs)?;
+        }
+        for found in &named.names {
+            names::delete_name(workbook, found)?;
+        }
+        Ok::<(), Error>(())
+    })();
     clipboard::after_lines_changed(workbook, clipboard, intact);
-    // The names go before the sheets, since deleting a sheet takes the names scoped to it.
-    for found in &named.names {
-        names::delete_name(workbook, found)?;
-    }
+    deleted?;
     for sheet in &named.sheets {
         sheets::delete_sheet(workbook, clipboard, sheet)?;
     }
@@ -139,14 +144,17 @@ pub(crate) fn insert(
 ) -> Result<(), Error> {
     let mut named = name(workbook, references, "insert", false, false)?;
     let intact = clipboard::pending_cut(workbook, clipboard);
-    for ((sheet, axis), runs) in &mut named.lines {
-        runs.sort_unstable_by(|a, b| b.cmp(a));
-        for (first, count) in runs.iter() {
-            lines::insert_lines(workbook, sheet, *axis, *first, *count)?;
+    let inserted = (|| {
+        for ((sheet, axis), runs) in &mut named.lines {
+            runs.sort_unstable_by(|a, b| b.cmp(a));
+            for (first, count) in runs.iter() {
+                lines::insert_lines(workbook, sheet, *axis, *first, *count)?;
+            }
         }
-    }
+        Ok::<(), Error>(())
+    })();
     clipboard::after_lines_changed(workbook, clipboard, intact);
-    Ok(())
+    inserted
 }
 
 /// Hides or shows what `references` name: rows, columns and sheets. `session` finds the

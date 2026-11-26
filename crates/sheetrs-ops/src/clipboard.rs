@@ -423,10 +423,31 @@ pub(crate) fn cut(
         unshare(workbook, index)?;
     }
     workbook.write_block(index, first, last, &Block::default())?;
-    workbook.mark_formulas_stale();
+    mark_readers(workbook, &[(index, first, last)]);
     held.fingerprint = Some(workbook.structure_fingerprint());
     clipboard.put(held);
     Ok(())
+}
+
+/// The rectangles of the workbook that a paste or a cut changed, each as its sheet and its first
+/// and last cell; `None` when the change cannot be told and every formula is to calculate again.
+type Changed = Option<Vec<(usize, CellPos, CellPos)>>;
+
+/// Marks the formulas that read a cell of `rectangles` to calculate again, as the office
+/// calculates only the dependents of the cells that changed.
+fn mark_readers(workbook: &mut Workbook, rectangles: &[(usize, CellPos, CellPos)]) {
+    for (sheet, pos) in sheetrs_calc::Session::new().formulas_that_read_any(workbook, rectangles) {
+        // A formula that the graph names exists, so marking it cannot fail.
+        let _ = workbook.mark_formula_stale(sheet, pos);
+    }
+}
+
+/// Marks what a paste changed to calculate again, or every formula when that is not known.
+fn mark_changed(workbook: &mut Workbook, changed: Changed) {
+    match changed {
+        Some(rectangles) => mark_readers(workbook, &rectangles),
+        None => workbook.mark_formulas_stale(),
+    }
 }
 
 /// Whether the clipboard holds a cut of `workbook` whose formulas still follow it: the workbook is
@@ -861,20 +882,30 @@ pub(crate) fn paste(
         Some(held) => tiles_over(workbook, &held, target)?,
         None => None,
     };
+    let mut changed = Some(Vec::new());
     let Some(tiles) = tiles else {
-        return paste_clipped(workbook, clipboard, target, None, None);
+        paste_clipped(workbook, clipboard, target, (None, None), &mut changed)?;
+        mark_changed(workbook, changed);
+        return Ok(());
     };
     // A paste that fails in a tile leaves the tiles before it written, and a cut that the first one
     // made a copy, so the workbook and the clipboard are put back.
     let backup = workbook.clone();
     let before = clipboard.held();
     for (corner, clip) in tiles {
-        if let Err(error) = paste_clipped(workbook, clipboard, &corner, None, Some(clip)) {
+        if let Err(error) = paste_clipped(
+            workbook,
+            clipboard,
+            &corner,
+            (None, Some(clip)),
+            &mut changed,
+        ) {
             workbook.restore(backup);
             clipboard.reinstate(before);
             return Err(error);
         }
     }
+    mark_changed(workbook, changed);
     Ok(())
 }
 
@@ -1559,7 +1590,10 @@ pub(crate) fn paste_with(
     target: &Reference,
     special: Option<Special>,
 ) -> Result<(), Error> {
-    paste_clipped(workbook, clipboard, target, special, None)
+    let mut changed = Some(Vec::new());
+    paste_clipped(workbook, clipboard, target, (special, None), &mut changed)?;
+    mark_changed(workbook, changed);
+    Ok(())
 }
 
 /// Pastes as [`paste_with`] does, and, with `clip`, only what falls on or before that cell of the
@@ -1569,8 +1603,8 @@ fn paste_clipped(
     workbook: &mut Workbook,
     clipboard: &Clipboard,
     target: &Reference,
-    special: Option<Special>,
-    clip: Option<CellPos>,
+    (special, clip): (Option<Special>, Option<CellPos>),
+    changed: &mut Changed,
 ) -> Result<(), Error> {
     let Some(held) = clipboard.held() else {
         return Ok(());
@@ -1678,6 +1712,9 @@ fn paste_clipped(
         following,
         (dest, corner, written_end),
         (&block, special.is_none() && clip.is_none()),
+        // A special paste may move or combine cells that were not measured, so it leaves every
+        // formula to calculate again.
+        (changed, special.is_none()),
     )
 }
 
@@ -1728,6 +1765,7 @@ fn write_and_settle(
     following: Option<Following>,
     (dest, corner, written_end): (usize, CellPos, CellPos),
     (block, sizes): (&Block, bool),
+    (changed, measured): (&mut Changed, bool),
 ) -> Result<(), Error> {
     let backup = following.is_some().then(|| workbook.clone());
     let written = write_pasted(workbook, following, dest, (corner, written_end), block);
@@ -1744,7 +1782,14 @@ fn write_and_settle(
         );
         line_sizes::put(workbook, dest, corner, extent, &held.sizes)?;
     }
-    workbook.mark_formulas_stale();
+    if !measured {
+        *changed = None;
+    } else if let Some(rectangles) = changed {
+        rectangles.push((dest, corner, written_end));
+        if held.cut && held.origin.workbook == workbook.identity() {
+            rectangles.push((held.origin.sheet, held.first, held.last));
+        }
+    }
     clipboard.settle(held);
     Ok(())
 }

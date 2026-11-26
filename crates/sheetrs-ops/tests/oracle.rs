@@ -4264,6 +4264,84 @@ fn undefined_name_reader_recalculates() -> TestResult {
     Ok(())
 }
 
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn clipboard_recalculates_only_what_it_changes() -> TestResult {
+    // Every formula has a cached result that it would not give, so a formula that is calculated
+    // again shows. A1 and A2 are values; B1 reads A1, C1 reads A1 and A2, E1 reads a cell that a
+    // paste writes over, G1 reads nothing that changes.
+    let sheets = || {
+        vec![
+            sheet(
+                "S1",
+                &[
+                    ("A1", CellInput::Number(1.0)),
+                    ("A2", CellInput::Number(2.0)),
+                    ("B1", formula("=A1+1")),
+                    ("C1", formula("=A1+A2")),
+                    ("E1", formula("=A10+1")),
+                    ("G1", formula("=1+1")),
+                    ("A10", CellInput::Number(7.0)),
+                ],
+            ),
+            sheet(
+                "S2",
+                &[("A1", formula("=$S1.A1+1")), ("B1", formula("=2+2"))],
+            ),
+        ]
+    };
+    let values = [
+        ("S1", "B1", 901.0),
+        ("S1", "C1", 902.0),
+        ("S1", "E1", 903.0),
+        ("S1", "G1", 904.0),
+        ("S2", "A1", 905.0),
+        ("S2", "B1", 906.0),
+    ];
+    let reads = [("S1", "A1:G12"), ("S2", "A1:B1")];
+    for (label, steps) in [
+        (
+            "copy_a_value_over_a_value",
+            vec![copy_step("S1", "A1")?, paste_step("S1", "A10")?],
+        ),
+        (
+            "copy_a_formula_over_a_value",
+            vec![copy_step("S1", "B1")?, paste_step("S1", "A10")?],
+        ),
+        (
+            "cut_a_value",
+            vec![cut_step("S1", "A1")?, paste_step("S1", "A10")?],
+        ),
+        (
+            "cut_a_formula",
+            vec![cut_step("S1", "B1")?, paste_step("S1", "A10")?],
+        ),
+        (
+            "cut_cells_that_are_read",
+            vec![cut_step("S1", "A1:A2")?, paste_step("S1", "A20")?],
+        ),
+        (
+            "copy_into_another_sheet",
+            vec![copy_step("S1", "A1")?, paste_step("S2", "C1")?],
+        ),
+    ] {
+        let book = stale_book(sheets(), &values, &[])?;
+        let (ops, operations): (Vec<Op>, Vec<Operation>) = steps
+            .into_iter()
+            .map(|step| (step.oracle, step.model))
+            .unzip();
+        let (found, _) = opened_differences(
+            &format!("clipboard_stale_{label}"),
+            &book,
+            ops,
+            &operations,
+            &reads,
+        )?;
+        assert!(found.is_empty(), "{label}\n{}", found.join("\n"));
+    }
+    Ok(())
+}
+
 /// The sheets `S1` and `S2` with a text in each cell of `A1:C3`.
 fn lettered_sheets() -> Vec<SheetSpec> {
     ["S1", "S2"]
