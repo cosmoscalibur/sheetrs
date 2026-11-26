@@ -4608,6 +4608,67 @@ fn a_sheet_deleted_between_a_clip_and_its_paste() -> TestResult {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn searching_values_recalculates_the_readers_cell_by_cell() -> TestResult {
+    let sheets = || {
+        vec![sheet(
+            "S1",
+            &[
+                ("A1", CellInput::Text("foo".to_owned())),
+                ("A2", CellInput::Text("foo".to_owned())),
+                ("B1", formula("=A1")),
+                ("B2", formula("=A2&\"foo\"")),
+                ("C1", formula("=B1")),
+                ("D1", CellInput::Text("foo".to_owned())),
+                ("D2", formula("=D1")),
+            ],
+        )]
+    };
+    let mut all = Vec::new();
+    for (label, range, search) in [
+        ("whole_sheet", "A1:D3", "foo"),
+        ("a_chain", "A1:C1", "foo"),
+        ("the_reader_first", "B1:B2", "foo"),
+        ("a_column_of_readers", "A1:A2", "foo"),
+        ("a_search_that_a_reader_stops_matching", "A1:D2", "fo"),
+    ] {
+        let case = Case {
+            name: format!("find_replace_incremental_{label}"),
+            sheets: sheets(),
+            ops: vec![
+                Op::FindReplace {
+                    sheet: "S1".to_owned(),
+                    range: range.to_owned(),
+                    search: search.to_owned(),
+                    replace: "zap".to_owned(),
+                    case_sensitive: false,
+                    whole_cell: false,
+                    values: true,
+                },
+                Op::Recalculate,
+            ],
+            reads: vec![read("S1", "A1:D3")],
+        };
+        let (first, last) = range.split_once(':').ok_or("a range")?;
+        let operation = Operation::FindReplace {
+            within: cells_ref("S1", first, last)?.into(),
+            search: sheetrs_ops::Search {
+                text: search.to_owned(),
+                matching: sheetrs_ops::Matching::Contains,
+                case_sensitive: false,
+                by_row: false,
+            },
+            replacement: "zap".to_owned(),
+            mode: sheetrs_ops::SearchIn::Values,
+        };
+        let found = differences_with(case, calculated_all, &[operation], recalculated, &[])?;
+        all.extend(found.iter().map(|line| format!("{label}: {line}")));
+    }
+    assert!(all.is_empty(), "\n{}", all.join("\n"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
 fn a_search_for_an_empty_text_changes_nothing() -> TestResult {
     for values in [false, true] {
         let case = Case {

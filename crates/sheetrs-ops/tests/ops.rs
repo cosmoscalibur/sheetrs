@@ -552,6 +552,49 @@ fn a_name_deleted_after_a_copy_is_read_as_an_error_by_the_paste() -> TestResult 
 }
 
 #[test]
+fn searching_values_looks_at_what_each_replacement_leaves_in_the_readers() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(
+        &mut workbook,
+        &[
+            (0, 0, Value::Text("foo".into()), None, false),
+            (1, 0, Value::Text("foo".into()), None, false),
+            (0, 1, Value::Text("foo".into()), Some("A1"), false),
+            (
+                1,
+                1,
+                Value::Text("foofoo".into()),
+                Some("A2&\"foo\""),
+                false,
+            ),
+        ],
+    )?;
+    let clipboard = Clipboard::new();
+    run(
+        &mut workbook,
+        &clipboard,
+        &[Operation::FindReplace {
+            within: rect("S1", (0, 0), (2, 3)).into(),
+            search: sheetrs_ops::Search {
+                text: "foo".to_owned(),
+                matching: sheetrs_ops::Matching::Contains,
+                case_sensitive: false,
+                by_row: false,
+            },
+            replacement: "zap".to_owned(),
+            mode: sheetrs_ops::SearchIn::Values,
+        }],
+    )?;
+    // B1 reads A1, which no longer matches when the search gets to it, so it stays a formula;
+    // B2 reads A2 and shows `zapfoo`, which matches, so it becomes a constant.
+    assert_eq!(held(&workbook, "S1", 0, 1).0, Value::Text("zap".into()));
+    assert_eq!(clip_formula(&workbook, "S1", 0, 1).as_deref(), Some("A1"));
+    assert_eq!(held(&workbook, "S1", 1, 1).0, Value::Text("zapzap".into()));
+    assert_eq!(clip_formula(&workbook, "S1", 1, 1), None);
+    Ok(())
+}
+
+#[test]
 fn deletion_cutting_array_refused() -> TestResult {
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("S1");

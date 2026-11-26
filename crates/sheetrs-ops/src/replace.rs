@@ -62,8 +62,26 @@ pub fn find_replace(
         return Ok(0);
     }
     let sheets = collect(workbook, &regions, search, replacement, mode)?;
-    let mut changed = 0;
     let mut cells: Vec<(usize, CellPos, CellPos)> = Vec::new();
+    let changed = if mode == SearchIn::Values && cascades(workbook, &regions, &sheets) {
+        replace_cell_by_cell(workbook, &regions, search, replacement, &mut cells)?
+    } else {
+        apply(workbook, sheets, &mut cells)?
+    };
+    // The formulas that read a cell that changed calculate again, and no others.
+    for (sheet, pos) in sheetrs_calc::Session::new().formulas_that_read_any(workbook, &cells) {
+        workbook.mark_formula_stale(sheet, pos)?;
+    }
+    Ok(changed)
+}
+
+/// Writes the edits and gives the cells that changed, and how many.
+fn apply(
+    workbook: &mut Workbook,
+    sheets: Vec<SheetEdits>,
+    cells: &mut Vec<(usize, CellPos, CellPos)>,
+) -> Result<usize, Error> {
+    let mut changed = 0;
     for SheetEdits {
         index,
         has_groups,
@@ -94,11 +112,100 @@ pub fn find_replace(
             changed += 1;
         }
     }
-    // The formulas that read a cell that changed calculate again, and no others.
-    for (sheet, pos) in sheetrs_calc::Session::new().formulas_that_read_any(workbook, &cells) {
-        workbook.mark_formula_stale(sheet, pos)?;
+    Ok(changed)
+}
+
+/// Whether a replacement of `sheets` changes the result that a formula of the regions shows, so
+/// that what the formula matched when the search began is not what the search finds there.
+fn cascades(
+    workbook: &Workbook,
+    regions: &[(String, CellPos, CellPos)],
+    sheets: &[SheetEdits],
+) -> bool {
+    let mut frontier: Vec<(usize, CellPos, CellPos)> = sheets
+        .iter()
+        .flat_map(|edited| {
+            edited
+                .edits
+                .iter()
+                .map(|(pos, _)| (edited.index, *pos, *pos))
+        })
+        .collect();
+    let mut reached: HashSet<(usize, CellPos)> = HashSet::new();
+    let mut session = sheetrs_calc::Session::new();
+    while !frontier.is_empty() {
+        let readers = session.formulas_that_read_any(workbook, &frontier);
+        frontier = Vec::new();
+        for (sheet, pos) in readers {
+            if reached.insert((sheet, pos)) {
+                frontier.push((sheet, pos, pos));
+            }
+        }
+    }
+    reached.iter().any(|(sheet, pos)| {
+        regions.iter().any(|(name, first, last)| {
+            workbook.find_sheet_position(name) == Some(*sheet)
+                && (first.row..=last.row).contains(&pos.row)
+                && (first.col..=last.col).contains(&pos.col)
+        })
+    })
+}
+
+/// Replaces the cells one at a time, in the order the oracle visits them, and calculates the
+/// formulas that read each cell it changes before it looks at the next, as the office does with
+/// automatic calculation on.
+fn replace_cell_by_cell(
+    workbook: &mut Workbook,
+    regions: &[(String, CellPos, CellPos)],
+    search: &Search,
+    replacement: &str,
+    cells: &mut Vec<(usize, CellPos, CellPos)>,
+) -> Result<usize, Error> {
+    let mut visited: HashSet<(String, CellPos)> = HashSet::new();
+    let mut changed = 0;
+    for (sheet, first, last) in regions {
+        let positions: Vec<CellPos> = workbook
+            .sheet(sheet)
+            .ok_or_else(|| Error::NoSuchSheet(sheet.clone()))?
+            .cells_in(*first, *last)
+            .map(|(pos, _)| pos)
+            .collect();
+        for pos in positions {
+            if !visited.insert((sheet.clone(), pos)) {
+                continue;
+            }
+            let one = [(sheet.clone(), pos, pos)];
+            let edits = collect(workbook, &one, search, replacement, SearchIn::Values)?;
+            let before = cells.len();
+            changed += apply(workbook, edits, cells)?;
+            if cells.len() > before {
+                recalculate_readers(workbook, &cells[before..])?;
+            }
+        }
     }
     Ok(changed)
+}
+
+/// Calculates the formulas that read `cells`, and those that read them in turn.
+fn recalculate_readers(
+    workbook: &mut Workbook,
+    cells: &[(usize, CellPos, CellPos)],
+) -> Result<(), Error> {
+    let readers = sheetrs_calc::Session::new().formulas_that_read_any(workbook, cells);
+    if readers.is_empty() {
+        return Ok(());
+    }
+    for (sheet, pos) in readers {
+        workbook.mark_formula_stale(sheet, pos)?;
+    }
+    // The results are only what the next cell is compared with: the formulas stay marked, and the
+    // calculation that follows the replacement gives them the values of its own clock.
+    let options = sheetrs_calc::Options {
+        now: sheetrs_calc::Clock::Fixed(0.0),
+        all: false,
+    };
+    sheetrs_calc::recalculate(workbook, options).map_err(|_| Error::NotCalculated)?;
+    Ok(())
 }
 
 /// The edits that the replacement makes, found without changing anything.
