@@ -4718,6 +4718,58 @@ fn a_rename_of_a_name_between_a_cut_and_its_paste() -> TestResult {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn calculate_and_calculate_all_over_a_workbook_with_stale_results() -> TestResult {
+    let sheets = || {
+        vec![sheet(
+            "S1",
+            &[
+                ("A1", CellInput::Number(1.0)),
+                ("B1", formula("=A1+1")),
+                ("C1", formula("=B1*2")),
+                ("D1", formula("=1+1")),
+                ("E1", formula("=NOW()*0")),
+            ],
+        )]
+    };
+    let values = [
+        ("S1", "B1", 901.0),
+        ("S1", "C1", 902.0),
+        ("S1", "D1", 903.0),
+        ("S1", "E1", 904.0),
+    ];
+    let mut all = Vec::new();
+    for (label, op, operation) in [
+        (
+            "calculate",
+            Op::Recalculate,
+            Operation::Calculate {
+                now: sheetrs_calc::Clock::Fixed(45_000.5),
+            },
+        ),
+        (
+            "calculate_all",
+            Op::RecalculateHard,
+            Operation::CalculateAll {
+                now: sheetrs_calc::Clock::Fixed(45_000.5),
+            },
+        ),
+    ] {
+        let book = stale_book(sheets(), &values, &[])?;
+        let (found, _) = opened_differences(
+            &format!("calculate_stale_{label}"),
+            &book,
+            vec![op],
+            &[operation],
+            &[("S1", "A1:E1")],
+        )?;
+        all.extend(found.iter().map(|line| format!("{label}: {line}")));
+    }
+    assert!(all.is_empty(), "\n{}", all.join("\n"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
 fn a_cut_rewrites_the_names_that_read_its_cells() -> TestResult {
     let sheets = || {
         vec![
