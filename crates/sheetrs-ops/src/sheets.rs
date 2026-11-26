@@ -2,12 +2,15 @@
 
 use std::convert::Infallible;
 
-use sheetrs_core::{NamedExpression, Visibility, Workbook, is_same_name, uppercase_name};
+use sheetrs_core::{
+    CellPos, MAX_COLS, MAX_ROWS, NamedExpression, Visibility, Workbook, is_same_name,
+    uppercase_name,
+};
 use sheetrs_formula::ast::{Expr, Kind, Sheets};
 use sheetrs_formula::{Context, Dialect, map_leaves, map_sheets, parse, parse_name, print};
 
 use crate::rewrite::{Change, rewrite_formulas};
-use crate::texts::dialect;
+use crate::texts::{Reader, body, dialect, unshare};
 use crate::{Clipboard, Error, SheetNameFault, clipboard, frame};
 
 /// Hides the sheet called `sheet`. A sheet that is the only one shown stays shown, as in the
@@ -86,11 +89,14 @@ pub(crate) fn duplicate_sheet(
         }
         None => default_copy_name(workbook, sheet),
     };
-    let copied = copied_names(workbook, from, position, &name);
+    let (copied, dropped) = copied_names(workbook, from, position, &name);
     let index = workbook.duplicate_sheet(from, &name, position)?;
     for mut copy in copied {
         copy.scope = Some(index);
         workbook.define_name(copy);
+    }
+    if dropped {
+        name_missing_as_error(workbook, index)?;
     }
     workbook.mark_formulas_stale();
     Ok(())
@@ -109,75 +115,305 @@ fn default_copy_name(workbook: &Workbook, sheet: &str) -> String {
     }
 }
 
+/// A name of the workbook as the copy of a sheet reads it: the expression with its sheets
+/// moved, whether it names the sheet copied, and the expression as it was.
+type Moved = (String, bool, Expr);
+
+/// Whether `expression` reads a cell or a range of cells.
+fn reads_a_cell(expression: &Expr) -> bool {
+    let mut found = false;
+    sheetrs_formula::visit(expression, &mut |leaf| {
+        found |= matches!(leaf, Kind::Reference(_));
+    });
+    found
+}
+
+/// Which of the names of the workbook the copy of a sheet takes: those that name the sheet, and
+/// those that read one of them by its name, as many steps removed as there are. `skip` tells the
+/// names that the sheet has of its own, which stay as they are.
+fn names_taken(
+    globals: &[(&NamedExpression, Option<Moved>)],
+    skip: &dyn Fn(&str) -> bool,
+) -> Vec<bool> {
+    let mut taken: Vec<bool> = globals
+        .iter()
+        .map(|(name, moved)| {
+            !skip(&name.name)
+                && moved
+                    .as_ref()
+                    .is_some_and(|(_, names_sheet, _)| *names_sheet)
+        })
+        .collect();
+    loop {
+        let before = taken.iter().filter(|taken| **taken).count();
+        for (place, (name, moved)) in globals.iter().enumerate() {
+            let Some((_, _, parsed)) = moved else {
+                continue;
+            };
+            if taken[place] || skip(&name.name) {
+                continue;
+            }
+            let mut reads_taken = false;
+            sheetrs_formula::visit(parsed, &mut |leaf| {
+                if let Kind::Name {
+                    text,
+                    defined: true,
+                } = leaf
+                {
+                    reads_taken |= globals
+                        .iter()
+                        .zip(&taken)
+                        .any(|((other, _), is)| *is && is_same_name(&other.name, text));
+                }
+            });
+            taken[place] = reads_taken;
+        }
+        if taken.iter().filter(|taken| **taken).count() == before {
+            return taken;
+        }
+    }
+}
+
+/// Where the sheets of a workbook stand when the copy of the sheet at index `from` is placed at
+/// `at`, and what a reference to a sheet names once the copy is in place.
+struct Placement {
+    from: usize,
+    at: usize,
+    copy: String,
+    folded: Vec<String>,
+    originals: Vec<String>,
+}
+
+impl Placement {
+    fn new(workbook: &Workbook, from: usize, position: usize, copy: &str) -> Self {
+        let originals: Vec<String> = workbook
+            .sheets()
+            .map(|view| view.name().to_owned())
+            .collect();
+        Self {
+            from,
+            at: position.min(originals.len()),
+            copy: copy.to_owned(),
+            folded: originals.iter().map(|name| uppercase_name(name)).collect(),
+            originals,
+        }
+    }
+
+    fn index_of(&self, sheet: &str) -> Option<usize> {
+        let folded = uppercase_name(sheet);
+        self.folded.iter().position(|other| *other == folded)
+    }
+
+    /// The sheet that a reference to `sheet` names: as the oracle gives it, the one at the index
+    /// of the sheet it named once the copy is in place, and the copy for the sheet itself.
+    fn moved(&self, sheet: &str) -> String {
+        match self.index_of(sheet) {
+            Some(old) if old == self.from || old == self.at => self.copy.clone(),
+            Some(old) if old > self.at => self.originals[old - 1].clone(),
+            _ => sheet.to_owned(),
+        }
+    }
+
+    /// The sheet at `place` once the copy is in place.
+    fn name_at(&self, place: usize) -> String {
+        match place.cmp(&self.at) {
+            std::cmp::Ordering::Equal => self.copy.clone(),
+            std::cmp::Ordering::Greater => self.originals[place - 1].clone(),
+            std::cmp::Ordering::Less => self.originals[place].clone(),
+        }
+    }
+
+    /// The place that the sheet at `old` has once the copy is in place; the sheet copied is
+    /// taken as the copy.
+    fn after(&self, old: usize) -> usize {
+        match old {
+            old if old == self.from => self.at,
+            old if old >= self.at => old + 1,
+            old => old,
+        }
+    }
+
+    /// What a reference to sheets becomes in the copy, and whether it names the sheet copied. A
+    /// range of sheets keeps what its ends are, which follow their sheets, and the end that is the
+    /// sheet copied is the copy; the ends are written in the order of the sheets.
+    fn reference(
+        &self,
+        reference: &sheetrs_formula::ast::Reference,
+    ) -> Option<(sheetrs_formula::ast::Reference, bool)> {
+        let sheets = reference.sheets.as_ref()?;
+        let first = self.index_of(&sheets.first);
+        let Some(last) = &sheets.last else {
+            let one = sheetrs_formula::ast::Reference {
+                sheets: Some(Sheets {
+                    first: self.moved(&sheets.first),
+                    last: None,
+                }),
+                area: reference.area,
+            };
+            return Some((one, first == Some(self.from)));
+        };
+        let (first, last) = (first?, self.index_of(last)?);
+        let covers = first.min(last) <= self.from && self.from <= first.max(last);
+        let (one, other) = (self.after(first), self.after(last));
+        let (low, high) = (one.min(other), one.max(other));
+        let range = sheetrs_formula::ast::Reference {
+            sheets: Some(Sheets {
+                first: self.name_at(low),
+                last: (low != high).then(|| self.name_at(high)),
+            }),
+            area: reference.area,
+        };
+        Some((range, covers))
+    }
+}
+
 /// The names that the copy of the sheet at index `from`, placed at `position`, has: those scoped
-/// to the sheet, and those of the workbook that name the sheet unless the sheet has one of the
-/// same name. The sheet that each of their references names is, as the oracle gives it, the one
-/// that is at the index of the sheet it named once the copy is in place; the references to the
-/// sheet itself name the copy.
+/// to the sheet that stand for cells, and those of the workbook that cover the sheet or read one
+/// that does, unless the sheet has one of the same name. The references to the sheet itself name
+/// the copy. The second value tells that a name of the sheet was left out.
 fn copied_names(
     workbook: &Workbook,
     from: usize,
     position: usize,
     copy: &str,
-) -> Vec<NamedExpression> {
+) -> (Vec<NamedExpression>, bool) {
     let dialect = dialect(workbook);
-    let sheets: Vec<String> = workbook
-        .sheets()
-        .map(|view| uppercase_name(view.name()))
-        .collect();
-    let originals: Vec<String> = workbook
-        .sheets()
-        .map(|view| view.name().to_owned())
-        .collect();
-    let at = position.min(sheets.len());
+    let placement = Placement::new(workbook, from, position, copy);
     let defined: Vec<&str> = workbook
         .names()
         .iter()
         .map(|name| name.name.as_str())
         .collect();
-    let index_of = |sheet: &str| {
-        let folded = uppercase_name(sheet);
-        sheets.iter().position(|other| *other == folded)
-    };
-    let moved = |sheet: &str| match index_of(sheet) {
-        Some(old) if old == from || old == at => copy.to_owned(),
-        Some(old) if old > at => originals[old - 1].clone(),
-        _ => sheet.to_owned(),
-    };
     let rewrite = |name: &NamedExpression| {
         let parsed = parse_name(&name.expression, dialect, Context { names: &defined }).ok()?;
         let mut names_sheet = false;
-        let expression = print(
-            &map_sheets(&parsed, &mut |sheet| {
-                names_sheet |= index_of(sheet) == Some(from);
-                moved(sheet)
-            }),
-            dialect,
-        );
-        Some((expression, names_sheet))
+        let rewritten = map_leaves(&parsed, &mut |leaf| {
+            let Kind::Reference(reference) = leaf else {
+                return Ok::<_, Infallible>(None);
+            };
+            Ok(placement.reference(reference).map(|(moved, covers)| {
+                names_sheet |= covers;
+                Kind::Reference(moved)
+            }))
+        });
+        let Ok(rewritten) = rewritten;
+        Some((print(&rewritten, dialect), names_sheet, parsed))
     };
-    let mut copied: Vec<NamedExpression> = workbook
-        .names()
-        .iter()
-        .filter(|name| name.scope == Some(from))
-        .map(|name| NamedExpression {
-            expression: rewrite(name).map_or_else(|| name.expression.clone(), |(text, _)| text),
-            ..name.clone()
+    // A name of the sheet that stands for no cell, such as one that is another name, is not copied.
+    let own_names = || {
+        workbook
+            .names()
+            .iter()
+            .filter(|name| name.scope == Some(from))
+    };
+    let mut copied: Vec<NamedExpression> = own_names()
+        .filter_map(|name| match rewrite(name) {
+            Some((text, _, parsed)) => reads_a_cell(&parsed).then(|| NamedExpression {
+                expression: text,
+                ..name.clone()
+            }),
+            None => Some(name.clone()),
         })
         .collect();
     let own = copied.len();
-    for name in workbook.names().iter().filter(|name| name.scope.is_none()) {
-        let shadowed = copied[..own]
+    let dropped = own != own_names().count();
+    let globals: Vec<(&NamedExpression, Option<Moved>)> = workbook
+        .names()
+        .iter()
+        .filter(|name| name.scope.is_none())
+        .map(|name| (name, rewrite(name)))
+        .collect();
+    let own_has = |name: &str| {
+        copied[..own]
             .iter()
-            .any(|local| is_same_name(&local.name, &name.name));
-        if let Some((expression, true)) = rewrite(name).filter(|_| !shadowed) {
+            .any(|local| is_same_name(&local.name, name))
+    };
+    let taken = names_taken(&globals, &own_has);
+    for ((name, moved), is) in globals.into_iter().zip(taken) {
+        if let (true, Some((expression, _, _))) = (is, moved) {
             copied.push(NamedExpression {
                 expression,
                 ..name.clone()
             });
         }
     }
-    copied
+    (copied, dropped)
+}
+
+/// Writes `#NAME?` in the formulas of the sheet at `index` where they read a name that neither the
+/// sheet nor the workbook defines, as the oracle writes the formulas of a copy that read a name of
+/// the sheet that was not copied.
+fn name_missing_as_error(workbook: &mut Workbook, index: usize) -> Result<(), Error> {
+    let dialect = dialect(workbook);
+    let defined: Vec<String> = workbook
+        .names()
+        .iter()
+        .map(|name| name.name.clone())
+        .collect();
+    let defined_refs: Vec<&str> = defined.iter().map(String::as_str).collect();
+    let exists = |text: &str| {
+        workbook.names().iter().any(|name| {
+            name.scope.is_none() || name.scope == Some(index)
+        } && is_same_name(&name.name, text))
+    };
+    let mut reader = Reader::new(dialect, &defined_refs);
+    let mut edits: Vec<(CellPos, String)> = Vec::new();
+    let has_groups = {
+        let Some(view) = workbook.sheets().nth(index) else {
+            return Ok(());
+        };
+        for (pos, cell) in view.cells_in(
+            CellPos { row: 0, col: 0 },
+            CellPos {
+                row: MAX_ROWS - 1,
+                col: MAX_COLS - 1,
+            },
+        ) {
+            let Some(formula) = cell.formula else {
+                continue;
+            };
+            let (text, _) = reader
+                .text(&view, pos, formula)
+                .ok_or(Error::SharedFormula)?;
+            let Some(inner) = body(dialect, &text) else {
+                continue;
+            };
+            let Ok(expression) = parse(
+                inner,
+                dialect,
+                Context {
+                    names: &defined_refs,
+                },
+            ) else {
+                continue;
+            };
+            let rewritten = map_leaves(&expression, &mut |leaf| {
+                Ok::<_, Infallible>(match leaf {
+                    Kind::Name {
+                        text,
+                        defined: true,
+                    } if !exists(text) => Some(Kind::Error("#NAME?".to_owned())),
+                    _ => None,
+                })
+            });
+            let Ok(rewritten) = rewritten;
+            if rewritten != expression {
+                let prefix = &text[..text.len() - inner.len()];
+                edits.push((pos, format!("{prefix}{}", print(&rewritten, dialect))));
+            }
+        }
+        view.has_shared_groups()
+    };
+    if edits.is_empty() {
+        return Ok(());
+    }
+    if has_groups {
+        unshare(workbook, index)?;
+    }
+    for (pos, text) in edits {
+        workbook.set_formula_text(index, pos, &text, true)?;
+    }
+    Ok(())
 }
 
 /// What keeps `LibreOffice` from accepting `name` for a sheet, which has to be not empty, without

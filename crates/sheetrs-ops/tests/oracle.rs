@@ -1747,6 +1747,77 @@ fn sheet_copy_keeps_cells_names_hidden_rows() -> TestResult {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn sheet_copy_with_names_that_read_names_and_ranges_of_sheets() -> TestResult {
+    let sheets = || {
+        vec![
+            sheet("S1", &[("A1", CellInput::Number(1.0))]),
+            sheet(
+                "S2",
+                &[
+                    ("A1", CellInput::Number(2.0)),
+                    ("B1", formula("=SUM(CHAIN)")),
+                ],
+            ),
+            sheet(
+                "S3",
+                &[
+                    ("A1", CellInput::Number(3.0)),
+                    ("B1", formula("=SUM(MID)")),
+                    ("B2", formula("=SUM(LOCAL)")),
+                ],
+            ),
+        ]
+    };
+    let mut all = Vec::new();
+    for (copied, position) in [("S2", 99_u32), ("S1", 99), ("S3", 0)] {
+        let case = Case {
+            name: "duplicate_sheet_names".to_owned(),
+            sheets: sheets(),
+            ops: vec![
+                add_name("BASE", "$S2.$A$1", None),
+                add_name("CHAIN", "BASE", None),
+                add_name("MID", "$S1.$A$1:$S3.$A$1", None),
+                add_name("LOCAL", "BASE", Some("S3")),
+                Op::DuplicateSheet {
+                    sheet: copied.to_owned(),
+                    name: Some("C".to_owned()),
+                    position,
+                },
+                Op::RecalculateHard,
+            ],
+            reads: vec![read("S2", "A1:B1"), read("S3", "A1:B2"), read("C", "A1:B2")],
+        };
+        let (mut found, names, workbook) = compare(
+            case,
+            |workbook| {
+                define(workbook, "BASE", None, "S2!$A$1");
+                define(workbook, "CHAIN", None, "BASE");
+                define(workbook, "MID", None, "S1:S3!$A$1");
+                define(workbook, "LOCAL", Some(2), "BASE");
+            },
+            &[Operation::DuplicateSheet {
+                sheet: copied.to_owned(),
+                name: Some("C".to_owned()),
+                position: usize::try_from(position)?,
+            }],
+            calculate,
+            &[],
+            true,
+        )?;
+        let mut ours = names_of_model(&workbook);
+        ours.sort();
+        let theirs = deletion_names_of_the_oracle(&names);
+        if ours != theirs {
+            found.push(format!("names: oracle {theirs:?}, ours {ours:?}"));
+        }
+        all.extend(found.iter().map(|line| format!("copy {copied}: {line}")));
+    }
+    assert!(all.is_empty(), "\n{}", all.join("\n"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
 fn copy_keeps_hidden_rows_shown() -> TestResult {
     let operations = || {
         [

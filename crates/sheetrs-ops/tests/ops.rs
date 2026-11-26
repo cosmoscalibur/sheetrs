@@ -3107,6 +3107,36 @@ fn sheet_copy_takes_sheet_names() -> TestResult {
 }
 
 #[test]
+fn sheet_copy_takes_the_names_that_cover_the_sheet_and_the_names_that_read_them() -> TestResult {
+    let mut workbook = workbook_of_three()?;
+    named(&mut workbook, "base", None, "B!$A$1");
+    named(&mut workbook, "chain", None, "base");
+    named(&mut workbook, "mid", None, "A:C!$A$1");
+    named(&mut workbook, "cellname", Some(1), "B!$A$2");
+    named(&mut workbook, "bare", Some(1), "base");
+    named(&mut workbook, "unrelated", None, "A!$A$1");
+    apply(&mut workbook, &duplicate("B", Some("X"), 99))?;
+    let sheets = sheet_names(&workbook);
+    let mut copies: Vec<(String, String)> = workbook
+        .names()
+        .iter()
+        .filter(|name| name.scope.is_some_and(|at| sheets[at] == "X"))
+        .map(|name| (name.name.clone(), name.expression.replace('\'', "")))
+        .collect();
+    copies.sort();
+    let expected: Vec<(String, String)> = [
+        ("base", "X!$A$1"),
+        ("cellname", "X!$A$2"),
+        ("chain", "base"),
+        ("mid", "A:C!$A$1"),
+    ]
+    .map(|(name, expression)| (name.to_owned(), expression.to_owned()))
+    .into();
+    assert_eq!(copies, expected);
+    Ok(())
+}
+
+#[test]
 fn copy_marks_every_formula() -> TestResult {
     let mut workbook = Workbook::new();
     put(
