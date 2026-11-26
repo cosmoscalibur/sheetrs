@@ -163,6 +163,56 @@ fn array_formula_edits_are_refused_as_the_office_refuses_them() -> TestResult {
 }
 
 #[test]
+fn sheet_and_sheets_of_a_copy_give_its_place_and_the_count() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(
+        &mut workbook,
+        &[
+            (0, 0, Value::Number(-1.0), Some("_xlfn.SHEET()"), true),
+            (1, 0, Value::Number(-1.0), Some("_xlfn.SHEETS()"), true),
+        ],
+    )?;
+    apply(&mut workbook, &duplicate("S1", Some("Copy"), 1))?;
+    recalculated(&mut workbook, true)?;
+    let value = |sheet: &str, row: u32| {
+        workbook.sheet(sheet).and_then(|view| {
+            view.get(CellPos { row, col: 0 })
+                .map(|cell| cell.to_cell().value)
+        })
+    };
+    assert_eq!(value("S1", 0), Some(Value::Number(1.0)));
+    assert_eq!(value("Copy", 0), Some(Value::Number(2.0)));
+    assert_eq!(value("S1", 1), Some(Value::Number(2.0)));
+    assert_eq!(value("Copy", 1), Some(Value::Number(2.0)));
+    // A sheet that moves, and one that is added, change the place and the count they give.
+    apply(
+        &mut workbook,
+        &Operation::MoveSheet {
+            sheet: "Copy".to_owned(),
+            position: 0,
+        },
+    )?;
+    apply(
+        &mut workbook,
+        &Operation::AddSheet {
+            name: "Third".to_owned(),
+            position: 2,
+        },
+    )?;
+    recalculated(&mut workbook, true)?;
+    let value = |sheet: &str, row: u32| {
+        workbook.sheet(sheet).and_then(|view| {
+            view.get(CellPos { row, col: 0 })
+                .map(|cell| cell.to_cell().value)
+        })
+    };
+    assert_eq!(value("Copy", 0), Some(Value::Number(1.0)));
+    assert_eq!(value("S1", 0), Some(Value::Number(2.0)));
+    assert_eq!(value("S1", 1), Some(Value::Number(3.0)));
+    Ok(())
+}
+
+#[test]
 fn deletion_cutting_array_refused() -> TestResult {
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("S1");
