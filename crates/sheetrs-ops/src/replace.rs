@@ -282,7 +282,12 @@ fn collect(
                     return Err(Error::NotCalculated);
                 }
                 replace_in(&shown, replacement, search).map(|replaced| Edit::Constant {
-                    value: typed(&replaced),
+                    value: sheetrs_formula::typed_input(
+                        &replaced,
+                        workbook.locale(),
+                        workbook.date_system(),
+                        0.0,
+                    ),
                     had_formula: has_formula,
                 })
             };
@@ -333,21 +338,5 @@ fn replace_in(text: &str, replacement: &str, search: &Search) -> Option<String> 
             }
             found.then_some(out)
         }
-    }
-}
-
-/// The value that typing `text` into a cell with the default format gives: a plain decimal number
-/// is a number (`inf` and `nan` are text), nothing is an empty cell and the rest is text.
-fn typed(text: &str) -> Value {
-    if text.is_empty() {
-        return Value::Empty;
-    }
-    let trimmed = text.trim();
-    let plain = trimmed
-        .chars()
-        .all(|c| c.is_ascii_digit() || matches!(c, '.' | 'e' | 'E' | '+' | '-'));
-    match trimmed.parse::<f64>() {
-        Ok(number) if plain && number.is_finite() => Value::Number(number + 0.0),
-        _ => Value::Text(text.into()),
     }
 }

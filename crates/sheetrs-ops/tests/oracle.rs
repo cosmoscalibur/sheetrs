@@ -4669,6 +4669,70 @@ fn searching_values_recalculates_the_readers_cell_by_cell() -> TestResult {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_replacement_is_typed_as_the_office_types_it() -> TestResult {
+    // `=1+1` makes a formula and `1/2` a date of the current year, which the replacement does not
+    // take (see the open defects).
+    let typed = [
+        "TRUE",
+        "true",
+        "False",
+        "1/2/2020",
+        "2020-01-02",
+        "50%",
+        "'abc",
+        "12:30",
+        "1e3",
+        " 7 ",
+        "1,5",
+        "$5",
+        "+3",
+        "-3",
+        "0x10",
+        "1.",
+        ".5",
+        "007",
+        "#N/A",
+        "1 000",
+        "(5)",
+        "-5%",
+        "5-",
+    ];
+    let mut all = Vec::new();
+    for text in typed {
+        let case = Case {
+            name: "typed".to_owned(),
+            sheets: vec![sheet("S1", &[("A1", CellInput::Text("x".to_owned()))])],
+            ops: vec![Op::FindReplace {
+                sheet: "S1".to_owned(),
+                range: "A1".to_owned(),
+                search: "x".to_owned(),
+                replace: text.to_owned(),
+                case_sensitive: false,
+                whole_cell: true,
+                values: true,
+            }],
+            reads: vec![read("S1", "A1")],
+        };
+        let operation = Operation::FindReplace {
+            within: cells_ref("S1", "A1", "A1")?.into(),
+            search: sheetrs_ops::Search {
+                text: "x".to_owned(),
+                matching: sheetrs_ops::Matching::Whole,
+                case_sensitive: false,
+                by_row: false,
+            },
+            replacement: text.to_owned(),
+            mode: sheetrs_ops::SearchIn::Values,
+        };
+        let found = differences_with(case, calculated_all, &[operation], recalculated, &[])?;
+        all.extend(found.iter().map(|line| format!("{text:?}: {line}")));
+    }
+    assert!(all.is_empty(), "\n{}", all.join("\n"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
 fn a_search_for_an_empty_text_changes_nothing() -> TestResult {
     for values in [false, true] {
         let case = Case {

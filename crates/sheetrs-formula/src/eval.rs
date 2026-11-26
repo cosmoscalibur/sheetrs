@@ -786,6 +786,32 @@ pub(crate) fn text_number(text: &str) -> Option<f64> {
     negative.map(|value| if percent { -value / 100.0 } else { -value })
 }
 
+/// What typing `text` into a cell with the default format leaves there: nothing for an empty
+/// text, the text without its leading apostrophe when it has one, the number that `text_number`
+/// reads (a boolean is its number), and the text otherwise. A date without a year takes the one of
+/// `now`, a serial date of the workbook. A text that starts with `=` is left as the text it is.
+#[must_use]
+pub fn typed_input(
+    text: &str,
+    locale: &std::sync::Arc<sheetrs_core::Locale>,
+    system: sheetrs_core::DateSystem,
+    now: f64,
+) -> Value {
+    if text.is_empty() {
+        return Value::Empty;
+    }
+    if let Some(rest) = text.strip_prefix('\'') {
+        return Value::Text(rest.into());
+    }
+    crate::datetext::use_system(system);
+    crate::datetext::use_now(now);
+    crate::locale_scope::use_locale(locale);
+    match text_number(text) {
+        Some(number) if number.is_finite() => Value::Number(number + 0.0),
+        _ => Value::Text(text.into()),
+    }
+}
+
 fn is_number_space(character: char) -> bool {
     matches!(character, ' ' | '\u{a0}' | '\u{202f}')
 }
