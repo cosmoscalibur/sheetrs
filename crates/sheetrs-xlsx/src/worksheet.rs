@@ -407,10 +407,35 @@ fn start_row(
 /// scan reads one by one are checked, not those inside the text of a formula, a value or an inline
 /// string.
 fn well_formed(element: &BytesStart<'_>, part: &str) -> Result<(), Error> {
+    if distinct_attributes(element) {
+        return Ok(());
+    }
     for attribute in element.attributes() {
         attribute.map_err(|source| Error::xml(part, source.into()))?;
     }
     Ok(())
+}
+
+/// The most attributes that [`distinct_attributes`] accepts.
+const COMPARED_ATTRIBUTES: usize = 8;
+
+/// Whether `element` has at most [`COMPARED_ATTRIBUTES`] attributes, all well formed and with
+/// different names: the cases in which [`well_formed`] needs no error. A name is its text with
+/// the prefix, as `quick_xml` compares them.
+fn distinct_attributes(element: &BytesStart<'_>) -> bool {
+    let mut attributes = element.attributes();
+    attributes.with_checks(false);
+    let mut names = [""; COMPARED_ATTRIBUTES];
+    for (count, attribute) in attributes.enumerate() {
+        let Ok(attribute) = attribute else {
+            return false;
+        };
+        if count == COMPARED_ATTRIBUTES || names[..count].contains(&attribute.key.into_inner()) {
+            return false;
+        }
+        names[count] = attribute.key.into_inner();
+    }
+    true
 }
 
 /// Records the style of a cell that has one.
@@ -872,5 +897,56 @@ fn cell_value<'a>(
         Some("d") => sheetrs_io::iso_date(stored, context.date_system, sheetrs_io::DateRules::XLSX)
             .map_or_else(|| ValueRef::Text(stored), ValueRef::Number),
         Some(_) => ValueRef::Empty,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use quick_xml::events::BytesStart;
+
+    use super::well_formed;
+
+    fn element(attributes: &str) -> BytesStart<'_> {
+        BytesStart::from_content(format!("c {attributes}"), 1)
+    }
+
+    #[test]
+    fn distinct_attributes_are_well_formed() {
+        assert!(well_formed(&element(r#"r="A1" s="1" t="n""#), "sheet").is_ok());
+        assert!(well_formed(&element(""), "sheet").is_ok());
+    }
+
+    #[test]
+    fn a_repeated_attribute_is_not_well_formed() {
+        assert!(well_formed(&element(r#"r="A1" s="1" r="B2""#), "sheet").is_err());
+    }
+
+    #[test]
+    fn more_attributes_than_are_compared_are_still_checked() {
+        let names: Vec<String> = (0..12).map(|n| format!(r#"a{n}="1""#)).collect();
+        let distinct = names.join(" ");
+        assert!(well_formed(&element(&distinct), "sheet").is_ok());
+        let repeated = format!(r#"{distinct} a3="2""#);
+        assert!(well_formed(&element(&repeated), "sheet").is_err());
+    }
+
+    #[test]
+    fn the_limit_of_compared_attributes_is_not_a_limit_of_attributes() {
+        let names: Vec<String> = (0..8).map(|n| format!(r#"a{n}="1""#)).collect();
+        let eight = names.join(" ");
+        assert!(well_formed(&element(&eight), "sheet").is_ok());
+        assert!(well_formed(&element(&format!(r#"{eight} a7="2""#)), "sheet").is_err());
+        assert!(well_formed(&element(&format!(r#"{eight} a9="2""#)), "sheet").is_ok());
+    }
+
+    #[test]
+    fn a_prefix_is_part_of_the_name_of_an_attribute() {
+        assert!(well_formed(&element(r#"x:a="1" x:a="2""#), "sheet").is_err());
+        assert!(well_formed(&element(r#"x:a="1" y:a="2""#), "sheet").is_ok());
+    }
+
+    #[test]
+    fn a_malformed_attribute_is_not_well_formed() {
+        assert!(well_formed(&element(r#"r="A1" s=1"#), "sheet").is_err());
     }
 }

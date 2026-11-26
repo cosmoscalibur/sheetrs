@@ -2,6 +2,7 @@
 //! behaviour for text that is not what the cell type announces.
 
 use std::borrow::Cow;
+use std::cell::RefCell;
 
 use sheetrs_core::{ErrorKind, MAX_COLS, MAX_ROWS};
 use sheetrs_io::{XML_WHITESPACE, decimal_prefix, integer_prefix_skipping, is_wide_whitespace};
@@ -234,7 +235,6 @@ fn error_literal(formula: &str) -> bool {
 /// error, the line breaks and tabs between the tokens are spaces, and the text of an error
 /// compiles.
 pub(crate) fn compiles(formula: &str) -> bool {
-    const PREFIX: &str = "xlsx";
     let body = formula.trim_matches(' ');
     if body.is_empty() {
         return false;
@@ -242,7 +242,18 @@ pub(crate) fn compiles(formula: &str) -> bool {
     if error_literal(body) {
         return true;
     }
-    let mut text = String::with_capacity(PREFIX.len() + 1 + body.len());
+    TRANSLATED.with_borrow_mut(|text| compiles_translated(body, text))
+}
+
+thread_local! {
+    /// The translated text that the last call of [`compiles`] on the thread left.
+    static TRANSLATED: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+/// Whether `body`, put in the terms of the scanner in `text`, compiles.
+fn compiles_translated(body: &str, text: &mut String) -> bool {
+    const PREFIX: &str = "xlsx";
+    text.clear();
     text.push_str(PREFIX);
     text.push(':');
     let mut quote: Option<char> = None;
@@ -277,7 +288,7 @@ pub(crate) fn compiles(formula: &str) -> bool {
     if text.trim_end_matches(' ').ends_with(',') {
         return false;
     }
-    sheetrs_formula::keeps_cached_result(&text, &[(PREFIX, sheetrs_formula::Grammar::Excel)])
+    sheetrs_formula::keeps_cached_result(text, &[(PREFIX, sheetrs_formula::Grammar::Excel)])
 }
 
 /// The text of a shared or inline string with its line breaks normalized: a carriage return
@@ -821,6 +832,23 @@ mod compile_tests {
             "()",
         ] {
             assert!(!compiles(text), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_verdict_does_not_depend_on_the_text_before_it() {
+        let texts = [
+            ("SUM(A1:B2)", true),
+            ("SUM(1,", false),
+            ("SUM(1;2)", false),
+            ("IF(A1>0,\"a\",\"b\")", true),
+            ("1+", false),
+            ("SUM({1,2;3,4})", true),
+            ("SUM(1,", false),
+            ("A1", true),
+        ];
+        for (text, verdict) in texts.into_iter().chain(texts.into_iter().rev()) {
+            assert_eq!(compiles(text), verdict, "{text:?}");
         }
     }
 }

@@ -1,5 +1,6 @@
 //! Which formula texts of ODS `LibreOffice` keeps the cached result of when it loads them.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -217,16 +218,37 @@ pub fn keeps_cached_result(text: &str, declared: &[(&str, Grammar)]) -> bool {
     Scanner::new(body, grammar).compiles()
 }
 
+/// The buffers of a [`Scanner`].
+#[derive(Default)]
+struct Buffers {
+    chars: Vec<char>,
+    name: String,
+    stack: Vec<Frame>,
+}
+
+thread_local! {
+    /// The buffers that the last scanner of the thread left.
+    static SPARE: RefCell<Buffers> = RefCell::new(Buffers::default());
+}
+
 impl Scanner {
     fn new(body: &str, grammar: Grammar) -> Self {
-        let chars: Vec<char> = body.chars().collect();
+        let Buffers {
+            mut chars,
+            mut name,
+            mut stack,
+        } = SPARE.with_borrow_mut(std::mem::take);
+        chars.clear();
+        chars.extend(body.chars());
+        name.clear();
+        stack.clear();
         Scanner {
             grammar,
             last_close: chars.iter().rposition(|c| *c == ']'),
             chars,
-            name: String::new(),
+            name,
             at: 0,
-            stack: Vec::new(),
+            stack,
             operand: true,
             fresh: true,
             lone_plus: false,
@@ -382,7 +404,20 @@ impl Scanner {
         self.count_while(self.at, |c| c == '!')
     }
 
+    /// Whether the text compiles; the buffers go back to the thread.
     fn compiles(mut self) -> bool {
+        let verdict = self.scan();
+        SPARE.with_borrow_mut(|spare| {
+            *spare = Buffers {
+                chars: self.chars,
+                name: self.name,
+                stack: self.stack,
+            };
+        });
+        verdict
+    }
+
+    fn scan(&mut self) -> bool {
         while let Some(c) = self.peek(0) {
             if c == ' ' {
                 self.at += 1;
