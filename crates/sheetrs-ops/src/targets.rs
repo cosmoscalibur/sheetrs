@@ -167,7 +167,8 @@ pub(crate) fn visibility(
 }
 
 /// Empties the cells that `references` cover, after checking all of them, so that one that
-/// fails leaves the workbook as it was.
+/// fails leaves the workbook holding what it held (its shared formulas may have been written out
+/// as the text they stand for, which is the same content).
 pub(crate) fn clear(workbook: &mut Workbook, references: &[Reference]) -> Result<(), Error> {
     let prepared = references
         .iter()

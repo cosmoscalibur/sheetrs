@@ -119,8 +119,14 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// The number of columns whose shared formulas [`unshare`] reads before it writes them out.
+const UNSHARE_BATCH_COLUMNS: u32 = 16;
+
 /// Writes out the shared formulas of the sheet at index `index` as the text of each cell, so that
-/// no cell depends on the text of another one. Nothing changes when one of them cannot be read.
+/// no cell depends on the text of another one. When one of them cannot be read it stops with an
+/// error, and the cells written out until then hold the formula they held. The texts of a batch of
+/// columns wait in one buffer, so the operation holds at most one batch on top of the formula
+/// texts, instead of a `String` for each of the hundreds of thousands of members of a sheet.
 pub(crate) fn unshare(workbook: &mut Workbook, index: usize) -> Result<(), Error> {
     let dialect = dialect(workbook);
     let names: Vec<String> = workbook
@@ -129,23 +135,46 @@ pub(crate) fn unshare(workbook: &mut Workbook, index: usize) -> Result<(), Error
         .map(|name| name.name.clone())
         .collect();
     let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
-    let view = workbook
+    let extent = workbook
         .sheets()
         .nth(index)
-        .ok_or_else(|| Error::NoSuchSheet(String::new()))?;
+        .ok_or_else(|| Error::NoSuchSheet(String::new()))?
+        .extent();
     let mut reader = Reader::new(dialect, &name_refs);
+    // The texts of a batch and, for each cell, where its text ends.
+    let mut texts = String::new();
     let mut members = Vec::new();
-    for (pos, cell) in view.cells_by_column() {
-        let Some(formula @ FormulaRef::Shared { .. }) = cell.formula else {
-            continue;
-        };
-        let (text, _) = reader
-            .text(&view, pos, formula)
-            .ok_or(Error::SharedFormula)?;
-        members.push((pos, text));
-    }
-    for (pos, text) in members {
-        workbook.set_formula_text(index, pos, &text, false)?;
+    if let Some((first, last)) = extent {
+        for from in (first.col..=last.col).step_by(UNSHARE_BATCH_COLUMNS as usize) {
+            let to = from.saturating_add(UNSHARE_BATCH_COLUMNS - 1).min(last.col);
+            let view = workbook
+                .sheets()
+                .nth(index)
+                .expect("the sheet was found for its extent");
+            texts.clear();
+            members.clear();
+            for (pos, cell) in view.cells_in(
+                CellPos { row: 0, col: from },
+                CellPos {
+                    row: u32::MAX,
+                    col: to,
+                },
+            ) {
+                let Some(formula @ FormulaRef::Shared { .. }) = cell.formula else {
+                    continue;
+                };
+                let (text, _) = reader
+                    .text(&view, pos, formula)
+                    .ok_or(Error::SharedFormula)?;
+                texts.push_str(&text);
+                members.push((pos, texts.len()));
+            }
+            let mut start = 0;
+            for &(pos, end) in &members {
+                workbook.set_formula_text(index, pos, &texts[start..end], false)?;
+                start = end;
+            }
+        }
     }
     workbook.drop_shared_groups(index)?;
     Ok(())

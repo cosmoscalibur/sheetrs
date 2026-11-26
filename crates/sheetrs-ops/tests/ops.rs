@@ -230,6 +230,48 @@ fn values_replacement_keeps_shared_formulas() -> TestResult {
 }
 
 #[test]
+fn values_replacement_writes_out_shared_members_in_every_batch_of_columns() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
+    let mut builder = workbook.sheet_builder("S2");
+    let anchor = CellPos { row: 0, col: 1 };
+    builder.load_view(
+        anchor,
+        &ValueRef::Number(0.0),
+        Some(FormulaRef::Text("SUM(S1!A1:A5)")),
+        false,
+        Some(SharedMember {
+            group: 0,
+            anchor_covers_itself: Some(true),
+        }),
+    )?;
+    builder.set_shared_anchor(0, anchor);
+    for col in [5, 21, 41] {
+        builder.load_view(
+            CellPos { row: 0, col },
+            &ValueRef::Number(0.0),
+            Some(FormulaRef::Shared { index: 0 }),
+            false,
+            Some(SharedMember {
+                group: 0,
+                anchor_covers_itself: None,
+            }),
+        )?;
+    }
+    builder.finish_loaded();
+    apply(&mut workbook, &Operation::to_values("S2", anchor, anchor))?;
+    for (col, text) in [
+        (5, "SUM('S1'!E1:E5)"),
+        (21, "SUM('S1'!U1:U5)"),
+        (41, "SUM('S1'!AO1:AO5)"),
+    ] {
+        assert_eq!(formula_text(&workbook, "S2", 0, col).as_deref(), Some(text));
+    }
+    assert!(!workbook.sheet("S2").ok_or("no sheet")?.has_shared_groups());
+    Ok(())
+}
+
+#[test]
 fn deletion_recalculates_whole_line_readers() -> TestResult {
     let mut workbook = Workbook::new();
     put(

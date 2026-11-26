@@ -40,7 +40,8 @@ struct SheetEdits {
 /// decimal number is a number, an empty text empties the cell and any other text is text. A
 /// number is looked at as its text with 15 significant digits. Cells of an array formula do not
 /// change. The formulas of the workbook are marked to calculate again. Everything is checked
-/// before anything changes, so an error leaves the workbook as it was.
+/// before anything changes, so an error leaves the workbook holding what it held (its shared
+/// formulas may have been written out as the text they stand for, which is the same content).
 ///
 /// # Errors
 ///

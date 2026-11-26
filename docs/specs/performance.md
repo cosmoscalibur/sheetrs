@@ -57,6 +57,7 @@ compared byte by byte:
 | Each rectangle that formulas read once in the graph, and the walk over rectangles | `TC2025` −5.6 %, `usuario 5` −7.5 %, `usuario 4` −8 % | −22 % in `TC2025`, −25 % in `usuario 5` |
 | Two threads read the formulas that a deletion rewrites | `TC2025` −18 %, `PT2026` −17 % | +3 % |
 | Two threads read what the formulas read, to build the graph | `TC2025` −22 %, `usuario 5` −13 % | +4 % |
+| Shared formulas written out in batches of 16 columns that share one text buffer, when a conversion to values needs them as text | none | −8 % in `PT2026` (398 to 367 MB), −2 % in `TC2025` (483 to 472 MB) |
 
 Not done, with the reason: the graph is already built once for hiding rows, the conversions and the
 first calculation, and once after the deletions (a count of the builds, 2); 94 % of the formulas that
@@ -70,5 +71,5 @@ calculation and the deletion costs about 1.8 KB for each formula (905 MB in `usu
 | Defect | Closes in | Why it waits |
 | --- | --- | --- |
 | The time of the books of `motor usuario` is 25–26 % of the office, above the goal of 15 %: reading takes 1.0 s, the flow 1.8 s and writing 1.1 s of 3.8 s in `usuario 5`. | M7 | Writing with the fastest compression level takes 0.5 s less but makes the file 55 % larger (11.0 MB to 17.1 MB), far over the 5 % limit of the output size, so it is not an option; the goal has to come from reading and calculation. |
-| The peak memory of the production books is 16–17 % of the office (`TC2025` 495 MB, `PT2026` 404 MB), above the goal of 15 %. | M7 | What remains is the model (177 MB after the read), the graph (190 MB), the texts of the formulas that a deletion wrote again, which are added to the arena without freeing the earlier ones, and the memory that the second thread of the reads keeps. |
+| The peak memory of `TC2025` is 16 % of the office (472 MB), above the goal of 15 %; that of `PT2026` (367 MB) is at it. | M7 | The peak is the graph built for hiding rows (about 175 MB in `PT2026`, 215 MB in `TC2025`, held until the first deletion) on top of the model (115 MB after the read), and in `TC2025` the graph built again for the last calculation (+55 MB). Compacting the texts of the formulas that a deletion wrote again (70 MB and 105 MB unread at the end) left the peak as it was, because the peak is reached before the deletions. |
 | The graph of reads is built again after the deletions, and each formula is read again to do it. | M7 | A deletion already reads and adjusts the formulas it changes; giving their reads to the graph is a change of the planner. |
