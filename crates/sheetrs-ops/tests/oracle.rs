@@ -2661,6 +2661,64 @@ fn a_paste_into_a_range_larger_than_the_clipboard() -> TestResult {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_paste_of_whole_lines_into_a_larger_range() -> TestResult {
+    let cells = [
+        ("A1", number(1.0)),
+        ("B1", number(2.0)),
+        ("A2", number(3.0)),
+        ("B2", formula("=A1+A2")),
+    ];
+    let mut scenarios = Vec::new();
+    for (name, copied, target, accepted) in [
+        ("rows_into_a_taller_range", "1:2", "A5:A10", true),
+        ("rows_into_a_range_of_columns", "1:2", "A5:C8", false),
+        (
+            "rows_into_a_range_of_two_columns_one_row",
+            "1:2",
+            "A5:B5",
+            false,
+        ),
+        (
+            "rows_into_a_range_of_one_column_two_rows",
+            "1:2",
+            "B5:B6",
+            false,
+        ),
+        ("rows_into_a_non_multiple", "1:2", "A5:A9", true),
+        ("rows_into_whole_rows", "1:2", "5:10", true),
+        (
+            "rows_into_a_row_not_the_first_column",
+            "1:2",
+            "C5:C10",
+            false,
+        ),
+        ("columns_into_a_wider_range", "A:B", "D1:G1", true),
+        ("columns_into_a_range_of_rows", "A:B", "D1:G3", false),
+        ("columns_into_whole_columns", "A:B", "D:G", true),
+        ("columns_into_a_column_with_two_rows", "A:B", "D3:G3", false),
+        ("columns_into_two_rows_one_column", "A:B", "D3:D4", false),
+    ] {
+        scenarios.push(Scenario::new(
+            name,
+            clip_sheets(&cells),
+            vec![
+                copy_step("S1", copied)?,
+                if accepted {
+                    paste_step("S1", target)?
+                } else {
+                    refused_paste("S1", target)?
+                },
+            ],
+            &[("S1", "A1:H12")],
+        ));
+    }
+    let found = clipboard_differences(scenarios)?;
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
 fn paste_replaces_cells_moves_styles() -> TestResult {
     let cells = [
         ("A3", number(5.0)),

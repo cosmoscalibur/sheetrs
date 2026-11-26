@@ -871,21 +871,31 @@ const MAX_PASTE_REPEATS: u64 = 10_000;
 /// cells repeat over the range from its first cell, the last repeat is cut at the edge of the
 /// range, and in a direction where the range is not larger the cells are pasted whole. A cut
 /// goes in its first place and is a copy for the others. `None` when the cells are pasted once, at
-/// the first cell of the target: cells of several areas, whole lines, and a target that is not
-/// larger than the cells in any direction.
+/// the first cell of the target: cells of several areas, and a target that is not larger than the
+/// cells in any direction. Whole rows are refused ([`Error::PasteOutOfRange`]) in a range of several
+/// columns that is not whole, and whole columns in one of several rows.
 fn tiles_over(
     workbook: &Workbook,
     held: &Held,
     target: &Reference,
 ) -> Result<Option<Vec<(Reference, CellPos)>>, Error> {
-    let whole_rows = held.first.col == 0 && held.last.col + 1 == MAX_COLS;
-    let whole_columns = held.first.row == 0 && held.last.row + 1 == MAX_ROWS;
-    if held.areas || whole_rows || whole_columns {
+    if held.areas {
         return Ok(None);
     }
     let Some((sheet, first, last)) = located(workbook, target)? else {
         return Ok(None);
     };
+    let whole_rows = held.first.col == 0 && held.last.col + 1 == MAX_COLS;
+    let whole_columns = held.first.row == 0 && held.last.row + 1 == MAX_ROWS;
+    // Whole rows go in a range of one column or of whole rows, and whole columns in a range of one
+    // row or of whole columns.
+    let in_one_line = |from: u32, to: u32, count: u32| from == to || to - from + 1 == count;
+    if whole_rows != whole_columns
+        && (whole_rows && !in_one_line(first.col, last.col, MAX_COLS)
+            || whole_columns && !in_one_line(first.row, last.row, MAX_ROWS))
+    {
+        return Err(Error::PasteOutOfRange);
+    }
     let (height, width) = (
         held.last.row - held.first.row + 1,
         held.last.col - held.first.col + 1,

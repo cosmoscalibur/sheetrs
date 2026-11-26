@@ -445,6 +445,38 @@ fn a_paste_of_part_of_an_array_over_a_larger_range_is_refused_and_changes_nothin
 }
 
 #[test]
+fn whole_rows_repeat_over_rows_and_are_refused_over_several_columns() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(
+        &mut workbook,
+        &[
+            (0, 0, Value::Number(1.0), None, false),
+            (1, 0, Value::Number(2.0), None, false),
+        ],
+    )?;
+    let clipboard = Clipboard::new();
+    let rows = rect("S1", (0, 0), (1, sheetrs_core::MAX_COLS - 1));
+    run(
+        &mut workbook,
+        &clipboard,
+        &[copy(rows), paste(rect("S1", (4, 0), (8, 0)))],
+    )?;
+    // The two rows repeat, and the last repeat is cut after its first row.
+    for (row, value) in [(4, 1.0), (5, 2.0), (6, 1.0), (7, 2.0), (8, 1.0)] {
+        assert_eq!(held(&workbook, "S1", row, 0).0, Value::Number(value));
+    }
+    assert_eq!(held(&workbook, "S1", 9, 0).0, Value::Empty);
+    let result = run(
+        &mut workbook,
+        &clipboard,
+        &[paste(rect("S1", (11, 0), (12, 2)))],
+    );
+    assert!(matches!(result, Err(Error::PasteOutOfRange)));
+    assert_eq!(held(&workbook, "S1", 11, 0).0, Value::Empty);
+    Ok(())
+}
+
+#[test]
 fn deletion_cutting_array_refused() -> TestResult {
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("S1");
