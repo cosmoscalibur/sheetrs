@@ -92,6 +92,76 @@ fn missing_sheet_reported() {
     assert!(matches!(result, Err(Error::NoSuchSheet(name)) if name == "Missing"));
 }
 
+/// A workbook whose sheet `S1` has the array formula `ROW(1:3)` over `first` to `last`.
+fn lone_array_formula(
+    first: (u32, u32),
+    last: (u32, u32),
+) -> Result<Workbook, Box<dyn std::error::Error>> {
+    let mut workbook = Workbook::new();
+    let mut builder = workbook.sheet_builder("S1");
+    builder.fill_array(
+        CellPos {
+            row: first.0,
+            col: first.1,
+        },
+        CellPos {
+            row: last.0,
+            col: last.1,
+        },
+        "ROW(1:3)",
+    )?;
+    builder.finish();
+    Ok(workbook)
+}
+
+/// The cases that the office was observed on (`array_edit_observations.tsv`): an operation that
+/// reaches part of an array formula, or inserts a line where the array starts, is refused, and
+/// one that moves it whole or leaves it alone is not.
+#[test]
+fn array_formula_edits_are_refused_as_the_office_refuses_them() -> TestResult {
+    type Case = ((u32, u32), (u32, u32), Operation, bool);
+    let cases: Vec<Case> = vec![
+        // The array is `A1:A3`.
+        ((0, 0), (2, 0), Operation::delete_rows("S1", 0, 1), true),
+        ((0, 0), (2, 0), Operation::delete_rows("S1", 1, 1), true),
+        ((0, 0), (2, 0), Operation::delete_rows("S1", 2, 1), true),
+        ((0, 0), (2, 0), Operation::delete_rows("S1", 0, 2), true),
+        ((0, 0), (2, 0), Operation::delete_rows("S1", 0, 3), false),
+        ((0, 0), (2, 0), Operation::add_rows("S1", 1, 1), true),
+        ((0, 0), (2, 0), Operation::add_rows("S1", 0, 1), true),
+        ((0, 0), (2, 0), Operation::add_rows("S1", 3, 1), false),
+        // The array is `A5:A7`: what is above it moves it whole.
+        ((4, 0), (6, 0), Operation::add_rows("S1", 1, 1), false),
+        ((4, 0), (6, 0), Operation::delete_rows("S1", 1, 2), false),
+        // The array is `A2:A4`: a row inserted at its first row cuts it, one above it does not.
+        ((1, 0), (3, 0), Operation::add_rows("S1", 1, 1), true),
+        ((1, 0), (3, 0), Operation::add_rows("S1", 0, 1), false),
+        // The array is `B1:B3`.
+        ((0, 1), (2, 1), Operation::add_columns("S1", 0, 1), false),
+        ((0, 1), (2, 1), Operation::delete_columns("S1", 0, 1), false),
+        ((0, 1), (2, 1), Operation::add_rows("S1", 1, 1), true),
+        ((0, 1), (2, 1), Operation::add_columns("S1", 2, 1), false),
+        ((0, 1), (2, 1), Operation::delete_columns("S1", 1, 1), false),
+        // The array is `D1:E2`.
+        ((0, 3), (1, 4), Operation::delete_columns("S1", 3, 1), true),
+        ((0, 3), (1, 4), Operation::delete_columns("S1", 3, 2), false),
+        ((0, 3), (1, 4), Operation::add_columns("S1", 4, 1), true),
+        ((0, 3), (1, 4), Operation::add_columns("S1", 3, 1), true),
+        ((0, 3), (1, 4), Operation::add_columns("S1", 2, 1), false),
+    ];
+    for (first, last, operation, refused) in cases {
+        let mut workbook = lone_array_formula(first, last)?;
+        let result = apply(&mut workbook, &operation);
+        assert_eq!(
+            matches!(result, Err(Error::ArrayFormula)),
+            refused,
+            "{operation:?} over {first:?} to {last:?}"
+        );
+        assert!(refused || result.is_ok(), "{operation:?}: {result:?}");
+    }
+    Ok(())
+}
+
 #[test]
 fn deletion_cutting_array_refused() -> TestResult {
     let mut workbook = Workbook::new();
@@ -2281,8 +2351,12 @@ fn insertion_inside_array_refused() -> TestResult {
     assert_eq!(array_rows(&workbook)?, vec![(0, 2), (5, 6)]);
     apply(&mut workbook, &add_rows(3, 1))?;
     assert_eq!(array_rows(&workbook)?, vec![(0, 2), (6, 7)]);
-    apply(&mut workbook, &add_rows(0, 1))?;
-    assert_eq!(array_rows(&workbook)?, vec![(1, 3), (7, 8)]);
+    // The office also refuses a row inserted at the first row of an array.
+    assert!(matches!(
+        apply(&mut workbook, &add_rows(0, 1)),
+        Err(Error::ArrayFormula)
+    ));
+    assert_eq!(array_rows(&workbook)?, vec![(0, 2), (6, 7)]);
     Ok(())
 }
 
@@ -3553,7 +3627,7 @@ fn missing_target_refused_clipboard_kept() -> TestResult {
     Ok(())
 }
 
-fn array_book() -> Result<Workbook, Box<dyn std::error::Error>> {
+fn array_with_source_values() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("S1");
     builder.fill_array(
@@ -3589,7 +3663,7 @@ fn areas(workbook: &Workbook) -> Vec<((u32, u32), (u32, u32))> {
 
 #[test]
 fn array_copy_cut_take_whole_area() -> TestResult {
-    let mut workbook = array_book()?;
+    let mut workbook = array_with_source_values()?;
     let clipboard = Clipboard::new();
     run(
         &mut workbook,
@@ -3641,7 +3715,7 @@ fn array_copy_cut_take_whole_area() -> TestResult {
 
 #[test]
 fn paste_over_array_part_refused() -> TestResult {
-    let mut workbook = array_book()?;
+    let mut workbook = array_with_source_values()?;
     let clipboard = Clipboard::new();
     run(
         &mut workbook,

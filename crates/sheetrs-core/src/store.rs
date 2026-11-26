@@ -1122,7 +1122,7 @@ impl Sheet {
     }
 
     /// Confirms that deleting `count` rows or columns from `first` stays inside the coordinates
-    /// and cuts no array formula.
+    /// and cuts no array formula: one that lies whole inside what is deleted goes with it.
     pub(crate) fn check_deletion(
         &self,
         line: Line,
@@ -1134,11 +1134,11 @@ impl Sheet {
             Line::Rows => |pos| pos.row,
             Line::Columns => |pos| pos.col,
         };
-        if self
-            .arrays
-            .iter()
-            .any(|(a, b)| coordinate(*a) < end && coordinate(*b) >= first)
-        {
+        if self.arrays.iter().any(|(a, b)| {
+            coordinate(*a) < end
+                && coordinate(*b) >= first
+                && !(coordinate(*a) >= first && coordinate(*b) < end)
+        }) {
             return Err(EditError::ArrayCut);
         }
         Ok(())
@@ -1163,7 +1163,7 @@ impl Sheet {
         if self
             .arrays
             .iter()
-            .any(|(a, b)| coordinate(*a) < first && coordinate(*b) >= first)
+            .any(|(a, b)| coordinate(*a) <= first && coordinate(*b) >= first)
         {
             return Err(EditError::ArrayCut);
         }
@@ -1294,6 +1294,8 @@ impl Sheet {
             .map(|(_, column)| column.rows.len())
             .sum();
         self.last_column = 0;
+        self.arrays
+            .retain(|(a, b)| coordinate(*a) < first || coordinate(*b) >= end);
         for (a, b) in &mut self.arrays {
             *a = moved(*a);
             *b = moved(*b);
