@@ -4768,6 +4768,81 @@ fn calculate_and_calculate_all_over_a_workbook_with_stale_results() -> TestResul
     Ok(())
 }
 
+/// Formulas whose text the model does not read, as an XLSX spells them.
+const UNREADABLE: &[&str] = &[
+    "SUM(A20:A21",
+    "FOOBAR(A20)",
+    "A20+",
+    "A20 A21",
+    "[1]Ext!A20",
+    "Table1[Col]",
+    "'No sheet'!A20",
+    "SUM(A20,)",
+    "A20:",
+    "_xlfn.UNKNOWN(A20)",
+];
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn probe_unreadable_formulas() -> TestResult {
+    let mut workbook = Workbook::new();
+    let mut builder = workbook.sheet_builder("S1");
+    builder.set(
+        at("A20")?,
+        &Cell {
+            value: Value::Number(5.0),
+            formula: None,
+            stale: false,
+        },
+    )?;
+    builder.set(
+        at("A21")?,
+        &Cell {
+            value: Value::Number(6.0),
+            formula: None,
+            stale: false,
+        },
+    )?;
+    for (index, text) in UNREADABLE.iter().enumerate() {
+        builder.set(
+            CellPos {
+                row: u32::try_from(index)?,
+                col: 2,
+            },
+            &Cell {
+                value: Value::Number(777.0),
+                formula: Some(Formula::Text((*text).to_owned())),
+                stale: false,
+            },
+        )?;
+    }
+    builder.finish();
+    for (label, ops, operations) in [
+        ("opened", vec![], vec![]),
+        (
+            "row_deleted",
+            vec![Op::DeleteRows {
+                sheet: "S1".to_owned(),
+                rows: "10".to_owned(),
+            }],
+            vec![Operation::delete_rows("S1", 9, 1)],
+        ),
+    ] {
+        let (found, _) = opened_differences(
+            &format!("unreadable_{label}"),
+            &workbook,
+            ops,
+            &operations,
+            &[("S1", "C1:C10")],
+        )?;
+        eprintln!("PROBE {label}:");
+        for line in found {
+            eprintln!("PROBE   {line}");
+        }
+    }
+    Ok(())
+}
+
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
 fn a_cut_rewrites_the_names_that_read_its_cells() -> TestResult {

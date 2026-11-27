@@ -10,14 +10,14 @@
 # Everything lands in ~/.cache/sheetrs-work/m4/<round>; only counts, times, sizes and memory are written to
 # `results.tsv` and `compare.txt`. The programs and the data files hold the contents of the books: `clean` removes
 # them, and the books never leave the machine.
-# With ONLY=<regex> only the books whose label starts with it are measured, and with NO_UNO=1 the office is not run.
+# With ONLY=<regex> only the books whose label starts with it are measured, and with NO_UNO=1 LibreOffice is not run.
 # Per book: the book is compiled with its detected inputs and outputs (and again with the book embedded, for the
 # sizes); the program runs with the inputs of the book itself, with five numeric inputs moved by 1 % (picked with the
 # seed) and with every numeric input moved by 1 % (`few` and `many`); the book without compiling it runs the same
 # inputs and the two outputs are compared byte by byte; the fourth set, `all`, moves nothing and calculates every
-# formula (`--all`, `calculateAll` in the office), which is what a forced calculation does. The same inputs go through UNO too (`compile_uno.py`: open the
+# formula (`--all`, `calculateAll` in LibreOffice), which is what a forced calculation does. The same inputs go through UNO too (`compile_uno.py`: open the
 # book, put the inputs in with the automatic calculation off, calculate once, read the values of every sheet), so each
-# book and set of inputs has three times and three peaks of memory: the office, the book without compiling it and
+# book and set of inputs has three times and three peaks of memory: LibreOffice, the book without compiling it and
 # the compiled program.
 set -euo pipefail
 
@@ -42,7 +42,7 @@ measured() {
   rm -f "$work/timing.tmp"
 }
 
-# The same, for the office: `compile_uno.py` prints the line of `run_measured.py` itself.
+# The same, for LibreOffice: `compile_uno.py` prints the line of `run_measured.py` itself.
 measured_uno() {
   local label="$1" step="$2"
   shift 2
@@ -134,7 +134,7 @@ for book in books:
         c, r = rows.get((book, f"compiled_{scenario}")), rows.get((book, f"runtime_{scenario}"))
         u = rows.get((book, f"uno_{scenario}"))
         if c and r:
-            office = f"\toffice {u[2]} ms {int(u[3]) // 1024} MB" if u else ""
+            office = f"\tLibreOffice {u[2]} ms {int(u[3]) // 1024} MB" if u else ""
             print(f"{book}\t{scenario}\tcompiled {c[2]} ms {int(c[3]) // 1024} MB\truntime {r[2]} ms {int(r[3]) // 1024} MB{office}"
                   f"\ttime {int(c[2]) / int(r[2]):.2f}\tmemory {int(c[3]) / int(r[3]):.2f}")
 PY

@@ -6,7 +6,8 @@ inputs in (the file that `compile_perturb.py` writes: `{"Sheet!A1": value}`) wit
 calculation off, calculates what is dirty once (or every formula with `--all`) and reads the values of every sheet, which is what a
 compiled program gives back. It prints one tab separated line for each phase on the standard output,
 `phase<TAB>milliseconds<TAB>peak_kib<TAB>rss_kib`, for `start` (the office up and connected, which is not
-counted), `load`, `inputs` and `read`, then `total` and `status`; and, on the standard error, the line
+counted), `load`, `put` (the inputs, one call of the bridge for each run of neighbours: the time of the bridge
+and not of the office, so it is not counted either), `calculate` and `read`, then `total` and `status`; and, on the standard error, the line
 `label<TAB>wall_ms<TAB>peak_kib<TAB>exit` that `run_measured.py` prints, so that `bench-compile.sh` reads
 both the same way. The peak of a phase is the high-water mark of the resident set of the office plus the
 one of this script, both reset before the phase, so it is an upper bound of the memory of the pair.
@@ -14,6 +15,7 @@ one of this script, both reset before the phase, so it is an upper bound of the 
 
 import importlib.util
 import json
+import shutil
 import sys
 import tempfile
 import time
@@ -88,7 +90,13 @@ def put_inputs(document, inputs):
 def write_run(sheet, run):
     row, first = run[0][0], run[0][1]
     area = sheet.getCellRangeByPosition(first, row, run[-1][1], row)
-    area.setDataArray((tuple(value for _, _, value in run),))
+    try:
+        area.setDataArray((tuple(float(value) for _, _, value in run),))
+    except Exception:
+        # A run that the office does not take as a block (a cell that it protects, for instance) goes one
+        # cell at a time.
+        for row, column, value in run:
+            sheet.getCellByPosition(column, row).setValue(float(value))
 
 
 def read_values(document):
@@ -113,6 +121,11 @@ def main():
     code = 0
     with tempfile.TemporaryDirectory(prefix="sheetrs-compile-") as directory:
         work = Path(directory)
+        # The office opens a book of a read-only mount read-only, and then it takes no block of values,
+        # so the book is copied first, before the time starts.
+        copy = work / "book.xlsx"
+        shutil.copyfile(source, copy)
+        source = copy
         office = oracle.start_office(work, pipe)
         phases = Phases(None)
         try:
@@ -133,16 +146,24 @@ def main():
                 source.as_uri(), "_blank", 0, (oracle.property_value("Hidden", True),)
             )
             phases.end("load", started)
-            phase = "inputs"
+            phase = "put"
             started = phases.begin()
             if inputs or everything:
                 document.enableAutomaticCalculation(False)
                 put_inputs(document, inputs)
-                if everything:
-                    document.calculateAll()
-                else:
-                    document.calculate()
-            phases.end("inputs", started)
+            phases.end("put", started, counts=False)
+            # The memory of the phase counts for the peak, though its time does not.
+            phases.peak = max(
+                phases.peak,
+                status_kib(phases.office_pid, "VmHWM") + status_kib(phases.me, "VmHWM"),
+            )
+            phase = "calculate"
+            started = phases.begin()
+            if everything:
+                document.calculateAll()
+            elif inputs:
+                document.calculate()
+            phases.end("calculate", started)
             phase = "read"
             started = phases.begin()
             cells = read_values(document)
@@ -162,6 +183,7 @@ def main():
             print(
                 f"status\tfailed\t{phase}\telapsed_ms={(time.monotonic() - began) * 1000:.0f}"
                 f"\tpeak_kib={peak}\toffice_exit={office.poll()}\terror={type(error).__name__}"
+                f"\tmessage={str(error)[:200]!r}\tline={error.__traceback__.tb_lineno}"
             )
             phases.peak = max(phases.peak, peak)
         finally:
