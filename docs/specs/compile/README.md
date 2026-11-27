@@ -10,6 +10,6 @@ outputs; it is the version of the workbook that keeps the business logic and dro
 | [Pruning](pruning.md) | What the compiled workbook keeps: the cone of the outputs, and the sheets that hold it |
 | [Compiled form](compiled-form.md) | The binary form of the workbook, the payload that holds it and the artifact |
 | [Running](run.md) | Input and output data, the clock and the seed, and the embedded workbook |
-| [Command line](cli.md) | `sheetrs inspect`, `compile` and `run`, and the runtime of an artifact |
+| [Command line](cli.md) | `sheetrs manifest`, `compile` and `run`, and the runtime of an artifact |
 | [WebAssembly](wasm.md) | The runtime compiled for `wasm32-wasip1` and how an artifact is packaged for it |
 | [Acceptance](acceptance.md) | The compiled workbook against the same workbook without compiling it |

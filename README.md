@@ -16,7 +16,7 @@ is free to differ.
 | `sheetrs-ods` | Streaming ODS reader |
 | `sheetrs-csv` | Reader of delimited text files |
 | `sheetrs-compile` | Compiler of a workbook: manifest of inputs and outputs, pruning, compiled form and its execution |
-| `sheetrs-cli` | `sheetrs` (inspect, compile, run) and `sheetrs-runtime`, the program that a compiled artifact is made of |
+| `sheetrs-cli` | `sheetrs` (manifest, compile, run) and `sheetrs-runtime`, the program that a compiled artifact is made of |
 | `sheetrs-testkit` | Differential test harness that runs cases against LibreOffice as the oracle |
 
 ## Development

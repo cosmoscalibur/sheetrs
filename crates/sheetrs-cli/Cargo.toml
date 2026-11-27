@@ -1,6 +1,6 @@
 [package]
 name = "sheetrs-cli"
-description = "Command line of sheetrs: inspect, compile and run workbooks, and the runtime of a compiled artifact"
+description = "Command line of sheetrs: write the manifest of, compile and run workbooks, and the runtime of a compiled artifact"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

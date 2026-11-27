@@ -8,14 +8,14 @@ use sheetrs_compile::{Clock, Manifest, artifact, compile, compile_at, detect};
 use crate::{Failure, RunArgs, execute, execute_uncompiled, payload_in, read_book_file};
 
 const USAGE: &str = "usage:
-  sheetrs inspect <book> [-o manifest.json]
+  sheetrs manifest <book> [-o manifest.json]
   sheetrs compile <book> -o <artifact> [--manifest m.json] [--embed-book]
                   [--target <triple>] [--runtime <path>] [--payload-only] [--now SERIAL|TIMESTAMP]
   sheetrs run <artifact|payload|book> [--input FILE|-] [--output FILE|-]
               [--output-book FILE.xlsx|.ods|.csv] [--now SERIAL|TIMESTAMP] [--utc-offset MINUTES | --timezone NAME]
               [--seed N] [--locale TAG] [--manifest] [--template] [--uncompiled [--manifest-file FILE]] [--report] [--all]";
 
-fn inspect(arguments: Vec<String>) -> Result<(), Failure> {
+fn write_manifest(arguments: Vec<String>) -> Result<(), Failure> {
     let (mut book, mut output) = (None, None);
     let mut values = arguments.into_iter();
     while let Some(name) = values.next() {
@@ -211,7 +211,7 @@ pub fn main() -> ExitCode {
     }
     let command = arguments.remove(0);
     let result = match command.as_str() {
-        "inspect" => inspect(arguments),
+        "manifest" => write_manifest(arguments),
         "compile" => compile_command(arguments),
         "run" => run_command(arguments),
         "--help" | "-h" | "help" => {

@@ -1,7 +1,7 @@
 # Manifest
 
 The manifest says which cells of a workbook are the inputs of the compiled one and which are its outputs. It is JSON of
-version 2, written by `sheetrs inspect` for the inputs and outputs it detects, and read by `sheetrs compile --manifest`
+version 2, written by `sheetrs manifest` for the inputs and outputs it detects, and read by `sheetrs compile --manifest`
 once a person has narrowed it. It is also the first part of the payload of an artifact (`<program> --manifest` prints it).
 
 ```json

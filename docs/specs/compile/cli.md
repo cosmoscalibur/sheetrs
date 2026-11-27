@@ -1,10 +1,10 @@
 # Command line
 
-`sheetrs-cli` has two programs. `sheetrs` inspects, compiles and runs; `sheetrs-runtime` is the program that an artifact is
+`sheetrs-cli` has two programs. `sheetrs` writes manifests, compiles and runs; `sheetrs-runtime` is the program that an artifact is
 made of, and the artifact does what the runtime does with the payload that follows its code.
 
 ```text
-sheetrs inspect <book> [-o manifest.json]
+sheetrs manifest <book> [-o manifest.json]
 sheetrs compile <book> -o <artifact> [--manifest m.json] [--embed-book] [--now SERIAL|TIMESTAMP]
                 [--target <triple>] [--runtime <path>] [--payload-only]
 sheetrs run <artifact|payload|book> [run options]
@@ -15,7 +15,7 @@ sheetrs run <artifact|payload|book> [run options]
 ```
 
 - A book is an XLSX, ODS or CSV file, chosen by its extension.
-- `inspect` writes the manifest that the compiler detects. `compile` takes a manifest with `--manifest` and prunes to it;
+- `manifest` writes the manifest that the compiler detects. `compile` takes a manifest with `--manifest` and prunes to it;
   without one it detects the inputs and outputs and prunes to those (see [pruning](pruning.md)). `--now` (a serial date or an ISO 8601 timestamp, UTC when it has no offset) is the moment at
   which the workbook is calculated when it is compiled; the system clock in UTC when it is not given. `--embed-book` is the
   only way the artifact carries the original workbook; without it the artifact has none.
@@ -39,7 +39,7 @@ sheetrs run <artifact|payload|book> [run options]
 
 | Behaviour | Test |
 | --- | --- |
-| `inspect` writes the detected manifest; `compile` makes an artifact that runs by itself, taking input from a file or from the standard input and writing to the standard output or a file; with the workbook embedded it writes a whole workbook; the manifest and the values of the inputs are printed by the artifact; `run` compiles a book in memory. | `inspect_compile_run_artifact` in `sheetrs-cli` |
+| `manifest` writes the detected manifest; `compile` makes an artifact that runs by itself, taking input from a file or from the standard input and writing to the standard output or a file; with the workbook embedded it writes a whole workbook; the manifest and the values of the inputs are printed by the artifact; `run` compiles a book in memory. | `manifest_compile_run_artifact` in `sheetrs-cli` |
 | An artifact compiled without the workbook refuses `--output-book` and says why. | same |
 | `compile` prunes with no flag, and `--prune` is refused. | `compile_prunes_no_prune_flag` in `sheetrs-cli` |
 | `run` and `compile` take `--now`, a serial date or an ISO 8601 timestamp with an optional offset, as the moment of the calculation and use the system clock in UTC when it is not given; `run` takes `--utc-offset` for the system clock; a value that does not read is refused, and `compile` has no offset. | `clock_options_parsed` in `sheetrs-cli` |

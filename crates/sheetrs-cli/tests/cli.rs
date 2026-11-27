@@ -191,7 +191,7 @@ fn clock_options_parsed() -> TestResult {
 }
 
 #[test]
-fn inspect_compile_run_artifact() -> TestResult {
+fn manifest_compile_run_artifact() -> TestResult {
     let dir = directory("flow")?;
     let (xlsx, manifest, program) = (
         dir.join("model.xlsx"),
@@ -201,7 +201,7 @@ fn inspect_compile_run_artifact() -> TestResult {
     book(&xlsx)?;
     let xlsx_arg = xlsx.to_str().expect("path");
     ok(&sheetrs(&[
-        "inspect",
+        "manifest",
         xlsx_arg,
         "-o",
         manifest.to_str().expect("path"),

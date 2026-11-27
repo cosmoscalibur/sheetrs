@@ -1,6 +1,6 @@
 //! The command line of sheetrs and the runtime of a compiled artifact.
 //!
-//! `sheetrs inspect`, `sheetrs compile` and `sheetrs run` are in [`cli`]. An artifact is the
+//! `sheetrs manifest`, `sheetrs compile` and `sheetrs run` are in [`cli`]. An artifact is the
 //! `sheetrs-runtime` program followed by a payload, and [`runtime`] is what that program does.
 
 use std::fs::File;
