@@ -154,7 +154,14 @@ fn self_reading_circular() -> Result<(), Box<dyn StdError>> {
 fn unread_text_keeps_value() -> Result<(), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
-    put(&mut sheet, 0, 0, Value::Number(5.0), Some("1+"), true)?;
+    put(
+        &mut sheet,
+        0,
+        0,
+        Value::Number(5.0),
+        Some("[1]Ext!A1"),
+        true,
+    )?;
     sheet.finish();
     let report = recalculate(&mut workbook, OPTIONS)?;
     assert_eq!(value_of(&workbook, 0, 0)?, Value::Number(5.0));

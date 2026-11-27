@@ -376,9 +376,8 @@ impl Parser<'_> {
         let close_before = self.space();
         match self.peek() {
             Some(')') => self.at += 1,
-            // `LibreOffice` closes the parentheses that the formula leaves open.
-            None => {}
-            Some(_) => return Err(Error),
+            // A parenthesis left open is an incomplete formula, not repaired: `LibreOffice` closes it.
+            _ => return Err(Error),
         }
         Ok(Kind::Group(Box::new(inner), close_before))
     }

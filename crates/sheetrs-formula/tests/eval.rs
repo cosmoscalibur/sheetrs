@@ -50,7 +50,7 @@ const ODS_DIFFERS: &[&str] = &[
 ];
 
 const UNPARSED: &[&str] = &[
-    "1+", "1+*2", ")", "1 2", "1,2", "\"a", "#REF! A1", "A1 #REF!", "A1:#REF!",
+    "1+", "1+*2", "(1", ")", "1 2", "1,2", "\"a", "#REF! A1", "A1 #REF!", "A1:#REF!",
 ];
 
 #[test]

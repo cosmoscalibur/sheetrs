@@ -25,6 +25,7 @@ mod relocate;
 mod rename;
 mod resolve;
 mod shift;
+mod unreadable;
 
 pub use adjust::{
     Axis, Deletion, Edit, Insertion, adjust_span, delete_span, insert_span, reads_changed_cells,
@@ -44,6 +45,7 @@ pub use relocate::{Relocation, relocate};
 pub use rename::map_sheets;
 pub use resolve::{Resolved, find_name, resolve};
 pub use shift::shift;
+pub use unreadable::unreadable_error;
 
 /// The prefix of a formula in ODS.
 const ODS_PREFIX: &str = "of:=";

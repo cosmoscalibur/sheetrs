@@ -114,9 +114,10 @@ fn tables_calculate_reading_order() -> Result<(), Box<dyn StdError>> {
 }
 
 /// The inputs that the parser does not read, which have an error of the oracle of their own, and
-/// those that call a function that comes in a later batch: stage M2.
+/// those that call a function that comes in a later batch: stage M2. `(1` is incomplete: the oracle
+/// closes the parenthesis, and the engine gives `Err:508` and leaves the text as it is.
 const EXACT: &[&str] = &[
-    "1+",
+    "(1",
     "1+*2",
     ")",
     "1 2",

@@ -522,6 +522,24 @@ impl<'a> Reader<'a> {
         Self::body_in(self.dialect, text)
     }
 
+    /// The error that the text of a formula that is not read calculates to, when it has one.
+    fn unreadable_error(
+        &self,
+        view: &SheetView<'_>,
+        formula: FormulaRef<'_>,
+    ) -> Option<&'static str> {
+        let text = match formula {
+            FormulaRef::Text(text) => text,
+            FormulaRef::Shared { index } => {
+                let FormulaRef::Text(text) = view.get(view.shared_anchor(index)?)?.formula? else {
+                    return None;
+                };
+                text
+            }
+        };
+        sheetrs_formula::unreadable_error(self.body(text)?)
+    }
+
     fn read(
         &mut self,
         view: &SheetView<'_>,
@@ -1739,10 +1757,17 @@ impl Resolution<'_> {
         let entry = &self.graph.entries[id];
         let view = self.workbook.sheets().nth(entry.sheet())?;
         let formula = view.get(entry.pos)?.formula?;
-        let expression = self
-            .reader
-            .borrow_mut()
-            .read(&view, entry.sheet(), entry.pos, formula)?;
+        let Some(expression) =
+            self.reader
+                .borrow_mut()
+                .read(&view, entry.sheet(), entry.pos, formula)
+        else {
+            return self
+                .reader
+                .borrow()
+                .unreadable_error(&view, formula)
+                .map(|text| Slot::One(Value::Error(sheetrs_core::ErrorKind::Other(text.into()))));
+        };
         let compiled = compile(&expression, self.sheets, entry.sheet());
         let site = Site {
             workbook: self.workbook,

@@ -12,8 +12,11 @@ const TABLE: &str = concat!(
 
 /// Inputs whose text the oracle saves in a way that depends on something other than the text:
 /// the arity of a function that is called with none, and the saving of text that is not a
-/// formula in ODS.
+/// formula in ODS, and a parenthesis left open, which the oracle closes and the engine leaves as it
+/// is: an incomplete formula is not repaired.
 const KNOWN: &[(&str, &str)] = &[
+    ("(1", "xlsx"),
+    ("(1", "ods"),
     ("MIN()", "xlsx"),
     ("SUM(1;2)", "ods"),
     ("A1:", "ods"),

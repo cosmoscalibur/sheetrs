@@ -1,0 +1,72 @@
+//! The text of a formula that cannot be read calculates to the error of its kind, is not repaired
+//! and gives way to the result that its file cached when it has no kind of error.
+
+use sheetrs_calc::{Clock, Options, recalculate};
+use sheetrs_core::{Cell, CellPos, Formula, Value, Workbook};
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+fn formula(text: &str) -> Cell {
+    Cell {
+        value: Value::Number(42.0),
+        formula: Some(Formula::Text(text.to_owned())),
+        stale: true,
+    }
+}
+
+#[test]
+fn unreadable_texts_calculate_to_their_error() -> TestResult {
+    let texts = [
+        ("A1+", Some("Err:520")),
+        ("SUM(A1:A2)+", Some("Err:520")),
+        ("A1:", Some("Err:520")),
+        ("SUM(A1:A2", Some("Err:508")),
+        ("(1+2", Some("Err:508")),
+        ("Table1[Col]", Some("Err:509")),
+        ("SUM(Table1[Col])", Some("Err:508")),
+        ("[1]Ext!A1", None),
+    ];
+    let mut workbook = Workbook::new();
+    let mut builder = workbook.sheet_builder("S");
+    for (row, (text, _)) in texts.iter().enumerate() {
+        builder.set(
+            CellPos {
+                row: u32::try_from(row)?,
+                col: 1,
+            },
+            &formula(text),
+        )?;
+    }
+    builder.finish();
+    recalculate(
+        &mut workbook,
+        Options {
+            now: Clock::Fixed(45_000.5),
+            all: true,
+        },
+    )?;
+    let view = workbook.sheet("S").expect("sheet");
+    for (row, (text, error)) in texts.iter().enumerate() {
+        let cell = view
+            .get(CellPos {
+                row: u32::try_from(row)?,
+                col: 1,
+            })
+            .expect("cell");
+        match error {
+            Some(error) => assert_eq!(
+                cell.to_cell().value,
+                Value::Error(sheetrs_core::ErrorKind::Other((*error).into())),
+                "{text}"
+            ),
+            None => assert_eq!(cell.to_cell().value, Value::Number(42.0), "{text}"),
+        }
+        // The text is kept as it was, not repaired.
+        assert_eq!(
+            cell.to_cell().formula,
+            Some(Formula::Text((*text).to_owned())),
+            "{text}"
+        );
+    }
+    Ok(())
+}
