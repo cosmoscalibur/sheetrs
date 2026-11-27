@@ -142,6 +142,11 @@ fn clock_options_parsed() -> TestResult {
     today_book(&book)?;
     // `run` and `compile`: a given moment, and the system clock in UTC when none is given.
     assert_eq!(run_today(&book, &["--now", "45000.5"])?, 45_000.0);
+    // The same moment as a timestamp with an offset: 45000.5 is 2023-03-15 12:00 UTC.
+    assert_eq!(
+        run_today(&book, &["--now", "2023-03-15T07:00:00-05:00"])?,
+        45_000.0
+    );
     assert_eq!(
         compiled_today(&dir, &book, &["--now", "50000.5"])?,
         50_000.0

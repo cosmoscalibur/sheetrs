@@ -77,11 +77,7 @@ impl RunArgs {
             "--output" | "-o" => self.output = Some(value(name)?),
             "--output-book" => self.output_book = Some(PathBuf::from(value(name)?)),
             "--now" => {
-                let serial: f64 = value(name)?.parse().map_err(|_| "--now is a serial date")?;
-                if !serial.is_finite() {
-                    return Err("--now is a serial date".to_owned());
-                }
-                self.now = Some(serial);
+                self.now = Some(zone::moment(&value(name)?)?);
             }
             "--utc-offset" => {
                 self.utc_offset = value(name)?

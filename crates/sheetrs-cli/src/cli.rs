@@ -10,9 +10,9 @@ use crate::{Failure, RunArgs, execute, execute_uncompiled, payload_in, read_book
 const USAGE: &str = "usage:
   sheetrs inspect <book> [-o manifest.json]
   sheetrs compile <book> -o <artifact> [--manifest m.json] [--embed-book]
-                  [--target <triple>] [--runtime <path>] [--payload-only] [--now SERIAL]
+                  [--target <triple>] [--runtime <path>] [--payload-only] [--now SERIAL|TIMESTAMP]
   sheetrs run <artifact|payload|book> [--input FILE|-] [--output FILE|-]
-              [--output-book FILE.xlsx|.ods|.csv] [--now SERIAL] [--utc-offset MINUTES | --timezone NAME]
+              [--output-book FILE.xlsx|.ods|.csv] [--now SERIAL|TIMESTAMP] [--utc-offset MINUTES | --timezone NAME]
               [--seed N] [--locale TAG] [--manifest] [--template] [--uncompiled [--manifest-file FILE]] [--report] [--all]";
 
 fn inspect(arguments: Vec<String>) -> Result<(), Failure> {
@@ -97,11 +97,7 @@ fn compile_command(arguments: Vec<String>) -> Result<(), Failure> {
             "--embed-book" => embed = true,
             "--payload-only" => payload_only = true,
             "--now" => {
-                clock = Clock::Fixed(
-                    value(&name)?
-                        .parse()
-                        .map_err(|_| "--now is a serial date")?,
-                );
+                clock = Clock::Fixed(crate::zone::moment(&value(&name)?)?);
             }
             _ if book.is_none() && !name.starts_with('-') => book = Some(PathBuf::from(name)),
             _ => return Err(format!("{name} is not an option\n{USAGE}").into()),
