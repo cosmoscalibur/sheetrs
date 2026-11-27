@@ -761,6 +761,43 @@ fn notes_follow_the_lines_that_are_inserted_or_deleted_as_the_office_has_them() 
 }
 
 #[test]
+fn deleting_several_sheets_at_once_gives_what_deleting_them_one_by_one_gives() -> TestResult {
+    let build = || {
+        book(&[
+            (
+                "S1",
+                &[(0, 0, Value::Number(0.0), Some("S2!A1+S3!A1+S4!A1"), false)],
+            ),
+            ("S2", &[(0, 0, Value::Number(2.0), None, false)]),
+            ("S3", &[(0, 0, Value::Number(3.0), Some("S2!A1*2"), false)]),
+            ("S4", &[(0, 0, Value::Number(4.0), None, false)]),
+        ])
+    };
+    for names in [["S2", "S3"], ["S3", "S2"], ["S3", "S4"], ["S2", "S4"]] {
+        let mut together = build()?;
+        let refs = sheetrs_ops::Refs::of(
+            names
+                .iter()
+                .map(|name| {
+                    sheetrs_ops::SheetRef {
+                        sheet: (*name).to_owned(),
+                    }
+                    .into()
+                })
+                .collect(),
+        );
+        apply(&mut together, &Operation::Delete { target: refs })?;
+        let mut apart = build()?;
+        for name in names {
+            apply(&mut apart, &Operation::delete_sheet(name))?;
+        }
+        assert_eq!(together.fingerprint(), apart.fingerprint(), "{names:?}");
+        assert_eq!(sheet_names(&together), sheet_names(&apart), "{names:?}");
+    }
+    Ok(())
+}
+
+#[test]
 fn deletion_cutting_array_refused() -> TestResult {
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("S1");

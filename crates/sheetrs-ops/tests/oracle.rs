@@ -4770,6 +4770,78 @@ fn calculate_and_calculate_all_over_a_workbook_with_stale_results() -> TestResul
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn deleting_several_sheets_at_once_is_deleting_them_one_by_one() -> TestResult {
+    let sheets = || {
+        vec![
+            sheet(
+                "S1",
+                &[
+                    ("A1", formula("=$S2.A1+$S3.A1+$S4.A1")),
+                    ("A2", formula("=$S3.A1*2")),
+                    ("A3", formula("=SUM(NAMED)")),
+                    ("A4", formula("=$S4.A1+1")),
+                ],
+            ),
+            sheet("S2", &[("A1", CellInput::Number(2.0))]),
+            sheet("S3", &[("A1", CellInput::Number(3.0))]),
+            sheet(
+                "S4",
+                &[("A1", CellInput::Number(4.0)), ("B1", formula("=$S3.A1"))],
+            ),
+        ]
+    };
+    let mut all = Vec::new();
+    for (label, deleted) in [
+        ("two_in_the_middle", vec!["S2", "S3"]),
+        ("the_first_two_after_the_one_that_reads", vec!["S3", "S4"]),
+        ("in_another_order", vec!["S3", "S2"]),
+    ] {
+        let case = Case {
+            name: format!("delete_sheets_{label}"),
+            sheets: sheets(),
+            ops: std::iter::once(add_name("NAMED", "$S2.$A$1:$S2.$A$1", None))
+                .chain(deleted.iter().map(|name| Op::DeleteSheet {
+                    sheet: (*name).to_owned(),
+                }))
+                .chain([Op::RecalculateHard])
+                .collect(),
+            reads: vec![read("S1", "A1:A4")],
+        };
+        let at_once = Operation::Delete {
+            target: sheetrs_ops::Refs::of(
+                deleted
+                    .iter()
+                    .map(|name| {
+                        sheetrs_ops::SheetRef {
+                            sheet: (*name).to_owned(),
+                        }
+                        .into()
+                    })
+                    .collect(),
+            ),
+        };
+        let (found, names, workbook) = compare(
+            case,
+            |workbook| define(workbook, "NAMED", None, "S2!$A$1"),
+            &[at_once],
+            calculate,
+            &[],
+            false,
+        )?;
+        let mut ours = names_of_model(&workbook);
+        ours.sort();
+        let theirs = deletion_names_of_the_oracle(&names);
+        all.extend(found.iter().map(|line| format!("{label}: {line}")));
+        if ours != theirs {
+            all.push(format!("{label}: names: oracle {theirs:?}, ours {ours:?}"));
+        }
+    }
+    assert!(all.is_empty(), "\n{}", all.join("\n"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
 fn a_cut_rewrites_the_names_that_read_its_cells() -> TestResult {
     let sheets = || {
         vec![
