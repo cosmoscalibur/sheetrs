@@ -10,10 +10,14 @@
 # Everything lands in ~/.cache/sheetrs-work/m4/<round>; only counts, times, sizes and memory are written to
 # `results.tsv` and `compare.txt`. The programs and the data files hold the contents of the books: `clean` removes
 # them, and the books never leave the machine.
+# With ONLY=<regex> only the books whose label starts with it are measured, and with NO_UNO=1 the office is not run.
 # Per book: the book is compiled with its detected inputs and outputs (and again with the book embedded, for the
 # sizes); the program runs with the inputs of the book itself, with five numeric inputs moved by 1 % (picked with the
 # seed) and with every numeric input moved by 1 % (`few` and `many`); the book without compiling it runs the same
-# inputs and the two outputs are compared byte by byte.
+# inputs and the two outputs are compared byte by byte. The same inputs go through UNO too (`compile_uno.py`: open the
+# book, put the inputs in with the automatic calculation off, calculate once, read the values of every sheet), so each
+# book and set of inputs has three times and three peaks of memory: the office, the book without compiling it and
+# the compiled program.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -37,6 +41,15 @@ measured() {
   rm -f "$work/timing.tmp"
 }
 
+# The same, for the office: `compile_uno.py` prints the line of `run_measured.py` itself.
+measured_uno() {
+  local label="$1" step="$2"
+  shift 2
+  inside python3 "$oracle/compile_uno.py" "$step" "$@" >>"$work/uno.log" 2>>"$work/timing.tmp" || true
+  sed "s/^/$label\t/" "$work/timing.tmp" >>"$work/results.tsv"
+  rm -f "$work/timing.tmp"
+}
+
 case "$mode" in
   measure)
     scripts/run.sh cargo build --release --locked -p sheetrs-cli >/dev/null 2>&1
@@ -52,6 +65,10 @@ random.seed(seed)
 for index in sorted(random.sample(range(len(users)), count)):
     print(f"usuario {index + 1}\t{users[index]}")
 PY
+    if [ -n "${ONLY:-}" ]; then
+      grep -E "^($ONLY)" "$work/books.tsv" >"$work/books.only.tsv" || true
+      mv "$work/books.only.tsv" "$work/books.tsv"
+    fi
     now=$(inside python3 -c 'import datetime; print((datetime.date.today() - datetime.date(1899, 12, 30)).days + 0.5)')
     : >"$work/results.tsv"
     : >"$work/compare.txt"
@@ -78,6 +95,11 @@ PY
         [ "$scenario" = base ] || args=(--input "$work/$slug.$scenario.inputs.json")
         measured "$label" "compiled_$scenario" "$work/$slug.bin" --now "$now" --seed "$seed" --report "${args[@]}" --output "$work/$slug.$scenario.json"
         measured "$label" "runtime_$scenario" "$work/$slug.bin" --from-book "$path" --now "$now" --seed "$seed" --report "${args[@]}" --output "$work/$slug.$scenario.runtime.json"
+        if [ -z "${NO_UNO:-}" ]; then
+          uno_args=()
+          [ "$scenario" = base ] || uno_args=("$work/$slug.$scenario.inputs.json")
+          measured_uno "$label" "uno_$scenario" "$path" "${uno_args[@]}"
+        fi
         if cmp -s "$work/$slug.$scenario.json" "$work/$slug.$scenario.runtime.json"; then
           echo "$label	same_as_runtime_$scenario	-	yes	-" >>"$work/results.tsv"
         else
@@ -95,14 +117,16 @@ import sys
 rows = {}
 for line in open(sys.argv[1]):
     parts = line.rstrip("\n").split("\t")
-    if len(parts) == 5 and parts[1].startswith(("compiled_", "runtime_", "compile", "artifact_", "book")):
+    if len(parts) == 5 and parts[1].startswith(("compiled_", "runtime_", "uno_", "compile", "artifact_", "book")):
         rows[(parts[0], parts[1])] = parts
 books = sorted({key[0] for key in rows}, key=lambda name: list(dict.fromkeys(k[0] for k in rows)).index(name))
 for book in books:
     for scenario in ("base", "few", "many"):
         c, r = rows.get((book, f"compiled_{scenario}")), rows.get((book, f"runtime_{scenario}"))
+        u = rows.get((book, f"uno_{scenario}"))
         if c and r:
-            print(f"{book}\t{scenario}\tcompiled {c[2]} ms {int(c[3]) // 1024} MB\truntime {r[2]} ms {int(r[3]) // 1024} MB"
+            office = f"\toffice {u[2]} ms {int(u[3]) // 1024} MB" if u else ""
+            print(f"{book}\t{scenario}\tcompiled {c[2]} ms {int(c[3]) // 1024} MB\truntime {r[2]} ms {int(r[3]) // 1024} MB{office}"
                   f"\ttime {int(c[2]) / int(r[2]):.2f}\tmemory {int(c[3]) / int(r[3]):.2f}")
 PY
     ;;

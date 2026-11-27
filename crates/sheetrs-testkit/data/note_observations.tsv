@@ -1,0 +1,12 @@
+delete_row_before	ok	B1;C2;D3
+delete_row_of_a_note	ok	A1;C2;D3
+delete_rows_two_notes	ok	A1;D2
+delete_row_without_notes	ok	A1;B2;C3;D4
+delete_column_before	ok	A2;B3;C4
+delete_column_of_a_note	ok	A1;B3;C4
+delete_columns_two_notes	ok	A1;B4
+insert_row_before_all	ok	A2;B3;C4;D5
+insert_row_between	ok	A1;B2;C4;D5
+insert_rows_two	ok	A1;B4;C5;D6
+insert_column_before_all	ok	B1;C2;D3;E4
+insert_column_between	ok	A1;B2;D3;E4

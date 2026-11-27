@@ -594,6 +594,176 @@ fn searching_values_looks_at_what_each_replacement_leaves_in_the_readers() -> Te
     Ok(())
 }
 
+/// An XLSX of one sheet, `S1`, with a note in each of `A1`, `B2`, `C3` and `D4`: the part with their
+/// texts, the legacy drawing that places them and the relationships of the sheet.
+fn workbook_with_notes() -> Result<Workbook, Box<dyn std::error::Error>> {
+    use std::io::{Cursor, Read, Write};
+    let mut workbook = Workbook::new();
+    put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
+    let mut bytes = Cursor::new(Vec::new());
+    sheetrs_xlsx::write(&workbook, &mut bytes)?;
+    bytes.set_position(0);
+    let mut source = zip::ZipArchive::new(bytes)?;
+    let mut target = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    for index in 0..source.len() {
+        let mut file = source.by_index(index)?;
+        let name = file.name()?.into_owned();
+        let mut content = Vec::new();
+        file.read_to_end(&mut content)?;
+        target.start_file(name, options)?;
+        target.write_all(&content)?;
+    }
+    let notes = [("A1", 0, 0), ("B2", 1, 1), ("C3", 2, 2), ("D4", 3, 3)];
+    let comments: String = notes
+        .iter()
+        .map(|(cell, _, _)| {
+            format!(
+                "<comment ref=\"{cell}\" authorId=\"0\"><text><t>note {cell}</t></text></comment>"
+            )
+        })
+        .collect();
+    let shapes: String = notes
+        .iter()
+        .map(|(cell, row, column)| {
+            format!(
+                "<v:shape id=\"{cell}\"><x:ClientData ObjectType=\"Note\"><x:Anchor>{}, 15, {}, 2, {}, 15, {}, 4</x:Anchor><x:Row>{row}</x:Row><x:Column>{column}</x:Column></x:ClientData></v:shape>",
+                column + 1,
+                row,
+                column + 3,
+                row + 4
+            )
+        })
+        .collect();
+    for (name, text) in [
+        (
+            "xl/comments1.xml",
+            format!("<comments><authors><author>a</author></authors><commentList>{comments}</commentList></comments>"),
+        ),
+        (
+            "xl/drawings/vmlDrawing1.vml",
+            format!("<xml xmlns:v=\"v\" xmlns:x=\"x\">{shapes}</xml>"),
+        ),
+        (
+            "xl/worksheets/_rels/sheet1.xml.rels",
+            "<Relationships><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments\" Target=\"../comments1.xml\"/><Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/vmlDrawing\" Target=\"../drawings/vmlDrawing1.vml\"/></Relationships>".to_owned(),
+        ),
+    ] {
+        target.start_file(name, options)?;
+        target.write_all(text.as_bytes())?;
+    }
+    let packed = target.finish()?;
+    Ok(sheetrs_xlsx::read(Cursor::new(packed.into_inner()))?)
+}
+
+/// The cells with a note in the part of the texts of the workbook of [`workbook_with_notes`], and
+/// those that the legacy drawing places a note in, each as its reference.
+fn noted_cells(workbook: &Workbook) -> (Vec<String>, Vec<String>) {
+    let text_of = |name: &str| {
+        workbook
+            .opaque()
+            .and_then(|package| package.parts.iter().find(|part| part.name == name))
+            .map(|part| String::from_utf8_lossy(&part.bytes).into_owned())
+            .unwrap_or_default()
+    };
+    let comments: Vec<String> = text_of("xl/comments1.xml")
+        .split("ref=\"")
+        .skip(1)
+        .filter_map(|part| part.split('"').next().map(str::to_owned))
+        .collect();
+    let drawing = text_of("xl/drawings/vmlDrawing1.vml");
+    let letter = |column: u32| char::from(b'A' + u8::try_from(column).unwrap_or(0));
+    let placed: Vec<String> = drawing
+        .split("<x:Row>")
+        .skip(1)
+        .filter_map(|part| {
+            let row: u32 = part.split('<').next()?.parse().ok()?;
+            let column: u32 = part
+                .split("<x:Column>")
+                .nth(1)?
+                .split('<')
+                .next()?
+                .parse()
+                .ok()?;
+            Some(format!("{}{}", letter(column), row + 1))
+        })
+        .collect();
+    (comments, placed)
+}
+
+/// What the office was observed to leave of four notes when rows or columns are inserted or deleted
+/// (`note_observations.tsv`): they move with their cells and the one of a deleted line goes.
+#[test]
+fn notes_follow_the_lines_that_are_inserted_or_deleted_as_the_office_has_them() -> TestResult {
+    let table = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../sheetrs-testkit/data/note_observations.tsv"
+    ))?;
+    let operations: Vec<(&str, Operation)> = vec![
+        ("delete_row_before", Operation::delete_rows("S1", 0, 1)),
+        ("delete_row_of_a_note", Operation::delete_rows("S1", 1, 1)),
+        ("delete_rows_two_notes", Operation::delete_rows("S1", 1, 2)),
+        (
+            "delete_row_without_notes",
+            Operation::delete_rows("S1", 4, 1),
+        ),
+        (
+            "delete_column_before",
+            Operation::delete_columns("S1", 0, 1),
+        ),
+        (
+            "delete_column_of_a_note",
+            Operation::delete_columns("S1", 1, 1),
+        ),
+        (
+            "delete_columns_two_notes",
+            Operation::delete_columns("S1", 1, 2),
+        ),
+        ("insert_row_before_all", Operation::add_rows("S1", 0, 1)),
+        ("insert_row_between", Operation::add_rows("S1", 2, 1)),
+        ("insert_rows_two", Operation::add_rows("S1", 1, 2)),
+        (
+            "insert_column_before_all",
+            Operation::add_columns("S1", 0, 1),
+        ),
+        ("insert_column_between", Operation::add_columns("S1", 2, 1)),
+    ];
+    let mut found = Vec::new();
+    for line in table.lines().filter(|line| !line.is_empty()) {
+        let mut fields = line.split('\t');
+        let (Some(name), Some(_), expected) = (fields.next(), fields.next(), fields.next()) else {
+            continue;
+        };
+        let expected: Vec<String> = expected
+            .unwrap_or("")
+            .split(';')
+            .filter(|cell| !cell.is_empty())
+            .map(str::to_owned)
+            .collect();
+        let Some((_, operation)) = operations.iter().find(|(probe, _)| *probe == name) else {
+            continue;
+        };
+        let mut workbook = workbook_with_notes()?;
+        apply(&mut workbook, operation)?;
+        let (comments, placed) = noted_cells(&workbook);
+        let sorted = |mut cells: Vec<String>| {
+            cells.sort_by_key(|cell| {
+                let row: u32 = cell[1..].parse().unwrap_or(0);
+                (row, cell.as_bytes()[0])
+            });
+            cells
+        };
+        let (comments, placed) = (sorted(comments), sorted(placed));
+        if comments != expected || placed != expected {
+            found.push(format!(
+                "{name}: office {expected:?}, texts {comments:?}, drawing {placed:?}"
+            ));
+        }
+    }
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
 #[test]
 fn deletion_cutting_array_refused() -> TestResult {
     let mut workbook = Workbook::new();

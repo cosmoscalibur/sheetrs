@@ -18,6 +18,7 @@ sheetrs-testkit.workspace = true
 proptest.workspace = true
 sheetrs-ods = { path = "../sheetrs-ods" }
 sheetrs-xlsx = { path = "../sheetrs-xlsx" }
+zip.workspace = true
 
 [lints]
 workspace = true

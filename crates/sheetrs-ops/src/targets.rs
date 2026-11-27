@@ -106,6 +106,13 @@ fn name(
     Ok(named)
 }
 
+/// Moves the notes of the sheet called `sheet` as the lines `steps` move its cells.
+fn moved_notes(workbook: &mut Workbook, sheet: &str, axis: Axis, steps: &[(bool, u32, u32)]) {
+    if let Some(index) = workbook.find_sheet_position(sheet) {
+        crate::notes::after_lines_changed(workbook, index, axis, steps);
+    }
+}
+
 /// Deletes what `references` name: the runs of rows and of columns of each sheet at once, as
 /// they are before the operation, then the names and then the sheets.
 pub(crate) fn delete(
@@ -119,7 +126,13 @@ pub(crate) fn delete(
     // was deleted before a failure stays deleted, so a cut stays followed in either case.
     let deleted = (|| {
         for ((sheet, axis), runs) in &named.lines {
-            lines::delete_runs(workbook, sheet, *axis, runs)?;
+            let deleted = lines::delete_runs(workbook, sheet, *axis, runs)?;
+            let steps: Vec<(bool, u32, u32)> = deleted
+                .iter()
+                .rev()
+                .map(|&(first, count)| (false, first, count))
+                .collect();
+            moved_notes(workbook, sheet, *axis, &steps);
         }
         for found in &named.names {
             names::delete_name(workbook, clipboard, found)?;
@@ -149,6 +162,7 @@ pub(crate) fn insert(
             runs.sort_unstable_by(|a, b| b.cmp(a));
             for (first, count) in runs.iter() {
                 lines::insert_lines(workbook, sheet, *axis, *first, *count)?;
+                moved_notes(workbook, sheet, *axis, &[(true, *first, *count)]);
             }
         }
         Ok::<(), Error>(())

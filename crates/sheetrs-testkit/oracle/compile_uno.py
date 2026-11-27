@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""The flow of a compiled program through the public UNO API, measured.
+
+`compile_uno.py <label> <book.xlsx> [inputs.json]` opens the workbook in a headless LibreOffice, puts the
+inputs in (the file that `compile_perturb.py` writes: `{"Sheet!A1": value}`) with the automatic
+calculation off, calculates what is dirty once and reads the values of every sheet, which is what a
+compiled program gives back. It prints one tab separated line for each phase on the standard output,
+`phase<TAB>milliseconds<TAB>peak_kib<TAB>rss_kib`, for `start` (the office up and connected, which is not
+counted), `load`, `inputs` and `read`, then `total` and `status`; and, on the standard error, the line
+`label<TAB>wall_ms<TAB>peak_kib<TAB>exit` that `run_measured.py` prints, so that `bench-compile.sh` reads
+both the same way. The peak of a phase is the high-water mark of the resident set of the office plus the
+one of this script, both reset before the phase, so it is an upper bound of the memory of the pair.
+"""
+
+import importlib.util
+import json
+import sys
+import tempfile
+import time
+import uuid
+from pathlib import Path
+
+HERE = Path(__file__).parent
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location(name, HERE / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+oracle = load("oracle")
+production = load("production_uno")
+find_office_pid = production.find_office_pid
+status_kib = production.status_kib
+Phases = production.Phases
+
+
+def split_reference(text):
+    if text.startswith("'"):
+        name, index = [], 1
+        while index < len(text):
+            if text[index] == "'":
+                if text[index + 1 : index + 2] == "'":
+                    name.append("'")
+                    index += 2
+                    continue
+                break
+            name.append(text[index])
+            index += 1
+        return "".join(name), text[index + 2 :]
+    name, _, address = text.partition("!")
+    return name, address
+
+
+def parse_cell(address):
+    letters = "".join(c for c in address if c.isalpha())
+    digits = "".join(c for c in address if c.isdigit())
+    column = 0
+    for letter in letters.upper():
+        column = column * 26 + ord(letter) - 64
+    return int(digits) - 1, column - 1
+
+
+def put_inputs(document, inputs):
+    sheets = document.Sheets
+    for reference, value in inputs.items():
+        name, address = split_reference(reference)
+        row, column = parse_cell(address)
+        sheets.getByName(name).getCellByPosition(column, row).setValue(value)
+
+
+def read_values(document):
+    cells = 0
+    for sheet in document.Sheets:
+        cursor = sheet.createCursor()
+        cursor.gotoEndOfUsedArea(False)
+        last = cursor.RangeAddress
+        area = sheet.getCellRangeByPosition(0, 0, last.EndColumn, last.EndRow)
+        cells += sum(len(row) for row in area.getDataArray())
+    return cells
+
+
+def main():
+    label, source = sys.argv[1], Path(sys.argv[2]).resolve()
+    inputs = json.loads(Path(sys.argv[3]).read_text()) if len(sys.argv) > 3 else {}
+    pipe = f"sheetrs_compile_{uuid.uuid4().hex}"
+    began = time.monotonic()
+    phase = "start"
+    code = 0
+    with tempfile.TemporaryDirectory(prefix="sheetrs-compile-") as directory:
+        work = Path(directory)
+        office = oracle.start_office(work, pipe)
+        phases = Phases(None)
+        try:
+            context = oracle.connect(office, pipe, work / "soffice.log")
+            phases.office_pid = find_office_pid(pipe)
+            print(
+                f"start\t{(time.monotonic() - began) * 1000:.0f}\t"
+                f"{status_kib(phases.office_pid, 'VmHWM') + status_kib(phases.me, 'VmHWM')}\t"
+                f"{status_kib(phases.office_pid, 'VmRSS') + status_kib(phases.me, 'VmRSS')}",
+                flush=True,
+            )
+            desktop = context.ServiceManager.createInstanceWithContext(
+                "com.sun.star.frame.Desktop", context
+            )
+            phase = "load"
+            started = phases.begin()
+            document = desktop.loadComponentFromURL(
+                source.as_uri(), "_blank", 0, (oracle.property_value("Hidden", True),)
+            )
+            phases.end("load", started)
+            phase = "inputs"
+            started = phases.begin()
+            if inputs:
+                document.enableAutomaticCalculation(False)
+                put_inputs(document, inputs)
+                document.calculate()
+            phases.end("inputs", started)
+            phase = "read"
+            started = phases.begin()
+            cells = read_values(document)
+            phases.end("read", started)
+            print(f"cells\t{cells}")
+            print(f"total\t{phases.total:.0f}\t{phases.peak}\t0")
+            print("status\tok")
+            document.close(True)
+            desktop.terminate()
+        except (
+            Exception
+        ) as error:  # the office may die in any phase: that is a measurement
+            code = 1
+            peak = status_kib(phases.office_pid, "VmHWM") + status_kib(
+                phases.me, "VmHWM"
+            )
+            print(
+                f"status\tfailed\t{phase}\telapsed_ms={(time.monotonic() - began) * 1000:.0f}"
+                f"\tpeak_kib={peak}\toffice_exit={office.poll()}\terror={type(error).__name__}"
+            )
+            phases.peak = max(phases.peak, peak)
+        finally:
+            oracle.kill_office(office)
+            office.wait()
+    print(f"{label}\t{phases.total:.0f}\t{phases.peak}\t{code}", file=sys.stderr)
+    sys.exit(code)
+
+
+main()

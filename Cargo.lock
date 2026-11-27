@@ -656,6 +656,7 @@ dependencies = [
  "sheetrs-ods",
  "sheetrs-testkit",
  "sheetrs-xlsx",
+ "zip",
 ]
 
 [[package]]

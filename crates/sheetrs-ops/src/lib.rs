@@ -14,6 +14,7 @@ mod frame;
 mod line_sizes;
 mod lines;
 mod names;
+mod notes;
 mod planner;
 mod reference;
 mod replace;
