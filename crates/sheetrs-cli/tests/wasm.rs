@@ -135,6 +135,7 @@ fn wasm_matches_native() -> TestResult {
         now: Clock::Fixed(46_000.75),
         seed: Some(11),
         locale: None,
+        all: false,
     };
     for (index, scenario) in scenarios.iter().enumerate() {
         let input = directory.join(format!("in{index}.json"));

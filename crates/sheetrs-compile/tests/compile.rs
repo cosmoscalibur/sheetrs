@@ -51,6 +51,15 @@ fn clock() -> RunOptions {
         now: Clock::Fixed(45_000.5),
         seed: Some(1),
         locale: None,
+        all: false,
+    }
+}
+
+/// The options of [`clock`] with every formula calculated.
+fn clock_all() -> RunOptions {
+    RunOptions {
+        all: true,
+        ..clock()
     }
 }
 
@@ -792,6 +801,7 @@ fn volatile_injected_clock_seed() -> TestResult {
                 now: Clock::Fixed(now),
                 seed: Some(seed),
                 locale: None,
+                all: false,
             },
         )
     };
@@ -1035,6 +1045,53 @@ fn compiled_run_is_the_runtime_flow() -> TestResult {
             "{scenario}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn calculating_everything_compiled_is_the_runtime_flow() -> TestResult {
+    use sheetrs_compile::{Book, BookFormat, read_book, reference_run};
+    let mut original = volatile_model()?;
+    recalculate(
+        &mut original,
+        Options {
+            now: Clock::Fixed(45_000.5),
+            all: true,
+        },
+    )?;
+    let book = Book {
+        format: BookFormat::Xlsx,
+        sheet: String::new(),
+        bytes: xlsx_of(&original)?,
+    };
+    let compiled = compile(&mut read_book(&book)?, None, Some(book.clone()))?;
+    let bytes = compiled.payload.to_bytes()?;
+    let mut program = Program::load_bytes(&bytes, false)?;
+    for scenario in [
+        r"{}",
+        r#"{"In!A1": 5}"#,
+        r#"{"In!A1": -2.5, "In!A2": 0, "In!A3": 1e300}"#,
+    ] {
+        let inputs = Values::from_json(scenario.as_bytes())?;
+        let (reference, _) = reference_run(
+            &compiled.payload.manifest,
+            read_book(&book)?,
+            &inputs,
+            &clock_all(),
+        )?;
+        let compiled_outputs = program.run(&inputs, &clock_all())?;
+        assert_eq!(
+            serde_json::to_string(&compiled_outputs)?,
+            serde_json::to_string(&reference)?,
+            "{scenario}"
+        );
+        let report = program.report().ok_or("no report")?;
+        assert_eq!(report.calculated, report.formulas, "{scenario}");
+    }
+    // Without `all` the same program calculates only what the inputs change and what is volatile.
+    program.run(&Values::from_json(br#"{"In!A1": 6}"#)?, &clock())?;
+    let pending = program.report().ok_or("no report")?;
+    assert!(pending.calculated < pending.formulas);
     Ok(())
 }
 

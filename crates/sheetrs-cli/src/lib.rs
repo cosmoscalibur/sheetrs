@@ -50,6 +50,18 @@ pub struct RunArgs {
     pub from_book: Option<PathBuf>,
     /// Whether to print what the run calculated to the standard error.
     pub report: bool,
+    /// What the run calculates.
+    pub calculation: Calculation,
+}
+
+/// What a run calculates once the inputs are in.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Calculation {
+    /// The formulas that the inputs change, the volatile ones and those that read them.
+    #[default]
+    Pending,
+    /// Every formula, as a forced calculation does.
+    Everything,
 }
 
 impl RunArgs {
@@ -88,6 +100,7 @@ impl RunArgs {
             "--template" => self.print_template = true,
             "--from-book" => self.from_book = Some(PathBuf::from(value(name)?)),
             "--report" => self.report = true,
+            "--all" => self.calculation = Calculation::Everything,
             _ => return Ok(false),
         }
         Ok(true)
@@ -103,6 +116,7 @@ impl RunArgs {
             ),
             seed: self.seed,
             locale: self.locale.clone(),
+            all: self.calculation == Calculation::Everything,
         }
     }
 }

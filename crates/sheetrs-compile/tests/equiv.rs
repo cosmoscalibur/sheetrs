@@ -197,6 +197,7 @@ fn options() -> RunOptions {
         now: Clock::Fixed(46_000.5),
         seed: Some(1),
         locale: None,
+        all: false,
     }
 }
 
@@ -291,6 +292,23 @@ fn check(
         let got = serde_json::to_string(&program.run(&inputs, &options())?)?;
         assert_eq!(got, want, "{label} scenario {index}");
         assert!(!got.contains("#NAME?"), "{label} scenario {index}: {got}");
+        // Calculating every formula gives the same bytes in both.
+        let everything = RunOptions {
+            all: true,
+            ..options()
+        };
+        let original = match &embedded {
+            Some(file) => read_book(file)?,
+            None => book.workbook()?,
+        };
+        let (want_all, _) =
+            reference_run(&compiled.payload.manifest, original, &inputs, &everything)?;
+        let got_all = Program::load(&compiled.payload)?.run(&inputs, &everything)?;
+        assert_eq!(
+            serde_json::to_string(&got_all)?,
+            serde_json::to_string(&want_all)?,
+            "{label} scenario {index}: calculating everything"
+        );
         if embedded.is_some() {
             // The whole workbook that is written holds what the compiled form gives.
             let whole = program.run_book(&inputs, &options())?;

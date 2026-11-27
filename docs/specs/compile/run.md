@@ -19,6 +19,9 @@ run puts the inputs in, calculates what depends on the inputs that changed, and 
 - **Output data.** `{"version": 1, "outputs": {...}}`: a cell is a value, a range a list of rows; an empty cell is `null`, an
   error `{"error": "#DIV/0!"}`, a boolean `true` or `false`. Numbers are written with the shortest text that reads back as the
   same bits.
+- **`--all`** calculates every formula, as a forced calculation does, and not only what the inputs change, the volatile
+  formulas and those that read them; the compiled form and the flow of a runtime that opens the book (`--from-book`) give the
+  same bytes in both modes.
 - **`--template`** prints the input data with the values the inputs have now, and **`--report`** prints how many formulas the
   run calculated, to the standard error.
 - **The embedded workbook.** With `--embed-book` the artifact carries the original file. `--output-book FILE.xlsx|.ods|.csv`

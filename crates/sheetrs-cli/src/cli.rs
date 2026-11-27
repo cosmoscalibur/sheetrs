@@ -13,7 +13,7 @@ const USAGE: &str = "usage:
                   [--target <triple>] [--runtime <path>] [--payload-only] [--now SERIAL]
   sheetrs run <artifact|payload|book> [--input FILE|-] [--output FILE|-]
               [--output-book FILE.xlsx|.ods|.csv] [--now SERIAL] [--utc-offset MINUTES | --timezone NAME]
-              [--seed N] [--locale TAG] [--manifest] [--template] [--from-book BOOK] [--report]";
+              [--seed N] [--locale TAG] [--manifest] [--template] [--from-book BOOK] [--report] [--all]";
 
 fn inspect(arguments: Vec<String>) -> Result<(), Failure> {
     let (mut book, mut output) = (None, None);

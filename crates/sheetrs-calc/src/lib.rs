@@ -299,6 +299,17 @@ impl Dependencies {
         self.graph.run_due(workbook, now, &due)
     }
 
+    /// Calculates every formula, as [`recalculate`] does with `all` set, with the dependencies that
+    /// were read instead of reading the formulas again. `workbook` is the one the dependencies were
+    /// read from, or read back with the same formulas.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`recalculate`].
+    pub fn recalculate_all(&self, workbook: &mut Workbook, now: Clock) -> Result<Report, Error> {
+        self.graph.run(workbook, Options { now, all: true })
+    }
+
     /// What the results of the formulas in the rectangle from `first` to `last` of the sheet at
     /// index `sheet` depend on, through the formulas they read in turn. `workbook` is the one the
     /// dependencies were read from.

@@ -20,6 +20,9 @@ pub struct RunOptions {
     /// The locale of the calculation, as a tag (`es-CO`); the one the document says when it
     /// is not given.
     pub locale: Option<String>,
+    /// Whether every formula is calculated, as a forced calculation does, and not only what the
+    /// inputs change and what is volatile.
+    pub all: bool,
 }
 
 impl Default for RunOptions {
@@ -30,6 +33,7 @@ impl Default for RunOptions {
             },
             seed: None,
             locale: None,
+            all: false,
         }
     }
 }
@@ -304,14 +308,16 @@ fn calculate_pending(
 ) -> Result<sheetrs_calc::Report, Error> {
     configure(workbook, options)?;
     let mut session = Session::new();
-    for (sheet, pos) in session.formulas_that_read_any(workbook, changed) {
-        workbook.mark_formula_stale(sheet, pos)?;
+    if !options.all {
+        for (sheet, pos) in session.formulas_that_read_any(workbook, changed) {
+            workbook.mark_formula_stale(sheet, pos)?;
+        }
     }
     Ok(session.recalculate(
         workbook,
         Options {
             now: options.now,
-            all: false,
+            all: options.all,
         },
     )?)
 }
@@ -428,11 +434,13 @@ impl Program {
     pub fn run(&mut self, inputs: &Values, options: &RunOptions) -> Result<Values, Error> {
         let changed = apply(&mut self.workbook, &self.inputs, inputs)?;
         configure(&mut self.workbook, options)?;
-        self.last = Some(self.dependencies.recalculate_changed(
-            &mut self.workbook,
-            &changed,
-            options.now,
-        )?);
+        self.last = Some(if options.all {
+            self.dependencies
+                .recalculate_all(&mut self.workbook, options.now)?
+        } else {
+            self.dependencies
+                .recalculate_changed(&mut self.workbook, &changed, options.now)?
+        });
         Ok(Values(
             self.outputs
                 .iter()

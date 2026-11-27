@@ -10,7 +10,7 @@ sheetrs compile <book> -o <artifact> [--manifest m.json] [--embed-book] [--now S
 sheetrs run <artifact|payload|book> [run options]
 
 <artifact> [--input FILE|-] [--output FILE|-] [--output-book FILE.xlsx|.ods|.csv] [--now SERIAL]
-           [--utc-offset MINUTES | --timezone NAME] [--seed N] [--locale TAG] [--manifest] [--template] [--from-book] [--report]
+           [--utc-offset MINUTES | --timezone NAME] [--seed N] [--locale TAG] [--manifest] [--template] [--from-book] [--report] [--all]
            [--payload FILE]
 ```
 
