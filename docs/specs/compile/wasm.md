@@ -28,3 +28,5 @@ wasmtime run -S inherit-env -W max-memory-size=2147483648 -W max-wasm-stack=2684
 | --- | --- |
 | The artifact made of the WebAssembly runtime and the same module with a payload kept apart give, for three sets of inputs, the same bytes of output as the native runtime, for a workbook with numbers, texts, errors, a name, an array formula and volatile functions with the clock and the seed given. | `wasm_matches_native` in `sheetrs-cli` (needs `wasmtime` and the target) |
 | The tests of the compiler run compiled for `wasm32-wasip1`. | `scripts/ci-local.sh` |
+| The book that the WebAssembly runtime writes with `--output-book` out of the embedded file is, byte by byte, the one that the native runtime writes for the same inputs. | `wasm_writes_the_book_the_native_runtime_writes` in `sheetrs-cli` (needs `wasmtime` and the target) |
+| The tests of the book that an artifact writes (XLSX, ODS and delimited text, and the parts of the package that the compiled form leaves out) run compiled for `wasm32-wasip1`. | `book` tests of `sheetrs-compile` under `scripts/ci-local.sh` |

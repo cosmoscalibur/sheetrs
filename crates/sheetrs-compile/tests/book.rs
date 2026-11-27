@@ -28,11 +28,17 @@ const SHEET_RELS: &str = "<Relationships><Relationship Id=\"rId1\" Type=\"http:/
 fn unique_path(stem: &str, format: BookFormat) -> std::path::PathBuf {
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let count = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    std::env::temp_dir().join(format!(
-        "{stem}_{}_{count}.{}",
-        std::process::id(),
-        format.extension()
-    ))
+    // The identifier of the process is not available under WASI.
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    // The standard library knows no directory for temporary files under WASI.
+    let directory = if cfg!(target_os = "wasi") {
+        std::path::PathBuf::from("/tmp")
+    } else {
+        std::env::temp_dir()
+    };
+    directory.join(format!("{stem}_{stamp}_{count}.{}", format.extension()))
 }
 
 fn options() -> RunOptions {

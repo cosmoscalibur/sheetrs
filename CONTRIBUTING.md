@@ -80,6 +80,7 @@ Docker and an accessible `/dev/kvm`. It is slow, so `scripts/ci-local.sh` does n
 
 ```bash
 scripts/ci-vm.sh windows   # copies the tree, runs the CI, exits with its exit code
+SHEETRS_BENCH_BOOK=<xlsx> SHEETRS_BENCH_INPUTS=<json> scripts/ci-vm.sh bench-windows   # times the compiler on a synthetic book
 scripts/ci-vm.sh status    # state and disk usage of the machines
 scripts/ci-vm.sh stop      # shuts the machines down; the disks stay
 scripts/ci-vm.sh clean     # deletes the machines and their disks
@@ -109,6 +110,10 @@ scripts/bench-compile.sh measure <round> [seed] [count]   # two books of dump an
 scripts/bench-compile.sh summary <round>                  # compiled path against the flow of a runtime, per book
 scripts/bench-compile.sh clean <round>
 ```
+
+The same books, and the synthetic book of `scripts/synth-book.py` (`<rows> <output.xlsx>`, no private data, the same bytes on every
+machine), are measured native and as WebAssembly under Wasmtime by `scripts/bench-wasm.sh` (`measure <round>`, `summary <round>`; the
+files of `BOOK_FILES` are measured too). On Windows the synthetic book is measured by `scripts/ci-vm.sh bench-windows`.
 
 ## Profiling
 

@@ -2,6 +2,8 @@
 # Runs the CI of GitHub on the other operating systems, in virtual machines of Dockur (KVM, in Docker).
 #
 #   scripts/ci-vm.sh windows   start the machine (the first time it installs Windows), copy the tree, run the CI
+#   SHEETRS_BENCH_BOOK=<xlsx> SHEETRS_BENCH_INPUTS=<json> scripts/ci-vm.sh bench-windows
+#                              the same, and measure the compiler on a synthetic book (scripts/synth-book.py)
 #   scripts/ci-vm.sh stop      shut the machines down (their disks stay)
 #   scripts/ci-vm.sh status    state and size of each machine
 #   scripts/ci-vm.sh clean     delete the machines and their disks
@@ -124,6 +126,28 @@ run_windows() {
   return "$status"
 }
 
+# Runs the measurement of the compiler on the synthetic book (scripts/synth-book.py), which has no private data, in the Windows
+# machine: the tree, the book and the inputs go in as `run_windows` sends the tree, and the machine runs windows-bench.ps1.
+bench_windows() {
+  local book="${SHEETRS_BENCH_BOOK:?SHEETRS_BENCH_BOOK names the synthetic book}" inputs="${SHEETRS_BENCH_INPUTS:?SHEETRS_BENCH_INPUTS names its inputs}"
+  ssh_port=2222 ssh_user=Docker
+  boot_machine windows "$windows_image" \
+    --env "VERSION=$windows_version" --env "RAM_SIZE=$ram" --env "CPU_CORES=$cores" --env "DISK_SIZE=$disk"
+  local ps='powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass' scp_flags=(-i "$key" -P 2222 -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR)
+  ssh_to 2222 Docker 'New-Item -ItemType Directory -Force C:\sheetrs\bench | Out-Null'
+  scp "${scp_flags[@]}" scripts/ci-vm/windows-provision.ps1 scripts/ci-vm/windows-bench.ps1 Docker@127.0.0.1:C:/sheetrs/
+  ssh_to 2222 Docker "$ps -File C:\\sheetrs\\windows-provision.ps1 -RustVersion $rust_version"
+  local archive
+  archive="$(mktemp)"
+  tree_tar > "$archive"
+  scp "${scp_flags[@]}" "$archive" Docker@127.0.0.1:C:/sheetrs/src.tar
+  rm -f "$archive"
+  scp "${scp_flags[@]}" "$book" Docker@127.0.0.1:C:/sheetrs/bench/sintetico.xlsx
+  scp "${scp_flags[@]}" "$inputs" Docker@127.0.0.1:C:/sheetrs/bench/sintetico.many.inputs.json
+  ssh_to 2222 Docker 'Remove-Item -Recurse -Force -ErrorAction SilentlyContinue C:\sheetrs\src; New-Item -ItemType Directory C:\sheetrs\src | Out-Null; tar -xf C:\sheetrs\src.tar -C C:\sheetrs\src; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; Remove-Item C:\sheetrs\src.tar'
+  ssh_to 2222 Docker "$ps -File C:\\sheetrs\\windows-bench.ps1; exit \$LASTEXITCODE"
+}
+
 stop_all() {
   local c
   for c in $(docker ps -q --filter 'name=^sheetrs-vm-'); do docker stop "$c" >/dev/null && echo "stopped $c"; done
@@ -144,8 +168,9 @@ clean_all() {
 
 case "${1:-}" in
   windows) one_heavy_job; run_windows ;;
+  bench-windows) one_heavy_job; bench_windows ;;
   stop)    stop_all ;;
   status)  show_status ;;
   clean)   clean_all ;;
-  *)       die "usage: $0 windows|stop|status|clean" ;;
+  *)       die "usage: $0 windows|bench-windows|stop|status|clean" ;;
 esac

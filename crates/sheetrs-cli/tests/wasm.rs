@@ -4,7 +4,9 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-use sheetrs_compile::{Clock, Document, Program, RunOptions, Values, compile};
+use sheetrs_compile::{
+    Book, BookFormat, Clock, Document, Program, RunOptions, Values, compile, read_book, write_book,
+};
 use sheetrs_core::{Cell, CellPos, CellRef, Formula, NamedExpression, Value, Workbook};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -93,9 +95,9 @@ fn run(command: &mut Command) -> TestResult {
     Ok(())
 }
 
-#[test]
-#[ignore = "needs wasmtime and the wasm32-wasip1 target"]
-fn wasm_matches_native() -> TestResult {
+/// The module of the runtime for WebAssembly, built next to the native one: `<target>/debug/` and
+/// `<target>/wasm32-wasip1/debug/`.
+fn runtime_module() -> Result<PathBuf, Box<dyn std::error::Error>> {
     let cargo = std::env::var("CARGO")?;
     run(Command::new(&cargo).args([
         "build",
@@ -107,15 +109,75 @@ fn wasm_matches_native() -> TestResult {
         "--bin",
         "sheetrs-runtime",
     ]))?;
-    // The wasm build is next to the native one: `<target>/debug/` and `<target>/wasm32-wasip1/debug/`.
     let native = PathBuf::from(env!("CARGO_BIN_EXE_sheetrs-runtime"));
     let profile = native.parent().ok_or("no profile directory")?;
-    let wasm = profile
+    Ok(profile
         .parent()
         .ok_or("no target directory")?
         .join("wasm32-wasip1")
         .join(profile.file_name().ok_or("no profile name")?)
-        .join("sheetrs-runtime.wasm");
+        .join("sheetrs-runtime.wasm"))
+}
+
+/// The command that runs a module under Wasmtime in `directory`, mapped as the working one.
+fn host(directory: &std::path::Path, module: &std::path::Path) -> Result<Command, std::io::Error> {
+    let mut host = Command::new("wasmtime");
+    host.current_dir(directory)
+        .args(["run", "-S", "inherit-env"])
+        .args(["-W", "max-memory-size=2147483648"])
+        .args(["-W", "max-wasm-stack=268435456"])
+        .args(["--dir", "."]);
+    host.arg(module.canonicalize()?);
+    Ok(host)
+}
+
+#[test]
+#[ignore = "needs wasmtime and the wasm32-wasip1 target"]
+fn wasm_writes_the_book_the_native_runtime_writes() -> TestResult {
+    let wasm = runtime_module()?;
+    let directory = PathBuf::from("/tmp/sheetrs-cli-wasm-book");
+    std::fs::create_dir_all(&directory)?;
+    let original = directory.join("original.xlsx");
+    write_book(&synthetic()?, BookFormat::Xlsx, &original)?;
+    let book = Book {
+        format: BookFormat::Xlsx,
+        sheet: String::new(),
+        bytes: std::fs::read(&original)?,
+    };
+    let compiled = compile(&mut read_book(&book)?, None, Some(book))?;
+    let artifact = directory.join("book.wasm");
+    std::fs::write(
+        &artifact,
+        sheetrs_compile::artifact(&std::fs::read(&wasm)?, &compiled.payload.to_bytes()?),
+    )?;
+    let scenario = r#"{"Inputs!A1": 0.07, "Inputs!A3": 2500}"#;
+    std::fs::write(directory.join("in.json"), scenario)?;
+    let options = RunOptions {
+        now: Clock::Fixed(46_000.75),
+        seed: Some(11),
+        locale: None,
+        all: false,
+    };
+    let whole = Program::load(&compiled.payload)?
+        .run_book(&Values::from_json(scenario.as_bytes())?, &options)?;
+    write_book(&whole, BookFormat::Xlsx, &directory.join("native.xlsx"))?;
+    let mut command = host(&directory, &artifact)?;
+    command.args(["--now", "46000.75", "--seed", "11"]);
+    command.args(["--input", "in.json", "--output-book", "wasm.xlsx"]);
+    run(&mut command)?;
+    assert!(
+        std::fs::read(directory.join("wasm.xlsx"))?
+            == std::fs::read(directory.join("native.xlsx"))?,
+        "the book written under WebAssembly is not the one the native runtime writes"
+    );
+    std::fs::remove_dir_all(directory)?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs wasmtime and the wasm32-wasip1 target"]
+fn wasm_matches_native() -> TestResult {
+    let wasm = runtime_module()?;
 
     let directory = PathBuf::from("/tmp/sheetrs-cli-wasm");
     std::fs::create_dir_all(&directory)?;
@@ -145,20 +207,14 @@ fn wasm_matches_native() -> TestResult {
         let mut expected = serde_json::to_vec(&Document(&outputs))?;
         expected.push(b'\n');
         for module in [&artifact, &wasm] {
-            let mut host = Command::new("wasmtime");
-            host.current_dir(&directory)
-                .args(["run", "-S", "inherit-env"])
-                .args(["-W", "max-memory-size=2147483648"])
-                .args(["-W", "max-wasm-stack=268435456"])
-                .args(["--dir", "."]);
-            host.arg(module.canonicalize()?);
-            host.args(["--now", "46000.75", "--seed", "11"]);
-            host.args(["--input", &format!("in{index}.json")]);
-            host.args(["--output", &format!("out{index}.json")]);
+            let mut command = host(&directory, module)?;
+            command.args(["--now", "46000.75", "--seed", "11"]);
+            command.args(["--input", &format!("in{index}.json")]);
+            command.args(["--output", &format!("out{index}.json")]);
             if module == &wasm {
-                host.args(["--payload", "synthetic.shrc"]);
+                command.args(["--payload", "synthetic.shrc"]);
             }
-            run(&mut host)?;
+            run(&mut command)?;
             assert_eq!(
                 std::fs::read(directory.join(format!("out{index}.json")))?,
                 expected,
