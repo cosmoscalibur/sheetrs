@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 use sheetrs_compile::{Clock, Manifest, artifact, compile, compile_at, detect};
 
-use crate::{Failure, RunArgs, execute, payload_in, read_book_file};
+use crate::{Failure, RunArgs, execute, execute_uncompiled, payload_in, read_book_file};
 
 const USAGE: &str = "usage:
   sheetrs inspect <book> [-o manifest.json]
@@ -13,7 +13,7 @@ const USAGE: &str = "usage:
                   [--target <triple>] [--runtime <path>] [--payload-only] [--now SERIAL]
   sheetrs run <artifact|payload|book> [--input FILE|-] [--output FILE|-]
               [--output-book FILE.xlsx|.ods|.csv] [--now SERIAL] [--utc-offset MINUTES | --timezone NAME]
-              [--seed N] [--locale TAG] [--manifest] [--template] [--from-book BOOK] [--report] [--all]";
+              [--seed N] [--locale TAG] [--manifest] [--template] [--uncompiled [--manifest-file FILE]] [--report] [--all]";
 
 fn inspect(arguments: Vec<String>) -> Result<(), Failure> {
     let (mut book, mut output) = (None, None);
@@ -156,9 +156,21 @@ fn compile_command(arguments: Vec<String>) -> Result<(), Failure> {
 
 fn run_command(arguments: Vec<String>) -> Result<(), Failure> {
     let mut source = None;
+    let mut uncompiled = false;
+    let mut declared = None;
     let mut args = RunArgs::default();
     let mut values = arguments.into_iter();
     while let Some(name) = values.next() {
+        if name == "--uncompiled" {
+            uncompiled = true;
+            continue;
+        }
+        if name == "--manifest-file" {
+            declared = Some(PathBuf::from(
+                values.next().ok_or("--manifest-file needs a value")?,
+            ));
+            continue;
+        }
         if args.flag(&name, &mut values)? {
             continue;
         }
@@ -169,6 +181,17 @@ fn run_command(arguments: Vec<String>) -> Result<(), Failure> {
         }
     }
     let source = source.ok_or(USAGE)?;
+    if declared.is_some() && !uncompiled {
+        return Err("--manifest-file goes with --uncompiled".into());
+    }
+    if uncompiled {
+        let (workbook, _) = read_book_file(&source)?;
+        let manifest = match &declared {
+            Some(path) => Some(Manifest::from_json(&std::fs::read(path)?)?),
+            None => None,
+        };
+        return execute_uncompiled(workbook, manifest, &args);
+    }
     // An artifact or a payload runs as it is; a book is compiled in memory with its detected
     // inputs and outputs, and carries itself so that it can be written.
     let payload = if let Some(payload) = payload_in(&source)? {

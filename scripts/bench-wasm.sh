@@ -60,6 +60,7 @@ PY
       measured "$label" compile_native "$native/sheetrs" compile "$path" --now "$now" -o "$work/$slug.native.bin"
       measured "$label" compile_wasm "${host[@]}" "$wasm/sheetrs.wasm" compile "$path" --now "$now" --runtime "$wasm/sheetrs-runtime.wasm" -o "$slug.wasm"
       inside "$work/$slug.native.bin" --template >"$work/$slug.template.json"
+      inside "$work/$slug.native.bin" --manifest >"$work/$slug.manifest.json"
       inside python3 "$oracle/compile_perturb.py" "$work/$slug.template.json" 7 0 "$work/$slug.many.inputs.json" >/dev/null
       for scenario in base many all; do
         # The native program gets paths as they are; the module sees the work directory as the working one.
@@ -72,9 +73,9 @@ PY
         esac
         common=(--now "$now" --seed 7 --report)
         measured "$label" "compiled_native_$scenario" "$work/$slug.native.bin" "${common[@]}" "${args_native[@]}" --output "$work/$slug.$scenario.cn.json"
-        measured "$label" "runtime_native_$scenario" "$work/$slug.native.bin" --from-book "$path" "${common[@]}" "${args_native[@]}" --output "$work/$slug.$scenario.rn.json"
+        measured "$label" "runtime_native_$scenario" "$native/sheetrs" run "$path" --uncompiled --manifest-file "$work/$slug.manifest.json" "${common[@]}" "${args_native[@]}" --output "$work/$slug.$scenario.rn.json"
         measured "$label" "compiled_wasm_$scenario" "${host[@]}" "$work/$slug.wasm" "${common[@]}" "${args_wasm[@]}" --output "$slug.$scenario.cw.json"
-        measured "$label" "runtime_wasm_$scenario" "${host[@]}" "$work/$slug.wasm" --from-book "$path" "${common[@]}" "${args_wasm[@]}" --output "$slug.$scenario.rw.json"
+        measured "$label" "runtime_wasm_$scenario" "${host[@]}" "$wasm/sheetrs.wasm" run "$path" --uncompiled --manifest-file "$slug.manifest.json" "${common[@]}" "${args_wasm[@]}" --output "$slug.$scenario.rw.json"
         if cmp -s "$work/$slug.$scenario.cn.json" "$work/$slug.$scenario.rn.json" \
           && cmp -s "$work/$slug.$scenario.cn.json" "$work/$slug.$scenario.cw.json" \
           && cmp -s "$work/$slug.$scenario.cn.json" "$work/$slug.$scenario.rw.json"; then

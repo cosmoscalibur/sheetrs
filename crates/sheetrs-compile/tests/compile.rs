@@ -885,7 +885,7 @@ fn embedded_book_written_with_inputs() -> TestResult {
         bytes: xlsx_of(&original)?,
     };
     let compiled = compile(&mut read_book(&book)?, None, Some(book))?;
-    let program = Program::load(&compiled.payload)?;
+    let mut program = Program::load(&compiled.payload)?;
     let inputs = Values::from_json(br#"{"Data!B1": 2, "Data!A1:A3": [1, 2, 4]}"#)?;
     let whole = program.run_book(&inputs, &clock())?;
     let directory = common::scratch();
@@ -911,7 +911,7 @@ fn embedded_book_written_with_inputs() -> TestResult {
 #[test]
 fn no_embedded_no_book() -> TestResult {
     let compiled = compile(&mut model()?, None, None)?;
-    let program = Program::load(&compiled.payload)?;
+    let mut program = Program::load(&compiled.payload)?;
     assert!(matches!(
         program.run_book(&Values::default(), &clock()),
         Err(Error::NotEmbedded)
@@ -1239,7 +1239,7 @@ fn embedded_book_keeps_data_validations() -> TestResult {
         bytes: xlsx_of(&original)?,
     };
     let compiled = compile(&mut read_book(&book)?, None, Some(book))?;
-    let program = Program::load(&compiled.payload)?;
+    let mut program = Program::load(&compiled.payload)?;
     let inputs = Values::from_json(br#"{"S!A1": 4}"#)?;
     let whole = program.run_book(&inputs, &clock())?;
     let view = whole.sheet("S").expect("sheet");
@@ -1272,7 +1272,7 @@ fn embedded_book_keeps_number_formats() -> TestResult {
         bytes: xlsx_of(&original)?,
     };
     let compiled = compile(&mut read_book(&book)?, None, Some(book))?;
-    let program = Program::load(&compiled.payload)?;
+    let mut program = Program::load(&compiled.payload)?;
     let inputs = Values::from_json(br#"{"S!A1": 0.5}"#)?;
     let whole = program.run_book(&inputs, &clock())?;
     assert_eq!(whole.number_format_of(0, at("A1")?), "0.00%");

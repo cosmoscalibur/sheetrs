@@ -7,7 +7,8 @@ presentation of the workbook, formulas that no output depends on and the sheets 
 
 Without a manifest the compiler detects the inputs and outputs, and the pruning with the detected manifest drops only the
 constants that no formula reads and the sheets that hold only those. `sheetrs compile --manifest` prunes to the declared
-outputs. `sheetrs compile` has no flag for pruning.
+outputs. `sheetrs compile` has no flag for pruning. A compilation that embeds the book (`--embed-book`) prunes nothing: the
+book it writes holds every formula calculated.
 
 `sheets` is not part of the manifest: which sheets stay is decided here and a manifest cannot choose them.
 

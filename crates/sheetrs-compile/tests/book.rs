@@ -176,7 +176,7 @@ fn written(workbook: &Workbook, format: BookFormat) -> Result<Vec<u8>, Box<dyn s
 fn compiled_book_is_the_uncompiled_book(format: BookFormat) -> TestResult {
     let book = file_of(&styled()?, format)?;
     let compiled = compile(&mut read_book(&book)?, None, Some(book.clone()))?;
-    let program = Program::load(&compiled.payload)?;
+    let mut program = Program::load(&compiled.payload)?;
     let inputs = Values::from_json(br#"{"S!A1": 0.5, "S!A2": 8}"#)?;
     let whole = program.run_book(&inputs, &options())?;
     let got = written(&whole, format)?;
@@ -211,7 +211,7 @@ fn xlsx_book_written_carries_what_the_compiled_form_leaves_out() -> TestResult {
             .opaque()
             .is_none_or(|package| package.parts.is_empty())
     );
-    let program = Program::load(&compiled.payload)?;
+    let mut program = Program::load(&compiled.payload)?;
     let inputs = Values::from_json(br#"{"S!A1": 0.5}"#)?;
     let out = written(&program.run_book(&inputs, &options())?, BookFormat::Xlsx)?;
     for name in [
@@ -249,11 +249,55 @@ fn compiled_csv_book_is_the_uncompiled_book() -> TestResult {
         br#"{"version": 2, "inputs": [{"ref": "S!A1"}], "outputs": [{"ref": "S!A2"}]}"#,
     )?;
     let compiled = compile(&mut read_book(&book)?, Some(&manifest), Some(book.clone()))?;
-    let program = Program::load(&compiled.payload)?;
+    let mut program = Program::load(&compiled.payload)?;
     let inputs = Values::from_json(br#"{"S!A1": 9}"#)?;
     let got = written(&program.run_book(&inputs, &options())?, BookFormat::Csv)?;
     let want = reference_bytes(&book, &[("A1", 9.0)], BookFormat::Csv)?;
     assert!(got == want, "the books written differ");
     assert!(String::from_utf8(got)?.starts_with("9,2"));
+    Ok(())
+}
+
+/// A workbook with a formula that no output reads: the book written holds that formula calculated
+/// too, since the artifact that carries the file writes the whole workbook.
+#[test]
+fn book_written_has_every_formula_calculated() -> TestResult {
+    let book = file_of(&styled()?, BookFormat::Xlsx)?;
+    let manifest = sheetrs_compile::Manifest::from_json(
+        br#"{"version": 2, "inputs": [{"ref": "S!A1"}], "outputs": [{"ref": "S!B1"}]}"#,
+    )?;
+    let compiled = compile(&mut read_book(&book)?, Some(&manifest), Some(book.clone()))?;
+    let mut program = Program::load(&compiled.payload)?;
+    let inputs = Values::from_json(br#"{"S!A1": 0.5}"#)?;
+    let got = written(&program.run_book(&inputs, &options())?, BookFormat::Xlsx)?;
+    let want = reference_bytes(&book, &[("A1", 0.5)], BookFormat::Xlsx)?;
+    assert!(got == want, "the books written differ");
+    // `B2` is the formula that no output reads.
+    let back = read_book(&Book {
+        format: BookFormat::Xlsx,
+        sheet: String::new(),
+        bytes: got,
+    })?;
+    assert_eq!(
+        back.sheet("S")
+            .and_then(|sheet| sheet.get(at("B2").ok()?).map(|cell| cell.to_cell().value)),
+        Some(Value::Number(0.5 + 2.0 + 1.0))
+    );
+    Ok(())
+}
+
+/// An input given empty empties its cell in the book written.
+#[test]
+fn input_given_empty_is_empty_in_the_book_written() -> TestResult {
+    let book = file_of(&styled()?, BookFormat::Xlsx)?;
+    let compiled = compile(&mut read_book(&book)?, None, Some(book.clone()))?;
+    let mut program = Program::load(&compiled.payload)?;
+    let inputs = Values::from_json(br#"{"S!A2": null}"#)?;
+    let out = program.run_book(&inputs, &options())?;
+    assert_eq!(
+        out.sheet("S")
+            .and_then(|sheet| sheet.get(at("A2").ok()?).map(|cell| cell.to_cell().value)),
+        Some(Value::Empty)
+    );
     Ok(())
 }

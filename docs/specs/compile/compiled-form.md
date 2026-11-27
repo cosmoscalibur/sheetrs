@@ -29,8 +29,8 @@ The form holds what a calculation reads and no more. The styles and number forma
 the widths and heights, the comments, the settings that no calculation reads (`Settings::opaque`) and the opaque parts of the
 package are not stored: no function of the engine reads them (`CELL` gives a constant for `"format"`, `"color"`, `"parentheses"`,
 `"protect"` and `"width"`), so the pruned workbook gives the same results. The embedded workbook (`--embed-book`) is the
-original file, and the workbook that an artifact writes out of it is that file read again with the inputs put in and what is pending
-calculated: it keeps them, and its values are the ones that the flow without compiling gives.
+original file, and the workbook that an artifact writes out of it is that file, the template, with the values of the compiled
+workbook laid over it: it keeps them, and its values are the ones that the flow without compiling gives.
 
 ## The payload
 

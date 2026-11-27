@@ -34,13 +34,14 @@ function Measure-Step($Label, $Exe, [string[]]$Arguments) {
 
 Measure-Step 'compile' $sheetrs @('compile', $book, '--now', $now, '-o', "$work\sintetico.exe")
 $artifact = "$work\sintetico.exe"
+& $artifact --manifest | Out-File -Encoding ascii "$work\sintetico.manifest.json"
 foreach ($scenario in 'base', 'many', 'all') {
     $extra = @()
     if ($scenario -eq 'many') { $extra = @('--input', "$work\sintetico.many.inputs.json") }
     if ($scenario -eq 'all') { $extra = @('--all') }
     $common = @('--now', $now, '--seed', '7') + $extra
     Measure-Step "compiled_$scenario" $artifact ($common + @('--output', "$work\$scenario.compiled.json"))
-    Measure-Step "runtime_$scenario" $artifact (@('--from-book', $book) + $common + @('--output', "$work\$scenario.runtime.json"))
+    Measure-Step "runtime_$scenario" $sheetrs (@('run', $book, '--uncompiled', '--manifest-file', "$work\sintetico.manifest.json") + $common + @('--output', "$work\$scenario.runtime.json"))
     $same = (Get-FileHash "$work\$scenario.compiled.json").Hash -eq (Get-FileHash "$work\$scenario.runtime.json").Hash
     "same_$scenario`t$same"
 }

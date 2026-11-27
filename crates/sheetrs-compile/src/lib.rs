@@ -122,7 +122,16 @@ pub fn compile_at(
     for output in &manifest.outputs {
         Target::parse(&output.reference)?.sheet_index(workbook)?;
     }
-    let kept = plan::keep(workbook, &manifest)?;
+    // An artifact that carries the file writes the whole workbook, so nothing is pruned from the
+    // compiled form: a pruned cell would keep, in the book written, the value it had in the file.
+    let kept = if book.is_some() {
+        plan::Kept {
+            cells: None,
+            warnings: Vec::new(),
+        }
+    } else {
+        plan::keep(workbook, &manifest)?
+    };
     let security_warning = if plan::uses_macro(workbook, kept.cells.as_ref()) {
         workbook.security_warning()
     } else {

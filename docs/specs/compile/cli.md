@@ -10,7 +10,7 @@ sheetrs compile <book> -o <artifact> [--manifest m.json] [--embed-book] [--now S
 sheetrs run <artifact|payload|book> [run options]
 
 <artifact> [--input FILE|-] [--output FILE|-] [--output-book FILE.xlsx|.ods|.csv] [--now SERIAL]
-           [--utc-offset MINUTES | --timezone NAME] [--seed N] [--locale TAG] [--manifest] [--template] [--from-book] [--report] [--all]
+           [--utc-offset MINUTES | --timezone NAME] [--seed N] [--locale TAG] [--manifest] [--template] [--uncompiled] [--report] [--all]
            [--payload FILE]
 ```
 
@@ -25,7 +25,9 @@ sheetrs run <artifact|payload|book> [run options]
   `cargo`. A runtime that starts with `\0asm` is a WebAssembly module and gets the payload as a custom section.
 - `--payload-only` writes the payload alone, which a runtime takes with `--payload`.
 - `sheetrs run` runs an artifact or a payload as the runtime does; given a book it compiles it in memory (detecting inputs and
-  outputs) with the book embedded and runs that.
+  outputs) with the book embedded and runs that. `--uncompiled` runs a book as a runtime that opens it does, and not through the
+  compiled form: the book is read, the inputs go in, what is pending is calculated and the outputs of the detected manifest are
+  read. It is the reference that a compiled run is the same as, and only `sheetrs` has it: an artifact reads no book from a path.
 - `--timezone NAME` is the zone of the IANA database (`America/Mexico_City`) whose offset from UTC at the moment of the run is
   the offset of the system clock. It reads the compiled zone file from `$TZDIR` or `/usr/share/zoneinfo`, and the rule at the end of
   the file for the moments after its last transition; WebAssembly and Windows have no such files and refuse it. `--utc-offset` and

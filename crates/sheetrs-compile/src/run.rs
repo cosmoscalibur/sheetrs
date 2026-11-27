@@ -2,7 +2,9 @@
 //! come out. The clock and the seed are the ones the caller gives, so a run reproduces.
 
 use sheetrs_calc::{Clock, Dependencies, Options, Session};
-use sheetrs_core::{Block, Cell, CellPos, Environment, Locale, Overrides, Value, Workbook};
+use sheetrs_core::{
+    Block, Cell, CellPos, Environment, Locale, Overrides, Value, ValueRef, Workbook,
+};
 
 use crate::data::{Data, Scalar, Values};
 use crate::manifest::{Input, Manifest, Output};
@@ -441,12 +443,19 @@ impl Program {
             self.dependencies
                 .recalculate_changed(&mut self.workbook, &changed, options.now)?
         });
-        Ok(Values(
+        Ok(self.outputs())
+    }
+
+    /// The outputs with the values they have now: the ones of the compiled workbook, or the ones
+    /// of the last run.
+    #[must_use]
+    pub fn outputs(&self) -> Values {
+        Values(
             self.outputs
                 .iter()
                 .map(|place| (place.key.clone(), read(&self.workbook, place)))
                 .collect(),
-        ))
+        )
     }
 
     /// The macro warning of the compiled workbook: its macro modules travel with it, and the
@@ -466,26 +475,87 @@ impl Program {
         self.last.as_ref()
     }
 
-    /// The original workbook with `inputs` put in and what is pending calculated, ready to be
-    /// written: the flow of a runtime that opens the workbook.
+    /// Runs as [`Program::run`] and gives the workbook to write: the file that the artifact
+    /// carries, with the values of the compiled workbook laid over it. The file keeps what no
+    /// calculation reads (styles, validations, notes and the other parts of the package) as it
+    /// held it.
     ///
     /// # Errors
     ///
-    /// [`Error::NotEmbedded`] when the artifact carries no workbook, [`Error::Book`] when it does
-    /// not read, and those of [`Program::run`].
-    pub fn run_book(&self, inputs: &Values, options: &RunOptions) -> Result<Workbook, Error> {
-        let book = self.book.as_ref().ok_or(Error::NotEmbedded)?;
-        Ok(evaluate_book(&self.manifest, book, inputs, options)?.0)
+    /// [`Error::NotEmbedded`] when the artifact carries no workbook, [`Error::Book`] when the
+    /// workbook it carries does not read, and those of [`Program::run`].
+    pub fn run_book(&mut self, inputs: &Values, options: &RunOptions) -> Result<Workbook, Error> {
+        let mut template = read_book(self.book.as_ref().ok_or(Error::NotEmbedded)?)?;
+        self.run(inputs, options)?;
+        lay_values(&mut template, &self.workbook)?;
+        Ok(template)
     }
 }
 
-fn evaluate_book(
-    manifest: &Manifest,
-    book: &Book,
-    inputs: &Values,
-    options: &RunOptions,
-) -> Result<(Workbook, sheetrs_calc::Report), Error> {
-    evaluate(manifest, read_book(book)?, inputs, options)
+/// Whether two values of a cell are the same bit for bit.
+fn same_value(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(a), Value::Number(b)) => a.to_bits() == b.to_bits(),
+        (a, b) => a == b,
+    }
+}
+
+/// Puts into `template` the values that `state` holds: a cell that `state` has takes its value,
+/// and a value of the template that `state` no longer has is emptied. A cell of `state` that is
+/// stale is the one the file held, so the template already has it.
+fn lay_values(template: &mut Workbook, state: &Workbook) -> Result<(), Error> {
+    for (sheet, view) in state.sheets().enumerate() {
+        for (pos, cell) in view.cells_by_column() {
+            if cell.stale {
+                continue;
+            }
+            let value = cell.to_cell().value;
+            let held = template
+                .sheets()
+                .nth(sheet)
+                .and_then(|found| found.get(pos).map(|held| held.to_cell()));
+            match held {
+                Some(held) if held.formula.is_none() && same_value(&held.value, &value) => {}
+                Some(_) => {
+                    template.set_result(sheet, pos, &value)?;
+                }
+                None if value != Value::Empty => {
+                    let block = Block {
+                        cells: vec![(
+                            pos,
+                            Cell {
+                                value,
+                                formula: None,
+                                stale: false,
+                            },
+                        )],
+                        ..Block::default()
+                    };
+                    template.write_block(sheet, pos, pos, &block)?;
+                }
+                None => {}
+            }
+        }
+        let gone: Vec<CellPos> = template
+            .sheets()
+            .nth(sheet)
+            .map(|found| {
+                found
+                    .cells_by_column()
+                    .filter(|(pos, held)| {
+                        held.formula.is_none()
+                            && !matches!(held.value, ValueRef::Empty)
+                            && view.get(*pos).is_none()
+                    })
+                    .map(|(pos, _)| pos)
+                    .collect()
+            })
+            .unwrap_or_default();
+        for pos in gone {
+            template.set_result(sheet, pos, &Value::Empty)?;
+        }
+    }
+    Ok(())
 }
 
 fn evaluate(

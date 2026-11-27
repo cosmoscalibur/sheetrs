@@ -8,8 +8,8 @@ use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use sheetrs_compile::{
-    Book, BookFormat, Clock, Document, Payload, Program, RunOptions, Section, Values, locate,
-    payload_of, reference_run,
+    Book, BookFormat, Clock, Document, Manifest, Program, RunOptions, Values, locate, payload_of,
+    reference_run,
 };
 use sheetrs_core::Workbook;
 
@@ -44,10 +44,6 @@ pub struct RunArgs {
     pub print_manifest: bool,
     /// Whether to print the input data with the values the inputs have, and nothing else.
     pub print_template: bool,
-    /// A workbook to run the flow of a runtime that opens it, and not the compiled form: the
-    /// workbook is read, the inputs go in, what is pending is calculated and the outputs of the
-    /// manifest are read.
-    pub from_book: Option<PathBuf>,
     /// Whether to print what the run calculated to the standard error.
     pub report: bool,
     /// What the run calculates.
@@ -98,7 +94,6 @@ impl RunArgs {
             "--payload" => self.payload = Some(PathBuf::from(value(name)?)),
             "--manifest" => self.print_manifest = true,
             "--template" => self.print_template = true,
-            "--from-book" => self.from_book = Some(PathBuf::from(value(name)?)),
             "--report" => self.report = true,
             "--all" => self.calculation = Calculation::Everything,
             _ => return Ok(false),
@@ -234,16 +229,6 @@ fn read_input(args: &RunArgs) -> Result<Values, Failure> {
 ///
 /// What the input, the calculation or the output fail with.
 pub fn execute(payload: Vec<u8>, args: &RunArgs) -> Result<(), Failure> {
-    if let Some(path) = &args.from_book {
-        let manifest =
-            Payload::section(&payload, Section::Manifest)?.ok_or("the payload has no manifest")?;
-        let (workbook, _) = read_workbook_path(path)?;
-        let outputs = reference_run(&manifest, workbook, &read_input(args)?, &args.options())?;
-        if args.report {
-            eprintln!("{}", report_line(&outputs.1));
-        }
-        return write_outputs(args, &outputs.0);
-    }
     let mut program = Program::load_bytes(&payload, args.output_book.is_some())?;
     // The bytes of the file are not needed once the program is loaded.
     drop(payload);
@@ -271,17 +256,46 @@ pub fn execute(payload: Vec<u8>, args: &RunArgs) -> Result<(), Failure> {
             .unwrap_or(book.format);
         let workbook = program.run_book(&inputs, &options)?;
         sheetrs_compile::write_book(&workbook, format, path)?;
-    }
-    if args.output_book.is_none() || args.output.is_some() {
-        let outputs = program.run(&inputs, &options)?;
-        if args.report
-            && let Some(report) = program.report()
-        {
-            eprintln!("{}", report_line(report));
+        if args.output.is_none() {
+            return Ok(());
         }
-        write_outputs(args, &outputs)?;
+    } else {
+        program.run(&inputs, &options)?;
     }
-    Ok(())
+    if args.report
+        && let Some(report) = program.report()
+    {
+        eprintln!("{}", report_line(report));
+    }
+    write_outputs(args, &program.outputs())
+}
+
+/// Runs the workbook as a runtime that opens it does, and not through the compiled form: the
+/// inputs go in, what is pending is calculated and the outputs of `manifest` are read (the
+/// detected one when it is not given).
+///
+/// # Errors
+///
+/// What the input, the calculation or the output fail with.
+pub fn execute_uncompiled(
+    workbook: Workbook,
+    manifest: Option<Manifest>,
+    args: &RunArgs,
+) -> Result<(), Failure> {
+    let manifest = match manifest {
+        Some(declared) => declared,
+        None => sheetrs_compile::detect(&workbook)?,
+    };
+    let (outputs, report) = reference_run(
+        manifest.to_json()?.as_bytes(),
+        workbook,
+        &read_input(args)?,
+        &args.options(),
+    )?;
+    if args.report {
+        eprintln!("{}", report_line(&report));
+    }
+    write_outputs(args, &outputs)
 }
 
 /// The line of the macro warning: a workbook with macros that are not run, which the cells that

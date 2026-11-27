@@ -422,3 +422,83 @@ fn macro_warning_on_stderr_when_a_cell_uses_a_macro() -> TestResult {
     std::fs::remove_dir_all(dir)?;
     Ok(())
 }
+
+/// The flow without compiling is `sheetrs run --uncompiled`, and the artifact that carries the file
+/// writes the book and the outputs of one run.
+#[test]
+fn uncompiled_flow_is_a_run_of_sheetrs() -> TestResult {
+    let dir = directory("uncompiled")?;
+    let (xlsx, program) = (dir.join("model.xlsx"), dir.join("program"));
+    book(&xlsx)?;
+    let xlsx_arg = xlsx.to_str().expect("path");
+    ok(&sheetrs(&[
+        "compile",
+        xlsx_arg,
+        "--embed-book",
+        "--runtime",
+        env!("CARGO_BIN_EXE_sheetrs-runtime"),
+        "-o",
+        program.to_str().expect("path"),
+    ])?);
+    let input = dir.join("in.json");
+    std::fs::write(&input, r#"{"Model!A1:A2": [5, 7]}"#)?;
+    let input_arg = input.to_str().expect("path");
+
+    let compiled = ok(&Command::new(&program)
+        .args(["--input", input_arg])
+        .output()?);
+    let uncompiled = ok(&sheetrs(&[
+        "run",
+        xlsx_arg,
+        "--uncompiled",
+        "--input",
+        input_arg,
+    ])?);
+    assert_eq!(compiled, uncompiled);
+    // With the manifest of the artifact, the detection is not part of the run.
+    let manifest = dir.join("m.json");
+    std::fs::write(
+        &manifest,
+        ok(&Command::new(&program).arg("--manifest").output()?),
+    )?;
+    let declared = ok(&sheetrs(&[
+        "run",
+        xlsx_arg,
+        "--uncompiled",
+        "--manifest-file",
+        manifest.to_str().expect("path"),
+        "--input",
+        input_arg,
+    ])?);
+    assert_eq!(compiled, declared);
+    let alone = sheetrs(&[
+        "run",
+        xlsx_arg,
+        "--manifest-file",
+        manifest.to_str().expect("path"),
+    ])?;
+    assert!(!alone.status.success());
+
+    // The book and the outputs come from one run.
+    let (written, outputs) = (dir.join("written.xlsx"), dir.join("written.json"));
+    ok(&Command::new(&program)
+        .args([
+            "--input",
+            input_arg,
+            "--output-book",
+            written.to_str().expect("path"),
+            "--output",
+            outputs.to_str().expect("path"),
+        ])
+        .output()?);
+    assert_eq!(std::fs::read_to_string(&outputs)?, compiled);
+    let back = sheetrs_xlsx::read(std::fs::File::open(&written)?)?;
+    let model = back.sheet("Model").expect("sheet");
+    assert_eq!(
+        model
+            .get(CellPos { row: 0, col: 1 })
+            .map(|cell| cell.to_cell().value),
+        Some(Value::Number(35.0))
+    );
+    Ok(())
+}
