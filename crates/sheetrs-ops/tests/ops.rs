@@ -597,6 +597,7 @@ fn searching_values_looks_at_what_each_replacement_leaves_in_the_readers() -> Te
 /// An XLSX of one sheet, `S1`, with a note in each of `A1`, `B2`, `C3` and `D4`: the part with their
 /// texts, the legacy drawing that places them and the relationships of the sheet.
 fn workbook_with_notes() -> Result<Workbook, Box<dyn std::error::Error>> {
+    use std::fmt::Write as _;
     use std::io::{Cursor, Read, Write};
     let mut workbook = Workbook::new();
     put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
@@ -615,26 +616,21 @@ fn workbook_with_notes() -> Result<Workbook, Box<dyn std::error::Error>> {
         target.write_all(&content)?;
     }
     let notes = [("A1", 0, 0), ("B2", 1, 1), ("C3", 2, 2), ("D4", 3, 3)];
-    let comments: String = notes
-        .iter()
-        .map(|(cell, _, _)| {
-            format!(
-                "<comment ref=\"{cell}\" authorId=\"0\"><text><t>note {cell}</t></text></comment>"
-            )
-        })
-        .collect();
-    let shapes: String = notes
-        .iter()
-        .map(|(cell, row, column)| {
-            format!(
-                "<v:shape id=\"{cell}\"><x:ClientData ObjectType=\"Note\"><x:Anchor>{}, 15, {}, 2, {}, 15, {}, 4</x:Anchor><x:Row>{row}</x:Row><x:Column>{column}</x:Column></x:ClientData></v:shape>",
-                column + 1,
-                row,
-                column + 3,
-                row + 4
-            )
-        })
-        .collect();
+    let mut comments = String::new();
+    let mut shapes = String::new();
+    for (cell, row, column) in notes {
+        write!(
+            comments,
+            "<comment ref=\"{cell}\" authorId=\"0\"><text><t>note {cell}</t></text></comment>"
+        )?;
+        write!(
+            shapes,
+            "<v:shape id=\"{cell}\"><x:ClientData ObjectType=\"Note\"><x:Anchor>{}, 15, {row}, 2, {}, 15, {}, 4</x:Anchor><x:Row>{row}</x:Row><x:Column>{column}</x:Column></x:ClientData></v:shape>",
+            column + 1,
+            column + 3,
+            row + 4
+        )?;
+    }
     for (name, text) in [
         (
             "xl/comments1.xml",
