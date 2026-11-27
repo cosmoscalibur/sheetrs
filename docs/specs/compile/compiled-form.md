@@ -29,7 +29,8 @@ The form holds what a calculation reads and no more. The styles and number forma
 the widths and heights, the comments, the settings that no calculation reads (`Settings::opaque`) and the opaque parts of the
 package are not stored: no function of the engine reads them (`CELL` gives a constant for `"format"`, `"color"`, `"parentheses"`,
 `"protect"` and `"width"`), so the pruned workbook gives the same results. The embedded workbook (`--embed-book`) is the
-original file, and the workbook that an artifact writes out of it keeps them.
+original file, and the workbook that an artifact writes out of it is that file read again with the inputs put in and what is pending
+calculated: it keeps them, and its values are the ones that the flow without compiling gives.
 
 ## The payload
 
@@ -69,6 +70,8 @@ section named `sheetrs.payload` appended to the module, so that the artifact is 
 | The macro modules of the workbook travel with the compiled form, and the macro warning (`Compiled.report.security_warning` when compiling, `Program::security_warning` when loading) is given only when a formula that survived the pruning, or a defined name, calls a function that LibreOffice does not have, in a workbook that holds macro code. | `macro_warning_follows_the_formulas_that_stay` in `sheetrs-compile` |
 | The workbook that the artifact writes out of the embedded file keeps the number format of a cell. | `embedded_book_keeps_number_formats` in `sheetrs-compile` |
 | The workbook that the artifact writes out of the embedded file keeps the data validations of its sheets. | `embedded_book_keeps_data_validations` in `sheetrs-compile` |
+| The book that the artifact writes (`run_book`, then `write_book`) is, byte by byte, the book that the flow without compiling writes for the same inputs, with every formula calculated, in XLSX, ODS and delimited text. | `compiled_xlsx_book_is_the_uncompiled_book`, `compiled_ods_book_is_the_uncompiled_book` and `compiled_csv_book_is_the_uncompiled_book` in `sheetrs-compile` |
+| What the compiled form leaves out (styles, number formats, validations, notes and their drawing, the relationships of the sheet) is in the XLSX that the artifact writes, the parts of the package as the embedded file held them. | `xlsx_book_written_carries_what_the_compiled_form_leaves_out` in `sheetrs-compile` |
 | The values of the cells of an array formula come back with it, and the cells are not waiting to be calculated. | `model_roundtrip` and `only_dependents_of_changed_inputs_calculated` in `sheetrs-compile` |
 | The dependencies read back as the bytes they were written as; cut ones, ones that name more sheets than the workbook has and ones with bytes after the end are refused. | `changed_inputs_calculate_their_dependents` and `cut_dependencies_are_refused` in `sheetrs-calc` |
 
