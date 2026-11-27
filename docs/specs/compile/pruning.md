@@ -33,8 +33,8 @@ its text, so every spelling of a function is one call and a function name inside
 | --- | --- |
 | `SHEETS()` with no argument, or `INFO`, in a formula that stays or in a name | Every sheet stays. |
 | `ISFORMULA` or `FORMULA` in the expression of a defined name | Every cell stays and the compiler warns: the cone does not follow a name into the places it names. |
-| `INDIRECT` or `OFFSET`, or a formula in the cone that the parser does not read | Every cell stays and the compiler warns. |
-| A defined name, or a formula that mentions `SHEETS` or `INFO`, that the parser does not read | Every cell stays and the compiler warns. |
+| `INDIRECT` or `OFFSET` in a formula of the cone | Every cell stays and the compiler warns: what they read is not known before the run. Pruning them is an optimization. |
+| A formula or a defined name that the parser does not read | It calls nothing: it is an error value like any other (see [calculation](../ops/calculate.md)), the pruning is as usual, and the compiler warns that cells that stay hold an error value. |
 
 A formula that mentions neither `SHEETS` nor `INFO` is not read again by the compiler: the cone already read it.
 
@@ -58,4 +58,5 @@ A formula that mentions neither `SHEETS` nor `INFO` is not read again by the com
 | When a formula reads cells through `INDIRECT` or `OFFSET`, the references of the cone do not tell what it reads: the compiler keeps every cell and every sheet, and says so. | `indirect_stops_pruning` in `sheetrs-compile` |
 | The hidden rows of each sheet that stays stay, because `SUBTOTAL` and `AGGREGATE` skip them. | `hidden_rows_kept` in `sheetrs-compile` |
 | The pruned workbook gives what the same workbook gives without compiling it, for each synthetic workbook with its detected outputs and with only its first output. | `equiv_finance`, `equiv_lookups`, `equiv_text_dates`, `equiv_math_arrays` and `equiv_chain_names_hidden` in `sheetrs-compile` |
+| A formula that the parser does not read is an error value that does not keep every cell, and the compiler warns that cells that stay hold an error value; with none there is no warning. | `unreadable_formula_is_an_error_value_that_is_warned` and `no_error_values_no_warning` in `sheetrs-compile` |
 | `sheetrs compile` prunes with no flag, and the flag `--prune` is no longer an option. | `compile_prunes_no_prune_flag` in `sheetrs-cli` |

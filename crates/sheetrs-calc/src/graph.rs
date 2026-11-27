@@ -47,14 +47,13 @@ pub struct Cone {
     /// result to be the same. The pruning of the compilation (M4) is the consumer of this field; a
     /// test (`places.rs`) is the only reader of it until then.
     pub places: Vec<Resolved>,
-    /// Whether a formula depends on more than the values of those rectangles: it is volatile, its
-    /// text is not read, or it calls a function that looks at where cells are or at the sheets of
-    /// the workbook.
+    /// Whether a formula depends on more than the values of those rectangles: it is volatile, or
+    /// it calls a function that looks at where cells are or at the sheets of the workbook.
     pub opaque: bool,
     /// Whether a formula depends on which rows are hidden or filtered.
     pub reads_hidden: bool,
     /// Whether a formula reads cells that the rectangles do not tell: it calls `INDIRECT` or
-    /// `OFFSET`, directly or through a name, or its text is not read.
+    /// `OFFSET`, directly or through a name.
     pub unknown_reads: bool,
 }
 
@@ -1016,7 +1015,6 @@ impl Graph {
             .chain(&self.filtered_rows)
             .copied()
             .collect();
-        let unreadable: HashSet<usize> = self.unreadable.iter().copied().collect();
         let mut cone = Cone::default();
         let mut places_of: HashMap<usize, Vec<Resolved>> = HashMap::new();
         for (id, area) in &self.places {
@@ -1038,8 +1036,7 @@ impl Graph {
                 continue;
             }
             let entry = &self.entries[id];
-            cone.opaque |= unreadable.contains(&id) || entry.volatile;
-            cone.unknown_reads |= unreadable.contains(&id);
+            cone.opaque |= entry.volatile;
             cone.reads_hidden |= hidden.contains(&id);
             for place in places_of.get(&id).into_iter().flatten() {
                 if seen_places.insert(*place) {

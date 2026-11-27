@@ -168,15 +168,12 @@ struct Sees {
     /// (`ISFORMULA`, `FORMULA`). The cone does not follow names into the places they name, so no
     /// cell can be said to stay for it.
     names_probe_formulas: bool,
-    /// A text that stays is not read by the parser, so what it calls is not known.
-    unread: bool,
 }
 
 impl Sees {
     fn join(&mut self, other: Self) {
         self.all_sheets |= other.all_sheets;
         self.names_probe_formulas |= other.names_probe_formulas;
-        self.unread |= other.unread;
     }
 }
 
@@ -199,7 +196,8 @@ fn mentions(text: &str, word: &str) -> bool {
 /// The calls of the expression `text` that ask more than the values of cells, found by the
 /// parser, so that every spelling of a function (`_xlfn.FORMULATEXT`, `FORMULA`) is the one call
 /// and text in quotes or in the name of a sheet is not a call. A text that the parser does not
-/// read is `unread`. `name` tells that `text` is the expression of a defined name.
+/// read calls nothing: it is an error value. `name` tells that `text` is the expression of a
+/// defined name.
 fn sees(text: &str, dialect: Dialect, names: &[&str], name: bool) -> Sees {
     let mut found = Sees::default();
     if !name && !["SHEETS", "INFO"].iter().any(|word| mentions(text, word)) {
@@ -213,7 +211,6 @@ fn sees(text: &str, dialect: Dialect, names: &[&str], name: bool) -> Sees {
         parse(body, dialect, context)
     };
     let Ok(expression) = parsed else {
-        found.unread = true;
         return found;
     };
     visit(&expression, &mut |kind| {
@@ -400,15 +397,12 @@ pub(crate) fn keep(workbook: &Workbook, manifest: &Manifest) -> Result<Kept, Err
         }
     }
     let seen = what_stays_sees(workbook, &set);
-    if seen.unread || seen.names_probe_formulas {
-        warnings.push(if seen.unread {
-            "a formula or a name that stays is not read by the parser, so what it calls is not \
-             known: every cell is kept"
-        } else {
+    if seen.names_probe_formulas {
+        warnings.push(
             "a defined name looks at whether cells hold formulas (ISFORMULA, FORMULA), which the \
              cells it names do not tell: every cell is kept"
-        }
-        .to_owned());
+                .to_owned(),
+        );
         return Ok(Kept {
             cells: None,
             warnings,

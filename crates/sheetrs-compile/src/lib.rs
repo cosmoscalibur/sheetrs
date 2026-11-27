@@ -137,6 +137,8 @@ pub fn compile_at(
     } else {
         None
     };
+    let mut warnings = kept.warnings;
+    warnings.extend(error_cells_warning(workbook, kept.cells.as_ref()));
     let (model, counts) = encode(workbook, kept.cells.as_ref())?;
     let model_bytes = model.len();
     // The dependencies are those of the workbook that the compiled form holds.
@@ -146,7 +148,7 @@ pub fn compile_at(
             counts,
             model_bytes,
             graph_bytes: graph.len(),
-            warnings: kept.warnings,
+            warnings,
             security_warning,
         },
         payload: Payload {
@@ -156,6 +158,24 @@ pub fn compile_at(
             book,
         },
     })
+}
+
+/// The warning for the cells that stay and hold an error value, which the compiled workbook gives
+/// as they are: how many they are and where the first is.
+fn error_cells_warning(workbook: &Workbook, kept: Option<&cells::CellSet>) -> Option<String> {
+    let mut count = 0_usize;
+    let mut first = None;
+    for (sheet, view) in workbook.sheets().enumerate() {
+        for (pos, cell) in view.cells_by_column() {
+            if matches!(cell.value, sheetrs_core::ValueRef::Error(_))
+                && kept.is_none_or(|set| set.contains(sheet, pos))
+            {
+                count += 1;
+                first.get_or_insert_with(|| Target::of(view.name(), pos, pos).to_string());
+            }
+        }
+    }
+    first.map(|place| format!("{count} cells that stay hold an error value, the first at {place}"))
 }
 
 /// Shorthand for loading the workbook of a [`Program`] from bytes of an artifact's payload.

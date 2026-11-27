@@ -1283,3 +1283,76 @@ fn embedded_book_keeps_number_formats() -> TestResult {
     );
     Ok(())
 }
+
+/// A formula that the parser does not read calls nothing: it is an error value like any other, and
+/// the compilation prunes as usual. The compiler warns that cells holding an error value stay.
+#[test]
+fn unreadable_formula_is_an_error_value_that_is_warned() -> TestResult {
+    let mut original = workbook(
+        &[
+            (
+                "S",
+                vec![
+                    ("A1", num(1.0)),
+                    ("B1", formula("A1:")),
+                    ("C1", formula("SHEETS()+(")),
+                    ("D5", num(99.0)),
+                ],
+            ),
+            ("T", vec![("A1", num(5.0))]),
+        ],
+        &[],
+        &[],
+    )?;
+    let manifest = Manifest::from_json(
+        br#"{"version": 2, "inputs": [{"ref": "S!A1"}], "outputs": [{"ref": "S!B1:C1"}]}"#,
+    )?;
+    let compiled = compile(&mut original, Some(&manifest), None)?;
+    let warnings = &compiled.report.warnings;
+    assert!(
+        warnings
+            .iter()
+            .any(|warning| warning.starts_with("2 cells that stay hold an error value")),
+        "{warnings:?}"
+    );
+    assert!(
+        !warnings
+            .iter()
+            .any(|warning| warning.contains("every cell is kept")),
+        "{warnings:?}"
+    );
+    let kept = sheetrs_compile::workbook_of(&compiled.payload)?;
+    assert!(kept.sheet("T").is_none());
+    assert!(
+        kept.sheet("S")
+            .and_then(|view| view.get(at("D5").expect("cell")))
+            .is_none()
+    );
+    let mut program = Program::load(&compiled.payload)?;
+    let outputs = program.run(&Values::default(), &clock())?;
+    let rows = match outputs.0.first() {
+        Some((_, Data::Table(rows))) => rows.clone(),
+        _ => Vec::new(),
+    };
+    assert_eq!(
+        rows,
+        vec![vec![
+            Scalar::Error("Err:520".to_owned()),
+            Scalar::Error("Err:508".to_owned())
+        ]]
+    );
+    Ok(())
+}
+
+/// No warning when the cells that stay hold no error value.
+#[test]
+fn no_error_values_no_warning() -> TestResult {
+    let mut original = workbook(
+        &[("S", vec![("A1", num(1.0)), ("B1", formula("A1*2"))])],
+        &[],
+        &[],
+    )?;
+    let compiled = compile(&mut original, None, None)?;
+    assert!(compiled.report.warnings.is_empty());
+    Ok(())
+}
