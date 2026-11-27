@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """The flow of a compiled program through the public UNO API, measured.
 
-`compile_uno.py <label> <book.xlsx> [inputs.json]` opens the workbook in a headless LibreOffice, puts the
+`compile_uno.py <label> <book.xlsx> [inputs.json] [--all]` opens the workbook in a headless LibreOffice, puts the
 inputs in (the file that `compile_perturb.py` writes: `{"Sheet!A1": value}`) with the automatic
-calculation off, calculates what is dirty once and reads the values of every sheet, which is what a
+calculation off, calculates what is dirty once (or every formula with `--all`) and reads the values of every sheet, which is what a
 compiled program gives back. It prints one tab separated line for each phase on the standard output,
 `phase<TAB>milliseconds<TAB>peak_kib<TAB>rss_kib`, for `start` (the office up and connected, which is not
 counted), `load`, `inputs` and `read`, then `total` and `status`; and, on the standard error, the line
@@ -64,11 +64,31 @@ def parse_cell(address):
 
 
 def put_inputs(document, inputs):
+    """Writes the inputs, a run of neighbours in a row with one call: every input is a constant, so
+    writing its value is what the office does when it is typed, and a call for each of thousands
+    would measure the bridge and not the office."""
     sheets = document.Sheets
+    places = {}
     for reference, value in inputs.items():
         name, address = split_reference(reference)
         row, column = parse_cell(address)
-        sheets.getByName(name).getCellByPosition(column, row).setValue(value)
+        places.setdefault(name, {})[(row, column)] = value
+    for name, cells in places.items():
+        sheet = sheets.getByName(name)
+        run = []
+        for (row, column), value in sorted(cells.items()):
+            if run and (row, column) != (run[-1][0], run[-1][1] + 1):
+                write_run(sheet, run)
+                run = []
+            run.append((row, column, value))
+        if run:
+            write_run(sheet, run)
+
+
+def write_run(sheet, run):
+    row, first = run[0][0], run[0][1]
+    area = sheet.getCellRangeByPosition(first, row, run[-1][1], row)
+    area.setDataArray((tuple(value for _, _, value in run),))
 
 
 def read_values(document):
@@ -84,7 +104,9 @@ def read_values(document):
 
 def main():
     label, source = sys.argv[1], Path(sys.argv[2]).resolve()
-    inputs = json.loads(Path(sys.argv[3]).read_text()) if len(sys.argv) > 3 else {}
+    rest = [argument for argument in sys.argv[3:] if argument != "--all"]
+    everything = "--all" in sys.argv[3:]
+    inputs = json.loads(Path(rest[0]).read_text()) if rest else {}
     pipe = f"sheetrs_compile_{uuid.uuid4().hex}"
     began = time.monotonic()
     phase = "start"
@@ -113,10 +135,13 @@ def main():
             phases.end("load", started)
             phase = "inputs"
             started = phases.begin()
-            if inputs:
+            if inputs or everything:
                 document.enableAutomaticCalculation(False)
                 put_inputs(document, inputs)
-                document.calculate()
+                if everything:
+                    document.calculateAll()
+                else:
+                    document.calculate()
             phases.end("inputs", started)
             phase = "read"
             started = phases.begin()

@@ -14,7 +14,8 @@
 # Per book: the book is compiled with its detected inputs and outputs (and again with the book embedded, for the
 # sizes); the program runs with the inputs of the book itself, with five numeric inputs moved by 1 % (picked with the
 # seed) and with every numeric input moved by 1 % (`few` and `many`); the book without compiling it runs the same
-# inputs and the two outputs are compared byte by byte. The same inputs go through UNO too (`compile_uno.py`: open the
+# inputs and the two outputs are compared byte by byte; the fourth set, `all`, moves nothing and calculates every
+# formula (`--all`, `calculateAll` in the office), which is what a forced calculation does. The same inputs go through UNO too (`compile_uno.py`: open the
 # book, put the inputs in with the automatic calculation off, calculate once, read the values of every sheet), so each
 # book and set of inputs has three times and three peaks of memory: the office, the book without compiling it and
 # the compiled program.
@@ -90,14 +91,22 @@ PY
         | sed "s/^/$label\tperturb_many\t/" >>"$work/results.tsv"
       # Both paths on each set of inputs: the compiled program, and the flow of a runtime that opens the book (the
       # book is read, the inputs go in and what is pending is calculated). Their outputs must be the same bytes.
-      for scenario in base few many; do
+      for scenario in base few many all; do
         args=()
-        [ "$scenario" = base ] || args=(--input "$work/$slug.$scenario.inputs.json")
+        case "$scenario" in
+          base) ;;
+          all) args=(--all) ;;
+          *) args=(--input "$work/$slug.$scenario.inputs.json") ;;
+        esac
         measured "$label" "compiled_$scenario" "$work/$slug.bin" --now "$now" --seed "$seed" --report "${args[@]}" --output "$work/$slug.$scenario.json"
         measured "$label" "runtime_$scenario" "$work/$slug.bin" --from-book "$path" --now "$now" --seed "$seed" --report "${args[@]}" --output "$work/$slug.$scenario.runtime.json"
         if [ -z "${NO_UNO:-}" ]; then
           uno_args=()
-          [ "$scenario" = base ] || uno_args=("$work/$slug.$scenario.inputs.json")
+          case "$scenario" in
+            base) ;;
+            all) uno_args=(--all) ;;
+            *) uno_args=("$work/$slug.$scenario.inputs.json") ;;
+          esac
           measured_uno "$label" "uno_$scenario" "$path" "${uno_args[@]}"
         fi
         if cmp -s "$work/$slug.$scenario.json" "$work/$slug.$scenario.runtime.json"; then
@@ -121,7 +130,7 @@ for line in open(sys.argv[1]):
         rows[(parts[0], parts[1])] = parts
 books = sorted({key[0] for key in rows}, key=lambda name: list(dict.fromkeys(k[0] for k in rows)).index(name))
 for book in books:
-    for scenario in ("base", "few", "many"):
+    for scenario in ("base", "few", "many", "all"):
         c, r = rows.get((book, f"compiled_{scenario}")), rows.get((book, f"runtime_{scenario}"))
         u = rows.get((book, f"uno_{scenario}"))
         if c and r:
