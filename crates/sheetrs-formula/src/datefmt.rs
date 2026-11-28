@@ -36,7 +36,8 @@ pub(crate) fn is_date_format(section: &str) -> bool {
     // zeros are not places of digits.
     let mut seconds = false;
     let mut decimals = false;
-    for c in section.chars() {
+    let characters: Vec<char> = section.chars().collect();
+    for (at, &c) in characters.iter().enumerate() {
         if escaped {
             escaped = false;
         } else if quoted {
@@ -61,7 +62,13 @@ pub(crate) fn is_date_format(section: &str) -> bool {
                 }
                 '0' if decimals => {}
                 '0' | '#' | '?' => return false,
-                'd' | 'D' | 'm' | 'M' | 'y' | 'Y' | 'h' | 'H' | 's' | 'S' | 'N' => letters = true,
+                'd' | 'D' | 'm' | 'M' | 'y' | 'Y' | 'h' | 'H' | 's' | 'S' => letters = true,
+                // A run of two or more `N` is the day of the week; a single one is a letter.
+                'N' if characters.get(at + 1) == Some(&'N')
+                    || (at > 0 && characters[at - 1] == 'N') =>
+                {
+                    letters = true;
+                }
                 _ => {}
             }
             decimals = (decimals && c == '0') || (seconds && c == '.');
@@ -86,6 +93,9 @@ fn meridian(upper: &str, letter: char) -> (Piece, usize) {
 /// The locale that a language code of a format (`407`, the hexadecimal of `[$-407]`) names, among the
 /// locales that have a table.
 fn lcid_locale(code: &str) -> Option<Locale> {
+    if !code.bytes().all(|digit| digit.is_ascii_hexdigit()) {
+        return None;
+    }
     let tag = match u32::from_str_radix(code, 16).ok()? {
         0x409 => "en-US",
         0x240A => "es-CO",
@@ -145,6 +155,14 @@ fn weekday_pieces(run: usize) -> Vec<Piece> {
     }
 }
 
+/// The decimals of the seconds: the `kept` digits that the time holds, then zeros up to `places`.
+fn decimals_text(units: i64, kept: usize, places: usize) -> String {
+    format!(
+        ".{units:0>kept$}{}",
+        "0".repeat(places.saturating_sub(kept))
+    )
+}
+
 /// The unit (`h`, `m` or `s`) of the text of a bracket that is all of that letter, as `mm`.
 fn elapsed_unit(inside: &str) -> Option<char> {
     let unit = inside
@@ -202,7 +220,7 @@ fn pieces(section: &str) -> (Vec<Piece>, bool, Option<Locale>) {
                 at += 1;
                 let lowered = inside.to_lowercase();
                 if let Some(code) = lowered.strip_prefix("$-") {
-                    named = lcid_locale(code);
+                    named = lcid_locale(code).or(named);
                 } else if let Some(currency) = inside.strip_prefix('$') {
                     found.push(Piece::Literal(
                         currency.split('-').next().unwrap_or_default().to_owned(),
@@ -447,7 +465,7 @@ pub(crate) fn write(section: &str, serial: f64, locale: &Locale) -> String {
                     out.push_str(&value.to_string());
                 }
                 if let (Piece::Second(_, places), true) = (piece, decimals > 0) {
-                    let _ = write!(out, ".{fraction:0>kept$}{}", "0".repeat(*places - kept));
+                    out.push_str(&decimals_text(fraction, kept, *places));
                 }
             }
             Piece::Elapsed(unit, run) => {
@@ -463,7 +481,7 @@ pub(crate) fn write(section: &str, serial: f64, locale: &Locale) -> String {
             Piece::Fraction(places) => {
                 let units = stamp.abs() - (stamp.abs() / scale).floor() * scale;
                 let digits = crate::numbers::whole(units).unwrap_or(0);
-                let _ = write!(out, ".{digits:0>kept$}{}", "0".repeat(*places - kept));
+                out.push_str(&decimals_text(digits, kept, *places));
             }
             Piece::Meridian(short) => {
                 let text = if hour < 12 { names.am() } else { names.pm() };

@@ -2589,3 +2589,5 @@ TEXT(45000.75,"[$-41E]h:mm AM/PM")	TEXT(45000.75,"[$-41E]h:mm AM/PM")	of:=TEXT(4
 TEXT(45000.75,"[$-40A]dddd mmmm")	TEXT(45000.75,"[$-40A]dddd mmmm")	of:=TEXT(45000.75;"[$-40A]dddd mmmm")	s:Wednesday March
 TEXT(45000.75,"[$-40A]ddd mmm")	TEXT(45000.75,"[$-40A]ddd mmm")	of:=TEXT(45000.75;"[$-40A]ddd mmm")	s:Wed Mar
 TEXT(45000.75,"[$-40A]h:mm AM/PM")	TEXT(45000.75,"[$-40A]h:mm AM/PM")	of:=TEXT(45000.75;"[$-40A]h:mm AM/PM")	s:6:00 PM
+TEXT(5,"N")	TEXT(5,"N")	of:=TEXT(5;"N")	s:N
+TEXT(5,"GENERAL")	TEXT(5,"GENERAL")	of:=TEXT(5;"GENERAL")	s:5

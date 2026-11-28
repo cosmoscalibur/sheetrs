@@ -413,52 +413,82 @@ fn lookup(args: &mut Args<'_, '_>) -> Operand {
 fn choose(args: &mut Args<'_, '_>) -> Operand {
     let index = args.operand(0);
     let count = args.len() - 1;
-    let pick = |args: &mut Args<'_, '_>, value: &Value| -> Result<Operand, ErrorKind> {
+    // The options as they are read once: an operand and, when it is a rectangle, its items.
+    let options: Vec<Option<(Operand, Option<crate::eval::Grid>)>> = (1..=count)
+        .map(|at| {
+            (!args.missing[at]).then(|| {
+                let operand = args.operand(at);
+                let grid = grid_of(args.site, &operand);
+                (operand, grid)
+            })
+        })
+        .collect();
+    let pick = |args: &Args<'_, '_>, value: &Value, row: usize, column: usize| -> Value {
         let n = match value {
-            Value::Error(kind) => return Err(kind.clone()),
-            other => crate::eval::number_of(other)?.trunc(),
+            Value::Error(kind) => return Value::Error(kind.clone()),
+            other => match crate::eval::number_of(other) {
+                Ok(n) => n.trunc(),
+                Err(kind) => return Value::Error(kind),
+            },
         };
         if n < 1.0 || n > f64::from(u32::try_from(count).unwrap_or(u32::MAX)) {
-            return Err(ErrorKind::Other(super::INVALID_ARGUMENT.into()));
+            return Value::Error(ErrorKind::Other(super::INVALID_ARGUMENT.into()));
         }
-        let at = super::whole(n);
-        Ok(if args.missing[at] {
-            Operand::Scalar(Value::Number(0.0))
-        } else {
-            args.operand(at)
-        })
+        match &options[super::whole(n) - 1] {
+            None => Value::Number(0.0),
+            // An option of several values gives the item at the place of the index.
+            Some((_, Some(grid))) => grid.item_or_unavailable(row, column),
+            Some((operand, None)) => args.site.scalar(operand.clone()),
+        }
     };
     // A range written as the index is read where it meets the cell of the formula, unless the formula is an array
     // formula.
     let by_items = args.frame.array || !matches!(index, Operand::Area(_));
     if by_items && let Some(grid) = grid_of(args.site, &index) {
         // The result is as large as the index and the options that are rectangles meet: a single
-        // row or column of one stretches to the other.
+        // row or column stretches to the other, and two that differ are cut to the smaller.
+        let meet = |a: usize, b: usize| {
+            if a == 1 {
+                b
+            } else if b == 1 {
+                a
+            } else {
+                a.min(b)
+            }
+        };
         let (mut rows, mut columns) = (grid.rows, grid.columns);
-        for at in 1..=count {
-            if !args.missing[at]
-                && let Some(options) = grid_of(args.site, &args.operand(at))
-            {
-                rows = rows.max(options.rows);
-                columns = columns.max(options.columns);
+        for (_, options) in options.iter().flatten() {
+            if let Some(options) = options {
+                rows = meet(rows, options.rows);
+                columns = meet(columns, options.columns);
             }
         }
         let mut values = Vec::with_capacity(rows * columns);
         for row in 0..rows {
             for column in 0..columns {
-                values.push(match pick(args, grid.item(row, column)) {
-                    // An option of several values gives the item at the place of the index.
-                    Ok(operand) => match grid_of(args.site, &operand) {
-                        Some(options) => options.item(row, column).clone(),
-                        None => args.site.scalar(operand),
-                    },
-                    Err(kind) => Value::Error(kind),
-                });
+                values.push(pick(
+                    args,
+                    &grid.item_or_unavailable(row, column),
+                    row,
+                    column,
+                ));
             }
         }
         Operand::Array(Array { columns, values })
     } else {
         let value = args.site.scalar(index);
-        pick(args, &value).unwrap_or_else(error)
+        match pick(args, &value, 0, 0) {
+            Value::Error(kind) => error(kind),
+            // An option that is a reference is the reference itself.
+            _ => match crate::eval::number_of(&value).map(f64::trunc) {
+                Ok(n) if n >= 1.0 && super::whole(n) <= count => {
+                    match &options[super::whole(n) - 1] {
+                        Some((operand, _)) => operand.clone(),
+                        None => Operand::Scalar(Value::Number(0.0)),
+                    }
+                }
+                _ => error(ErrorKind::Other(super::INVALID_ARGUMENT.into())),
+            },
+        }
     }
 }

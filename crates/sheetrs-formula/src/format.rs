@@ -106,7 +106,13 @@ fn parse_section(text: &str, marks: Marks) -> Section {
     while let Some(after) = bare.strip_prefix('[') {
         bare = after.split_once(']').map_or("", |(_, rest)| rest);
     }
-    if bare.trim().eq_ignore_ascii_case("general") {
+    // `General` may have a space after the brackets that come before it.
+    let bare = if bare.len() < text.len() {
+        bare.trim()
+    } else {
+        bare
+    };
+    if bare.eq_ignore_ascii_case("general") {
         return Section {
             tokens: Vec::new(),
             general: true,

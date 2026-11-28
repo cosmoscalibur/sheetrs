@@ -800,13 +800,15 @@ fn number(value: f64) -> Operand {
 fn if_(args: &mut Args<'_, '_>) -> Operand {
     let first = args.operand(0);
     // A condition of several values chooses item by item, where the formula is an array formula or
-    // the condition is written as an array.
-    if (args.frame.array || !matches!(first, Operand::Area(_)))
+    // the condition is written as an array; a range is one value where the folding of a function
+    // forces the array mode only for what is written in the call.
+    let ranges_map = args.frame.array && !args.frame.inline_only;
+    if (ranges_map || !matches!(first, Operand::Area(_) | Operand::Areas(_)))
         && let Some(grid) = crate::eval::grid_of(args.site, &first)
     {
         return if_items(args, &grid);
     }
-    let condition = match args.number(0) {
+    let condition = match number_of(&args.site.scalar(first)) {
         Ok(number) => !same(number, 0.0),
         Err(kind) => return error(kind),
     };
@@ -845,7 +847,7 @@ fn if_items(args: &mut Args<'_, '_>, grid: &crate::eval::Grid) -> Operand {
         };
         let (row, column) = (index / grid.columns, index % grid.columns);
         values.push(match crate::eval::grid_of(args.site, &branch) {
-            Some(grid) => grid.item(row, column).clone(),
+            Some(grid) => grid.item_or_unavailable(row, column),
             None => args.site.scalar(branch),
         });
     }

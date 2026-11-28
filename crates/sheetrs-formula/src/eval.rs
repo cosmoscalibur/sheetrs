@@ -510,6 +510,18 @@ impl Grid {
         let column = if self.columns == 1 { 0 } else { column };
         &self.values[row * self.columns + column]
     }
+
+    /// The item at a place, where a single row or column stretches and a place past the rectangle
+    /// is `#N/A`.
+    pub(crate) fn item_or_unavailable(&self, row: usize, column: usize) -> Value {
+        let row = if self.rows == 1 { 0 } else { row };
+        let column = if self.columns == 1 { 0 } else { column };
+        if row < self.rows && column < self.columns {
+            self.values[row * self.columns + column].clone()
+        } else {
+            Value::Error(ErrorKind::Na)
+        }
+    }
 }
 
 /// The values an operand stands for as a rectangle, when it is one of more than one value.
@@ -1162,10 +1174,13 @@ pub fn evaluate(expression: &Expr, site: &Site<'_>) -> Value {
 /// `sheets`, in order. The result is valid for as long as the sheets keep their names and places.
 #[must_use]
 pub fn compile(expression: &Expr, sheets: &[&str], sheet: usize) -> Compiled {
-    Compiled {
-        node: node(expression, sheets, sheet),
-        sheet,
-    }
+    // An array that is not one is an error of the whole formula, wherever it is written.
+    let node = if has_invalid_array(expression) {
+        constant(error(ErrorKind::Other("Err:539".into())))
+    } else {
+        node(expression, sheets, sheet)
+    };
+    Compiled { node, sheet }
 }
 
 pub(crate) fn constant(value: Operand) -> Node {
@@ -1443,13 +1458,6 @@ fn call_node(
             .is_some_and(|argument| calls_unknown_with_arguments(&argument.value))
     {
         return constant(error(ErrorKind::Other("Err:509".into())));
-    }
-    if matches!(name.as_str(), "IFERROR" | "ISERROR" | "ISNA")
-        && arguments
-            .iter()
-            .any(|argument| has_invalid_array(&argument.value))
-    {
-        return constant(error(ErrorKind::Other("Err:539".into())));
     }
     let Some(spec) = crate::functions::lookup(name) else {
         return constant(error(ErrorKind::Name));
