@@ -352,7 +352,13 @@ impl Printer {
         self.out.push('{');
         for (row_index, row) in rows.iter().enumerate() {
             for (item_index, (item, before)) in row.iter().enumerate() {
-                self.expression(item);
+                // The office writes an item left empty as `#N/A`.
+                if matches!(item.kind, Kind::Missing) {
+                    self.out.push_str(&item.before);
+                    self.out.push_str("#N/A");
+                } else {
+                    self.expression(item);
+                }
                 self.out.push_str(before);
                 if item_index + 1 < row.len() {
                     self.out.push(columns);

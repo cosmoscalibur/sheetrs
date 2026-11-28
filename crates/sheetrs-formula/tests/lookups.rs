@@ -18,8 +18,9 @@ const KNOWN_FILE: &str = concat!(
     "/../sheetrs-testkit/data/lookups_known.txt"
 );
 
-/// The inputs that the parser does not read: the empty array written as `{}`: M2.
-const UNREAD: &[&str] = &["LOOKUP(2,{})", "COLUMNS(LOOKUP(2,{}))"];
+/// The inputs whose text in ODS is not read again as the same: the office writes the empty item of `{}` as
+/// `#N/A`, which is an error item when it is read.
+const ODS_DIFFERS: &[&str] = &["LOOKUP(2,{})", "COLUMNS(LOOKUP(2,{}))"];
 
 #[test]
 fn lookups_calculate() -> Result<(), Box<dyn StdError>> {
@@ -28,7 +29,7 @@ fn lookups_calculate() -> Result<(), Box<dyn StdError>> {
     // text as smaller than any: M2.
     let known_file = fs::read_to_string(KNOWN_FILE)?;
     let known: Vec<&str> = known_file.lines().collect();
-    let found = common::differences(INPUTS, TABLE, &known, &[], UNREAD, &[])?;
+    let found = common::differences(INPUTS, TABLE, &known, &[], &[], ODS_DIFFERS)?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
 }

@@ -412,7 +412,22 @@ impl Parser<'_> {
         };
         let mut rows = vec![Vec::new()];
         loop {
-            let item = self.expression(0)?;
+            // An item left empty (`{1,}`) is an empty item.
+            let space = self.space();
+            let item = match self.peek() {
+                Some(character)
+                    if character == columns || character == line || character == '}' =>
+                {
+                    Expr {
+                        before: space,
+                        kind: Kind::Missing,
+                    }
+                }
+                _ => {
+                    self.at -= space.chars().count();
+                    self.expression(0)?
+                }
+            };
             let before = self.space();
             let row = rows.last_mut().ok_or(Error)?;
             match self.peek() {
