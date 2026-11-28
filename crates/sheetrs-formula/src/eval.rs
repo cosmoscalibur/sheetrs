@@ -711,13 +711,18 @@ fn intersection(first: &Operand, second: &Operand) -> Operand {
     }
 }
 
+/// The union of two operands: an error that comes last is the result, and an operand that is not a
+/// reference (a number, or an error that comes first) is a missing operator, as the oracle's parser stops.
 fn union(first: &Operand, second: &Operand) -> Operand {
+    if let Operand::Scalar(Value::Error(kind)) = second {
+        return error(kind.clone());
+    }
     match (rectangle(first), rectangle(second)) {
         (Some(mut left), Some(right)) => {
             left.extend(right);
             Operand::Areas(left)
         }
-        _ => error(ErrorKind::Value),
+        _ => error(ErrorKind::Other("Err:509".into())),
     }
 }
 
