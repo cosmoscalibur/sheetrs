@@ -409,6 +409,40 @@ impl Rule for ManySheetReferences {
     }
 }
 
+/// `CPX510`: a formula with a reference over several sheets (`Sheet1:Sheet3!A1`), which gives the order of the
+/// sheets a meaning. One violation for the cell, a risk. A formula that the model cannot read is not examined.
+pub struct MultipleSheetReference;
+
+impl Rule for MultipleSheetReference {
+    fn id(&self) -> RuleId {
+        "CPX510"
+    }
+
+    fn check(&self, workbook: &sheetrs_core::Workbook, _: &Config, found: &mut Vec<Violation>) {
+        formulas::each_tree(workbook, |sheet, pos, expression, _| {
+            let mut three_d = false;
+            formulas::walk(expression, &mut |inner| {
+                if let Kind::Reference(reference) = &inner.kind
+                    && reference
+                        .sheets
+                        .as_ref()
+                        .is_some_and(|sheets| sheets.last.is_some())
+                {
+                    three_d = true;
+                }
+            });
+            if three_d {
+                found.push(Violation {
+                    rule: self.id(),
+                    scope: Scope::Cell(sheet, pos),
+                    severity: Severity::Risk,
+                    message: "Formula refers to a range of sheets.".to_owned(),
+                });
+            }
+        });
+    }
+}
+
 /// The functions that `VUL606` takes as deprecated, as the source of the rule lists them.
 const DEPRECATED: &[&str] = &[
     "BETADIST",
@@ -694,6 +728,18 @@ mod tests {
         assert_eq!(
             messages(&workbook, Config::default(), "CPX507"),
             ["Formula references 3 distinct sheets."]
+        );
+    }
+
+    #[test]
+    fn a_range_of_sheets_is_a_risk_and_two_sheets_are_not() {
+        let workbook = book(&[(0, 0, "SUM(Data:Third!B1)"), (1, 0, "Other!B1+Third!B1")]);
+        assert_eq!(
+            severities(&workbook, "CPX510"),
+            [(
+                Severity::Risk,
+                "Formula refers to a range of sheets.".to_owned()
+            )]
         );
     }
 

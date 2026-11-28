@@ -24,12 +24,12 @@ risk, weakness or observation, and for several the severity depends on the case.
 | Reference to Empty Cell | Formulas that refer to empty cells; risk for one cell, observation for several or for a formula that is only a reference. | none | Not written. |
 | Longer Cell Reference Expected | A reference that leaves out adjacent cells of the same kind; risk, weakness under half the range. | none | Not written; it is the neighbour of what ExceLint measures. |
 | Current Sheet Reference | A reference that names the sheet it is on; observation. | none | Not written. |
-| Unused Defined Names | A name that no formula uses; observation. | `REF301` | Uses a substring test; to be compared. |
+| Unused Defined Names | A name that no formula uses; observation. | `REF301` | Follows the source; it takes a name as used when its text is in any formula. |
 | Formula Interrupted by Other Formula / Empty Cells / Data | A range of one formula interrupted; risk (weakness for empty cells); only in the direction of the formula; other formulas must cover 20 % or less. | none | Not written. |
 | Long Formula | 200 characters or more, when none of Many Nested Functions, Many Operations, Many References fires; weakness. | `CPX509` | Follows the source. |
 | Many Operations | 8 or more distinct functions or operators, not when Many Nested Functions fires; weakness at 8–9, risk from 10. | `CPX506` | Follows the source : distinct functions and operators. |
 | Many Nested Functions | A chain of 5 nested calls or more; weakness at 5–6, risk from 7. | `CPX505` | Follows the source. |
-| Multiple Sheet Reference | A reference that spans several sheets; risk. | `CPX507` | Differs: the rule here counts at least `max_sheet_refs` distinct sheets, the check fires on any reference over several sheets. |
+| Multiple Sheet Reference | A reference that spans several sheets; risk. | `CPX510` | Follows the source. `CPX507`, which counts the distinct sheets a formula reads, has no source. |
 | Many References | 10 references or more; weakness at 10–19, risk from 20. | `CPX508` | Follows the source ; a range counts as one reference, which the source does not state. |
 | Many Conditional Format Rules | More than 25 rules on a sheet; weakness. | none | Needs conditional formats in the model. |
 | Error Prone Function | `CELL`, `INFO`, `OFFSET`, `LOOKUP`, `VLOOKUP`, `HLOOKUP`, `TEXT`, `INDIRECT`; weakness. | `VUL604` | Follows the source. |
@@ -39,7 +39,7 @@ risk, weakness or observation, and for several the severity depends on the case.
 | Unprotected Formula | A formula in a cell that is not locked; risk on a protected sheet, weakness otherwise. | none | Needs the lock flag and sheet protection. |
 | Data Validation Rule Not Followed | A value that breaks the validation of its cell; risk. | none | Needs validation rules in the model. |
 | Numeric Text Calculation | Arithmetic on text that looks like a number, date or time; weakness, risk for listed functions. | `DATA702` | Differs: the rule here reports stored text that is a number, not the arithmetic on it. |
-| Unnecessary Space | Leading, trailing or doubled inner spaces in values, also results; observation, risk when a formula refers to the cell; cells of spaces only are not reported. | `DATA705` | Differs: inner doubled spaces, the severity and the spaces-only cells. |
+| Unnecessary Space | Leading, trailing or doubled inner spaces in values, also results; observation, risk when a formula refers to the cell; cells of spaces only are not reported. | `DATA705` | Follows the source except the risk when a formula reads the cell. |
 | Sensitive Data | Possible personal data; observation; patterns not documented. | none | Not documented. |
 | Defined Name / Pivot Table / Formula / Chart with External Reference | Links to another workbook; observation, weakness for two or more in a formula, for a pivot table or a chart. | none | Needs external links in the model. |
 | Hidden Formula, Invisible Cell Value | Formula flagged hidden; text that cannot be seen. | none | Needs cell formats. |
@@ -67,7 +67,7 @@ modes. No rule of `sheetrs-lint` answers this analysis yet.
 ## Rules without a source
 
 These rules answer no check of the two sources, so they are rules of the project and are kept apart: `CPX501`
-(many sheets), `CPX504` (nested `IF`), `REF302` (sheet names that are alike), `REF303` (empty sheet), `REF307`
+(many sheets), `CPX504` (nested `IF`), `CPX507` (many distinct sheets read), `REF302` (sheet names that are alike), `REF303` (empty sheet), `REF307`
 (whole column or row), `REF311` (a name in two scopes), `DATA701` (non-descriptive sheet name), `DATA704` (long
 text), `ERR101` (name with `#REF!`) and `VUL603` (test against the empty text). Each stays only with its own
 justification, and the ones that the owner does not want are removed.

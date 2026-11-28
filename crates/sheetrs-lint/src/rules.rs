@@ -27,6 +27,7 @@ pub fn all() -> Vec<Box<dyn Rule>> {
         Box::new(complexity::NestedIf),
         Box::new(complexity::FormulaComplexity),
         Box::new(references::ManySheetReferences),
+        Box::new(references::MultipleSheetReference),
         Box::new(references::WholeLineReference),
         Box::new(data::NumberAsText),
         Box::new(data::LongText),

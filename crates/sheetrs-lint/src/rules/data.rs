@@ -95,8 +95,9 @@ impl Rule for LongText {
 }
 
 /// `DATA705`: a text that begins or ends with an ASCII white-space character (space, tab, line feed, form feed or
-/// carriage return), a constant or a result; a text of white space only is reported. Spaces inside the text, the
-/// empty text and the other Unicode spaces (`U+00A0`) are not.
+/// carriage return) or that holds two spaces in a row, a constant or a result. A text of white space only, the
+/// empty text and the other Unicode spaces (`U+00A0`) are not reported. An observation; the risk that the source
+/// gives when a formula reads the cell needs the cells that each formula reads.
 pub struct UnnecessarySpace;
 
 impl Rule for UnnecessarySpace {
@@ -111,8 +112,10 @@ impl Rule for UnnecessarySpace {
                     continue;
                 };
                 let bytes = text.as_bytes();
-                if bytes.first().is_some_and(u8::is_ascii_whitespace)
-                    || bytes.last().is_some_and(u8::is_ascii_whitespace)
+                if !text.bytes().all(|byte| byte.is_ascii_whitespace())
+                    && (bytes.first().is_some_and(u8::is_ascii_whitespace)
+                        || bytes.last().is_some_and(u8::is_ascii_whitespace)
+                        || text.contains("  "))
                 {
                     found.push(Violation {
                         rule: self.id(),
@@ -229,7 +232,7 @@ mod tests {
             [
                 Scope::Cell(0, CellPos { row: 0, col: 0 }),
                 Scope::Cell(0, CellPos { row: 1, col: 0 }),
-                Scope::Cell(0, CellPos { row: 4, col: 0 }),
+                Scope::Cell(0, CellPos { row: 2, col: 0 }),
             ]
         );
     }

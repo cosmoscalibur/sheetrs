@@ -68,7 +68,7 @@ impl Rule for UnusedName {
             found.push(Violation {
                 rule: self.id(),
                 scope: Scope::Book,
-                severity: Severity::Weakness,
+                severity: Severity::Observation,
                 message: format!("Named range '{name}' is defined but never used"),
             });
         }
