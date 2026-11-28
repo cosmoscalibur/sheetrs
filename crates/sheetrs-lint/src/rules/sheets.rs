@@ -5,13 +5,13 @@ use sheetrs_core::{Visibility, Workbook};
 
 use crate::{Config, Rule, RuleId, Scope, Severity, Violation};
 
-/// `CPX501`: more sheets than `max_sheets`, a workbook that nobody can hold in mind. Every sheet counts,
+/// `SRS-CPX501`: more sheets than `max_sheets`, a workbook that nobody can hold in mind. Every sheet counts,
 /// whatever it holds.
 pub struct ExcessiveSheetCount;
 
 impl Rule for ExcessiveSheetCount {
     fn id(&self) -> RuleId {
-        "CPX501"
+        "SRS-CPX501"
     }
 
     fn check(&self, workbook: &Workbook, config: &Config, found: &mut Vec<Violation>) {
@@ -27,13 +27,13 @@ impl Rule for ExcessiveSheetCount {
     }
 }
 
-/// `REF303`: a sheet that stores no cell, not even a formatted blank one. Whether another sheet refers
+/// `SRS-REF303`: a sheet that stores no cell, not even a formatted blank one. Whether another sheet refers
 /// to it is not looked at.
 pub struct EmptySheet;
 
 impl Rule for EmptySheet {
     fn id(&self) -> RuleId {
-        "REF303"
+        "SRS-REF303"
     }
 
     fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
@@ -50,14 +50,14 @@ impl Rule for EmptySheet {
     }
 }
 
-/// `DATA701`: a sheet whose name, in lower case, holds one of the parts of `avoid_sheet_names` (`Sheet1`,
+/// `SRS-DATA701`: a sheet whose name, in lower case, holds one of the parts of `avoid_sheet_names` (`Sheet1`,
 /// `Copy of Data`): the name says nothing about what the sheet holds. Parts are trimmed and in lower
 /// case, an empty one is ignored, and a sheet is reported once however many parts match.
 pub struct NonDescriptiveSheetName;
 
 impl Rule for NonDescriptiveSheetName {
     fn id(&self) -> RuleId {
-        "DATA701"
+        "SRS-DATA701"
     }
 
     fn check(&self, workbook: &Workbook, config: &Config, found: &mut Vec<Violation>) {
@@ -79,7 +79,7 @@ impl Rule for NonDescriptiveSheetName {
     }
 }
 
-/// `REF302`: sheets whose names are the same once lowercased and stripped of every character that is not a letter
+/// `SRS-REF302`: sheets whose names are the same once lowercased and stripped of every character that is not a letter
 /// or a digit (`Sheet1`, `sheet 1` and `Sheet-1`; `Data_2024` and `data2024`). One violation of the workbook for
 /// each group of two or more, in the order of its first sheet, with the names of the group. Names that differ after
 /// that, however close, and a name with no letters or digits that matches only another such name, are as they are.
@@ -87,7 +87,7 @@ pub struct SimilarSheetNames;
 
 impl Rule for SimilarSheetNames {
     fn id(&self) -> RuleId {
-        "REF302"
+        "SRS-REF302"
     }
 
     fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
@@ -117,13 +117,13 @@ impl Rule for SimilarSheetNames {
     }
 }
 
-/// `HID901`: a hidden sheet, an observation, or one that the user cannot unhide from the menu, a risk. What the
+/// `PXL-HID901`: a hidden sheet, an observation, or one that the user cannot unhide from the menu, a risk. What the
 /// sheet holds is not looked at.
 pub struct HiddenSheet;
 
 impl Rule for HiddenSheet {
     fn id(&self) -> RuleId {
-        "HID901"
+        "PXL-HID901"
     }
 
     fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
@@ -196,7 +196,7 @@ mod tests {
             ..Config::default()
         };
         assert_eq!(
-            messages(&workbook, at_limit, "CPX501"),
+            messages(&workbook, at_limit, "SRS-CPX501"),
             Vec::<String>::new()
         );
         let below = Config {
@@ -204,7 +204,7 @@ mod tests {
             ..Config::default()
         };
         assert_eq!(
-            messages(&workbook, below, "CPX501"),
+            messages(&workbook, below, "SRS-CPX501"),
             ["Workbook has 3 sheets"]
         );
     }
@@ -214,7 +214,7 @@ mod tests {
         let mut workbook = book(&["Alpha"]);
         workbook.sheet_builder("Blank").finish();
         assert_eq!(
-            messages(&workbook, Config::default(), "REF303"),
+            messages(&workbook, Config::default(), "SRS-REF303"),
             ["Sheet 'Blank' is completely empty"]
         );
     }
@@ -223,7 +223,7 @@ mod tests {
     fn names_with_a_part_are_reported_once() {
         let workbook = book(&["Sheet1", "Copy of Sheet", "Analysis", "Worksheet"]);
         assert_eq!(
-            messages(&workbook, Config::default(), "DATA701"),
+            messages(&workbook, Config::default(), "SRS-DATA701"),
             [
                 "Non-descriptive sheet name 'Sheet1'",
                 "Non-descriptive sheet name 'Copy of Sheet'",
@@ -240,14 +240,17 @@ mod tests {
             ..Config::default()
         };
         assert_eq!(
-            messages(&workbook, config, "DATA701"),
+            messages(&workbook, config, "SRS-DATA701"),
             ["Non-descriptive sheet name 'Draft plan'"]
         );
         let none = Config {
             avoid_sheet_names: Vec::new(),
             ..Config::default()
         };
-        assert_eq!(messages(&workbook, none, "DATA701"), Vec::<String>::new());
+        assert_eq!(
+            messages(&workbook, none, "SRS-DATA701"),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
@@ -260,7 +263,7 @@ mod tests {
             .set_sheet_visibility(2, Visibility::VeryHidden)
             .expect("sheet");
         assert_eq!(
-            messages(&workbook, Config::default(), "HID901"),
+            messages(&workbook, Config::default(), "PXL-HID901"),
             [
                 "Hidden sheet: Away",
                 "Very hidden sheet: Gone (it does not appear in the list of sheets to unhide)",
@@ -280,7 +283,7 @@ mod tests {
             "--",
         ]);
         assert_eq!(
-            messages(&workbook, Config::default(), "REF302"),
+            messages(&workbook, Config::default(), "SRS-REF302"),
             [
                 "Confusingly similar sheet names: Sheet1, sheet 1, Sheet-1",
                 "Confusingly similar sheet names: Data_2024, data2024",

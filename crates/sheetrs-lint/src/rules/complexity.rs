@@ -1,5 +1,5 @@
-//! The rules about how hard a formula is to read: `CPX505`, `CPX506`, `CPX508` and `CPX509` follow the checks
-//! Many Nested Functions, Many Operations, Many References and Long Formula of `PerfectXL`, and `CPX504` is a rule
+//! The rules about how hard a formula is to read: `PXL-CPX505`, `PXL-CPX506`, `PXL-CPX508` and `PXL-CPX509` follow the checks
+//! Many Nested Functions, Many Operations, Many References and Long Formula of `PerfectXL`, and `SRS-CPX504` is a rule
 //! of the project.
 //!
 //! The four are one chain evaluated on the tree of each formula: the first that fires ends the examination of the
@@ -15,18 +15,18 @@ use crate::config::Steps;
 use crate::formulas::{self, mask_quoted};
 use crate::{Config, Rule, RuleId, Scope, Severity, Violation};
 
-/// `CPX505`, `CPX506`, `CPX508` and `CPX509`. A formula that the model cannot read is not examined.
+/// `PXL-CPX505`, `PXL-CPX506`, `PXL-CPX508` and `PXL-CPX509`. A formula that the model cannot read is not examined.
 ///
-/// - `CPX505`: a chain of nested calls (a call inside an argument of another, however many operators or groups lie
+/// - `PXL-CPX505`: a chain of nested calls (a call inside an argument of another, however many operators or groups lie
 ///   between them) at least as long as `nested_calls.weakness`.
-/// - `CPX506`: at least `operations.weakness` distinct functions and operators together.
-/// - `CPX508`: at least `references.weakness` references; a range is one reference.
-/// - `CPX509`: at least `formula_length` characters, without the `=`.
+/// - `PXL-CPX506`: at least `operations.weakness` distinct functions and operators together.
+/// - `PXL-CPX508`: at least `references.weakness` references; a range is one reference.
+/// - `PXL-CPX509`: at least `formula_length` characters, without the `=`.
 pub struct FormulaComplexity;
 
 impl Rule for FormulaComplexity {
     fn id(&self) -> RuleId {
-        "CPX505"
+        "PXL-CPX505"
     }
 
     fn check(&self, workbook: &Workbook, config: &Config, found: &mut Vec<Violation>) {
@@ -42,7 +42,7 @@ impl Rule for FormulaComplexity {
             let chain = call_chain(tree);
             if let Some(severity) = grade(chain, config.nested_calls) {
                 report(
-                    "CPX505",
+                    "PXL-CPX505",
                     severity,
                     format!("Formula with {chain} nested function calls."),
                 );
@@ -51,7 +51,7 @@ impl Rule for FormulaComplexity {
             let operations = distinct_operations(tree);
             if let Some(severity) = grade(operations, config.operations) {
                 report(
-                    "CPX506",
+                    "PXL-CPX506",
                     severity,
                     format!("Formula with {operations} different functions and operators."),
                 );
@@ -60,7 +60,7 @@ impl Rule for FormulaComplexity {
             let references = count_references(tree);
             if let Some(severity) = grade(references, config.references) {
                 report(
-                    "CPX508",
+                    "PXL-CPX508",
                     severity,
                     format!("Formula with {references} references."),
                 );
@@ -69,7 +69,7 @@ impl Rule for FormulaComplexity {
             let length = visible_length(text.strip_prefix('=').unwrap_or(text));
             if length >= config.formula_length {
                 report(
-                    "CPX509",
+                    "PXL-CPX509",
                     Severity::Weakness,
                     format!("Long formula ({length} characters)."),
                 );
@@ -78,13 +78,13 @@ impl Rule for FormulaComplexity {
     }
 }
 
-/// `CPX504`: `IF` calls nested deeper than `max_if_nesting`. A rule of the project, with no check of `PerfectXL` or
+/// `SRS-CPX504`: `IF` calls nested deeper than `max_if_nesting`. A rule of the project, with no check of `PerfectXL` or
 /// `ExceLint` behind it; it does not end the examination of the cell by the other rules.
 pub struct NestedIf;
 
 impl Rule for NestedIf {
     fn id(&self) -> RuleId {
-        "CPX504"
+        "SRS-CPX504"
     }
 
     fn check(&self, workbook: &Workbook, config: &Config, found: &mut Vec<Violation>) {
@@ -92,7 +92,7 @@ impl Rule for NestedIf {
             let depth = if_nesting(&mask_quoted(text));
             if depth > config.max_if_nesting {
                 found.push(Violation {
-                    rule: "CPX504",
+                    rule: "SRS-CPX504",
                     scope: Scope::Cell(sheet, pos),
                     severity: Severity::Weakness,
                     message: format!(
@@ -249,7 +249,7 @@ mod tests {
             .lint(&workbook)
             .violations()
             .iter()
-            .filter(|violation| violation.rule.starts_with("CPX50"))
+            .filter(|violation| violation.rule.contains("CPX50"))
             .map(|violation| (violation.rule, violation.severity))
             .collect()
     }
@@ -274,11 +274,11 @@ mod tests {
         assert!(
             !found(&ifs(5), config.clone())
                 .iter()
-                .any(|(rule, _)| *rule == "CPX504")
+                .any(|(rule, _)| *rule == "SRS-CPX504")
         );
         let six = found(&ifs(6), config);
-        assert!(six.contains(&("CPX504", Severity::Weakness)));
-        assert!(six.contains(&("CPX505", Severity::Weakness)));
+        assert!(six.contains(&("SRS-CPX504", Severity::Weakness)));
+        assert!(six.contains(&("PXL-CPX505", Severity::Weakness)));
     }
 
     #[test]
@@ -293,13 +293,13 @@ mod tests {
         assert_eq!(found(&nested(4), config.clone()), []);
         assert_eq!(
             found(&nested(5), config.clone()),
-            [("CPX505", Severity::Weakness)]
+            [("PXL-CPX505", Severity::Weakness)]
         );
         assert_eq!(
             found(&nested(6), config.clone()),
-            [("CPX505", Severity::Weakness)]
+            [("PXL-CPX505", Severity::Weakness)]
         );
-        assert_eq!(found(&nested(7), config), [("CPX505", Severity::Risk)]);
+        assert_eq!(found(&nested(7), config), [("PXL-CPX505", Severity::Risk)]);
     }
 
     #[test]
@@ -311,10 +311,10 @@ mod tests {
         let eight = "SUM(A1)+ABS(A1)-MAX(A1)*MIN(A1)/AVERAGE(A1)";
         assert_eq!(
             found(eight, config.clone()),
-            [("CPX506", Severity::Weakness)]
+            [("PXL-CPX506", Severity::Weakness)]
         );
         let ten = "SUM(A1)+ABS(A1)-MAX(A1)*MIN(A1)/AVERAGE(A1)^COUNT(A1)&LEN(A1)";
-        assert_eq!(found(ten, config), [("CPX506", Severity::Risk)]);
+        assert_eq!(found(ten, config), [("PXL-CPX506", Severity::Risk)]);
     }
 
     #[test]
@@ -323,10 +323,13 @@ mod tests {
         let ten = format!("SUM({})", ["A1"; 10].join(","));
         assert_eq!(
             found(&ten, config.clone()),
-            [("CPX508", Severity::Weakness)]
+            [("PXL-CPX508", Severity::Weakness)]
         );
         let twenty = format!("SUM({})", ["A1"; 20].join(","));
-        assert_eq!(found(&twenty, config.clone()), [("CPX508", Severity::Risk)]);
+        assert_eq!(
+            found(&twenty, config.clone()),
+            [("PXL-CPX508", Severity::Risk)]
+        );
         assert_eq!(found("SUM(A1:B9999)", config), []);
     }
 
@@ -336,10 +339,13 @@ mod tests {
         let long = format!("A1{}", "+1".repeat(100));
         assert_eq!(
             found(&long, config.clone()),
-            [("CPX509", Severity::Weakness)]
+            [("PXL-CPX509", Severity::Weakness)]
         );
         let also_many = format!("{long}+{}", ["B1"; 10].join("+"));
-        assert_eq!(found(&also_many, config), [("CPX508", Severity::Weakness)]);
+        assert_eq!(
+            found(&also_many, config),
+            [("PXL-CPX508", Severity::Weakness)]
+        );
     }
 
     #[test]

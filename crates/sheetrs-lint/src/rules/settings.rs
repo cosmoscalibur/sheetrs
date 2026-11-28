@@ -4,13 +4,13 @@ use sheetrs_core::{DateSystem, Workbook};
 
 use crate::{Config, Rule, RuleId, Scope, Severity, Violation};
 
-/// `FILE1003`: the workbook counts dates from 1904, so that a date copied between it and a workbook
+/// `PXL-FILE1003`: the workbook counts dates from 1904, so that a date copied between it and a workbook
 /// of 1900 moves by four years and a day. The rule reads the setting and never the cells.
 pub struct DateSystem1904;
 
 impl Rule for DateSystem1904 {
     fn id(&self) -> RuleId {
-        "FILE1003"
+        "PXL-FILE1003"
     }
 
     fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
@@ -27,12 +27,12 @@ impl Rule for DateSystem1904 {
     }
 }
 
-/// `VBA1101`: the workbook holds macros or scripts, which the model lists and never runs.
+/// `SRS-VBA1101`: the workbook holds macros or scripts, which the model lists and never runs.
 pub struct Macros;
 
 impl Rule for Macros {
     fn id(&self) -> RuleId {
-        "VBA1101"
+        "SRS-VBA1101"
     }
 
     fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
@@ -68,12 +68,12 @@ mod tests {
     fn the_1904_system_is_reported_once() {
         let mut workbook = Workbook::new();
         workbook.sheet_builder("Data").finish();
-        assert!(!ids(&workbook).contains(&"FILE1003"));
+        assert!(!ids(&workbook).contains(&"PXL-FILE1003"));
         workbook.set_date_system(DateSystem::Date1904);
         assert_eq!(
             ids(&workbook)
                 .iter()
-                .filter(|id| **id == "FILE1003")
+                .filter(|id| **id == "PXL-FILE1003")
                 .count(),
             1
         );
@@ -84,14 +84,14 @@ mod tests {
         let mut workbook = Workbook::new();
         workbook.sheet_builder("Data").finish();
         workbook.set_date_system(DateSystem::Custom { zero: 0 });
-        assert!(!ids(&workbook).contains(&"FILE1003"));
+        assert!(!ids(&workbook).contains(&"PXL-FILE1003"));
     }
 
     #[test]
     fn macros_are_reported_once_however_many_modules() {
         let mut workbook = Workbook::new();
         workbook.sheet_builder("Data").finish();
-        assert!(!ids(&workbook).contains(&"VBA1101"));
+        assert!(!ids(&workbook).contains(&"SRS-VBA1101"));
         for name in ["One", "Two"] {
             workbook.add_macro_module(MacroModule {
                 kind: MacroKind::Vba,
@@ -100,7 +100,10 @@ mod tests {
             });
         }
         assert_eq!(
-            ids(&workbook).iter().filter(|id| **id == "VBA1101").count(),
+            ids(&workbook)
+                .iter()
+                .filter(|id| **id == "SRS-VBA1101")
+                .count(),
             1
         );
     }

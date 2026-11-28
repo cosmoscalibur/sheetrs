@@ -33,7 +33,7 @@ fn states_exact(argument: Option<&sheetrs_formula::ast::Argument>, zero_only: bo
     }
 }
 
-/// `CALC201`: a number typed in a formula (`A1*1.19`) hides an assumption. The numbers that the source of the rule
+/// `PXL-CALC201`: a number typed in a formula (`A1*1.19`) hides an assumption. The numbers that the source of the rule
 /// documents are left out:
 ///
 /// - `0` and `1` anywhere, and the percentages `10%`, `25%`, `50%`, `75%` and `100%`;
@@ -205,7 +205,7 @@ fn place_for_group(place: Place<'_>) -> Place<'_> {
 
 impl Rule for HardcodedNumber {
     fn id(&self) -> RuleId {
-        "CALC201"
+        "PXL-CALC201"
     }
 
     fn check(&self, workbook: &sheetrs_core::Workbook, _: &Config, found: &mut Vec<Violation>) {
@@ -238,14 +238,14 @@ fn same(a: f64, b: f64) -> bool {
     (a - b).abs() <= f64::EPSILON * a.abs().max(b.abs())
 }
 
-/// `CALC204`: a lookup that matches approximately. `VLOOKUP` and `HLOOKUP` when the fourth argument is not the
+/// `PXL-CALC204`: a lookup that matches approximately. `VLOOKUP` and `HLOOKUP` when the fourth argument is not the
 /// literal `FALSE` or `0`, and `MATCH` when the third is not the literal `0`. One violation for each function in a
-/// cell, however many calls; `XLOOKUP` matches exactly by default and `LOOKUP` is reported by `VUL604`.
+/// cell, however many calls; `XLOOKUP` matches exactly by default and `LOOKUP` is reported by `PXL-VUL604`.
 pub struct ApproximateLookup;
 
 impl Rule for ApproximateLookup {
     fn id(&self) -> RuleId {
-        "CALC204"
+        "PXL-CALC204"
     }
 
     fn check(&self, workbook: &sheetrs_core::Workbook, _: &Config, found: &mut Vec<Violation>) {
@@ -285,20 +285,20 @@ impl Rule for ApproximateLookup {
     }
 }
 
-/// The functions that `VUL604` reports, which lead to errors by how they are designed or used: the arguments that
+/// The functions that `PXL-VUL604` reports, which lead to errors by how they are designed or used: the arguments that
 /// depend on a language, the references that a move does not update and the assumption that data is sorted.
 const ERROR_PRONE: &[&str] = &[
     "CELL", "INFO", "OFFSET", "LOOKUP", "VLOOKUP", "HLOOKUP", "TEXT", "INDIRECT",
 ];
 
-/// `VUL604`: a call of one of the functions of [`ERROR_PRONE`], whatever its arguments, so an exact
+/// `PXL-VUL604`: a call of one of the functions of [`ERROR_PRONE`], whatever its arguments, so an exact
 /// `VLOOKUP(..., FALSE)` is reported too. The cells that touch and call the same function are one violation of the
 /// sheet, with their box; a cell with two of them is in both.
 pub struct ErrorProneFunction;
 
 impl Rule for ErrorProneFunction {
     fn id(&self) -> RuleId {
-        "VUL604"
+        "PXL-VUL604"
     }
 
     fn check(&self, workbook: &sheetrs_core::Workbook, _: &Config, found: &mut Vec<Violation>) {
@@ -326,14 +326,14 @@ impl Rule for ErrorProneFunction {
     }
 }
 
-/// `REF307`: a whole column (`A:A`, `$B:$D`, `Sheet2!A:A`) or a whole row (`1:1`), which makes the calculation
+/// `SRS-REF307`: a whole column (`A:A`, `$B:$D`, `Sheet2!A:A`) or a whole row (`1:1`), which makes the calculation
 /// slower and picks up what is added below the data. The cells that touch are one violation of the sheet, with
 /// their box; columns and rows are grouped apart, and a cell with both counts as a column.
 pub struct WholeLineReference;
 
 impl Rule for WholeLineReference {
     fn id(&self) -> RuleId {
-        "REF307"
+        "SRS-REF307"
     }
 
     fn check(&self, workbook: &sheetrs_core::Workbook, _: &Config, found: &mut Vec<Violation>) {
@@ -368,14 +368,14 @@ impl Rule for WholeLineReference {
     }
 }
 
-/// `CPX507`: a formula that reads at least `max_sheet_refs` distinct sheets (three by default; the comparison is
+/// `SRS-CPX507`: a formula that reads at least `max_sheet_refs` distinct sheets (three by default; the comparison is
 /// "at least"). A sheet is a name written before a `!`, names that differ in case are different and the sheet of the
 /// formula counts when it is written. Both ends of a range of sheets count.
 pub struct ManySheetReferences;
 
 impl Rule for ManySheetReferences {
     fn id(&self) -> RuleId {
-        "CPX507"
+        "SRS-CPX507"
     }
 
     fn check(
@@ -409,13 +409,13 @@ impl Rule for ManySheetReferences {
     }
 }
 
-/// `CPX510`: a formula with a reference over several sheets (`Sheet1:Sheet3!A1`), which gives the order of the
+/// `PXL-CPX510`: a formula with a reference over several sheets (`Sheet1:Sheet3!A1`), which gives the order of the
 /// sheets a meaning. One violation for the cell, a risk. A formula that the model cannot read is not examined.
 pub struct MultipleSheetReference;
 
 impl Rule for MultipleSheetReference {
     fn id(&self) -> RuleId {
-        "CPX510"
+        "PXL-CPX510"
     }
 
     fn check(&self, workbook: &sheetrs_core::Workbook, _: &Config, found: &mut Vec<Violation>) {
@@ -443,7 +443,7 @@ impl Rule for MultipleSheetReference {
     }
 }
 
-/// The functions that `VUL606` takes as deprecated, as the source of the rule lists them.
+/// The functions that `PXL-VUL606` takes as deprecated, as the source of the rule lists them.
 const DEPRECATED: &[&str] = &[
     "BETADIST",
     "BETAINV",
@@ -499,14 +499,14 @@ const DEPRECATED: &[&str] = &[
     "ZTEST",
 ];
 
-/// `VUL606`: a call of a function of [`DEPRECATED`]. One violation for each function in the workbook, at the first
+/// `PXL-VUL606`: a call of a function of [`DEPRECATED`]. One violation for each function in the workbook, at the first
 /// cell that calls it, however many cells do; the replacements are not reported (`STDEV.S` is not `STDEV`). A
 /// formula that the model cannot read is not examined.
 pub struct DeprecatedFunction;
 
 impl Rule for DeprecatedFunction {
     fn id(&self) -> RuleId {
-        "VUL606"
+        "PXL-VUL606"
     }
 
     fn check(&self, workbook: &sheetrs_core::Workbook, _: &Config, found: &mut Vec<Violation>) {
@@ -611,7 +611,7 @@ mod tests {
             (3, 0, "B1+0.07+3+5"),
         ]);
         assert_eq!(
-            severities(&workbook, "CALC201"),
+            severities(&workbook, "PXL-CALC201"),
             [
                 (
                     Severity::Risk,
@@ -640,7 +640,7 @@ mod tests {
             (5, 0, "B1*-2"),
         ]);
         assert_eq!(
-            severities(&workbook, "CALC201"),
+            severities(&workbook, "PXL-CALC201"),
             [(
                 Severity::Risk,
                 "Hardcoded values found in formula: 365".to_owned()
@@ -655,11 +655,11 @@ mod tests {
             (1, 0, "VLOOKUP(B1,D1:E9,2,FALSE())"),
         ]);
         assert_eq!(
-            messages(&workbook, Config::default(), "CALC201"),
+            messages(&workbook, Config::default(), "PXL-CALC201"),
             ["Hardcoded values found in formula: 0.00000000000000000003, 0.00000000000000000004"]
         );
         assert_eq!(
-            messages(&workbook, Config::default(), "CALC204"),
+            messages(&workbook, Config::default(), "PXL-CALC204"),
             [
                 "VLOOKUP uses approximate match (default). Add FALSE as 4th argument for exact match."
             ]
@@ -676,7 +676,7 @@ mod tests {
             (4, 0, "VLOOKUP(B1,D1:E9,2,B2)"),
         ]);
         assert_eq!(
-            messages(&workbook, Config::default(), "CALC204"),
+            messages(&workbook, Config::default(), "PXL-CALC204"),
             [
                 "VLOOKUP uses approximate match (default). Add FALSE as 4th argument for exact match.",
                 "MATCH uses approximate match (default). Set 3rd argument to 0 for exact match.",
@@ -693,7 +693,7 @@ mod tests {
             (5, 0, "XLOOKUP(B1,D1:D9,E1:E9)"),
         ]);
         assert_eq!(
-            messages(&workbook, Config::default(), "VUL604"),
+            messages(&workbook, Config::default(), "PXL-VUL604"),
             [
                 "Error-prone function LOOKUP() found in range: A2.",
                 "Error-prone function VLOOKUP() found in range: A1:A2.",
@@ -710,7 +710,7 @@ mod tests {
             (6, 0, "SUM(B1:B9)"),
         ]);
         assert_eq!(
-            messages(&workbook, Config::default(), "REF307"),
+            messages(&workbook, Config::default(), "SRS-REF307"),
             [
                 "Whole-column reference (e.g., A:A) found in range: A1:A2. Use bounded ranges for better performance.",
                 "Whole-row reference (e.g., 1:1) found in range: A5. Use bounded ranges for better performance.",
@@ -726,7 +726,7 @@ mod tests {
             (2, 0, "Other!B1+Other!B2"),
         ]);
         assert_eq!(
-            messages(&workbook, Config::default(), "CPX507"),
+            messages(&workbook, Config::default(), "SRS-CPX507"),
             ["Formula references 3 distinct sheets."]
         );
     }
@@ -735,7 +735,7 @@ mod tests {
     fn a_range_of_sheets_is_a_risk_and_two_sheets_are_not() {
         let workbook = book(&[(0, 0, "SUM(Data:Third!B1)"), (1, 0, "Other!B1+Third!B1")]);
         assert_eq!(
-            severities(&workbook, "CPX510"),
+            severities(&workbook, "PXL-CPX510"),
             [(
                 Severity::Risk,
                 "Formula refers to a range of sheets.".to_owned()
@@ -752,7 +752,7 @@ mod tests {
             (4, 0, "CEILING(B1,1)+N(B1)"),
         ]);
         assert_eq!(
-            messages(&workbook, Config::default(), "VUL606"),
+            messages(&workbook, Config::default(), "PXL-VUL606"),
             [
                 "Deprecated function STDEV() found (2 calls); the first is here.",
                 "Deprecated function CONCATENATE() found (1 calls); the first is here.",

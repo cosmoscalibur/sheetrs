@@ -8,16 +8,16 @@ use sheetrs_core::{CellPos, Workbook};
 use crate::formulas::{self, mask_quoted};
 use crate::{Config, Rule, RuleId, Scope, Severity, Violation, groups, groups::report};
 
-/// The functions that `VUL602` looks for, in the order a cell is attributed to them.
+/// The functions that `PXL-VUL602` looks for, in the order a cell is attributed to them.
 const VOLATILE: &[&str] = &["NOW", "TODAY", "RAND", "RANDARRAY", "RANDBETWEEN"];
 
-/// `VUL602`: a call of a volatile function (the list of `VOLATILE`) outside string literals and quoted sheet names, and not as the end of a longer or
+/// `PXL-VUL602`: a call of a volatile function (the list of `VOLATILE`) outside string literals and quoted sheet names, and not as the end of a longer or
 /// prefixed name. A cell with several is attributed to the first of the list.
 pub struct VolatileFunction;
 
 impl Rule for VolatileFunction {
     fn id(&self) -> RuleId {
-        "VUL602"
+        "PXL-VUL602"
     }
 
     fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
@@ -38,14 +38,14 @@ impl Rule for VolatileFunction {
     }
 }
 
-/// `VUL603`: a test of a cell against the empty text, `=""` or `<>""` (spaces allowed after the operator), or
+/// `SRS-VUL603`: a test of a cell against the empty text, `=""` or `<>""` (spaces allowed after the operator), or
 /// `LEN(...)` compared with `0` (the argument has no closing parenthesis). The match is textual and the
 /// reversed order (`""=A1`) is not matched.
 pub struct EmptyStringTest;
 
 impl Rule for EmptyStringTest {
     fn id(&self) -> RuleId {
-        "VUL603"
+        "SRS-VUL603"
     }
 
     fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
@@ -63,14 +63,14 @@ impl Rule for EmptyStringTest {
     }
 }
 
-/// `VUL605`: an array formula entered as a block (Ctrl+Shift+Enter), fixed to its cells and easy to edit wrongly.
+/// `PXL-VUL605`: an array formula entered as a block (Ctrl+Shift+Enter), fixed to its cells and easy to edit wrongly.
 /// The blocks that overlap or touch by a side are one violation of the sheet, with their box; the cells of a block
 /// are not listed. A dynamic array, which spills by itself, is not one.
 pub struct LegacyArray;
 
 impl Rule for LegacyArray {
     fn id(&self) -> RuleId {
-        "VUL605"
+        "PXL-VUL605"
     }
 
     fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
@@ -175,7 +175,7 @@ mod tests {
             (7, 3, "NOW()"),
         ]);
         assert_eq!(
-            messages(&workbook, "VUL602"),
+            messages(&workbook, "PXL-VUL602"),
             [
                 "Volatile function NOW() found in range: A1:A2. Consider alternatives for better performance.",
                 "Volatile function NOW() found in range: D8. Consider alternatives for better performance.",
@@ -188,7 +188,7 @@ mod tests {
     fn a_cell_goes_to_the_first_function_of_the_list_and_prefixes_do_not_count() {
         let workbook = book(&[(0, 0, "TODAY()+NOW()"), (1, 0, "MYNOW()+B1")]);
         assert_eq!(
-            messages(&workbook, "VUL602"),
+            messages(&workbook, "PXL-VUL602"),
             [
                 "Volatile function NOW() found in range: A1. Consider alternatives for better performance."
             ]
@@ -198,7 +198,7 @@ mod tests {
     #[test]
     fn a_name_inside_a_string_is_not_a_call() {
         let workbook = book(&[(0, 0, "\"NOW()\"&A2")]);
-        assert_eq!(messages(&workbook, "VUL602"), Vec::<String>::new());
+        assert_eq!(messages(&workbook, "PXL-VUL602"), Vec::<String>::new());
     }
 
     #[test]
@@ -228,7 +228,7 @@ mod tests {
     fn the_cells_with_an_empty_test_are_grouped_by_sheet() {
         let workbook = book(&[(0, 0, "A2=\"\""), (1, 0, "LEN(B2)=0")]);
         assert_eq!(
-            messages(&workbook, "VUL603"),
+            messages(&workbook, "SRS-VUL603"),
             [
                 "Empty string test (=\"\" or LEN()=0) found in range: A1:A2. Consider using ISBLANK() for better readability."
             ]
@@ -252,7 +252,7 @@ mod tests {
         sheet.mark_dynamic_array(at(8, 0));
         sheet.finish();
         assert_eq!(
-            messages(&workbook, "VUL605"),
+            messages(&workbook, "PXL-VUL605"),
             ["Legacy array formula (CSE) found in range: A1:B3. Convert to dynamic array."]
         );
     }

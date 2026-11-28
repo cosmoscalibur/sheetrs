@@ -7,13 +7,13 @@ use sheetrs_core::{ValueRef, Workbook};
 use crate::groups::report;
 use crate::{Config, Rule, RuleId, Scope, Severity, Violation};
 
-/// `ERR102`: a cell whose value is an error (`#DIV/0!`, `#N/A`, `#REF!`). The result of a formula is a risk and an
+/// `PXL-ERR102`: a cell whose value is an error (`#DIV/0!`, `#N/A`, `#REF!`). The result of a formula is a risk and an
 /// error stored as a constant is a weakness. Reported as a box of touching cells.
 pub struct ErrorValue;
 
 impl Rule for ErrorValue {
     fn id(&self) -> RuleId {
-        "ERR102"
+        "PXL-ERR102"
     }
 
     fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
@@ -38,14 +38,14 @@ impl Rule for ErrorValue {
     }
 }
 
-/// `DATA702`: a constant cell whose text is a number once trimmed (`'123`, `007`): `SUM` ignores it and a lookup
+/// `SRS-DATA702`: a constant cell whose text is a number once trimmed (`'123`, `007`): `SUM` ignores it and a lookup
 /// against a number fails. Text that a formula returns is a result and not stored data, and a number in a cell
 /// formatted as text is a number; neither is reported. Reported as a box of touching cells.
 pub struct NumberAsText;
 
 impl Rule for NumberAsText {
     fn id(&self) -> RuleId {
-        "DATA702"
+        "SRS-DATA702"
     }
 
     fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
@@ -67,14 +67,14 @@ impl Rule for NumberAsText {
     }
 }
 
-/// `DATA704`: a text longer than `max_text_length` characters (not bytes), a constant or a result. Numbers, dates,
+/// `SRS-DATA704`: a text longer than `max_text_length` characters (not bytes), a constant or a result. Numbers, dates,
 /// booleans and errors are not measured. Reported as a box of touching cells, which can hold cells that are
 /// not long.
 pub struct LongText;
 
 impl Rule for LongText {
     fn id(&self) -> RuleId {
-        "DATA704"
+        "SRS-DATA704"
     }
 
     fn check(&self, workbook: &Workbook, config: &Config, found: &mut Vec<Violation>) {
@@ -94,7 +94,7 @@ impl Rule for LongText {
     }
 }
 
-/// `DATA705`: a text that begins or ends with an ASCII white-space character (space, tab, line feed, form feed or
+/// `PXL-DATA705`: a text that begins or ends with an ASCII white-space character (space, tab, line feed, form feed or
 /// carriage return) or that holds two spaces in a row, a constant or a result. A text of white space only, the
 /// empty text and the other Unicode spaces (`U+00A0`) are not reported. An observation; the risk that the source
 /// gives when a formula reads the cell needs the cells that each formula reads.
@@ -102,7 +102,7 @@ pub struct UnnecessarySpace;
 
 impl Rule for UnnecessarySpace {
     fn id(&self) -> RuleId {
-        "DATA705"
+        "PXL-DATA705"
     }
 
     fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
@@ -185,7 +185,7 @@ mod tests {
             (7, 0, text_cell("NaN", false)),
         ]);
         assert_eq!(
-            messages(&workbook, Config::default(), "DATA702"),
+            messages(&workbook, Config::default(), "SRS-DATA702"),
             [
                 "Numeric data stored as text in range: A1:A2",
                 "Numeric data stored as text in range: D1",
@@ -205,7 +205,7 @@ mod tests {
             (2, 0, text_cell("abcde", true)),
         ]);
         assert_eq!(
-            messages(&workbook, config, "DATA704"),
+            messages(&workbook, config, "SRS-DATA704"),
             ["Long text cells in range: A2:A3"]
         );
     }
@@ -224,7 +224,7 @@ mod tests {
             .lint(&workbook)
             .violations()
             .iter()
-            .filter(|violation| violation.rule == "DATA705")
+            .filter(|violation| violation.rule == "PXL-DATA705")
             .map(|violation| violation.scope)
             .collect();
         assert_eq!(
@@ -251,7 +251,7 @@ mod tests {
             (5, 5, text_cell("#DIV/0!", false)),
         ]);
         assert_eq!(
-            messages(&workbook, Config::default(), "ERR102"),
+            messages(&workbook, Config::default(), "PXL-ERR102"),
             [
                 "Error values in range: A2",
                 "Error values typed in range: A1"

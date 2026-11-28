@@ -6,7 +6,7 @@ use sheetrs_core::Workbook;
 
 use crate::{Config, Rule, RuleId, Scope, Severity, Violation, formulas};
 
-/// `ERR101`: a name whose expression holds `#REF!`, because what it pointed at was deleted, with or without
+/// `SRS-ERR101`: a name whose expression holds `#REF!`, because what it pointed at was deleted, with or without
 /// a sheet before it (`Sheet1!#REF!`). The rule reads the definition and not the formulas that use it, so a
 /// broken name that nobody uses is reported too. One violation of the workbook for each name, in the order of
 /// the names.
@@ -14,7 +14,7 @@ pub struct BrokenName;
 
 impl Rule for BrokenName {
     fn id(&self) -> RuleId {
-        "ERR101"
+        "SRS-ERR101"
     }
 
     fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
@@ -38,7 +38,7 @@ impl Rule for BrokenName {
     }
 }
 
-/// `REF301`: a defined name that occurs in no formula, a calculation that was replaced or deleted. A name is used
+/// `PXL-REF301`: a defined name that occurs in no formula, a calculation that was replaced or deleted. A name is used
 /// when its text occurs anywhere in the text of any formula cell: a case-sensitive substring, so `RATE` in
 /// `TAX_RATE` or in a string counts as use. Names that start with `_xlnm.` are reserved ones that the application
 /// writes. Names used only outside the cells (conditional formats, validations, other names) are reported. In
@@ -47,7 +47,7 @@ pub struct UnusedName;
 
 impl Rule for UnusedName {
     fn id(&self) -> RuleId {
-        "REF301"
+        "PXL-REF301"
     }
 
     fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
@@ -75,7 +75,7 @@ impl Rule for UnusedName {
     }
 }
 
-/// `REF311`: a name defined in more than one scope (the workbook and a sheet, or two sheets), which means
+/// `SRS-REF311`: a name defined in more than one scope (the workbook and a sheet, or two sheets), which means
 /// something different according to the sheet of the formula. One violation of the workbook for each name, in
 /// the order of the names, with the scopes: the workbook first, then the sheets in the order of the workbook. Names
 /// that start with `_xlnm.` and names that differ only in case are not reported.
@@ -83,7 +83,7 @@ pub struct DuplicateName;
 
 impl Rule for DuplicateName {
     fn id(&self) -> RuleId {
-        "REF311"
+        "SRS-REF311"
     }
 
     fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
@@ -149,7 +149,7 @@ mod tests {
         let found: Vec<_> = report
             .violations()
             .iter()
-            .filter(|violation| violation.rule == "ERR101")
+            .filter(|violation| violation.rule == "SRS-ERR101")
             .collect();
         assert_eq!(
             found.iter().map(|v| v.message.as_str()).collect::<Vec<_>>(),
@@ -200,7 +200,7 @@ mod tests {
             named(&mut workbook, name, None, "Data!$A$1");
         }
         assert_eq!(
-            messages(&workbook, "REF301"),
+            messages(&workbook, "PXL-REF301"),
             [
                 "Named range 'Alpha' is defined but never used",
                 "Named range 'Gone' is defined but never used",
@@ -220,7 +220,7 @@ mod tests {
         named(&mut workbook, "_xlnm.Print_Area", Some(0), "Data!$A$1");
         named(&mut workbook, "_xlnm.Print_Area", Some(1), "Other!$A$1");
         assert_eq!(
-            messages(&workbook, "REF311"),
+            messages(&workbook, "SRS-REF311"),
             [
                 "Defined name 'Tax' is defined more than once: in the workbook, sheet 'Data', sheet 'Other'"
             ]

@@ -15,7 +15,7 @@ use sheetrs_core::Workbook;
 
 /// A rule of the linter.
 pub trait Rule {
-    /// The identifier of the rule, as `FILE1003`.
+    /// The identifier of the rule, as `PXL-FILE1003`.
     fn id(&self) -> RuleId;
 
     /// Adds to `found` what the rule reports on `workbook`.

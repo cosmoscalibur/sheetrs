@@ -50,3 +50,21 @@ pub fn all() -> Vec<Box<dyn Rule>> {
         Box::new(settings::Macros),
     ]
 }
+
+#[cfg(test)]
+mod tests {
+    use super::all;
+
+    #[test]
+    fn every_rule_names_its_origin() {
+        for rule in all() {
+            let id = rule.id();
+            assert!(
+                ["PXL-", "EXL-", "SRS-"]
+                    .iter()
+                    .any(|namespace| id.starts_with(namespace)),
+                "{id}"
+            );
+        }
+    }
+}

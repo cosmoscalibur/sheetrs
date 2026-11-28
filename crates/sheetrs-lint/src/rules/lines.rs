@@ -5,7 +5,7 @@ use sheetrs_core::{CellPos, LineVisibility, Workbook};
 use crate::groups::cell_text;
 use crate::{Config, Rule, RuleId, Scope, Severity, Violation};
 
-/// `HID902`: a run of hidden columns and a run of hidden rows, whether the file hid them by hand, by a filter or in a
+/// `PXL-HID902`: a run of hidden columns and a run of hidden rows, whether the file hid them by hand, by a filter or in a
 /// collapsed group; what is in them is not looked at, so an empty hidden line is reported too. Adjacent and overlapping
 /// ranges are merged first, so columns B, C and D hidden one by one are one violation. One violation of the sheet for
 /// each run, the columns before the rows, each written as `B:D`, `3:7` or alone.
@@ -13,7 +13,7 @@ pub struct HiddenLines;
 
 impl Rule for HiddenLines {
     fn id(&self) -> RuleId {
-        "HID902"
+        "PXL-HID902"
     }
 
     fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
@@ -109,7 +109,7 @@ mod tests {
             .lint(&workbook)
             .violations()
             .iter()
-            .filter(|violation| violation.rule == "HID902")
+            .filter(|violation| violation.rule == "PXL-HID902")
             .map(|violation| violation.message.clone())
             .collect();
         assert_eq!(

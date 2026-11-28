@@ -1,4 +1,4 @@
-//! `PII801`: personal data that the cells hold, found by patterns that a check digit or a header confirms.
+//! `SRS-PII801`: personal data that the cells hold, found by patterns that a check digit or a header confirms.
 
 use std::collections::HashMap;
 
@@ -7,7 +7,7 @@ use sheetrs_core::{CellPos, ValueRef, Workbook};
 use crate::groups::report;
 use crate::{Config, Rule, RuleId, Severity, Violation};
 
-/// What a cell can hold that `PII801` reports, with what it is called in a message and how serious it is.
+/// What a cell can hold that `SRS-PII801` reports, with what it is called in a message and how serious it is.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum Kind {
     Card,
@@ -40,7 +40,7 @@ impl Kind {
     }
 }
 
-/// `PII801`: personal data in the cells, a constant or a result, in visible and hidden rows and columns. It
+/// `SRS-PII801`: personal data in the cells, a constant or a result, in visible and hidden rows and columns. It
 /// reports, by sheet and kind, the boxes of touching cells: an email address, a payment card number (13 to 19
 /// digits, with spaces or hyphens, that pass the Luhn check), an `IBAN` (the check digits pass modulo 97), an IP or
 /// MAC address, a phone number (with a `+` or with separators, 7 to 15 digits), an identity number (6 to 12 digits,
@@ -52,7 +52,7 @@ pub struct PersonalData;
 
 impl Rule for PersonalData {
     fn id(&self) -> RuleId {
-        "PII801"
+        "SRS-PII801"
     }
 
     fn check(&self, workbook: &Workbook, config: &Config, found: &mut Vec<Violation>) {
@@ -305,7 +305,7 @@ mod tests {
             .lint(&workbook)
             .violations()
             .iter()
-            .filter(|violation| violation.rule == "PII801")
+            .filter(|violation| violation.rule == "SRS-PII801")
             .map(|violation| (violation.severity, violation.message.clone()))
             .collect()
     }
