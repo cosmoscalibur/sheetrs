@@ -6548,3 +6548,91 @@ fn a_range_that_names_its_sheet_twice_follows_a_cut() -> TestResult {
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
 }
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn ranges_of_sheets_cover_the_sheets_between_their_ends_after_moves() -> TestResult {
+    let sheets = || {
+        vec![
+            sheet("Sa", &[("A1", CellInput::Number(1.0))]),
+            sheet("Sb", &[("A1", CellInput::Number(10.0))]),
+            sheet("Sc", &[("A1", CellInput::Number(100.0))]),
+            sheet("Sd", &[("A1", CellInput::Number(1000.0))]),
+            sheet(
+                "F",
+                &[
+                    ("A1", formula("=SUM($Sa.A1:$Sc.A1)")),
+                    ("A2", formula("=SUM($Sb.A1:$Sd.A1)")),
+                ],
+            ),
+        ]
+    };
+    let moved = |sheet: &str, position: u32| {
+        (
+            Op::MoveSheet {
+                sheet: sheet.to_owned(),
+                position,
+            },
+            Operation::MoveSheet {
+                sheet: sheet.to_owned(),
+                position: usize::try_from(position).unwrap_or(usize::MAX),
+            },
+        )
+    };
+    let copied = |sheet: &str, position: u32| {
+        (
+            Op::DuplicateSheet {
+                sheet: sheet.to_owned(),
+                name: Some("Copy".to_owned()),
+                position,
+            },
+            Operation::DuplicateSheet {
+                sheet: sheet.to_owned(),
+                name: Some("Copy".to_owned()),
+                position: usize::try_from(position).unwrap_or(usize::MAX),
+            },
+        )
+    };
+    let scenarios = [
+        ("into_the_range", vec![moved("Sd", 1)]),
+        ("out_of_the_range", vec![moved("Sb", 4)]),
+        ("last_end_before_the_first", vec![moved("Sc", 0)]),
+        ("first_end_after_the_last", vec![moved("Sa", 3)]),
+        ("copy_inside", vec![copied("Sd", 1)]),
+        ("copy_of_an_end_beside_it", vec![copied("Sc", 3)]),
+        ("formula_sheet_inside", vec![moved("F", 1)]),
+        (
+            "added_inside",
+            vec![(
+                Op::AddSheet {
+                    name: "N".to_owned(),
+                    position: 1,
+                },
+                Operation::AddSheet {
+                    name: "N".to_owned(),
+                    position: 1,
+                },
+            )],
+        ),
+    ];
+    let mut found = Vec::new();
+    for (label, steps) in scenarios {
+        let (ops, operations): (Vec<Op>, Vec<Operation>) = steps.into_iter().unzip();
+        let mut ops = ops;
+        ops.push(Op::RecalculateHard);
+        let case = Case {
+            name: format!("ranges_of_sheets_{label}"),
+            sheets: sheets(),
+            ops,
+            reads: vec![read("F", "A1:A2")],
+        };
+        let (differences, _, _) = compare(case, |_| {}, &operations, calculated_all, &[], true)?;
+        found.extend(
+            differences
+                .into_iter()
+                .map(|difference| format!("{label}: {difference}")),
+        );
+    }
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
