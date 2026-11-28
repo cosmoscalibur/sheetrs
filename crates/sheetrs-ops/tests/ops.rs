@@ -1,8 +1,8 @@
 //! The operations on a workbook built in memory.
 
 use sheetrs_core::{
-    Cell, CellPos, ErrorKind, Formula, FormulaRef, LineAttrs, LineVisibility, SharedMember, Size,
-    Value, ValueRef, Workbook,
+    Cell, CellPos, ErrorKind, Formula, FormulaRef, LineAttrs, LineVisibility, MAX_ROWS,
+    SharedMember, Size, Value, ValueRef, Workbook,
 };
 use sheetrs_ops::{Clipboard, Error, Operation, apply};
 
@@ -266,6 +266,30 @@ fn a_copy_repeats_over_a_range_larger_than_it_and_the_last_repeat_is_cut() -> Te
     assert_eq!(clip_formula(&workbook, "S1", 4, 3).as_deref(), Some("C5+1"));
     assert_eq!(held(&workbook, "S1", 4, 4).0, Value::Number(1.0));
     assert_eq!(clip_formula(&workbook, "S1", 4, 5), None);
+    Ok(())
+}
+
+#[test]
+fn a_paste_repeats_up_to_the_rows_of_a_column() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(&mut workbook, &[(0, 0, Value::Number(7.0), None, false)])?;
+    let clipboard = Clipboard::new();
+    run(
+        &mut workbook,
+        &clipboard,
+        &[
+            copy(rect("S1", (0, 0), (0, 0))),
+            paste(rect("S1", (0, 1), (19_999, 1))),
+        ],
+    )?;
+    assert_eq!(held(&workbook, "S1", 19_999, 1).0, Value::Number(7.0));
+    let result = run(
+        &mut workbook,
+        &clipboard,
+        &[paste(rect("S1", (0, 2), (MAX_ROWS - 1, 3)))],
+    );
+    assert!(matches!(result, Err(Error::UnsupportedPaste)));
+    assert_eq!(held(&workbook, "S1", 0, 2).0, Value::Empty);
     Ok(())
 }
 
