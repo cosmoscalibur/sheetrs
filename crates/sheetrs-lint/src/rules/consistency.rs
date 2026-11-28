@@ -117,12 +117,57 @@ fn analyse(sheet: usize, cells: &[Entry], config: &Config, found: &mut Vec<Viola
             .or_default()
             .push(cell);
     }
+    let mut candidates: Vec<Candidate> = Vec::new();
+    let mut analysed_cells = 0_usize;
     for ((row_run, col_run), inside) in blocks {
         if inside.iter().filter(|cell| cell.2).count() < 2 {
             continue;
         }
         let ((top, bottom), (left, right)) = (row_runs[row_run], col_runs[col_run]);
-        block(sheet, (top, left, bottom, right), &inside, config, found);
+        analysed_cells += block(
+            sheet,
+            (top, left, bottom, right),
+            &inside,
+            &mut candidates,
+            found,
+        );
+    }
+    emit_fixes(sheet, analysed_cells, candidates, config, found);
+}
+
+/// A fix of a block, ready to be ranked with the ones of the other blocks of the sheet.
+struct Candidate {
+    score: f64,
+    cells: usize,
+    message: String,
+}
+
+/// Reports the best candidates of a sheet, one for each source, until the cells they point at are the share of the
+/// analysed cells of the sheet that the configuration allows, as the paper counts it: over the sheet and not over a
+/// block.
+fn emit_fixes(
+    sheet: usize,
+    analysed_cells: usize,
+    mut candidates: Vec<Candidate>,
+    config: &Config,
+    found: &mut Vec<Violation>,
+) {
+    candidates.sort_by(|a, b| b.score.total_cmp(&a.score));
+    let allowed = (f64::from(u32::try_from(analysed_cells).unwrap_or(u32::MAX))
+        * config.excelint_share)
+        .max(1.0);
+    let mut pointed = 0.0;
+    for candidate in candidates.into_iter().take(config.excelint_most_fixes) {
+        if pointed >= allowed {
+            break;
+        }
+        pointed += f64::from(u32::try_from(candidate.cells).unwrap_or(u32::MAX));
+        found.push(Violation {
+            rule: "excelint/inconsistent-formula",
+            scope: Scope::Sheet(sheet),
+            severity: Severity::Weakness,
+            message: candidate.message,
+        });
     }
 }
 
@@ -130,9 +175,9 @@ fn block(
     sheet: usize,
     (top, left, bottom, right): (u32, u32, u32, u32),
     cells: &[&Entry],
-    config: &Config,
+    candidates: &mut Vec<Candidate>,
     found: &mut Vec<Violation>,
-) {
+) -> usize {
     let rows = (bottom - top + 1) as usize;
     let cols = (right - left + 1) as usize;
     let place = |first: (usize, usize), last: (usize, usize)| {
@@ -157,7 +202,7 @@ fn block(
                 place((0, 0), (rows - 1, cols - 1))
             ),
         });
-        return;
+        return 0;
     }
     let blank: Fingerprint = (0, 0, 0, 0);
     let mut ids: HashMap<Fingerprint, u32> = HashMap::new();
@@ -201,19 +246,12 @@ fn block(
             libm::sqrt(squares).max(1.0)
         },
     );
-    report_fixes(sheet, (top, left), rows * cols, fixes, config, found);
+    collect_fixes((top, left), fixes, candidates);
+    rows * cols
 }
 
-/// Reports the fixes, best first, one for each source, until the cells they point at are the share of the block that
-/// the configuration allows; `origin` is the first row and column of the block.
-fn report_fixes(
-    sheet: usize,
-    origin: (u32, u32),
-    cells: usize,
-    fixes: Vec<excelint::Fix>,
-    config: &Config,
-    found: &mut Vec<Violation>,
-) {
+/// Turns the fixes of a block into candidates, one for each source; `origin` is the first row and column of the block.
+fn collect_fixes(origin: (u32, u32), fixes: Vec<excelint::Fix>, candidates: &mut Vec<Candidate>) {
     let place = |first: (usize, usize), last: (usize, usize)| {
         text(
             CellPos {
@@ -226,14 +264,8 @@ fn report_fixes(
             },
         )
     };
-    let allowed =
-        (f64::from(u32::try_from(cells).unwrap_or(u32::MAX)) * config.excelint_share).max(1.0);
-    let mut pointed = 0.0;
     let mut reported: HashSet<(usize, usize, usize, usize)> = HashSet::new();
     for fix in fixes {
-        if pointed >= allowed {
-            break;
-        }
         let source = (
             fix.source.top,
             fix.source.left,
@@ -243,14 +275,9 @@ fn report_fixes(
         if !reported.insert(source) {
             continue;
         }
-        pointed += f64::from(
-            u32::try_from((source.2 - source.0 + 1) * (source.3 - source.1 + 1))
-                .unwrap_or(u32::MAX),
-        );
-        found.push(Violation {
-            rule: "excelint/inconsistent-formula",
-            scope: Scope::Sheet(sheet),
-            severity: Severity::Weakness,
+        candidates.push(Candidate {
+            score: fix.score,
+            cells: (source.2 - source.0 + 1) * (source.3 - source.1 + 1),
             message: format!(
                 "Formulas in range {} differ from the ones next to them; the formulas in range {} are \
                  expected here.",

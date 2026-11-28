@@ -321,7 +321,10 @@ pub(crate) fn fixes(
         let in_source = counts[&source.id];
         for index in targets {
             let target = &regions[index];
+            // A fix moves a region to a neighbour at least as large: the paper looks for what disrupts a
+            // rectangle, and a larger region taking the fingerprint of a smaller one is not that.
             if target.id == source.id
+                || target.size() < source.size()
                 || !is_formula(target.id)
                 || join(
                     source,
