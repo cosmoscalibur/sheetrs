@@ -1060,6 +1060,10 @@ impl Sheet {
         self.visibility = visibility;
     }
 
+    pub(crate) fn visibility(&self) -> Visibility {
+        self.visibility
+    }
+
     pub(crate) fn set_name(&mut self, name: &str) {
         name.clone_into(&mut self.name);
     }

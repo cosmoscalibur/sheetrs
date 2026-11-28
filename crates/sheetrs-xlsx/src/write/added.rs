@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
-use sheetrs_core::{OpaquePackage, OpaquePart, SheetOpaque, Visibility, Workbook};
+use sheetrs_core::{OpaquePackage, OpaquePart, SheetOpaque, Workbook};
 
 use crate::CONTENT_TYPES_PART;
 use crate::Error;
@@ -382,30 +382,23 @@ pub(super) fn renumbered_names(unread: &[String], workbook: &Workbook) -> Vec<St
         .collect()
 }
 
-/// The head of the workbook part with the active tab on the sheet that was active, or, when that
-/// sheet is gone, on the first shown sheet that came after it in the package, or the last shown
-/// one before it, or the sheet that took its place when none is shown.
-pub(super) fn renumbered_head(head: &str, workbook: &Workbook) -> String {
-    renumbered(head, "<workbookView", "activeTab", workbook).unwrap_or_else(|| {
-        let Some((at, end)) = value_span(head, "<workbookView", "activeTab") else {
-            return head.to_owned();
-        };
-        let old = head[at..end].parse::<usize>().unwrap_or(0);
-        let count = workbook.sheets().len();
-        let place = workbook
-            .sheets()
-            .position(|sheet| sheet.opaque().is_some_and(|opaque| opaque.position > old))
-            .unwrap_or(count);
-        let shown: Vec<bool> = workbook
-            .sheets()
-            .map(|sheet| sheet.visibility() == Visibility::Visible)
-            .collect();
-        let index = (place..count)
-            .find(|index| shown[*index])
-            .or_else(|| (0..place).rev().find(|index| shown[*index]))
-            .unwrap_or_else(|| place.min(count.saturating_sub(1)));
-        format!("{}{index}{}", &head[..at], &head[end..])
-    })
+/// The head of the workbook part with the active tab of its first workbook view on the active
+/// sheet of the workbook; a head without a workbook view gets one when that sheet is not the first.
+pub(super) fn head_with_active_sheet(head: &str, workbook: &Workbook) -> String {
+    let active = workbook.active_sheet();
+    if let Some((at, end)) = value_span(head, "<workbookView", "activeTab") {
+        return format!("{}{active}{}", &head[..at], &head[end..]);
+    }
+    if active == 0 {
+        return head.to_owned();
+    }
+    match head.find("<workbookView") {
+        Some(at) => {
+            let end = at + "<workbookView".len();
+            format!(r#"{} activeTab="{active}"{}"#, &head[..end], &head[end..])
+        }
+        None => format!(r#"{head}<bookViews><workbookView activeTab="{active}"/></bookViews>"#),
+    }
 }
 
 #[cfg(test)]

@@ -709,7 +709,8 @@ pub(crate) fn after_deletion_by_position(
 /// Deletes the sheet called `sheet`, found without regard to case, with the names scoped to it.
 /// What the formulas, the names and the XML around the cells read of it is the error of a
 /// reference that is not there, and a run of sheets that has it at one end loses it. Every formula
-/// is calculated again. When no other sheet is shown, the first one that is left is. Nothing changes when the sheet cannot be deleted.
+/// is calculated again. When no other sheet is shown, the first one that is left is shown and
+/// active. Nothing changes when the sheet cannot be deleted.
 pub(crate) fn delete_sheet(
     workbook: &mut Workbook,
     held: &Clipboard,
@@ -783,7 +784,7 @@ pub(crate) fn delete_sheet(
                 after_deletion(expression, &order, index)
             })?;
             if none_other_shown {
-                workbook.set_sheet_visibility(0, Visibility::Visible)?;
+                workbook.set_active_sheet(0)?;
             }
             Ok(())
         });

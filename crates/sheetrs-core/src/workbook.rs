@@ -242,6 +242,8 @@ impl Clone for Identity {
 pub struct Workbook {
     identity: Identity,
     pub(crate) sheets: Vec<Sheet>,
+    /// The index of the sheet the workbook opens on.
+    active: usize,
     pub(crate) tables: Tables,
     date_system: DateSystem,
     grammar: FormulaGrammar,
@@ -493,6 +495,38 @@ impl Workbook {
             .position(|sheet| crate::is_same_name(sheet.name(), name))
     }
 
+    /// The index of the sheet the workbook opens on, which the office shows whatever its
+    /// visibility says; 0 in a workbook without sheets.
+    #[must_use]
+    pub fn active_sheet(&self) -> usize {
+        self.active
+    }
+
+    /// Makes the sheet at index `sheet` the one the workbook opens on, and shows it.
+    ///
+    /// # Errors
+    ///
+    /// [`EditError`] when there is no sheet at `sheet`.
+    pub fn set_active_sheet(&mut self, sheet: usize) -> Result<(), EditError> {
+        self.sheets
+            .get_mut(sheet)
+            .ok_or(EditError::NoSheet)?
+            .set_visibility(Visibility::Visible);
+        self.active = sheet;
+        Ok(())
+    }
+
+    /// The sheet the office shows in place of the one at `sheet` when that one stops being shown
+    /// or is removed: the first shown sheet from `sheet` on, or the last shown one before it, or
+    /// the sheet at `sheet` (the last one when `sheet` is beyond it) when none is shown.
+    fn shown_from(&self, sheet: usize) -> usize {
+        let shown = |index: &usize| self.sheets[*index].visibility() == Visibility::Visible;
+        (sheet..self.sheets.len())
+            .find(shown)
+            .or_else(|| (0..sheet.min(self.sheets.len())).rev().find(shown))
+            .unwrap_or_else(|| sheet.min(self.sheets.len().saturating_sub(1)))
+    }
+
     /// Starts a sheet called `name`; it joins the workbook when the builder is finished.
     pub fn sheet_builder(&mut self, name: impl Into<String>) -> SheetBuilder<'_> {
         SheetBuilder::new(self, name.into())
@@ -686,6 +720,9 @@ impl Workbook {
     fn place_last_sheet(&mut self, position: usize) -> usize {
         let at = position.min(self.sheets.len() - 1);
         self.sheets[at..].rotate_right(1);
+        if self.sheets.len() > 1 && self.active >= at {
+            self.active += 1;
+        }
         for name in &mut self.names {
             if let Some(scope) = name.scope.as_mut().filter(|scope| **scope >= at) {
                 *scope += 1;
@@ -707,6 +744,11 @@ impl Workbook {
             return Err(EditError::NoSheet);
         }
         self.sheets.remove(sheet);
+        if sheet < self.active {
+            self.active -= 1;
+        } else if sheet == self.active {
+            self.active = self.shown_from(sheet);
+        }
         self.names.retain(|name| name.scope != Some(sheet));
         for name in &mut self.names {
             if let Some(scope) = name.scope.as_mut().filter(|scope| **scope > sheet) {
@@ -729,14 +771,16 @@ impl Workbook {
         let to = to.min(self.sheets.len() - 1);
         let sheet = self.sheets.remove(from);
         self.sheets.insert(to, sheet);
+        let moved = |at: usize| match at {
+            at if at == from => to,
+            at if from < to && at > from && at <= to => at - 1,
+            at if from > to && at >= to && at < from => at + 1,
+            at => at,
+        };
+        self.active = moved(self.active);
         for name in &mut self.names {
             if let Some(scope) = name.scope.as_mut() {
-                *scope = match *scope {
-                    at if at == from => to,
-                    at if from < to && at > from && at <= to => at - 1,
-                    at if from > to && at >= to && at < from => at + 1,
-                    at => at,
-                };
+                *scope = moved(*scope);
             }
         }
         Ok(())
@@ -756,7 +800,9 @@ impl Workbook {
         Ok(())
     }
 
-    /// Sets whether the sheet at index `sheet` is shown.
+    /// Sets whether the sheet at index `sheet` is shown. Hiding the active sheet makes active the
+    /// first shown sheet after it, or the last shown one before it, as the office does; with no
+    /// other sheet shown it stays active.
     ///
     /// # Errors
     ///
@@ -770,6 +816,9 @@ impl Workbook {
             .get_mut(sheet)
             .ok_or(EditError::NoSheet)?
             .set_visibility(visibility);
+        if sheet == self.active && visibility != Visibility::Visible {
+            self.active = self.shown_from(sheet);
+        }
         Ok(())
     }
 
@@ -1414,6 +1463,31 @@ mod tests {
         // A value at a cell with no formula does not change it.
         let valued = structured(&["S1", "S2"], "A1", here, array, Some(9.0), "N");
         assert_eq!(print, valued.structure_fingerprint());
+    }
+
+    #[test]
+    fn active_sheet_follows_its_sheet_and_moves_on_when_hidden_or_removed() {
+        let mut workbook = Workbook::new();
+        for name in ["A", "B", "C", "D"] {
+            workbook.sheet_builder(name).finish();
+        }
+        let active_name = |workbook: &Workbook| {
+            workbook
+                .sheets()
+                .nth(workbook.active_sheet())
+                .map(|view| view.name().to_owned())
+        };
+        assert_eq!(workbook.set_active_sheet(1), Ok(()));
+        workbook.add_sheet("N", 0);
+        assert_eq!(active_name(&workbook).as_deref(), Some("B"));
+        assert_eq!(workbook.move_sheet(2, 4), Ok(()));
+        assert_eq!(active_name(&workbook).as_deref(), Some("B"));
+        workbook.add_sheet("M", 4);
+        assert_eq!(workbook.remove_sheet(5), Ok(()));
+        assert_eq!(active_name(&workbook).as_deref(), Some("M"));
+        assert_eq!(workbook.set_sheet_visibility(3, Visibility::Hidden), Ok(()));
+        assert_eq!(workbook.set_sheet_visibility(4, Visibility::Hidden), Ok(()));
+        assert_eq!(active_name(&workbook).as_deref(), Some("C"));
     }
 
     #[test]

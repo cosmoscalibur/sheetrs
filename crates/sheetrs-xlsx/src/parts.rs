@@ -63,6 +63,8 @@ pub(crate) struct WorkbookPart {
     /// Whether the root element is in no namespace of spreadsheets, so that the part holds
     /// nothing that is read.
     pub root_foreign: bool,
+    /// The index of the sheet the workbook opens on.
+    pub active: usize,
 }
 
 /// The index of the sheet the workbook opens on, as `LibreOffice` reads the `activeTab`
@@ -90,6 +92,7 @@ pub(crate) fn parse_workbook<R: BufRead>(source: R) -> Result<WorkbookPart, Erro
         external_references: Vec::new(),
         frame: Frame::default(),
         root_foreign: false,
+        active: 0,
     };
     let mut complete = false;
     let mut active_tab: Option<String> = None;
@@ -148,10 +151,7 @@ pub(crate) fn parse_workbook<R: BufRead>(source: R) -> Result<WorkbookPart, Erro
             Event::End(element) if element.local_name().as_ref() == "workbook" => complete = true,
             Event::Eof if complete => {
                 // The sheet the workbook opens on is shown, whatever its state says.
-                let active = active_sheet(active_tab.as_deref(), workbook.sheets.len());
-                if let Some(entry) = workbook.sheets.get_mut(active) {
-                    entry.visibility = Visibility::Visible;
-                }
+                workbook.active = active_sheet(active_tab.as_deref(), workbook.sheets.len());
                 workbook.frame = Frame {
                     head,
                     tail: reader.get_mut().take(),
