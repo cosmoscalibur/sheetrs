@@ -3,6 +3,7 @@
 
 mod config;
 mod formulas;
+mod groups;
 pub mod rules;
 mod violation;
 
