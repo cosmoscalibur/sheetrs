@@ -532,21 +532,22 @@ impl Translator {
         }
     }
 
-    /// The expression of a name, in the grammar of XLSX.
+    /// The expression of a name, in the grammar of XLSX, as `LibreOffice` saves it.
     fn name(&self, expression: &str) -> String {
         let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
         let context = sheetrs_formula::Context { names: &names };
         match self.from {
             FormulaGrammar::OpenFormula => {
-                sheetrs_formula::translate_name(
+                let text = sheetrs_formula::translate_name(
                     expression,
                     sheetrs_formula::Dialect::OpenFormula,
                     sheetrs_formula::Dialect::Ooxml,
                     context,
                 )
-                .text
+                .text;
+                sheetrs_formula::saved_ooxml_name(&text, context).into_owned()
             }
-            _ => expression.to_owned(),
+            _ => sheetrs_formula::saved_ooxml_name(expression, context).into_owned(),
         }
     }
 
@@ -575,7 +576,9 @@ impl Translator {
                 sheetrs_formula::Dialect::Ooxml,
                 context,
             )
-            .map(Cow::Owned)
+            .map(|translated| {
+                Cow::Owned(sheetrs_formula::saved_ooxml(&translated, context).into_owned())
+            })
             .map_err(|_| {
                 Error::Unsupported("a formula is in a grammar that is not read".to_owned())
             }),

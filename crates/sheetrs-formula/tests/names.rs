@@ -47,6 +47,12 @@ fn names_written() -> Result<(), Box<dyn StdError>> {
                 to_xlsx.text
             ));
         }
+        let saved = sheetrs_formula::saved_ooxml_name(input, context);
+        if saved != *xlsx {
+            differences.push(format!(
+                "saved {input:?}: oracle {xlsx:?}, written {saved:?}"
+            ));
+        }
         let to_ods = translate_name(input, Dialect::Ooxml, Dialect::OpenFormula, context);
         let written = format!(
             "{}:{}",
@@ -74,4 +80,39 @@ fn names_written() -> Result<(), Box<dyn StdError>> {
     }
     assert!(differences.is_empty(), "\n{}", differences.join("\n"));
     Ok(())
+}
+
+#[test]
+fn saved_names_quote_sheets_and_write_one_cell_ranges_as_cells() {
+    for (text, saved) in [
+        ("S1!$A$1:$A$1", "'S1'!$A$1"),
+        ("SUM(S1!$A$1:$A$1)", "SUM('S1'!$A$1)"),
+        ("S1!$A$1:A1", "'S1'!$A$1:A1"),
+        ("SUM(", "SUM("),
+    ] {
+        assert_eq!(
+            sheetrs_formula::saved_ooxml_name(text, Context::default()),
+            saved,
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn saved_formulas_write_one_cell_ranges_as_cells() {
+    for (text, saved) in [
+        ("SUM(A1:A1)", "SUM(A1)"),
+        ("SUM($A$1:$A$1,A2:A2)", "SUM($A$1,A2)"),
+        ("SUM(S1!A1:A1)", "SUM('S1'!A1)"),
+        ("SUM($A$1:A1)", "SUM($A$1:A1)"),
+        ("SUM(A:A)+SUM(1:1)", "SUM(A:A)+SUM(1:1)"),
+        ("\"A1:A1\"&S1!B2", "\"A1:A1\"&S1!B2"),
+        ("SUM(A1:A10)", "SUM(A1:A10)"),
+    ] {
+        assert_eq!(
+            sheetrs_formula::saved_ooxml(text, Context::default()),
+            saved,
+            "{text}"
+        );
+    }
 }
