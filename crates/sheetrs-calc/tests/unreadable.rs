@@ -24,6 +24,11 @@ fn unreadable_texts_calculate_to_their_error() -> TestResult {
         ("(1+2", Some("Err:508")),
         ("Table1[Col]", Some("Err:509")),
         ("SUM(Table1[Col])", Some("Err:508")),
+        ("*1", Some("Err:510")),
+        ("1+*2", Some("Err:510")),
+        ("SUM(1,*2)", Some("Err:510")),
+        ("(1+)", Some("Err:511")),
+        ("SUM(1+,2)", Some("Err:511")),
         ("[1]Ext!A1", None),
     ];
     let mut workbook = Workbook::new();
