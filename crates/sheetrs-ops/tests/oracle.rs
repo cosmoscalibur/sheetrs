@@ -2004,6 +2004,51 @@ fn copy_keeps_hidden_rows_shown() -> TestResult {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn copy_of_missing_sheet_refused_first() -> TestResult {
+    let names = ["a[b", "S1", "New"];
+    let cases: Vec<Case> = names
+        .iter()
+        .map(|name| Case {
+            name: (*name).to_owned(),
+            sheets: vec![sheet("S1", &[]), sheet("S2", &[])],
+            ops: vec![Op::DuplicateSheet {
+                sheet: "Nope".to_owned(),
+                name: Some((*name).to_owned()),
+                position: 0,
+            }],
+            reads: vec![],
+        })
+        .collect();
+    let messages: Vec<String> = oracle::run(&cases)?
+        .results
+        .into_iter()
+        .map(|outcome| match outcome {
+            oracle::Outcome::Failed { error, .. } => error,
+            oracle::Outcome::Observed(_) => "accepted".to_owned(),
+        })
+        .collect();
+    // One error for the three: the oracle does not say which fault it found.
+    assert!(messages[0].starts_with("com.sun.star.uno.RuntimeException"));
+    assert!(messages.iter().all(|message| *message == messages[0]));
+    for name in names {
+        let mut workbook = Workbook::new();
+        workbook.sheet_builder("S1").finish();
+        workbook.sheet_builder("S2").finish();
+        let result = apply(
+            &mut workbook,
+            &Operation::DuplicateSheet {
+                sheet: "Nope".to_owned(),
+                name: Some(name.to_owned()),
+                position: 0,
+            },
+        );
+        assert!(matches!(result, Err(Error::NoSuchSheet(_))), "{name}");
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
 fn unnamed_copy_takes_first_free_number() -> TestResult {
     let sources = ["S1", "S1", "S1", "My Sheet", "S1_2"];
     let case = Case {
