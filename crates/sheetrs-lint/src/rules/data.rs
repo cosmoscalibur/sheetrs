@@ -25,7 +25,7 @@ impl Rule for ErrorValue {
                 }
             }
         }
-        report(found, self.id(), Severity::Error, &cells, |place| {
+        report(found, self.id(), Severity::Risk, &cells, |place| {
             format!("Error values in range: {place}")
         });
     }
@@ -54,7 +54,7 @@ impl Rule for NumberAsText {
                 }
             }
         }
-        report(found, self.id(), Severity::Warning, &cells, |place| {
+        report(found, self.id(), Severity::Weakness, &cells, |place| {
             format!("Numeric data stored as text in range: {place}")
         });
     }
@@ -81,7 +81,7 @@ impl Rule for LongText {
                 }
             }
         }
-        report(found, self.id(), Severity::Warning, &cells, |place| {
+        report(found, self.id(), Severity::Weakness, &cells, |place| {
             format!("Long text cells in range: {place}")
         });
     }
@@ -110,7 +110,7 @@ impl Rule for UnnecessarySpace {
                     found.push(Violation {
                         rule: self.id(),
                         scope: Scope::Cell(sheet, pos),
-                        severity: Severity::Info,
+                        severity: Severity::Observation,
                         message: "Cell contains unnecessary whitespace".to_owned(),
                     });
                 }

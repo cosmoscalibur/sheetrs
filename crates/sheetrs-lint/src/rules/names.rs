@@ -28,7 +28,7 @@ impl Rule for BrokenName {
             found.push(Violation {
                 rule: self.id(),
                 scope: Scope::Book,
-                severity: Severity::Error,
+                severity: Severity::Risk,
                 message: format!(
                     "Named range '{}' has broken reference: {}",
                     name.name, name.expression
@@ -68,7 +68,7 @@ impl Rule for UnusedName {
             found.push(Violation {
                 rule: self.id(),
                 scope: Scope::Book,
-                severity: Severity::Warning,
+                severity: Severity::Weakness,
                 message: format!("Named range '{name}' is defined but never used"),
             });
         }
@@ -112,7 +112,7 @@ impl Rule for DuplicateName {
             found.push(Violation {
                 rule: self.id(),
                 scope: Scope::Book,
-                severity: Severity::Warning,
+                severity: Severity::Weakness,
                 message: format!(
                     "Defined name '{name}' is defined more than once: in {}",
                     places.join(", ")
@@ -158,7 +158,7 @@ mod tests {
                 "Named range 'Zeta' has broken reference: Sheet1!#REF!",
             ]
         );
-        assert!(found.iter().all(|v| v.severity == Severity::Error));
+        assert!(found.iter().all(|v| v.severity == Severity::Risk));
     }
 
     fn named(workbook: &mut Workbook, name: &str, scope: Option<usize>, expression: &str) {

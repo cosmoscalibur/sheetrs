@@ -39,7 +39,7 @@ impl Rule for VolatileFunction {
             }
         });
         for (name, cells) in VOLATILE.iter().zip(&cells) {
-            report(found, self.id(), Severity::Info, cells, |place| {
+            report(found, self.id(), Severity::Observation, cells, |place| {
                 format!(
                     "Volatile function {name}() found in range: {place}. Consider alternatives for better performance."
                 )
@@ -65,7 +65,7 @@ impl Rule for EmptyStringTest {
                 cells.push((sheet, pos));
             }
         });
-        report(found, self.id(), Severity::Info, &cells, |place| {
+        report(found, self.id(), Severity::Observation, &cells, |place| {
             format!(
                 "Empty string test (=\"\" or LEN()=0) found in range: {place}. Consider using ISBLANK() for better readability."
             )
@@ -96,7 +96,7 @@ impl Rule for LegacyArray {
                 found.push(Violation {
                     rule: self.id(),
                     scope: Scope::Sheet(sheet),
-                    severity: Severity::Warning,
+                    severity: Severity::Weakness,
                     message: format!(
                         "Legacy array formula (CSE) found in range: {}. Convert to dynamic array.",
                         groups::text(first, last)

@@ -27,7 +27,7 @@ impl Rule for FormulaComplexity {
                 found.push(Violation {
                     rule,
                     scope,
-                    severity: Severity::Warning,
+                    severity: Severity::Weakness,
                     message,
                 });
             };

@@ -21,7 +21,7 @@ impl Rule for DoubleOperator {
                 found.push(Violation {
                     rule: self.id(),
                     scope: Scope::Cell(sheet, pos),
-                    severity: Severity::Warning,
+                    severity: Severity::Weakness,
                     message: format!(
                         "Double operator \"{pair}\" found in formula. This may indicate a typo."
                     ),

@@ -66,7 +66,7 @@ impl Rule for HardcodedNumber {
                 found.push(Violation {
                     rule: self.id(),
                     scope: Scope::Cell(sheet, pos),
-                    severity: Severity::Warning,
+                    severity: Severity::Weakness,
                     message: format!("Hardcoded values found in formula: {}", listed.join(", ")),
                 });
             }
@@ -132,7 +132,7 @@ impl Rule for ApproximateLookup {
                 found.push(Violation {
                     rule: self.id(),
                     scope: Scope::Cell(sheet, pos),
-                    severity: Severity::Warning,
+                    severity: Severity::Weakness,
                     message,
                 });
             }
@@ -169,7 +169,7 @@ impl Rule for ErrorProneFunction {
             }
         });
         for (name, cells) in NAMES.iter().zip(&cells) {
-            report(found, self.id(), Severity::Warning, cells, |place| {
+            report(found, self.id(), Severity::Weakness, cells, |place| {
                 format!(
                     "Error-prone function {name}() found in range: {place}. Use XLOOKUP / INDEX+MATCH instead."
                 )
@@ -207,12 +207,12 @@ impl Rule for WholeLineReference {
                 rows.push((sheet, pos));
             }
         });
-        report(found, self.id(), Severity::Warning, &columns, |place| {
+        report(found, self.id(), Severity::Weakness, &columns, |place| {
             format!(
                 "Whole-column reference (e.g., A:A) found in range: {place}. Use bounded ranges for better performance."
             )
         });
-        report(found, self.id(), Severity::Warning, &rows, |place| {
+        report(found, self.id(), Severity::Weakness, &rows, |place| {
             format!(
                 "Whole-row reference (e.g., 1:1) found in range: {place}. Use bounded ranges for better performance."
             )
@@ -253,7 +253,7 @@ impl Rule for ManySheetReferences {
                 found.push(Violation {
                     rule: self.id(),
                     scope: Scope::Cell(sheet, pos),
-                    severity: Severity::Warning,
+                    severity: Severity::Weakness,
                     message: format!("Formula references {} distinct sheets.", names.len()),
                 });
             }
@@ -312,7 +312,7 @@ impl Rule for DeprecatedFunction {
             }
         });
         for ((name, replacement), cells) in DEPRECATED.iter().zip(&cells) {
-            report(found, self.id(), Severity::Info, cells, |place| {
+            report(found, self.id(), Severity::Observation, cells, |place| {
                 format!(
                     "Deprecated function {name}() found in range: {place}. Use {replacement}() instead."
                 )

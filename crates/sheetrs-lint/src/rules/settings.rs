@@ -18,7 +18,7 @@ impl Rule for DateSystem1904 {
             found.push(Violation {
                 rule: self.id(),
                 scope: Scope::Book,
-                severity: Severity::Warning,
+                severity: Severity::Weakness,
                 message: "Workbook uses 1904 date system. This can cause date calculation \
                           issues when sharing files between systems."
                     .to_owned(),
@@ -40,7 +40,7 @@ impl Rule for Macros {
             found.push(Violation {
                 rule: self.id(),
                 scope: Scope::Book,
-                severity: Severity::Warning,
+                severity: Severity::Weakness,
                 message: "Workbook contains macros or scripts. Review for security concerns."
                     .to_owned(),
             });

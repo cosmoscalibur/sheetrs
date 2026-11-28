@@ -20,7 +20,7 @@ impl Rule for ExcessiveSheetCount {
             found.push(Violation {
                 rule: self.id(),
                 scope: Scope::Book,
-                severity: Severity::Warning,
+                severity: Severity::Weakness,
                 message: format!("Workbook has {count} sheets"),
             });
         }
@@ -42,7 +42,7 @@ impl Rule for EmptySheet {
                 found.push(Violation {
                     rule: self.id(),
                     scope: Scope::Sheet(index),
-                    severity: Severity::Warning,
+                    severity: Severity::Weakness,
                     message: format!("Sheet '{}' is completely empty", sheet.name()),
                 });
             }
@@ -71,7 +71,7 @@ impl Rule for NonDescriptiveSheetName {
                 found.push(Violation {
                     rule: self.id(),
                     scope: Scope::Sheet(index),
-                    severity: Severity::Warning,
+                    severity: Severity::Weakness,
                     message: format!("Non-descriptive sheet name '{}'", sheet.name()),
                 });
             }
@@ -109,7 +109,7 @@ impl Rule for SimilarSheetNames {
                 found.push(Violation {
                     rule: self.id(),
                     scope: Scope::Book,
-                    severity: Severity::Warning,
+                    severity: Severity::Weakness,
                     message: format!("Confusingly similar sheet names: {}", names.join(", ")),
                 });
             }
@@ -139,7 +139,7 @@ impl Rule for HiddenSheet {
             found.push(Violation {
                 rule: self.id(),
                 scope: Scope::Sheet(index),
-                severity: Severity::Warning,
+                severity: Severity::Weakness,
                 message,
             });
         }

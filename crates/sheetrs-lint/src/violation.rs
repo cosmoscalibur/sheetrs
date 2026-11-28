@@ -8,12 +8,12 @@ pub type RuleId = &'static str;
 /// How serious a violation is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Severity {
-    /// Something that is wrong.
-    Error,
-    /// Something that is risky.
-    Warning,
-    /// Something to know.
-    Info,
+    /// A defect that can make a result wrong.
+    Risk,
+    /// A practice that makes a defect likely or hard to find.
+    Weakness,
+    /// A fact that a reviewer should know.
+    Observation,
 }
 
 /// What a violation is about: the workbook, a sheet or a cell.

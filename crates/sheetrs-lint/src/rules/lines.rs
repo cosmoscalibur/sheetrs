@@ -59,7 +59,7 @@ impl Rule for HiddenLines {
                 found.push(Violation {
                     rule: self.id(),
                     scope: Scope::Sheet(sheet),
-                    severity: Severity::Warning,
+                    severity: Severity::Weakness,
                     message: format!("Hidden columns: {run}"),
                 });
             }
@@ -72,7 +72,7 @@ impl Rule for HiddenLines {
                 found.push(Violation {
                     rule: self.id(),
                     scope: Scope::Sheet(sheet),
-                    severity: Severity::Warning,
+                    severity: Severity::Weakness,
                     message: format!("Hidden rows: {run}"),
                 });
             }
