@@ -802,15 +802,16 @@ impl Parser<'_> {
             Some(rest) => rest.to_owned(),
             None => word,
         };
+        // The truth values win over a name spelled as them, as the oracle reads them.
+        if word.eq_ignore_ascii_case("true") || word.eq_ignore_ascii_case("false") {
+            return Ok(Kind::Boolean(word.eq_ignore_ascii_case("true")));
+        }
         let defined = self
             .context
             .names
             .iter()
             .any(|name| name.eq_ignore_ascii_case(&word));
         if !defined {
-            if word.eq_ignore_ascii_case("true") || word.eq_ignore_ascii_case("false") {
-                return Ok(Kind::Boolean(word.eq_ignore_ascii_case("true")));
-            }
             if word == "INF" {
                 return Ok(Kind::Number(f64::INFINITY));
             }
