@@ -768,7 +768,8 @@ fn sheet_head(sheet: SheetView<'_>, framing: Framing<'_>, digit: f64) -> String 
         ),
         _ => columns::put(
             &format!(
-                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="{MAIN_NAMESPACE}">"#
+                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="{MAIN_NAMESPACE}">{}"#,
+                columns::sheet_format(digit)
             ),
             sheet,
             framing.is_some(),
