@@ -8,6 +8,7 @@ use crate::matcher::Matcher;
 use crate::reference::regions;
 use crate::texts::{Reader, body, dialect};
 use crate::{CellsRef, Error, Reference};
+use sheetrs_formula::Dialect;
 
 /// How much of a cell has to match.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,34 +68,53 @@ pub(crate) fn skips_row(view: &SheetView<'_>, row: u32, search: &Search) -> bool
             .is_some_and(|attrs| attrs.visibility == LineVisibility::Filtered)
 }
 
-/// The text that `search` looks at in `cell`, or `None` when it looks at nothing there: the text
-/// of its formula from the `=` when it looks in formulas, and otherwise the text of its edit line
+/// The text that a search looks at in a cell.
+pub(crate) struct SearchedText {
+    pub(crate) text: String,
+    /// For the text of a formula read from its `=`, what the formula is written with before the
+    /// text that follows the `=` (`of:=` in ODS, nothing in XLSX).
+    pub(crate) prefix: Option<&'static str>,
+}
+
+/// Reads the text that a search in `look_in` looks at in `cell`, or `None` when it looks at
+/// nothing there: the text of its formula from the `=` when it looks in formulas (a formula of
+/// ODS with a prefix other than `of:=` as it is written), and otherwise the text of its edit line
 /// (see [`sheetrs_formula::edit_text`]).
 ///
 /// # Errors
 ///
 /// [`Error::SharedFormula`] when a shared formula cannot be read.
-pub(crate) fn searched_text(
+pub(crate) fn read_text(
     workbook: &Workbook,
     reader: &mut Reader<'_>,
     view: &SheetView<'_>,
     (index, pos): (usize, CellPos),
     cell: &CellView<'_>,
     look_in: SearchIn,
-) -> Result<Option<String>, Error> {
+) -> Result<Option<SearchedText>, Error> {
     if let (SearchIn::Formulas, Some(formula)) = (look_in, cell.formula) {
         let text = reader
             .text(view, pos, formula)
             .ok_or(Error::SharedFormula)?
             .0;
-        let inner = body(dialect(workbook), &text).unwrap_or(&text);
-        return Ok(Some(format!("={inner}")));
+        let dialect = dialect(workbook);
+        return Ok(Some(match body(dialect, &text) {
+            Some(inner) => SearchedText {
+                text: format!("={inner}"),
+                prefix: Some(match dialect {
+                    Dialect::OpenFormula => "of:=",
+                    Dialect::Ooxml => "",
+                }),
+            },
+            None => SearchedText { text, prefix: None },
+        }));
     }
     Ok(sheetrs_formula::edit_text(
         workbook.number_format_of(index, pos),
         &cell.value,
         workbook.locale(),
-    ))
+    )
+    .map(|text| SearchedText { text, prefix: None }))
 }
 
 /// The cells of `workbook` whose text matches `search`, one reference each, in the order of the
@@ -152,7 +172,7 @@ pub fn find(
             if skips_row(&view, pos.row, search) {
                 continue;
             }
-            let text = searched_text(
+            let text = read_text(
                 workbook,
                 &mut reader,
                 &view,
@@ -160,7 +180,7 @@ pub fn find(
                 &cell,
                 search.look_in,
             )?;
-            if text.is_some_and(|text| matcher.is_match(&text)) {
+            if text.is_some_and(|searched| matcher.is_match(&searched.text)) {
                 hits.push(pos);
             }
         }

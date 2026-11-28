@@ -9,7 +9,8 @@ use regex::{Captures, Regex, RegexBuilder};
 
 use crate::{Matching, Search, Syntax};
 
-/// The largest compiled program of a pattern: a pattern past it matches nothing.
+/// The largest compiled program of a pattern, which bounds the memory that one search holds: a
+/// pattern past it matches nothing, as one that does not compile.
 const REGEX_LIMIT: usize = 1 << 22;
 
 /// A search ready to match and replace.
@@ -51,9 +52,10 @@ fn fold_text(text: &str) -> (String, Vec<(usize, usize)>) {
     (folded, origin)
 }
 
-/// The program of a pattern that is a text or wildcards: `*` stands for any characters, `?` for
-/// one and `\` takes the next character as it is, which is the escape character of the oracle.
-fn literal_program(pattern: &str, wildcards: bool, fold: bool) -> String {
+/// The program of a pattern that is a text or wildcards: `*` stands for any characters, line
+/// breaks included, `?` for one and `\` takes the next character as it is, which is the escape
+/// character of the oracle.
+fn compile_literal(pattern: &str, wildcards: bool, fold: bool) -> String {
     let mut program = String::with_capacity(pattern.len() * 2);
     let push = |c: char, program: &mut String| {
         let mut letters = String::new();
@@ -85,12 +87,13 @@ impl Matcher {
         }
         let folded = !search.case_sensitive && search.syntax != Syntax::Regex;
         let source = match search.syntax {
-            Syntax::Text => literal_program(&search.text, false, folded),
-            Syntax::Wildcards => literal_program(&search.text, true, folded),
+            Syntax::Text => compile_literal(&search.text, false, folded),
+            Syntax::Wildcards => compile_literal(&search.text, true, folded),
             Syntax::Regex => search.text.clone(),
         };
         let program = RegexBuilder::new(&source)
             .case_insensitive(!search.case_sensitive && search.syntax == Syntax::Regex)
+            .dot_matches_new_line(search.syntax == Syntax::Wildcards)
             .size_limit(REGEX_LIMIT)
             .build()
             .ok()?;
@@ -110,7 +113,9 @@ impl Matcher {
 
     /// The text with the matches replaced by `replacement`, or `None` when the search does not
     /// find it. A whole-cell match replaces all of the text; otherwise every match of one
-    /// character or more is replaced and the empty ones are not matches.
+    /// character or more is replaced and the empty ones are not matches. Matches of the folded
+    /// text that fall in the letters of one character replace that character once (`s` makes
+    /// `Straße` `xtraxe` when it is replaced by `x`).
     pub(crate) fn replace(&self, text: &str, replacement: &str) -> Option<String> {
         let (subject, origin) = if self.folded {
             let (folded, origin) = fold_text(text);
@@ -135,6 +140,9 @@ impl Matcher {
                 return None;
             }
             let (start, end) = span(whole.start(), whole.end());
+            if start < last {
+                continue;
+            }
             out.push_str(&text[last..start]);
             self.push_replacement(&captures, replacement, &mut out);
             last = end;
@@ -175,8 +183,10 @@ impl Matcher {
                 '$' => match chars.peek().and_then(|d| d.to_digit(10)) {
                     Some(group) => {
                         chars.next();
-                        let index = usize::try_from(group).unwrap_or(usize::MAX);
-                        out.push_str(captures.get(index).map_or("", |m| m.as_str()));
+                        let group = usize::try_from(group)
+                            .ok()
+                            .and_then(|index| captures.get(index));
+                        out.push_str(group.map_or("", |m| m.as_str()));
                     }
                     None => out.push('$'),
                 },

@@ -2320,7 +2320,10 @@ fn replacing_ods_formula_keeps_prefix() -> TestResult {
     workbook.set_formula_grammar(sheetrs_core::FormulaGrammar::OpenFormula);
     put(
         &mut workbook,
-        &[(0, 0, Value::Number(2.0), Some("of:=1+1"), false)],
+        &[
+            (0, 0, Value::Number(2.0), Some("of:=1+1"), false),
+            (1, 0, Value::Number(2.0), Some("msoxl:=1+1"), false),
+        ],
     )?;
     let mut query = search("of", false);
     query.matching = sheetrs_ops::Matching::Contains;
@@ -2334,6 +2337,40 @@ fn replacing_ods_formula_keeps_prefix() -> TestResult {
         formula_text(&workbook, "S1", 0, 0).as_deref(),
         Some("of:=3+3")
     );
+    // A formula written with another prefix is searched and written as it is.
+    assert_eq!(
+        formula_text(&workbook, "S1", 1, 0).as_deref(),
+        Some("msoxl:=3+3")
+    );
+    Ok(())
+}
+
+#[test]
+fn letters_that_fold_to_several_are_replaced_once() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(
+        &mut workbook,
+        &[
+            (0, 0, text("Straße"), None, false),
+            (1, 0, text("a\nc"), None, false),
+        ],
+    )?;
+    let query = sheetrs_ops::Search {
+        case_sensitive: false,
+        matching: sheetrs_ops::Matching::Contains,
+        ..search("s", false)
+    };
+    let found = sheetrs_ops::find(&workbook, &[sheet_ref()], &query)?;
+    assert_eq!(positions(&found), [(0, 0)]);
+    replace(&mut workbook, &query, "x", sheetrs_ops::SearchIn::Values)?;
+    assert_eq!(cell(&workbook, 0, 0).ok_or("gone")?.value, text("xtraxe"));
+    // A wildcard `*` crosses a line break, as in the oracle.
+    let query = sheetrs_ops::Search {
+        syntax: sheetrs_ops::Syntax::Wildcards,
+        ..search("a*c", false)
+    };
+    replace(&mut workbook, &query, "Q", sheetrs_ops::SearchIn::Values)?;
+    assert_eq!(cell(&workbook, 1, 0).ok_or("gone")?.value, text("Q"));
     Ok(())
 }
 

@@ -272,7 +272,7 @@ def copy_sheet(sheets, source, name, position):
         raise RuntimeError(f"the office did not leave a copy of {source!r}")
 
 
-def search_descriptor(descriptor, op):
+def describe_search(descriptor, op):
     """Sets the search of `op` on a search or replace descriptor; the escape character of its
     wildcards stays the default, a backslash."""
     descriptor.setSearchString(op["search"])
@@ -286,12 +286,12 @@ def search_descriptor(descriptor, op):
     return descriptor
 
 
-def found_cells(document, op):
+def find_cells(document, op):
     """The A1 addresses of the cells that the search of `op` finds, in the order findFirst and
     findNext give them."""
     sheet = document.Sheets.getByName(op["sheet"])
     within = sheet.getCellRangeByName(op["range"])
-    descriptor = search_descriptor(sheet.createSearchDescriptor(), op)
+    descriptor = describe_search(sheet.createSearchDescriptor(), op)
     found = []
     cell = within.findFirst(descriptor)
     while cell is not None:
@@ -431,7 +431,7 @@ def apply_op(desktop, document, dispatcher, op):
                 controller.Frame, ".uno:ConvertFormulaToValue", "", 0, ()
             )
         elif kind == "find_replace":
-            descriptor = search_descriptor(sheet.createReplaceDescriptor(), op)
+            descriptor = describe_search(sheet.createReplaceDescriptor(), op)
             descriptor.setReplaceString(op["replace"])
             sheet.getCellRangeByName(op["range"]).replaceAll(descriptor)
         elif kind in ("copy", "cut"):
@@ -732,7 +732,7 @@ def run_case(desktop, dispatcher, case):
             elif op["op"] == "use_document":
                 current = op["index"]
             elif op["op"] == "find":
-                found.append(found_cells(documents[current], op))
+                found.append(find_cells(documents[current], op))
             else:
                 documents[current] = apply_op(
                     desktop, documents[current], dispatcher, op

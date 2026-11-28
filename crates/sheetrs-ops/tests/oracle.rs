@@ -6677,6 +6677,7 @@ fn pattern_sheet() -> SheetSpec {
             ("C2", text("a?c")),
             ("C3", text("abcabc")),
             ("C4", text("a\\c")),
+            ("C5", text("a\nc")),
         ],
     )
 }
@@ -6803,6 +6804,11 @@ fn pattern_searches() -> Vec<PatternSearch> {
             ..PatternSearch::new("1", Text)
         },
         PatternSearch::new("3", Text),
+        PatternSearch {
+            matching: sheetrs_ops::Matching::Whole,
+            ..PatternSearch::new("Stra?e", Wildcards)
+        },
+        PatternSearch::new("s", Text),
     ]
 }
 
@@ -6863,6 +6869,7 @@ fn replacing_with_patterns_writes_what_the_oracle_writes() -> TestResult {
         (PatternSearch::new("a?c", Wildcards), "<&>$1"),
         (PatternSearch::new("a*", Wildcards), "W"),
         (PatternSearch::new("ss", Text), "s"),
+        (PatternSearch::new("s", Text), "x"),
         (
             PatternSearch {
                 look_in: sheetrs_ops::SearchIn::Formulas,

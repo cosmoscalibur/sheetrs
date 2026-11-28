@@ -4,12 +4,11 @@ use std::collections::HashSet;
 
 use sheetrs_core::{CellPos, Value, Workbook};
 
-use crate::find::{searched_text, skips_row};
+use crate::find::{SearchedText, read_text, skips_row};
 use crate::matcher::Matcher;
 use crate::reference::regions;
 use crate::texts::{Reader, dialect, unshare};
 use crate::{Error, Reference, Search, SearchIn};
-use sheetrs_formula::Dialect;
 
 /// What one cell becomes.
 enum Edit {
@@ -34,10 +33,10 @@ struct SheetEdits {
 /// expands `&` and `$n` in `replacement` (see [`Syntax::Regex`](crate::Syntax::Regex)). The text
 /// that results is read as it would be typed: a plain decimal number is a number, an empty text
 /// empties the cell and any other text is text, and the text of a formula that no longer starts
-/// with `=` is read so too. Cells of an array formula do not
-/// change. The formulas that read a cell that changed are marked to calculate again. Everything is checked
-/// before anything changes, so an error leaves the workbook holding what it held (its shared
-/// formulas may have been written out as the text they stand for, which is the same content).
+/// with `=` is read so too. Cells of an array formula do not change. The formulas that read a
+/// cell that changed are marked to calculate again. Everything is checked before anything
+/// changes, so an error leaves the workbook holding what it held (its shared formulas may have
+/// been written out as the text they stand for, which is the same content).
 ///
 /// # Errors
 ///
@@ -286,7 +285,7 @@ fn collect(
                 continue;
             }
             let has_formula = cell.formula.is_some();
-            let Some(text) = searched_text(
+            let Some(SearchedText { text, prefix }) = read_text(
                 workbook,
                 &mut reader,
                 &view,
@@ -304,11 +303,11 @@ fn collect(
             let Some(replaced) = matcher.replace(&text, replacement) else {
                 continue;
             };
-            let edit = match replaced.strip_prefix('=') {
-                Some(inner) if formula_text => Edit::Formula(match dialect {
-                    Dialect::OpenFormula => format!("of:={inner}"),
-                    Dialect::Ooxml => inner.to_owned(),
-                }),
+            let edit = match (prefix, replaced.strip_prefix('=')) {
+                (Some(prefix), Some(inner)) if formula_text => {
+                    Edit::Formula(format!("{prefix}{inner}"))
+                }
+                (None, _) if formula_text => Edit::Formula(replaced),
                 _ => Edit::Constant {
                     value: typed(&replaced),
                     had_formula: has_formula,
