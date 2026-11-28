@@ -8,7 +8,7 @@ use crate::matcher::Matcher;
 use crate::reference::regions;
 use crate::texts::{Reader, body, dialect};
 use crate::{CellsRef, Error, Reference};
-use sheetrs_formula::Dialect;
+use sheetrs_formula::{Context, Dialect};
 
 /// How much of a cell has to match.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -154,6 +154,7 @@ pub fn find(
         .iter()
         .map(|name| name.name.as_str())
         .collect();
+    let sheet_names: Vec<&str> = workbook.sheets().map(|view| view.name()).collect();
     // One region visits each cell once; only several can cover a cell again.
     let several = regions.len() > 1;
     let mut seen: HashSet<(String, CellPos)> = HashSet::new();
@@ -166,7 +167,13 @@ pub fn find(
             .sheets()
             .nth(index)
             .ok_or_else(|| Error::NoSuchSheet(sheet.clone()))?;
-        let mut reader = Reader::new(dialect(workbook), &names);
+        let mut reader = Reader::new(
+            dialect(workbook),
+            Context {
+                names: &names,
+                sheets: Some(&sheet_names),
+            },
+        );
         let mut hits: Vec<CellPos> = Vec::new();
         for (pos, cell) in view.cells_in(first, last) {
             if skips_row(&view, pos.row, search) {
