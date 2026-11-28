@@ -38,7 +38,7 @@ fn cell_after(row: u32, column: u32, axis: Axis, steps: Steps<'_>) -> Option<(u3
 }
 
 /// The row and the column, from zero, that an A1 reference of one cell names.
-fn parse_cell(text: &str) -> Option<(u32, u32)> {
+pub(crate) fn parse_cell(text: &str) -> Option<(u32, u32)> {
     let text = text.trim().replace('$', "");
     let letters: String = text.chars().take_while(char::is_ascii_alphabetic).collect();
     let digits = &text[letters.len()..];
@@ -59,7 +59,7 @@ fn parse_cell(text: &str) -> Option<(u32, u32)> {
 }
 
 /// The A1 reference of the cell at `row` and `column`, from zero.
-fn cell_name(row: u32, column: u32) -> String {
+pub(crate) fn cell_name(row: u32, column: u32) -> String {
     let mut name = String::new();
     let mut rest = column + 1;
     while rest > 0 {
@@ -71,7 +71,7 @@ fn cell_name(row: u32, column: u32) -> String {
 }
 
 /// The value of the attribute `name` of the tag that starts at `tag`, and where its value is.
-fn attribute<'t>(tag: &'t str, name: &str) -> Option<(&'t str, std::ops::Range<usize>)> {
+pub(crate) fn attribute<'t>(tag: &'t str, name: &str) -> Option<(&'t str, std::ops::Range<usize>)> {
     let needle = format!(" {name}=\"");
     let start = tag.find(&needle)? + needle.len();
     let end = start + tag[start..].find('"')?;
@@ -192,7 +192,7 @@ fn adjust_drawing(xml: &str, axis: Axis, steps: Steps<'_>) -> String {
 
 /// The parts that the sheet whose part is `sheet_part` relates to as `kind` (`comments` or
 /// `vmlDrawing`), as paths in the package.
-fn related(package: &OpaquePackage, sheet_part: &str, kind: &str) -> Vec<String> {
+pub(crate) fn related(package: &OpaquePackage, sheet_part: &str, kind: &str) -> Vec<String> {
     let (directory, file) = sheet_part.rsplit_once('/').unwrap_or(("", sheet_part));
     let rels = format!("{directory}/_rels/{file}.rels");
     let Some(part) = package.parts.iter().find(|part| part.name == rels) else {
@@ -216,7 +216,7 @@ fn related(package: &OpaquePackage, sheet_part: &str, kind: &str) -> Vec<String>
 }
 
 /// The path in the package of `target`, a relationship target that is relative to `directory`.
-fn resolve(directory: &str, target: &str) -> String {
+pub(crate) fn resolve(directory: &str, target: &str) -> String {
     if let Some(absolute) = target.strip_prefix('/') {
         return absolute.to_owned();
     }

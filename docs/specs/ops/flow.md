@@ -43,4 +43,4 @@ does not cover. Rows are hidden, not deleted, so the rows of the data keep their
 | Defect | Closes in | Why it waits |
 | --- | --- | --- |
 | The references that sit in the XML around the cells (merged cells, validations, hyperlinks, filters, conditional formats, the widths of the columns) are moved as the cells are, but only the text of the transformation is tested; they are not compared with the oracle. | M3 | The oracle has to report them for a crafted sheet that has each. |
-| The tables, the pivot tables and the calculation chain are not adjusted when rows or columns are deleted. | M3 | They are in other parts of the package that the model carries without reading. |
+| The pivot tables (their location and the range of the source of their cache) are not adjusted when rows or columns are deleted; the tables are (see [Delete rows and columns](delete.md)), and the reader of XLSX drops the calculation chain. | M3 | They are in parts of the package that the model carries without reading, and the oracle's bench has no pivot table to compare. |

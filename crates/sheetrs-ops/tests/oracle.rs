@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use sheetrs_core::{Cell, CellPos, CellRef, Formula, Value, Workbook};
+use sheetrs_core::{Cell, CellPos, CellRef, Formula, LineAttrs, LineVisibility, Value, Workbook};
 use sheetrs_formula::{Context, Dialect, parse, parse_name, print, print_native};
 use sheetrs_ops::{Clipboard, Error, Operation, apply};
 use sheetrs_testkit::case::{
@@ -1211,6 +1211,7 @@ fn replace_case(values: bool) -> Case {
                 case_sensitive: false,
                 whole_cell: false,
                 values,
+                options: sheetrs_testkit::case::SearchOptions::default(),
             },
             Op::Recalculate,
         ],
@@ -1231,9 +1232,11 @@ fn replace_in_model(search: &str, replacement: &str, mode: sheetrs_ops::SearchIn
             matching: sheetrs_ops::Matching::Contains,
             case_sensitive: false,
             by_row: false,
+            syntax: sheetrs_ops::Syntax::Text,
+            look_in: mode,
+            filtered_rows: false,
         },
         replacement: replacement.to_owned(),
-        mode,
     }
 }
 
@@ -1436,6 +1439,7 @@ fn searching_values_looks_at_the_edit_line() -> TestResult {
                 case_sensitive: false,
                 whole_cell: true,
                 values: true,
+                options: sheetrs_testkit::case::SearchOptions::default(),
             }])
             .collect(),
         reads: vec![read("S1", "A1:A44")],
@@ -1459,9 +1463,11 @@ fn searching_values_looks_at_the_edit_line() -> TestResult {
                     matching: sheetrs_ops::Matching::Whole,
                     case_sensitive: false,
                     by_row: false,
+                    syntax: sheetrs_ops::Syntax::Text,
+                    look_in: sheetrs_ops::SearchIn::Values,
+                    filtered_rows: false,
                 },
                 replacement: "hit".to_owned(),
-                mode: sheetrs_ops::SearchIn::Values,
             },
         )?;
         for (row, line) in observed.reads[0].cells.iter().enumerate() {
@@ -5356,6 +5362,7 @@ fn searching_values_recalculates_the_readers_cell_by_cell() -> TestResult {
                     case_sensitive: false,
                     whole_cell: false,
                     values: true,
+                    options: sheetrs_testkit::case::SearchOptions::default(),
                 },
                 Op::Recalculate,
             ],
@@ -5369,9 +5376,11 @@ fn searching_values_recalculates_the_readers_cell_by_cell() -> TestResult {
                 matching: sheetrs_ops::Matching::Contains,
                 case_sensitive: false,
                 by_row: false,
+                syntax: sheetrs_ops::Syntax::Text,
+                look_in: sheetrs_ops::SearchIn::Values,
+                filtered_rows: false,
             },
             replacement: "zap".to_owned(),
-            mode: sheetrs_ops::SearchIn::Values,
         };
         let found = differences_with(case, calculated_all, &[operation], recalculated, &[])?;
         all.extend(found.iter().map(|line| format!("{label}: {line}")));
@@ -5423,6 +5432,7 @@ fn a_replacement_is_typed_as_the_office_types_it() -> TestResult {
                 case_sensitive: false,
                 whole_cell: true,
                 values: true,
+                options: sheetrs_testkit::case::SearchOptions::default(),
             }],
             reads: vec![read("S1", "A1")],
         };
@@ -5433,9 +5443,11 @@ fn a_replacement_is_typed_as_the_office_types_it() -> TestResult {
                 matching: sheetrs_ops::Matching::Whole,
                 case_sensitive: false,
                 by_row: false,
+                syntax: sheetrs_ops::Syntax::Text,
+                look_in: sheetrs_ops::SearchIn::Values,
+                filtered_rows: false,
             },
             replacement: text.to_owned(),
-            mode: sheetrs_ops::SearchIn::Values,
         };
         let found = differences_with(case, calculated_all, &[operation], recalculated, &[])?;
         all.extend(found.iter().map(|line| format!("{text:?}: {line}")));
@@ -5468,6 +5480,7 @@ fn a_search_for_an_empty_text_changes_nothing() -> TestResult {
                     case_sensitive: false,
                     whole_cell: false,
                     values,
+                    options: sheetrs_testkit::case::SearchOptions::default(),
                 },
                 Op::Recalculate,
             ],
@@ -5523,6 +5536,7 @@ fn find_replace_recalculates_only_what_reads_what_it_changes() -> TestResult {
             case_sensitive: false,
             whole_cell: false,
             values: false,
+            options: sheetrs_testkit::case::SearchOptions::default(),
         }],
         &[Operation::FindReplace {
             within: cells_ref("S1", "A1", "E2")?.into(),
@@ -5531,9 +5545,11 @@ fn find_replace_recalculates_only_what_reads_what_it_changes() -> TestResult {
                 matching: sheetrs_ops::Matching::Contains,
                 case_sensitive: false,
                 by_row: false,
+                syntax: sheetrs_ops::Syntax::Text,
+                look_in: sheetrs_ops::SearchIn::Formulas,
+                filtered_rows: false,
             },
             replacement: "zap".to_owned(),
-            mode: sheetrs_ops::SearchIn::Formulas,
         }],
         &[("S1", "A1:E2")],
     )?;
@@ -5829,6 +5845,7 @@ fn replacing_name_changes_range() -> TestResult {
             case_sensitive: true,
             whole_cell: false,
             values: false,
+            options: sheetrs_testkit::case::SearchOptions::default(),
         },
     );
     let found = differences_with(
@@ -5841,9 +5858,11 @@ fn replacing_name_changes_range() -> TestResult {
                 matching: sheetrs_ops::Matching::Contains,
                 case_sensitive: true,
                 by_row: false,
+                syntax: sheetrs_ops::Syntax::Text,
+                look_in: sheetrs_ops::SearchIn::Formulas,
+                filtered_rows: false,
             },
             replacement: "Z".to_owned(),
-            mode: sheetrs_ops::SearchIn::Formulas,
         }],
         |_| {},
         &[],
@@ -6633,6 +6652,408 @@ fn ranges_of_sheets_cover_the_sheets_between_their_ends_after_moves() -> TestRes
                 .map(|difference| format!("{label}: {difference}")),
         );
     }
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+/// The cells that the searches with patterns look at: texts with the characters of the patterns,
+/// letters that fold to others, formulas and a number.
+fn pattern_sheet() -> SheetSpec {
+    let text = |value: &str| CellInput::Text(value.to_owned());
+    sheet(
+        "S1",
+        &[
+            ("A1", text("abc")),
+            ("A2", text("xabcx")),
+            ("A3", text("a.c")),
+            ("A4", text("a*c")),
+            ("A5", text("Straße")),
+            ("B1", text("ab")),
+            ("B2", text("aXc")),
+            ("B3", formula("=\"ab\"&\"c\"")),
+            ("B4", formula("=1+2")),
+            ("B5", CellInput::Number(12.0)),
+            ("C1", text("STRASSE")),
+            ("C2", text("a?c")),
+            ("C3", text("abcabc")),
+            ("C4", text("a\\c")),
+            ("C5", text("a\nc")),
+        ],
+    )
+}
+
+/// A search of the oracle over `A1:C5` of [`pattern_sheet`], and the same search of the model.
+struct PatternSearch {
+    text: &'static str,
+    syntax: sheetrs_ops::Syntax,
+    matching: sheetrs_ops::Matching,
+    case_sensitive: bool,
+    by_row: bool,
+    look_in: sheetrs_ops::SearchIn,
+}
+
+impl PatternSearch {
+    const fn new(text: &'static str, syntax: sheetrs_ops::Syntax) -> Self {
+        Self {
+            text,
+            syntax,
+            matching: sheetrs_ops::Matching::Contains,
+            case_sensitive: false,
+            by_row: false,
+            look_in: sheetrs_ops::SearchIn::Values,
+        }
+    }
+
+    fn options(&self) -> sheetrs_testkit::case::SearchOptions {
+        sheetrs_testkit::case::SearchOptions {
+            syntax: match self.syntax {
+                sheetrs_ops::Syntax::Text => sheetrs_testkit::case::SearchSyntax::Text,
+                sheetrs_ops::Syntax::Wildcards => sheetrs_testkit::case::SearchSyntax::Wildcards,
+                sheetrs_ops::Syntax::Regex => sheetrs_testkit::case::SearchSyntax::Regex,
+            },
+            by_row: self.by_row,
+            filtered: false,
+        }
+    }
+
+    fn search(&self) -> sheetrs_ops::Search {
+        sheetrs_ops::Search {
+            text: self.text.to_owned(),
+            syntax: self.syntax,
+            matching: self.matching,
+            case_sensitive: self.case_sensitive,
+            by_row: self.by_row,
+            look_in: self.look_in,
+            filtered_rows: false,
+        }
+    }
+}
+
+/// The range that the searches with patterns cover.
+fn pattern_range() -> sheetrs_ops::Reference {
+    sheetrs_ops::Reference::Cells(sheetrs_ops::CellsRef {
+        sheet: "S1".to_owned(),
+        first: CellPos { row: 0, col: 0 },
+        last: CellPos { row: 4, col: 2 },
+    })
+}
+
+/// The searches that [`finding_gives_the_cells_in_the_order_of_the_oracle`] compares.
+fn pattern_searches() -> Vec<PatternSearch> {
+    use sheetrs_ops::Syntax::{Regex, Text, Wildcards};
+    vec![
+        PatternSearch::new("abc", Text),
+        PatternSearch {
+            matching: sheetrs_ops::Matching::Whole,
+            ..PatternSearch::new("abc", Text)
+        },
+        PatternSearch {
+            by_row: true,
+            ..PatternSearch::new("a", Text)
+        },
+        PatternSearch::new("ss", Text),
+        PatternSearch::new("ß", Text),
+        PatternSearch {
+            case_sensitive: true,
+            ..PatternSearch::new("SS", Text)
+        },
+        PatternSearch::new("a.c", Text),
+        PatternSearch::new("a.c", Regex),
+        PatternSearch {
+            by_row: true,
+            ..PatternSearch::new("a.c", Regex)
+        },
+        PatternSearch {
+            matching: sheetrs_ops::Matching::Whole,
+            ..PatternSearch::new("a.c", Regex)
+        },
+        PatternSearch {
+            matching: sheetrs_ops::Matching::Whole,
+            ..PatternSearch::new("a|abc", Regex)
+        },
+        PatternSearch {
+            case_sensitive: true,
+            ..PatternSearch::new("A.C", Regex)
+        },
+        PatternSearch::new("^ab$", Regex),
+        PatternSearch::new("x*", Regex),
+        PatternSearch::new("[", Regex),
+        PatternSearch::new("a?c", Wildcards),
+        PatternSearch::new("a*c", Wildcards),
+        PatternSearch::new("a\\*c", Wildcards),
+        PatternSearch::new("a\\?c", Wildcards),
+        PatternSearch::new("a\\\\c", Wildcards),
+        PatternSearch {
+            matching: sheetrs_ops::Matching::Whole,
+            ..PatternSearch::new("a*", Wildcards)
+        },
+        PatternSearch {
+            look_in: sheetrs_ops::SearchIn::Formulas,
+            ..PatternSearch::new("abc", Text)
+        },
+        PatternSearch {
+            look_in: sheetrs_ops::SearchIn::Formulas,
+            ..PatternSearch::new("^=", Regex)
+        },
+        PatternSearch {
+            look_in: sheetrs_ops::SearchIn::Formulas,
+            ..PatternSearch::new("\"c\"", Text)
+        },
+        PatternSearch {
+            look_in: sheetrs_ops::SearchIn::Formulas,
+            ..PatternSearch::new("1", Text)
+        },
+        PatternSearch::new("3", Text),
+        PatternSearch {
+            matching: sheetrs_ops::Matching::Whole,
+            ..PatternSearch::new("Stra?e", Wildcards)
+        },
+        PatternSearch::new("s", Text),
+    ]
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn finding_gives_the_cells_in_the_order_of_the_oracle() -> TestResult {
+    let searches = pattern_searches();
+    let case = Case {
+        name: "find_patterns".to_owned(),
+        sheets: vec![pattern_sheet()],
+        ops: searches
+            .iter()
+            .map(|search| Op::Find {
+                sheet: "S1".to_owned(),
+                range: "A1:C5".to_owned(),
+                search: search.text.to_owned(),
+                case_sensitive: search.case_sensitive,
+                whole_cell: search.matching == sheetrs_ops::Matching::Whole,
+                values: search.look_in == sheetrs_ops::SearchIn::Values,
+                options: search.options(),
+            })
+            .collect(),
+        reads: Vec::new(),
+    };
+    let mut workbook = workbook_of(&case, &[])?;
+    calculated_all(&mut workbook);
+    let observed = oracle::run(&[case])?.into_observed()?.remove(0);
+    let mut found = Vec::new();
+    for (search, oracle_cells) in searches.iter().zip(&observed.found) {
+        let ours: Vec<String> = sheetrs_ops::find(&workbook, &[pattern_range()], &search.search())?
+            .iter()
+            .map(|cell| format!("{}{}", column_letters(cell.first.col), cell.first.row + 1))
+            .collect();
+        if &ours != oracle_cells {
+            found.push(format!(
+                "{:?} {:?}: oracle {oracle_cells:?}, ours {ours:?}",
+                search.text, search.syntax
+            ));
+        }
+    }
+    assert_eq!(observed.found.len(), searches.len());
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn replacing_with_patterns_writes_what_the_oracle_writes() -> TestResult {
+    use sheetrs_ops::Syntax::{Regex, Text, Wildcards};
+    let replacements = [
+        (PatternSearch::new("(a)(b)", Regex), "$2$1"),
+        (PatternSearch::new("ab", Regex), "[&]"),
+        (PatternSearch::new("ab", Text), "[&]"),
+        (PatternSearch::new("a(.)c", Regex), "$0|$1|$9|$10"),
+        (PatternSearch::new("b", Regex), "\\n\\t\\&\\$\\\\&$$\\x$"),
+        (PatternSearch::new("x*", Regex), "Y"),
+        (PatternSearch::new("c$", Regex), "E"),
+        (PatternSearch::new("a?c", Wildcards), "<&>$1"),
+        (PatternSearch::new("a*", Wildcards), "W"),
+        (PatternSearch::new("ss", Text), "s"),
+        (PatternSearch::new("s", Text), "x"),
+        (
+            PatternSearch {
+                look_in: sheetrs_ops::SearchIn::Formulas,
+                ..PatternSearch::new("^=", Regex)
+            },
+            "",
+        ),
+        (
+            PatternSearch {
+                look_in: sheetrs_ops::SearchIn::Formulas,
+                ..PatternSearch::new("\"(.)\"$", Regex)
+            },
+            "\"$1$1\"",
+        ),
+    ];
+    let mut found = Vec::new();
+    for (index, (search, replacement)) in replacements.iter().enumerate() {
+        let case = Case {
+            name: format!("replace_patterns_{index}"),
+            sheets: vec![pattern_sheet()],
+            ops: vec![
+                Op::FindReplace {
+                    sheet: "S1".to_owned(),
+                    range: "A1:C5".to_owned(),
+                    search: search.text.to_owned(),
+                    replace: (*replacement).to_owned(),
+                    case_sensitive: search.case_sensitive,
+                    whole_cell: search.matching == sheetrs_ops::Matching::Whole,
+                    values: search.look_in == sheetrs_ops::SearchIn::Values,
+                    options: search.options(),
+                },
+                Op::Recalculate,
+            ],
+            reads: vec![read("S1", "A1:C5")],
+        };
+        found.extend(
+            differences_with(
+                case,
+                calculated_all,
+                &[Operation::FindReplace {
+                    within: pattern_range().into(),
+                    search: search.search(),
+                    replacement: (*replacement).to_owned(),
+                }],
+                recalculated,
+                &[],
+            )?
+            .into_iter()
+            .map(|difference| format!("{:?} -> {replacement:?}: {difference}", search.text)),
+        );
+    }
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn replacing_leaves_out_filtered_rows_unless_asked() -> TestResult {
+    let text = |value: &str| CellInput::Text(value.to_owned());
+    let mut found = Vec::new();
+    for filtered in [false, true] {
+        let case = Case {
+            name: format!("replace_filtered_{filtered}"),
+            sheets: vec![sheet(
+                "S1",
+                &[
+                    ("A1", text("h")),
+                    ("B1", text("n")),
+                    ("A2", text("x2")),
+                    ("B2", CellInput::Number(5.0)),
+                    ("A3", text("x3")),
+                    ("B3", CellInput::Number(1.0)),
+                    ("A4", text("x4")),
+                    ("B4", CellInput::Number(5.0)),
+                    ("A5", text("x5")),
+                    ("B5", CellInput::Number(5.0)),
+                ],
+            )],
+            ops: vec![
+                Op::FilterRows {
+                    sheet: "S1".to_owned(),
+                    range: "A1:B5".to_owned(),
+                    column: 1,
+                    above: 2.0,
+                },
+                Op::HideRows {
+                    sheet: "S1".to_owned(),
+                    rows: "4".to_owned(),
+                },
+                Op::FindReplace {
+                    sheet: "S1".to_owned(),
+                    range: "A1:B5".to_owned(),
+                    search: "x".to_owned(),
+                    replace: "y".to_owned(),
+                    case_sensitive: false,
+                    whole_cell: false,
+                    values: true,
+                    options: sheetrs_testkit::case::SearchOptions {
+                        filtered,
+                        ..sheetrs_testkit::case::SearchOptions::default()
+                    },
+                },
+            ],
+            reads: vec![read("S1", "A1:B5")],
+        };
+        let hidden = |visibility| LineAttrs {
+            visibility,
+            ..LineAttrs::default()
+        };
+        found.extend(differences_with(
+            case,
+            |workbook| {
+                let rows = [(2, LineVisibility::Filtered), (3, LineVisibility::Hidden)];
+                for (row, visibility) in rows {
+                    workbook
+                        .replace_row_attrs(0, row, row, &hidden(visibility))
+                        .expect("the sheet is there");
+                }
+            },
+            &[Operation::FindReplace {
+                within: sheetrs_ops::Reference::Cells(sheetrs_ops::CellsRef {
+                    sheet: "S1".to_owned(),
+                    first: CellPos { row: 0, col: 0 },
+                    last: CellPos { row: 4, col: 1 },
+                })
+                .into(),
+                search: sheetrs_ops::Search {
+                    filtered_rows: filtered,
+                    ..PatternSearch::new("x", sheetrs_ops::Syntax::Text).search()
+                },
+                replacement: "y".to_owned(),
+            }],
+            |_| {},
+            &[],
+        )?);
+    }
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn several_areas_paste_once_into_a_larger_range() -> TestResult {
+    let cells = block_cells();
+    let reads = [("S1", "A1:H20")];
+    let mut scenarios = Vec::new();
+    for (name, references, target) in [
+        (
+            "areas_beside_into_a_multiple",
+            ["A1:A2", "C1:C2"],
+            "A12:D15",
+        ),
+        (
+            "areas_beside_into_a_non_multiple",
+            ["A1:A2", "C1:C2"],
+            "A12:E16",
+        ),
+        (
+            "areas_beside_into_a_wider_range",
+            ["A1:A2", "C1:C2"],
+            "A12:F12",
+        ),
+        (
+            "areas_below_into_a_taller_range",
+            ["A1:B1", "A3:B3"],
+            "A12:A17",
+        ),
+        (
+            "areas_below_into_a_smaller_range",
+            ["A1:B1", "A3:B3"],
+            "A12",
+        ),
+    ] {
+        scenarios.push(Scenario::new(
+            name,
+            clip_sheets(&cells),
+            vec![
+                areas_step(false, "S1", &references, false)?,
+                paste_step("S1", target)?,
+            ],
+            &reads,
+        ));
+    }
+    let found = clipboard_differences(scenarios)?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
 }

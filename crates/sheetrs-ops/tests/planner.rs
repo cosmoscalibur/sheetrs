@@ -10,7 +10,7 @@ use sheetrs_core::{
 };
 use sheetrs_ops::{
     CellsRef, Clipboard, ColumnsRef, Matching, Operation, Part, Reference, Refs, RowsRef, Search,
-    SearchIn, SheetRef, Stats, execute_in, execute_in_order_in, optimize,
+    SheetRef, Stats, execute_in, execute_in_order_in, optimize,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -187,6 +187,9 @@ fn search() -> Search {
         matching: Matching::Whole,
         case_sensitive: false,
         by_row: false,
+        syntax: sheetrs_ops::Syntax::Text,
+        look_in: sheetrs_ops::SearchIn::Values,
+        filtered_rows: false,
     }
 }
 
@@ -258,8 +261,9 @@ fn operation() -> impl Strategy<Value = Operation> {
         }),
         1 => sheet().prop_map(|sheet| Operation::FindReplace { within: (Reference::Sheet(SheetRef { sheet })).into(), search: Search {
                 text: "1".to_owned(),
+                look_in: sheetrs_ops::SearchIn::Formulas,
                 ..search()
-            }, replacement: "2".to_owned(), mode: SearchIn::Formulas }),
+            }, replacement: "2".to_owned() }),
     ]
 }
 

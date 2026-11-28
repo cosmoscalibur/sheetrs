@@ -106,11 +106,18 @@ fn name(
     Ok(named)
 }
 
-/// Moves the notes of the sheet called `sheet` as the lines `steps` move its cells.
-fn moved_notes(workbook: &mut Workbook, sheet: &str, axis: Axis, steps: &[(bool, u32, u32)]) {
+/// Moves the notes and the tables of the sheet called `sheet` as the lines `steps` move its cells.
+fn move_parts(
+    workbook: &mut Workbook,
+    sheet: &str,
+    axis: Axis,
+    steps: &[(bool, u32, u32)],
+) -> Result<(), Error> {
     if let Some(index) = workbook.find_sheet_position(sheet) {
         crate::notes::after_lines_changed(workbook, index, axis, steps);
+        crate::tables::after_lines_changed(workbook, index, axis, steps)?;
     }
+    Ok(())
 }
 
 /// Deletes what `references` name: the runs of rows and of columns of each sheet at once, as
@@ -132,7 +139,7 @@ pub(crate) fn delete(
                 .rev()
                 .map(|&(first, count)| (false, first, count))
                 .collect();
-            moved_notes(workbook, sheet, *axis, &steps);
+            move_parts(workbook, sheet, *axis, &steps)?;
         }
         for found in &named.names {
             names::delete_name(workbook, clipboard, found)?;
@@ -162,7 +169,7 @@ pub(crate) fn insert(
             runs.sort_unstable_by(|a, b| b.cmp(a));
             for (first, count) in runs.iter() {
                 lines::insert_lines(workbook, sheet, *axis, *first, *count)?;
-                moved_notes(workbook, sheet, *axis, &[(true, *first, *count)]);
+                move_parts(workbook, sheet, *axis, &[(true, *first, *count)])?;
             }
         }
         Ok::<(), Error>(())

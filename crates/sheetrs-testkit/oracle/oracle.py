@@ -272,6 +272,34 @@ def copy_sheet(sheets, source, name, position):
         raise RuntimeError(f"the office did not leave a copy of {source!r}")
 
 
+def describe_search(descriptor, op):
+    """Sets the search of `op` on a search or replace descriptor; the escape character of its
+    wildcards stays the default, a backslash."""
+    descriptor.setSearchString(op["search"])
+    descriptor.SearchCaseSensitive = op["case_sensitive"]
+    descriptor.SearchWords = op["whole_cell"]
+    descriptor.SearchType = 1 if op["values"] else 0
+    descriptor.SearchRegularExpression = op.get("syntax") == "regex"
+    descriptor.SearchWildcard = op.get("syntax") == "wildcards"
+    descriptor.SearchByRow = op.get("by_row", False)
+    descriptor.SearchFiltered = op.get("filtered", False)
+    return descriptor
+
+
+def find_cells(document, op):
+    """The A1 addresses of the cells that the search of `op` finds, in the order findFirst and
+    findNext give them."""
+    sheet = document.Sheets.getByName(op["sheet"])
+    within = sheet.getCellRangeByName(op["range"])
+    descriptor = describe_search(sheet.createSearchDescriptor(), op)
+    found = []
+    cell = within.findFirst(descriptor)
+    while cell is not None:
+        found.append(cell.AbsoluteName.split(".")[-1].replace("$", ""))
+        cell = within.findNext(cell, descriptor)
+    return found
+
+
 def apply_op(desktop, document, dispatcher, op):
     """Applies one operation and returns the document that is current afterwards."""
     kind = op["op"]
@@ -403,12 +431,8 @@ def apply_op(desktop, document, dispatcher, op):
                 controller.Frame, ".uno:ConvertFormulaToValue", "", 0, ()
             )
         elif kind == "find_replace":
-            descriptor = sheet.createReplaceDescriptor()
-            descriptor.setSearchString(op["search"])
+            descriptor = describe_search(sheet.createReplaceDescriptor(), op)
             descriptor.setReplaceString(op["replace"])
-            descriptor.SearchCaseSensitive = op["case_sensitive"]
-            descriptor.SearchWords = op["whole_cell"]
-            descriptor.SearchType = 1 if op["values"] else 0
             sheet.getCellRangeByName(op["range"]).replaceAll(descriptor)
         elif kind in ("copy", "cut"):
             # The clipboard of the office, through the commands of the interface.
@@ -696,6 +720,7 @@ def run_case(desktop, dispatcher, case):
     documents = [new_document(desktop)]
     current = 0
     other_reads = []
+    found = []
     try:
         populate(documents[0], case["sheets"])
         for op in case["ops"]:
@@ -706,12 +731,15 @@ def run_case(desktop, dispatcher, case):
                 other_reads = op["reads"]
             elif op["op"] == "use_document":
                 current = op["index"]
+            elif op["op"] == "find":
+                found.append(find_cells(documents[current], op))
             else:
                 documents[current] = apply_op(
                     desktop, documents[current], dispatcher, op
                 )
         with_backgrounds = any(op["op"] == "set_background" for op in case["ops"])
         result = observe(documents[0], case["name"], case["reads"], with_backgrounds)
+        result["found"] = found
         if len(documents) > 1:
             result["other"] = observe(
                 documents[1], case["name"], other_reads, with_backgrounds

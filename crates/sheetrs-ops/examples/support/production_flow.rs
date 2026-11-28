@@ -83,6 +83,9 @@ pub fn operations(workbook: &Workbook, flow: &Flow<'_>) -> Result<Vec<Operation>
             matching: Matching::Whole,
             case_sensitive: true,
             by_row: false,
+            syntax: sheetrs_ops::Syntax::Text,
+            look_in: sheetrs_ops::SearchIn::Values,
+            filtered_rows: false,
         };
         let mut found =
             Refs::select(Part::Columns, Refs::find(header.clone(), search)).resolve(workbook)?;
@@ -199,6 +202,9 @@ fn rows_to_hide(
         matching: Matching::Whole,
         case_sensitive: false,
         by_row: false,
+        syntax: sheetrs_ops::Syntax::Text,
+        look_in: sheetrs_ops::SearchIn::Values,
+        filtered_rows: false,
     };
     Ok(Refs::select(Part::Rows, Refs::find(cells, search)).resolve(workbook)?)
 }

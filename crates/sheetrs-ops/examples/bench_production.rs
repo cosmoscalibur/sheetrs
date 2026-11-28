@@ -300,9 +300,11 @@ fn extra(workbook: &mut Workbook) -> Result<(), Box<dyn std::error::Error>> {
                     matching: Matching::Contains,
                     case_sensitive: true,
                     by_row: false,
+                    syntax: sheetrs_ops::Syntax::Text,
+                    look_in: SearchIn::Formulas,
+                    filtered_rows: false,
                 },
                 replacement: REPLACEMENT.to_owned(),
-                mode: SearchIn::Formulas,
             }],
         ),
         (

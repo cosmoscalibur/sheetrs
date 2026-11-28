@@ -1084,10 +1084,6 @@ pub(crate) fn paste(
     Ok(())
 }
 
-/// The most times that a paste repeats the cells over a larger range; a paste that would repeat them
-/// more is [`Error::UnsupportedPaste`], because each repeat is a paste of its own.
-const MAX_PASTE_REPEATS: u64 = 10_000;
-
 /// The places where the clipboard is pasted when the target is a range larger than it in a
 /// direction, each as the reference of its first cell and the last cell that it may write: the
 /// cells repeat over the range from its first cell, the last repeat is cut at the edge of the
@@ -1136,8 +1132,9 @@ fn tiles_over(
             1
         }
     };
+    // Each repeat is a paste of its own, so the repeats stop at those of a whole column.
     if repeats(first.row, last.row, height, taller) * repeats(first.col, last.col, width, wider)
-        > MAX_PASTE_REPEATS
+        > u64::from(MAX_ROWS)
     {
         return Err(Error::UnsupportedPaste);
     }

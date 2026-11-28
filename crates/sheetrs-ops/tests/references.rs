@@ -91,6 +91,9 @@ fn search() -> Search {
         matching: Matching::Whole,
         case_sensitive: false,
         by_row: false,
+        syntax: sheetrs_ops::Syntax::Text,
+        look_in: sheetrs_ops::SearchIn::Values,
+        filtered_rows: false,
     }
 }
 
@@ -886,6 +889,9 @@ fn find_looks_at_the_text_of_the_edit_line() -> TestResult {
         matching: Matching::Whole,
         case_sensitive: false,
         by_row: false,
+        syntax: sheetrs_ops::Syntax::Text,
+        look_in: sheetrs_ops::SearchIn::Values,
+        filtered_rows: false,
     };
     // A number and a text that read the same are found alike, and a format that writes `1.00`
     // does not change what the edit line shows.

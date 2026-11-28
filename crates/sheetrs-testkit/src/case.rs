@@ -91,6 +91,21 @@ pub enum Op {
         case_sensitive: bool,
         whole_cell: bool,
         values: bool,
+        #[serde(flatten)]
+        options: SearchOptions,
+    },
+    /// Looks for `search` in the cells of the range, one cell after the other as `findFirst` and
+    /// `findNext` give them, with the search type of formulas or of values; the oracle reports
+    /// the cells it found in [`Observed::found`], one list for each search of the case.
+    Find {
+        sheet: String,
+        range: String,
+        search: String,
+        case_sensitive: bool,
+        whole_cell: bool,
+        values: bool,
+        #[serde(flatten)]
+        options: SearchOptions,
     },
     /// Empties numbers, dates, texts and formulas of the range and keeps its formats.
     Clear {
@@ -264,6 +279,29 @@ pub enum Op {
     },
 }
 
+/// How the oracle reads the text of a search.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SearchSyntax {
+    /// The text as it is.
+    #[default]
+    Text,
+    /// Wildcards, with `\` as the escape character.
+    Wildcards,
+    /// A regular expression.
+    Regex,
+}
+
+/// The options of a search of the oracle that are off unless a case sets them.
+#[derive(Debug, Clone, Copy, Default, Serialize)]
+pub struct SearchOptions {
+    pub syntax: SearchSyntax,
+    /// The cells are visited row by row.
+    pub by_row: bool,
+    /// The rows that a filter hides are searched too.
+    pub filtered: bool,
+}
+
 /// What the text import filter makes of a field that is quoted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -380,6 +418,10 @@ pub struct Observed {
     /// oracle looks at only in a case that sets one.
     #[serde(default)]
     pub backgrounds: Vec<BackgroundState>,
+    /// The cells that each [`Op::Find`] of the case found, as A1 addresses, in the order the
+    /// oracle gave them.
+    #[serde(default)]
+    pub found: Vec<Vec<String>>,
     /// What the second document of a case that added one holds, observed as the first one is:
     /// its `reads` are the ones the [`Op::AddDocument`] named.
     #[serde(default)]

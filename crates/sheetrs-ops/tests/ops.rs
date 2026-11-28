@@ -1,8 +1,8 @@
 //! The operations on a workbook built in memory.
 
 use sheetrs_core::{
-    Cell, CellPos, ErrorKind, Formula, FormulaRef, LineAttrs, LineVisibility, SharedMember, Size,
-    Value, ValueRef, Workbook,
+    Cell, CellPos, ErrorKind, Formula, FormulaRef, LineAttrs, LineVisibility, MAX_ROWS,
+    SharedMember, Size, Value, ValueRef, Workbook,
 };
 use sheetrs_ops::{Clipboard, Error, Operation, apply};
 
@@ -270,6 +270,23 @@ fn a_copy_repeats_over_a_range_larger_than_it_and_the_last_repeat_is_cut() -> Te
 }
 
 #[test]
+fn a_paste_repeats_up_to_the_rows_of_a_column() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(&mut workbook, &[(0, 0, Value::Number(7.0), None, false)])?;
+    let clipboard = Clipboard::new();
+    run(
+        &mut workbook,
+        &clipboard,
+        &[
+            copy(rect("S1", (0, 0), (0, 0))),
+            paste(rect("S1", (0, 1), (19_999, 1))),
+        ],
+    )?;
+    assert_eq!(held(&workbook, "S1", 19_999, 1).0, Value::Number(7.0));
+    Ok(())
+}
+
+#[test]
 fn a_cut_goes_in_the_first_place_of_a_larger_range_and_is_a_copy_in_the_others() -> TestResult {
     let mut workbook = Workbook::new();
     put(&mut workbook, &[(0, 0, Value::Number(7.0), None, false)])?;
@@ -328,7 +345,7 @@ fn a_paste_that_would_repeat_the_cells_too_many_times_is_refused_and_changes_not
         &clipboard,
         &[
             copy(rect("S1", (0, 0), (0, 0))),
-            paste(rect("S1", (0, 2), (20_000, 2))),
+            paste(rect("S1", (0, 2), (MAX_ROWS - 1, 3))),
         ],
     );
     assert!(matches!(result, Err(Error::UnsupportedPaste)));
@@ -580,9 +597,11 @@ fn searching_values_looks_at_what_each_replacement_leaves_in_the_readers() -> Te
                 matching: sheetrs_ops::Matching::Contains,
                 case_sensitive: false,
                 by_row: false,
+                syntax: sheetrs_ops::Syntax::Text,
+                look_in: sheetrs_ops::SearchIn::Values,
+                filtered_rows: false,
             },
             replacement: "zap".to_owned(),
-            mode: sheetrs_ops::SearchIn::Values,
         }],
     )?;
     // B1 reads A1, which no longer matches when the search gets to it, so it stays a formula;
@@ -998,6 +1017,9 @@ fn search(text: &str, by_row: bool) -> sheetrs_ops::Search {
         matching: sheetrs_ops::Matching::Whole,
         case_sensitive: true,
         by_row,
+        syntax: sheetrs_ops::Syntax::Text,
+        look_in: sheetrs_ops::SearchIn::Values,
+        filtered_rows: false,
     }
 }
 
@@ -1017,6 +1039,75 @@ fn positions(found: &[sheetrs_ops::CellsRef]) -> Vec<(u32, u32)> {
         .iter()
         .map(|cell| (cell.first.row, cell.first.col))
         .collect()
+}
+
+#[test]
+fn find_reads_patterns_and_skips_filtered_rows() -> TestResult {
+    use sheetrs_ops::Syntax::{Regex, Text, Wildcards};
+    let mut workbook = Workbook::new();
+    put(
+        &mut workbook,
+        &[
+            (0, 0, text("abc"), None, false),
+            (1, 0, text("a*c"), None, false),
+            (2, 0, text("Straße"), None, false),
+            (3, 0, text("aXc"), None, false),
+        ],
+    )?;
+    let found = |workbook: &Workbook, query: &str, syntax, filtered_rows| {
+        let query = sheetrs_ops::Search {
+            syntax,
+            filtered_rows,
+            case_sensitive: false,
+            matching: sheetrs_ops::Matching::Contains,
+            ..search(query, false)
+        };
+        sheetrs_ops::find(workbook, &[sheet_ref()], &query).map(|cells| positions(&cells))
+    };
+    assert_eq!(
+        found(&workbook, "a.c", Regex, false)?,
+        [(0, 0), (1, 0), (3, 0)]
+    );
+    assert_eq!(found(&workbook, "a\\*c", Wildcards, false)?, [(1, 0)]);
+    assert_eq!(
+        found(&workbook, "a?c", Wildcards, false)?,
+        [(0, 0), (1, 0), (3, 0)]
+    );
+    assert_eq!(found(&workbook, "SS", Text, false)?, [(2, 0)]);
+    assert_eq!(found(&workbook, "[", Regex, false)?, []);
+    let filtered = LineAttrs {
+        visibility: LineVisibility::Filtered,
+        ..LineAttrs::default()
+    };
+    workbook.replace_row_attrs(0, 1, 1, &filtered)?;
+    assert_eq!(found(&workbook, "a?c", Wildcards, false)?, [(0, 0), (3, 0)]);
+    assert_eq!(
+        found(&workbook, "a?c", Wildcards, true)?,
+        [(0, 0), (1, 0), (3, 0)]
+    );
+    Ok(())
+}
+
+#[test]
+fn replacing_regex_expands_match_groups_and_escapes() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(&mut workbook, &[(0, 0, text("abc"), None, false)])?;
+    let query = sheetrs_ops::Search {
+        syntax: sheetrs_ops::Syntax::Regex,
+        matching: sheetrs_ops::Matching::Contains,
+        ..search("(a)(b)", false)
+    };
+    replace(
+        &mut workbook,
+        &query,
+        "$2$1|&|$9|$10|\\t|\\&|\\\\&|\\n|$$",
+        sheetrs_ops::SearchIn::Values,
+    )?;
+    assert_eq!(
+        cell(&workbook, 0, 0).ok_or("gone")?.value,
+        text("ba|ab||a0|\t|&|&|\\n|$$c")
+    );
+    Ok(())
 }
 
 #[test]
@@ -1331,7 +1422,7 @@ fn selection_name_range_checked_first() -> TestResult {
 #[test]
 fn replacing_name_changes_range() -> TestResult {
     let mut workbook = named_book(&[("block", None, "S2!$A$1:$A$2")])?;
-    let changed = sheetrs_ops::find_replace(
+    let changed = replace_in(
         &mut workbook,
         &[name_ref("block", None)],
         &search("x", false),
@@ -1977,7 +2068,22 @@ fn replace(
     replacement: &str,
     mode: sheetrs_ops::SearchIn,
 ) -> Result<usize, Error> {
-    sheetrs_ops::find_replace(workbook, &[sheet_ref()], query, replacement, mode)
+    replace_in(workbook, &[sheet_ref()], query, replacement, mode)
+}
+
+/// [`sheetrs_ops::find_replace`] of `query` looking at `mode`.
+fn replace_in(
+    workbook: &mut Workbook,
+    within: &[sheetrs_ops::Reference],
+    query: &sheetrs_ops::Search,
+    replacement: &str,
+    mode: sheetrs_ops::SearchIn,
+) -> Result<usize, Error> {
+    let query = sheetrs_ops::Search {
+        look_in: mode,
+        ..query.clone()
+    };
+    sheetrs_ops::find_replace(workbook, within, &query, replacement)
 }
 
 #[test]
@@ -2026,7 +2132,7 @@ fn replacing_reads_result_typed() -> TestResult {
         let mut query = search(from, false);
         query.matching = sheetrs_ops::Matching::Contains;
         let scope = [cell_at("S1", row, 0)];
-        sheetrs_ops::find_replace(workbook, &scope, &query, to, sheetrs_ops::SearchIn::Values)
+        replace_in(workbook, &scope, &query, to, sheetrs_ops::SearchIn::Values)
     };
     at_row(&mut workbook, 0, "abc", "123")?;
     assert_eq!(
@@ -2059,7 +2165,7 @@ fn replacing_formulas_keeps_formulas() -> TestResult {
     )?;
     let mut query = search("foo", false);
     query.matching = sheetrs_ops::Matching::Contains;
-    sheetrs_ops::find_replace(
+    replace_in(
         &mut workbook,
         &[cell_at("S1", 1, 0)],
         &query,
@@ -2070,7 +2176,7 @@ fn replacing_formulas_keeps_formulas() -> TestResult {
     assert_eq!(second.formula, None);
     assert_eq!(second.value, text("zapbar"));
     let scope: Vec<sheetrs_ops::Reference> = vec![cell_at("S1", 0, 0), cell_at("S1", 0, 0)];
-    let count = sheetrs_ops::find_replace(
+    let count = replace_in(
         &mut workbook,
         &scope,
         &query,
@@ -2108,7 +2214,7 @@ fn replacing_skips_array_formula_cells() -> TestResult {
         sheet: None,
     }
     .into();
-    let result = sheetrs_ops::find_replace(
+    let result = replace_in(
         &mut workbook,
         &[name],
         &query,
@@ -2126,7 +2232,7 @@ fn replacing_shared_formula_splits_cells() -> TestResult {
     shared_sheet(&mut workbook)?;
     let mut query = search("A1", false);
     query.matching = sheetrs_ops::Matching::Contains;
-    let count = sheetrs_ops::find_replace(
+    let count = replace_in(
         &mut workbook,
         &[cell_at("S2", 0, 1)],
         &query,
@@ -2152,7 +2258,7 @@ fn replacing_values_unshares_formula() -> TestResult {
     shared_sheet(&mut workbook)?;
     let mut query = search("0", false);
     query.matching = sheetrs_ops::Matching::Whole;
-    let count = sheetrs_ops::find_replace(
+    let count = replace_in(
         &mut workbook,
         &[cell_at("S2", 0, 1)],
         &query,
@@ -2185,7 +2291,7 @@ fn failed_replacement_changes_nothing() -> TestResult {
         ],
     )?;
     let scope = [cell_at("S1", 0, 0), cell_at("Other", 0, 0)];
-    let result = sheetrs_ops::find_replace(
+    let result = replace_in(
         &mut workbook,
         &scope,
         &search("foo", false),
@@ -2197,7 +2303,7 @@ fn failed_replacement_changes_nothing() -> TestResult {
     // A formula that is not calculated has no result to look at.
     let mut query = search("0", false);
     query.matching = sheetrs_ops::Matching::Whole;
-    let result = sheetrs_ops::find_replace(
+    let result = replace_in(
         &mut workbook,
         &[sheet_ref()],
         &query,
@@ -2214,7 +2320,10 @@ fn replacing_ods_formula_keeps_prefix() -> TestResult {
     workbook.set_formula_grammar(sheetrs_core::FormulaGrammar::OpenFormula);
     put(
         &mut workbook,
-        &[(0, 0, Value::Number(2.0), Some("of:=1+1"), false)],
+        &[
+            (0, 0, Value::Number(2.0), Some("of:=1+1"), false),
+            (1, 0, Value::Number(2.0), Some("msoxl:=1+1"), false),
+        ],
     )?;
     let mut query = search("of", false);
     query.matching = sheetrs_ops::Matching::Contains;
@@ -2228,6 +2337,40 @@ fn replacing_ods_formula_keeps_prefix() -> TestResult {
         formula_text(&workbook, "S1", 0, 0).as_deref(),
         Some("of:=3+3")
     );
+    // A formula written with another prefix is searched and written as it is.
+    assert_eq!(
+        formula_text(&workbook, "S1", 1, 0).as_deref(),
+        Some("msoxl:=3+3")
+    );
+    Ok(())
+}
+
+#[test]
+fn letters_that_fold_to_several_are_replaced_once() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(
+        &mut workbook,
+        &[
+            (0, 0, text("Straße"), None, false),
+            (1, 0, text("a\nc"), None, false),
+        ],
+    )?;
+    let query = sheetrs_ops::Search {
+        case_sensitive: false,
+        matching: sheetrs_ops::Matching::Contains,
+        ..search("s", false)
+    };
+    let found = sheetrs_ops::find(&workbook, &[sheet_ref()], &query)?;
+    assert_eq!(positions(&found), [(0, 0)]);
+    replace(&mut workbook, &query, "x", sheetrs_ops::SearchIn::Values)?;
+    assert_eq!(cell(&workbook, 0, 0).ok_or("gone")?.value, text("xtraxe"));
+    // A wildcard `*` crosses a line break, as in the oracle.
+    let query = sheetrs_ops::Search {
+        syntax: sheetrs_ops::Syntax::Wildcards,
+        ..search("a*c", false)
+    };
+    replace(&mut workbook, &query, "Q", sheetrs_ops::SearchIn::Values)?;
+    assert_eq!(cell(&workbook, 1, 0).ok_or("gone")?.value, text("Q"));
     Ok(())
 }
 
@@ -4841,6 +4984,9 @@ fn plan_cut_follows_after_calculation_or_find() -> TestResult {
             matching: sheetrs_ops::Matching::Contains,
             case_sensitive: false,
             by_row: true,
+            syntax: sheetrs_ops::Syntax::Text,
+            look_in: sheetrs_ops::SearchIn::Values,
+            filtered_rows: false,
         },
     )]);
     for between in [Operation::Calculate { now }, find] {

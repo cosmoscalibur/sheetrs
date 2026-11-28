@@ -12,6 +12,7 @@ authors.workspace = true
 sheetrs-calc.workspace = true
 sheetrs-core.workspace = true
 sheetrs-formula.workspace = true
+regex.workspace = true
 
 [dev-dependencies]
 sheetrs-testkit.workspace = true
