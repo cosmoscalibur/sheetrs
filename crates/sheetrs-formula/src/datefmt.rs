@@ -61,7 +61,7 @@ pub(crate) fn is_date_format(section: &str) -> bool {
                 }
                 '0' if decimals => {}
                 '0' | '#' | '?' => return false,
-                'd' | 'D' | 'm' | 'M' | 'y' | 'Y' | 'h' | 'H' | 's' | 'S' => letters = true,
+                'd' | 'D' | 'm' | 'M' | 'y' | 'Y' | 'h' | 'H' | 's' | 'S' | 'N' => letters = true,
                 _ => {}
             }
             decimals = (decimals && c == '0') || (seconds && c == '.');
@@ -83,6 +83,77 @@ fn meridian(upper: &str, letter: char) -> (Piece, usize) {
     }
 }
 
+/// The locale that a language code of a format (`407`, the hexadecimal of `[$-407]`) names, among the
+/// locales that have a table.
+fn lcid_locale(code: &str) -> Option<Locale> {
+    let tag = match u32::from_str_radix(code, 16).ok()? {
+        0x409 => "en-US",
+        0x240A => "es-CO",
+        0x80A => "es-MX",
+        0xC0A => "es-ES",
+        0x407 => "de-DE",
+        0x40C => "fr-FR",
+        0x809 => "en-GB",
+        0x416 => "pt-BR",
+        0x411 => "ja-JP",
+        0xC09 => "en-AU",
+        0x1009 => "en-CA",
+        0x4009 => "en-IN",
+        0x2C0A => "es-AR",
+        0x340A => "es-CL",
+        0x280A => "es-PE",
+        0x200A => "es-VE",
+        0xC0C => "fr-CA",
+        0x80C => "fr-BE",
+        0x100C => "fr-CH",
+        0xC07 => "de-AT",
+        0x807 => "de-CH",
+        0x410 => "it-IT",
+        0x413 => "nl-NL",
+        0x816 => "pt-PT",
+        0x419 => "ru-RU",
+        0x415 => "pl-PL",
+        0x41F => "tr-TR",
+        0x804 => "zh-CN",
+        0x404 => "zh-TW",
+        0x412 => "ko-KR",
+        0x41D => "sv-SE",
+        0x406 => "da-DK",
+        0x40B => "fi-FI",
+        0x414 => "nb-NO",
+        0x405 => "cs-CZ",
+        0x408 => "el-GR",
+        0x40E => "hu-HU",
+        0x418 => "ro-RO",
+        0x422 => "uk-UA",
+        0x421 => "id-ID",
+        0x42A => "vi-VN",
+        0x41E => "th-TH",
+        _ => return None,
+    };
+    Locale::from_tag(tag).ok()
+}
+
+/// The pieces of a run of `N`: the day of the week short (`NN`), long (`NNN`) and long followed by a comma
+/// (`NNNN`).
+fn weekday_pieces(run: usize) -> Vec<Piece> {
+    match run {
+        2 => vec![Piece::Day(3)],
+        3 => vec![Piece::Day(4)],
+        4 => vec![Piece::Day(4), Piece::Literal(", ".to_owned())],
+        _ => vec![Piece::Literal("N".repeat(run))],
+    }
+}
+
+/// The unit (`h`, `m` or `s`) of the text of a bracket that is all of that letter, as `mm`.
+fn elapsed_unit(inside: &str) -> Option<char> {
+    let unit = inside
+        .chars()
+        .next()
+        .filter(|c| matches!(c, 'h' | 'm' | 's'))?;
+    inside.chars().all(|c| c == unit).then_some(unit)
+}
+
 /// The number of zeros after a point at `at`: the decimals of the seconds.
 fn decimals_at(characters: &[char], at: usize) -> usize {
     if characters.get(at) != Some(&'.') {
@@ -94,22 +165,22 @@ fn decimals_at(characters: &[char], at: usize) -> usize {
         .count()
 }
 
-fn pieces(section: &str) -> (Vec<Piece>, bool, bool) {
+fn pieces(section: &str) -> (Vec<Piece>, bool, Option<Locale>) {
     let characters: Vec<char> = section.chars().collect();
     let mut found = Vec::new();
-    let mut english = false;
+    let mut named: Option<Locale> = None;
     let mut at = 0;
     while at < characters.len() {
         let c = characters[at];
         at += 1;
         match c {
             '"' => {
-                let start = at;
-                while at < characters.len() && characters[at] != '"' {
-                    at += 1;
-                }
-                found.push(Piece::Literal(characters[start..at].iter().collect()));
-                at += 1;
+                let end = characters[at..]
+                    .iter()
+                    .position(|next| *next == '"')
+                    .map_or(characters.len(), |length| at + length);
+                found.push(Piece::Literal(characters[at..end].iter().collect()));
+                at = end + 1;
             }
             '\\' => {
                 if let Some(next) = characters.get(at) {
@@ -131,17 +202,12 @@ fn pieces(section: &str) -> (Vec<Piece>, bool, bool) {
                 at += 1;
                 let lowered = inside.to_lowercase();
                 if let Some(code) = lowered.strip_prefix("$-") {
-                    english = code == "409";
+                    named = lcid_locale(code);
                 } else if let Some(currency) = inside.strip_prefix('$') {
                     found.push(Piece::Literal(
                         currency.split('-').next().unwrap_or_default().to_owned(),
                     ));
-                } else if matches!(lowered.chars().next(), Some('h' | 'm' | 's'))
-                    && lowered
-                        .chars()
-                        .all(|l| l == lowered.chars().next().unwrap_or(' '))
-                {
-                    let unit = lowered.chars().next().unwrap_or('h');
+                } else if let Some(unit) = elapsed_unit(&lowered) {
                     found.push(Piece::Elapsed(unit, lowered.len()));
                     let decimals = if unit == 's' {
                         decimals_at(&characters, at)
@@ -176,6 +242,15 @@ fn pieces(section: &str) -> (Vec<Piece>, bool, bool) {
                     }
                 });
             }
+            // `NN`, `NNN` and `NNNN` write the day of the week, short, long and long with a comma.
+            'N' => {
+                let run = 1 + characters[at..]
+                    .iter()
+                    .take_while(|next| **next == 'N')
+                    .count();
+                at += run - 1;
+                found.extend(weekday_pieces(run));
+            }
             'a' | 'A' => {
                 let rest: String = characters[at - 1..].iter().take(5).collect();
                 let (piece, length) = meridian(&rest.to_uppercase(), c);
@@ -188,7 +263,7 @@ fn pieces(section: &str) -> (Vec<Piece>, bool, bool) {
     let twelve = found
         .iter()
         .any(|piece| matches!(piece, Piece::Meridian(_)));
-    (found, twelve, english)
+    (found, twelve, named)
 }
 
 /// An `m` that follows an hour or comes before a second is a minute.
@@ -305,9 +380,8 @@ fn time_stamp(found: &[Piece], serial: f64) -> (usize, usize, f64, f64) {
 
 /// The serial number written with the section of a format of dates and times.
 pub(crate) fn write(section: &str, serial: f64, locale: &Locale) -> String {
-    let (mut found, twelve, english) = pieces(section);
-    let english_locale = Locale::en_us();
-    let names: &Locale = if english { &english_locale } else { locale };
+    let (mut found, twelve, chosen) = pieces(section);
+    let names: &Locale = chosen.as_ref().unwrap_or(locale);
     mark_minutes(&mut found);
     let (decimals, kept, scale, stamp) = time_stamp(&found, serial);
     let day_units = 86_400.0 * scale;
@@ -392,7 +466,7 @@ pub(crate) fn write(section: &str, serial: f64, locale: &Locale) -> String {
                 let _ = write!(out, ".{digits:0>kept$}{}", "0".repeat(*places - kept));
             }
             Piece::Meridian(short) => {
-                let text = if hour < 12 { locale.am() } else { locale.pm() };
+                let text = if hour < 12 { names.am() } else { names.pm() };
                 if *short {
                     out.extend(text.chars().take(1).flat_map(char::to_lowercase));
                 } else {
