@@ -31,23 +31,23 @@ risk, weakness or observation, and for several the severity depends on the case.
 | Many Nested Functions | A chain of 5 nested calls or more; weakness at 5–6, risk from 7. | `perfectxl/many-nested-functions` | Follows the source. |
 | Multiple Sheet Reference | A reference that spans several sheets; risk. | `perfectxl/multiple-sheet-reference` | Follows the source. `sheetrs/many-sheets-read`, which counts the distinct sheets a formula reads, has no source. |
 | Many References | 10 references or more; weakness at 10–19, risk from 20. | `perfectxl/many-references` | Follows the source ; a range counts as one reference, which the source does not state. |
-| Many Conditional Format Rules | More than 25 rules on a sheet; weakness. | none | Not written; the model gives `SheetView::conditional_formats`. |
+| Many Conditional Format Rules | More than 25 rules on a sheet; weakness. | `perfectxl/many-conditional-format-rules` | Follows the source. |
 | Error Prone Function | `CELL`, `INFO`, `OFFSET`, `LOOKUP`, `VLOOKUP`, `HLOOKUP`, `TEXT`, `INDIRECT`; weakness. | `perfectxl/error-prone-function` | Follows the source. |
 | Volatile Function | `NOW`, `RAND`, `RANDARRAY`, `RANDBETWEEN`, `TODAY`; weakness for `NOW`/`TODAY` with manual calculation, observation otherwise. | `perfectxl/volatile-function` | Follows the source except the weakness under manual calculation, which is not written (the model gives `Settings::calculation`). |
 | Legacy Array Formula | A CSE array formula; weakness. | `perfectxl/legacy-array-formula` | To be compared. |
 | Deprecated Function | A function that Microsoft marks as deprecated; observation, once per function. | `perfectxl/deprecated-function` | Follows the source ; the list on the page has 52 names, not 53. |
-| Unprotected Formula | A formula in a cell that is not locked; risk on a protected sheet, weakness otherwise. | none | Not written; the model gives `Workbook::protection_of` and `SheetView::is_protected`. |
+| Unprotected Formula | A formula in a cell that is not locked; risk on a protected sheet, weakness otherwise. | `perfectxl/unprotected-formula` | Follows the source. |
 | Data Validation Rule Not Followed | A value that breaks the validation of its cell; risk. | none | Not written; the model gives `SheetView::validations` and `Validation::covers`. |
 | Numeric Text Calculation | Arithmetic on text that looks like a number, date or time; weakness, risk for listed functions. | `sheetrs/number-stored-as-text` | Differs: the rule here reports stored text that is a number, not the arithmetic on it. |
 | Unnecessary Space | Leading, trailing or doubled inner spaces in values, also results; observation, risk when a formula refers to the cell; cells of spaces only are not reported. | `perfectxl/unnecessary-space` | Follows the source except the risk when a formula reads the cell. |
 | Sensitive Data | Possible personal data; observation; patterns not documented. | `sheetrs/personal-data` | Rule of the project with patterns chosen here: confirmed by a check digit or a header, never by resemblance. |
 | Defined Name / Pivot Table / Formula / Chart with External Reference | Links to another workbook; observation, weakness for two or more in a formula, for a pivot table or a chart. | none | Not written; the model gives `Workbook::external_links`, and the use is in the text of formulas and names. |
-| Hidden Formula, Invisible Cell Value | Formula flagged hidden; text that cannot be seen. | none | Not written; the model gives `CellProtection::formula_hidden`; the colors that make a value invisible are not in the model. |
+| Hidden Formula, Invisible Cell Value | Formula flagged hidden; text that cannot be seen. | `perfectxl/hidden-formula` | Hidden formula follows the source; Invisible Cell Value is not written (the colors that make a value invisible are not in the model). |
 | Very Hidden Worksheet, Hidden Worksheet | Very hidden is a risk, hidden an observation. | `perfectxl/hidden-worksheet` | Follows the source. |
 | Hidden Rows, Hidden Columns | Weakness. | `perfectxl/hidden-rows` | Follows the source. |
 | Hidden Defined Names | Observation. | none | Not written. |
-| Old Spreadsheet, Old File Type, Large File Size | 5 years or more; `.xls`/`.xlt`; 10–25 MB weakness, over 25 MB risk. | none | Not written; the model gives `Workbook::file_properties`. |
-| Iterative Calculation, Manual Calculation, External Links Update | Workbook settings; risk. | none | Not written; the model gives `Settings::calculation`, `Settings::iteration` and `Settings::link_update`. |
+| Old Spreadsheet, Old File Type, Large File Size | 5 years or more; `.xls`/`.xlt`; 10–25 MB weakness, over 25 MB risk. | `perfectxl/old-spreadsheet`, `perfectxl/old-file-type`, `perfectxl/large-file-size` | Follows the source; the size limits are in MiB, and the age is evaluated only with `Config::today`. |
+| Iterative Calculation, Manual Calculation, External Links Update | Workbook settings; risk. | `perfectxl/iterative-calculation-enabled`, `perfectxl/calculation-set-to-manual`, `perfectxl/external-references-updated-without-warning`, `perfectxl/external-references-never-updated-automatically` | Follows the source. |
 | Date 1904 System Enabled | Weakness; risk when the workbook has dates. | `perfectxl/date-1904-system-enabled` | Differs in the severity by case. |
 | VBA: Recorded Macro, Auto-Run Macro, Long Sub, Non Modular Code, Missing Error Handling | Checks over the VBA code. | `sheetrs/macros-present` | Differs: the rule here reports that macros exist. |
 

@@ -1,0 +1,362 @@
+//! The rules about how the workbook is set up to calculate, what the file says of itself, how many conditional formats
+//! a sheet has and how its formulas are protected.
+
+use sheetrs_core::{CalculationMode, CellPos, LinkUpdate, Workbook};
+
+use crate::groups::report;
+use crate::{Config, Rule, RuleId, Scope, Severity, Violation};
+
+fn book(found: &mut Vec<Violation>, rule: RuleId, severity: Severity, message: &str) {
+    found.push(Violation {
+        rule,
+        scope: Scope::Book,
+        severity,
+        message: message.to_owned(),
+    });
+}
+
+/// The checks of `PerfectXL` about the calculation of the workbook, each a rule of its own: `perfectxl/iterative-calculation-enabled`
+/// (a risk, because iteration hides circular references), `perfectxl/calculation-set-to-manual` (a risk for manual
+/// calculation and a weakness for automatic except data tables), `perfectxl/external-references-updated-without-warning`
+/// and `perfectxl/external-references-never-updated-automatically` (a risk each, by the setting of the links).
+pub struct CalculationSettings;
+
+impl Rule for CalculationSettings {
+    fn id(&self) -> RuleId {
+        "perfectxl/iterative-calculation-enabled"
+    }
+
+    fn check(&mut self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
+        let settings = workbook.settings();
+        if settings.iteration.enabled {
+            book(
+                found,
+                "perfectxl/iterative-calculation-enabled",
+                Severity::Risk,
+                "Iterative calculation is enabled: circular references are calculated instead of reported.",
+            );
+        }
+        match settings.calculation {
+            CalculationMode::Automatic => {}
+            CalculationMode::Manual => book(
+                found,
+                "perfectxl/calculation-set-to-manual",
+                Severity::Risk,
+                "Calculation is set to manual: formulas may show values that are not up to date.",
+            ),
+            CalculationMode::AutomaticExceptTables => book(
+                found,
+                "perfectxl/calculation-set-to-manual",
+                Severity::Weakness,
+                "Calculation is set to automatic except for data tables.",
+            ),
+        }
+        match settings.link_update {
+            LinkUpdate::Always => book(
+                found,
+                "perfectxl/external-references-updated-without-warning",
+                Severity::Risk,
+                "Links to other workbooks are updated on load without asking.",
+            ),
+            LinkUpdate::Never => book(
+                found,
+                "perfectxl/external-references-never-updated-automatically",
+                Severity::Risk,
+                "Links to other workbooks are never updated automatically.",
+            ),
+            LinkUpdate::OnRequest | LinkUpdate::Global => {}
+        }
+    }
+}
+
+/// The checks of `PerfectXL` about the file: `perfectxl/old-file-type` (`.xls` and `.xlt`, a weakness),
+/// `perfectxl/large-file-size` (a weakness from 10 MiB and a risk over 25 MiB) and `perfectxl/old-spreadsheet` (a weakness
+/// when it was created five years or more before `Config::today`, which is evaluated only when `today` is set).
+/// What the file properties do not say is not reported.
+pub struct FileProperties;
+
+const MEBIBYTE: u64 = 1024 * 1024;
+const FIVE_YEARS_IN_DAYS: f64 = 5.0 * 365.25;
+
+impl Rule for FileProperties {
+    fn id(&self) -> RuleId {
+        "perfectxl/old-file-type"
+    }
+
+    fn check(&mut self, workbook: &Workbook, config: &Config, found: &mut Vec<Violation>) {
+        let file = workbook.file_properties();
+        if file.extension.as_deref().is_some_and(|extension| {
+            ["xls", "xlt"]
+                .iter()
+                .any(|old| extension.eq_ignore_ascii_case(old))
+        }) {
+            book(
+                found,
+                "perfectxl/old-file-type",
+                Severity::Weakness,
+                "The file has an outdated format (.xls or .xlt).",
+            );
+        }
+        match file.size {
+            Some(size) if size > 25 * MEBIBYTE => book(
+                found,
+                "perfectxl/large-file-size",
+                Severity::Risk,
+                "The file is larger than 25 MiB.",
+            ),
+            Some(size) if size >= 10 * MEBIBYTE => book(
+                found,
+                "perfectxl/large-file-size",
+                Severity::Weakness,
+                "The file is between 10 and 25 MiB.",
+            ),
+            _ => {}
+        }
+        if let (Some(created), Some(today)) = (file.created, config.today)
+            && today - created >= FIVE_YEARS_IN_DAYS
+        {
+            book(
+                found,
+                "perfectxl/old-spreadsheet",
+                Severity::Weakness,
+                "The workbook was created five years ago or more.",
+            );
+        }
+    }
+}
+
+/// `perfectxl/many-conditional-format-rules`: a sheet with more than 25 conditional format rules, a weakness. Each entry
+/// of a conditional format is a rule.
+pub struct ConditionalFormatRules;
+
+const MOST_CONDITIONAL_RULES: usize = 25;
+
+impl Rule for ConditionalFormatRules {
+    fn id(&self) -> RuleId {
+        "perfectxl/many-conditional-format-rules"
+    }
+
+    fn check(&mut self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
+        for (sheet, view) in workbook.sheets().enumerate() {
+            let rules: usize = view
+                .conditional_formats()
+                .iter()
+                .map(|format| format.entries.len())
+                .sum();
+            if rules > MOST_CONDITIONAL_RULES {
+                found.push(Violation {
+                    rule: self.id(),
+                    scope: Scope::Sheet(sheet),
+                    severity: Severity::Weakness,
+                    message: format!("The sheet has {rules} conditional format rules."),
+                });
+            }
+        }
+    }
+}
+
+/// The checks of `PerfectXL` about the protection of formulas: `perfectxl/unprotected-formula` (a formula in a cell that
+/// is not locked: a risk on a protected sheet and a weakness on one that is not) and `perfectxl/hidden-formula` (a
+/// formula marked as hidden: a weakness on a protected sheet, where it is hidden for real, and an observation on one
+/// that is not). The cells that touch are one violation of the sheet, with their box.
+pub struct FormulaProtection;
+
+impl Rule for FormulaProtection {
+    fn id(&self) -> RuleId {
+        "perfectxl/unprotected-formula"
+    }
+
+    fn check(&mut self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
+        for (sheet, view) in workbook.sheets().enumerate() {
+            let protected = view.is_protected();
+            let mut unlocked: Vec<(usize, CellPos)> = Vec::new();
+            let mut hidden: Vec<(usize, CellPos)> = Vec::new();
+            for (pos, cell) in view.cells() {
+                if cell.formula.is_none() {
+                    continue;
+                }
+                let protection = workbook.protection_of(sheet, pos);
+                if !protection.locked {
+                    unlocked.push((sheet, pos));
+                }
+                if protection.formula_hidden {
+                    hidden.push((sheet, pos));
+                }
+            }
+            let (unlocked_severity, hidden_severity) = if protected {
+                (Severity::Risk, Severity::Weakness)
+            } else {
+                (Severity::Weakness, Severity::Observation)
+            };
+            report(
+                found,
+                "perfectxl/unprotected-formula",
+                unlocked_severity,
+                &unlocked,
+                |place| format!("Unlocked formula cells in range: {place}"),
+            );
+            report(
+                found,
+                "perfectxl/hidden-formula",
+                hidden_severity,
+                &hidden,
+                |place| format!("Formula cells marked as hidden in range: {place}"),
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sheetrs_core::{
+        Cell, CellProtection, CellStyle, ConditionOperator, ConditionalEntry, ConditionalFormat,
+        Formula, Settings, Value,
+    };
+
+    use super::*;
+    use crate::Linter;
+
+    fn found(workbook: &Workbook, config: Config) -> Vec<(RuleId, Severity)> {
+        Linter::new(config)
+            .lint(workbook)
+            .violations()
+            .iter()
+            .filter(|violation| violation.rule.starts_with("perfectxl/"))
+            .map(|violation| (violation.rule, violation.severity))
+            .collect()
+    }
+
+    fn empty() -> Workbook {
+        let mut workbook = Workbook::new();
+        workbook.sheet_builder("Data").finish();
+        workbook
+    }
+
+    #[test]
+    fn the_settings_of_calculation_and_links_are_graded() {
+        let mut workbook = empty();
+        let mut settings = Settings::default();
+        settings.iteration.enabled = true;
+        settings.calculation = CalculationMode::Manual;
+        settings.link_update = LinkUpdate::Always;
+        workbook.set_settings(settings.clone());
+        let all = found(&workbook, Config::default());
+        for expected in [
+            ("perfectxl/iterative-calculation-enabled", Severity::Risk),
+            ("perfectxl/calculation-set-to-manual", Severity::Risk),
+            (
+                "perfectxl/external-references-updated-without-warning",
+                Severity::Risk,
+            ),
+        ] {
+            assert!(all.contains(&expected), "{expected:?}");
+        }
+        settings.iteration.enabled = false;
+        settings.calculation = CalculationMode::AutomaticExceptTables;
+        settings.link_update = LinkUpdate::Never;
+        workbook.set_settings(settings);
+        let all = found(&workbook, Config::default());
+        assert!(all.contains(&("perfectxl/calculation-set-to-manual", Severity::Weakness)));
+        assert!(all.contains(&(
+            "perfectxl/external-references-never-updated-automatically",
+            Severity::Risk
+        )));
+        assert!(!all.iter().any(|(id, _)| id.contains("iterative")));
+    }
+
+    #[test]
+    fn the_file_is_graded_by_its_type_size_and_age() {
+        let mut workbook = empty();
+        workbook.set_file_properties(sheetrs_core::FileProperties {
+            created: Some(40_000.0),
+            size: Some(30 * MEBIBYTE),
+            extension: Some("XLS".to_owned()),
+        });
+        let all = found(&workbook, Config::default());
+        assert!(all.contains(&("perfectxl/old-file-type", Severity::Weakness)));
+        assert!(all.contains(&("perfectxl/large-file-size", Severity::Risk)));
+        assert!(!all.iter().any(|(id, _)| *id == "perfectxl/old-spreadsheet"));
+        let today = Config {
+            today: Some(40_000.0 + 6.0 * 365.25),
+            ..Config::default()
+        };
+        assert!(
+            found(&workbook, today).contains(&("perfectxl/old-spreadsheet", Severity::Weakness))
+        );
+        workbook.set_file_properties(sheetrs_core::FileProperties {
+            created: None,
+            size: Some(12 * MEBIBYTE),
+            extension: Some("xlsx".to_owned()),
+        });
+        let all = found(&workbook, Config::default());
+        assert_eq!(all, [("perfectxl/large-file-size", Severity::Weakness)]);
+    }
+
+    #[test]
+    fn a_sheet_with_more_than_the_most_conditional_rules_is_a_weakness() {
+        let mut workbook = Workbook::new();
+        let mut sheet = workbook.sheet_builder("Data");
+        let entry = ConditionalEntry::Condition {
+            operator: ConditionOperator::Greater,
+            first: "1".to_owned(),
+            second: String::new(),
+        };
+        for _ in 0..3 {
+            sheet.add_conditional_format(ConditionalFormat {
+                areas: Vec::new(),
+                entries: vec![entry.clone(); 9],
+            });
+        }
+        sheet.finish();
+        assert_eq!(
+            found(&workbook, Config::default()),
+            [(
+                "perfectxl/many-conditional-format-rules",
+                Severity::Weakness
+            )]
+        );
+    }
+
+    #[test]
+    fn unlocked_and_hidden_formulas_are_graded_by_the_protection_of_the_sheet() {
+        for protected in [false, true] {
+            let mut workbook = Workbook::new();
+            let style = workbook.style_for(CellStyle {
+                protection: CellProtection {
+                    locked: false,
+                    formula_hidden: true,
+                },
+                ..CellStyle::default()
+            });
+            let mut sheet = workbook.sheet_builder("Data");
+            sheet.set_protected(protected);
+            let pos = CellPos { row: 0, col: 0 };
+            sheet
+                .set(
+                    pos,
+                    &Cell {
+                        value: Value::Number(0.0),
+                        formula: Some(Formula::Text("1+1".to_owned())),
+                        stale: false,
+                    },
+                )
+                .expect("cell");
+            sheet.set_cell_style(pos, style);
+            sheet.finish();
+            let (unlocked, hidden) = if protected {
+                (Severity::Risk, Severity::Weakness)
+            } else {
+                (Severity::Weakness, Severity::Observation)
+            };
+            let all = found(&workbook, Config::default());
+            assert!(
+                all.contains(&("perfectxl/unprotected-formula", unlocked)),
+                "{protected}"
+            );
+            assert!(
+                all.contains(&("perfectxl/hidden-formula", hidden)),
+                "{protected}"
+            );
+        }
+    }
+}

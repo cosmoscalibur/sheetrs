@@ -10,6 +10,7 @@ mod pii;
 mod references;
 mod settings;
 mod sheets;
+mod state;
 mod vulnerable;
 
 use crate::Rule;
@@ -47,6 +48,10 @@ pub fn all() -> Vec<Box<dyn Rule>> {
         Box::new(sheets::HiddenSheet),
         Box::new(lines::HiddenLines),
         Box::new(settings::DateSystem1904),
+        Box::new(state::CalculationSettings),
+        Box::new(state::FileProperties),
+        Box::new(state::ConditionalFormatRules),
+        Box::new(state::FormulaProtection),
         Box::new(settings::Macros),
     ]
 }

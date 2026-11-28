@@ -32,6 +32,9 @@ pub struct Config {
     pub pii_identity_headers: Vec<String>,
     /// The words (in lower case, without accents) that make a header name a column of personal data for `sheetrs/personal-data`.
     pub pii_personal_headers: Vec<String>,
+    /// The day of the check, as a serial number of the 1900 date system, for the checks that compare with it; without
+    /// it `perfectxl/old-spreadsheet` is not evaluated, because the date of a run is not part of a workbook.
+    pub today: Option<f64>,
     /// The share of the cells of a block of a sheet that `excelint/inconsistent-formula` may point at, from 0 to 1.
     pub excelint_share: f64,
     /// The number of distinct sheets from which `sheetrs/many-sheets-read` reports a formula.
@@ -84,6 +87,7 @@ impl Default for Config {
             ]
             .map(str::to_owned)
             .to_vec(),
+            today: None,
             excelint_share: 0.05,
             max_sheet_refs: 3,
         }
