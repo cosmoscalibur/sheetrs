@@ -158,6 +158,6 @@ fn loops_found_with_iteration_on() -> TestResult {
         vec![vec![(0, at(0, 0)), (0, at(0, 1))]]
     );
     let report = recalculate(&mut workbook, ALL)?;
-    assert!(report.circular_at.is_empty());
+    assert_eq!(report.circular_at, []);
     Ok(())
 }

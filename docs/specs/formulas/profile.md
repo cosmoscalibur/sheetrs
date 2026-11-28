@@ -78,8 +78,8 @@ the graph, which that flow builds twice and which the table above times once.
 ## Circular references
 
 `find_circular_references` builds the graph of the calculation and walks it once, as the calculation does to find
-the formulas that are due, and keeps only the groups it finds. Two runs of `formula_phases` on each book, least time
-and greatest peak; the peaks hold the workbook read:
+the formulas that are due, and keeps only the groups it finds. Two runs of `formula_phases` on each book (a round of
+its own, without `calculate_uno.py`), least time and greatest peak; the peaks hold the workbook read:
 
 | Book | Graph | Circular references | Peak of the graph | Peak of the circular references | Peak of the calculation |
 | --- | --- | --- | --- | --- | --- |
@@ -88,7 +88,7 @@ and greatest peak; the peaks hold the workbook read:
 | `usuario 4` | 0.37 s | 0.41 s | 123 MiB | 132 MiB | 157 MiB |
 | `usuario 5` | 0.71 s | 0.78 s | 174 MiB | 209 MiB | 223 MiB |
 
-The walk adds 0.05 s to 0.25 s to the graph, and the peak stays at or under the one of the calculation, which holds
+The walk adds 0.04 s to 0.25 s to the graph, and the peak stays at or under the one of the calculation, which holds
 the same graph and walk. The groups found are in [recalculation](recalculation.md).
 
 ## Contrast with LibreOffice

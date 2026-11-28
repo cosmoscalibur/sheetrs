@@ -369,11 +369,11 @@ pub fn formulas_that_read(
 pub fn find_circular_references(workbook: &Workbook) -> Vec<Vec<(usize, CellPos)>> {
     let graph = graph::Graph::of(workbook);
     let mut groups: Vec<Vec<(usize, CellPos)>> = graph
-        .circular_groups()
+        .find_circular_groups()
         .into_iter()
         .map(|group| {
             let mut places: Vec<(usize, CellPos)> =
-                group.into_iter().map(|id| graph.place_of(id)).collect();
+                group.into_iter().map(|id| graph.find_place(id)).collect();
             places.sort_unstable();
             places
         })

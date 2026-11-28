@@ -2,8 +2,9 @@
 //!
 //! It prints one tab separated line, `phase<TAB>milliseconds<TAB>peak_kib<TAB>rss_kib`, for `read`,
 //! `graph` (the formulas read and their dependencies found, as the calculation does first, then dropped),
-//! `loops` (the circular references, `find_circular_references`), `calculate` (every formula of the workbook calculated, `Options::all`), `parse` (the text of every
-//! formula, a cell of a shared group shifted from its parsed anchor, all kept until the end) and `print`
+//! `loops` (the circular references, `find_circular_references`), `calculate` (every formula of the
+//! workbook calculated, `Options::all`), `parse` (the text of every formula, a cell of a shared group
+//! shifted from its parsed anchor, all kept until the end) and `print`
 //! (every parsed formula written again in the grammar of XLSX), then a `stats` line with counts only.
 //! The peak of a phase is the high-water mark of the resident set, reset before the phase through
 //! `/proc/self/clear_refs`, so it includes what earlier phases left in memory; the calculation goes

@@ -632,7 +632,7 @@ impl Graph {
     }
 
     /// The sheet and the cell of formula `id`.
-    pub(crate) fn place_of(&self, id: usize) -> (usize, CellPos) {
+    pub(crate) fn find_place(&self, id: usize) -> (usize, CellPos) {
         (self.entries[id].sheet(), self.entries[id].pos)
     }
 
@@ -1218,7 +1218,7 @@ impl Graph {
     /// The groups of formulas that read each other, directly or through others; a formula that
     /// reads only itself is a group of its own. Such a formula reads its cell through a
     /// rectangle, and the walk puts the two in one group of two nodes.
-    pub(crate) fn circular_groups(&self) -> Vec<Vec<usize>> {
+    pub(crate) fn find_circular_groups(&self) -> Vec<Vec<usize>> {
         let count = self.entries.len();
         let mut groups = Vec::new();
         self.walk_groups(|group, _| {
