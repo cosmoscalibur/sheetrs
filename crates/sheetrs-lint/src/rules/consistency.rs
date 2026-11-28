@@ -1,4 +1,4 @@
-//! `EXL-FRM601`: the analysis of `ExceLint` over each block of a sheet.
+//! `excelint/inconsistent-formula`: the analysis of `ExceLint` over each block of a sheet.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -27,7 +27,7 @@ const AGGREGATES: &[&str] = &[
     "SUM", "AVERAGE", "COUNT", "COUNTA", "MAX", "MIN", "PRODUCT", "SUBTOTAL", "MEDIAN",
 ];
 
-/// `EXL-FRM601`: a block of formulas that differs from the cells next to it in the way they read the sheet, so that
+/// `excelint/inconsistent-formula`: a block of formulas that differs from the cells next to it in the way they read the sheet, so that
 /// making it read as its neighbours do would make the block more regular. One violation for each proposed fix, in
 /// the order of the analysis, until the cells pointed at are the `excelint_share` of the block; a weakness. A
 /// formula that the model cannot read counts as a blank, and the aggregates (`SUM`, `AVERAGE`...) are not proposed.
@@ -37,7 +37,7 @@ pub struct InconsistentFormula;
 
 impl Rule for InconsistentFormula {
     fn id(&self) -> RuleId {
-        "EXL-FRM601"
+        "excelint/inconsistent-formula"
     }
 
     fn check(&self, workbook: &Workbook, config: &Config, found: &mut Vec<Violation>) {
@@ -131,7 +131,7 @@ fn block(
     };
     if rows.saturating_mul(cols) > MOST_CELLS {
         found.push(Violation {
-            rule: "EXL-FRM601",
+            rule: "excelint/inconsistent-formula",
             scope: Scope::Sheet(sheet),
             severity: Severity::Observation,
             message: format!(
@@ -230,7 +230,7 @@ fn report_fixes(
                 .unwrap_or(u32::MAX),
         );
         found.push(Violation {
-            rule: "EXL-FRM601",
+            rule: "excelint/inconsistent-formula",
             scope: Scope::Sheet(sheet),
             severity: Severity::Weakness,
             message: format!(
@@ -379,7 +379,7 @@ mod tests {
             .lint(&workbook)
             .violations()
             .iter()
-            .filter(|violation| violation.rule == "EXL-FRM601")
+            .filter(|violation| violation.rule == "excelint/inconsistent-formula")
             .map(|violation| violation.message.clone())
             .collect()
     }

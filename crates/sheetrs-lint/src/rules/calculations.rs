@@ -4,7 +4,7 @@ use sheetrs_core::Workbook;
 
 use crate::{Config, Rule, RuleId, Scope, Severity, Violation, formulas};
 
-/// `PXL-CALC203`: two arithmetic operators in a row (`A1++B1`, `A1+-B1`, `A1**B1`), a typo or what an edit left.
+/// `perfectxl/double-operator`: two arithmetic operators in a row (`A1++B1`, `A1+-B1`, `A1**B1`), a typo or what an edit left.
 /// A pair is `+` or `-` followed by `+ - * / ^`, or `*`, `/` or `^` followed by `* / ^`, with spaces allowed
 /// between them; a sign after `*`, `/` or `^`, a leading sign, and what is inside a string are not pairs, and
 /// `--` is let pass when the parameter says so. Only the first pair of a cell is reported.
@@ -12,7 +12,7 @@ pub struct DoubleOperator;
 
 impl Rule for DoubleOperator {
     fn id(&self) -> RuleId {
-        "PXL-CALC203"
+        "perfectxl/double-operator"
     }
 
     fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
@@ -96,7 +96,7 @@ mod tests {
             .lint(&workbook)
             .violations()
             .iter()
-            .filter(|violation| violation.rule == "PXL-CALC203")
+            .filter(|violation| violation.rule == "perfectxl/double-operator")
             .map(|violation| violation.message.clone())
             .collect()
     }
@@ -143,7 +143,7 @@ mod tests {
                 .lint(&workbook)
                 .violations()
                 .iter()
-                .filter(|violation| violation.rule == "PXL-CALC203")
+                .filter(|violation| violation.rule == "perfectxl/double-operator")
                 .map(|violation| violation.severity)
                 .collect::<Vec<_>>()
         };

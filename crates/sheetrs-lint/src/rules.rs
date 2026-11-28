@@ -60,7 +60,7 @@ mod tests {
         for rule in all() {
             let id = rule.id();
             assert!(
-                ["PXL-", "EXL-", "SRS-"]
+                ["perfectxl/", "excelint/", "sheetrs/"]
                     .iter()
                     .any(|namespace| id.starts_with(namespace)),
                 "{id}"

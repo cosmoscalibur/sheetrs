@@ -1,4 +1,5 @@
-//! Measures the linter on a workbook, rule by rule: `bench_lint <input.xlsx>`.
+//! Measures the linter on a workbook, rule by rule: `bench_lint <input.xlsx> [rule]`. With a rule, only that rule runs
+//! (a second argument that is a path to a `.xlsx` file is ignored, for `scripts/profile.sh`).
 //!
 //! It prints one tab separated line, `phase<TAB>milliseconds<TAB>peak_kib<TAB>rss_kib`, for `read`, for each rule
 //! (the identifier of the rule as the phase) and for `total`, and a `stats` line with counts only. The peak of a
@@ -47,7 +48,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let workbook = workbook.ok_or("the book cannot be read")?;
     let config = Config::default();
     let mut violations = 0;
+    let only = std::env::args().nth(2).filter(|argument| {
+        !std::path::Path::new(argument)
+            .extension()
+            .is_some_and(|e| e == "xlsx")
+    });
     for rule in rules::all() {
+        if only.as_deref().is_some_and(|only| only != rule.id()) {
+            continue;
+        }
         let mut found = Vec::new();
         total += phase(rule.id(), &mut || {
             rule.check(&workbook, &config, &mut found)

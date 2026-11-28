@@ -13,43 +13,43 @@ risk, weakness or observation, and for several the severity depends on the case.
 
 | Check | Condition and severity documented | Rule | State |
 |---|---|---|---|
-| Excel Error | Any error value; risk, weakness when the error is a literal or is inside a conditional format rule. | `PXL-ERR102` | Follows the source for results and literals; the error inside a conditional format rule needs conditional formats. |
+| Excel Error | Any error value; risk, weakness when the error is a literal or is inside a conditional format rule. | `perfectxl/excel-error` | Follows the source for results and literals; the error inside a conditional format rule needs conditional formats. |
 | Reference to Excel Error | A formula that refers to a cell showing an error; risk. | `ERR103` | Not written. |
-| Hardcoded Number in Formula | Excluded: 0, 1, 10 %, 25 %, 50 %, 75 %, 100 %; excluded in a product or quotient: 0.5, 2, 10, 100, 1000, 4, 7, 12, 24, 30, 31, 52, 53, 60, 365, 366, 365.25, 3600; excluded as an argument of listed functions; the common numbers (0.25, 0.5, 0.75, 2, 3, 4, 5, 7, 12, powers of ten from 10^-6 to 10^6) are observations, any other is a risk. | `PXL-CALC201` | Follows the source. Which arguments of the listed functions are excluded is not stated; every numeric argument is. |
-| Double Operator | Adjacent operators; weakness for `++ +- -+ %%`, risk for `--`; sequences that look deliberate are not reported. | `PXL-CALC203` | Follows the source. |
-| Approximate Lookup | `VLOOKUP`/`HLOOKUP` without `FALSE` last, `MATCH` without 0; weakness. | `PXL-CALC204` | Follows the source. |
+| Hardcoded Number in Formula | Excluded: 0, 1, 10 %, 25 %, 50 %, 75 %, 100 %; excluded in a product or quotient: 0.5, 2, 10, 100, 1000, 4, 7, 12, 24, 30, 31, 52, 53, 60, 365, 366, 365.25, 3600; excluded as an argument of listed functions; the common numbers (0.25, 0.5, 0.75, 2, 3, 4, 5, 7, 12, powers of ten from 10^-6 to 10^6) are observations, any other is a risk. | `perfectxl/hardcoded-number-in-formula` | Follows the source. Which arguments of the listed functions are excluded is not stated; every numeric argument is. |
+| Double Operator | Adjacent operators; weakness for `++ +- -+ %%`, risk for `--`; sequences that look deliberate are not reported. | `perfectxl/double-operator` | Follows the source. |
+| Approximate Lookup | `VLOOKUP`/`HLOOKUP` without `FALSE` last, `MATCH` without 0; weakness. | `perfectxl/approximate-lookup` | Follows the source. |
 | Double Count | A cell counted more than once in a formula; risk, weakness from three times. | `CALC205` | Not written. |
 | Circular Reference | A formula that refers to itself, directly or not; risk. | `CALC202` | Not written. |
 | Reference to Pivot Table | A reference to a pivot table without `GETPIVOTDATA`; risk. | none | Needs pivot tables in the model. |
 | Reference to Empty Cell | Formulas that refer to empty cells; risk for one cell, observation for several or for a formula that is only a reference. | none | Not written. |
 | Longer Cell Reference Expected | A reference that leaves out adjacent cells of the same kind; risk, weakness under half the range. | none | Not written; it is the neighbour of what ExceLint measures. |
 | Current Sheet Reference | A reference that names the sheet it is on; observation. | none | Not written. |
-| Unused Defined Names | A name that no formula uses; observation. | `PXL-REF301` | Follows the source; it takes a name as used when its text is in any formula. |
+| Unused Defined Names | A name that no formula uses; observation. | `perfectxl/unused-defined-names` | Follows the source; it takes a name as used when its text is in any formula. |
 | Formula Interrupted by Other Formula / Empty Cells / Data | A range of one formula interrupted; risk (weakness for empty cells); only in the direction of the formula; other formulas must cover 20 % or less. | none | Not written. |
-| Long Formula | 200 characters or more, when none of Many Nested Functions, Many Operations, Many References fires; weakness. | `PXL-CPX509` | Follows the source. |
-| Many Operations | 8 or more distinct functions or operators, not when Many Nested Functions fires; weakness at 8–9, risk from 10. | `PXL-CPX506` | Follows the source : distinct functions and operators. |
-| Many Nested Functions | A chain of 5 nested calls or more; weakness at 5–6, risk from 7. | `PXL-CPX505` | Follows the source. |
-| Multiple Sheet Reference | A reference that spans several sheets; risk. | `PXL-CPX510` | Follows the source. `SRS-CPX507`, which counts the distinct sheets a formula reads, has no source. |
-| Many References | 10 references or more; weakness at 10–19, risk from 20. | `PXL-CPX508` | Follows the source ; a range counts as one reference, which the source does not state. |
+| Long Formula | 200 characters or more, when none of Many Nested Functions, Many Operations, Many References fires; weakness. | `perfectxl/long-formula` | Follows the source. |
+| Many Operations | 8 or more distinct functions or operators, not when Many Nested Functions fires; weakness at 8–9, risk from 10. | `perfectxl/many-operations` | Follows the source : distinct functions and operators. |
+| Many Nested Functions | A chain of 5 nested calls or more; weakness at 5–6, risk from 7. | `perfectxl/many-nested-functions` | Follows the source. |
+| Multiple Sheet Reference | A reference that spans several sheets; risk. | `perfectxl/multiple-sheet-reference` | Follows the source. `sheetrs/many-sheets-read`, which counts the distinct sheets a formula reads, has no source. |
+| Many References | 10 references or more; weakness at 10–19, risk from 20. | `perfectxl/many-references` | Follows the source ; a range counts as one reference, which the source does not state. |
 | Many Conditional Format Rules | More than 25 rules on a sheet; weakness. | none | Needs conditional formats in the model. |
-| Error Prone Function | `CELL`, `INFO`, `OFFSET`, `LOOKUP`, `VLOOKUP`, `HLOOKUP`, `TEXT`, `INDIRECT`; weakness. | `PXL-VUL604` | Follows the source. |
-| Volatile Function | `NOW`, `RAND`, `RANDARRAY`, `RANDBETWEEN`, `TODAY`; weakness for `NOW`/`TODAY` with manual calculation, observation otherwise. | `PXL-VUL602` | Follows the source except the weakness under manual calculation, which needs the calculation mode. |
-| Legacy Array Formula | A CSE array formula; weakness. | `PXL-VUL605` | To be compared. |
-| Deprecated Function | A function that Microsoft marks as deprecated; observation, once per function. | `PXL-VUL606` | Follows the source ; the list on the page has 52 names, not 53. |
+| Error Prone Function | `CELL`, `INFO`, `OFFSET`, `LOOKUP`, `VLOOKUP`, `HLOOKUP`, `TEXT`, `INDIRECT`; weakness. | `perfectxl/error-prone-function` | Follows the source. |
+| Volatile Function | `NOW`, `RAND`, `RANDARRAY`, `RANDBETWEEN`, `TODAY`; weakness for `NOW`/`TODAY` with manual calculation, observation otherwise. | `perfectxl/volatile-function` | Follows the source except the weakness under manual calculation, which needs the calculation mode. |
+| Legacy Array Formula | A CSE array formula; weakness. | `perfectxl/legacy-array-formula` | To be compared. |
+| Deprecated Function | A function that Microsoft marks as deprecated; observation, once per function. | `perfectxl/deprecated-function` | Follows the source ; the list on the page has 52 names, not 53. |
 | Unprotected Formula | A formula in a cell that is not locked; risk on a protected sheet, weakness otherwise. | none | Needs the lock flag and sheet protection. |
 | Data Validation Rule Not Followed | A value that breaks the validation of its cell; risk. | none | Needs validation rules in the model. |
-| Numeric Text Calculation | Arithmetic on text that looks like a number, date or time; weakness, risk for listed functions. | `SRS-DATA702` | Differs: the rule here reports stored text that is a number, not the arithmetic on it. |
-| Unnecessary Space | Leading, trailing or doubled inner spaces in values, also results; observation, risk when a formula refers to the cell; cells of spaces only are not reported. | `PXL-DATA705` | Follows the source except the risk when a formula reads the cell. |
-| Sensitive Data | Possible personal data; observation; patterns not documented. | `SRS-PII801` | Rule of the project with patterns chosen here: confirmed by a check digit or a header, never by resemblance. |
+| Numeric Text Calculation | Arithmetic on text that looks like a number, date or time; weakness, risk for listed functions. | `sheetrs/number-stored-as-text` | Differs: the rule here reports stored text that is a number, not the arithmetic on it. |
+| Unnecessary Space | Leading, trailing or doubled inner spaces in values, also results; observation, risk when a formula refers to the cell; cells of spaces only are not reported. | `perfectxl/unnecessary-space` | Follows the source except the risk when a formula reads the cell. |
+| Sensitive Data | Possible personal data; observation; patterns not documented. | `sheetrs/personal-data` | Rule of the project with patterns chosen here: confirmed by a check digit or a header, never by resemblance. |
 | Defined Name / Pivot Table / Formula / Chart with External Reference | Links to another workbook; observation, weakness for two or more in a formula, for a pivot table or a chart. | none | Needs external links in the model. |
 | Hidden Formula, Invisible Cell Value | Formula flagged hidden; text that cannot be seen. | none | Needs cell formats. |
-| Very Hidden Worksheet, Hidden Worksheet | Very hidden is a risk, hidden an observation. | `PXL-HID901` | Follows the source. |
-| Hidden Rows, Hidden Columns | Weakness. | `PXL-HID902` | Follows the source. |
+| Very Hidden Worksheet, Hidden Worksheet | Very hidden is a risk, hidden an observation. | `perfectxl/hidden-worksheet` | Follows the source. |
+| Hidden Rows, Hidden Columns | Weakness. | `perfectxl/hidden-rows` | Follows the source. |
 | Hidden Defined Names | Observation. | none | Not written. |
 | Old Spreadsheet, Old File Type, Large File Size | 5 years or more; `.xls`/`.xlt`; 10–25 MB weakness, over 25 MB risk. | none | Needs the file properties. |
 | Iterative Calculation, Manual Calculation, External Links Update | Workbook settings; risk. | none | Needs the calculation settings. |
-| Date 1904 System Enabled | Weakness; risk when the workbook has dates. | `PXL-FILE1003` | Differs in the severity by case. |
-| VBA: Recorded Macro, Auto-Run Macro, Long Sub, Non Modular Code, Missing Error Handling | Checks over the VBA code. | `SRS-VBA1101` | Differs: the rule here reports that macros exist. |
+| Date 1904 System Enabled | Weakness; risk when the workbook has dates. | `perfectxl/date-1904-system-enabled` | Differs in the severity by case. |
+| VBA: Recorded Macro, Auto-Run Macro, Long Sub, Non Modular Code, Missing Error Handling | Checks over the VBA code. | `sheetrs/macros-present` | Differs: the rule here reports that macros exist. |
 
 ## ExceLint
 
@@ -62,12 +62,12 @@ changes the fingerprint of a set of cells to that of an existing rectangle; it m
 must be between formulas, and does not apply to aggregates. Fixes are ranked by the entropy that they lower, the
 distance of the change and the size of the target rectangle, and the best 5 % of the cells of the sheet are reported (a parameter).
 The model needs, for each cell, its kind (number, text, blank, formula) and for each formula the references with their
-modes. `EXL-FRM601` answers it. Where the paper leaves a choice open the rule takes this one: the constant component of a fingerprint is whether the formula types a number (the paper does not say whether it is read from the referenced cells); the distance between fingerprints is the Euclidean one, at least 1, in place of the paper's location-sensitive hash; a fix moves a whole region to the fingerprint of an adjacent one when the union is a rectangle (the paper lets a fix borrow cells from several regions); entropy cuts are tried at every line of a region and the sum of the two entropies decides; a block of blank rows and columns around a run of used ones is a separate block, as the paper's separators split a sheet.
+modes. `excelint/inconsistent-formula` answers it. Where the paper leaves a choice open the rule takes this one: the constant component of a fingerprint is whether the formula types a number (the paper does not say whether it is read from the referenced cells); the distance between fingerprints is the Euclidean one, at least 1, in place of the paper's location-sensitive hash; a fix moves a whole region to the fingerprint of an adjacent one when the union is a rectangle (the paper lets a fix borrow cells from several regions); entropy cuts are tried at every line of a region and the sum of the two entropies decides; a block of blank rows and columns around a run of used ones is a separate block, as the paper's separators split a sheet.
 
 ## Rules without a source
 
-These rules answer no check of the two sources, so they are rules of the project and are kept apart: `SRS-CPX501`
-(many sheets), `SRS-CPX504` (nested `IF`), `SRS-CPX507` (many distinct sheets read), `SRS-REF302` (sheet names that are alike), `SRS-REF303` (empty sheet), `SRS-REF307`
-(whole column or row), `SRS-REF311` (a name in two scopes), `SRS-DATA701` (non-descriptive sheet name), `SRS-DATA704` (long
-text), `SRS-ERR101` (name with `#REF!`), `SRS-PII801` (the patterns of Sensitive Data) and `SRS-VUL603` (test against the empty text). Each stays only with its own
+These rules answer no check of the two sources, so they are rules of the project and are kept apart: `sheetrs/many-sheets`
+(many sheets), `sheetrs/nested-if` (nested `IF`), `sheetrs/many-sheets-read` (many distinct sheets read), `sheetrs/similar-sheet-names` (sheet names that are alike), `sheetrs/empty-sheet` (empty sheet), `sheetrs/whole-line-reference`
+(whole column or row), `sheetrs/name-in-several-scopes` (a name in two scopes), `sheetrs/non-descriptive-sheet-name` (non-descriptive sheet name), `sheetrs/long-text` (long
+text), `sheetrs/name-with-lost-reference` (name with `#REF!`), `sheetrs/personal-data` (the patterns of Sensitive Data) and `sheetrs/empty-string-test` (test against the empty text). Each stays only with its own
 justification, and the ones that the owner does not want are removed.

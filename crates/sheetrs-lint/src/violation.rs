@@ -2,7 +2,7 @@
 
 use sheetrs_core::CellPos;
 
-/// The identifier of a rule, as `PXL-FILE1003`.
+/// The identifier of a rule, as `perfectxl/date-1904-system-enabled`.
 pub type RuleId = &'static str;
 
 /// How serious a violation is.

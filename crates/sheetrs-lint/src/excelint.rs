@@ -4,6 +4,30 @@
 //! taking the fingerprint of a neighbour are proposed as fixes, best first.
 
 use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
+
+/// A hasher for the small whole numbers that are fingerprint ids: one multiplication, with none of the cost of the
+/// default hasher, which protects against attackers that a table of ids built here does not have.
+#[derive(Default)]
+struct IdHasher(u64);
+
+impl Hasher for IdHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for byte in bytes {
+            self.0 = (self.0 ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+
+    fn write_u32(&mut self, value: u32) {
+        self.0 = u64::from(value).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    }
+}
+
+type IdMap<V> = HashMap<u32, V, BuildHasherDefault<IdHasher>>;
 
 /// A rectangle of cells, both ends included, and the fingerprint they share.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +82,9 @@ fn entropy(weights: f64, total: usize) -> f64 {
     (weight(total) - weights) / weight(total)
 }
 
+/// The most cuts that the entropy chooses on a path before the region is halved.
+const MOST_DEPTH: usize = 16;
+
 /// The rectangles of one fingerprint that cover `grid`, cut from the top down and merged.
 pub(crate) fn regions(grid: &Grid) -> Vec<Region> {
     let mut found = Vec::new();
@@ -70,13 +97,14 @@ pub(crate) fn regions(grid: &Grid) -> Vec<Region> {
             right: grid.cols - 1,
             id: 0,
         },
+        0,
         &mut found,
     );
     merge(found)
 }
 
 /// Splits `area` where the sum of the entropies of the two halves is least, until each half has one fingerprint.
-fn cut(grid: &Grid, area: Region, found: &mut Vec<Region>) {
+fn cut(grid: &Grid, area: Region, depth: usize, found: &mut Vec<Region>) {
     let first_id = grid.at(area.top, area.left);
     let mixed = (area.top..=area.bottom)
         .any(|row| (area.left..=area.right).any(|col| grid.at(row, col) != first_id));
@@ -87,7 +115,22 @@ fn cut(grid: &Grid, area: Region, found: &mut Vec<Region>) {
         });
         return;
     }
-    let (first, second) = match best_cut(grid, area) {
+    // The entropy of a half of one cell is zero, so a region of many different fingerprints is peeled one line at
+    // a time, which costs the square of its lines. Past `MOST_DEPTH` cuts the region is halved instead.
+    let chosen = if depth >= MOST_DEPTH {
+        let by_rows = area.bottom - area.top >= area.right - area.left;
+        (
+            by_rows,
+            if by_rows {
+                usize::midpoint(area.top, area.bottom)
+            } else {
+                usize::midpoint(area.left, area.right)
+            },
+        )
+    } else {
+        best_cut(grid, area)
+    };
+    let (first, second) = match chosen {
         (true, at) => (
             Region { bottom: at, ..area },
             Region {
@@ -103,14 +146,14 @@ fn cut(grid: &Grid, area: Region, found: &mut Vec<Region>) {
             },
         ),
     };
-    cut(grid, first, found);
-    cut(grid, second, found);
+    cut(grid, first, depth + 1, found);
+    cut(grid, second, depth + 1, found);
 }
 
 /// The cut of `area` with the least entropy in both halves: whether it is between rows, and the last line of the
 /// first half. The counts of each half are updated one line at a time, so a cut costs the cells of its line.
 fn best_cut(grid: &Grid, area: Region) -> (bool, usize) {
-    let mut all: HashMap<u32, usize> = HashMap::new();
+    let mut all: IdMap<usize> = IdMap::default();
     for row in area.top..=area.bottom {
         for col in area.left..=area.right {
             *all.entry(grid.at(row, col)).or_default() += 1;
@@ -125,7 +168,7 @@ fn best_cut(grid: &Grid, area: Region) -> (bool, usize) {
         } else {
             (area.left, area.right, area.bottom - area.top + 1)
         };
-        let mut before: HashMap<u32, usize> = HashMap::new();
+        let mut before: IdMap<usize> = IdMap::default();
         let (mut before_weights, mut after_weights) = (0.0, all_weights);
         let mut cells_before = 0;
         for line in from..to {
@@ -152,30 +195,45 @@ fn best_cut(grid: &Grid, area: Region) -> (bool, usize) {
     (best.1, best.2)
 }
 
-/// Merges rectangles of one fingerprint that touch along a whole side, until none do.
-fn merge(regions: Vec<Region>) -> Vec<Region> {
-    let mut by_id: HashMap<u32, Vec<Region>> = HashMap::new();
-    for region in regions {
-        by_id.entry(region.id).or_default().push(region);
-    }
-    let mut merged = Vec::new();
-    for (_, mut group) in by_id {
-        'again: loop {
-            for first in 0..group.len() {
-                for second in first + 1..group.len() {
-                    if let Some(union) = join(&group[first], &group[second]) {
-                        group[first] = union;
-                        group.swap_remove(second);
-                        continue 'again;
-                    }
+/// Merges rectangles of one fingerprint that touch along a whole side, until none do. Each pass sorts the regions
+/// so that the ones that can merge are next to each other: stacked ones by column, side by side ones by row.
+fn merge(mut regions: Vec<Region>) -> Vec<Region> {
+    loop {
+        let before = regions.len();
+        for stacked in [true, false] {
+            regions.sort_by_key(|region| {
+                if stacked {
+                    (
+                        region.id,
+                        region.left,
+                        region.right,
+                        region.top,
+                        region.bottom,
+                    )
+                } else {
+                    (
+                        region.id,
+                        region.top,
+                        region.bottom,
+                        region.left,
+                        region.right,
+                    )
+                }
+            });
+            let mut folded: Vec<Region> = Vec::with_capacity(regions.len());
+            for region in regions {
+                match folded.last_mut().and_then(|last| join(last, &region)) {
+                    Some(union) => *folded.last_mut().expect("a last region") = union,
+                    None => folded.push(region),
                 }
             }
-            break;
+            regions = folded;
         }
-        merged.extend(group);
+        if regions.len() == before {
+            regions.sort_by_key(|region| (region.top, region.left, region.id));
+            return regions;
+        }
     }
-    merged.sort_by_key(|region| (region.top, region.left, region.id));
-    merged
 }
 
 /// The rectangle that two regions of one fingerprint make when they share a whole side.
@@ -224,7 +282,7 @@ pub(crate) fn fixes(
             }
         }
     }
-    let mut counts: HashMap<u32, usize> = HashMap::new();
+    let mut counts: IdMap<usize> = IdMap::default();
     for region in regions {
         *counts.entry(region.id).or_default() += region.size();
     }
@@ -346,5 +404,28 @@ mod tests {
         assert!(proposed.iter().all(|fix| fix.source.id != 2));
         let proposed = fixes(&column, &found, &|id| id != 2, &|_| false, &|_, _| 1.0);
         assert_eq!(proposed.len(), 0);
+    }
+
+    #[test]
+    fn a_region_of_different_fingerprints_is_halved_and_not_peeled() {
+        let ids: Vec<u32> = (0..6000).collect();
+        let tall = Grid {
+            rows: 6000,
+            cols: 1,
+            ids,
+        };
+        assert_eq!(regions(&tall).len(), 6000);
+    }
+
+    #[test]
+    fn many_regions_of_one_fingerprint_merge_without_a_search_for_pairs() {
+        // Alternate rows of two fingerprints: each row of the first one is a region of its own.
+        let ids: Vec<u32> = (0..20_000).map(|row| row % 2).collect();
+        let striped = Grid {
+            rows: 20_000,
+            cols: 1,
+            ids,
+        };
+        assert_eq!(regions(&striped).len(), 20_000);
     }
 }

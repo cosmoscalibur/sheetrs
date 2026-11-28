@@ -1,5 +1,5 @@
-//! The rules about how hard a formula is to read: `PXL-CPX505`, `PXL-CPX506`, `PXL-CPX508` and `PXL-CPX509` follow the checks
-//! Many Nested Functions, Many Operations, Many References and Long Formula of `PerfectXL`, and `SRS-CPX504` is a rule
+//! The rules about how hard a formula is to read: `perfectxl/many-nested-functions`, `perfectxl/many-operations`, `perfectxl/many-references` and `perfectxl/long-formula` follow the checks
+//! Many Nested Functions, Many Operations, Many References and Long Formula of `PerfectXL`, and `sheetrs/nested-if` is a rule
 //! of the project.
 //!
 //! The four are one chain evaluated on the tree of each formula: the first that fires ends the examination of the
@@ -15,18 +15,18 @@ use crate::config::Steps;
 use crate::formulas::{self, mask_quoted};
 use crate::{Config, Rule, RuleId, Scope, Severity, Violation};
 
-/// `PXL-CPX505`, `PXL-CPX506`, `PXL-CPX508` and `PXL-CPX509`. A formula that the model cannot read is not examined.
+/// `perfectxl/many-nested-functions`, `perfectxl/many-operations`, `perfectxl/many-references` and `perfectxl/long-formula`. A formula that the model cannot read is not examined.
 ///
-/// - `PXL-CPX505`: a chain of nested calls (a call inside an argument of another, however many operators or groups lie
+/// - `perfectxl/many-nested-functions`: a chain of nested calls (a call inside an argument of another, however many operators or groups lie
 ///   between them) at least as long as `nested_calls.weakness`.
-/// - `PXL-CPX506`: at least `operations.weakness` distinct functions and operators together.
-/// - `PXL-CPX508`: at least `references.weakness` references; a range is one reference.
-/// - `PXL-CPX509`: at least `formula_length` characters, without the `=`.
+/// - `perfectxl/many-operations`: at least `operations.weakness` distinct functions and operators together.
+/// - `perfectxl/many-references`: at least `references.weakness` references; a range is one reference.
+/// - `perfectxl/long-formula`: at least `formula_length` characters, without the `=`.
 pub struct FormulaComplexity;
 
 impl Rule for FormulaComplexity {
     fn id(&self) -> RuleId {
-        "PXL-CPX505"
+        "perfectxl/many-nested-functions"
     }
 
     fn check(&self, workbook: &Workbook, config: &Config, found: &mut Vec<Violation>) {
@@ -42,7 +42,7 @@ impl Rule for FormulaComplexity {
             let chain = call_chain(tree);
             if let Some(severity) = grade(chain, config.nested_calls) {
                 report(
-                    "PXL-CPX505",
+                    "perfectxl/many-nested-functions",
                     severity,
                     format!("Formula with {chain} nested function calls."),
                 );
@@ -51,7 +51,7 @@ impl Rule for FormulaComplexity {
             let operations = distinct_operations(tree);
             if let Some(severity) = grade(operations, config.operations) {
                 report(
-                    "PXL-CPX506",
+                    "perfectxl/many-operations",
                     severity,
                     format!("Formula with {operations} different functions and operators."),
                 );
@@ -60,7 +60,7 @@ impl Rule for FormulaComplexity {
             let references = count_references(tree);
             if let Some(severity) = grade(references, config.references) {
                 report(
-                    "PXL-CPX508",
+                    "perfectxl/many-references",
                     severity,
                     format!("Formula with {references} references."),
                 );
@@ -69,7 +69,7 @@ impl Rule for FormulaComplexity {
             let length = visible_length(text.strip_prefix('=').unwrap_or(text));
             if length >= config.formula_length {
                 report(
-                    "PXL-CPX509",
+                    "perfectxl/long-formula",
                     Severity::Weakness,
                     format!("Long formula ({length} characters)."),
                 );
@@ -78,13 +78,13 @@ impl Rule for FormulaComplexity {
     }
 }
 
-/// `SRS-CPX504`: `IF` calls nested deeper than `max_if_nesting`. A rule of the project, with no check of `PerfectXL` or
+/// `sheetrs/nested-if`: `IF` calls nested deeper than `max_if_nesting`. A rule of the project, with no check of `PerfectXL` or
 /// `ExceLint` behind it; it does not end the examination of the cell by the other rules.
 pub struct NestedIf;
 
 impl Rule for NestedIf {
     fn id(&self) -> RuleId {
-        "SRS-CPX504"
+        "sheetrs/nested-if"
     }
 
     fn check(&self, workbook: &Workbook, config: &Config, found: &mut Vec<Violation>) {
@@ -92,7 +92,7 @@ impl Rule for NestedIf {
             let depth = if_nesting(&mask_quoted(text));
             if depth > config.max_if_nesting {
                 found.push(Violation {
-                    rule: "SRS-CPX504",
+                    rule: "sheetrs/nested-if",
                     scope: Scope::Cell(sheet, pos),
                     severity: Severity::Weakness,
                     message: format!(
@@ -249,7 +249,16 @@ mod tests {
             .lint(&workbook)
             .violations()
             .iter()
-            .filter(|violation| violation.rule.contains("CPX50"))
+            .filter(|violation| {
+                [
+                    "perfectxl/many-nested-functions",
+                    "perfectxl/many-operations",
+                    "perfectxl/many-references",
+                    "perfectxl/long-formula",
+                    "sheetrs/nested-if",
+                ]
+                .contains(&violation.rule)
+            })
             .map(|violation| (violation.rule, violation.severity))
             .collect()
     }
@@ -274,11 +283,11 @@ mod tests {
         assert!(
             !found(&ifs(5), config.clone())
                 .iter()
-                .any(|(rule, _)| *rule == "SRS-CPX504")
+                .any(|(rule, _)| *rule == "sheetrs/nested-if")
         );
         let six = found(&ifs(6), config);
-        assert!(six.contains(&("SRS-CPX504", Severity::Weakness)));
-        assert!(six.contains(&("PXL-CPX505", Severity::Weakness)));
+        assert!(six.contains(&("sheetrs/nested-if", Severity::Weakness)));
+        assert!(six.contains(&("perfectxl/many-nested-functions", Severity::Weakness)));
     }
 
     #[test]
@@ -293,13 +302,16 @@ mod tests {
         assert_eq!(found(&nested(4), config.clone()), []);
         assert_eq!(
             found(&nested(5), config.clone()),
-            [("PXL-CPX505", Severity::Weakness)]
+            [("perfectxl/many-nested-functions", Severity::Weakness)]
         );
         assert_eq!(
             found(&nested(6), config.clone()),
-            [("PXL-CPX505", Severity::Weakness)]
+            [("perfectxl/many-nested-functions", Severity::Weakness)]
         );
-        assert_eq!(found(&nested(7), config), [("PXL-CPX505", Severity::Risk)]);
+        assert_eq!(
+            found(&nested(7), config),
+            [("perfectxl/many-nested-functions", Severity::Risk)]
+        );
     }
 
     #[test]
@@ -311,10 +323,13 @@ mod tests {
         let eight = "SUM(A1)+ABS(A1)-MAX(A1)*MIN(A1)/AVERAGE(A1)";
         assert_eq!(
             found(eight, config.clone()),
-            [("PXL-CPX506", Severity::Weakness)]
+            [("perfectxl/many-operations", Severity::Weakness)]
         );
         let ten = "SUM(A1)+ABS(A1)-MAX(A1)*MIN(A1)/AVERAGE(A1)^COUNT(A1)&LEN(A1)";
-        assert_eq!(found(ten, config), [("PXL-CPX506", Severity::Risk)]);
+        assert_eq!(
+            found(ten, config),
+            [("perfectxl/many-operations", Severity::Risk)]
+        );
     }
 
     #[test]
@@ -323,12 +338,12 @@ mod tests {
         let ten = format!("SUM({})", ["A1"; 10].join(","));
         assert_eq!(
             found(&ten, config.clone()),
-            [("PXL-CPX508", Severity::Weakness)]
+            [("perfectxl/many-references", Severity::Weakness)]
         );
         let twenty = format!("SUM({})", ["A1"; 20].join(","));
         assert_eq!(
             found(&twenty, config.clone()),
-            [("PXL-CPX508", Severity::Risk)]
+            [("perfectxl/many-references", Severity::Risk)]
         );
         assert_eq!(found("SUM(A1:B9999)", config), []);
     }
@@ -339,12 +354,12 @@ mod tests {
         let long = format!("A1{}", "+1".repeat(100));
         assert_eq!(
             found(&long, config.clone()),
-            [("PXL-CPX509", Severity::Weakness)]
+            [("perfectxl/long-formula", Severity::Weakness)]
         );
         let also_many = format!("{long}+{}", ["B1"; 10].join("+"));
         assert_eq!(
             found(&also_many, config),
-            [("PXL-CPX508", Severity::Weakness)]
+            [("perfectxl/many-references", Severity::Weakness)]
         );
     }
 

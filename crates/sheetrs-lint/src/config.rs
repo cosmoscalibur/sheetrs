@@ -12,29 +12,29 @@ pub struct Steps {
 /// The parameters that the rules read, with the values that they have when nothing sets them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
-    /// The largest number of sheets that `SRS-CPX501` accepts.
+    /// The largest number of sheets that `sheetrs/many-sheets` accepts.
     pub max_sheets: usize,
-    /// The parts of a sheet name that `SRS-DATA701` takes as not descriptive, in lower case.
+    /// The parts of a sheet name that `sheetrs/non-descriptive-sheet-name` takes as not descriptive, in lower case.
     pub avoid_sheet_names: Vec<String>,
-    /// The deepest nesting of `IF` that `SRS-CPX504` accepts.
+    /// The deepest nesting of `IF` that `sheetrs/nested-if` accepts.
     pub max_if_nesting: usize,
-    /// The chain of nested calls from which `PXL-CPX505` reports a weakness, and from which a risk.
+    /// The chain of nested calls from which `perfectxl/many-nested-functions` reports a weakness, and from which a risk.
     pub nested_calls: Steps,
-    /// The number of distinct functions and operators from which `PXL-CPX506` reports a weakness, and from which a risk.
+    /// The number of distinct functions and operators from which `perfectxl/many-operations` reports a weakness, and from which a risk.
     pub operations: Steps,
-    /// The number of references from which `PXL-CPX508` reports a weakness, and from which a risk.
+    /// The number of references from which `perfectxl/many-references` reports a weakness, and from which a risk.
     pub references: Steps,
-    /// The length, in characters, from which `PXL-CPX509` reports a weakness.
+    /// The length, in characters, from which `perfectxl/long-formula` reports a weakness.
     pub formula_length: usize,
-    /// The longest text, in characters, that `SRS-DATA704` accepts in a cell.
+    /// The longest text, in characters, that `sheetrs/long-text` accepts in a cell.
     pub max_text_length: usize,
-    /// The words (in lower case, without accents) that make a header name a column of identity numbers for `SRS-PII801`.
+    /// The words (in lower case, without accents) that make a header name a column of identity numbers for `sheetrs/personal-data`.
     pub pii_identity_headers: Vec<String>,
-    /// The words (in lower case, without accents) that make a header name a column of personal data for `SRS-PII801`.
+    /// The words (in lower case, without accents) that make a header name a column of personal data for `sheetrs/personal-data`.
     pub pii_personal_headers: Vec<String>,
-    /// The share of the cells of a block of a sheet that `EXL-FRM601` may point at, from 0 to 1.
+    /// The share of the cells of a block of a sheet that `excelint/inconsistent-formula` may point at, from 0 to 1.
     pub excelint_share: f64,
-    /// The number of distinct sheets from which `SRS-CPX507` reports a formula.
+    /// The number of distinct sheets from which `sheetrs/many-sheets-read` reports a formula.
     pub max_sheet_refs: usize,
 }
 

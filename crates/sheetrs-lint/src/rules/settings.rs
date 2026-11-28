@@ -4,13 +4,13 @@ use sheetrs_core::{DateSystem, Workbook};
 
 use crate::{Config, Rule, RuleId, Scope, Severity, Violation};
 
-/// `PXL-FILE1003`: the workbook counts dates from 1904, so that a date copied between it and a workbook
+/// `perfectxl/date-1904-system-enabled`: the workbook counts dates from 1904, so that a date copied between it and a workbook
 /// of 1900 moves by four years and a day. The rule reads the setting and never the cells.
 pub struct DateSystem1904;
 
 impl Rule for DateSystem1904 {
     fn id(&self) -> RuleId {
-        "PXL-FILE1003"
+        "perfectxl/date-1904-system-enabled"
     }
 
     fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
@@ -27,12 +27,12 @@ impl Rule for DateSystem1904 {
     }
 }
 
-/// `SRS-VBA1101`: the workbook holds macros or scripts, which the model lists and never runs.
+/// `sheetrs/macros-present`: the workbook holds macros or scripts, which the model lists and never runs.
 pub struct Macros;
 
 impl Rule for Macros {
     fn id(&self) -> RuleId {
-        "SRS-VBA1101"
+        "sheetrs/macros-present"
     }
 
     fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
@@ -68,12 +68,12 @@ mod tests {
     fn the_1904_system_is_reported_once() {
         let mut workbook = Workbook::new();
         workbook.sheet_builder("Data").finish();
-        assert!(!ids(&workbook).contains(&"PXL-FILE1003"));
+        assert!(!ids(&workbook).contains(&"perfectxl/date-1904-system-enabled"));
         workbook.set_date_system(DateSystem::Date1904);
         assert_eq!(
             ids(&workbook)
                 .iter()
-                .filter(|id| **id == "PXL-FILE1003")
+                .filter(|id| **id == "perfectxl/date-1904-system-enabled")
                 .count(),
             1
         );
@@ -84,14 +84,14 @@ mod tests {
         let mut workbook = Workbook::new();
         workbook.sheet_builder("Data").finish();
         workbook.set_date_system(DateSystem::Custom { zero: 0 });
-        assert!(!ids(&workbook).contains(&"PXL-FILE1003"));
+        assert!(!ids(&workbook).contains(&"perfectxl/date-1904-system-enabled"));
     }
 
     #[test]
     fn macros_are_reported_once_however_many_modules() {
         let mut workbook = Workbook::new();
         workbook.sheet_builder("Data").finish();
-        assert!(!ids(&workbook).contains(&"SRS-VBA1101"));
+        assert!(!ids(&workbook).contains(&"sheetrs/macros-present"));
         for name in ["One", "Two"] {
             workbook.add_macro_module(MacroModule {
                 kind: MacroKind::Vba,
@@ -102,7 +102,7 @@ mod tests {
         assert_eq!(
             ids(&workbook)
                 .iter()
-                .filter(|id| **id == "SRS-VBA1101")
+                .filter(|id| **id == "sheetrs/macros-present")
                 .count(),
             1
         );

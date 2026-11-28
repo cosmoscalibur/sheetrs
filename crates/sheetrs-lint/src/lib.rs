@@ -15,7 +15,7 @@ use sheetrs_core::Workbook;
 
 /// A rule of the linter.
 pub trait Rule {
-    /// The identifier of the rule, as `PXL-FILE1003`.
+    /// The identifier of the rule, as `perfectxl/date-1904-system-enabled`.
     fn id(&self) -> RuleId;
 
     /// Adds to `found` what the rule reports on `workbook`.

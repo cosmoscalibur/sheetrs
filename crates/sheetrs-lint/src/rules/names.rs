@@ -6,7 +6,7 @@ use sheetrs_core::Workbook;
 
 use crate::{Config, Rule, RuleId, Scope, Severity, Violation, formulas};
 
-/// `SRS-ERR101`: a name whose expression holds `#REF!`, because what it pointed at was deleted, with or without
+/// `sheetrs/name-with-lost-reference`: a name whose expression holds `#REF!`, because what it pointed at was deleted, with or without
 /// a sheet before it (`Sheet1!#REF!`). The rule reads the definition and not the formulas that use it, so a
 /// broken name that nobody uses is reported too. One violation of the workbook for each name, in the order of
 /// the names.
@@ -14,7 +14,7 @@ pub struct BrokenName;
 
 impl Rule for BrokenName {
     fn id(&self) -> RuleId {
-        "SRS-ERR101"
+        "sheetrs/name-with-lost-reference"
     }
 
     fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
@@ -38,7 +38,7 @@ impl Rule for BrokenName {
     }
 }
 
-/// `PXL-REF301`: a defined name that occurs in no formula, a calculation that was replaced or deleted. A name is used
+/// `perfectxl/unused-defined-names`: a defined name that occurs in no formula, a calculation that was replaced or deleted. A name is used
 /// when its text occurs anywhere in the text of any formula cell: a case-sensitive substring, so `RATE` in
 /// `TAX_RATE` or in a string counts as use. Names that start with `_xlnm.` are reserved ones that the application
 /// writes. Names used only outside the cells (conditional formats, validations, other names) are reported. In
@@ -47,7 +47,7 @@ pub struct UnusedName;
 
 impl Rule for UnusedName {
     fn id(&self) -> RuleId {
-        "PXL-REF301"
+        "perfectxl/unused-defined-names"
     }
 
     fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
@@ -75,7 +75,7 @@ impl Rule for UnusedName {
     }
 }
 
-/// `SRS-REF311`: a name defined in more than one scope (the workbook and a sheet, or two sheets), which means
+/// `sheetrs/name-in-several-scopes`: a name defined in more than one scope (the workbook and a sheet, or two sheets), which means
 /// something different according to the sheet of the formula. One violation of the workbook for each name, in
 /// the order of the names, with the scopes: the workbook first, then the sheets in the order of the workbook. Names
 /// that start with `_xlnm.` and names that differ only in case are not reported.
@@ -83,7 +83,7 @@ pub struct DuplicateName;
 
 impl Rule for DuplicateName {
     fn id(&self) -> RuleId {
-        "SRS-REF311"
+        "sheetrs/name-in-several-scopes"
     }
 
     fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
@@ -149,7 +149,7 @@ mod tests {
         let found: Vec<_> = report
             .violations()
             .iter()
-            .filter(|violation| violation.rule == "SRS-ERR101")
+            .filter(|violation| violation.rule == "sheetrs/name-with-lost-reference")
             .collect();
         assert_eq!(
             found.iter().map(|v| v.message.as_str()).collect::<Vec<_>>(),
@@ -200,7 +200,7 @@ mod tests {
             named(&mut workbook, name, None, "Data!$A$1");
         }
         assert_eq!(
-            messages(&workbook, "PXL-REF301"),
+            messages(&workbook, "perfectxl/unused-defined-names"),
             [
                 "Named range 'Alpha' is defined but never used",
                 "Named range 'Gone' is defined but never used",
@@ -220,7 +220,7 @@ mod tests {
         named(&mut workbook, "_xlnm.Print_Area", Some(0), "Data!$A$1");
         named(&mut workbook, "_xlnm.Print_Area", Some(1), "Other!$A$1");
         assert_eq!(
-            messages(&workbook, "SRS-REF311"),
+            messages(&workbook, "sheetrs/name-in-several-scopes"),
             [
                 "Defined name 'Tax' is defined more than once: in the workbook, sheet 'Data', sheet 'Other'"
             ]
