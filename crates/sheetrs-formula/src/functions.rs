@@ -798,6 +798,14 @@ fn number(value: f64) -> Operand {
 }
 
 fn if_(args: &mut Args<'_, '_>) -> Operand {
+    let first = args.operand(0);
+    // A condition of several values chooses item by item, where the formula is an array formula or
+    // the condition is written as an array.
+    if (args.frame.array || !matches!(first, Operand::Area(_)))
+        && let Some(grid) = crate::eval::grid_of(args.site, &first)
+    {
+        return if_items(args, &grid);
+    }
     let condition = match args.number(0) {
         Ok(number) => !same(number, 0.0),
         Err(kind) => return error(kind),
@@ -808,6 +816,43 @@ fn if_(args: &mut Args<'_, '_>) -> Operand {
     } else {
         boolean(condition)
     }
+}
+
+/// `IF` over the items of a condition: each takes the value of the item at its place of the
+/// argument that its truth picks, or the argument itself when it is one value.
+fn if_items(args: &mut Args<'_, '_>, grid: &crate::eval::Grid) -> Operand {
+    let mut branches: [Option<Operand>; 2] = [None, None];
+    let mut values = Vec::with_capacity(grid.values.len());
+    for (index, value) in grid.values.iter().enumerate() {
+        let truth = match value {
+            Value::Error(kind) => Err(kind.clone()),
+            other => crate::eval::number_of(other).map(|number| !same(number, 0.0)),
+        };
+        let truth = match truth {
+            Ok(truth) => truth,
+            Err(kind) => {
+                values.push(Value::Error(kind));
+                continue;
+            }
+        };
+        let which = usize::from(!truth);
+        let branch = if which + 1 < args.len() {
+            branches[which]
+                .get_or_insert_with(|| args.operand(which + 1))
+                .clone()
+        } else {
+            boolean(truth)
+        };
+        let (row, column) = (index / grid.columns, index % grid.columns);
+        values.push(match crate::eval::grid_of(args.site, &branch) {
+            Some(grid) => grid.item(row, column).clone(),
+            None => args.site.scalar(branch),
+        });
+    }
+    Operand::Array(Array {
+        columns: grid.columns,
+        values,
+    })
 }
 
 fn iferror(args: &mut Args<'_, '_>) -> Operand {

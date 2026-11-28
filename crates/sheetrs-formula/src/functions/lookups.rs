@@ -433,9 +433,15 @@ fn choose(args: &mut Args<'_, '_>) -> Operand {
     let by_items = args.frame.array || !matches!(index, Operand::Area(_));
     if by_items && let Some(grid) = grid_of(args.site, &index) {
         let mut values = Vec::with_capacity(grid.values.len());
-        for value in &grid.values {
+        for (index, value) in grid.values.iter().enumerate() {
             values.push(match pick(args, value) {
-                Ok(operand) => args.site.scalar(operand),
+                // An option of several values gives the item at the place of the index.
+                Ok(operand) => match crate::eval::grid_of(args.site, &operand) {
+                    Some(options) => options
+                        .item(index / grid.columns, index % grid.columns)
+                        .clone(),
+                    None => args.site.scalar(operand),
+                },
                 Err(kind) => Value::Error(kind),
             });
         }
