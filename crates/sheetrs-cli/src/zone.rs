@@ -306,7 +306,15 @@ pub fn moment(text: &str) -> Result<f64, String> {
             number(parts.next()?, 2)?,
             number(parts.next()?, 2)?,
         );
-        if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+        let month_days = match month {
+            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+            4 | 6 | 9 | 11 => 30,
+            2 if leap => 29,
+            2 => 28,
+            _ => return None,
+        };
+        if year < 1 || !(1..=month_days).contains(&day) {
             return None;
         }
         let mut seconds = 0.0;
@@ -319,11 +327,15 @@ pub fn moment(text: &str) -> Result<f64, String> {
             let mut parts = clock.splitn(3, ':');
             let hour = number(parts.next()?, 2)?;
             let minute = number(parts.next()?, 2)?;
-            let second = parts.next().unwrap_or("0");
-            let whole = second.split('.').next()?;
-            let second_value: f64 = second.parse().ok()?;
-            let whole = number(whole, whole.len().max(1))?;
-            if hour > 23 || minute > 59 || whole > 59 || second_value < 0.0 {
+            let second = parts.next().unwrap_or("00");
+            let (whole, fraction) = second.split_once('.').unwrap_or((second, "0"));
+            let whole = number(whole, 2)?;
+            if fraction.is_empty() || !fraction.bytes().all(|byte| byte.is_ascii_digit()) {
+                return None;
+            }
+            let second_value = f64::from(i32::try_from(whole).ok()?)
+                + format!("0.{fraction}").parse::<f64>().ok()?;
+            if hour > 23 || minute > 59 || whole > 59 {
                 return None;
             }
             seconds = f64::from(i32::try_from(hour * 3600 + minute * 60).ok()?) + second_value;
@@ -337,6 +349,9 @@ pub fn moment(text: &str) -> Result<f64, String> {
                         4 => (number(&digits[..2], 2)?, number(&digits[2..], 2)?),
                         _ => return None,
                     };
+                    if hours > 23 || minutes > 59 {
+                        return None;
+                    }
                     sign * (hours * 60 + minutes)
                 }
             };
@@ -520,6 +535,11 @@ mod tests {
         assert_eq!(moment("1970-01-01 12:00"), Ok(25_569.5));
         assert_eq!(moment("1970-01-01T07:00:00-05:00"), Ok(25_569.5));
         assert_eq!(moment("1970-01-01T17:30+0530"), Ok(25_569.5));
+        assert_eq!(
+            moment("1970-01-01T12:00:00.5Z"),
+            Ok(25_569.5 + 0.5 / 86_400.0)
+        );
+        assert_eq!(moment("2024-02-29"), Ok(45_351.0));
         for bad in [
             "x",
             "NaN",

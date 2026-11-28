@@ -1353,6 +1353,6 @@ fn no_error_values_no_warning() -> TestResult {
         &[],
     )?;
     let compiled = compile(&mut original, None, None)?;
-    assert!(compiled.report.warnings.is_empty());
+    assert_eq!(compiled.report.warnings, Vec::<String>::new());
     Ok(())
 }
