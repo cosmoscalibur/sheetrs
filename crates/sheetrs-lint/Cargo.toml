@@ -9,6 +9,7 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+sheetrs-calc.workspace = true
 sheetrs-core.workspace = true
 sheetrs-formula.workspace = true
 libm.workspace = true

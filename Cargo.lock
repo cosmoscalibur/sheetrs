@@ -637,6 +637,7 @@ name = "sheetrs-lint"
 version = "0.5.0"
 dependencies = [
  "libm",
+ "sheetrs-calc",
  "sheetrs-core",
  "sheetrs-formula",
 ]

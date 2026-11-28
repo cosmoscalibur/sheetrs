@@ -1,6 +1,7 @@
 //! The rules, by the part of the workbook that they read.
 
 mod calculations;
+mod circular;
 mod complexity;
 mod consistency;
 mod data;
@@ -32,6 +33,7 @@ pub fn all() -> Vec<Box<dyn Rule>> {
         Box::new(reading::CurrentSheetReference::default()),
         Box::new(reading::DoubleCount),
         Box::new(reading::ReferenceToError::default()),
+        Box::new(circular::CircularReference),
         Box::new(calculations::DoubleOperator),
         Box::new(references::ApproximateLookup),
         Box::new(complexity::NestedIf),

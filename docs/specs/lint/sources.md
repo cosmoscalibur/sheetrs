@@ -19,7 +19,7 @@ risk, weakness or observation, and for several the severity depends on the case.
 | Double Operator | Adjacent operators; weakness for `++ +- -+ %%`, risk for `--`; sequences that look deliberate are not reported. | `perfectxl/double-operator` | Follows the source. |
 | Approximate Lookup | `VLOOKUP`/`HLOOKUP` without `FALSE` last, `MATCH` without 0; weakness. | `perfectxl/approximate-lookup` | Follows the source. |
 | Double Count | A cell counted more than once in a formula; risk, weakness from three times. | `perfectxl/double-count` | Reads the arguments of aggregating calls only: the source says "directly or indirectly" and gives no more. |
-| Circular Reference | A formula that refers to itself, directly or not; risk. | `CALC202` | Not written. |
+| Circular Reference | A formula that refers to itself, directly or not; risk. | `perfectxl/circular-reference` | Follows the source through a calculation in a copy of the workbook; the static graph over-approximates by orders of magnitude. |
 | Reference to Pivot Table | A reference to a pivot table without `GETPIVOTDATA`; risk. | none | Needs pivot tables in the model. |
 | Reference to Empty Cell | Formulas that refer to empty cells; risk for one cell, observation for several or for a formula that is only a reference. | none | Not written. |
 | Longer Cell Reference Expected | A reference that leaves out adjacent cells of the same kind; risk, weakness under half the range. | none | Not written; it is the neighbour of what ExceLint measures. |
