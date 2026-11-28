@@ -11,16 +11,26 @@ const TABLE: &str = concat!(
 );
 
 /// Inputs whose text the oracle saves in a way that depends on something other than the text:
-/// the arity of a function that is called with none, and the saving of text that is not a
-/// formula in ODS, and a parenthesis left open, which the oracle closes and the engine leaves as it
-/// is: an incomplete formula is not repaired.
+/// the saving of text that is not a formula in ODS, a parenthesis left open, which the oracle closes and the engine leaves as it
+/// is (an incomplete formula is not repaired), and a run of sheets whose first end is not a sheet
+/// of the workbook, which the oracle keeps as a name that is not found and the parser, which does
+/// not know the sheets, reads as a run.
 const KNOWN: &[(&str, &str)] = &[
     ("(1", "xlsx"),
     ("(1", "ods"),
-    ("MIN()", "xlsx"),
     ("SUM(1;2)", "ods"),
     ("A1:", "ods"),
     ("SUM(S1:'Hoja 2'!A1:A1)", "ods"),
+    ("rng:Sheet1!A1:B2", "xlsx"),
+    ("rng:Sheet1!A1:B2", "ods"),
+    ("N1:S1!A1", "xlsx"),
+    ("N1:S1!A1", "ods"),
+    ("SUM(rng:S1!A1:B2)", "xlsx"),
+    ("SUM(rng:S1!A1:B2)", "ods"),
+    ("nosuch:S1!A1", "xlsx"),
+    ("nosuch:S1!A1", "ods"),
+    ("S1:nosuch!A1", "xlsx"),
+    ("S1:nosuch!A1", "ods"),
 ];
 
 /// The names the workbook of the observations defines.

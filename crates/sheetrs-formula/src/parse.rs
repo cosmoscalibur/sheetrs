@@ -643,9 +643,10 @@ impl Parser<'_> {
             (Part::Row(from), Some(Part::Row(to))) => Area::Rows(from, to),
             _ => return Err(Error),
         };
-        // A reference to one sheet repeats its name on the second part only if it spans sheets.
+        // A second part that repeats the sheet of the first is kept, as XLSX keeps `S1!A1:S1!B2`, so
+        // that the text is written again as it was read.
         let sheets = first_sheet.map(|first| Sheets {
-            last: last_sheet.filter(|last| *last != first),
+            last: last_sheet,
             first,
         });
         let area = match (&sheets, area) {
@@ -880,17 +881,22 @@ impl Parser<'_> {
                 }
                 Some(')') => {
                     self.at += 1;
-                    // A call with no arguments has one empty argument that is not written.
-                    if !(arguments.is_empty() && matches!(value.kind, Kind::Missing)) {
-                        arguments.push(Argument {
-                            value,
-                            separator_before: String::new(),
-                        });
-                    }
+                    // A call with no arguments has one empty argument that is not written; its
+                    // spaces are the ones before the closing parenthesis.
+                    let close_before =
+                        if arguments.is_empty() && matches!(value.kind, Kind::Missing) {
+                            value.before + &separator_before
+                        } else {
+                            arguments.push(Argument {
+                                value,
+                                separator_before: String::new(),
+                            });
+                            separator_before
+                        };
                     return Ok(Kind::Call {
                         function,
                         arguments,
-                        close_before: separator_before,
+                        close_before,
                     });
                 }
                 _ => return Err(Error),

@@ -20,7 +20,15 @@ const TABLE: &str = concat!(
 type Row = (String, String, String);
 
 fn rows() -> Result<Vec<Row>, Box<dyn StdError>> {
-    let known = ["MIN()", "SUM(1;2)", "A1:", "SUM(S1:'Hoja 2'!A1:A1)"];
+    // A run of sheets with an end that is not a sheet is a name that is not found for the oracle and
+    // a run for the parser.
+    let known = [
+        "SUM(1;2)",
+        "A1:",
+        "SUM(S1:'Hoja 2'!A1:A1)",
+        "nosuch:S1!A1",
+        "S1:nosuch!A1",
+    ];
     let mut found = Vec::new();
     for line in fs::read_to_string(TABLE)?.lines() {
         let fields: Vec<&str> = line.split('\t').collect();
