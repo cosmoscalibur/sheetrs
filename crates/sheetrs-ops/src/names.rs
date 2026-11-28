@@ -12,7 +12,8 @@ use crate::texts::{Reader, body, dialect};
 use crate::{Clipboard, Error, NameFault, NameRef, clipboard};
 
 /// Defines the name that `target` points at as `expression`, in the grammar of the workbook;
-/// the formulas that used the name before it was defined are calculated again.
+/// the formulas that read the name, or any other defined name, are calculated again, and no
+/// other.
 ///
 /// # Errors
 ///
@@ -38,14 +39,22 @@ pub(crate) fn add_name(
     {
         return Err(Error::NameExists(target.name.clone()));
     }
+    let texts: Vec<String> = workbook
+        .names()
+        .iter()
+        .map(|name| name.name.clone())
+        .collect();
+    let name_refs: Vec<&str> = texts.iter().map(String::as_str).collect();
+    let readers = formulas_that_read_names(workbook, &name_refs, &uppercase_name(&target.name));
     workbook.define_name(NamedExpression {
         name: target.name.clone(),
         scope,
         expression: expression.to_owned(),
         hidden: false,
     });
-    // Every formula may have used the name before it was defined.
-    workbook.mark_formulas_stale();
+    for (sheet, pos) in readers {
+        workbook.mark_formula_stale(sheet, pos)?;
+    }
     Ok(())
 }
 

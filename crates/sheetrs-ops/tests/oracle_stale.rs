@@ -35,6 +35,8 @@ enum Change {
     Clear(&'static str),
     /// Removes a name of the workbook.
     DeleteName(&'static str),
+    /// Defines a name of the workbook for a cell of `S1`, written as `$A$1`.
+    AddName(&'static str, &'static str),
 }
 
 /// The corners of a range written as `A1:B2`, or as one cell.
@@ -69,6 +71,20 @@ fn sides(step: Step) -> (Op, Operation) {
         | Change::AddRows(..)
         | Change::AddColumns(..) => line_sides(&sheet, step.change),
         Change::Convert(_) | Change::Clear(_) => cell_sides(sheet, step.change),
+        Change::AddName(name, cell) => (
+            Op::AddName {
+                name: name.to_owned(),
+                expression: format!("$S1.{cell}"),
+                sheet: None,
+            },
+            Operation::AddName {
+                target: sheetrs_ops::NameRef {
+                    name: name.to_owned(),
+                    sheet: None,
+                },
+                expression: format!("S1!{cell}"),
+            },
+        ),
         Change::DeleteName(name) => (
             Op::DeleteName {
                 name: name.to_owned(),
@@ -471,6 +487,10 @@ fn other_scenarios() -> Vec<Scenario> {
         on(
             "delete_name",
             vec![step("S1", Change::DeleteName("N_left"))],
+        ),
+        on(
+            "add_name",
+            vec![step("S1", Change::AddName("N_new", "$B$1"))],
         ),
         Scenario {
             name: "delete_chained_name",
