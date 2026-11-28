@@ -1,6 +1,6 @@
 //! `EXL601`: the analysis of `ExceLint` over each block of a sheet.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use sheetrs_core::{CellPos, MAX_COLS, MAX_ROWS, ValueRef, Workbook};
 use sheetrs_formula::ast::{Area, Cell, Expr, Function, Kind, Reference};
@@ -17,6 +17,9 @@ const MOST_CELLS: usize = 4_000_000;
 /// formula reads (columns, rows, whether another sheet) and whether the formula types a number; a number typed in a
 /// cell is `(0, 0, 0, 1)`, a text `(0, 0, 0, -1)` and a blank `(0, 0, 0, 0)`.
 type Fingerprint = (i64, i64, i64, i64);
+
+/// A cell of a sheet with its fingerprint, whether it holds a formula and whether that is an aggregate.
+type Entry = (CellPos, Fingerprint, bool, bool);
 
 /// The functions whose formulas are aggregates: a formula that only reads cells and combines them is expected to
 /// differ from its neighbours.
@@ -73,12 +76,7 @@ impl Rule for InconsistentFormula {
 }
 
 /// The blocks of `cells`, one after the other: the used rows and columns in runs, each pair of runs a block.
-fn analyse(
-    sheet: usize,
-    cells: &[(CellPos, Fingerprint, bool, bool)],
-    config: &Config,
-    found: &mut Vec<Violation>,
-) {
+fn analyse(sheet: usize, cells: &[Entry], config: &Config, found: &mut Vec<Violation>) {
     let runs = |used: HashSet<u32>| -> Vec<(u32, u32)> {
         let mut sorted: Vec<u32> = used.into_iter().collect();
         sorted.sort_unstable();
@@ -93,32 +91,27 @@ fn analyse(
     };
     let row_runs = runs(cells.iter().map(|cell| cell.0.row).collect());
     let col_runs = runs(cells.iter().map(|cell| cell.0.col).collect());
-    for (top, bottom) in &row_runs {
-        for (left, right) in &col_runs {
-            let inside: Vec<_> = cells
-                .iter()
-                .filter(|cell| {
-                    (*top..=*bottom).contains(&cell.0.row) && (*left..=*right).contains(&cell.0.col)
-                })
-                .collect();
-            if inside.iter().filter(|cell| cell.2).count() < 2 {
-                continue;
-            }
-            block(
-                sheet,
-                (*top, *left, *bottom, *right),
-                &inside,
-                config,
-                found,
-            );
+    let run_of = |runs: &[(u32, u32)], value: u32| runs.partition_point(|run| run.1 < value);
+    let mut blocks: BTreeMap<(usize, usize), Vec<&Entry>> = BTreeMap::new();
+    for cell in cells {
+        blocks
+            .entry((run_of(&row_runs, cell.0.row), run_of(&col_runs, cell.0.col)))
+            .or_default()
+            .push(cell);
+    }
+    for ((row_run, col_run), inside) in blocks {
+        if inside.iter().filter(|cell| cell.2).count() < 2 {
+            continue;
         }
+        let ((top, bottom), (left, right)) = (row_runs[row_run], col_runs[col_run]);
+        block(sheet, (top, left, bottom, right), &inside, config, found);
     }
 }
 
 fn block(
     sheet: usize,
     (top, left, bottom, right): (u32, u32, u32, u32),
-    cells: &[&(CellPos, Fingerprint, bool, bool)],
+    cells: &[&Entry],
     config: &Config,
     found: &mut Vec<Violation>,
 ) {
@@ -174,8 +167,8 @@ fn block(
     }
     let regions = excelint::regions(&grid);
     let fixes = excelint::fixes(
+        &grid,
         &regions,
-        rows * cols,
         &|id| table[id as usize].1,
         &|id| table[id as usize].2,
         &|a, b| {

@@ -40,21 +40,22 @@ fn float(count: usize) -> f64 {
     f64::from(u32::try_from(count).unwrap_or(u32::MAX))
 }
 
-/// The entropy of a distribution of `counts` over `total` cells, divided by the entropy of `total` different cells
-/// so that it is between 0 and 1; one cell, or none, has none.
-fn entropy(counts: impl Iterator<Item = usize>, total: usize) -> f64 {
+/// `count` times its natural logarithm, which is zero for none.
+fn weight(count: usize) -> f64 {
+    if count == 0 {
+        0.0
+    } else {
+        float(count) * libm::log(float(count))
+    }
+}
+
+/// The entropy of a distribution over `total` cells whose counts have `weights` as the sum of `weight`, divided by
+/// the entropy of `total` different cells so that it is between 0 and 1; one cell, or none, has none.
+fn entropy(weights: f64, total: usize) -> f64 {
     if total <= 1 {
         return 0.0;
     }
-    let total = float(total);
-    let sum: f64 = counts
-        .filter(|count| *count > 0)
-        .map(|count| {
-            let p = float(count) / total;
-            p * libm::log(p)
-        })
-        .sum();
-    -sum / libm::log(total)
+    (weight(total) - weights) / weight(total)
 }
 
 /// The rectangles of one fingerprint that cover `grid`, cut from the top down and merged.
@@ -76,34 +77,17 @@ pub(crate) fn regions(grid: &Grid) -> Vec<Region> {
 
 /// Splits `area` where the sum of the entropies of the two halves is least, until each half has one fingerprint.
 fn cut(grid: &Grid, area: Region, found: &mut Vec<Region>) {
-    let mut counts: HashMap<u32, usize> = HashMap::new();
-    for row in area.top..=area.bottom {
-        for col in area.left..=area.right {
-            *counts.entry(grid.at(row, col)).or_default() += 1;
-        }
-    }
-    if counts.len() == 1 {
+    let first_id = grid.at(area.top, area.left);
+    let mixed = (area.top..=area.bottom)
+        .any(|row| (area.left..=area.right).any(|col| grid.at(row, col) != first_id));
+    if !mixed {
         found.push(Region {
-            id: grid.at(area.top, area.left),
+            id: first_id,
             ..area
         });
         return;
     }
-    let local: HashMap<u32, usize> = counts
-        .keys()
-        .copied()
-        .enumerate()
-        .map(|(index, id)| (id, index))
-        .collect();
-    let totals: Vec<usize> = {
-        let mut totals = vec![0; local.len()];
-        for (id, count) in &counts {
-            totals[local[id]] = *count;
-        }
-        totals
-    };
-    let best = best_cut(grid, area, &local, &totals);
-    let (first, second) = match best {
+    let (first, second) = match best_cut(grid, area) {
         (true, at) => (
             Region { bottom: at, ..area },
             Region {
@@ -124,28 +108,26 @@ fn cut(grid: &Grid, area: Region, found: &mut Vec<Region>) {
 }
 
 /// The cut of `area` with the least entropy in both halves: whether it is between rows, and the last line of the
-/// first half.
-fn best_cut(
-    grid: &Grid,
-    area: Region,
-    local: &HashMap<u32, usize>,
-    totals: &[usize],
-) -> (bool, usize) {
+/// first half. The counts of each half are updated one line at a time, so a cut costs the cells of its line.
+fn best_cut(grid: &Grid, area: Region) -> (bool, usize) {
+    let mut all: HashMap<u32, usize> = HashMap::new();
+    for row in area.top..=area.bottom {
+        for col in area.left..=area.right {
+            *all.entry(grid.at(row, col)).or_default() += 1;
+        }
+    }
+    let cells = (area.bottom - area.top + 1) * (area.right - area.left + 1);
+    let all_weights: f64 = all.values().map(|count| weight(*count)).sum();
     let mut best = (f64::INFINITY, true, area.top);
     for by_rows in [true, false] {
-        let (from, to) = if by_rows {
-            (area.top, area.bottom)
+        let (from, to, cross) = if by_rows {
+            (area.top, area.bottom, area.right - area.left + 1)
         } else {
-            (area.left, area.right)
+            (area.left, area.right, area.bottom - area.top + 1)
         };
-        let cross = if by_rows {
-            area.right - area.left + 1
-        } else {
-            area.bottom - area.top + 1
-        };
-        let mut before = vec![0_usize; totals.len()];
+        let mut before: HashMap<u32, usize> = HashMap::new();
+        let (mut before_weights, mut after_weights) = (0.0, all_weights);
         let mut cells_before = 0;
-        let all = (area.bottom - area.top + 1) * (area.right - area.left + 1);
         for line in from..to {
             for other in 0..cross {
                 let id = if by_rows {
@@ -153,12 +135,15 @@ fn best_cut(
                 } else {
                     grid.at(area.top + other, line)
                 };
-                before[local[&id]] += 1;
+                let (in_before, in_all) = (before.entry(id).or_default(), all[&id]);
+                let after = in_all - *in_before;
+                before_weights += weight(*in_before + 1) - weight(*in_before);
+                after_weights += weight(after - 1) - weight(after);
+                *in_before += 1;
             }
             cells_before += cross;
-            let after = totals.iter().zip(&before).map(|(all, before)| all - before);
-            let score =
-                entropy(before.iter().copied(), cells_before) + entropy(after, all - cells_before);
+            let score = entropy(before_weights, cells_before)
+                + entropy(after_weights, cells - cells_before);
             if score < best.0 {
                 best = (score, by_rows, line);
             }
@@ -168,23 +153,29 @@ fn best_cut(
 }
 
 /// Merges rectangles of one fingerprint that touch along a whole side, until none do.
-fn merge(mut regions: Vec<Region>) -> Vec<Region> {
-    loop {
-        let mut merged = false;
-        'search: for first in 0..regions.len() {
-            for second in first + 1..regions.len() {
-                if let Some(union) = join(&regions[first], &regions[second]) {
-                    regions[first] = union;
-                    regions.swap_remove(second);
-                    merged = true;
-                    break 'search;
+fn merge(regions: Vec<Region>) -> Vec<Region> {
+    let mut by_id: HashMap<u32, Vec<Region>> = HashMap::new();
+    for region in regions {
+        by_id.entry(region.id).or_default().push(region);
+    }
+    let mut merged = Vec::new();
+    for (_, mut group) in by_id {
+        'again: loop {
+            for first in 0..group.len() {
+                for second in first + 1..group.len() {
+                    if let Some(union) = join(&group[first], &group[second]) {
+                        group[first] = union;
+                        group.swap_remove(second);
+                        continue 'again;
+                    }
                 }
             }
+            break;
         }
-        if !merged {
-            return regions;
-        }
+        merged.extend(group);
     }
+    merged.sort_by_key(|region| (region.top, region.left, region.id));
+    merged
 }
 
 /// The rectangle that two regions of one fingerprint make when they share a whole side.
@@ -213,27 +204,65 @@ pub(crate) struct Fix {
     pub score: f64,
 }
 
-/// The fixes of `regions`, best first. Only regions of formulas (`is_formula`) are sources and targets, and a
-/// source whose formulas are aggregates (`is_aggregate`) is left as it is, because an aggregate is expected to
-/// differ from its neighbours. The distance between two fingerprints is `distance`, which is at least 1.
+/// The fixes of `regions` over `grid`, best first. Only regions of formulas (`is_formula`) are sources and targets,
+/// and a source whose formulas are aggregates (`is_aggregate`) is left as it is, because an aggregate is expected
+/// to differ from its neighbours. The target is a region that shares a whole side with the source. The distance
+/// between two fingerprints is `distance`, which is at least 1.
 pub(crate) fn fixes(
+    grid: &Grid,
     regions: &[Region],
-    cells: usize,
     is_formula: &dyn Fn(u32) -> bool,
     is_aggregate: &dyn Fn(u32) -> bool,
     distance: &dyn Fn(u32, u32) -> f64,
 ) -> Vec<Fix> {
+    let cells = grid.rows * grid.cols;
+    let mut owner = vec![0_usize; cells];
+    for (index, region) in regions.iter().enumerate() {
+        for row in region.top..=region.bottom {
+            for col in region.left..=region.right {
+                owner[row * grid.cols + col] = index;
+            }
+        }
+    }
     let mut counts: HashMap<u32, usize> = HashMap::new();
     for region in regions {
         *counts.entry(region.id).or_default() += region.size();
     }
-    let before = entropy(counts.values().copied(), cells);
+    let weights: f64 = counts.values().map(|count| weight(*count)).sum();
+    let before = entropy(weights, cells);
     let mut found = Vec::new();
     for source in regions
         .iter()
         .filter(|region| is_formula(region.id) && !is_aggregate(region.id))
     {
-        for target in regions {
+        let mut targets: Vec<usize> = Vec::new();
+        let sides = [
+            (source.top > 0).then(|| (source.top - 1, true)),
+            (source.bottom + 1 < grid.rows).then(|| (source.bottom + 1, true)),
+            (source.left > 0).then(|| (source.left - 1, false)),
+            (source.right + 1 < grid.cols).then(|| (source.right + 1, false)),
+        ];
+        for (line, is_row) in sides.into_iter().flatten() {
+            let along = if is_row {
+                source.left..=source.right
+            } else {
+                source.top..=source.bottom
+            };
+            for other in along {
+                let at = if is_row {
+                    line * grid.cols + other
+                } else {
+                    other * grid.cols + line
+                };
+                if !targets.contains(&owner[at]) {
+                    targets.push(owner[at]);
+                }
+            }
+        }
+        let moved = source.size();
+        let in_source = counts[&source.id];
+        for index in targets {
+            let target = &regions[index];
             if target.id == source.id
                 || !is_formula(target.id)
                 || join(
@@ -247,13 +276,11 @@ pub(crate) fn fixes(
             {
                 continue;
             }
-            let mut after = counts.clone();
-            let moved = source.size();
-            if let Some(count) = after.get_mut(&source.id) {
-                *count -= moved;
-            }
-            *after.entry(target.id).or_default() += moved;
-            let change = entropy(after.values().copied(), cells) - before;
+            let in_target = counts[&target.id];
+            let after_weights = weights - weight(in_source) - weight(in_target)
+                + weight(in_source - moved)
+                + weight(in_target + moved);
+            let change = entropy(after_weights, cells) - before;
             if change < 0.0 {
                 found.push(Fix {
                     source: *source,
@@ -302,18 +329,9 @@ mod tests {
 
     #[test]
     fn the_odd_cell_is_proposed_to_take_the_fingerprint_of_its_neighbours() {
-        let found = regions(&grid(&[
-            &[1],
-            &[1],
-            &[1],
-            &[1],
-            &[2],
-            &[1],
-            &[1],
-            &[1],
-            &[1],
-        ]));
-        let proposed = fixes(&found, 9, &|_| true, &|_| false, &|_, _| 1.0);
+        let odd = grid(&[&[1], &[1], &[1], &[1], &[2], &[1], &[1], &[1], &[1]]);
+        let found = regions(&odd);
+        let proposed = fixes(&odd, &found, &|_| true, &|_| false, &|_, _| 1.0);
         let best = proposed.first().expect("a fix");
         assert_eq!(best.source.id, 2);
         assert_eq!((best.source.top, best.source.bottom), (4, 4));
@@ -322,10 +340,11 @@ mod tests {
 
     #[test]
     fn aggregates_and_non_formulas_are_not_sources_and_non_formulas_are_not_targets() {
-        let found = regions(&grid(&[&[1], &[1], &[1], &[1], &[2]]));
-        let proposed = fixes(&found, 5, &|_| true, &|id| id == 2, &|_, _| 1.0);
+        let column = grid(&[&[1], &[1], &[1], &[1], &[2]]);
+        let found = regions(&column);
+        let proposed = fixes(&column, &found, &|_| true, &|id| id == 2, &|_, _| 1.0);
         assert!(proposed.iter().all(|fix| fix.source.id != 2));
-        let proposed = fixes(&found, 5, &|id| id != 2, &|_| false, &|_, _| 1.0);
+        let proposed = fixes(&column, &found, &|id| id != 2, &|_| false, &|_, _| 1.0);
         assert_eq!(proposed.len(), 0);
     }
 }

@@ -28,6 +28,10 @@ pub struct Config {
     pub formula_length: usize,
     /// The longest text, in characters, that `DATA704` accepts in a cell.
     pub max_text_length: usize,
+    /// The words (in lower case, without accents) that make a header name a column of identity numbers for `PII801`.
+    pub pii_identity_headers: Vec<String>,
+    /// The words (in lower case, without accents) that make a header name a column of personal data for `PII801`.
+    pub pii_personal_headers: Vec<String>,
     /// The share of the cells of a block of a sheet that `EXL601` may point at, from 0 to 1.
     pub excelint_share: f64,
     /// The number of distinct sheets from which `CPX507` reports a formula.
@@ -54,6 +58,32 @@ impl Default for Config {
             },
             formula_length: 200,
             max_text_length: 255,
+            pii_identity_headers: [
+                "cedula",
+                "documento",
+                "nit",
+                "dni",
+                "ssn",
+                "pasaporte",
+                "passport",
+                "rfc",
+                "curp",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+            pii_personal_headers: [
+                "nombre",
+                "apellido",
+                "direccion",
+                "correo",
+                "email",
+                "telefono",
+                "celular",
+                "nacimiento",
+                "salario",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
             excelint_share: 0.05,
             max_sheet_refs: 3,
         }

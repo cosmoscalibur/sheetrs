@@ -6,6 +6,7 @@ mod consistency;
 mod data;
 mod lines;
 mod names;
+mod pii;
 mod references;
 mod settings;
 mod sheets;
@@ -19,6 +20,7 @@ pub fn all() -> Vec<Box<dyn Rule>> {
     vec![
         Box::new(sheets::ExcessiveSheetCount),
         Box::new(consistency::InconsistentFormula),
+        Box::new(pii::PersonalData),
         Box::new(names::BrokenName),
         Box::new(data::ErrorValue),
         Box::new(names::UnusedName),

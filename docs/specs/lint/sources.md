@@ -40,7 +40,7 @@ risk, weakness or observation, and for several the severity depends on the case.
 | Data Validation Rule Not Followed | A value that breaks the validation of its cell; risk. | none | Needs validation rules in the model. |
 | Numeric Text Calculation | Arithmetic on text that looks like a number, date or time; weakness, risk for listed functions. | `DATA702` | Differs: the rule here reports stored text that is a number, not the arithmetic on it. |
 | Unnecessary Space | Leading, trailing or doubled inner spaces in values, also results; observation, risk when a formula refers to the cell; cells of spaces only are not reported. | `DATA705` | Follows the source except the risk when a formula reads the cell. |
-| Sensitive Data | Possible personal data; observation; patterns not documented. | none | Not documented. |
+| Sensitive Data | Possible personal data; observation; patterns not documented. | `PII801` | Rule of the project with patterns chosen here: confirmed by a check digit or a header, never by resemblance. |
 | Defined Name / Pivot Table / Formula / Chart with External Reference | Links to another workbook; observation, weakness for two or more in a formula, for a pivot table or a chart. | none | Needs external links in the model. |
 | Hidden Formula, Invisible Cell Value | Formula flagged hidden; text that cannot be seen. | none | Needs cell formats. |
 | Very Hidden Worksheet, Hidden Worksheet | Very hidden is a risk, hidden an observation. | `HID901` | Follows the source. |
@@ -69,5 +69,5 @@ modes. `EXL601` answers it. Where the paper leaves a choice open the rule takes 
 These rules answer no check of the two sources, so they are rules of the project and are kept apart: `CPX501`
 (many sheets), `CPX504` (nested `IF`), `CPX507` (many distinct sheets read), `REF302` (sheet names that are alike), `REF303` (empty sheet), `REF307`
 (whole column or row), `REF311` (a name in two scopes), `DATA701` (non-descriptive sheet name), `DATA704` (long
-text), `ERR101` (name with `#REF!`) and `VUL603` (test against the empty text). Each stays only with its own
+text), `ERR101` (name with `#REF!`), `PII801` (the patterns of Sensitive Data) and `VUL603` (test against the empty text). Each stays only with its own
 justification, and the ones that the owner does not want are removed.

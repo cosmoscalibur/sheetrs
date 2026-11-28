@@ -662,6 +662,7 @@ dependencies = [
  "sheetrs-calc",
  "sheetrs-core",
  "sheetrs-formula",
+ "sheetrs-lint",
  "sheetrs-ods",
  "sheetrs-testkit",
  "sheetrs-xlsx",
