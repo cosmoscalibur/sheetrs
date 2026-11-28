@@ -881,17 +881,22 @@ impl Parser<'_> {
                 }
                 Some(')') => {
                     self.at += 1;
-                    // A call with no arguments has one empty argument that is not written.
-                    if !(arguments.is_empty() && matches!(value.kind, Kind::Missing)) {
-                        arguments.push(Argument {
-                            value,
-                            separator_before: String::new(),
-                        });
-                    }
+                    // A call with no arguments has one empty argument that is not written; its
+                    // spaces are the ones before the closing parenthesis.
+                    let close_before =
+                        if arguments.is_empty() && matches!(value.kind, Kind::Missing) {
+                            value.before + &separator_before
+                        } else {
+                            arguments.push(Argument {
+                                value,
+                                separator_before: String::new(),
+                            });
+                            separator_before
+                        };
                     return Ok(Kind::Call {
                         function,
                         arguments,
-                        close_before: separator_before,
+                        close_before,
                     });
                 }
                 _ => return Err(Error),

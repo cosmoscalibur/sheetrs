@@ -340,6 +340,20 @@ impl Printer {
             }
         }
         self.out.push_str(close_before);
+        if let Function::Known(internal) = function
+            && !self.native
+        {
+            for (index, default) in saved_defaults(internal, self.dialect)
+                .iter()
+                .enumerate()
+                .skip(arguments.len())
+            {
+                if index > 0 {
+                    self.out.push(self.separator());
+                }
+                self.out.push_str(default);
+            }
+        }
         self.out.push(')');
         self.parameters.truncate(outer);
     }
@@ -399,6 +413,23 @@ impl Printer {
                 self.out.push(']');
             }
         }
+    }
+}
+
+/// The arguments that the office writes in place of those a call leaves out at its end, from the
+/// first, in `dialect` (an empty one is written empty): `ROUND(1.5)` is saved `ROUND(1.5,0)` and `SUM()`
+/// `SUM(0)` in XLSX, and `WEEKNUM(45000)` is saved with `1` in both formats.
+fn saved_defaults(internal: &str, dialect: Dialect) -> &'static [&'static str] {
+    match (internal, dialect) {
+        ("WEEKNUM" | "WEEKNUM_EXCEL2003", _) => &["", "1"],
+        ("LOGINV" | "LOGNORMDIST", _) => &["", "0", "1"],
+        ("ROUND" | "ROUNDUP" | "ROUNDDOWN", Dialect::Ooxml) => &["", "0"],
+        ("IF", Dialect::Ooxml) => &["", "TRUE()"],
+        ("SUM" | "PRODUCT", Dialect::Ooxml) => &["0"],
+        ("MIN" | "MAX", Dialect::Ooxml) => &["#VALUE!"],
+        ("AVERAGE", Dialect::Ooxml) => &["#DIV/0!"],
+        ("COUNT", Dialect::Ooxml) => &["\"\""],
+        _ => &[],
     }
 }
 

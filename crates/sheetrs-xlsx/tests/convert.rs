@@ -23,7 +23,6 @@ fn rows() -> Result<Vec<Row>, Box<dyn StdError>> {
     // A run of sheets with an end that is not a sheet is a name that is not found for the oracle and
     // a run for the parser.
     let known = [
-        "MIN()",
         "SUM(1;2)",
         "A1:",
         "SUM(S1:'Hoja 2'!A1:A1)",

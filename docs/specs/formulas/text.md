@@ -28,6 +28,7 @@ in `sheetrs-testkit` checks against the oracle.
 | `_xludf.` is kept in XLSX and dropped in ODS, and the function it names is not found. | `_xludf.UNIQUE(A1:A3)` → `_xludf.UNIQUE(A1:A3)` → `of:=UNIQUE([.A1:.A3])`, `#ADDIN?` |
 | The parameters of `LET` are written with the prefix `_xlpm.`. | `_xlfn.LET(x,1,x+1)` → `_xlfn.LET(_xlpm.x,1,_xlpm.x+1)` |
 | `#REF!` written alone is a name that is not found; written after a sheet it is the error. | `#REF!` → `#ref!`, `S1!#REF!` → `#REF!`  |
+| A call that leaves out arguments at its end is saved with arguments added at its end: in XLSX `ROUND`, `ROUNDUP` and `ROUNDDOWN` get `0` as their second argument and `IF` gets `TRUE()`, and `SUM` and `PRODUCT` without arguments are saved with `0`, `MIN` and `MAX` with `#VALUE!`, `AVERAGE` with `#DIV/0!` and `COUNT` with `""`; in both formats `WEEKNUM` gets `1` as its second argument and `LOGINV` and `LOGNORMDIST` get `0` and `1`. An argument left empty is kept as it is, and every other function of the catalog called without arguments is saved as it was written. | `ROUND(1.5)` → `ROUND(1.5,0)` → `of:=ROUND(1.5)`, `MIN()` → `MIN(#VALUE!)`, `SUM( )` → `SUM( 0)`, `ROUND()` → `ROUND(,0)`, `LOGINV(0.5)` → `LOGINV(0.5,0,1)` → `of:=LOGINV(0.5;0;1)`, `SUM(,)` → `SUM(,)` |
 | A formula that cannot be parsed is saved as it was written. | `1+` → `1+` |
 
 ## Defined names
@@ -69,7 +70,6 @@ saves them (`sheetrs-xlsx/tests/convert.rs`).
 
 | Defect | Stage | Evidence and depends on |
 | --- | --- | --- |
-| `MIN()` is saved in XLSX with an argument that is an error, which depends on the arity of the function. | M2 | The arity of the functions is written with them. Observed again: `MIN()` and `MAX()` are saved `MIN(#VALUE!)` and `MAX(#VALUE!)` and calculate `Err:511`, `SUM()` is saved `SUM(0)` and is 0, `IF()` is saved `IF(,TRUE())` and is `Err:511`; open until the arity of each function is written with it.  |
 | A formula that cannot be read is written as it was written in the other format, where the oracle writes what it made of it (`SUM(1;2)` → `SUM(1\|2)`, `A1:` → `[.A1]:`). | M2 | It depends on how each function reads the text of an argument it cannot place. Observed: `A1:` is saved `A1:` (ODS `[.A1]:`) and is `Err:520`.  |
 | The names of the functions in XLSX and ODS come from the oracle for the 531 functions it lists and for `MULTIPLE.OPERATIONS`, which it does not list and XLSX writes as `TABLE`; the case of a function that exists under two names, and the spelling of a name that is a function and also a cell, are not observed. | M2 | They are measured with the catalog of the 26.8 family.  |
 | `#REF!` written alone is saved as `#REF!` by `LibreOffice` in 26 cells of a workbook that it had saved itself, and as `#ref!` in the observations; the difference between the two is not found. | M2 | It only shows in private books, and the closure of those is where its cause is measured. |
