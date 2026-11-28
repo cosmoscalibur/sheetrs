@@ -190,7 +190,7 @@ fn framed_workbook(
     translator: &Translator,
 ) -> String {
     let head = String::from_utf8_lossy(&package.frame.head);
-    let mut out = added::renumbered_head(&head, workbook);
+    let mut out = added::head_with_active_sheet(&head, workbook);
     out.push_str("<sheets>");
     for (sheet, slot) in workbook.sheets().zip(&layout.slots) {
         let state = match sheet.visibility() {
@@ -378,12 +378,7 @@ fn workbook_part(workbook: &Workbook, translator: &Translator) -> String {
     if workbook.date_system() == DateSystem::Date1904 {
         out.push_str(r#"<workbookPr date1904="true"/>"#);
     }
-    // The sheet that the workbook opens on is shown whatever its state says, so it is the first
-    // that is shown.
-    let active = workbook
-        .sheets()
-        .position(|sheet| sheet.visibility() == Visibility::Visible)
-        .unwrap_or(0);
+    let active = workbook.active_sheet();
     let _ = write!(
         out,
         r#"<bookViews><workbookView activeTab="{active}"/></bookViews><sheets>"#

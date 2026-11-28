@@ -680,3 +680,76 @@ fn stale_after_structure_edits() -> TestResult {
     );
     Ok(())
 }
+
+/// The formulas of `S1` that read `TRUE` as the constant, or as the function, with the cell the
+/// name `TRUE` is added for.
+const READ_AS_CONSTANT: &[(&str, Content<'static>)] = &[
+    ("B1", Content::Number(0.0)),
+    ("A1", Content::Formula("TRUE+1")),
+    ("A2", Content::Formula("IF(TRUE,1,2)")),
+    ("A3", Content::Formula("TRUE()+1")),
+    ("A4", Content::Formula("NOT(TRUE)+0")),
+    ("A5", Content::Formula("_xlfn.SHEET()")),
+];
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn adding_a_name_that_reads_as_a_constant() -> TestResult {
+    let bytes = package(&Book {
+        generator: KNOWN,
+        sheets: &[("S1", READ_AS_CONSTANT)],
+        names: &[],
+    })?;
+    let path = format!("{DIR}/read_as_constant.xlsx");
+    std::fs::write(&path, &bytes)?;
+    let step = step("S1", Change::AddName("TRUE", "$B$1"));
+    let mut found = Vec::new();
+    for (hard, calculation) in [(false, Op::Recalculate), (true, Op::RecalculateHard)] {
+        let case = Case {
+            name: "read_as_constant".to_owned(),
+            sheets: vec![SheetSpec {
+                name: "Dummy".to_owned(),
+                cells: std::collections::BTreeMap::new(),
+            }],
+            ops: vec![
+                Op::Open {
+                    path: path.clone(),
+                    filter: None,
+                },
+                sides(step).0,
+                calculation,
+            ],
+            reads: vec![Read {
+                sheet: "S1".to_owned(),
+                range: "A1:B5".to_owned(),
+            }],
+        };
+        let observed = oracle::run(&[case])?.into_observed()?;
+        let mut workbook = sheetrs_xlsx::read(Cursor::new(bytes.clone()))?;
+        apply(&mut workbook, &sides(step).1)?;
+        recalculate(
+            &mut workbook,
+            Options {
+                now: Clock::Fixed(45_000.0),
+                all: hard,
+            },
+        )?;
+        for read in observed.iter().flat_map(|one| &one.reads) {
+            for (row, line) in read.cells.iter().enumerate() {
+                for (col, cell) in line.iter().enumerate() {
+                    let pos = at(u32::try_from(row)?, u32::try_from(col)?);
+                    let (ours, theirs) = (model_cell(&workbook, "S1", pos), oracle_cell(cell));
+                    if ours != theirs {
+                        found.push(format!(
+                            "hard {hard}: {}{}: oracle {theirs}, model {ours}",
+                            letters(pos.col),
+                            pos.row + 1
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}

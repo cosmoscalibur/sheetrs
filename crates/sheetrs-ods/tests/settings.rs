@@ -257,3 +257,66 @@ fn default_font_gives_digit() -> Result<(), Box<dyn StdError>> {
     assert_eq!(read(package("")?)?.default_font_issue(), None);
     Ok(())
 }
+
+#[test]
+fn active_sheet_is_written_and_read() -> Result<(), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    for name in ["A", "B&<C>", "D"] {
+        workbook.sheet_builder(name).finish();
+    }
+    workbook.set_active_sheet(1)?;
+    let mut bytes = Cursor::new(Vec::new());
+    write(&workbook, &mut bytes)?;
+    let mut read_back = read(Cursor::new(bytes.into_inner()))?;
+    assert_eq!(read_back.active_sheet(), 1);
+    // The package that was read carries its settings, whose view now shows another sheet.
+    read_back.set_active_sheet(2)?;
+    let mut bytes = Cursor::new(Vec::new());
+    write(&read_back, &mut bytes)?;
+    assert_eq!(read(Cursor::new(bytes.into_inner()))?.active_sheet(), 2);
+    Ok(())
+}
+
+/// The bytes of the entry `name` of the package `bytes`.
+fn entry(bytes: &[u8], name: &str) -> Result<Vec<u8>, Box<dyn StdError>> {
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes))?;
+    let mut out = Vec::new();
+    std::io::Read::read_to_end(&mut archive.by_name(name)?, &mut out)?;
+    Ok(out)
+}
+
+#[test]
+fn settings_without_a_view_change_only_when_the_active_sheet_does() -> Result<(), Box<dyn StdError>>
+{
+    let settings = r#"<?xml version="1.0" encoding="UTF-8"?><office:document-settings xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:config="urn:oasis:names:tc:opendocument:xmlns:config:1.0" xmlns:ooo="http://openoffice.org/2004/office" office:version="1.4"><office:settings><config:config-item-set config:name="ooo:configuration-settings"><config:config-item config:name="AutoCalculate" config:type="boolean">true</config:config-item></config:config-item-set></office:settings></office:document-settings>"#;
+    let content = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><office:document-content {NAMESPACES} office:version="1.3"><office:body><office:spreadsheet><table:table table:name="A"/><table:table table:name="B"/></office:spreadsheet></office:body></office:document-content>"#
+    );
+    let mut writer = zip::write::ZipWriter::new(Cursor::new(Vec::new()));
+    let options =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (name, text) in [
+        ("mimetype", "application/vnd.oasis.opendocument.spreadsheet"),
+        ("content.xml", content.as_str()),
+        ("settings.xml", settings),
+    ] {
+        writer.start_file(name, options)?;
+        std::io::Write::write_all(&mut writer, text.as_bytes())?;
+    }
+    let mut workbook = read(Cursor::new(writer.finish()?.into_inner()))?;
+    assert_eq!(workbook.active_sheet(), 0);
+    let mut unchanged = Cursor::new(Vec::new());
+    write(&workbook, &mut unchanged)?;
+    assert_eq!(
+        entry(unchanged.get_ref(), "settings.xml")?,
+        settings.as_bytes()
+    );
+    workbook.set_active_sheet(1)?;
+    let mut changed = Cursor::new(Vec::new());
+    write(&workbook, &mut changed)?;
+    let changed = changed.into_inner();
+    assert_eq!(read(Cursor::new(changed.clone()))?.active_sheet(), 1);
+    let text = String::from_utf8(entry(&changed, "settings.xml")?)?;
+    assert!(text.contains("AutoCalculate"), "{text}");
+    Ok(())
+}

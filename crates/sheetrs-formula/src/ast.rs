@@ -32,6 +32,9 @@ pub struct Sheets {
     pub first: String,
     /// The last sheet of a run.
     pub last: Option<String>,
+    /// Whether the second end of a range named the only sheet again (`S1!A1:S1!B2`), which ODS
+    /// writes again.
+    pub repeated: bool,
 }
 
 /// A reference to cells, with the sheets it names if it names any.

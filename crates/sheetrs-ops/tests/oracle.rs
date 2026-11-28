@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use sheetrs_core::{Cell, CellPos, CellRef, Formula, Value, Workbook};
-use sheetrs_formula::{Context, Dialect, parse, print_native};
+use sheetrs_formula::{Context, Dialect, parse, parse_name, print, print_native};
 use sheetrs_ops::{Clipboard, Error, Operation, apply};
 use sheetrs_testkit::case::{
     BackgroundState, Case, CellInput, CellValue, NamedRangeState, Observed, Op, Read, SheetSpec,
@@ -155,7 +155,12 @@ fn shown(workbook: &Workbook, sheet: &str, pos: CellPos) -> CellValue {
     else {
         return CellValue::Empty;
     };
+    let ods = workbook.formula_grammar() == sheetrs_core::FormulaGrammar::OpenFormula;
     let text = cell.formula.as_ref().and_then(|formula| match formula {
+        Formula::Text(text) if ods => text
+            .strip_prefix("of:=")
+            .and_then(|body| parse(body, Dialect::OpenFormula, Context::default()).ok())
+            .map(|expression| format!("={}", print_native(&expression))),
         Formula::Text(text) => parse(text, Dialect::Ooxml, Context::default())
             .ok()
             .map(|expression| format!("={}", print_native(&expression))),
@@ -296,7 +301,30 @@ fn normalized(text: &str) -> String {
         }
     }
     out.push_str(rest);
-    collapse_equal_ends(&out)
+    collapse_equal_ends(&drop_repeated_sheet(&out))
+}
+
+/// `text` without the sheet of the second end of a range that names the sheet of the first again
+/// (`$s1.a1:$s1.b2` is `$s1.a1:b2`): the oracle shows that sheet when the range was written with
+/// it, and the model, which writes the formula in the grammar of XLSX, does not keep it.
+fn drop_repeated_sheet(text: &str) -> String {
+    let is_boundary = |c: char| matches!(c, '(' | ',' | '=' | '+' | '-' | '*' | '/' | ' ' | ')');
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(colon) = rest.find(':') {
+        let head = &rest[..colon];
+        let start = head.rfind(is_boundary).map_or(0, |at| at + 1);
+        let sheet = head[start..]
+            .rfind('.')
+            .map(|dot| &head[start..=start + dot]);
+        out.push_str(&rest[..=colon]);
+        rest = &rest[colon + 1..];
+        if let Some(sheet) = sheet.filter(|sheet| sheet.starts_with('$')) {
+            rest = rest.strip_prefix(sheet).unwrap_or(rest);
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// `text` with each `x:x` written as `x`, where `x` is a reference.
@@ -1695,12 +1723,24 @@ fn names_of_model(workbook: &Workbook) -> Vec<(String, String, String)> {
                     .map(|scope| sheets[scope].clone())
                     .unwrap_or_default(),
                 name.name.clone(),
-                plain(&name.expression),
+                plain(&xlsx_name_expression(workbook, &name.expression)),
             )
         })
         .collect();
     found.sort();
     found
+}
+
+/// The expression of a name of `workbook` in the grammar of XLSX, whatever the grammar of the
+/// workbook.
+fn xlsx_name_expression(workbook: &Workbook, expression: &str) -> String {
+    if workbook.formula_grammar() != sheetrs_core::FormulaGrammar::OpenFormula {
+        return expression.to_owned();
+    }
+    parse_name(expression, Dialect::OpenFormula, Context::default()).map_or_else(
+        |_| expression.to_owned(),
+        |parsed| print(&parsed, Dialect::Ooxml),
+    )
 }
 
 /// The names of the oracle in the same shape as [`names_of_model`].
@@ -3351,6 +3391,9 @@ struct Pair {
     other: Book,
     steps: Vec<(u32, Clip)>,
     results: bool,
+    /// Whether each document, the source and the other, is in the grammar of ODS (read back from
+    /// the ODS package of its model) rather than that of XLSX.
+    in_ods: [bool; 2],
 }
 
 impl Pair {
@@ -3361,8 +3404,20 @@ impl Pair {
             other,
             steps,
             results: true,
+            in_ods: [false; 2],
         }
     }
+}
+
+/// `workbook` written as an ODS package and read again, so that its formulas are in the grammar
+/// of ODS.
+fn through_ods(workbook: &Workbook) -> Result<Workbook, Box<dyn std::error::Error>> {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    sheetrs_ods::write(workbook, &mut bytes)?;
+    let mut read = sheetrs_ods::read(std::io::Cursor::new(bytes.into_inner()))?;
+    read.mark_formulas_stale();
+    calculate(&mut read);
+    Ok(read)
 }
 
 /// The model of a book of a pair, with its names, calculated.
@@ -3394,9 +3449,16 @@ fn prepare_pair(pair: Pair) -> Result<(Case, Prepared, Prepared), Box<dyn std::e
         other,
         steps,
         results,
+        in_ods,
     } = pair;
     let (mut first, source_sheets) = pair_workbook(name, &source.names, source.sheets)?;
     let (mut second, other_sheets) = pair_workbook(name, &other.names, other.sheets)?;
+    if in_ods[0] {
+        first = through_ods(&first)?;
+    }
+    if in_ods[1] {
+        second = through_ods(&second)?;
+    }
     let mut ops = vec![Op::AddDocument {
         sheets: other_sheets,
         reads: other.reads,
@@ -3592,6 +3654,37 @@ fn copy_or_cut_into_another_document() -> TestResult {
         ],
     );
     let found = pair_differences(vec![copy_over, cut_over, own_name, outside, back, after])?;
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn copy_or_cut_between_documents_of_xlsx_and_ods() -> TestResult {
+    let total = ("Total", "$S1.$A$2");
+    let mut pairs = Vec::new();
+    for (name, in_ods, cut) in [
+        ("copy_from_xlsx_to_ods", [false, true], false),
+        ("cut_from_xlsx_to_ods", [false, true], true),
+        ("copy_from_ods_to_xlsx", [true, false], false),
+        ("cut_from_ods_to_xlsx", [true, false], true),
+    ] {
+        let step = if cut {
+            cut_step("S1", "A1:C4")?
+        } else {
+            copy_step("S1", "A1:C4")?
+        };
+        let (source, other) = pair_books(&[total], &[total]);
+        let mut pair = Pair::new(
+            name,
+            source,
+            other,
+            vec![(0, step), (1, paste_step("S1", "A10")?)],
+        );
+        pair.in_ods = in_ods;
+        pairs.push(pair);
+    }
+    let found = pair_differences(pairs)?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
 }
@@ -6408,6 +6501,138 @@ fn several_areas_make_one_block() -> TestResult {
         cut_several,
         cut_touching,
     ])?;
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_range_that_names_its_sheet_twice_follows_a_cut() -> TestResult {
+    let case = Case {
+        name: "repeated_sheet_cut".to_owned(),
+        sheets: vec![
+            sheet(
+                "Data",
+                &[
+                    ("A1", CellInput::Number(1.0)),
+                    ("B2", CellInput::Number(2.0)),
+                    ("H1", formula("=SUM($Data.A1:$Data.B2)")),
+                ],
+            ),
+            sheet("Other", &[("A1", formula("=SUM($Data.A1:$Data.B2)"))]),
+        ],
+        ops: vec![
+            Op::Cut {
+                sheet: "Data".to_owned(),
+                range: "A1:B2".to_owned(),
+            },
+            Op::Paste {
+                sheet: "Data".to_owned(),
+                cell: "D3".to_owned(),
+            },
+        ],
+        reads: vec![read("Data", "H1:H1"), read("Other", "A1:A1")],
+    };
+    let found = differences(
+        case,
+        &[
+            Operation::Cut {
+                target: (cells_ref("Data", "A1", "B2")?).into(),
+            },
+            Operation::Paste {
+                target: (cells_ref("Data", "D3", "D3")?).into(),
+            },
+        ],
+        &[],
+    )?;
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn ranges_of_sheets_cover_the_sheets_between_their_ends_after_moves() -> TestResult {
+    let sheets = || {
+        vec![
+            sheet("Sa", &[("A1", CellInput::Number(1.0))]),
+            sheet("Sb", &[("A1", CellInput::Number(10.0))]),
+            sheet("Sc", &[("A1", CellInput::Number(100.0))]),
+            sheet("Sd", &[("A1", CellInput::Number(1000.0))]),
+            sheet(
+                "F",
+                &[
+                    ("A1", formula("=SUM($Sa.A1:$Sc.A1)")),
+                    ("A2", formula("=SUM($Sb.A1:$Sd.A1)")),
+                ],
+            ),
+        ]
+    };
+    let moved = |sheet: &str, position: u32| {
+        (
+            Op::MoveSheet {
+                sheet: sheet.to_owned(),
+                position,
+            },
+            Operation::MoveSheet {
+                sheet: sheet.to_owned(),
+                position: usize::try_from(position).unwrap_or(usize::MAX),
+            },
+        )
+    };
+    let copied = |sheet: &str, position: u32| {
+        (
+            Op::DuplicateSheet {
+                sheet: sheet.to_owned(),
+                name: Some("Copy".to_owned()),
+                position,
+            },
+            Operation::DuplicateSheet {
+                sheet: sheet.to_owned(),
+                name: Some("Copy".to_owned()),
+                position: usize::try_from(position).unwrap_or(usize::MAX),
+            },
+        )
+    };
+    let scenarios = [
+        ("into_the_range", vec![moved("Sd", 1)]),
+        ("out_of_the_range", vec![moved("Sb", 4)]),
+        ("last_end_before_the_first", vec![moved("Sc", 0)]),
+        ("first_end_after_the_last", vec![moved("Sa", 3)]),
+        ("copy_inside", vec![copied("Sd", 1)]),
+        ("copy_of_an_end_beside_it", vec![copied("Sc", 3)]),
+        ("formula_sheet_inside", vec![moved("F", 1)]),
+        (
+            "added_inside",
+            vec![(
+                Op::AddSheet {
+                    name: "N".to_owned(),
+                    position: 1,
+                },
+                Operation::AddSheet {
+                    name: "N".to_owned(),
+                    position: 1,
+                },
+            )],
+        ),
+    ];
+    let mut found = Vec::new();
+    for (label, steps) in scenarios {
+        let (ops, operations): (Vec<Op>, Vec<Operation>) = steps.into_iter().unzip();
+        let mut ops = ops;
+        ops.push(Op::RecalculateHard);
+        let case = Case {
+            name: format!("ranges_of_sheets_{label}"),
+            sheets: sheets(),
+            ops,
+            reads: vec![read("F", "A1:A2")],
+        };
+        let (differences, _, _) = compare(case, |_| {}, &operations, calculated_all, &[], true)?;
+        found.extend(
+            differences
+                .into_iter()
+                .map(|difference| format!("{label}: {difference}")),
+        );
+    }
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
 }

@@ -132,6 +132,7 @@ fn read_with_workers<R: Read + Seek>(mut source: R, workers: usize) -> Result<Wo
     read_default_font(&mut archive, &targets, &mut workbook)?;
     let mut sheet_parts = std::collections::HashSet::new();
     let mut prefixed = workbook_part.frame.prefixed;
+    let active = workbook_part.active;
     for (position, entry) in workbook_part.sheets.into_iter().enumerate() {
         let name = unused_sheet_name(&workbook, &entry.name);
         // A sheet whose relationship is missing is an empty sheet.
@@ -158,14 +159,7 @@ fn read_with_workers<R: Read + Seek>(mut source: R, workers: usize) -> Result<Wo
         )?;
         sheet_parts.insert(part);
     }
-    // A workbook with no sheet has the one that `LibreOffice` makes.
-    if workbook.sheets().len() == 0 {
-        add_empty_sheet(
-            &mut workbook,
-            "Sheet1".to_owned(),
-            sheetrs_core::Visibility::Visible,
-        );
-    }
+    open_on_sheet(&mut workbook, active)?;
     refquirk::settle(&mut workbook)?;
     mark_stale_on_zero_caches(&context, &mut workbook);
     let named = read_external_links(
@@ -208,6 +202,21 @@ fn read_with_workers<R: Read + Seek>(mut source: R, workers: usize) -> Result<Wo
         Err(reason) => workbook.set_uncarried(reason),
     }
     Ok(workbook)
+}
+
+/// Makes the sheet at `active` the one the workbook opens on, after giving a workbook with no
+/// sheet the one that `LibreOffice` makes.
+fn open_on_sheet(workbook: &mut Workbook, active: usize) -> Result<(), Error> {
+    if workbook.sheets().len() == 0 {
+        add_empty_sheet(
+            workbook,
+            "Sheet1".to_owned(),
+            sheetrs_core::Visibility::Visible,
+        );
+    }
+    workbook
+        .set_active_sheet(active)
+        .map_err(|_| Error::malformed(WORKBOOK_PART, "an active sheet that is not read"))
 }
 
 /// Reads the sheet `name` of the workbook from `part`, and says whether the part names its

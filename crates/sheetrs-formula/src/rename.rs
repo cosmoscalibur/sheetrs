@@ -23,6 +23,7 @@ fn kind(kind_of: &Kind, rename: &mut impl FnMut(&str) -> String) -> Kind {
             sheets: reference.sheets.as_ref().map(|sheets| Sheets {
                 first: rename(&sheets.first),
                 last: sheets.last.as_deref().map(&mut *rename),
+                repeated: sheets.repeated,
             }),
             area: reference.area,
         }),

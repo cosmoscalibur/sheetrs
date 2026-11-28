@@ -509,6 +509,7 @@ impl Parser<'_> {
             return self.sheet_target(Sheets {
                 first: name,
                 last: Some(last),
+                repeated: false,
             });
         }
         if self.peek() != Some('!') {
@@ -519,10 +520,12 @@ impl Parser<'_> {
             Some((first, last)) => Sheets {
                 first: first.to_owned(),
                 last: Some(last.to_owned()),
+                repeated: false,
             },
             None => Sheets {
                 first: name,
                 last: None,
+                repeated: false,
             },
         };
         self.sheet_target(sheets)
@@ -542,10 +545,12 @@ impl Parser<'_> {
             let mark = self.at;
             self.at += 1;
             if let Some((last, second)) = self.second_sheet_cell() {
+                let repeated = sheetrs_core::is_same_name(&last, &sheets.first);
                 return Ok(Kind::Reference(Reference {
                     sheets: Some(Sheets {
                         first: sheets.first,
-                        last: Some(last),
+                        last: (!repeated).then_some(last),
+                        repeated,
                     }),
                     area: Area::Range(first, second),
                 }));
@@ -643,11 +648,17 @@ impl Parser<'_> {
             (Part::Row(from), Some(Part::Row(to))) => Area::Rows(from, to),
             _ => return Err(Error),
         };
-        // A second part that repeats the sheet of the first is kept, as XLSX keeps `S1!A1:S1!B2`, so
-        // that the text is written again as it was read.
-        let sheets = first_sheet.map(|first| Sheets {
-            last: last_sheet,
-            first,
+        // A second part that repeats the sheet of the first is a range of that sheet, which keeps
+        // the repetition so that ODS writes it again.
+        let sheets = first_sheet.map(|first| {
+            let repeated = last_sheet
+                .as_ref()
+                .is_some_and(|last| sheetrs_core::is_same_name(last, &first));
+            Sheets {
+                last: last_sheet.filter(|_| !repeated),
+                repeated,
+                first,
+            }
         });
         let area = match (&sheets, area) {
             // A single cell that spans sheets is `A1:A1` across them.
@@ -766,6 +777,7 @@ impl Parser<'_> {
                 let sheets = Sheets {
                     first: word,
                     last: None,
+                    repeated: false,
                 };
                 return self.sheet_target(sheets);
             }
@@ -790,6 +802,7 @@ impl Parser<'_> {
                     let sheets = Sheets {
                         first: word,
                         last: Some(last),
+                        repeated: false,
                     };
                     return self.sheet_target(sheets);
                 }
@@ -802,15 +815,16 @@ impl Parser<'_> {
             Some(rest) => rest.to_owned(),
             None => word,
         };
+        // The truth values win over a name spelled as them, as the oracle reads them.
+        if word.eq_ignore_ascii_case("true") || word.eq_ignore_ascii_case("false") {
+            return Ok(Kind::Boolean(word.eq_ignore_ascii_case("true")));
+        }
         let defined = self
             .context
             .names
             .iter()
             .any(|name| name.eq_ignore_ascii_case(&word));
         if !defined {
-            if word.eq_ignore_ascii_case("true") || word.eq_ignore_ascii_case("false") {
-                return Ok(Kind::Boolean(word.eq_ignore_ascii_case("true")));
-            }
             if word == "INF" {
                 return Ok(Kind::Number(f64::INFINITY));
             }

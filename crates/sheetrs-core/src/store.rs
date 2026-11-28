@@ -1060,6 +1060,10 @@ impl Sheet {
         self.visibility = visibility;
     }
 
+    pub(crate) fn visibility(&self) -> Visibility {
+        self.visibility
+    }
+
     pub(crate) fn set_name(&mut self, name: &str) {
         name.clone_into(&mut self.name);
     }
@@ -1690,7 +1694,7 @@ impl<'a> SheetBuilder<'a> {
     /// Adds the sheet to the workbook.
     pub fn finish(mut self) {
         self.sheet.seal();
-        self.workbook.sheets.push(self.sheet);
+        self.workbook.push_sheet(self.sheet);
     }
 
     /// Puts the sheet in the place of the sheet at `index`, which the workbook drops; the sheet
@@ -1699,7 +1703,7 @@ impl<'a> SheetBuilder<'a> {
         self.sheet.seal();
         match self.workbook.sheets.get_mut(index) {
             Some(place) => *place = self.sheet,
-            None => self.workbook.sheets.push(self.sheet),
+            None => self.workbook.push_sheet(self.sheet),
         }
     }
 
@@ -1710,7 +1714,7 @@ impl<'a> SheetBuilder<'a> {
     pub fn finish_loaded(mut self) {
         self.sheet.seal();
         self.sheet.drop_invalid_shared_groups();
-        self.workbook.sheets.push(self.sheet);
+        self.workbook.push_sheet(self.sheet);
     }
 }
 

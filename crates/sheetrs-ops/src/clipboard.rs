@@ -889,9 +889,10 @@ impl Carry<'_> {
             && (self.held.first.col..=self.held.last.col).contains(&resolved.columns.1);
         if inside {
             return Ok(Some(Kind::Reference(Cells {
-                sheets: reference.sheets.as_ref().map(|_| Sheets {
+                sheets: reference.sheets.as_ref().map(|written| Sheets {
                     first: self.dest_name.to_owned(),
                     last: None,
+                    repeated: written.repeated,
                 }),
                 area: followed_area(reference.area, self.rows, self.columns)?,
             })));
@@ -903,6 +904,7 @@ impl Carry<'_> {
                     sheets: Some(Sheets {
                         first: origin.sheets[origin.sheet].clone(),
                         last: None,
+                        repeated: false,
                     }),
                     area: reference.area,
                 })
@@ -1626,7 +1628,9 @@ fn shift_leaves_formulas(
                 };
                 let on = match &reference.sheets {
                     None => Some(index),
-                    Some(Sheets { first, last: None }) => sheet_names
+                    Some(Sheets {
+                        first, last: None, ..
+                    }) => sheet_names
                         .iter()
                         .position(|name| is_same_name(name, first)),
                     Some(_) => Some(dest),

@@ -47,11 +47,32 @@ is the evaluation of each formula in the order of the graph. Three runs of `form
 | `PT2026` | 0.84 s | 3.36 s | 25 % |
 | `TC2025` | 1.46 s | 6.07 s | 24 % |
 
-The share of each function inside the evaluation is open: `scripts/profile.sh <book> <label> sheetrs-calc:formula_phases`
-samples this program with `perf` in a container of its own, which `scripts/guard.sh` starts only with 25 GiB of free
-disk. The flow of production sampled the same way on `TC2025` ([performance](../performance.md)) gives 19.9 % of its
-CPU time to the evaluation (`Resolution::calculate`) and 13.2 % to the building of the graph (`Graph::of`, most of it
-the parse of the formulas), which that flow builds twice and which the table above times once.
+`scripts/profile.sh <book> <label> sheetrs-calc:formula_phases` samples this program with `perf` (user CPU time,
+499 Hz, call graphs, in a container of its own). On `TC2025`, of the samples of the whole run (every phase and both
+threads; a frame counts for each sample that has it on its stack, so nested calls add up to more than their caller):
+
+| Part | Share of the samples |
+| --- | --- |
+| Reading the book (`sheetrs_xlsx::read_with_workers`) | 21.1 % |
+| Building the graph (`Graph::of`), most of it the parse of the formulas | 13.2 % |
+| Evaluation (`Resolution::calculate`) | 26.1 % |
+| inside it, the calls of functions (`functions::call`) | 16.9 % |
+| inside it, the values of cells read (`Site::cell_value`) | 11.3 % |
+| `IF` | 7.4 % |
+| sums and counts over ranges (`summarize`, `SUM`), walking the cells column by column | 7.2 % |
+| `IFERROR` | 6.7 % |
+| lookups in tables (`table_lookup`, `sorted_match`, `LOOKUP`) | 4.8 % |
+| `ROUND` and its kin (`round_with`) | 4.2 % |
+| the logical functions (`AND`, `OR`) | 4.1 % |
+| Parse phase of the program (`parse`, with `shift` for the cells of shared groups) | 20.3 % in the parser, 5.4 % in `shift` |
+| Print phase of the program (`Printer::expression`) | 10.2 % |
+| Dropping parsed trees (`drop_glue::<Kind>`) | 8.4 % |
+
+The functions nest (`IF` holds sums and lookups), so their shares overlap. The evaluation spends its time in the
+functions that read ranges and in the reading of cells (`SheetView::get` and `view_at` together 5 % of all
+samples); no single function dominates. The flow of production sampled the same way on `TC2025`
+([performance](../performance.md)) gives 19.9 % of its CPU time to the evaluation and 13.2 % to the building of
+the graph, which that flow builds twice and which the table above times once.
 
 ## Contrast with LibreOffice
 

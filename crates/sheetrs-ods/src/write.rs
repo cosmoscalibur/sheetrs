@@ -27,6 +27,7 @@ const MIME_TYPE: &str = "application/vnd.oasis.opendocument.spreadsheet";
 /// The version of the format of the packages the writer starts.
 const ODF_VERSION: &str = "1.4";
 const MANIFEST_PART: &str = "META-INF/manifest.xml";
+const SETTINGS_PART: &str = "settings.xml";
 const FLUSH_BYTES: usize = 1 << 16;
 /// The name of the style that hides a table.
 const HIDDEN_STYLE: &str = "ta_hidden";
@@ -307,15 +308,32 @@ pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(),
     // The media type goes first and is not compressed, which is how readers recognise the format.
     archive.start_file("mimetype", stored)?;
     archive.write_all(MIME_TYPE.as_bytes())?;
+    let active_name = workbook
+        .sheets()
+        .nth(workbook.active_sheet())
+        .map(|view| view.name());
     if let Some(package) = package {
         let locale = workbook.settings().locale.as_ref();
         let styles = locale.map(|locale| package_styles(package, locale, &version));
         let styles = styles.transpose()?.flatten();
+        // The settings are written again only when they open on another sheet than the model's.
+        let settings = package
+            .parts
+            .iter()
+            .find(|part| part.name == SETTINGS_PART)
+            .filter(|part| {
+                crate::properties::settled_active_sheet(workbook, &part.bytes)
+                    != workbook.active_sheet()
+            })
+            .zip(active_name)
+            .and_then(|(part, name)| crate::properties::with_active_sheet(&part.bytes, name));
         for part in package.parts.iter().filter(|part| part.name != "mimetype") {
             archive.start_file(part.name.as_str(), deflated)?;
-            match (&styles, part.name.as_str()) {
-                (Some(changed), "styles.xml") => archive.write_all(changed)?,
-                (Some(_), MANIFEST_PART) if !has_part(package, "styles.xml") => {
+            match (&styles, &settings, part.name.as_str()) {
+                (_, Some(changed), SETTINGS_PART) | (Some(changed), _, "styles.xml") => {
+                    archive.write_all(changed)?;
+                }
+                (Some(_), _, MANIFEST_PART) if !has_part(package, "styles.xml") => {
                     archive.write_all(&manifest_with_styles(&part.bytes)?)?;
                 }
                 _ => archive.write_all(&part.bytes)?,
@@ -336,11 +354,19 @@ pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(),
             }
         }
     } else {
+        // The office opens on the first sheet when no settings name another.
+        let active_name = active_name.filter(|_| workbook.active_sheet() > 0);
         archive.start_file(MANIFEST_PART, deflated)?;
-        archive.write_all(manifest(workbook.settings().locale.is_some()).as_bytes())?;
+        archive.write_all(
+            manifest(workbook.settings().locale.is_some(), active_name.is_some()).as_bytes(),
+        )?;
         if let Some(locale) = &workbook.settings().locale {
             archive.start_file("styles.xml", deflated)?;
             archive.write_all(crate::styles::part(locale, &version).as_bytes())?;
+        }
+        if let Some(name) = active_name {
+            archive.start_file(SETTINGS_PART, deflated)?;
+            archive.write_all(crate::properties::settings_part(name, &version).as_bytes())?;
         }
         archive.start_file("content.xml", deflated)?;
         write_content(&mut archive, workbook, &version)?;
@@ -453,12 +479,17 @@ fn manifest_with_styles(manifest: &[u8]) -> Result<Vec<u8>, Error> {
     Ok(writer.into_inner())
 }
 
-fn manifest(styles: bool) -> String {
-    let styles = if styles {
-        r#"<manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/>"#
-    } else {
-        ""
+fn manifest(styles: bool, settings: bool) -> String {
+    let entry = |listed: bool, path: &str| {
+        if listed {
+            format!(
+                r#"<manifest:file-entry manifest:full-path="{path}" manifest:media-type="text/xml"/>"#
+            )
+        } else {
+            String::new()
+        }
     };
+    let styles = entry(styles, "styles.xml") + &entry(settings, SETTINGS_PART);
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="{ODF_VERSION}"><manifest:file-entry manifest:full-path="/" manifest:media-type="{MIME_TYPE}"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>{styles}</manifest:manifest>"#
     )
