@@ -1,9 +1,11 @@
 # Linter
 
 The rules of `sheetrs-lint` read a workbook as the model holds it and report what a reviewer
-should look at. They are not behaviour of the oracle: they are the rules of the linter that the
-project had before, kept as the reference for what the model must expose, so each page says what
-a rule reports, what it does not, its parameters and its severity, and the test that shows it.
+should look at. They are not behaviour of the oracle: they come from the public documentation of PerfectXL and
+ExceLint, and from rules of the project's own after those. [sources.md](sources.md) lists what each source
+documents, which rule answers it and where the rule departs from it; a rule that departs, or that has no
+source, is an open defect of this page. Each page says what a rule reports, what it does not, its parameters and
+its severity, and the test that shows it.
 
 A violation has a rule (`FILE1003`), a scope (the workbook, a sheet or a cell), a severity and a
 message. The rules run in the order of `rules::all`, which groups them by what they read, and report in the
@@ -45,6 +47,7 @@ rules about the tree skip it.
 
 | Defect | Stage | Depends on |
 | --- | --- | --- |
+| The rules were first written from the list of the linter that the project had before, not from the sources; each one is to be brought to its source or marked as its own, and ExceLint's analysis is not written. | M6 | [sources.md](sources.md). |
 | The other rules of the reference are not written: `ERR103`, `CALC202`, `CALC205`, `REF304`, `REF305`, `REF306`, `REF309`, `REF310`, `INT401` to `INT403`, `CPX502`, `CPX503`, `VUL601`, `DATA703`, `DATA706`, `EXT801`, `EXT802`, `FILE1001` and `FILE1002`. | M6 | The ones that read formulas need the tree of a formula and the dependencies of the cells (`sheetrs-formula`, `sheetrs-calc`); the ones about conditional formats, merged cells and file properties need the model to expose them. |
 | Each rule that reads formulas parses and prints them again: a workbook of a million formulas is read about a dozen times. The formulas should be read once and given to every rule. | M6 | A shape of the rules that takes the formulas as a stream. |
 | The parameters have no file: the configuration is a struct with defaults. | M6 | A file format for the configuration and the per-sheet overrides of the reference. |
