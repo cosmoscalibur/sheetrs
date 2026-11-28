@@ -39,6 +39,7 @@ pub use eval::{
 pub use format::edit_text;
 pub use leaves::{map_leaves, visit};
 pub use loaded::{Grammar, grammar_prefix, keeps_cached_result};
+pub use matcher::search_fold;
 pub use parse::{Context, Error, parse, parse_at};
 pub use print::{Dialect, print, print_at, print_native, sheet_name};
 pub use relocate::{Relocation, relocate};

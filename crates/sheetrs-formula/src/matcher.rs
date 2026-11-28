@@ -51,7 +51,7 @@ pub(crate) enum Tok {
 
 /// The letters of `c` in the search fold: its lower case spelled out through its upper case (`ß`
 /// is `ss`, final sigma is sigma, the Kelvin sign is `k`), with `ı` and `İ` themselves.
-fn search_fold(c: char, out: &mut Vec<char>) {
+pub fn search_fold(c: char, out: &mut Vec<char>) {
     if c == 'İ' || c == 'ı' {
         out.push(c);
         return;

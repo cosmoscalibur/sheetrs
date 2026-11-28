@@ -23,18 +23,11 @@ pub(crate) struct Matcher {
     expands: bool,
 }
 
-/// The letters of `c` in the search fold: its lower case spelled out through its upper case (`ß`
-/// is `ss`, final sigma is sigma), with `ı` and `İ` themselves.
+/// The letters of `c` in the search fold, appended to `out`.
 fn push_folded(c: char, out: &mut String) {
-    if c == 'İ' || c == 'ı' {
-        out.push(c);
-        return;
-    }
-    for lowered in c.to_lowercase() {
-        for upper in lowered.to_uppercase() {
-            out.extend(upper.to_lowercase());
-        }
-    }
+    let mut letters = Vec::with_capacity(3);
+    sheetrs_formula::search_fold(c, &mut letters);
+    out.extend(letters);
 }
 
 /// The text in the search fold and, for each of its bytes, the bytes of `text` that it comes from.
