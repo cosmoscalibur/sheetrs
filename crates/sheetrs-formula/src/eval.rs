@@ -1279,6 +1279,32 @@ fn node(expression: &Expr, sheets: &[&str], sheet: usize) -> Node {
     }
 }
 
+/// Whether an array written in a formula is not one: its rows differ in size, or an item is an error
+/// or is not a constant.
+fn array_is_invalid(rows: &[Vec<(Expr, String)>]) -> bool {
+    rows.windows(2).any(|pair| pair[0].len() != pair[1].len())
+        || rows
+            .iter()
+            .flatten()
+            .any(|(item, _)| matches!(item.kind, Kind::Error(_)) || !is_array_constant(item))
+}
+
+/// Whether `expression` has, anywhere in it, an array that is not one: the oracle cannot compile it,
+/// so the calls that look at errors do not catch it.
+fn has_invalid_array(expression: &Expr) -> bool {
+    match &expression.kind {
+        Kind::Call { arguments, .. } => arguments
+            .iter()
+            .any(|argument| has_invalid_array(&argument.value)),
+        Kind::Unary(_, inner) | Kind::Percent(inner, _) | Kind::Group(inner, _) => {
+            has_invalid_array(inner)
+        }
+        Kind::Binary { left, right, .. } => has_invalid_array(left) || has_invalid_array(right),
+        Kind::Array(rows, _) => array_is_invalid(rows),
+        _ => false,
+    }
+}
+
 /// Whether `expression` calls, anywhere in it, a function that does not exist with arguments.
 fn calls_unknown_with_arguments(expression: &Expr) -> bool {
     match &expression.kind {
@@ -1418,6 +1444,13 @@ fn call_node(
     {
         return constant(error(ErrorKind::Other("Err:509".into())));
     }
+    if matches!(name.as_str(), "IFERROR" | "ISERROR" | "ISNA")
+        && arguments
+            .iter()
+            .any(|argument| has_invalid_array(&argument.value))
+    {
+        return constant(error(ErrorKind::Other("Err:539".into())));
+    }
     let Some(spec) = crate::functions::lookup(name) else {
         return constant(error(ErrorKind::Name));
     };
@@ -1513,13 +1546,7 @@ fn is_array_constant(expression: &Expr) -> bool {
 }
 
 fn array_node(rows: &[Vec<(Expr, String)>], sheets: &[&str], sheet: usize) -> Node {
-    let ragged = rows.windows(2).any(|pair| pair[0].len() != pair[1].len());
-    if ragged
-        || rows
-            .iter()
-            .flatten()
-            .any(|(item, _)| matches!(item.kind, Kind::Error(_)) || !is_array_constant(item))
-    {
+    if array_is_invalid(rows) {
         return constant(error(ErrorKind::Other("Err:539".into())));
     }
     let rows: Vec<Vec<Node>> = rows
