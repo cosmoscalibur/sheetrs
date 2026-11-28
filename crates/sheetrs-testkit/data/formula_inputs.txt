@@ -296,3 +296,11 @@ IFERROR({},1)
 LEN({})
 {""}
 SUM({""})
+Sheet1!A1:Sheet1!A1
+Sheet1!A1:Sheet1!B2
+SUM(Sheet1!A1:Sheet1!B2)
+rng:Sheet1!A1:B2
+N1:S1!A1
+SUM(rng:S1!A1:B2)
+nosuch:S1!A1
+S1:nosuch!A1

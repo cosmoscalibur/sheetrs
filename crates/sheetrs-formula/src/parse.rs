@@ -643,9 +643,10 @@ impl Parser<'_> {
             (Part::Row(from), Some(Part::Row(to))) => Area::Rows(from, to),
             _ => return Err(Error),
         };
-        // A reference to one sheet repeats its name on the second part only if it spans sheets.
+        // A second part that repeats the sheet of the first is kept, as XLSX keeps `S1!A1:S1!B2`, so
+        // that the text is written again as it was read.
         let sheets = first_sheet.map(|first| Sheets {
-            last: last_sheet.filter(|last| *last != first),
+            last: last_sheet,
             first,
         });
         let area = match (&sheets, area) {
