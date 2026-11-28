@@ -33,9 +33,9 @@ fn status_kib(field: &str) -> u64 {
 }
 
 /// Starts a phase: the high-water mark of the resident set goes back to the current one.
-fn start_phase() -> Instant {
-    let _ = std::fs::write("/proc/self/clear_refs", "5");
-    Instant::now()
+fn start_phase() -> std::io::Result<Instant> {
+    std::fs::write("/proc/self/clear_refs", "5")?;
+    Ok(Instant::now())
 }
 
 /// Ends a phase and prints its line.
@@ -57,15 +57,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Err(_) => 46_000.5,
     };
 
-    let started = start_phase();
+    let started = start_phase()?;
     let mut workbook = sheetrs_xlsx::read(File::open(path)?)?;
     end_phase("read", started);
 
-    let started = start_phase();
+    let started = start_phase()?;
     drop(Dependencies::of(&workbook));
     end_phase("graph", started);
 
-    let started = start_phase();
+    let started = start_phase()?;
     let report = recalculate(
         &mut workbook,
         Options {
@@ -75,7 +75,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     end_phase("calculate", started);
 
-    let started = start_phase();
+    let started = start_phase()?;
     let names: Vec<&str> = workbook
         .names()
         .iter()
@@ -123,7 +123,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     end_phase("parse", started);
 
-    let started = start_phase();
+    let started = start_phase()?;
     let printed: usize = parsed
         .iter()
         .map(|expression| print(expression, Dialect::Ooxml).len())

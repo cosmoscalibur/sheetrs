@@ -18,13 +18,14 @@ the project (2 CPUs, 4 GiB):
   26.8 and calls `calculateAll` three times. Its peak is the one of `soffice.bin` plus the script, reset before
   each phase, so it holds the loaded document.
 
-`scripts/bench-formulas.sh summary <round>` keeps the least time of each phase and the greatest peak. One
-session, with another job of the project running on the machine at the same time.
+`scripts/bench-formulas.sh summary <round>` keeps the least time of each phase and the greatest peak. The ratios are
+computed from the milliseconds. The figures were taken with another job of the project running on the same machine,
+so they place the engine against the office and are not budgets (those are in [performance](../performance.md)).
 
 ## Parse and print
 
 Every formula of the book: a cell of a shared group is its anchor parsed once and shifted. The peak is the
-one of the read workbook plus every parsed formula kept until the print ends, 1.2 KB to 2.0 KB per formula.
+one of the read workbook plus every parsed formula kept until the print ends: the peak of the parse less that of the calculation is 1.1 KB to 2.1 KB per formula.
 
 | Book | Formulas | Parse | Print | Peak with the parsed formulas |
 | --- | --- | --- | --- | --- |
@@ -46,12 +47,11 @@ is the evaluation of each formula in the order of the graph. Three runs of `form
 | `PT2026` | 0.84 s | 3.36 s | 25 % |
 | `TC2025` | 1.46 s | 6.07 s | 24 % |
 
-The flow of production sampled with `perf` (`scripts/profile.sh`, see [performance](../performance.md)) gives the
-same split from its side: the evaluation (`Resolution::calculate`) is 19.9 % of the CPU time of that flow on
-`TC2025` and the building of the graph (`Graph::of`) 13.2 %, most of it the parse of the formulas. Sampling
-`formula_phases` itself (`scripts/profile.sh <book> <label> sheetrs-calc:formula_phases`) needs the profiling
-container, which asks for 25 GiB of free disk that the machine did not have in this session, so the share of
-each function inside the evaluation is not measured here.
+The share of each function inside the evaluation is open: `scripts/profile.sh <book> <label> sheetrs-calc:formula_phases`
+samples this program with `perf` in a container of its own, which `scripts/guard.sh` starts only with 25 GiB of free
+disk. The flow of production sampled the same way on `TC2025` ([performance](../performance.md)) gives 19.9 % of its
+CPU time to the evaluation (`Resolution::calculate`) and 13.2 % to the building of the graph (`Graph::of`, most of it
+the parse of the formulas), which that flow builds twice and which the table above times once.
 
 ## Contrast with LibreOffice
 
@@ -75,5 +75,5 @@ read, or the document loaded, and the calculation).
 
 The calculation alone takes sheetrs 2.0 to 3.4 times what `calculateAll` takes the office; from the file, read
 and calculation take 0.53 to 0.69 of the office's load and calculation, and the peak memory is 0.11 to 0.22 of
-the office's. Without the graph, which `calculateAll` has already built when the document loaded, the evaluation
-of `PT2026` and `TC2025` is 2.52 s and 4.61 s, 1.5 and 1.8 times the office's.
+the office's. Less the graph of the runs of the table above (0.84 s and 1.46 s, measured apart from the runs of
+this table), the calculation of `PT2026` and `TC2025` is 2.55 s and 4.51 s, 1.5 and 1.7 times the office's.
