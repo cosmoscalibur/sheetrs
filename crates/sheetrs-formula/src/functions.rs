@@ -3115,10 +3115,11 @@ fn text_function(args: &mut Args<'_, '_>) -> Operand {
     match value {
         Value::Error(kind) => error(kind),
         Value::Text(source) => string(crate::format::text_with(&format, &source)),
-        // The engine does not write fractions: an error says so where a text would be a wrong one.
-        _ if crate::format::has_fraction(&format) => error(ErrorKind::Other("Err:502".into())),
         other => match number_of(&other) {
-            Ok(n) => string(crate::format::number_with(&format, n)),
+            Ok(n) => match crate::format::fraction_text(&format, n) {
+                Some(text) => string(text),
+                None => string(crate::format::number_with(&format, n)),
+            },
             Err(kind) => error(kind),
         },
     }

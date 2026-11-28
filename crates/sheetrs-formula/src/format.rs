@@ -577,37 +577,276 @@ pub(crate) fn general(value: f64) -> String {
     }
 }
 
-/// Whether a format writes a fraction (`# ?/?`, `?/8`): a `/` between places of digits, outside
-/// quotes, escapes and brackets. The engine does not write fractions.
-pub(crate) fn has_fraction(format: &str) -> bool {
-    let characters: Vec<char> = format.chars().collect();
-    let (mut quoted, mut bracketed, mut escaped) = (false, false, false);
-    for (at, character) in characters.iter().enumerate() {
-        if escaped {
-            escaped = false;
-        } else if quoted {
-            quoted = *character != '\"';
-        } else if bracketed {
-            bracketed = *character != ']';
-        } else {
-            match character {
-                '\\' | '_' | '*' => escaped = true,
-                '"' => quoted = true,
-                '[' => bracketed = true,
-                '/' => {
-                    let before = at.checked_sub(1).and_then(|before| characters.get(before));
-                    let after = characters.get(at + 1);
-                    if matches!(before, Some('?' | '#' | '0'))
-                        && matches!(after, Some('?' | '#' | '0'..='9'))
-                    {
-                        return true;
-                    }
+/// A piece of a section of a format of fractions.
+enum Piece {
+    Place(char),
+    Literal(String),
+    Slash,
+}
+
+/// Whether a digit goes on the digits of a fixed denominator: the bar comes right before it, with a
+/// digit that is not a zero, or other digits of the denominator do.
+fn in_denominator_digits(pieces: &[Piece], digit: char) -> bool {
+    match pieces {
+        [.., Piece::Slash] => digit != '0',
+        [.., Piece::Slash, Piece::Literal(text)] => text.chars().all(|c| c.is_ascii_digit()),
+        [.., Piece::Literal(before), Piece::Literal(text)] => {
+            before.chars().all(|c| c.is_ascii_digit()) && text.chars().all(|c| c.is_ascii_digit())
+        }
+        _ => false,
+    }
+}
+
+/// The pieces of a section: places for digits, literal text and the bar of the fraction. The digits
+/// that follow the bar are literal, as the fixed denominator.
+fn pieces_of(section: &str) -> Vec<Piece> {
+    let characters: Vec<char> = section.chars().collect();
+    let mut pieces = Vec::new();
+    let mut at = 0;
+    while at < characters.len() {
+        let character = characters[at];
+        at += 1;
+        match character {
+            '"' => {
+                let start = at;
+                while at < characters.len() && characters[at] != '"' {
+                    at += 1;
                 }
+                pieces.push(Piece::Literal(characters[start..at].iter().collect()));
+                at += 1;
+            }
+            '\\' | '_' => {
+                if let Some(next) = characters.get(at) {
+                    let text = if character == '_' { ' ' } else { *next };
+                    pieces.push(Piece::Literal(text.to_string()));
+                    at += 1;
+                }
+            }
+            '*' => at += 1,
+            '[' => {
+                while at < characters.len() && characters[at] != ']' {
+                    at += 1;
+                }
+                at += 1;
+            }
+            // The digits of a fixed denominator (`/16`) are written as they are.
+            '0'..='9' if in_denominator_digits(&pieces, character) => {
+                pieces.push(Piece::Literal(character.to_string()));
+            }
+            '0' | '#' | '?' => pieces.push(Piece::Place(character)),
+            '/' => pieces.push(Piece::Slash),
+            other => pieces.push(Piece::Literal(other.to_string())),
+        }
+    }
+    pieces
+}
+
+/// The parts of a section that writes a fraction: the places of the whole part, what is written
+/// before and after the digits, the places of the numerator, the denominator (places or a fixed
+/// number) and the text after it.
+struct Fraction {
+    prefix: String,
+    whole: Vec<char>,
+    separator: String,
+    numerator: Vec<char>,
+    denominator: Result<Vec<char>, u32>,
+    suffix: String,
+}
+
+fn fraction_of(section: &str) -> Option<Fraction> {
+    let pieces = pieces_of(section);
+    let slash = pieces
+        .iter()
+        .position(|piece| matches!(piece, Piece::Slash))?;
+    let mut numerator_start = slash;
+    while numerator_start > 0 && matches!(pieces[numerator_start - 1], Piece::Place(_)) {
+        numerator_start -= 1;
+    }
+    if numerator_start == slash {
+        return None;
+    }
+    let numerator = pieces[numerator_start..slash]
+        .iter()
+        .filter_map(|piece| match piece {
+            Piece::Place(kind) => Some(*kind),
+            _ => None,
+        })
+        .collect();
+    let (mut prefix, mut separator, mut whole) = (String::new(), String::new(), Vec::new());
+    for piece in &pieces[..numerator_start] {
+        match piece {
+            Piece::Place(kind) => {
+                prefix.push_str(&std::mem::take(&mut separator));
+                whole.push(*kind);
+            }
+            Piece::Literal(text) => separator.push_str(text),
+            Piece::Slash => return None,
+        }
+    }
+    if whole.is_empty() {
+        prefix = std::mem::take(&mut separator);
+    }
+    let mut at = slash + 1;
+    let mut kinds = Vec::new();
+    while let Some(Piece::Place(kind)) = pieces.get(at) {
+        kinds.push(*kind);
+        at += 1;
+    }
+    let mut fixed = String::new();
+    while let Some(Piece::Literal(text)) = pieces.get(at) {
+        if kinds.is_empty() && text.chars().all(|digit| digit.is_ascii_digit()) {
+            fixed.push_str(text);
+            at += 1;
+        } else {
+            break;
+        }
+    }
+    let denominator = if kinds.is_empty() {
+        Err(fixed.parse().ok().filter(|fixed| *fixed > 0)?)
+    } else {
+        Ok(kinds)
+    };
+    let suffix = pieces[at..]
+        .iter()
+        .filter_map(|piece| match piece {
+            Piece::Literal(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    Some(Fraction {
+        prefix,
+        whole,
+        separator,
+        numerator,
+        denominator,
+        suffix,
+    })
+}
+
+/// The numerator and the denominator that are nearest to `x`: the denominator is the fixed one, or the
+/// first of those up to `limit` whose numerator is nearest.
+fn nearest_fraction(x: f64, fixed: Result<u32, u32>) -> (f64, u32) {
+    // A half goes down: `0.0625` of eighths is `0`.
+    let rounded = |value: f64| (value - 0.5).ceil().max(0.0);
+    match fixed {
+        Ok(denominator) => (rounded(x * f64::from(denominator)), denominator),
+        Err(limit) => {
+            let (mut best, mut distance) = ((rounded(x), 1), f64::INFINITY);
+            for denominator in 1..=limit {
+                let numerator = rounded(x * f64::from(denominator));
+                let error = (x - numerator / f64::from(denominator)).abs();
+                if error < distance - 1e-15 {
+                    best = (numerator, denominator);
+                    distance = error;
+                }
+            }
+            best
+        }
+    }
+}
+
+/// A number written with a format of fractions (`# ?/?`, `?/8`), or `None` when the section that the
+/// number takes is not one.
+pub(crate) fn fraction_text(format: &str, value: f64) -> Option<String> {
+    let texts = split_sections(format);
+    let marks = Marks::of(format);
+    let sections: Vec<Section> = texts
+        .iter()
+        .map(|text| parse_section(text, marks))
+        .collect();
+    let (index, own_sign) = pick_section(&texts, &sections, value);
+    let fraction = fraction_of(&texts[index])?;
+    let x = value.abs();
+    let limit = |kinds: &[char]| 10_u32.pow(u32::try_from(kinds.len()).unwrap_or(1)) - 1;
+    let denominator = match &fraction.denominator {
+        Ok(kinds) => Err(limit(kinds)),
+        Err(fixed) => Ok(*fixed),
+    };
+    let mixed = !fraction.whole.is_empty();
+    let (mut whole, numerator, denominator) = if mixed {
+        let whole = x.floor();
+        let (numerator, denominator) = nearest_fraction(x - whole, denominator);
+        (whole, numerator, denominator)
+    } else {
+        let (numerator, denominator) = nearest_fraction(x, denominator);
+        (0.0, numerator, denominator)
+    };
+    let mut numerator = crate::numbers::whole(numerator).unwrap_or(0);
+    if mixed && numerator == i64::from(denominator) {
+        whole += 1.0;
+        numerator = 0;
+    }
+    let sign = if value < 0.0 && !own_sign && (numerator > 0 || whole > 0.0) {
+        "-"
+    } else {
+        ""
+    };
+    let spaced = fraction
+        .numerator
+        .iter()
+        .chain(fraction.denominator.as_ref().unwrap_or(&Vec::new()))
+        .any(|kind| *kind == '?');
+    let whole_text = if !mixed {
+        String::new()
+    } else if whole == 0.0 && numerator > 0 {
+        whole_text(&[], &fraction.whole, false)
+    } else {
+        let digits = crate::numbers::whole(whole).unwrap_or(0).to_string();
+        let digits: Vec<u8> = digits.bytes().map(|digit| digit - b'0').collect();
+        whole_text(&digits, &fraction.whole, false)
+    };
+    let block = if numerator > 0 || !mixed {
+        fraction_block(&fraction, numerator, denominator)
+    } else if spaced {
+        let blank = |kinds: &[char]| -> String {
+            kinds
+                .iter()
+                .filter(|kind| **kind == '?')
+                .map(|_| FIGURE_SPACE)
+                .collect()
+        };
+        let denominator_blank = fraction
+            .denominator
+            .as_ref()
+            .map_or(String::new(), |kinds| blank(kinds));
+        format!("{} {denominator_blank}", blank(&fraction.numerator))
+    } else {
+        String::new()
+    };
+    let separator = if mixed && (spaced || (!whole_text.is_empty() && !block.is_empty())) {
+        fraction.separator.as_str()
+    } else {
+        ""
+    };
+    Some(format!(
+        "{sign}{}{whole_text}{separator}{block}{}",
+        fraction.prefix, fraction.suffix
+    ))
+}
+
+/// The numerator and the denominator with the padding that the places of the format ask for.
+fn fraction_block(fraction: &Fraction, numerator: i64, denominator: u32) -> String {
+    let pad = |digits: String, kinds: &[char], left: bool| -> String {
+        let mut padding = String::new();
+        for kind in kinds.iter().skip(digits.len()) {
+            match kind {
+                '0' => padding.push('0'),
+                '?' => padding.push(FIGURE_SPACE),
                 _ => {}
             }
         }
-    }
-    false
+        if left {
+            format!("{padding}{digits}")
+        } else {
+            format!("{digits}{padding}")
+        }
+    };
+    let numerator_text = pad(numerator.to_string(), &fraction.numerator, true);
+    let denominator_text = match &fraction.denominator {
+        Ok(kinds) => pad(denominator.to_string(), kinds, false),
+        Err(_) => denominator.to_string(),
+    };
+    format!("{numerator_text}/{denominator_text}")
 }
 
 /// A number written with a format in the notation of the locale of the calculation; the letters of dates
