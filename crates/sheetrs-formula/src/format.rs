@@ -647,6 +647,7 @@ fn pieces_of(section: &str) -> Vec<Piece> {
 struct Fraction {
     prefix: String,
     whole: Vec<char>,
+    grouped: bool,
     separator: String,
     numerator: Vec<char>,
     denominator: Result<Vec<char>, u32>,
@@ -673,10 +674,19 @@ fn fraction_of(section: &str) -> Option<Fraction> {
         })
         .collect();
     let (mut prefix, mut separator, mut whole) = (String::new(), String::new(), Vec::new());
+    let mut grouped = false;
     for piece in &pieces[..numerator_start] {
         match piece {
             Piece::Place(kind) => {
-                prefix.push_str(&std::mem::take(&mut separator));
+                // A thousands comma among the places of the whole part groups them; any other
+                // literal there is not a format of fractions.
+                match separator.as_str() {
+                    "" => {}
+                    "," if !whole.is_empty() => grouped = true,
+                    _ if whole.is_empty() => prefix.push_str(&separator),
+                    _ => return None,
+                }
+                separator.clear();
                 whole.push(*kind);
             }
             Piece::Literal(text) => separator.push_str(text),
@@ -708,14 +718,16 @@ fn fraction_of(section: &str) -> Option<Fraction> {
     };
     let suffix = pieces[at..]
         .iter()
-        .filter_map(|piece| match piece {
-            Piece::Literal(text) => Some(text.as_str()),
-            _ => None,
+        .map(|piece| match piece {
+            Piece::Literal(text) => text.clone(),
+            Piece::Place(kind) => kind.to_string(),
+            Piece::Slash => "/".to_owned(),
         })
         .collect();
     Some(Fraction {
         prefix,
         whole,
+        grouped,
         separator,
         numerator,
         denominator,
@@ -739,6 +751,9 @@ fn nearest_fraction(x: f64, fixed: Result<u32, u32>) -> (f64, u32) {
                     best = (numerator, denominator);
                     distance = error;
                 }
+                if distance < 1e-15 {
+                    break;
+                }
             }
             best
         }
@@ -747,7 +762,7 @@ fn nearest_fraction(x: f64, fixed: Result<u32, u32>) -> (f64, u32) {
 
 /// A number written with a format of fractions (`# ?/?`, `?/8`), or `None` when the section that the
 /// number takes is not one.
-pub(crate) fn fraction_text(format: &str, value: f64) -> Option<String> {
+pub(crate) fn fraction_text(format: &str, value: f64) -> Option<Result<String, ()>> {
     let texts = split_sections(format);
     let marks = Marks::of(format);
     let sections: Vec<Section> = texts
@@ -755,8 +770,26 @@ pub(crate) fn fraction_text(format: &str, value: f64) -> Option<String> {
         .map(|text| parse_section(text, marks))
         .collect();
     let (index, own_sign) = pick_section(&texts, &sections, value);
-    let fraction = fraction_of(&texts[index])?;
+    // A bar after a place is the one of a fraction; `A/P` and `d/m` are not.
+    if !pieces_of(&texts[index])
+        .windows(2)
+        .any(|pair| matches!(pair, [Piece::Place(_), Piece::Slash]))
+    {
+        return None;
+    }
+    let Some(fraction) = fraction_of(&texts[index]) else {
+        return Some(Err(()));
+    };
+    // The oracle holds up to eight places for a denominator, and writes `#FMT` for a number past
+    // the whole numbers a double keeps.
+    let places_of = |kinds: &Result<Vec<char>, u32>| kinds.as_ref().map_or(0, Vec::len);
+    if fraction.numerator.len() > 8 || places_of(&fraction.denominator) > 8 {
+        return Some(Err(()));
+    }
     let x = value.abs();
+    if x >= 9_007_199_254_740_992.0 {
+        return Some(Ok("#FMT".to_owned()));
+    }
     let limit = |kinds: &[char]| 10_u32.pow(u32::try_from(kinds.len()).unwrap_or(1)) - 1;
     let denominator = match &fraction.denominator {
         Ok(kinds) => Err(limit(kinds)),
@@ -789,11 +822,11 @@ pub(crate) fn fraction_text(format: &str, value: f64) -> Option<String> {
     let whole_text = if !mixed {
         String::new()
     } else if whole == 0.0 && numerator > 0 {
-        whole_text(&[], &fraction.whole, false)
+        whole_text(&[], &fraction.whole, fraction.grouped)
     } else {
         let digits = crate::numbers::whole(whole).unwrap_or(0).to_string();
         let digits: Vec<u8> = digits.bytes().map(|digit| digit - b'0').collect();
-        whole_text(&digits, &fraction.whole, false)
+        whole_text(&digits, &fraction.whole, fraction.grouped)
     };
     let block = if numerator > 0 || !mixed {
         fraction_block(&fraction, numerator, denominator)
@@ -818,10 +851,17 @@ pub(crate) fn fraction_text(format: &str, value: f64) -> Option<String> {
     } else {
         ""
     };
-    Some(format!(
+    Some(Ok(format!(
         "{sign}{}{whole_text}{separator}{block}{}",
         fraction.prefix, fraction.suffix
-    ))
+    )))
+}
+
+/// Whether a format has a condition on its second section and none on its first, which the oracle
+/// refuses (`0;[>3]0.0`).
+pub(crate) fn conditions_misplaced(format: &str) -> bool {
+    let texts = split_sections(format);
+    texts.len() == 2 && condition_of(&texts[0]).is_none() && condition_of(&texts[1]).is_some()
 }
 
 /// The numerator and the denominator with the padding that the places of the format ask for.
@@ -1002,7 +1042,15 @@ fn pick_section(texts: &[String], sections: &[Section], value: f64) -> (usize, b
                         _ => value.partial_cmp(&limit) != Some(std::cmp::Ordering::Equal),
                     };
                     if met {
-                        return (index, index > 0 || (operator == "<" && limit == 0.0));
+                        let negative = matches!(operator, "<" | "<=") && limit <= 0.0;
+                        return (index, index > 0 || negative);
+                    }
+                }
+                // Without a condition the second of three sections is the one of the negative
+                // numbers, and the last one is for the rest.
+                None if index == 1 && texts.len() >= 3 => {
+                    if value < 0.0 {
+                        return (1, true);
                     }
                 }
                 None => return (index, index > 0),

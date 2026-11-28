@@ -259,7 +259,7 @@ const ELAPSED_LIMIT_HOURS: f64 = 32_767.0;
 
 /// The decimals of the seconds, their scale and the time as a count of units of a second divided by
 /// that scale: seconds that are shown round to their last decimal, and without them the time is cut.
-fn time_stamp(found: &[Piece], serial: f64) -> (usize, f64, f64) {
+fn time_stamp(found: &[Piece], serial: f64) -> (usize, usize, f64, f64) {
     let decimals = found
         .iter()
         .find_map(|piece| match piece {
@@ -270,13 +270,16 @@ fn time_stamp(found: &[Piece], serial: f64) -> (usize, f64, f64) {
     let rounds = found
         .iter()
         .any(|piece| matches!(piece, Piece::Second(..) | Piece::Elapsed('s', _)));
-    let scale = crate::fmath::powi(10.0, i32::try_from(decimals).unwrap_or(0));
+    // The seconds keep 15 significant digits; the decimals past them are zeros.
+    let digits = format!("{:.0}", (serial * 86_400.0).abs().trunc()).len();
+    let kept = decimals.min(15_usize.saturating_sub(digits));
+    let scale = crate::fmath::powi(10.0, i32::try_from(kept).unwrap_or(0));
     let stamp = if rounds {
         (serial * 86_400.0 * scale).round()
     } else {
         (serial * 86_400.0 + 1e-6).floor() * scale
     };
-    (decimals, scale, stamp)
+    (decimals, kept, scale, stamp)
 }
 
 /// The serial number written with the section of a format of dates and times.
@@ -285,7 +288,7 @@ pub(crate) fn write(section: &str, serial: f64, locale: &Locale) -> String {
     let english_locale = Locale::en_us();
     let names: &Locale = if english { &english_locale } else { locale };
     mark_minutes(&mut found);
-    let (decimals, scale, stamp) = time_stamp(&found, serial);
+    let (decimals, kept, scale, stamp) = time_stamp(&found, serial);
     let day_units = 86_400.0 * scale;
     let day_number = (stamp / day_units).floor();
     let remainder = stamp - day_number * day_units;
@@ -349,7 +352,7 @@ pub(crate) fn write(section: &str, serial: f64, locale: &Locale) -> String {
                     out.push_str(&value.to_string());
                 }
                 if let (Piece::Second(_, places), true) = (piece, decimals > 0) {
-                    let _ = write!(out, ".{fraction:0>width$}", width = *places);
+                    let _ = write!(out, ".{fraction:0>kept$}{}", "0".repeat(*places - kept));
                 }
             }
             Piece::Elapsed(unit, run) => {

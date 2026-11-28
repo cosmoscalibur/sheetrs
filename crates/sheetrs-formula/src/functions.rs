@@ -3116,8 +3116,12 @@ fn text_function(args: &mut Args<'_, '_>) -> Operand {
         Value::Error(kind) => error(kind),
         Value::Text(source) => string(crate::format::text_with(&format, &source)),
         other => match number_of(&other) {
+            Ok(_) if crate::format::conditions_misplaced(&format) => {
+                error(ErrorKind::Other("Err:502".into()))
+            }
             Ok(n) => match crate::format::fraction_text(&format, n) {
-                Some(text) => string(text),
+                Some(Ok(text)) => string(text),
+                Some(Err(())) => error(ErrorKind::Other("Err:502".into())),
                 None => string(crate::format::number_with(&format, n)),
             },
             Err(kind) => error(kind),
