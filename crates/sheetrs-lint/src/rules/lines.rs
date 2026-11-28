@@ -65,9 +65,9 @@ impl Rule for HiddenLines {
             }
             for (first, last) in rows {
                 let run = if first == last {
-                    (first + 1).to_string()
+                    (u64::from(first) + 1).to_string()
                 } else {
-                    format!("{}:{}", first + 1, last + 1)
+                    format!("{}:{}", u64::from(first) + 1, u64::from(last) + 1)
                 };
                 found.push(Violation {
                     rule: self.id(),

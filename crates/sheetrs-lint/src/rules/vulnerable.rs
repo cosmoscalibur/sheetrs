@@ -5,7 +5,8 @@
 
 use sheetrs_core::{CellPos, Workbook};
 
-use crate::{Config, Rule, RuleId, Severity, Violation, formulas, groups::report};
+use crate::formulas::{self, mask_quoted};
+use crate::{Config, Rule, RuleId, Scope, Severity, Violation, groups, groups::report};
 
 /// The functions that `VUL602` looks for, in the order a cell is attributed to them.
 const VOLATILE: [&str; 8] = [
@@ -32,7 +33,7 @@ impl Rule for VolatileFunction {
     fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
         let mut cells: Vec<Vec<(usize, CellPos)>> = vec![Vec::new(); VOLATILE.len()];
         formulas::each(workbook, |sheet, pos, text| {
-            let masked = mask(text).to_ascii_uppercase();
+            let masked = mask_quoted(text).to_ascii_uppercase();
             if let Some(which) = VOLATILE.iter().position(|name| calls(&masked, name)) {
                 cells[which].push((sheet, pos));
             }
@@ -72,31 +73,9 @@ impl Rule for EmptyStringTest {
     }
 }
 
-/// The text with what is inside string literals and quoted sheet names replaced by spaces.
-fn mask(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut quote: Option<char> = None;
-    for character in text.chars() {
-        match quote {
-            Some(open) if character == open => {
-                out.push(character);
-                quote = None;
-            }
-            Some(_) => out.push(' '),
-            None => {
-                out.push(character);
-                if character == '"' || character == '\'' {
-                    quote = Some(character);
-                }
-            }
-        }
-    }
-    out
-}
-
 /// `VUL605`: an array formula entered as a block (Ctrl+Shift+Enter), fixed to its cells and easy to edit wrongly.
-/// The cells of each block are reported as a box with the blocks that touch it. A dynamic array, which spills by
-/// itself, is not one.
+/// The blocks that overlap or touch by a side are one violation of the sheet, with their box; the cells of a block
+/// are not listed. A dynamic array, which spills by itself, is not one.
 pub struct LegacyArray;
 
 impl Rule for LegacyArray {
@@ -105,23 +84,26 @@ impl Rule for LegacyArray {
     }
 
     fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
-        let mut cells = Vec::new();
         for (sheet, view) in workbook.sheets().enumerate() {
             let dynamic = view.dynamic_arrays();
-            for (first, last) in view.array_areas() {
-                if dynamic.contains(first) {
-                    continue;
-                }
-                for row in first.row..=last.row {
-                    for col in first.col..=last.col {
-                        cells.push((sheet, CellPos { row, col }));
-                    }
-                }
+            let areas: Vec<(CellPos, CellPos)> = view
+                .array_areas()
+                .iter()
+                .filter(|(first, _)| !dynamic.contains(first))
+                .copied()
+                .collect();
+            for (first, last) in groups::area_boxes(&areas) {
+                found.push(Violation {
+                    rule: self.id(),
+                    scope: Scope::Sheet(sheet),
+                    severity: Severity::Warning,
+                    message: format!(
+                        "Legacy array formula (CSE) found in range: {}. Convert to dynamic array.",
+                        groups::text(first, last)
+                    ),
+                });
             }
         }
-        report(found, self.id(), Severity::Warning, &cells, |place| {
-            format!("Legacy array formula (CSE) found in range: {place}. Convert to dynamic array.")
-        });
     }
 }
 

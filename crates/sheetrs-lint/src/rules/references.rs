@@ -27,13 +27,8 @@ fn states_exact(argument: Option<&sheetrs_formula::ast::Argument>, zero_only: bo
         return false;
     };
     match &argument.value.kind {
-        Kind::Number(number) => number.abs() < f64::EPSILON,
+        Kind::Number(number) => number.abs() <= 0.0,
         Kind::Boolean(false) => !zero_only,
-        Kind::Call {
-            function: Function::Known(name),
-            arguments,
-            ..
-        } => !zero_only && name == "FALSE" && arguments.is_empty(),
         _ => false,
     }
 }
@@ -61,9 +56,7 @@ impl Rule for HardcodedNumber {
             formulas::walk(expression, &mut |inner| {
                 if let Kind::Number(number) = inner.kind
                     && !ignored(number, config)
-                    && !values
-                        .iter()
-                        .any(|seen| (seen - number).abs() < f64::EPSILON)
+                    && !values.iter().any(|seen| same(*seen, number))
                 {
                     values.push(number);
                 }
@@ -81,12 +74,17 @@ impl Rule for HardcodedNumber {
     }
 }
 
+/// Whether two numbers are the same one, up to the last place: a relative difference, so that `3E-20` is not `0`.
+fn same(a: f64, b: f64) -> bool {
+    (a - b).abs() <= f64::EPSILON * a.abs().max(b.abs())
+}
+
 fn ignored(value: f64, config: &Config) -> bool {
     config
         .ignore_hardcoded_num_values
         .iter()
-        .any(|ignored| (ignored - value).abs() < f64::EPSILON)
-        || (config.ignore_hardcoded_int_values && value.fract().abs() < f64::EPSILON)
+        .any(|ignored| same(*ignored, value))
+        || (config.ignore_hardcoded_int_values && value.fract().abs() <= 0.0)
         // The shortest form of a power of ten in exponent notation has a mantissa of 1.
         || (config.ignore_hardcoded_power_of_ten
             && value > 0.0
@@ -379,6 +377,24 @@ mod tests {
             [
                 "Hardcoded values found in formula: 1.19, 3.14",
                 "Hardcoded values found in formula: 0.07",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_tiny_number_is_not_the_zero_of_the_list_and_false_with_parentheses_is_not_exact() {
+        let workbook = book(&[
+            (0, 0, "B1*3E-20+B2*4E-20"),
+            (1, 0, "VLOOKUP(B1,D1:E9,2,FALSE())"),
+        ]);
+        assert_eq!(
+            messages(&workbook, Config::default(), "CALC201"),
+            ["Hardcoded values found in formula: 0.00000000000000000003, 0.00000000000000000004"]
+        );
+        assert_eq!(
+            messages(&workbook, Config::default(), "CALC204"),
+            [
+                "VLOOKUP uses approximate match (default). Add FALSE as 4th argument for exact match."
             ]
         );
     }

@@ -1,6 +1,6 @@
 //! Cells that touch one another, as the rules that report a place and not a cell see them.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use sheetrs_core::{AxisRef, CellPos, CellRef};
 
@@ -31,17 +31,15 @@ pub(crate) fn boxes(cells: &[CellPos]) -> Vec<(CellPos, CellPos)> {
                 cell.row
                     .checked_sub(1)
                     .map(|row| CellPos { row, col: cell.col }),
-                Some(CellPos {
-                    row: cell.row + 1,
-                    col: cell.col,
-                }),
+                cell.row
+                    .checked_add(1)
+                    .map(|row| CellPos { row, col: cell.col }),
                 cell.col
                     .checked_sub(1)
                     .map(|col| CellPos { row: cell.row, col }),
-                Some(CellPos {
-                    row: cell.row,
-                    col: cell.col + 1,
-                }),
+                cell.col
+                    .checked_add(1)
+                    .map(|col| CellPos { row: cell.row, col }),
             ];
             for next in around.into_iter().flatten() {
                 if present.contains(&next) && seen.insert(next) {
@@ -84,16 +82,11 @@ pub(crate) fn report(
     cells: &[(usize, CellPos)],
     message: impl Fn(&str) -> String,
 ) {
-    let mut sheets: Vec<usize> = cells.iter().map(|(sheet, _)| *sheet).collect();
-    sheets.dedup();
-    sheets.sort_unstable();
-    sheets.dedup();
-    for sheet in sheets {
-        let own: Vec<CellPos> = cells
-            .iter()
-            .filter(|(of, _)| *of == sheet)
-            .map(|(_, pos)| *pos)
-            .collect();
+    let mut by_sheet: BTreeMap<usize, Vec<CellPos>> = BTreeMap::new();
+    for (sheet, pos) in cells {
+        by_sheet.entry(*sheet).or_default().push(*pos);
+    }
+    for (sheet, own) in by_sheet {
         for (first, last) in boxes(&own) {
             found.push(Violation {
                 rule,
@@ -103,6 +96,51 @@ pub(crate) fn report(
             });
         }
     }
+}
+
+/// The first and the last cell of the box that holds each group of `areas` (rectangles given by their first and last
+/// cell) that overlap or touch by a side, in the order of the first area of each group. The cells of the areas are
+/// not enumerated.
+pub(crate) fn area_boxes(areas: &[(CellPos, CellPos)]) -> Vec<(CellPos, CellPos)> {
+    let touch = |a: &(CellPos, CellPos), b: &(CellPos, CellPos)| {
+        let rows_meet =
+            a.0.row <= b.1.row.saturating_add(1) && b.0.row <= a.1.row.saturating_add(1);
+        let cols_meet =
+            a.0.col <= b.1.col.saturating_add(1) && b.0.col <= a.1.col.saturating_add(1);
+        let rows_overlap = a.0.row <= b.1.row && b.0.row <= a.1.row;
+        let cols_overlap = a.0.col <= b.1.col && b.0.col <= a.1.col;
+        (rows_overlap && cols_meet) || (cols_overlap && rows_meet)
+    };
+    let mut component: Vec<usize> = (0..areas.len()).collect();
+    for from in 0..areas.len() {
+        for to in 0..from {
+            if touch(&areas[from], &areas[to]) {
+                let (keep, join) = (component[to], component[from]);
+                for entry in &mut component {
+                    if *entry == join {
+                        *entry = keep;
+                    }
+                }
+            }
+        }
+    }
+    let mut found: Vec<(usize, (CellPos, CellPos))> = Vec::new();
+    for (index, area) in areas.iter().enumerate() {
+        match found.iter_mut().find(|(id, _)| *id == component[index]) {
+            Some((_, (first, last))) => {
+                *first = CellPos {
+                    row: first.row.min(area.0.row),
+                    col: first.col.min(area.0.col),
+                };
+                *last = CellPos {
+                    row: last.row.max(area.1.row),
+                    col: last.col.max(area.1.col),
+                };
+            }
+            None => found.push((component[index], *area)),
+        }
+    }
+    found.into_iter().map(|(_, area)| area).collect()
 }
 
 #[cfg(test)]
@@ -124,6 +162,24 @@ mod tests {
         assert_eq!(
             boxes(&[at(0, 0), at(1, 1)]),
             [(at(0, 0), at(0, 0)), (at(1, 1), at(1, 1))]
+        );
+    }
+
+    #[test]
+    fn areas_that_touch_are_one_box_without_listing_their_cells() {
+        let areas = [
+            (at(0, 0), at(1, 0)),
+            (at(2, 0), at(2, 1)),
+            (at(0, 5), at(4_000_000, 16_000)),
+            (at(10, 0), at(10, 0)),
+        ];
+        assert_eq!(
+            area_boxes(&areas),
+            [
+                (at(0, 0), at(2, 1)),
+                (at(0, 5), at(4_000_000, 16_000)),
+                (at(10, 0), at(10, 0)),
+            ]
         );
     }
 

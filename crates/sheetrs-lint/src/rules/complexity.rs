@@ -2,14 +2,15 @@
 //!
 //! One rule evaluates the chain for each formula cell, because the first finding is the more specific advice and
 //! a cell is not buried under overlapping complaints: `CPX504` (depth of `IF`), then `CPX505` (depth of parentheses),
-//! then `CPX506` (operators) end the examination of the cell when they fire; `CPX508` (references) is
-//! evaluated when `CPX506` did not fire, and `CPX509` (length) when `CPX505` did not, so a cell can carry both.
+//! (operators) end the examination of the cell when they fire; `CPX506` skips `CPX508` (references) and not `CPX509` (length), which
+//! is evaluated whenever `CPX504` and `CPX505` did not fire, so a cell can carry `CPX506` and `CPX509`, or `CPX508` and `CPX509`.
 //! The counts are made on the text of the formula in the grammar of XLSX, outside string literals and quoted
 //! sheet names.
 
 use sheetrs_core::Workbook;
 
-use crate::{Config, Rule, RuleId, Scope, Severity, Violation, formulas};
+use crate::formulas::{self, mask_quoted};
+use crate::{Config, Rule, RuleId, Scope, Severity, Violation};
 
 /// `CPX504`, `CPX505`, `CPX506`, `CPX508` and `CPX509`.
 pub struct FormulaComplexity;
@@ -55,14 +56,14 @@ impl Rule for FormulaComplexity {
                     "CPX506",
                     format!("Formula with many operations ({operations})."),
                 );
-                return;
-            }
-            let references = count_references(&masked);
-            if references > config.max_references {
-                report(
-                    "CPX508",
-                    format!("Formula with many references ({references})."),
-                );
+            } else {
+                let references = count_references(&masked);
+                if references > config.max_references {
+                    report(
+                        "CPX508",
+                        format!("Formula with many references ({references})."),
+                    );
+                }
             }
             let length = visible_length(text);
             if length > config.max_formula_length {
@@ -70,29 +71,6 @@ impl Rule for FormulaComplexity {
             }
         });
     }
-}
-
-/// The text with what is inside string literals and quoted sheet names replaced by spaces, the quotes kept, so that
-/// what is left is code.
-fn mask_quoted(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut quote: Option<char> = None;
-    for character in text.chars() {
-        match quote {
-            Some(open) if character == open => {
-                out.push(character);
-                quote = None;
-            }
-            Some(_) => out.push(' '),
-            None => {
-                out.push(character);
-                if character == '"' || character == '\'' {
-                    quote = Some(character);
-                }
-            }
-        }
-    }
-    out
 }
 
 /// The most `IF` calls open at once: a call of `IF` alone (not the end of `SUMIF(`) and the parenthesis that closes
@@ -330,5 +308,15 @@ mod tests {
             "=CONCAT(A1)".chars().count()
         );
         assert_eq!(visible_length("=\"ñ\""), 4);
+    }
+
+    #[test]
+    fn many_operations_do_not_stop_the_length() {
+        let text = format!("A1{}", "+1".repeat(150));
+        let found = found(&text, Config::default());
+        assert_eq!(
+            found.iter().map(|(rule, _)| *rule).collect::<Vec<_>>(),
+            ["CPX506", "CPX509"]
+        );
     }
 }

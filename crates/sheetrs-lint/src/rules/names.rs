@@ -60,7 +60,9 @@ impl Rule for UnusedName {
         pending.sort_unstable();
         pending.dedup();
         formulas::each(workbook, |_, _, text| {
-            pending.retain(|name| !text.contains(name));
+            if !pending.is_empty() {
+                pending.retain(|name| !text.contains(name));
+            }
         });
         for name in pending {
             found.push(Violation {

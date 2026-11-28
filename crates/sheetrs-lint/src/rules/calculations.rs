@@ -33,10 +33,14 @@ impl Rule for DoubleOperator {
 
 /// The first pair of operators of the text, as its two characters.
 fn first_pair(text: &str, allow_double_negative: bool) -> Option<String> {
+    // A string is one operand: a letter stands for it, so that what is around it is not joined.
     let mut code = String::with_capacity(text.len());
     let mut in_string = false;
     for character in text.chars() {
         if character == '"' {
+            if !in_string {
+                code.push('S');
+            }
             in_string = !in_string;
         } else if !in_string {
             code.push(character);
@@ -125,6 +129,19 @@ mod tests {
         assert_eq!(
             reported("A1++B1--C1", Config::default()),
             ["Double operator \"++\" found in formula. This may indicate a typo."]
+        );
+    }
+
+    #[test]
+    fn a_string_between_operators_does_not_join_them() {
+        assert_eq!(pair("A1+\"x\"-2", false), None);
+    }
+
+    #[test]
+    fn a_formula_the_model_cannot_read_is_still_read_as_text() {
+        assert_eq!(
+            reported("A1**B1", Config::default()),
+            ["Double operator \"**\" found in formula. This may indicate a typo."]
         );
     }
 }

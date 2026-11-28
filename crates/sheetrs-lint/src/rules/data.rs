@@ -22,7 +22,8 @@ impl Rule for NumberAsText {
         for (sheet, view) in workbook.sheets().enumerate() {
             for (pos, cell) in view.cells() {
                 if let (ValueRef::Text(text), None) = (cell.value, cell.formula)
-                    && !text.trim().is_empty()
+                    // `inf` and `nan` parse as numbers and are not numbers for the office.
+                    && text.chars().any(|character| character.is_ascii_digit())
                     && text.trim().parse::<f64>().is_ok()
                 {
                     cells.push((sheet, pos));
@@ -146,6 +147,8 @@ mod tests {
             (3, 0, text_cell("5", true)),
             (0, 3, text_cell("-3", false)),
             (4, 0, text_cell(" ", false)),
+            (6, 0, text_cell("inf", false)),
+            (7, 0, text_cell("NaN", false)),
         ]);
         assert_eq!(
             messages(&workbook, Config::default(), "DATA702"),
