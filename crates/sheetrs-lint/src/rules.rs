@@ -7,6 +7,7 @@ mod data;
 mod lines;
 mod names;
 mod pii;
+mod reading;
 mod references;
 mod settings;
 mod sheets;
@@ -28,6 +29,9 @@ pub fn all() -> Vec<Box<dyn Rule>> {
         Box::<names::UnusedName>::default(),
         Box::new(names::DuplicateName),
         Box::new(references::HardcodedNumber),
+        Box::new(reading::CurrentSheetReference::default()),
+        Box::new(reading::DoubleCount),
+        Box::new(reading::ReferenceToError::default()),
         Box::new(calculations::DoubleOperator),
         Box::new(references::ApproximateLookup),
         Box::new(complexity::NestedIf),

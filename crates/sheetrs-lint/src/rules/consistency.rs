@@ -23,7 +23,7 @@ type Entry = (CellPos, Fingerprint, bool, bool);
 
 /// The functions whose formulas are aggregates: a formula that only reads cells and combines them is expected to
 /// differ from its neighbours.
-const AGGREGATES: &[&str] = &[
+pub(super) const AGGREGATES: &[&str] = &[
     "SUM", "AVERAGE", "COUNT", "COUNTA", "MAX", "MIN", "PRODUCT", "SUBTOTAL", "MEDIAN",
 ];
 

@@ -14,16 +14,16 @@ risk, weakness or observation, and for several the severity depends on the case.
 | Check | Condition and severity documented | Rule | State |
 |---|---|---|---|
 | Excel Error | Any error value; risk, weakness when the error is a literal or is inside a conditional format rule. | `perfectxl/excel-error` | Follows the source for results and literals; the error inside a conditional format rule is not written (the model gives `SheetView::conditional_formats`). |
-| Reference to Excel Error | A formula that refers to a cell showing an error; risk. | `ERR103` | Not written. |
+| Reference to Excel Error | A formula that refers to a cell showing an error; risk. | `perfectxl/reference-to-excel-error` | Follows the source. |
 | Hardcoded Number in Formula | Excluded: 0, 1, 10 %, 25 %, 50 %, 75 %, 100 %; excluded in a product or quotient: 0.5, 2, 10, 100, 1000, 4, 7, 12, 24, 30, 31, 52, 53, 60, 365, 366, 365.25, 3600; excluded as an argument of listed functions; the common numbers (0.25, 0.5, 0.75, 2, 3, 4, 5, 7, 12, powers of ten from 10^-6 to 10^6) are observations, any other is a risk. | `perfectxl/hardcoded-number-in-formula` | Follows the source. Which arguments of the listed functions are excluded is not stated; every numeric argument is. |
 | Double Operator | Adjacent operators; weakness for `++ +- -+ %%`, risk for `--`; sequences that look deliberate are not reported. | `perfectxl/double-operator` | Follows the source. |
 | Approximate Lookup | `VLOOKUP`/`HLOOKUP` without `FALSE` last, `MATCH` without 0; weakness. | `perfectxl/approximate-lookup` | Follows the source. |
-| Double Count | A cell counted more than once in a formula; risk, weakness from three times. | `CALC205` | Not written. |
+| Double Count | A cell counted more than once in a formula; risk, weakness from three times. | `perfectxl/double-count` | Reads the arguments of aggregating calls only: the source says "directly or indirectly" and gives no more. |
 | Circular Reference | A formula that refers to itself, directly or not; risk. | `CALC202` | Not written. |
 | Reference to Pivot Table | A reference to a pivot table without `GETPIVOTDATA`; risk. | none | Needs pivot tables in the model. |
 | Reference to Empty Cell | Formulas that refer to empty cells; risk for one cell, observation for several or for a formula that is only a reference. | none | Not written. |
 | Longer Cell Reference Expected | A reference that leaves out adjacent cells of the same kind; risk, weakness under half the range. | none | Not written; it is the neighbour of what ExceLint measures. |
-| Current Sheet Reference | A reference that names the sheet it is on; observation. | none | Not written. |
+| Current Sheet Reference | A reference that names the sheet it is on; observation. | `perfectxl/current-sheet-reference` | Follows the source. |
 | Unused Defined Names | A name that no formula uses; observation. | `perfectxl/unused-defined-names` | Follows the source; it takes a name as used when its text is in any formula. |
 | Formula Interrupted by Other Formula / Empty Cells / Data | A range of one formula interrupted; risk (weakness for empty cells); only in the direction of the formula; other formulas must cover 20 % or less. | none | Not written. |
 | Long Formula | 200 characters or more, when none of Many Nested Functions, Many Operations, Many References fires; weakness. | `perfectxl/long-formula` | Follows the source. |
