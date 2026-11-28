@@ -4,6 +4,7 @@ mod calculations;
 mod complexity;
 mod data;
 mod names;
+mod references;
 mod settings;
 mod sheets;
 mod vulnerable;
@@ -16,12 +17,17 @@ pub fn all() -> Vec<Box<dyn Rule>> {
     vec![
         Box::new(sheets::ExcessiveSheetCount),
         Box::new(names::BrokenName),
+        Box::new(references::HardcodedNumber),
         Box::new(calculations::DoubleOperator),
+        Box::new(references::ApproximateLookup),
         Box::new(complexity::FormulaComplexity),
+        Box::new(references::ManySheetReferences),
+        Box::new(references::WholeLineReference),
         Box::new(data::NumberAsText),
         Box::new(data::LongText),
         Box::new(data::UnnecessarySpace),
         Box::new(vulnerable::VolatileFunction),
+        Box::new(references::ErrorProneFunction),
         Box::new(vulnerable::EmptyStringTest),
         Box::new(sheets::EmptySheet),
         Box::new(sheets::NonDescriptiveSheetName),

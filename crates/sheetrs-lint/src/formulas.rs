@@ -10,6 +10,11 @@ use sheetrs_formula::{Context, Dialect, parse, print, shift};
 /// Calls `visit` with the sheet, the place and the text of each formula that the model can read. A formula whose
 /// text is not read is not visited.
 pub(crate) fn each(workbook: &Workbook, mut visit: impl FnMut(usize, CellPos, &str)) {
+    each_tree(workbook, |sheet, pos, _, text| visit(sheet, pos, text));
+}
+
+/// Like [`each`], with the tree of the formula too.
+pub(crate) fn each_tree(workbook: &Workbook, mut visit: impl FnMut(usize, CellPos, &Expr, &str)) {
     let dialect = match workbook.formula_grammar() {
         FormulaGrammar::OpenFormula => Dialect::OpenFormula,
         FormulaGrammar::Ooxml | FormulaGrammar::Native => Dialect::Ooxml,
@@ -51,12 +56,36 @@ pub(crate) fn each(workbook: &Workbook, mut visit: impl FnMut(usize, CellPos, &s
                     }),
             };
             if let Some(expression) = expression {
-                visit(
-                    sheet,
-                    pos,
-                    &format!("={}", print(&expression, Dialect::Ooxml)),
-                );
+                let text = format!("={}", print(&expression, Dialect::Ooxml));
+                visit(sheet, pos, &expression, &text);
             }
         }
+    }
+}
+
+/// Calls `visit` with `expression` and with every expression inside it, each before what it holds, in the order
+/// of the text.
+pub(crate) fn walk<'a>(expression: &'a Expr, visit: &mut impl FnMut(&'a Expr)) {
+    use sheetrs_formula::ast::Kind;
+    visit(expression);
+    match &expression.kind {
+        Kind::Call { arguments, .. } => {
+            for argument in arguments {
+                walk(&argument.value, visit);
+            }
+        }
+        Kind::Unary(_, inner) | Kind::Percent(inner, _) | Kind::Group(inner, _) => {
+            walk(inner, visit);
+        }
+        Kind::Binary { left, right, .. } => {
+            walk(left, visit);
+            walk(right, visit);
+        }
+        Kind::Array(rows, _) => {
+            for (item, _) in rows.iter().flatten() {
+                walk(item, visit);
+            }
+        }
+        _ => {}
     }
 }
