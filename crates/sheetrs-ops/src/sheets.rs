@@ -247,6 +247,7 @@ impl Placement {
                 sheets: Some(Sheets {
                     first: self.moved(&sheets.first),
                     last: None,
+                    repeated: sheets.repeated,
                 }),
                 area: reference.area,
             };
@@ -260,6 +261,7 @@ impl Placement {
             sheets: Some(Sheets {
                 first: self.name_at(low),
                 last: (low != high).then(|| self.name_at(high)),
+                repeated: false,
             }),
             area: reference.area,
         };
@@ -640,6 +642,7 @@ fn reading_after_deletion(leaf: &Kind, order: &[String], deleted: usize) -> Opti
         sheets: Some(Sheets {
             first: first_name,
             last: (!one).then_some(last_name),
+            repeated: false,
         }),
         area: reference.area,
     }))
@@ -686,6 +689,7 @@ fn reading_by_position(leaf: &Kind, order: &[String], deleted: usize) -> Option<
         sheets: Some(Sheets {
             first: first_name,
             last: (!one).then_some(last_name),
+            repeated: false,
         }),
         area: reference.area,
     }))

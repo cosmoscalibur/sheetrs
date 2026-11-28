@@ -466,13 +466,20 @@ fn area_text(area: Area, wrap: impl Fn(String) -> String, dotted: bool) -> Strin
 /// The inside of the brackets of a reference in ODS.
 fn open_formula_area(reference: &Reference, dotted: bool) -> String {
     let prefix = |sheet: &str| format!("${}.", quoted(sheet));
-    let Some(Sheets { first, last }) = &reference.sheets else {
+    let Some(Sheets {
+        first,
+        last,
+        repeated,
+    }) = &reference.sheets
+    else {
         return if dotted {
             area_text(reference.area, |part| format!(".{part}"), true)
         } else {
             area_text(reference.area, |part| part, false)
         };
     };
+    // A range whose second end named the sheet again names it on both ends.
+    let last = last.as_ref().or(repeated.then_some(first));
     match (last, reference.area) {
         (None, area) => area_text(area, |part| format!("{}{part}", prefix(first)), dotted),
         (Some(last), Area::Cell(only)) => {

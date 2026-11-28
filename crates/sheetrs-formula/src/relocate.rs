@@ -143,6 +143,10 @@ impl Walk<'_> {
                     _ => (*name).to_owned(),
                 },
                 last: None,
+                repeated: reference
+                    .sheets
+                    .as_ref()
+                    .is_some_and(|written| written.repeated),
             })
         } else {
             None

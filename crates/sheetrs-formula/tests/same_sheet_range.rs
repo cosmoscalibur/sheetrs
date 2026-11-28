@@ -1,7 +1,8 @@
 //! A range written from a sheet to the same sheet is a range of that sheet in XLSX, as the oracle
 //! saves it (`Sheet1!A1:Sheet1!B2` is `Sheet1!A1:B2` and `Sheet1!A1:Sheet1!A1` is `Sheet1!A1`).
 
-use sheetrs_formula::{Context, Dialect, parse, print};
+use sheetrs_formula::ast::Kind;
+use sheetrs_formula::{Context, Dialect, Relocation, parse, print, relocate};
 
 #[test]
 fn range_to_same_sheet_collapses() {
@@ -14,4 +15,58 @@ fn range_to_same_sheet_collapses() {
         let expression = parse(input, Dialect::Ooxml, Context::default()).expect("a formula");
         assert_eq!(print(&expression, Dialect::Ooxml), written, "{input}");
     }
+}
+
+#[test]
+fn range_to_same_sheet_is_one_sheet_that_ods_names_twice() {
+    for (input, dialect, ods) in [
+        (
+            "Sheet1!A1:Sheet1!B2",
+            Dialect::Ooxml,
+            "[$Sheet1.A1:$Sheet1.B2]",
+        ),
+        (
+            "Sheet1!A1:Sheet1!A1",
+            Dialect::Ooxml,
+            "[$Sheet1.A1:$Sheet1.A1]",
+        ),
+        (
+            "[$Sheet1.A1:$Sheet1.B2]",
+            Dialect::OpenFormula,
+            "[$Sheet1.A1:$Sheet1.B2]",
+        ),
+        ("Sheet1!A1:B2", Dialect::Ooxml, "[$Sheet1.A1:.B2]"),
+    ] {
+        let expression = parse(input, dialect, Context::default()).expect("a formula");
+        let Kind::Reference(reference) = &expression.kind else {
+            panic!("{input} is not a reference");
+        };
+        let sheets = reference.sheets.as_ref().expect("a sheet");
+        assert_eq!(
+            (sheets.first.as_str(), sheets.last.as_deref()),
+            ("Sheet1", None),
+            "{input}"
+        );
+        assert_eq!(print(&expression, Dialect::OpenFormula), ods, "{input}");
+    }
+}
+
+#[test]
+fn range_to_same_sheet_follows_the_cells_it_covers() {
+    let expression =
+        parse("SUM(Data!A1:Data!B2)", Dialect::Ooxml, Context::default()).expect("a formula");
+    let moved = Relocation {
+        from_sheet: 0,
+        rows: (0, 1),
+        columns: (0, 1),
+        to_sheet: 0,
+        down: 2,
+        right: 3,
+    };
+    let after = relocate(&expression, &["Data", "Other"], 1, 1, moved);
+    assert_eq!(print(&after, Dialect::Ooxml), "SUM(Data!D3:E4)");
+    assert_eq!(
+        print(&after, Dialect::OpenFormula),
+        "SUM([$Data.D3:$Data.E4])"
+    );
 }

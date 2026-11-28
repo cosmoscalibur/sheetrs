@@ -296,7 +296,30 @@ fn normalized(text: &str) -> String {
         }
     }
     out.push_str(rest);
-    collapse_equal_ends(&out)
+    collapse_equal_ends(&drop_repeated_sheet(&out))
+}
+
+/// `text` without the sheet of the second end of a range that names the sheet of the first again
+/// (`$s1.a1:$s1.b2` is `$s1.a1:b2`): the oracle shows that sheet when the range was written with
+/// it, and the model, which writes the formula in the grammar of XLSX, does not keep it.
+fn drop_repeated_sheet(text: &str) -> String {
+    let is_boundary = |c: char| matches!(c, '(' | ',' | '=' | '+' | '-' | '*' | '/' | ' ' | ')');
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(colon) = rest.find(':') {
+        let head = &rest[..colon];
+        let start = head.rfind(is_boundary).map_or(0, |at| at + 1);
+        let sheet = head[start..]
+            .rfind('.')
+            .map(|dot| &head[start..=start + dot]);
+        out.push_str(&rest[..=colon]);
+        rest = &rest[colon + 1..];
+        if let Some(sheet) = sheet.filter(|sheet| sheet.starts_with('$')) {
+            rest = rest.strip_prefix(sheet).unwrap_or(rest);
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// `text` with each `x:x` written as `x`, where `x` is a reference.
@@ -6408,6 +6431,50 @@ fn several_areas_make_one_block() -> TestResult {
         cut_several,
         cut_touching,
     ])?;
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_range_that_names_its_sheet_twice_follows_a_cut() -> TestResult {
+    let case = Case {
+        name: "repeated_sheet_cut".to_owned(),
+        sheets: vec![
+            sheet(
+                "Data",
+                &[
+                    ("A1", CellInput::Number(1.0)),
+                    ("B2", CellInput::Number(2.0)),
+                    ("H1", formula("=SUM($Data.A1:$Data.B2)")),
+                ],
+            ),
+            sheet("Other", &[("A1", formula("=SUM($Data.A1:$Data.B2)"))]),
+        ],
+        ops: vec![
+            Op::Cut {
+                sheet: "Data".to_owned(),
+                range: "A1:B2".to_owned(),
+            },
+            Op::Paste {
+                sheet: "Data".to_owned(),
+                cell: "D3".to_owned(),
+            },
+        ],
+        reads: vec![read("Data", "H1:H1"), read("Other", "A1:A1")],
+    };
+    let found = differences(
+        case,
+        &[
+            Operation::Cut {
+                target: (cells_ref("Data", "A1", "B2")?).into(),
+            },
+            Operation::Paste {
+                target: (cells_ref("Data", "D3", "D3")?).into(),
+            },
+        ],
+        &[],
+    )?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
 }
