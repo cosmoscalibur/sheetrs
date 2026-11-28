@@ -1050,6 +1050,115 @@ fn adding_name_values_users() -> TestResult {
     Ok(())
 }
 
+/// Names that the oracle refuses or accepts for a name of the workbook that already has `Dup`.
+const NAMES_TO_DEFINE: &[&str] = &[
+    "dup",
+    "1abc",
+    "?abc",
+    "?",
+    "a b",
+    "a.b",
+    "a-b",
+    "\\abc",
+    "a!b",
+    "a€",
+    "a\u{301}",
+    "_",
+    "_1",
+    "a?b",
+    "ñ",
+    "é1",
+    "٣abc",
+    "²a",
+    "TRUE",
+    "A1",
+    "A01",
+    "Ab1",
+    "XFD1",
+    "XFE1",
+    "A1048576",
+    "A1048577",
+    "A1x",
+    "A1B2",
+    "R",
+    "C",
+    "RC",
+    "rc",
+    "Rc",
+    "R1",
+    "C1",
+    "R1C1",
+    "r1c1",
+    "RC1",
+    "R1C",
+    "R1x",
+    "R1Cx",
+    "RC1x",
+    "C2abc",
+    "R1C2x",
+    "C1R1",
+    "R1R",
+    "R01x",
+    "R1048576x",
+    "C16384x",
+    "RCx",
+    "CR",
+    "cR1x",
+    "Rab",
+    "R_1",
+    "R0",
+    "C0x",
+    "R1C0x",
+    "R0C1",
+    "RC0x",
+    "C16385x",
+    "R1048577",
+    "R1C16385",
+];
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn name_refusals_match_oracle() -> TestResult {
+    let long = ["x".repeat(255), "y".repeat(256), "z".repeat(300)];
+    let names: Vec<&str> = NAMES_TO_DEFINE
+        .iter()
+        .copied()
+        .chain(long.iter().map(String::as_str))
+        .collect();
+    let cases: Vec<Case> = names
+        .iter()
+        .map(|name| Case {
+            name: (*name).to_owned(),
+            sheets: vec![sheet("S1", &[("A1", CellInput::Number(1.0))])],
+            ops: vec![add_name("Dup", "1", None), add_name(name, "1", None)],
+            reads: vec![],
+        })
+        .collect();
+    let report = oracle::run(&cases)?;
+    let mut found = Vec::new();
+    for (name, outcome) in names.iter().zip(report.results) {
+        let refused_by_oracle = matches!(outcome, oracle::Outcome::Failed { .. });
+        let mut workbook = Workbook::new();
+        workbook.sheet_builder("S1").finish();
+        let define = |name: &str| Operation::AddName {
+            target: sheetrs_ops::NameRef {
+                name: name.to_owned(),
+                sheet: None,
+            },
+            expression: "1".to_owned(),
+        };
+        apply(&mut workbook, &define("Dup"))?;
+        let ours = apply(&mut workbook, &define(name));
+        if refused_by_oracle != ours.is_err() {
+            found.push(format!(
+                "{name:?}: oracle refused {refused_by_oracle}, model {ours:?}"
+            ));
+        }
+    }
+    assert!(found.is_empty(), "{}", found.join("\n"));
+    Ok(())
+}
+
 fn replace_case(values: bool) -> Case {
     Case {
         name: "find_replace".to_owned(),
@@ -1890,6 +1999,51 @@ fn copy_keeps_hidden_rows_shown() -> TestResult {
         })
         .collect();
     assert_eq!(ours, theirs);
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn copy_of_missing_sheet_refused_first() -> TestResult {
+    let names = ["a[b", "S1", "New"];
+    let cases: Vec<Case> = names
+        .iter()
+        .map(|name| Case {
+            name: (*name).to_owned(),
+            sheets: vec![sheet("S1", &[]), sheet("S2", &[])],
+            ops: vec![Op::DuplicateSheet {
+                sheet: "Nope".to_owned(),
+                name: Some((*name).to_owned()),
+                position: 0,
+            }],
+            reads: vec![],
+        })
+        .collect();
+    let messages: Vec<String> = oracle::run(&cases)?
+        .results
+        .into_iter()
+        .map(|outcome| match outcome {
+            oracle::Outcome::Failed { error, .. } => error,
+            oracle::Outcome::Observed(_) => "accepted".to_owned(),
+        })
+        .collect();
+    // One error for the three: the oracle does not say which fault it found.
+    assert!(messages[0].starts_with("com.sun.star.uno.RuntimeException"));
+    assert!(messages.iter().all(|message| *message == messages[0]));
+    for name in names {
+        let mut workbook = Workbook::new();
+        workbook.sheet_builder("S1").finish();
+        workbook.sheet_builder("S2").finish();
+        let result = apply(
+            &mut workbook,
+            &Operation::DuplicateSheet {
+                sheet: "Nope".to_owned(),
+                name: Some(name.to_owned()),
+                position: 0,
+            },
+        );
+        assert!(matches!(result, Err(Error::NoSuchSheet(_))), "{name}");
+    }
     Ok(())
 }
 

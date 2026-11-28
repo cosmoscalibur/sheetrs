@@ -1,4 +1,4 @@
-//! After an operation that moves or removes lines or sheets, the formulas that the model calculates
+//! After an operation that moves or removes lines, sheets or names, the formulas that the model calculates
 //! again are those that `LibreOffice` calculates again: the results that the formulas cached before
 //! are numbers that no formula gives, so a result that is still the cache was not calculated.
 
@@ -33,6 +33,10 @@ enum Change {
     Convert(&'static str),
     /// Empties the cells of a rectangle.
     Clear(&'static str),
+    /// Removes a name of the workbook.
+    DeleteName(&'static str),
+    /// Defines a name of the workbook for a cell of `S1`, written as `$A$1`.
+    AddName(&'static str, &'static str),
 }
 
 /// The corners of a range written as `A1:B2`, or as one cell.
@@ -67,6 +71,30 @@ fn sides(step: Step) -> (Op, Operation) {
         | Change::AddRows(..)
         | Change::AddColumns(..) => line_sides(&sheet, step.change),
         Change::Convert(_) | Change::Clear(_) => cell_sides(sheet, step.change),
+        Change::AddName(name, cell) => (
+            Op::AddName {
+                name: name.to_owned(),
+                expression: format!("$S1.{cell}"),
+                sheet: None,
+            },
+            Operation::AddName {
+                target: sheetrs_ops::NameRef {
+                    name: name.to_owned(),
+                    sheet: None,
+                },
+                expression: format!("S1!{cell}"),
+            },
+        ),
+        Change::DeleteName(name) => (
+            Op::DeleteName {
+                name: name.to_owned(),
+                sheet: None,
+            },
+            Operation::delete_name(sheetrs_ops::NameRef {
+                name: name.to_owned(),
+                sheet: None,
+            }),
+        ),
         _ => sheet_sides(sheet, step.change),
     }
 }
@@ -456,6 +484,21 @@ fn line_scenarios() -> Vec<Scenario> {
 fn other_scenarios() -> Vec<Scenario> {
     vec![
         on("clear_formulas", vec![step("S1", Change::Clear("K10:K12"))]),
+        on(
+            "delete_name",
+            vec![step("S1", Change::DeleteName("N_left"))],
+        ),
+        on(
+            "add_name",
+            vec![step("S1", Change::AddName("N_new", "$B$1"))],
+        ),
+        Scenario {
+            name: "delete_chained_name",
+            generator: KNOWN,
+            several: false,
+            steps: vec![step("S1", Change::DeleteName("N_moves"))],
+            reads: ALL_SHEETS,
+        },
         on("clear_empty_cell", vec![step("S1", Change::Clear("K9:K9"))]),
         on("clear_numbers", vec![step("S1", Change::Clear("A1:B2"))]),
         on(

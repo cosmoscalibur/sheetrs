@@ -15,7 +15,15 @@ reached.
 The operations are the ones of the plan of `sheetrs`, by the public API: `delete_columns` and
 `delete_rows` remove the lines, `hide_rows` hides the rows of each run one by one, and
 `to_values` calculates and runs `.uno:ConvertFormulaToValue` on the range, as the oracle of the
-other tests does.
+other tests does. The plan that `bench_production` writes with `DETAIL=1` has also `find_replace`
+(a replacement in the formulas and texts of the used area of the sheet), `copy_paste` (the used
+area copied and pasted at its right through the clipboard of the office), `add_name` and
+`delete_name` (a name of the workbook) and `rename_sheet`.
+
+With `DETAIL=1` the script also prints, before the line of `operate`, one line
+`operation<TAB>kind<TAB>milliseconds<TAB>peak_kib` for each operation of the plan, the calculation
+that a `to_values` runs first apart as `calculation`, with the peak reset before each; the line
+of `operate` then has the peak of the last operation only.
 """
 
 import importlib.util
@@ -86,21 +94,34 @@ class Phases:
                     pass
         return time.monotonic()
 
-    def end(self, name, started, counts=True):
+    def end(self, name, started, counts=True, prefix=""):
         elapsed = (time.monotonic() - started) * 1000
         peak = status_kib(self.office_pid, "VmHWM") + status_kib(self.me, "VmHWM")
         rss = status_kib(self.office_pid, "VmRSS") + status_kib(self.me, "VmRSS")
-        print(f"{name}\t{elapsed:.0f}\t{peak}\t{rss}", flush=True)
+        print(f"{prefix}{name}\t{elapsed:.0f}\t{peak}\t{rss}", flush=True)
         if counts:
             self.total += elapsed
             self.peak = max(self.peak, peak)
 
 
-def apply_plan(document, dispatcher, plan):
+def used_area(sheet):
+    """The used area of the sheet, as a range."""
+    cursor = sheet.createCursor()
+    cursor.gotoStartOfUsedArea(False)
+    cursor.gotoEndOfUsedArea(True)
+    return cursor
+
+
+def apply_plan(document, dispatcher, plan, phases=None):
     sheets = document.Sheets
     for op in plan:
         sheet = sheets.getByName(op["sheet"])
         kind = op["op"]
+        if phases is not None and kind == "to_values":
+            started = phases.begin()
+            document.calculate()
+            phases.end("calculation", started, counts=False, prefix="operation\t")
+        started = phases.begin() if phases is not None else None
         if kind == "delete_columns":
             sheet.Columns.removeByIndex(op["first"], op["count"])
         elif kind == "delete_rows":
@@ -133,8 +154,35 @@ def apply_plan(document, dispatcher, plan):
                 dispatcher.executeDispatch(
                     controller.Frame, ".uno:ConvertFormulaToValue", "", 0, ()
                 )
+        elif kind == "find_replace":
+            descriptor = sheet.createReplaceDescriptor()
+            descriptor.setSearchString(op["search"])
+            descriptor.setReplaceString(op["replace"])
+            descriptor.SearchCaseSensitive = True
+            descriptor.SearchWords = False
+            descriptor.SearchType = 0
+            used_area(sheet).replaceAll(descriptor)
+        elif kind == "copy_paste":
+            area = used_area(sheet)
+            address = area.RangeAddress
+            controller = document.CurrentController
+            controller.select(area)
+            dispatcher.executeDispatch(controller.Frame, ".uno:Copy", "", 0, ())
+            controller.select(
+                sheet.getCellByPosition(address.EndColumn + 1, address.StartRow)
+            )
+            dispatcher.executeDispatch(controller.Frame, ".uno:Paste", "", 0, ())
+        elif kind == "add_name":
+            origin = oracle.uno.createUnoStruct("com.sun.star.table.CellAddress")
+            document.NamedRanges.addNewByName(op["name"], op["expression"], origin, 0)
+        elif kind == "delete_name":
+            document.NamedRanges.removeByName(op["name"])
+        elif kind == "rename_sheet":
+            sheet.Name = op["name"]
         else:
             raise ValueError(f"unknown operation {kind}")
+        if phases is not None:
+            phases.end(kind, started, counts=False, prefix="operation\t")
     document.calculate()
 
 
@@ -175,7 +223,8 @@ def main():
             phases.end("load", started)
             phase = "operate"
             started = phases.begin()
-            apply_plan(document, dispatcher, plan)
+            detail = Phases(phases.office_pid) if os.environ.get("DETAIL") else None
+            apply_plan(document, dispatcher, plan, detail)
             phases.end("operate", started)
             phase = "save"
             started = phases.begin()

@@ -91,6 +91,17 @@ fn read_cols(text: &str, sheet: &mut SheetBuilder<'_>, part: &str) -> Result<(),
     Ok(())
 }
 
+/// The `<sheetFormatPr>` of a sheet whose part and styles the writer builds: the width of a column
+/// without a `<col>` is the standard width of `LibreOffice`, in characters of a digit of `digit`
+/// twips, and the height of a row is the one `LibreOffice` writes for its default font (12.8
+/// points). Without it `LibreOffice` gives such a column the width of eight characters and a half.
+pub(crate) fn sheet_format(digit: f64) -> String {
+    format!(
+        r#"<sheetFormatPr defaultColWidth="{}" defaultRowHeight="12.8"/>"#,
+        WIDTH_WITHOUT_ATTRIBUTE.in_characters_with(digit)
+    )
+}
+
 fn write_col(out: &mut String, first: u32, last: u32, attrs: &LineAttrs, extra: bool, digit: f64) {
     let _ = write!(out, r#"<col min="{}" max="{}""#, first + 1, last + 1);
     let width = attrs

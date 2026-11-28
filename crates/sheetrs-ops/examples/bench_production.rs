@@ -6,7 +6,10 @@
 //! which is reset before the phase through `/proc/self/clear_refs`, so it is the peak reached by
 //! that phase alone (it includes what earlier phases left in memory). `FIXED_NOW=<serial>` freezes the clock and `PLAN_JSON=<path>` writes
 //! the plan as lines of JSON for `production_uno.py`. `ORDER=1` applies the plan one operation after the other (`execute_in_order_in`) instead of planning the run (`execute_in`). `DETAIL=1` runs the operations one at a time
-//! and prints how long the calculations and each kind of operation take. `WORKERS=<n>` sets the
+//! and prints how long the calculations and each operation take, with the peak of the resident set
+//! of each, and then measures in the same way the operations of M3 that the plan has not
+//! ([`EXTRA_OPERATIONS`]), which the plan of `PLAN_JSON` then has too; the lines of `execute`
+//! and `total` then hold the extra operations and the peak of the last one only. `WORKERS=<n>` sets the
 //! threads that read the large sheets (the number the machine gives, by default).
 
 use std::fs::File;
@@ -15,8 +18,8 @@ use std::time::{Duration, Instant};
 use sheetrs_calc::{Clock, Dependencies, Options, recalculate};
 use sheetrs_core::{CellPos, Workbook};
 use sheetrs_ops::{
-    CellsRef, Clipboard, Operation, Reference, SheetRef, apply, execute_in, execute_in_order_in,
-    used_range,
+    CellsRef, Clipboard, Matching, NameRef, Operation, Reference, Search, SearchIn, SheetRef,
+    apply, execute_in, execute_in_order_in, used_range,
 };
 
 #[path = "support/production_flow.rs"]
@@ -99,7 +102,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     end_phase("plan", started, &mut total, &mut peak);
     if let Ok(path) = std::env::var("PLAN_JSON") {
-        std::fs::write(path, plan_json(&workbook, &operations))?;
+        let mut plan = plan_json(&workbook, &operations);
+        if std::env::var("DETAIL").is_ok() && !operations.is_empty() {
+            plan.push_str(&extra_operations_json());
+        }
+        std::fs::write(path, plan)?;
     }
 
     let started = start_phase();
@@ -180,15 +187,16 @@ fn detail(
             calculated = true;
         }
         let fingerprint = workbook.fingerprint();
-        let started = Instant::now();
+        let started = start_phase();
         apply(workbook, operation)?;
         let elapsed = started.elapsed();
+        let peak = status_kib("VmHWM");
         if !matches!(operation, Operation::ToValues { .. }) || workbook.fingerprint() != fingerprint
         {
             calculated = false;
         }
         println!(
-            "operation\t{index}\t{}\t{}",
+            "operation\t{index}\t{}\t{}\tpeak_kib={peak}",
             label(operation),
             elapsed.as_millis()
         );
@@ -215,6 +223,127 @@ fn detail(
         converting.as_millis(),
         hiding.as_millis()
     );
+    if !operations.is_empty() {
+        extra(workbook)?;
+    }
+    Ok(())
+}
+
+/// The operations of M3 that the plan of production has not, applied to the table after the
+/// plan, in this order: a replacement of the key header (by [`REPLACEMENT`]) in the formulas and
+/// texts of the sheet, a copy of the used range of the table pasted at its right, a name of the
+/// workbook ([`PROFILE_NAME`]) for the first cell of the table added and then deleted, and a rename
+/// of the sheet (to its name followed by `_R`).
+const EXTRA_OPERATIONS: [&str; 5] = [
+    "find_replace",
+    "copy_paste",
+    "add_name",
+    "delete_name",
+    "rename_sheet",
+];
+
+/// What takes the place of the key header in the replacement of [`EXTRA_OPERATIONS`].
+const REPLACEMENT: &str = "Codigo";
+
+/// The name that [`EXTRA_OPERATIONS`] adds and deletes.
+const PROFILE_NAME: &str = "M3_PROFILE";
+
+/// [`EXTRA_OPERATIONS`] as lines of the plan of `production_uno.py`.
+fn extra_operations_json() -> String {
+    let flow = flow();
+    let table = flow.table;
+    [
+        format!(
+            r#"{{"op":"find_replace","sheet":"{table}","search":"{}","replace":"{REPLACEMENT}"}}"#,
+            flow.key_header
+        ),
+        format!(r#"{{"op":"copy_paste","sheet":"{table}"}}"#),
+        format!(
+            r#"{{"op":"add_name","sheet":"{table}","name":"{PROFILE_NAME}","expression":"${table}.$A$1"}}"#
+        ),
+        format!(r#"{{"op":"delete_name","sheet":"{table}","name":"{PROFILE_NAME}"}}"#),
+        format!(r#"{{"op":"rename_sheet","sheet":"{table}","name":"{table}_R"}}"#),
+    ]
+    .map(|line| line + "\n")
+    .concat()
+}
+
+/// Applies [`EXTRA_OPERATIONS`] one at a time and prints the time and the peak of each.
+fn extra(workbook: &mut Workbook) -> Result<(), Box<dyn std::error::Error>> {
+    let flow = flow();
+    let table = Reference::Sheet(SheetRef {
+        sheet: flow.table.to_owned(),
+    });
+    let Some(used) = used_range(workbook, &table)? else {
+        return Ok(());
+    };
+    let corner = CellPos {
+        row: used.first.row,
+        col: used.last.col + 1,
+    };
+    let right = CellsRef {
+        sheet: used.sheet.clone(),
+        first: corner,
+        last: corner,
+    };
+    let name = NameRef {
+        name: PROFILE_NAME.to_owned(),
+        sheet: None,
+    };
+    let steps: [(&str, Vec<Operation>); 5] = [
+        (
+            EXTRA_OPERATIONS[0],
+            vec![Operation::FindReplace {
+                within: table.clone().into(),
+                search: Search {
+                    text: flow.key_header.to_owned(),
+                    matching: Matching::Contains,
+                    case_sensitive: true,
+                    by_row: false,
+                },
+                replacement: REPLACEMENT.to_owned(),
+                mode: SearchIn::Formulas,
+            }],
+        ),
+        (
+            EXTRA_OPERATIONS[1],
+            vec![
+                Operation::Copy {
+                    target: used.into(),
+                },
+                Operation::Paste {
+                    target: right.into(),
+                },
+            ],
+        ),
+        (
+            EXTRA_OPERATIONS[2],
+            vec![Operation::AddName {
+                target: name.clone(),
+                expression: format!("{}!$A$1", flow.table),
+            }],
+        ),
+        (EXTRA_OPERATIONS[3], vec![Operation::delete_name(name)]),
+        (
+            EXTRA_OPERATIONS[4],
+            vec![Operation::RenameSheet {
+                sheet: flow.table.to_owned(),
+                name: format!("{}_R", flow.table),
+            }],
+        ),
+    ];
+    for (name, operations) in steps {
+        let started = start_phase();
+        let outcome = operations
+            .iter()
+            .try_for_each(|operation| apply(workbook, operation));
+        let elapsed = started.elapsed().as_millis();
+        let peak = status_kib("VmHWM");
+        match outcome {
+            Ok(()) => println!("extra\t{name}\t{elapsed}\tpeak_kib={peak}"),
+            Err(error) => println!("extra\t{name}\tfailed\t{error}"),
+        }
+    }
     Ok(())
 }
 

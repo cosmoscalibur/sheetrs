@@ -404,11 +404,11 @@ impl Operation {
 pub enum NameFault {
     /// It is empty.
     Empty,
-    /// It starts with a digit.
-    StartsWithDigit,
+    /// It starts with this character, an ASCII digit or `?`.
+    Start(char),
     /// It has a character other than letters, digits, `_` and `?`.
     Character(char),
-    /// It reads as a cell reference, in A1 or R1C1.
+    /// It is a cell reference in A1, or starts with one in R1C1.
     ReadsAsReference,
 }
 
@@ -416,7 +416,7 @@ impl std::fmt::Display for NameFault {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Empty => formatter.write_str("it is empty"),
-            Self::StartsWithDigit => formatter.write_str("it starts with a digit"),
+            Self::Start(found) => write!(formatter, "it starts with {found:?}"),
             Self::Character(found) => write!(formatter, "it has the character {found:?}"),
             Self::ReadsAsReference => formatter.write_str("it reads as a cell reference"),
         }

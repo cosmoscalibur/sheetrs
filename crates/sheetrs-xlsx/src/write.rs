@@ -510,6 +510,8 @@ struct Translator {
     /// The twips of the digit of the default font of the styles the package has: the one the
     /// package read had, or Calibri 11 of the styles the writer builds.
     digit: f64,
+    /// Whether the styles are those the writer builds, not those of an XLSX package that was read.
+    built: bool,
 }
 
 impl Translator {
@@ -523,6 +525,7 @@ impl Translator {
             } else {
                 sheetrs_core::digit_twips("Calibri", 11.0).expect("Calibri 11 is measured")
             },
+            built: !kept,
             from: workbook.formula_grammar(),
             names: workbook
                 .names()
@@ -532,21 +535,22 @@ impl Translator {
         }
     }
 
-    /// The expression of a name, in the grammar of XLSX.
+    /// The expression of a name, in the grammar of XLSX, as `LibreOffice` saves it.
     fn name(&self, expression: &str) -> String {
         let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
         let context = sheetrs_formula::Context { names: &names };
         match self.from {
             FormulaGrammar::OpenFormula => {
-                sheetrs_formula::translate_name(
+                let text = sheetrs_formula::translate_name(
                     expression,
                     sheetrs_formula::Dialect::OpenFormula,
                     sheetrs_formula::Dialect::Ooxml,
                     context,
                 )
-                .text
+                .text;
+                sheetrs_formula::saved_ooxml_name(&text, context).into_owned()
             }
-            _ => expression.to_owned(),
+            _ => sheetrs_formula::saved_ooxml_name(expression, context).into_owned(),
         }
     }
 
@@ -575,7 +579,9 @@ impl Translator {
                 sheetrs_formula::Dialect::Ooxml,
                 context,
             )
-            .map(Cow::Owned)
+            .map(|translated| {
+                Cow::Owned(sheetrs_formula::saved_ooxml(&translated, context).into_owned())
+            })
             .map_err(|_| {
                 Error::Unsupported("a formula is in a grammar that is not read".to_owned())
             }),
@@ -617,7 +623,7 @@ fn write_sheet<W: Write>(
         translator,
         inline: framing.is_some_and(|(_, inline)| inline),
     };
-    let mut out = sheet_head(sheet, framing, translator.digit);
+    let mut out = sheet_head(sheet, framing, translator.digit, translator.built);
     out.push_str("<sheetData>");
     let framed = framing.is_some();
     let mut cells = sheet.cells().peekable();
@@ -755,7 +761,9 @@ fn write_row_attributes(out: &mut String, attrs: &LineAttrs, extra: bool) {
 }
 
 /// The part of the sheet before its cells.
-fn sheet_head(sheet: SheetView<'_>, framing: Framing<'_>, digit: f64) -> String {
+/// The part of the sheet before its cells. A part that the writer builds for a workbook whose
+/// styles it builds too has the `<sheetFormatPr>` of [`columns::sheet_format`].
+fn sheet_head(sheet: SheetView<'_>, framing: Framing<'_>, digit: f64, built: bool) -> String {
     match framing {
         Some((opaque, _)) if !opaque.frame.head.is_empty() => columns::put(
             &with_dimension(&String::from_utf8_lossy(&opaque.frame.head), sheet),
@@ -765,7 +773,12 @@ fn sheet_head(sheet: SheetView<'_>, framing: Framing<'_>, digit: f64) -> String 
         ),
         _ => columns::put(
             &format!(
-                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="{MAIN_NAMESPACE}">"#
+                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="{MAIN_NAMESPACE}">{}"#,
+                if built {
+                    columns::sheet_format(digit)
+                } else {
+                    String::new()
+                }
             ),
             sheet,
             framing.is_some(),

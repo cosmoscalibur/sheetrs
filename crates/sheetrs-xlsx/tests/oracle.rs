@@ -2088,6 +2088,108 @@ fn reference_error_alone_follows_sheet_error() -> Result<(), Box<dyn StdError>> 
     Ok(())
 }
 
+/// Formulas with ranges of one cell and with forms that look like them, by cell of the column B.
+const ONE_CELL_RANGES: &[(&str, &str)] = &[
+    ("B1", "SUM(A1:A1)"),
+    ("B2", "SUM($A$1:A1)"),
+    ("B3", "SUM(A1:$A$1)"),
+    ("B4", "SUM($A$1:$A$1)"),
+    ("B5", "SUM(S1!A1:A1)"),
+    ("B6", "A1:A1"),
+    ("B7", "SUM(A:A)"),
+    ("B8", "SUM(1:1)"),
+    ("B9", "SUM(A1:A1,A2:A2)"),
+    ("B10", "ROWS(A1:A1)"),
+    ("B11", "SUM(A$1:A1)"),
+    ("B12", "OFFSET(A1:A1,0,0)"),
+    ("B13", "\"A1:A1\"&\"x\""),
+    ("B14", "SUM(A1:A10)"),
+    ("B15", "SUM( A1:A1 )"),
+];
+
+/// The text of the `<f>` element of each cell of the text of a sheet, by address.
+fn formula_texts(sheet: &str) -> BTreeMap<String, String> {
+    sheet
+        .split("<c r=\"")
+        .skip(1)
+        .filter_map(|cell| {
+            let address = cell.split('"').next()?;
+            let start = cell.find("<f")?;
+            let body = &cell[start..];
+            let text = &body[body.find('>')? + 1..body.find("</f>")?];
+            Some((address.to_owned(), text.to_owned()))
+        })
+        .collect()
+}
+
+/// The text of each defined name of the workbook part of an XLSX package, by name.
+fn defined_names(bytes: Vec<u8>) -> Result<BTreeMap<String, String>, Box<dyn StdError>> {
+    use std::io::Read as _;
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
+    let mut text = String::new();
+    archive
+        .by_name("xl/workbook.xml")?
+        .read_to_string(&mut text)?;
+    Ok(text
+        .split("<definedName ")
+        .skip(1)
+        .filter_map(|element| {
+            let name = element.split("name=\"").nth(1)?.split('"').next()?;
+            let body = &element[element.find('>')? + 1..element.find("</definedName>")?];
+            Some((name.to_owned(), body.to_owned()))
+        })
+        .collect())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn one_cell_ranges_saved_as_cells() -> Result<(), Box<dyn StdError>> {
+    let mut rows = String::new();
+    for (index, (address, text)) in ONE_CELL_RANGES.iter().enumerate() {
+        let row = index + 1;
+        write!(
+            rows,
+            r#"<row r="{row}"><c r="A{row}"><v>{row}</v></c><c r="{address}"><f>{}</f><v>1</v></c></row>"#,
+            text.replace('&', "&amp;").replace('"', "&quot;")
+        )?;
+    }
+    let names = r"<definedNames><definedName name='One'>S1!$A$1:$A$1</definedName><definedName name='Sum'>SUM(S1!$A$1:$A$1)</definedName><definedName name='Mixed'>S1!$A$1:A1</definedName></definedNames>"
+        .replace('\'', "\"");
+    let path = format!("{CRAFTED_DIR}/one_cell_ranges.xlsx");
+    let saved = format!("{CRAFTED_DIR}/one_cell_ranges.oracle.xlsx");
+    fs::write(
+        &path,
+        package_of_one_sheet(&rows, None, "", None, &names)?.into_inner(),
+    )?;
+    let case = Case {
+        name: "one_cell_ranges".to_owned(),
+        sheets: vec![spec("Dummy", &[])],
+        ops: vec![
+            Op::Open {
+                path: path.clone(),
+                filter: None,
+            },
+            Op::SaveAs {
+                format: Format::Xlsx,
+                path: saved.clone(),
+                filter_options: None,
+            },
+        ],
+        reads: vec![],
+    };
+    oracle::run(&[case])?.into_observed()?;
+    let workbook = sheetrs_xlsx::read(File::open(&path)?)?;
+    let mut written = std::io::Cursor::new(Vec::new());
+    sheetrs_xlsx::write(&workbook, &mut written)?;
+    let written = written.into_inner();
+    assert_eq!(
+        formula_texts(&stored_cells(written.clone())?),
+        formula_texts(&stored_cells(fs::read(&saved)?)?)
+    );
+    assert_eq!(defined_names(written)?, defined_names(fs::read(&saved)?)?);
+    Ok(())
+}
+
 /// What a workbook can say about calculating on load, which `LibreOffice` ignores.
 const CALCULATION_PROPERTIES: &[&str] = &[
     r#"<calcPr fullCalcOnLoad="1"/>"#,
@@ -2946,7 +3048,8 @@ fn defined_names_load() -> Result<(), Box<dyn StdError>> {
     )
 }
 
-/// A package whose names were read is written with the same names.
+/// A package whose names were read is written with the same names, their expressions as
+/// `LibreOffice` saves them.
 #[test]
 fn written_names_read_back() -> Result<(), Box<dyn StdError>> {
     for (name, definitions) in NAME_CASES {
@@ -2957,7 +3060,18 @@ fn written_names_read_back() -> Result<(), Box<dyn StdError>> {
         let mut written = std::io::Cursor::new(Vec::new());
         sheetrs_xlsx::write(&workbook, &mut written)?;
         let again = sheetrs_xlsx::read(std::io::Cursor::new(written.into_inner()))?;
-        assert_eq!(again.names(), workbook.names(), "{name}");
+        let texts: Vec<&str> = workbook.names().iter().map(|n| n.name.as_str()).collect();
+        let context = sheetrs_formula::Context { names: &texts };
+        let saved: Vec<sheetrs_core::NamedExpression> = workbook
+            .names()
+            .iter()
+            .map(|defined| sheetrs_core::NamedExpression {
+                expression: sheetrs_formula::saved_ooxml_name(&defined.expression, context)
+                    .into_owned(),
+                ..defined.clone()
+            })
+            .collect();
+        assert_eq!(again.names(), saved.as_slice(), "{name}");
     }
     Ok(())
 }

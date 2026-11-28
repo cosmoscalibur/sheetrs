@@ -314,8 +314,6 @@ struct Opened {
     number: usize,
     start: Start,
     format: Format,
-    /// The rows and columns that have a size of their own in the model.
-    sized: (Vec<u32>, Vec<u32>),
 }
 
 fn scenarios() -> Vec<Vec<Edit>> {
@@ -357,6 +355,10 @@ fn scenarios() -> Vec<Vec<Edit>> {
             AddColumns("G"),
         ],
         vec![HideRows("3"), AddRows("3"), HideRows("5:6"), AddRows("6")],
+        // Several columns inserted over runs of widths and of hidden columns.
+        vec![HideColumns("D"), AddColumns("D:E")],
+        vec![HideColumns("E"), AddColumns("D:F")],
+        vec![AddColumns("B:C")],
     ]
 }
 
@@ -377,13 +379,9 @@ fn label(edits: &[Edit]) -> String {
         .join(", ")
 }
 
-/// Compares the sheet `S1` of `reopened` with that of `expected`; the sizes only where `sized`
-/// says the model has one.
-fn state_differences(
-    expected: &Observed,
-    reopened: &Observed,
-    sized: &(Vec<u32>, Vec<u32>),
-) -> Vec<String> {
+/// Compares the sheet `S1` of `reopened` with that of `expected`: the hidden lines and the size of
+/// every line, set or not.
+fn state_differences(expected: &Observed, reopened: &Observed) -> Vec<String> {
     let (Some(want), Some(got)) = (expected.sheets.first(), reopened.sheets.first()) else {
         return vec!["a sheet is missing".to_owned()];
     };
@@ -400,12 +398,11 @@ fn state_differences(
             want.hidden_columns, got.hidden_columns
         ));
     }
-    for (kind, indices, want, got) in [
-        ("row", &sized.0, &want.row_heights, &got.row_heights),
-        ("column", &sized.1, &want.column_widths, &got.column_widths),
+    for (kind, want, got) in [
+        ("row", &want.row_heights, &got.row_heights),
+        ("column", &want.column_widths, &got.column_widths),
     ] {
-        for index in indices {
-            let index = *index as usize;
+        for index in 0..want.len().max(got.len()) {
             match (want.get(index), got.get(index)) {
                 (None, None) => {}
                 (Some(a), Some(b)) if a == b => {}
@@ -451,7 +448,6 @@ fn hidden_lines_sizes_after_operations() -> TestResult {
             for edit in edits {
                 apply(&mut workbook, &both_sides(*edit)?.1)?;
             }
-            let (rows, columns) = sized_lines(&workbook);
             for format in [Format::Ods, Format::Xlsx] {
                 let path = format!("{DIR}/lines_{number}_{start:?}.{}", extension(format));
                 std::fs::write(&path, write_bytes(&workbook, format)?)?;
@@ -460,7 +456,6 @@ fn hidden_lines_sizes_after_operations() -> TestResult {
                     number,
                     start,
                     format,
-                    sized: (rows.clone(), columns.clone()),
                 });
             }
         }
@@ -506,7 +501,7 @@ fn hidden_lines_sizes_after_operations() -> TestResult {
             _ => 1,
         };
         let reference = &references[opened.number * formats.len() + format_index];
-        for difference in state_differences(reference, observed, &opened.sized) {
+        for difference in state_differences(reference, observed) {
             found.push(format!(
                 "[{}] from {:?} as {}: {difference}",
                 label(&scenarios[opened.number]),

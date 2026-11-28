@@ -120,18 +120,93 @@ pub fn loaded_ooxml(text: &str) -> std::borrow::Cow<'_, str> {
 
 /// The text of a formula of XLSX as it is saved. `LibreOffice` writes the error of a reference
 /// that a deletion left, which is read with the name of a sheet before it (`Sheet!#REF!`) or
-/// without it, as `#REF!` alone.
+/// without it, as `#REF!` alone, and a range whose two corners are the same cell, with the same
+/// `$`, as that cell (see [`saved_ooxml_name`]).
 #[must_use]
 pub fn saved_ooxml<'a>(text: &'a str, context: Context<'_>) -> std::borrow::Cow<'a, str> {
     let qualified = text
         .as_bytes()
         .windows(6)
         .any(|window| window.eq_ignore_ascii_case(b"!#ref!"));
-    if !qualified {
+    if !qualified && !may_have_one_cell_range(text) {
         return std::borrow::Cow::Borrowed(text);
     }
-    translate(text, Dialect::Ooxml, Dialect::Ooxml, context)
-        .map_or(std::borrow::Cow::Borrowed(text), std::borrow::Cow::Owned)
+    parse(text, Dialect::Ooxml, context).map_or(std::borrow::Cow::Borrowed(text), |expression| {
+        std::borrow::Cow::Owned(print(
+            &one_cell_ranges_as_cells(&expression),
+            Dialect::Ooxml,
+        ))
+    })
+}
+
+/// The expression of a name of XLSX as it is saved: `LibreOffice` writes every name with its own
+/// printer, the names of sheets in quotes and a range whose two corners are the same cell, with
+/// the same `$`, as that cell (`S1!$A$1:$A$1` as `'S1'!$A$1`). The text that cannot be read is
+/// returned as it is.
+#[must_use]
+pub fn saved_ooxml_name<'a>(text: &'a str, context: Context<'_>) -> std::borrow::Cow<'a, str> {
+    parse_name(text, Dialect::Ooxml, context).map_or(
+        std::borrow::Cow::Borrowed(text),
+        |expression| {
+            std::borrow::Cow::Owned(print(
+                &one_cell_ranges_as_cells(&expression),
+                Dialect::Ooxml,
+            ))
+        },
+    )
+}
+
+/// Whether `text` has a `:` between two runs of the same letters, in either case, digits and `$`,
+/// with letters and digits, outside a text and the name of a sheet: the mark of a range of one cell, which only
+/// reading the text confirms.
+fn may_have_one_cell_range(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let part = |byte: &u8| byte.is_ascii_alphanumeric() || *byte == b'$';
+    let (mut in_text, mut in_sheet) = (false, false);
+    for (at, byte) in bytes.iter().enumerate() {
+        match byte {
+            b'"' if !in_sheet => in_text = !in_text,
+            b'\'' if !in_text => in_sheet = !in_sheet,
+            b':' if !in_text && !in_sheet => {
+                let before = bytes[..at]
+                    .iter()
+                    .rev()
+                    .take_while(|byte| part(byte))
+                    .count();
+                let after = bytes[at + 1..].iter().take_while(|byte| part(byte)).count();
+                let corner = &bytes[at - before..at];
+                if before == after
+                    && corner.eq_ignore_ascii_case(&bytes[at + 1..=at + after])
+                    && corner.iter().any(u8::is_ascii_alphabetic)
+                    && corner.iter().any(u8::is_ascii_digit)
+                {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// `expression` with every range whose two corners are the same cell, `$` included, written as
+/// that cell.
+fn one_cell_ranges_as_cells(expression: &ast::Expr) -> ast::Expr {
+    let collapsed: Result<ast::Expr, std::convert::Infallible> =
+        map_leaves(expression, &mut |kind| {
+            Ok(match kind {
+                ast::Kind::Reference(ast::Reference {
+                    sheets,
+                    area: ast::Area::Range(first, last),
+                }) if first == last => Some(ast::Kind::Reference(ast::Reference {
+                    sheets: sheets.clone(),
+                    area: ast::Area::Cell(*first),
+                })),
+                _ => None,
+            })
+        });
+    let Ok(expression) = collapsed;
+    expression
 }
 
 /// The expression of a defined name, written in a grammar.

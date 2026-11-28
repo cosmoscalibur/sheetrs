@@ -7,6 +7,7 @@ Operation observed through `sheetrs-testkit`, applied by `sheetrs-ops` (`Operati
 | Behaviour | Test |
 | --- | --- |
 | Delete Name removes the name, not the cells it points at, and the formulas that used it keep their text and are calculated again, and both give `#NAME?`, for a name of the workbook and for one of a sheet. | `deleting_name_errors_users` in `sheetrs-ops` (oracle) |
+| After the deletion the formulas that read any defined name, the deleted one included, in every sheet, are calculated again, with what reads them, and no other: the oracle leaves the result that the file cached in every formula that reads no name, and calculates `N_moves+1` when `N_left` is deleted. | `stale_after_structure_edits` in `sheetrs-ops` (oracle, scenarios `delete_name` and `delete_chained_name`) and `deleting_name_marks_formulas` in `sheetrs-ops` |
 | The name is found, as the names of the model are compared, without regard to case, in the scope that the reference names, a sheet or the workbook; the name of the other scope stays, whichever of the two is deleted first. The oracle is measured for the exact case only. | `deleting_name_marks_formulas` in `sheetrs-ops` |
 | A name that the scope does not have is `Error::NoSuchName`, and a sheet that is not there is `Error::NoSuchSheet`, and the workbook does not change. | `deleting_missing_name_reported` in `sheetrs-ops` |
 | The formulas that used the name are written again with the name, and any name that is not defined, in lower case (`MyName+1` is `myname+1`), as the oracle writes them; a name that another scope still defines keeps its text. Measured with a probe of the oracle on a name of the workbook. | `deleting_a_name_writes_it_in_lower_case_in_the_formulas_that_used_it` in `sheetrs-ops` |
@@ -14,6 +15,4 @@ Operation observed through `sheetrs-testkit`, applied by `sheetrs-ops` (`Operati
 
 ## Open defects
 
-| Defect | Closes in | Why it waits |
-| --- | --- | --- |
-| The formulas of every sheet are marked to calculate; the oracle calculates all of them too (measured with a stale XLSX), so no difference is known. | M3 | None until a case shows one. |
+None.

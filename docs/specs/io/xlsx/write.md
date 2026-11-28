@@ -17,6 +17,7 @@ How `LibreOffice` 26.8 writes a workbook.
 | The error of a reference that a formula holds with the name of a sheet (`S1!#REF!+1`) is written as `#REF!` without it, as `LibreOffice` writes it, and the `#ref!` of a name that is not found stays as it is. | `reference_errors_read_and_written_as_libreoffice` in `sheetrs-xlsx` |
 | A cached error that only `LibreOffice` has a code for is written as it writes it: the add-in that is not found (`#ADDIN?`) as `#NAME?`; the codes 517, 518, 523, 533, 536 and 539 as `#N/A`; the others (502, 504, 511, 522, `#SPILL!`) as `#VALUE!`. | `error_codes_written_as_libreoffice` in `sheetrs-xlsx` (oracle) |
 | The parts of the sheets are named as the oracle saves them: `xl/worksheets/sheet1.xml` for the first tab, `sheet2.xml` for the second and so on, whatever the package had and wherever a sheet was added or deleted; the part of the relationships of a sheet, the entries of the relationships of the workbook and those of the content types follow the part. The oracle also numbers `sheetId` and the relationships of the sheets again (`rId3` onward after the theme and the styles); the writer keeps them, which no reader sees. A sheet whose part is outside `xl/worksheets` keeps its name, because the targets of its relationships are relative to its folder. | `sheets_numbered_by_place`, `added_sheet_gets_part_relationships` and `sheet_relationships_follow_part` in `sheetrs-xlsx` |
+| A range whose two corners are the same cell with the same `$` is written as the cell, in a formula (`SUM(A1:A1)` and `SUM(a1:A1)` as `SUM(A1)`, `SUM(S1!A1:A1)` as `SUM('S1'!A1)`, `A1:A1,A2:A2` as `A1,A2`) and in a name, whatever the formula is (`ROWS`, `OFFSET`), as the oracle saves an XLSX it loaded; a range whose corners differ only in a `$` (`$A$1:A1`), whole columns and rows (`A:A`, `1:1`) and a text that holds the letters (`"A1:A1"`) stay. The expression of every name is written by the printer, with the names of sheets in quotes, as the oracle writes them. | `one_cell_ranges_saved_as_cells` in `sheetrs-xlsx` (oracle); `saved_formulas_write_one_cell_ranges_as_cells` and `saved_names_quote_sheets_and_write_one_cell_ranges_as_cells` in `sheetrs-formula` |
 
 The package that the writer builds for a workbook that was not read from XLSX (built in memory or read from ODS or CSV) has Calibri 11 as its default font, whose digit is 111 twips, the same as Arial 10, the default font of a workbook of `LibreOffice`; the widths that go through the writer are the ones `LibreOffice` reads back to the hundredth of a millimeter and writes with the same text (see [row and column attributes](../../model/lines.md)).
 
@@ -24,6 +25,12 @@ The attributes of a row are written again from the model in this order: `ht`, `c
 
 What the writer keeps from the package a workbook was read from is in [opaque content](../../model/opaque.md).
 | The data validations of a sheet that has no part in the package (read from ODS, or added) are written from the model as a `<dataValidations>` with the formulas in the grammar of XLSX; a sheet with a part writes its text as it was read, which holds them. See [validation](../../model/validation.md). | `ods_validations_written_to_xlsx` and `validations_survive_writing_the_package` in `sheetrs-xlsx` |
+
+## Deliberate differences
+
+| Difference | Why |
+| --- | --- |
+| The oracle writes every formula with its own printer, so a sheet name is always in quotes (`'S1'!A1`); the writer writes the text of a formula of a workbook in the grammar of XLSX as the workbook holds it and prints again only the formulas that have a range of one cell or a reference error after a sheet name, so a formula that no operation changed keeps `S1!A1`. The values and what the office reads are the same. | Printing every formula means reading every formula of the workbook when it is written; the readers of the flow already read most of them twice (see [performance](../../performance.md)), and a text that loads the same has no value for the cost. |
 
 ## Open defects
 
