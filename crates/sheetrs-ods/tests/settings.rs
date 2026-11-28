@@ -257,3 +257,22 @@ fn default_font_gives_digit() -> Result<(), Box<dyn StdError>> {
     assert_eq!(read(package("")?)?.default_font_issue(), None);
     Ok(())
 }
+
+#[test]
+fn active_sheet_is_written_and_read() -> Result<(), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    for name in ["A", "B&<C>", "D"] {
+        workbook.sheet_builder(name).finish();
+    }
+    workbook.set_active_sheet(1)?;
+    let mut bytes = Cursor::new(Vec::new());
+    write(&workbook, &mut bytes)?;
+    let mut read_back = read(Cursor::new(bytes.into_inner()))?;
+    assert_eq!(read_back.active_sheet(), 1);
+    // The package that was read carries its settings, whose view now shows another sheet.
+    read_back.set_active_sheet(2)?;
+    let mut bytes = Cursor::new(Vec::new());
+    write(&read_back, &mut bytes)?;
+    assert_eq!(read(Cursor::new(bytes.into_inner()))?.active_sheet(), 2);
+    Ok(())
+}

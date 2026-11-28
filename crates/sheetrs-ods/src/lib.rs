@@ -78,6 +78,16 @@ pub fn read<R: Read + Seek>(mut source: R) -> Result<Workbook, Error> {
         properties::read_settings(BufReader::new(part), &mut settings);
         workbook.set_settings(settings);
     }
+    let active = archive
+        .by_name("settings.xml")
+        .ok()
+        .and_then(|part| properties::read_active_table(BufReader::new(part)))
+        .and_then(|name| workbook.find_sheet_position(&name));
+    if let Some(active) = active {
+        workbook
+            .set_active_sheet(active)
+            .map_err(|_| Error::malformed("settings.xml", "an active sheet that is not read"))?;
+    }
     let created = archive
         .by_name("meta.xml")
         .ok()

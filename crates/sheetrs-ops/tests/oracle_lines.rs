@@ -1022,42 +1022,102 @@ fn sheet_step_scenarios() -> Vec<Vec<SheetStep>> {
     ]
 }
 
+/// Does `steps` on `workbook` as the model does them.
+fn do_sheet_steps(workbook: &mut Workbook, steps: &[SheetStep]) -> TestResult {
+    for step in steps {
+        match (step, sheet_step_sides(step).1) {
+            (SheetStep::Activate(sheet), _) => {
+                let index = workbook.find_sheet_position(sheet).ok_or("no sheet")?;
+                workbook.set_active_sheet(index)?;
+            }
+            (_, Some(operation)) => apply(workbook, &operation)?,
+            (_, None) => {}
+        }
+    }
+    Ok(())
+}
+
+/// The name of the sheet the workbook opens on.
+fn active_name(workbook: &Workbook) -> Option<String> {
+    workbook
+        .sheets()
+        .nth(workbook.active_sheet())
+        .map(|view| view.name().to_owned())
+}
+
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
 fn active_sheet_follows_sheet_steps() -> TestResult {
     let scenarios = sheet_step_scenarios();
+    let ops_of = |steps: &[SheetStep]| -> Vec<Op> {
+        steps.iter().map(|step| sheet_step_sides(step).0).collect()
+    };
     let cases: Vec<Case> = scenarios
         .iter()
         .map(|steps| Case {
             name: "steps".to_owned(),
             sheets: four(),
-            ops: steps.iter().map(|step| sheet_step_sides(step).0).collect(),
+            ops: ops_of(steps),
             reads: vec![],
         })
         .collect();
     let observed = oracle::run(&cases)?.into_observed()?;
+    // The steps start from the package of the four sheets that the oracle saves too; the oracle
+    // keeps no active sheet in the ODS packages it saves without a view.
+    let formats = [Format::Xlsx, Format::Ods];
+    let prepared: Vec<Case> = formats
+        .iter()
+        .map(|format| Case {
+            name: "prepared".to_owned(),
+            sheets: four(),
+            ops: vec![Op::SaveAs {
+                format: *format,
+                path: format!("{DIR}/active_four.{}", extension(*format)),
+                filter_options: None,
+            }],
+            reads: vec![],
+        })
+        .collect();
+    oracle::run(&prepared)?.into_observed()?;
     let mut found = Vec::new();
+    let mut opens = Vec::new();
+    let mut labels = Vec::new();
     for (steps, want) in scenarios.iter().zip(&observed) {
         let mut workbook = workbook_of(&["A", "B", "C", "D"])?;
-        for step in steps {
-            match (step, sheet_step_sides(step).1) {
-                (SheetStep::Activate(sheet), _) => {
-                    let index = workbook.find_sheet_position(sheet).ok_or("no sheet")?;
-                    workbook.set_active_sheet(index)?;
-                }
-                (_, Some(operation)) => apply(&mut workbook, &operation)?,
-                (_, None) => {}
+        do_sheet_steps(&mut workbook, steps)?;
+        if want.active_sheet != active_name(&workbook) {
+            found.push(format!(
+                "{:?}: oracle {:?}, model {:?}",
+                ops_of(steps),
+                want.active_sheet,
+                active_name(&workbook)
+            ));
+        }
+    }
+    for format in formats {
+        for (number, steps) in scenarios.iter().enumerate() {
+            let source = format!("{DIR}/active_four.{}", extension(format));
+            let mut read = read_bytes(std::fs::read(&source)?, format)?;
+            do_sheet_steps(&mut read, steps)?;
+            let mut built = workbook_of(&["A", "B", "C", "D"])?;
+            do_sheet_steps(&mut built, steps)?;
+            for (start, workbook) in [("read", read), ("built", built)] {
+                let path = format!("{DIR}/active_{start}_{number}.{}", extension(format));
+                std::fs::write(&path, write_bytes(&workbook, format)?)?;
+                opens.push(open_case("reopened", &path));
+                labels.push((number, format!("{format:?} {start}")));
             }
         }
-        let got = workbook
-            .sheets()
-            .nth(workbook.active_sheet())
-            .map(|view| view.name().to_owned());
-        if want.active_sheet != got {
-            let ops: Vec<Op> = steps.iter().map(|step| sheet_step_sides(step).0).collect();
+    }
+    let reopened = oracle::run(&opens)?.into_observed()?;
+    for ((number, label), got) in labels.iter().zip(&reopened) {
+        let want = &observed[*number];
+        if want.active_sheet != got.active_sheet {
             found.push(format!(
-                "{ops:?}: oracle {:?}, model {got:?}",
-                want.active_sheet
+                "{label} {:?}: oracle {:?}, reopened {:?}",
+                ops_of(&scenarios[*number]),
+                want.active_sheet,
+                got.active_sheet
             ));
         }
     }
