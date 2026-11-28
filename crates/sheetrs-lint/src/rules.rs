@@ -24,6 +24,7 @@ pub fn all() -> Vec<Box<dyn Rule>> {
         Box::new(references::HardcodedNumber),
         Box::new(calculations::DoubleOperator),
         Box::new(references::ApproximateLookup),
+        Box::new(complexity::NestedIf),
         Box::new(complexity::FormulaComplexity),
         Box::new(references::ManySheetReferences),
         Box::new(references::WholeLineReference),

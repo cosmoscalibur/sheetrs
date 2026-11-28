@@ -7,7 +7,7 @@ mod groups;
 pub mod rules;
 mod violation;
 
-pub use config::Config;
+pub use config::{Config, Steps};
 pub use violation::{Report, RuleId, Scope, Severity, Violation};
 
 use sheetrs_core::Workbook;

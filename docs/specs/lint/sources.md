@@ -28,11 +28,11 @@ risk, weakness or observation, and for several the severity depends on the case.
 | Current Sheet Reference | A reference that names the sheet it is on; observation. | none | Not written. |
 | Unused Defined Names | A name that no formula uses; observation. | `REF301` | Uses a substring test; to be compared. |
 | Formula Interrupted by Other Formula / Empty Cells / Data | A range of one formula interrupted; risk (weakness for empty cells); only in the direction of the formula; other formulas must cover 20 % or less (**read**). | none | Not written. |
-| Long Formula | 200 characters or more, when none of Many Nested Functions, Many Operations, Many References fires; weakness (**read**). | `CPX509` | The limit is 255 here: differs. |
-| Many Operations | 8 or more distinct functions or operators, not when Many Nested Functions fires; weakness at 8–9, risk from 10. | `CPX506` | One severity here: differs. |
-| Many Nested Functions | A chain of 5 nested calls or more; weakness at 5–6, risk from 7. | `CPX505` | One severity here: differs. |
+| Long Formula | 200 characters or more, when none of Many Nested Functions, Many Operations, Many References fires; weakness (**read**). | `CPX509` | Follows the source (**read**). |
+| Many Operations | 8 or more distinct functions or operators, not when Many Nested Functions fires; weakness at 8–9, risk from 10. | `CPX506` | Follows the source (**read**): distinct functions and operators. |
+| Many Nested Functions | A chain of 5 nested calls or more; weakness at 5–6, risk from 7. | `CPX505` | Follows the source (**read**). |
 | Multiple Sheet Reference | A reference that spans several sheets; risk. | `CPX507` | Differs: the rule here counts at least `max_sheet_refs` distinct sheets, the check fires on any reference over several sheets. |
-| Many References | 10 references or more; weakness at 10–19, risk from 20. | `CPX508` | One severity here: differs. |
+| Many References | 10 references or more; weakness at 10–19, risk from 20. | `CPX508` | Follows the source (**read**); a range counts as one reference, which the source does not state. |
 | Many Conditional Format Rules | More than 25 rules on a sheet; weakness. | none | Needs conditional formats in the model. |
 | Error Prone Function | `CELL`, `INFO`, `OFFSET`, `LOOKUP`, `VLOOKUP`, `HLOOKUP`, `TEXT`, `INDIRECT`; weakness (**read**). | `VUL604`, `VUL602` | Differs: the lookups are in `VUL604`, and `OFFSET`, `INDIRECT`, `INFO`, `CELL` are in `VUL602`; `TEXT` is in neither. |
 | Volatile Function | `NOW`, `RAND`, `RANDARRAY`, `RANDBETWEEN`, `TODAY`; weakness for `NOW`/`TODAY` with manual calculation, observation otherwise. | `VUL602` | Differs: the list holds more functions and lacks `RANDARRAY`, and the severity does not depend on the case. |

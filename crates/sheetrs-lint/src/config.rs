@@ -1,5 +1,14 @@
 //! The parameters of the rules.
 
+/// The counts from which a rule reports a weakness and from which it reports a risk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Steps {
+    /// The count from which the finding is a weakness.
+    pub weakness: usize,
+    /// The count from which the finding is a risk.
+    pub risk: usize,
+}
+
 /// The parameters that the rules read, with the values that they have when nothing sets them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
@@ -9,14 +18,14 @@ pub struct Config {
     pub avoid_sheet_names: Vec<String>,
     /// The deepest nesting of `IF` that `CPX504` accepts.
     pub max_if_nesting: usize,
-    /// The deepest nesting of parentheses that `CPX505` accepts.
-    pub max_formula_nesting: usize,
-    /// The most operators in a formula that `CPX506` accepts.
-    pub max_operations: usize,
-    /// The most references in a formula that `CPX508` accepts.
-    pub max_references: usize,
-    /// The longest formula, in characters, that `CPX509` accepts.
-    pub max_formula_length: usize,
+    /// The chain of nested calls from which `CPX505` reports a weakness, and from which a risk.
+    pub nested_calls: Steps,
+    /// The number of distinct functions and operators from which `CPX506` reports a weakness, and from which a risk.
+    pub operations: Steps,
+    /// The number of references from which `CPX508` reports a weakness, and from which a risk.
+    pub references: Steps,
+    /// The length, in characters, from which `CPX509` reports a weakness.
+    pub formula_length: usize,
     /// Whether `CALC203` lets `--` pass, the idiom that turns a text or a boolean into a number.
     pub calc203_allow_double_negative: bool,
     /// The longest text, in characters, that `DATA704` accepts in a cell.
@@ -37,10 +46,19 @@ impl Default for Config {
             max_sheets: 50,
             avoid_sheet_names: vec!["sheet".to_owned(), "copy".to_owned()],
             max_if_nesting: 5,
-            max_formula_nesting: 5,
-            max_operations: 8,
-            max_references: 10,
-            max_formula_length: 255,
+            nested_calls: Steps {
+                weakness: 5,
+                risk: 7,
+            },
+            operations: Steps {
+                weakness: 8,
+                risk: 10,
+            },
+            references: Steps {
+                weakness: 10,
+                risk: 20,
+            },
+            formula_length: 200,
             calc203_allow_double_negative: false,
             max_text_length: 255,
             ignore_hardcoded_num_values: vec![

@@ -1,76 +1,175 @@
-//! The rules about how hard a formula is to read: the chain `CPX504` to `CPX509`.
+//! The rules about how hard a formula is to read: `CPX505`, `CPX506`, `CPX508` and `CPX509` follow the checks
+//! Many Nested Functions, Many Operations, Many References and Long Formula of `PerfectXL`, and `CPX504` is a rule
+//! of the project.
 //!
-//! One rule evaluates the chain for each formula cell, because the first finding is the more specific advice and
-//! a cell is not buried under overlapping complaints: `CPX504` (depth of `IF`), then `CPX505` (depth of parentheses),
-//! (operators) end the examination of the cell when they fire; `CPX506` skips `CPX508` (references) and not `CPX509` (length), which
-//! is evaluated whenever `CPX504` and `CPX505` did not fire, so a cell can carry `CPX506` and `CPX509`, or `CPX508` and `CPX509`.
-//! The counts are made on the text of the formula in the grammar of XLSX, outside string literals and quoted
-//! sheet names.
+//! The four are one chain evaluated on the tree of each formula: the first that fires ends the examination of the
+//! cell, because each of the later ones is documented as not firing when an earlier one did. The severity depends
+//! on the count: weakness from the first step, risk from the second.
+
+use std::collections::HashSet;
 
 use sheetrs_core::Workbook;
+use sheetrs_formula::ast::{Expr, Function, Kind};
 
+use crate::config::Steps;
 use crate::formulas::{self, mask_quoted};
 use crate::{Config, Rule, RuleId, Scope, Severity, Violation};
 
-/// `CPX504`, `CPX505`, `CPX506`, `CPX508` and `CPX509`.
+/// `CPX505`, `CPX506`, `CPX508` and `CPX509`. A formula that the model cannot read is not examined.
+///
+/// - `CPX505`: a chain of nested calls (a call inside an argument of another, however many operators or groups lie
+///   between them) at least as long as `nested_calls.weakness`.
+/// - `CPX506`: at least `operations.weakness` distinct functions and operators together.
+/// - `CPX508`: at least `references.weakness` references; a range is one reference.
+/// - `CPX509`: at least `formula_length` characters, without the `=`.
 pub struct FormulaComplexity;
 
 impl Rule for FormulaComplexity {
+    fn id(&self) -> RuleId {
+        "CPX505"
+    }
+
+    fn check(&self, workbook: &Workbook, config: &Config, found: &mut Vec<Violation>) {
+        formulas::each_tree(workbook, |sheet, pos, tree, text| {
+            let mut report = |rule: RuleId, severity: Severity, message: String| {
+                found.push(Violation {
+                    rule,
+                    scope: Scope::Cell(sheet, pos),
+                    severity,
+                    message,
+                });
+            };
+            let chain = call_chain(tree);
+            if let Some(severity) = grade(chain, config.nested_calls) {
+                report(
+                    "CPX505",
+                    severity,
+                    format!("Formula with {chain} nested function calls."),
+                );
+                return;
+            }
+            let operations = distinct_operations(tree);
+            if let Some(severity) = grade(operations, config.operations) {
+                report(
+                    "CPX506",
+                    severity,
+                    format!("Formula with {operations} different functions and operators."),
+                );
+                return;
+            }
+            let references = count_references(tree);
+            if let Some(severity) = grade(references, config.references) {
+                report(
+                    "CPX508",
+                    severity,
+                    format!("Formula with {references} references."),
+                );
+                return;
+            }
+            let length = visible_length(text.strip_prefix('=').unwrap_or(text));
+            if length >= config.formula_length {
+                report(
+                    "CPX509",
+                    Severity::Weakness,
+                    format!("Long formula ({length} characters)."),
+                );
+            }
+        });
+    }
+}
+
+/// `CPX504`: `IF` calls nested deeper than `max_if_nesting`. A rule of the project, with no check of `PerfectXL` or
+/// `ExceLint` behind it; it does not end the examination of the cell by the other rules.
+pub struct NestedIf;
+
+impl Rule for NestedIf {
     fn id(&self) -> RuleId {
         "CPX504"
     }
 
     fn check(&self, workbook: &Workbook, config: &Config, found: &mut Vec<Violation>) {
         formulas::each(workbook, |sheet, pos, text| {
-            let scope = Scope::Cell(sheet, pos);
-            let mut report = |rule: RuleId, message: String| {
+            let depth = if_nesting(&mask_quoted(text));
+            if depth > config.max_if_nesting {
                 found.push(Violation {
-                    rule,
-                    scope,
+                    rule: "CPX504",
+                    scope: Scope::Cell(sheet, pos),
                     severity: Severity::Weakness,
-                    message,
-                });
-            };
-            let masked = mask_quoted(text);
-            let if_depth = if_nesting(&masked);
-            if if_depth > config.max_if_nesting {
-                report(
-                    "CPX504",
-                    format!(
-                        "Deeply nested IF statements ({if_depth} levels). Consider lookup tables or IFS."
+                    message: format!(
+                        "Deeply nested IF statements ({depth} levels). Consider lookup tables or IFS."
                     ),
-                );
-                return;
-            }
-            let depth = parenthesis_depth(&masked);
-            if depth > config.max_formula_nesting {
-                report(
-                    "CPX505",
-                    format!("Formula with deep nesting ({depth} levels). Consider simplifying."),
-                );
-                return;
-            }
-            let operations = count_operators(&masked);
-            if operations > config.max_operations {
-                report(
-                    "CPX506",
-                    format!("Formula with many operations ({operations})."),
-                );
-            } else {
-                let references = count_references(&masked);
-                if references > config.max_references {
-                    report(
-                        "CPX508",
-                        format!("Formula with many references ({references})."),
-                    );
-                }
-            }
-            let length = visible_length(text);
-            if length > config.max_formula_length {
-                report("CPX509", format!("Long formula ({length} characters)."));
+                });
             }
         });
     }
+}
+
+/// The severity that `count` earns under `steps`, if it earns one.
+fn grade(count: usize, steps: Steps) -> Option<Severity> {
+    if count >= steps.risk {
+        Some(Severity::Risk)
+    } else if count >= steps.weakness {
+        Some(Severity::Weakness)
+    } else {
+        None
+    }
+}
+
+/// The longest chain of calls, each inside an argument of the one before.
+fn call_chain(expression: &Expr) -> usize {
+    let below = |inner: &Expr| call_chain(inner);
+    match &expression.kind {
+        Kind::Call { arguments, .. } => {
+            1 + arguments
+                .iter()
+                .map(|argument| below(&argument.value))
+                .max()
+                .unwrap_or(0)
+        }
+        Kind::Unary(_, inner) | Kind::Percent(inner, _) | Kind::Group(inner, _) => below(inner),
+        Kind::Binary { left, right, .. } => below(left).max(below(right)),
+        Kind::Array(rows, _) => rows
+            .iter()
+            .flatten()
+            .map(|(item, _)| below(item))
+            .max()
+            .unwrap_or(0),
+        _ => 0,
+    }
+}
+
+/// The functions (by name) and the operators (by kind) that the formula uses, each counted once.
+fn distinct_operations(expression: &Expr) -> usize {
+    let mut seen: HashSet<String> = HashSet::new();
+    formulas::walk(expression, &mut |node| match &node.kind {
+        Kind::Call { function, .. } => {
+            let (Function::Known(name) | Function::UserDefined(name) | Function::Unknown(name)) =
+                function;
+            seen.insert(name.to_ascii_uppercase());
+        }
+        Kind::Unary(operator, _) => {
+            seen.insert(format!("unary {operator:?}"));
+        }
+        Kind::Percent(..) => {
+            seen.insert("percent".to_owned());
+        }
+        Kind::Binary { operator, .. } => {
+            seen.insert(format!("{operator:?}"));
+        }
+        _ => {}
+    });
+    seen.len()
+}
+
+/// The references of the formula; a range is one.
+fn count_references(expression: &Expr) -> usize {
+    let mut count = 0;
+    formulas::walk(expression, &mut |node| {
+        if matches!(node.kind, Kind::Reference(_)) {
+            count += 1;
+        }
+    });
+    count
 }
 
 /// The most `IF` calls open at once: a call of `IF` alone (not the end of `SUMIF(`) and the parenthesis that closes
@@ -97,79 +196,6 @@ fn if_nesting(masked: &str) -> usize {
         }
     }
     deepest
-}
-
-/// The most parentheses open at once, of calls and of groups.
-fn parenthesis_depth(masked: &str) -> usize {
-    let (mut depth, mut deepest) = (0_usize, 0_usize);
-    for character in masked.chars() {
-        match character {
-            '(' => {
-                depth += 1;
-                deepest = deepest.max(depth);
-            }
-            ')' => depth = depth.saturating_sub(1),
-            _ => {}
-        }
-    }
-    deepest
-}
-
-/// The operators `+ - * / ^ & = < >`, where `<=`, `>=` and `<>` count once; the leading `=` is not one.
-fn count_operators(masked: &str) -> usize {
-    let bytes = masked.as_bytes();
-    let (mut count, mut at) = (0, usize::from(bytes.first() == Some(&b'=')));
-    while at < bytes.len() {
-        match bytes[at] {
-            b'+' | b'-' | b'*' | b'/' | b'^' | b'&' | b'=' => count += 1,
-            b'<' | b'>' => {
-                count += 1;
-                if matches!(bytes.get(at + 1), Some(b'=' | b'>')) {
-                    at += 1;
-                }
-            }
-            _ => {}
-        }
-        at += 1;
-    }
-    count
-}
-
-/// The tokens of the form `A1`, `$B$2` or `AB12`: one to three letters, then digits. Both ends of a range count.
-fn count_references(masked: &str) -> usize {
-    let bytes = masked.as_bytes();
-    let (mut count, mut at) = (0, usize::from(bytes.first() == Some(&b'=')));
-    while at < bytes.len() {
-        let start = at;
-        if bytes[at] == b'$' {
-            at += 1;
-        }
-        let letters = at;
-        while at < bytes.len() && bytes[at].is_ascii_alphabetic() {
-            at += 1;
-        }
-        if at == letters || at - letters > 3 {
-            at = start + 1;
-            continue;
-        }
-        if bytes.get(at) == Some(&b'$') {
-            at += 1;
-        }
-        let digits = at;
-        while at < bytes.len() && bytes[at].is_ascii_digit() {
-            at += 1;
-        }
-        if at == digits
-            || bytes
-                .get(at)
-                .is_some_and(|next| next.is_ascii_alphanumeric() || *next == b'_')
-        {
-            at = start + 1;
-            continue;
-        }
-        count += 1;
-    }
-    count
 }
 
 /// The characters of the formula as the application shows it: without the namespace of the functions that XLSX
@@ -205,7 +231,7 @@ mod tests {
     use super::*;
     use crate::Linter;
 
-    fn found(text: &str, config: Config) -> Vec<(RuleId, String)> {
+    fn found(text: &str, config: Config) -> Vec<(RuleId, Severity)> {
         let mut workbook = Workbook::new();
         let mut sheet = workbook.sheet_builder("Data");
         sheet
@@ -223,8 +249,8 @@ mod tests {
             .lint(&workbook)
             .violations()
             .iter()
-            .filter(|violation| violation.rule.starts_with("CPX5"))
-            .map(|violation| (violation.rule, violation.message.clone()))
+            .filter(|violation| violation.rule.starts_with("CPX50"))
+            .map(|violation| (violation.rule, violation.severity))
             .collect()
     }
 
@@ -238,16 +264,21 @@ mod tests {
         text
     }
 
+    fn nested(calls: usize) -> String {
+        format!("{}A1{}", "ABS(".repeat(calls), ")".repeat(calls))
+    }
+
     #[test]
-    fn deep_if_nesting_ends_the_examination_of_the_cell() {
-        assert_eq!(found(&ifs(5), Config::default()), []);
-        assert_eq!(
-            found(&ifs(6), Config::default()),
-            [(
-                "CPX504",
-                "Deeply nested IF statements (6 levels). Consider lookup tables or IFS.".to_owned()
-            )]
+    fn deep_if_nesting_is_reported_besides_the_chain() {
+        let config = Config::default();
+        assert!(
+            !found(&ifs(5), config.clone())
+                .iter()
+                .any(|(rule, _)| *rule == "CPX504")
         );
+        let six = found(&ifs(6), config);
+        assert!(six.contains(&("CPX504", Severity::Weakness)));
+        assert!(six.contains(&("CPX505", Severity::Weakness)));
     }
 
     #[test]
@@ -257,48 +288,58 @@ mod tests {
     }
 
     #[test]
-    fn deep_parentheses_are_reported_after_the_ifs() {
-        let text = "SUM(SUM(SUM(SUM(SUM(SUM(A1))))))";
+    fn a_chain_of_calls_is_graded_by_its_length() {
+        let config = Config::default();
+        assert_eq!(found(&nested(4), config.clone()), []);
         assert_eq!(
-            found(text, Config::default()),
-            [(
-                "CPX505",
-                "Formula with deep nesting (6 levels). Consider simplifying.".to_owned()
-            )]
+            found(&nested(5), config.clone()),
+            [("CPX505", Severity::Weakness)]
         );
+        assert_eq!(
+            found(&nested(6), config.clone()),
+            [("CPX505", Severity::Weakness)]
+        );
+        assert_eq!(found(&nested(7), config), [("CPX505", Severity::Risk)]);
     }
 
     #[test]
-    fn many_operations_stop_the_references() {
-        let text = "A1+A2+A3+A4+A5+A6+A7+A8+A9+B1+B2+B3";
+    fn operations_count_distinct_functions_and_operators() {
+        let config = Config::default();
+        // Many repeats of one operator are one operation.
+        assert_eq!(found("A1+A2+A3+A4+A5+A6+A7+A8+A9", config.clone()), []);
+        // Eight distinct ones.
+        let eight = "SUM(A1)+ABS(A1)-MAX(A1)*MIN(A1)/AVERAGE(A1)";
         assert_eq!(
-            found(text, Config::default()),
-            [("CPX506", "Formula with many operations (11).".to_owned())]
+            found(eight, config.clone()),
+            [("CPX506", Severity::Weakness)]
         );
+        let ten = "SUM(A1)+ABS(A1)-MAX(A1)*MIN(A1)/AVERAGE(A1)^COUNT(A1)&LEN(A1)";
+        assert_eq!(found(ten, config), [("CPX506", Severity::Risk)]);
     }
 
     #[test]
-    fn many_references_and_a_long_formula_can_both_be_reported() {
-        let config = Config {
-            max_operations: 100,
-            max_formula_length: 20,
-            ..Config::default()
-        };
-        let text = "SUM(A1,A2,A3,A4,A5,A6,A7,A8,A9,B1,B2)";
+    fn references_are_graded_and_a_range_is_one() {
+        let config = Config::default();
+        let ten = format!("SUM({})", ["A1"; 10].join(","));
         assert_eq!(
-            found(text, config),
-            [
-                ("CPX508", "Formula with many references (11).".to_owned()),
-                ("CPX509", "Long formula (38 characters).".to_owned()),
-            ]
+            found(&ten, config.clone()),
+            [("CPX508", Severity::Weakness)]
         );
+        let twenty = format!("SUM({})", ["A1"; 20].join(","));
+        assert_eq!(found(&twenty, config.clone()), [("CPX508", Severity::Risk)]);
+        assert_eq!(found("SUM(A1:B9999)", config), []);
     }
 
     #[test]
-    fn quoted_text_is_not_code() {
-        assert_eq!(count_operators(&mask_quoted("=\"a+b-c\"&A1")), 1);
-        assert_eq!(count_references(&mask_quoted("=\"A1 B2\"&'Q1 2024'!A1")), 1);
-        assert_eq!(parenthesis_depth(&mask_quoted("=\"(((\"")), 0);
+    fn a_long_formula_is_reported_only_when_no_other_rule_fires() {
+        let config = Config::default();
+        let long = format!("A1{}", "+1".repeat(100));
+        assert_eq!(
+            found(&long, config.clone()),
+            [("CPX509", Severity::Weakness)]
+        );
+        let also_many = format!("{long}+{}", ["B1"; 10].join("+"));
+        assert_eq!(found(&also_many, config), [("CPX508", Severity::Weakness)]);
     }
 
     #[test]
@@ -308,15 +349,5 @@ mod tests {
             "=CONCAT(A1)".chars().count()
         );
         assert_eq!(visible_length("=\"ñ\""), 4);
-    }
-
-    #[test]
-    fn many_operations_do_not_stop_the_length() {
-        let text = format!("A1{}", "+1".repeat(150));
-        let found = found(&text, Config::default());
-        assert_eq!(
-            found.iter().map(|(rule, _)| *rule).collect::<Vec<_>>(),
-            ["CPX506", "CPX509"]
-        );
     }
 }
