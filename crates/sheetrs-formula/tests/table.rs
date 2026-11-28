@@ -11,35 +11,35 @@ const TABLE: &str = concat!(
 );
 
 /// Inputs whose text the oracle saves in a way that depends on something other than the text:
-/// the saving of text that is not a formula in ODS, a parenthesis left open, which the oracle closes and the engine leaves as it
-/// is (an incomplete formula is not repaired), and a run of sheets whose first end is not a sheet
-/// of the workbook, which the oracle keeps as a name that is not found and the parser, which does
-/// not know the sheets, reads as a run.
+/// the saving of text that is not a formula in ODS, and a parenthesis left open, which the oracle
+/// closes and the engine leaves as it is (an incomplete formula is not repaired).
 const KNOWN: &[(&str, &str)] = &[
     ("(1", "xlsx"),
     ("(1", "ods"),
     ("SUM(1;2)", "ods"),
     ("A1:", "ods"),
     ("SUM(S1:'Hoja 2'!A1:A1)", "ods"),
-    ("rng:Sheet1!A1:B2", "xlsx"),
-    ("rng:Sheet1!A1:B2", "ods"),
-    ("N1:S1!A1", "xlsx"),
-    ("N1:S1!A1", "ods"),
-    ("SUM(rng:S1!A1:B2)", "xlsx"),
-    ("SUM(rng:S1!A1:B2)", "ods"),
-    ("nosuch:S1!A1", "xlsx"),
-    ("nosuch:S1!A1", "ods"),
-    ("S1:nosuch!A1", "xlsx"),
-    ("S1:nosuch!A1", "ods"),
 ];
 
 /// The names the workbook of the observations defines.
 const NAMES: &[&str] = &["N1", "rng"];
 
+/// The sheets of the workbook of the observations, in their order.
+fn sheets() -> Vec<&'static str> {
+    ["S1", "Hoja 2"]
+        .into_iter()
+        .chain(sheetrs_testkit::formulas::EXTRA_SHEETS.iter().copied())
+        .collect()
+}
+
 #[test]
 fn formulas_written() -> Result<(), Box<dyn StdError>> {
     let table = fs::read_to_string(TABLE)?;
-    let context = Context { names: NAMES };
+    let sheets = sheets();
+    let context = Context {
+        names: NAMES,
+        sheets: Some(&sheets),
+    };
     let mut differences = Vec::new();
     for line in table.lines() {
         let fields: Vec<&str> = line.split('\t').collect();
@@ -75,7 +75,11 @@ fn formulas_written() -> Result<(), Box<dyn StdError>> {
 #[test]
 fn ods_formulas_both_grammars() -> Result<(), Box<dyn StdError>> {
     let table = fs::read_to_string(TABLE)?;
-    let context = Context { names: NAMES };
+    let sheets = sheets();
+    let context = Context {
+        names: NAMES,
+        sheets: Some(&sheets),
+    };
     let mut differences = Vec::new();
     for line in table.lines() {
         let fields: Vec<&str> = line.split('\t').collect();
@@ -94,6 +98,7 @@ fn ods_formulas_both_grammars() -> Result<(), Box<dyn StdError>> {
         };
         let in_ods = Context {
             names: &["_N1", "rng"],
+            sheets: Some(&sheets),
         };
         match parse(text, Dialect::OpenFormula, in_ods) {
             Ok(expression) => {
@@ -114,6 +119,91 @@ fn ods_formulas_both_grammars() -> Result<(), Box<dyn StdError>> {
         }
     }
     assert!(differences.is_empty(), "\n{}", differences.join("\n"));
+    Ok(())
+}
+
+/// A run of sheets with an end that is not a sheet of the workbook is a name that is not found,
+/// and calculates what the oracle calculated for it, in XLSX and read back from ODS.
+#[test]
+fn runs_with_unknown_sheet_calculated() -> Result<(), Box<dyn StdError>> {
+    const RUNS: &[&str] = &[
+        "rng:Sheet1!A1:B2",
+        "N1:S1!A1",
+        "SUM(rng:S1!A1:B2)",
+        "nosuch:S1!A1",
+        "S1:nosuch!A1",
+    ];
+    let table = fs::read_to_string(TABLE)?;
+    let rows: Vec<(&str, &str, &str)> = table
+        .lines()
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split('\t').collect();
+            match fields.as_slice() {
+                [input, _, ods, value] if RUNS.contains(input) => Some((*input, *ods, *value)),
+                _ => None,
+            }
+        })
+        .collect();
+    assert_eq!(rows.len(), RUNS.len());
+    let workbook =
+        sheetrs_testkit::formulas::fixture(&[], sheetrs_core::DateSystem::Date1900, true)?;
+    let sheets = sheets();
+    let context = Context {
+        names: NAMES,
+        sheets: Some(&sheets),
+    };
+    let site = sheetrs_formula::Site {
+        workbook: &workbook,
+        sheet: 0,
+        cell: sheetrs_core::CellPos { row: 0, col: 3 },
+        now: 46_000.5,
+        resolver: None,
+    };
+    for (input, ods, value) in rows {
+        let expected = sheetrs_testkit::formulas::observed_value(value);
+        let from_xlsx = parse(input, Dialect::Ooxml, context)?;
+        assert_eq!(
+            sheetrs_formula::evaluate(&from_xlsx, &site),
+            expected,
+            "{input}"
+        );
+        let text = ods.strip_prefix("of:=").ok_or("no formula in ODS")?;
+        let from_ods = parse(text, Dialect::OpenFormula, context)?;
+        assert_eq!(
+            sheetrs_formula::evaluate(&from_ods, &site),
+            expected,
+            "{text}"
+        );
+    }
+    Ok(())
+}
+
+/// The runs of sheets with an end that is not a sheet that the oracle is not observed on are read as
+/// runs: a quoted end, or something other than a cell after the `!`.
+#[test]
+fn unobserved_runs_read_as_runs() -> Result<(), Box<dyn StdError>> {
+    let sheets = sheets();
+    let context = Context {
+        names: NAMES,
+        sheets: Some(&sheets),
+    };
+    for text in [
+        "S1:'no such'!A1",
+        "'no such':S1!A1",
+        "nosuch:S1!A:A",
+        "nosuch:S1!#REF!",
+    ] {
+        let expression = parse(text, Dialect::Ooxml, context)?;
+        assert!(
+            matches!(
+                expression.kind,
+                sheetrs_formula::ast::Kind::Reference(_)
+                    | sheetrs_formula::ast::Kind::ReferenceError(Some(_))
+            ),
+            "{text}: {:?}",
+            expression.kind
+        );
+    }
     Ok(())
 }
 

@@ -54,8 +54,15 @@ fn native_rounding_functions_calculate() -> Result<(), Box<dyn StdError>> {
         let Some((input, observed)) = line.split_once('\t') else {
             continue;
         };
-        let expression = parse(input, Dialect::OpenFormula, Context { names: &[] })
-            .map_err(|error| format!("{input}: {error:?}"))?;
+        let expression = parse(
+            input,
+            Dialect::OpenFormula,
+            Context {
+                names: &[],
+                sheets: None,
+            },
+        )
+        .map_err(|error| format!("{input}: {error:?}"))?;
         let site = Site {
             workbook: &workbook,
             sheet: 0,

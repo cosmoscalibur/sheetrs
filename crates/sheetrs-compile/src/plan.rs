@@ -198,13 +198,12 @@ fn mentions(text: &str, word: &str) -> bool {
 /// and text in quotes or in the name of a sheet is not a call. A text that the parser does not
 /// read calls nothing: it is an error value. `name` tells that `text` is the expression of a
 /// defined name.
-fn sees(text: &str, dialect: Dialect, names: &[&str], name: bool) -> Sees {
+fn sees(text: &str, dialect: Dialect, context: Context<'_>, name: bool) -> Sees {
     let mut found = Sees::default();
     if !name && !["SHEETS", "INFO"].iter().any(|word| mentions(text, word)) {
         return found;
     }
     let body = body_of(text, dialect);
-    let context = Context { names };
     let parsed = if name {
         parse_name(body, dialect, context)
     } else {
@@ -271,12 +270,17 @@ fn what_stays_sees(workbook: &Workbook, set: &CellSet) -> Sees {
         .iter()
         .map(|name| name.name.as_str())
         .collect();
+    let sheets: Vec<&str> = workbook.sheets().map(|view| view.name()).collect();
+    let context = Context {
+        names: &names,
+        sheets: Some(&sheets),
+    };
     let mut found = Sees::default();
     for name in workbook.names() {
-        found.join(sees(&name.expression, dialect, &names, true));
+        found.join(sees(&name.expression, dialect, context, true));
     }
     each_formula(workbook, Some(set), |text| {
-        found.join(sees(text, dialect, &names, false));
+        found.join(sees(text, dialect, context, false));
     });
     found
 }
@@ -294,6 +298,11 @@ pub(crate) fn uses_macro(workbook: &Workbook, set: Option<&CellSet>) -> bool {
         .iter()
         .map(|name| name.name.as_str())
         .collect();
+    let sheets: Vec<&str> = workbook.sheets().map(|view| view.name()).collect();
+    let context = Context {
+        names: &names,
+        sheets: Some(&sheets),
+    };
     let mut found = false;
     let mut look = |text: &str| {
         let body = match dialect {
@@ -303,7 +312,7 @@ pub(crate) fn uses_macro(workbook: &Workbook, set: Option<&CellSet>) -> bool {
         if found {
             return;
         }
-        if let Ok(expression) = parse(body, dialect, Context { names: &names }) {
+        if let Ok(expression) = parse(body, dialect, context) {
             visit(&expression, &mut |kind| {
                 found |= matches!(
                     kind,

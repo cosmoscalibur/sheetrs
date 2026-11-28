@@ -34,8 +34,15 @@ fn book() -> Result<Workbook, Box<dyn StdError>> {
 }
 
 fn value_at(book: &Workbook, input: &str, row: u32, col: u32) -> Result<Value, Box<dyn StdError>> {
-    let expression = parse(input, Dialect::Ooxml, Context { names: &[] })
-        .map_err(|_| format!("not read: {input}"))?;
+    let expression = parse(
+        input,
+        Dialect::Ooxml,
+        Context {
+            names: &[],
+            sheets: None,
+        },
+    )
+    .map_err(|_| format!("not read: {input}"))?;
     let site = Site {
         workbook: book,
         sheet: 0,

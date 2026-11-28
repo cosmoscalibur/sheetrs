@@ -663,7 +663,10 @@ mod tests {
 
     #[test]
     fn position_and_name_readers_found() -> Result<(), crate::Error> {
-        let context = Context { names: &["Total"] };
+        let context = Context {
+            names: &["Total"],
+            sheets: None,
+        };
         let read = |text| parse(text, Dialect::Ooxml, context);
         assert!(reads_own_position(&read("1+ROW(A1)")?));
         assert!(reads_own_position(&read("COLUMN()")?));
@@ -672,7 +675,10 @@ mod tests {
         assert!(uses_name(&read("SUM(total)")?, &names));
         assert!(!uses_name(&read("SUM(A1)")?, &names));
         // A name that the office takes for another is used by a formula that writes the other.
-        let context = Context { names: &["Σ"] };
+        let context = Context {
+            names: &["Σ"],
+            sheets: None,
+        };
         let names = vec![sheetrs_core::uppercase_name("Σ")];
         assert!(uses_name(&parse("ς+1", Dialect::Ooxml, context)?, &names));
         Ok(())

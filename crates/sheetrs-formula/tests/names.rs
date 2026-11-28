@@ -35,7 +35,10 @@ fn names_written() -> Result<(), Box<dyn StdError>> {
     let rows = rows()?;
     let names = defined(rows.len());
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
-    let context = Context { names: &names };
+    let context = Context {
+        names: &names,
+        sheets: None,
+    };
     let mut differences = Vec::new();
     for (input, xlsx, ods) in &rows {
         let loaded = sheetrs_formula::loaded_ooxml(input);

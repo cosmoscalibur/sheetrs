@@ -179,8 +179,15 @@ pub fn allowed(input: &str) -> u64 {
     {
         return row.ulps;
     }
-    parse(input, Dialect::Ooxml, Context { names: &[] })
-        .map_or(0, |expression| tolerance_of(&expression))
+    parse(
+        input,
+        Dialect::Ooxml,
+        Context {
+            names: &[],
+            sheets: None,
+        },
+    )
+    .map_or(0, |expression| tolerance_of(&expression))
 }
 
 /// The rows whose case is `input`.

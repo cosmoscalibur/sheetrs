@@ -142,8 +142,15 @@ fn settings_calculate() -> Result<(), Box<dyn StdError>> {
             if KNOWN.contains(input) {
                 continue;
             }
-            let expression = parse(input, Dialect::Ooxml, Context { names: &[] })
-                .map_err(|_| format!("not read: {input}"))?;
+            let expression = parse(
+                input,
+                Dialect::Ooxml,
+                Context {
+                    names: &[],
+                    sheets: None,
+                },
+            )
+            .map_err(|_| format!("not read: {input}"))?;
             let site = Site {
                 workbook: &book,
                 sheet: 0,

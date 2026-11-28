@@ -123,7 +123,15 @@ fn name_cycles_long_chains() -> Result<(), Box<dyn StdError>> {
     };
     let value = |text: &str| -> Result<Value, Box<dyn StdError>> {
         Ok(evaluate(
-            &parse(text, Dialect::Ooxml, Context { names: &names }).map_err(|e| e.to_string())?,
+            &parse(
+                text,
+                Dialect::Ooxml,
+                Context {
+                    names: &names,
+                    sheets: None,
+                },
+            )
+            .map_err(|e| e.to_string())?,
             &site,
         ))
     };
@@ -148,7 +156,15 @@ fn unknown_function_error_kinds() -> Result<(), Box<dyn StdError>> {
             now: common::NOW,
             resolver: None,
         };
-        let expression = parse(text, dialect, Context { names: &[] }).map_err(|e| e.to_string())?;
+        let expression = parse(
+            text,
+            dialect,
+            Context {
+                names: &[],
+                sheets: None,
+            },
+        )
+        .map_err(|e| e.to_string())?;
         Ok::<Value, Box<dyn StdError>>(evaluate(&expression, &site))
     };
     assert_eq!(

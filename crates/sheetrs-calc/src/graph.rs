@@ -354,7 +354,13 @@ pub(crate) fn direct_readers(
         .iter()
         .map(|name| name.name.as_str())
         .collect();
-    let mut reader = Reader::new(dialect(workbook), &owned);
+    let mut reader = Reader::new(
+        dialect(workbook),
+        Context {
+            names: &owned,
+            sheets: Some(&sheets),
+        },
+    );
     let defined: Vec<Defined> = workbook
         .names()
         .iter()
@@ -362,14 +368,7 @@ pub(crate) fn direct_readers(
             Some(Defined {
                 name: name.name.clone(),
                 scope: name.scope,
-                expression: parse_name(
-                    &name.expression,
-                    reader.dialect,
-                    Context {
-                        names: reader.names,
-                    },
-                )
-                .ok()?,
+                expression: parse_name(&name.expression, reader.dialect, reader.context).ok()?,
             })
         })
         .collect();
@@ -495,16 +494,17 @@ const GROUPS_KEPT: usize = 1024;
 /// Reads the text of the formulas of a workbook.
 struct Reader<'a> {
     dialect: sheetrs_formula::Dialect,
-    names: &'a [&'a str],
+    /// The names and the sheets of the workbook.
+    context: Context<'a>,
     /// The formulas that the cells of a shared group take, before they are shifted, by group.
     groups: HashMap<(usize, u32), Option<Expr>>,
 }
 
 impl<'a> Reader<'a> {
-    fn new(dialect: sheetrs_formula::Dialect, names: &'a [&'a str]) -> Self {
+    fn new(dialect: sheetrs_formula::Dialect, context: Context<'a>) -> Self {
         Self {
             dialect,
-            names,
+            context,
             groups: HashMap::new(),
         }
     }
@@ -546,7 +546,7 @@ impl<'a> Reader<'a> {
         pos: CellPos,
         formula: FormulaRef<'_>,
     ) -> Option<Expr> {
-        let context = Context { names: self.names };
+        let context = self.context;
         match formula {
             FormulaRef::Text(text) => parse(self.body(text)?, self.dialect, context).ok(),
             FormulaRef::Shared { index } => {
@@ -584,7 +584,13 @@ impl Graph {
             .iter()
             .map(|name| name.name.as_str())
             .collect();
-        let mut reader = Reader::new(dialect(workbook), &owned);
+        let mut reader = Reader::new(
+            dialect(workbook),
+            Context {
+                names: &owned,
+                sheets: Some(&sheets),
+            },
+        );
         let defined: Vec<Defined> = workbook
             .names()
             .iter()
@@ -592,14 +598,8 @@ impl Graph {
                 Some(Defined {
                     name: name.name.clone(),
                     scope: name.scope,
-                    expression: parse_name(
-                        &name.expression,
-                        reader.dialect,
-                        Context {
-                            names: reader.names,
-                        },
-                    )
-                    .ok()?,
+                    expression: parse_name(&name.expression, reader.dialect, reader.context)
+                        .ok()?,
                 })
             })
             .collect();
@@ -629,6 +629,11 @@ impl Graph {
         }
         graph.index.sort_unstable();
         graph
+    }
+
+    /// The sheet and the cell of formula `id`.
+    pub(crate) fn find_place(&self, id: usize) -> (usize, CellPos) {
+        (self.entries[id].sheet(), self.entries[id].pos)
     }
 
     /// The first and last cell of the array that formula `id` fills, when it fills one.
@@ -670,7 +675,7 @@ impl Graph {
         let mut anchors: HashMap<CellPos, usize> = HashMap::new();
         let areas = view.array_areas();
         let threads = threads.unwrap_or_else(|| sheetrs_core::threads_for(view.len()));
-        let mut helper = (threads > 1).then(|| Reader::new(reader.dialect, reader.names));
+        let mut helper = (threads > 1).then(|| Reader::new(reader.dialect, reader.context));
         let mut pending = view.cells_by_column().filter_map(|(pos, cell)| {
             let formula = cell.formula?;
             (!members.contains(&pos)).then_some((pos, formula, cell.stale, cell.from_load))
@@ -1007,7 +1012,14 @@ impl Graph {
             .filter(|name| reads_by_text(&name.expression))
             .map(|name| sheetrs_core::uppercase_name(&name.name))
             .collect();
-        let mut reader = Reader::new(dialect(workbook), &names);
+        let sheets: Vec<&str> = workbook.sheets().map(|view| view.name()).collect();
+        let mut reader = Reader::new(
+            dialect(workbook),
+            Context {
+                names: &names,
+                sheets: Some(&sheets),
+            },
+        );
         let mut seen_areas: HashSet<Resolved> = HashSet::new();
         let hidden: HashSet<usize> = self
             .hidden_rows
@@ -1191,6 +1203,42 @@ impl Graph {
     /// not make its readers due. A group of formulas that read each other is due when any of them
     /// is.
     fn due(&self) -> Vec<bool> {
+        let count = self.entries.len();
+        let mut due = vec![false; count];
+        self.walk_groups(|group, reads_dirty| {
+            let (is_dirty, is_due) = self.settle(group, reads_dirty);
+            for member in group.iter().filter(|member| **member < count) {
+                due[*member] = is_due;
+            }
+            is_dirty
+        });
+        due
+    }
+
+    /// The groups of formulas that read each other, directly or through others; a formula that
+    /// reads only itself is a group of its own. Such a formula reads its cell through a
+    /// rectangle, and the walk puts the two in one group of two nodes.
+    pub(crate) fn find_circular_groups(&self) -> Vec<Vec<usize>> {
+        let count = self.entries.len();
+        let mut groups = Vec::new();
+        self.walk_groups(|group, _| {
+            if group.len() > 1 {
+                groups.push(
+                    group
+                        .iter()
+                        .copied()
+                        .filter(|member| *member < count)
+                        .collect(),
+                );
+            }
+            true
+        });
+        groups
+    }
+
+    /// Calls `settle` with each group of nodes that read each other, after the groups it reads,
+    /// and whether a group it reads reaches its readers; `settle` returns whether this one does.
+    fn walk_groups(&self, mut settle: impl FnMut(&[usize], bool) -> bool) {
         // The walk goes over formulas and over the rectangles that formulas read, which are the
         // nodes after the formulas: a formula reads the rectangles of its text, and a rectangle
         // reads the formulas that hold its cells. A rectangle that many formulas read is walked
@@ -1214,7 +1262,6 @@ impl Graph {
         let mut number = vec![unvisited; nodes];
         let mut done = vec![false; nodes];
         let mut dirty = vec![false; nodes];
-        let mut due = vec![false; count];
         let mut counter = 0_u32;
         let mut open: Vec<usize> = Vec::new();
         let walk_of = |node: usize| {
@@ -1281,13 +1328,10 @@ impl Graph {
                     .rposition(|member| *member == finished.node)
                     .unwrap_or(0);
                 let group: Vec<usize> = open.split_off(first);
-                let (is_dirty, is_due) = self.settle(&group, finished.reads_dirty);
+                let is_dirty = settle(&group, finished.reads_dirty);
                 for member in group {
                     done[member] = true;
                     dirty[member] = is_dirty;
-                    if member < count {
-                        due[member] = is_due;
-                    }
                 }
                 // The node that read this group learns whether it reaches its readers.
                 if let Some(parent) = stack.last_mut() {
@@ -1295,7 +1339,6 @@ impl Graph {
                 }
             }
         }
-        due
     }
 
     /// Calculates the formulas that are due, each when another reads it or in turn, and puts
@@ -1426,7 +1469,13 @@ impl Graph {
                 sheets: &sheet_names,
                 now,
                 due,
-                reader: RefCell::new(Reader::new(dialect(source), &name_refs)),
+                reader: RefCell::new(Reader::new(
+                    dialect(source),
+                    Context {
+                        names: &name_refs,
+                        sheets: Some(&sheet_names),
+                    },
+                )),
                 states: RefCell::new(vec![State::Waiting; self.entries.len()]),
                 results: RefCell::new(vec![Slot::Unset; self.entries.len()]),
                 looped: RefCell::new(vec![false; self.entries.len()]),
@@ -1983,7 +2032,13 @@ mod tests {
             );
         }
         let view = workbook.sheet("S").expect("the sheet");
-        let mut reader = Reader::new(dialect(&workbook), &[]);
+        let mut reader = Reader::new(
+            dialect(&workbook),
+            Context {
+                names: &[],
+                sheets: Some(&["S"]),
+            },
+        );
         for group in 0..groups {
             let member = CellPos {
                 row: 2 * group + 1,

@@ -66,15 +66,15 @@ pub(crate) fn text_of(dialect: Dialect, expression: &Expr) -> String {
 /// Reads the formulas of a sheet as text cell by cell, the shared ones written out.
 pub(crate) struct Reader<'a> {
     dialect: Dialect,
-    names: &'a [&'a str],
+    context: Context<'a>,
     groups: HashMap<u32, Option<Expr>>,
 }
 
 impl<'a> Reader<'a> {
-    pub(crate) fn new(dialect: Dialect, names: &'a [&'a str]) -> Self {
+    pub(crate) fn new(dialect: Dialect, context: Context<'a>) -> Self {
         Self {
             dialect,
-            names,
+            context,
             groups: HashMap::new(),
         }
     }
@@ -101,12 +101,12 @@ impl<'a> Reader<'a> {
             FormulaRef::Text(text) => Some((Cow::Borrowed(text), false)),
             FormulaRef::Shared { index } => {
                 let anchor = view.shared_anchor(index)?;
-                let (dialect, names) = (self.dialect, self.names);
+                let (dialect, context) = (self.dialect, self.context);
                 let base = self.groups.entry(index).or_insert_with(|| {
                     let FormulaRef::Text(text) = view.get(anchor)?.formula? else {
                         return None;
                     };
-                    parse(body(dialect, text)?, dialect, Context { names }).ok()
+                    parse(body(dialect, text)?, dialect, context).ok()
                 });
                 let moved = shift(
                     base.as_ref()?,
@@ -135,12 +135,23 @@ pub(crate) fn unshare(workbook: &mut Workbook, index: usize) -> Result<(), Error
         .map(|name| name.name.clone())
         .collect();
     let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let sheet_names: Vec<String> = workbook
+        .sheets()
+        .map(|view| view.name().to_owned())
+        .collect();
+    let sheet_refs: Vec<&str> = sheet_names.iter().map(String::as_str).collect();
     let extent = workbook
         .sheets()
         .nth(index)
         .ok_or_else(|| Error::NoSuchSheet(String::new()))?
         .extent();
-    let mut reader = Reader::new(dialect, &name_refs);
+    let mut reader = Reader::new(
+        dialect,
+        Context {
+            names: &name_refs,
+            sheets: Some(&sheet_refs),
+        },
+    );
     // The texts of a batch and, for each cell, where its text ends.
     let mut texts = String::new();
     let mut members = Vec::new();

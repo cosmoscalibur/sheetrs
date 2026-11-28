@@ -72,8 +72,15 @@ fn value(workbook: &Workbook, text: &str) -> Result<Value, Box<dyn StdError>> {
         now: NOW,
         resolver: None,
     };
-    let expression =
-        parse(text, Dialect::Ooxml, Context { names: &[] }).map_err(|e| e.to_string())?;
+    let expression = parse(
+        text,
+        Dialect::Ooxml,
+        Context {
+            names: &[],
+            sheets: None,
+        },
+    )
+    .map_err(|e| e.to_string())?;
     Ok(evaluate(&expression, &site))
 }
 

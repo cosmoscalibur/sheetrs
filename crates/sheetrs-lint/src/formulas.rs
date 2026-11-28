@@ -32,11 +32,15 @@ pub fn visit_formulas(workbook: &Workbook, mut visit: impl FnMut(&FormulaCell<'_
         .iter()
         .map(|name| name.name.as_str())
         .collect();
+    let sheets: Vec<&str> = workbook.sheets().map(|view| view.name()).collect();
     let body = |text: &str| -> Option<Expr> {
         parse(
             unprefixed(dialect, text)?,
             dialect,
-            Context { names: &names },
+            Context {
+                names: &names,
+                sheets: Some(&sheets),
+            },
         )
         .ok()
     };

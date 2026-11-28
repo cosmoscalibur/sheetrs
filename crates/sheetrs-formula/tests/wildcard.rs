@@ -23,8 +23,15 @@ fn workbook(text: &str) -> Result<Workbook, Box<dyn StdError>> {
 }
 
 fn calculate(book: &Workbook, input: &str) -> Result<Value, Box<dyn StdError>> {
-    let expression = parse(input, Dialect::Ooxml, Context { names: &[] })
-        .map_err(|_| format!("not read: {input}"))?;
+    let expression = parse(
+        input,
+        Dialect::Ooxml,
+        Context {
+            names: &[],
+            sheets: None,
+        },
+    )
+    .map_err(|_| format!("not read: {input}"))?;
     let site = Site {
         workbook: book,
         sheet: 0,

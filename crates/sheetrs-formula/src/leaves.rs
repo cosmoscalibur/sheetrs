@@ -148,7 +148,10 @@ mod tests {
         let expression = parse(
             "SUM(A1:A3,Total)+{1,2}+B1",
             Dialect::Ooxml,
-            Context { names: &["Total"] },
+            Context {
+                names: &["Total"],
+                sheets: None,
+            },
         )?;
         let mut seen = Vec::new();
         let same: Result<_, ()> = map_leaves(&expression, &mut |leaf| {

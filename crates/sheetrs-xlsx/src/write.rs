@@ -502,6 +502,7 @@ struct Translator {
     from: FormulaGrammar,
     /// The names the workbook defines, which stand in the place of a reference with their spelling.
     names: Vec<String>,
+    sheets: Vec<String>,
     /// The twips of the digit of the default font of the styles the package has: the one the
     /// package read had, or Calibri 11 of the styles the writer builds.
     digit: f64,
@@ -527,13 +528,21 @@ impl Translator {
                 .iter()
                 .map(|name| name.name.clone())
                 .collect(),
+            sheets: workbook
+                .sheets()
+                .map(|view| view.name().to_owned())
+                .collect(),
         }
     }
 
     /// The expression of a name, in the grammar of XLSX, as `LibreOffice` saves it.
     fn name(&self, expression: &str) -> String {
         let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
-        let context = sheetrs_formula::Context { names: &names };
+        let sheets: Vec<&str> = self.sheets.iter().map(String::as_str).collect();
+        let context = sheetrs_formula::Context {
+            names: &names,
+            sheets: Some(&sheets),
+        };
         match self.from {
             FormulaGrammar::OpenFormula => {
                 let text = sheetrs_formula::translate_name(
@@ -565,7 +574,11 @@ impl Translator {
 
     fn text<'a>(&self, text: &'a str) -> Result<Cow<'a, str>, Error> {
         let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
-        let context = sheetrs_formula::Context { names: &names };
+        let sheets: Vec<&str> = self.sheets.iter().map(String::as_str).collect();
+        let context = sheetrs_formula::Context {
+            names: &names,
+            sheets: Some(&sheets),
+        };
         match self.from {
             FormulaGrammar::Ooxml => Ok(sheetrs_formula::saved_ooxml(text, context)),
             FormulaGrammar::OpenFormula => sheetrs_formula::translate(

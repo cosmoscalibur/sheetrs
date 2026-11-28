@@ -351,6 +351,37 @@ pub fn formulas_that_read(
     Session::new().formulas_that_read(workbook, sheet, first, last)
 }
 
+/// The circular references of `workbook`, found in the graph of dependencies that [`recalculate`]
+/// builds, without calculating: the groups of formulas that read each other, directly or through
+/// other formulas, each as the sheet and the cell of its formulas (the first cell of an array
+/// formula) in ascending order, the groups in ascending order of their first formula. A formula
+/// that reads only itself is a group of its own.
+///
+/// A formula reads the cells its text names, through ranges, other sheets, defined names and the
+/// cells of arrays, whatever branch or lookup reads them when it is calculated; the cells whose
+/// place is the only thing looked at (`ROW`, `COLUMN`, `ISFORMULA`, ...) are not read, and of the
+/// cells `INDIRECT` and `OFFSET` point to only those written in their arguments are known. The
+/// calculation finds a loop when it reads the cells, so a group whose loop goes through a branch
+/// that is not taken, or past the key a lookup stops at, is not `Err:522` there, and a loop through
+/// a cell that `INDIRECT` or `OFFSET` point to and do not name is `Err:522` and in no group. With
+/// iteration on, a group is calculated round after round instead.
+#[must_use]
+pub fn find_circular_references(workbook: &Workbook) -> Vec<Vec<(usize, CellPos)>> {
+    let graph = graph::Graph::of(workbook);
+    let mut groups: Vec<Vec<(usize, CellPos)>> = graph
+        .find_circular_groups()
+        .into_iter()
+        .map(|group| {
+            let mut places: Vec<(usize, CellPos)> =
+                group.into_iter().map(|id| graph.find_place(id)).collect();
+            places.sort_unstable();
+            places
+        })
+        .collect();
+    groups.sort_unstable();
+    groups
+}
+
 /// The formulas of `workbook` whose result changes when rows are hidden or shown, by the sheet and
 /// the cell they hold (the first cell of an array formula), from one graph of the workbook.
 ///

@@ -93,6 +93,7 @@ impl Pool {
 struct Formulas<'a> {
     dialect: Dialect,
     names: &'a [&'a str],
+    sheets: &'a [&'a str],
     groups: HashMap<u32, Option<sheetrs_formula::ast::Expr>>,
 }
 
@@ -107,7 +108,7 @@ impl Formulas<'_> {
             FormulaRef::Text(text) => Some(text.to_owned()),
             FormulaRef::Shared { index } => {
                 let anchor = view.shared_anchor(index)?;
-                let (dialect, names) = (self.dialect, self.names);
+                let (dialect, names, sheets) = (self.dialect, self.names, self.sheets);
                 let base = self.groups.entry(index).or_insert_with(|| {
                     let FormulaRef::Text(text) = view.get(anchor)?.formula? else {
                         return None;
@@ -116,7 +117,11 @@ impl Formulas<'_> {
                         Dialect::Ooxml => text,
                         Dialect::OpenFormula => text.strip_prefix("of:=")?,
                     };
-                    parse(body, dialect, Context { names }).ok()
+                    let context = Context {
+                        names,
+                        sheets: Some(sheets),
+                    };
+                    parse(body, dialect, context).ok()
                 });
                 let moved = shift(
                     base.as_ref()?,
@@ -180,6 +185,7 @@ struct Encoding<'a> {
     keep: Option<&'a CellSet>,
     dialect: Dialect,
     names: &'a [&'a str],
+    sheets: &'a [&'a str],
 }
 
 /// The cells of one column, as they are written: the column, how many, the row of the last one and
@@ -299,6 +305,7 @@ fn encode_sheet(
     let mut formulas = Formulas {
         dialect: context.dialect,
         names: context.names,
+        sheets: context.sheets,
         groups: HashMap::new(),
     };
     let mut columns: Vec<u8> = Vec::new();
@@ -407,10 +414,12 @@ pub fn encode(workbook: &Workbook, keep: Option<&CellSet>) -> Result<(Vec<u8>, C
         .iter()
         .map(|name| name.name.as_str())
         .collect();
+    let sheets: Vec<&str> = workbook.sheets().map(|view| view.name()).collect();
     let context = Encoding {
         keep,
         dialect: dialect_of(workbook),
         names: &names,
+        sheets: &sheets,
     };
     let mut pool = Pool::default();
     let mut body: Vec<u8> = Vec::new();

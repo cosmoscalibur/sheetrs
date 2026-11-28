@@ -91,6 +91,11 @@ pub fn differences_in(
         .collect();
     let workbook = workbook(&pairs, system)?;
     let names = ["N1"];
+    let sheets: Vec<&str> = workbook.sheets().map(|view| view.name()).collect();
+    let context = Context {
+        names: &names,
+        sheets: Some(&sheets),
+    };
     let mut differences = Vec::new();
     let mut not_read = Vec::new();
     for (index, (input, observed)) in pairs.iter().copied().enumerate() {
@@ -99,7 +104,7 @@ pub fn differences_in(
         }
         // The text as the reader of XLSX keeps it: a `#REF!` that is a name not found is `#ref!`.
         let loaded = sheetrs_formula::loaded_ooxml(input);
-        let Ok(expression) = parse(&loaded, Dialect::Ooxml, Context { names: &names }) else {
+        let Ok(expression) = parse(&loaded, Dialect::Ooxml, context) else {
             not_read.push(input);
             continue;
         };
@@ -115,7 +120,7 @@ pub fn differences_in(
         };
         let value = evaluate(&expression, &site);
         let ods = sheetrs_formula::print(&expression, Dialect::OpenFormula);
-        match parse(&ods, Dialect::OpenFormula, Context { names: &names }) {
+        match parse(&ods, Dialect::OpenFormula, context) {
             Ok(again) if evaluate(&again, &site) == value => {}
             _ if ods_differs.contains(&input) => {}
             _ => differences.push(format!("{input:?} in ODS as {ods:?} differs")),

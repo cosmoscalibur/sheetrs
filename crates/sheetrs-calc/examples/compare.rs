@@ -162,6 +162,7 @@ fn our_value(workbook: &Workbook, sheet: usize, pos: CellPos) -> Option<Value> {
 
 fn category(workbook: &Workbook, sheet: usize, pos: CellPos) -> String {
     let names: Vec<&str> = workbook.names().iter().map(|n| n.name.as_str()).collect();
+    let sheets: Vec<&str> = workbook.sheets().map(|view| view.name()).collect();
     let Some(view) = workbook.sheets().nth(sheet) else {
         return "no sheet".to_owned();
     };
@@ -179,7 +180,14 @@ fn category(workbook: &Workbook, sheet: usize, pos: CellPos) -> String {
     let Some(text) = text else {
         return "no formula".to_owned();
     };
-    match parse(text, Dialect::Ooxml, Context { names: &names }) {
+    match parse(
+        text,
+        Dialect::Ooxml,
+        Context {
+            names: &names,
+            sheets: Some(&sheets),
+        },
+    ) {
         Ok(expression) => first_function(&expression).unwrap_or_else(|| "operators".to_owned()),
         Err(_) => "unread".to_owned(),
     }
@@ -241,6 +249,7 @@ fn kind_of(value: Option<&Value>) -> &'static str {
 
 fn expression_at(workbook: &Workbook, sheet: usize, pos: CellPos) -> Option<Expr> {
     let names: Vec<&str> = workbook.names().iter().map(|n| n.name.as_str()).collect();
+    let sheets: Vec<&str> = workbook.sheets().map(|view| view.name()).collect();
     let dialect = match workbook.formula_grammar() {
         FormulaGrammar::OpenFormula => Dialect::OpenFormula,
         FormulaGrammar::Ooxml | FormulaGrammar::Native => Dialect::Ooxml,
@@ -250,7 +259,15 @@ fn expression_at(workbook: &Workbook, sheet: usize, pos: CellPos) -> Option<Expr
             Dialect::Ooxml => text,
             Dialect::OpenFormula => text.strip_prefix("of:=")?,
         };
-        parse(body, dialect, Context { names: &names }).ok()
+        parse(
+            body,
+            dialect,
+            Context {
+                names: &names,
+                sheets: Some(&sheets),
+            },
+        )
+        .ok()
     };
     let view = workbook.sheets().nth(sheet)?;
     match view.get(pos)?.formula? {
