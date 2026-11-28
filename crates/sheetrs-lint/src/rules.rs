@@ -3,6 +3,7 @@
 mod calculations;
 mod complexity;
 mod data;
+mod lines;
 mod names;
 mod references;
 mod settings;
@@ -37,6 +38,7 @@ pub fn all() -> Vec<Box<dyn Rule>> {
         Box::new(sheets::EmptySheet),
         Box::new(sheets::NonDescriptiveSheetName),
         Box::new(sheets::HiddenSheet),
+        Box::new(lines::HiddenLines),
         Box::new(settings::DateSystem1904),
         Box::new(settings::Macros),
     ]
