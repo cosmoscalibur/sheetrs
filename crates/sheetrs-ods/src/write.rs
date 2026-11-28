@@ -316,13 +316,17 @@ pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(),
         let locale = workbook.settings().locale.as_ref();
         let styles = locale.map(|locale| package_styles(package, locale, &version));
         let styles = styles.transpose()?.flatten();
-        let settings = active_name.and_then(|name| {
-            package
-                .parts
-                .iter()
-                .find(|part| part.name == SETTINGS_PART)
-                .and_then(|part| crate::properties::with_active_sheet(&part.bytes, name))
-        });
+        // The settings are written again only when they open on another sheet than the model's.
+        let settings = package
+            .parts
+            .iter()
+            .find(|part| part.name == SETTINGS_PART)
+            .filter(|part| {
+                crate::properties::settled_active_sheet(workbook, &part.bytes)
+                    != workbook.active_sheet()
+            })
+            .zip(active_name)
+            .and_then(|(part, name)| crate::properties::with_active_sheet(&part.bytes, name));
         for part in package.parts.iter().filter(|part| part.name != "mimetype") {
             archive.start_file(part.name.as_str(), deflated)?;
             match (&styles, &settings, part.name.as_str()) {

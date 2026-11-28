@@ -8,9 +8,9 @@
 | A table is hidden when the first table style of its name has `table:display` exactly `false` in its table properties; any other value, a missing style and a style of another family leave it visible. No table is shown for being the one the document opens on. | `hidden_tables` in `sheetrs-ods` |
 | A document that is cut short, has end tags that do not match, has content after the root element or an undefined entity cannot be loaded; whitespace after the root is fine. | `malformed_documents` in `sheetrs-ods` |
 | `LibreOffice` names a table that it cannot use as it names a sheet of XLSX with one difference (`sheet_names_observations.tsv`, `ods_` cases): a name with one of `[ ] * ? : / \`, an apostrophe at either end or no characters becomes `Sheet` and the number of the tables there are plus one, up to the first that is free (`a/b` is `Sheet1`; `a/b`, `a/b` is `Sheet1`, `Sheet2`), and a name that is taken, in any case, gets `_2`, `_3`... after it. The reader names the tables so. | `names_follow_observations` in `sheetrs-io` |
-| The sheet the workbook opens on is the table that the `ActiveTable` of the view settings of `settings.xml` names, which is shown; without one it is the first table. | `active_sheet_is_written_and_read` in `sheetrs-ods` |
+| The sheet the workbook opens on is the shown table that the `ActiveTable` of the view settings of `settings.xml` names; otherwise it is the first shown table. | `active_sheet_is_written_and_read` in `sheetrs-ods` |
 
 ## Open defects
 
 - Not measured: a table name of more than 31 characters stays in both formats; names of tables that `LibreOffice` renames when a formula refers to them are not rewritten (the defined names and formulas keep the name of the file).
-- Not measured: what the oracle shows when `ActiveTable` names a hidden table or no table; the oracle saves no `ActiveTable` without a view, so no package of it carries one.
+- Not measured: what the oracle shows when `ActiveTable` names a hidden table or no table (the model opens on the first shown table); the oracle saves no `ActiveTable` without a view, so no package of it carries one. A package read without `settings.xml`, or with one that does not bind the prefix `config`, is written without the active sheet, so it opens on the first table.

@@ -36,6 +36,11 @@ fn range_to_same_sheet_is_one_sheet_that_ods_names_twice() {
             "[$Sheet1.A1:$Sheet1.B2]",
         ),
         ("Sheet1!A1:B2", Dialect::Ooxml, "[$Sheet1.A1:.B2]"),
+        (
+            "Sheet1!A1:sheet1!B2",
+            Dialect::Ooxml,
+            "[$Sheet1.A1:$Sheet1.B2]",
+        ),
     ] {
         let expression = parse(input, dialect, Context::default()).expect("a formula");
         let Kind::Reference(reference) = &expression.kind else {

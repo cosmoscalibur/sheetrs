@@ -382,22 +382,40 @@ pub(super) fn renumbered_names(unread: &[String], workbook: &Workbook) -> Vec<St
         .collect()
 }
 
-/// The head of the workbook part with the active tab of its first workbook view on the active
-/// sheet of the workbook; a head without a workbook view gets one when that sheet is not the first.
+/// The head of the workbook part with the active tab of its first workbook view, the one that is
+/// read, on the active sheet of the workbook; a head without a workbook view gets one when that
+/// sheet is not the first.
 pub(super) fn head_with_active_sheet(head: &str, workbook: &Workbook) -> String {
     let active = workbook.active_sheet();
-    if let Some((at, end)) = value_span(head, "<workbookView", "activeTab") {
-        return format!("{}{active}{}", &head[..at], &head[end..]);
+    let view = head
+        .find("<workbookView")
+        .and_then(|at| Some((at, at + head[at..].find('>')?)));
+    if let Some((at, end)) = view {
+        let tag = &head[at..end];
+        return match attribute_span(tag, "activeTab") {
+            Some((from, to)) => format!("{}{active}{}", &head[..at + from], &head[at + to..]),
+            None if active == 0 => head.to_owned(),
+            None => {
+                let name_end = at + "<workbookView".len();
+                format!(
+                    r#"{} activeTab="{active}"{}"#,
+                    &head[..name_end],
+                    &head[name_end..]
+                )
+            }
+        };
     }
     if active == 0 {
         return head.to_owned();
     }
-    match head.find("<workbookView") {
-        Some(at) => {
-            let end = at + "<workbookView".len();
-            format!(r#"{} activeTab="{active}"{}"#, &head[..end], &head[end..])
-        }
-        None => format!(r#"{head}<bookViews><workbookView activeTab="{active}"/></bookViews>"#),
+    let views = format!(r#"<bookViews><workbookView activeTab="{active}"/></bookViews>"#);
+    match head.find("<bookViews/>") {
+        Some(at) => format!(
+            "{}{views}{}",
+            &head[..at],
+            &head[at + "<bookViews/>".len()..]
+        ),
+        None => format!("{head}{views}"),
     }
 }
 

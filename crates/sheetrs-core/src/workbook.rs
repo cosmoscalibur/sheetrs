@@ -710,19 +710,36 @@ impl Workbook {
             .get(from)
             .ok_or(EditError::NoSheet)?
             .copy_as(name);
-        self.sheets.push(copy);
+        self.push_sheet(copy);
         Ok(self.place_last_sheet(position))
+    }
+
+    /// Adds `sheet` last. A shown sheet becomes the active one while the active sheet is hidden,
+    /// so that a workbook built with its first sheets hidden opens on the first shown one.
+    pub(crate) fn push_sheet(&mut self, sheet: Sheet) {
+        let shown = sheet.visibility() == Visibility::Visible;
+        self.sheets.push(sheet);
+        let active_hidden = self
+            .sheets
+            .get(self.active)
+            .is_some_and(|active| active.visibility() != Visibility::Visible);
+        if shown && active_hidden {
+            self.active = self.sheets.len() - 1;
+        }
     }
 
     /// Moves the sheet that was pushed last to `position`, or leaves it last when `position` is
     /// beyond the last, and moves the names scoped to the sheets that follow. Returns where the
     /// sheet is.
     fn place_last_sheet(&mut self, position: usize) -> usize {
-        let at = position.min(self.sheets.len() - 1);
+        let last = self.sheets.len() - 1;
+        let at = position.min(last);
         self.sheets[at..].rotate_right(1);
-        if self.sheets.len() > 1 && self.active >= at {
-            self.active += 1;
-        }
+        self.active = match self.active {
+            active if active == last => at,
+            active if active >= at => active + 1,
+            active => active,
+        };
         for name in &mut self.names {
             if let Some(scope) = name.scope.as_mut().filter(|scope| **scope >= at) {
                 *scope += 1;
@@ -1488,6 +1505,17 @@ mod tests {
         assert_eq!(workbook.set_sheet_visibility(3, Visibility::Hidden), Ok(()));
         assert_eq!(workbook.set_sheet_visibility(4, Visibility::Hidden), Ok(()));
         assert_eq!(active_name(&workbook).as_deref(), Some("C"));
+    }
+
+    #[test]
+    fn a_workbook_built_with_its_first_sheet_hidden_opens_on_the_first_shown() {
+        let mut workbook = Workbook::new();
+        let mut hidden = workbook.sheet_builder("A");
+        hidden.set_visibility(Visibility::Hidden);
+        hidden.finish();
+        workbook.sheet_builder("B").finish();
+        workbook.sheet_builder("C").finish();
+        assert_eq!(workbook.active_sheet(), 1);
     }
 
     #[test]

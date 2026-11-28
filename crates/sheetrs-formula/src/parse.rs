@@ -545,7 +545,7 @@ impl Parser<'_> {
             let mark = self.at;
             self.at += 1;
             if let Some((last, second)) = self.second_sheet_cell() {
-                let repeated = last == sheets.first;
+                let repeated = sheetrs_core::is_same_name(&last, &sheets.first);
                 return Ok(Kind::Reference(Reference {
                     sheets: Some(Sheets {
                         first: sheets.first,
@@ -649,9 +649,11 @@ impl Parser<'_> {
             _ => return Err(Error),
         };
         // A second part that repeats the sheet of the first is a range of that sheet, which keeps
-        // the repetition so that the text is written again as it was read.
+        // the repetition so that ODS writes it again.
         let sheets = first_sheet.map(|first| {
-            let repeated = last_sheet.as_ref() == Some(&first);
+            let repeated = last_sheet
+                .as_ref()
+                .is_some_and(|last| sheetrs_core::is_same_name(last, &first));
             Sheets {
                 last: last_sheet.filter(|_| !repeated),
                 repeated,

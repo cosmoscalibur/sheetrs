@@ -6,7 +6,7 @@ use std::io::BufRead;
 use quick_xml::NsReader;
 use quick_xml::events::Event;
 use quick_xml::name::{QName, ResolveResult};
-use sheetrs_core::{CalculationMode, DateSystem, LinkUpdate, Settings};
+use sheetrs_core::{CalculationMode, DateSystem, LinkUpdate, Settings, Visibility, Workbook};
 
 /// The namespace of the name of the set of `settings.xml` that holds the settings of the document.
 const OFFICE_NAMESPACE: &str = "http://openoffice.org/2004/office";
@@ -145,6 +145,22 @@ pub(crate) fn read_active_table<R: BufRead>(source: R) -> Option<String> {
     }
 }
 
+/// The sheet of `workbook` that `settings`, a `settings.xml`, opens on: the shown table that its
+/// `ActiveTable` names, else the first shown table, else the first.
+pub(crate) fn settled_active_sheet(workbook: &Workbook, settings: &[u8]) -> usize {
+    let shown = |index: &usize| {
+        workbook
+            .sheets()
+            .nth(*index)
+            .is_some_and(|view| view.visibility() == Visibility::Visible)
+    };
+    read_active_table(settings)
+        .and_then(|name| workbook.find_sheet_position(&name))
+        .filter(shown)
+        .or_else(|| (0..workbook.sheets().len()).find(shown))
+        .unwrap_or(0)
+}
+
 /// `name` as the text of an element.
 fn escape_text(name: &str) -> String {
     name.replace('&', "&amp;")
@@ -169,8 +185,8 @@ pub(crate) fn settings_part(name: &str, version: &str) -> String {
 }
 
 /// `settings`, a `settings.xml` of `LibreOffice`, with its views showing the sheet `name`: the text
-/// of each `ActiveTable` item replaced by it, or, without one, a view that shows it added to the
-/// view settings, which are added when the part has none. `None` when the part does not bind the
+/// of each `ActiveTable` item replaced by it, or, without one, the item added to the first view, or
+/// a view that shows it added to the view settings, which are added when the part has none. `None` when the part does not bind the
 /// prefix `config` to the namespace of the settings or has no `office:settings`.
 pub(crate) fn with_active_sheet(settings: &[u8], name: &str) -> Option<Vec<u8>> {
     let text = std::str::from_utf8(settings).ok()?;
@@ -186,17 +202,32 @@ pub(crate) fn with_active_sheet(settings: &[u8], name: &str) -> Option<Vec<u8>> 
         let open = at + rest[at..].find('>')? + 1;
         out.push_str(&rest[..open]);
         rest = &rest[open..];
-        // An empty item has no text to replace.
+        found = true;
+        // An empty item gets the text and an end tag.
         if out.ends_with("/>") {
+            out.truncate(out.len() - 2);
+            out.push('>');
+            out.push_str(&escaped);
+            out.push_str("</config:config-item>");
             continue;
         }
         out.push_str(&escaped);
         rest = &rest[rest.find('<')?..];
-        found = true;
     }
     out.push_str(rest);
     if found {
         return Some(out.into_bytes());
+    }
+    // Views without an `ActiveTable`: the first one gets the item.
+    let entry = "<config:config-item-map-entry>";
+    if let Some(views) = text.find(r#"config:name="Views""#)
+        && let Some(offset) = text[views..].find(entry)
+    {
+        let at = views + offset + entry.len();
+        let item = format!(
+            r#"<config:config-item config:name="ActiveTable" config:type="string">{escaped}</config:config-item>"#
+        );
+        return Some(format!("{}{item}{}", &text[..at], &text[at..]).into_bytes());
     }
     let set = format!(r#"<config:config-item-set config:name="ooo:{VIEW_SET}">"#);
     let (at, insert) = if let Some(start) = text.find(&set) {
