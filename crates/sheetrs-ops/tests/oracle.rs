@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use sheetrs_core::{Cell, CellPos, CellRef, Formula, Value, Workbook};
-use sheetrs_formula::{Context, Dialect, parse, print_native};
+use sheetrs_formula::{Context, Dialect, parse, parse_name, print, print_native};
 use sheetrs_ops::{Clipboard, Error, Operation, apply};
 use sheetrs_testkit::case::{
     BackgroundState, Case, CellInput, CellValue, NamedRangeState, Observed, Op, Read, SheetSpec,
@@ -155,7 +155,12 @@ fn shown(workbook: &Workbook, sheet: &str, pos: CellPos) -> CellValue {
     else {
         return CellValue::Empty;
     };
+    let ods = workbook.formula_grammar() == sheetrs_core::FormulaGrammar::OpenFormula;
     let text = cell.formula.as_ref().and_then(|formula| match formula {
+        Formula::Text(text) if ods => text
+            .strip_prefix("of:=")
+            .and_then(|body| parse(body, Dialect::OpenFormula, Context::default()).ok())
+            .map(|expression| format!("={}", print_native(&expression))),
         Formula::Text(text) => parse(text, Dialect::Ooxml, Context::default())
             .ok()
             .map(|expression| format!("={}", print_native(&expression))),
@@ -1718,12 +1723,24 @@ fn names_of_model(workbook: &Workbook) -> Vec<(String, String, String)> {
                     .map(|scope| sheets[scope].clone())
                     .unwrap_or_default(),
                 name.name.clone(),
-                plain(&name.expression),
+                plain(&xlsx_name_expression(workbook, &name.expression)),
             )
         })
         .collect();
     found.sort();
     found
+}
+
+/// The expression of a name of `workbook` in the grammar of XLSX, whatever the grammar of the
+/// workbook.
+fn xlsx_name_expression(workbook: &Workbook, expression: &str) -> String {
+    if workbook.formula_grammar() != sheetrs_core::FormulaGrammar::OpenFormula {
+        return expression.to_owned();
+    }
+    parse_name(expression, Dialect::OpenFormula, Context::default()).map_or_else(
+        |_| expression.to_owned(),
+        |parsed| print(&parsed, Dialect::Ooxml),
+    )
 }
 
 /// The names of the oracle in the same shape as [`names_of_model`].
@@ -3374,6 +3391,9 @@ struct Pair {
     other: Book,
     steps: Vec<(u32, Clip)>,
     results: bool,
+    /// Whether each document, the source and the other, is in the grammar of ODS (read back from
+    /// the ODS package of its model) rather than that of XLSX.
+    in_ods: [bool; 2],
 }
 
 impl Pair {
@@ -3384,8 +3404,20 @@ impl Pair {
             other,
             steps,
             results: true,
+            in_ods: [false; 2],
         }
     }
+}
+
+/// `workbook` written as an ODS package and read again, so that its formulas are in the grammar
+/// of ODS.
+fn through_ods(workbook: &Workbook) -> Result<Workbook, Box<dyn std::error::Error>> {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    sheetrs_ods::write(workbook, &mut bytes)?;
+    let mut read = sheetrs_ods::read(std::io::Cursor::new(bytes.into_inner()))?;
+    read.mark_formulas_stale();
+    calculate(&mut read);
+    Ok(read)
 }
 
 /// The model of a book of a pair, with its names, calculated.
@@ -3417,9 +3449,16 @@ fn prepare_pair(pair: Pair) -> Result<(Case, Prepared, Prepared), Box<dyn std::e
         other,
         steps,
         results,
+        in_ods,
     } = pair;
     let (mut first, source_sheets) = pair_workbook(name, &source.names, source.sheets)?;
     let (mut second, other_sheets) = pair_workbook(name, &other.names, other.sheets)?;
+    if in_ods[0] {
+        first = through_ods(&first)?;
+    }
+    if in_ods[1] {
+        second = through_ods(&second)?;
+    }
     let mut ops = vec![Op::AddDocument {
         sheets: other_sheets,
         reads: other.reads,
@@ -3615,6 +3654,37 @@ fn copy_or_cut_into_another_document() -> TestResult {
         ],
     );
     let found = pair_differences(vec![copy_over, cut_over, own_name, outside, back, after])?;
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn copy_or_cut_between_documents_of_xlsx_and_ods() -> TestResult {
+    let total = ("Total", "$S1.$A$2");
+    let mut pairs = Vec::new();
+    for (name, in_ods, cut) in [
+        ("copy_from_xlsx_to_ods", [false, true], false),
+        ("cut_from_xlsx_to_ods", [false, true], true),
+        ("copy_from_ods_to_xlsx", [true, false], false),
+        ("cut_from_ods_to_xlsx", [true, false], true),
+    ] {
+        let step = if cut {
+            cut_step("S1", "A1:C4")?
+        } else {
+            copy_step("S1", "A1:C4")?
+        };
+        let (source, other) = pair_books(&[total], &[total]);
+        let mut pair = Pair::new(
+            name,
+            source,
+            other,
+            vec![(0, step), (1, paste_step("S1", "A10")?)],
+        );
+        pair.in_ods = in_ods;
+        pairs.push(pair);
+    }
+    let found = pair_differences(pairs)?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
 }
