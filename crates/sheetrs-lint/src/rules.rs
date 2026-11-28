@@ -1,5 +1,6 @@
 //! The rules, by the part of the workbook that they read.
 
+mod complexity;
 mod settings;
 mod sheets;
 
@@ -10,6 +11,7 @@ use crate::Rule;
 pub fn all() -> Vec<Box<dyn Rule>> {
     vec![
         Box::new(sheets::ExcessiveSheetCount),
+        Box::new(complexity::FormulaComplexity),
         Box::new(sheets::EmptySheet),
         Box::new(sheets::NonDescriptiveSheetName),
         Box::new(sheets::HiddenSheet),

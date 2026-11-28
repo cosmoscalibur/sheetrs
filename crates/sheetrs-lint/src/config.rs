@@ -7,6 +7,16 @@ pub struct Config {
     pub max_sheets: usize,
     /// The parts of a sheet name that `DATA701` takes as not descriptive, in lower case.
     pub avoid_sheet_names: Vec<String>,
+    /// The deepest nesting of `IF` that `CPX504` accepts.
+    pub max_if_nesting: usize,
+    /// The deepest nesting of parentheses that `CPX505` accepts.
+    pub max_formula_nesting: usize,
+    /// The most operators in a formula that `CPX506` accepts.
+    pub max_operations: usize,
+    /// The most references in a formula that `CPX508` accepts.
+    pub max_references: usize,
+    /// The longest formula, in characters, that `CPX509` accepts.
+    pub max_formula_length: usize,
 }
 
 impl Default for Config {
@@ -14,6 +24,11 @@ impl Default for Config {
         Self {
             max_sheets: 50,
             avoid_sheet_names: vec!["sheet".to_owned(), "copy".to_owned()],
+            max_if_nesting: 5,
+            max_formula_nesting: 5,
+            max_operations: 8,
+            max_references: 10,
+            max_formula_length: 255,
         }
     }
 }
