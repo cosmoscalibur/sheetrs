@@ -50,14 +50,14 @@ pub(crate) fn add_name(
 }
 
 /// What keeps `LibreOffice` from accepting `name`, which has to be letters, digits, `_` and `?`,
-/// not start with an ASCII digit and not read as a cell reference in A1 or R1C1; `None` when it
-/// accepts it.
+/// not start with an ASCII digit or `?`, not be a cell reference in A1 and not start with one in
+/// R1C1 ([`starts_with_r1c1`]); `None` when it accepts it.
 fn name_fault(name: &str) -> Option<NameFault> {
     let Some(first) = name.chars().next() else {
         return Some(NameFault::Empty);
     };
-    if first.is_ascii_digit() {
-        return Some(NameFault::StartsWithDigit);
+    if first.is_ascii_digit() || first == '?' {
+        return Some(NameFault::Start(first));
     }
     if let Some(found) = name
         .chars()
@@ -65,11 +65,49 @@ fn name_fault(name: &str) -> Option<NameFault> {
     {
         return Some(NameFault::Character(found));
     }
-    let base = CellPos { row: 0, col: 0 };
-    let reads_as_reference = matches!(name.to_ascii_lowercase().as_str(), "r" | "c")
-        || CellRef::from_a1(name).is_ok()
-        || CellRef::from_r1c1(name, base).is_ok();
+    let reads_as_reference = CellRef::from_a1(name).is_ok() || starts_with_r1c1(name);
     reads_as_reference.then_some(NameFault::ReadsAsReference)
+}
+
+/// Whether `name` starts with a reference of R1C1 that `LibreOffice` refuses in a name: an `R`
+/// with the number of a row and then, when a `C` follows, the number of a column or none, or a
+/// `C` with the number of a column, whatever follows them (`R1x`, `RC2_`, `R1C`); the letters
+/// alone (`R`, `C`, `RC`) only as the whole name. A number out of the sheet, zero among them,
+/// makes it no reference (`R0C1`, `R1C16385`).
+fn starts_with_r1c1(name: &str) -> bool {
+    /// The digits at the start of `text`, as a number when it is from 1 to `last`, and the rest.
+    fn number(text: &str, last: u32) -> (Option<bool>, &str) {
+        let end = text
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(text.len());
+        if end == 0 {
+            return (None, text);
+        }
+        let valid = text[..end]
+            .parse::<u32>()
+            .is_ok_and(|value| (1..=last).contains(&value));
+        (Some(valid), &text[end..])
+    }
+    let mut rest = name;
+    let mut numbers = Vec::new();
+    let mut letters = false;
+    if let Some(after) = rest.strip_prefix(['r', 'R']) {
+        letters = true;
+        let (row, after) = number(after, sheetrs_core::MAX_ROWS);
+        numbers.extend(row);
+        rest = after;
+    }
+    if let Some(after) = rest.strip_prefix(['c', 'C']) {
+        letters = true;
+        let (column, after) = number(after, sheetrs_core::MAX_COLS);
+        numbers.extend(column);
+        rest = after;
+    }
+    if numbers.is_empty() {
+        letters && rest.is_empty()
+    } else {
+        numbers.iter().all(|valid| *valid)
+    }
 }
 
 /// The sheet and the corners, in order, of the range that the name `target` points at, which is

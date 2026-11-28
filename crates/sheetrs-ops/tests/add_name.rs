@@ -45,9 +45,43 @@ fn expression_stored_unvalidated() -> TestResult {
 }
 
 #[test]
+fn names_starting_with_r1c1_refused() {
+    for name in [
+        "R",
+        "rc",
+        "Rc",
+        "RC1",
+        "R1C",
+        "R1x",
+        "R1Cx",
+        "RC1x",
+        "C2abc",
+        "R1C2x",
+        "C1R1",
+        "R1R",
+        "R01x",
+        "R1048576x",
+        "C16384x",
+        "A01",
+        "?x",
+    ] {
+        let mut workbook = book();
+        let result = execute_with(
+            &mut workbook,
+            &[add_name(name, "1")],
+            Clock::Fixed(45_000.5),
+            &Clipboard::new(),
+        );
+        assert!(result.is_err(), "{name}");
+    }
+}
+
+#[test]
 fn names_that_look_like_other_things_accepted() -> TestResult {
     for name in [
-        "_x", "ZZZ1", "TRUE", "SUM", "ñandú", "a?b", "A1048577", "XFE1",
+        "_x", "ZZZ1", "TRUE", "SUM", "ñandú", "a?b", "A1048577", "XFE1", "RCx", "CR", "cR1x",
+        "R_1", "R0", "C0x", "R1C0x", "R0C1", "RC0x", "C16385x", "R1048577", "R1C16385", "A1x",
+        "٣abc", "²a",
     ] {
         let mut workbook = book();
         execute_with(

@@ -5699,7 +5699,8 @@ fn invalid_taken_name_gives_cause() -> TestResult {
     };
     for (new_name, fault) in [
         ("", NameFault::Empty),
-        ("1x", NameFault::StartsWithDigit),
+        ("1x", NameFault::Start('1')),
+        ("?x", NameFault::Start('?')),
         ("a b", NameFault::Character(' ')),
         ("A1", NameFault::ReadsAsReference),
         ("R1C1", NameFault::ReadsAsReference),
