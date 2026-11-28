@@ -367,6 +367,68 @@ fn whole_text(whole: &[u8], kinds: &[char], grouped: bool) -> String {
     out
 }
 
+/// The first and the last token of the places of the whole part when a literal stands among them
+/// (`000-00`), where it stays among the digits.
+fn interleaved_run(
+    tokens: &[Token],
+    whole_places: &[(usize, char)],
+    exponent: bool,
+) -> Option<(usize, usize)> {
+    match (whole_places.first(), whole_places.last()) {
+        (Some((first, _)), Some((last, _))) if !exponent => tokens[*first..=*last]
+            .iter()
+            .any(|token| matches!(token, Token::Literal(_) | Token::Percent))
+            .then_some((*first, *last)),
+        _ => None,
+    }
+}
+
+/// The digits of a number rounded to `places` decimals, with no exponent.
+fn plain_parts(magnitude: f64, shift: i32, places: usize) -> Parts {
+    let (whole, fraction) = decimal_parts(magnitude, shift);
+    let (whole, fraction) = round_parts(whole, fraction, places);
+    Parts {
+        whole,
+        fraction,
+        exponent: String::new(),
+    }
+}
+
+/// The digits of a whole part written in the places of a run of tokens that has literals among
+/// them: the digits fill the places from the right, and the first place takes the rest.
+fn interleaved_text(run: &[Token], whole: &[u8]) -> String {
+    let places = run
+        .iter()
+        .filter(|token| matches!(token, Token::Digit(_)))
+        .count();
+    let mut left = whole.len();
+    let mut seen = 0;
+    let mut reversed: Vec<String> = Vec::new();
+    for token in run.iter().rev() {
+        match token {
+            Token::Digit(kind) => {
+                seen += 1;
+                if left > 0 {
+                    let taken = if seen == places { left } else { 1 };
+                    reversed.push(digit_text(&whole[left - taken..left]));
+                    left -= taken;
+                } else {
+                    match kind {
+                        '0' => reversed.push("0".to_owned()),
+                        '?' => reversed.push(FIGURE_SPACE.to_string()),
+                        _ => {}
+                    }
+                }
+            }
+            Token::Literal(text) => reversed.push(text.clone()),
+            Token::Percent => reversed.push("%".to_owned()),
+            _ => {}
+        }
+    }
+    reversed.reverse();
+    reversed.concat()
+}
+
 /// The letter of an exponent: the oracle keeps the lower case of the format only when the exponent
 /// has a single place for its digits.
 fn exponent_letter(section: &Section, exponent: &[Token]) -> char {
@@ -385,7 +447,8 @@ fn exponent_letter(section: &Section, exponent: &[Token]) -> char {
 fn render_number(section: &Section, magnitude: f64) -> (String, bool) {
     let tokens = &section.tokens;
     let count = |wanted: &Token| tokens.iter().filter(|token| *token == wanted).count();
-    let shift = 2 * i32::try_from(count(&Token::Percent)).unwrap_or(0)
+    // Only the first percent sign scales; the others are written as they are.
+    let shift = 2 * i32::from(count(&Token::Percent) > 0)
         - 3 * i32::try_from(count(&Token::Scale)).unwrap_or(0);
     let exponent_at = tokens
         .iter()
@@ -413,13 +476,7 @@ fn render_number(section: &Section, magnitude: f64) -> (String, bool) {
             places(at, tokens.len()).len(),
         )
     } else {
-        let (whole, fraction) = decimal_parts(magnitude, shift);
-        let (whole, fraction) = round_parts(whole, fraction, fraction_places.len());
-        Parts {
-            whole,
-            fraction,
-            exponent: String::new(),
-        }
+        plain_parts(magnitude, shift, fraction_places.len())
     };
     let is_zero = parts
         .whole
@@ -435,7 +492,16 @@ fn render_number(section: &Section, magnitude: f64) -> (String, bool) {
         .rposition(|(_, kind)| matches!(kind, '0' | '?'));
     let mut out = String::new();
     let mut whole_written = false;
+    let interleaved = interleaved_run(tokens, &whole_places, exponent_at.is_some());
     for (at, token) in tokens.iter().enumerate() {
+        if interleaved.is_some_and(|(first, last)| (first..=last).contains(&at)) {
+            if Some(at) == interleaved.map(|(first, _)| first) {
+                whole_written = true;
+                let (first, last) = interleaved.unwrap_or_default();
+                out.push_str(&interleaved_text(&tokens[first..=last], &parts.whole));
+            }
+            continue;
+        }
         match token {
             Token::Digit(_) if exponent_at.is_some_and(|exponent| at > exponent) => {}
             Token::Digit(_) if whole_places.iter().any(|(place, _)| *place == at) => {
@@ -508,16 +574,6 @@ pub(crate) fn general(value: f64) -> String {
             if exponent < 0 { '-' } else { '+' },
             exponent.unsigned_abs()
         )
-    }
-}
-
-/// The text of the section that a value is written with.
-fn chosen_text(sections: &[String], negative: bool, zero: bool) -> &str {
-    match (sections.len(), negative, zero) {
-        (1, ..) => &sections[0],
-        (_, true, _) => &sections[1],
-        (n, _, true) if n >= 3 => &sections[2],
-        _ => &sections[0],
     }
 }
 
@@ -635,31 +691,35 @@ fn write_number(format: &str, value: f64, marks: Marks) -> String {
         .map(|section| parse_section(section, marks))
         .collect();
     let negative = value < 0.0;
-    let (section, own_sign) = match (sections.len(), negative, value == 0.0) {
-        (1, ..) => (&sections[0], false),
-        (_, true, _) => (&sections[1], true),
-        (n, _, true) if n >= 3 => (&sections[2], false),
-        _ => (&sections[0], false),
-    };
+    let (index, own_sign) = pick_section(&sections_text, &sections, value);
+    let section = &sections[index];
     if section.general {
-        return crate::locale_scope::localized(general(value));
+        return crate::locale_scope::localized(general(if own_sign { value.abs() } else { value }));
     }
-    let chosen = chosen_text(&sections_text, negative, value == 0.0);
+    let chosen = sections_text[index].as_str();
     if crate::datefmt::is_date_format(chosen) {
         return crate::locale_scope::with(|locale| crate::datefmt::write(chosen, value, locale));
     }
+    // A section that is only for a text gives a number as it is when it is the one section, the
+    // first section's own words when a number is positive, and the section of the numbers when it
+    // is the second one.
     if section.tokens.contains(&Token::Text)
         && !section.tokens.iter().any(|t| matches!(t, Token::Digit(_)))
     {
-        let mut out = String::new();
-        for token in &section.tokens {
-            match token {
-                Token::Text => out.push_str(&crate::locale_scope::localized(general(value))),
-                Token::Literal(text) => out.push_str(text),
-                _ => {}
-            }
+        if sections.len() == 1 {
+            return crate::locale_scope::localized(general(value));
         }
-        return out;
+        if index == 1 && negative {
+            return write_number(&sections_text[0], value, marks);
+        }
+        return section
+            .tokens
+            .iter()
+            .filter_map(|token| match token {
+                Token::Literal(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
     }
     let (body, zero) = render_number(section, value.abs());
     let sign = if negative && !own_sign && !zero {
@@ -668,6 +728,55 @@ fn write_number(format: &str, value: f64, marks: Marks) -> String {
         ""
     };
     format!("{sign}{body}")
+}
+
+/// The comparison that opens a section of a format (`[>100]`) and the number it compares with.
+fn condition_of(section: &str) -> Option<(&str, f64)> {
+    let mut rest = section;
+    while let Some(after) = rest.strip_prefix('[') {
+        let (inside, tail) = after.split_once(']')?;
+        let at = inside.find(|c: char| c.is_ascii_digit() || c == '-' || c == '.');
+        if let Some(at) = at.filter(|at| *at > 0)
+            && let Ok(number) = inside[at..].parse::<f64>()
+            && matches!(&inside[..at], "<" | ">" | "=" | "<=" | ">=" | "<>")
+        {
+            return Some((&inside[..at], number));
+        }
+        rest = tail;
+    }
+    None
+}
+
+/// The section a number is written with, and whether the section is the one of the negative numbers,
+/// which writes no sign of its own.
+fn pick_section(texts: &[String], sections: &[Section], value: f64) -> (usize, bool) {
+    if texts.first().and_then(|text| condition_of(text)).is_some() {
+        for (index, text) in texts.iter().enumerate() {
+            match condition_of(text) {
+                Some((operator, limit)) => {
+                    let met = match operator {
+                        "<" => value < limit,
+                        ">" => value > limit,
+                        "=" => value.partial_cmp(&limit) == Some(std::cmp::Ordering::Equal),
+                        "<=" => value <= limit,
+                        ">=" => value >= limit,
+                        _ => value.partial_cmp(&limit) != Some(std::cmp::Ordering::Equal),
+                    };
+                    if met {
+                        return (index, index > 0 || (operator == "<" && limit == 0.0));
+                    }
+                }
+                None => return (index, index > 0),
+            }
+        }
+        return (texts.len() - 1, true);
+    }
+    match (sections.len(), value < 0.0, value == 0.0) {
+        (1, ..) => (0, false),
+        (_, true, _) => (1, true),
+        (n, _, true) if n >= 3 => (2, false),
+        _ => (0, false),
+    }
 }
 
 /// A text written with a format: the text section when there is one, and the text otherwise.

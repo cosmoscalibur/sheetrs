@@ -16,7 +16,8 @@ enum Piece {
     Year(usize),
     Hour(usize),
     Minute(usize),
-    Second(usize),
+    /// The seconds, with the number of decimals that follow them.
+    Second(usize, usize),
     Elapsed(char, usize),
     Meridian(bool),
 }
@@ -28,6 +29,11 @@ pub(crate) fn is_date_format(section: &str) -> bool {
     let mut bracketed = false;
     let mut escaped = false;
     let mut letters = false;
+    let mut inside = String::new();
+    // Whether the last piece outside quotes was the seconds or the decimals that follow them, whose
+    // zeros are not places of digits.
+    let mut seconds = false;
+    let mut decimals = false;
     for c in section.chars() {
         if escaped {
             escaped = false;
@@ -35,15 +41,28 @@ pub(crate) fn is_date_format(section: &str) -> bool {
             quoted = c != '"';
         } else if bracketed {
             bracketed = c != ']';
+            if bracketed {
+                inside.push(c.to_ascii_lowercase());
+            } else if matches!(inside.chars().next(), Some('h' | 'm' | 's'))
+                && inside.chars().all(|l| inside.starts_with(l))
+            {
+                letters = true;
+            }
         } else {
             match c {
                 '\\' | '_' | '*' => escaped = true,
                 '"' => quoted = true,
-                '[' => bracketed = true,
+                '[' => {
+                    bracketed = true;
+                    inside.clear();
+                }
+                '0' if decimals => {}
                 '0' | '#' | '?' => return false,
                 'd' | 'D' | 'm' | 'M' | 'y' | 'Y' | 'h' | 'H' | 's' | 'S' => letters = true,
                 _ => {}
             }
+            decimals = (decimals && c == '0') || (seconds && c == '.');
+            seconds = matches!(c, 's' | 'S');
         }
     }
     letters || section.to_uppercase().contains("AM/PM") || section.to_uppercase().contains("A/P")
@@ -117,7 +136,16 @@ fn pieces(section: &str) -> (Vec<Piece>, bool, bool) {
                     'm' => Piece::Month(run),
                     'y' => Piece::Year(run),
                     'h' => Piece::Hour(run),
-                    _ => Piece::Second(run),
+                    _ => {
+                        let mut decimals = 0;
+                        if characters.get(at) == Some(&'.') {
+                            while characters.get(at + 1 + decimals) == Some(&'0') {
+                                decimals += 1;
+                            }
+                            at += usize::from(decimals > 0) * (1 + decimals);
+                        }
+                        Piece::Second(run, decimals)
+                    }
                 });
             }
             'a' | 'A' => {
@@ -155,7 +183,7 @@ fn mark_minutes(found: &mut [Piece]) {
             let after = found[at + 1..]
                 .iter()
                 .find(|piece| !matches!(piece, Piece::Literal(_)))
-                .is_some_and(|piece| matches!(piece, Piece::Second(_)));
+                .is_some_and(|piece| matches!(piece, Piece::Second(..)));
             if (before || after) && run <= 2 {
                 found[at] = Piece::Minute(run);
             }
@@ -182,7 +210,7 @@ pub(crate) fn edit(section: &str, serial: f64, locale: &Locale) -> String {
     let has_time = has(|p| {
         matches!(
             p,
-            Piece::Hour(_) | Piece::Minute(_) | Piece::Second(_) | Piece::Elapsed(..)
+            Piece::Hour(_) | Piece::Minute(_) | Piece::Second(..) | Piece::Elapsed(..)
         )
     });
     let elapsed = has(|p| matches!(p, Piece::Elapsed(..)));
@@ -229,19 +257,40 @@ pub(crate) fn edit(section: &str, serial: f64, locale: &Locale) -> String {
 /// writes the date and the time from 32 767 hours (1 365.29 days), measured between 32 766.5 and 32 767.
 const ELAPSED_LIMIT_HOURS: f64 = 32_767.0;
 
+/// The decimals of the seconds, their scale and the time as a count of units of a second divided by
+/// that scale: seconds that are shown round to their last decimal, and without them the time is cut.
+fn time_stamp(found: &[Piece], serial: f64) -> (usize, f64, f64) {
+    let decimals = found
+        .iter()
+        .find_map(|piece| match piece {
+            Piece::Second(_, decimals) => Some(*decimals),
+            _ => None,
+        })
+        .unwrap_or(0);
+    let rounds = found
+        .iter()
+        .any(|piece| matches!(piece, Piece::Second(..) | Piece::Elapsed('s', _)));
+    let scale = crate::fmath::powi(10.0, i32::try_from(decimals).unwrap_or(0));
+    let stamp = if rounds {
+        (serial * 86_400.0 * scale).round()
+    } else {
+        (serial * 86_400.0 + 1e-6).floor() * scale
+    };
+    (decimals, scale, stamp)
+}
+
 /// The serial number written with the section of a format of dates and times.
 pub(crate) fn write(section: &str, serial: f64, locale: &Locale) -> String {
     let (mut found, twelve, english) = pieces(section);
     let english_locale = Locale::en_us();
     let names: &Locale = if english { &english_locale } else { locale };
     mark_minutes(&mut found);
-    let whole_days = serial.floor();
-    let mut seconds = ((serial - whole_days) * 86_400.0 + 1e-6).floor();
-    let mut day_number = whole_days;
-    if seconds >= 86_400.0 {
-        seconds -= 86_400.0;
-        day_number += 1.0;
-    }
+    let (decimals, scale, stamp) = time_stamp(&found, serial);
+    let day_units = 86_400.0 * scale;
+    let day_number = (stamp / day_units).floor();
+    let remainder = stamp - day_number * day_units;
+    let seconds = (remainder / scale).floor();
+    let fraction = crate::numbers::whole(remainder - seconds * scale).unwrap_or(0);
     let days = crate::numbers::whole(day_number.abs()).unwrap_or(0);
     let days = if day_number < 0.0 { -days } else { days } + crate::datetext::zero_day();
     let (year, month, day) = civil_from_days(days);
@@ -288,7 +337,7 @@ pub(crate) fn write(section: &str, serial: f64, locale: &Locale) -> String {
                     out.push_str(&shown.to_string());
                 }
             }
-            Piece::Minute(run) | Piece::Second(run) => {
+            Piece::Minute(run) | Piece::Second(run, _) => {
                 let value = if matches!(piece, Piece::Minute(_)) {
                     minute
                 } else {
@@ -299,12 +348,15 @@ pub(crate) fn write(section: &str, serial: f64, locale: &Locale) -> String {
                 } else {
                     out.push_str(&value.to_string());
                 }
+                if let (Piece::Second(_, places), true) = (piece, decimals > 0) {
+                    let _ = write!(out, ".{fraction:0>width$}", width = *places);
+                }
             }
             Piece::Elapsed(unit, run) => {
                 let elapsed = match unit {
-                    'h' => (serial * 24.0 + 1e-9).floor(),
-                    'm' => (serial * 1440.0 + 1e-9).floor(),
-                    _ => (serial * 86_400.0 + 1e-6).floor(),
+                    'h' => (stamp / (3600.0 * scale)).floor(),
+                    'm' => (stamp / (60.0 * scale)).floor(),
+                    _ => (stamp / scale).floor(),
                 };
                 let value = crate::numbers::whole(elapsed.abs()).unwrap_or(0);
                 let sign = if elapsed < 0.0 { "-" } else { "" };
@@ -313,7 +365,7 @@ pub(crate) fn write(section: &str, serial: f64, locale: &Locale) -> String {
             Piece::Meridian(short) => {
                 let text = if hour < 12 { locale.am() } else { locale.pm() };
                 if *short {
-                    out.extend(text.chars().take(1));
+                    out.extend(text.chars().take(1).flat_map(char::to_lowercase));
                 } else {
                     out.push_str(text);
                 }
