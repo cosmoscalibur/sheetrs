@@ -96,7 +96,8 @@ fn operators_calculate_alike_ods() -> Result<(), Box<dyn StdError>> {
             "#REF!&\"x\"",
             "#ref!+1",
             "#REF!",
-            "SUM(#REF!)"
+            "SUM(#REF!)",
+            "(A1,#REF!)"
         ]
     );
     Ok(())
