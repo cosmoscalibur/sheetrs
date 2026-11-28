@@ -118,17 +118,25 @@ fn general_section(text: &str) -> Option<Section> {
     let at = bare.to_ascii_lowercase().find("general")?;
     let (before, after) = (&bare[..at], &bare[at + "general".len()..]);
     // The words around it are written as they are; a format with places for digits is not one of `General`.
+    // The letters of dates and times around it make the format one the oracle refuses
+    // (`format_refused`), and a point there is not written.
     let plain = |words: &str| {
-        words
-            .chars()
-            .all(|c| !matches!(c, '0' | '#' | '?' | '@' | '"' | '\\' | '_' | '*'))
+        words.chars().all(|c| {
+            !matches!(c, '0' | '#' | '?' | '@' | '"' | '\\' | '_' | '*')
+                && !c.eq_ignore_ascii_case(&'d')
+                && !c.eq_ignore_ascii_case(&'m')
+                && !c.eq_ignore_ascii_case(&'y')
+                && !c.eq_ignore_ascii_case(&'h')
+                && !c.eq_ignore_ascii_case(&'s')
+        })
     };
-    let spaced_alone = at > 0 && bare.len() == text.len() && before.trim().is_empty();
-    (plain(before) && plain(after) && !spaced_alone).then(|| Section {
+    // Spaces alone before it are not written.
+    let before = if before.trim().is_empty() { "" } else { before };
+    (plain(before) && plain(after)).then(|| Section {
         tokens: Vec::new(),
         general: true,
         lower_exponent: false,
-        around_general: (before.to_owned(), after.to_owned()),
+        around_general: (before.replace('.', ""), after.replace('.', "")),
     })
 }
 
@@ -900,7 +908,23 @@ pub(crate) fn format_refused(format: &str) -> bool {
     if texts.len() == 2 && condition_of(&texts[0]).is_none() && condition_of(&texts[1]).is_some() {
         return true;
     }
+    // `General` with the letters of dates and times is a mix of the two.
+    let mixes_general = |text: &str| {
+        let mut lower = text.to_ascii_lowercase();
+        // Brackets (`[Red]`) hold no letters of dates.
+        while let (Some(open), Some(close)) = (lower.find('['), lower.find(']')) {
+            lower.replace_range(open..=close.max(open), "");
+        }
+        lower.contains("general")
+            && lower
+                .replace("general", "")
+                .chars()
+                .any(|c| matches!(c, 'd' | 'm' | 'y' | 'h' | 's'))
+    };
     texts.iter().any(|text| {
+        if mixes_general(text) {
+            return true;
+        }
         let (mut content, mut quoted, mut escaped) = (false, false, false);
         let characters: Vec<char> = text.chars().collect();
         let mut at = 0;
@@ -1047,7 +1071,13 @@ fn write_number(format: &str, value: f64, marks: Marks) -> String {
     if section.general {
         let sign = if negative && !own_sign { "-" } else { "" };
         let (before, after) = &section.around_general;
-        let number = crate::locale_scope::localized(general(value.abs()));
+        // A percent sign among the words multiplies by 100, as in the other formats.
+        let scale = if before.contains('%') || after.contains('%') {
+            100.0
+        } else {
+            1.0
+        };
+        let number = crate::locale_scope::localized(general(value.abs() * scale));
         return format!("{sign}{before}{number}{after}");
     }
     let chosen = sections_text[index].as_str();

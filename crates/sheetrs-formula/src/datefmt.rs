@@ -160,25 +160,37 @@ fn year_text(year: i64, run: usize) -> String {
     let shown = if year <= 0 { year - 1 } else { year };
     let sign = if shown < 0 { "-" } else { "" };
     if run <= 2 {
-        format!("{sign}{:02}", shown.abs() % 100)
+        // Past a century the two digits are padded; a year of fewer than three digits is written whole.
+        if shown < 0 && shown > -100 {
+            format!("{shown}")
+        } else {
+            format!("{sign}{:02}", shown.abs() % 100)
+        }
     } else {
         format!("{sign}{:04}", shown.abs())
     }
 }
 
 /// Whether the office cannot write the number with the pieces: a date outside the serials
-/// `-12 661 859` to `11 274 307` (counted from 1899-12-30), or elapsed time of 2^32 seconds or more.
-fn beyond_limits(found: &[Piece], days: Option<i64>, seconds: f64) -> bool {
-    const DAYS_OF_1899_12_30: i64 = -25_569;
+/// `-12 661 859` to `11 274 307` (counted from 1899-12-30, as the number is, before it is cut to a day), or elapsed
+/// time of 2^32 seconds or more once rounded to the second (whatever the pieces).
+fn beyond_limits(found: &[Piece], counted: Option<i64>, serial: f64) -> bool {
     let dated = found
         .iter()
         .any(|piece| matches!(piece, Piece::Day(_) | Piece::Month(_) | Piece::Year(_)));
     let elapsed = found
         .iter()
         .any(|piece| matches!(piece, Piece::Elapsed(..)));
-    let in_range =
-        days.is_some_and(|days| (-12_661_859..=11_274_307).contains(&(days - DAYS_OF_1899_12_30)));
-    (dated && !in_range) || (elapsed && seconds.abs() >= 4_294_967_296.0)
+    // The limits are on the number as it is, counted from 1899-12-30 whatever the date system.
+    let from_1899 = serial
+        + f64::from(
+            i32::try_from(
+                crate::datetext::zero_day() - crate::dates::days_from_civil(1899, 12, 30),
+            )
+            .unwrap_or(0),
+        );
+    let in_range = counted.is_some() && (-12_661_859.0..=11_274_307.0).contains(&from_1899);
+    (dated && !in_range) || (elapsed && (serial * 86_400.0).abs().round() >= 4_294_967_296.0)
 }
 
 /// The decimals of the seconds: the `kept` digits that the time holds, then zeros up to `places`.
@@ -435,7 +447,7 @@ pub(crate) fn write(section: &str, serial: f64, locale: &Locale) -> String {
     let fraction = crate::numbers::whole(remainder - seconds * scale).unwrap_or(0);
     let counted = crate::numbers::whole(day_number.abs())
         .map(|days| if day_number < 0.0 { -days } else { days } + crate::datetext::zero_day());
-    if beyond_limits(&found, counted, stamp / scale) {
+    if beyond_limits(&found, counted, serial) {
         return "#FMT".to_owned();
     }
     let days = counted.unwrap_or(0);
