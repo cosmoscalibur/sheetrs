@@ -27,4 +27,4 @@ The number format of each cell, which `sheetrs-xlsx` reads from the styles part 
 
 | Defect | Stage | Depends on | Why it is open |
 | --- | --- | --- | --- |
-| The fonts, fills, borders, alignment and protection of a style are not in the model: they travel as opaque text of the XLSX package, so a workbook converted to ODS, or written as XLSX without the package it was read from, has the one font, fill and border of the minimal style. | Styles | the model of fonts, fills and borders | The writers of the number formats and of the style ids of cells, rows and columns are done; the rest of a style was not modelled. |
+| The fonts, fills, borders and alignment of a style are not in the model, and its protection (which the model reads, see [data for the linter](lint-data.md)) is not written: they travel as opaque text of the XLSX package, so a workbook converted to ODS, or written as XLSX without the package it was read from, has the one font, fill and border of the minimal style. | Styles | the model of fonts, fills and borders | The writers of the number formats and of the style ids of cells, rows and columns are done; the rest of a style was not modelled. |

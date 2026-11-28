@@ -26,5 +26,6 @@ and never opens the documents.
   (`Workbook::security_warning`, a `SecurityWarning` with title and message, `None` without
   macros) for both readers; the compilation and the execution of a workbook (`sheetrs-compile`,
   `sheetrs-cli`) show it when a cell that stays after the pruning uses a macro (see
-  [the compiled form](../compile/compiled-form.md)). The exposure of the inventory to the linter (M6) does not exist.
+  [the compiled form](../compile/compiled-form.md)). The linter (M6) reads the inventory as it is (see
+  [data for the linter](lint-data.md)); the code of the modules is not read.
 - That the calculation behaves as if a macro did not exist has not been compared with the oracle.

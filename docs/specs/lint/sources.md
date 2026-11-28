@@ -13,7 +13,7 @@ risk, weakness or observation, and for several the severity depends on the case.
 
 | Check | Condition and severity documented | Rule | State |
 |---|---|---|---|
-| Excel Error | Any error value; risk, weakness when the error is a literal or is inside a conditional format rule. | `ERR102` | Follows the source for results and literals; the error inside a conditional format rule needs conditional formats. |
+| Excel Error | Any error value; risk, weakness when the error is a literal or is inside a conditional format rule. | `ERR102` | Follows the source for results and literals; the error inside a conditional format rule is not written (the model gives `SheetView::conditional_formats`). |
 | Reference to Excel Error | A formula that refers to a cell showing an error; risk. | `ERR103` | Not written. |
 | Hardcoded Number in Formula | Excluded: 0, 1, 10 %, 25 %, 50 %, 75 %, 100 %; excluded in a product or quotient: 0.5, 2, 10, 100, 1000, 4, 7, 12, 24, 30, 31, 52, 53, 60, 365, 366, 365.25, 3600; excluded as an argument of listed functions; the common numbers (0.25, 0.5, 0.75, 2, 3, 4, 5, 7, 12, powers of ten from 10^-6 to 10^6) are observations, any other is a risk. | `CALC201` | Follows the source. Which arguments of the listed functions are excluded is not stated; every numeric argument is. |
 | Double Operator | Adjacent operators; weakness for `++ +- -+ %%`, risk for `--`; sequences that look deliberate are not reported. | `CALC203` | Follows the source. |
@@ -31,23 +31,23 @@ risk, weakness or observation, and for several the severity depends on the case.
 | Many Nested Functions | A chain of 5 nested calls or more; weakness at 5–6, risk from 7. | `CPX505` | Follows the source. |
 | Multiple Sheet Reference | A reference that spans several sheets; risk. | `CPX510` | Follows the source. `CPX507`, which counts the distinct sheets a formula reads, has no source. |
 | Many References | 10 references or more; weakness at 10–19, risk from 20. | `CPX508` | Follows the source ; a range counts as one reference, which the source does not state. |
-| Many Conditional Format Rules | More than 25 rules on a sheet; weakness. | none | Needs conditional formats in the model. |
+| Many Conditional Format Rules | More than 25 rules on a sheet; weakness. | none | Not written; the model gives `SheetView::conditional_formats`. |
 | Error Prone Function | `CELL`, `INFO`, `OFFSET`, `LOOKUP`, `VLOOKUP`, `HLOOKUP`, `TEXT`, `INDIRECT`; weakness. | `VUL604` | Follows the source. |
-| Volatile Function | `NOW`, `RAND`, `RANDARRAY`, `RANDBETWEEN`, `TODAY`; weakness for `NOW`/`TODAY` with manual calculation, observation otherwise. | `VUL602` | Follows the source except the weakness under manual calculation, which needs the calculation mode. |
+| Volatile Function | `NOW`, `RAND`, `RANDARRAY`, `RANDBETWEEN`, `TODAY`; weakness for `NOW`/`TODAY` with manual calculation, observation otherwise. | `VUL602` | Follows the source except the weakness under manual calculation, which is not written (the model gives `Settings::calculation`). |
 | Legacy Array Formula | A CSE array formula; weakness. | `VUL605` | To be compared. |
 | Deprecated Function | A function that Microsoft marks as deprecated; observation, once per function. | `VUL606` | Follows the source ; the list on the page has 52 names, not 53. |
-| Unprotected Formula | A formula in a cell that is not locked; risk on a protected sheet, weakness otherwise. | none | Needs the lock flag and sheet protection. |
-| Data Validation Rule Not Followed | A value that breaks the validation of its cell; risk. | none | Needs validation rules in the model. |
+| Unprotected Formula | A formula in a cell that is not locked; risk on a protected sheet, weakness otherwise. | none | Not written; the model gives `Workbook::protection_of` and `SheetView::is_protected`. |
+| Data Validation Rule Not Followed | A value that breaks the validation of its cell; risk. | none | Not written; the model gives `SheetView::validations` and `Validation::covers`. |
 | Numeric Text Calculation | Arithmetic on text that looks like a number, date or time; weakness, risk for listed functions. | `DATA702` | Differs: the rule here reports stored text that is a number, not the arithmetic on it. |
 | Unnecessary Space | Leading, trailing or doubled inner spaces in values, also results; observation, risk when a formula refers to the cell; cells of spaces only are not reported. | `DATA705` | Follows the source except the risk when a formula reads the cell. |
 | Sensitive Data | Possible personal data; observation; patterns not documented. | none | Not documented. |
-| Defined Name / Pivot Table / Formula / Chart with External Reference | Links to another workbook; observation, weakness for two or more in a formula, for a pivot table or a chart. | none | Needs external links in the model. |
-| Hidden Formula, Invisible Cell Value | Formula flagged hidden; text that cannot be seen. | none | Needs cell formats. |
+| Defined Name / Pivot Table / Formula / Chart with External Reference | Links to another workbook; observation, weakness for two or more in a formula, for a pivot table or a chart. | none | Not written; the model gives `Workbook::external_links`, and the use is in the text of formulas and names. |
+| Hidden Formula, Invisible Cell Value | Formula flagged hidden; text that cannot be seen. | none | Not written; the model gives `CellProtection::formula_hidden`; the colors that make a value invisible are not in the model. |
 | Very Hidden Worksheet, Hidden Worksheet | Very hidden is a risk, hidden an observation. | `HID901` | Follows the source. |
 | Hidden Rows, Hidden Columns | Weakness. | `HID902` | Follows the source. |
 | Hidden Defined Names | Observation. | none | Not written. |
-| Old Spreadsheet, Old File Type, Large File Size | 5 years or more; `.xls`/`.xlt`; 10–25 MB weakness, over 25 MB risk. | none | Needs the file properties. |
-| Iterative Calculation, Manual Calculation, External Links Update | Workbook settings; risk. | none | Needs the calculation settings. |
+| Old Spreadsheet, Old File Type, Large File Size | 5 years or more; `.xls`/`.xlt`; 10–25 MB weakness, over 25 MB risk. | none | Not written; the model gives `Workbook::file_properties`. |
+| Iterative Calculation, Manual Calculation, External Links Update | Workbook settings; risk. | none | Not written; the model gives `Settings::calculation`, `Settings::iteration` and `Settings::link_update`. |
 | Date 1904 System Enabled | Weakness; risk when the workbook has dates. | `FILE1003` | Differs in the severity by case. |
 | VBA: Recorded Macro, Auto-Run Macro, Long Sub, Non Modular Code, Missing Error Handling | Checks over the VBA code. | `VBA1101` | Differs: the rule here reports that macros exist. |
 

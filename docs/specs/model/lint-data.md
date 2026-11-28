@@ -1,0 +1,49 @@
+# Data for the linter
+
+What the model reads, besides cells and formulas, so that the rules of the linter (M6, see
+[sources](../lint/sources.md)) can check a workbook. Everything here is read from the file and is
+not changed by the operations; the oracle is the office loading the same file
+(`crates/sheetrs-testkit/oracle/dump_lint_data.py`, compared by `sheetrs_testkit::lint_data`). How each format
+stores it is in [XLSX](../io/xlsx/lint-data.md) and [ODS](../io/ods/lint-data.md).
+
+| Data | API | Format pages |
+| --- | --- | --- |
+| Conditional formats of a sheet: rectangles and entries, each a condition (operator and formulas), a scale of colors, bars, icons or a test of dates | `SheetView::conditional_formats`, `ConditionalFormat`, `ConditionalEntry`, `ConditionOperator` | both |
+| Data validations of a sheet: rectangles, kind, operator and limits, which a value can be tested against | `SheetView::validations`, `Validation::covers` (see [validation](validation.md)) | both |
+| Merged areas of a sheet | `SheetView::merged_areas` | both |
+| Used area of a sheet, as the office has it | `SheetView::used_area`; `SheetView::extent` also counts cells with only a style | none |
+| Protection of a sheet, and lock and hidden formula of a cell | `SheetView::is_protected`, `Workbook::protection_of`, `CellProtection` (part of `CellStyle`, `Workbook::cell_styles`) | both |
+| Calculation mode, iteration, update of links | `Settings::calculation` (`CalculationMode`), `Settings::iteration` (see [settings](settings.md)), `Settings::link_update` (`LinkUpdate`) | both |
+| Creation date, size in bytes and extension of the file | `Workbook::file_properties`, `FileProperties` | both |
+| Documents linked to, and their use in formulas and names | `Workbook::external_links` (see [inventory](inventory.md)); the use is the text of the formulas and of the names | both |
+| Macro modules | `Workbook::macro_modules` (see [inventory](inventory.md)) | both |
+| Number format of a cell, and whether it is a date | `Workbook::number_format_of`, and `number_format_kind` of `sheetrs-io` on its code | [XLSX](../io/xlsx/styles.md), [ODS](../io/ods/styles.md) |
+
+## Behaviour of the model
+
+| Behaviour | Test |
+| --- | --- |
+| The office keeps the first of two merged areas that overlap and drops the second, and drops an area of one cell; `SheetBuilder::add_merged_area` does the same, so that no two areas of `SheetView::merged_areas` overlap. Merged areas do not count for the used area. | `merged_areas_keep_the_first_of_overlapping_ones` and `lint_data_read_as_the_oracle` in `sheetrs-xlsx` |
+| The used area is the smallest rectangle of the cells with a value or a formula: a cell with only a style, the declared `<dimension>` of XLSX and the merged areas do not count. The cursor of the office stays at the first cell of a sheet with no content. | `used_area_leaves_out_cells_with_only_a_style` in `sheetrs-xlsx` and `sheetrs-ods` |
+| A cell without a style, or whose style says nothing of protection, is locked with its formula shown (`CellProtection::default`). A style of a cell, else of its row, else of its column gives the protection, as for the number format. | `sheet_and_cell_protection` in `sheetrs-xlsx`, `table_and_cell_protection` in `sheetrs-ods` |
+| Two cell styles with the same number format and different protection are two styles: `Workbook::style_for` finds a style by its whole value. | `table_and_cell_protection` in `sheetrs-ods` |
+| The formulas of a conditional entry are bodies, without `=` or `of:=`, in the grammar of the workbook, as the formulas of a validation; an operator without a second formula leaves it empty (the API of the office gives `0` for it). | `conditional_formats_as_the_office_loads_them` in `sheetrs-xlsx`, `conditional_formats_of_the_office` in `sheetrs-ods` |
+| The creation date is a serial number of the 1900 date system in UTC, to the second as the office gives it: a date with an offset is moved to UTC, a date without a time is at midnight, text that is not a date is no date. | `creation_date_in_utc` in `sheetrs-xlsx`, `creation_date_of_the_metadata` in `sheetrs-ods` |
+| The readers give the size of the stream they read; the extension is set by whoever opens a file by its name (`read_workbook_path` and `read_book_file` of `sheetrs-cli`, which also set the size). | `size_is_the_length_of_the_stream` in `sheetrs-xlsx` and `sheetrs-ods` |
+
+## Deliberate differences
+
+| Difference | Reason |
+| --- | --- |
+| `Settings::link_update` is what the file says, where the API of the office gives `GLOBAL_SETTING` (3) after loading any file: an XLSX with `updateLinks` `never`, `always` or `userSet`, and an ODS that the office itself saved with `LinkUpdateMode` 0, 1 or 2, all load as 3. | The check of PerfectXL is about the setting that the file carries for the program that opens it (Excel applies `updateLinks`); the office keeps the value it reads only in a place the API does not show (it writes it back when it saves). |
+| `CalculationMode::AutomaticExceptTables` is kept apart from `Automatic`; the office calculates both automatically. | XLSX tells them apart and the linter may report the difference; the engine calculates when asked whatever the mode. |
+
+## Open defects
+
+| Defect | Stage | Depends on | Why it is open |
+| --- | --- | --- | --- |
+| The writers write the conditional formats, merged areas and protection only as the text of the package they were read from: a workbook written in the other format, or built without a package, loses them. | Opaque content | the writers of each kind | The exposure for the linter is read only; writing each kind is the opaque content work of M1. |
+| The operations do not move the conditional formats, merged areas and protection when they insert or delete lines (see [opaque content](opaque.md)). | M3 operations | the model of these objects | Same as validations. |
+| Colors of the font and the fill of a cell (to tell a value that cannot be seen) are not in the model. | Styles | the model of fonts and fills | The first priorities were the data of the other checks; fonts and fills are the next part of the cell style. |
+| The text and lines of the macro modules are not read: `MacroModule` has the library, the name and the kind. | Macros | the decompression of a VBA module (MS-OVBA) and the Basic modules of ODS | Not done in this pass. |
+| Which formula uses which linked document is not in the model: XLSX formulas keep `[n]`, the number of the link in the package, and the list of links has each document once in the order found, so a number does not always give its place in `Workbook::external_links`. | M1 model | the index of the external links | The linter can find that a formula or a name refers to another document from its text, not which one. |
