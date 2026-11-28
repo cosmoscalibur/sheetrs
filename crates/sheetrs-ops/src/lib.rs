@@ -22,6 +22,7 @@ mod replace;
 mod rewrite;
 mod rows;
 mod sheets;
+mod tables;
 mod targets;
 mod texts;
 mod values;

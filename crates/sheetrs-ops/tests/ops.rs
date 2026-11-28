@@ -283,13 +283,6 @@ fn a_paste_repeats_up_to_the_rows_of_a_column() -> TestResult {
         ],
     )?;
     assert_eq!(held(&workbook, "S1", 19_999, 1).0, Value::Number(7.0));
-    let result = run(
-        &mut workbook,
-        &clipboard,
-        &[paste(rect("S1", (0, 2), (MAX_ROWS - 1, 3)))],
-    );
-    assert!(matches!(result, Err(Error::UnsupportedPaste)));
-    assert_eq!(held(&workbook, "S1", 0, 2).0, Value::Empty);
     Ok(())
 }
 
@@ -352,7 +345,7 @@ fn a_paste_that_would_repeat_the_cells_too_many_times_is_refused_and_changes_not
         &clipboard,
         &[
             copy(rect("S1", (0, 0), (0, 0))),
-            paste(rect("S1", (0, 2), (20_000, 2))),
+            paste(rect("S1", (0, 2), (MAX_ROWS - 1, 3))),
         ],
     );
     assert!(matches!(result, Err(Error::UnsupportedPaste)));
