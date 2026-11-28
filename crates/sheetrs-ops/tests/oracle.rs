@@ -7002,3 +7002,51 @@ fn replacing_leaves_out_filtered_rows_unless_asked() -> TestResult {
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
 }
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn several_areas_paste_once_into_a_larger_range() -> TestResult {
+    let cells = block_cells();
+    let reads = [("S1", "A1:H20")];
+    let mut scenarios = Vec::new();
+    for (name, references, target) in [
+        (
+            "areas_beside_into_a_multiple",
+            ["A1:A2", "C1:C2"],
+            "A12:D15",
+        ),
+        (
+            "areas_beside_into_a_non_multiple",
+            ["A1:A2", "C1:C2"],
+            "A12:E16",
+        ),
+        (
+            "areas_beside_into_a_wider_range",
+            ["A1:A2", "C1:C2"],
+            "A12:F12",
+        ),
+        (
+            "areas_below_into_a_taller_range",
+            ["A1:B1", "A3:B3"],
+            "A12:A17",
+        ),
+        (
+            "areas_below_into_a_smaller_range",
+            ["A1:B1", "A3:B3"],
+            "A12",
+        ),
+    ] {
+        scenarios.push(Scenario::new(
+            name,
+            clip_sheets(&cells),
+            vec![
+                areas_step(false, "S1", &references, false)?,
+                paste_step("S1", target)?,
+            ],
+            &reads,
+        ));
+    }
+    let found = clipboard_differences(scenarios)?;
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
