@@ -18,16 +18,12 @@ const VOLATILE: &[&str] = &["NOW", "TODAY", "RAND", "RANDARRAY", "RANDBETWEEN"];
 #[derive(Default)]
 pub struct VolatileFunction {
     /// The cells of each function of `VOLATILE`.
-    cells: Vec<Vec<(usize, CellPos)>>,
+    cells: [Vec<(usize, CellPos)>; VOLATILE.len()],
 }
 
 impl Rule for VolatileFunction {
     fn id(&self) -> RuleId {
         "perfectxl/volatile-function"
-    }
-
-    fn check(&mut self, _: &Workbook, _: &Config, _: &mut Vec<Violation>) {
-        self.cells = vec![Vec::new(); VOLATILE.len()];
     }
 
     fn check_formula(&mut self, formula: &FormulaCell<'_>, _: &Config, _: &mut Vec<Violation>) {

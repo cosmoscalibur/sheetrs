@@ -4,8 +4,8 @@
 //! It runs the rules as `Linter::lint` does, with one walk over the formulas for all of them, and prints one tab
 //! separated line, `phase<TAB>milliseconds<TAB>peak_kib<TAB>rss_kib`, for `read`, for `formulas` (the walk without
 //! the time spent in the rules: parsing and printing each formula once), for each rule (the identifier of the rule as
-//! the phase: its `check`, its share of the walk and its `finish`) and for `total`, and a `stats` line with counts
-//! only. The peak of a phase is the high-water mark of the resident set (`VmHWM`), reset before the phase through
+//! the phase: its `check`, its share of the walk and its `finish`) and for `total` (the wall time from the start of
+//! `read` to the end of the last `finish`), and a `stats` line with counts only. The peak of a phase is the high-water mark of the resident set (`VmHWM`), reset before the phase through
 //! `/proc/self/clear_refs`, so it is the peak that the phase reached by itself on top of what the earlier ones left;
 //! the peak of a rule is the higher of those of its `check` and its `finish`, since its share of the walk is inside
 //! the peak of `formulas`.
@@ -74,10 +74,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     reset_peak();
     let walk_started = Instant::now();
     visit_formulas(&workbook, |formula| {
+        // One reading of the clock per rule: the end of a rule is the start of the next.
+        let mut begun = Instant::now();
         for (index, rule) in rules.iter_mut().enumerate() {
-            let begun = Instant::now();
             rule.check_formula(formula, &config, &mut found[index]);
-            spent[index] += begun.elapsed();
+            let ended = Instant::now();
+            spent[index] += ended.duration_since(begun);
+            begun = ended;
         }
     });
     let walk = walk_started.elapsed();

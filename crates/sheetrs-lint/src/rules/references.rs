@@ -311,16 +311,12 @@ const ERROR_PRONE: &[&str] = &[
 #[derive(Default)]
 pub struct ErrorProneFunction {
     /// The cells of each function of [`ERROR_PRONE`].
-    cells: Vec<Vec<(usize, CellPos)>>,
+    cells: [Vec<(usize, CellPos)>; ERROR_PRONE.len()],
 }
 
 impl Rule for ErrorProneFunction {
     fn id(&self) -> RuleId {
         "perfectxl/error-prone-function"
-    }
-
-    fn check(&mut self, _: &Workbook, _: &Config, _: &mut Vec<Violation>) {
-        self.cells = vec![Vec::new(); ERROR_PRONE.len()];
     }
 
     fn check_formula(&mut self, formula: &FormulaCell<'_>, _: &Config, _: &mut Vec<Violation>) {

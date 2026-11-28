@@ -17,13 +17,13 @@ rules about the tree skip it.
 A run reads the formulas once. `Linter::lint` calls `Rule::check` on every rule (what a rule reports on the
 workbook as a whole, and what it takes from the workbook to read the formulas), then walks the formulas with
 `visit_formulas`, sheet by sheet and in the order of the cells, and gives each one to `Rule::check_formula` of
-every rule: the sheet, the cell, the tree when the model reads the formula, and the text in the grammar of XLSX (or
-as the file wrote it when the model does not read it). Each formula is parsed and printed once and dropped before the
-next, so the walk holds one formula at a time; a rule that reports by groups of cells or
-by the workbook (boxes of touching cells, the first cell of a function, the names that no formula holds, the blocks
-of ExceLint) keeps what it needs and reports it in `Rule::finish`, which leaves the rule ready for another
-workbook. Each rule fills its own list, so the report keeps the order of the rules. `bench_lint` of `sheetrs-ops`
-measures the walk (`formulas`) apart from the share of each rule.
+every rule: the sheet, the cell, the tree when the model reads the formula, and the text in the grammar of XLSX
+(or as the file wrote it when the model does not read it). Each formula is parsed and printed once and dropped
+before the next, so the walk holds one formula at a time; a rule that reports by groups of cells or by the
+workbook (boxes of touching cells, the first cell of a function, the names that no formula holds, the blocks of
+ExceLint) keeps what it needs and reports it in `Rule::finish`, which leaves the rule ready for another workbook.
+Each rule fills its own list, so the report keeps the order of the rules. `bench_lint` of `sheetrs-ops` measures
+the walk (`formulas`) apart from the share of each rule.
 
 ## Rules that exist
 
