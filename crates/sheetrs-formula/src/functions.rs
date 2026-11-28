@@ -138,7 +138,7 @@ pub(crate) struct Spec {
     pub(crate) max: usize,
     /// Whether the function, in an array, is calculated for each item of an argument that is a
     /// rectangle.
-    maps: bool,
+    pub(crate) maps: bool,
     /// Whether an extra argument of a function of one parameter is reported as a parenthesis;
     /// `COUNTBLANK`, which takes a range, reports it as a list of parameters.
     parenthesis_when_alone: bool,

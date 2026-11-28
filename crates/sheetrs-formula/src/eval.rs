@@ -1301,6 +1301,20 @@ fn calls_unknown_with_arguments(expression: &Expr) -> bool {
     }
 }
 
+/// Whether an expression is an operator or a call of a function of one value, which write an array
+/// item by item when an operand is one.
+fn writes_items(expression: &Expr) -> bool {
+    match &expression.kind {
+        Kind::Unary(..) | Kind::Percent(..) | Kind::Binary { .. } => true,
+        Kind::Group(inner, _) => writes_items(inner),
+        Kind::Call {
+            function: Function::Known(name),
+            ..
+        } => crate::functions::lookup(name).is_some_and(|spec| spec.maps),
+        _ => false,
+    }
+}
+
 /// Whether the function `name` folds what its arguments stand for, so that the oracle calculates the arrays
 /// written in them item by item (see [`Frame::inline_only`]).
 fn folds_arrays(name: &str) -> bool {
@@ -1410,7 +1424,13 @@ fn call_node(
         .collect();
     // The functions that fold what their arguments stand for evaluate them in array mode: a function
     // of one value called with an array writes an array, which the fold then takes item by item.
-    let forces_array = folds_arrays(name);
+    // `ROWS`, `COLUMNS` and `INDEX` take what a function of one value or an operator writes for an array
+    // as the array it is.
+    let forces_array = folds_arrays(name)
+        || (matches!(name.as_str(), "ROWS" | "COLUMNS" | "INDEX")
+            && arguments
+                .first()
+                .is_some_and(|argument| writes_items(&argument.value)));
     let forces_all = name == "SUMPRODUCT";
     Box::new(move |site, frame| {
         let (outer, outer_inline) = (frame.array, frame.inline_only);
