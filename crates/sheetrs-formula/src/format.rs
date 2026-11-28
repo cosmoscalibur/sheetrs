@@ -30,6 +30,8 @@ enum Token {
 struct Section {
     tokens: Vec<Token>,
     general: bool,
+    /// The text written before and after `General`.
+    around_general: (String, String),
     /// Whether the letter of the exponent is written in lower case, as the format has it.
     lower_exponent: bool,
 }
@@ -101,7 +103,8 @@ impl Marks {
     }
 }
 
-fn parse_section(text: &str, marks: Marks) -> Section {
+/// The section that is `General`, alone or with the brackets before it and words around it.
+fn general_section(text: &str) -> Option<Section> {
     let mut bare = text;
     while let Some(after) = bare.strip_prefix('[') {
         bare = after.split_once(']').map_or("", |(_, rest)| rest);
@@ -112,12 +115,26 @@ fn parse_section(text: &str, marks: Marks) -> Section {
     } else {
         bare
     };
-    if bare.eq_ignore_ascii_case("general") {
-        return Section {
-            tokens: Vec::new(),
-            general: true,
-            lower_exponent: false,
-        };
+    let at = bare.to_ascii_lowercase().find("general")?;
+    let (before, after) = (&bare[..at], &bare[at + "general".len()..]);
+    // The words around it are written as they are; a format with places for digits is not one of `General`.
+    let plain = |words: &str| {
+        words
+            .chars()
+            .all(|c| !matches!(c, '0' | '#' | '?' | '@' | '"' | '\\' | '_' | '*'))
+    };
+    let spaced_alone = at > 0 && bare.len() == text.len() && before.trim().is_empty();
+    (plain(before) && plain(after) && !spaced_alone).then(|| Section {
+        tokens: Vec::new(),
+        general: true,
+        lower_exponent: false,
+        around_general: (before.to_owned(), after.to_owned()),
+    })
+}
+
+fn parse_section(text: &str, marks: Marks) -> Section {
+    if let Some(section) = general_section(text) {
+        return section;
     }
     let characters: Vec<char> = text.chars().collect();
     let mut tokens = Vec::new();
@@ -203,6 +220,7 @@ fn parse_section(text: &str, marks: Marks) -> Section {
         tokens,
         general: false,
         lower_exponent,
+        around_general: Default::default(),
     }
 }
 
@@ -1027,7 +1045,10 @@ fn write_number(format: &str, value: f64, marks: Marks) -> String {
     let (index, own_sign) = pick_section(&sections_text, &sections, value);
     let section = &sections[index];
     if section.general {
-        return crate::locale_scope::localized(general(if own_sign { value.abs() } else { value }));
+        let sign = if negative && !own_sign { "-" } else { "" };
+        let (before, after) = &section.around_general;
+        let number = crate::locale_scope::localized(general(value.abs()));
+        return format!("{sign}{before}{number}{after}");
     }
     let chosen = sections_text[index].as_str();
     if crate::datefmt::is_date_format(chosen) {

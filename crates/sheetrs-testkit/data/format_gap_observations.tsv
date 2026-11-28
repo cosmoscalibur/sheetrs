@@ -38,4 +38,5 @@ TEXT(1234.5678,"[$-404]e/m/d")	TEXT(1234.5678,"[$-404]e/m/d")	of:=TEXT(1234.5678
 TEXT(-0.5,"[$-404]e/m/d")	TEXT(-0.5,"[$-404]e/m/d")	of:=TEXT(-0.5;"[$-404]e/m/d")	s:13/12/29
 TEXT(45000.75,"[$-404]e/m/d")	TEXT(45000.75,"[$-404]e/m/d")	of:=TEXT(45000.75;"[$-404]e/m/d")	s:112/3/15
 TEXT(0,"[$-404]e/m/d")	TEXT(0,"[$-404]e/m/d")	of:=TEXT(0;"[$-404]e/m/d")	s:13/12/30
-TEXT(-0.5,"General;-General")	TEXT(-0.5,"General;-General")	of:=TEXT(-0.5;"General;-General")	s:-0.5
+TEXT(1234.5,"General 0")	TEXT(1234.5,"General 0")	of:=TEXT(1234.5;"General 0")	e:502:Err:502
+TEXT(1234.5,"0 General")	TEXT(1234.5,"0 General")	of:=TEXT(1234.5;"0 General")	s:0 1234.5
