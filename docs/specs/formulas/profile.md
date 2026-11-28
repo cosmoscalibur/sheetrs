@@ -10,7 +10,8 @@ production. The books are those of `scripts/bench-production.sh` with its seed 7
 the project (2 CPUs, 4 GiB):
 
 - `formula_phases` (`crates/sheetrs-calc/examples/formula_phases.rs`) three times. It reads the XLSX and then
-  times `graph` (the formulas read and their dependencies found, then dropped), `calculate` (`recalculate` with
+  times `graph` (the formulas read and their dependencies found, then dropped), `loops`
+  (`find_circular_references`), `calculate` (`recalculate` with
   `Options::all`, every formula of the workbook), `parse` (the text of every formula) and `print` (every parsed
   formula written again in the grammar of XLSX). The peak of a phase is the high-water mark of the resident set
   of the process, reset before the phase, so it holds what the earlier phases left (the workbook read).
@@ -73,6 +74,22 @@ functions that read ranges and in the reading of cells (`SheetView::get` and `vi
 samples); no single function dominates. The flow of production sampled the same way on `TC2025`
 ([performance](../performance.md)) gives 19.9 % of its CPU time to the evaluation and 13.2 % to the building of
 the graph, which that flow builds twice and which the table above times once.
+
+## Circular references
+
+`find_circular_references` builds the graph of the calculation and walks it once, as the calculation does to find
+the formulas that are due, and keeps only the groups it finds. Two runs of `formula_phases` on each book, least time
+and greatest peak; the peaks hold the workbook read:
+
+| Book | Graph | Circular references | Peak of the graph | Peak of the circular references | Peak of the calculation |
+| --- | --- | --- | --- | --- | --- |
+| `PT2026` | 0.83 s | 1.05 s | 309 MiB | 325 MiB | 325 MiB |
+| `TC2025` | 1.51 s | 1.76 s | 412 MiB | 417 MiB | 451 MiB |
+| `usuario 4` | 0.37 s | 0.41 s | 123 MiB | 132 MiB | 157 MiB |
+| `usuario 5` | 0.71 s | 0.78 s | 174 MiB | 209 MiB | 223 MiB |
+
+The walk adds 0.05 s to 0.25 s to the graph, and the peak stays at or under the one of the calculation, which holds
+the same graph and walk. The groups found are in [recalculation](recalculation.md).
 
 ## Contrast with LibreOffice
 

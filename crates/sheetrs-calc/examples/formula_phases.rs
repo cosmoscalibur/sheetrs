@@ -2,7 +2,7 @@
 //!
 //! It prints one tab separated line, `phase<TAB>milliseconds<TAB>peak_kib<TAB>rss_kib`, for `read`,
 //! `graph` (the formulas read and their dependencies found, as the calculation does first, then dropped),
-//! `calculate` (every formula of the workbook calculated, `Options::all`), `parse` (the text of every
+//! `loops` (the circular references, `find_circular_references`), `calculate` (every formula of the workbook calculated, `Options::all`), `parse` (the text of every
 //! formula, a cell of a shared group shifted from its parsed anchor, all kept until the end) and `print`
 //! (every parsed formula written again in the grammar of XLSX), then a `stats` line with counts only.
 //! The peak of a phase is the high-water mark of the resident set, reset before the phase through
@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::time::Instant;
 
-use sheetrs_calc::{Clock, Dependencies, Options, recalculate};
+use sheetrs_calc::{Clock, Dependencies, Options, find_circular_references, recalculate};
 use sheetrs_core::FormulaRef;
 use sheetrs_formula::ast::Expr;
 use sheetrs_formula::{Context, Dialect, parse, print, shift};
@@ -64,6 +64,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let started = start_phase()?;
     drop(Dependencies::of(&workbook));
     end_phase("graph", started);
+
+    let started = start_phase()?;
+    let loops = find_circular_references(&workbook);
+    end_phase("loops", started);
+    let in_loops: usize = loops.iter().map(Vec::len).sum();
 
     let started = start_phase()?;
     let report = recalculate(
@@ -135,8 +140,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     end_phase("print", started);
 
     println!(
-        "stats\tformulas={}\ttexts={texts}\tshared={shared}\tunparsed={unparsed}\tprinted_chars={printed}\tcalculated={}\tcircular={}\tunread={}",
-        report.formulas, report.calculated, report.circular, report.unread
+        "stats\tformulas={}\ttexts={texts}\tshared={shared}\tunparsed={unparsed}\tprinted_chars={printed}\tcalculated={}\tcircular={}\tunread={}\tloops={}\tin_loops={in_loops}",
+        report.formulas,
+        report.calculated,
+        report.circular,
+        report.unread,
+        loops.len()
     );
     Ok(())
 }

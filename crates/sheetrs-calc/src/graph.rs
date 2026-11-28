@@ -631,6 +631,11 @@ impl Graph {
         graph
     }
 
+    /// The sheet and the cell of formula `id`.
+    pub(crate) fn place_of(&self, id: usize) -> (usize, CellPos) {
+        (self.entries[id].sheet(), self.entries[id].pos)
+    }
+
     /// The first and last cell of the array that formula `id` fills, when it fills one.
     fn array_extent(&self, id: usize) -> Option<(CellPos, CellPos)> {
         let id = u32::try_from(id).ok()?;
@@ -1198,6 +1203,42 @@ impl Graph {
     /// not make its readers due. A group of formulas that read each other is due when any of them
     /// is.
     fn due(&self) -> Vec<bool> {
+        let count = self.entries.len();
+        let mut due = vec![false; count];
+        self.walk_groups(|group, reads_dirty| {
+            let (is_dirty, is_due) = self.settle(group, reads_dirty);
+            for member in group.iter().filter(|member| **member < count) {
+                due[*member] = is_due;
+            }
+            is_dirty
+        });
+        due
+    }
+
+    /// The groups of formulas that read each other, directly or through others; a formula that
+    /// reads only itself is a group of its own. Such a formula reads its cell through a
+    /// rectangle, and the walk puts the two in one group of two nodes.
+    pub(crate) fn circular_groups(&self) -> Vec<Vec<usize>> {
+        let count = self.entries.len();
+        let mut groups = Vec::new();
+        self.walk_groups(|group, _| {
+            if group.len() > 1 {
+                groups.push(
+                    group
+                        .iter()
+                        .copied()
+                        .filter(|member| *member < count)
+                        .collect(),
+                );
+            }
+            true
+        });
+        groups
+    }
+
+    /// Calls `settle` with each group of nodes that read each other, after the groups it reads,
+    /// and whether a group it reads reaches its readers; `settle` returns whether this one does.
+    fn walk_groups(&self, mut settle: impl FnMut(&[usize], bool) -> bool) {
         // The walk goes over formulas and over the rectangles that formulas read, which are the
         // nodes after the formulas: a formula reads the rectangles of its text, and a rectangle
         // reads the formulas that hold its cells. A rectangle that many formulas read is walked
@@ -1221,7 +1262,6 @@ impl Graph {
         let mut number = vec![unvisited; nodes];
         let mut done = vec![false; nodes];
         let mut dirty = vec![false; nodes];
-        let mut due = vec![false; count];
         let mut counter = 0_u32;
         let mut open: Vec<usize> = Vec::new();
         let walk_of = |node: usize| {
@@ -1288,13 +1328,10 @@ impl Graph {
                     .rposition(|member| *member == finished.node)
                     .unwrap_or(0);
                 let group: Vec<usize> = open.split_off(first);
-                let (is_dirty, is_due) = self.settle(&group, finished.reads_dirty);
+                let is_dirty = settle(&group, finished.reads_dirty);
                 for member in group {
                     done[member] = true;
                     dirty[member] = is_dirty;
-                    if member < count {
-                        due[member] = is_due;
-                    }
                 }
                 // The node that read this group learns whether it reaches its readers.
                 if let Some(parent) = stack.last_mut() {
@@ -1302,7 +1339,6 @@ impl Graph {
                 }
             }
         }
-        due
     }
 
     /// Calculates the formulas that are due, each when another reads it or in turn, and puts
