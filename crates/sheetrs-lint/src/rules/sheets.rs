@@ -117,8 +117,8 @@ impl Rule for SimilarSheetNames {
     }
 }
 
-/// `HID901`: a hidden sheet, or one that the user cannot unhide from the menu. What the sheet holds is not
-/// looked at.
+/// `HID901`: a hidden sheet, an observation, or one that the user cannot unhide from the menu, a risk. What the
+/// sheet holds is not looked at.
 pub struct HiddenSheet;
 
 impl Rule for HiddenSheet {
@@ -128,18 +128,24 @@ impl Rule for HiddenSheet {
 
     fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
         for (index, sheet) in workbook.sheets().enumerate() {
-            let message = match sheet.visibility() {
+            let (severity, message) = match sheet.visibility() {
                 Visibility::Visible => continue,
-                Visibility::Hidden => format!("Hidden sheet: {}", sheet.name()),
-                Visibility::VeryHidden => format!(
-                    "Very hidden sheet: {} (it does not appear in the list of sheets to unhide)",
-                    sheet.name()
+                Visibility::Hidden => (
+                    Severity::Observation,
+                    format!("Hidden sheet: {}", sheet.name()),
+                ),
+                Visibility::VeryHidden => (
+                    Severity::Risk,
+                    format!(
+                        "Very hidden sheet: {} (it does not appear in the list of sheets to unhide)",
+                        sheet.name()
+                    ),
                 ),
             };
             found.push(Violation {
                 rule: self.id(),
                 scope: Scope::Sheet(index),
-                severity: Severity::Weakness,
+                severity,
                 message,
             });
         }

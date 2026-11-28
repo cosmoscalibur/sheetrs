@@ -7,8 +7,8 @@ use sheetrs_core::{ValueRef, Workbook};
 use crate::groups::report;
 use crate::{Config, Rule, RuleId, Scope, Severity, Violation};
 
-/// `ERR102`: a cell whose value is an error (`#DIV/0!`, `#N/A`, `#REF!`), a constant or a result. Reported as a box of
-/// touching cells.
+/// `ERR102`: a cell whose value is an error (`#DIV/0!`, `#N/A`, `#REF!`). The result of a formula is a risk and an
+/// error stored as a constant is a weakness. Reported as a box of touching cells.
 pub struct ErrorValue;
 
 impl Rule for ErrorValue {
@@ -17,16 +17,23 @@ impl Rule for ErrorValue {
     }
 
     fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
-        let mut cells = Vec::new();
+        let (mut results, mut literals) = (Vec::new(), Vec::new());
         for (sheet, view) in workbook.sheets().enumerate() {
             for (pos, cell) in view.cells() {
                 if matches!(cell.value, ValueRef::Error(_)) {
-                    cells.push((sheet, pos));
+                    if cell.formula.is_some() {
+                        results.push((sheet, pos));
+                    } else {
+                        literals.push((sheet, pos));
+                    }
                 }
             }
         }
-        report(found, self.id(), Severity::Risk, &cells, |place| {
+        report(found, self.id(), Severity::Risk, &results, |place| {
             format!("Error values in range: {place}")
+        });
+        report(found, self.id(), Severity::Weakness, &literals, |place| {
+            format!("Error values typed in range: {place}")
         });
     }
 }
@@ -242,7 +249,10 @@ mod tests {
         ]);
         assert_eq!(
             messages(&workbook, Config::default(), "ERR102"),
-            ["Error values in range: A1:A2"]
+            [
+                "Error values in range: A2",
+                "Error values typed in range: A1"
+            ]
         );
     }
 }

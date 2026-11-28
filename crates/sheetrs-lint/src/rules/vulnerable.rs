@@ -9,19 +9,9 @@ use crate::formulas::{self, mask_quoted};
 use crate::{Config, Rule, RuleId, Scope, Severity, Violation, groups, groups::report};
 
 /// The functions that `VUL602` looks for, in the order a cell is attributed to them.
-const VOLATILE: [&str; 8] = [
-    "NOW",
-    "TODAY",
-    "RAND",
-    "RANDBETWEEN",
-    "OFFSET",
-    "INDIRECT",
-    "INFO",
-    "CELL",
-];
+const VOLATILE: &[&str] = &["NOW", "TODAY", "RAND", "RANDARRAY", "RANDBETWEEN"];
 
-/// `VUL602`: a call of a volatile function (`NOW`, `TODAY`, `RAND`, `RANDBETWEEN`, `OFFSET`, `INDIRECT`, `INFO`
-/// and `CELL`: a fixed list) outside string literals and quoted sheet names, and not as the end of a longer or
+/// `VUL602`: a call of a volatile function (the list of `VOLATILE`) outside string literals and quoted sheet names, and not as the end of a longer or
 /// prefixed name. A cell with several is attributed to the first of the list.
 pub struct VolatileFunction;
 

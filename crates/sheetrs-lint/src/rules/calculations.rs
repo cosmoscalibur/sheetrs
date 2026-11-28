@@ -15,13 +15,18 @@ impl Rule for DoubleOperator {
         "CALC203"
     }
 
-    fn check(&self, workbook: &Workbook, config: &Config, found: &mut Vec<Violation>) {
+    fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
         formulas::each(workbook, |sheet, pos, text| {
-            if let Some(pair) = first_pair(text, config.calc203_allow_double_negative) {
+            if let Some(pair) = first_pair(text) {
                 found.push(Violation {
                     rule: self.id(),
                     scope: Scope::Cell(sheet, pos),
-                    severity: Severity::Weakness,
+                    // A double minus does the opposite of one minus and is hard to see.
+                    severity: if pair == "--" {
+                        Severity::Risk
+                    } else {
+                        Severity::Weakness
+                    },
                     message: format!(
                         "Double operator \"{pair}\" found in formula. This may indicate a typo."
                     ),
@@ -32,7 +37,7 @@ impl Rule for DoubleOperator {
 }
 
 /// The first pair of operators of the text, as its two characters.
-fn first_pair(text: &str, allow_double_negative: bool) -> Option<String> {
+fn first_pair(text: &str) -> Option<String> {
     // A string is one operand: a letter stands for it, so that what is around it is not joined.
     let mut code = String::with_capacity(text.len());
     let mut in_string = false;
@@ -55,10 +60,10 @@ fn first_pair(text: &str, allow_double_negative: bool) -> Option<String> {
         let is_pair = match first {
             '+' | '-' => matches!(second, '+' | '-' | '*' | '/' | '^'),
             '*' | '/' | '^' => matches!(second, '*' | '/' | '^'),
+            '%' => second == '%',
             _ => false,
         };
-        (is_pair && !(allow_double_negative && first == '-' && second == '-'))
-            .then(|| format!("{first}{second}"))
+        is_pair.then(|| format!("{first}{second}"))
     })
 }
 
@@ -69,8 +74,8 @@ mod tests {
     use super::*;
     use crate::Linter;
 
-    fn pair(text: &str, allow: bool) -> Option<String> {
-        first_pair(&format!("={text}"), allow)
+    fn pair(text: &str) -> Option<String> {
+        first_pair(&format!("={text}"))
     }
 
     fn reported(text: &str, config: Config) -> Vec<String> {
@@ -105,23 +110,45 @@ mod tests {
             ("A1+ *B1", "+*"),
             ("A1^^2", "^^"),
             ("A1*/B1", "*/"),
+            ("A1%%", "%%"),
         ] {
-            assert_eq!(pair(text, false).as_deref(), Some(expected), "{text}");
+            assert_eq!(pair(text).as_deref(), Some(expected), "{text}");
         }
     }
 
     #[test]
     fn a_sign_after_a_product_or_at_the_start_is_not_a_pair() {
         for text in ["A1*-B1", "A1/-B1", "A1^-2", "-A1", "A1=-B1", "\"a--b\"&A1"] {
-            assert_eq!(pair(text, false), None, "{text}");
+            assert_eq!(pair(text), None, "{text}");
         }
     }
 
     #[test]
-    fn the_double_negative_passes_when_allowed_and_the_others_do_not() {
-        assert_eq!(pair("--A1", true), None);
-        assert_eq!(pair("--A1", false).as_deref(), Some("--"));
-        assert_eq!(pair("A1+-B1", true).as_deref(), Some("+-"));
+    fn a_double_minus_is_a_risk_and_the_other_pairs_a_weakness() {
+        let severities = |text: &str| {
+            let mut workbook = Workbook::new();
+            let mut sheet = workbook.sheet_builder("Data");
+            sheet
+                .set(
+                    CellPos { row: 0, col: 0 },
+                    &Cell {
+                        value: Value::Number(0.0),
+                        formula: Some(Formula::Text(text.to_owned())),
+                        stale: false,
+                    },
+                )
+                .expect("cell");
+            sheet.finish();
+            Linter::new(Config::default())
+                .lint(&workbook)
+                .violations()
+                .iter()
+                .filter(|violation| violation.rule == "CALC203")
+                .map(|violation| violation.severity)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(severities("--A1"), [Severity::Risk]);
+        assert_eq!(severities("A1+-B1"), [Severity::Weakness]);
     }
 
     #[test]
@@ -134,7 +161,7 @@ mod tests {
 
     #[test]
     fn a_string_between_operators_does_not_join_them() {
-        assert_eq!(pair("A1+\"x\"-2", false), None);
+        assert_eq!(pair("A1+\"x\"-2"), None);
     }
 
     #[test]

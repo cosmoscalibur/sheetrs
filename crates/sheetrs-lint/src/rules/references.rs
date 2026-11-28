@@ -33,42 +33,201 @@ fn states_exact(argument: Option<&sheetrs_formula::ast::Argument>, zero_only: bo
     }
 }
 
-/// `CALC201`: a number typed in a formula (`A1*1.19`) hides an assumption. One violation for the cell, with each
-/// distinct number once, in the order of the text. A number is not reported when it is in `ignore_hardcoded_num_values`,
-/// when `ignore_hardcoded_int_values` is on and it is whole, or when `ignore_hardcoded_power_of_ten` is on and it
-/// is a positive power of ten (`10`, `0.01`). Numbers in strings and in cell references are not numbers of the tree;
-/// a leading minus sign is not part of the number. Cells without a formula are not read.
+/// `CALC201`: a number typed in a formula (`A1*1.19`) hides an assumption. The numbers that the source of the rule
+/// documents are left out:
+///
+/// - `0` and `1` anywhere, and the percentages `10%`, `25%`, `50%`, `75%` and `100%`;
+/// - as an operand of `*` or `/`: `0.5`, `2`, `10`, `100`, `1000`, `4`, `7`, `12`, `24`, `30`, `31`, `52`, `53`,
+///   `60`, `365`, `366`, `365.25` and `3600`;
+/// - a number that is an argument of the functions of [`ARGUMENT_FUNCTIONS`].
+///
+/// Of the others, the common numbers (`0.25`, `0.5`, `0.75`, `2` to `5`, `7`, `12` and the powers of ten from
+/// `0.000001` to `1000000`) are an observation and any other is a risk. One violation of each severity for the
+/// cell, with each distinct number once, in the order of the text. Numbers in strings and in references are not
+/// numbers of the tree; the sign of a negative number is not part of it. A formula that the model cannot read is
+/// not examined.
 pub struct HardcodedNumber;
+
+/// The functions whose numeric arguments are not reported as hardcoded.
+const ARGUMENT_FUNCTIONS: &[&str] = &[
+    "AGGREGATE",
+    "SUBTOTAL",
+    "HLOOKUP",
+    "MATCH",
+    "VLOOKUP",
+    "XLOOKUP",
+    "XMATCH",
+    "ADDRESS",
+    "DROP",
+    "EXPAND",
+    "INDEX",
+    "OFFSET",
+    "SORT",
+    "TAKE",
+    "DATE",
+    "EDATE",
+    "EOMONTH",
+    "TIME",
+    "CEILING",
+    "CEILING.MATH",
+    "CEILING.PRECISE",
+    "FIXED",
+    "FLOOR",
+    "FLOOR.MATH",
+    "FLOOR.PRECISE",
+    "ISO.CEILING",
+    "ROUND",
+    "ROUNDDOWN",
+    "ROUNDUP",
+    "TRUNC",
+    "CHAR",
+    "FIND",
+    "FINDB",
+    "LEFT",
+    "LEFTB",
+    "MID",
+    "MIDB",
+    "REPLACE",
+    "REPLACEB",
+    "REPT",
+    "RIGHT",
+    "RIGHTB",
+    "SEARCH",
+    "SEARCHB",
+    "SUBSTITUTE",
+    "UNICHAR",
+    "LARGE",
+    "SMALL",
+    "PERCENTRANK",
+    "PERCENTRANK.INC",
+    "PERCENTRANK.EXC",
+    "PERCENTILE",
+    "PERCENTILE.INC",
+    "PERCENTILE.EXC",
+    "QUARTILE",
+    "QUARTILE.INC",
+];
+
+const FACTORS: &[f64] = &[
+    0.5, 2.0, 10.0, 100.0, 1000.0, 4.0, 7.0, 12.0, 24.0, 30.0, 31.0, 52.0, 53.0, 60.0, 365.0,
+    366.0, 365.25, 3600.0,
+];
+const PERCENTAGES: &[f64] = &[10.0, 25.0, 50.0, 75.0, 100.0];
+const COMMON: &[f64] = &[
+    0.25, 0.5, 0.75, 2.0, 3.0, 4.0, 5.0, 7.0, 12.0, 0.000_001, 0.000_01, 0.000_1, 0.001, 0.01, 0.1,
+    10.0, 100.0, 1000.0, 10_000.0, 100_000.0,
+];
+
+/// Where a number stands in its formula, which decides whether it is left out.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Place<'a> {
+    Plain,
+    Percent,
+    Factor,
+    Argument(&'a str),
+}
+
+fn is_one_of(list: &[f64], value: f64) -> bool {
+    list.iter().any(|listed| same(*listed, value))
+}
+
+fn collect_numbers<'a>(
+    expression: &'a Expr,
+    place: Place<'a>,
+    risks: &mut Vec<f64>,
+    observations: &mut Vec<f64>,
+) {
+    use sheetrs_formula::ast::Binary;
+    match &expression.kind {
+        Kind::Number(number) => {
+            let number = *number;
+            let left_out = is_one_of(&[0.0, 1.0], number)
+                || (place == Place::Percent && is_one_of(PERCENTAGES, number))
+                || (place == Place::Factor && is_one_of(FACTORS, number))
+                || matches!(place, Place::Argument(name) if ARGUMENT_FUNCTIONS.contains(&name));
+            if left_out {
+                return;
+            }
+            let target = if is_one_of(COMMON, number) {
+                observations
+            } else {
+                risks
+            };
+            if !target.iter().any(|seen| same(*seen, number)) {
+                target.push(number);
+            }
+        }
+        Kind::Call {
+            function: Function::Known(name),
+            arguments,
+            ..
+        } => {
+            for argument in arguments {
+                collect_numbers(&argument.value, Place::Argument(name), risks, observations);
+            }
+        }
+        Kind::Call { arguments, .. } => {
+            for argument in arguments {
+                collect_numbers(&argument.value, Place::Plain, risks, observations);
+            }
+        }
+        Kind::Percent(inner, _) => collect_numbers(inner, Place::Percent, risks, observations),
+        Kind::Unary(_, inner) | Kind::Group(inner, _) => {
+            collect_numbers(inner, place_for_group(place), risks, observations);
+        }
+        Kind::Binary {
+            left,
+            operator,
+            right,
+            ..
+        } => {
+            let side = if matches!(operator, Binary::Multiply | Binary::Divide) {
+                Place::Factor
+            } else {
+                Place::Plain
+            };
+            collect_numbers(left, side, risks, observations);
+            collect_numbers(right, side, risks, observations);
+        }
+        Kind::Array(rows, _) => {
+            for (item, _) in rows.iter().flatten() {
+                collect_numbers(item, Place::Plain, risks, observations);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A sign or a group keeps a number where it was: `-2` is a factor in `A1*-2`.
+fn place_for_group(place: Place<'_>) -> Place<'_> {
+    place
+}
 
 impl Rule for HardcodedNumber {
     fn id(&self) -> RuleId {
         "CALC201"
     }
 
-    fn check(
-        &self,
-        workbook: &sheetrs_core::Workbook,
-        config: &Config,
-        found: &mut Vec<Violation>,
-    ) {
+    fn check(&self, workbook: &sheetrs_core::Workbook, _: &Config, found: &mut Vec<Violation>) {
         formulas::each_tree(workbook, |sheet, pos, expression, _| {
-            let mut values: Vec<f64> = Vec::new();
-            formulas::walk(expression, &mut |inner| {
-                if let Kind::Number(number) = inner.kind
-                    && !ignored(number, config)
-                    && !values.iter().any(|seen| same(*seen, number))
-                {
-                    values.push(number);
+            let (mut risks, mut observations) = (Vec::new(), Vec::new());
+            collect_numbers(expression, Place::Plain, &mut risks, &mut observations);
+            for (severity, values) in [
+                (Severity::Risk, risks),
+                (Severity::Observation, observations),
+            ] {
+                if !values.is_empty() {
+                    let listed: Vec<String> = values.iter().map(ToString::to_string).collect();
+                    found.push(Violation {
+                        rule: self.id(),
+                        scope: Scope::Cell(sheet, pos),
+                        severity,
+                        message: format!(
+                            "Hardcoded values found in formula: {}",
+                            listed.join(", ")
+                        ),
+                    });
                 }
-            });
-            if !values.is_empty() {
-                let listed: Vec<String> = values.iter().map(ToString::to_string).collect();
-                found.push(Violation {
-                    rule: self.id(),
-                    scope: Scope::Cell(sheet, pos),
-                    severity: Severity::Weakness,
-                    message: format!("Hardcoded values found in formula: {}", listed.join(", ")),
-                });
             }
         });
     }
@@ -79,21 +238,9 @@ fn same(a: f64, b: f64) -> bool {
     (a - b).abs() <= f64::EPSILON * a.abs().max(b.abs())
 }
 
-fn ignored(value: f64, config: &Config) -> bool {
-    config
-        .ignore_hardcoded_num_values
-        .iter()
-        .any(|ignored| same(*ignored, value))
-        || (config.ignore_hardcoded_int_values && value.fract().abs() <= 0.0)
-        // The shortest form of a power of ten in exponent notation has a mantissa of 1.
-        || (config.ignore_hardcoded_power_of_ten
-            && value > 0.0
-            && format!("{value:e}").split('e').next() == Some("1"))
-}
-
 /// `CALC204`: a lookup that matches approximately. `VLOOKUP` and `HLOOKUP` when the fourth argument is not the
-/// literal `FALSE` or `0`, `MATCH` when the third is not the literal `0`, and `LOOKUP` always. One violation for each
-/// function in a cell, however many calls; `XLOOKUP` matches exactly by default and is not reported.
+/// literal `FALSE` or `0`, and `MATCH` when the third is not the literal `0`. One violation for each function in a
+/// cell, however many calls; `XLOOKUP` matches exactly by default and `LOOKUP` is reported by `VUL604`.
 pub struct ApproximateLookup;
 
 impl Rule for ApproximateLookup {
@@ -112,7 +259,6 @@ impl Rule for ApproximateLookup {
                     "VLOOKUP" => Some(("VLOOKUP", !states_exact(arguments.get(3), false))),
                     "HLOOKUP" => Some(("HLOOKUP", !states_exact(arguments.get(3), false))),
                     "MATCH" => Some(("MATCH", !states_exact(arguments.get(2), true))),
-                    "LOOKUP" => Some(("LOOKUP", true)),
                     _ => None,
                 };
                 if let Some((name, true)) = approximate
@@ -124,7 +270,6 @@ impl Rule for ApproximateLookup {
             for name in functions {
                 let message = match name {
                     "MATCH" => "MATCH uses approximate match (default). Set 3rd argument to 0 for exact match.".to_owned(),
-                    "LOOKUP" => "LOOKUP always uses approximate match. Use XLOOKUP or INDEX/MATCH for exact match.".to_owned(),
                     other => format!(
                         "{other} uses approximate match (default). Add FALSE as 4th argument for exact match."
                     ),
@@ -140,9 +285,15 @@ impl Rule for ApproximateLookup {
     }
 }
 
-/// `VUL604`: a call of `VLOOKUP`, `HLOOKUP` or `LOOKUP`, which depend on column positions or on the order of the
-/// data. The mode is not looked at, so an exact `VLOOKUP(..., FALSE)` is reported too. The cells that touch and
-/// call the same function are one violation of the sheet, with their box; a cell with two of them is in both.
+/// The functions that `VUL604` reports, which lead to errors by how they are designed or used: the arguments that
+/// depend on a language, the references that a move does not update and the assumption that data is sorted.
+const ERROR_PRONE: &[&str] = &[
+    "CELL", "INFO", "OFFSET", "LOOKUP", "VLOOKUP", "HLOOKUP", "TEXT", "INDIRECT",
+];
+
+/// `VUL604`: a call of one of the functions of [`ERROR_PRONE`], whatever its arguments, so an exact
+/// `VLOOKUP(..., FALSE)` is reported too. The cells that touch and call the same function are one violation of the
+/// sheet, with their box; a cell with two of them is in both.
 pub struct ErrorProneFunction;
 
 impl Rule for ErrorProneFunction {
@@ -151,13 +302,12 @@ impl Rule for ErrorProneFunction {
     }
 
     fn check(&self, workbook: &sheetrs_core::Workbook, _: &Config, found: &mut Vec<Violation>) {
-        const NAMES: [&str; 3] = ["VLOOKUP", "HLOOKUP", "LOOKUP"];
-        let mut cells: [Vec<(usize, CellPos)>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+        let mut cells: Vec<Vec<(usize, CellPos)>> = vec![Vec::new(); ERROR_PRONE.len()];
         formulas::each_tree(workbook, |sheet, pos, expression, _| {
-            let mut present = [false; 3];
+            let mut present = vec![false; ERROR_PRONE.len()];
             formulas::walk(expression, &mut |inner| {
                 if let Some((name, _)) = called(inner)
-                    && let Some(which) = NAMES.iter().position(|candidate| *candidate == name)
+                    && let Some(which) = ERROR_PRONE.iter().position(|candidate| *candidate == name)
                 {
                     present[which] = true;
                 }
@@ -168,11 +318,9 @@ impl Rule for ErrorProneFunction {
                 }
             }
         });
-        for (name, cells) in NAMES.iter().zip(&cells) {
+        for (name, cells) in ERROR_PRONE.iter().zip(&cells) {
             report(found, self.id(), Severity::Weakness, cells, |place| {
-                format!(
-                    "Error-prone function {name}() found in range: {place}. Use XLOOKUP / INDEX+MATCH instead."
-                )
+                format!("Error-prone function {name}() found in range: {place}.")
             });
         }
     }
@@ -261,29 +409,65 @@ impl Rule for ManySheetReferences {
     }
 }
 
-/// The functions that `VUL606` takes as deprecated, with what replaces them; the list is fixed and does not depend
-/// on the version of the program that saved the file.
-const DEPRECATED: [(&str, &str); 15] = [
-    ("CONCATENATE", "CONCAT / TEXTJOIN"),
-    ("LOOKUP", "XLOOKUP / INDEX+MATCH"),
-    ("FORECAST", "FORECAST.LINEAR"),
-    ("STDEV", "STDEV.S"),
-    ("STDEVP", "STDEV.P"),
-    ("VAR", "VAR.S"),
-    ("VARP", "VAR.P"),
-    ("COVAR", "COVARIANCE.P"),
-    ("MODE", "MODE.SNGL"),
-    ("PERCENTILE", "PERCENTILE.INC"),
-    ("PERCENTRANK", "PERCENTRANK.INC"),
-    ("QUARTILE", "QUARTILE.INC"),
-    ("RANK", "RANK.EQ"),
-    ("CEILING", "CEILING.MATH"),
-    ("FLOOR", "FLOOR.MATH"),
+/// The functions that `VUL606` takes as deprecated, as the source of the rule lists them.
+const DEPRECATED: &[&str] = &[
+    "BETADIST",
+    "BETAINV",
+    "BINOMDIST",
+    "CEILING",
+    "CEILING.PRECISE",
+    "CHIDIST",
+    "CHIINV",
+    "CHITEST",
+    "CONCATENATE",
+    "CONFIDENCE",
+    "COVAR",
+    "CRITBINOM",
+    "DATEDIF",
+    "EXPONDIST",
+    "FALSE",
+    "FDIST",
+    "FINV",
+    "FLOOR",
+    "FORECAST",
+    "FTEST",
+    "GAMMADIST",
+    "GAMMAINV",
+    "HYPGEOMDIST",
+    "ISO.CEILING",
+    "JIS",
+    "LOGINV",
+    "LOGNORMDIST",
+    "N",
+    "MODE",
+    "NEGBINOMDIST",
+    "NORMDIST",
+    "NORMINV",
+    "NORMSDIST",
+    "NORMSINV",
+    "PERCENTILE",
+    "PERCENTRANK",
+    "POISSON",
+    "QUARTILE",
+    "RANK",
+    "SINGLE",
+    "STDEV",
+    "STDEVP",
+    "T",
+    "TDIST",
+    "TINV",
+    "TRUE",
+    "TTEST",
+    "VALUE",
+    "VAR",
+    "VARP",
+    "WEIBULL",
+    "ZTEST",
 ];
 
-/// `VUL606`: a call of a deprecated function (the fixed list of `DEPRECATED`), which the replacement states better.
-/// The replacements are not reported (`STDEV.S` is not `STDEV`). The cells that touch and call the same function are
-/// one violation of the sheet, with their box; a cell with several is under each.
+/// `VUL606`: a call of a function of [`DEPRECATED`]. One violation for each function in the workbook, at the first
+/// cell that calls it, however many cells do; the replacements are not reported (`STDEV.S` is not `STDEV`). A
+/// formula that the model cannot read is not examined.
 pub struct DeprecatedFunction;
 
 impl Rule for DeprecatedFunction {
@@ -292,30 +476,40 @@ impl Rule for DeprecatedFunction {
     }
 
     fn check(&self, workbook: &sheetrs_core::Workbook, _: &Config, found: &mut Vec<Violation>) {
-        let mut cells: Vec<Vec<(usize, CellPos)>> = vec![Vec::new(); DEPRECATED.len()];
+        let mut first: Vec<Option<(usize, CellPos)>> = vec![None; DEPRECATED.len()];
+        let mut calls = vec![0_usize; DEPRECATED.len()];
         formulas::each_tree(workbook, |sheet, pos, expression, _| {
-            let mut present = [false; DEPRECATED.len()];
             formulas::walk(expression, &mut |inner| {
-                if let Some((name, _)) = called(inner)
-                    // XLSX writes `CEILING` and `FLOOR` for what the office calls `CEILING.XCL` and `FLOOR.XCL`.
-                    && let Some(which) = DEPRECATED.iter().position(|(old, _)| {
-                        *old == name || (name.strip_suffix(".XCL") == Some(old))
-                    })
-                {
-                    present[which] = true;
+                let Kind::Call { function, .. } = &inner.kind else {
+                    return;
+                };
+                let (Function::Known(name) | Function::UserDefined(name) | Function::Unknown(name)) =
+                    function;
+                let upper = name.to_ascii_uppercase();
+                // XLSX writes `CEILING` and `FLOOR` for what the office calls `CEILING.XCL` and `FLOOR.XCL`.
+                let upper = upper.strip_suffix(".XCL").unwrap_or(&upper);
+                let upper = upper.strip_prefix("_XLFN.").unwrap_or(upper);
+                if let Some(which) = DEPRECATED.iter().position(|listed| *listed == upper) {
+                    first[which].get_or_insert((sheet, pos));
+                    calls[which] += 1;
                 }
             });
-            for (which, present) in present.iter().enumerate() {
-                if *present {
-                    cells[which].push((sheet, pos));
-                }
-            }
         });
-        for ((name, replacement), cells) in DEPRECATED.iter().zip(&cells) {
-            report(found, self.id(), Severity::Observation, cells, |place| {
-                format!(
-                    "Deprecated function {name}() found in range: {place}. Use {replacement}() instead."
-                )
+        let mut hits: Vec<(usize, &str, (usize, CellPos))> = first
+            .iter()
+            .enumerate()
+            .filter_map(|(which, at)| at.map(|at| (which, DEPRECATED[which], at)))
+            .collect();
+        hits.sort_by_key(|(_, _, (sheet, pos))| (*sheet, pos.row, pos.col));
+        for (which, name, (sheet, pos)) in hits {
+            found.push(Violation {
+                rule: self.id(),
+                scope: Scope::Cell(sheet, pos),
+                severity: Severity::Observation,
+                message: format!(
+                    "Deprecated function {name}() found ({} calls); the first is here.",
+                    calls[which]
+                ),
             });
         }
     }
@@ -364,20 +558,59 @@ mod tests {
             .collect()
     }
 
+    fn severities(workbook: &Workbook, rule: RuleId) -> Vec<(Severity, String)> {
+        Linter::new(Config::default())
+            .lint(workbook)
+            .violations()
+            .iter()
+            .filter(|violation| violation.rule == rule)
+            .map(|violation| (violation.severity, violation.message.clone()))
+            .collect()
+    }
+
     #[test]
-    fn hardcoded_numbers_are_listed_once_and_the_ignored_ones_are_left() {
+    fn hardcoded_numbers_are_graded_and_listed_once() {
         let workbook = book(&[
             (0, 0, "B1*1.19+1.19+3.14"),
             (1, 0, "B1*100+B2*12+LOG10(B1)"),
             (2, 0, "\"Value: 7.5\"&B1"),
-            (3, 0, "B1*-0.07"),
+            (3, 0, "B1+0.07+3+5"),
         ]);
         assert_eq!(
-            messages(&workbook, Config::default(), "CALC201"),
+            severities(&workbook, "CALC201"),
             [
-                "Hardcoded values found in formula: 1.19, 3.14",
-                "Hardcoded values found in formula: 0.07",
+                (
+                    Severity::Risk,
+                    "Hardcoded values found in formula: 1.19, 3.14".to_owned()
+                ),
+                (
+                    Severity::Risk,
+                    "Hardcoded values found in formula: 0.07".to_owned()
+                ),
+                (
+                    Severity::Observation,
+                    "Hardcoded values found in formula: 3, 5".to_owned()
+                ),
             ]
+        );
+    }
+
+    #[test]
+    fn numbers_are_left_out_by_where_they_stand() {
+        let workbook = book(&[
+            (0, 0, "B1*50%+B2*25%"),
+            (1, 0, "B1+365"),
+            (2, 0, "B1*365+B2/12"),
+            (3, 0, "ROUND(B1,2)+VLOOKUP(B1,D1:E9,2,0)"),
+            (4, 0, "B1+0+1"),
+            (5, 0, "B1*-2"),
+        ]);
+        assert_eq!(
+            severities(&workbook, "CALC201"),
+            [(
+                Severity::Risk,
+                "Hardcoded values found in formula: 365".to_owned()
+            )]
         );
     }
 
@@ -400,30 +633,6 @@ mod tests {
     }
 
     #[test]
-    fn the_ignore_parameters_change_what_is_reported() {
-        let workbook = book(&[(0, 0, "B1*100+B2*7+B3*2.5")]);
-        let config = Config {
-            ignore_hardcoded_power_of_ten: false,
-            ignore_hardcoded_int_values: true,
-            ignore_hardcoded_num_values: Vec::new(),
-            ..Config::default()
-        };
-        assert_eq!(
-            messages(&workbook, config, "CALC201"),
-            ["Hardcoded values found in formula: 2.5"]
-        );
-        let none = Config {
-            ignore_hardcoded_num_values: Vec::new(),
-            ignore_hardcoded_power_of_ten: false,
-            ..Config::default()
-        };
-        assert_eq!(
-            messages(&workbook, none, "CALC201"),
-            ["Hardcoded values found in formula: 100, 7, 2.5"]
-        );
-    }
-
-    #[test]
     fn lookups_without_an_exact_mode_are_reported_once_per_function() {
         let workbook = book(&[
             (0, 0, "VLOOKUP(B1,D1:E9,2)+VLOOKUP(B2,D1:E9,2,TRUE)"),
@@ -437,7 +646,6 @@ mod tests {
             [
                 "VLOOKUP uses approximate match (default). Add FALSE as 4th argument for exact match.",
                 "MATCH uses approximate match (default). Set 3rd argument to 0 for exact match.",
-                "LOOKUP always uses approximate match. Use XLOOKUP or INDEX/MATCH for exact match.",
                 "VLOOKUP uses approximate match (default). Add FALSE as 4th argument for exact match.",
             ]
         );
@@ -453,8 +661,8 @@ mod tests {
         assert_eq!(
             messages(&workbook, Config::default(), "VUL604"),
             [
-                "Error-prone function VLOOKUP() found in range: A1:A2. Use XLOOKUP / INDEX+MATCH instead.",
-                "Error-prone function LOOKUP() found in range: A2. Use XLOOKUP / INDEX+MATCH instead.",
+                "Error-prone function LOOKUP() found in range: A2.",
+                "Error-prone function VLOOKUP() found in range: A1:A2.",
             ]
         );
     }
@@ -490,19 +698,20 @@ mod tests {
     }
 
     #[test]
-    fn deprecated_functions_are_grouped_and_the_replacements_are_not_reported() {
+    fn a_deprecated_function_is_reported_once_at_its_first_cell() {
         let workbook = book(&[
             (0, 0, "STDEV(B1:B9)"),
             (1, 0, "STDEV(B1:B9)+CONCATENATE(B1,B2)"),
             (2, 0, "STDEV.S(B1:B9)"),
-            (4, 0, "CEILING(B1,1)"),
+            (4, 0, "CEILING(B1,1)+N(B1)"),
         ]);
         assert_eq!(
             messages(&workbook, Config::default(), "VUL606"),
             [
-                "Deprecated function CONCATENATE() found in range: A2. Use CONCAT / TEXTJOIN() instead.",
-                "Deprecated function STDEV() found in range: A1:A2. Use STDEV.S() instead.",
-                "Deprecated function CEILING() found in range: A5. Use CEILING.MATH() instead.",
+                "Deprecated function STDEV() found (2 calls); the first is here.",
+                "Deprecated function CONCATENATE() found (1 calls); the first is here.",
+                "Deprecated function CEILING() found (1 calls); the first is here.",
+                "Deprecated function N() found (1 calls); the first is here.",
             ]
         );
     }
