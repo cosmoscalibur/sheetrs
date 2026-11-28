@@ -13,7 +13,9 @@ line per fact, its fields separated by tabs:
   not locked with the formula shown;
 - `format  <sheet>  <ranges>  <entry>...`: each conditional format, its ranges (`column,row,column,row` joined by
   spaces) and its entries, each `type:operator:formula1:formula2`, the type and the operator as the numbers
-  that the API gives (the operator and the formulas only for an entry of type 0, a condition).
+  that the API gives (the operator and the formulas only for an entry of type 0, a condition);
+- `module  <library>  <name>  <code>`: each module of the Basic libraries, sorted, with its source as the office gives
+  it, with `\\`, `\\n`, `\\r` and `\\t` for a backslash, a line feed, a carriage return and a tab.
 
 The window is the first 30 rows and 12 columns of every sheet.
 """
@@ -93,6 +95,22 @@ def sheet_lines(index, sheet):
     return lines
 
 
+def escape(text):
+    return text.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+
+
+def module_lines(document):
+    libraries = document.BasicLibraries
+    lines = []
+    for library in libraries.ElementNames:
+        if not libraries.isLibraryLoaded(library):
+            libraries.loadLibrary(library)
+        container = libraries.getByName(library)
+        for module in container.ElementNames:
+            lines.append(f"module\t{library}\t{module}\t{escape(container.getByName(module))}")
+    return sorted(lines)
+
+
 def document_lines(document):
     settings = document.createInstance("com.sun.star.document.Settings")
     lines = [
@@ -102,7 +120,7 @@ def document_lines(document):
     ]
     for index, sheet in enumerate(document.Sheets):
         lines.extend(sheet_lines(index, sheet))
-    return lines
+    return lines + module_lines(document)
 
 
 def main():

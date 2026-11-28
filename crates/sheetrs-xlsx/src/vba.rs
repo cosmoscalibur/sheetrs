@@ -1,6 +1,7 @@
-//! The modules of a VBA project, listed without reading their code.
+//! The modules of a VBA project and their code, which is never run.
 //!
-//! The project is a compound file whose `VBA/dir` stream lists its modules.
+//! The project is a compound file whose `VBA/dir` stream lists its modules; the code of each is
+//! compressed in a stream of its own, after the offset that the `dir` stream gives.
 
 const SIGNATURE: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 const END_OF_CHAIN: u32 = 0xFFFF_FFFE;
@@ -11,10 +12,65 @@ const CHUNK_TEXT_BYTES: usize = 4096;
 /// The most text that a compressed `dir` stream may hold; real ones are a few kilobytes.
 const MAX_TEXT_BYTES: usize = 1 << 24;
 
-/// The modules of the project in `bytes`, and the name of the project, as its `dir` stream lists
-/// them; `None` when the bytes are not a compound file that holds that stream.
-pub(crate) fn project(bytes: &[u8]) -> Option<(String, Vec<String>)> {
-    records(&decompress(&stream(bytes, &["VBA", "dir"])?)?)
+/// A module as the `dir` stream lists it.
+struct ModuleRecord {
+    name: String,
+    /// The name of the stream that holds its code.
+    stream: String,
+    /// Where the compressed code starts in the stream.
+    offset: usize,
+}
+
+/// What the `dir` stream says of a project.
+struct Records {
+    name: String,
+    /// The code page of the texts of the project.
+    code_page: u16,
+    modules: Vec<ModuleRecord>,
+}
+
+/// The name of the project in `bytes` and its modules, each with its code, which is empty when its
+/// stream is missing or cannot be read, as `LibreOffice` has it, as its `dir` stream lists them; `None` when the bytes are not a compound file that holds that
+/// stream.
+pub(crate) fn project(bytes: &[u8]) -> Option<(String, Vec<(String, String)>)> {
+    let found = records(&decompress(&stream(bytes, &["VBA", "dir"])?)?)?;
+    let modules = found
+        .modules
+        .into_iter()
+        .map(|module| {
+            let code = stream(bytes, &["VBA", &module.stream])
+                .and_then(|data| decompress(data.get(module.offset..)?))
+                .map(|text| decode(&text, found.code_page))
+                .unwrap_or_default();
+            (module.name, code)
+        })
+        .collect();
+    Some((found.name, modules))
+}
+
+/// The characters of Windows-1252 from 0x80 to 0x9F; the five bytes that it leaves undefined are
+/// the control characters of the same number.
+const WINDOWS_1252: [char; 32] = [
+    '\u{20AC}', '\u{81}', '\u{201A}', '\u{192}', '\u{201E}', '\u{2026}', '\u{2020}', '\u{2021}',
+    '\u{2C6}', '\u{2030}', '\u{160}', '\u{2039}', '\u{152}', '\u{8D}', '\u{17D}', '\u{8F}',
+    '\u{90}', '\u{2018}', '\u{2019}', '\u{201C}', '\u{201D}', '\u{2022}', '\u{2013}', '\u{2014}',
+    '\u{2DC}', '\u{2122}', '\u{161}', '\u{203A}', '\u{153}', '\u{9D}', '\u{17E}', '\u{178}',
+];
+
+/// The text of `bytes` in the code page `code_page`: UTF-8 for 65001, Windows-1252 for 1252, and
+/// Latin-1 for any other.
+fn decode(bytes: &[u8], code_page: u16) -> String {
+    match code_page {
+        65_001 => String::from_utf8_lossy(bytes).into_owned(),
+        1252 => bytes
+            .iter()
+            .map(|byte| match byte {
+                0x80..=0x9F => WINDOWS_1252[usize::from(byte - 0x80)],
+                _ => char::from(*byte),
+            })
+            .collect(),
+        _ => bytes.iter().copied().map(char::from).collect(),
+    }
 }
 
 /// The text of a compressed container: a run of chunks, each of at most 4096 bytes of text that
@@ -87,10 +143,11 @@ fn skip_record(dir: &[u8], at: usize) -> Option<usize> {
     (at + 6).checked_add(size)
 }
 
-/// The project name and the module names in the records of a `dir` stream.
-fn records(dir: &[u8]) -> Option<(String, Vec<String>)> {
+/// The project name, its code page and its modules in the records of a `dir` stream.
+fn records(dir: &[u8]) -> Option<Records> {
     let mut name = String::new();
-    let mut modules: Vec<String> = Vec::new();
+    let mut code_page = 1252;
+    let mut modules: Vec<ModuleRecord> = Vec::new();
     let mut at = 0;
     while at < dir.len() {
         let id = le_u16(dir, at)?;
@@ -99,14 +156,26 @@ fn records(dir: &[u8]) -> Option<(String, Vec<String>)> {
         let data = dir.get(at + 6..end)?;
         at = end;
         match id {
+            0x0003 => code_page = le_u16(data, 0)?,
             0x0004 => name = String::from_utf8_lossy(data).into_owned(),
-            0x0019 => modules.push(String::from_utf8_lossy(data).into_owned()),
+            0x0019 => {
+                let module = String::from_utf8_lossy(data).into_owned();
+                modules.push(ModuleRecord {
+                    stream: module.clone(),
+                    name: module,
+                    offset: 0,
+                });
+            }
             // The name in UTF-16 replaces the one of the module just before it.
             0x0047 => {
                 let units: Vec<u16> = (0..data.len() / 2)
                     .filter_map(|unit| le_u16(data, 2 * unit))
                     .collect();
-                *modules.last_mut()? = String::from_utf16_lossy(&units);
+                modules.last_mut()?.name = String::from_utf16_lossy(&units);
+            }
+            0x001A => modules.last_mut()?.stream = String::from_utf8_lossy(data).into_owned(),
+            0x0031 => {
+                modules.last_mut()?.offset = usize::try_from(le_u32(data, 0)?).ok()?;
             }
             // The version record is longer than its size says.
             0x0009 => at += 6 - size.min(6),
@@ -125,11 +194,15 @@ fn records(dir: &[u8]) -> Option<(String, Vec<String>)> {
     // A module listed twice is one module, and a project without a name is the one called
     // `Standard`.
     let mut seen = std::collections::HashSet::new();
-    modules.retain(|module| seen.insert(module.clone()));
+    modules.retain(|module| seen.insert(module.name.clone()));
     if name.is_empty() {
         "Standard".clone_into(&mut name);
     }
-    Some((name, modules))
+    Some(Records {
+        name,
+        code_page,
+        modules,
+    })
 }
 
 fn le_u16(bytes: &[u8], at: usize) -> Option<u16> {

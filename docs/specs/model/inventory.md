@@ -6,7 +6,8 @@ and never opens the documents.
 ## Behaviour of the model
 
 - `Workbook::macro_modules` lists each module as the library (or project) it is in, its name and
-  its kind, `Basic` or `Vba`. The code of a module is not read.
+  its kind, `Basic` or `Vba`, and `Workbook::macro_code` gives its code as the file stores it (see
+  [XLSX](../io/xlsx/macros.md) and [ODS](../io/ods/macros.md)), or nothing when it could not be read.
 - `Workbook::external_links` lists each document once, with the target as the file writes it. A
   path relative to the workbook stays relative, because a reader of a stream does not know where
   the workbook is.
@@ -27,5 +28,5 @@ and never opens the documents.
   macros) for both readers; the compilation and the execution of a workbook (`sheetrs-compile`,
   `sheetrs-cli`) show it when a cell that stays after the pruning uses a macro (see
   [the compiled form](../compile/compiled-form.md)). The linter (M6) reads the inventory as it is (see
-  [data for the linter](lint-data.md)); the code of the modules is not read.
+  [data for the linter](lint-data.md)).
 - That the calculation behaves as if a macro did not exist has not been compared with the oracle.

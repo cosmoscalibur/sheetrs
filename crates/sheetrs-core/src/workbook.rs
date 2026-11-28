@@ -249,6 +249,8 @@ pub struct Workbook {
     /// The targets of `external_links`, to tell a repeated one at once.
     external_targets: std::collections::HashSet<String>,
     macro_modules: Vec<MacroModule>,
+    /// The code of each module of `macro_modules`, by its place, when the reader read it.
+    macro_code: Vec<Option<String>>,
     opaque: Option<OpaquePackage>,
     names: Vec<NamedExpression>,
     /// What the document says about its calculation.
@@ -1087,9 +1089,23 @@ impl Workbook {
         (!self.macro_modules.is_empty()).then_some(MACRO_WARNING)
     }
 
-    /// Records a module of macro code.
+    /// Records a module of macro code whose code is not read.
     pub fn add_macro_module(&mut self, module: MacroModule) {
         self.macro_modules.push(module);
+        self.macro_code.push(None);
+    }
+
+    /// Records a module of macro code with its code.
+    pub fn add_macro_module_with_code(&mut self, module: MacroModule, code: String) {
+        self.macro_modules.push(module);
+        self.macro_code.push(Some(code));
+    }
+
+    /// The code of the module at `index` of [`Workbook::macro_modules`], as the file stores it,
+    /// with the line ends it has; `None` when the reader did not read it.
+    #[must_use]
+    pub fn macro_code(&self, index: usize) -> Option<&str> {
+        self.macro_code.get(index)?.as_deref()
     }
 
     /// The names of the workbook and of its sheets, in the order they were defined.

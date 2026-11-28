@@ -552,12 +552,13 @@ fn list_vba_project<R: Read + Seek>(
         return Ok(());
     }
     if let Some((library, modules)) = vba::project(&bytes) {
-        for name in modules {
-            workbook.add_macro_module(sheetrs_core::MacroModule {
+        for (name, code) in modules {
+            let module = sheetrs_core::MacroModule {
                 kind: sheetrs_core::MacroKind::Vba,
                 library: library.clone(),
                 name,
-            });
+            };
+            workbook.add_macro_module_with_code(module, code);
         }
     }
     Ok(())

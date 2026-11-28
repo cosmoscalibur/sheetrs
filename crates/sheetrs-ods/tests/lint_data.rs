@@ -67,6 +67,30 @@ fn item(name: &str, kind: &str, value: &str) -> String {
     )
 }
 
+/// The code of the Basic module of the fixture: a tab, an entity and a line of its own for a
+/// backslash.
+const BASIC_CODE: &str = "Sub Main\n\tx = &quot;a&amp;b&quot;\nREM \\\nEnd Sub\n";
+
+/// A library `Standard` with the module `Module1` whose code is `BASIC_CODE`.
+fn basic_parts() -> Vec<(String, String)> {
+    vec![
+        (
+            "Basic/script-lc.xml".to_owned(),
+            r#"<?xml version="1.0" encoding="UTF-8"?><library:libraries xmlns:library="http://openoffice.org/2000/library"><library:library library:name="Standard" library:link="false"/></library:libraries>"#.to_owned(),
+        ),
+        (
+            "Basic/Standard/script-lb.xml".to_owned(),
+            r#"<?xml version="1.0" encoding="UTF-8"?><library:library xmlns:library="http://openoffice.org/2000/library" library:name="Standard"><library:element library:name="Module1"/></library:library>"#.to_owned(),
+        ),
+        (
+            "Basic/Standard/Module1.xml".to_owned(),
+            format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?><script:module xmlns:script="http://openoffice.org/2000/script" script:name="Module1" script:language="StarBasic">{BASIC_CODE}</script:module>"#
+            ),
+        ),
+    ]
+}
+
 /// A `meta.xml` with this creation date.
 fn meta_xml(created: &str) -> String {
     format!(
@@ -153,6 +177,7 @@ fn cases() -> Vec<(String, Vec<u8>)> {
                 )],
             ),
         ),
+        ("basic".to_owned(), build(&plain, &basic_parts())),
         (
             "created".to_owned(),
             build(&plain, &[meta("2019-03-04T05:06:07")]),
@@ -342,6 +367,18 @@ fn table_without_settings_parts() -> Result<(), Box<dyn StdError>> {
     assert_eq!(workbook.settings().link_update, LinkUpdate::Global);
     let sheet = workbook.sheets().next().ok_or("a sheet")?;
     assert!(sheet.merged_areas().is_empty() && sheet.conditional_formats().is_empty());
+    Ok(())
+}
+
+#[test]
+fn code_of_basic_modules() -> Result<(), Box<dyn StdError>> {
+    let workbook = read("basic")?;
+    assert_eq!(workbook.macro_modules().len(), 1);
+    assert_eq!(
+        workbook.macro_code(0),
+        Some("Sub Main\n\tx = \"a&b\"\nREM \\\nEnd Sub\n")
+    );
+    assert_eq!(read("plain")?.macro_code(0), None);
     Ok(())
 }
 

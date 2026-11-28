@@ -107,8 +107,17 @@ fn date_time(serial: f64) -> String {
     )
 }
 
+/// `code` as the script writes it: a backslash, a line feed, a carriage return and a tab escaped.
+#[must_use]
+pub fn escape(code: &str) -> String {
+    code.replace('\\', "\\\\")
+        .replace('\n', "\\n")
+        .replace('\r', "\\r")
+        .replace('\t', "\\t")
+}
+
 /// The lines that the script writes for `workbook`, as the model holds it, with the formulas of the
-/// conditional formats written by `formula`.
+/// conditional formats written by `formula` and the code of the modules as the model holds it.
 #[must_use]
 pub fn lines(workbook: &Workbook, formula: fn(&str) -> String) -> Vec<String> {
     let settings = workbook.settings();
@@ -176,6 +185,21 @@ pub fn lines(workbook: &Workbook, formula: fn(&str) -> String) -> Vec<String> {
             lines.push(fields.join("\t"));
         }
     }
+    let mut modules: Vec<String> = workbook
+        .macro_modules()
+        .iter()
+        .enumerate()
+        .map(|(index, module)| {
+            format!(
+                "module\t{}\t{}\t{}",
+                module.library,
+                module.name,
+                escape(workbook.macro_code(index).unwrap_or("none"))
+            )
+        })
+        .collect();
+    modules.sort();
+    lines.extend(modules);
     lines
 }
 

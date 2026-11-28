@@ -1,4 +1,4 @@
-//! The Basic libraries of a package, listed without being read.
+//! The Basic libraries of a package and the code of their modules, which is never run.
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
@@ -47,18 +47,68 @@ pub(crate) fn list<R: Read + Seek>(
         });
         if complete {
             for module in modules {
-                found.push(MacroModule {
-                    kind: MacroKind::Basic,
-                    library: library.clone(),
-                    name: module,
-                });
+                let code = module_code(archive, &format!("Basic/{library}/{module}.xml"));
+                found.push((
+                    MacroModule {
+                        kind: MacroKind::Basic,
+                        library: library.clone(),
+                        name: module,
+                    },
+                    code,
+                ));
             }
         }
     }
-    for module in found {
-        workbook.add_macro_module(module);
+    for (module, code) in found {
+        match code {
+            Some(code) => workbook.add_macro_module_with_code(module, code),
+            None => workbook.add_macro_module(module),
+        }
     }
     Ok(())
+}
+
+/// The text of the `script:module` element of the part of a module; `None` when the part cannot
+/// be read or has no such element.
+fn module_code<R: Read + Seek>(archive: &mut ZipArchive<R>, part: &str) -> Option<String> {
+    let file = archive.by_name(part).ok()?;
+    let mut reader = Reader::from_reader(BufReader::new(file));
+    let mut buffer = Vec::new();
+    let mut code: Option<String> = None;
+    loop {
+        buffer.clear();
+        match reader.read_event_into(&mut buffer).ok()? {
+            Event::Start(tag) if tag.local_name().as_ref() == "module" => {
+                code = Some(String::new());
+            }
+            Event::Empty(tag) if tag.local_name().as_ref() == "module" => {
+                return Some(String::new());
+            }
+            Event::End(tag) if tag.local_name().as_ref() == "module" => return code,
+            Event::Text(text) => {
+                if let Some(code) = code.as_mut() {
+                    code.push_str(&text.xml10_content());
+                }
+            }
+            Event::CData(text) => {
+                if let Some(code) = code.as_mut() {
+                    code.push_str(&text.xml10_content());
+                }
+            }
+            Event::GeneralRef(reference) => {
+                let character = match reference.resolve_char_ref().ok()? {
+                    Some(character) => character.to_string(),
+                    None => quick_xml::escape::resolve_xml_entity(&reference.xml10_content())?
+                        .to_owned(),
+                };
+                if let Some(code) = code.as_mut() {
+                    code.push_str(&character);
+                }
+            }
+            Event::Eof => return None,
+            _ => {}
+        }
+    }
 }
 
 /// `None` when the part is not well-formed XML, which `LibreOffice` reads as a part without

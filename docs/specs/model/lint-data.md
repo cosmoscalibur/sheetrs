@@ -16,7 +16,7 @@ stores it is in [XLSX](../io/xlsx/lint-data.md) and [ODS](../io/ods/lint-data.md
 | Calculation mode, iteration, update of links | `Settings::calculation` (`CalculationMode`), `Settings::iteration` (see [settings](settings.md)), `Settings::link_update` (`LinkUpdate`) | both |
 | Creation date, size in bytes and extension of the file | `Workbook::file_properties`, `FileProperties` | both |
 | Documents linked to, and their use in formulas and names | `Workbook::external_links` (see [inventory](inventory.md)); the use is the text of the formulas and of the names | both |
-| Macro modules | `Workbook::macro_modules` (see [inventory](inventory.md)) | both |
+| Macro modules and their code (its lines are those of the text) | `Workbook::macro_modules`, `Workbook::macro_code` (see [inventory](inventory.md)) | [XLSX](../io/xlsx/macros.md), [ODS](../io/ods/macros.md) |
 | Number format of a cell, and whether it is a date | `Workbook::number_format_of`, and `number_format_kind` of `sheetrs-io` on its code | [XLSX](../io/xlsx/styles.md), [ODS](../io/ods/styles.md) |
 
 ## Behaviour of the model
@@ -30,6 +30,22 @@ stores it is in [XLSX](../io/xlsx/lint-data.md) and [ODS](../io/ods/lint-data.md
 | The formulas of a conditional entry are bodies, without `=` or `of:=`, in the grammar of the workbook, as the formulas of a validation; an operator without a second formula leaves it empty (the API of the office gives `0` for it). | `conditional_formats_as_the_office_loads_them` in `sheetrs-xlsx`, `conditional_formats_of_the_office` in `sheetrs-ods` |
 | The creation date is a serial number of the 1900 date system in UTC, to the second as the office gives it: a date with an offset is moved to UTC, a date without a time is at midnight, text that is not a date is no date. | `creation_date_in_utc` in `sheetrs-xlsx`, `creation_date_of_the_metadata` in `sheetrs-ods` |
 | The readers give the size of the stream they read; the extension is set by whoever opens a file by its name (`read_workbook_path` and `read_book_file` of `sheetrs-cli`, which also set the size). | `size_is_the_length_of_the_stream` in `sheetrs-xlsx` and `sheetrs-ods` |
+
+## Cost
+
+Reading this data adds one pass over the XML after the cells of each XLSX worksheet, the core properties, and in
+ODS `settings.xml` and `meta.xml`; the used area is computed when it is asked for. Interleaved A/B of
+`bench_production` (6 rounds, the commit before against the one that read the data, before the code of the
+macro modules), median time and median peak of the read phase and of the whole flow:
+
+| Book | Read before | Read after | Flow before | Flow after |
+| --- | --- | --- | --- | --- |
+| PT2026 | 1315 ms, 140.7 MiB | 1315 ms, 140.9 MiB | 9604 ms, 343.7 MiB | 9623 ms, 342.8 MiB |
+| TC2025 | 1782 ms, 202.5 MiB | 1794 ms, 202.3 MiB | 13022 ms, 461.0 MiB | 13009 ms, 458.4 MiB |
+| A user book | 653 ms, 67.8 MiB | 652 ms, 68.2 MiB | 2426 ms, 127.9 MiB | 2406 ms, 128.1 MiB |
+
+Every difference is inside the spread of the runs of one build (up to 15 MiB of peak and 1 % of time); the books
+of production hold no macro project, so the code of the modules does not change these figures.
 
 ## Deliberate differences
 
@@ -45,5 +61,4 @@ stores it is in [XLSX](../io/xlsx/lint-data.md) and [ODS](../io/ods/lint-data.md
 | The writers write the conditional formats, merged areas and protection only as the text of the package they were read from: a workbook written in the other format, or built without a package, loses them. | Opaque content | the writers of each kind | The exposure for the linter is read only; writing each kind is the opaque content work of M1. |
 | The operations do not move the conditional formats, merged areas and protection when they insert or delete lines (see [opaque content](opaque.md)). | M3 operations | the model of these objects | Same as validations. |
 | Colors of the font and the fill of a cell (to tell a value that cannot be seen) are not in the model. | Styles | the model of fonts and fills | The first priorities were the data of the other checks; fonts and fills are the next part of the cell style. |
-| The text and lines of the macro modules are not read: `MacroModule` has the library, the name and the kind. | Macros | the decompression of a VBA module (MS-OVBA) and the Basic modules of ODS | Not done in this pass. |
 | Which formula uses which linked document is not in the model: XLSX formulas keep `[n]`, the number of the link in the package, and the list of links has each document once in the order found, so a number does not always give its place in `Workbook::external_links`. | M1 model | the index of the external links | The linter can find that a formula or a name refers to another document from its text, not which one. |

@@ -112,7 +112,7 @@ fn reference_records() -> Vec<u8> {
 }
 
 /// The `dir` stream of a project called `name` with `modules`, which is not compressed yet.
-fn dir_stream(name: &str, modules: &[&str], references: bool) -> Vec<u8> {
+fn dir_stream(name: &str, modules: &[&str], references: bool, cache: usize) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend(record(0x0001, &1_u32.to_le_bytes()));
     out.extend(record(0x0002, &0x0409_u32.to_le_bytes()));
@@ -148,7 +148,10 @@ fn dir_stream(name: &str, modules: &[&str], references: bool) -> Vec<u8> {
         out.extend(record(0x0032, &utf16(module)));
         out.extend(record(0x001C, b""));
         out.extend(record(0x0048, b""));
-        out.extend(record(0x0031, &0_u32.to_le_bytes()));
+        out.extend(record(
+            0x0031,
+            &u32::try_from(cache).unwrap_or(0).to_le_bytes(),
+        ));
         out.extend(record(0x001E, &0_u32.to_le_bytes()));
         out.extend(record(0x002C, &0xFFFF_u16.to_le_bytes()));
         out.extend(record(0x0021, b""));
@@ -419,6 +422,17 @@ fn compound_file(children: Vec<Node>) -> Vec<u8> {
     out
 }
 
+/// The code of the module `module` as the project stores it, in Windows-1252, with a comment that
+/// has a letter outside ASCII.
+fn module_source(module: &str) -> Vec<u8> {
+    let mut source =
+        format!("Attribute VB_Name = \"{module}\"\r\nSub Run()\r\n    ' Acci").into_bytes();
+    // `ó` in Windows-1252.
+    source.push(0xF3);
+    source.extend_from_slice(b"n\r\nEnd Sub\r\n");
+    source
+}
+
 /// What a VBA project holds, which the `dir` and `PROJECT` streams may say differently.
 struct Spec<'a> {
     /// The name in the `dir` stream.
@@ -433,6 +447,9 @@ struct Spec<'a> {
     streams: &'a [&'a str],
     /// Whether the project has references to libraries and controls.
     references: bool,
+    /// The bytes that the stream of each module has before its code, which a real project uses
+    /// for compiled code.
+    cache: usize,
 }
 
 impl<'a> Spec<'a> {
@@ -445,6 +462,7 @@ impl<'a> Spec<'a> {
             listed: modules,
             streams: modules,
             references: false,
+            cache: 0,
         }
     }
 
@@ -452,7 +470,12 @@ impl<'a> Spec<'a> {
         let mut vba = vec![
             Node::Stream(
                 "dir".to_owned(),
-                compress(&dir_stream(self.name, self.modules, self.references)),
+                compress(&dir_stream(
+                    self.name,
+                    self.modules,
+                    self.references,
+                    self.cache,
+                )),
             ),
             Node::Stream(
                 "_VBA_PROJECT".to_owned(),
@@ -460,11 +483,9 @@ impl<'a> Spec<'a> {
             ),
         ];
         for module in self.streams {
-            let source = format!("Attribute VB_Name = \"{module}\"\r\nSub Run()\r\nEnd Sub\r\n");
-            vba.push(Node::Stream(
-                (*module).to_owned(),
-                compress(source.as_bytes()),
-            ));
+            let mut stream = vec![0xA5; self.cache];
+            stream.extend(compress(&module_source(module)));
+            vba.push(Node::Stream((*module).to_owned(), stream));
         }
         compound_file(vec![
             Node::Stream(
@@ -526,6 +547,85 @@ fn modules_listed_project_name() -> Result<(), Box<dyn StdError>> {
         workbook.security_warning(),
         Some(sheetrs_core::MACRO_WARNING)
     );
+    Ok(())
+}
+
+#[test]
+fn code_of_the_modules() -> Result<(), Box<dyn StdError>> {
+    let source = "Attribute VB_Name = \"Module1\"\r\nSub Run()\r\n    ' Acci\u{f3}n\r\nEnd Sub\r\n";
+    for cache in [0, 700] {
+        let project = Spec {
+            cache,
+            ..Spec::of("VBAProject", &["Module1", "Module2"])
+        }
+        .build();
+        let workbook = sheetrs_xlsx::read(macro_package(&project)?)?;
+        assert_eq!(workbook.macro_code(0), Some(source), "{cache}");
+        assert_eq!(
+            workbook.macro_code(1),
+            Some(source.replace("Module1", "Module2").as_str())
+        );
+    }
+    // A module without its stream is listed with no code, as the office has it.
+    let project = Spec {
+        streams: &["Module1"],
+        ..Spec::of("VBAProject", &["Module1", "Module2"])
+    }
+    .build();
+    let workbook = sheetrs_xlsx::read(macro_package(&project)?)?;
+    assert_eq!(workbook.macro_modules().len(), 2);
+    assert_eq!(workbook.macro_code(1), Some(""));
+    Ok(())
+}
+
+/// The code of a VBA module as the office gives it in its Basic library: without the `Attribute`
+/// lines, with line feeds, after two lines of its own and with a line feed more at the end.
+fn as_the_office_gives(code: &str) -> String {
+    let body: String = code
+        .split("\r\n")
+        .filter(|line| !line.starts_with("Attribute "))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let end = if body.is_empty() { "" } else { "\n" };
+    format!("Rem Attribute VBA_ModuleType=VBAModule\nOption VBASupport 1\n{body}{end}")
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn code_of_the_modules_as_the_oracle() -> Result<(), Box<dyn StdError>> {
+    let mut paths = Vec::new();
+    let mut expected = Vec::new();
+    for (name, project) in project_cases() {
+        let bytes = macro_package(&project)?.into_inner();
+        let path = std::path::PathBuf::from(DIR).join(format!("code_{name}.xlsm"));
+        std::fs::write(&path, &bytes)?;
+        paths.push(path);
+        let workbook = sheetrs_xlsx::read(Cursor::new(bytes))?;
+        let mut modules: Vec<String> = workbook
+            .macro_modules()
+            .iter()
+            .enumerate()
+            .filter_map(|(index, module)| {
+                let code = as_the_office_gives(workbook.macro_code(index)?);
+                Some(format!(
+                    "module\t{}\t{}\t{}",
+                    module.library,
+                    module.name,
+                    sheetrs_testkit::lint_data::escape(&code)
+                ))
+            })
+            .collect();
+        modules.sort();
+        expected.push((name, modules));
+    }
+    let dumps = sheetrs_testkit::lint_data::dump(&paths)?;
+    for ((name, modules), dump) in expected.iter().zip(&dumps) {
+        let found: Vec<&String> = dump
+            .iter()
+            .filter(|line| line.starts_with("module\t"))
+            .collect();
+        assert_eq!(found, modules.iter().collect::<Vec<_>>(), "{name}");
+    }
     Ok(())
 }
 
@@ -638,6 +738,14 @@ fn project_cases() -> Vec<(&'static str, Vec<u8>)> {
             Spec {
                 streams: &["Module1"],
                 ..Spec::of("VBAProject", &["Module1", "Module1"])
+            }
+            .build(),
+        ),
+        (
+            "compiled_code_before_the_source",
+            Spec {
+                cache: 700,
+                ..Spec::of("VBAProject", &["Module1"])
             }
             .build(),
         ),
