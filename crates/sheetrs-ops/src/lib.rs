@@ -13,6 +13,7 @@ mod find;
 mod frame;
 mod line_sizes;
 mod lines;
+mod matcher;
 mod names;
 mod notes;
 mod planner;
@@ -29,13 +30,13 @@ use sheetrs_core::{CellPos, LimitError, Workbook};
 
 pub use clipboard::{Clipboard, PasteOperation, PasteShift, PasteWhat};
 pub use execute::{Stats, execute, execute_in, execute_in_order_in, execute_with};
-pub use find::{Matching, Search, find};
+pub use find::{Matching, Search, SearchIn, Syntax, find};
 pub use planner::{Plan, optimize};
 pub use reference::{
     CellsRef, ColumnsRef, NameRef, Part, Reference, Refs, RowsRef, SheetRef, offset, select, span,
     used_range,
 };
-pub use replace::{SearchIn, find_replace};
+pub use replace::find_replace;
 
 /// What an operation changes.
 #[derive(Debug, Clone, PartialEq)]
@@ -78,8 +79,6 @@ pub enum Operation {
         search: Search,
         /// What takes the place of the text.
         replacement: String,
-        /// What is looked at in a formula.
-        mode: SearchIn,
     },
     /// Empties the numbers, dates, texts and formulas of the cells that the references of
     /// `target` cover, and keeps the formats; nothing moves. Everything is checked before
@@ -684,10 +683,9 @@ pub fn apply_in(
             within,
             search,
             replacement,
-            mode,
         } => {
             let within = within.resolve(workbook)?;
-            find_replace(workbook, &within, search, replacement, *mode).map(|_| ())
+            find_replace(workbook, &within, search, replacement).map(|_| ())
         }
         Operation::Clear { target } => targets::clear(workbook, &target.resolve(workbook)?),
         Operation::ToValues { target } => targets::to_values(

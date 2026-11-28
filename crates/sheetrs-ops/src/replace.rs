@@ -2,20 +2,14 @@
 
 use std::collections::HashSet;
 
-use sheetrs_core::{CellPos, Value, ValueRef, Workbook};
+use sheetrs_core::{CellPos, Value, Workbook};
 
+use crate::find::{searched_text, skips_row};
+use crate::matcher::Matcher;
 use crate::reference::regions;
-use crate::texts::{Reader, body, dialect, unshare};
-use crate::{Error, Matching, Reference, Search};
-
-/// What a replacement looks at in a cell that holds a formula.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SearchIn {
-    /// The text of the formula, which stays a formula; a number is looked at as its text.
-    Formulas,
-    /// The result a formula shows, and a match turns the formula into a constant.
-    Values,
-}
+use crate::texts::{Reader, dialect, unshare};
+use crate::{Error, Reference, Search, SearchIn};
+use sheetrs_formula::Dialect;
 
 /// What one cell becomes.
 enum Edit {
@@ -35,10 +29,12 @@ struct SheetEdits {
 /// Replaces `search.text` by `replacement` in the cells covered by `within`, and returns how many
 /// cells changed.
 ///
-/// A cell that matches is replaced whole when [`Search::matching`] is [`Matching::Whole`] and in
-/// every occurrence otherwise. The text that results is read as it would be typed: a plain
-/// decimal number is a number, an empty text empties the cell and any other text is text. A
-/// number is looked at as its text with 15 significant digits. Cells of an array formula do not
+/// A cell is found as [`find`](crate::find) finds it. It is replaced whole when
+/// [`Search::matching`] is [`Matching::Whole`](crate::Matching::Whole) and in every match otherwise; a regular expression
+/// expands `&` and `$n` in `replacement` (see [`Syntax::Regex`](crate::Syntax::Regex)). The text
+/// that results is read as it would be typed: a plain decimal number is a number, an empty text
+/// empties the cell and any other text is text, and the text of a formula that no longer starts
+/// with `=` is read so too. Cells of an array formula do not
 /// change. The formulas that read a cell that changed are marked to calculate again. Everything is checked
 /// before anything changes, so an error leaves the workbook holding what it held (its shared
 /// formulas may have been written out as the text they stand for, which is the same content).
@@ -55,16 +51,22 @@ pub fn find_replace(
     within: &[Reference],
     search: &Search,
     replacement: &str,
-    mode: SearchIn,
 ) -> Result<usize, Error> {
     let regions = regions(workbook, within)?;
-    if search.text.is_empty() {
+    let Some(matcher) = Matcher::new(search) else {
         return Ok(0);
-    }
-    let sheets = collect(workbook, &regions, search, replacement, mode)?;
+    };
+    let sheets = collect(workbook, &regions, search, &matcher, replacement)?;
     let mut cells: Vec<(usize, CellPos, CellPos)> = Vec::new();
-    let changed = if mode == SearchIn::Values && cascades(workbook, &regions, &sheets) {
-        replace_cell_by_cell(workbook, &regions, search, replacement, &mut cells)?
+    let changed = if search.look_in == SearchIn::Values && cascades(workbook, &regions, &sheets) {
+        replace_cell_by_cell(
+            workbook,
+            &regions,
+            search,
+            &matcher,
+            replacement,
+            &mut cells,
+        )?
     } else {
         apply(workbook, sheets, &mut cells)?
     };
@@ -158,6 +160,7 @@ fn replace_cell_by_cell(
     workbook: &mut Workbook,
     regions: &[(String, CellPos, CellPos)],
     search: &Search,
+    matcher: &Matcher,
     replacement: &str,
     cells: &mut Vec<(usize, CellPos, CellPos)>,
 ) -> Result<usize, Error> {
@@ -179,7 +182,7 @@ fn replace_cell_by_cell(
                     continue;
                 }
                 let one = [(sheet.clone(), pos, pos)];
-                let edits = collect(workbook, &one, search, replacement, SearchIn::Values)?;
+                let edits = collect(workbook, &one, search, matcher, replacement)?;
                 let before = cells.len();
                 changed += apply(workbook, edits, cells)?;
                 if cells.len() > before {
@@ -246,16 +249,18 @@ fn collect(
     workbook: &Workbook,
     regions: &[(String, CellPos, CellPos)],
     search: &Search,
+    matcher: &Matcher,
     replacement: &str,
-    mode: SearchIn,
 ) -> Result<Vec<SheetEdits>, Error> {
     let dialect = dialect(workbook);
-    let names: Vec<String> = workbook
+    let names: Vec<&str> = workbook
         .names()
         .iter()
-        .map(|name| name.name.clone())
+        .map(|name| name.name.as_str())
         .collect();
-    let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let typed = |text: &str| {
+        sheetrs_formula::typed_input(text, workbook.locale(), workbook.date_system(), 0.0)
+    };
     let mut seen: HashSet<(&str, CellPos)> = HashSet::new();
     let mut sheets: Vec<SheetEdits> = Vec::new();
     for (sheet, first, last) in regions {
@@ -271,62 +276,45 @@ fn collect(
                 (a.row..=b.row).contains(&pos.row) && (a.col..=b.col).contains(&pos.col)
             })
         };
-        let mut reader = Reader::new(dialect, &name_refs);
+        let mut reader = Reader::new(dialect, &names);
         let mut edits: Vec<(CellPos, Edit)> = Vec::new();
         for (pos, cell) in view.cells_in(*first, *last) {
-            if in_array(pos) || !seen.insert((sheet.as_str(), pos)) {
+            if in_array(pos)
+                || skips_row(&view, pos.row, search)
+                || !seen.insert((sheet.as_str(), pos))
+            {
                 continue;
             }
             let has_formula = cell.formula.is_some();
-            let formula_text = match (mode, cell.formula) {
-                (SearchIn::Formulas, Some(formula)) => Some(
-                    reader
-                        .text(&view, pos, formula)
-                        .ok_or(Error::SharedFormula)?
-                        .0,
-                ),
-                _ => None,
+            let Some(text) = searched_text(
+                workbook,
+                &mut reader,
+                &view,
+                (index, pos),
+                &cell,
+                search.look_in,
+            )?
+            else {
+                continue;
             };
-            let edit = if let Some(text) = formula_text {
-                let (prefix, inner) = match body(dialect, &text) {
-                    Some(inner) if inner.len() != text.len() => {
-                        (&text[..text.len() - inner.len()], inner)
-                    }
-                    _ => ("", text.as_str()),
-                };
-                replace_in(inner, replacement, search)
-                    .map(|replaced| Edit::Formula(format!("{prefix}{replaced}")))
-            } else {
-                let shown = match cell.value {
-                    ValueRef::Text(text) => text.to_owned(),
-                    ValueRef::Number(_) => {
-                        let Some(shown) = sheetrs_formula::edit_text(
-                            workbook.number_format_of(index, pos),
-                            &cell.value,
-                            workbook.locale(),
-                        ) else {
-                            continue;
-                        };
-                        shown
-                    }
-                    _ => continue,
-                };
-                if has_formula && cell.stale {
-                    return Err(Error::NotCalculated);
-                }
-                replace_in(&shown, replacement, search).map(|replaced| Edit::Constant {
-                    value: sheetrs_formula::typed_input(
-                        &replaced,
-                        workbook.locale(),
-                        workbook.date_system(),
-                        0.0,
-                    ),
-                    had_formula: has_formula,
-                })
-            };
-            if let Some(edit) = edit {
-                edits.push((pos, edit));
+            let formula_text = search.look_in == SearchIn::Formulas && has_formula;
+            if has_formula && !formula_text && cell.stale {
+                return Err(Error::NotCalculated);
             }
+            let Some(replaced) = matcher.replace(&text, replacement) else {
+                continue;
+            };
+            let edit = match replaced.strip_prefix('=') {
+                Some(inner) if formula_text => Edit::Formula(match dialect {
+                    Dialect::OpenFormula => format!("of:={inner}"),
+                    Dialect::Ooxml => inner.to_owned(),
+                }),
+                _ => Edit::Constant {
+                    value: typed(&replaced),
+                    had_formula: has_formula,
+                },
+            };
+            edits.push((pos, edit));
         }
         if !edits.is_empty() {
             sheets.push(SheetEdits {
@@ -337,39 +325,4 @@ fn collect(
         }
     }
     Ok(sheets)
-}
-
-/// The text after the replacement, or `None` when `search` does not match it.
-fn replace_in(text: &str, replacement: &str, search: &Search) -> Option<String> {
-    let same = |a: char, b: char| {
-        a == b || (!search.case_sensitive && a.to_lowercase().eq(b.to_lowercase()))
-    };
-    let needle: Vec<char> = search.text.chars().collect();
-    let chars: Vec<char> = text.chars().collect();
-    let at = |start: usize| {
-        chars.len() >= start + needle.len()
-            && needle
-                .iter()
-                .enumerate()
-                .all(|(offset, n)| same(chars[start + offset], *n))
-    };
-    match search.matching {
-        Matching::Whole => (chars.len() == needle.len() && at(0)).then(|| replacement.to_owned()),
-        Matching::Contains => {
-            let mut out = String::new();
-            let mut start = 0;
-            let mut found = false;
-            while start < chars.len() {
-                if at(start) {
-                    out.push_str(replacement);
-                    start += needle.len();
-                    found = true;
-                } else {
-                    out.push(chars[start]);
-                    start += 1;
-                }
-            }
-            found.then_some(out)
-        }
-    }
 }
