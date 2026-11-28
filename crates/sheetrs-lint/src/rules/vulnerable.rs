@@ -5,7 +5,7 @@
 
 use sheetrs_core::{CellPos, Workbook};
 
-use crate::{Config, Rule, RuleId, Scope, Severity, Violation, formulas, groups};
+use crate::{Config, Rule, RuleId, Severity, Violation, formulas, groups::report};
 
 /// The functions that `VUL602` looks for, in the order a cell is attributed to them.
 const VOLATILE: [&str; 8] = [
@@ -69,35 +69,6 @@ impl Rule for EmptyStringTest {
                 "Empty string test (=\"\" or LEN()=0) found in range: {place}. Consider using ISBLANK() for better readability."
             )
         });
-    }
-}
-
-/// Reports, for each sheet, the boxes of the groups of `cells` that touch.
-fn report(
-    found: &mut Vec<Violation>,
-    rule: RuleId,
-    severity: Severity,
-    cells: &[(usize, CellPos)],
-    message: impl Fn(&str) -> String,
-) {
-    let mut sheets: Vec<usize> = cells.iter().map(|(sheet, _)| *sheet).collect();
-    sheets.dedup();
-    sheets.sort_unstable();
-    sheets.dedup();
-    for sheet in sheets {
-        let own: Vec<CellPos> = cells
-            .iter()
-            .filter(|(of, _)| *of == sheet)
-            .map(|(_, pos)| *pos)
-            .collect();
-        for (first, last) in groups::boxes(&own) {
-            found.push(Violation {
-                rule,
-                scope: Scope::Sheet(sheet),
-                severity,
-                message: message(&groups::text(first, last)),
-            });
-        }
     }
 }
 

@@ -2,6 +2,8 @@
 
 mod calculations;
 mod complexity;
+mod data;
+mod names;
 mod settings;
 mod sheets;
 mod vulnerable;
@@ -13,8 +15,12 @@ use crate::Rule;
 pub fn all() -> Vec<Box<dyn Rule>> {
     vec![
         Box::new(sheets::ExcessiveSheetCount),
+        Box::new(names::BrokenName),
         Box::new(calculations::DoubleOperator),
         Box::new(complexity::FormulaComplexity),
+        Box::new(data::NumberAsText),
+        Box::new(data::LongText),
+        Box::new(data::UnnecessarySpace),
         Box::new(vulnerable::VolatileFunction),
         Box::new(vulnerable::EmptyStringTest),
         Box::new(sheets::EmptySheet),

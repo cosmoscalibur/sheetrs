@@ -19,6 +19,8 @@ pub struct Config {
     pub max_formula_length: usize,
     /// Whether `CALC203` lets `--` pass, the idiom that turns a text or a boolean into a number.
     pub calc203_allow_double_negative: bool,
+    /// The longest text, in characters, that `DATA704` accepts in a cell.
+    pub max_text_length: usize,
 }
 
 impl Default for Config {
@@ -32,6 +34,7 @@ impl Default for Config {
             max_references: 10,
             max_formula_length: 255,
             calc203_allow_double_negative: false,
+            max_text_length: 255,
         }
     }
 }

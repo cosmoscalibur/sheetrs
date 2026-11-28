@@ -1,0 +1,202 @@
+//! The rules about the values that the cells store: text that is a number, text that is too long and text
+//! that has spaces at its ends. They read the value of the cell, whether it is a constant or the result of a
+//! formula, except where a rule says it reads constants only.
+
+use sheetrs_core::{ValueRef, Workbook};
+
+use crate::groups::report;
+use crate::{Config, Rule, RuleId, Scope, Severity, Violation};
+
+/// `DATA702`: a constant cell whose text is a number once trimmed (`'123`, `007`): `SUM` ignores it and a lookup
+/// against a number fails. Text that a formula returns is a result and not stored data, and a number in a cell
+/// formatted as text is a number; neither is reported. Reported as a box of touching cells.
+pub struct NumberAsText;
+
+impl Rule for NumberAsText {
+    fn id(&self) -> RuleId {
+        "DATA702"
+    }
+
+    fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
+        let mut cells = Vec::new();
+        for (sheet, view) in workbook.sheets().enumerate() {
+            for (pos, cell) in view.cells() {
+                if let (ValueRef::Text(text), None) = (cell.value, cell.formula)
+                    && !text.trim().is_empty()
+                    && text.trim().parse::<f64>().is_ok()
+                {
+                    cells.push((sheet, pos));
+                }
+            }
+        }
+        report(found, self.id(), Severity::Warning, &cells, |place| {
+            format!("Numeric data stored as text in range: {place}")
+        });
+    }
+}
+
+/// `DATA704`: a text longer than `max_text_length` characters (not bytes), a constant or a result. Numbers, dates,
+/// booleans and errors are not measured. Reported as a box of touching cells, which can hold cells that are
+/// not long.
+pub struct LongText;
+
+impl Rule for LongText {
+    fn id(&self) -> RuleId {
+        "DATA704"
+    }
+
+    fn check(&self, workbook: &Workbook, config: &Config, found: &mut Vec<Violation>) {
+        let mut cells = Vec::new();
+        for (sheet, view) in workbook.sheets().enumerate() {
+            for (pos, cell) in view.cells() {
+                if let ValueRef::Text(text) = cell.value
+                    && text.chars().count() > config.max_text_length
+                {
+                    cells.push((sheet, pos));
+                }
+            }
+        }
+        report(found, self.id(), Severity::Warning, &cells, |place| {
+            format!("Long text cells in range: {place}")
+        });
+    }
+}
+
+/// `DATA705`: a text that begins or ends with an ASCII white-space character (space, tab, line feed, form feed or
+/// carriage return), a constant or a result; a text of white space only is reported. Spaces inside the text, the
+/// empty text and the other Unicode spaces (`U+00A0`) are not.
+pub struct UnnecessarySpace;
+
+impl Rule for UnnecessarySpace {
+    fn id(&self) -> RuleId {
+        "DATA705"
+    }
+
+    fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
+        for (sheet, view) in workbook.sheets().enumerate() {
+            for (pos, cell) in view.cells() {
+                let ValueRef::Text(text) = cell.value else {
+                    continue;
+                };
+                let bytes = text.as_bytes();
+                if bytes.first().is_some_and(u8::is_ascii_whitespace)
+                    || bytes.last().is_some_and(u8::is_ascii_whitespace)
+                {
+                    found.push(Violation {
+                        rule: self.id(),
+                        scope: Scope::Cell(sheet, pos),
+                        severity: Severity::Info,
+                        message: "Cell contains unnecessary whitespace".to_owned(),
+                    });
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sheetrs_core::{Cell, CellPos, Formula, Value};
+
+    use super::*;
+    use crate::Linter;
+
+    fn text_cell(text: &str, formula: bool) -> Cell {
+        Cell {
+            value: Value::Text(text.into()),
+            formula: formula.then(|| Formula::Text("A1".to_owned())),
+            stale: false,
+        }
+    }
+
+    fn book(cells: &[(u32, u32, Cell)]) -> Workbook {
+        let mut workbook = Workbook::new();
+        let mut sheet = workbook.sheet_builder("Data");
+        for (row, col, cell) in cells {
+            sheet
+                .set(
+                    CellPos {
+                        row: *row,
+                        col: *col,
+                    },
+                    cell,
+                )
+                .expect("cell");
+        }
+        sheet.finish();
+        workbook
+    }
+
+    fn messages(workbook: &Workbook, config: Config, rule: RuleId) -> Vec<String> {
+        Linter::new(config)
+            .lint(workbook)
+            .violations()
+            .iter()
+            .filter(|violation| violation.rule == rule)
+            .map(|violation| violation.message.clone())
+            .collect()
+    }
+
+    #[test]
+    fn text_that_is_a_number_is_reported_by_ranges_and_only_when_stored() {
+        let workbook = book(&[
+            (0, 0, text_cell("007", false)),
+            (1, 0, text_cell(" 12.5 ", false)),
+            (2, 0, text_cell("1,5 kg", false)),
+            (3, 0, text_cell("5", true)),
+            (0, 3, text_cell("-3", false)),
+            (4, 0, text_cell(" ", false)),
+        ]);
+        assert_eq!(
+            messages(&workbook, Config::default(), "DATA702"),
+            [
+                "Numeric data stored as text in range: A1:A2",
+                "Numeric data stored as text in range: D1",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_text_longer_than_the_limit_counts_characters() {
+        let config = Config {
+            max_text_length: 3,
+            ..Config::default()
+        };
+        let workbook = book(&[
+            (0, 0, text_cell("ñññ", false)),
+            (1, 0, text_cell("ññññ", false)),
+            (2, 0, text_cell("abcde", true)),
+        ]);
+        assert_eq!(
+            messages(&workbook, config, "DATA704"),
+            ["Long text cells in range: A2:A3"]
+        );
+    }
+
+    #[test]
+    fn spaces_at_the_ends_are_reported_by_cell() {
+        let workbook = book(&[
+            (0, 0, text_cell("North ", false)),
+            (1, 0, text_cell("\tNorth", false)),
+            (2, 0, text_cell("North  South", false)),
+            (3, 0, text_cell("", false)),
+            (4, 0, text_cell("   ", false)),
+            (5, 0, text_cell("\u{a0}North", false)),
+        ]);
+        let found: Vec<_> = Linter::default()
+            .lint(&workbook)
+            .violations()
+            .iter()
+            .filter(|violation| violation.rule == "DATA705")
+            .map(|violation| violation.scope)
+            .collect();
+        assert_eq!(
+            found,
+            [
+                Scope::Cell(0, CellPos { row: 0, col: 0 }),
+                Scope::Cell(0, CellPos { row: 1, col: 0 }),
+                Scope::Cell(0, CellPos { row: 4, col: 0 }),
+            ]
+        );
+    }
+}

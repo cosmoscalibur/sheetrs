@@ -4,6 +4,8 @@ use std::collections::HashSet;
 
 use sheetrs_core::{AxisRef, CellPos, CellRef};
 
+use crate::{RuleId, Scope, Severity, Violation};
+
 /// The first and the last cell of the box that holds each group of `cells` that touch by a side, in the order of
 /// the first cell of each group in `cells`.
 pub(crate) fn boxes(cells: &[CellPos]) -> Vec<(CellPos, CellPos)> {
@@ -71,6 +73,35 @@ pub(crate) fn text(first: CellPos, last: CellPos) -> String {
         cell_text(first)
     } else {
         format!("{}:{}", cell_text(first), cell_text(last))
+    }
+}
+
+/// Reports, for each sheet, the boxes of the groups of `cells` that touch.
+pub(crate) fn report(
+    found: &mut Vec<Violation>,
+    rule: RuleId,
+    severity: Severity,
+    cells: &[(usize, CellPos)],
+    message: impl Fn(&str) -> String,
+) {
+    let mut sheets: Vec<usize> = cells.iter().map(|(sheet, _)| *sheet).collect();
+    sheets.dedup();
+    sheets.sort_unstable();
+    sheets.dedup();
+    for sheet in sheets {
+        let own: Vec<CellPos> = cells
+            .iter()
+            .filter(|(of, _)| *of == sheet)
+            .map(|(_, pos)| *pos)
+            .collect();
+        for (first, last) in boxes(&own) {
+            found.push(Violation {
+                rule,
+                scope: Scope::Sheet(sheet),
+                severity,
+                message: message(&text(first, last)),
+            });
+        }
     }
 }
 
