@@ -1112,12 +1112,14 @@ fn active_sheet_follows_sheet_steps() -> TestResult {
     let reopened = oracle::run(&opens)?.into_observed()?;
     for ((number, label), got) in labels.iter().zip(&reopened) {
         let want = &observed[*number];
-        if want.active_sheet != got.active_sheet {
+        if want.active_sheet != got.active_sheet || sheet_states(want) != sheet_states(got) {
             found.push(format!(
-                "{label} {:?}: oracle {:?}, reopened {:?}",
+                "{label} {:?}: oracle {:?} {:?}, reopened {:?} {:?}",
                 ops_of(&scenarios[*number]),
                 want.active_sheet,
-                got.active_sheet
+                sheet_states(want),
+                got.active_sheet,
+                sheet_states(got)
             ));
         }
     }
