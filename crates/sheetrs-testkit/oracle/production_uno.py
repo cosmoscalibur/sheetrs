@@ -17,11 +17,13 @@ The operations are the ones of the plan of `sheetrs`, by the public API: `delete
 `to_values` calculates and runs `.uno:ConvertFormulaToValue` on the range, as the oracle of the
 other tests does. The plan that `bench_production` writes with `DETAIL=1` has also `find_replace`
 (a replacement in the formulas and texts of the used area of the sheet), `copy_paste` (the used
-area copied and pasted at its right through the clipboard of the office) and `rename_sheet`.
+area copied and pasted at its right through the clipboard of the office), `add_name` and
+`delete_name` (a name of the workbook) and `rename_sheet`.
 
 With `DETAIL=1` the script also prints, before the line of `operate`, one line
 `operation<TAB>kind<TAB>milliseconds<TAB>peak_kib` for each operation of the plan, the calculation
-that a `to_values` runs first apart as `calculation`, with the peak reset before each.
+that a `to_values` runs first apart as `calculation`, with the peak reset before each; the line
+of `operate` then has the peak of the last operation only.
 """
 
 import importlib.util
@@ -170,6 +172,11 @@ def apply_plan(document, dispatcher, plan, phases=None):
                 sheet.getCellByPosition(address.EndColumn + 1, address.StartRow)
             )
             dispatcher.executeDispatch(controller.Frame, ".uno:Paste", "", 0, ())
+        elif kind == "add_name":
+            origin = oracle.uno.createUnoStruct("com.sun.star.table.CellAddress")
+            document.NamedRanges.addNewByName(op["name"], op["expression"], origin, 0)
+        elif kind == "delete_name":
+            document.NamedRanges.removeByName(op["name"])
         elif kind == "rename_sheet":
             sheet.Name = op["name"]
         else:
