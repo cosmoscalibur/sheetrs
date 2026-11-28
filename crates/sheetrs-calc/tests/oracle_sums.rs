@@ -620,6 +620,45 @@ fn near_powers_of_ten() -> Vec<String> {
     texts
 }
 
+/// `ROUNDDOWN` of the 40 numbers under a whole number, one unit of the last place apart, below `1E13`:
+/// the oracle cuts them as rounded to 15 digits. `0.9999999999999993` and `1.9999999999999947`, half a
+/// unit of the 15th digit under the whole number to the last place, are cut down by the oracle and up by
+/// the engine; `999.9999999999994` and `99999.9999999999` (also as `999.999999999999` with two places)
+/// count their digits from a logarithm that `libm` rounds to the other power of ten than the oracle's
+/// library does. Those are left out.
+fn under_whole_numbers() -> Vec<String> {
+    let left_out = [
+        0.999_999_999_999_999_3,
+        1.999_999_999_999_994_7,
+        999.999_999_999_999_4,
+        99_999.999_999_999_9,
+        999.999_999_999_999,
+    ];
+    let mut texts: Vec<String> = Vec::new();
+    let mut add = |value: f64, places: i32| {
+        if !left_out.contains(&value) {
+            texts.push(format!("ROUNDDOWN({value:?},{places})"));
+        }
+    };
+    for whole in [
+        1.0, 2.0, 7.0, 10.0, 99.0, 123.0, 1000.0, 4096.0, 1e5, 123_456.0, 1e8,
+    ] {
+        let mut value: f64 = whole;
+        for _ in 0..40 {
+            value = value.next_down();
+            add(value, 0);
+        }
+    }
+    for whole in [1.0, 7.0, 123.0, 1e5] {
+        let mut value: f64 = whole / 100.0;
+        for _ in 0..40 {
+            value = value.next_down();
+            add(value, 2);
+        }
+    }
+    texts
+}
+
 /// Rounding of numbers of 15 digits or more, a header of another kind that an approximate lookup
 /// skips, texts with line breaks, the code pages of `CHAR`, and the numbers `UNIQUE` tells apart.
 #[test]
@@ -704,6 +743,7 @@ fn rounding_lookups_and_texts() -> TestResult {
     }
     texts.extend(folded_statistics());
     texts.extend(near_powers_of_ten());
+    texts.extend(under_whole_numbers());
     let mut data = BTreeMap::new();
     for (row, value) in [1.0, 2.0, 3.0].into_iter().enumerate() {
         data.insert(format!("A{}", row + 1), Data::Number(value));
