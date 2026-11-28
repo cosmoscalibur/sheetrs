@@ -1321,6 +1321,8 @@ fn folds_arrays(name: &str) -> bool {
     matches!(
         name,
         "SUM"
+            | "CONCAT"
+            | "TEXTJOIN"
             | "SUMSQ"
             | "PRODUCT"
             | "AVERAGE"
