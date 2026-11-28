@@ -263,6 +263,66 @@ impl Rule for ManySheetReferences {
     }
 }
 
+/// The functions that `VUL606` takes as deprecated, with what replaces them; the list is fixed and does not depend
+/// on the version of the program that saved the file.
+const DEPRECATED: [(&str, &str); 15] = [
+    ("CONCATENATE", "CONCAT / TEXTJOIN"),
+    ("LOOKUP", "XLOOKUP / INDEX+MATCH"),
+    ("FORECAST", "FORECAST.LINEAR"),
+    ("STDEV", "STDEV.S"),
+    ("STDEVP", "STDEV.P"),
+    ("VAR", "VAR.S"),
+    ("VARP", "VAR.P"),
+    ("COVAR", "COVARIANCE.P"),
+    ("MODE", "MODE.SNGL"),
+    ("PERCENTILE", "PERCENTILE.INC"),
+    ("PERCENTRANK", "PERCENTRANK.INC"),
+    ("QUARTILE", "QUARTILE.INC"),
+    ("RANK", "RANK.EQ"),
+    ("CEILING", "CEILING.MATH"),
+    ("FLOOR", "FLOOR.MATH"),
+];
+
+/// `VUL606`: a call of a deprecated function (the fixed list of `DEPRECATED`), which the replacement states better.
+/// The replacements are not reported (`STDEV.S` is not `STDEV`). The cells that touch and call the same function are
+/// one violation of the sheet, with their box; a cell with several is under each.
+pub struct DeprecatedFunction;
+
+impl Rule for DeprecatedFunction {
+    fn id(&self) -> RuleId {
+        "VUL606"
+    }
+
+    fn check(&self, workbook: &sheetrs_core::Workbook, _: &Config, found: &mut Vec<Violation>) {
+        let mut cells: Vec<Vec<(usize, CellPos)>> = vec![Vec::new(); DEPRECATED.len()];
+        formulas::each_tree(workbook, |sheet, pos, expression, _| {
+            let mut present = [false; DEPRECATED.len()];
+            formulas::walk(expression, &mut |inner| {
+                if let Some((name, _)) = called(inner)
+                    // XLSX writes `CEILING` and `FLOOR` for what the office calls `CEILING.XCL` and `FLOOR.XCL`.
+                    && let Some(which) = DEPRECATED.iter().position(|(old, _)| {
+                        *old == name || (name.strip_suffix(".XCL") == Some(old))
+                    })
+                {
+                    present[which] = true;
+                }
+            });
+            for (which, present) in present.iter().enumerate() {
+                if *present {
+                    cells[which].push((sheet, pos));
+                }
+            }
+        });
+        for ((name, replacement), cells) in DEPRECATED.iter().zip(&cells) {
+            report(found, self.id(), Severity::Info, cells, |place| {
+                format!(
+                    "Deprecated function {name}() found in range: {place}. Use {replacement}() instead."
+                )
+            });
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use sheetrs_core::{Cell, Formula, Value, Workbook};
@@ -410,6 +470,24 @@ mod tests {
         assert_eq!(
             messages(&workbook, Config::default(), "CPX507"),
             ["Formula references 3 distinct sheets."]
+        );
+    }
+
+    #[test]
+    fn deprecated_functions_are_grouped_and_the_replacements_are_not_reported() {
+        let workbook = book(&[
+            (0, 0, "STDEV(B1:B9)"),
+            (1, 0, "STDEV(B1:B9)+CONCATENATE(B1,B2)"),
+            (2, 0, "STDEV.S(B1:B9)"),
+            (4, 0, "CEILING(B1,1)"),
+        ]);
+        assert_eq!(
+            messages(&workbook, Config::default(), "VUL606"),
+            [
+                "Deprecated function CONCATENATE() found in range: A2. Use CONCAT / TEXTJOIN() instead.",
+                "Deprecated function STDEV() found in range: A1:A2. Use STDEV.S() instead.",
+                "Deprecated function CEILING() found in range: A5. Use CEILING.MATH() instead.",
+            ]
         );
     }
 }

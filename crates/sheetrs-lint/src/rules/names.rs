@@ -1,8 +1,10 @@
 //! The rules about the defined names of a workbook.
 
+use std::collections::BTreeMap;
+
 use sheetrs_core::Workbook;
 
-use crate::{Config, Rule, RuleId, Scope, Severity, Violation};
+use crate::{Config, Rule, RuleId, Scope, Severity, Violation, formulas};
 
 /// `ERR101`: a name whose expression holds `#REF!`, because what it pointed at was deleted, with or without
 /// a sheet before it (`Sheet1!#REF!`). The rule reads the definition and not the formulas that use it, so a
@@ -30,6 +32,88 @@ impl Rule for BrokenName {
                 message: format!(
                     "Named range '{}' has broken reference: {}",
                     name.name, name.expression
+                ),
+            });
+        }
+    }
+}
+
+/// `REF301`: a defined name that occurs in no formula, a calculation that was replaced or deleted. A name is used
+/// when its text occurs anywhere in the text of any formula cell: a case-sensitive substring, so `RATE` in
+/// `TAX_RATE` or in a string counts as use. Names that start with `_xlnm.` are reserved ones that the application
+/// writes. Names used only outside the cells (conditional formats, validations, other names) are reported. In
+/// the order of the names.
+pub struct UnusedName;
+
+impl Rule for UnusedName {
+    fn id(&self) -> RuleId {
+        "REF301"
+    }
+
+    fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
+        let mut pending: Vec<&str> = workbook
+            .names()
+            .iter()
+            .map(|name| name.name.as_str())
+            .filter(|name| !name.starts_with("_xlnm."))
+            .collect();
+        pending.sort_unstable();
+        pending.dedup();
+        formulas::each(workbook, |_, _, text| {
+            pending.retain(|name| !text.contains(name));
+        });
+        for name in pending {
+            found.push(Violation {
+                rule: self.id(),
+                scope: Scope::Book,
+                severity: Severity::Warning,
+                message: format!("Named range '{name}' is defined but never used"),
+            });
+        }
+    }
+}
+
+/// `REF311`: a name defined in more than one scope (the workbook and a sheet, or two sheets), which means
+/// something different according to the sheet of the formula. One violation of the workbook for each name, in
+/// the order of the names, with the scopes: the workbook first, then the sheets in the order of the workbook. Names
+/// that start with `_xlnm.` and names that differ only in case are not reported.
+pub struct DuplicateName;
+
+impl Rule for DuplicateName {
+    fn id(&self) -> RuleId {
+        "REF311"
+    }
+
+    fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
+        let mut scopes: BTreeMap<&str, Vec<Option<usize>>> = BTreeMap::new();
+        for name in workbook.names() {
+            if !name.name.starts_with("_xlnm.") {
+                scopes.entry(&name.name).or_default().push(name.scope);
+            }
+        }
+        let sheets: Vec<&str> = workbook.sheets().map(|sheet| sheet.name()).collect();
+        for (name, mut places) in scopes {
+            places.sort_unstable();
+            places.dedup();
+            if places.len() < 2 {
+                continue;
+            }
+            let places: Vec<String> = places
+                .iter()
+                .map(|scope| match scope {
+                    None => "the workbook".to_owned(),
+                    Some(sheet) => {
+                        format!("sheet '{}'", sheets.get(*sheet).copied().unwrap_or("?"))
+                    }
+                })
+                .collect();
+            found.push(Violation {
+                rule: self.id(),
+                scope: Scope::Book,
+                severity: Severity::Warning,
+                message: format!(
+                    "Defined name '{name}' is defined more than once: in {}",
+                    places.join(", ")
                 ),
             });
         }
@@ -73,5 +157,71 @@ mod tests {
             ]
         );
         assert!(found.iter().all(|v| v.severity == Severity::Error));
+    }
+
+    fn named(workbook: &mut Workbook, name: &str, scope: Option<usize>, expression: &str) {
+        workbook.define_name(NamedExpression {
+            name: name.to_owned(),
+            scope,
+            expression: expression.to_owned(),
+            hidden: false,
+        });
+    }
+
+    fn messages(workbook: &Workbook, rule: &str) -> Vec<String> {
+        Linter::default()
+            .lint(workbook)
+            .violations()
+            .iter()
+            .filter(|violation| violation.rule == rule)
+            .map(|violation| violation.message.clone())
+            .collect()
+    }
+
+    #[test]
+    fn a_name_that_no_formula_holds_is_unused() {
+        use sheetrs_core::{Cell, CellPos, Formula, Value};
+        let mut workbook = Workbook::new();
+        let mut sheet = workbook.sheet_builder("Data");
+        sheet
+            .set(
+                CellPos { row: 0, col: 0 },
+                &Cell {
+                    value: Value::Number(0.0),
+                    formula: Some(Formula::Text("TAX_RATE*2".to_owned())),
+                    stale: false,
+                },
+            )
+            .expect("cell");
+        sheet.finish();
+        for name in ["TAX_RATE", "RATE", "Gone", "Alpha", "_xlnm.Print_Area"] {
+            named(&mut workbook, name, None, "Data!$A$1");
+        }
+        assert_eq!(
+            messages(&workbook, "REF301"),
+            [
+                "Named range 'Alpha' is defined but never used",
+                "Named range 'Gone' is defined but never used",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_name_in_two_scopes_lists_the_workbook_first() {
+        let mut workbook = Workbook::new();
+        workbook.sheet_builder("Data").finish();
+        workbook.sheet_builder("Other").finish();
+        named(&mut workbook, "Tax", Some(1), "Other!$A$1");
+        named(&mut workbook, "Tax", None, "Data!$A$1");
+        named(&mut workbook, "Tax", Some(0), "Data!$B$1");
+        named(&mut workbook, "Solo", Some(0), "Data!$C$1");
+        named(&mut workbook, "_xlnm.Print_Area", Some(0), "Data!$A$1");
+        named(&mut workbook, "_xlnm.Print_Area", Some(1), "Other!$A$1");
+        assert_eq!(
+            messages(&workbook, "REF311"),
+            [
+                "Defined name 'Tax' is defined more than once: in the workbook, sheet 'Data', sheet 'Other'"
+            ]
+        );
     }
 }

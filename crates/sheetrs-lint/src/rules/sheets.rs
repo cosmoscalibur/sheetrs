@@ -79,6 +79,44 @@ impl Rule for NonDescriptiveSheetName {
     }
 }
 
+/// `REF302`: sheets whose names are the same once lowercased and stripped of every character that is not a letter
+/// or a digit (`Sheet1`, `sheet 1` and `Sheet-1`; `Data_2024` and `data2024`). One violation of the workbook for
+/// each group of two or more, in the order of its first sheet, with the names of the group. Names that differ after
+/// that, however close, and a name with no letters or digits that matches only another such name, are as they are.
+pub struct SimilarSheetNames;
+
+impl Rule for SimilarSheetNames {
+    fn id(&self) -> RuleId {
+        "REF302"
+    }
+
+    fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
+        let mut groups: Vec<(String, Vec<&str>)> = Vec::new();
+        for sheet in workbook.sheets() {
+            let key: String = sheet
+                .name()
+                .chars()
+                .filter(|character| character.is_alphanumeric())
+                .flat_map(char::to_lowercase)
+                .collect();
+            match groups.iter_mut().find(|(seen, _)| *seen == key) {
+                Some((_, names)) => names.push(sheet.name()),
+                None => groups.push((key, vec![sheet.name()])),
+            }
+        }
+        for (_, names) in groups {
+            if names.len() > 1 {
+                found.push(Violation {
+                    rule: self.id(),
+                    scope: Scope::Book,
+                    severity: Severity::Warning,
+                    message: format!("Confusingly similar sheet names: {}", names.join(", ")),
+                });
+            }
+        }
+    }
+}
+
 /// `HID901`: a hidden sheet, or one that the user cannot unhide from the menu. What the sheet holds is not
 /// looked at.
 pub struct HiddenSheet;
@@ -220,6 +258,26 @@ mod tests {
             [
                 "Hidden sheet: Away",
                 "Very hidden sheet: Gone (it does not appear in the list of sheets to unhide)",
+            ]
+        );
+    }
+
+    #[test]
+    fn sheets_that_look_alike_are_one_group_in_the_order_of_the_first() {
+        let workbook = book(&[
+            "Sheet1",
+            "Summary",
+            "sheet 1",
+            "Data_2024",
+            "Sheet-1",
+            "data2024",
+            "--",
+        ]);
+        assert_eq!(
+            messages(&workbook, Config::default(), "REF302"),
+            [
+                "Confusingly similar sheet names: Sheet1, sheet 1, Sheet-1",
+                "Confusingly similar sheet names: Data_2024, data2024",
             ]
         );
     }

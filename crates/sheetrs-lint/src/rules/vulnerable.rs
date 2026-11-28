@@ -94,6 +94,37 @@ fn mask(text: &str) -> String {
     out
 }
 
+/// `VUL605`: an array formula entered as a block (Ctrl+Shift+Enter), fixed to its cells and easy to edit wrongly.
+/// The cells of each block are reported as a box with the blocks that touch it. A dynamic array, which spills by
+/// itself, is not one.
+pub struct LegacyArray;
+
+impl Rule for LegacyArray {
+    fn id(&self) -> RuleId {
+        "VUL605"
+    }
+
+    fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
+        let mut cells = Vec::new();
+        for (sheet, view) in workbook.sheets().enumerate() {
+            let dynamic = view.dynamic_arrays();
+            for (first, last) in view.array_areas() {
+                if dynamic.contains(first) {
+                    continue;
+                }
+                for row in first.row..=last.row {
+                    for col in first.col..=last.col {
+                        cells.push((sheet, CellPos { row, col }));
+                    }
+                }
+            }
+        }
+        report(found, self.id(), Severity::Warning, &cells, |place| {
+            format!("Legacy array formula (CSE) found in range: {place}. Convert to dynamic array.")
+        });
+    }
+}
+
 /// Whether the upper-case code has a call of `name`, which is not the end of a longer name.
 fn calls(code: &str, name: &str) -> bool {
     let call = format!("{name}(");
@@ -229,6 +260,28 @@ mod tests {
             [
                 "Empty string test (=\"\" or LEN()=0) found in range: A1:A2. Consider using ISBLANK() for better readability."
             ]
+        );
+    }
+
+    #[test]
+    fn array_blocks_that_touch_are_one_violation_and_a_dynamic_array_is_not_legacy() {
+        let mut workbook = Workbook::new();
+        let mut sheet = workbook.sheet_builder("Data");
+        let at = |row, col| CellPos { row, col };
+        sheet
+            .fill_array(at(0, 0), at(1, 0), "SUM(B1:B3)")
+            .expect("array");
+        sheet
+            .fill_array(at(2, 0), at(2, 1), "B1:B2")
+            .expect("array");
+        sheet
+            .fill_array(at(8, 0), at(8, 0), "SEQUENCE(3)")
+            .expect("array");
+        sheet.mark_dynamic_array(at(8, 0));
+        sheet.finish();
+        assert_eq!(
+            messages(&workbook, "VUL605"),
+            ["Legacy array formula (CSE) found in range: A1:B3. Convert to dynamic array."]
         );
     }
 }
