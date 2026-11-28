@@ -1599,7 +1599,10 @@ fn deleting_name_marks_formulas() -> TestResult {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
-        &[(0, 1, Value::Number(2.0), Some("G+1"), false)],
+        &[
+            (0, 1, Value::Number(2.0), Some("G+1"), false),
+            (0, 2, Value::Number(2.0), Some("A1+1"), false),
+        ],
     )?;
     workbook.define_name(name_of("G", None));
     workbook.define_name(name_of("G", Some(0)));
@@ -1613,6 +1616,7 @@ fn deleting_name_marks_formulas() -> TestResult {
     assert_eq!(workbook.names().len(), 1);
     assert_eq!(workbook.names()[0].scope, None);
     assert!(cell(&workbook, 0, 1).ok_or("gone")?.stale);
+    assert!(!cell(&workbook, 0, 2).ok_or("gone")?.stale);
     apply(&mut workbook, &target(None))?;
     assert_eq!(workbook.names().len(), 0);
     workbook.define_name(name_of("G", None));

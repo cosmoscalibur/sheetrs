@@ -172,8 +172,8 @@ fn scope_of(workbook: &Workbook, target: &NameRef) -> Result<Option<usize>, Erro
     }
 }
 
-/// Removes the name that `target` points at; the formulas that use it are calculated again and
-/// read it as a name that is not defined.
+/// Removes the name that `target` points at; the formulas that use it read it as a name that is
+/// not defined. The formulas that read any defined name are calculated again, and no other.
 ///
 /// # Errors
 ///
@@ -185,13 +185,26 @@ pub(crate) fn delete_name(
     target: &NameRef,
 ) -> Result<(), Error> {
     let scope = scope_of(workbook, target)?;
-    if !workbook.remove_name(&target.name, scope) {
+    if !workbook
+        .names()
+        .iter()
+        .any(|other| other.scope == scope && is_same_name(&other.name, &target.name))
+    {
         return Err(Error::NoSuchName(target.name.clone()));
     }
+    let texts: Vec<String> = workbook
+        .names()
+        .iter()
+        .map(|name| name.name.clone())
+        .collect();
+    let name_refs: Vec<&str> = texts.iter().map(String::as_str).collect();
+    let readers = formulas_that_read_names(workbook, &name_refs, &uppercase_name(&target.name));
+    workbook.remove_name(&target.name, scope);
     clipboard::after_name_deletion(workbook, clipboard, &target.name, scope);
     lower_unresolved(workbook, &target.name)?;
-    // Every formula may use the name.
-    workbook.mark_formulas_stale();
+    for (sheet, pos) in readers {
+        workbook.mark_formula_stale(sheet, pos)?;
+    }
     Ok(())
 }
 
