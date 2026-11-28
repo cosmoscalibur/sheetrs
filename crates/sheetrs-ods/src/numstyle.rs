@@ -8,7 +8,7 @@ use std::io::BufRead;
 use quick_xml::escape::resolve_xml_entity;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
-use sheetrs_core::Locale;
+use sheetrs_core::{CellProtection, Locale};
 
 /// How deep the chain of parent styles of a cell style is followed.
 const MAX_PARENTS: usize = 32;
@@ -111,11 +111,24 @@ struct DataStyle {
     transliteration: Option<String>,
 }
 
-/// A cell style: the number style it names and the style it extends.
+/// A cell style: the number style it names, the style it extends and the `style:cell-protect` of
+/// its cell properties.
 #[derive(Debug, Clone, Default)]
 struct CellStyle {
     data: Option<String>,
     parent: Option<String>,
+    protect: Option<String>,
+}
+
+/// The protection that a `style:cell-protect` gives: a list of `protected`, `formula-hidden` and
+/// `hidden-and-protected`, or `none`.
+fn protection(protect: &str) -> CellProtection {
+    let words = || protect.split_ascii_whitespace();
+    CellProtection {
+        locked: words().any(|word| matches!(word, "protected" | "hidden-and-protected")),
+        formula_hidden: words()
+            .any(|word| matches!(word, "formula-hidden" | "hidden-and-protected")),
+    }
 }
 
 /// The number styles and cell styles of a document.
@@ -124,6 +137,8 @@ pub(crate) struct NumberStyles {
     data: HashMap<String, DataStyle>,
     cells: HashMap<String, CellStyle>,
     locale: Option<(String, String)>,
+    /// The cell style whose element is open, which the cell properties that follow belong to.
+    open_cell: Option<String>,
 }
 
 fn attribute(tag: &BytesStart<'_>, name: &str) -> Option<String> {
@@ -688,6 +703,9 @@ impl NumberStyles {
                 Event::End(end) => {
                     let local = end.local_name();
                     let local = local.as_ref();
+                    if local == "style" {
+                        self.open_cell = None;
+                    }
                     if kind_of(local).is_some()
                         && let Some((name, style)) = current.take()
                     {
@@ -736,10 +754,26 @@ impl NumberStyles {
             && attribute(tag, "family").as_deref() == Some("table-cell")
             && let Some(name) = attribute(tag, "name")
         {
-            self.cells.entry(name).or_insert(CellStyle {
-                data: attribute(tag, "data-style-name"),
-                parent: attribute(tag, "parent-style-name"),
-            });
+            if !self.cells.contains_key(&name) {
+                self.cells.insert(
+                    name.clone(),
+                    CellStyle {
+                        data: attribute(tag, "data-style-name"),
+                        parent: attribute(tag, "parent-style-name"),
+                        protect: None,
+                    },
+                );
+                self.open_cell = (!empty).then_some(name);
+            }
+            return;
+        }
+        if local == "table-cell-properties"
+            && let Some(style) = self
+                .open_cell
+                .as_ref()
+                .and_then(|name| self.cells.get_mut(name))
+        {
+            style.protect = attribute(tag, "cell-protect");
             return;
         }
         let Some((_, style)) = current.as_mut() else {
@@ -825,6 +859,22 @@ impl NumberStyles {
             next = style.parent.as_deref();
         }
         None
+    }
+
+    /// The protection of the cell style `name`: the one its cell properties say, else that of the
+    /// style it extends, else that of the default style.
+    pub(crate) fn protection_of(&self, name: &str) -> CellProtection {
+        let mut next = Some(name);
+        for _ in 0..MAX_PARENTS {
+            let Some(style) = next.and_then(|name| self.cells.get(name)) else {
+                break;
+            };
+            if let Some(protect) = &style.protect {
+                return protection(protect);
+            }
+            next = style.parent.as_deref();
+        }
+        CellProtection::default()
     }
 
     /// The names of the cell styles.

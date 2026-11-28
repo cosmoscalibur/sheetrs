@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::BufRead;
 
 use sheetrs_core::{
-    CellPos, DateSystem, FormulaRef, LineAttrs, LineVisibility, MAX_COLS, MAX_ROWS,
+    CellPos, CellStyle, DateSystem, FormulaRef, LineAttrs, LineVisibility, MAX_COLS, MAX_ROWS,
     NamedExpression, Settings, SheetBuilder, Size, ValueRef, Visibility, Workbook,
 };
 use sheetrs_io::{DateRules, integer_prefix, iso_day};
@@ -250,9 +250,12 @@ pub(crate) fn parse<R: BufRead>(
         formats: HashMap::new(),
     };
     for name in number_styles.cell_style_names() {
-        let style = number_styles
-            .format_of(name)
-            .map_or(0, |code| workbook.style_for_format(&code));
+        let style = workbook.style_for(CellStyle {
+            number_format: number_styles
+                .format_of(name)
+                .map_or_else(|| "General".into(), Into::into),
+            protection: number_styles.protection_of(name),
+        });
         document.formats.insert(name.to_owned(), style);
     }
     let mut style: Option<(String, String)> = None;
@@ -364,6 +367,7 @@ fn parse_table<R: BufRead>(
     {
         sheet.set_visibility(Visibility::Hidden);
     }
+    sheet.set_protected(attrs.protected.as_deref() == Some("true"));
     let mut names = Vec::new();
     let mut marks = crate::validation::Marks::default();
     if !empty {
@@ -434,9 +438,12 @@ fn parse_rows<R: BufRead>(
             Token::Start(Tag::Row, attrs) => {
                 let repeat = repeated(attrs.rows_repeated.as_deref());
                 record_rows(sheet, document, next_row, repeat, &attrs);
-                let (cells, marked) = parse_row(tokens, document, links)?;
+                let (cells, marked, spans) = parse_row(tokens, document, links)?;
                 for (column, columns, name) in &marked {
                     marks.add(name, next_row, repeat, *column, *columns);
+                }
+                for (column, columns, rows) in spans {
+                    merge(sheet, next_row, column, columns, rows);
                 }
                 emit_row(sheet, next_row, repeat, &cells, &mut written)?;
                 next_row += repeat;
@@ -456,6 +463,7 @@ fn parse_rows<R: BufRead>(
             Token::Start(Tag::RowContainer | Tag::ColumnContainer, _)
             | Token::End(Tag::RowContainer | Tag::ColumnContainer) => {}
             Token::Start(Tag::NamedExpressions, _) => names.extend(read_names(tokens)?),
+            Token::Start(Tag::ConditionalFormats, _) => crate::conditional::read(tokens, sheet)?,
             Token::Start(..) => tokens.skip()?,
             Token::End(Tag::Table) | Token::Eof => break,
             _ => {}
@@ -531,9 +539,33 @@ fn clamp(first: u64, repeat: u64, limit: u32) -> Option<(u32, u32)> {
         .filter(|(first, last)| first <= last)
 }
 
-/// What a row holds: its cells, each with the column it starts at, and the runs of cells that
-/// name a validation, as the column they start at, their number and the name.
-type RowRead = (Vec<(u64, CellData)>, Vec<(u64, u64, String)>);
+/// What a row holds: its cells, each with the column it starts at, the runs of cells that
+/// name a validation, as the column they start at, their number and the name, and the cells that
+/// span others, as their column and the columns and rows they span.
+type RowRead = (
+    Vec<(u64, CellData)>,
+    Vec<(u64, u64, String)>,
+    Vec<(u64, u64, u64)>,
+);
+
+/// Merges the area of `columns` columns and `rows` rows whose first cell is at `row` and `column`,
+/// cut at the end of the sheet.
+fn merge(sheet: &mut SheetBuilder<'_>, row: u64, column: u64, columns: u64, rows: u64) {
+    let (Some(down), Some(across)) = (clamp(row, rows, MAX_ROWS), clamp(column, columns, MAX_COLS))
+    else {
+        return;
+    };
+    sheet.add_merged_area(
+        CellPos {
+            row: down.0,
+            col: across.0,
+        },
+        CellPos {
+            row: down.1,
+            col: across.1,
+        },
+    );
+}
 
 /// The cells of the row just opened, each with the column it starts at.
 fn parse_row<R: BufRead>(
@@ -543,6 +575,7 @@ fn parse_row<R: BufRead>(
 ) -> Result<RowRead, Error> {
     let mut cells = Vec::new();
     let mut marked = Vec::new();
+    let mut spans = Vec::new();
     let mut column: u64 = 0;
     loop {
         let (attrs, paragraphs) = match tokens.next()? {
@@ -555,7 +588,7 @@ fn parse_row<R: BufRead>(
                 tokens.skip()?;
                 continue;
             }
-            Token::End(Tag::Row) | Token::Eof => return Ok((cells, marked)),
+            Token::End(Tag::Row) | Token::Eof => return Ok((cells, marked, spans)),
             _ => continue,
         };
         if let Some(name) = &attrs.validation_name {
@@ -564,6 +597,14 @@ fn parse_row<R: BufRead>(
                 repeated(attrs.columns_repeated.as_deref()),
                 name.clone(),
             ));
+        }
+        let spanned = |count: Option<&str>| count.map_or(1, |text| repeated(Some(text)));
+        let (columns, rows) = (
+            spanned(attrs.columns_spanned.as_deref()),
+            spanned(attrs.rows_spanned.as_deref()),
+        );
+        if columns > 1 || rows > 1 {
+            spans.push((column, columns, rows));
         }
         let cell = cell_data(&attrs, &paragraphs, document);
         if let Some(text) = &cell.formula {

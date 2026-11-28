@@ -47,7 +47,7 @@ fn operator_name(operator: FilterOperator) -> &'static str {
 }
 
 /// The sheet name and the cell of one end of an address such as `'S1'.A1`.
-fn end_of(text: &str) -> Option<(String, CellPos)> {
+pub(crate) fn end_of(text: &str) -> Option<(String, CellPos)> {
     let (sheet, cell) = text.rsplit_once('.')?;
     let sheet = sheet.trim_start_matches('$');
     let sheet = match sheet

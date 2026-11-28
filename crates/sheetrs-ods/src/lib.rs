@@ -6,12 +6,14 @@
 //! the prefix names.
 
 mod calculation;
+mod conditional;
 mod content;
 mod error;
 mod filter;
 mod macros;
 mod numstyle;
 mod numwrite;
+mod properties;
 mod styles;
 mod tokens;
 mod validation;
@@ -39,7 +41,8 @@ const BUFFER_BYTES: usize = 64 * 1024;
 ///
 /// [`Error::Zip`] when the input is not a ZIP package, [`Error::MissingPart`] when the package
 /// has no `content.xml`, and [`Error::Xml`] or [`Error::Malformed`] when it cannot be read.
-pub fn read<R: Read + Seek>(source: R) -> Result<Workbook, Error> {
+pub fn read<R: Read + Seek>(mut source: R) -> Result<Workbook, Error> {
+    let size = source.seek(std::io::SeekFrom::End(0)).ok();
     let mut archive = ZipArchive::new(source)?;
     let mut workbook = Workbook::new();
     workbook.set_formula_grammar(sheetrs_core::FormulaGrammar::OpenFormula);
@@ -70,6 +73,20 @@ pub fn read<R: Read + Seek>(source: R) -> Result<Workbook, Error> {
         )?;
     }
     macros::list(&mut archive, &mut workbook)?;
+    if let Ok(part) = archive.by_name("settings.xml") {
+        let mut settings = workbook.settings().clone();
+        properties::read_settings(BufReader::new(part), &mut settings);
+        workbook.set_settings(settings);
+    }
+    let created = archive
+        .by_name("meta.xml")
+        .ok()
+        .and_then(|part| properties::creation_date(BufReader::new(part)));
+    workbook.set_file_properties(sheetrs_core::FileProperties {
+        created,
+        size,
+        extension: None,
+    });
     if let Ok(part) = archive.by_name("styles.xml")
         && let Some(locale) = styles::document_locale(BufReader::new(part))
     {
