@@ -55,7 +55,7 @@ impl Rule for PersonalData {
         "sheetrs/personal-data"
     }
 
-    fn check(&self, workbook: &Workbook, config: &Config, found: &mut Vec<Violation>) {
+    fn check(&mut self, workbook: &Workbook, config: &Config, found: &mut Vec<Violation>) {
         let mut by_kind: HashMap<Kind, Vec<(usize, CellPos)>> = HashMap::new();
         for (sheet, view) in workbook.sheets().enumerate() {
             let mut headers: HashMap<u32, (u32, String)> = HashMap::new();

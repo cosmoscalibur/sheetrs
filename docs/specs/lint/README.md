@@ -14,6 +14,17 @@ message. The rules run in the order of `rules::all`, which groups them by what t
 order of the workbook; the rules about text read the text of an unreadable formula as the file wrote it, and the
 rules about the tree skip it.
 
+A run reads the formulas once. `Linter::lint` calls `Rule::check` on every rule (what a rule reports on the
+workbook as a whole, and what it takes from the workbook to read the formulas), then walks the formulas with
+`visit_formulas`, sheet by sheet and in the order of the cells, and gives each one to `Rule::check_formula` of
+every rule: the sheet, the cell, the tree when the model reads the formula, and the text in the grammar of XLSX (or
+as the file wrote it when the model does not read it). Each formula is parsed and printed once and dropped before the
+next, so the walk holds one formula at a time; a rule that reports by groups of cells or
+by the workbook (boxes of touching cells, the first cell of a function, the names that no formula holds, the blocks
+of ExceLint) keeps what it needs and reports it in `Rule::finish`, which leaves the rule ready for another
+workbook. Each rule fills its own list, so the report keeps the order of the rules. `bench_lint` of `sheetrs-ops`
+measures the walk (`formulas`) apart from the share of each rule.
+
 ## Rules that exist
 
 | Rule | Reports | Parameter | Severity | Test |
@@ -55,7 +66,6 @@ rules about the tree skip it.
 | --- | --- | --- |
 | The rules were first written from the list of the linter that the project had before, not from the sources; each one is to be brought to its source or marked as its own, and ExceLint's analysis departs from the paper where the paper does not say enough (see sources.md). | M6 | [sources.md](sources.md). |
 | The other rules of the reference are not written: `ERR103`, `CALC202`, `CALC205`, `REF304`, `REF305`, `REF306`, `REF309`, `REF310`, `INT401` to `INT403`, `CPX502`, `CPX503`, `VUL601`, `DATA703`, `DATA706`, `EXT801`, `EXT802`, `FILE1001` and `FILE1002`. | M6 | The ones that read formulas need the tree of a formula and the dependencies of the cells (`sheetrs-formula`, `sheetrs-calc`); the ones about conditional formats, merged cells and file properties need the model to expose them. |
-| Each rule that reads formulas parses and prints them again: a workbook of a million formulas is read about a dozen times. The formulas should be read once and given to every rule. | M6 | A shape of the rules that takes the formulas as a stream. |
 | The parameters have no file: the configuration is a struct with defaults. | M6 | A file format for the configuration and the per-sheet overrides of the reference. |
 | The report has no output formats (text, JSON, SARIF) and the command line has no `lint`. | M6 | The shape of the report and of the command. |
 | Repairing what the linter finds (an unreadable formula that the office would close, `A20+` as `A19+`) is not done. | M6 | The linter owns the detection and the restoration of unreadable formulas. |

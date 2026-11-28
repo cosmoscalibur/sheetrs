@@ -7,31 +7,22 @@ use sheetrs_core::{CellPos, FormulaGrammar, FormulaRef, Workbook};
 use sheetrs_formula::ast::Expr;
 use sheetrs_formula::{Context, Dialect, parse, print, shift};
 
-/// Calls `visit` with the sheet, the place and the text of each formula: the text in the grammar of XLSX when the model
-/// reads the formula, and the text as the file wrote it, with its `=`, when it does not, because the rules that
-/// read text exist to catch what is badly written.
-pub(crate) fn each(workbook: &Workbook, mut visit: impl FnMut(usize, CellPos, &str)) {
-    each_entry(workbook, |sheet, pos, tree, raw| match tree {
-        Some((_, text)) => visit(sheet, pos, text),
-        None => visit(sheet, pos, &format!("={raw}")),
-    });
+/// A formula of a workbook as the rules read it.
+pub struct FormulaCell<'a> {
+    /// The sheet, by index.
+    pub sheet: usize,
+    /// The cell.
+    pub pos: CellPos,
+    /// The tree, when the model reads the formula.
+    pub tree: Option<&'a Expr>,
+    /// The text with its `=`: in the grammar of XLSX when the model reads the formula, and as the file wrote it when
+    /// it does not, because the rules that read text exist to catch what is badly written.
+    pub text: &'a str,
 }
 
-/// Like [`each`], with the tree of the formula too, for the formulas that the model reads.
-pub(crate) fn each_tree(workbook: &Workbook, mut visit: impl FnMut(usize, CellPos, &Expr, &str)) {
-    each_entry(workbook, |sheet, pos, tree, _| {
-        if let Some((expression, text)) = tree {
-            visit(sheet, pos, expression, text);
-        }
-    });
-}
-
-/// Calls `visit` with the sheet, the place, the tree and the text of the formula when the model reads it, and its text
-/// as the file wrote it, without `of:=`.
-fn each_entry(
-    workbook: &Workbook,
-    mut visit: impl FnMut(usize, CellPos, Option<(&Expr, &str)>, &str),
-) {
+/// Calls `visit` with each formula of `workbook`, sheet by sheet and in the order of the cells of a sheet. Each
+/// formula is parsed once and dropped after `visit` returns.
+pub fn visit_formulas(workbook: &Workbook, mut visit: impl FnMut(&FormulaCell<'_>)) {
     let dialect = match workbook.formula_grammar() {
         FormulaGrammar::OpenFormula => Dialect::OpenFormula,
         FormulaGrammar::Ooxml | FormulaGrammar::Native => Dialect::Ooxml,
@@ -75,14 +66,16 @@ fn each_entry(
                     (shifted, raw)
                 }
             };
-            let raw = unprefixed(dialect, raw).unwrap_or(raw);
-            match expression {
-                Some(expression) => {
-                    let text = format!("={}", print(&expression, Dialect::Ooxml));
-                    visit(sheet, pos, Some((&expression, &text)), raw);
-                }
-                None => visit(sheet, pos, None, raw),
-            }
+            let text = match &expression {
+                Some(expression) => format!("={}", print(expression, Dialect::Ooxml)),
+                None => format!("={}", unprefixed(dialect, raw).unwrap_or(raw)),
+            };
+            visit(&FormulaCell {
+                sheet,
+                pos,
+                tree: expression.as_ref(),
+                text: &text,
+            });
         }
     }
 }

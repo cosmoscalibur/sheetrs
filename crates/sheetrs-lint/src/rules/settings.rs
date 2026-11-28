@@ -13,7 +13,7 @@ impl Rule for DateSystem1904 {
         "perfectxl/date-1904-system-enabled"
     }
 
-    fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
+    fn check(&mut self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
         if workbook.date_system() == DateSystem::Date1904 {
             found.push(Violation {
                 rule: self.id(),
@@ -35,7 +35,7 @@ impl Rule for Macros {
         "sheetrs/macros-present"
     }
 
-    fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
+    fn check(&mut self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
         if !workbook.macro_modules().is_empty() {
             found.push(Violation {
                 rule: self.id(),

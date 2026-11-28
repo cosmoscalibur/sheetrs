@@ -5,30 +5,40 @@
 
 use sheetrs_core::{CellPos, Workbook};
 
-use crate::formulas::{self, mask_quoted};
-use crate::{Config, Rule, RuleId, Scope, Severity, Violation, groups, groups::report};
+use crate::formulas::mask_quoted;
+use crate::{
+    Config, FormulaCell, Rule, RuleId, Scope, Severity, Violation, groups, groups::report,
+};
 
 /// The functions that `perfectxl/volatile-function` looks for, in the order a cell is attributed to them.
 const VOLATILE: &[&str] = &["NOW", "TODAY", "RAND", "RANDARRAY", "RANDBETWEEN"];
 
 /// `perfectxl/volatile-function`: a call of a volatile function (the list of `VOLATILE`) outside string literals and quoted sheet names, and not as the end of a longer or
 /// prefixed name. A cell with several is attributed to the first of the list.
-pub struct VolatileFunction;
+#[derive(Default)]
+pub struct VolatileFunction {
+    /// The cells of each function of `VOLATILE`.
+    cells: Vec<Vec<(usize, CellPos)>>,
+}
 
 impl Rule for VolatileFunction {
     fn id(&self) -> RuleId {
         "perfectxl/volatile-function"
     }
 
-    fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
-        let mut cells: Vec<Vec<(usize, CellPos)>> = vec![Vec::new(); VOLATILE.len()];
-        formulas::each(workbook, |sheet, pos, text| {
-            let masked = mask_quoted(text).to_ascii_uppercase();
-            if let Some(which) = VOLATILE.iter().position(|name| calls(&masked, name)) {
-                cells[which].push((sheet, pos));
-            }
-        });
-        for (name, cells) in VOLATILE.iter().zip(&cells) {
+    fn check(&mut self, _: &Workbook, _: &Config, _: &mut Vec<Violation>) {
+        self.cells = vec![Vec::new(); VOLATILE.len()];
+    }
+
+    fn check_formula(&mut self, formula: &FormulaCell<'_>, _: &Config, _: &mut Vec<Violation>) {
+        let masked = mask_quoted(formula.text).to_ascii_uppercase();
+        if let Some(which) = VOLATILE.iter().position(|name| calls(&masked, name)) {
+            self.cells[which].push((formula.sheet, formula.pos));
+        }
+    }
+
+    fn finish(&mut self, _: &Workbook, _: &Config, found: &mut Vec<Violation>) {
+        for (name, cells) in VOLATILE.iter().zip(&std::mem::take(&mut self.cells)) {
             report(found, self.id(), Severity::Observation, cells, |place| {
                 format!(
                     "Volatile function {name}() found in range: {place}. Consider alternatives for better performance."
@@ -41,20 +51,25 @@ impl Rule for VolatileFunction {
 /// `sheetrs/empty-string-test`: a test of a cell against the empty text, `=""` or `<>""` (spaces allowed after the operator), or
 /// `LEN(...)` compared with `0` (the argument has no closing parenthesis). The match is textual and the
 /// reversed order (`""=A1`) is not matched.
-pub struct EmptyStringTest;
+#[derive(Default)]
+pub struct EmptyStringTest {
+    /// The cells that test against the empty text.
+    cells: Vec<(usize, CellPos)>,
+}
 
 impl Rule for EmptyStringTest {
     fn id(&self) -> RuleId {
         "sheetrs/empty-string-test"
     }
 
-    fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
-        let mut cells = Vec::new();
-        formulas::each(workbook, |sheet, pos, text| {
-            if tests_empty(&text.to_ascii_uppercase()) {
-                cells.push((sheet, pos));
-            }
-        });
+    fn check_formula(&mut self, formula: &FormulaCell<'_>, _: &Config, _: &mut Vec<Violation>) {
+        if tests_empty(&formula.text.to_ascii_uppercase()) {
+            self.cells.push((formula.sheet, formula.pos));
+        }
+    }
+
+    fn finish(&mut self, _: &Workbook, _: &Config, found: &mut Vec<Violation>) {
+        let cells = std::mem::take(&mut self.cells);
         report(found, self.id(), Severity::Observation, &cells, |place| {
             format!(
                 "Empty string test (=\"\" or LEN()=0) found in range: {place}. Consider using ISBLANK() for better readability."
@@ -73,7 +88,7 @@ impl Rule for LegacyArray {
         "perfectxl/legacy-array-formula"
     }
 
-    fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
+    fn check(&mut self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
         for (sheet, view) in workbook.sheets().enumerate() {
             let dynamic = view.dynamic_arrays();
             let areas: Vec<(CellPos, CellPos)> = view

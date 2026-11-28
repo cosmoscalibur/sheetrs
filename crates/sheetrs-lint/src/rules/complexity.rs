@@ -8,12 +8,11 @@
 
 use std::collections::HashSet;
 
-use sheetrs_core::Workbook;
 use sheetrs_formula::ast::{Expr, Function, Kind};
 
 use crate::config::Steps;
 use crate::formulas::{self, mask_quoted};
-use crate::{Config, Rule, RuleId, Scope, Severity, Violation};
+use crate::{Config, FormulaCell, Rule, RuleId, Scope, Severity, Violation};
 
 /// `perfectxl/many-nested-functions`, `perfectxl/many-operations`, `perfectxl/many-references` and `perfectxl/long-formula`. A formula that the model cannot read is not examined.
 ///
@@ -29,52 +28,64 @@ impl Rule for FormulaComplexity {
         "perfectxl/many-nested-functions"
     }
 
-    fn check(&self, workbook: &Workbook, config: &Config, found: &mut Vec<Violation>) {
-        formulas::each_tree(workbook, |sheet, pos, tree, text| {
-            let mut report = |rule: RuleId, severity: Severity, message: String| {
-                found.push(Violation {
-                    rule,
-                    scope: Scope::Cell(sheet, pos),
-                    severity,
-                    message,
-                });
-            };
-            let chain = call_chain(tree);
-            if let Some(severity) = grade(chain, config.nested_calls) {
-                report(
-                    "perfectxl/many-nested-functions",
-                    severity,
-                    format!("Formula with {chain} nested function calls."),
-                );
-                return;
-            }
-            let operations = distinct_operations(tree);
-            if let Some(severity) = grade(operations, config.operations) {
-                report(
-                    "perfectxl/many-operations",
-                    severity,
-                    format!("Formula with {operations} different functions and operators."),
-                );
-                return;
-            }
-            let references = count_references(tree);
-            if let Some(severity) = grade(references, config.references) {
-                report(
-                    "perfectxl/many-references",
-                    severity,
-                    format!("Formula with {references} references."),
-                );
-                return;
-            }
-            let length = visible_length(text.strip_prefix('=').unwrap_or(text));
-            if length >= config.formula_length {
-                report(
-                    "perfectxl/long-formula",
-                    Severity::Weakness,
-                    format!("Long formula ({length} characters)."),
-                );
-            }
-        });
+    fn check_formula(
+        &mut self,
+        formula: &FormulaCell<'_>,
+        config: &Config,
+        found: &mut Vec<Violation>,
+    ) {
+        let FormulaCell {
+            sheet,
+            pos,
+            tree: Some(tree),
+            text,
+        } = *formula
+        else {
+            return;
+        };
+        let mut report = |rule: RuleId, severity: Severity, message: String| {
+            found.push(Violation {
+                rule,
+                scope: Scope::Cell(sheet, pos),
+                severity,
+                message,
+            });
+        };
+        let chain = call_chain(tree);
+        if let Some(severity) = grade(chain, config.nested_calls) {
+            report(
+                "perfectxl/many-nested-functions",
+                severity,
+                format!("Formula with {chain} nested function calls."),
+            );
+            return;
+        }
+        let operations = distinct_operations(tree);
+        if let Some(severity) = grade(operations, config.operations) {
+            report(
+                "perfectxl/many-operations",
+                severity,
+                format!("Formula with {operations} different functions and operators."),
+            );
+            return;
+        }
+        let references = count_references(tree);
+        if let Some(severity) = grade(references, config.references) {
+            report(
+                "perfectxl/many-references",
+                severity,
+                format!("Formula with {references} references."),
+            );
+            return;
+        }
+        let length = visible_length(text.strip_prefix('=').unwrap_or(text));
+        if length >= config.formula_length {
+            report(
+                "perfectxl/long-formula",
+                Severity::Weakness,
+                format!("Long formula ({length} characters)."),
+            );
+        }
     }
 }
 
@@ -87,20 +98,23 @@ impl Rule for NestedIf {
         "sheetrs/nested-if"
     }
 
-    fn check(&self, workbook: &Workbook, config: &Config, found: &mut Vec<Violation>) {
-        formulas::each(workbook, |sheet, pos, text| {
-            let depth = if_nesting(&mask_quoted(text));
-            if depth > config.max_if_nesting {
-                found.push(Violation {
-                    rule: "sheetrs/nested-if",
-                    scope: Scope::Cell(sheet, pos),
-                    severity: Severity::Weakness,
-                    message: format!(
-                        "Deeply nested IF statements ({depth} levels). Consider lookup tables or IFS."
-                    ),
-                });
-            }
-        });
+    fn check_formula(
+        &mut self,
+        formula: &FormulaCell<'_>,
+        config: &Config,
+        found: &mut Vec<Violation>,
+    ) {
+        let depth = if_nesting(&mask_quoted(formula.text));
+        if depth > config.max_if_nesting {
+            found.push(Violation {
+                rule: "sheetrs/nested-if",
+                scope: Scope::Cell(formula.sheet, formula.pos),
+                severity: Severity::Weakness,
+                message: format!(
+                    "Deeply nested IF statements ({depth} levels). Consider lookup tables or IFS."
+                ),
+            });
+        }
     }
 }
 
@@ -226,7 +240,7 @@ fn visible_length(text: &str) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use sheetrs_core::{Cell, CellPos, Formula, Value};
+    use sheetrs_core::{Cell, CellPos, Formula, Value, Workbook};
 
     use super::*;
     use crate::Linter;

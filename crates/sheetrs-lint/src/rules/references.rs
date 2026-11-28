@@ -2,11 +2,11 @@
 //! fragile, whole columns and rows, and how many sheets it reads. They walk the tree of the formula, so text
 //! inside strings is never code.
 
-use sheetrs_core::CellPos;
+use sheetrs_core::{CellPos, Workbook};
 use sheetrs_formula::ast::{Area, Expr, Function, Kind};
 
 use crate::groups::report;
-use crate::{Config, Rule, RuleId, Scope, Severity, Violation, formulas};
+use crate::{Config, FormulaCell, Rule, RuleId, Scope, Severity, Violation, formulas};
 
 /// The name of the function that `expression` calls, when it calls one of the catalog.
 fn called(expression: &Expr) -> Option<(&str, &[sheetrs_formula::ast::Argument])> {
@@ -208,28 +208,32 @@ impl Rule for HardcodedNumber {
         "perfectxl/hardcoded-number-in-formula"
     }
 
-    fn check(&self, workbook: &sheetrs_core::Workbook, _: &Config, found: &mut Vec<Violation>) {
-        formulas::each_tree(workbook, |sheet, pos, expression, _| {
-            let (mut risks, mut observations) = (Vec::new(), Vec::new());
-            collect_numbers(expression, Place::Plain, &mut risks, &mut observations);
-            for (severity, values) in [
-                (Severity::Risk, risks),
-                (Severity::Observation, observations),
-            ] {
-                if !values.is_empty() {
-                    let listed: Vec<String> = values.iter().map(ToString::to_string).collect();
-                    found.push(Violation {
-                        rule: self.id(),
-                        scope: Scope::Cell(sheet, pos),
-                        severity,
-                        message: format!(
-                            "Hardcoded values found in formula: {}",
-                            listed.join(", ")
-                        ),
-                    });
-                }
+    fn check_formula(&mut self, formula: &FormulaCell<'_>, _: &Config, found: &mut Vec<Violation>) {
+        let FormulaCell {
+            sheet,
+            pos,
+            tree: Some(expression),
+            ..
+        } = *formula
+        else {
+            return;
+        };
+        let (mut risks, mut observations) = (Vec::new(), Vec::new());
+        collect_numbers(expression, Place::Plain, &mut risks, &mut observations);
+        for (severity, values) in [
+            (Severity::Risk, risks),
+            (Severity::Observation, observations),
+        ] {
+            if !values.is_empty() {
+                let listed: Vec<String> = values.iter().map(ToString::to_string).collect();
+                found.push(Violation {
+                    rule: self.id(),
+                    scope: Scope::Cell(sheet, pos),
+                    severity,
+                    message: format!("Hardcoded values found in formula: {}", listed.join(", ")),
+                });
             }
-        });
+        }
     }
 }
 
@@ -248,40 +252,50 @@ impl Rule for ApproximateLookup {
         "perfectxl/approximate-lookup"
     }
 
-    fn check(&self, workbook: &sheetrs_core::Workbook, _: &Config, found: &mut Vec<Violation>) {
-        formulas::each_tree(workbook, |sheet, pos, expression, _| {
-            let mut functions: Vec<&'static str> = Vec::new();
-            formulas::walk(expression, &mut |inner| {
-                let Some((name, arguments)) = called(inner) else {
-                    return;
-                };
-                let approximate = match name {
-                    "VLOOKUP" => Some(("VLOOKUP", !states_exact(arguments.get(3), false))),
-                    "HLOOKUP" => Some(("HLOOKUP", !states_exact(arguments.get(3), false))),
-                    "MATCH" => Some(("MATCH", !states_exact(arguments.get(2), true))),
-                    _ => None,
-                };
-                if let Some((name, true)) = approximate
-                    && !functions.contains(&name)
-                {
-                    functions.push(name);
-                }
-            });
-            for name in functions {
-                let message = match name {
-                    "MATCH" => "MATCH uses approximate match (default). Set 3rd argument to 0 for exact match.".to_owned(),
-                    other => format!(
-                        "{other} uses approximate match (default). Add FALSE as 4th argument for exact match."
-                    ),
-                };
-                found.push(Violation {
-                    rule: self.id(),
-                    scope: Scope::Cell(sheet, pos),
-                    severity: Severity::Weakness,
-                    message,
-                });
+    fn check_formula(&mut self, formula: &FormulaCell<'_>, _: &Config, found: &mut Vec<Violation>) {
+        let FormulaCell {
+            sheet,
+            pos,
+            tree: Some(expression),
+            ..
+        } = *formula
+        else {
+            return;
+        };
+        let mut functions: Vec<&'static str> = Vec::new();
+        formulas::walk(expression, &mut |inner| {
+            let Some((name, arguments)) = called(inner) else {
+                return;
+            };
+            let approximate = match name {
+                "VLOOKUP" => Some(("VLOOKUP", !states_exact(arguments.get(3), false))),
+                "HLOOKUP" => Some(("HLOOKUP", !states_exact(arguments.get(3), false))),
+                "MATCH" => Some(("MATCH", !states_exact(arguments.get(2), true))),
+                _ => None,
+            };
+            if let Some((name, true)) = approximate
+                && !functions.contains(&name)
+            {
+                functions.push(name);
             }
         });
+        for name in functions {
+            let message = match name {
+                "MATCH" => {
+                    "MATCH uses approximate match (default). Set 3rd argument to 0 for exact match."
+                        .to_owned()
+                }
+                other => format!(
+                    "{other} uses approximate match (default). Add FALSE as 4th argument for exact match."
+                ),
+            };
+            found.push(Violation {
+                rule: self.id(),
+                scope: Scope::Cell(sheet, pos),
+                severity: Severity::Weakness,
+                message,
+            });
+        }
     }
 }
 
@@ -294,31 +308,42 @@ const ERROR_PRONE: &[&str] = &[
 /// `perfectxl/error-prone-function`: a call of one of the functions of [`ERROR_PRONE`], whatever its arguments, so an exact
 /// `VLOOKUP(..., FALSE)` is reported too. The cells that touch and call the same function are one violation of the
 /// sheet, with their box; a cell with two of them is in both.
-pub struct ErrorProneFunction;
+#[derive(Default)]
+pub struct ErrorProneFunction {
+    /// The cells of each function of [`ERROR_PRONE`].
+    cells: Vec<Vec<(usize, CellPos)>>,
+}
 
 impl Rule for ErrorProneFunction {
     fn id(&self) -> RuleId {
         "perfectxl/error-prone-function"
     }
 
-    fn check(&self, workbook: &sheetrs_core::Workbook, _: &Config, found: &mut Vec<Violation>) {
-        let mut cells: Vec<Vec<(usize, CellPos)>> = vec![Vec::new(); ERROR_PRONE.len()];
-        formulas::each_tree(workbook, |sheet, pos, expression, _| {
-            let mut present = vec![false; ERROR_PRONE.len()];
-            formulas::walk(expression, &mut |inner| {
-                if let Some((name, _)) = called(inner)
-                    && let Some(which) = ERROR_PRONE.iter().position(|candidate| *candidate == name)
-                {
-                    present[which] = true;
-                }
-            });
-            for (which, present) in present.iter().enumerate() {
-                if *present {
-                    cells[which].push((sheet, pos));
-                }
+    fn check(&mut self, _: &Workbook, _: &Config, _: &mut Vec<Violation>) {
+        self.cells = vec![Vec::new(); ERROR_PRONE.len()];
+    }
+
+    fn check_formula(&mut self, formula: &FormulaCell<'_>, _: &Config, _: &mut Vec<Violation>) {
+        let Some(expression) = formula.tree else {
+            return;
+        };
+        let mut present = vec![false; ERROR_PRONE.len()];
+        formulas::walk(expression, &mut |inner| {
+            if let Some((name, _)) = called(inner)
+                && let Some(which) = ERROR_PRONE.iter().position(|candidate| *candidate == name)
+            {
+                present[which] = true;
             }
         });
-        for (name, cells) in ERROR_PRONE.iter().zip(&cells) {
+        for (which, present) in present.iter().enumerate() {
+            if *present {
+                self.cells[which].push((formula.sheet, formula.pos));
+            }
+        }
+    }
+
+    fn finish(&mut self, _: &Workbook, _: &Config, found: &mut Vec<Violation>) {
+        for (name, cells) in ERROR_PRONE.iter().zip(&std::mem::take(&mut self.cells)) {
             report(found, self.id(), Severity::Weakness, cells, |place| {
                 format!("Error-prone function {name}() found in range: {place}.")
             });
@@ -329,32 +354,45 @@ impl Rule for ErrorProneFunction {
 /// `sheetrs/whole-line-reference`: a whole column (`A:A`, `$B:$D`, `Sheet2!A:A`) or a whole row (`1:1`), which makes the calculation
 /// slower and picks up what is added below the data. The cells that touch are one violation of the sheet, with
 /// their box; columns and rows are grouped apart, and a cell with both counts as a column.
-pub struct WholeLineReference;
+#[derive(Default)]
+pub struct WholeLineReference {
+    /// The cells that read a whole column.
+    columns: Vec<(usize, CellPos)>,
+    /// The cells that read a whole row and no whole column.
+    rows: Vec<(usize, CellPos)>,
+}
 
 impl Rule for WholeLineReference {
     fn id(&self) -> RuleId {
         "sheetrs/whole-line-reference"
     }
 
-    fn check(&self, workbook: &sheetrs_core::Workbook, _: &Config, found: &mut Vec<Violation>) {
-        let (mut columns, mut rows) = (Vec::new(), Vec::new());
-        formulas::each_tree(workbook, |sheet, pos, expression, _| {
-            let (mut has_columns, mut has_rows) = (false, false);
-            formulas::walk(expression, &mut |inner| {
-                if let Kind::Reference(reference) = &inner.kind {
-                    match reference.area {
-                        Area::Columns(..) => has_columns = true,
-                        Area::Rows(..) => has_rows = true,
-                        _ => {}
-                    }
+    fn check_formula(&mut self, formula: &FormulaCell<'_>, _: &Config, _: &mut Vec<Violation>) {
+        let Some(expression) = formula.tree else {
+            return;
+        };
+        let (mut has_columns, mut has_rows) = (false, false);
+        formulas::walk(expression, &mut |inner| {
+            if let Kind::Reference(reference) = &inner.kind {
+                match reference.area {
+                    Area::Columns(..) => has_columns = true,
+                    Area::Rows(..) => has_rows = true,
+                    _ => {}
                 }
-            });
-            if has_columns {
-                columns.push((sheet, pos));
-            } else if has_rows {
-                rows.push((sheet, pos));
             }
         });
+        if has_columns {
+            self.columns.push((formula.sheet, formula.pos));
+        } else if has_rows {
+            self.rows.push((formula.sheet, formula.pos));
+        }
+    }
+
+    fn finish(&mut self, _: &Workbook, _: &Config, found: &mut Vec<Violation>) {
+        let (columns, rows) = (
+            std::mem::take(&mut self.columns),
+            std::mem::take(&mut self.rows),
+        );
         report(found, self.id(), Severity::Weakness, &columns, |place| {
             format!(
                 "Whole-column reference (e.g., A:A) found in range: {place}. Use bounded ranges for better performance."
@@ -378,34 +416,41 @@ impl Rule for ManySheetReferences {
         "sheetrs/many-sheets-read"
     }
 
-    fn check(
-        &self,
-        workbook: &sheetrs_core::Workbook,
+    fn check_formula(
+        &mut self,
+        formula: &FormulaCell<'_>,
         config: &Config,
         found: &mut Vec<Violation>,
     ) {
-        formulas::each_tree(workbook, |sheet, pos, expression, _| {
-            let mut names: Vec<&str> = Vec::new();
-            formulas::walk(expression, &mut |inner| {
-                if let Kind::Reference(reference) = &inner.kind
-                    && let Some(sheets) = &reference.sheets
-                {
-                    for name in std::iter::once(&sheets.first).chain(sheets.last.as_ref()) {
-                        if !names.contains(&name.as_str()) {
-                            names.push(name);
-                        }
+        let FormulaCell {
+            sheet,
+            pos,
+            tree: Some(expression),
+            ..
+        } = *formula
+        else {
+            return;
+        };
+        let mut names: Vec<&str> = Vec::new();
+        formulas::walk(expression, &mut |inner| {
+            if let Kind::Reference(reference) = &inner.kind
+                && let Some(sheets) = &reference.sheets
+            {
+                for name in std::iter::once(&sheets.first).chain(sheets.last.as_ref()) {
+                    if !names.contains(&name.as_str()) {
+                        names.push(name);
                     }
                 }
-            });
-            if names.len() >= config.max_sheet_refs {
-                found.push(Violation {
-                    rule: self.id(),
-                    scope: Scope::Cell(sheet, pos),
-                    severity: Severity::Weakness,
-                    message: format!("Formula references {} distinct sheets.", names.len()),
-                });
             }
         });
+        if names.len() >= config.max_sheet_refs {
+            found.push(Violation {
+                rule: self.id(),
+                scope: Scope::Cell(sheet, pos),
+                severity: Severity::Weakness,
+                message: format!("Formula references {} distinct sheets.", names.len()),
+            });
+        }
     }
 }
 
@@ -418,28 +463,35 @@ impl Rule for MultipleSheetReference {
         "perfectxl/multiple-sheet-reference"
     }
 
-    fn check(&self, workbook: &sheetrs_core::Workbook, _: &Config, found: &mut Vec<Violation>) {
-        formulas::each_tree(workbook, |sheet, pos, expression, _| {
-            let mut three_d = false;
-            formulas::walk(expression, &mut |inner| {
-                if let Kind::Reference(reference) = &inner.kind
-                    && reference
-                        .sheets
-                        .as_ref()
-                        .is_some_and(|sheets| sheets.last.is_some())
-                {
-                    three_d = true;
-                }
-            });
-            if three_d {
-                found.push(Violation {
-                    rule: self.id(),
-                    scope: Scope::Cell(sheet, pos),
-                    severity: Severity::Risk,
-                    message: "Formula refers to a range of sheets.".to_owned(),
-                });
+    fn check_formula(&mut self, formula: &FormulaCell<'_>, _: &Config, found: &mut Vec<Violation>) {
+        let FormulaCell {
+            sheet,
+            pos,
+            tree: Some(expression),
+            ..
+        } = *formula
+        else {
+            return;
+        };
+        let mut three_d = false;
+        formulas::walk(expression, &mut |inner| {
+            if let Kind::Reference(reference) = &inner.kind
+                && reference
+                    .sheets
+                    .as_ref()
+                    .is_some_and(|sheets| sheets.last.is_some())
+            {
+                three_d = true;
             }
         });
+        if three_d {
+            found.push(Violation {
+                rule: self.id(),
+                scope: Scope::Cell(sheet, pos),
+                severity: Severity::Risk,
+                message: "Formula refers to a range of sheets.".to_owned(),
+            });
+        }
     }
 }
 
@@ -502,33 +554,50 @@ const DEPRECATED: &[&str] = &[
 /// `perfectxl/deprecated-function`: a call of a function of [`DEPRECATED`]. One violation for each function in the workbook, at the first
 /// cell that calls it, however many cells do; the replacements are not reported (`STDEV.S` is not `STDEV`). A
 /// formula that the model cannot read is not examined.
-pub struct DeprecatedFunction;
+#[derive(Default)]
+pub struct DeprecatedFunction {
+    /// The first cell that calls each function of [`DEPRECATED`].
+    first: Vec<Option<(usize, CellPos)>>,
+    /// The calls of each function of [`DEPRECATED`].
+    calls: Vec<usize>,
+}
 
 impl Rule for DeprecatedFunction {
     fn id(&self) -> RuleId {
         "perfectxl/deprecated-function"
     }
 
-    fn check(&self, workbook: &sheetrs_core::Workbook, _: &Config, found: &mut Vec<Violation>) {
-        let mut first: Vec<Option<(usize, CellPos)>> = vec![None; DEPRECATED.len()];
-        let mut calls = vec![0_usize; DEPRECATED.len()];
-        formulas::each_tree(workbook, |sheet, pos, expression, _| {
-            formulas::walk(expression, &mut |inner| {
-                let Kind::Call { function, .. } = &inner.kind else {
-                    return;
-                };
-                let (Function::Known(name) | Function::UserDefined(name) | Function::Unknown(name)) =
-                    function;
-                let upper = name.to_ascii_uppercase();
-                // XLSX writes `CEILING` and `FLOOR` for what the office calls `CEILING.XCL` and `FLOOR.XCL`.
-                let upper = upper.strip_suffix(".XCL").unwrap_or(&upper);
-                let upper = upper.strip_prefix("_XLFN.").unwrap_or(upper);
-                if let Some(which) = DEPRECATED.iter().position(|listed| *listed == upper) {
-                    first[which].get_or_insert((sheet, pos));
-                    calls[which] += 1;
-                }
-            });
+    fn check(&mut self, _: &Workbook, _: &Config, _: &mut Vec<Violation>) {
+        self.first = vec![None; DEPRECATED.len()];
+        self.calls = vec![0; DEPRECATED.len()];
+    }
+
+    fn check_formula(&mut self, formula: &FormulaCell<'_>, _: &Config, _: &mut Vec<Violation>) {
+        let Some(expression) = formula.tree else {
+            return;
+        };
+        formulas::walk(expression, &mut |inner| {
+            let Kind::Call { function, .. } = &inner.kind else {
+                return;
+            };
+            let (Function::Known(name) | Function::UserDefined(name) | Function::Unknown(name)) =
+                function;
+            let upper = name.to_ascii_uppercase();
+            // XLSX writes `CEILING` and `FLOOR` for what the office calls `CEILING.XCL` and `FLOOR.XCL`.
+            let upper = upper.strip_suffix(".XCL").unwrap_or(&upper);
+            let upper = upper.strip_prefix("_XLFN.").unwrap_or(upper);
+            if let Some(which) = DEPRECATED.iter().position(|listed| *listed == upper) {
+                self.first[which].get_or_insert((formula.sheet, formula.pos));
+                self.calls[which] += 1;
+            }
         });
+    }
+
+    fn finish(&mut self, _: &Workbook, _: &Config, found: &mut Vec<Violation>) {
+        let (first, calls) = (
+            std::mem::take(&mut self.first),
+            std::mem::take(&mut self.calls),
+        );
         let mut hits: Vec<(usize, &str, (usize, CellPos))> = first
             .iter()
             .enumerate()

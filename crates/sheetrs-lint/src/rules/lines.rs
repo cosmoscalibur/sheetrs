@@ -16,7 +16,7 @@ impl Rule for HiddenLines {
         "perfectxl/hidden-rows"
     }
 
-    fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
+    fn check(&mut self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
         for (sheet, view) in workbook.sheets().enumerate() {
             let hidden = |lines: Vec<(u32, u32, bool)>| {
                 let mut runs: Vec<(u32, u32)> = lines

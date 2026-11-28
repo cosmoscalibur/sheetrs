@@ -8,7 +8,7 @@ use sheetrs_formula::ast::{Area, Cell, Expr, Function, Kind, Reference};
 use crate::excelint::{self, Grid};
 use crate::formulas;
 use crate::groups::text;
-use crate::{Config, Rule, RuleId, Scope, Severity, Violation};
+use crate::{Config, FormulaCell, Rule, RuleId, Scope, Severity, Violation};
 
 /// The most cells of a block that the analysis reads; a larger block is reported as not analysed.
 const MOST_CELLS: usize = 4_000_000;
@@ -33,25 +33,43 @@ const AGGREGATES: &[&str] = &[
 /// formula that the model cannot read counts as a blank, and the aggregates (`SUM`, `AVERAGE`...) are not proposed.
 /// A block (rows and columns that hold a cell, between whole blank rows and columns) of more than the most cells
 /// that the analysis reads is one observation.
-pub struct InconsistentFormula;
+#[derive(Default)]
+pub struct InconsistentFormula {
+    /// The names of the sheets, by index.
+    names: Vec<String>,
+    /// The fingerprint of each formula that the model reads, and whether it is an aggregate.
+    formulas_by_cell: HashMap<(usize, u32, u32), (Fingerprint, bool)>,
+}
 
 impl Rule for InconsistentFormula {
     fn id(&self) -> RuleId {
         "excelint/inconsistent-formula"
     }
 
-    fn check(&self, workbook: &Workbook, config: &Config, found: &mut Vec<Violation>) {
-        let names: Vec<String> = workbook
+    fn check(&mut self, workbook: &Workbook, _: &Config, _: &mut Vec<Violation>) {
+        self.names = workbook
             .sheets()
             .map(|view| view.name().to_owned())
             .collect();
-        let mut formulas_by_cell: HashMap<(usize, u32, u32), (Fingerprint, bool)> = HashMap::new();
-        formulas::each_tree(workbook, |sheet, pos, tree, _| {
-            formulas_by_cell.insert(
-                (sheet, pos.row, pos.col),
-                (fingerprint(tree, pos, &names[sheet]), is_aggregate(tree)),
-            );
-        });
+    }
+
+    fn check_formula(&mut self, formula: &FormulaCell<'_>, _: &Config, _: &mut Vec<Violation>) {
+        let Some(tree) = formula.tree else {
+            return;
+        };
+        let (sheet, pos) = (formula.sheet, formula.pos);
+        self.formulas_by_cell.insert(
+            (sheet, pos.row, pos.col),
+            (
+                fingerprint(tree, pos, &self.names[sheet]),
+                is_aggregate(tree),
+            ),
+        );
+    }
+
+    fn finish(&mut self, workbook: &Workbook, config: &Config, found: &mut Vec<Violation>) {
+        let formulas_by_cell = std::mem::take(&mut self.formulas_by_cell);
+        self.names.clear();
         for (sheet, view) in workbook.sheets().enumerate() {
             let mut cells: Vec<(CellPos, Fingerprint, bool, bool)> = Vec::new();
             for (pos, cell) in view.cells() {

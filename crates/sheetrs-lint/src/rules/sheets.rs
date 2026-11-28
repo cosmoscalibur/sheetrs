@@ -14,7 +14,7 @@ impl Rule for ExcessiveSheetCount {
         "sheetrs/many-sheets"
     }
 
-    fn check(&self, workbook: &Workbook, config: &Config, found: &mut Vec<Violation>) {
+    fn check(&mut self, workbook: &Workbook, config: &Config, found: &mut Vec<Violation>) {
         let count = workbook.sheets().len();
         if count > config.max_sheets {
             found.push(Violation {
@@ -36,7 +36,7 @@ impl Rule for EmptySheet {
         "sheetrs/empty-sheet"
     }
 
-    fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
+    fn check(&mut self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
         for (index, sheet) in workbook.sheets().enumerate() {
             if sheet.is_empty() {
                 found.push(Violation {
@@ -60,7 +60,7 @@ impl Rule for NonDescriptiveSheetName {
         "sheetrs/non-descriptive-sheet-name"
     }
 
-    fn check(&self, workbook: &Workbook, config: &Config, found: &mut Vec<Violation>) {
+    fn check(&mut self, workbook: &Workbook, config: &Config, found: &mut Vec<Violation>) {
         for (index, sheet) in workbook.sheets().enumerate() {
             let name = sheet.name().to_lowercase();
             let matched = config.avoid_sheet_names.iter().any(|part| {
@@ -90,7 +90,7 @@ impl Rule for SimilarSheetNames {
         "sheetrs/similar-sheet-names"
     }
 
-    fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
+    fn check(&mut self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
         let mut groups: Vec<(String, Vec<&str>)> = Vec::new();
         for sheet in workbook.sheets() {
             let key: String = sheet
@@ -126,7 +126,7 @@ impl Rule for HiddenSheet {
         "perfectxl/hidden-worksheet"
     }
 
-    fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
+    fn check(&mut self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
         for (index, sheet) in workbook.sheets().enumerate() {
             let (rule, severity, message) = match sheet.visibility() {
                 Visibility::Visible => continue,

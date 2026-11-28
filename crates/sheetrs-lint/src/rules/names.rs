@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use sheetrs_core::Workbook;
 
-use crate::{Config, Rule, RuleId, Scope, Severity, Violation, formulas};
+use crate::{Config, FormulaCell, Rule, RuleId, Scope, Severity, Violation};
 
 /// `sheetrs/name-with-lost-reference`: a name whose expression holds `#REF!`, because what it pointed at was deleted, with or without
 /// a sheet before it (`Sheet1!#REF!`). The rule reads the definition and not the formulas that use it, so a
@@ -17,7 +17,7 @@ impl Rule for BrokenName {
         "sheetrs/name-with-lost-reference"
     }
 
-    fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
+    fn check(&mut self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
         let mut broken: Vec<_> = workbook
             .names()
             .iter()
@@ -43,28 +43,37 @@ impl Rule for BrokenName {
 /// `TAX_RATE` or in a string counts as use. Names that start with `_xlnm.` are reserved ones that the application
 /// writes. Names used only outside the cells (conditional formats, validations, other names) are reported. In
 /// the order of the names.
-pub struct UnusedName;
+#[derive(Default)]
+pub struct UnusedName {
+    /// The names that no formula seen so far holds, in order.
+    pending: Vec<String>,
+}
 
 impl Rule for UnusedName {
     fn id(&self) -> RuleId {
         "perfectxl/unused-defined-names"
     }
 
-    fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
-        let mut pending: Vec<&str> = workbook
+    fn check(&mut self, workbook: &Workbook, _: &Config, _: &mut Vec<Violation>) {
+        self.pending = workbook
             .names()
             .iter()
-            .map(|name| name.name.as_str())
+            .map(|name| name.name.clone())
             .filter(|name| !name.starts_with("_xlnm."))
             .collect();
-        pending.sort_unstable();
-        pending.dedup();
-        formulas::each(workbook, |_, _, text| {
-            if !pending.is_empty() {
-                pending.retain(|name| !text.contains(name));
-            }
-        });
-        for name in pending {
+        self.pending.sort_unstable();
+        self.pending.dedup();
+    }
+
+    fn check_formula(&mut self, formula: &FormulaCell<'_>, _: &Config, _: &mut Vec<Violation>) {
+        if !self.pending.is_empty() {
+            self.pending
+                .retain(|name| !formula.text.contains(name.as_str()));
+        }
+    }
+
+    fn finish(&mut self, _: &Workbook, _: &Config, found: &mut Vec<Violation>) {
+        for name in std::mem::take(&mut self.pending) {
             found.push(Violation {
                 rule: self.id(),
                 scope: Scope::Book,
@@ -86,7 +95,7 @@ impl Rule for DuplicateName {
         "sheetrs/name-in-several-scopes"
     }
 
-    fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
+    fn check(&mut self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
         let mut scopes: BTreeMap<&str, Vec<Option<usize>>> = BTreeMap::new();
         for name in workbook.names() {
             if !name.name.starts_with("_xlnm.") {

@@ -1,15 +1,19 @@
 //! Measures the linter on a workbook, rule by rule: `bench_lint <input.xlsx> [rule]`. With a rule, only that rule runs
 //! (a second argument that is a path to a `.xlsx` file is ignored, for `scripts/profile.sh`).
 //!
-//! It prints one tab separated line, `phase<TAB>milliseconds<TAB>peak_kib<TAB>rss_kib`, for `read`, for each rule
-//! (the identifier of the rule as the phase) and for `total`, and a `stats` line with counts only. The peak of a
-//! phase is the high-water mark of the resident set (`VmHWM`), reset before the phase through
-//! `/proc/self/clear_refs`, so it is the peak that the phase reached by itself on top of what the earlier ones left.
+//! It runs the rules as `Linter::lint` does, with one walk over the formulas for all of them, and prints one tab
+//! separated line, `phase<TAB>milliseconds<TAB>peak_kib<TAB>rss_kib`, for `read`, for `formulas` (the walk without
+//! the time spent in the rules: parsing and printing each formula once), for each rule (the identifier of the rule as
+//! the phase: its `check`, its share of the walk and its `finish`) and for `total`, and a `stats` line with counts
+//! only. The peak of a phase is the high-water mark of the resident set (`VmHWM`), reset before the phase through
+//! `/proc/self/clear_refs`, so it is the peak that the phase reached by itself on top of what the earlier ones left;
+//! the peak of a rule is the higher of those of its `check` and its `finish`, since its share of the walk is inside
+//! the peak of `formulas`.
 
 use std::fs::File;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use sheetrs_lint::{Config, rules};
+use sheetrs_lint::{Config, Rule, Violation, rules, visit_formulas};
 
 /// Reads a field of kibibytes of `/proc/self/status`.
 fn status_kib(field: &str) -> u64 {
@@ -24,53 +28,89 @@ fn status_kib(field: &str) -> u64 {
         .unwrap_or(0)
 }
 
+/// Resets the high-water mark of the resident set.
+fn reset_peak() {
+    let _ = std::fs::write("/proc/self/clear_refs", "5");
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let Some(input) = std::env::args().nth(1) else {
         return Err("usage: bench_lint <input.xlsx>".into());
     };
-    let phase = |name: &str, run: &mut dyn FnMut()| -> u128 {
-        let _ = std::fs::write("/proc/self/clear_refs", "5");
-        let started = Instant::now();
-        run();
-        let elapsed = started.elapsed().as_millis();
-        println!(
-            "{name}\t{elapsed}\t{}\t{}",
-            status_kib("VmHWM"),
-            status_kib("VmRSS")
-        );
-        elapsed
-    };
     let workers = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
-    let mut workbook = None;
-    let mut total = phase("read", &mut || {
-        workbook = sheetrs_xlsx::read_parallel(File::open(&input).expect("input"), workers).ok();
-    });
+    reset_peak();
+    let started = Instant::now();
+    let workbook = sheetrs_xlsx::read_parallel(File::open(&input)?, workers).ok();
+    let read = started.elapsed();
+    println!(
+        "read\t{}\t{}\t{}",
+        read.as_millis(),
+        status_kib("VmHWM"),
+        status_kib("VmRSS")
+    );
     let workbook = workbook.ok_or("the book cannot be read")?;
     let config = Config::default();
-    let mut violations = 0;
     let only = std::env::args().nth(2).filter(|argument| {
-        !std::path::Path::new(argument)
+        std::path::Path::new(argument)
             .extension()
-            .is_some_and(|e| e == "xlsx")
+            .is_none_or(|e| e != "xlsx")
     });
-    for rule in rules::all() {
-        if only.as_deref().is_some_and(|only| only != rule.id()) {
-            continue;
+    let mut rules: Vec<Box<dyn Rule>> = rules::all()
+        .into_iter()
+        .filter(|rule| only.as_deref().is_none_or(|only| only == rule.id()))
+        .collect();
+    let mut found: Vec<Vec<Violation>> = vec![Vec::new(); rules.len()];
+    let mut spent = vec![Duration::ZERO; rules.len()];
+    let mut peaks = vec![0_u64; rules.len()];
+    let started = Instant::now();
+    for (index, rule) in rules.iter_mut().enumerate() {
+        reset_peak();
+        let begun = Instant::now();
+        rule.check(&workbook, &config, &mut found[index]);
+        spent[index] += begun.elapsed();
+        peaks[index] = status_kib("VmHWM");
+    }
+    let before_walk: Duration = spent.iter().sum();
+    reset_peak();
+    let walk_started = Instant::now();
+    visit_formulas(&workbook, |formula| {
+        for (index, rule) in rules.iter_mut().enumerate() {
+            let begun = Instant::now();
+            rule.check_formula(formula, &config, &mut found[index]);
+            spent[index] += begun.elapsed();
         }
-        let mut found = Vec::new();
-        total += phase(rule.id(), &mut || {
-            rule.check(&workbook, &config, &mut found)
-        });
-        violations += found.len();
+    });
+    let walk = walk_started.elapsed();
+    let in_rules = spent.iter().sum::<Duration>().saturating_sub(before_walk);
+    println!(
+        "formulas\t{}\t{}\t{}",
+        walk.saturating_sub(in_rules).as_millis(),
+        status_kib("VmHWM"),
+        status_kib("VmRSS")
+    );
+    for (index, rule) in rules.iter_mut().enumerate() {
+        reset_peak();
+        let begun = Instant::now();
+        rule.finish(&workbook, &config, &mut found[index]);
+        spent[index] += begun.elapsed();
+        println!(
+            "{}\t{}\t{}\t{}",
+            rule.id(),
+            spent[index].as_millis(),
+            peaks[index].max(status_kib("VmHWM")),
+            status_kib("VmRSS")
+        );
     }
     println!(
-        "total\t{total}\t{}\t{}",
+        "total\t{}\t{}\t{}",
+        (read + started.elapsed()).as_millis(),
         status_kib("VmHWM"),
         status_kib("VmRSS")
     );
     println!(
-        "stats\tsheets={}\tviolations={violations}",
-        workbook.sheets().count()
+        "stats\tsheets={}\tviolations={}",
+        workbook.sheets().count(),
+        found.iter().map(Vec::len).sum::<usize>()
     );
     Ok(())
 }

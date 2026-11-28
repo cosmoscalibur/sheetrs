@@ -1,8 +1,6 @@
 //! The rules about formulas that may calculate something other than what was meant.
 
-use sheetrs_core::Workbook;
-
-use crate::{Config, Rule, RuleId, Scope, Severity, Violation, formulas};
+use crate::{Config, FormulaCell, Rule, RuleId, Scope, Severity, Violation};
 
 /// `perfectxl/double-operator`: two arithmetic operators in a row (`A1++B1`, `A1+-B1`, `A1**B1`), a typo or what an edit left.
 /// A pair is `+` or `-` followed by `+ - * / ^`, or `*`, `/` or `^` followed by `* / ^`, with spaces allowed
@@ -15,24 +13,22 @@ impl Rule for DoubleOperator {
         "perfectxl/double-operator"
     }
 
-    fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
-        formulas::each(workbook, |sheet, pos, text| {
-            if let Some(pair) = first_pair(text) {
-                found.push(Violation {
-                    rule: self.id(),
-                    scope: Scope::Cell(sheet, pos),
-                    // A double minus does the opposite of one minus and is hard to see.
-                    severity: if pair == "--" {
-                        Severity::Risk
-                    } else {
-                        Severity::Weakness
-                    },
-                    message: format!(
-                        "Double operator \"{pair}\" found in formula. This may indicate a typo."
-                    ),
-                });
-            }
-        });
+    fn check_formula(&mut self, formula: &FormulaCell<'_>, _: &Config, found: &mut Vec<Violation>) {
+        if let Some(pair) = first_pair(formula.text) {
+            found.push(Violation {
+                rule: self.id(),
+                scope: Scope::Cell(formula.sheet, formula.pos),
+                // A double minus does the opposite of one minus and is hard to see.
+                severity: if pair == "--" {
+                    Severity::Risk
+                } else {
+                    Severity::Weakness
+                },
+                message: format!(
+                    "Double operator \"{pair}\" found in formula. This may indicate a typo."
+                ),
+            });
+        }
     }
 }
 
@@ -69,7 +65,7 @@ fn first_pair(text: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use sheetrs_core::{Cell, CellPos, Formula, Value};
+    use sheetrs_core::{Cell, CellPos, Formula, Value, Workbook};
 
     use super::*;
     use crate::Linter;

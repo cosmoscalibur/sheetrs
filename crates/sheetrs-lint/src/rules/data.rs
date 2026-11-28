@@ -16,7 +16,7 @@ impl Rule for ErrorValue {
         "perfectxl/excel-error"
     }
 
-    fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
+    fn check(&mut self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
         let (mut results, mut literals) = (Vec::new(), Vec::new());
         for (sheet, view) in workbook.sheets().enumerate() {
             for (pos, cell) in view.cells() {
@@ -48,7 +48,7 @@ impl Rule for NumberAsText {
         "sheetrs/number-stored-as-text"
     }
 
-    fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
+    fn check(&mut self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
         let mut cells = Vec::new();
         for (sheet, view) in workbook.sheets().enumerate() {
             for (pos, cell) in view.cells() {
@@ -77,7 +77,7 @@ impl Rule for LongText {
         "sheetrs/long-text"
     }
 
-    fn check(&self, workbook: &Workbook, config: &Config, found: &mut Vec<Violation>) {
+    fn check(&mut self, workbook: &Workbook, config: &Config, found: &mut Vec<Violation>) {
         let mut cells = Vec::new();
         for (sheet, view) in workbook.sheets().enumerate() {
             for (pos, cell) in view.cells() {
@@ -105,7 +105,7 @@ impl Rule for UnnecessarySpace {
         "perfectxl/unnecessary-space"
     }
 
-    fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
+    fn check(&mut self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
         for (sheet, view) in workbook.sheets().enumerate() {
             for (pos, cell) in view.cells() {
                 let ValueRef::Text(text) = cell.value else {
