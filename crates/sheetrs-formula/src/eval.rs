@@ -264,7 +264,12 @@ impl Site<'_> {
             .iter()
             .map(|n| n.name.as_str())
             .collect();
-        parse(body, self.dialect(), Context { names: &names })
+        let sheets: Vec<&str> = self.workbook.sheets().map(|view| view.name()).collect();
+        let context = Context {
+            names: &names,
+            sheets: Some(&sheets),
+        };
+        parse(body, self.dialect(), context)
             .is_ok_and(|expression| crate::deps::calls_any(&expression, &["SUBTOTAL", "AGGREGATE"]))
     }
 
@@ -297,7 +302,12 @@ impl Site<'_> {
             Dialect::Ooxml => text,
             Dialect::OpenFormula => text.strip_prefix("of:=")?,
         };
-        let expression = parse(body, self.dialect(), Context { names: &names }).ok()?;
+        let sheets: Vec<&str> = self.workbook.sheets().map(|view| view.name()).collect();
+        let context = Context {
+            names: &names,
+            sheets: Some(&sheets),
+        };
+        let expression = parse(body, self.dialect(), context).ok()?;
         Some(crate::print_native(&crate::shift(
             &expression,
             rows,
@@ -387,16 +397,17 @@ pub(crate) fn name(text: &str, site: &Site<'_>, frame: &mut Frame) -> Operand {
     if frame.trail.contains(&found) {
         return error(ErrorKind::Other("Err:522".into()));
     }
+    let sheets: Vec<&str> = site.workbook.sheets().map(|view| view.name()).collect();
     let Ok(expression) = crate::parse_name(
         &names[found].expression,
         site.dialect(),
         Context {
             names: &defined.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
+            sheets: Some(&sheets),
         },
     ) else {
         return error(ErrorKind::Name);
     };
-    let sheets: Vec<&str> = site.workbook.sheets().map(|view| view.name()).collect();
     let body = node(&expression, &sheets, site.sheet);
     // The body of a name does not see the names that a `LET` of the formula binds.
     let bound = std::mem::take(&mut frame.bindings);
@@ -745,6 +756,10 @@ fn spanning(first: Operand, second: Operand) -> Operand {
             rows: (a.rows.0.min(b.rows.0), a.rows.1.max(b.rows.1)),
             columns: (a.columns.0.min(b.columns.0), a.columns.1.max(b.columns.1)),
         }),
+        // An operand that is an error, such as a name that is not found, gives its error.
+        (Operand::Scalar(Value::Error(kind)), _) | (_, Operand::Scalar(Value::Error(kind))) => {
+            error(kind)
+        }
         _ => error(ErrorKind::Value),
     }
 }

@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 
 use sheetrs_core::{CellPos, Value, ValueRef, Workbook};
+use sheetrs_formula::Context;
 
 use crate::reference::regions;
 use crate::texts::{Reader, body, dialect, unshare};
@@ -256,6 +257,11 @@ fn collect(
         .map(|name| name.name.clone())
         .collect();
     let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let sheet_refs: Vec<&str> = workbook.sheets().map(|view| view.name()).collect();
+    let context = Context {
+        names: &name_refs,
+        sheets: Some(&sheet_refs),
+    };
     let mut seen: HashSet<(&str, CellPos)> = HashSet::new();
     let mut sheets: Vec<SheetEdits> = Vec::new();
     for (sheet, first, last) in regions {
@@ -271,7 +277,7 @@ fn collect(
                 (a.row..=b.row).contains(&pos.row) && (a.col..=b.col).contains(&pos.col)
             })
         };
-        let mut reader = Reader::new(dialect, &name_refs);
+        let mut reader = Reader::new(dialect, context);
         let mut edits: Vec<(CellPos, Edit)> = Vec::new();
         for (pos, cell) in view.cells_in(*first, *last) {
             if in_array(pos) || !seen.insert((sheet.as_str(), pos)) {

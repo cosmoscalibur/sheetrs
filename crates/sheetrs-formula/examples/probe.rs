@@ -72,7 +72,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .and_then(|line| line.splitn(3, '\t').nth(2))
             .unwrap_or("?")
             .to_owned();
-        let Ok(expression) = parse(input, Dialect::Ooxml, Context { names: &[] }) else {
+        let Ok(expression) = parse(
+            input,
+            Dialect::Ooxml,
+            Context {
+                names: &[],
+                sheets: None,
+            },
+        ) else {
             println!("UNRD\t{input}\t{theirs}\t\t");
             continue;
         };

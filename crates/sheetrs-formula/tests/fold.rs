@@ -131,8 +131,15 @@ fn case_folding_calculate() -> Result<(), Box<dyn StdError>> {
         book.set_settings(settings_of(properties));
         book.set_date_system(DateSystem::Date1900);
         for (index, input) in inputs.iter().enumerate() {
-            let expression = parse(input, Dialect::Ooxml, Context { names: &[] })
-                .map_err(|_| format!("not read: {input}"))?;
+            let expression = parse(
+                input,
+                Dialect::Ooxml,
+                Context {
+                    names: &[],
+                    sheets: None,
+                },
+            )
+            .map_err(|_| format!("not read: {input}"))?;
             let site = Site {
                 workbook: &book,
                 sheet: 0,

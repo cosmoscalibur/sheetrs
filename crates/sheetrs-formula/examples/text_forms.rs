@@ -15,7 +15,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             continue;
         };
         let loaded = loaded_ooxml(input);
-        let Ok(expression) = parse(&loaded, Dialect::Ooxml, Context { names: &[] }) else {
+        let Ok(expression) = parse(
+            &loaded,
+            Dialect::Ooxml,
+            Context {
+                names: &[],
+                sheets: None,
+            },
+        ) else {
             println!("UNRD\t{input}\t{xlsx}\t{ods}");
             continue;
         };

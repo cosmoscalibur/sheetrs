@@ -65,6 +65,13 @@ and `ods_formulas_both_grammars` in `sheetrs-formula`. Through the
 readers and the writers, the formulas of a workbook go from one format to the other as the oracle
 saves them (`sheetrs-xlsx/tests/convert.rs`).
 
+The parser reads with the sheets of the workbook (`Context::sheets`): a run of sheets with an end that is
+not one of them, a defined name among them, is a name that is not found up to the cell after the `!`,
+written in lower case and calculated as `#NAME?`, and a `:` and a cell after it make a range from that name
+(`rng:S1!A1` → `rng:s1!a1`, `nosuch:S1!A1` → `nosuch:s1!a1`, `S1:nosuch!A1` → `s1:nosuch!a1`,
+`rng:Sheet1!A1:B2` → `rng:sheet1!a1:B2` → `of:=rng:sheet1!a1:[.B2]`): `formulas_written` and
+`runs_with_unknown_sheet_calculated` in `sheetrs-formula`.
+
 ## Open defects
 
 | Defect | Stage | Evidence and depends on |
@@ -72,9 +79,9 @@ saves them (`sheetrs-xlsx/tests/convert.rs`).
 | A formula that cannot be read is written as it was written in the other format, where the oracle writes what it made of it (`SUM(1;2)` → `SUM(1\|2)`, `A1:` → `[.A1]:`). | M2 | It depends on how each function reads the text of an argument it cannot place. Observed: `A1:` is saved `A1:` (ODS `[.A1]:`) and is `Err:520`.  |
 | The names of the functions in XLSX and ODS come from the oracle for the 531 functions it lists and for `MULTIPLE.OPERATIONS`, which it does not list and XLSX writes as `TABLE`; the case of a function that exists under two names, and the spelling of a name that is a function and also a cell, are not observed. | M2 | They are measured with the catalog of the 26.8 family.  |
 | `#REF!` written alone is saved as `#REF!` by `LibreOffice` in 26 cells of a workbook that it had saved itself, and as `#ref!` in the observations; the difference between the two is not found. | M2 | It only shows in private books, and the closure of those is where its cause is measured. |
-| A run of sheets with an end that is not a sheet of the workbook, a defined name among them, is read as a run of sheets, where the oracle keeps it as a name that is not found, written in lower case, and calculates `#NAME?` (`rng:S1!A1` → `rng:s1!a1`, `nosuch:S1!A1` → `nosuch:s1!a1`, `S1:nosuch!A1` → `s1:nosuch!a1`, `rng:Sheet1!A1:B2` → `rng:sheet1!a1:B2` → `of:=rng:sheet1!a1:[.B2]`; rows of `formula_observations.tsv`). | M2 | The parser knows the defined names (`Context`) and not the sheets of the workbook; it needs them to tell a run from a name. |
 | The separators and the `R`/`C` letters of the `R1C1` style depend on the language and the configuration of the application, and are those of `en_US` only. | M2 | Localization is the stage that holds them (see [l10n](../model/l10n.md)).  |
 | External-link caches (`[1]Sheet!A1`) and structured references (`Table[Column]`) are not read. | M2 | None of the private books of the M1 rounds has an external link or a table part; they only matter when a formula is calculated. Observed: `[1]Sheet1!A1` is saved `[1]sheet1!a1` and is `#NAME?`; `Table1[Col]` is saved `table1[col]` and is `Err:509` (`Err:508` inside `SUM`, `Err:507` for `Table1[[#This Row],[Col]]`, which ODS saves `table1#this row];[col]]`): the oracle does not calculate them from XLSX, so they are read as text and give those errors.  |
 | A reference in R1C1 whose shift leaves the sheet (`R[-10]C` from `D5`) is not read; the oracle is not observed on it, and the observations go from A1 to R1C1 only. | M2 | It needs observations of R1C1 text read by the oracle, which the private books do not call for.  |
 | `print_at` writes a base cell only in the XLSX grammar; the OpenFormula grammar ignores it when printing and applies it when reading. | M2 | R1C1 is a setting of the application, not of the document.  |
+| A run of sheets with a quoted end that is not a sheet (`'nosuch':S1!A1`, `S1:'no such'!A1`) is read as a run, where an unquoted one is a name that is not found. | M2 | The oracle is not observed on it, and a name cannot hold the quotes of the text. |
 | An expression of a name with a comma at its top level (a union) is not parsed. | M2 | It is not found in the private books of the M1 rounds. Observed: `(A1,B1)` is saved `(A1,B1)` and is `#VALUE!`, `SUM((A1,B1))` is 5 and `SUM(A1:B2 B2:C3)` is 5.  |

@@ -185,6 +185,16 @@ struct Scope<'a> {
     mention: String,
 }
 
+impl<'a> Scope<'a> {
+    /// The names and the sheets that the formulas are read with.
+    fn context(&self) -> Context<'a> {
+        Context {
+            names: self.name_refs,
+            sheets: Some(self.sheet_refs),
+        }
+    }
+}
+
 /// The formulas of one sheet to give their text again, and the shared ones that are written out.
 struct Scanned {
     changes: Vec<Rewrite>,
@@ -245,7 +255,7 @@ fn scan_part(
     index: usize,
     (turn, turns): (usize, usize),
 ) -> Part {
-    let mut reader = Reader::new(scope.dialect, scope.name_refs);
+    let mut reader = Reader::new(scope.dialect, scope.context());
     let mut part = Part {
         changes: Vec::new(),
         members: Vec::new(),
@@ -277,16 +287,7 @@ fn scan_part(
         let parsed = mentions
             .then(|| body(scope.dialect, &text))
             .flatten()
-            .and_then(|source| {
-                parse(
-                    source,
-                    scope.dialect,
-                    Context {
-                        names: scope.name_refs,
-                    },
-                )
-                .ok()
-            })
+            .and_then(|source| parse(source, scope.dialect, scope.context()).ok())
             .map(keep_reference_errors);
         if let Some(expression) = parsed {
             let after = scope
@@ -451,7 +452,11 @@ fn names_after(
         .iter()
         .map(|name| {
             let scope = name.scope.unwrap_or(0);
-            let expression = parse_name(&name.expression, dialect, Context { names: name_refs })
+            let context = Context {
+                names: name_refs,
+                sheets: Some(sheet_refs),
+            };
+            let expression = parse_name(&name.expression, dialect, context)
                 .ok()
                 .map(keep_reference_errors);
             let rewritten = expression.as_ref().map(|expression| {
@@ -549,7 +554,11 @@ fn change_span(workbook: &mut Workbook, target: usize, edits: &[Edit]) -> Result
     let rewrite_text = |edit: Edit| {
         let (sheet_refs, name_refs) = (&sheet_refs, &name_refs);
         move |formula: &str| {
-            parse(formula, Dialect::Ooxml, Context { names: name_refs }).map_or_else(
+            let context = Context {
+                names: name_refs,
+                sheets: Some(sheet_refs),
+            };
+            parse(formula, Dialect::Ooxml, context).map_or_else(
                 |_| formula.to_owned(),
                 |expression| {
                     let expression = keep_reference_errors(expression);

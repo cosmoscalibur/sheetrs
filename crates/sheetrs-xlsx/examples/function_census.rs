@@ -90,7 +90,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for path in arguments {
         let workbook: Workbook = sheetrs_xlsx::read(File::open(path)?)?;
         let names: Vec<&str> = workbook.names().iter().map(|n| n.name.as_str()).collect();
-        let context = Context { names: &names };
+        let sheets: Vec<&str> = workbook.sheets().map(|view| view.name()).collect();
+        let context = Context {
+            names: &names,
+            sheets: Some(&sheets),
+        };
         let mut in_book = BTreeSet::new();
         let mut per_text: BTreeMap<&str, usize> = BTreeMap::new();
         for sheet in workbook.sheets() {

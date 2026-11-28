@@ -354,7 +354,13 @@ pub(crate) fn direct_readers(
         .iter()
         .map(|name| name.name.as_str())
         .collect();
-    let mut reader = Reader::new(dialect(workbook), &owned);
+    let mut reader = Reader::new(
+        dialect(workbook),
+        Context {
+            names: &owned,
+            sheets: Some(&sheets),
+        },
+    );
     let defined: Vec<Defined> = workbook
         .names()
         .iter()
@@ -362,14 +368,7 @@ pub(crate) fn direct_readers(
             Some(Defined {
                 name: name.name.clone(),
                 scope: name.scope,
-                expression: parse_name(
-                    &name.expression,
-                    reader.dialect,
-                    Context {
-                        names: reader.names,
-                    },
-                )
-                .ok()?,
+                expression: parse_name(&name.expression, reader.dialect, reader.context).ok()?,
             })
         })
         .collect();
@@ -495,16 +494,17 @@ const GROUPS_KEPT: usize = 1024;
 /// Reads the text of the formulas of a workbook.
 struct Reader<'a> {
     dialect: sheetrs_formula::Dialect,
-    names: &'a [&'a str],
+    /// The names and the sheets of the workbook.
+    context: Context<'a>,
     /// The formulas that the cells of a shared group take, before they are shifted, by group.
     groups: HashMap<(usize, u32), Option<Expr>>,
 }
 
 impl<'a> Reader<'a> {
-    fn new(dialect: sheetrs_formula::Dialect, names: &'a [&'a str]) -> Self {
+    fn new(dialect: sheetrs_formula::Dialect, context: Context<'a>) -> Self {
         Self {
             dialect,
-            names,
+            context,
             groups: HashMap::new(),
         }
     }
@@ -546,7 +546,7 @@ impl<'a> Reader<'a> {
         pos: CellPos,
         formula: FormulaRef<'_>,
     ) -> Option<Expr> {
-        let context = Context { names: self.names };
+        let context = self.context;
         match formula {
             FormulaRef::Text(text) => parse(self.body(text)?, self.dialect, context).ok(),
             FormulaRef::Shared { index } => {
@@ -584,7 +584,13 @@ impl Graph {
             .iter()
             .map(|name| name.name.as_str())
             .collect();
-        let mut reader = Reader::new(dialect(workbook), &owned);
+        let mut reader = Reader::new(
+            dialect(workbook),
+            Context {
+                names: &owned,
+                sheets: Some(&sheets),
+            },
+        );
         let defined: Vec<Defined> = workbook
             .names()
             .iter()
@@ -592,14 +598,8 @@ impl Graph {
                 Some(Defined {
                     name: name.name.clone(),
                     scope: name.scope,
-                    expression: parse_name(
-                        &name.expression,
-                        reader.dialect,
-                        Context {
-                            names: reader.names,
-                        },
-                    )
-                    .ok()?,
+                    expression: parse_name(&name.expression, reader.dialect, reader.context)
+                        .ok()?,
                 })
             })
             .collect();
@@ -670,7 +670,7 @@ impl Graph {
         let mut anchors: HashMap<CellPos, usize> = HashMap::new();
         let areas = view.array_areas();
         let threads = threads.unwrap_or_else(|| sheetrs_core::threads_for(view.len()));
-        let mut helper = (threads > 1).then(|| Reader::new(reader.dialect, reader.names));
+        let mut helper = (threads > 1).then(|| Reader::new(reader.dialect, reader.context));
         let mut pending = view.cells_by_column().filter_map(|(pos, cell)| {
             let formula = cell.formula?;
             (!members.contains(&pos)).then_some((pos, formula, cell.stale, cell.from_load))
@@ -1007,7 +1007,14 @@ impl Graph {
             .filter(|name| reads_by_text(&name.expression))
             .map(|name| sheetrs_core::uppercase_name(&name.name))
             .collect();
-        let mut reader = Reader::new(dialect(workbook), &names);
+        let sheets: Vec<&str> = workbook.sheets().map(|view| view.name()).collect();
+        let mut reader = Reader::new(
+            dialect(workbook),
+            Context {
+                names: &names,
+                sheets: Some(&sheets),
+            },
+        );
         let mut seen_areas: HashSet<Resolved> = HashSet::new();
         let hidden: HashSet<usize> = self
             .hidden_rows
@@ -1426,7 +1433,13 @@ impl Graph {
                 sheets: &sheet_names,
                 now,
                 due,
-                reader: RefCell::new(Reader::new(dialect(source), &name_refs)),
+                reader: RefCell::new(Reader::new(
+                    dialect(source),
+                    Context {
+                        names: &name_refs,
+                        sheets: Some(&sheet_names),
+                    },
+                )),
                 states: RefCell::new(vec![State::Waiting; self.entries.len()]),
                 results: RefCell::new(vec![Slot::Unset; self.entries.len()]),
                 looped: RefCell::new(vec![false; self.entries.len()]),
@@ -1983,7 +1996,13 @@ mod tests {
             );
         }
         let view = workbook.sheet("S").expect("the sheet");
-        let mut reader = Reader::new(dialect(&workbook), &[]);
+        let mut reader = Reader::new(
+            dialect(&workbook),
+            Context {
+                names: &[],
+                sheets: Some(&["S"]),
+            },
+        );
         for group in 0..groups {
             let member = CellPos {
                 row: 2 * group + 1,

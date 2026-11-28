@@ -173,6 +173,7 @@ fn centimeters(points: f64) -> String {
 struct Translator {
     from: FormulaGrammar,
     names: Vec<String>,
+    sheets: Vec<String>,
 }
 
 impl Translator {
@@ -184,23 +185,31 @@ impl Translator {
                 .iter()
                 .map(|name| name.name.clone())
                 .collect(),
+            sheets: workbook
+                .sheets()
+                .map(|view| view.name().to_owned())
+                .collect(),
         }
     }
 
-    fn context<'a>(names: &'a [&'a str]) -> sheetrs_formula::Context<'a> {
-        sheetrs_formula::Context { names }
+    fn context<'a>(names: &'a [&'a str], sheets: &'a [&'a str]) -> sheetrs_formula::Context<'a> {
+        sheetrs_formula::Context {
+            names,
+            sheets: Some(sheets),
+        }
     }
 
     /// The expression of a name in the grammar of ODS, and whether it is a range.
     fn name(&self, expression: &str) -> (String, bool) {
         let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
+        let sheets: Vec<&str> = self.sheets.iter().map(String::as_str).collect();
         match self.from {
             FormulaGrammar::Ooxml => {
                 let found = sheetrs_formula::translate_name(
                     expression,
                     sheetrs_formula::Dialect::Ooxml,
                     sheetrs_formula::Dialect::OpenFormula,
-                    Self::context(&names),
+                    Self::context(&names, &sheets),
                 );
                 (found.text, found.is_range)
             }
@@ -221,13 +230,14 @@ impl Translator {
 
     fn text<'a>(&self, text: &'a str) -> Result<Cow<'a, str>, Error> {
         let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
+        let sheets: Vec<&str> = self.sheets.iter().map(String::as_str).collect();
         match self.from {
             FormulaGrammar::OpenFormula => Ok(Cow::Borrowed(text)),
             FormulaGrammar::Ooxml => sheetrs_formula::translate(
                 text,
                 sheetrs_formula::Dialect::Ooxml,
                 sheetrs_formula::Dialect::OpenFormula,
-                Self::context(&names),
+                Self::context(&names, &sheets),
             )
             .map(Cow::Owned)
             .map_err(|_| Error::Unsupported("a formula cannot be read".to_owned())),
@@ -246,12 +256,13 @@ impl Translator {
         at: CellPos,
     ) -> Result<Cow<'static, str>, Error> {
         let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
+        let sheets: Vec<&str> = self.sheets.iter().map(String::as_str).collect();
         match self.from {
             FormulaGrammar::Ooxml => {
                 let expression = sheetrs_formula::parse(
                     anchor_text,
                     sheetrs_formula::Dialect::Ooxml,
-                    Self::context(&names),
+                    Self::context(&names, &sheets),
                 )
                 .map_err(|_| Error::Unsupported("a formula cannot be read".to_owned()))?;
                 let moved = sheetrs_formula::shift(

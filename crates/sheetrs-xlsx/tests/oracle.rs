@@ -3061,7 +3061,11 @@ fn written_names_read_back() -> Result<(), Box<dyn StdError>> {
         sheetrs_xlsx::write(&workbook, &mut written)?;
         let again = sheetrs_xlsx::read(std::io::Cursor::new(written.into_inner()))?;
         let texts: Vec<&str> = workbook.names().iter().map(|n| n.name.as_str()).collect();
-        let context = sheetrs_formula::Context { names: &texts };
+        let sheets: Vec<&str> = workbook.sheets().map(|view| view.name()).collect();
+        let context = sheetrs_formula::Context {
+            names: &texts,
+            sheets: Some(&sheets),
+        };
         let saved: Vec<sheetrs_core::NamedExpression> = workbook
             .names()
             .iter()

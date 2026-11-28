@@ -50,7 +50,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 *tally.entry("not in the table").or_default() += 1;
                 continue;
             };
-            let Ok(expression) = parse(line, Dialect::Ooxml, Context { names: &["N1"] }) else {
+            let Ok(expression) = parse(
+                line,
+                Dialect::Ooxml,
+                Context {
+                    names: &["N1"],
+                    sheets: None,
+                },
+            ) else {
                 *tally.entry("not read").or_default() += 1;
                 continue;
             };

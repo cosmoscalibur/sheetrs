@@ -238,7 +238,14 @@ fn take(
     let dialect = dialect(workbook);
     let names = name_texts(workbook);
     let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
-    let mut reader = Reader::new(dialect, &name_refs);
+    let sheet_refs: Vec<&str> = workbook.sheets().map(|view| view.name()).collect();
+    let mut reader = Reader::new(
+        dialect,
+        Context {
+            names: &name_refs,
+            sheets: Some(&sheet_refs),
+        },
+    );
     let (first, last, block, joined, sizes) = match areas {
         Layout::Single((first, last)) => {
             // A copy takes the whole of an array whose first cell it holds, and leaves out the
@@ -482,13 +489,18 @@ pub(crate) fn after_sheet_rename(
         *sheet = sheet_after_rename(sheet, &folded, new);
     }
     let names: Vec<&str> = origin.names.iter().map(String::as_str).collect();
+    let sheets: Vec<&str> = held.origin.sheets.iter().map(String::as_str).collect();
+    let context = Context {
+        names: &names,
+        sheets: Some(&sheets),
+    };
     let mut block = held.block.clone();
     for (_, cell) in &mut block.cells {
         let Some(Formula::Text(text)) = &mut cell.formula else {
             continue;
         };
         if let Some(expression) = body(origin.dialect, text)
-            .and_then(|source| parse(source, origin.dialect, Context { names: &names }).ok())
+            .and_then(|source| parse(source, origin.dialect, context).ok())
         {
             let renamed = map_sheets(&expression, &mut |sheet| {
                 sheet_after_rename(sheet, &folded, new)
@@ -528,13 +540,18 @@ pub(crate) fn after_sheet_deletion(
     let mut origin = held.origin.clone();
     origin.sheets.retain(|sheet| *sheet != order[deleted]);
     let names: Vec<&str> = origin.names.iter().map(String::as_str).collect();
+    let sheets: Vec<&str> = held.origin.sheets.iter().map(String::as_str).collect();
+    let context = Context {
+        names: &names,
+        sheets: Some(&sheets),
+    };
     let mut block = held.block.clone();
     for (_, cell) in &mut block.cells {
         let Some(Formula::Text(text)) = &mut cell.formula else {
             continue;
         };
         if let Some(expression) = body(origin.dialect, text)
-            .and_then(|source| parse(source, origin.dialect, Context { names: &names }).ok())
+            .and_then(|source| parse(source, origin.dialect, context).ok())
         {
             *text = text_of(
                 origin.dialect,
@@ -582,14 +599,19 @@ pub(crate) fn after_name_deletion(
     }
     let dialect = held.origin.dialect;
     let names: Vec<&str> = held.origin.names.iter().map(String::as_str).collect();
+    let sheets: Vec<&str> = held.origin.sheets.iter().map(String::as_str).collect();
+    let context = Context {
+        names: &names,
+        sheets: Some(&sheets),
+    };
     let mut block = held.block.clone();
     let mut changed = false;
     for (_, cell) in &mut block.cells {
         let Some(Formula::Text(text)) = &mut cell.formula else {
             continue;
         };
-        let Some(expression) = body(dialect, text)
-            .and_then(|source| parse(source, dialect, Context { names: &names }).ok())
+        let Some(expression) =
+            body(dialect, text).and_then(|source| parse(source, dialect, context).ok())
         else {
             continue;
         };
@@ -654,12 +676,17 @@ pub(crate) fn after_name_rename(
             }
         }
         let names: Vec<&str> = held.origin.names.iter().map(String::as_str).collect();
+        let sheets: Vec<&str> = held.origin.sheets.iter().map(String::as_str).collect();
+        let context = Context {
+            names: &names,
+            sheets: Some(&sheets),
+        };
         for (_, cell) in &mut block.cells {
             let Some(Formula::Text(text)) = &mut cell.formula else {
                 continue;
             };
-            let Some(expression) = body(dialect, text)
-                .and_then(|source| parse(source, dialect, Context { names: &names }).ok())
+            let Some(expression) =
+                body(dialect, text).and_then(|source| parse(source, dialect, context).ok())
             else {
                 continue;
             };
@@ -706,9 +733,15 @@ pub(crate) fn after_lines_changed(workbook: &Workbook, clipboard: &Clipboard, in
 
 /// The formula text of a cell moved by `rows` and `columns`, the references that are not absolute
 /// moving with it; a text that cannot be read stays as it is.
-fn shifted_text(dialect: Dialect, names: &[&str], text: &str, rows: i64, columns: i64) -> String {
+fn shifted_text(
+    dialect: Dialect,
+    context: Context<'_>,
+    text: &str,
+    rows: i64,
+    columns: i64,
+) -> String {
     body(dialect, text)
-        .and_then(|source| parse(source, dialect, Context { names }).ok())
+        .and_then(|source| parse(source, dialect, context).ok())
         .map_or_else(
             || text.to_owned(),
             |expression| text_of(dialect, &shift_formula(&expression, rows, columns)),
@@ -782,9 +815,13 @@ fn find_followers(
     moved: Relocation,
 ) -> Result<Following, Error> {
     let mention = uppercase_name(&sheet_refs[moved.from_sheet].replace('\'', "''"));
+    let context = Context {
+        names: name_refs,
+        sheets: Some(sheet_refs),
+    };
     let mut rewrites = Vec::new();
     for (index, view) in workbook.sheets().enumerate() {
-        let mut reader = Reader::new(dialect, name_refs);
+        let mut reader = Reader::new(dialect, context);
         for (pos, cell) in view.cells_by_column() {
             let Some(formula) = cell.formula else {
                 continue;
@@ -795,8 +832,8 @@ fn find_followers(
             if index != moved.from_sheet && !uppercase_name(&text).contains(&mention) {
                 continue;
             }
-            let Some(expression) = body(dialect, &text)
-                .and_then(|source| parse(source, dialect, Context { names: name_refs }).ok())
+            let Some(expression) =
+                body(dialect, &text).and_then(|source| parse(source, dialect, context).ok())
             else {
                 continue;
             };
@@ -811,8 +848,7 @@ fn find_followers(
         .iter()
         .filter_map(|name| {
             let scope = name.scope.unwrap_or(0);
-            let expression =
-                parse_name(&name.expression, dialect, Context { names: name_refs }).ok()?;
+            let expression = parse_name(&name.expression, dialect, context).ok()?;
             let after = relocate(&expression, sheet_refs, scope, scope, moved);
             (after != expression).then(|| NamedExpression {
                 expression: print(&after, dialect),
@@ -972,6 +1008,7 @@ fn carried_block(
                 origin.dialect,
                 Context {
                     names: &source_names,
+                    sheets: Some(&sheets),
                 },
             )
             .ok()
@@ -1432,13 +1469,13 @@ fn special_block(
 /// coordinate relative, on the same sheet.
 fn transposed_text(
     dialect: Dialect,
-    names: &[&str],
+    context: Context<'_>,
     text: &str,
     from: CellPos,
     to: CellPos,
 ) -> Result<String, Error> {
     let expression = body(dialect, text)
-        .and_then(|source| parse(source, dialect, Context { names }).ok())
+        .and_then(|source| parse(source, dialect, context).ok())
         .ok_or(Error::UnsupportedPaste)?;
     let moved = |axis: sheetrs_core::AxisRef, limit: u32, index: i64| {
         u32::try_from(index)
@@ -1517,7 +1554,7 @@ fn transposed_block(
     held: &Held,
     corner: CellPos,
     dialect: Dialect,
-    names: &[&str],
+    context: Context<'_>,
 ) -> Result<Block, Error> {
     if !held.block.arrays.is_empty() {
         return Err(Error::UnsupportedPaste);
@@ -1531,7 +1568,7 @@ fn transposed_block(
         let formula = match &cell.formula {
             Some(Formula::Text(text)) => Some(Formula::Text(transposed_text(
                 dialect,
-                names,
+                context,
                 text,
                 *pos,
                 to(*pos),
@@ -1573,7 +1610,7 @@ fn transposed_block(
 fn shift_leaves_formulas(
     workbook: &Workbook,
     dialect: Dialect,
-    names: &[&str],
+    context: Context<'_>,
     dest: usize,
     region: (CellPos, CellPos),
 ) -> bool {
@@ -1604,7 +1641,7 @@ fn shift_leaves_formulas(
         rows.0 <= last.row && first.row <= rows.1 && cols.0 <= last.col && first.col <= cols.1
     };
     for (index, view) in workbook.sheets().enumerate() {
-        let mut reader = Reader::new(dialect, names);
+        let mut reader = Reader::new(dialect, context);
         for (pos, cell) in view.cells_by_column() {
             let Some(formula) = cell.formula else {
                 continue;
@@ -1616,9 +1653,10 @@ fn shift_leaves_formulas(
             if index == dest && inside {
                 return false;
             }
-            let Some(expression) = reader.text(&view, pos, formula).and_then(|(text, _)| {
-                parse(body(dialect, &text)?, dialect, Context { names }).ok()
-            }) else {
+            let Some(expression) = reader
+                .text(&view, pos, formula)
+                .and_then(|(text, _)| parse(body(dialect, &text)?, dialect, context).ok())
+            else {
                 return false;
             };
             let mut reaches = false;
@@ -1767,11 +1805,11 @@ fn paste_clipped(
     let dialect = dialect(workbook);
     let names = name_texts(workbook);
     let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
-    let sheet_names: Vec<String> = workbook
-        .sheets()
-        .map(|view| view.name().to_owned())
-        .collect();
-    let sheet_refs: Vec<&str> = sheet_names.iter().map(String::as_str).collect();
+    let sheet_refs: Vec<&str> = workbook.sheets().map(|view| view.name()).collect();
+    let context = Context {
+        names: &name_refs,
+        sheets: Some(&sheet_refs),
+    };
 
     // The formulas of the workbook follow a cut only while the workbook is as the cut left it;
     // any other paste of a cut, and every paste in another workbook, writes a block that carries
@@ -1802,7 +1840,7 @@ fn paste_clipped(
         let following = find_followers(workbook, dialect, &name_refs, &sheet_refs, moved)?;
         let rewrite = |text: &str| {
             Ok(body(dialect, text)
-                .and_then(|source| parse(source, dialect, Context { names: &name_refs }).ok())
+                .and_then(|source| parse(source, dialect, context).ok())
                 .map_or_else(
                     || text.to_owned(),
                     |expression| {
@@ -1817,9 +1855,9 @@ fn paste_clipped(
             Some(following),
         )
     } else {
-        let rewrite = |text: &str| Ok(shifted_text(dialect, &name_refs, text, rows, columns));
+        let rewrite = |text: &str| Ok(shifted_text(dialect, context, text, rows, columns));
         let block = if transpose {
-            transposed_block(&held, corner, dialect, &name_refs)?
+            transposed_block(&held, corner, dialect, context)?
         } else {
             moved_block(&held.block, rows, columns, &rewrite)?
         };
@@ -1841,7 +1879,7 @@ fn paste_clipped(
             (dest, &sheet),
             (corner, end),
             (block, chosen),
-            (dialect, &name_refs),
+            (dialect, context),
         )?,
         None => (block, end),
     };
@@ -1942,13 +1980,13 @@ fn special_written(
     (dest, sheet): (usize, &str),
     (corner, end): (CellPos, CellPos),
     (block, chosen): (Block, Special),
-    (dialect, names): (Dialect, &[&str]),
+    (dialect, context): (Dialect, Context<'_>),
 ) -> Result<(Block, CellPos), Error> {
     let view = workbook
         .sheets()
         .nth(dest)
         .ok_or_else(|| Error::NoSuchSheet(sheet.to_owned()))?;
-    let mut reader = Reader::new(dialect, names);
+    let mut reader = Reader::new(dialect, context);
     let Some(shift) = chosen.shift else {
         let current = take_block(&view, corner, end, &mut reader, false)?;
         return Ok((special_block(current, block, chosen, dialect)?, end));
@@ -1969,7 +2007,7 @@ fn special_written(
             (0, end.col - corner.col + 1),
         ),
     };
-    if !shift_leaves_formulas(workbook, dialect, names, dest, (corner, reach)) {
+    if !shift_leaves_formulas(workbook, dialect, context, dest, (corner, reach)) {
         return Err(Error::UnsupportedPaste);
     }
     arrays::inside(&view, corner, reach)?;

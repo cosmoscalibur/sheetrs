@@ -23,6 +23,9 @@ impl std::error::Error for Error {}
 pub struct Context<'a> {
     /// The defined names, which take the place of a cell reference with the same spelling.
     pub names: &'a [&'a str],
+    /// The sheets of the workbook. A run of sheets with an end that is not one of them is a name
+    /// that is not found (`nosuch:S1!A1`); with `None` every run is read as one.
+    pub sheets: Option<&'a [&'a str]>,
 }
 
 const ERRORS: &[&str] = &[
@@ -799,6 +802,9 @@ impl Parser<'_> {
                 };
                 if let (Some(last), Some('!')) = (last, self.peek()) {
                     self.at += 1;
+                    if !self.is_sheet(&word) || !self.is_sheet(&last) {
+                        return self.unknown_run(start);
+                    }
                     let sheets = Sheets {
                         first: word,
                         last: Some(last),
@@ -838,6 +844,55 @@ impl Parser<'_> {
             text: word,
             defined,
         })
+    }
+
+    /// Whether `name` is a sheet of the workbook, or may be one when the sheets are not known.
+    fn is_sheet(&self, name: &str) -> bool {
+        self.context.sheets.is_none_or(|sheets| {
+            sheets
+                .iter()
+                .any(|sheet| sheetrs_core::is_same_name(sheet, name))
+        })
+    }
+
+    /// A run of sheets from `start` to its `!` with an end that is not a sheet, and the cell after
+    /// it: one name that is not found, as `LibreOffice` keeps it. A `:` and a cell after it make a
+    /// range from the name to that cell (`nosuch:S1!A1:B2`, `nosuch:S1!A1:[.B2]` in ODS).
+    fn unknown_run(&mut self, start: usize) -> Result<Kind, Error> {
+        self.cell().ok_or(Error)?;
+        let name = Kind::Name {
+            text: self.chars[start..self.at].iter().collect(),
+            defined: false,
+        };
+        let mark = self.at;
+        if self.peek() == Some(':') {
+            self.at += 1;
+            let end = match self.peek() {
+                Some('[') if self.dialect == Dialect::OpenFormula => self.bracket_reference().ok(),
+                _ => self.cell().map(|cell| {
+                    Kind::Reference(Reference {
+                        sheets: None,
+                        area: Area::Cell(cell),
+                    })
+                }),
+            };
+            if let Some(end) = end {
+                return Ok(Kind::Binary {
+                    left: Box::new(Expr {
+                        before: String::new(),
+                        kind: name,
+                    }),
+                    operator: Binary::Range,
+                    operator_before: String::new(),
+                    right: Box::new(Expr {
+                        before: String::new(),
+                        kind: end,
+                    }),
+                });
+            }
+            self.at = mark;
+        }
+        Ok(name)
     }
 
     fn argument_separator(&self) -> char {

@@ -146,16 +146,19 @@ pub(crate) fn rectangle_of(
         .iter()
         .map(|name| name.name.as_str())
         .collect();
+    let sheets: Vec<&str> = workbook.sheets().map(|view| view.name()).collect();
     let parsed = parse_name(
         &defined.expression,
         dialect(workbook),
-        Context { names: &texts },
+        Context {
+            names: &texts,
+            sheets: Some(&sheets),
+        },
     )
     .map_err(|_| not_a_range())?;
     let Kind::Reference(reference) = parsed.kind else {
         return Err(not_a_range());
     };
-    let sheets: Vec<&str> = workbook.sheets().map(|view| view.name()).collect();
     let found = resolve(&reference, &sheets, 0).ok_or_else(not_a_range)?;
     let sheet = sheets.get(found.sheets.0).ok_or_else(not_a_range)?;
     Ok((
@@ -228,10 +231,18 @@ fn lower_unresolved(workbook: &mut Workbook, name: &str) -> Result<(), Error> {
         .map(|defined| defined.name.clone())
         .collect();
     let name_refs: Vec<&str> = texts.iter().map(String::as_str).collect();
+    let sheet_names: Vec<String> = workbook
+        .sheets()
+        .map(|view| view.name().to_owned())
+        .collect();
+    let sheet_refs: Vec<&str> = sheet_names.iter().map(String::as_str).collect();
     let mention = uppercase_name(name);
     rewrite_formulas(
         workbook,
-        &name_refs,
+        Context {
+            names: &name_refs,
+            sheets: Some(&sheet_refs),
+        },
         &|text| uppercase_name(text).contains(&mention),
         &|expression, stale| {
             let lowered = map_leaves(expression, &mut |leaf| {
@@ -308,12 +319,16 @@ pub(crate) fn rename_name(
         .iter()
         .map(|name| (name.name.as_str(), name.scope))
         .collect();
+    let sheets: Vec<&str> = workbook.sheets().map(|view| view.name()).collect();
+    let context = Context {
+        names: &name_refs,
+        sheets: Some(&sheets),
+    };
     let renamed: Vec<NamedExpression> = workbook
         .names()
         .iter()
         .filter_map(|owner| {
-            let parsed =
-                parse_name(&owner.expression, dialect, Context { names: &name_refs }).ok()?;
+            let parsed = parse_name(&owner.expression, dialect, context).ok()?;
             let Ok(expression) = map_leaves(&parsed, &mut |leaf| {
                 Ok::<_, Infallible>(match leaf {
                     Kind::Name { text, .. }
@@ -361,9 +376,14 @@ fn formulas_that_read_names(
 ) -> Vec<(usize, CellPos)> {
     let dialect = dialect(workbook);
     let folded_names: Vec<String> = names.iter().map(|name| uppercase_name(name)).collect();
+    let sheets: Vec<&str> = workbook.sheets().map(|view| view.name()).collect();
+    let context = Context {
+        names,
+        sheets: Some(&sheets),
+    };
     let mut found = Vec::new();
     for (index, view) in workbook.sheets().enumerate() {
-        let mut reader = Reader::new(dialect, names);
+        let mut reader = Reader::new(dialect, context);
         for (pos, cell) in view.cells_by_column() {
             let Some(formula) = cell.formula else {
                 continue;
@@ -378,8 +398,8 @@ fn formulas_that_read_names(
                 continue;
             }
             let reads = Cell::new(false);
-            let parsed = body(dialect, &text)
-                .and_then(|source| parse(source, dialect, Context { names }).ok());
+            let parsed =
+                body(dialect, &text).and_then(|source| parse(source, dialect, context).ok());
             if let Some(expression) = parsed {
                 let Ok(_) = map_leaves(&expression, &mut |leaf| {
                     if let Kind::Name { text, defined } = leaf

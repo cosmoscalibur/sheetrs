@@ -352,7 +352,10 @@ mod tests {
             scope: None,
             expression: read("S2!$B$1:$B$3"),
         }];
-        let context = Context { names: &["Total"] };
+        let context = Context {
+            names: &["Total"],
+            sheets: None,
+        };
         let expression = parse("SUM(A1:A2)+Total", Dialect::Ooxml, context).expect("a formula");
         let found = precedents(&expression, &["S1", "S2"], 0, &names);
         assert_eq!(found.len(), 2);
@@ -377,7 +380,10 @@ mod tests {
             scope: None,
             expression: read("S2!$B$1:$B$3"),
         }];
-        let context = Context { names: &["Total"] };
+        let context = Context {
+            names: &["Total"],
+            sheets: None,
+        };
         let text = "ROW((A1:A3))+ROWS(Total)+COLUMN(((B2)))+SUM(C1)";
         let expression = parse(text, Dialect::Ooxml, context).expect("a formula");
         let found = reads(&expression, &["S1", "S2"], 0, &names);
@@ -394,7 +400,10 @@ mod tests {
             scope: None,
             expression: read("B5"),
         }];
-        let context = Context { names: &["x"] };
+        let context = Context {
+            names: &["x"],
+            sheets: None,
+        };
         let expression = parse("_xlfn.LET(x,A1,x+1)", Dialect::Ooxml, context).expect("a formula");
         let found = precedents(&expression, &["S1"], 0, &names);
         assert_eq!(found.len(), 1);
@@ -411,6 +420,7 @@ mod tests {
         let depends = |text: &str| {
             let context = Context {
                 names: &["Visible"],
+                sheets: None,
             };
             let expression = parse(text, Dialect::Ooxml, context).expect("a formula");
             reads(&expression, &["S1"], 0, &defined).hand_hidden
@@ -449,6 +459,7 @@ mod tests {
         let depends = |text: &str| {
             let context = Context {
                 names: &["Visible"],
+                sheets: None,
             };
             let expression = parse(text, Dialect::Ooxml, context).expect("a formula");
             reads(&expression, &["S1"], 0, &defined).filtered
@@ -486,7 +497,10 @@ mod tests {
             expression: read("OFFSET(A1,0,0,3,1)"),
         }];
         let volatile = |text: &str| {
-            let context = Context { names: &["Range"] };
+            let context = Context {
+                names: &["Range"],
+                sheets: None,
+            };
             let expression = parse(text, Dialect::Ooxml, context).expect("a formula");
             reads(&expression, &["S1"], 0, &defined).volatile
         };

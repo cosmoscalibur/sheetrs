@@ -286,8 +286,13 @@ fn copied_names(
         .iter()
         .map(|name| name.name.as_str())
         .collect();
+    let sheets: Vec<&str> = workbook.sheets().map(|view| view.name()).collect();
+    let context = Context {
+        names: &defined,
+        sheets: Some(&sheets),
+    };
     let rewrite = |name: &NamedExpression| {
-        let parsed = parse_name(&name.expression, dialect, Context { names: &defined }).ok()?;
+        let parsed = parse_name(&name.expression, dialect, context).ok()?;
         let mut names_sheet = false;
         let rewritten = map_leaves(&parsed, &mut |leaf| {
             let Kind::Reference(reference) = leaf else {
@@ -353,12 +358,21 @@ fn name_missing_as_error(workbook: &mut Workbook, index: usize) -> Result<(), Er
         .map(|name| name.name.clone())
         .collect();
     let defined_refs: Vec<&str> = defined.iter().map(String::as_str).collect();
+    let sheet_names: Vec<String> = workbook
+        .sheets()
+        .map(|view| view.name().to_owned())
+        .collect();
+    let sheet_refs: Vec<&str> = sheet_names.iter().map(String::as_str).collect();
+    let context = Context {
+        names: &defined_refs,
+        sheets: Some(&sheet_refs),
+    };
     let exists = |text: &str| {
         workbook.names().iter().any(|name| {
             name.scope.is_none() || name.scope == Some(index)
         } && is_same_name(&name.name, text))
     };
-    let mut reader = Reader::new(dialect, &defined_refs);
+    let mut reader = Reader::new(dialect, context);
     let mut edits: Vec<(CellPos, String)> = Vec::new();
     let has_groups = {
         let Some(view) = workbook.sheets().nth(index) else {
@@ -380,13 +394,7 @@ fn name_missing_as_error(workbook: &mut Workbook, index: usize) -> Result<(), Er
             let Some(inner) = body(dialect, &text) else {
                 continue;
             };
-            let Ok(expression) = parse(
-                inner,
-                dialect,
-                Context {
-                    names: &defined_refs,
-                },
-            ) else {
+            let Ok(expression) = parse(inner, dialect, context) else {
                 continue;
             };
             let rewritten = map_leaves(&expression, &mut |leaf| {
@@ -473,7 +481,7 @@ pub(crate) fn sheet_after_rename(reference: &str, old: &str, name: &str) -> Stri
 /// cells of every sheet and the defined names that the model does not hold.
 fn rewrite_packaged_formulas(
     workbook: &mut Workbook,
-    name_refs: &[&str],
+    context: Context<'_>,
     mention: &str,
     change: &dyn Fn(&Expr) -> Expr,
 ) -> Result<(), Error> {
@@ -481,7 +489,7 @@ fn rewrite_packaged_formulas(
         if !uppercase_name(formula).contains(mention) {
             return formula.to_owned();
         }
-        parse(formula, Dialect::Ooxml, Context { names: name_refs }).map_or_else(
+        parse(formula, Dialect::Ooxml, context).map_or_else(
             |_| formula.to_owned(),
             |expression| print(&change(&expression), Dialect::Ooxml),
         )
@@ -552,13 +560,21 @@ pub(crate) fn rename_sheet(
         .map(|defined| defined.name.clone())
         .collect();
     let name_refs: Vec<&str> = name_texts.iter().map(String::as_str).collect();
+    let sheet_names: Vec<String> = workbook
+        .sheets()
+        .map(|view| view.name().to_owned())
+        .collect();
+    let sheet_refs: Vec<&str> = sheet_names.iter().map(String::as_str).collect();
+    let context = Context {
+        names: &name_refs,
+        sheets: Some(&sheet_refs),
+    };
     let renamed_names: Vec<NamedExpression> = workbook
         .names()
         .iter()
         .filter(|defined| uppercase_name(&defined.expression).contains(&mention))
         .filter_map(|defined| {
-            let parsed =
-                parse_name(&defined.expression, dialect, Context { names: &name_refs }).ok()?;
+            let parsed = parse_name(&defined.expression, dialect, context).ok()?;
             let renamed = map_sheets(&parsed, &mut |reference| {
                 sheet_after_rename(reference, &old, name)
             });
@@ -571,7 +587,7 @@ pub(crate) fn rename_sheet(
     let backup = workbook.clone();
     let renamed = rewrite_formulas(
         workbook,
-        &name_refs,
+        context,
         &|text| uppercase_name(text).contains(&mention),
         &|expression, stale| {
             let renamed = map_sheets(expression, &mut |reference| {
@@ -587,7 +603,7 @@ pub(crate) fn rename_sheet(
         for defined in renamed_names {
             workbook.set_name_expression(defined.scope, &defined.name, &defined.expression);
         }
-        rewrite_packaged_formulas(workbook, &name_refs, &mention, &|expression| {
+        rewrite_packaged_formulas(workbook, context, &mention, &|expression| {
             map_sheets(expression, &mut |reference| {
                 sheet_after_rename(reference, &old, name)
             })
@@ -742,6 +758,11 @@ pub(crate) fn delete_sheet(
         .map(|defined| defined.name.clone())
         .collect();
     let name_refs: Vec<&str> = name_texts.iter().map(String::as_str).collect();
+    let order_refs: Vec<&str> = order.iter().map(String::as_str).collect();
+    let context = Context {
+        names: &name_refs,
+        sheets: Some(&order_refs),
+    };
     let changed_names: Vec<NamedExpression> = workbook
         .names()
         .iter()
@@ -749,8 +770,7 @@ pub(crate) fn delete_sheet(
             defined.scope != Some(index) && uppercase_name(&defined.expression).contains(&mention)
         })
         .filter_map(|defined| {
-            let parsed =
-                parse_name(&defined.expression, dialect, Context { names: &name_refs }).ok()?;
+            let parsed = parse_name(&defined.expression, dialect, context).ok()?;
             let changed = after_deletion(&parsed, &order, index);
             (changed != parsed).then(|| NamedExpression {
                 expression: print(&changed, dialect),
@@ -769,7 +789,7 @@ pub(crate) fn delete_sheet(
         .and_then(|()| {
             rewrite_formulas(
                 workbook,
-                &name_refs,
+                context,
                 &|text| uppercase_name(text).contains(&mention),
                 &|expression, _| {
                     let changed = after_deletion(expression, &order, index);
@@ -784,7 +804,7 @@ pub(crate) fn delete_sheet(
             for defined in changed_names {
                 workbook.set_name_expression(defined.scope, &defined.name, &defined.expression);
             }
-            rewrite_packaged_formulas(workbook, &name_refs, &mention, &|expression| {
+            rewrite_packaged_formulas(workbook, context, &mention, &|expression| {
                 after_deletion(expression, &order, index)
             })?;
             if none_other_shown {

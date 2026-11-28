@@ -43,7 +43,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .iter()
         .map(|name| name.name.as_str())
         .collect();
-    let context = Context { names: &names };
+    let sheets: Vec<&str> = workbook.sheets().map(|view| view.name()).collect();
+    let context = Context {
+        names: &names,
+        sheets: Some(&sheets),
+    };
     let mut out = BufWriter::new(std::io::stdout().lock());
     for (index, sheet) in workbook.sheets().enumerate() {
         for (pos, cell) in sheet.cells_by_column() {

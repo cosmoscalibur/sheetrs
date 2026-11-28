@@ -124,8 +124,15 @@ fn calculate(tag: &str, how: &str) -> Result<Vec<String>, Box<dyn StdError>> {
         if skipped.iter().any(|known| known == input) {
             continue;
         }
-        let expression = parse(input, Dialect::Ooxml, Context { names: &[] })
-            .map_err(|_| format!("not read: {input}"))?;
+        let expression = parse(
+            input,
+            Dialect::Ooxml,
+            Context {
+                names: &[],
+                sheets: None,
+            },
+        )
+        .map_err(|_| format!("not read: {input}"))?;
         let site = Site {
             workbook: &book,
             sheet: 0,
@@ -177,8 +184,15 @@ fn es_es_calculates() -> Result<(), Box<dyn StdError>> {
 }
 
 fn text_of(book: &Workbook, formula: &str) -> Result<String, Box<dyn StdError>> {
-    let expression = parse(formula, Dialect::Ooxml, Context { names: &[] })
-        .map_err(|_| format!("not read: {formula}"))?;
+    let expression = parse(
+        formula,
+        Dialect::Ooxml,
+        Context {
+            names: &[],
+            sheets: None,
+        },
+    )
+    .map_err(|_| format!("not read: {formula}"))?;
     let site = Site {
         workbook: book,
         sheet: 0,

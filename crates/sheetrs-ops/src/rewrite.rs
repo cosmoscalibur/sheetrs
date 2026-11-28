@@ -23,12 +23,13 @@ struct Pending {
 }
 
 /// Applies `change` to every formula of the workbook whose text `wanted` accepts and that can be
-/// read, `change` being given the expression and whether the cell is stale. The shared formulas of
+/// read with `context` (the names and the sheets the texts were written with), `change` being given
+/// the expression and whether the cell is stale. The shared formulas of
 /// a sheet that has a change are written out one by one. Nothing changes when a shared formula
 /// that may be one of them cannot be read, or when a text does not fit the tables.
 pub(crate) fn rewrite_formulas(
     workbook: &mut Workbook,
-    names: &[&str],
+    context: Context<'_>,
     wanted: &dyn Fn(&str) -> bool,
     change: &dyn Fn(&Expr, bool) -> Option<Change>,
 ) -> Result<(), Error> {
@@ -36,7 +37,7 @@ pub(crate) fn rewrite_formulas(
     let mut writes: Vec<Pending> = Vec::new();
     let mut unshared = Vec::new();
     for (index, view) in workbook.sheets().enumerate() {
-        let mut reader = Reader::new(dialect, names);
+        let mut reader = Reader::new(dialect, context);
         let mut changes: Vec<Pending> = Vec::new();
         let mut members: Vec<Pending> = Vec::new();
         let mut unreadable = false;
@@ -51,7 +52,7 @@ pub(crate) fn rewrite_formulas(
             let outcome = wanted(&text)
                 .then(|| body(dialect, &text))
                 .flatten()
-                .and_then(|source| parse(source, dialect, Context { names }).ok())
+                .and_then(|source| parse(source, dialect, context).ok())
                 .and_then(|expression| change(&expression, cell.stale));
             match outcome {
                 Some(Change { expression, stale }) => changes.push(Pending {

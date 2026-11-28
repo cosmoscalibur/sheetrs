@@ -81,7 +81,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .iter()
         .map(|name| name.name.as_str())
         .collect();
-    let context = Context { names: &names };
+    let sheets: Vec<&str> = workbook.sheets().map(|view| view.name()).collect();
+    let context = Context {
+        names: &names,
+        sheets: Some(&sheets),
+    };
     let (mut texts, mut shared, mut unparsed) = (0_usize, 0_usize, 0_usize);
     let mut parsed: Vec<Expr> = Vec::new();
     for view in workbook.sheets() {

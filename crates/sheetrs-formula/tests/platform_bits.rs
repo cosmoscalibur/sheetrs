@@ -330,8 +330,15 @@ fn transcendental_bits_platform_independent() -> Result<(), Box<dyn std::error::
     let workbook = sheetrs_testkit::formulas::fixture(&[], DateSystem::Date1900, true)?;
     let mut differences = Vec::new();
     for &(input, engine, oracle) in CASES {
-        let expression = parse(input, Dialect::Ooxml, Context { names: &[] })
-            .map_err(|error| format!("{input}: {error:?}"))?;
+        let expression = parse(
+            input,
+            Dialect::Ooxml,
+            Context {
+                names: &[],
+                sheets: None,
+            },
+        )
+        .map_err(|error| format!("{input}: {error:?}"))?;
         let site = Site {
             workbook: &workbook,
             sheet: 0,
