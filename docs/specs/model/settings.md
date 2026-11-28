@@ -35,8 +35,12 @@ Every row cites the test that holds it; the observations are those of the oracle
 
 ## Options that are kept and change nothing that is calculated
 
-`LookUpLabels` (`table:automatic-find-labels`), the two-digit year of `table:null-year`, `StandardDecimals`, the `calcMode`,
+`LookUpLabels` (`table:automatic-find-labels`), the two-digit year of `table:null-year`, `StandardDecimals`, the
 `calcId` and `fullCalcOnLoad` of XLSX, and the other attributes of `calcPr` are read and written back as they are.
+
+The calculation mode (`Settings::calculation`) and the update of links (`Settings::link_update`) are read into the
+settings for the linter and change nothing that is calculated: the engine calculates when it is asked and never opens a
+linked document. How each format says them is in [data for the linter](lint-data.md).
 
 ## Open defects
 

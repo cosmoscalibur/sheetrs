@@ -5,7 +5,7 @@
 use std::fmt::Write as _;
 
 use quick_xml::events::{BytesStart, Event};
-use sheetrs_core::{Iteration, Settings};
+use sheetrs_core::{CalculationMode, Iteration, Settings};
 
 use crate::Error;
 use crate::lexical;
@@ -13,7 +13,13 @@ use crate::xml::attribute;
 
 const PREFIX: &str = "calcPr@";
 /// The attributes that are read into a setting; any other is kept as it is.
-const MODELLED: &[&str] = &["iterate", "iterateCount", "iterateDelta", "fullPrecision"];
+const MODELLED: &[&str] = &[
+    "iterate",
+    "iterateCount",
+    "iterateDelta",
+    "fullPrecision",
+    "calcMode",
+];
 /// The change under which an iteration stops when the element exists and says nothing, which
 /// differs from that of a workbook without the element.
 const ELEMENT_DELTA: f64 = 0.0001;
@@ -36,6 +42,14 @@ pub(crate) fn read(
     }
     if let Some(text) = attribute(element, "fullPrecision", part)? {
         settings.precision_as_shown = !lexical::workbook_flag(&text);
+    }
+    if let Some(text) = attribute(element, "calcMode", part)? {
+        // `LibreOffice` calculates by hand whatever is neither of the automatic modes.
+        settings.calculation = match text.as_str() {
+            "auto" => CalculationMode::Automatic,
+            "autoNoTable" => CalculationMode::AutomaticExceptTables,
+            _ => CalculationMode::Manual,
+        };
     }
     let mut attributes = element.attributes();
     attributes.with_checks(false);
@@ -62,6 +76,11 @@ pub(crate) fn element(settings: &Settings) -> String {
     );
     if settings.precision_as_shown {
         text.push_str(r#" fullPrecision="false""#);
+    }
+    match settings.calculation {
+        CalculationMode::Automatic => {}
+        CalculationMode::AutomaticExceptTables => text.push_str(r#" calcMode="autoNoTable""#),
+        CalculationMode::Manual => text.push_str(r#" calcMode="manual""#),
     }
     for (key, value) in &settings.opaque {
         if let Some(name) = key.strip_prefix(PREFIX) {
@@ -122,5 +141,6 @@ pub(crate) fn unchanged(tail: &str, settings: &Settings) -> bool {
     }
     found.iteration == settings.iteration
         && found.precision_as_shown == settings.precision_as_shown
+        && found.calculation == settings.calculation
         && found.opaque == settings.opaque
 }

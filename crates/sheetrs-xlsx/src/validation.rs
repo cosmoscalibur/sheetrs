@@ -88,7 +88,8 @@ fn literal_items(formula: &str) -> Option<Vec<String>> {
     )
 }
 
-fn areas_of(sqref: &str) -> Vec<(CellPos, CellPos)> {
+/// The rectangles of a list of references separated by spaces, as `sqref` holds them.
+pub(crate) fn areas_of(sqref: &str) -> Vec<(CellPos, CellPos)> {
     sqref
         .split_whitespace()
         .filter_map(lexical::area)

@@ -1,5 +1,7 @@
 //! Core types of sheetrs.
 
+mod cell_style;
+mod conditional;
 mod coord;
 mod date;
 mod digit;
@@ -31,6 +33,8 @@ pub fn threads_for(cells: usize) -> usize {
     }
 }
 
+pub use cell_style::{CellProtection, CellStyle};
+pub use conditional::{ConditionOperator, ConditionalEntry, ConditionalFormat};
 pub use coord::{AxisRef, CellPos, CellRef, MAX_COLS, MAX_ROWS, RefError};
 pub use digit::digit_twips;
 pub use filter::{AutoFilter, FilterCondition, FilterOperator};
@@ -40,7 +44,9 @@ pub use name_comparison::{is_same_name, push_comparison_letters, uppercase_name}
 pub use opaque::{
     Frame, OpaquePackage, OpaquePart, PackageFormat, Pristine, SheetOpaque, StyleRun, StyledCells,
 };
-pub use settings::{Environment, Iteration, Overrides, SearchMode, Settings};
+pub use settings::{
+    CalculationMode, Environment, Iteration, LinkUpdate, Overrides, SearchMode, Settings,
+};
 pub use store::{
     AbsorbError, Block, CellView, EditError, FormulaRef, LimitError, Line, MAX_ARRAY_CELLS,
     RowMajor, SharedMember, SheetBuilder, SheetView, ValueRef,
@@ -50,6 +56,7 @@ pub use validation::{
     ValidationOperator,
 };
 pub use workbook::{
-    Cell, DateSystem, ErrorKind, ExternalLink, Formula, FormulaGrammar, MACRO_WARNING, MacroKind,
-    MacroModule, NamedExpression, SecurityWarning, Value, Visibility, Workbook,
+    Cell, DateSystem, ErrorKind, ExternalLink, FileProperties, Formula, FormulaGrammar,
+    MACRO_WARNING, MacroKind, MacroModule, NamedExpression, SecurityWarning, Value, Visibility,
+    Workbook,
 };

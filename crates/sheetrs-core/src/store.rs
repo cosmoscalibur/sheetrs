@@ -498,6 +498,12 @@ pub(crate) struct Sheet {
     has_shared: bool,
     /// The data validations the file had.
     validations: Vec<crate::Validation>,
+    /// The conditional formats the file had.
+    conditional_formats: Vec<crate::ConditionalFormat>,
+    /// The merged areas the file had, as their first and last cells.
+    merged_areas: Vec<(CellPos, CellPos)>,
+    /// Whether the file protects the sheet.
+    protected: bool,
     /// The automatic filter the file had.
     autofilter: Option<crate::AutoFilter>,
     /// What the sheet carries from its package.
@@ -1317,7 +1323,13 @@ pub struct SheetBuilder<'a> {
     sheet: Sheet,
     /// The formula texts and slots the workbook held when the builder started.
     formulas_at_start: (usize, usize),
+    /// The merged areas of the sheet by the bands of [`MERGE_BAND_ROWS`] rows they touch, as their
+    /// places in its list, so that an area is checked only against the ones near it.
+    merge_bands: FxHashMap<u32, Vec<usize>>,
 }
+
+/// The rows of a band of the index of merged areas that a builder keeps.
+const MERGE_BAND_ROWS: u32 = 64;
 
 impl<'a> SheetBuilder<'a> {
     pub(crate) fn new(workbook: &'a mut Workbook, name: String) -> Self {
@@ -1328,6 +1340,7 @@ impl<'a> SheetBuilder<'a> {
         Self {
             workbook,
             formulas_at_start,
+            merge_bands: FxHashMap::default(),
             sheet: Sheet {
                 name,
                 visibility: Visibility::Visible,
@@ -1340,6 +1353,9 @@ impl<'a> SheetBuilder<'a> {
                 history: FxHashMap::default(),
                 has_shared: false,
                 validations: Vec::new(),
+                conditional_formats: Vec::new(),
+                merged_areas: Vec::new(),
+                protected: false,
                 autofilter: None,
                 appearance: Appearance::default(),
                 last_column: 0,
@@ -1356,6 +1372,46 @@ impl<'a> SheetBuilder<'a> {
     /// Adds a data validation of the sheet.
     pub fn add_validation(&mut self, validation: crate::Validation) {
         self.sheet.validations.push(validation);
+    }
+
+    /// Adds a conditional format of the sheet.
+    pub fn add_conditional_format(&mut self, format: crate::ConditionalFormat) {
+        self.sheet.conditional_formats.push(format);
+    }
+
+    /// Adds a merged area of the sheet, from `first` to `last`, unless it is a single cell or
+    /// overlaps an area that the sheet has; returns whether it was added.
+    pub fn add_merged_area(&mut self, first: CellPos, last: CellPos) -> bool {
+        if first == last || first.row > last.row || first.col > last.col {
+            return false;
+        }
+        let areas = &self.sheet.merged_areas;
+        let overlaps = |index: &usize| {
+            areas.get(*index).is_some_and(|(a, b)| {
+                a.row <= last.row && first.row <= b.row && a.col <= last.col && first.col <= b.col
+            })
+        };
+        let bands = first.row / MERGE_BAND_ROWS..=last.row / MERGE_BAND_ROWS;
+        if bands.clone().any(|band| {
+            self.merge_bands
+                .get(&band)
+                .is_some_and(|found| found.iter().any(overlaps))
+        }) {
+            return false;
+        }
+        for band in bands {
+            self.merge_bands
+                .entry(band)
+                .or_default()
+                .push(self.sheet.merged_areas.len());
+        }
+        self.sheet.merged_areas.push((first, last));
+        true
+    }
+
+    /// Sets whether the sheet is protected.
+    pub fn set_protected(&mut self, protected: bool) {
+        self.sheet.protected = protected;
     }
 
     /// Sets what the sheet carries from its package.
@@ -1861,6 +1917,30 @@ impl<'a> SheetView<'a> {
         })
     }
 
+    /// The first and last cell of the smallest rectangle that holds every cell with a value or a
+    /// formula, the used area of the office, or `None` when there is none. A cell with only a
+    /// style is left out, which [`SheetView::extent`] counts. It costs a pass over the cells.
+    #[must_use]
+    pub fn used_area(&self) -> Option<(CellPos, CellPos)> {
+        self.cells_by_column()
+            .filter(|(_, cell)| cell.formula.is_some() || !matches!(cell.value, ValueRef::Empty))
+            .fold(None, |area, (pos, _)| {
+                Some(match area {
+                    None => (pos, pos),
+                    Some((first, last)) => (
+                        CellPos {
+                            row: first.row.min(pos.row),
+                            col: first.col.min(pos.col),
+                        },
+                        CellPos {
+                            row: last.row.max(pos.row),
+                            col: last.col.max(pos.col),
+                        },
+                    ),
+                })
+            })
+    }
+
     /// The formatted text of the cell at `pos` and the text it has without formatting, when the
     /// cell holds formatted text.
     #[must_use]
@@ -1914,6 +1994,26 @@ impl<'a> SheetView<'a> {
     #[must_use]
     pub fn validations(&self) -> &'a [crate::Validation] {
         &self.sheet.validations
+    }
+
+    /// The conditional formats the file had, in its order, which the operations do not change.
+    #[must_use]
+    pub fn conditional_formats(&self) -> &'a [crate::ConditionalFormat] {
+        &self.sheet.conditional_formats
+    }
+
+    /// The merged areas the file had, as their first and last cells, in the order they were
+    /// read; none is a single cell and no two overlap. The operations do not change them.
+    #[must_use]
+    pub fn merged_areas(&self) -> &'a [(CellPos, CellPos)] {
+        &self.sheet.merged_areas
+    }
+
+    /// Whether the file protects the sheet, so that its locked cells cannot be changed (see
+    /// [`Workbook::protection_of`](crate::Workbook::protection_of)).
+    #[must_use]
+    pub fn is_protected(&self) -> bool {
+        self.sheet.protected
     }
 
     /// The first cells of the array formulas that the file marks as dynamic.

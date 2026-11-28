@@ -133,7 +133,7 @@ pub struct LineAttrs {
     pub size: Option<Size>,
     /// Whether the size was set, as opposed to fitted to the contents by the program.
     pub custom: bool,
-    /// The cell style (see [`Workbook::set_number_formats`](crate::Workbook::set_number_formats))
+    /// The cell style (see [`Workbook::cell_styles`](crate::Workbook::cell_styles))
     /// that the cells of the line without a style of their own have.
     pub style: Option<u32>,
     /// The attributes of an XLSX package that the model does not interpret, as the package

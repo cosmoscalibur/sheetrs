@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::CellPos;
 use crate::Locale;
+use crate::cell_style::{CellProtection, CellStyle};
 use crate::opaque::OpaquePackage;
 use crate::settings::{Environment, Overrides, Settings};
 use crate::store::{
@@ -157,6 +158,19 @@ pub struct ExternalLink {
     pub target: String,
 }
 
+/// What is known of the file a workbook was read from, apart from its content.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FileProperties {
+    /// When the document was created, as its properties say: a serial number of the 1900 date
+    /// system, in UTC when the text has an offset and as written otherwise.
+    pub created: Option<f64>,
+    /// The bytes of the file.
+    pub size: Option<u64>,
+    /// The extension of the name of the file, without the point, as the name has it; the readers
+    /// of a stream do not know it, and whoever opens the file by its name sets it.
+    pub extension: Option<String>,
+}
+
 /// What kind of code a [`MacroModule`] holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MacroKind {
@@ -235,6 +249,8 @@ pub struct Workbook {
     /// The targets of `external_links`, to tell a repeated one at once.
     external_targets: std::collections::HashSet<String>,
     macro_modules: Vec<MacroModule>,
+    /// The code of each module of `macro_modules`, by its place, when the reader read it.
+    macro_code: Vec<Option<String>>,
     opaque: Option<OpaquePackage>,
     names: Vec<NamedExpression>,
     /// What the document says about its calculation.
@@ -255,51 +271,68 @@ pub struct Workbook {
     uncarried: Option<String>,
     /// Why the default font of the document was not applied, when it was not.
     default_font_issue: Option<String>,
-    /// The number format of each cell style of the package, as the office shows its code.
-    number_formats: Vec<Arc<str>>,
+    /// The cell styles, by their number.
+    cell_styles: Vec<CellStyle>,
+    file: FileProperties,
 }
 
 impl Workbook {
-    /// Sets the number format of each cell style: `formats[style]` is the code of the format of
-    /// the style of that number, as the office shows it.
-    pub fn set_number_formats(&mut self, formats: Vec<String>) {
-        self.number_formats = formats.into_iter().map(Arc::from).collect();
+    /// Sets the cell styles: `styles[style]` is the style of that number.
+    pub fn set_cell_styles(&mut self, styles: Vec<CellStyle>) {
+        self.cell_styles = styles;
     }
 
-    /// The style whose number format is `code`, as the office shows it: the first style that has
-    /// it, or a new one. `General` is the style 0, which a workbook has from the start.
-    pub fn style_for_format(&mut self, code: &str) -> u32 {
-        if self.number_formats.is_empty() {
-            self.number_formats.push(Arc::from("General"));
+    /// The number of the style `style`: the first style that equals it, or a new one. `General`
+    /// with the default protection is the style 0, which a workbook has from the start.
+    pub fn style_for(&mut self, style: CellStyle) -> u32 {
+        if self.cell_styles.is_empty() {
+            self.cell_styles.push(CellStyle::default());
         }
-        let found = self
-            .number_formats
-            .iter()
-            .position(|known| &**known == code);
+        let found = self.cell_styles.iter().position(|known| *known == style);
         let index = found.unwrap_or_else(|| {
-            self.number_formats.push(Arc::from(code));
-            self.number_formats.len() - 1
+            self.cell_styles.push(style);
+            self.cell_styles.len() - 1
         });
         u32::try_from(index).unwrap_or(0)
     }
 
-    /// The number format of each cell style, in the order of the styles, as the office shows its
-    /// code.
-    #[must_use]
-    pub fn number_formats(&self) -> &[Arc<str>] {
-        &self.number_formats
+    /// The number of the style whose number format is `code`, as the office shows it, with the
+    /// default protection (see [`Workbook::style_for`]).
+    pub fn style_for_format(&mut self, code: &str) -> u32 {
+        self.style_for(CellStyle::with_format(code))
     }
 
-    /// The code of the number format of the cell at `pos` of the sheet `sheet`, as the office
-    /// shows it: the style of the cell, else that of its row, else that of its column;
-    /// `General` when none is set or the workbook knows no formats.
+    /// The cell styles, in the order of their numbers.
     #[must_use]
-    pub fn number_format_of(&self, sheet: usize, pos: CellPos) -> &str {
+    pub fn cell_styles(&self) -> &[CellStyle] {
+        &self.cell_styles
+    }
+
+    /// The style of the cell at `pos` of the sheet `sheet`: the style of the cell, else that of its
+    /// row, else that of its column; `None` when none is set or the workbook knows no styles.
+    #[must_use]
+    pub fn cell_style_of(&self, sheet: usize, pos: CellPos) -> Option<&CellStyle> {
         self.sheets()
             .nth(sheet)
             .and_then(|view| view.style_at(pos))
-            .and_then(|style| self.number_formats.get(usize::try_from(style).ok()?))
-            .map_or("General", |format| &**format)
+            .and_then(|style| self.cell_styles.get(usize::try_from(style).ok()?))
+    }
+
+    /// The code of the number format of the cell at `pos` of the sheet `sheet`, as the office
+    /// shows it (see [`Workbook::cell_style_of`]); `General` when the cell has no style.
+    #[must_use]
+    pub fn number_format_of(&self, sheet: usize, pos: CellPos) -> &str {
+        self.cell_style_of(sheet, pos)
+            .map_or("General", |style| &*style.number_format)
+    }
+
+    /// The protection of the cell at `pos` of the sheet `sheet` (see [`Workbook::cell_style_of`]);
+    /// that of the default style when the cell has no style.
+    #[must_use]
+    pub fn protection_of(&self, sheet: usize, pos: CellPos) -> CellProtection {
+        self.cell_style_of(sheet, pos)
+            .map(|style| style.protection)
+            .unwrap_or_default()
     }
 
     /// The width in twips of the digit of the default font of the document, by which the width in
@@ -1025,6 +1058,17 @@ impl Workbook {
         self.date_system = date_system;
     }
 
+    /// What is known of the file the workbook was read from.
+    #[must_use]
+    pub fn file_properties(&self) -> &FileProperties {
+        &self.file
+    }
+
+    /// Replaces what is known of the file the workbook was read from; it is not written.
+    pub fn set_file_properties(&mut self, file: FileProperties) {
+        self.file = file;
+    }
+
     /// The documents that formulas of the workbook refer to, each once, in the order they were
     /// found.
     #[must_use]
@@ -1045,9 +1089,23 @@ impl Workbook {
         (!self.macro_modules.is_empty()).then_some(MACRO_WARNING)
     }
 
-    /// Records a module of macro code.
+    /// Records a module of macro code whose code is not read.
     pub fn add_macro_module(&mut self, module: MacroModule) {
         self.macro_modules.push(module);
+        self.macro_code.push(None);
+    }
+
+    /// Records a module of macro code with its code.
+    pub fn add_macro_module_with_code(&mut self, module: MacroModule, code: String) {
+        self.macro_modules.push(module);
+        self.macro_code.push(Some(code));
+    }
+
+    /// The code of the module at `index` of [`Workbook::macro_modules`], as the file stores it,
+    /// with the line ends it has; `None` when the reader did not read it.
+    #[must_use]
+    pub fn macro_code(&self, index: usize) -> Option<&str> {
+        self.macro_code.get(index)?.as_deref()
     }
 
     /// The names of the workbook and of its sheets, in the order they were defined.
@@ -1156,6 +1214,8 @@ impl Workbook {
             settings.iteration.enabled,
             settings.iteration.steps,
             settings.iteration.minimum_change.to_bits(),
+            settings.calculation,
+            settings.link_update,
             &settings.opaque,
         )
             .hash(&mut hasher);
@@ -1182,6 +1242,8 @@ impl Workbook {
             }
             sheet.dynamic_arrays().hash(&mut hasher);
             sheet.validations().hash(&mut hasher);
+            sheet.conditional_formats().hash(&mut hasher);
+            (sheet.merged_areas(), sheet.is_protected()).hash(&mut hasher);
             sheet.autofilter().hash(&mut hasher);
             for (pos, style) in sheet.styled_cells() {
                 (pos.row, pos.col, style).hash(&mut hasher);
@@ -1193,7 +1255,7 @@ impl Workbook {
                 (1_u8, first, last, attrs).hash(&mut hasher);
             }
         }
-        self.number_formats.hash(&mut hasher);
+        self.cell_styles.hash(&mut hasher);
         for name in &self.names {
             (&name.name, name.scope, &name.expression, name.hidden).hash(&mut hasher);
         }

@@ -142,6 +142,14 @@ pub fn payload_in(path: &Path) -> Result<Option<Vec<u8>>, Failure> {
     Ok(Some(bytes))
 }
 
+/// Gives `workbook` the extension of the name of the file it was read from and its size in bytes.
+fn record_file(workbook: &mut Workbook, extension: &str, size: u64) {
+    let mut file = workbook.file_properties().clone();
+    file.extension = Some(extension.to_owned());
+    file.size = Some(size);
+    workbook.set_file_properties(file);
+}
+
 /// Reads the workbook in the file at `path` straight from the file, as a program that opens it
 /// does; the second value is the format.
 ///
@@ -156,7 +164,8 @@ pub fn read_workbook_path(path: &Path) -> Result<(Workbook, BookFormat), Failure
     let format = BookFormat::of_extension(extension)
         .ok_or_else(|| format!("{} is not an XLSX, ODS or CSV file", path.display()))?;
     let file = File::open(path)?;
-    let workbook = match format {
+    let size = file.metadata()?.len();
+    let mut workbook = match format {
         BookFormat::Xlsx => {
             let workers = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
             sheetrs_xlsx::read_parallel(file, workers)?
@@ -170,6 +179,7 @@ pub fn read_workbook_path(path: &Path) -> Result<(Workbook, BookFormat), Failure
             sheetrs_csv::read(file, sheet, &sheetrs_csv::Options::comma_separated())?
         }
     };
+    record_file(&mut workbook, extension, size);
     Ok((workbook, format))
 }
 
@@ -196,13 +206,14 @@ pub fn read_book_file(path: &Path) -> Result<(Workbook, Book), Failure> {
         sheet,
         bytes,
     };
-    let workbook = match format {
+    let mut workbook = match format {
         BookFormat::Xlsx => {
             let workers = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
             sheetrs_xlsx::read_parallel(std::io::Cursor::new(book.bytes.as_slice()), workers)?
         }
         _ => sheetrs_compile::read_book(&book)?,
     };
+    record_file(&mut workbook, extension, u64::try_from(book.bytes.len())?);
     Ok((workbook, book))
 }
 

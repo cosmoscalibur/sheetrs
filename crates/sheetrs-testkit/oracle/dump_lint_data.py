@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""Writes what LibreOffice has, after opening a workbook, of the data that the linter reads.
+
+`dump_lint_data.py <workbook>...` opens each workbook in one office and writes `<workbook>.lint.tsv` beside it, one
+line per fact, its fields separated by tabs:
+
+- `calc  automatic=<bool>  iteration=<bool>  links=<LinkUpdateMode>`: the document;
+- `created  <YYYY-MM-DDTHH:MM:SS>` or `created  none`: the creation date of the document properties;
+- `sheet  <index>  protected=<bool>  used=<column,row,column,row>`: the protection of each sheet and its used
+  area (from zero, first and last cell, where the cursor of the office goes to its start and to its end);
+- `merged  <sheet>  <column,row,column,row>`: each merged area whose first cell is in the window;
+- `cell  <sheet>  <row>  <column>  locked=<bool>  formula_hidden=<bool>`: each cell of the window whose protection is
+  not locked with the formula shown;
+- `format  <sheet>  <ranges>  <entry>...`: each conditional format, its ranges (`column,row,column,row` joined by
+  spaces) and its entries, each `type:operator:formula1:formula2`, the type and the operator as the numbers
+  that the API gives (the operator and the formulas only for an entry of type 0, a condition);
+- `module  <library>  <name>  <code>`: each module of the Basic libraries, sorted, with its source as the office gives
+  it, with `\\`, `\\n`, `\\r` and `\\t` for a backslash, a line feed, a carriage return and a tab.
+
+The window is the first 30 rows and 12 columns of every sheet.
+"""
+
+import importlib.util
+import sys
+import tempfile
+import uuid
+from pathlib import Path
+
+spec = importlib.util.spec_from_file_location(
+    "oracle", Path(__file__).with_name("oracle.py")
+)
+oracle = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(oracle)
+
+ROWS = 30
+COLUMNS = 12
+
+
+def area(address):
+    return (
+        f"{address.StartColumn},{address.StartRow},{address.EndColumn},{address.EndRow}"
+    )
+
+
+def used_area(sheet):
+    cursor = sheet.createCursor()
+    cursor.gotoStartOfUsedArea(False)
+    start = cursor.RangeAddress
+    cursor.gotoEndOfUsedArea(False)
+    end = cursor.RangeAddress
+    return f"{start.StartColumn},{start.StartRow},{end.EndColumn},{end.EndRow}"
+
+
+def entry_text(entry):
+    if entry.Type != 0:
+        return f"{entry.Type}:::"
+    return f"{entry.Type}:{entry.Operator}:{entry.Formula1}:{entry.Formula2}"
+
+
+def created(document):
+    date = document.DocumentProperties.CreationDate
+    if date.Year == 0:
+        return "none"
+    return (
+        f"{date.Year:04}-{date.Month:02}-{date.Day:02}"
+        f"T{date.Hours:02}:{date.Minutes:02}:{date.Seconds:02}"
+    )
+
+
+def sheet_lines(index, sheet):
+    lines = [
+        f"sheet\t{index}\tprotected={sheet.isProtected()}\tused={used_area(sheet)}"
+    ]
+    for row in range(ROWS):
+        for column in range(COLUMNS):
+            cell = sheet.getCellByPosition(column, row)
+            cursor = sheet.createCursorByRange(cell)
+            cursor.collapseToMergedArea()
+            merged = cursor.RangeAddress
+            first = (merged.StartColumn, merged.StartRow) == (column, row)
+            if first and (merged.EndColumn, merged.EndRow) != (column, row):
+                lines.append(f"merged\t{index}\t{area(merged)}")
+            protection = cell.CellProtection
+            if not protection.IsLocked or protection.IsFormulaHidden:
+                lines.append(
+                    f"cell\t{index}\t{row}\t{column}\tlocked={protection.IsLocked}"
+                    f"\tformula_hidden={protection.IsFormulaHidden}"
+                )
+    for conditional in sheet.ConditionalFormats.getConditionalFormats():
+        ranges = " ".join(area(address) for address in conditional.Range.RangeAddresses)
+        entries = [
+            entry_text(conditional.getByIndex(i)) for i in range(conditional.getCount())
+        ]
+        lines.append("\t".join(["format", str(index), ranges, *entries]))
+    return lines
+
+
+def escape(text):
+    return text.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+
+
+def module_lines(document):
+    libraries = document.BasicLibraries
+    lines = []
+    for library in libraries.ElementNames:
+        if not libraries.isLibraryLoaded(library):
+            libraries.loadLibrary(library)
+        container = libraries.getByName(library)
+        for module in container.ElementNames:
+            lines.append(f"module\t{library}\t{module}\t{escape(container.getByName(module))}")
+    return sorted(lines)
+
+
+def document_lines(document):
+    settings = document.createInstance("com.sun.star.document.Settings")
+    lines = [
+        f"calc\tautomatic={document.isAutomaticCalculationEnabled()}"
+        f"\titeration={document.IsIterationEnabled}\tlinks={settings.LinkUpdateMode}",
+        f"created\t{created(document)}",
+    ]
+    for index, sheet in enumerate(document.Sheets):
+        lines.extend(sheet_lines(index, sheet))
+    return lines + module_lines(document)
+
+
+def main():
+    pipe = f"sheetrs_lint_data_{uuid.uuid4().hex}"
+    with tempfile.TemporaryDirectory(prefix="sheetrs-lint-data-") as directory:
+        work = Path(directory)
+        office = oracle.start_office(work, pipe)
+        try:
+            context = oracle.connect(office, pipe, work / "soffice.log")
+            desktop = context.ServiceManager.createInstanceWithContext(
+                "com.sun.star.frame.Desktop", context
+            )
+            for name in sys.argv[1:]:
+                source = Path(name).resolve()
+                document = desktop.loadComponentFromURL(
+                    source.as_uri(),
+                    "_blank",
+                    0,
+                    (
+                        oracle.property_value("Hidden", True),
+                        oracle.property_value("ReadOnly", True),
+                    ),
+                )
+                lines = document_lines(document)
+                document.close(True)
+                Path(f"{source}.lint.tsv").write_text(
+                    "\n".join(lines) + "\n", encoding="utf-8"
+                )
+        finally:
+            oracle.kill_office(office)
+
+
+if __name__ == "__main__":
+    main()

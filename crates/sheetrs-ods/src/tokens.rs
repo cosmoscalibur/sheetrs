@@ -103,6 +103,20 @@ pub(crate) enum Tag {
     HelpMessage,
     /// The alert a validation gives for a value that does not meet it.
     ErrorMessage,
+    /// The list of the conditional formats of a table.
+    ConditionalFormats,
+    /// A conditional format.
+    ConditionalFormat,
+    /// A condition of a conditional format.
+    Condition,
+    /// The scale of colors of a conditional format.
+    ColorScale,
+    /// The bars of a conditional format.
+    DataBar,
+    /// The icons of a conditional format.
+    IconSet,
+    /// The test of a date of a conditional format.
+    DateIs,
     Other,
 }
 
@@ -173,6 +187,16 @@ pub(crate) struct Attrs {
     pub filter_value: Option<String>,
     /// The `table:data-type` of a condition of a filter.
     pub data_type: Option<String>,
+    /// The `table:protected` of a table.
+    pub protected: Option<String>,
+    /// The `table:number-columns-spanned` of a cell.
+    pub columns_spanned: Option<String>,
+    /// The `table:number-rows-spanned` of a cell.
+    pub rows_spanned: Option<String>,
+    /// The `calcext:target-range-address` of a conditional format.
+    pub format_range: Option<String>,
+    /// The `calcext:value` of a condition of a conditional format.
+    pub format_value: Option<String>,
 }
 
 pub(crate) enum Token {
@@ -330,6 +354,11 @@ fn attributes<R: BufRead>(
             (TABLE, "field-number") => &mut attrs.field_number,
             (TABLE, "value") => &mut attrs.filter_value,
             (TABLE, "data-type") => &mut attrs.data_type,
+            (TABLE, "protected") => &mut attrs.protected,
+            (TABLE, "number-columns-spanned") => &mut attrs.columns_spanned,
+            (TABLE, "number-rows-spanned") => &mut attrs.rows_spanned,
+            (CALCEXT, "target-range-address") => &mut attrs.format_range,
+            (CALCEXT, "value") => &mut attrs.format_value,
             (TABLE, "number-columns-repeated") => &mut attrs.columns_repeated,
             (TABLE, "number-rows-repeated") => &mut attrs.rows_repeated,
             (TABLE, "number-matrix-columns-spanned") => &mut attrs.matrix_columns,
@@ -393,6 +422,13 @@ fn classify(resolved: &ResolveResult<'_>, local: &str) -> Tag {
         (TABLE, "filter-set-item") => Tag::FilterSetItem,
         (TABLE, "help-message") => Tag::HelpMessage,
         (TABLE, "error-message") => Tag::ErrorMessage,
+        (CALCEXT, "conditional-formats") => Tag::ConditionalFormats,
+        (CALCEXT, "conditional-format") => Tag::ConditionalFormat,
+        (CALCEXT, "condition") => Tag::Condition,
+        (CALCEXT, "color-scale") => Tag::ColorScale,
+        (CALCEXT, "data-bar") => Tag::DataBar,
+        (CALCEXT, "icon-set") => Tag::IconSet,
+        (CALCEXT, "date-is") => Tag::DateIs,
         (TEXT, "p") => Tag::Paragraph,
         (TEXT, "s") => Tag::Space,
         (TEXT, "tab") => Tag::Tab,

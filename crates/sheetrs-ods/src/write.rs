@@ -140,7 +140,12 @@ impl LineStyles {
 /// `ce` and the number of the style.
 fn cell_styles(workbook: &Workbook) -> String {
     let mut out = String::new();
-    for (index, code) in workbook.number_formats().iter().enumerate() {
+    for (index, code) in workbook
+        .cell_styles()
+        .iter()
+        .map(|style| &style.number_format)
+        .enumerate()
+    {
         let data = format!("NF{index}");
         let styled = crate::numwrite::render(&data, code);
         if let Some(elements) = &styled {

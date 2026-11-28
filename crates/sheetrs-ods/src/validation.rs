@@ -18,7 +18,7 @@ pub(crate) struct Definition(Validation);
 /// The pieces of `text` between the separators that are outside quotes, brackets and
 /// parentheses; `separator` gives the length of the separator that `text` starts with, if it
 /// does.
-fn split_top(text: &str, separator: impl Fn(&str) -> Option<usize>) -> Vec<String> {
+pub(crate) fn split_top(text: &str, separator: impl Fn(&str) -> Option<usize>) -> Vec<String> {
     let mut parts = Vec::new();
     let mut start = 0;
     let mut at = 0;
@@ -52,7 +52,7 @@ fn split_top(text: &str, separator: impl Fn(&str) -> Option<usize>) -> Vec<Strin
 }
 
 /// The pieces of `text` between the argument separators (`,` and `;`).
-fn split_arguments(text: &str) -> Vec<String> {
+pub(crate) fn split_arguments(text: &str) -> Vec<String> {
     split_top(text, |rest| rest.starts_with([',', ';']).then_some(1))
 }
 
@@ -62,7 +62,7 @@ fn split_and(text: &str) -> Vec<String> {
 }
 
 /// The text between the parentheses of the call `name(...)` that `part` is.
-fn arguments<'a>(part: &'a str, name: &str) -> Option<&'a str> {
+pub(crate) fn arguments<'a>(part: &'a str, name: &str) -> Option<&'a str> {
     part.strip_prefix(name)?
         .strip_prefix('(')?
         .strip_suffix(')')
