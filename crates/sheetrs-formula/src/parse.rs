@@ -527,20 +527,12 @@ impl Parser<'_> {
             let mark = self.at;
             self.at += 1;
             if let Some((last, second)) = self.second_sheet_cell() {
-                // The oracle names the sheet once when both ends are on it, and a one-cell range
-                // is that cell.
-                let last = Some(last).filter(|last| *last != sheets.first);
-                let area = if first == second {
-                    Area::Cell(first)
-                } else {
-                    Area::Range(first, second)
-                };
                 return Ok(Kind::Reference(Reference {
                     sheets: Some(Sheets {
                         first: sheets.first,
-                        last,
+                        last: Some(last),
                     }),
-                    area,
+                    area: Area::Range(first, second),
                 }));
             }
             self.at = mark;
