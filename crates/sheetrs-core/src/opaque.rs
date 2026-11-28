@@ -5,7 +5,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap, HashMap};
 
 use crate::coord::{CellPos, MAX_COLS, MAX_ROWS};
-use crate::lines::{LineAttrs, LineTable, LineVisibility};
+use crate::lines::{LineAttrs, LineTable, LineVisibility, Size};
 use crate::workbook::DateSystem;
 
 /// A file format whose package a workbook can carry.
@@ -455,14 +455,29 @@ impl Appearance {
     }
 
     /// Opens `count` columns before the column `first`: the columns from it move right, the new
-    /// columns take the cell styles of the column on their left, and the attributes of the
-    /// column that they displace.
+    /// columns take the cell styles of the column on their left and the attributes of the column
+    /// at `first`, but each its width from the column that was at its own place (the second new
+    /// column the width of the column after `first`, and so on).
     pub(crate) fn insert_columns(&mut self, first: u32, count: u32) {
-        let displaced = self.cols.get(first);
+        let last = (first + count - 1).min(MAX_COLS - 1);
+        let displaced = self.column_attrs(first).cloned().unwrap_or_default();
+        let sizes: Vec<(Option<Size>, bool)> = (first..=last)
+            .map(|col| {
+                self.column_attrs(col)
+                    .map_or((None, false), |attrs| (attrs.size, attrs.custom))
+            })
+            .collect();
         self.cols.insert(first, count, MAX_COLS);
-        if let Some(id) = displaced {
-            self.cols
-                .set(first, (first + count - 1).min(MAX_COLS - 1), id);
+        for (col, (size, custom)) in (first..=last).zip(sizes) {
+            let attrs = LineAttrs {
+                size,
+                custom,
+                ..displaced.clone()
+            };
+            if !attrs.is_default() {
+                let id = self.lines.id(&attrs);
+                self.cols.set(col, col, id);
+            }
         }
         let left = first
             .checked_sub(1)
@@ -679,7 +694,6 @@ impl Iterator for StyledCells {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lines::Size;
 
     #[test]
     fn runs_extend_keep_first_id() {
