@@ -1195,13 +1195,14 @@ fn round_scaled(scaled: f64, mode: Rounding) -> f64 {
     corrected.copysign(scaled)
 }
 
-/// The whole part of a number that is not negative, as the oracle cuts it: the number rounded first to
+/// Cuts a number that is not negative to its whole part as the oracle does: the number rounded first to
 /// 15 significant digits (a half away from zero), so that one within half a unit of the 15th digit under
-/// a whole number is that number; from `1E13` the number is cut as it is. The 15 digits are counted
+/// a whole number is that number; under `0.1`, which that rounding cannot take to 1, and from `1E12` the
+/// number is cut as it is. The 15 digits are counted
 /// from the logarithm of the number, which `fmath` takes from `libm`: within a unit of the last place
 /// of a power of ten it can be the other power than the oracle's.
 fn cut_to_whole(magnitude: f64) -> f64 {
-    if magnitude >= 1e13 || magnitude < 0.1 {
+    if magnitude >= 1e12 || magnitude < 0.1 {
         return magnitude.floor();
     }
     let exponent = fmath::log10(magnitude).floor();

@@ -620,8 +620,8 @@ fn near_powers_of_ten() -> Vec<String> {
     texts
 }
 
-/// `ROUNDDOWN` of the 40 numbers under a whole number, one unit of the last place apart, below `1E13`:
-/// the oracle cuts them as rounded to 15 digits. `0.9999999999999993` and `1.9999999999999947`, half a
+/// `ROUNDDOWN` and `TRUNC` of the 40 numbers under a whole number, one unit of the last place apart:
+/// below `1E12` the oracle cuts them as rounded to 15 digits, and from `1E12` as they are. `0.9999999999999993` and `1.9999999999999947`, half a
 /// unit of the 15th digit under the whole number to the last place, are cut down by the oracle and up by
 /// the engine; `999.9999999999994` and `99999.9999999999` (also as `999.999999999999` with two places)
 /// count their digits from a logarithm that `libm` rounds to the other power of ten than the oracle's
@@ -638,10 +638,11 @@ fn under_whole_numbers() -> Vec<String> {
     let mut add = |value: f64, places: i32| {
         if !left_out.contains(&value) {
             texts.push(format!("ROUNDDOWN({value:?},{places})"));
+            texts.push(format!("TRUNC({value:?},{places})"));
         }
     };
     for whole in [
-        1.0, 2.0, 7.0, 10.0, 99.0, 123.0, 1000.0, 4096.0, 1e5, 123_456.0, 1e8,
+        1.0, 2.0, 7.0, 10.0, 99.0, 123.0, 1000.0, 4096.0, 1e5, 123_456.0, 1e8, 1e13, 5e13, 1e14,
     ] {
         let mut value: f64 = whole;
         for _ in 0..40 {
@@ -704,6 +705,11 @@ fn rounding_lookups_and_texts() -> TestResult {
         "3*0.1-0.3",
         "1E15+0.3-1E15",
         "0.1+0.2-0.3=0",
+        "YEAR(-700000)",
+        "MONTH(-700000)",
+        "PROPER(\"ǆa ßa İa\")",
+        "SEARCH(\"ǅ\",\"aǆb\")",
+        "SEARCH(\"i\",\"aİb\")",
     ]
     .into_iter()
     .map(str::to_owned)
