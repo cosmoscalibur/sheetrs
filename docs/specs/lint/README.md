@@ -60,6 +60,31 @@ the walk (`formulas`) apart from the share of each rule.
 | `perfectxl/date-1904-system-enabled` | One violation for the workbook when it counts dates from 1904. A custom date system is not that one, and the cells are not read. | none | Weakness | `the_1904_system_is_reported_once`, `a_custom_date_system_is_not_the_1904_one` |
 | `sheetrs/macros-present` | One violation for the workbook when the model lists macro modules, however many; the code is not read. | none | Weakness | `macros_are_reported_once_however_many_modules` |
 
+## Profile
+
+The linter has no counterpart in the office, so it is profiled by itself, on the two books of production that
+the other stages use. `bench_lint` (`crates/sheetrs-ops/examples/bench_lint.rs`) prints the time and the peak
+resident memory of the read, of the single walk that parses every formula for all the rules (`formulas`), of each
+rule and of the whole run; `scripts/profile.sh <book> <label> bench_lint [rule]` samples it with `perf`. Whole
+runs of `Linter::lint` on the default configuration, one machine, one session, one run each:
+
+| Book | Read | Walk that parses the formulas | `excelint/inconsistent-formula` | Rest of the rules together | Total | Peak memory |
+| --- | --- | --- | --- | --- | --- | --- |
+| `PT2026` | 1.35 s | 1.77 s | 6.46 s | about 4 s | 13.6 s | 408 MiB |
+| `TC2025` | 1.83 s | 3.20 s | 6.82 s | about 5 s | 16.6 s | 551 MiB |
+
+Before the walk was shared, each rule that reads formulas parsed them again (1.7 s to 3.6 s per rule) and the total
+was 34.7 s and 55.4 s. The shares of the time that remain:
+
+- `excelint/inconsistent-formula` is the largest rule (about half of the run); 54 % of its own time is the search for
+  the cuts of the entropy (`excelint::cut`), which reads the cells of a region at each level. The profile of the
+  rule alone (`PT2026`) took it from 31 s to 8 s by a cheaper hash for the ids and by halving a region after 16 cuts,
+  and 6.5 s after the walk was shared.
+- The rules that read the text of the formula (`perfectxl/unused-defined-names`, `perfectxl/volatile-function`,
+  `perfectxl/many-nested-functions`, `perfectxl/double-operator`) take 0.4 s to 0.6 s each in `PT2026`.
+- The peak memory is the one of reading the book plus the findings, which are kept until the end of the run (about
+  330 000 in `TC2025`).
+
 ## Open defects
 
 | Defect | Stage | Depends on |
@@ -69,3 +94,4 @@ the walk (`formulas`) apart from the share of each rule.
 | The parameters have no file: the configuration is a struct with defaults. | M6 | A file format for the configuration and the per-sheet overrides of the reference. |
 | The report has no output formats (text, JSON, SARIF) and the command line has no `lint`. | M6 | The shape of the report and of the command. |
 | Repairing what the linter finds (an unreadable formula that the office would close, `A20+` as `A19+`) is not done. | M6 | The linter owns the detection and the restoration of unreadable formulas. |
+| `excelint/inconsistent-formula` takes about half of the run of the linter and reports tens of thousands of fixes on a production book (64 000 in `PT2026`), too many to read. | M6 | The cut search needs a cost that does not read a region once per level, and the report needs a way to keep the fixes that a reader can act on. |
