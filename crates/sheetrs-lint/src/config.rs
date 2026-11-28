@@ -28,6 +28,8 @@ pub struct Config {
     pub formula_length: usize,
     /// The longest text, in characters, that `DATA704` accepts in a cell.
     pub max_text_length: usize,
+    /// The share of the cells of a block of a sheet that `EXL601` may point at, from 0 to 1.
+    pub excelint_share: f64,
     /// The number of distinct sheets from which `CPX507` reports a formula.
     pub max_sheet_refs: usize,
 }
@@ -52,6 +54,7 @@ impl Default for Config {
             },
             formula_length: 200,
             max_text_length: 255,
+            excelint_share: 0.05,
             max_sheet_refs: 3,
         }
     }

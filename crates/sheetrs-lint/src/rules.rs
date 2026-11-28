@@ -2,6 +2,7 @@
 
 mod calculations;
 mod complexity;
+mod consistency;
 mod data;
 mod lines;
 mod names;
@@ -17,6 +18,7 @@ use crate::Rule;
 pub fn all() -> Vec<Box<dyn Rule>> {
     vec![
         Box::new(sheets::ExcessiveSheetCount),
+        Box::new(consistency::InconsistentFormula),
         Box::new(names::BrokenName),
         Box::new(data::ErrorValue),
         Box::new(names::UnusedName),

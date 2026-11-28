@@ -2,6 +2,7 @@
 //! should look at. The rules and their parameters are described in `docs/specs/lint`.
 
 mod config;
+mod excelint;
 mod formulas;
 mod groups;
 pub mod rules;
