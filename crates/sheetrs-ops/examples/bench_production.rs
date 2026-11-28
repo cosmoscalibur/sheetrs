@@ -6,7 +6,9 @@
 //! which is reset before the phase through `/proc/self/clear_refs`, so it is the peak reached by
 //! that phase alone (it includes what earlier phases left in memory). `FIXED_NOW=<serial>` freezes the clock and `PLAN_JSON=<path>` writes
 //! the plan as lines of JSON for `production_uno.py`. `ORDER=1` applies the plan one operation after the other (`execute_in_order_in`) instead of planning the run (`execute_in`). `DETAIL=1` runs the operations one at a time
-//! and prints how long the calculations and each kind of operation take. `WORKERS=<n>` sets the
+//! and prints how long the calculations and each operation take, with the peak of the resident set
+//! of each, and then measures in the same way the operations of M3 that the plan has not
+//! ([`EXTRA_OPERATIONS`]), which the plan of `PLAN_JSON` then has too. `WORKERS=<n>` sets the
 //! threads that read the large sheets (the number the machine gives, by default).
 
 use std::fs::File;
@@ -15,8 +17,8 @@ use std::time::{Duration, Instant};
 use sheetrs_calc::{Clock, Dependencies, Options, recalculate};
 use sheetrs_core::{CellPos, Workbook};
 use sheetrs_ops::{
-    CellsRef, Clipboard, Operation, Reference, SheetRef, apply, execute_in, execute_in_order_in,
-    used_range,
+    CellsRef, Clipboard, Matching, Operation, Reference, Search, SearchIn, SheetRef, apply,
+    execute_in, execute_in_order_in, used_range,
 };
 
 #[path = "support/production_flow.rs"]
@@ -99,7 +101,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     end_phase("plan", started, &mut total, &mut peak);
     if let Ok(path) = std::env::var("PLAN_JSON") {
-        std::fs::write(path, plan_json(&workbook, &operations))?;
+        let mut plan = plan_json(&workbook, &operations);
+        if std::env::var("DETAIL").is_ok() && !operations.is_empty() {
+            plan.push_str(EXTRA_OPERATIONS_JSON);
+        }
+        std::fs::write(path, plan)?;
     }
 
     let started = start_phase();
@@ -180,15 +186,16 @@ fn detail(
             calculated = true;
         }
         let fingerprint = workbook.fingerprint();
-        let started = Instant::now();
+        let started = start_phase();
         apply(workbook, operation)?;
         let elapsed = started.elapsed();
+        let peak = status_kib("VmHWM");
         if !matches!(operation, Operation::ToValues { .. }) || workbook.fingerprint() != fingerprint
         {
             calculated = false;
         }
         println!(
-            "operation\t{index}\t{}\t{}",
+            "operation\t{index}\t{}\t{}\tpeak_kib={peak}",
             label(operation),
             elapsed.as_millis()
         );
@@ -215,6 +222,90 @@ fn detail(
         converting.as_millis(),
         hiding.as_millis()
     );
+    if !operations.is_empty() {
+        extra(workbook)?;
+    }
+    Ok(())
+}
+
+/// The operations of M3 that the plan of production has not, applied to the table after the
+/// plan: a replacement of the key header (`Code` by `Codigo`) in the formulas and texts of the
+/// sheet, a copy of the used range of the table pasted at its right, and a rename of the sheet.
+const EXTRA_OPERATIONS: [&str; 3] = ["find_replace", "copy_paste", "rename_sheet"];
+
+/// [`EXTRA_OPERATIONS`] as lines of the plan of `production_uno.py`.
+const EXTRA_OPERATIONS_JSON: &str = concat!(
+    r#"{"op":"find_replace","sheet":"INPUTS","search":"Code","replace":"Codigo"}"#,
+    "\n",
+    r#"{"op":"copy_paste","sheet":"INPUTS"}"#,
+    "\n",
+    r#"{"op":"rename_sheet","sheet":"INPUTS","name":"INPUTS_R"}"#,
+    "\n",
+);
+
+/// Applies [`EXTRA_OPERATIONS`] one at a time and prints the time and the peak of each.
+fn extra(workbook: &mut Workbook) -> Result<(), Box<dyn std::error::Error>> {
+    let table = Reference::Sheet(SheetRef {
+        sheet: flow().table.to_owned(),
+    });
+    let Some(used) = used_range(workbook, &table)? else {
+        return Ok(());
+    };
+    let corner = CellPos {
+        row: used.first.row,
+        col: used.last.col + 1,
+    };
+    let right = CellsRef {
+        sheet: used.sheet.clone(),
+        first: corner,
+        last: corner,
+    };
+    let steps: [(&str, Vec<Operation>); 3] = [
+        (
+            EXTRA_OPERATIONS[0],
+            vec![Operation::FindReplace {
+                within: table.clone().into(),
+                search: Search {
+                    text: "Code".to_owned(),
+                    matching: Matching::Contains,
+                    case_sensitive: true,
+                    by_row: false,
+                },
+                replacement: "Codigo".to_owned(),
+                mode: SearchIn::Formulas,
+            }],
+        ),
+        (
+            EXTRA_OPERATIONS[1],
+            vec![
+                Operation::Copy {
+                    target: used.into(),
+                },
+                Operation::Paste {
+                    target: right.into(),
+                },
+            ],
+        ),
+        (
+            EXTRA_OPERATIONS[2],
+            vec![Operation::RenameSheet {
+                sheet: flow().table.to_owned(),
+                name: "INPUTS_R".to_owned(),
+            }],
+        ),
+    ];
+    for (name, operations) in steps {
+        let started = start_phase();
+        let outcome = operations
+            .iter()
+            .try_for_each(|operation| apply(workbook, operation));
+        let elapsed = started.elapsed().as_millis();
+        let peak = status_kib("VmHWM");
+        match outcome {
+            Ok(()) => println!("extra\t{name}\t{elapsed}\tpeak_kib={peak}"),
+            Err(error) => println!("extra\t{name}\tfailed\t{error}"),
+        }
+    }
     Ok(())
 }
 
