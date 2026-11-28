@@ -340,10 +340,12 @@ impl Printer {
             }
         }
         self.out.push_str(close_before);
+        // The office adds them when it saves a file, which R1C1 text is not.
         if let Function::Known(internal) = function
             && !self.native
+            && self.base.is_none()
         {
-            for (index, default) in saved_defaults(internal, self.dialect)
+            for (index, default) in list_saved_defaults(internal, self.dialect)
                 .iter()
                 .enumerate()
                 .skip(arguments.len())
@@ -416,12 +418,12 @@ impl Printer {
     }
 }
 
-/// The arguments that the office writes in place of those a call leaves out at its end, from the
-/// first, in `dialect` (an empty one is written empty): `ROUND(1.5)` is saved `ROUND(1.5,0)` and `SUM()`
+/// Lists the arguments that the office writes in place of those a call leaves out at its end, from
+/// the first, in `dialect` (an empty one is written empty): `ROUND(1.5)` is saved `ROUND(1.5,0)` and `SUM()`
 /// `SUM(0)` in XLSX, and `WEEKNUM(45000)` is saved with `1` in both formats.
-fn saved_defaults(internal: &str, dialect: Dialect) -> &'static [&'static str] {
+fn list_saved_defaults(internal: &str, dialect: Dialect) -> &'static [&'static str] {
     match (internal, dialect) {
-        ("WEEKNUM" | "WEEKNUM_EXCEL2003", _) => &["", "1"],
+        ("WEEKNUM", _) => &["", "1"],
         ("LOGINV" | "LOGNORMDIST", _) => &["", "0", "1"],
         ("ROUND" | "ROUNDUP" | "ROUNDDOWN", Dialect::Ooxml) => &["", "0"],
         ("IF", Dialect::Ooxml) => &["", "TRUE()"],
