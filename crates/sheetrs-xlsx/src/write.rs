@@ -157,7 +157,7 @@ pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(),
             &mut archive,
             options,
             "xl/styles.xml",
-            &crate::styles::part(workbook.number_formats()),
+            &crate::styles::part(workbook.cell_styles()),
         )?;
         for (index, sheet) in workbook.sheets().enumerate() {
             archive.start_file(format!("xl/worksheets/sheet{}.xml", index + 1), options)?;
@@ -167,7 +167,7 @@ pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(),
                 &translator,
                 &mut strings,
                 None,
-                workbook.number_formats().len().max(1),
+                workbook.cell_styles().len().max(1),
             )?;
         }
         part(

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use quick_xml::Reader;
 use quick_xml::events::Event;
-use sheetrs_core::{DateSystem, Frame, Settings, Visibility};
+use sheetrs_core::{CellStyle, DateSystem, Frame, LinkUpdate, Settings, Visibility};
 
 use crate::Error;
 use crate::capture::{Tee, without_start_tag};
@@ -17,6 +17,8 @@ use crate::xml::{
     skip_element, unescape_xstring,
 };
 
+/// The core properties of the package, which say when the document was created.
+pub(crate) const CORE_PROPERTIES_PART: &str = "docProps/core.xml";
 pub(crate) const WORKBOOK_PART: &str = "xl/workbook.xml";
 pub(crate) const RELATIONSHIPS_PART: &str = "xl/_rels/workbook.xml.rels";
 
@@ -181,6 +183,14 @@ fn read_property(
             } else {
                 DateSystem::Date1900
             };
+            // `LibreOffice` reads no `updateLinks`; the model keeps what the file says.
+            workbook.settings.link_update =
+                match attribute(element, "updateLinks", part)?.as_deref() {
+                    Some("never") => LinkUpdate::Never,
+                    Some("userSet") => LinkUpdate::OnRequest,
+                    Some("always") => LinkUpdate::Always,
+                    _ => LinkUpdate::Global,
+                };
         }
         "calcPr" => crate::calc::read(element, &mut workbook.settings, part)?,
         "workbookView" if active_tab.is_none() => {
@@ -474,40 +484,69 @@ pub(crate) fn parse_default_font<R: BufRead>(source: R) -> Result<Option<(String
     }
 }
 
-/// The number format of each cell style (`cellXfs`) of a styles part, as the office shows its
-/// code: the `numFmtId` of the style is a built-in format or one that `numFmts` defines, and a
-/// style with neither is `General`.
-pub(crate) fn parse_number_formats<R: BufRead>(source: R) -> Result<Vec<String>, String> {
+/// When the document was created, as the `dcterms:created` of the core properties says it: a
+/// serial number of the 1900 date system, in UTC; `None` when the part has none, or not a date.
+pub(crate) fn parse_created<R: BufRead>(source: R) -> Option<f64> {
+    let mut reader = Reader::from_reader(source);
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        match reader.read_event_into(&mut buf).ok()? {
+            Event::Start(element) if element.local_name().as_ref() == "created" => {
+                let mut scratch = Vec::new();
+                let text = element_text(&mut reader, &mut scratch, CORE_PROPERTIES_PART).ok()?;
+                return sheetrs_io::iso_date(
+                    &text,
+                    DateSystem::Date1900,
+                    sheetrs_io::DateRules::XLSX,
+                );
+            }
+            Event::Eof => return None,
+            _ => {}
+        }
+    }
+}
+
+/// The cell styles of the styles part, in the order of `cellXfs`: the number format of each, as the
+/// office shows its code, and its protection, which an `xf` without a `protection` child, or a
+/// `protection` without an attribute, leaves locked and with its formula shown.
+pub(crate) fn parse_cell_styles<R: BufRead>(source: R) -> Result<Vec<CellStyle>, String> {
     let mut reader = Reader::from_reader(source);
     let mut buf = Vec::new();
     let mut defined: HashMap<u32, String> = HashMap::new();
-    let mut formats = Vec::new();
+    let mut styles = Vec::new();
     let mut in_xfs = false;
+    // Whether the `xf` read last is open, so that a `protection` inside it belongs to it.
+    let mut in_xf = false;
     loop {
         buf.clear();
-        match reader
+        let event = reader
             .read_event_into(&mut buf)
-            .map_err(|error| error.to_string())?
-        {
-            Event::Empty(element) | Event::Start(element)
-                if element.local_name().as_ref() == "numFmt" =>
-            {
-                let id = attribute(&element, "numFmtId", "styles").ok().flatten();
-                let code = attribute(&element, "formatCode", "styles").ok().flatten();
+            .map_err(|error| error.to_string())?;
+        let (Event::Empty(element) | Event::Start(element)) = &event else {
+            match event {
+                Event::End(element) if element.local_name().as_ref() == "cellXfs" => {
+                    return Ok(styles);
+                }
+                Event::End(element) if element.local_name().as_ref() == "xf" => in_xf = false,
+                Event::Eof => return Ok(styles),
+                _ => {}
+            }
+            continue;
+        };
+        match element.local_name().as_ref() {
+            "numFmt" => {
+                let id = attribute(element, "numFmtId", "styles").ok().flatten();
+                let code = attribute(element, "formatCode", "styles").ok().flatten();
                 if let (Some(id), Some(code)) = (id, code)
                     && let Ok(id) = id.trim().parse::<u32>()
                 {
                     defined.insert(id, sheetrs_io::office_number_format(&code));
                 }
             }
-            Event::Start(element) if element.local_name().as_ref() == "cellXfs" => in_xfs = true,
-            Event::End(element) if element.local_name().as_ref() == "cellXfs" => {
-                return Ok(formats);
-            }
-            Event::Empty(element) | Event::Start(element)
-                if in_xfs && element.local_name().as_ref() == "xf" =>
-            {
-                let id = attribute(&element, "numFmtId", "styles")
+            "cellXfs" if matches!(event, Event::Start(_)) => in_xfs = true,
+            "xf" if in_xfs => {
+                let id = attribute(element, "numFmtId", "styles")
                     .ok()
                     .flatten()
                     .and_then(|text| text.trim().parse::<u32>().ok())
@@ -517,9 +556,25 @@ pub(crate) fn parse_number_formats<R: BufRead>(source: R) -> Result<Vec<String>,
                     .cloned()
                     .or_else(|| sheetrs_io::built_in_number_format(id).map(str::to_owned))
                     .unwrap_or_else(|| "General".to_owned());
-                formats.push(code);
+                styles.push(CellStyle::with_format(&code));
+                in_xf = matches!(event, Event::Start(_));
             }
-            Event::Eof => return Ok(formats),
+            "protection" if in_xf => {
+                if let Some(style) = styles.last_mut() {
+                    let flag = |name: &str| {
+                        attribute(element, name, "styles")
+                            .ok()
+                            .flatten()
+                            .map(|text| crate::lexical::workbook_flag(&text))
+                    };
+                    if let Some(locked) = flag("locked") {
+                        style.protection.locked = locked;
+                    }
+                    if let Some(hidden) = flag("hidden") {
+                        style.protection.formula_hidden = hidden;
+                    }
+                }
+            }
             _ => {}
         }
     }

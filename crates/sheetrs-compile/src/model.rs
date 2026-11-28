@@ -580,8 +580,7 @@ fn get_settings(reader: &mut Reader<'_>, workbook: &mut Workbook) -> Result<(), 
             steps: u16::try_from(reader.number()?).map_err(|_| Error::Corrupt("steps"))?,
             minimum_change: 0.0,
         },
-        locale: None,
-        opaque: Vec::new(),
+        ..Settings::default()
     };
     settings.iteration.minimum_change = reader.float()?;
     let tag = reader.text()?;

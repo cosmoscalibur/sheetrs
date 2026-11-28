@@ -18,6 +18,7 @@ mod namespaces;
 mod parallel;
 mod parts;
 mod refquirk;
+mod sheet_rules;
 mod styles;
 mod validation;
 mod vba;
@@ -38,8 +39,8 @@ pub use error::Error;
 pub use write::write;
 
 use parts::{
-    RELATIONSHIPS_PART, WORKBOOK_PART, parse_external_link, parse_relationships,
-    parse_shared_strings, parse_workbook,
+    CORE_PROPERTIES_PART, RELATIONSHIPS_PART, WORKBOOK_PART, parse_external_link,
+    parse_relationships, parse_shared_strings, parse_workbook,
 };
 use worksheet::{ReadMode, ValueContext, parse_worksheet};
 
@@ -98,7 +99,8 @@ pub fn read_parallel<R: Read + Seek>(source: R, workers: usize) -> Result<Workbo
     read_with_workers(source, workers)
 }
 
-fn read_with_workers<R: Read + Seek>(source: R, workers: usize) -> Result<Workbook, Error> {
+fn read_with_workers<R: Read + Seek>(mut source: R, workers: usize) -> Result<Workbook, Error> {
+    let size = source.seek(std::io::SeekFrom::End(0)).ok();
     let mut archive = ZipArchive::new(source)?;
 
     let mut workbook_part = parse_workbook(
@@ -175,6 +177,12 @@ fn read_with_workers<R: Read + Seek>(source: R, workers: usize) -> Result<Workbo
     let built_in_names = names::load_names(&mut workbook, &workbook_part.defined_names, &named)?;
     name_unlisted_documents(&mut workbook, &named);
     list_vba_project(&mut archive, &targets, &mut workbook)?;
+    let created = open_optional(&mut archive, CORE_PROPERTIES_PART)?.and_then(parts::parse_created);
+    workbook.set_file_properties(sheetrs_core::FileProperties {
+        created,
+        size,
+        extension: None,
+    });
     // Entries too large to keep are not carried: the workbook says so, and the writer of XLSX
     // refuses to write what it would lose without saying.
     let carried = if prefixed {
@@ -398,9 +406,9 @@ fn read_default_font<R: Read + Seek>(
         return Ok(());
     };
     if let Some(part) = open_optional(archive, &styles)?
-        && let Ok(formats) = parts::parse_number_formats(part)
+        && let Ok(styles) = parts::parse_cell_styles(part)
     {
-        workbook.set_number_formats(formats);
+        workbook.set_cell_styles(styles);
     }
     let Some(part) = open_optional(archive, &styles)? else {
         return Ok(());
@@ -427,6 +435,7 @@ fn carry(
     autofilter::mark(&frame.tail, sheet, part)?;
     autofilter::read(&frame.tail, sheet, part)?;
     validation::read(&frame.tail, sheet, part)?;
+    sheet_rules::read(&frame.tail, sheet, part)?;
     sheet.set_opaque(SheetOpaque {
         frame,
         part: part.to_owned(),

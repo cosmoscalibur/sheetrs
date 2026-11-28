@@ -141,6 +141,34 @@ impl Iteration {
     }
 }
 
+/// When the office calculates the formulas of a document again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum CalculationMode {
+    /// After every change.
+    #[default]
+    Automatic,
+    /// After every change, except the data tables, which XLSX can say and `LibreOffice` calculates
+    /// as [`CalculationMode::Automatic`].
+    AutomaticExceptTables,
+    /// Only when the user asks.
+    Manual,
+}
+
+/// When the office updates the values that a document caches from the documents it links to; the
+/// modes of `LinkUpdateMode` of `LibreOffice`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum LinkUpdate {
+    /// Never.
+    Never,
+    /// When the user agrees on load.
+    OnRequest,
+    /// On load, without asking.
+    Always,
+    /// As the settings of the office say.
+    #[default]
+    Global,
+}
+
 /// The settings of a document that the calculation reads.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
@@ -156,8 +184,14 @@ pub struct Settings {
     pub iteration: Iteration,
     /// The locale the document says it is in, when its file says one.
     pub locale: Option<Locale>,
+    /// When the office calculates the document again; the engine calculates when it is asked to,
+    /// whatever this says.
+    pub calculation: CalculationMode,
+    /// When the office updates the values of the links to other documents, which the engine never
+    /// opens.
+    pub link_update: LinkUpdate,
     /// Settings the file holds that no calculation reads, by name as the file spells them with
-    /// the part as a prefix (`calcPr@calcMode`, `calculation-settings@null-year`), kept to write
+    /// the part as a prefix (`calcPr@calcId`, `calculation-settings@null-year`), kept to write
     /// them back.
     pub opaque: Vec<(String, String)>,
 }
@@ -176,6 +210,8 @@ impl Default for Settings {
                 minimum_change: 0.001,
             },
             locale: None,
+            calculation: CalculationMode::Automatic,
+            link_update: LinkUpdate::Global,
             opaque: Vec::new(),
         }
     }

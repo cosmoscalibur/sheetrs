@@ -1,9 +1,8 @@
 //! The styles part that the writer makes from the number formats of the workbook.
 
-use std::fmt::Write as _;
-use std::sync::Arc;
-
+use sheetrs_core::CellStyle;
 use sheetrs_io::built_in_number_format;
+use std::fmt::Write as _;
 
 /// The first `numFmtId` of a format that the package defines.
 const FIRST_CUSTOM_ID: u32 = 164;
@@ -22,18 +21,18 @@ fn escape(text: &str) -> String {
         .replace('"', "&quot;")
 }
 
-/// The styles part of a package whose cell styles have the number formats `formats`, in the order
-/// of the styles; the style 0 is `General` whether `formats` says so or not.
-pub(crate) fn part(formats: &[Arc<str>]) -> String {
+/// The styles part of a package whose cell styles are `styles`, in their order, with their number
+/// formats; the style 0 is `General` whether `styles` says so or not.
+pub(crate) fn part(styles: &[CellStyle]) -> String {
     let mut defined: Vec<&str> = Vec::new();
     let mut xfs = String::new();
-    let general: Arc<str> = Arc::from("General");
-    let list = if formats.is_empty() {
-        std::slice::from_ref(&general)
+    let general = [CellStyle::default()];
+    let list = if styles.is_empty() {
+        &general[..]
     } else {
-        formats
+        styles
     };
-    for code in list {
+    for code in list.iter().map(|style| &style.number_format) {
         let id = built_in_id(code).unwrap_or_else(|| {
             let index = defined.iter().position(|known| known == &&**code);
             let index = index.unwrap_or_else(|| {
@@ -72,9 +71,9 @@ mod tests {
 
     #[test]
     fn formats_become_ids() {
-        let formats: Vec<Arc<str>> = ["General", "0.00", "yyyy\"x\"", "yyyy\"x\"", "0.0"]
+        let formats: Vec<CellStyle> = ["General", "0.00", "yyyy\"x\"", "yyyy\"x\"", "0.0"]
             .into_iter()
-            .map(Arc::from)
+            .map(CellStyle::with_format)
             .collect();
         let text = part(&formats);
         assert!(text.contains(r#"<numFmts count="2">"#), "{text}");
