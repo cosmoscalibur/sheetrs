@@ -460,6 +460,23 @@ fn uncompiled_flow_is_a_run_of_sheetrs() -> TestResult {
         input_arg,
     ])?);
     assert_eq!(compiled, uncompiled);
+    // The uncompiled flow gives JSON only: the flags that write a book or print an artifact's parts are refused.
+    for flag in [["--output-book", "out.xlsx"], ["--payload", "p.shrc"]] {
+        assert!(
+            !sheetrs(&["run", xlsx_arg, "--uncompiled", flag[0], flag[1]])?
+                .status
+                .success(),
+            "{flag:?}"
+        );
+    }
+    for flag in ["--manifest", "--template"] {
+        assert!(
+            !sheetrs(&["run", xlsx_arg, "--uncompiled", flag])?
+                .status
+                .success(),
+            "{flag}"
+        );
+    }
     // With the manifest of the artifact, the detection is not part of the run.
     let manifest = dir.join("m.json");
     std::fs::write(

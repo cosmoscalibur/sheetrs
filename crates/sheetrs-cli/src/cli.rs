@@ -181,6 +181,16 @@ fn run_command(arguments: Vec<String>) -> Result<(), Failure> {
         return Err("--manifest-file goes with --uncompiled".into());
     }
     if uncompiled {
+        if args.output_book.is_some()
+            || args.print_manifest
+            || args.print_template
+            || args.payload.is_some()
+        {
+            return Err(
+                "--output-book, --manifest, --template and --payload are not part of --uncompiled"
+                    .into(),
+            );
+        }
         let (workbook, _) = read_book_file(&source)?;
         let manifest = match &declared {
             Some(path) => Some(Manifest::from_json(&std::fs::read(path)?)?),
