@@ -1,0 +1,30 @@
+# Linter
+
+The rules of `sheetrs-lint` read a workbook as the model holds it and report what a reviewer
+should look at. They are not behaviour of the oracle: they are the rules of the linter that the
+project had before, kept as the reference for what the model must expose, so each page says what
+a rule reports, what it does not, its parameters and its severity, and the test that shows it.
+
+A violation has a rule (`FILE1003`), a scope (the workbook, a sheet or a cell), a severity and a
+message. The rules run in the order of their identifiers and report in the order of the
+workbook.
+
+## Rules that exist
+
+| Rule | Reports | Parameter | Severity | Test |
+| --- | --- | --- | --- | --- |
+| `CPX501` | One violation for the workbook when it has more sheets than the parameter; every sheet counts, whatever it holds. | `max_sheets`, 50 | Warning | `too_many_sheets_are_reported_past_the_limit_only` in `sheetrs-lint` |
+| `REF303` | A sheet that stores no cell, not even a formatted blank one; whether another sheet refers to it is not looked at. | none | Warning | `a_sheet_with_no_cell_is_empty` |
+| `DATA701` | A sheet whose name, in lower case, holds one of the parts of the parameter (`Sheet1`, `Copy of Data`, `Worksheet`); parts are trimmed and in lower case, an empty one is ignored, and a sheet is reported once. | `avoid_sheet_names`, `sheet` and `copy` | Warning | `names_with_a_part_are_reported_once`, `parts_are_trimmed_and_an_empty_one_is_ignored` |
+| `HID901` | A hidden sheet, and a very hidden one, which the message tells apart because the user cannot unhide it from the menu. Hidden rows and columns are `HID902`. | none | Warning | `hidden_and_very_hidden_sheets_are_told_apart` |
+| `FILE1003` | One violation for the workbook when it counts dates from 1904. A custom date system is not that one, and the cells are not read. | none | Warning | `the_1904_system_is_reported_once`, `a_custom_date_system_is_not_the_1904_one` |
+| `VBA1101` | One violation for the workbook when the model lists macro modules, however many; the code is not read. | none | Warning | `macros_are_reported_once_however_many_modules` |
+
+## Open defects
+
+| Defect | Stage | Depends on |
+| --- | --- | --- |
+| The other rules of the reference are not written: `ERR101` to `ERR103`, `CALC201` to `CALC205`, `REF301`, `REF302`, `REF304` to `REF311`, `INT401` to `INT403`, `CPX502` to `CPX509`, `VUL601` to `VUL606`, `DATA702` to `DATA706`, `EXT801`, `EXT802`, `HID902`, `FILE1001` and `FILE1002`. | M6 | The ones that read formulas need the tree of a formula and the dependencies of the cells (`sheetrs-formula`, `sheetrs-calc`); the ones about conditional formats, merged cells and file properties need the model to expose them. |
+| The parameters have no file: the configuration is a struct with defaults. | M6 | A file format for the configuration and the per-sheet overrides of the reference. |
+| The report has no output formats (text, JSON, SARIF) and the command line has no `lint`. | M6 | The shape of the report and of the command. |
+| Repairing what the linter finds (an unreadable formula that the office would close, `A20+` as `A19+`) is not done. | M6 | The linter owns the detection and the restoration of unreadable formulas. |
