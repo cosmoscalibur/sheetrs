@@ -28,7 +28,7 @@ fn attribute(element: &quick_xml::events::BytesStart<'_>, name: &str) -> Option<
 }
 
 /// The text of the element just opened, up to its end.
-fn text_of<R: BufRead>(reader: &mut NsReader<R>) -> Option<String> {
+fn read_text<R: BufRead>(reader: &mut NsReader<R>) -> Option<String> {
     let mut buf = Vec::new();
     let mut text = String::new();
     loop {
@@ -77,7 +77,7 @@ pub(crate) fn read_settings<R: BufRead>(source: R, settings: &mut Settings) {
                 if element.local_name().as_ref() == "config-item" && sets.last() == Some(&true) =>
             {
                 let name = attribute(&element, "name");
-                let Some(value) = text_of(&mut reader) else {
+                let Some(value) = read_text(&mut reader) else {
                     return;
                 };
                 match name.as_deref() {
@@ -107,7 +107,7 @@ pub(crate) fn read_settings<R: BufRead>(source: R, settings: &mut Settings) {
 
 /// When the document was created, as the `meta:creation-date` of `source`, a `meta.xml`, says it:
 /// a serial number of the 1900 date system; `None` when it has none, or not a date.
-pub(crate) fn creation_date<R: BufRead>(source: R) -> Option<f64> {
+pub(crate) fn read_creation_date<R: BufRead>(source: R) -> Option<f64> {
     let mut reader = NsReader::from_reader(source);
     let mut buf = Vec::new();
     loop {
@@ -115,7 +115,7 @@ pub(crate) fn creation_date<R: BufRead>(source: R) -> Option<f64> {
         match reader.read_event_into(&mut buf).ok()? {
             Event::Start(element) if element.local_name().as_ref() == "creation-date" => {
                 return sheetrs_io::iso_date(
-                    &text_of(&mut reader)?,
+                    &read_text(&mut reader)?,
                     DateSystem::Date1900,
                     sheetrs_io::DateRules::XLSX,
                 );

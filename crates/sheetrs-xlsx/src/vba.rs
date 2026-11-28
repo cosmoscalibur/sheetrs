@@ -29,20 +29,25 @@ struct Records {
     modules: Vec<ModuleRecord>,
 }
 
-/// The name of the project in `bytes` and its modules, each with its code, which is empty when its
-/// stream is missing or cannot be read, as `LibreOffice` has it, as its `dir` stream lists them; `None` when the bytes are not a compound file that holds that
+/// The name of the project in `bytes` and its modules as its `dir` stream lists them, each with its
+/// code; the code is empty when its stream is missing or cannot be read (as `LibreOffice` has it),
+/// and for the modules after the first [`MAX_TEXT_BYTES`] of code of the project; `None` when the bytes are not a compound file that holds that
 /// stream.
 pub(crate) fn project(bytes: &[u8]) -> Option<(String, Vec<(String, String)>)> {
-    let found = records(&decompress(&stream(bytes, &["VBA", "dir"])?)?)?;
+    let mut streams = Streams::open(bytes)?;
+    let found = records(&decompress(&streams.read(&["VBA", "dir"])?)?)?;
+    let mut total = 0_usize;
     let modules = found
         .modules
         .into_iter()
         .map(|module| {
-            let code = stream(bytes, &["VBA", &module.stream])
+            let text = (total < MAX_TEXT_BYTES)
+                .then(|| streams.read(&["VBA", &module.stream]))
+                .flatten()
                 .and_then(|data| decompress(data.get(module.offset..)?))
-                .map(|text| decode(&text, found.code_page))
                 .unwrap_or_default();
-            (module.name, code)
+            total = total.saturating_add(text.len());
+            (module.name, decode(&text, found.code_page))
         })
         .collect();
     Some((found.name, modules))
@@ -213,31 +218,54 @@ fn le_u32(bytes: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
 }
 
-/// The stream at `path`, which is a list of names from the root, as the compound file at
-/// `bytes` holds it. Names are compared without regard to case.
-fn stream(bytes: &[u8], path: &[&str]) -> Option<Vec<u8>> {
-    let file = Compound::new(bytes)?;
-    let directory = file.chain(le_u32(bytes, 48)?)?;
-    let (entries, _) = directory.as_chunks::<DIRECTORY_ENTRY_BYTES>();
-    let entries: Vec<Entry> = entries
-        .iter()
-        .map(|entry| Entry::new(entry))
-        .collect::<Option<_>>()?;
-    let mut entry = entries.first()?;
-    for name in path {
-        entry = sibling(&entries, entry.child, name)?;
+/// The streams of a compound file, with its directory read once.
+struct Streams<'a> {
+    bytes: &'a [u8],
+    file: Compound<'a>,
+    entries: Vec<Entry>,
+    /// The mini stream, read when a small stream is first asked for.
+    mini: Option<Mini>,
+}
+
+impl<'a> Streams<'a> {
+    /// The streams of the compound file at `bytes`; `None` when it is not one.
+    fn open(bytes: &'a [u8]) -> Option<Self> {
+        let file = Compound::new(bytes)?;
+        let directory = file.chain(le_u32(bytes, 48)?)?;
+        let (entries, _) = directory.as_chunks::<DIRECTORY_ENTRY_BYTES>();
+        let entries = entries
+            .iter()
+            .map(|entry| Entry::new(entry))
+            .collect::<Option<_>>()?;
+        Some(Self {
+            bytes,
+            file,
+            entries,
+            mini: None,
+        })
     }
-    if entry.kind != 2 {
-        return None;
+
+    /// The stream at `path`, a list of names from the root, compared without regard to case.
+    fn read(&mut self, path: &[&str]) -> Option<Vec<u8>> {
+        let mut entry = self.entries.first()?;
+        for name in path {
+            entry = sibling(&self.entries, entry.child, name)?;
+        }
+        if entry.kind != 2 {
+            return None;
+        }
+        let (start, size) = (entry.start, usize::try_from(entry.size).ok()?);
+        let data = if size >= self.file.cutoff {
+            self.file.chain(start)?
+        } else {
+            if self.mini.is_none() {
+                let root = self.entries.first()?.start;
+                self.mini = Some(Mini::new(&self.file, root, le_u32(self.bytes, 60)?)?);
+            }
+            self.mini.as_ref()?.chain(start)?
+        };
+        data.get(..size).map(<[u8]>::to_vec)
     }
-    let size = usize::try_from(entry.size).ok()?;
-    let data = if size >= file.cutoff {
-        file.chain(entry.start)?
-    } else {
-        let root = entries.first()?;
-        Mini::new(&file, root.start, le_u32(bytes, 60)?)?.chain(entry.start)?
-    };
-    data.get(..size).map(<[u8]>::to_vec)
 }
 
 /// The entry called `name` among the siblings whose tree starts at `first`.

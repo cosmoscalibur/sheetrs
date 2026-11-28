@@ -47,7 +47,7 @@ pub(crate) fn list<R: Read + Seek>(
         });
         if complete {
             for module in modules {
-                let code = module_code(archive, &format!("Basic/{library}/{module}.xml"));
+                let code = read_module_code(archive, &format!("Basic/{library}/{module}.xml"));
                 found.push((
                     MacroModule {
                         kind: MacroKind::Basic,
@@ -70,7 +70,7 @@ pub(crate) fn list<R: Read + Seek>(
 
 /// The text of the `script:module` element of the part of a module; `None` when the part cannot
 /// be read or has no such element.
-fn module_code<R: Read + Seek>(archive: &mut ZipArchive<R>, part: &str) -> Option<String> {
+fn read_module_code<R: Read + Seek>(archive: &mut ZipArchive<R>, part: &str) -> Option<String> {
     let file = archive.by_name(part).ok()?;
     let mut reader = Reader::from_reader(BufReader::new(file));
     let mut buffer = Vec::new();

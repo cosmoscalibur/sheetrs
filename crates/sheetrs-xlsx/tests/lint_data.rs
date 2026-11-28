@@ -33,11 +33,11 @@ struct Case {
     rows: &'static str,
 }
 
-/// Three styles besides the default: unlocked with the formula hidden, unlocked, and the formula
-/// hidden.
-const STYLES: &str = r#"<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyProtection="1"><protection locked="0" hidden="1"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"><protection locked="0"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"><protection hidden="true"/></xf></cellXfs>"#;
+/// Five styles besides the default: unlocked with the formula hidden, unlocked, the formula hidden,
+/// unlocked with `applyProtection` off, and one without protection whose cell style has some.
+const STYLES: &str = r#"<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/><xf numFmtId="0" fontId="0" fillId="0" borderId="0"><protection locked="0" hidden="1"/></xf></cellStyleXfs><cellXfs count="6"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyProtection="1"><protection locked="0" hidden="1"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"><protection locked="0"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"><protection hidden="true"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyProtection="0"><protection locked="0"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="1"/></cellXfs>"#;
 
-const ROWS: &str = r#"<row r="1"><c r="A1"><v>5</v></c><c r="B1" s="1"><f>A1*2</f><v>10</v></c></row><row r="2"><c r="A2" s="2"><v>3</v></c><c r="B2" s="3"><v>4</v></c></row>"#;
+const ROWS: &str = r#"<row r="1"><c r="A1"><v>5</v></c><c r="B1" s="1"><f>A1*2</f><v>10</v></c><c r="C1" s="4"><v>1</v></c><c r="D1" s="5"><v>1</v></c></row><row r="2"><c r="A2" s="2"><v>3</v></c><c r="B2" s="3"><v>4</v></c></row>"#;
 
 const MERGES: &str = r#"<mergeCells count="3"><mergeCell ref="C3:D4"/><mergeCell ref="F2:F6"/><mergeCell ref="H8"/></mergeCells>"#;
 
@@ -450,7 +450,7 @@ fn used_area_leaves_out_cells_with_only_a_style() -> Result<(), Box<dyn StdError
     for (name, used) in [
         ("used_styled", (at(0, 0), at(0, 0))),
         ("used_offset", (at(1, 1), at(1, 1))),
-        ("objects", (at(0, 0), at(1, 1))),
+        ("objects", (at(0, 0), at(1, 3))),
     ] {
         let workbook = read(name)?;
         let sheet = workbook.sheets().next().ok_or("a sheet")?;

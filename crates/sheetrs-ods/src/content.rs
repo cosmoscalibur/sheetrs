@@ -442,6 +442,7 @@ fn parse_rows<R: BufRead>(
                 for (column, columns, name) in &marked {
                     marks.add(name, next_row, repeat, *column, *columns);
                 }
+                // The office merges the spans of the first copy of a repeated row only.
                 for (column, columns, rows) in spans {
                     merge(sheet, next_row, column, columns, rows);
                 }

@@ -122,7 +122,7 @@ struct CellStyle {
 
 /// The protection that a `style:cell-protect` gives: a list of `protected`, `formula-hidden` and
 /// `hidden-and-protected`, or `none`.
-fn protection(protect: &str) -> CellProtection {
+fn parse_cell_protect(protect: &str) -> CellProtection {
     let words = || protect.split_ascii_whitespace();
     CellProtection {
         locked: words().any(|word| matches!(word, "protected" | "hidden-and-protected")),
@@ -870,7 +870,7 @@ impl NumberStyles {
                 break;
             };
             if let Some(protect) = &style.protect {
-                return protection(protect);
+                return parse_cell_protect(protect);
             }
             next = style.parent.as_deref();
         }

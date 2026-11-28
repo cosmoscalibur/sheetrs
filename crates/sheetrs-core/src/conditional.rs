@@ -47,7 +47,8 @@ pub enum ConditionOperator {
 pub enum ConditionalEntry {
     /// A condition that gives the cells a style. The formulas are bodies, without `=` or `of:=`,
     /// in the grammar of the formulas of the workbook it was read from, relative to the first cell
-    /// of the areas; the ones the operator does not use are empty.
+    /// of the areas (the base cell of ODS, which the office writes as that cell); the ones the
+    /// operator does not use are empty.
     Condition {
         operator: ConditionOperator,
         first: String,

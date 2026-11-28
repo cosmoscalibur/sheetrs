@@ -16,6 +16,8 @@
 - The reader does not look at a project of more than 64 MiB, at a `dir` stream of more than
   16 MiB of text, or at a compound file whose header lies about its sectors; it lists no module
   for them. The limits of LibreOffice are not known.
+- The code of the modules of a project is read up to 16 MiB in all; the modules after that limit have empty code.
+  The limit of LibreOffice is not known (M1 model).
 - The code of a module is decoded from Windows-1252 and UTF-8 (code pages 1252 and 65001); any other code page is
   read as Latin-1. Stage M1 model: the projects of the tests are in 1252 and no other was measured.
 - `Workbook::macro_code` keeps the code as stored, where the office gives it changed (the row above): the checks of

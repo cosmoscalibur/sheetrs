@@ -1323,7 +1323,13 @@ pub struct SheetBuilder<'a> {
     sheet: Sheet,
     /// The formula texts and slots the workbook held when the builder started.
     formulas_at_start: (usize, usize),
+    /// The merged areas of the sheet by the bands of [`MERGE_BAND_ROWS`] rows they touch, as their
+    /// places in its list, so that an area is checked only against the ones near it.
+    merge_bands: FxHashMap<u32, Vec<usize>>,
 }
+
+/// The rows of a band of the index of merged areas that a builder keeps.
+const MERGE_BAND_ROWS: u32 = 64;
 
 impl<'a> SheetBuilder<'a> {
     pub(crate) fn new(workbook: &'a mut Workbook, name: String) -> Self {
@@ -1334,6 +1340,7 @@ impl<'a> SheetBuilder<'a> {
         Self {
             workbook,
             formulas_at_start,
+            merge_bands: FxHashMap::default(),
             sheet: Sheet {
                 name,
                 visibility: Visibility::Visible,
@@ -1375,15 +1382,28 @@ impl<'a> SheetBuilder<'a> {
     /// Adds a merged area of the sheet, from `first` to `last`, unless it is a single cell or
     /// overlaps an area that the sheet has; returns whether it was added.
     pub fn add_merged_area(&mut self, first: CellPos, last: CellPos) -> bool {
-        let overlaps = |(a, b): &(CellPos, CellPos)| {
-            a.row <= last.row && first.row <= b.row && a.col <= last.col && first.col <= b.col
-        };
-        if first == last
-            || first.row > last.row
-            || first.col > last.col
-            || self.sheet.merged_areas.iter().any(overlaps)
-        {
+        if first == last || first.row > last.row || first.col > last.col {
             return false;
+        }
+        let areas = &self.sheet.merged_areas;
+        let overlaps = |index: &usize| {
+            areas.get(*index).is_some_and(|(a, b)| {
+                a.row <= last.row && first.row <= b.row && a.col <= last.col && first.col <= b.col
+            })
+        };
+        let bands = first.row / MERGE_BAND_ROWS..=last.row / MERGE_BAND_ROWS;
+        if bands.clone().any(|band| {
+            self.merge_bands
+                .get(&band)
+                .is_some_and(|found| found.iter().any(overlaps))
+        }) {
+            return false;
+        }
+        for band in bands {
+            self.merge_bands
+                .entry(band)
+                .or_default()
+                .push(self.sheet.merged_areas.len());
         }
         self.sheet.merged_areas.push((first, last));
         true

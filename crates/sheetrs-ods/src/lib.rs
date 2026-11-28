@@ -81,7 +81,7 @@ pub fn read<R: Read + Seek>(mut source: R) -> Result<Workbook, Error> {
     let created = archive
         .by_name("meta.xml")
         .ok()
-        .and_then(|part| properties::creation_date(BufReader::new(part)));
+        .and_then(|part| properties::read_creation_date(BufReader::new(part)));
     workbook.set_file_properties(sheetrs_core::FileProperties {
         created,
         size,

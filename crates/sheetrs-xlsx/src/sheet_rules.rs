@@ -12,12 +12,17 @@ use crate::lexical;
 use crate::xml::{attribute, element_text};
 
 /// Whether the flag `name` of `element` is on, or `default` when the element does not have it.
-fn flag(element: &BytesStart<'_>, name: &str, default: bool, part: &str) -> Result<bool, Error> {
+fn read_flag(
+    element: &BytesStart<'_>,
+    name: &str,
+    default: bool,
+    part: &str,
+) -> Result<bool, Error> {
     Ok(attribute(element, name, part)?.map_or(default, |text| lexical::workbook_flag(&text)))
 }
 
 /// The operator of a rule of type `cellIs`.
-fn cell_operator(name: &str) -> Option<ConditionOperator> {
+fn parse_cell_operator(name: &str) -> Option<ConditionOperator> {
     Some(match name {
         "equal" => ConditionOperator::Equal,
         "notEqual" => ConditionOperator::NotEqual,
@@ -32,12 +37,12 @@ fn cell_operator(name: &str) -> Option<ConditionOperator> {
 }
 
 /// The text of `text` as a formula: between quotes, with its quotes doubled.
-fn quoted(text: &str) -> String {
+fn quote_text(text: &str) -> String {
     format!("\"{}\"", text.replace('"', "\"\""))
 }
 
 /// The entry of a `cfRule` with its formulas, or `None` for a rule that `LibreOffice` does not load.
-fn entry_of(
+fn parse_rule(
     rule: &BytesStart<'_>,
     formulas: &[String],
     part: &str,
@@ -49,14 +54,16 @@ fn entry_of(
         second: String::new(),
     };
     let text = || -> Result<String, Error> {
-        Ok(quoted(&attribute(rule, "text", part)?.unwrap_or_default()))
+        Ok(quote_text(
+            &attribute(rule, "text", part)?.unwrap_or_default(),
+        ))
     };
     let kind = attribute(rule, "type", part)?.unwrap_or_default();
     Ok(Some(match kind.as_str() {
         "cellIs" => {
             let Some(operator) = attribute(rule, "operator", part)?
                 .as_deref()
-                .and_then(cell_operator)
+                .and_then(parse_cell_operator)
             else {
                 return Ok(None);
             };
@@ -83,8 +90,8 @@ fn entry_of(
         "timePeriod" => ConditionalEntry::Date,
         "top10" => {
             let operator = match (
-                flag(rule, "bottom", false, part)?,
-                flag(rule, "percent", false, part)?,
+                read_flag(rule, "bottom", false, part)?,
+                read_flag(rule, "percent", false, part)?,
             ) {
                 (false, false) => ConditionOperator::TopElements,
                 (true, false) => ConditionOperator::BottomElements,
@@ -95,8 +102,8 @@ fn entry_of(
         }
         "aboveAverage" => {
             let operator = match (
-                flag(rule, "aboveAverage", true, part)?,
-                flag(rule, "equalAverage", false, part)?,
+                read_flag(rule, "aboveAverage", true, part)?,
+                read_flag(rule, "equalAverage", false, part)?,
             ) {
                 (true, false) => ConditionOperator::AboveAverage,
                 (false, false) => ConditionOperator::BelowAverage,
@@ -146,7 +153,7 @@ pub(crate) fn read(tail: &[u8], sheet: &mut SheetBuilder<'_>, part: &str) -> Res
                     Some("cfRule") => {
                         if let Some(pending) = pending.as_mut()
                             && let Some((rule, formulas)) = pending.rule.take()
-                            && let Some(entry) = entry_of(&rule, &formulas, part)?
+                            && let Some(entry) = parse_rule(&rule, &formulas, part)?
                         {
                             pending.format.entries.push(entry);
                         }
@@ -167,7 +174,9 @@ pub(crate) fn read(tail: &[u8], sheet: &mut SheetBuilder<'_>, part: &str) -> Res
         };
         let name = element.local_name().as_ref().to_owned();
         match (path.as_slice(), name.as_str()) {
-            ([], "sheetProtection") => sheet.set_protected(flag(&element, "sheet", false, part)?),
+            ([], "sheetProtection") => {
+                sheet.set_protected(read_flag(&element, "sheet", false, part)?);
+            }
             ([parent], "mergeCell") if parent == "mergeCells" => {
                 if let Some(area) = attribute(&element, "ref", part)?
                     .as_deref()
@@ -194,16 +203,21 @@ pub(crate) fn read(tail: &[u8], sheet: &mut SheetBuilder<'_>, part: &str) -> Res
                         pending.rule = Some((rule, Vec::new()));
                     }
                 } else if let Some(pending) = pending.as_mut()
-                    && let Some(entry) = entry_of(&rule, &[], part)?
+                    && let Some(entry) = parse_rule(&rule, &[], part)?
                 {
                     pending.format.entries.push(entry);
                 }
             }
+            // An empty `formula` is an empty formula, which keeps the place of the next one.
             ([format, rule], "formula")
-                if opened && format == "conditionalFormatting" && rule == "cfRule" =>
+                if format == "conditionalFormatting" && rule == "cfRule" =>
             {
-                let mut scratch = Vec::new();
-                let text = element_text(&mut reader, &mut scratch, part)?;
+                let text = if opened {
+                    let mut scratch = Vec::new();
+                    element_text(&mut reader, &mut scratch, part)?
+                } else {
+                    String::new()
+                };
                 if let Some((_, formulas)) = pending.as_mut().and_then(|found| found.rule.as_mut())
                 {
                     formulas.push(text);

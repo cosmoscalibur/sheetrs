@@ -53,6 +53,9 @@ const ROWS: &str = concat!(
     r#"<table:table-row><table:table-cell table:number-columns-repeated="3"/><table:covered-table-cell/></table:table-row>"#,
 );
 
+/// A row repeated three times with a cell that spans two columns and one that spans two rows.
+const REPEATED_SPANS: &str = r#"<table:table table:name="S1"><table:table-row table:number-rows-repeated="3"><table:table-cell table:number-columns-spanned="2" office:value-type="float" office:value="1"/><table:covered-table-cell/><table:table-cell table:number-rows-spanned="2"/></table:table-row></table:table>"#;
+
 /// A `settings.xml` with these configuration items in the set `set`, with the namespace
 /// declarations `declarations`.
 fn settings_xml(declarations: &str, set: &str, items: &str) -> String {
@@ -129,6 +132,10 @@ fn cases() -> Vec<(String, Vec<u8>)> {
     vec![
         ("objects".to_owned(), build(&objects, &[])),
         ("plain".to_owned(), build(&plain, &[])),
+        (
+            "repeated_spans".to_owned(),
+            build(&document("", REPEATED_SPANS), &[]),
+        ),
         (
             "manual".to_owned(),
             build(
@@ -316,6 +323,17 @@ fn table_and_cell_protection() -> Result<(), Box<dyn StdError>> {
     ] {
         assert_eq!(workbook.protection_of(0, at(0, col)), expected, "{col}");
     }
+    Ok(())
+}
+
+#[test]
+fn spans_of_a_repeated_row_merge_once() -> Result<(), Box<dyn StdError>> {
+    let workbook = read("repeated_spans")?;
+    let sheet = workbook.sheets().next().ok_or("a sheet")?;
+    assert_eq!(
+        sheet.merged_areas(),
+        [(at(0, 0), at(0, 1)), (at(0, 2), at(1, 2))]
+    );
     Ok(())
 }
 

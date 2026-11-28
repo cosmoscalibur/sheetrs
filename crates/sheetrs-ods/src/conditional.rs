@@ -45,7 +45,7 @@ const SIGNS: [(&str, ConditionOperator); 6] = [
 ];
 
 /// The rectangles of a list of addresses separated by spaces (`'S1'.A1:'S1'.A5 'S1'.C1`).
-fn areas_of(text: &str) -> Vec<(CellPos, CellPos)> {
+fn parse_areas(text: &str) -> Vec<(CellPos, CellPos)> {
     split_top(text, |rest| rest.starts_with(' ').then_some(1))
         .iter()
         .filter_map(|range| {
@@ -61,8 +61,8 @@ fn areas_of(text: &str) -> Vec<(CellPos, CellPos)> {
 
 /// The condition that the `calcext:value` `value` says. A value that is not one of the forms that
 /// `LibreOffice` writes is, as the office loads it, an equality with no formula.
-fn condition_of(value: &str) -> ConditionalEntry {
-    known_condition(value).unwrap_or(ConditionalEntry::Condition {
+fn parse_condition(value: &str) -> ConditionalEntry {
+    parse_known_condition(value).unwrap_or(ConditionalEntry::Condition {
         operator: ConditionOperator::Equal,
         first: String::new(),
         second: String::new(),
@@ -71,7 +71,7 @@ fn condition_of(value: &str) -> ConditionalEntry {
 
 /// The condition that the `calcext:value` `value` says, when it is one of the forms that
 /// `LibreOffice` writes.
-fn known_condition(value: &str) -> Option<ConditionalEntry> {
+fn parse_known_condition(value: &str) -> Option<ConditionalEntry> {
     let condition = |operator, first: &str, second: &str| ConditionalEntry::Condition {
         operator,
         first: first.to_owned(),
@@ -114,7 +114,7 @@ pub(crate) fn read<R: BufRead>(
         match tokens.next()? {
             Token::Start(Tag::ConditionalFormat, attrs) => {
                 format = Some(ConditionalFormat {
-                    areas: areas_of(attrs.format_range.as_deref().unwrap_or_default()),
+                    areas: parse_areas(attrs.format_range.as_deref().unwrap_or_default()),
                     entries: Vec::new(),
                 });
             }
@@ -126,10 +126,10 @@ pub(crate) fn read<R: BufRead>(
             }
             Token::Start(tag @ (Tag::ColorScale | Tag::DataBar | Tag::IconSet), _) => {
                 tokens.skip()?;
-                push(&mut format, entry_of(tag));
+                push(&mut format, parse_kind(tag));
             }
             Token::Empty(tag @ (Tag::ColorScale | Tag::DataBar | Tag::IconSet), _) => {
-                push(&mut format, entry_of(tag));
+                push(&mut format, parse_kind(tag));
             }
             Token::Start(Tag::DateIs, _) => {
                 tokens.skip()?;
@@ -140,7 +140,7 @@ pub(crate) fn read<R: BufRead>(
                 tokens.skip()?;
                 push(
                     &mut format,
-                    Some(condition_of(
+                    Some(parse_condition(
                         attrs.format_value.as_deref().unwrap_or_default(),
                     )),
                 );
@@ -148,7 +148,7 @@ pub(crate) fn read<R: BufRead>(
             Token::Empty(Tag::Condition, attrs) => {
                 push(
                     &mut format,
-                    Some(condition_of(
+                    Some(parse_condition(
                         attrs.format_value.as_deref().unwrap_or_default(),
                     )),
                 );
@@ -160,7 +160,7 @@ pub(crate) fn read<R: BufRead>(
     }
 }
 
-fn entry_of(tag: Tag) -> Option<ConditionalEntry> {
+fn parse_kind(tag: Tag) -> Option<ConditionalEntry> {
     match tag {
         Tag::ColorScale => Some(ConditionalEntry::ColorScale),
         Tag::DataBar => Some(ConditionalEntry::DataBar),
@@ -205,7 +205,7 @@ mod tests {
         ];
         for (value, operator, first, second) in cases {
             assert_eq!(
-                condition_of(value),
+                parse_condition(value),
                 ConditionalEntry::Condition {
                     operator,
                     first: first.to_owned(),
@@ -215,7 +215,7 @@ mod tests {
             );
         }
         assert_eq!(
-            condition_of("something(1)"),
+            parse_condition("something(1)"),
             ConditionalEntry::Condition {
                 operator: ConditionOperator::Equal,
                 first: String::new(),
@@ -228,9 +228,9 @@ mod tests {
     fn areas_with_quoted_sheets() {
         let at = |row, col| CellPos { row, col };
         assert_eq!(
-            areas_of("'S 1'.A1:'S 1'.A5 'S 1'.C1"),
+            parse_areas("'S 1'.A1:'S 1'.A5 'S 1'.C1"),
             vec![(at(0, 0), at(4, 0)), (at(0, 2), at(0, 2))]
         );
-        assert_eq!(areas_of(""), []);
+        assert_eq!(parse_areas(""), []);
     }
 }

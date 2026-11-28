@@ -162,7 +162,7 @@ pub struct ExternalLink {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct FileProperties {
     /// When the document was created, as its properties say: a serial number of the 1900 date
-    /// system, in UTC.
+    /// system, in UTC when the text has an offset and as written otherwise.
     pub created: Option<f64>,
     /// The bytes of the file.
     pub size: Option<u64>,
