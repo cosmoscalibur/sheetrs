@@ -456,8 +456,8 @@ impl Appearance {
 
     /// Opens `count` columns before the column `first`: the columns from it move right, the new
     /// columns take the cell styles of the column on their left and the attributes of the column
-    /// at `first`, but each its width from the column that was at its own place (the second new
-    /// column the width of the column after `first`, and so on).
+    /// at `first`, and each the width of the column that was at its place (the second new column
+    /// the width of the column after `first`, and so on).
     pub(crate) fn insert_columns(&mut self, first: u32, count: u32) {
         let last = (first + count - 1).min(MAX_COLS - 1);
         let displaced = self.column_attrs(first).cloned().unwrap_or_default();
@@ -867,6 +867,29 @@ mod tests {
         );
         appearance.insert_columns(4, 1);
         assert_eq!(appearance.column_attrs(4), None);
+    }
+
+    #[test]
+    fn inserted_columns_take_widths_of_their_places() {
+        let width = |points: f64| LineAttrs {
+            size: Some(Size::Points(points)),
+            custom: true,
+            ..LineAttrs::default()
+        };
+        let mut appearance = Appearance::default();
+        appearance.set_columns(3, 3, &hidden());
+        appearance.set_columns(4, 4, &width(20.0));
+        appearance.set_columns(5, 5, &width(30.0));
+        appearance.insert_columns(3, 3);
+        let hidden_width = |points: f64| LineAttrs {
+            visibility: LineVisibility::Hidden,
+            ..width(points)
+        };
+        assert_eq!(appearance.column_attrs(3), Some(&hidden()));
+        assert_eq!(appearance.column_attrs(4), Some(&hidden_width(20.0)));
+        assert_eq!(appearance.column_attrs(5), Some(&hidden_width(30.0)));
+        assert_eq!(appearance.column_attrs(6), Some(&hidden()));
+        assert_eq!(appearance.column_attrs(7), Some(&width(20.0)));
     }
 
     #[test]

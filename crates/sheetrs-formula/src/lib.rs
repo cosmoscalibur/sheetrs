@@ -156,8 +156,8 @@ pub fn saved_ooxml_name<'a>(text: &'a str, context: Context<'_>) -> std::borrow:
     )
 }
 
-/// Whether `text` has a `:` between two runs of the same letters, digits and `$`, with letters and
-/// digits, outside a text and the name of a sheet: the mark of a range of one cell, which only
+/// Whether `text` has a `:` between two runs of the same letters, in either case, digits and `$`,
+/// with letters and digits, outside a text and the name of a sheet: the mark of a range of one cell, which only
 /// reading the text confirms.
 fn may_have_one_cell_range(text: &str) -> bool {
     let bytes = text.as_bytes();
@@ -176,7 +176,7 @@ fn may_have_one_cell_range(text: &str) -> bool {
                 let after = bytes[at + 1..].iter().take_while(|byte| part(byte)).count();
                 let corner = &bytes[at - before..at];
                 if before == after
-                    && corner == &bytes[at + 1..=at + after]
+                    && corner.eq_ignore_ascii_case(&bytes[at + 1..=at + after])
                     && corner.iter().any(u8::is_ascii_alphabetic)
                     && corner.iter().any(u8::is_ascii_digit)
                 {

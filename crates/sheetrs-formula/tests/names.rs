@@ -102,6 +102,7 @@ fn saved_names_quote_sheets_and_write_one_cell_ranges_as_cells() {
 fn saved_formulas_write_one_cell_ranges_as_cells() {
     for (text, saved) in [
         ("SUM(A1:A1)", "SUM(A1)"),
+        ("SUM(a1:A1)", "SUM(A1)"),
         ("SUM($A$1:$A$1,A2:A2)", "SUM($A$1,A2)"),
         ("SUM(S1!A1:A1)", "SUM('S1'!A1)"),
         ("SUM($A$1:A1)", "SUM($A$1:A1)"),

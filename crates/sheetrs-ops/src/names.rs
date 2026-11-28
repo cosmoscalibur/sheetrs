@@ -194,13 +194,6 @@ pub(crate) fn delete_name(
     target: &NameRef,
 ) -> Result<(), Error> {
     let scope = scope_of(workbook, target)?;
-    if !workbook
-        .names()
-        .iter()
-        .any(|other| other.scope == scope && is_same_name(&other.name, &target.name))
-    {
-        return Err(Error::NoSuchName(target.name.clone()));
-    }
     let texts: Vec<String> = workbook
         .names()
         .iter()
@@ -208,7 +201,9 @@ pub(crate) fn delete_name(
         .collect();
     let name_refs: Vec<&str> = texts.iter().map(String::as_str).collect();
     let readers = formulas_that_read_names(workbook, &name_refs, &uppercase_name(&target.name));
-    workbook.remove_name(&target.name, scope);
+    if !workbook.remove_name(&target.name, scope) {
+        return Err(Error::NoSuchName(target.name.clone()));
+    }
     clipboard::after_name_deletion(workbook, clipboard, &target.name, scope);
     lower_unresolved(workbook, &target.name)?;
     for (sheet, pos) in readers {

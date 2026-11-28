@@ -1704,12 +1704,16 @@ fn adding_name_marks_formulas() -> TestResult {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
-        &[(0, 1, Value::Number(2.0), Some("G+1"), false)],
+        &[
+            (0, 1, Value::Number(2.0), Some("G+1"), false),
+            (0, 2, Value::Number(2.0), Some("A1+1"), false),
+        ],
     )?;
     apply(&mut workbook, &add_name("G", None))?;
     assert_eq!(workbook.names().len(), 1);
     assert_eq!(workbook.names()[0].expression, "S1!$A$1");
     assert!(cell(&workbook, 0, 1).ok_or("gone")?.stale);
+    assert!(!cell(&workbook, 0, 2).ok_or("gone")?.stale);
     // The same name in the scope of a sheet is another name.
     apply(&mut workbook, &add_name("g", Some("S1")))?;
     assert_eq!(workbook.names().len(), 2);

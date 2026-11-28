@@ -17,4 +17,5 @@ Operation observed through `sheetrs-testkit`, applied by `sheetrs-ops` (`Operati
 
 | Defect | Closes in | Why it waits |
 | --- | --- | --- |
+| A name that a formula reads as something else while it is not defined (`TRUE`, which is accepted as a name) is not looked for when it is added, so the formulas that read that text keep their results; the oracle is not measured on it, and a formula whose text cannot be read is not marked either. | M3 | The oracle scenario of the calculation adds a name that formulas read as a name (`N_new`); the case of a name that reads as a constant needs its own scenario. |
 | The oracle rewrites an expression that cannot be read when it saves (`SUM(` as `SUM(0)` in XLSX); the model keeps the text. | M3 | It belongs with the decision on names that cannot be read. |
