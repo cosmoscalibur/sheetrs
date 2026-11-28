@@ -7,6 +7,30 @@ use sheetrs_core::{ValueRef, Workbook};
 use crate::groups::report;
 use crate::{Config, Rule, RuleId, Scope, Severity, Violation};
 
+/// `ERR102`: a cell whose value is an error (`#DIV/0!`, `#N/A`, `#REF!`), a constant or a result. Reported as a box of
+/// touching cells.
+pub struct ErrorValue;
+
+impl Rule for ErrorValue {
+    fn id(&self) -> RuleId {
+        "ERR102"
+    }
+
+    fn check(&self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
+        let mut cells = Vec::new();
+        for (sheet, view) in workbook.sheets().enumerate() {
+            for (pos, cell) in view.cells() {
+                if matches!(cell.value, ValueRef::Error(_)) {
+                    cells.push((sheet, pos));
+                }
+            }
+        }
+        report(found, self.id(), Severity::Error, &cells, |place| {
+            format!("Error values in range: {place}")
+        });
+    }
+}
+
 /// `DATA702`: a constant cell whose text is a number once trimmed (`'123`, `007`): `SUM` ignores it and a lookup
 /// against a number fails. Text that a formula returns is a result and not stored data, and a number in a cell
 /// formatted as text is a number; neither is reported. Reported as a box of touching cells.
@@ -200,6 +224,25 @@ mod tests {
                 Scope::Cell(0, CellPos { row: 1, col: 0 }),
                 Scope::Cell(0, CellPos { row: 4, col: 0 }),
             ]
+        );
+    }
+
+    #[test]
+    fn an_error_value_is_reported_whether_constant_or_result() {
+        use sheetrs_core::ErrorKind;
+        let error = |formula: bool| Cell {
+            value: Value::Error(ErrorKind::DivZero),
+            formula: formula.then(|| Formula::Text("1/0".to_owned())),
+            stale: false,
+        };
+        let workbook = book(&[
+            (0, 0, error(false)),
+            (1, 0, error(true)),
+            (5, 5, text_cell("#DIV/0!", false)),
+        ]);
+        assert_eq!(
+            messages(&workbook, Config::default(), "ERR102"),
+            ["Error values in range: A1:A2"]
         );
     }
 }
