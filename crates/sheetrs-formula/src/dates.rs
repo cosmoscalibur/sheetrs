@@ -34,6 +34,23 @@ pub(crate) fn civil_from_days(days: i64) -> (i64, i64, i64) {
     (year, month, day)
 }
 
+/// The year, month and day of the calendar that the number formats of the office write: the Gregorian from
+/// 1582-10-15 and the Julian before it, `days` after 1970-01-01.
+pub(crate) fn calendar_from_days(days: i64) -> (i64, i64, i64) {
+    if days >= days_from_civil(1582, 10, 15) {
+        return civil_from_days(days);
+    }
+    let c = days + 2_440_588 + 32_082;
+    let d = (4 * c + 3).div_euclid(1_461);
+    let e = c - (1_461 * d).div_euclid(4);
+    let m = (5 * e + 2).div_euclid(153);
+    (
+        d - 4_800 + m.div_euclid(10),
+        m + 3 - 12 * m.div_euclid(10),
+        e - (153 * m + 2).div_euclid(5) + 1,
+    )
+}
+
 /// Days from 1970-01-01 to the day that a date system calls serial 0.
 pub(crate) fn zero_of(system: DateSystem) -> i64 {
     match system {

@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 use sheetrs_core::Locale;
 
-use crate::dates::civil_from_days;
+use crate::dates::calendar_from_days;
 
 /// What a piece of a format of dates stands for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -153,6 +153,32 @@ fn weekday_pieces(run: usize) -> Vec<Piece> {
         4 => vec![Piece::Day(4), Piece::Literal(", ".to_owned())],
         _ => vec![Piece::Literal("N".repeat(run))],
     }
+}
+
+/// A year as `yy` or `yyyy`; before the year 1 the office counts without a year 0, so the year 0 is `-0001`.
+fn year_text(year: i64, run: usize) -> String {
+    let shown = if year <= 0 { year - 1 } else { year };
+    let sign = if shown < 0 { "-" } else { "" };
+    if run <= 2 {
+        format!("{sign}{:02}", shown.abs() % 100)
+    } else {
+        format!("{sign}{:04}", shown.abs())
+    }
+}
+
+/// Whether the office cannot write the number with the pieces: a date outside the serials
+/// `-12 661 859` to `11 274 307` (counted from 1899-12-30), or elapsed time of 2^32 seconds or more.
+fn beyond_limits(found: &[Piece], days: Option<i64>, seconds: f64) -> bool {
+    const DAYS_OF_1899_12_30: i64 = -25_569;
+    let dated = found
+        .iter()
+        .any(|piece| matches!(piece, Piece::Day(_) | Piece::Month(_) | Piece::Year(_)));
+    let elapsed = found
+        .iter()
+        .any(|piece| matches!(piece, Piece::Elapsed(..)));
+    let in_range =
+        days.is_some_and(|days| (-12_661_859..=11_274_307).contains(&(days - DAYS_OF_1899_12_30)));
+    (dated && !in_range) || (elapsed && seconds.abs() >= 4_294_967_296.0)
 }
 
 /// The decimals of the seconds: the `kept` digits that the time holds, then zeros up to `places`.
@@ -407,9 +433,13 @@ pub(crate) fn write(section: &str, serial: f64, locale: &Locale) -> String {
     let remainder = stamp - day_number * day_units;
     let seconds = (remainder / scale).floor();
     let fraction = crate::numbers::whole(remainder - seconds * scale).unwrap_or(0);
-    let days = crate::numbers::whole(day_number.abs()).unwrap_or(0);
-    let days = if day_number < 0.0 { -days } else { days } + crate::datetext::zero_day();
-    let (year, month, day) = civil_from_days(days);
+    let counted = crate::numbers::whole(day_number.abs())
+        .map(|days| if day_number < 0.0 { -days } else { days } + crate::datetext::zero_day());
+    if beyond_limits(&found, counted, stamp / scale) {
+        return "#FMT".to_owned();
+    }
+    let days = counted.unwrap_or(0);
+    let (year, month, day) = calendar_from_days(days);
     let weekday = usize::try_from((days + 4).rem_euclid(7)).unwrap_or(0);
     let seconds = crate::numbers::whole(seconds).unwrap_or(0);
     let (hour, minute, second) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
@@ -439,12 +469,7 @@ pub(crate) fn write(section: &str, serial: f64, locale: &Locale) -> String {
                     .chars()
                     .take(1),
             ),
-            Piece::Year(run) if *run <= 2 => {
-                let _ = write!(out, "{:02}", year.rem_euclid(100));
-            }
-            Piece::Year(_) => {
-                let _ = write!(out, "{year:04}");
-            }
+            Piece::Year(run) => out.push_str(&year_text(year, *run)),
             Piece::Hour(run) => {
                 let shown = if twelve { (hour + 11) % 12 + 1 } else { hour };
                 if *run >= 2 {
