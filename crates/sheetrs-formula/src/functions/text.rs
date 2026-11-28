@@ -379,8 +379,22 @@ fn decimal(args: &mut Args<'_, '_>) -> Operand {
 }
 
 fn fixed(args: &mut Args<'_, '_>) -> Operand {
-    let decimals = match count_arg(args, 1, 2.0) {
-        Ok(decimals) => decimals.floor(),
+    let decimals = count_arg(args, 1, 2.0).map(f64::floor);
+    // A number of decimals past the limit is refused first; then comes the first argument that is an
+    // error written in the call or calculated (not the one of a cell), before a text that is not a number.
+    if decimals.as_ref().is_ok_and(|decimals| *decimals > 15.0) {
+        return invalid();
+    }
+    for at in 0..args.len() {
+        let operand = args.operand(at);
+        if !matches!(operand, Operand::Area(_))
+            && let Value::Error(kind) = args.site.scalar(operand)
+        {
+            return error(kind);
+        }
+    }
+    let decimals = match decimals {
+        Ok(decimals) => decimals,
         Err(kind) => return error(kind),
     };
     let without_commas = if args.len() > 2 {
@@ -391,9 +405,6 @@ fn fixed(args: &mut Args<'_, '_>) -> Operand {
     } else {
         false
     };
-    if decimals > 15.0 {
-        return invalid();
-    }
     let value = match args.number(0) {
         Ok(value) => value,
         Err(kind) => return error(kind),

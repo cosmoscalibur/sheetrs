@@ -214,6 +214,14 @@ fn x_lookup_item(
     needle: &Value,
     not_found: Option<&Value>,
 ) -> Result<Operand, ErrorKind> {
+    // An error as the searched value, as the list or as the result is a wrong parameter.
+    if matches!(needle, Value::Error(_))
+        || [1, 2]
+            .iter()
+            .any(|at| matches!(args.operand(*at), Operand::Scalar(Value::Error(_))))
+    {
+        return Err(bad());
+    }
     let look = vector_at(args, 1)?;
     let returned = matrix_at(args, 2)?;
     let match_mode = mode_at(args, 4, 0)?;
@@ -310,6 +318,10 @@ fn x_match(args: &mut Args<'_, '_>) -> Operand {
         }
     } else {
         broadcast(args, &[0], &|args, items| {
+            // The error of a calculation as the searched value is the error of the call.
+            if let Value::Error(kind) = &items[0] {
+                return Err(kind.clone());
+            }
             let list = vector_at(args, 1)?;
             let match_mode = mode_at(args, 2, 0)?;
             let search_mode = mode_at(args, 3, 1)?;
@@ -341,12 +353,9 @@ fn lookup_item(args: &mut Args<'_, '_>, items: &[Value]) -> Result<Value, ErrorK
         _ => {}
     }
     if let Value::Error(kind) = &items[0] {
-        // The error of a cell is the error of the call; one written in the call is a wrong parameter.
-        return Err(if matches!(args.operand(0), Operand::Area(_)) {
-            kind.clone()
-        } else {
-            bad()
-        });
+        // The error of a cell or of a calculation is the error of the call; one written in the call is a
+        // wrong parameter, which the compilation of the formula gives.
+        return Err(kind.clone());
     }
     let (searched, returned): (Vec<Value>, Option<Vec<Value>>) = if args.len() > 2 {
         let results = matrix_at(args, 2)?;

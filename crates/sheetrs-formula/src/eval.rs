@@ -1459,6 +1459,16 @@ fn call_node(
     {
         return constant(error(ErrorKind::Other("Err:509".into())));
     }
+    // An error written in the call is a wrong parameter for these functions, where the error of a cell or of a
+    // calculation is the error of the call; the fourth argument of `XLOOKUP` is read only when it is needed.
+    if matches!(
+        name.as_str(),
+        "ISEVEN" | "ISODD" | "XMATCH" | "LOOKUP" | "XLOOKUP"
+    ) && arguments.iter().enumerate().any(|(at, argument)| {
+        matches!(argument.value.kind, Kind::Error(_)) && !(name == "XLOOKUP" && at == 3)
+    }) {
+        return constant(error(ErrorKind::Other("Err:504".into())));
+    }
     let Some(spec) = crate::functions::lookup(name) else {
         return constant(error(ErrorKind::Name));
     };
