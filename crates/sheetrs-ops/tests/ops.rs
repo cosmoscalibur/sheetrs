@@ -1624,6 +1624,41 @@ fn deleting_name_marks_formulas() -> TestResult {
 }
 
 #[test]
+fn deleting_a_name_writes_it_in_lower_case_in_the_formulas_that_used_it() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(
+        &mut workbook,
+        &[
+            (0, 1, Value::Number(2.0), Some("MyName+1"), false),
+            (
+                1,
+                1,
+                Value::Number(2.0),
+                Some("SUM(MYNAME)+Other_One"),
+                false,
+            ),
+        ],
+    )?;
+    workbook.define_name(name_of("MyName", None));
+    apply(
+        &mut workbook,
+        &Operation::delete_name(sheetrs_ops::NameRef {
+            name: "myname".to_owned(),
+            sheet: None,
+        }),
+    )?;
+    let text = |row: u32| {
+        cell(&workbook, row, 1)
+            .and_then(|found| found.formula)
+            .map(|formula| format!("{formula:?}"))
+    };
+    assert_eq!(text(0).as_deref(), Some("Text(\"myname+1\")"));
+    // A name that was never defined is in lower case in a formula that is written again, as in the oracle.
+    assert_eq!(text(1).as_deref(), Some("Text(\"SUM(myname)+other_one\")"));
+    Ok(())
+}
+
+#[test]
 fn deleting_missing_name_reported() {
     let mut workbook = Workbook::new();
     let _ = put(

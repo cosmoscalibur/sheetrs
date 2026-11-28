@@ -7,6 +7,7 @@ use sheetrs_core::{CellPos, CellRef, NamedExpression, Workbook, is_same_name, up
 use sheetrs_formula::ast::Kind;
 use sheetrs_formula::{Context, find_name, map_leaves, parse, parse_name, print, resolve};
 
+use crate::rewrite::{Change, rewrite_formulas};
 use crate::texts::{Reader, body, dialect};
 use crate::{Clipboard, Error, NameFault, NameRef, clipboard};
 
@@ -150,9 +151,55 @@ pub(crate) fn delete_name(
         return Err(Error::NoSuchName(target.name.clone()));
     }
     clipboard::after_name_deletion(workbook, clipboard, &target.name, scope);
+    lower_unresolved(workbook, &target.name)?;
     // Every formula may use the name.
     workbook.mark_formulas_stale();
     Ok(())
+}
+
+/// Writes in lower case the name `name` in the formulas that no longer resolve it, as the oracle
+/// writes a name that is not defined. A name that another scope still defines stays as it was.
+fn lower_unresolved(workbook: &mut Workbook, name: &str) -> Result<(), Error> {
+    if workbook
+        .names()
+        .iter()
+        .any(|other| is_same_name(&other.name, name))
+    {
+        return Ok(());
+    }
+    let texts: Vec<String> = workbook
+        .names()
+        .iter()
+        .map(|defined| defined.name.clone())
+        .collect();
+    let name_refs: Vec<&str> = texts.iter().map(String::as_str).collect();
+    let mention = uppercase_name(name);
+    rewrite_formulas(
+        workbook,
+        &name_refs,
+        &|text| uppercase_name(text).contains(&mention),
+        &|expression, stale| {
+            let lowered = map_leaves(expression, &mut |leaf| {
+                Ok::<_, Infallible>(match leaf {
+                    Kind::Name {
+                        text,
+                        defined: false,
+                    } if is_same_name(text, name) && *text != text.to_lowercase() => {
+                        Some(Kind::Name {
+                            text: text.to_lowercase(),
+                            defined: false,
+                        })
+                    }
+                    _ => None,
+                })
+            })
+            .ok()?;
+            (lowered != *expression).then_some(Change {
+                expression: lowered,
+                stale,
+            })
+        },
+    )
 }
 
 /// Gives the name that `target` points at the name `new_name`. The expressions of the names that
