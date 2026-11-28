@@ -115,6 +115,10 @@ The same books, and the synthetic book of `scripts/synth-book.py` (`<rows> <outp
 machine), are measured native and as WebAssembly under Wasmtime by `scripts/bench-wasm.sh` (`measure <round>`, `summary <round>`; the
 files of `BOOK_FILES` are measured too). On Windows the synthetic book is measured by `scripts/ci-vm.sh bench-windows`.
 
+The formula engine is measured on the same books against `calculateAll` of the office by `scripts/bench-formulas.sh`
+(`measure <round> [seed] [count]`, `summary <round>`, `clean <round>`); the figures are in
+[the profile of the formulas](docs/specs/formulas/profile.md).
+
 ## Profiling
 
 `perf`, `cargo flamegraph` and `rustfilt` (versions in `ci/Dockerfile`) are development dependencies
@@ -124,6 +128,7 @@ of its own (`sheetrs-profile-*`, counted among the containers of `scripts/guard.
 
 ```bash
 scripts/profile.sh <book.xlsx> <label>   # the production flow on a book, sampled at 499 Hz
+scripts/profile.sh <book.xlsx> <label> sheetrs-calc:formula_phases   # a program of another crate
 scripts/profile.sh --stop                # stops the profiling container
 ```
 
