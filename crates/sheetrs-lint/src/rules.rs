@@ -11,6 +11,7 @@ mod references;
 mod settings;
 mod sheets;
 mod state;
+mod vba;
 mod vulnerable;
 
 use crate::Rule;
@@ -53,6 +54,7 @@ pub fn all() -> Vec<Box<dyn Rule>> {
         Box::new(state::ConditionalFormatRules),
         Box::new(state::FormulaProtection),
         Box::new(settings::Macros),
+        Box::new(vba::VbaCode),
     ]
 }
 

@@ -49,7 +49,7 @@ risk, weakness or observation, and for several the severity depends on the case.
 | Old Spreadsheet, Old File Type, Large File Size | 5 years or more; `.xls`/`.xlt`; 10–25 MB weakness, over 25 MB risk. | `perfectxl/old-spreadsheet`, `perfectxl/old-file-type`, `perfectxl/large-file-size` | Follows the source; the size limits are in MiB, and the age is evaluated only with `Config::today`. |
 | Iterative Calculation, Manual Calculation, External Links Update | Workbook settings; risk. | `perfectxl/iterative-calculation-enabled`, `perfectxl/calculation-set-to-manual`, `perfectxl/external-references-updated-without-warning`, `perfectxl/external-references-never-updated-automatically` | Follows the source. |
 | Date 1904 System Enabled | Weakness; risk when the workbook has dates. | `perfectxl/date-1904-system-enabled` | Differs in the severity by case. |
-| VBA: Recorded Macro, Auto-Run Macro, Long Sub, Non Modular Code, Missing Error Handling | Checks over the VBA code. | `sheetrs/macros-present` | Differs: the rule here reports that macros exist. |
+| VBA: Recorded Macro, Auto-Run Macro, Long Sub, Non Modular Code, Missing Error Handling | Checks over the VBA code. | `perfectxl/recorded-macro`, `perfectxl/auto-run-macro`, `perfectxl/long-sub-or-function`, `perfectxl/non-modular-code-base`, `perfectxl/missing-error-handling` | Follow the source over the code that the model reads. `sheetrs/macros-present`, which reports that macros exist, stays as a rule of the project. |
 
 ## ExceLint
 
