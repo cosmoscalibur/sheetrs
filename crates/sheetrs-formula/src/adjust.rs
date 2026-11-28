@@ -196,8 +196,8 @@ pub fn insert_span(
 /// formula (a reference that only moves keeps its result).
 ///
 /// `expression` is a formula in the sheet `current` of a workbook whose sheets are called
-/// `sheets`. A deletion is followed on the references to the sheet alone; an insertion also on the
-/// ranges of sheets that take the sheet in.
+/// `sheets`. The edit is followed on the references to the sheet and on the ranges of sheets
+/// that take it in.
 #[must_use]
 pub fn reads_changed_cells(expression: &Expr, sheets: &[&str], current: usize, edit: Edit) -> bool {
     let walk = Walk {
@@ -362,29 +362,41 @@ impl Walk<'_> {
         }
     }
 
+    /// Whether `reference` reads the sheet that the edit changes, alone or in a range of sheets.
     fn touches(&self, reference: &Reference) -> bool {
         let sheet = self.edit.sheet();
-        resolve(reference, self.sheets, self.current).is_some_and(|resolved| {
-            let (first, last) = resolved.sheets;
-            // Lines inserted into any sheet of a range of sheets change the range; a deletion
-            // is followed only on a reference to the sheet alone.
-            if self.edit.is_insertion() {
-                (first..=last).contains(&sheet)
-            } else {
-                (first, last) == (sheet, sheet)
-            }
-        })
+        resolve(reference, self.sheets, self.current)
+            .is_some_and(|resolved| (resolved.sheets.0..=resolved.sheets.1).contains(&sheet))
+    }
+
+    /// Whether `reference` reads several sheets and starts, along the axis of the edit, after the
+    /// lines deleted or at or after the insertion point: its cells move in one of its sheets
+    /// only, and it keeps its text.
+    fn keeps_text(&self, reference: &Reference) -> bool {
+        let after = match self.edit {
+            Edit::Delete(deletion) => deletion.first.saturating_add(deletion.count),
+            Edit::Insert(insertion) => insertion.first,
+        };
+        self.touches(reference)
+            && self.spans_sheets(reference)
+            && self
+                .low_along(reference.area)
+                .is_some_and(|low| low >= after)
     }
 
     /// Whether the cells of `area` lose some to the deletion, or gain some from the insertion:
     /// whole lines across the edit always do, since every line of the sheet is cut or grows.
     ///
-    /// A reference to several sheets is not moved by an insertion into one of them: it is
-    /// calculated again when it reaches the insertion point or goes past it.
+    /// A reference to several sheets is calculated again when it reaches the first line that
+    /// the edit deletes or inserts before, or goes past it: its cells there change or move.
     fn changes_cells(&self, area: Area, several_sheets: bool) -> bool {
         let edit = self.edit;
         let along = |low: u32, high: u32| match edit {
-            Edit::Insert(insertion) if several_sheets => high >= insertion.first,
+            Edit::Insert(Insertion { first, .. }) | Edit::Delete(Deletion { first, .. })
+                if several_sheets =>
+            {
+                high >= first
+            }
             Edit::Delete(deletion) => {
                 low < deletion.first.saturating_add(deletion.count) && high >= deletion.first
             }
@@ -471,18 +483,7 @@ impl Walk<'_> {
 
     fn kind(&self, kind: &Kind) -> Kind {
         match kind {
-            // A reference to several sheets that an insertion only moves stays where it is: the
-            // lines that are inserted are those of one of its sheets.
-            Kind::Reference(reference)
-                if self.touches(reference)
-                    && self.edit.is_insertion()
-                    && self.spans_sheets(reference)
-                    && self
-                        .low_along(reference.area)
-                        .is_some_and(|low| low >= self.edit.first()) =>
-            {
-                kind.clone()
-            }
+            Kind::Reference(reference) if self.keeps_text(reference) => kind.clone(),
             Kind::Reference(reference) if self.touches(reference) => {
                 match self.area(reference.area) {
                     Some(area) => Kind::Reference(Reference {
@@ -582,6 +583,31 @@ mod tests {
     #[test]
     fn deletion_keeps_other_sheet_reference() -> Result<(), crate::Error> {
         assert_eq!(after("S2!A2+S1!A2", Axis::Rows, 1, 1)?, "'S2'!A2+#REF!");
+        Ok(())
+    }
+
+    #[test]
+    fn deletion_in_a_sheet_of_a_range_rewrites_what_it_overlaps() -> Result<(), crate::Error> {
+        let sheets = ["S1", "S2", "S3", "S4"];
+        let rewritten = |text: &str, sheet: usize| -> Result<String, crate::Error> {
+            let expression = parse(text, Dialect::Ooxml, Context::default())?;
+            let edit = Edit::delete(sheet, Axis::Rows, 1, 1);
+            Ok(print(
+                &super::adjust_span(&expression, &sheets, 3, edit),
+                Dialect::Ooxml,
+            ))
+        };
+        assert_eq!(rewritten("SUM(S1:S3!A1:A5)", 1)?, "SUM('S1:S3'!A1:A4)");
+        assert_eq!(rewritten("SUM(S1:S3!A3:A5)", 1)?, "SUM('S1:S3'!A3:A5)");
+        assert_eq!(rewritten("SUM(S1:S3!B2)", 2)?, "SUM(#REF!)");
+        assert_eq!(rewritten("SUM(S1:S2!A1:A5)", 2)?, "SUM('S1:S2'!A1:A5)");
+        let changes = |text: &str| -> Result<bool, crate::Error> {
+            let expression = parse(text, Dialect::Ooxml, Context::default())?;
+            let edit = Edit::delete(1, Axis::Rows, 1, 1);
+            Ok(reads_changed_cells(&expression, &sheets, 3, edit))
+        };
+        assert!(changes("SUM(S1:S3!A6:A8)")?);
+        assert!(!changes("SUM(S1:S3!A1)")?);
         Ok(())
     }
 
