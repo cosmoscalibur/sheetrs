@@ -1095,8 +1095,7 @@ fn tiles_over(
             1
         }
     };
-    // Each repeat is a paste of its own, of a few microseconds: as many as a column has rows take
-    // seconds, and those of a whole sheet would take hours.
+    // Each repeat is a paste of its own, so the repeats stop at those of a whole column.
     if repeats(first.row, last.row, height, taller) * repeats(first.col, last.col, width, wider)
         > u64::from(MAX_ROWS)
     {
