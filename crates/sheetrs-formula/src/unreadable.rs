@@ -18,10 +18,9 @@ pub fn unreadable_error(text: &str) -> Option<&'static str> {
     let mut table: Option<&'static str> = None;
     let mut last = None;
     let mut chars = text.char_indices().peekable();
-    // Whether the next token is an operand that has not come yet, and whether the last token was
-    // an operator, and how deep inside the square brackets of a reference the scan is.
+    // Whether the next token is an operand that has not come yet, and whether the scan is inside
+    // the square brackets of a reference.
     let mut wants_operand = true;
-    let mut after_operator = false;
     let mut square = 0_u32;
     let mut previous = None;
     while let Some((at, character)) = chars.next() {
@@ -36,27 +35,20 @@ pub fn unreadable_error(text: &str) -> Option<&'static str> {
                         return Some("Err:510");
                     }
                 }
-                ')' | ',' if wants_operand && after_operator => return Some("Err:511"),
+                ')' | ','
+                    if wants_operand
+                        && previous.is_some_and(|last| "+-*/^&:<>=".contains(last)) =>
+                {
+                    return Some("Err:511");
+                }
                 _ => {}
             }
             match character {
-                '+' | '-' => {
-                    after_operator = !wants_operand;
-                    wants_operand = true;
-                }
-                '*' | '/' | '^' | '&' | ':' | '<' | '>' | '=' => {
-                    after_operator = true;
-                    wants_operand = true;
-                }
-                '(' | ',' | '{' => {
-                    after_operator = false;
+                '+' | '-' | '*' | '/' | '^' | '&' | ':' | '<' | '>' | '=' | '(' | ',' | '{' => {
                     wants_operand = true;
                 }
                 c if c.is_whitespace() => {}
-                _ => {
-                    after_operator = false;
-                    wants_operand = false;
-                }
+                _ => wants_operand = false,
             }
             if !character.is_whitespace() {
                 previous = Some(character);
@@ -146,7 +138,7 @@ mod tests {
 
     #[test]
     fn operators_with_no_operand_before_a_closing_are_511() {
-        for text in ["(1+)", "SUM(1+)", "SUM(1+,2)"] {
+        for text in ["(1+)", "SUM(1+)", "SUM(1+,2)", "(1+-)", "(-)"] {
             assert_eq!(unreadable_error(text), Some("Err:511"), "{text}");
         }
     }
