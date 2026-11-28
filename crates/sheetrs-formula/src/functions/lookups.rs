@@ -214,8 +214,9 @@ fn x_lookup_item(
     needle: &Value,
     not_found: Option<&Value>,
 ) -> Result<Operand, ErrorKind> {
-    // An error as the searched value, as the list or as the result is a wrong parameter.
-    if matches!(needle, Value::Error(_))
+    // An error calculated as the searched value (not the one of a cell), as the list or as the result is a
+    // wrong parameter.
+    if (matches!(needle, Value::Error(_)) && !matches!(args.operand(0), Operand::Area(_)))
         || [1, 2]
             .iter()
             .any(|at| matches!(args.operand(*at), Operand::Scalar(Value::Error(_))))
@@ -419,9 +420,36 @@ fn lookup(args: &mut Args<'_, '_>) -> Operand {
     result
 }
 
+/// The place of the option that a value as the index of `CHOOSE` picks among `count`.
+fn chosen(value: &Value, count: usize) -> Result<usize, ErrorKind> {
+    let n = match value {
+        Value::Error(kind) => return Err(kind.clone()),
+        other => crate::eval::number_of(other)?.trunc(),
+    };
+    if n < 1.0 || n > f64::from(u32::try_from(count).unwrap_or(u32::MAX)) {
+        return Err(ErrorKind::Other(super::INVALID_ARGUMENT.into()));
+    }
+    Ok(super::whole(n))
+}
+
 fn choose(args: &mut Args<'_, '_>) -> Operand {
     let index = args.operand(0);
     let count = args.len() - 1;
+    // A range written as the index is read where it meets the cell of the formula, unless the formula is an array
+    // formula.
+    let by_items = args.frame.array || !matches!(index, Operand::Area(_));
+    let Some(grid) = grid_of(args.site, &index).filter(|_| by_items) else {
+        // One index picks one option, which is the argument itself, a reference included.
+        let at = match chosen(&args.site.scalar(index), count) {
+            Ok(at) => at,
+            Err(kind) => return error(kind),
+        };
+        return if args.missing[at] {
+            Operand::Scalar(Value::Number(0.0))
+        } else {
+            args.operand(at)
+        };
+    };
     // The options as they are read once: an operand and, when it is a rectangle, its items.
     let options: Vec<Option<(Operand, Option<crate::eval::Grid>)>> = (1..=count)
         .map(|at| {
@@ -432,72 +460,39 @@ fn choose(args: &mut Args<'_, '_>) -> Operand {
             })
         })
         .collect();
-    let pick = |args: &Args<'_, '_>, value: &Value, row: usize, column: usize| -> Value {
-        let n = match value {
-            Value::Error(kind) => return Value::Error(kind.clone()),
-            other => match crate::eval::number_of(other) {
-                Ok(n) => n.trunc(),
-                Err(kind) => return Value::Error(kind),
-            },
-        };
-        if n < 1.0 || n > f64::from(u32::try_from(count).unwrap_or(u32::MAX)) {
-            return Value::Error(ErrorKind::Other(super::INVALID_ARGUMENT.into()));
-        }
-        match &options[super::whole(n) - 1] {
-            None => Value::Number(0.0),
-            // An option of several values gives the item at the place of the index.
-            Some((_, Some(grid))) => grid.item_or_unavailable(row, column),
-            Some((operand, None)) => args.site.scalar(operand.clone()),
+    // The result is as large as the index and the options that are rectangles meet: a single row or column
+    // stretches to the other, and two that differ are cut to the smaller.
+    let meet = |a: usize, b: usize| {
+        if a == 1 {
+            b
+        } else if b == 1 {
+            a
+        } else {
+            a.min(b)
         }
     };
-    // A range written as the index is read where it meets the cell of the formula, unless the formula is an array
-    // formula.
-    let by_items = args.frame.array || !matches!(index, Operand::Area(_));
-    if by_items && let Some(grid) = grid_of(args.site, &index) {
-        // The result is as large as the index and the options that are rectangles meet: a single
-        // row or column stretches to the other, and two that differ are cut to the smaller.
-        let meet = |a: usize, b: usize| {
-            if a == 1 {
-                b
-            } else if b == 1 {
-                a
-            } else {
-                a.min(b)
-            }
-        };
-        let (mut rows, mut columns) = (grid.rows, grid.columns);
-        for (_, options) in options.iter().flatten() {
-            if let Some(options) = options {
-                rows = meet(rows, options.rows);
-                columns = meet(columns, options.columns);
-            }
-        }
-        let mut values = Vec::with_capacity(rows * columns);
-        for row in 0..rows {
-            for column in 0..columns {
-                values.push(pick(
-                    args,
-                    &grid.item_or_unavailable(row, column),
-                    row,
-                    column,
-                ));
-            }
-        }
-        Operand::Array(Array { columns, values })
-    } else {
-        let value = args.site.scalar(index);
-        match pick(args, &value, 0, 0) {
-            Value::Error(kind) => error(kind),
-            // An option that is a reference is the reference itself.
-            _ => match crate::eval::number_of(&value).map(f64::trunc) {
-                Ok(n) if n >= 1.0 && super::whole(n) <= count => {
-                    match &options[super::whole(n) - 1] {
-                        Some((operand, _)) => operand.clone(),
-                        None => Operand::Scalar(Value::Number(0.0)),
-                    }
-                }
-                _ => error(ErrorKind::Other(super::INVALID_ARGUMENT.into())),
-            },
+    let (mut rows, mut columns) = (grid.rows, grid.columns);
+    for (_, options) in options.iter().flatten() {
+        if let Some(options) = options {
+            rows = meet(rows, options.rows);
+            columns = meet(columns, options.columns);
         }
     }
+    let mut values = Vec::with_capacity(rows * columns);
+    for row in 0..rows {
+        for column in 0..columns {
+            values.push(
+                match chosen(&grid.item_or_unavailable(row, column), count) {
+                    Err(kind) => Value::Error(kind),
+                    Ok(at) => match &options[at - 1] {
+                        None => Value::Number(0.0),
+                        // An option of several values gives the item at the place of the index.
+                        Some((_, Some(options))) => options.item_or_unavailable(row, column),
+                        Some((operand, None)) => args.site.scalar(operand.clone()),
+                    },
+                },
+            );
+        }
+    }
+    Operand::Array(Array { columns, values })
 }
