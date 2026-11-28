@@ -432,23 +432,31 @@ fn choose(args: &mut Args<'_, '_>) -> Operand {
     // formula.
     let by_items = args.frame.array || !matches!(index, Operand::Area(_));
     if by_items && let Some(grid) = grid_of(args.site, &index) {
-        let mut values = Vec::with_capacity(grid.values.len());
-        for (index, value) in grid.values.iter().enumerate() {
-            values.push(match pick(args, value) {
-                // An option of several values gives the item at the place of the index.
-                Ok(operand) => match crate::eval::grid_of(args.site, &operand) {
-                    Some(options) => options
-                        .item(index / grid.columns, index % grid.columns)
-                        .clone(),
-                    None => args.site.scalar(operand),
-                },
-                Err(kind) => Value::Error(kind),
-            });
+        // The result is as large as the index and the options that are rectangles meet: a single
+        // row or column of one stretches to the other.
+        let (mut rows, mut columns) = (grid.rows, grid.columns);
+        for at in 1..=count {
+            if !args.missing[at]
+                && let Some(options) = grid_of(args.site, &args.operand(at))
+            {
+                rows = rows.max(options.rows);
+                columns = columns.max(options.columns);
+            }
         }
-        Operand::Array(Array {
-            columns: grid.columns,
-            values,
-        })
+        let mut values = Vec::with_capacity(rows * columns);
+        for row in 0..rows {
+            for column in 0..columns {
+                values.push(match pick(args, grid.item(row, column)) {
+                    // An option of several values gives the item at the place of the index.
+                    Ok(operand) => match grid_of(args.site, &operand) {
+                        Some(options) => options.item(row, column).clone(),
+                        None => args.site.scalar(operand),
+                    },
+                    Err(kind) => Value::Error(kind),
+                });
+            }
+        }
+        Operand::Array(Array { columns, values })
     } else {
         let value = args.site.scalar(index);
         pick(args, &value).unwrap_or_else(error)
