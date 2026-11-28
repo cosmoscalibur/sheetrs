@@ -788,7 +788,8 @@ impl Parser<'_> {
                 // `S1:'Hoja 2'!A1` is a run of sheets.
                 let mark = self.at;
                 self.at += 1;
-                let last = if self.peek() == Some('\'') {
+                let quoted = self.peek() == Some('\'');
+                let last = if quoted {
                     self.quoted_name().ok()
                 } else {
                     let from = self.at;
@@ -802,8 +803,12 @@ impl Parser<'_> {
                 };
                 if let (Some(last), Some('!')) = (last, self.peek()) {
                     self.at += 1;
-                    if !self.is_sheet(&word) || !self.is_sheet(&last) {
-                        return self.unknown_run(start);
+                    let target = self.at;
+                    if !quoted && (!self.is_sheet(&word) || !self.is_sheet(&last)) {
+                        if let Some(name) = self.unknown_run(start) {
+                            return Ok(name);
+                        }
+                        self.at = target;
                     }
                     let sheets = Sheets {
                         first: word,
@@ -857,9 +862,10 @@ impl Parser<'_> {
 
     /// A run of sheets from `start` to its `!` with an end that is not a sheet, and the cell after
     /// it: one name that is not found, as `LibreOffice` keeps it. A `:` and a cell after it make a
-    /// range from the name to that cell (`nosuch:S1!A1:B2`, `nosuch:S1!A1:[.B2]` in ODS).
-    fn unknown_run(&mut self, start: usize) -> Result<Kind, Error> {
-        self.cell().ok_or(Error)?;
+    /// range from the name to that cell (`nosuch:S1!A1:B2`, `nosuch:S1!A1:[.B2]` in ODS). `None`
+    /// when no cell follows the `!`: the oracle is observed only on a cell there.
+    fn unknown_run(&mut self, start: usize) -> Option<Kind> {
+        self.cell()?;
         let name = Kind::Name {
             text: self.chars[start..self.at].iter().collect(),
             defined: false,
@@ -877,7 +883,7 @@ impl Parser<'_> {
                 }),
             };
             if let Some(end) = end {
-                return Ok(Kind::Binary {
+                return Some(Kind::Binary {
                     left: Box::new(Expr {
                         before: String::new(),
                         kind: name,
@@ -892,7 +898,7 @@ impl Parser<'_> {
             }
             self.at = mark;
         }
-        Ok(name)
+        Some(name)
     }
 
     fn argument_separator(&self) -> char {

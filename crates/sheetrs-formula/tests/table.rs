@@ -100,7 +100,6 @@ fn ods_formulas_both_grammars() -> Result<(), Box<dyn StdError>> {
             names: &["_N1", "rng"],
             sheets: Some(&sheets),
         };
-
         match parse(text, Dialect::OpenFormula, in_ods) {
             Ok(expression) => {
                 let (to_xlsx, to_ods) = (
@@ -174,6 +173,35 @@ fn runs_with_unknown_sheet_calculated() -> Result<(), Box<dyn StdError>> {
             sheetrs_formula::evaluate(&from_ods, &site),
             expected,
             "{text}"
+        );
+    }
+    Ok(())
+}
+
+/// The runs of sheets with an end that is not a sheet that the oracle is not observed on are read as
+/// runs: a quoted end, or something other than a cell after the `!`.
+#[test]
+fn unobserved_runs_read_as_runs() -> Result<(), Box<dyn StdError>> {
+    let sheets = sheets();
+    let context = Context {
+        names: NAMES,
+        sheets: Some(&sheets),
+    };
+    for text in [
+        "S1:'no such'!A1",
+        "'no such':S1!A1",
+        "nosuch:S1!A:A",
+        "nosuch:S1!#REF!",
+    ] {
+        let expression = parse(text, Dialect::Ooxml, context)?;
+        assert!(
+            matches!(
+                expression.kind,
+                sheetrs_formula::ast::Kind::Reference(_)
+                    | sheetrs_formula::ast::Kind::ReferenceError(Some(_))
+            ),
+            "{text}: {:?}",
+            expression.kind
         );
     }
     Ok(())

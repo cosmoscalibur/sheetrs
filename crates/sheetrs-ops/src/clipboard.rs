@@ -1855,13 +1855,13 @@ fn paste_clipped(
             Some(following),
         )
     } else {
-        let rewrite = |text: &str| Ok(shifted_text(dialect, context, text, rows, columns));
-        let block = if transpose {
-            transposed_block(&held, corner, dialect, context)?
-        } else {
-            moved_block(&held.block, rows, columns, &rewrite)?
-        };
-        (block, None)
+        let copied = place_copy(
+            &held,
+            (dialect, &name_refs),
+            (corner, transpose),
+            (rows, columns),
+        )?;
+        (copied, None)
     };
 
     let block = match clip {
@@ -1894,6 +1894,27 @@ fn paste_clipped(
         // formula to calculate again.
         (changed, special.is_none()),
     )
+}
+
+/// The block of a copy of the same workbook placed with its first cell at `corner`, `rows` and
+/// `columns` away from where it was taken, or with rows and columns exchanged when `transpose` is
+/// set. Its formulas are read with `names` and the sheets they were copied with.
+fn place_copy(
+    held: &Held,
+    (dialect, names): (Dialect, &[&str]),
+    (corner, transpose): (CellPos, bool),
+    (rows, columns): (i64, i64),
+) -> Result<Block, Error> {
+    let sheets: Vec<&str> = held.origin.sheets.iter().map(String::as_str).collect();
+    let context = Context {
+        names,
+        sheets: Some(&sheets),
+    };
+    if transpose {
+        return transposed_block(held, corner, dialect, context);
+    }
+    let rewrite = |text: &str| Ok(shifted_text(dialect, context, text, rows, columns));
+    moved_block(&held.block, rows, columns, &rewrite)
 }
 
 /// Refuses the special pastes whose result in the oracle was measured only over a copy in the same
