@@ -102,7 +102,11 @@ impl Marks {
 }
 
 fn parse_section(text: &str, marks: Marks) -> Section {
-    if text.eq_ignore_ascii_case("general") {
+    let mut bare = text;
+    while let Some(after) = bare.strip_prefix('[') {
+        bare = after.split_once(']').map_or("", |(_, rest)| rest);
+    }
+    if bare.trim().eq_ignore_ascii_case("general") {
         return Section {
             tokens: Vec::new(),
             general: true,
@@ -146,7 +150,13 @@ fn parse_section(text: &str, marks: Marks) -> Section {
                 at += 1;
                 if let Some(currency) = inside.strip_prefix('$') {
                     let symbol = currency.split('-').next().unwrap_or_default();
-                    tokens.push(Token::Literal(symbol.to_owned()));
+                    // A locale alone (`[$-407]`) after other characters is written as it is.
+                    let text = if symbol.is_empty() && !tokens.is_empty() {
+                        currency
+                    } else {
+                        symbol
+                    };
+                    tokens.push(Token::Literal(text.to_owned()));
                 }
             }
             '0' | '#' | '?' => tokens.push(Token::Digit(character)),
@@ -857,11 +867,49 @@ pub(crate) fn fraction_text(format: &str, value: f64) -> Option<Result<String, (
     )))
 }
 
-/// Whether a format has a condition on its second section and none on its first, which the oracle
-/// refuses (`0;[>3]0.0`).
-pub(crate) fn conditions_misplaced(format: &str) -> bool {
+/// Whether the oracle refuses a format of `TEXT` for a number: a condition on the second section and
+/// none on the first (`0;[>3]0.0`), a bracket other than a currency after any other character of a
+/// section (`0 [Red]`), or an elapsed-time bracket in a section that also has places for digits
+/// (`[h] 0`).
+pub(crate) fn format_refused(format: &str) -> bool {
     let texts = split_sections(format);
-    texts.len() == 2 && condition_of(&texts[0]).is_none() && condition_of(&texts[1]).is_some()
+    if texts.len() == 2 && condition_of(&texts[0]).is_none() && condition_of(&texts[1]).is_some() {
+        return true;
+    }
+    texts.iter().any(|text| {
+        let (mut content, mut quoted, mut escaped) = (false, false, false);
+        let characters: Vec<char> = text.chars().collect();
+        let mut at = 0;
+        while at < characters.len() {
+            let character = characters[at];
+            at += 1;
+            if escaped {
+                escaped = false;
+            } else if quoted {
+                quoted = character != '"';
+            } else if character == '[' {
+                let end = characters[at..]
+                    .iter()
+                    .position(|c| *c == ']')
+                    .map_or(characters.len(), |end| at + end);
+                if content && characters.get(at) != Some(&'$') {
+                    return true;
+                }
+                at = end + 1;
+                continue;
+            } else {
+                match character {
+                    '\\' | '_' | '*' => escaped = true,
+                    '"' => quoted = true,
+                    _ => {}
+                }
+                content = true;
+                continue;
+            }
+            content = true;
+        }
+        crate::datefmt::has_elapsed_bracket(text) && !crate::datefmt::is_date_format(text)
+    })
 }
 
 /// The numerator and the denominator with the padding that the places of the format ask for.

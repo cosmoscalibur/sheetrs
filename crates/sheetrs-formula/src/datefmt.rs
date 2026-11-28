@@ -19,6 +19,8 @@ enum Piece {
     /// The seconds, with the number of decimals that follow them.
     Second(usize, usize),
     Elapsed(char, usize),
+    /// The decimals that follow elapsed seconds.
+    Fraction(usize),
     Meridian(bool),
 }
 
@@ -47,6 +49,7 @@ pub(crate) fn is_date_format(section: &str) -> bool {
                 && inside.chars().all(|l| inside.starts_with(l))
             {
                 letters = true;
+                seconds = inside.starts_with('s');
             }
         } else {
             match c {
@@ -66,6 +69,29 @@ pub(crate) fn is_date_format(section: &str) -> bool {
         }
     }
     letters || section.to_uppercase().contains("AM/PM") || section.to_uppercase().contains("A/P")
+}
+
+/// The piece that an `a` begins and how many characters after it belong to it: `AM/PM`, `A/P` or
+/// the letter itself.
+fn meridian(upper: &str, letter: char) -> (Piece, usize) {
+    if upper.starts_with("AM/PM") {
+        (Piece::Meridian(false), 4)
+    } else if upper.starts_with("A/P") {
+        (Piece::Meridian(true), 2)
+    } else {
+        (Piece::Literal(letter.to_string()), 0)
+    }
+}
+
+/// The number of zeros after a point at `at`: the decimals of the seconds.
+fn decimals_at(characters: &[char], at: usize) -> usize {
+    if characters.get(at) != Some(&'.') {
+        return 0;
+    }
+    characters[at + 1..]
+        .iter()
+        .take_while(|character| **character == '0')
+        .count()
 }
 
 fn pieces(section: &str) -> (Vec<Piece>, bool, bool) {
@@ -115,10 +141,17 @@ fn pieces(section: &str) -> (Vec<Piece>, bool, bool) {
                         .chars()
                         .all(|l| l == lowered.chars().next().unwrap_or(' '))
                 {
-                    found.push(Piece::Elapsed(
-                        lowered.chars().next().unwrap_or('h'),
-                        lowered.len(),
-                    ));
+                    let unit = lowered.chars().next().unwrap_or('h');
+                    found.push(Piece::Elapsed(unit, lowered.len()));
+                    let decimals = if unit == 's' {
+                        decimals_at(&characters, at)
+                    } else {
+                        0
+                    };
+                    if decimals > 0 {
+                        found.push(Piece::Fraction(decimals));
+                        at += 1 + decimals;
+                    }
                 }
             }
             'd' | 'D' | 'm' | 'M' | 'y' | 'Y' | 'h' | 'H' | 's' | 'S' => {
@@ -137,29 +170,17 @@ fn pieces(section: &str) -> (Vec<Piece>, bool, bool) {
                     'y' => Piece::Year(run),
                     'h' => Piece::Hour(run),
                     _ => {
-                        let mut decimals = 0;
-                        if characters.get(at) == Some(&'.') {
-                            while characters.get(at + 1 + decimals) == Some(&'0') {
-                                decimals += 1;
-                            }
-                            at += usize::from(decimals > 0) * (1 + decimals);
-                        }
+                        let decimals = decimals_at(&characters, at);
+                        at += usize::from(decimals > 0) * (1 + decimals);
                         Piece::Second(run, decimals)
                     }
                 });
             }
             'a' | 'A' => {
                 let rest: String = characters[at - 1..].iter().take(5).collect();
-                let upper = rest.to_uppercase();
-                if upper.starts_with("AM/PM") {
-                    at += 4;
-                    found.push(Piece::Meridian(false));
-                } else if upper.starts_with("A/P") {
-                    at += 2;
-                    found.push(Piece::Meridian(true));
-                } else {
-                    found.push(Piece::Literal(c.to_string()));
-                }
+                let (piece, length) = meridian(&rest.to_uppercase(), c);
+                at += length;
+                found.push(piece);
             }
             other => found.push(Piece::Literal(other.to_string())),
         }
@@ -263,7 +284,7 @@ fn time_stamp(found: &[Piece], serial: f64) -> (usize, usize, f64, f64) {
     let decimals = found
         .iter()
         .find_map(|piece| match piece {
-            Piece::Second(_, decimals) => Some(*decimals),
+            Piece::Second(_, decimals) | Piece::Fraction(decimals) => Some(*decimals),
             _ => None,
         })
         .unwrap_or(0);
@@ -365,6 +386,11 @@ pub(crate) fn write(section: &str, serial: f64, locale: &Locale) -> String {
                 let sign = if elapsed < 0.0 { "-" } else { "" };
                 let _ = write!(out, "{sign}{value:0>width$}", width = *run);
             }
+            Piece::Fraction(places) => {
+                let units = stamp.abs() - (stamp.abs() / scale).floor() * scale;
+                let digits = crate::numbers::whole(units).unwrap_or(0);
+                let _ = write!(out, ".{digits:0>kept$}{}", "0".repeat(*places - kept));
+            }
             Piece::Meridian(short) => {
                 let text = if hour < 12 { locale.am() } else { locale.pm() };
                 if *short {
@@ -376,4 +402,40 @@ pub(crate) fn write(section: &str, serial: f64, locale: &Locale) -> String {
         }
     }
     out
+}
+
+/// Whether a section has an elapsed-time bracket (`[h]`, `[mm]`, `[s]`).
+pub(crate) fn has_elapsed_bracket(section: &str) -> bool {
+    let characters: Vec<char> = section.chars().collect();
+    let mut at = 0;
+    while at < characters.len() {
+        match characters[at] {
+            '"' => {
+                at += 1;
+                while at < characters.len() && characters[at] != '"' {
+                    at += 1;
+                }
+            }
+            '\\' | '_' | '*' => at += 1,
+            '[' => {
+                let end = characters[at..]
+                    .iter()
+                    .position(|c| *c == ']')
+                    .map_or(characters.len(), |end| at + end);
+                let inside: String = characters[at + 1..end]
+                    .iter()
+                    .collect::<String>()
+                    .to_lowercase();
+                if matches!(inside.chars().next(), Some('h' | 'm' | 's'))
+                    && inside.chars().all(|l| inside.starts_with(l))
+                {
+                    return true;
+                }
+                at = end;
+            }
+            _ => {}
+        }
+        at += 1;
+    }
+    false
 }
