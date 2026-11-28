@@ -76,6 +76,10 @@ fn table_at(args: &mut Args<'_, '_>, at: usize) -> Result<Table, ErrorKind> {
                 cells: ordered_values(args.site, area, true),
             })
         }
+        Operand::Array(array) => Ok(Table {
+            columns: array.columns,
+            cells: array.values,
+        }),
         Operand::Scalar(Value::Error(kind)) => Err(kind),
         _ => Err(invalid_parameters()),
     }
