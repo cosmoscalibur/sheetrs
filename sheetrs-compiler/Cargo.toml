@@ -44,7 +44,7 @@ pprof = { version = "0.15", optional = true, default-features = false, features 
 tempfile.workspace = true
 zip.workspace = true
 wasm-encoder = "0.245"
-wasmparser = "0.245"
+wasmparser = "0.263"
 
 [lints]
 workspace = true
