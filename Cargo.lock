@@ -564,17 +564,6 @@ dependencies = [
 
 [[package]]
 name = "fancy-regex"
-version = "0.19.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d301f5bf187b3c295fce6468d3875037a0bccc5f6b151c63cac2f85babf21912"
-dependencies = [
- "bit-set",
- "regex-automata",
- "regex-syntax",
-]
-
-[[package]]
-name = "fancy-regex"
 version = "0.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7b32c6266c2b14b0db7aa3409d3ee3f0ddda3b1d0279c4ba24fbec18af81d90e"
@@ -1289,7 +1278,7 @@ dependencies = [
  "bytecount",
  "data-encoding",
  "email_address",
- "fancy-regex 0.20.1",
+ "fancy-regex",
  "fraction",
  "getrandom 0.3.4",
  "itoa",
@@ -2317,7 +2306,7 @@ dependencies = [
 name = "sheetrs-engine"
 version = "0.4.2"
 dependencies = [
- "fancy-regex 0.19.2",
+ "fancy-regex",
  "icu_casemap",
  "icu_collator",
  "icu_locale_core",
@@ -2416,7 +2405,7 @@ version = "0.4.2"
 dependencies = [
  "anyhow",
  "clap",
- "fancy-regex 0.19.2",
+ "fancy-regex",
  "serde_json",
  "sheetrs-engine",
  "sheetrs-formula",
