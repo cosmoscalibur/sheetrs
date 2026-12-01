@@ -175,7 +175,7 @@ jobs:
       # The package (docs/pkg is the copy the web demo reads).
       - run: scripts/package-wasm.sh --demo
       # Every tool, in a WebAssembly runtime, against the command-line tool on real workbooks.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - run: cargo build -p sheetrs-cli -p sheetrs-compiler
