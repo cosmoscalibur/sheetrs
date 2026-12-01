@@ -189,7 +189,7 @@ jobs:
       - run: node sheetrs-wasm/tests/browser.mjs
         env:
           NODE_PATH: ${{ runner.temp }}/pw/node_modules
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: demo-screenshots
@@ -247,7 +247,7 @@ jobs:
           for version in 3.13 3.14 3.15; do
             uv run --no-project --python "$version" --with pytest --with "$(ls dist/*.whl)" pytest sheetrs-py/tests
           done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: wheel-${{ matrix.os }}
           path: dist/*.whl
