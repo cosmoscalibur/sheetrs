@@ -38,7 +38,7 @@ zip = { version = ">=9.0, <9.1", default-features = false, features = ["deflate"
 # HTTP client for link validation
 reqwest = { version = "0.13.5", features = ["blocking"] }
 regex = "1.13.1"
-fancy-regex = "0.19"
+fancy-regex = "0.20"
 serde_json = { version = "1.0", features = ["preserve_order"] }
 tempfile = "3.27"
 aho-corasick = "1.1.4"
