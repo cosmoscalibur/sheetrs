@@ -2,10 +2,12 @@
 //! notation: a range interrupted by other cells, a range that reads empty cells and a range that reads less than the
 //! block of cells next to what it reads.
 
+use std::collections::HashMap;
+
 use sheetrs_core::{CellPos, SheetView, ValueRef, Workbook};
 
 use crate::groups::report_areas;
-use crate::ranges::{Formulas, Key, find_key};
+use crate::ranges::{Formulas, Key, Rect, Shape, find_key, find_runs};
 use crate::{Config, FormulaCell, Rule, RuleId, Severity, Violation};
 
 fn read_sheet_names(workbook: &Workbook) -> Vec<String> {
@@ -155,11 +157,11 @@ impl Rule for FormulaInterrupted {
     }
 
     fn check(&mut self, workbook: &Workbook, _: &Config, _: &mut Vec<Violation>) {
-        self.formulas.start(&read_sheet_names(workbook));
+        self.formulas.start(read_sheet_names(workbook));
     }
 
     fn check_formula(&mut self, formula: &FormulaCell<'_>, _: &Config, _: &mut Vec<Violation>) {
-        self.formulas.record(formula);
+        self.formulas.record(formula, false);
     }
 
     fn finish(&mut self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
@@ -228,6 +230,130 @@ impl Rule for FormulaInterrupted {
                 )
             });
         }
+    }
+}
+
+/// The most empty cells of a rectangle that [`find_empty`] lists: past two, the severity no longer depends on which.
+const MOST_LISTED: u64 = 2;
+
+fn is_filled(view: &SheetView<'_>, pos: CellPos) -> bool {
+    view.get(pos)
+        .is_some_and(|cell| cell.formula.is_some() || !matches!(cell.value, ValueRef::Empty))
+}
+
+/// The empty cells of `rect`: how many, and which when they are [`MOST_LISTED`] or fewer. With `trimmed`, the empty
+/// cells after the last row and the last column that hold something are not counted, as the end of a range written
+/// larger than its data.
+fn find_empty(
+    views: &[SheetView<'_>],
+    (sheet, first, last): Rect,
+    trimmed: bool,
+) -> (u64, Vec<CellPos>) {
+    let view = &views[sheet];
+    let (mut filled, mut bottom, mut right) = (0_u64, first.row, first.col);
+    for (pos, cell) in view.cells_in(first, last) {
+        if cell.formula.is_some() || !matches!(cell.value, ValueRef::Empty) {
+            filled += 1;
+            bottom = bottom.max(pos.row);
+            right = right.max(pos.col);
+        }
+    }
+    let (bottom, right) = if trimmed {
+        if filled == 0 {
+            return (0, Vec::new());
+        }
+        (bottom, right)
+    } else {
+        (last.row, last.col)
+    };
+    let count = (u64::from(bottom - first.row) + 1) * (u64::from(right - first.col) + 1) - filled;
+    if count == 0 || count > MOST_LISTED {
+        return (count, Vec::new());
+    }
+    // The area is at most `MOST_LISTED` cells more than the filled cells that the loop above already walked.
+    let mut cells = Vec::new();
+    for col in first.col..=right {
+        for row in first.row..=bottom {
+            let pos = CellPos { row, col };
+            if !is_filled(view, pos) {
+                cells.push(pos);
+            }
+        }
+    }
+    (count, cells)
+}
+
+/// `perfectxl/reference-to-empty-cell`: a formula range that reads empty cells. The references of a range are read
+/// together: a reference to one cell in a range of a column reads the strip of cells that the range moves it over
+/// (`B1` in `A1:A100` reads `B1:B100`), and a range written in the formula is not counted past the last row and column
+/// that hold something; a cell read twice counts once. One empty cell is a risk and more are an observation; a
+/// formula that is a reference and nothing else is always an observation. The formula cells that touch and have one
+/// severity are one violation of the sheet, with their box.
+#[derive(Default)]
+pub struct ReferenceToEmpty {
+    formulas: Formulas,
+}
+
+impl Rule for ReferenceToEmpty {
+    fn id(&self) -> RuleId {
+        "perfectxl/reference-to-empty-cell"
+    }
+
+    fn check(&mut self, workbook: &Workbook, _: &Config, _: &mut Vec<Violation>) {
+        self.formulas.start(read_sheet_names(workbook));
+    }
+
+    fn check_formula(&mut self, formula: &FormulaCell<'_>, _: &Config, _: &mut Vec<Violation>) {
+        self.formulas.record(formula, true);
+    }
+
+    fn finish(&mut self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
+        let formulas = std::mem::take(&mut self.formulas);
+        let views: Vec<SheetView<'_>> = workbook.sheets().collect();
+        let mut counted: HashMap<(Rect, bool), (u64, Vec<CellPos>)> = HashMap::new();
+        let (mut one, mut several) = (Vec::new(), Vec::new());
+        for (sheet, keys) in formulas.keys.iter().enumerate() {
+            for run in find_runs(keys) {
+                let Some(template) = formulas.templates.get(&run.key) else {
+                    continue;
+                };
+                let mut read: Vec<(Rect, bool)> = Vec::new();
+                for reference in &template.references {
+                    let Some(rect) = reference.over(sheet, &run) else {
+                        continue;
+                    };
+                    let area = (rect, reference.shape != Shape::Cell);
+                    if !read.contains(&area) {
+                        read.push(area);
+                    }
+                }
+                let mut distinct: Vec<(usize, CellPos)> = Vec::new();
+                let mut many = false;
+                for (rect, trimmed) in read {
+                    let (count, cells) = counted
+                        .entry((rect, trimmed))
+                        .or_insert_with(|| find_empty(&views, rect, trimmed));
+                    many |= *count > MOST_LISTED;
+                    for cell in cells {
+                        if !distinct.contains(&(rect.0, *cell)) {
+                            distinct.push((rect.0, *cell));
+                        }
+                    }
+                }
+                let area = (sheet, (run.first, run.last));
+                match (many, distinct.len()) {
+                    (false, 0) => {}
+                    (false, 1) if !template.only_reference => one.push(area),
+                    _ => several.push(area),
+                }
+            }
+        }
+        report_areas(found, self.id(), Severity::Risk, &one, |place| {
+            format!("Formulas that refer to one empty cell in range: {place}")
+        });
+        report_areas(found, self.id(), Severity::Observation, &several, |place| {
+            format!("Formulas that refer to empty cells in range: {place}")
+        });
     }
 }
 
@@ -367,6 +493,55 @@ mod tests {
             )
         };
         assert_eq!(found(&cells, &INTERRUPTED), [empty("D2"), empty("E6:G6")]);
+    }
+
+    #[test]
+    fn a_formula_that_reads_one_empty_cell_is_a_risk_and_one_that_is_a_reference_an_observation() {
+        let rule = "perfectxl/reference-to-empty-cell";
+        let mut cells = vec![
+            formula(0, 0, "B1"),
+            formula(2, 0, "C1*2"),
+            formula(4, 0, "SUM(F1:F10)"),
+            formula(6, 0, "SUM(G1:G10)"),
+            formula(8, 0, "SUM(H1:H10)"),
+            formula(22, 0, "D1+D1"),
+            formula(24, 0, "SUM(G1:G5)+G3"),
+        ];
+        cells.extend((0..5).map(|row| number(row, 5)));
+        cells.extend((0..10).filter(|row| *row != 2).map(|row| number(row, 6)));
+        cells.extend((0..10).filter(|row| row % 3 != 1).map(|row| number(row, 7)));
+        for row in 10..20 {
+            cells.push(formula(row, 0, format!("E{}*2", row + 1)));
+            if row != 15 {
+                cells.push(number(row, 4));
+            }
+        }
+        let one = |place: &str| {
+            (
+                rule,
+                Severity::Risk,
+                format!("Formulas that refer to one empty cell in range: {place}"),
+            )
+        };
+        let several = |place: &str| {
+            (
+                rule,
+                Severity::Observation,
+                format!("Formulas that refer to empty cells in range: {place}"),
+            )
+        };
+        assert_eq!(
+            found(&cells, &[rule]),
+            [
+                one("A3"),
+                one("A7"),
+                one("A11:A20"),
+                one("A23"),
+                one("A25"),
+                several("A1"),
+                several("A9"),
+            ]
+        );
     }
 
     #[test]
