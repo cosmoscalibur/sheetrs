@@ -10,10 +10,6 @@ use sheetrs_core::{LineAttrs, MAX_COLS, SheetBuilder, SheetView, Size};
 use crate::Error;
 use crate::xml::{COLUMN_NAMES, attribute, line_attributes};
 
-/// The size of a column whose element `<col>` has no `width`: the standard width of `LibreOffice`,
-/// whatever `defaultColWidth` the sheet has.
-const WIDTH_WITHOUT_ATTRIBUTE: Size = Size::STANDARD_COLUMN;
-
 /// The twips of the digit with which `LibreOffice` converts the default width of the columns of a
 /// package without a styles part: 2 millimeters, where the digit of its default font is 111.
 pub(crate) const DIGIT_WITHOUT_STYLES: f64 = 1440.0 * 2.0 / 25.4;
@@ -161,12 +157,18 @@ pub(crate) fn sheet_format(sheet: SheetView<'_>, digit: f64) -> String {
     )
 }
 
-fn write_col(out: &mut String, first: u32, last: u32, attrs: &LineAttrs, extra: bool, digit: f64) {
+/// Writes the element `<col>` of the columns `first` to `last`, a column without a width of its own with
+/// `default`, the default width of its sheet.
+fn write_col(
+    out: &mut String,
+    (first, last): (u32, u32),
+    attrs: &LineAttrs,
+    extra: bool,
+    digit: f64,
+    default: Size,
+) {
     let _ = write!(out, r#"<col min="{}" max="{}""#, first + 1, last + 1);
-    let width = attrs
-        .size
-        .unwrap_or(WIDTH_WITHOUT_ATTRIBUTE)
-        .in_characters_with(digit);
+    let width = attrs.size.unwrap_or(default).in_characters_with(digit);
     let _ = write!(out, r#" width="{width}""#);
     if extra && !attrs.extra.is_empty() {
         out.push(' ');
@@ -193,8 +195,11 @@ pub(crate) fn put(head: &str, sheet: SheetView<'_>, extra: bool, digit: f64) -> 
         None => head.to_owned(),
     };
     let mut cols = String::new();
+    let default = sheet
+        .default_column_width()
+        .unwrap_or(Size::STANDARD_COLUMN);
     for (first, last, attrs) in sheet.column_attrs() {
-        write_col(&mut cols, first, last, attrs, extra, digit);
+        write_col(&mut cols, (first, last), attrs, extra, digit, default);
     }
     if !cols.is_empty() {
         out.push_str("<cols>");

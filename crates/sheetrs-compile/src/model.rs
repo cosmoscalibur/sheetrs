@@ -12,7 +12,7 @@ use sheetrs_core::{
     LineVisibility, Locale, MacroKind, MacroModule, NamedExpression, SearchMode, Settings, Size,
     Value, ValueRef, Visibility, Workbook,
 };
-use sheetrs_formula::{Context, Dialect, numbers, parse, print, shift};
+use sheetrs_formula::{Context, Dialect, numbers, parse_as_loaded, print, shift};
 
 use crate::Error;
 use crate::cells::CellSet;
@@ -121,7 +121,7 @@ impl Formulas<'_> {
                         names,
                         sheets: Some(sheets),
                     };
-                    parse(body, dialect, context).ok()
+                    parse_as_loaded(body, dialect, context).ok()
                 });
                 let moved = shift(
                     base.as_ref()?,

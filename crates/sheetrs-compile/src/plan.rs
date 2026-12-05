@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use sheetrs_calc::Dependencies;
 use sheetrs_core::{CellPos, FormulaRef, ValueRef, Workbook};
 use sheetrs_formula::ast::{Function, Kind};
-use sheetrs_formula::{Context, Dialect, parse, parse_name, visit};
+use sheetrs_formula::{Context, Dialect, parse_as_loaded, parse_name, visit};
 
 use crate::cells::CellSet;
 use crate::manifest::{Input, Manifest, Output, VERSION};
@@ -207,7 +207,7 @@ fn sees(text: &str, dialect: Dialect, context: Context<'_>, name: bool) -> Sees 
     let parsed = if name {
         parse_name(body, dialect, context)
     } else {
-        parse(body, dialect, context)
+        parse_as_loaded(body, dialect, context)
     };
     let Ok(expression) = parsed else {
         return found;
@@ -312,7 +312,7 @@ pub(crate) fn uses_macro(workbook: &Workbook, set: Option<&CellSet>) -> bool {
         if found {
             return;
         }
-        if let Ok(expression) = parse(body, dialect, context) {
+        if let Ok(expression) = parse_as_loaded(body, dialect, context) {
             visit(&expression, &mut |kind| {
                 found |= matches!(
                     kind,

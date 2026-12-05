@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Writes the tables of the code pages of VBA projects that `sheetrs-xlsx` decodes, from the mapping tables of
-Microsoft (and of Apple for 10000) that Unicode publishes (`Public/MAPPINGS/VENDORS`), as the codecs of Python carry
-them.
+"""Writes the tables of the code pages of VBA projects that `sheetrs-xlsx` decodes, from the codecs of Python, which
+are built from the mapping tables that Unicode publishes (`Public/MAPPINGS/VENDORS`), with the single bytes that the
+oracle decodes otherwise (`OVERRIDES`, seen by `code_of_the_modules_as_the_oracle` of `sheetrs-xlsx`).
 
 `gen_codepage_data.py <directory>` writes `cp<number>.bin` for each code page of `CODE_PAGES`: the codes above 0x7F
 that the code page defines, in order, each as two bytes of the code (a code of one byte is below 0x100) and two bytes
@@ -27,6 +27,12 @@ CODE_PAGES = {
     1257: "cp1257",
     1258: "cp1258",
     10000: "mac_roman",
+}
+
+# The single bytes that `LibreOffice` decodes otherwise than the codec, by code page.
+OVERRIDES = {
+    932: {0x80: 0x5C, 0xA0: 0xA0, 0xFD: 0xA9, 0xFE: 0x2122, 0xFF: 0x2026},
+    936: {0x80: 0x20AC},
 }
 
 
@@ -55,7 +61,9 @@ def main():
     directory = Path(sys.argv[1])
     for number, codec in CODE_PAGES.items():
         table = bytearray()
-        for code, character in entries(codec):
+        found = dict(entries(codec))
+        found.update(OVERRIDES.get(number, {}))
+        for code, character in sorted(found.items()):
             table += code.to_bytes(2, "little") + character.to_bytes(2, "little")
         (directory / f"cp{number}.bin").write_bytes(bytes(table))
 

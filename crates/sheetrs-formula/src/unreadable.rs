@@ -37,7 +37,7 @@ pub fn unreadable_error(text: &str, dialect: Dialect) -> Option<&'static str> {
             if let Some(error) = tokens.misplaced(character, dialect) {
                 return Some(error);
             }
-            tokens.follow(character);
+            tokens.follow(character, dialect);
         }
         tokens.gap = character.is_whitespace();
         match character {
@@ -46,7 +46,7 @@ pub fn unreadable_error(text: &str, dialect: Dialect) -> Option<&'static str> {
             _ => {}
         }
         match character {
-            quote @ ('"' | '\'') => {
+            quote @ ('"' | '\'') if square == 0 => {
                 // A doubled quote inside the text is one quote of it.
                 while let Some((_, inner)) = chars.next() {
                     if inner == quote {
@@ -59,8 +59,8 @@ pub fn unreadable_error(text: &str, dialect: Dialect) -> Option<&'static str> {
                 last = Some(character);
                 continue;
             }
-            '(' => depth += 1,
-            ')' => {
+            '(' if square == 0 => depth += 1,
+            ')' if square == 0 => {
                 depth -= 1;
                 closed_twice |= depth < 0;
             }
@@ -146,9 +146,13 @@ impl Tokens {
     }
 
     /// Takes `character` as the next token.
-    fn follow(&mut self, character: char) {
+    fn follow(&mut self, character: char, dialect: Dialect) {
         match character {
             '+' | '-' | '*' | '/' | '^' | '&' | ':' | '<' | '>' | '=' | '(' | ',' | '{' => {
+                self.wants_operand = true;
+            }
+            // The union and the intersection of the grammar of ODS.
+            '~' | '!' if dialect == Dialect::OpenFormula => {
                 self.wants_operand = true;
             }
             c if c.is_whitespace() => {}
@@ -181,6 +185,36 @@ mod tests {
             assert_eq!(
                 unreadable_error(text, Dialect::Ooxml),
                 Some(error),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_quote_left_open_is_not_closed() {
+        for text in ["SUM(\"abc", "IF(A1,'x"] {
+            assert_eq!(
+                unreadable_error(text, Dialect::Ooxml),
+                Some("Err:511"),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn parentheses_inside_square_brackets_do_not_count() {
+        assert_eq!(
+            unreadable_error("Table1[a(b]", Dialect::Ooxml),
+            Some("Err:509")
+        );
+    }
+
+    #[test]
+    fn the_union_and_the_intersection_of_ods_are_operators() {
+        for text in ["[.A1] ~ [.A2]+", "[.A1] ! [.A2]+"] {
+            assert_eq!(
+                unreadable_error(text, Dialect::OpenFormula),
+                Some("Err:520"),
                 "{text}"
             );
         }

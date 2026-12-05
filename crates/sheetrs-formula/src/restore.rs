@@ -42,7 +42,7 @@ pub fn rewrite_references(
             at += character.len_utf8();
             continue;
         }
-        let end = at + operand_length(&text[at..]);
+        let end = at + operand_length(&text[at..], dialect);
         let calls = text[end..].trim_start().starts_with('(');
         let run = text[at..end].trim_end_matches([':', '.', '!']);
         if let Some(expression) = (!calls)
@@ -73,12 +73,12 @@ fn is_operand_start(character: char) -> bool {
 
 /// The length in bytes of the operand at the start of `text`: the characters of names, references and numbers,
 /// with what is in quotes or in square brackets.
-fn operand_length(text: &str) -> usize {
+fn operand_length(text: &str, dialect: Dialect) -> usize {
     let mut at = 0;
     while let Some(character) = text[at..].chars().next() {
         at += match character {
             '\'' => quoted_length(&text[at..], '\''),
-            '[' => bracketed_length(&text[at..]),
+            '[' => bracketed_length(&text[at..], dialect),
             c if c.is_alphanumeric() || matches!(c, '_' | '$' | '.' | '!' | ':' | '#') => {
                 c.len_utf8()
             }
@@ -100,15 +100,21 @@ fn quoted_length(text: &str, quote: char) -> usize {
     text.len()
 }
 
-/// The length in bytes of the text in square brackets at the start of `text`, the brackets inside it and what
-/// is in quotes included; a bracket left open runs to the end.
-fn bracketed_length(text: &str) -> usize {
+/// The length in bytes of the text in square brackets at the start of `text`, the brackets inside it included:
+/// in the grammar of ODS what is in quotes, and in that of XLSX the character after a `'`, which escapes it in a
+/// table reference; a bracket left open runs to the end.
+fn bracketed_length(text: &str, dialect: Dialect) -> usize {
     let mut depth = 0_usize;
     let mut at = 0;
     while let Some(character) = text[at..].chars().next() {
         match character {
-            '\'' => {
+            '\'' if dialect == Dialect::OpenFormula => {
                 at += quoted_length(&text[at..], '\'');
+                continue;
+            }
+            '\'' => {
+                at += 1;
+                at += text[at..].chars().next().map_or(0, char::len_utf8);
                 continue;
             }
             '[' => depth += 1,
@@ -129,7 +135,8 @@ fn bracketed_length(text: &str) -> usize {
 /// when it loads the formula (`=SUM(A1:A3` is `=SUM(A1:A3)` and calculates), or `None` when `LibreOffice` keeps
 /// the text as an error: no parenthesis is left open, one is closed that was not open (`=A1)`), or what comes
 /// before the closing ones is an operator, a separator or a bare parenthesis, which stay without an operand once
-/// closed (`=ROUND(A1+` is `=ROUND(A1+)` and `Err:511`). What is inside quotes and square brackets is not counted,
+/// closed (`=ROUND(A1+` is `=ROUND(A1+)` and `Err:511`), or a quote is left open. What is inside quotes and square
+/// brackets is not counted,
 /// and the white space at the end is dropped.
 #[must_use]
 pub fn restore_formula(text: &str) -> Option<String> {
@@ -139,11 +146,17 @@ pub fn restore_formula(text: &str) -> Option<String> {
     while let Some(character) = chars.next() {
         match character {
             quote @ ('"' | '\'') if square == 0 => {
-                // A doubled quote inside the text is one quote of it.
+                // A doubled quote inside the text is one quote of it; a quote left open would take
+                // the closing parentheses inside it.
+                let mut closed = false;
                 while let Some(inner) = chars.next() {
                     if inner == quote && chars.next_if_eq(&quote).is_none() {
+                        closed = true;
                         break;
                     }
+                }
+                if !closed {
+                    return None;
                 }
             }
             '[' => square += 1,
@@ -204,6 +217,10 @@ mod tests {
             Some("SUM([.A19:.A21])+")
         );
         assert_eq!(moved_up("Table1[Col]+", Dialect::Ooxml), None);
+        assert_eq!(
+            moved_up("Table1[Don't]+A20+", Dialect::Ooxml).as_deref(),
+            Some("Table1[Don't]+A19+")
+        );
         assert_eq!(moved_up("SUM(+", Dialect::Ooxml), None);
     }
 
@@ -247,6 +264,8 @@ mod tests {
             "=\"(\"",
             "=Table1[(]",
             "=SUM(1)]",
+            "=SUM(\"abc",
+            "=IF(A1,'x",
         ] {
             assert_eq!(restore_formula(text), None, "{text}");
         }

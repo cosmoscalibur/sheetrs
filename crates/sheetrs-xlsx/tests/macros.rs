@@ -814,6 +814,8 @@ fn code_page_cases() -> Vec<(&'static str, Vec<u8>)> {
         code_page_case(1253, high_bytes()),
         code_page_case(1255, high_bytes()),
         code_page_case(874, high_bytes()),
+        code_page_case(932, &[0x80, 0xA0, 0xFD, 0xFE, 0xFF]),
+        code_page_case(936, &[0x80, 0xFF]),
     ]
 }
 
