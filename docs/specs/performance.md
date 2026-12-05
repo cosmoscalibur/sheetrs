@@ -63,6 +63,16 @@ compared byte by byte:
 | An entry of the graph of 24 bytes (the extent of array formulas in a table of its own) and an index of cells of 12 bytes | none (interleaved A/B: +0.2 % and +1.6 %, the control book +1.7 %) | −0.6 % in `PT2026`, −0.5 % in `TC2025`; the memory the first graph keeps drops 19 MB and 15 MB |
 | The graph keeps the parsed expression of at most 1024 shared groups at a time | none (interleaved A/B: −0.3 % and +1.1 %, within the 2 % noise of a control book) | −7.6 % in `PT2026` (369 to 341 MB), −3.1 % in `TC2025` (481 to 466 MB) |
 
+The peak of the calculation phase of `formula_phases` on `TC2025` has two levels from run to run of the
+same build, about 444 MB and about 460 MB (the resident set after the phase about 200 MB and about 255 MB):
+the threads that read the formulas and calculate allocate in arenas of the allocator of their own, and how
+the memory they free is reused changes with the order in which they run. A rise of 3 % (about 14 MB)
+measured against `6c4c891` is that change of level, not a change of the code: in an interleaved A/B, the
+build of `6c4c891` reached the higher level in 3 of 11 runs and the later one in 4 of 10, with the same
+lower level (medians 444.6 and 445.4 MB), and with `MALLOC_ARENA_MAX=1` both stay at the lower level
+(medians 446.1 and 443.2 MB over 6 runs each). A comparison of peaks of this phase takes the median of
+several interleaved runs, never one run of each.
+
 Not done, with the reason: the graph is already built once for hiding rows, the conversions and the
 first calculation, and once after the deletions (a count of the builds, 2); 94 % of the formulas that
 a deletion reads have to be rewritten (849 431 read, 796 894 changed in `TC2025`), so reading only the
