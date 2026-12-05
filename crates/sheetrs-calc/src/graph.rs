@@ -355,7 +355,7 @@ pub(crate) fn direct_readers(
         .map(|name| name.name.as_str())
         .collect();
     let mut reader = Reader::new(
-        dialect(workbook),
+        workbook,
         Context {
             names: &owned,
             sheets: Some(&sheets),
@@ -493,6 +493,7 @@ const GROUPS_KEPT: usize = 1024;
 
 /// Reads the text of the formulas of a workbook.
 struct Reader<'a> {
+    workbook: &'a Workbook,
     dialect: sheetrs_formula::Dialect,
     /// The names and the sheets of the workbook.
     context: Context<'a>,
@@ -501,12 +502,48 @@ struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
-    fn new(dialect: sheetrs_formula::Dialect, context: Context<'a>) -> Self {
+    fn new(workbook: &'a Workbook, context: Context<'a>) -> Self {
         Self {
-            dialect,
+            workbook,
+            dialect: dialect(workbook),
             context,
             groups: HashMap::new(),
         }
+    }
+
+    /// `text`, the expression of a formula of `workbook` that does not parse, as `LibreOffice` reads it: in
+    /// XLSX each operand that names an external workbook by a number that no external link of `workbook` has
+    /// (`[1]Ext!A1`) is `#NAME?`, a name that is not found. `None` when no operand is such.
+    fn unlinked_read(
+        workbook: &Workbook,
+        dialect: sheetrs_formula::Dialect,
+        text: &str,
+    ) -> Option<String> {
+        (dialect == sheetrs_formula::Dialect::Ooxml)
+            .then(|| {
+                sheetrs_formula::replace_external_operands(text, &|number| {
+                    workbook.external_link_numbered(number).is_none()
+                })
+            })
+            .flatten()
+    }
+
+    /// Parses `text` as `LibreOffice` reads a formula of `workbook` when it loads the file (see
+    /// [`sheetrs_formula::parse_as_loaded`] and [`Reader::unlinked_read`]).
+    fn parse_loaded(
+        workbook: &Workbook,
+        dialect: sheetrs_formula::Dialect,
+        context: Context<'_>,
+        text: &str,
+    ) -> Option<Expr> {
+        parse_as_loaded(text, dialect, context).ok().or_else(|| {
+            parse_as_loaded(
+                &Self::unlinked_read(workbook, dialect, text)?,
+                dialect,
+                context,
+            )
+            .ok()
+        })
     }
 
     /// The expression of the text of a formula, without the `of:=` prefix that ODS gives it.
@@ -521,7 +558,8 @@ impl<'a> Reader<'a> {
         Self::body_in(self.dialect, text)
     }
 
-    /// The error that the text of a formula that is not read calculates to, when it has one.
+    /// The error that the text of a formula that is not read calculates to, when it has one, with
+    /// its operands read as [`Reader::unlinked_read`] reads them.
     fn unreadable_error(
         &self,
         view: &SheetView<'_>,
@@ -536,7 +574,11 @@ impl<'a> Reader<'a> {
                 text
             }
         };
-        sheetrs_formula::unreadable_error(self.body(text)?, self.dialect)
+        let body = self.body(text)?;
+        match Self::unlinked_read(self.workbook, self.dialect, body) {
+            Some(read) => sheetrs_formula::unreadable_error(&read, self.dialect),
+            None => sheetrs_formula::unreadable_error(body, self.dialect),
+        }
     }
 
     fn read(
@@ -546,9 +588,11 @@ impl<'a> Reader<'a> {
         pos: CellPos,
         formula: FormulaRef<'_>,
     ) -> Option<Expr> {
-        let context = self.context;
+        let (workbook, dialect, context) = (self.workbook, self.dialect, self.context);
         match formula {
-            FormulaRef::Text(text) => parse_as_loaded(self.body(text)?, self.dialect, context).ok(),
+            FormulaRef::Text(text) => {
+                Self::parse_loaded(workbook, dialect, context, self.body(text)?)
+            }
             FormulaRef::Shared { index } => {
                 let anchor = view.shared_anchor(index)?;
                 if self.groups.len() >= GROUPS_KEPT && !self.groups.contains_key(&(sheet, index)) {
@@ -558,7 +602,7 @@ impl<'a> Reader<'a> {
                     let FormulaRef::Text(text) = view.get(anchor)?.formula? else {
                         return None;
                     };
-                    parse_as_loaded(Self::body_in(self.dialect, text)?, self.dialect, context).ok()
+                    Self::parse_loaded(workbook, dialect, context, Self::body_in(dialect, text)?)
                 });
                 Some(shift(
                     base.as_ref()?,
@@ -585,7 +629,7 @@ impl Graph {
             .map(|name| name.name.as_str())
             .collect();
         let mut reader = Reader::new(
-            dialect(workbook),
+            workbook,
             Context {
                 names: &owned,
                 sheets: Some(&sheets),
@@ -675,7 +719,7 @@ impl Graph {
         let mut anchors: HashMap<CellPos, usize> = HashMap::new();
         let areas = view.array_areas();
         let threads = threads.unwrap_or_else(|| sheetrs_core::threads_for(view.len()));
-        let mut helper = (threads > 1).then(|| Reader::new(reader.dialect, reader.context));
+        let mut helper = (threads > 1).then(|| Reader::new(reader.workbook, reader.context));
         let mut pending = view.cells_by_column().filter_map(|(pos, cell)| {
             let formula = cell.formula?;
             (!members.contains(&pos)).then_some((pos, formula, cell.stale, cell.from_load))
@@ -1014,7 +1058,7 @@ impl Graph {
             .collect();
         let sheets: Vec<&str> = workbook.sheets().map(|view| view.name()).collect();
         let mut reader = Reader::new(
-            dialect(workbook),
+            workbook,
             Context {
                 names: &names,
                 sheets: Some(&sheets),
@@ -1470,7 +1514,7 @@ impl Graph {
                 now,
                 due,
                 reader: RefCell::new(Reader::new(
-                    dialect(source),
+                    source,
                     Context {
                         names: &name_refs,
                         sheets: Some(&sheet_names),
@@ -1812,7 +1856,7 @@ impl Resolution<'_> {
                 .reader
                 .borrow()
                 .unreadable_error(&view, formula)
-                .map(|text| Slot::One(Value::Error(sheetrs_core::ErrorKind::Other(text.into()))));
+                .map(|text| Slot::One(Value::Error(sheetrs_core::ErrorKind::from_text(text))));
         };
         let compiled = compile(&expression, self.sheets, entry.sheet());
         let site = Site {
@@ -2033,7 +2077,7 @@ mod tests {
         }
         let view = workbook.sheet("S").expect("the sheet");
         let mut reader = Reader::new(
-            dialect(&workbook),
+            &workbook,
             Context {
                 names: &[],
                 sheets: Some(&["S"]),

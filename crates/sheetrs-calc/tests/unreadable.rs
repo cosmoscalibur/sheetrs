@@ -1,6 +1,7 @@
 //! The text of a formula that cannot be read calculates to the error of its kind and gives way to
 //! the result that its file cached when it has no kind of error; a text left open calculates
-//! closed. The text is kept as the file wrote it.
+//! closed. A text that names an external workbook by a number that no external link has is
+//! `#NAME?`. The text is kept as the file wrote it.
 
 use sheetrs_calc::{Clock, Options, recalculate};
 use sheetrs_core::{Cell, CellPos, Formula, Value, Workbook};
@@ -32,8 +33,11 @@ fn unreadable_texts_calculate_to_their_error() -> TestResult {
         ("ROUND(1+", Some("Err:511")),
         ("SUM(1,2))", Some("Err:508")),
         ("[1]Ext!A1", None),
+        // No external link has the number 2.
+        ("[2]Ext!A1", Some("#NAME?")),
     ];
     let mut workbook = Workbook::new();
+    workbook.add_numbered_external_link(1, "ext.xlsx");
     let mut builder = workbook.sheet_builder("S");
     for (row, (text, _)) in texts.iter().enumerate() {
         builder.set(
@@ -63,7 +67,7 @@ fn unreadable_texts_calculate_to_their_error() -> TestResult {
         match error {
             Some(error) => assert_eq!(
                 cell.to_cell().value,
-                Value::Error(sheetrs_core::ErrorKind::Other((*error).into())),
+                Value::Error(sheetrs_core::ErrorKind::from_text(error)),
                 "{text}"
             ),
             None => assert_eq!(cell.to_cell().value, Value::Number(42.0), "{text}"),

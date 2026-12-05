@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Observes what LibreOffice makes of the text of a formula that does not read, in an XLSX and in an ODS file: the
-text it holds after the load, the error it calculates to, and the text after the first row is deleted.
+text it holds after the load, the error it calculates to, the text after the first row of its sheet is deleted and
+the text after the first row of a second sheet, `S2`, is deleted next.
 
-`observe_unreadable.py <output>` writes `format<TAB>cell<TAB>written<TAB>loaded<TAB>error<TAB>shown<TAB>after_delete` for each
-cell, as the office holds it.
+`observe_unreadable.py <output>` writes
+`format<TAB>cell<TAB>written<TAB>loaded<TAB>error<TAB>shown<TAB>after_delete<TAB>after_other_delete` for each cell, as
+the office holds it.
 """
 
 import importlib.util
@@ -61,6 +63,16 @@ CASES = [
     ("A20^", "[.A20]^"),
     ("-", "-"),
     ("A20 +", "[.A20] +"),
+    ("IF(1,1,Nowhere!A20)", "IF(1;1;[$Nowhere.A20])"),
+    ("IF(1,1,[1]Ext!A20)", None),
+    ("ISERROR(Nowhere!A20)", "ISERROR([$Nowhere.A20])"),
+    ("A20:B", "[.A20]:B"),
+    ("A20:SUM(", "[.A20]:SUM("),
+    ("SUM(A20:B", "SUM([.A20]:B"),
+    ("A20:B+", "[.A20]:B+"),
+    ("A20:1+", "[.A20]:1+"),
+    ("B:A20+", "B:[.A20]+"),
+    ("S2!A20", "[$S2.A20]"),
 ]
 
 
@@ -91,7 +103,8 @@ def xlsx(path):
             '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
             '<Default Extension="xml" ContentType="application/xml"/>'
             '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
-            '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>',
+            '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+            '<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>',
         )
         z.writestr(
             "_rels/.rels",
@@ -99,15 +112,19 @@ def xlsx(path):
         )
         z.writestr(
             "xl/workbook.xml",
-            f'<?xml version="1.0"?><workbook xmlns="{MAIN}" xmlns:r="{RELS}"><sheets><sheet name="S1" sheetId="1" r:id="rId1"/></sheets></workbook>',
+            f'<?xml version="1.0"?><workbook xmlns="{MAIN}" xmlns:r="{RELS}"><sheets><sheet name="S1" sheetId="1" r:id="rId1"/><sheet name="S2" sheetId="2" r:id="rId2"/></sheets></workbook>',
         )
         z.writestr(
             "xl/_rels/workbook.xml.rels",
-            f'<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{RELS}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
+            f'<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{RELS}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="{RELS}/worksheet" Target="worksheets/sheet2.xml"/></Relationships>',
         )
         z.writestr(
             "xl/worksheets/sheet1.xml",
             f'<?xml version="1.0"?><worksheet xmlns="{MAIN}"><sheetData>{body}</sheetData></worksheet>',
+        )
+        z.writestr(
+            "xl/worksheets/sheet2.xml",
+            f'<?xml version="1.0"?><worksheet xmlns="{MAIN}"><sheetData/></worksheet>',
         )
 
 
@@ -134,6 +151,7 @@ def ods(path):
         f'<?xml version="1.0" encoding="UTF-8"?><office:document-content xmlns:office="{office}" xmlns:table="{table}" '
         f'xmlns:text="{text_ns}" xmlns:of="{of_ns}" office:version="1.3"><office:body><office:spreadsheet>'
         f'<table:table table:name="S1"><table:table-column table:number-columns-repeated="2"/>{rows}</table:table>'
+        '<table:table table:name="S2"><table:table-column/><table:table-row><table:table-cell/></table:table-row></table:table>'
         "</office:spreadsheet></office:body></office:document-content>"
     )
     with zipfile.ZipFile(path, "w") as z:
@@ -184,12 +202,17 @@ def main():
                         (written, cell.getFormula(), cell.getError(), cell.getString())
                     )
                 sheet.Rows.removeByIndex(0, 1)
+                after = [
+                    sheet.getCellByPosition(1, row).getFormula()
+                    for row in range(len(loaded))
+                ]
+                document.Sheets.getByIndex(1).Rows.removeByIndex(0, 1)
                 for row, (written, formula, error, shown) in enumerate(loaded):
                     if written is None:
                         continue
-                    after = sheet.getCellByPosition(1, row).getFormula()
+                    other = sheet.getCellByPosition(1, row).getFormula()
                     out.write(
-                        f"{kind}\tB{row + 2}\t{written}\t{formula}\t{error}\t{shown}\t{after}\n"
+                        f"{kind}\tB{row + 2}\t{written}\t{formula}\t{error}\t{shown}\t{after[row]}\t{other}\n"
                     )
                 document.close(True)
     finally:
