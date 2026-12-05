@@ -4,11 +4,11 @@
 
 use std::collections::HashMap;
 
-use sheetrs_core::{CellPos, SheetView, ValueRef, Workbook};
+use sheetrs_core::{CellPos, MAX_COLS, MAX_ROWS, SheetView, ValueRef, Workbook};
 
-use crate::groups::report_areas;
+use crate::groups::{report_areas, text};
 use crate::ranges::{Formulas, Key, Rect, Shape, find_key, find_runs};
-use crate::{Config, FormulaCell, Rule, RuleId, Severity, Violation};
+use crate::{Config, FormulaCell, Rule, RuleId, Scope, Severity, Violation};
 
 fn read_sheet_names(workbook: &Workbook) -> Vec<String> {
     workbook
@@ -283,6 +283,19 @@ fn find_empty(
     (count, cells)
 }
 
+/// The place of `rect` as a reference from the sheet `own`: with the name of its sheet when it is another.
+fn write_place(views: &[SheetView<'_>], own: usize, (sheet, first, last): Rect) -> String {
+    if sheet == own {
+        text(first, last)
+    } else {
+        format!(
+            "{}!{}",
+            sheetrs_formula::sheet_name(views[sheet].name()),
+            text(first, last)
+        )
+    }
+}
+
 /// `perfectxl/reference-to-empty-cell`: a formula range that reads empty cells. The references of a range are read
 /// together: a reference to one cell in a range of a column reads the strip of cells that the range moves it over
 /// (`B1` in `A1:A100` reads `B1:B100`), and a range written in the formula is not counted past the last row and column
@@ -354,6 +367,232 @@ impl Rule for ReferenceToEmpty {
         report_areas(found, self.id(), Severity::Observation, &several, |place| {
             format!("Formulas that refer to empty cells in range: {place}")
         });
+    }
+}
+
+/// What the cells of a reference hold, when they all hold the same: a formula in relative notation, or a constant of
+/// one type.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Content {
+    Formula(Key),
+    Number,
+    Text,
+    Bool,
+    Error,
+}
+
+impl Content {
+    fn of(
+        keys: &[(CellPos, Key)],
+        pos: CellPos,
+        value: &ValueRef<'_>,
+        formula: bool,
+    ) -> Option<Self> {
+        if formula {
+            return find_key(keys, pos).map(Self::Formula);
+        }
+        match value {
+            ValueRef::Empty => None,
+            ValueRef::Number(_) => Some(Self::Number),
+            ValueRef::Text(_) => Some(Self::Text),
+            ValueRef::Bool(_) => Some(Self::Bool),
+            ValueRef::Error(_) => Some(Self::Error),
+        }
+    }
+}
+
+/// A run of touching cells of a line (a column or a row) that hold one content, the constants in one style: its first
+/// and last index along the line, and the content.
+type Segment = (u32, u32, Content);
+
+/// The segments of the column `line` of a sheet, or of the row `line` when `along_row`, in order.
+fn split_segments(
+    view: &SheetView<'_>,
+    keys: &[(CellPos, Key)],
+    line: u32,
+    along_row: bool,
+) -> Vec<Segment> {
+    let (first, last) = if along_row {
+        (
+            CellPos { row: line, col: 0 },
+            CellPos {
+                row: line,
+                col: MAX_COLS - 1,
+            },
+        )
+    } else {
+        (
+            CellPos { row: 0, col: line },
+            CellPos {
+                row: MAX_ROWS - 1,
+                col: line,
+            },
+        )
+    };
+    let mut found: Vec<(u32, u32, Content, Option<u32>)> = Vec::new();
+    for (pos, cell) in view.cells_in(first, last) {
+        let Some(content) = Content::of(keys, pos, &cell.value, cell.formula.is_some()) else {
+            continue;
+        };
+        let style = match content {
+            Content::Formula(_) => None,
+            _ => view.style_at(pos),
+        };
+        let index = if along_row { pos.col } else { pos.row };
+        match found.last_mut() {
+            Some((_, end, open, own)) if *end + 1 == index && *open == content && *own == style => {
+                *end = index;
+            }
+            _ => found.push((index, index, content, style)),
+        }
+    }
+    found
+        .into_iter()
+        .map(|(start, end, content, _)| (start, end, content))
+        .collect()
+}
+
+/// The segments of each line that a run of the rule has read, by sheet, whether the line is a row, and line.
+type Lines = HashMap<(usize, bool, u32), Vec<Segment>>;
+
+/// The block that the range `rect` belongs to along its length (its rows when it has as many rows as columns or
+/// more, else its columns): the range when every line of it lies in one segment of one content, widened along its
+/// length by as much as all those segments go on past it. `None` when the range is mixed or the block is the range.
+fn find_block(
+    views: &[SheetView<'_>],
+    keys: &[Vec<(CellPos, Key)>],
+    lines: &mut Lines,
+    (sheet, first, last): Rect,
+) -> Option<(CellPos, CellPos)> {
+    let along_row = last.col - first.col > last.row - first.row;
+    let (across, start, end) = if along_row {
+        (first.row..=last.row, first.col, last.col)
+    } else {
+        (first.col..=last.col, first.row, last.row)
+    };
+    let mut content = None;
+    let (mut back, mut on) = (u32::MAX, u32::MAX);
+    for line in across {
+        let segments = lines
+            .entry((sheet, along_row, line))
+            .or_insert_with(|| split_segments(&views[sheet], &keys[sheet], line, along_row));
+        let &(from, to, here) =
+            segments.get(segments.partition_point(|segment| segment.1 < start))?;
+        if from > start || to < end || *content.get_or_insert(here) != here {
+            return None;
+        }
+        back = back.min(start - from);
+        on = on.min(to - end);
+    }
+    (back + on > 0).then(|| {
+        if along_row {
+            (
+                CellPos {
+                    row: first.row,
+                    col: first.col - back,
+                },
+                CellPos {
+                    row: last.row,
+                    col: last.col + on,
+                },
+            )
+        } else {
+            (
+                CellPos {
+                    row: first.row - back,
+                    col: first.col,
+                },
+                CellPos {
+                    row: last.row + on,
+                    col: last.col,
+                },
+            )
+        }
+    })
+}
+
+/// `perfectxl/longer-cell-reference-expected`: a range written in a formula whose cells all hold one content (the same
+/// formula, or constants of one type and, along each line, one style) while the cells next to it along its length
+/// hold the same, so that the range looks shorter than the block it belongs to. A range of mixed contents is not
+/// looked at, nor a window whose two ends move with the cell. A risk, and a weakness when the range covers less than
+/// half of the block. The references of a formula range are read together, as in `perfectxl/reference-to-empty-cell`.
+/// One violation of the sheet for each distinct range that a formula range reads.
+#[derive(Default)]
+pub struct LongerReference {
+    formulas: Formulas,
+}
+
+impl Rule for LongerReference {
+    fn id(&self) -> RuleId {
+        "perfectxl/longer-cell-reference-expected"
+    }
+
+    fn check(&mut self, workbook: &Workbook, _: &Config, _: &mut Vec<Violation>) {
+        self.formulas.start(read_sheet_names(workbook));
+    }
+
+    fn check_formula(&mut self, formula: &FormulaCell<'_>, _: &Config, _: &mut Vec<Violation>) {
+        self.formulas.record(formula, true);
+    }
+
+    fn finish(&mut self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
+        let formulas = std::mem::take(&mut self.formulas);
+        let views: Vec<SheetView<'_>> = workbook.sheets().collect();
+        let mut blocks: HashMap<Rect, Option<(CellPos, CellPos)>> = HashMap::new();
+        let mut lines = Lines::new();
+        let size =
+            |a: CellPos, b: CellPos| u64::from(b.row - a.row + 1) * u64::from(b.col - a.col + 1);
+        for (sheet, keys) in formulas.keys.iter().enumerate() {
+            for run in find_runs(keys) {
+                let Some(template) = formulas.templates.get(&run.key) else {
+                    continue;
+                };
+                let mut read: Vec<Rect> = Vec::new();
+                for reference in &template.references {
+                    if reference.shape != Shape::Range {
+                        continue;
+                    }
+                    let (Some(rect), Some(from), Some(to)) = (
+                        reference.over(sheet, &run),
+                        reference.at(sheet, run.first),
+                        reference.at(sheet, run.last),
+                    ) else {
+                        continue;
+                    };
+                    // A window whose two ends move with the cell is a choice of how much to read, not a range that
+                    // stops short.
+                    let window = from.1 != to.1 && from.2 != to.2;
+                    if rect.1 == rect.2 || window || read.contains(&rect) {
+                        continue;
+                    }
+                    read.push(rect);
+                }
+                for rect in read {
+                    let (at, first, last) = rect;
+                    let Some((start, end)) = *blocks
+                        .entry(rect)
+                        .or_insert_with(|| find_block(&views, &formulas.keys, &mut lines, rect))
+                    else {
+                        continue;
+                    };
+                    found.push(Violation {
+                        rule: self.id(),
+                        scope: Scope::Sheet(sheet),
+                        severity: if size(first, last) * 2 < size(start, end) {
+                            Severity::Weakness
+                        } else {
+                            Severity::Risk
+                        },
+                        message: format!(
+                            "The formulas in {} read {}, and the cells next to them that hold the same run on over {}",
+                            text(run.first, run.last),
+                            write_place(&views, sheet, rect),
+                            write_place(&views, sheet, (at, start, end))
+                        ),
+                    });
+                }
+            }
+        }
     }
 }
 
@@ -542,6 +781,52 @@ mod tests {
                 several("A9"),
             ]
         );
+    }
+
+    #[test]
+    fn a_range_shorter_than_its_block_is_a_risk_and_under_half_a_weakness() {
+        let rule = "perfectxl/longer-cell-reference-expected";
+        let mut cells: Vec<Placed> = (0..10).map(|row| number(row, 1)).collect();
+        cells.extend((0..10).map(|row| match row {
+            4 => (row, 2, Fill::Text, 0),
+            _ => number(row, 2),
+        }));
+        cells.extend((0..10).map(|row| (row, 4, Fill::Number, if row < 6 { 0 } else { 7 })));
+        cells.extend([
+            formula(0, 6, "SUM(B1:B8)/COUNT(B1:B8)"),
+            formula(2, 6, "SUM(B1:B3)"),
+            formula(4, 6, "SUM(B1:B10)"),
+            formula(6, 6, "SUM(C1:C4)"),
+            formula(8, 6, "SUM(C1:C6)"),
+            formula(10, 6, "SUM(E1:E6)"),
+        ]);
+        let over = "and the cells next to them that hold the same run on over B1:B10";
+        assert_eq!(
+            found(&cells, &[rule]),
+            [
+                (
+                    rule,
+                    Severity::Risk,
+                    format!("The formulas in G1 read B1:B8, {over}")
+                ),
+                (
+                    rule,
+                    Severity::Weakness,
+                    format!("The formulas in G3 read B1:B3, {over}")
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_running_total_reads_its_whole_column_together_and_a_window_is_not_looked_at() {
+        let rule = "perfectxl/longer-cell-reference-expected";
+        let mut cells: Vec<Placed> = (0..10).map(|row| number(row, 1)).collect();
+        cells.extend((0..10).map(|row| formula(row, 2, format!("SUM($B$1:B{})", row + 1))));
+        cells.extend(
+            (0..8).map(|row| formula(row, 3, format!("AVERAGE(B{}:B{})", row + 1, row + 2))),
+        );
+        assert_eq!(found(&cells, &[rule]), []);
     }
 
     #[test]
