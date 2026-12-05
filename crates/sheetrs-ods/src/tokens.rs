@@ -117,6 +117,8 @@ pub(crate) enum Tag {
     IconSet,
     /// The test of a date of a conditional format.
     DateIs,
+    /// A `style:map`: a condition of a style.
+    Map,
     Other,
 }
 
@@ -197,6 +199,8 @@ pub(crate) struct Attrs {
     pub format_range: Option<String>,
     /// The `calcext:value` of a condition of a conditional format.
     pub format_value: Option<String>,
+    /// The `style:condition` of a `style:map`.
+    pub map_condition: Option<String>,
 }
 
 pub(crate) enum Token {
@@ -359,6 +363,7 @@ fn attributes<R: BufRead>(
             (TABLE, "number-rows-spanned") => &mut attrs.rows_spanned,
             (CALCEXT, "target-range-address") => &mut attrs.format_range,
             (CALCEXT, "value") => &mut attrs.format_value,
+            (STYLE, "condition") => &mut attrs.map_condition,
             (TABLE, "number-columns-repeated") => &mut attrs.columns_repeated,
             (TABLE, "number-rows-repeated") => &mut attrs.rows_repeated,
             (TABLE, "number-matrix-columns-spanned") => &mut attrs.matrix_columns,
@@ -437,6 +442,7 @@ fn classify(resolved: &ResolveResult<'_>, local: &str) -> Tag {
         (TEXT, "span") => Tag::Span,
         (TEXT, "a") => Tag::Link,
         (STYLE, "style") => Tag::Style,
+        (STYLE, "map") => Tag::Map,
         (STYLE, "table-properties") => Tag::TableProperties,
         (STYLE, "table-row-properties") => Tag::RowProperties,
         (STYLE, "table-column-properties") => Tag::ColumnProperties,

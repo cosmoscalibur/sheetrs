@@ -69,6 +69,27 @@ fn parse_condition(value: &str) -> ConditionalEntry {
     })
 }
 
+/// The condition that the `style:condition` of a `style:map` says (`cell-content()>1`,
+/// `cell-content-is-between(1,3)`, `cell-content-is-not-between(1,3)`, `is-true-formula([.A1]>2)`),
+/// read as the same condition in the form of `calcext:value`.
+pub(crate) fn parse_map_condition(condition: &str) -> ConditionalEntry {
+    let value = [
+        ("cell-content()", ""),
+        ("cell-content-is-between", "between"),
+        ("cell-content-is-not-between", "not-between"),
+        ("is-true-formula", "formula-is"),
+    ]
+    .iter()
+    .find_map(|(prefix, word)| {
+        condition
+            .strip_prefix(prefix)
+            .filter(|rest| word.is_empty() || rest.starts_with('('))
+            .map(|rest| format!("{word}{rest}"))
+    })
+    .unwrap_or_default();
+    parse_condition(&value)
+}
+
 /// The condition that the `calcext:value` `value` says, when it is one of the forms that
 /// `LibreOffice` writes.
 fn parse_known_condition(value: &str) -> Option<ConditionalEntry> {
