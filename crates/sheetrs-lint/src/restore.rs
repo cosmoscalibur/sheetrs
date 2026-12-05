@@ -5,7 +5,7 @@
 /// the text as an error: no parenthesis is left open, one is closed that was not open (`=A1)`), or what comes
 /// before the closing ones is an operator, a separator or a bare parenthesis, which stay without an operand once
 /// closed (`=ROUND(A1+` is `=ROUND(A1+)` and `Err:511`). What is inside quotes and square brackets is not counted,
-/// and the white space at the end goes before the closing parentheses.
+/// and the white space at the end is dropped.
 #[must_use]
 pub fn restore_formula(text: &str) -> Option<String> {
     let mut depth = 0_usize;
@@ -34,7 +34,7 @@ pub fn restore_formula(text: &str) -> Option<String> {
     let body = text.trim_end();
     let mut before = body.chars().rev();
     match before.next()? {
-        '+' | '-' | '*' | '/' | '^' | '&' | '=' | '<' | '>' | ':' | ',' | ';' | '%' => return None,
+        '+' | '-' | '*' | '/' | '^' | '&' | '=' | '<' | '>' | ':' | ',' | ';' => return None,
         '(' if !before
             .next()
             .is_some_and(|name| name.is_alphanumeric() || name == '_' || name == '.') =>
@@ -61,6 +61,7 @@ mod tests {
             ("=SUM([.A20:.A22]", "=SUM([.A20:.A22])"),
             ("=SUM(A20:A22,)+(1 ", "=SUM(A20:A22,)+(1)"),
             ("=NOSUCHFUNC(A20", "=NOSUCHFUNC(A20)"),
+            ("=SUM(A1%", "=SUM(A1%)"),
         ] {
             assert_eq!(restore_formula(text).as_deref(), Some(restored), "{text}");
         }

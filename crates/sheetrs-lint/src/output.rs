@@ -157,7 +157,7 @@ pub fn write_json(report: &Report, workbook: &Workbook) -> String {
             })
         })
         .collect();
-    let mut out = serde_json::to_string_pretty(&findings).unwrap_or_default();
+    let mut out = format!("{:#}", Value::Array(findings));
     out.push('\n');
     out
 }
@@ -187,18 +187,30 @@ fn rule_name(id: RuleId) -> String {
         .collect()
 }
 
-/// A path as a URI reference: `\` is `/` and every byte that is not unreserved or `/` is escaped.
+/// A path as a URI reference: `\` is `/`, every byte that is not unreserved, `/` or the `:` of a drive is escaped,
+/// and an absolute path (`/books/a.xlsx`, `C:\books\a.xlsx`) is a `file` URI.
 fn uri_of(path: &str) -> String {
-    path.replace('\\', "/")
-        .bytes()
-        .map(|byte| {
-            if byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte) {
-                char::from(byte).to_string()
+    let path = path.replace('\\', "/");
+    let bytes = path.as_bytes();
+    let drive = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+    let escaped: String = bytes
+        .iter()
+        .enumerate()
+        .map(|(at, byte)| {
+            if byte.is_ascii_alphanumeric() || b"-._~/".contains(byte) || (drive && at == 1) {
+                char::from(*byte).to_string()
             } else {
                 format!("%{byte:02X}")
             }
         })
-        .collect()
+        .collect();
+    if drive {
+        format!("file:///{escaped}")
+    } else if escaped.starts_with('/') {
+        format!("file://{escaped}")
+    } else {
+        escaped
+    }
 }
 
 /// A sheet and its cells as a reference, the name quoted when it is not letters, digits and `_` only.
@@ -268,7 +280,7 @@ pub fn write_sarif(report: &Report, workbook: &Workbook, rules: &[RuleId], book:
             "results": results,
         }],
     });
-    let mut out = serde_json::to_string_pretty(&log).unwrap_or_default();
+    let mut out = format!("{log:#}");
     out.push('\n');
     out
 }
@@ -413,5 +425,12 @@ sheet My Sheet
     #[test]
     fn an_observation_is_a_note() {
         assert_eq!(level(Severity::Observation), "note");
+    }
+
+    #[test]
+    fn an_absolute_path_is_a_file_uri() {
+        assert_eq!(uri_of("/books/a b.xlsx"), "file:///books/a%20b.xlsx");
+        assert_eq!(uri_of("C:\\books\\a.xlsx"), "file:///C:/books/a.xlsx");
+        assert_eq!(uri_of("books/a.xlsx"), "books/a.xlsx");
     }
 }

@@ -39,7 +39,7 @@ impl Severity {
     }
 }
 
-/// What a violation is about: the workbook, a sheet or a cell.
+/// What a violation is about: the workbook, a sheet, a cell or a box of cells.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scope {
     /// The whole workbook.

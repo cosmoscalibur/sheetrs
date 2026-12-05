@@ -9,7 +9,7 @@ its severity, and the test that shows it.
 
 The identifier of a rule is the name of its origin and the name of the rule: `perfectxl/hardcoded-number-in-formula` is the check Hardcoded Number in Formula of PerfectXL Risk Finder, which names its checks and has no codes, so its name is kept as it is written in its library (in lower case, with hyphens). `excelint/inconsistent-reference` is the analysis of ExceLint, which has no named rules. `sheetrs/whole-line-reference` is a rule of the project. `every_rule_names_its_origin` enforces the origin.
 
-A violation has a rule (`perfectxl/date-1904-system-enabled`), a scope (the workbook, a sheet or a cell), a severity and a
+A violation has a rule (`perfectxl/date-1904-system-enabled`), a scope (the workbook, a sheet, a cell or a box of cells), a severity and a
 message. The rules run in the order of `rules::all`, which groups them by what they read, and report in the
 order of the workbook; the rules about text read the text of an unreadable formula as the file wrote it, the
 rules about the tree skip it, and `sheetrs/unreadable-formula` reports it. [Settings](settings.md) say which rules run, the

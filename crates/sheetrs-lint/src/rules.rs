@@ -81,14 +81,15 @@ mod tests {
     use std::collections::HashSet;
 
     use super::{all, ids};
+    use crate::settings::NAMESPACES;
 
     #[test]
     fn every_rule_names_its_origin() {
         for id in ids() {
             assert!(
-                ["perfectxl/", "excelint/", "sheetrs/"]
-                    .iter()
-                    .any(|namespace| id.starts_with(namespace)),
+                NAMESPACES.iter().any(|namespace| id
+                    .strip_prefix(namespace)
+                    .is_some_and(|rest| rest.starts_with('/'))),
                 "{id}"
             );
         }

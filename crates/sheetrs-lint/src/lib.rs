@@ -22,8 +22,8 @@ use std::collections::HashSet;
 
 use sheetrs_core::Workbook;
 
-/// A rule of the linter. A run calls [`Rule::check`] on every rule, then [`Rule::check_formula`] on every rule for
-/// each formula of the workbook, then [`Rule::finish`] on every rule.
+/// A rule of the linter. A run calls [`Rule::check`] on every rule that runs, then [`Rule::check_formula`] on each
+/// of them for each formula of the workbook when one of them reads formulas, then [`Rule::finish`] on each.
 pub trait Rule {
     /// The identifier of the rule, as `perfectxl/date-1904-system-enabled`.
     fn id(&self) -> RuleId;
@@ -140,6 +140,13 @@ impl Linter {
         }
         for (rule, found) in self.rules.iter_mut().zip(&mut found) {
             rule.finish(workbook, config, found);
+            debug_assert!(
+                found
+                    .iter()
+                    .all(|violation| rule.ids().contains(&violation.rule)),
+                "{} reports under an identifier that it does not declare",
+                rule.id()
+            );
         }
         Report::new(
             found
@@ -183,6 +190,53 @@ mod tests {
         assert!(formula_rule.reads_formulas());
         assert_eq!(formula_rule.rule_ids(), ["sheetrs/nested-if"]);
         assert_eq!(Linter::default().rule_ids(), rules::ids());
+    }
+
+    #[test]
+    fn each_rule_selected_alone_reports_what_it_reports_in_a_whole_run() {
+        let mut workbook = Workbook::new();
+        let mut sheet = workbook.sheet_builder("Sheet1");
+        for (row, text) in [
+            (0, "IF(A1>0,IF(A2>0,IF(A3>0,IF(A4>0,IF(A5>0,IF(A6>0,1))))))"),
+            (1, "NOW()+1.5"),
+            (2, "SUM(A1:A3,A2)"),
+            (3, "VLOOKUP(1,A:A,1)"),
+            (4, "Sheet1!A1+A1++B1"),
+            (5, "SUM(A20:A22"),
+            (6, "A1+\"\""),
+        ] {
+            sheet
+                .set(
+                    CellPos { row, col: 1 },
+                    &Cell {
+                        value: Value::Number(1.0),
+                        formula: Some(Formula::Text(text.to_owned())),
+                        stale: false,
+                    },
+                )
+                .expect("cell");
+        }
+        sheet.finish();
+        let whole = Linter::default().lint(&workbook);
+        assert!(whole.violations().len() > 5);
+        for id in rules::ids() {
+            let alone = Linter::configured(&Settings {
+                select: Some(vec![id.to_owned()]),
+                ..Settings::default()
+            })
+            .expect("linter")
+            .lint(&workbook);
+            let expected: Vec<&Violation> = whole
+                .violations()
+                .iter()
+                .filter(|violation| violation.rule == id)
+                .collect();
+            assert_eq!(
+                alone.violations().iter().collect::<Vec<_>>(),
+                expected,
+                "{id}"
+            );
+        }
     }
 
     #[test]

@@ -10,7 +10,25 @@ use toml_edit::{Document, Item, TableLike};
 use crate::{Config, RuleId, Severity, Steps, rules};
 
 /// The namespaces of the identifiers of the rules, which select every rule that they hold.
-const NAMESPACES: [&str; 3] = ["perfectxl", "excelint", "sheetrs"];
+pub(crate) const NAMESPACES: [&str; 3] = ["perfectxl", "excelint", "sheetrs"];
+
+/// The keys of `[parameters]`, the fields of [`Config`].
+const PARAMETERS: [&str; 14] = [
+    "max_sheets",
+    "avoid_sheet_names",
+    "max_if_nesting",
+    "nested_calls",
+    "operations",
+    "references",
+    "formula_length",
+    "max_text_length",
+    "pii_identity_headers",
+    "pii_personal_headers",
+    "today",
+    "excelint_most_fixes",
+    "excelint_share",
+    "max_sheet_refs",
+];
 
 /// Which rules run, what they report and with which parameters.
 #[derive(Debug, Clone, PartialEq)]
@@ -90,14 +108,11 @@ impl Settings {
                 }
             }
         }
-        settings.selected().map_err(|SettingsError(message)| {
-            let span = ["select", "ignore"]
-                .iter()
-                .find(|key| message.contains(&format!("in {key}")))
-                .and_then(|key| document.as_table().get(key))
-                .and_then(Item::span);
-            at(span, message)
-        })?;
+        settings
+            .select_rules()
+            .map_err(|(list, SettingsError(message))| {
+                at(document.as_table().get(list).and_then(Item::span), message)
+            })?;
         Ok(settings)
     }
 
@@ -108,8 +123,15 @@ impl Settings {
     ///
     /// A selector that names no rule.
     pub fn selected(&self) -> Result<HashSet<RuleId>, SettingsError> {
+        self.select_rules().map_err(|(_, error)| error)
+    }
+
+    /// [`Settings::selected`], with the list (`select` or `ignore`) of a selector that names no rule.
+    fn select_rules(&self) -> Result<HashSet<RuleId>, (&'static str, SettingsError)> {
         let ids = rules::ids();
-        let matching = |list: &str, selector: &str| -> Result<Vec<RuleId>, SettingsError> {
+        let matching = |list: &'static str,
+                        selector: &str|
+         -> Result<Vec<RuleId>, (&'static str, SettingsError)> {
             let namespace = selector.strip_suffix('/').unwrap_or(selector);
             let found: Vec<RuleId> = ids
                 .iter()
@@ -123,11 +145,14 @@ impl Settings {
                 })
                 .collect();
             if found.is_empty() {
-                Err(SettingsError(format!(
-                    "{selector} in {list} names no rule; a selector is the identifier of a rule \
-                     (perfectxl/double-count) or a namespace ({})",
-                    NAMESPACES.join(", ")
-                )))
+                Err((
+                    list,
+                    SettingsError(format!(
+                        "{selector} in {list} names no rule; a selector is the identifier of a rule \
+                         (perfectxl/double-count) or a namespace ({})",
+                        NAMESPACES.join(", ")
+                    )),
+                ))
             } else {
                 Ok(found)
             }
@@ -211,7 +236,22 @@ fn read_parameters(
                     .ok_or_else(|| error(format!("{key} is a number from 0 to 1")))?;
             }
             "today" => {
+                let date = item
+                    .as_datetime()
+                    .filter(|moment| moment.time.is_none() && moment.offset.is_none())
+                    .and_then(|moment| moment.date);
                 let today = match (item.as_str(), item.as_integer(), item.as_float()) {
+                    _ if date.is_some() => date
+                        .and_then(|date| {
+                            DateSystem::Date1900.serial_of_date(
+                                i64::from(date.year),
+                                u32::from(date.month),
+                                u32::from(date.day),
+                            )
+                        })
+                        .and_then(|serial| i32::try_from(serial).ok())
+                        .map(f64::from)
+                        .ok_or_else(String::new),
                     (Some(text), _, _) => parse_today(text),
                     (_, Some(number), _) => i32::try_from(number)
                         .map(f64::from)
@@ -227,9 +267,8 @@ fn read_parameters(
             }
             _ => {
                 return Err(error(format!(
-                    "{key} is not a parameter; the parameters are max_sheets, avoid_sheet_names, max_if_nesting, \
-                     nested_calls, operations, references, formula_length, max_text_length, pii_identity_headers, \
-                     pii_personal_headers, today, excelint_most_fixes, excelint_share and max_sheet_refs"
+                    "{key} is not a parameter; the parameters are {}",
+                    PARAMETERS.join(", ")
                 )));
             }
         }
@@ -307,7 +346,7 @@ severity = "weakness"
 max_sheets = 60
 nested_calls = { risk = 9 }
 avoid_sheet_names = ["hoja"]
-today = "2026-12-04"
+today = 2026-12-04
 excelint_share = 1
 "#,
         )
@@ -386,6 +425,10 @@ excelint_share = 1
             (
                 "[parameters]\nexcelint_share = 2.0",
                 "line 2: excelint_share is a number from 0 to 1",
+            ),
+            (
+                "[parameters]\ntoday = 2026-12-04T10:00:00",
+                "line 2: today is a date",
             ),
             (
                 "[parameters]\ntoday = \"2026-02-30\"",

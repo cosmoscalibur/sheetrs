@@ -2,7 +2,7 @@
 """Observes what LibreOffice makes of the text of a formula that does not read, in an XLSX and in an ODS file: the
 text it holds after the load, the error it calculates to, and the text after the first row is deleted.
 
-`observe_unreadable.py <output>` writes `format<TAB>cell<TAB>written<TAB>loaded<TAB>error<TAB>after_delete` for each
+`observe_unreadable.py <output>` writes `format<TAB>cell<TAB>written<TAB>loaded<TAB>error<TAB>shown<TAB>after_delete` for each
 cell, as the office holds it.
 """
 
