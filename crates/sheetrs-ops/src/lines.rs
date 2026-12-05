@@ -151,7 +151,7 @@ fn collect(
         sheet_refs,
         name_refs,
         moved_names,
-        insertion: edits.iter().any(|edit| edit.is_insertion()),
+        inner: target > 0 && target + 1 < sheet_refs.len(),
         mention: uppercase_name(&sheet_refs[target].replace('\'', "''")),
     };
     let mut collected = Collected {
@@ -180,7 +180,9 @@ struct Scope<'a> {
     sheet_refs: &'a [&'a str],
     name_refs: &'a [&'a str],
     moved_names: &'a [String],
-    insertion: bool,
+    /// Whether the target has sheets on both sides, so that a range of sheets may take it in
+    /// without naming it.
+    inner: bool,
     /// How a formula names the target sheet, in lowercase.
     mention: String,
 }
@@ -192,6 +194,15 @@ impl<'a> Scope<'a> {
             names: self.name_refs,
             sheets: Some(self.sheet_refs),
         }
+    }
+}
+
+/// The character between a sheet and its cells in a reference of `dialect`, which a reference to a
+/// range of sheets holds.
+fn pick_sheet_separator(dialect: Dialect) -> char {
+    match dialect {
+        Dialect::Ooxml => '!',
+        Dialect::OpenFormula => '.',
     }
 }
 
@@ -271,8 +282,7 @@ fn scan_part(
             part.unreadable |= matches!(formula, FormulaRef::Shared { .. });
             continue;
         };
-        // A range of sheets may take in the target without naming it, so any range is read
-        // for an insertion.
+        // A range of sheets may take in an inner target without naming it, so any range is read.
         let uppercased = SearchableText::new(&text);
         let names_target = uppercased.contains(&scope.mention);
         // A name that stands for other cells gives another result to the formulas that use it.
@@ -283,7 +293,9 @@ fn scan_part(
         let mentions = index == scope.target
             || names_target
             || uses_moved_name
-            || (scope.insertion && text.contains(':'));
+            || (scope.inner
+                && text.contains(':')
+                && text.contains(pick_sheet_separator(scope.dialect)));
         let parsed = mentions
             .then(|| body(scope.dialect, &text))
             .flatten()
@@ -648,7 +660,7 @@ mod tests {
             sheet_refs: &sheet_refs,
             name_refs: &[],
             moved_names: &[],
-            insertion: false,
+            inner: false,
             mention: "s1".to_owned(),
         };
         let found = |threads: usize| {

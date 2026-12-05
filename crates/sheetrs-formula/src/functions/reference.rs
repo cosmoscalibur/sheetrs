@@ -1,7 +1,7 @@
 //! The functions of the catalog that read or build references and the workbook around a cell.
 
 use crate::fmath;
-use sheetrs_core::{ErrorKind, Value};
+use sheetrs_core::{ErrorKind, Value, Workbook};
 
 use super::{Args, MANY, Operand, Run, error, number, string, text};
 use crate::resolve::Resolved;
@@ -520,7 +520,7 @@ fn cell(args: &mut Args<'_, '_>) -> Operand {
         ),
         "color" | "parentheses" => number(0.0),
         "protect" => number(1.0),
-        "width" => number(9.0),
+        "width" => number(measure_column_width(args.site.workbook, sheet, column)),
         "format" => string("F0".to_owned()),
         "coord" => string(format!(
             "${}:${}${}",
@@ -531,6 +531,32 @@ fn cell(args: &mut Args<'_, '_>) -> Operand {
         _ => invalid(),
     }
 }
+
+/// What `CELL("width")` gives for the column at `column` of the sheet at `sheet`: 0 for a hidden
+/// column, else its width in whole twips divided by the digit of the default font
+/// ([`Workbook::digit_twips`]) and rounded down. A column without a width of its own gives
+/// [`WIDTH_WITHOUT_SIZE`].
+fn measure_column_width(workbook: &Workbook, sheet: usize, column: u32) -> f64 {
+    let attrs = workbook
+        .sheets()
+        .nth(sheet)
+        .and_then(|view| view.column_attrs_at(column));
+    if attrs.is_some_and(|attrs| attrs.visibility.is_hidden()) {
+        return 0.0;
+    }
+    attrs
+        .and_then(|attrs| attrs.size)
+        .map_or(WIDTH_WITHOUT_SIZE, |size| {
+            let digit = workbook.digit_twips();
+            (size.in_points_with(digit) * 20.0)
+                .round()
+                .div_euclid(digit)
+        })
+}
+
+/// What `CELL("width")` gives for a column without a width of its own: the oracle's answer for
+/// such a column in the bench of formulas (`workbook_observations.tsv`).
+const WIDTH_WITHOUT_SIZE: f64 = 9.0;
 
 fn info(args: &mut Args<'_, '_>) -> Operand {
     let kind = match text(args, 0) {

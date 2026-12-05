@@ -34,6 +34,10 @@ FORMULAS = [
     "=SUM($S1.A2:$S2.A2)",
     "=SUM($S1.A3:$S3.A8)",
     "=SUM($S1.B3:$S3.C8)",
+    "=SUM($S1.A:$S3.A)",
+    "=SUM($S1.B:$S3.C)",
+    "=SUM($S1.1:$S3.1)",
+    "=SUM($S1.2:$S3.3)",
 ]
 EDITS = [
     ("rows", "S1", 1, 1),

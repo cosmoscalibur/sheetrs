@@ -23,6 +23,7 @@ use sheetrs_formula::{
 };
 
 use crate::areas::{Layout, Rectangle, layout};
+use crate::frame;
 use crate::line_sizes::{self, Sizes};
 use crate::reference::located;
 use crate::sheets::{after_deletion_by_position, sheet_after_rename};
@@ -804,6 +805,55 @@ fn moved_block(
 struct Following {
     rewrites: Vec<(usize, CellPos, String)>,
     names: Vec<NamedExpression>,
+    /// The sheets whose XML around the cells holds formulas that follow (conditional formats,
+    /// validations), with the head and the tail of that XML written again.
+    frames: Vec<(usize, Vec<u8>, Vec<u8>)>,
+}
+
+/// The XML around the cells of each sheet, written again where its formulas, which are in the
+/// grammar of XLSX, follow the cells of `moved`.
+fn follow_frames(
+    workbook: &Workbook,
+    context: Context<'_>,
+    sheet_refs: &[&str],
+    moved: Relocation,
+) -> Vec<(usize, Vec<u8>, Vec<u8>)> {
+    let mention = uppercase_name(&sheet_refs[moved.from_sheet].replace('\'', "''"));
+    let mut frames = Vec::new();
+    for (index, view) in workbook.sheets().enumerate() {
+        let Some(opaque) = view.opaque() else {
+            continue;
+        };
+        let rewrite = |formula: &str| {
+            if index != moved.from_sheet && !uppercase_name(formula).contains(&mention) {
+                return formula.to_owned();
+            }
+            parse(formula, Dialect::Ooxml, context).map_or_else(
+                |_| formula.to_owned(),
+                |expression| {
+                    let after = relocate(&expression, sheet_refs, index, index, moved);
+                    if after == expression {
+                        formula.to_owned()
+                    } else {
+                        print(&after, Dialect::Ooxml)
+                    }
+                },
+            )
+        };
+        let [head, tail] = [&opaque.frame.head, &opaque.frame.tail].map(|part| {
+            let text = String::from_utf8_lossy(part);
+            let rewritten = frame::rewrite_formulas(&text, &rewrite);
+            (rewritten != text).then(|| rewritten.into_bytes())
+        });
+        if head.is_some() || tail.is_some() {
+            frames.push((
+                index,
+                head.unwrap_or_else(|| opaque.frame.head.clone()),
+                tail.unwrap_or_else(|| opaque.frame.tail.clone()),
+            ));
+        }
+    }
+    frames
 }
 
 /// Finds the formulas and names whose references follow the cells that `moved` takes away.
@@ -856,7 +906,12 @@ fn find_followers(
             })
         })
         .collect();
-    Ok(Following { rewrites, names })
+    let frames = follow_frames(workbook, context, sheet_refs, moved);
+    Ok(Following {
+        rewrites,
+        names,
+        frames,
+    })
 }
 
 /// The place `rows` and `columns` away of an axis of a reference that follows cells that moved.
@@ -2047,7 +2102,18 @@ fn write_pasted(
     (corner, end): (CellPos, CellPos),
     block: &Block,
 ) -> Result<(), Error> {
-    if let Some(Following { rewrites, names }) = following {
+    if let Some(Following {
+        rewrites,
+        names,
+        frames,
+    }) = following
+    {
+        for (index, head, tail) in frames {
+            workbook.edit_sheet_opaque(index, |opaque| {
+                opaque.frame.head = head;
+                opaque.frame.tail = tail;
+            })?;
+        }
         let mut unshared = Vec::new();
         for (index, _, _) in &rewrites {
             if !unshared.contains(index)

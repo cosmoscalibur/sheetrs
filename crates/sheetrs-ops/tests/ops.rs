@@ -5432,6 +5432,50 @@ fn renaming_sheet_rewrites_package_xml() -> TestResult {
 }
 
 #[test]
+fn cut_moves_the_references_of_the_package_xml() -> TestResult {
+    let mut workbook = through_xlsx(&clip_book()?)?;
+    for sheet in [0, 1] {
+        workbook.edit_sheet_opaque(sheet, |opaque| {
+            opaque.frame.tail.extend_from_slice(
+                br#"<conditionalFormatting sqref="H1"><cfRule type="expression" priority="1"><formula>S1!$A$1&gt;B2</formula></cfRule></conditionalFormatting><dataValidations count="1"><dataValidation type="list" sqref="H2"><formula1>S1!$A$1:$B$2</formula1></dataValidation></dataValidations>"#,
+            );
+        })?;
+    }
+    let clipboard = Clipboard::new();
+    run(
+        &mut workbook,
+        &clipboard,
+        &[cut(rect("S1", (0, 0), (1, 1))), paste(cell_at("S1", 10, 0))],
+    )?;
+    let tail = |sheet: &str| {
+        workbook
+            .sheet(sheet)
+            .and_then(|view| view.opaque())
+            .map(|opaque| String::from_utf8_lossy(&opaque.frame.tail).into_owned())
+            .ok_or("no part")
+    };
+    let first = tail("S1")?;
+    assert!(
+        first.contains("<formula>'S1'!$A$11&gt;B12</formula>"),
+        "{first}"
+    );
+    assert!(
+        first.contains("<formula1>'S1'!$A$11:$B$12</formula1>"),
+        "{first}"
+    );
+    let second = tail("S2")?;
+    assert!(
+        second.contains("<formula>'S1'!$A$11&gt;B2</formula>"),
+        "a reference without sheet in another sheet reads that sheet: {second}"
+    );
+    assert!(
+        second.contains("<formula1>'S1'!$A$11:$B$12</formula1>"),
+        "{second}"
+    );
+    Ok(())
+}
+
+#[test]
 fn cut_follows_after_sheet_rename() -> TestResult {
     let mut workbook = clip_book()?;
     let clipboard = Clipboard::new();
@@ -6209,5 +6253,179 @@ fn pasting_a_deleted_sheet_reads_the_sheet_that_has_its_position() -> TestResult
             .as_deref(),
         Some("'S2'!A1")
     );
+    Ok(())
+}
+
+/// A reference of the oracle's text (`$S1.A1:$S3.A5`, `$'S1'.A:$'S3'.A`) written as one of an XLSX
+/// formula (`S1:S3!A1:A5`).
+fn convert_sheet_range(text: &str) -> Option<String> {
+    let plain: String = text.chars().filter(|c| *c != '$' && *c != '\'').collect();
+    let (left, right) = plain.split_once(':')?;
+    let (first, from) = left.split_once('.')?;
+    let (last, to) = right.split_once('.')?;
+    Some(format!("{first}:{last}!{from}:{to}"))
+}
+
+/// A formula of `sheet_range_deletion_observations.tsv`: its XLSX text before the deletion, the one
+/// the oracle left and the result the oracle showed.
+struct RangeFormula {
+    before: String,
+    after: String,
+    shown: String,
+}
+
+/// A deletion of `sheet_range_deletion_observations.tsv` (`rows S2 1 3`), the sheet that holds the
+/// formulas and the formulas in the order of their rows.
+type RangeCase = (String, String, Vec<RangeFormula>);
+
+/// The deletions of `sheet_range_deletion_observations.tsv`.
+fn read_sheet_range_cases(table: &str) -> Result<Vec<RangeCase>, Box<dyn std::error::Error>> {
+    let mut cases: Vec<RangeCase> = Vec::new();
+    let reference = |text: &str| {
+        text.strip_prefix("=SUM(")?
+            .strip_suffix(')')
+            .map(str::to_owned)
+    };
+    for line in table.lines().filter(|line| !line.is_empty()) {
+        let fields: Vec<&str> = line.split('\t').collect();
+        let [edit, place, before, after, shown] = fields[..] else {
+            return Err(format!("a line of five fields: {line}").into());
+        };
+        let before = reference(before)
+            .and_then(|inner| convert_sheet_range(&inner))
+            .ok_or("a reference before")?;
+        let after = reference(after).ok_or("a reference after")?;
+        let after = if after.contains("#REF!") {
+            "#REF!".to_owned()
+        } else {
+            convert_sheet_range(&after).ok_or("a reference after")?
+        };
+        let formula = RangeFormula {
+            before: format!("SUM({before})"),
+            after: format!("SUM({after})"),
+            shown: shown.to_owned(),
+        };
+        match cases.last_mut() {
+            Some((last_edit, last_place, formulas)) if last_edit == edit && last_place == place => {
+                formulas.push(formula);
+            }
+            _ => cases.push((edit.to_owned(), place.to_owned(), vec![formula])),
+        }
+    }
+    Ok(cases)
+}
+
+/// The sheets `S1` to `S4`, the first three with numbers in `A1:E8`, and the formulas in column H
+/// of `place` from row 11, flagged stale.
+fn build_sheet_range_workbook(
+    place: &str,
+    formulas: &[RangeFormula],
+) -> Result<Workbook, Box<dyn std::error::Error>> {
+    let mut workbook = Workbook::new();
+    for (number, name) in (1_u32..).zip(["S1", "S2", "S3", "S4"]) {
+        let mut builder = workbook.sheet_builder(name);
+        if number <= 3 {
+            for row in 0..8_u32 {
+                for col in 0..5_u32 {
+                    let value = Value::Number(f64::from(number * 100 + row * 10 + col));
+                    builder.set(
+                        CellPos { row, col },
+                        &Cell {
+                            value,
+                            formula: None,
+                            stale: false,
+                        },
+                    )?;
+                }
+            }
+        }
+        if name == place {
+            for (row, formula) in (10_u32..).zip(formulas) {
+                builder.set(
+                    CellPos { row, col: 7 },
+                    &Cell {
+                        value: Value::Number(0.0),
+                        formula: Some(Formula::Text(formula.before.clone())),
+                        stale: true,
+                    },
+                )?;
+            }
+        }
+        builder.finish();
+    }
+    Ok(workbook)
+}
+
+/// What the oracle left of references to the sheets `S1` to `S3` when rows or columns are deleted in
+/// one sheet of a workbook of four (`sheet_range_deletion_observations.tsv`, by
+/// `observe_sheet_range_deletion.py`): the text of each formula and its result once the formulas
+/// that the deletion flags are calculated again.
+#[test]
+fn deletion_into_a_sheet_of_a_range_rewrites_as_the_office_does() -> TestResult {
+    let table = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../sheetrs-testkit/data/sheet_range_deletion_observations.tsv"
+    ))?;
+    let names = ["S1", "S2", "S3", "S4"];
+    let context = sheetrs_formula::Context {
+        names: &[],
+        sheets: Some(&names),
+    };
+    let normalized = |text: &str| -> Result<String, sheetrs_formula::Error> {
+        let expression = sheetrs_formula::parse(text, sheetrs_formula::Dialect::Ooxml, context)?;
+        Ok(sheetrs_formula::print(
+            &expression,
+            sheetrs_formula::Dialect::Ooxml,
+        ))
+    };
+    let mut found = Vec::new();
+    for (edit, place, formulas) in read_sheet_range_cases(&table)? {
+        let mut workbook = build_sheet_range_workbook(&place, &formulas)?;
+        recalculated(&mut workbook, true)?;
+        let parts: Vec<&str> = edit.split(' ').collect();
+        let [kind, sheet, start, count] = parts[..] else {
+            return Err(format!("an edit of four parts: {edit}").into());
+        };
+        let (start, count): (u32, u32) = (start.parse()?, count.parse()?);
+        let rows = kind == "rows";
+        let operation = if rows {
+            Operation::delete_rows(sheet, start, count)
+        } else {
+            Operation::delete_columns(sheet, start, count)
+        };
+        apply(&mut workbook, &operation)?;
+        recalculated(&mut workbook, false)?;
+        for (row, formula) in (10_u32..).zip(&formulas) {
+            // The formulas move when the lines deleted are in their own sheet, before them.
+            let mut pos = CellPos { row, col: 7 };
+            if sheet == place && rows && start + count - 1 < pos.row {
+                pos.row -= count;
+            }
+            if sheet == place && !rows && start + count - 1 < pos.col {
+                pos.col -= count;
+            }
+            let cell = workbook
+                .sheet(&place)
+                .and_then(|view| view.get(pos))
+                .map(|view| view.to_cell())
+                .ok_or("the formula is there")?;
+            let text = match &cell.formula {
+                Some(Formula::Text(text)) => normalized(text)?,
+                other => format!("{other:?}"),
+            };
+            let shown = if formula.shown == "#REF!" {
+                Value::Error(ErrorKind::Ref)
+            } else {
+                Value::Number(formula.shown.parse()?)
+            };
+            if text != normalized(&formula.after)? || cell.value != shown {
+                found.push(format!(
+                    "{edit} in {place}: {} is {text} = {:?}, the office {} = {}",
+                    formula.before, cell.value, formula.after, formula.shown
+                ));
+            }
+        }
+    }
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
 }

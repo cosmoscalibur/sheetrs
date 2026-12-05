@@ -370,6 +370,11 @@ impl Workbook {
         }
     }
 
+    /// Sets [`Workbook::digit_twips`] to `twips`, the digit of a default font already measured.
+    pub fn set_digit_twips(&mut self, twips: f64) {
+        self.digit_twips = Some(twips);
+    }
+
     /// Why the default font of the document was not applied to the sizes of the columns, when it was
     /// not: its size was not measured, or the part that names it could not be read. The sizes then
     /// count with the digit of Arial 10 and Calibri 11.
