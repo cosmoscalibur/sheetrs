@@ -126,6 +126,13 @@ impl Rule for HiddenSheet {
         "perfectxl/hidden-worksheet"
     }
 
+    fn ids(&self) -> Vec<RuleId> {
+        vec![
+            "perfectxl/hidden-worksheet",
+            "perfectxl/very-hidden-worksheet",
+        ]
+    }
+
     fn check(&mut self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
         for (index, sheet) in workbook.sheets().enumerate() {
             let (rule, severity, message) = match sheet.visibility() {

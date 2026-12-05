@@ -5,21 +5,40 @@ mod config;
 mod excelint;
 mod formulas;
 mod groups;
+pub mod output;
 mod ranges;
+mod restore;
 pub mod rules;
+mod settings;
 mod violation;
 
 pub use config::{Config, Steps};
 pub use formulas::{FormulaCell, visit_formulas};
+pub use restore::restore_formula;
+pub use settings::{Settings, SettingsError, parse_today};
 pub use violation::{Report, RuleId, Scope, Severity, Violation};
+
+use std::collections::HashSet;
 
 use sheetrs_core::Workbook;
 
-/// A rule of the linter. A run calls [`Rule::check`] on every rule, then [`Rule::check_formula`] on every rule for
-/// each formula of the workbook, then [`Rule::finish`] on every rule.
+/// A rule of the linter. A run calls [`Rule::check`] on every rule that runs, then [`Rule::check_formula`] on each
+/// of them for each formula of the workbook when one of them reads formulas, then [`Rule::finish`] on each.
 pub trait Rule {
     /// The identifier of the rule, as `perfectxl/date-1904-system-enabled`.
     fn id(&self) -> RuleId;
+
+    /// Every identifier that the rule reports under; a check that grades one thing several ways (the settings of
+    /// calculation, the chain of the complexity of a formula) is one rule with several identifiers.
+    fn ids(&self) -> Vec<RuleId> {
+        vec![self.id()]
+    }
+
+    /// Whether the rule reads the formulas through [`Rule::check_formula`]; the walk over the formulas is done only
+    /// when a rule that runs reads them.
+    fn reads_formulas(&self) -> bool {
+        false
+    }
 
     /// Adds to `found` what the rule reports on `workbook` as a whole, and takes from it what the rule needs to read
     /// the formulas.
@@ -42,21 +61,69 @@ pub trait Rule {
 pub struct Linter {
     config: Config,
     rules: Vec<Box<dyn Rule>>,
+    /// The identifiers that are reported; a rule none of whose identifiers is here does not run.
+    selected: HashSet<RuleId>,
+    /// The least serious severity that is reported.
+    floor: Severity,
 }
 
 impl Linter {
-    /// A linter with every rule, in the order of their identifiers.
+    /// A linter with every rule, in the order of their identifiers, that reports every severity.
     #[must_use]
     pub fn new(config: Config) -> Self {
+        Self::select(
+            config,
+            rules::ids().into_iter().collect(),
+            Severity::Observation,
+        )
+    }
+
+    /// A linter with the rules, the parameters and the severities that `settings` select.
+    ///
+    /// # Errors
+    ///
+    /// A selector of `settings` that names no rule.
+    pub fn configured(settings: &Settings) -> Result<Self, SettingsError> {
+        Ok(Self::select(
+            settings.config.clone(),
+            settings.selected()?,
+            settings.severity,
+        ))
+    }
+
+    fn select(config: Config, selected: HashSet<RuleId>, floor: Severity) -> Self {
+        let rules = rules::all()
+            .into_iter()
+            .filter(|rule| rule.ids().iter().any(|id| selected.contains(id)))
+            .collect();
         Self {
             config,
-            rules: rules::all(),
+            rules,
+            selected,
+            floor,
         }
+    }
+
+    /// The identifiers that this linter reports, in the order of the rules.
+    #[must_use]
+    pub fn rule_ids(&self) -> Vec<RuleId> {
+        self.rules
+            .iter()
+            .flat_map(|rule| rule.ids())
+            .filter(|id| self.selected.contains(id))
+            .collect()
+    }
+
+    /// Whether a run walks the formulas, which it does only when a rule that runs reads them.
+    #[must_use]
+    pub fn reads_formulas(&self) -> bool {
+        self.rules.iter().any(|rule| rule.reads_formulas())
     }
 
     /// The violations of the rules that `workbook` breaks.
     #[must_use]
     pub fn lint(&mut self, workbook: &Workbook) -> Report {
+        let reads_formulas = self.reads_formulas();
         let config = &self.config;
         // The rules see the formulas interleaved; each one fills its own list so that the report keeps the order
         // of the rules.
@@ -64,20 +131,153 @@ impl Linter {
         for (rule, found) in self.rules.iter_mut().zip(&mut found) {
             rule.check(workbook, config, found);
         }
-        visit_formulas(workbook, |formula| {
-            for (rule, found) in self.rules.iter_mut().zip(&mut found) {
-                rule.check_formula(formula, config, found);
-            }
-        });
+        if reads_formulas {
+            visit_formulas(workbook, |formula| {
+                for (rule, found) in self.rules.iter_mut().zip(&mut found) {
+                    rule.check_formula(formula, config, found);
+                }
+            });
+        }
         for (rule, found) in self.rules.iter_mut().zip(&mut found) {
             rule.finish(workbook, config, found);
+            debug_assert!(
+                found
+                    .iter()
+                    .all(|violation| rule.ids().contains(&violation.rule)),
+                "{} reports under an identifier that it does not declare",
+                rule.id()
+            );
         }
-        Report::new(found.into_iter().flatten().collect())
+        Report::new(
+            found
+                .into_iter()
+                .flatten()
+                .filter(|violation| {
+                    self.selected.contains(violation.rule) && violation.severity <= self.floor
+                })
+                .collect(),
+        )
     }
 }
 
 impl Default for Linter {
     fn default() -> Self {
         Self::new(Config::default())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sheetrs_core::{Cell, CellPos, DateSystem, Formula, Value};
+
+    use super::*;
+
+    fn configured(toml: &str) -> Linter {
+        Linter::configured(&Settings::from_toml(toml).expect("settings")).expect("linter")
+    }
+
+    #[test]
+    fn a_rule_that_is_not_selected_does_not_run_and_the_formulas_are_walked_only_for_a_rule_that_reads_them()
+     {
+        let book_rules =
+            configured(r#"select = ["perfectxl/date-1904-system-enabled", "sheetrs/many-sheets"]"#);
+        assert_eq!(
+            book_rules.rule_ids(),
+            ["sheetrs/many-sheets", "perfectxl/date-1904-system-enabled"]
+        );
+        assert!(!book_rules.reads_formulas());
+        let formula_rule = configured(r#"select = ["sheetrs/nested-if"]"#);
+        assert!(formula_rule.reads_formulas());
+        assert_eq!(formula_rule.rule_ids(), ["sheetrs/nested-if"]);
+        assert_eq!(Linter::default().rule_ids(), rules::ids());
+    }
+
+    #[test]
+    fn each_rule_selected_alone_reports_what_it_reports_in_a_whole_run() {
+        let mut workbook = Workbook::new();
+        let mut sheet = workbook.sheet_builder("Sheet1");
+        for (row, text) in [
+            (0, "IF(A1>0,IF(A2>0,IF(A3>0,IF(A4>0,IF(A5>0,IF(A6>0,1))))))"),
+            (1, "NOW()+1.5"),
+            (2, "SUM(A1:A3,A2)"),
+            (3, "VLOOKUP(1,A:A,1)"),
+            (4, "Sheet1!A1+A1++B1"),
+            (5, "SUM(A20:A22"),
+            (6, "A1+\"\""),
+        ] {
+            sheet
+                .set(
+                    CellPos { row, col: 1 },
+                    &Cell {
+                        value: Value::Number(1.0),
+                        formula: Some(Formula::Text(text.to_owned())),
+                        stale: false,
+                    },
+                )
+                .expect("cell");
+        }
+        sheet.finish();
+        let whole = Linter::default().lint(&workbook);
+        assert!(whole.violations().len() > 5);
+        for id in rules::ids() {
+            let alone = Linter::configured(&Settings {
+                select: Some(vec![id.to_owned()]),
+                ..Settings::default()
+            })
+            .expect("linter")
+            .lint(&workbook);
+            let expected: Vec<&Violation> = whole
+                .violations()
+                .iter()
+                .filter(|violation| violation.rule == id)
+                .collect();
+            assert_eq!(
+                alone.violations().iter().collect::<Vec<_>>(),
+                expected,
+                "{id}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_identifier_left_out_of_a_rule_and_a_severity_under_the_floor_are_not_reported() {
+        let mut workbook = Workbook::new();
+        let mut sheet = workbook.sheet_builder("Sheet1");
+        sheet
+            .set(
+                CellPos { row: 0, col: 0 },
+                &Cell {
+                    value: Value::Number(1.0),
+                    formula: Some(Formula::Text("NOW()+1.5".to_owned())),
+                    stale: false,
+                },
+            )
+            .expect("cell");
+        sheet.finish();
+        workbook.set_date_system(DateSystem::Date1904);
+        let ids = |linter: &mut Linter| -> Vec<RuleId> {
+            linter
+                .lint(&workbook)
+                .violations()
+                .iter()
+                .map(|violation| violation.rule)
+                .collect()
+        };
+        assert_eq!(
+            ids(&mut configured(
+                r#"select = ["perfectxl/hardcoded-number-in-formula", "perfectxl/volatile-function", "perfectxl/date-1904-system-enabled"]"#
+            )),
+            [
+                "perfectxl/hardcoded-number-in-formula",
+                "perfectxl/volatile-function",
+                "perfectxl/date-1904-system-enabled"
+            ]
+        );
+        assert_eq!(
+            ids(&mut configured(
+                "select = [\"perfectxl\"]\nignore = [\"perfectxl/date-1904-system-enabled\"]\nseverity = \"risk\""
+            )),
+            ["perfectxl/hardcoded-number-in-formula"]
+        );
     }
 }

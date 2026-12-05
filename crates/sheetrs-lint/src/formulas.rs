@@ -13,6 +13,9 @@ pub struct FormulaCell<'a> {
     pub sheet: usize,
     /// The cell.
     pub pos: CellPos,
+    /// The cell whose text the file wrote for this formula: the cell itself, or the first cell of the shared formula
+    /// that it belongs to, whose text is the one that `text` holds when the model does not read the formula.
+    pub origin: CellPos,
     /// The tree, when the model reads the formula.
     pub tree: Option<&'a Expr>,
     /// The text with its `=`: in the grammar of XLSX when the model reads the formula, and as the file wrote it when
@@ -47,9 +50,9 @@ pub fn visit_formulas(workbook: &Workbook, mut visit: impl FnMut(&FormulaCell<'_
     for (sheet, view) in workbook.sheets().enumerate() {
         let mut groups: HashMap<u32, Option<(Expr, CellPos)>> = HashMap::new();
         for (pos, cell) in view.cells() {
-            let (expression, raw) = match cell.formula {
+            let (expression, raw, origin) = match cell.formula {
                 None => continue,
-                Some(FormulaRef::Text(text)) => (body(text), text),
+                Some(FormulaRef::Text(text)) => (body(text), text, pos),
                 Some(FormulaRef::Shared { index }) => {
                     let anchor = view.shared_anchor(index);
                     let raw = match anchor.and_then(|anchor| view.get(anchor)?.formula) {
@@ -67,7 +70,7 @@ pub fn visit_formulas(workbook: &Workbook, mut visit: impl FnMut(&FormulaCell<'_
                                 i64::from(pos.col) - i64::from(anchor.col),
                             )
                         });
-                    (shifted, raw)
+                    (shifted, raw, anchor.unwrap_or(pos))
                 }
             };
             let text = match &expression {
@@ -77,6 +80,7 @@ pub fn visit_formulas(workbook: &Workbook, mut visit: impl FnMut(&FormulaCell<'_
             visit(&FormulaCell {
                 sheet,
                 pos,
+                origin,
                 tree: expression.as_ref(),
                 text: &text,
             });

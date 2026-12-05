@@ -1,6 +1,6 @@
 [package]
 name = "sheetrs-cli"
-description = "Command line of sheetrs: write the manifest of, compile and run workbooks, and the runtime of a compiled artifact"
+description = "Command line of sheetrs: write the manifest of, compile, run and lint workbooks, and the runtime of a compiled artifact"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -20,6 +20,7 @@ path = "src/bin/runtime.rs"
 sheetrs-compile.workspace = true
 sheetrs-core.workspace = true
 sheetrs-csv.workspace = true
+sheetrs-lint.workspace = true
 sheetrs-ods.workspace = true
 sheetrs-xlsx.workspace = true
 serde_json.workspace = true

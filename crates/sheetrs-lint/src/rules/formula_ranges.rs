@@ -156,6 +156,18 @@ impl Rule for FormulaInterrupted {
         Interruption::Formula.rule()
     }
 
+    fn ids(&self) -> Vec<RuleId> {
+        vec![
+            "perfectxl/formula-interrupted-by-other-formula",
+            "perfectxl/formula-interrupted-by-empty-cells",
+            "perfectxl/formula-interrupted-by-data",
+        ]
+    }
+
+    fn reads_formulas(&self) -> bool {
+        true
+    }
+
     fn check(&mut self, workbook: &Workbook, _: &Config, _: &mut Vec<Violation>) {
         self.formulas.start(read_sheet_names(workbook));
     }
@@ -310,6 +322,10 @@ pub struct ReferenceToEmpty {
 impl Rule for ReferenceToEmpty {
     fn id(&self) -> RuleId {
         "perfectxl/reference-to-empty-cell"
+    }
+
+    fn reads_formulas(&self) -> bool {
+        true
     }
 
     fn check(&mut self, workbook: &Workbook, _: &Config, _: &mut Vec<Violation>) {
@@ -527,6 +543,10 @@ impl Rule for LongerReference {
         "perfectxl/longer-cell-reference-expected"
     }
 
+    fn reads_formulas(&self) -> bool {
+        true
+    }
+
     fn check(&mut self, workbook: &Workbook, _: &Config, _: &mut Vec<Violation>) {
         self.formulas.start(read_sheet_names(workbook));
     }
@@ -577,7 +597,7 @@ impl Rule for LongerReference {
                     };
                     found.push(Violation {
                         rule: self.id(),
-                        scope: Scope::Sheet(sheet),
+                        scope: Scope::Range(sheet, run.first, run.last),
                         severity: if size(first, last) * 2 < size(start, end) {
                             Severity::Weakness
                         } else {

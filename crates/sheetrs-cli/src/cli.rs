@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use sheetrs_compile::{Clock, Manifest, artifact, compile, compile_at, detect};
+use sheetrs_lint::output::{Format, write_json, write_sarif, write_text};
+use sheetrs_lint::{Linter, Settings, Severity, parse_today};
 
 use crate::{Failure, RunArgs, execute, execute_uncompiled, payload_in, read_book_file};
 
@@ -13,7 +15,13 @@ const USAGE: &str = "usage:
                   [--target <triple>] [--runtime <path>] [--payload-only] [--now SERIAL|TIMESTAMP]
   sheetrs run <artifact|payload|book> [--input FILE|-] [--output FILE|-]
               [--output-book FILE.xlsx|.ods|.csv] [--now SERIAL|TIMESTAMP] [--utc-offset MINUTES | --timezone NAME]
-              [--seed N] [--locale TAG] [--manifest] [--template] [--uncompiled [--manifest-file FILE]] [--report] [--all]";
+              [--seed N] [--locale TAG] [--manifest] [--template] [--uncompiled [--manifest-file FILE]] [--report] [--all]
+  sheetrs lint <book> [--config FILE] [--format text|json|sarif] [--select RULES] [--ignore RULES]
+               [--severity risk|weakness|observation] [--today DATE|SERIAL]";
+
+/// The file of settings of the linter that `sheetrs lint` reads from the current directory when `--config` is not
+/// given.
+const LINT_SETTINGS: &str = "sheetrs-lint.toml";
 
 fn write_manifest(arguments: Vec<String>) -> Result<(), Failure> {
     let (mut book, mut output) = (None, None);
@@ -211,6 +219,117 @@ fn run_command(arguments: Vec<String>) -> Result<(), Failure> {
     execute(payload, &args)
 }
 
+/// What `sheetrs lint` reports and how.
+struct LintRun {
+    book: PathBuf,
+    format: Format,
+    settings: Settings,
+}
+
+/// Reads the arguments of `sheetrs lint` and the file of settings that they name, or the one of the current
+/// directory.
+fn read_lint_arguments(arguments: Vec<String>) -> Result<LintRun, Failure> {
+    let (mut book, mut config, mut format) = (None, None, Format::Text);
+    let (mut select, mut ignore, mut severity, mut today) = (None, Vec::new(), None, None);
+    let list = |text: String| -> Vec<String> {
+        text.split(',')
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+    let mut values = arguments.into_iter();
+    while let Some(name) = values.next() {
+        let mut value = |flag: &str| values.next().ok_or_else(|| format!("{flag} needs a value"));
+        match name.as_str() {
+            "--config" => config = Some(PathBuf::from(value(&name)?)),
+            "--format" => {
+                format = Format::of_name(&value(&name)?)
+                    .ok_or("--format is one of text, json or sarif")?;
+            }
+            "--select" => select
+                .get_or_insert_with(Vec::new)
+                .extend(list(value(&name)?)),
+            "--ignore" => ignore.extend(list(value(&name)?)),
+            "--severity" => {
+                severity = Some(
+                    Severity::of_name(&value(&name)?)
+                        .ok_or("--severity is one of risk, weakness or observation")?,
+                );
+            }
+            "--today" => today = Some(parse_today(&value(&name)?)?),
+            _ if book.is_none() && !name.starts_with('-') => book = Some(PathBuf::from(name)),
+            _ if !name.starts_with('-') => {
+                return Err(format!("{name}: lint takes one book\n{USAGE}").into());
+            }
+            _ => return Err(format!("{name} is not an option\n{USAGE}").into()),
+        }
+    }
+    let book = book.ok_or(USAGE)?;
+    let path = config.or_else(|| Some(PathBuf::from(LINT_SETTINGS)).filter(|path| path.is_file()));
+    let mut settings = match &path {
+        Some(path) => {
+            let text = std::fs::read_to_string(path)
+                .map_err(|error| format!("{}: {error}", path.display()))?;
+            Settings::from_toml(&text).map_err(|error| format!("{}: {error}", path.display()))?
+        }
+        None => Settings::default(),
+    };
+    // As in Ruff, a selection on the command line starts over: the ignores of the file belong to its selection.
+    if select.is_some() {
+        settings.select = select;
+        settings.ignore = ignore;
+    } else {
+        settings.ignore.extend(ignore);
+    }
+    if let Some(severity) = severity {
+        settings.severity = severity;
+    }
+    if today.is_some() {
+        settings.config.today = today;
+    }
+    Ok(LintRun {
+        book,
+        format,
+        settings,
+    })
+}
+
+/// `sheetrs lint`: 0 when nothing of the severities asked for is found, 1 when something is, 2 when the arguments,
+/// the settings or the book cannot be read.
+fn lint_command(arguments: Vec<String>) -> ExitCode {
+    let run = || -> Result<bool, Failure> {
+        let LintRun {
+            book,
+            format,
+            settings,
+        } = read_lint_arguments(arguments)?;
+        let mut linter = Linter::configured(&settings)?;
+        let (workbook, _) = read_book_file(&book)?;
+        let report = linter.lint(&workbook);
+        let text = match format {
+            Format::Text => write_text(&report, &workbook),
+            Format::Json => write_json(&report, &workbook),
+            Format::Sarif => write_sarif(
+                &report,
+                &workbook,
+                &linter.rule_ids(),
+                &book.to_string_lossy(),
+            ),
+        };
+        print!("{text}");
+        Ok(!report.violations().is_empty())
+    };
+    match run() {
+        Ok(false) => ExitCode::SUCCESS,
+        Ok(true) => ExitCode::from(1),
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::from(2)
+        }
+    }
+}
+
 /// Runs the command that the arguments of the process name.
 #[must_use]
 pub fn main() -> ExitCode {
@@ -224,6 +343,7 @@ pub fn main() -> ExitCode {
         "manifest" => write_manifest(arguments),
         "compile" => compile_command(arguments),
         "run" => run_command(arguments),
+        "lint" => return lint_command(arguments),
         "--help" | "-h" | "help" => {
             println!("{USAGE}");
             Ok(())
@@ -239,5 +359,21 @@ pub fn main() -> ExitCode {
             eprintln!("error: {error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_lint_arguments;
+
+    #[test]
+    fn the_day_of_the_command_line_reaches_the_parameters() {
+        let run = read_lint_arguments(
+            ["book.xlsx", "--today", "46360"]
+                .map(str::to_owned)
+                .to_vec(),
+        )
+        .expect("arguments");
+        assert_eq!(run.settings.config.today, Some(46_360.0));
     }
 }

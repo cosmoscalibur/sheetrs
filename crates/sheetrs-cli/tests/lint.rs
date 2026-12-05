@@ -1,0 +1,228 @@
+//! `sheetrs lint`, run as the process it is.
+#![cfg(not(target_family = "wasm"))]
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use serde_json::Value as Json;
+use sheetrs_core::{Cell, CellPos, Formula, Value, Workbook};
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+fn directory(name: &str) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    let path = std::env::temp_dir().join(format!("sheetrs-cli-lint-{name}"));
+    if path.exists() {
+        std::fs::remove_dir_all(&path)?;
+    }
+    std::fs::create_dir_all(&path)?;
+    Ok(path)
+}
+
+/// A workbook with a volatile formula, a number typed in a formula and a formula that the model cannot read.
+fn workbook() -> Result<Workbook, Box<dyn std::error::Error>> {
+    let mut workbook = Workbook::new();
+    let mut builder = workbook.sheet_builder("Model");
+    for (row, text) in [(0, "NOW()+1.5"), (1, "SUM(A20:A22")] {
+        builder.set(
+            CellPos { row, col: 1 },
+            &Cell {
+                value: Value::Number(0.0),
+                formula: Some(Formula::Text(text.to_owned())),
+                stale: false,
+            },
+        )?;
+    }
+    builder.finish();
+    Ok(workbook)
+}
+
+/// Runs `sheetrs` in `directory`.
+fn sheetrs(directory: &Path, arguments: &[&str]) -> Result<Output, Box<dyn std::error::Error>> {
+    Ok(Command::new(env!("CARGO_BIN_EXE_sheetrs"))
+        .current_dir(directory)
+        .args(arguments)
+        .output()?)
+}
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+#[test]
+fn the_report_is_text_json_or_sarif_and_the_exit_code_says_whether_something_was_found()
+-> TestResult {
+    let dir = directory("formats")?;
+    sheetrs_xlsx::write(&workbook()?, std::fs::File::create(dir.join("book.xlsx"))?)?;
+    let text = sheetrs(&dir, &["lint", "book.xlsx"])?;
+    assert_eq!(text.status.code(), Some(1), "{}", stderr(&text));
+    let shown = stdout(&text);
+    assert!(shown.contains("sheet Model\n"), "{shown}");
+    assert!(shown.contains(
+        "  sheetrs/unreadable-formula\n    risk        B2  The formula =SUM(A20:A22 cannot be read; LibreOffice reads it as =SUM(A20:A22).\n"
+    ), "{shown}");
+    let json = sheetrs(&dir, &["lint", "book.xlsx", "--format", "json"])?;
+    assert_eq!(json.status.code(), Some(1));
+    let findings: Json = serde_json::from_str(&stdout(&json))?;
+    let volatile = findings
+        .as_array()
+        .ok_or("a list")?
+        .iter()
+        .find(|finding| finding["rule"] == "perfectxl/volatile-function")
+        .ok_or("the volatile function")?;
+    assert_eq!(volatile["severity"], "observation");
+    assert_eq!(volatile["scope"], "range");
+    assert_eq!(volatile["sheet"], "Model");
+    assert_eq!(volatile["range"], "B1");
+    let sarif = sheetrs(&dir, &["lint", "book.xlsx", "--format", "sarif"])?;
+    assert_eq!(sarif.status.code(), Some(1));
+    let log: Json = serde_json::from_str(&stdout(&sarif))?;
+    assert_eq!(log["version"], "2.1.0");
+    assert_eq!(
+        log["runs"][0]["artifacts"][0]["location"]["uri"],
+        "book.xlsx"
+    );
+    let quiet = sheetrs(
+        &dir,
+        &[
+            "lint",
+            "book.xlsx",
+            "--select",
+            "sheetrs/many-sheets,sheetrs/empty-sheet",
+        ],
+    )?;
+    assert_eq!(quiet.status.code(), Some(0), "{}", stderr(&quiet));
+    assert_eq!(
+        stdout(&quiet),
+        "0 findings: 0 risk, 0 weakness, 0 observation\n"
+    );
+    let risks = sheetrs(
+        &dir,
+        &[
+            "lint",
+            "book.xlsx",
+            "--select",
+            "perfectxl",
+            "--severity",
+            "risk",
+            "--format",
+            "json",
+        ],
+    )?;
+    let findings: Json = serde_json::from_str(&stdout(&risks))?;
+    assert!(findings.as_array().ok_or("a list")?.iter().all(|finding| {
+        finding["severity"] == "risk"
+            && finding["rule"]
+                .as_str()
+                .is_some_and(|rule| rule.starts_with("perfectxl/"))
+    }));
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[test]
+fn the_settings_come_from_the_current_directory_or_from_config_and_the_flags_win() -> TestResult {
+    let dir = directory("settings")?;
+    sheetrs_ods::write(&workbook()?, std::fs::File::create(dir.join("book.ods"))?)?;
+    std::fs::write(
+        dir.join("sheetrs-lint.toml"),
+        "select = [\"perfectxl/volatile-function\"]\n",
+    )?;
+    let rules = |output: &Output| -> Result<Vec<String>, Box<dyn std::error::Error>> {
+        let findings: Json = serde_json::from_str(&stdout(output))?;
+        Ok(findings
+            .as_array()
+            .ok_or("a list")?
+            .iter()
+            .filter_map(|finding| finding["rule"].as_str().map(str::to_owned))
+            .collect())
+    };
+    let found = sheetrs(&dir, &["lint", "book.ods", "--format", "json"])?;
+    assert_eq!(
+        rules(&found)?,
+        ["perfectxl/volatile-function"],
+        "{}",
+        stderr(&found)
+    );
+    std::fs::write(
+        dir.join("other.toml"),
+        "select = [\"sheetrs\"]\nignore = [\"sheetrs/unreadable-formula\"]\n",
+    )?;
+    let other = sheetrs(&dir, &["lint", "book.ods", "--config", "other.toml"])?;
+    assert_eq!(other.status.code(), Some(0), "{}", stdout(&other));
+    let flags = sheetrs(
+        &dir,
+        &[
+            "lint",
+            "book.ods",
+            "--config",
+            "other.toml",
+            "--select",
+            "sheetrs/unreadable-formula,perfectxl/hardcoded-number-in-formula",
+            "--ignore",
+            "perfectxl/hardcoded-number-in-formula",
+            "--format",
+            "json",
+        ],
+    )?;
+    assert_eq!(
+        rules(&flags)?,
+        ["sheetrs/unreadable-formula"],
+        "{}",
+        stdout(&flags)
+    );
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[test]
+fn what_cannot_be_read_is_an_error_of_use() -> TestResult {
+    let dir = directory("errors")?;
+    sheetrs_xlsx::write(&workbook()?, std::fs::File::create(dir.join("book.xlsx"))?)?;
+    std::fs::write(
+        dir.join("bad.toml"),
+        "select = []\n[parameters]\nmax_sheet = 3\n",
+    )?;
+    for (arguments, message) in [
+        (
+            &["lint", "book.xlsx", "--config", "bad.toml"][..],
+            "bad.toml: line 3: max_sheet is not a parameter",
+        ),
+        (
+            &["lint", "book.xlsx", "--select", "perfectxl/nothing"],
+            "perfectxl/nothing in select names no rule",
+        ),
+        (
+            &["lint", "book.xlsx", "--format", "xml"],
+            "--format is one of text, json or sarif",
+        ),
+        (
+            &["lint", "book.xlsx", "--severity", "high"],
+            "--severity is one of",
+        ),
+        (
+            &["lint", "book.xlsx", "--today", "yesterday"],
+            "yesterday is not a date",
+        ),
+        (&["lint", "missing.xlsx"], "No such file"),
+        (&["lint"], "usage"),
+        (&["lint", "book.xlsx", "other.xlsx"], "lint takes one book"),
+        (
+            &["lint", "book.xlsx", "--config", "absent.toml"],
+            "absent.toml",
+        ),
+    ] {
+        let output = sheetrs(&dir, arguments)?;
+        assert_eq!(output.status.code(), Some(2), "{arguments:?}");
+        assert!(
+            stderr(&output).contains(message),
+            "{arguments:?}: {}",
+            stderr(&output)
+        );
+    }
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}

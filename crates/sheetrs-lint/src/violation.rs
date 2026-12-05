@@ -16,7 +16,30 @@ pub enum Severity {
     Observation,
 }
 
-/// What a violation is about: the workbook, a sheet or a cell.
+impl Severity {
+    /// Every severity, from the most serious.
+    pub const ALL: [Self; 3] = [Self::Risk, Self::Weakness, Self::Observation];
+
+    /// The name of the severity in the configuration and in the report: `risk`, `weakness` or `observation`.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Risk => "risk",
+            Self::Weakness => "weakness",
+            Self::Observation => "observation",
+        }
+    }
+
+    /// The severity of a name of [`Severity::name`].
+    #[must_use]
+    pub fn of_name(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|severity| severity.name() == name)
+    }
+}
+
+/// What a violation is about: the workbook, a sheet, a cell or a box of cells.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scope {
     /// The whole workbook.
@@ -25,6 +48,8 @@ pub enum Scope {
     Sheet(usize),
     /// A cell of a sheet, by index.
     Cell(usize, CellPos),
+    /// A box of cells of a sheet, by index: its first and its last cell.
+    Range(usize, CellPos, CellPos),
 }
 
 /// What a rule found.

@@ -570,6 +570,7 @@ dependencies = [
  "sheetrs-compile",
  "sheetrs-core",
  "sheetrs-csv",
+ "sheetrs-lint",
  "sheetrs-ods",
  "sheetrs-testkit",
  "sheetrs-xlsx",
@@ -637,9 +638,11 @@ name = "sheetrs-lint"
 version = "0.5.0"
 dependencies = [
  "libm",
+ "serde_json",
  "sheetrs-calc",
  "sheetrs-core",
  "sheetrs-formula",
+ "toml_edit",
 ]
 
 [[package]]

@@ -26,6 +26,15 @@ impl Rule for CalculationSettings {
         "perfectxl/iterative-calculation-enabled"
     }
 
+    fn ids(&self) -> Vec<RuleId> {
+        vec![
+            "perfectxl/iterative-calculation-enabled",
+            "perfectxl/calculation-set-to-manual",
+            "perfectxl/external-references-updated-without-warning",
+            "perfectxl/external-references-never-updated-automatically",
+        ]
+    }
+
     fn check(&mut self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
         let settings = workbook.settings();
         if settings.iteration.enabled {
@@ -81,6 +90,14 @@ const FIVE_YEARS_IN_DAYS: f64 = 5.0 * 365.25;
 impl Rule for FileProperties {
     fn id(&self) -> RuleId {
         "perfectxl/old-file-type"
+    }
+
+    fn ids(&self) -> Vec<RuleId> {
+        vec![
+            "perfectxl/old-file-type",
+            "perfectxl/large-file-size",
+            "perfectxl/old-spreadsheet",
+        ]
     }
 
     fn check(&mut self, workbook: &Workbook, config: &Config, found: &mut Vec<Violation>) {
@@ -164,6 +181,10 @@ pub struct FormulaProtection;
 impl Rule for FormulaProtection {
     fn id(&self) -> RuleId {
         "perfectxl/unprotected-formula"
+    }
+
+    fn ids(&self) -> Vec<RuleId> {
+        vec!["perfectxl/unprotected-formula", "perfectxl/hidden-formula"]
     }
 
     fn check(&mut self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {

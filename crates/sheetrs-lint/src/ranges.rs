@@ -473,6 +473,7 @@ mod tests {
         hash_formula(&FormulaCell {
             sheet: 0,
             pos,
+            origin: pos,
             tree: Some(&tree),
             text,
         })

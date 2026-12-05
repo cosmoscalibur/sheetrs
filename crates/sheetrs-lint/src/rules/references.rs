@@ -208,6 +208,10 @@ impl Rule for HardcodedNumber {
         "perfectxl/hardcoded-number-in-formula"
     }
 
+    fn reads_formulas(&self) -> bool {
+        true
+    }
+
     fn check_formula(&mut self, formula: &FormulaCell<'_>, _: &Config, found: &mut Vec<Violation>) {
         let FormulaCell {
             sheet,
@@ -250,6 +254,10 @@ pub struct ApproximateLookup;
 impl Rule for ApproximateLookup {
     fn id(&self) -> RuleId {
         "perfectxl/approximate-lookup"
+    }
+
+    fn reads_formulas(&self) -> bool {
+        true
     }
 
     fn check_formula(&mut self, formula: &FormulaCell<'_>, _: &Config, found: &mut Vec<Violation>) {
@@ -319,6 +327,10 @@ impl Rule for ErrorProneFunction {
         "perfectxl/error-prone-function"
     }
 
+    fn reads_formulas(&self) -> bool {
+        true
+    }
+
     fn check_formula(&mut self, formula: &FormulaCell<'_>, _: &Config, _: &mut Vec<Violation>) {
         let Some(expression) = formula.tree else {
             return;
@@ -361,6 +373,10 @@ pub struct WholeLineReference {
 impl Rule for WholeLineReference {
     fn id(&self) -> RuleId {
         "sheetrs/whole-line-reference"
+    }
+
+    fn reads_formulas(&self) -> bool {
+        true
     }
 
     fn check_formula(&mut self, formula: &FormulaCell<'_>, _: &Config, _: &mut Vec<Violation>) {
@@ -412,6 +428,10 @@ impl Rule for ManySheetReferences {
         "sheetrs/many-sheets-read"
     }
 
+    fn reads_formulas(&self) -> bool {
+        true
+    }
+
     fn check_formula(
         &mut self,
         formula: &FormulaCell<'_>,
@@ -457,6 +477,10 @@ pub struct MultipleSheetReference;
 impl Rule for MultipleSheetReference {
     fn id(&self) -> RuleId {
         "perfectxl/multiple-sheet-reference"
+    }
+
+    fn reads_formulas(&self) -> bool {
+        true
     }
 
     fn check_formula(&mut self, formula: &FormulaCell<'_>, _: &Config, found: &mut Vec<Violation>) {
@@ -561,6 +585,10 @@ pub struct DeprecatedFunction {
 impl Rule for DeprecatedFunction {
     fn id(&self) -> RuleId {
         "perfectxl/deprecated-function"
+    }
+
+    fn reads_formulas(&self) -> bool {
+        true
     }
 
     fn check(&mut self, _: &Workbook, _: &Config, _: &mut Vec<Violation>) {

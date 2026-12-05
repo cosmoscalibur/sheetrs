@@ -14,10 +14,11 @@ mod references;
 mod settings;
 mod sheets;
 mod state;
+mod unreadable;
 mod vba;
 mod vulnerable;
 
-use crate::Rule;
+use crate::{Rule, RuleId};
 
 /// Every rule, in the order of their identifiers.
 #[must_use]
@@ -65,23 +66,42 @@ pub fn all() -> Vec<Box<dyn Rule>> {
         Box::new(state::FormulaProtection),
         Box::new(settings::Macros),
         Box::new(vba::VbaCode),
+        Box::<unreadable::UnreadableFormula>::default(),
     ]
+}
+
+/// The identifier of every rule, in the order of [`all`].
+#[must_use]
+pub fn ids() -> Vec<RuleId> {
+    all().iter().flat_map(|rule| rule.ids()).collect()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::all;
+    use std::collections::HashSet;
+
+    use super::{all, ids};
+    use crate::settings::NAMESPACES;
 
     #[test]
     fn every_rule_names_its_origin() {
-        for rule in all() {
-            let id = rule.id();
+        for id in ids() {
             assert!(
-                ["perfectxl/", "excelint/", "sheetrs/"]
-                    .iter()
-                    .any(|namespace| id.starts_with(namespace)),
+                NAMESPACES.iter().any(|namespace| id
+                    .strip_prefix(namespace)
+                    .is_some_and(|rest| rest.starts_with('/'))),
                 "{id}"
             );
+        }
+    }
+
+    #[test]
+    fn every_identifier_belongs_to_one_rule_and_leads_its_own() {
+        let all_ids = ids();
+        let distinct: HashSet<_> = all_ids.iter().collect();
+        assert_eq!(distinct.len(), all_ids.len());
+        for rule in all() {
+            assert_eq!(rule.ids()[0], rule.id());
         }
     }
 }
