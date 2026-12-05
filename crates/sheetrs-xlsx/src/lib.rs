@@ -362,7 +362,7 @@ fn read_external_links<R: Read + Seek>(
     workbook: &mut Workbook,
 ) -> Result<Vec<bool>, Error> {
     let mut named = Vec::with_capacity(references.len());
-    for reference in references {
+    for (position, reference) in references.iter().enumerate() {
         // A link that cannot be read names no document, and the workbook loads without it.
         let target = match external_target(archive, targets, reference) {
             Err(Error::Xml { .. } | Error::Malformed { .. }) => None,
@@ -370,7 +370,11 @@ fn read_external_links<R: Read + Seek>(
         };
         named.push(target.is_some());
         if let Some(target) = target {
-            workbook.add_external_link(&sheetrs_io::external_document_name(&target));
+            // The formulas name the link by its place in `externalReferences`, from 1.
+            workbook.add_numbered_external_link(
+                position + 1,
+                &sheetrs_io::external_document_name(&target),
+            );
         }
     }
     Ok(named)
@@ -388,7 +392,7 @@ fn name_unlisted_documents(workbook: &mut Workbook, named: &[bool]) {
             if !text.contains('[') {
                 continue;
             }
-            for index in lexical::external_indices(text) {
+            for index in sheetrs_core::external_numbers(text) {
                 if index == 0 || !named.get(index - 1).copied().unwrap_or(false) {
                     unlisted.insert(index);
                 }

@@ -267,10 +267,20 @@ fn cases() -> Vec<(String, Vec<u8>)> {
     ]
 }
 
-/// The cases of the settings and objects, then those of the colors.
+/// A case whose formulas refer to two documents, one of them twice and one inside a text.
+fn link_case() -> (String, Vec<u8>) {
+    let table = r#"<table:table table:name="S1"><table:table-row><table:table-cell table:formula="of:=['file:///tmp/b.ods'#$Sheet1.A1]+['file:///tmp/a.ods'#$Sheet1.A1]+['file:///tmp/b.ods'#$Sheet1.B1]" office:value-type="float" office:value="1"/><table:table-cell table:formula="of:=LEN(&quot;'file:///tmp/c.ods'#&quot;)+['file:///tmp/a.ods'#$Sheet1.A1]" office:value-type="float" office:value="1"/></table:table-row></table:table>"#;
+    let bytes = package_with(&document("", table), &[])
+        .map(Cursor::into_inner)
+        .unwrap_or_default();
+    ("links".to_owned(), bytes)
+}
+
+/// The cases of the settings and objects, then those of the colors and of the links.
 fn every_case() -> Vec<(String, Vec<u8>)> {
     let mut every = cases();
     every.extend(color_cases());
+    every.push(link_case());
     every
 }
 
@@ -511,5 +521,27 @@ fn colors_of_the_cell_styles() -> Result<(), Box<dyn StdError>> {
     let workbook = read("colors_of_default_style")?;
     assert_eq!(colors(&workbook, 2), (None, Some(0x00_FF00)));
     assert_eq!(workbook.background_of(0, at(1, 0)), None);
+    Ok(())
+}
+
+#[test]
+fn formulas_name_their_documents_by_address() -> Result<(), Box<dyn StdError>> {
+    let workbook = read("links")?;
+    let targets: Vec<&str> = workbook
+        .external_links()
+        .iter()
+        .map(|link| link.target.as_str())
+        .collect();
+    assert_eq!(targets, ["file:///tmp/b.ods", "file:///tmp/a.ods"]);
+    assert_eq!(
+        workbook.external_links_in(
+            "of:=['file:///tmp/a.ods'#$Sheet1.A1]+['file:///tmp/b.ods'#$Sheet1.A1]+['file:///tmp/a.ods'#$Sheet1.B1]"
+        ),
+        [1, 0]
+    );
+    assert_eq!(
+        workbook.external_links_in(r#"of:=LEN("'file:///tmp/b.ods'#")"#),
+        Vec::<usize>::new()
+    );
     Ok(())
 }

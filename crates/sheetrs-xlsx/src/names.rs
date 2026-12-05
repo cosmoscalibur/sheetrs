@@ -80,7 +80,7 @@ pub(crate) fn load_names(
         if lexical::is_external_reference(expression) {
             continue;
         }
-        for index in lexical::external_indices(expression) {
+        for index in sheetrs_core::external_numbers(expression) {
             // `LibreOffice` names a document that the package does not name by the number.
             if index == 0 || !named.get(index - 1).copied().unwrap_or(false) {
                 workbook.add_external_link(&index.to_string());

@@ -47,69 +47,6 @@ pub(crate) fn boolean(text: &str) -> bool {
     value.is_nan() || value.abs() > 0.0
 }
 
-/// The index in `[1]` at the start of `text`, if it starts so.
-fn bracketed_index(text: &str) -> Option<usize> {
-    let rest = text.strip_prefix('[')?;
-    let (digits, _) = rest.split_once(']')?;
-    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    digits.parse().ok()
-}
-
-/// Whether the text between single quotes that `text` starts with (a quote inside is doubled) is
-/// followed by `!`, which makes it the name of a sheet.
-fn quoted_name_ends_before_bang(text: &str) -> bool {
-    let mut characters = text.char_indices().peekable();
-    while let Some((at, character)) = characters.next() {
-        if character == '\'' {
-            if characters.next_if(|(_, next)| *next == '\'').is_some() {
-                continue;
-            }
-            return text[at + 1..].starts_with('!');
-        }
-    }
-    false
-}
-
-/// The numbers between brackets that the expression uses to refer to other documents, such as
-/// the 1 of `[1]Sheet!A1` and of `'[1]My Sheet'!A1`, outside text between double quotes.
-pub(crate) fn external_indices(expression: &str) -> Vec<usize> {
-    let mut found = Vec::new();
-    let mut quote: Option<char> = None;
-    let mut digits: Option<String> = None;
-    for (at, character) in expression.char_indices() {
-        if let Some(open) = quote {
-            if character == open {
-                quote = None;
-            }
-        } else if let Some(number) = digits.as_mut() {
-            if character.is_ascii_digit() {
-                number.push(character);
-            } else {
-                if character == ']'
-                    && let Ok(index) = number.parse()
-                {
-                    found.push(index);
-                }
-                digits = None;
-            }
-        } else if character == '"' || character == '\'' {
-            // A name of a sheet in quotes starts with the number of the document.
-            if character == '\''
-                && let Some(index) = bracketed_index(&expression[at + 1..])
-                && quoted_name_ends_before_bang(&expression[at + 1..])
-            {
-                found.push(index);
-            }
-            quote = Some(character);
-        } else if character == '[' {
-            digits = Some(String::new());
-        }
-    }
-    found
-}
-
 /// Whether `expression` is nothing but a reference to a cell or a range of another document,
 /// such as `[1]Sheet!$A$1:$B$2`.
 pub(crate) fn is_external_reference(expression: &str) -> bool {
@@ -594,19 +531,6 @@ mod tests {
             assert_eq!(number(text).to_bits(), expected.to_bits(), "{text:?}");
         }
         assert_eq!(bits("Inf"), 0.0_f64.to_bits());
-    }
-
-    #[test]
-    fn external_indices_bracketed_numbers() {
-        assert_eq!(
-            external_indices("SUM([1]S1!A1,[12]S!B2)+'[3]x'"),
-            vec![1, 12]
-        );
-        assert_eq!(
-            external_indices("'[3]My Sheet'!A1+'[4]a''b'!B1"),
-            vec![3, 4]
-        );
-        assert_eq!(external_indices("S1!A1"), Vec::<usize>::new());
     }
 
     #[test]

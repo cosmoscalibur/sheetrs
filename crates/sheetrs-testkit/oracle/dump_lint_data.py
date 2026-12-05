@@ -11,6 +11,8 @@ line per fact, its fields separated by tabs:
 - `merged  <sheet>  <column,row,column,row>`: each merged area whose first cell is in the window;
 - `cell  <sheet>  <row>  <column>  locked=<bool>  formula_hidden=<bool>`: each cell of the window whose protection is
   not locked with the formula shown;
+- `external  <sheet>  <row>  <column>  <document>...`: each formula of the window that refers to other documents,
+  with the names of the documents as its formula shows them;
 - `color  <sheet>  <row>  <column>  font=<rrggbb|auto>  back=<rrggbb|none>`: each cell of the window whose text has a
   color that is not the automatic one or whose background is not transparent;
 - `format  <sheet>  <ranges>  <entry>...`: each conditional format, its ranges (`column,row,column,row` joined by
@@ -71,6 +73,34 @@ def created(document):
     )
 
 
+def external_documents(formula):
+    """The documents that a formula refers to, each once in the order of the first reference: the
+    texts between single quotes followed by `#`, outside texts between double quotes."""
+    found = []
+    at = 0
+    while at < len(formula):
+        quote = formula[at]
+        if quote not in "'\"":
+            at += 1
+            continue
+        end = at + 1
+        text = []
+        while end < len(formula):
+            if formula[end] == quote and formula[end + 1 : end + 2] == quote:
+                text.append(quote)
+                end += 2
+            elif formula[end] == quote:
+                break
+            else:
+                text.append(formula[end])
+                end += 1
+        name = "".join(text)
+        if quote == "'" and formula[end + 1 : end + 2] == "#" and name not in found:
+            found.append(name)
+        at = end + 1
+    return found
+
+
 def sheet_lines(index, sheet):
     lines = [
         f"sheet\t{index}\tprotected={sheet.isProtected()}\tused={used_area(sheet)}"
@@ -90,6 +120,14 @@ def sheet_lines(index, sheet):
                     f"cell\t{index}\t{row}\t{column}\tlocked={protection.IsLocked}"
                     f"\tformula_hidden={protection.IsFormulaHidden}"
                 )
+            if cell.Type.value == "FORMULA":
+                documents = external_documents(cell.Formula)
+                if documents:
+                    lines.append(
+                        "\t".join(
+                            ["external", str(index), str(row), str(column), *documents]
+                        )
+                    )
             font = cell.CharColor
             transparent = cell.IsCellBackgroundTransparent
             if font != AUTOMATIC or not transparent:

@@ -248,8 +248,11 @@ pub struct Workbook {
     date_system: DateSystem,
     grammar: FormulaGrammar,
     external_links: Vec<ExternalLink>,
-    /// The targets of `external_links`, to tell a repeated one at once.
-    external_targets: std::collections::HashSet<String>,
+    /// The place in `external_links` of each target, to tell a repeated one at once.
+    external_targets: std::collections::HashMap<String, usize>,
+    /// The place in `external_links` of the document that each number of the formulas of XLSX
+    /// names (`[1]`).
+    external_numbers: std::collections::HashMap<usize, usize>,
     macro_modules: Vec<MacroModule>,
     /// The code of each module of `macro_modules`, by its place, when the reader read it.
     macro_code: Vec<Option<String>>,
@@ -1405,13 +1408,61 @@ impl Workbook {
         self.identity = identity;
     }
 
-    /// Records that a formula refers to the document at `target`, unless it is recorded.
-    pub fn add_external_link(&mut self, target: &str) {
-        if self.external_targets.insert(target.to_owned()) {
-            self.external_links.push(ExternalLink {
-                target: target.to_owned(),
-            });
+    /// Records that a formula refers to the document at `target`, unless it is recorded, and
+    /// gives its place in [`Workbook::external_links`].
+    pub fn add_external_link(&mut self, target: &str) -> usize {
+        if let Some(&place) = self.external_targets.get(target) {
+            return place;
         }
+        let place = self.external_links.len();
+        self.external_targets.insert(target.to_owned(), place);
+        self.external_links.push(ExternalLink {
+            target: target.to_owned(),
+        });
+        place
+    }
+
+    /// Records that the number `number` of the formulas of XLSX (`[1]`) names the document at
+    /// `target` (see [`Workbook::add_external_link`]).
+    pub fn add_numbered_external_link(&mut self, number: usize, target: &str) {
+        let place = self.add_external_link(target);
+        self.external_numbers.insert(number, place);
+    }
+
+    /// The place in [`Workbook::external_links`] of the document that the link of the number
+    /// `number` of the formulas of XLSX names; `None` when no link of that number names one, and
+    /// the formula then refers to no document, though `LibreOffice` lists the number as one.
+    #[must_use]
+    pub fn external_link_numbered(&self, number: usize) -> Option<usize> {
+        self.external_numbers.get(&number).copied()
+    }
+
+    /// The places in [`Workbook::external_links`] of the documents that `expression`, a formula
+    /// or the expression of a name in the grammar of the workbook, refers to, each once, in the
+    /// order of their first reference: by number in Office Open XML (see
+    /// [`external_numbers`](crate::external_numbers)), by address in the others (see
+    /// [`external_addresses`](crate::external_addresses)).
+    #[must_use]
+    pub fn external_links_in(&self, expression: &str) -> Vec<usize> {
+        let places: Vec<usize> = match self.grammar {
+            FormulaGrammar::Ooxml => crate::external_numbers(expression)
+                .into_iter()
+                .filter_map(|number| self.external_link_numbered(number))
+                .collect(),
+            FormulaGrammar::OpenFormula | FormulaGrammar::Native => {
+                crate::external_addresses(expression)
+                    .iter()
+                    .filter_map(|address| self.external_targets.get(address).copied())
+                    .collect()
+            }
+        };
+        let mut seen = Vec::new();
+        for place in places {
+            if !seen.contains(&place) {
+                seen.push(place);
+            }
+        }
+        seen
     }
 }
 

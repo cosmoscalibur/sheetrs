@@ -159,46 +159,11 @@ struct CellData {
     style: Option<u32>,
 }
 
-/// Adds to `links` the documents that the references of `formula` name: a quoted address
-/// followed by `#`, outside the text of the formula.
+/// Adds to `links` the documents that the references of `formula` name (see
+/// [`sheetrs_core::external_addresses`]).
 fn external_documents(formula: &str, links: &mut Links) {
-    if !formula.contains('\'') {
-        return;
-    }
-    let mut rest = formula;
-    while let Some(at) = rest.find(['\'', '"']) {
-        let quote = rest.as_bytes().get(at).copied().unwrap_or(b'"');
-        let quote_char = char::from(quote);
-        let inside = rest.get(at + 1..).unwrap_or_default();
-        // The quote closes at the first one that is not doubled.
-        let mut end = 0;
-        let mut doubled = false;
-        let closed = loop {
-            let Some(close) = inside.get(end..).and_then(|tail| tail.find(quote_char)) else {
-                break None;
-            };
-            let close = end + close;
-            if inside
-                .get(close + 1..)
-                .is_some_and(|tail| tail.starts_with(quote_char))
-            {
-                doubled = true;
-                end = close + 2;
-            } else {
-                break Some(close);
-            }
-        };
-        let Some(close) = closed else { return };
-        let tail = inside.get(close + 1..).unwrap_or_default();
-        if quote == b'\'' && tail.starts_with('#') {
-            let name = inside.get(..close).unwrap_or_default();
-            links.add(if doubled {
-                name.replace("''", "'")
-            } else {
-                name.to_owned()
-            });
-        }
-        rest = tail;
+    for address in sheetrs_core::external_addresses(formula) {
+        links.add(address);
     }
 }
 

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use sheetrs_core::{
-    CalculationMode, CellPos, ConditionOperator, ConditionalEntry, LinkUpdate, Workbook,
+    CalculationMode, CellPos, ConditionOperator, ConditionalEntry, FormulaRef, LinkUpdate, Workbook,
 };
 
 use crate::oracle::Error;
@@ -107,6 +107,56 @@ fn date_time(serial: f64) -> String {
     )
 }
 
+/// The `external` line of the cell at `pos` of the sheet `index`, when its formula refers to
+/// other documents, and its `color` line, when it has a color.
+fn documents_and_colors(
+    workbook: &Workbook,
+    (index, sheet): (usize, &sheetrs_core::SheetView<'_>),
+    pos: CellPos,
+) -> Vec<String> {
+    let CellPos { row, col } = pos;
+    let mut lines = Vec::new();
+    if let Some(text) = formula_text(sheet, pos) {
+        let documents = workbook.external_links_in(text);
+        if !documents.is_empty() {
+            let mut fields = vec![
+                "external".to_owned(),
+                index.to_string(),
+                row.to_string(),
+                col.to_string(),
+            ];
+            fields.extend(
+                documents
+                    .iter()
+                    .filter_map(|place| workbook.external_links().get(*place))
+                    .map(|link| link.target.clone()),
+            );
+            lines.push(fields.join("\t"));
+        }
+    }
+    let font = workbook.font_color_of(index, pos);
+    let back = workbook.background_of(index, pos);
+    if font.is_some() || back.is_some() {
+        lines.push(format!(
+            "color\t{index}\t{row}\t{col}\tfont={}\tback={}",
+            font.map_or_else(|| "auto".to_owned(), |color| format!("{:06x}", color.0)),
+            back.map_or_else(|| "none".to_owned(), |color| format!("{:06x}", color.0))
+        ));
+    }
+    lines
+}
+
+/// The text of the formula of the cell at `pos`, or of the first cell of its shared group.
+fn formula_text<'a>(sheet: &sheetrs_core::SheetView<'a>, pos: CellPos) -> Option<&'a str> {
+    match sheet.get(pos)?.formula? {
+        FormulaRef::Text(text) => Some(text),
+        FormulaRef::Shared { index } => match sheet.get(sheet.shared_anchor(index)?)?.formula? {
+            FormulaRef::Text(text) => Some(text),
+            FormulaRef::Shared { .. } => None,
+        },
+    }
+}
+
 /// `code` as the script writes it: a backslash, a line feed, a carriage return and a tab escaped.
 #[must_use]
 pub fn escape(code: &str) -> String {
@@ -171,15 +221,7 @@ pub fn lines(workbook: &Workbook, formula: fn(&str) -> String) -> Vec<String> {
                         python(protection.formula_hidden)
                     ));
                 }
-                let font = workbook.font_color_of(index, pos);
-                let back = workbook.background_of(index, pos);
-                if font.is_some() || back.is_some() {
-                    lines.push(format!(
-                        "color\t{index}\t{row}\t{col}\tfont={}\tback={}",
-                        font.map_or_else(|| "auto".to_owned(), |color| format!("{:06x}", color.0)),
-                        back.map_or_else(|| "none".to_owned(), |color| format!("{:06x}", color.0))
-                    ));
-                }
+                lines.extend(documents_and_colors(workbook, (index, &sheet), pos));
             }
         }
         for format in sheet.conditional_formats() {
