@@ -23,4 +23,4 @@ every format, and the formulas that leave hidden rows out of what they add up re
 
 | Defect | Closes in | Why it waits |
 | --- | --- | --- |
-| A formula whose text is not read is not marked when rows are hidden or shown. | M4 | The formulas that are not read are those of the closure of the private books (see [recalculation](../formulas/recalculation.md)). |
+| A formula whose text is not read is not marked when rows are hidden or shown. | M3 | The formulas that are not read are those of the closure of the private books (see [recalculation](../formulas/recalculation.md)). |
