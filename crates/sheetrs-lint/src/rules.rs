@@ -5,7 +5,9 @@ mod circular;
 mod complexity;
 mod consistency;
 mod data;
+mod external;
 mod formula_ranges;
+mod invisible;
 mod lines;
 mod names;
 mod pii;
@@ -64,6 +66,8 @@ pub fn all() -> Vec<Box<dyn Rule>> {
         Box::new(state::FileProperties),
         Box::new(state::ConditionalFormatRules),
         Box::new(state::FormulaProtection),
+        Box::new(invisible::InvisibleCellValue),
+        Box::new(external::ExternalReferences),
         Box::new(settings::Macros),
         Box::new(vba::VbaCode),
         Box::<unreadable::UnreadableFormula>::default(),

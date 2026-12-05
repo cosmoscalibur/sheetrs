@@ -461,6 +461,8 @@ impl Formulas {
 
 #[cfg(test)]
 mod tests {
+    use sheetrs_core::Workbook;
+
     use super::*;
     use sheetrs_formula::{Context, Dialect, parse};
 
@@ -470,7 +472,9 @@ mod tests {
 
     fn key(text: &str, pos: CellPos) -> Key {
         let tree = parse(text, Dialect::Ooxml, Context::default()).expect("formula");
+        let workbook = Workbook::new();
         hash_formula(&FormulaCell {
+            workbook: &workbook,
             sheet: 0,
             pos,
             origin: pos,

@@ -21,6 +21,8 @@ pub struct FormulaCell<'a> {
     /// The text with its `=`: in the grammar of XLSX when the model reads the formula, and as the file wrote it when
     /// it does not, because the rules that read text exist to catch what is badly written.
     pub text: &'a str,
+    /// The workbook the formula is in, for the checks that ask it about the formula (the documents it reads).
+    pub workbook: &'a Workbook,
 }
 
 /// Calls `visit` with each formula of `workbook`, sheet by sheet and in the order of the cells of a sheet. Each
@@ -78,6 +80,7 @@ pub fn visit_formulas(workbook: &Workbook, mut visit: impl FnMut(&FormulaCell<'_
                 None => format!("={}", unprefixed(dialect, raw).unwrap_or(raw)),
             };
             visit(&FormulaCell {
+                workbook,
                 sheet,
                 pos,
                 origin,
