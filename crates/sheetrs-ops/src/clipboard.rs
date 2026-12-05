@@ -23,6 +23,7 @@ use sheetrs_formula::{
 };
 
 use crate::areas::{Layout, Rectangle, layout};
+use crate::frame;
 use crate::line_sizes::{self, Sizes};
 use crate::reference::located;
 use crate::sheets::{after_deletion_by_position, sheet_after_rename};
@@ -804,6 +805,46 @@ fn moved_block(
 struct Following {
     rewrites: Vec<(usize, CellPos, String)>,
     names: Vec<NamedExpression>,
+    /// The sheets whose XML around the cells holds formulas that follow (conditional formats,
+    /// validations), with the head and the tail of that XML written again.
+    frames: Vec<(usize, Vec<u8>, Vec<u8>)>,
+}
+
+/// The XML around the cells of each sheet, written again where its formulas, which are in the
+/// grammar of XLSX, follow the cells of `moved`.
+fn followed_frames(
+    workbook: &Workbook,
+    context: Context<'_>,
+    sheet_refs: &[&str],
+    moved: Relocation,
+) -> Vec<(usize, Vec<u8>, Vec<u8>)> {
+    let mut frames = Vec::new();
+    for (index, view) in workbook.sheets().enumerate() {
+        let Some(opaque) = view.opaque() else {
+            continue;
+        };
+        let rewrite = |formula: &str| {
+            parse(formula, Dialect::Ooxml, context).map_or_else(
+                |_| formula.to_owned(),
+                |expression| {
+                    let after = relocate(&expression, sheet_refs, index, index, moved);
+                    if after == expression {
+                        formula.to_owned()
+                    } else {
+                        print(&after, Dialect::Ooxml)
+                    }
+                },
+            )
+        };
+        let [head, tail] = [&opaque.frame.head, &opaque.frame.tail].map(|part| {
+            let text = String::from_utf8_lossy(part);
+            frame::rewrite_formulas(&text, &rewrite).into_bytes()
+        });
+        if head != opaque.frame.head || tail != opaque.frame.tail {
+            frames.push((index, head, tail));
+        }
+    }
+    frames
 }
 
 /// Finds the formulas and names whose references follow the cells that `moved` takes away.
@@ -856,7 +897,12 @@ fn find_followers(
             })
         })
         .collect();
-    Ok(Following { rewrites, names })
+    let frames = followed_frames(workbook, context, sheet_refs, moved);
+    Ok(Following {
+        rewrites,
+        names,
+        frames,
+    })
 }
 
 /// The place `rows` and `columns` away of an axis of a reference that follows cells that moved.
@@ -2047,7 +2093,18 @@ fn write_pasted(
     (corner, end): (CellPos, CellPos),
     block: &Block,
 ) -> Result<(), Error> {
-    if let Some(Following { rewrites, names }) = following {
+    if let Some(Following {
+        rewrites,
+        names,
+        frames,
+    }) = following
+    {
+        for (index, head, tail) in frames {
+            workbook.edit_sheet_opaque(index, |opaque| {
+                opaque.frame.head = head;
+                opaque.frame.tail = tail;
+            })?;
+        }
         let mut unshared = Vec::new();
         for (index, _, _) in &rewrites {
             if !unshared.contains(index)

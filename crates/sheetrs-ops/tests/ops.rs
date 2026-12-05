@@ -5432,6 +5432,50 @@ fn renaming_sheet_rewrites_package_xml() -> TestResult {
 }
 
 #[test]
+fn cut_moves_the_references_of_the_package_xml() -> TestResult {
+    let mut workbook = through_xlsx(&clip_book()?)?;
+    for sheet in [0, 1] {
+        workbook.edit_sheet_opaque(sheet, |opaque| {
+            opaque.frame.tail.extend_from_slice(
+                br#"<conditionalFormatting sqref="H1"><cfRule type="expression" priority="1"><formula>S1!$A$1&gt;B2</formula></cfRule></conditionalFormatting><dataValidations count="1"><dataValidation type="list" sqref="H2"><formula1>S1!$A$1:$B$2</formula1></dataValidation></dataValidations>"#,
+            );
+        })?;
+    }
+    let clipboard = Clipboard::new();
+    run(
+        &mut workbook,
+        &clipboard,
+        &[cut(rect("S1", (0, 0), (1, 1))), paste(cell_at("S1", 10, 0))],
+    )?;
+    let tail = |sheet: &str| {
+        workbook
+            .sheet(sheet)
+            .and_then(|view| view.opaque())
+            .map(|opaque| String::from_utf8_lossy(&opaque.frame.tail).into_owned())
+            .ok_or("no part")
+    };
+    let first = tail("S1")?;
+    assert!(
+        first.contains("<formula>'S1'!$A$11&gt;B12</formula>"),
+        "{first}"
+    );
+    assert!(
+        first.contains("<formula1>'S1'!$A$11:$B$12</formula1>"),
+        "{first}"
+    );
+    let second = tail("S2")?;
+    assert!(
+        second.contains("<formula>'S1'!$A$11&gt;B2</formula>"),
+        "a reference without sheet in another sheet reads that sheet: {second}"
+    );
+    assert!(
+        second.contains("<formula1>'S1'!$A$11:$B$12</formula1>"),
+        "{second}"
+    );
+    Ok(())
+}
+
+#[test]
 fn cut_follows_after_sheet_rename() -> TestResult {
     let mut workbook = clip_book()?;
     let clipboard = Clipboard::new();
