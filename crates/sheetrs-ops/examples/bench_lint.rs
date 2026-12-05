@@ -5,7 +5,7 @@
 //! separated line, `phase<TAB>milliseconds<TAB>peak_kib<TAB>rss_kib`, for `read`, for `formulas` (the walk without
 //! the time spent in the rules: parsing and printing each formula once), for each rule (the identifier of the rule as
 //! the phase: its `check`, its share of the walk and its `finish`) and for `total` (the wall time from the start of
-//! `read` to the end of the last `finish`), and a `stats` line with counts only. The peak of a phase is the high-water mark of the resident set (`VmHWM`), reset before the phase through
+//! `read` to the end of the last `finish`), the findings of each rule as a fifth column, and a `stats` line with counts only. The peak of a phase is the high-water mark of the resident set (`VmHWM`), reset before the phase through
 //! `/proc/self/clear_refs`, so it is the peak that the phase reached by itself on top of what the earlier ones left;
 //! the peak of a rule is the higher of those of its `check` and its `finish`, since its share of the walk is inside
 //! the peak of `formulas`.
@@ -97,11 +97,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         rule.finish(&workbook, &config, &mut found[index]);
         spent[index] += begun.elapsed();
         println!(
-            "{}\t{}\t{}\t{}",
+            "{}\t{}\t{}\t{}\t{}",
             rule.id(),
             spent[index].as_millis(),
             peaks[index].max(status_kib("VmHWM")),
-            status_kib("VmRSS")
+            status_kib("VmRSS"),
+            found[index].len()
         );
     }
     println!(

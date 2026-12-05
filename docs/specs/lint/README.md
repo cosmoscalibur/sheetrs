@@ -82,8 +82,14 @@ runs of `Linter::lint` on the default configuration, one machine, one session, o
 
 | Book | Read | Walk that parses the formulas | `excelint/inconsistent-formula` | Rest of the rules together | Total | Peak memory |
 | --- | --- | --- | --- | --- | --- | --- |
-| `PT2026` | 1.35 s | 1.77 s | 6.46 s | about 4 s | 13.6 s | 408 MiB |
-| `TC2025` | 1.83 s | 3.20 s | 6.82 s | about 5 s | 16.6 s | 551 MiB |
+| `PT2026` | 1.60 s | 2.11 s | 7.78 s | about 12 s (of which `perfectxl/circular-reference` 4.25 s) | 23.4 s | 532 MiB |
+| `TC2025` | 2.19 s | 3.81 s | 8.13 s | about 17 s (of which `perfectxl/circular-reference` 7.38 s) | 30.9 s | 686 MiB |
+
+The table is the run with every rule that exists after the checks over formula ranges, the VBA checks and the
+calculation in a copy (the first runs of this page had fewer rules); `bench_lint` gives the findings of each rule as
+its fifth column. The rules that find the most in the production books are `perfectxl/unnecessary-space` (31 000 and
+41 000), `perfectxl/approximate-lookup` (22 000 and 23 000), `perfectxl/hardcoded-number-in-formula` (22 000 and
+35 000) and `perfectxl/many-nested-functions` (21 000 and 187 000), by cell as the source reports them.
 
 Before the walk was shared, each rule that reads formulas parsed them again (1.7 s to 3.6 s per rule) and the total
 was 34.7 s and 55.4 s. The shares of the time that remain:
