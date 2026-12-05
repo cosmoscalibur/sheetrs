@@ -1338,7 +1338,7 @@ fn unreadable_formula_is_an_error_value_that_is_warned() -> TestResult {
         rows,
         vec![vec![
             Scalar::Error("Err:520".to_owned()),
-            Scalar::Error("Err:508".to_owned())
+            Scalar::Error("Err:511".to_owned())
         ]]
     );
     Ok(())

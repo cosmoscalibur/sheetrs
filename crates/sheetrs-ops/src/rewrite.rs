@@ -3,7 +3,7 @@
 
 use sheetrs_core::{CellPos, FormulaRef, Workbook};
 use sheetrs_formula::ast::Expr;
-use sheetrs_formula::{Context, parse};
+use sheetrs_formula::{Context, parse_as_loaded};
 
 use crate::Error;
 use crate::texts::{Reader, body, dialect, text_of};
@@ -52,7 +52,7 @@ pub(crate) fn rewrite_formulas(
             let outcome = wanted(&text)
                 .then(|| body(dialect, &text))
                 .flatten()
-                .and_then(|source| parse(source, dialect, context).ok())
+                .and_then(|source| parse_as_loaded(source, dialect, context).ok())
                 .and_then(|expression| change(&expression, cell.stale));
             match outcome {
                 Some(Change { expression, stale }) => changes.push(Pending {

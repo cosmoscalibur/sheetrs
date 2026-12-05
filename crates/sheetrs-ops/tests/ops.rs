@@ -6106,7 +6106,7 @@ fn failed_deletion_after_sheet_gone_intact() -> TestResult {
     builder.load_view(
         anchor,
         &ValueRef::Number(0.0),
-        Some(FormulaRef::Text("SUM(")),
+        Some(FormulaRef::Text("A1+")),
         false,
         Some(SharedMember {
             group: 0,

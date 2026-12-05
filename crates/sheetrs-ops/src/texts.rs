@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use sheetrs_core::{CellPos, FormulaGrammar, FormulaRef, SheetView, Workbook};
 use sheetrs_formula::ast::{Expr, Kind};
-use sheetrs_formula::{Context, Dialect, parse, print, shift};
+use sheetrs_formula::{Context, Dialect, parse_as_loaded, print, shift};
 
 use crate::Error;
 
@@ -106,7 +106,7 @@ impl<'a> Reader<'a> {
                     let FormulaRef::Text(text) = view.get(anchor)?.formula? else {
                         return None;
                     };
-                    parse(body(dialect, text)?, dialect, context).ok()
+                    parse_as_loaded(body(dialect, text)?, dialect, context).ok()
                 });
                 let moved = shift(
                     base.as_ref()?,

@@ -10,8 +10,8 @@ mod table;
 use sheetrs_core::{CellPos, FormulaRef, SheetView, Value, ValueRef, Workbook};
 use sheetrs_formula::ast::Expr;
 use sheetrs_formula::{
-    Context, Defined, Reads, Resolved, Resolver, Site, compile, parse, parse_name, print, reads,
-    shift,
+    Context, Defined, Reads, Resolved, Resolver, Site, compile, parse_as_loaded, parse_name, print,
+    reads, shift,
 };
 
 use crate::{Error, Options, circular, dialect};
@@ -536,7 +536,7 @@ impl<'a> Reader<'a> {
                 text
             }
         };
-        sheetrs_formula::unreadable_error(self.body(text)?)
+        sheetrs_formula::unreadable_error(self.body(text)?, self.dialect)
     }
 
     fn read(
@@ -548,7 +548,7 @@ impl<'a> Reader<'a> {
     ) -> Option<Expr> {
         let context = self.context;
         match formula {
-            FormulaRef::Text(text) => parse(self.body(text)?, self.dialect, context).ok(),
+            FormulaRef::Text(text) => parse_as_loaded(self.body(text)?, self.dialect, context).ok(),
             FormulaRef::Shared { index } => {
                 let anchor = view.shared_anchor(index)?;
                 if self.groups.len() >= GROUPS_KEPT && !self.groups.contains_key(&(sheet, index)) {
@@ -558,7 +558,7 @@ impl<'a> Reader<'a> {
                     let FormulaRef::Text(text) = view.get(anchor)?.formula? else {
                         return None;
                     };
-                    parse(Self::body_in(self.dialect, text)?, self.dialect, context).ok()
+                    parse_as_loaded(Self::body_in(self.dialect, text)?, self.dialect, context).ok()
                 });
                 Some(shift(
                     base.as_ref()?,
