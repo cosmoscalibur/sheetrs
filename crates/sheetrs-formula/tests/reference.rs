@@ -29,7 +29,7 @@ fn reference_functions_calculate() -> Result<(), Box<dyn StdError>> {
     Ok(())
 }
 
-/// `CELL("width")` of columns of every width, shown and hidden, in documents whose default font
+/// `CELL("width")` of columns set every third hundredth of a millimeter up to 12000, shown and hidden, in documents whose default font
 /// has digits of two widths, as the oracle gave it (`cell_width_observations.tsv`, by
 /// `observe_cell_width.py`).
 #[test]

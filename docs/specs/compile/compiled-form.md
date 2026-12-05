@@ -64,7 +64,7 @@ section named `sheetrs.payload` appended to the module, so that the artifact is 
 | --- | --- |
 | The cells, formulas (a shared group written out), values, names and array areas of a workbook read back from the compiled form as they were, and writing what was read gives the same bytes. | `model_roundtrip` in `sheetrs-compile` |
 | A number is stored in as many bytes as it needs, and a signed one as its zigzag. | `varint_zigzag_roundtrip` and `whole_numbers_exact` in `sheetrs-compile` |
-| The columns hidden or with a width of their own, in points or in characters, and the digit of the default font come back from the compiled form as they were. | `column_widths_and_digit_kept` in `sheetrs-compile` |
+| The hidden state and the width, in points or in characters, of the columns that have either, and the digit of the default font, come back from the compiled form. | `column_widths_and_digit_kept` in `sheetrs-compile` |
 | Bytes that are cut short or of another version are an error; an array larger than the bytes that follow is refused before it is built. | `cut_corrupt` (compiled form and payload) in `sheetrs-compile` |
 | The payload reads back as it was written, with and without the workbook, and its sections shrink. | `roundtrip_deflates` and `roundtrip_no_book` in `sheetrs-compile` |
 | The payload is found at the end of the artifact, and a file without the mark carries none. | `artifact_payload_after_runtime` in `sheetrs-compile` |

@@ -812,18 +812,22 @@ struct Following {
 
 /// The XML around the cells of each sheet, written again where its formulas, which are in the
 /// grammar of XLSX, follow the cells of `moved`.
-fn followed_frames(
+fn follow_frames(
     workbook: &Workbook,
     context: Context<'_>,
     sheet_refs: &[&str],
     moved: Relocation,
 ) -> Vec<(usize, Vec<u8>, Vec<u8>)> {
+    let mention = uppercase_name(&sheet_refs[moved.from_sheet].replace('\'', "''"));
     let mut frames = Vec::new();
     for (index, view) in workbook.sheets().enumerate() {
         let Some(opaque) = view.opaque() else {
             continue;
         };
         let rewrite = |formula: &str| {
+            if index != moved.from_sheet && !uppercase_name(formula).contains(&mention) {
+                return formula.to_owned();
+            }
             parse(formula, Dialect::Ooxml, context).map_or_else(
                 |_| formula.to_owned(),
                 |expression| {
@@ -838,10 +842,15 @@ fn followed_frames(
         };
         let [head, tail] = [&opaque.frame.head, &opaque.frame.tail].map(|part| {
             let text = String::from_utf8_lossy(part);
-            frame::rewrite_formulas(&text, &rewrite).into_bytes()
+            let rewritten = frame::rewrite_formulas(&text, &rewrite);
+            (rewritten != text).then(|| rewritten.into_bytes())
         });
-        if head != opaque.frame.head || tail != opaque.frame.tail {
-            frames.push((index, head, tail));
+        if head.is_some() || tail.is_some() {
+            frames.push((
+                index,
+                head.unwrap_or_else(|| opaque.frame.head.clone()),
+                tail.unwrap_or_else(|| opaque.frame.tail.clone()),
+            ));
         }
     }
     frames
@@ -897,7 +906,7 @@ fn find_followers(
             })
         })
         .collect();
-    let frames = followed_frames(workbook, context, sheet_refs, moved);
+    let frames = follow_frames(workbook, context, sheet_refs, moved);
     Ok(Following {
         rewrites,
         names,

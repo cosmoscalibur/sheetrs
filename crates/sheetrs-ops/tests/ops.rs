@@ -6258,7 +6258,7 @@ fn pasting_a_deleted_sheet_reads_the_sheet_that_has_its_position() -> TestResult
 
 /// A reference of the oracle's text (`$S1.A1:$S3.A5`, `$'S1'.A:$'S3'.A`) written as one of an XLSX
 /// formula (`S1:S3!A1:A5`).
-fn sheet_range_of(text: &str) -> Option<String> {
+fn convert_sheet_range(text: &str) -> Option<String> {
     let plain: String = text.chars().filter(|c| *c != '$' && *c != '\'').collect();
     let (left, right) = plain.split_once(':')?;
     let (first, from) = left.split_once('.')?;
@@ -6279,7 +6279,7 @@ struct RangeFormula {
 type RangeCase = (String, String, Vec<RangeFormula>);
 
 /// The deletions of `sheet_range_deletion_observations.tsv`.
-fn sheet_range_cases(table: &str) -> Result<Vec<RangeCase>, Box<dyn std::error::Error>> {
+fn read_sheet_range_cases(table: &str) -> Result<Vec<RangeCase>, Box<dyn std::error::Error>> {
     let mut cases: Vec<RangeCase> = Vec::new();
     let reference = |text: &str| {
         text.strip_prefix("=SUM(")?
@@ -6292,13 +6292,13 @@ fn sheet_range_cases(table: &str) -> Result<Vec<RangeCase>, Box<dyn std::error::
             return Err(format!("a line of five fields: {line}").into());
         };
         let before = reference(before)
-            .and_then(|inner| sheet_range_of(&inner))
+            .and_then(|inner| convert_sheet_range(&inner))
             .ok_or("a reference before")?;
         let after = reference(after).ok_or("a reference after")?;
         let after = if after.contains("#REF!") {
             "#REF!".to_owned()
         } else {
-            sheet_range_of(&after).ok_or("a reference after")?
+            convert_sheet_range(&after).ok_or("a reference after")?
         };
         let formula = RangeFormula {
             before: format!("SUM({before})"),
@@ -6317,7 +6317,7 @@ fn sheet_range_cases(table: &str) -> Result<Vec<RangeCase>, Box<dyn std::error::
 
 /// The sheets `S1` to `S4`, the first three with numbers in `A1:E8`, and the formulas in column H
 /// of `place` from row 11, flagged stale.
-fn sheet_range_workbook(
+fn build_sheet_range_workbook(
     place: &str,
     formulas: &[RangeFormula],
 ) -> Result<Workbook, Box<dyn std::error::Error>> {
@@ -6379,8 +6379,8 @@ fn deletion_into_a_sheet_of_a_range_rewrites_as_the_office_does() -> TestResult 
         ))
     };
     let mut found = Vec::new();
-    for (edit, place, formulas) in sheet_range_cases(&table)? {
-        let mut workbook = sheet_range_workbook(&place, &formulas)?;
+    for (edit, place, formulas) in read_sheet_range_cases(&table)? {
+        let mut workbook = build_sheet_range_workbook(&place, &formulas)?;
         recalculated(&mut workbook, true)?;
         let parts: Vec<&str> = edit.split(' ').collect();
         let [kind, sheet, start, count] = parts[..] else {
@@ -6401,7 +6401,7 @@ fn deletion_into_a_sheet_of_a_range_rewrites_as_the_office_does() -> TestResult 
             if sheet == place && rows && start + count - 1 < pos.row {
                 pos.row -= count;
             }
-            if sheet == place && !rows && start < pos.col {
+            if sheet == place && !rows && start + count - 1 < pos.col {
                 pos.col -= count;
             }
             let cell = workbook

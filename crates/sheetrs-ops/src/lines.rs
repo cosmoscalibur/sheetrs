@@ -197,6 +197,15 @@ impl<'a> Scope<'a> {
     }
 }
 
+/// The character between a sheet and its cells in a reference of `dialect`, which a reference to a
+/// range of sheets holds.
+fn pick_sheet_separator(dialect: Dialect) -> char {
+    match dialect {
+        Dialect::Ooxml => '!',
+        Dialect::OpenFormula => '.',
+    }
+}
+
 /// The formulas of one sheet to give their text again, and the shared ones that are written out.
 struct Scanned {
     changes: Vec<Rewrite>,
@@ -284,7 +293,9 @@ fn scan_part(
         let mentions = index == scope.target
             || names_target
             || uses_moved_name
-            || (scope.inner && text.contains(':'));
+            || (scope.inner
+                && text.contains(':')
+                && text.contains(pick_sheet_separator(scope.dialect)));
         let parsed = mentions
             .then(|| body(scope.dialect, &text))
             .flatten()

@@ -520,7 +520,7 @@ fn cell(args: &mut Args<'_, '_>) -> Operand {
         ),
         "color" | "parentheses" => number(0.0),
         "protect" => number(1.0),
-        "width" => number(column_width(args.site.workbook, sheet, column)),
+        "width" => number(measure_column_width(args.site.workbook, sheet, column)),
         "format" => string("F0".to_owned()),
         "coord" => string(format!(
             "${}:${}${}",
@@ -536,7 +536,7 @@ fn cell(args: &mut Args<'_, '_>) -> Operand {
 /// column, else its width in whole twips divided by the digit of the default font
 /// ([`Workbook::digit_twips`]) and rounded down. A column without a width of its own gives
 /// [`WIDTH_WITHOUT_SIZE`].
-fn column_width(workbook: &Workbook, sheet: usize, column: u32) -> f64 {
+fn measure_column_width(workbook: &Workbook, sheet: usize, column: u32) -> f64 {
     let attrs = workbook
         .sheets()
         .nth(sheet)
@@ -555,7 +555,7 @@ fn column_width(workbook: &Workbook, sheet: usize, column: u32) -> f64 {
 }
 
 /// What `CELL("width")` gives for a column without a width of its own: the oracle's answer for
-/// such a column of an XLSX sheet without `<sheetFormatPr>`, the sheet of the bench of formulas.
+/// such a column in the bench of formulas (`workbook_observations.tsv`).
 const WIDTH_WITHOUT_SIZE: f64 = 9.0;
 
 fn info(args: &mut Args<'_, '_>) -> Operand {
