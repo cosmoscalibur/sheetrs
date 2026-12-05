@@ -247,7 +247,9 @@ fn read_lint_arguments(arguments: Vec<String>) -> Result<LintRun, Failure> {
                 format = Format::of_name(&value(&name)?)
                     .ok_or("--format is one of text, json or sarif")?;
             }
-            "--select" => select = Some(list(value(&name)?)),
+            "--select" => select
+                .get_or_insert_with(Vec::new)
+                .extend(list(value(&name)?)),
             "--ignore" => ignore.extend(list(value(&name)?)),
             "--severity" => {
                 severity = Some(
@@ -257,6 +259,9 @@ fn read_lint_arguments(arguments: Vec<String>) -> Result<LintRun, Failure> {
             }
             "--today" => today = Some(parse_today(&value(&name)?)?),
             _ if book.is_none() && !name.starts_with('-') => book = Some(PathBuf::from(name)),
+            _ if !name.starts_with('-') => {
+                return Err(format!("{name}: lint takes one book\n{USAGE}").into());
+            }
             _ => return Err(format!("{name} is not an option\n{USAGE}").into()),
         }
     }
@@ -270,10 +275,13 @@ fn read_lint_arguments(arguments: Vec<String>) -> Result<LintRun, Failure> {
         }
         None => Settings::default(),
     };
+    // As in Ruff, a selection on the command line starts over: the ignores of the file belong to its selection.
     if select.is_some() {
         settings.select = select;
+        settings.ignore = ignore;
+    } else {
+        settings.ignore.extend(ignore);
     }
-    settings.ignore.extend(ignore);
     if let Some(severity) = severity {
         settings.severity = severity;
     }
@@ -351,5 +359,21 @@ pub fn main() -> ExitCode {
             eprintln!("error: {error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_lint_arguments;
+
+    #[test]
+    fn the_day_of_the_command_line_reaches_the_parameters() {
+        let run = read_lint_arguments(
+            ["book.xlsx", "--today", "46360"]
+                .map(str::to_owned)
+                .to_vec(),
+        )
+        .expect("arguments");
+        assert_eq!(run.settings.config.today, Some(46_360.0));
     }
 }

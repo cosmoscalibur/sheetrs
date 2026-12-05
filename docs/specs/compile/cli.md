@@ -45,8 +45,9 @@ arguments, the settings or the book cannot be read (the error goes to the standa
 
 - The settings are the file of `--config`, else `sheetrs-lint.toml` in the current directory, else the defaults (every rule,
   every severity); the format of the file is in [settings](../lint/settings.md). `--select` takes the place of the `select`
-  of the file, `--ignore` adds to its `ignore`, and `--severity` and `--today` take the place of `severity` and of the
-  parameter `today`. `--select` and `--ignore` take a list separated by commas of identifiers (`perfectxl/double-count`) and
+  and the `ignore` of the file (as in Ruff, a selection on the command line starts over), `--ignore` adds to the `ignore` of
+  the file or of `--select`, and `--severity` and `--today` take the place of `severity` and of the
+  parameter `today`. `--select` and `--ignore` can be repeated and take lists separated by commas of identifiers (`perfectxl/double-count`) and
   namespaces (`perfectxl`, `excelint`, `sheetrs`).
 - `--today` is a date (`2026-12-04`) or a serial number of the 1900 system; without it `perfectxl/old-spreadsheet` is not
   evaluated.
@@ -91,5 +92,5 @@ today = "2026-12-04"
 | A payload file runs under the runtime with `--payload`. | `payload_file_runs_under_runtime` in `sheetrs-cli` |
 | A runtime with no payload, an unknown command and a missing book fail, with exit code 2 for the command. | `no_payload_bad_arguments_fail` in `sheetrs-cli` |
 | `lint` prints the report as text, JSON or SARIF, with exit code 1 when it finds something and 0 when the selected rules and severities find nothing. | `the_report_is_text_json_or_sarif_and_the_exit_code_says_whether_something_was_found` in `sheetrs-cli` |
-| `lint` reads `sheetrs-lint.toml` from the current directory, or the file of `--config`, and `--select` and `--ignore` win over it; an ODS book is read as an XLSX one is. | `the_settings_come_from_the_current_directory_or_from_config_and_the_flags_win` in `sheetrs-cli` |
-| A file of settings with an unknown key, a selector that names no rule, a format or severity that does not exist, a day that does not read, a missing book or a missing file of settings are errors of use, with exit code 2. | `what_cannot_be_read_is_an_error_of_use` in `sheetrs-cli` |
+| `lint` reads `sheetrs-lint.toml` from the current directory, or the file of `--config`, and `--select` takes the place of its selection and ignores; an ODS book is read as an XLSX one is. | `the_settings_come_from_the_current_directory_or_from_config_and_the_flags_win` in `sheetrs-cli` |
+| A file of settings with an unknown key, a selector that names no rule, a format or severity that does not exist, a day that does not read, a second book, a missing book or a missing file of settings are errors of use, with exit code 2. | `what_cannot_be_read_is_an_error_of_use` in `sheetrs-cli` |

@@ -168,7 +168,12 @@ fn the_settings_come_from_the_current_directory_or_from_config_and_the_flags_win
             "json",
         ],
     )?;
-    assert!(rules(&flags)?.is_empty(), "{}", stdout(&flags));
+    assert_eq!(
+        rules(&flags)?,
+        ["sheetrs/unreadable-formula"],
+        "{}",
+        stdout(&flags)
+    );
     std::fs::remove_dir_all(dir)?;
     Ok(())
 }
@@ -204,6 +209,7 @@ fn what_cannot_be_read_is_an_error_of_use() -> TestResult {
         ),
         (&["lint", "missing.xlsx"], "No such file"),
         (&["lint"], "usage"),
+        (&["lint", "book.xlsx", "other.xlsx"], "lint takes one book"),
         (
             &["lint", "book.xlsx", "--config", "absent.toml"],
             "absent.toml",
@@ -217,18 +223,6 @@ fn what_cannot_be_read_is_an_error_of_use() -> TestResult {
             stderr(&output)
         );
     }
-    let today = sheetrs(
-        &dir,
-        &[
-            "lint",
-            "book.xlsx",
-            "--today",
-            "2026-12-04",
-            "--select",
-            "perfectxl/old-spreadsheet",
-        ],
-    )?;
-    assert_eq!(today.status.code(), Some(0), "{}", stderr(&today));
     std::fs::remove_dir_all(dir)?;
     Ok(())
 }
