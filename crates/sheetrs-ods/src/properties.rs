@@ -145,8 +145,9 @@ pub(crate) fn read_active_table<R: BufRead>(source: R) -> Option<String> {
     }
 }
 
-/// The sheet of `workbook` that `settings`, a `settings.xml`, opens on: the shown table that its
-/// `ActiveTable` names, else the first shown table, else the first.
+/// The sheet of `workbook` that `settings`, a `settings.xml` (empty when the package has none),
+/// opens on: the shown table that its `ActiveTable` names, else the first shown table, else the
+/// first.
 pub(crate) fn settled_active_sheet(workbook: &Workbook, settings: &[u8]) -> usize {
     let shown = |index: &usize| {
         workbook

@@ -276,11 +276,61 @@ fn link_case() -> (String, Vec<u8>) {
     ("links".to_owned(), bytes)
 }
 
-/// The cases of the settings and objects, then those of the colors and of the links.
+/// The cases of the table a document opens on: tables `A`, `B` and `C`, hidden as each case
+/// says, and the `ActiveTable` of its view, or no `settings.xml`.
+fn view_cases() -> Vec<(String, Vec<u8>)> {
+    let styles = r#"<style:style style:name="shown" style:family="table"><style:table-properties table:display="true"/></style:style><style:style style:name="hidden" style:family="table"><style:table-properties table:display="false"/></style:style>"#;
+    let build = |hidden: [bool; 3], active: Option<&str>| -> Vec<u8> {
+        let tables: String = ["A", "B", "C"]
+            .iter()
+            .zip(hidden)
+            .fold(String::new(), |tables, (name, hidden)| {
+                let style = if hidden { "hidden" } else { "shown" };
+                tables
+                    + &format!(
+                        r#"<table:table table:name="{name}" table:style-name="{style}"><table:table-row><table:table-cell office:value-type="float" office:value="1"/></table:table-row></table:table>"#
+                    )
+            });
+        let settings = active.map(|name| {
+            (
+                "settings.xml".to_owned(),
+                format!(
+                    r#"<?xml version="1.0" encoding="UTF-8"?><office:document-settings xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:config="urn:oasis:names:tc:opendocument:xmlns:config:1.0" office:version="1.3"><office:settings><config:config-item-set config:name="ooo:view-settings"><config:config-item-map-indexed config:name="Views"><config:config-item-map-entry><config:config-item config:name="ActiveTable" config:type="string">{name}</config:config-item></config:config-item-map-entry></config:config-item-map-indexed></config:config-item-set></office:settings></office:document-settings>"#
+                ),
+            )
+        });
+        package_with(&document(styles, &tables), settings.as_slice())
+            .map(Cursor::into_inner)
+            .unwrap_or_default()
+    };
+    vec![
+        ("first_hidden".to_owned(), build([true, false, false], None)),
+        (
+            "active_hidden".to_owned(),
+            build([false, true, false], Some("B")),
+        ),
+        (
+            "active_missing".to_owned(),
+            build([true, false, false], Some("Z")),
+        ),
+        (
+            "every_table_hidden".to_owned(),
+            build([true, true, true], Some("B")),
+        ),
+        (
+            "every_table_hidden_without_settings".to_owned(),
+            build([true, true, true], None),
+        ),
+    ]
+}
+
+/// The cases of the settings and objects, then those of the colors, of the links and of the
+/// view.
 fn every_case() -> Vec<(String, Vec<u8>)> {
     let mut every = cases();
     every.extend(color_cases());
     every.push(link_case());
+    every.extend(view_cases());
     every
 }
 
@@ -521,6 +571,68 @@ fn colors_of_the_cell_styles() -> Result<(), Box<dyn StdError>> {
     let workbook = read("colors_of_default_style")?;
     assert_eq!(colors(&workbook, 2), (None, Some(0x00_FF00)));
     assert_eq!(workbook.background_of(0, at(1, 0)), None);
+    Ok(())
+}
+
+#[test]
+fn the_table_opened_on_is_the_first_shown_one() -> Result<(), Box<dyn StdError>> {
+    let shown = |workbook: &Workbook| -> Vec<usize> {
+        workbook
+            .sheets()
+            .enumerate()
+            .filter(|(_, sheet)| sheet.visibility() == sheetrs_core::Visibility::Visible)
+            .map(|(index, _)| index)
+            .collect()
+    };
+    for (name, active, visible) in [
+        ("first_hidden", 1, vec![1, 2]),
+        ("active_hidden", 0, vec![0, 2]),
+        ("active_missing", 1, vec![1, 2]),
+        // With every table hidden the first one is opened on, and shown.
+        ("every_table_hidden", 0, vec![0]),
+        ("every_table_hidden_without_settings", 0, vec![0]),
+    ] {
+        let workbook = read(name)?;
+        assert_eq!(workbook.active_sheet(), active, "{name}");
+        assert_eq!(shown(&workbook), visible, "{name}");
+    }
+    Ok(())
+}
+
+/// The package of `first_hidden`, which has no `settings.xml`, written after the model opens on
+/// its last table.
+fn written_on_the_last_table() -> Result<Vec<u8>, Box<dyn StdError>> {
+    let mut workbook = read("first_hidden")?;
+    workbook.set_active_sheet(2)?;
+    let mut bytes = Cursor::new(Vec::new());
+    sheetrs_ods::write(&workbook, &mut bytes)?;
+    Ok(bytes.into_inner())
+}
+
+#[test]
+fn a_package_without_settings_is_written_with_the_table_opened_on() -> Result<(), Box<dyn StdError>>
+{
+    let written = sheetrs_ods::read(Cursor::new(written_on_the_last_table()?))?;
+    assert_eq!(written.active_sheet(), 2);
+    // A package that opens on its first shown table stays without settings.
+    let mut bytes = Cursor::new(Vec::new());
+    sheetrs_ods::write(&read("first_hidden")?, &mut bytes)?;
+    let archive = zip::ZipArchive::new(Cursor::new(bytes.into_inner()))?;
+    assert!(archive.index_for_name("settings.xml").is_none());
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn the_office_opens_a_written_package_on_its_table() -> Result<(), Box<dyn StdError>> {
+    let path = PathBuf::from(WORK).join("lint_data_written_active.ods");
+    std::fs::write(&path, written_on_the_last_table()?)?;
+    let dump = sheetrs_testkit::lint_data::dump(&[path])?;
+    let view = dump
+        .first()
+        .and_then(|lines| lines.iter().find(|line| line.starts_with("view\t")))
+        .ok_or("no view")?;
+    assert_eq!(view, "view\tactive=2\tshown=1,2");
     Ok(())
 }
 

@@ -6,6 +6,7 @@ line per fact, its fields separated by tabs:
 
 - `calc  automatic=<bool>  iteration=<bool>  links=<LinkUpdateMode>`: the document;
 - `created  <YYYY-MM-DDTHH:MM:SS>` or `created  none`: the creation date of the document properties;
+- `view  active=<index>  shown=<index,...>`: the sheet the document opens on and the sheets that are shown;
 - `sheet  <index>  protected=<bool>  used=<column,row,column,row>`: the protection of each sheet and its used
   area (from zero, first and last cell, where the cursor of the office goes to its start and to its end);
 - `merged  <sheet>  <column,row,column,row>`: each merged area whose first cell is in the window;
@@ -177,6 +178,12 @@ def document_lines(document):
         f"\titeration={document.IsIterationEnabled}\tlinks={settings.LinkUpdateMode}",
         f"created\t{created(document)}",
     ]
+    names = list(document.Sheets.ElementNames)
+    active = names.index(document.CurrentController.ActiveSheet.Name)
+    shown = ",".join(
+        str(index) for index, sheet in enumerate(document.Sheets) if sheet.IsVisible
+    )
+    lines.append(f"view\tactive={active}\tshown={shown}")
     for index, sheet in enumerate(document.Sheets):
         lines.extend(sheet_lines(index, sheet))
     return lines + module_lines(document)

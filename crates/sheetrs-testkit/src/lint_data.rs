@@ -190,6 +190,17 @@ pub fn lines(workbook: &Workbook, formula: fn(&str) -> String) -> Vec<String> {
         ),
         format!("created\t{created}"),
     ];
+    let shown: Vec<String> = workbook
+        .sheets()
+        .enumerate()
+        .filter(|(_, sheet)| sheet.visibility() == sheetrs_core::Visibility::Visible)
+        .map(|(index, _)| index.to_string())
+        .collect();
+    lines.push(format!(
+        "view\tactive={}\tshown={}",
+        workbook.active_sheet(),
+        shown.join(",")
+    ));
     for (index, sheet) in workbook.sheets().enumerate() {
         // The cursor of the office stays at the first cell of a sheet without content.
         let origin = CellPos { row: 0, col: 0 };

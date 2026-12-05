@@ -338,21 +338,39 @@ pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(),
             })
             .zip(active_name)
             .and_then(|(part, name)| crate::properties::with_active_sheet(&part.bytes, name));
+        // A package without settings opens on the first shown table: settings are added when
+        // the model opens on another one.
+        let added_settings = active_name.filter(|_| {
+            !has_part(package, SETTINGS_PART)
+                && crate::properties::settled_active_sheet(workbook, &[]) != workbook.active_sheet()
+        });
+        let added_styles = styles.is_some() && !has_part(package, "styles.xml");
         for part in package.parts.iter().filter(|part| part.name != "mimetype") {
             archive.start_file(part.name.as_str(), deflated)?;
             match (&styles, &settings, part.name.as_str()) {
                 (_, Some(changed), SETTINGS_PART) | (Some(changed), _, "styles.xml") => {
                     archive.write_all(changed)?;
                 }
-                (Some(_), _, MANIFEST_PART) if !has_part(package, "styles.xml") => {
-                    archive.write_all(&manifest_with_styles(&part.bytes)?)?;
+                (_, _, MANIFEST_PART) if added_styles || added_settings.is_some() => {
+                    let mut manifest = part.bytes.clone();
+                    if added_styles {
+                        manifest = manifest_listing(&manifest, "styles.xml")?;
+                    }
+                    if added_settings.is_some() {
+                        manifest = manifest_listing(&manifest, SETTINGS_PART)?;
+                    }
+                    archive.write_all(&manifest)?;
                 }
                 _ => archive.write_all(&part.bytes)?,
             }
         }
-        if let (Some(changed), false) = (&styles, has_part(package, "styles.xml")) {
+        if let (Some(changed), true) = (&styles, added_styles) {
             archive.start_file("styles.xml", deflated)?;
             archive.write_all(changed)?;
+        }
+        if let Some(name) = added_settings {
+            archive.start_file(SETTINGS_PART, deflated)?;
+            archive.write_all(crate::properties::settings_part(name, &version).as_bytes())?;
         }
         match &package.pristine {
             Some(pristine) if pristine.fingerprint == workbook.fingerprint() => {
@@ -411,12 +429,12 @@ fn package_styles(
         .map_err(|message| Error::Unsupported(format!("the locale cannot be written: {message}")))
 }
 
-/// The manifest of a package with the entry of `styles.xml` added before the end of its root
-/// element, with the prefix that the root has; the manifest as it was when it lists that part
-/// already.
-fn manifest_with_styles(manifest: &[u8]) -> Result<Vec<u8>, Error> {
+/// The manifest of a package with the entry of the XML part `name` added before the end of its
+/// root element, with the prefix that the root has; the manifest as it was when it lists that
+/// part already.
+fn manifest_listing(manifest: &[u8], name: &str) -> Result<Vec<u8>, Error> {
     let fail =
-        |message: String| Error::Unsupported(format!("the locale cannot be written: {message}"));
+        |message: String| Error::Unsupported(format!("the manifest cannot list {name}: {message}"));
     let mut reader = Reader::from_reader(manifest);
     let mut events = Vec::new();
     let mut buffer = Vec::new();
@@ -430,26 +448,24 @@ fn manifest_with_styles(manifest: &[u8]) -> Result<Vec<u8>, Error> {
             event => events.push(event.into_owned()),
         }
     }
-    let lists_styles = events.iter().any(|event| match event {
+    let lists_part = events.iter().any(|event| match event {
         Event::Start(tag) | Event::Empty(tag) => {
             tag.local_name().as_ref() == "file-entry"
                 && tag
                     .attributes()
                     .flatten()
-                    .any(|attribute| attribute.value.as_ref() == "styles.xml")
+                    .any(|attribute| attribute.value.as_ref() == name)
         }
         _ => false,
     });
-    if lists_styles {
+    if lists_part {
         return Ok(manifest.to_vec());
     }
     let entry = |root: &str| {
         let prefix = root
             .split_once(':')
             .map_or(String::new(), |(prefix, _)| format!("{prefix}:"));
-        format!(
-            r#"<{prefix}file-entry {prefix}full-path="styles.xml" {prefix}media-type="text/xml"/>"#
-        )
+        format!(r#"<{prefix}file-entry {prefix}full-path="{name}" {prefix}media-type="text/xml"/>"#)
     };
     let mut writer = quick_xml::Writer::new(Vec::new());
     let mut depth = 0_usize;

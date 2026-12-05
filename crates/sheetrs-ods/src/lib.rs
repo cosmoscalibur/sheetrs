@@ -82,13 +82,13 @@ pub fn read<R: Read + Seek>(mut source: R) -> Result<Workbook, Error> {
         let mut bytes = Vec::new();
         part.read_to_end(&mut bytes).ok().map(|_| bytes)
     });
-    if let Some(bytes) = settings_part {
-        let active = properties::settled_active_sheet(&workbook, &bytes);
-        if active != workbook.active_sheet() {
-            workbook.set_active_sheet(active).map_err(|_| {
-                Error::malformed("settings.xml", "an active sheet that is not read")
-            })?;
-        }
+    // The sheet the workbook opens on is shown, even when every table is hidden.
+    if workbook.sheets().len() > 0 {
+        let active =
+            properties::settled_active_sheet(&workbook, settings_part.as_deref().unwrap_or(&[]));
+        workbook
+            .set_active_sheet(active)
+            .map_err(|_| Error::malformed("settings.xml", "an active sheet that is not read"))?;
     }
     let created = archive
         .by_name("meta.xml")
