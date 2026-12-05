@@ -50,6 +50,18 @@ macro modules), median time and median peak of the read phase and of the whole f
 Every difference is inside the spread of the runs of one build (up to 15 MiB of peak and 1 % of time); the books
 of production hold no macro project, so the code of the modules does not change these figures.
 
+The colors of the cell styles (the fonts, fills and theme of XLSX, the cell styles of ODS) and the map of the numbers of
+the external links add a pass over the rest of the styles part and a read of the theme part. Interleaved A/B of
+`open_save` (6 rounds, the commit before the colors against the one after the links and the active table of ODS),
+median time and median peak of each phase:
+
+| Book | Read before | Read after | Write XLSX before | Write XLSX after | Write ODS before | Write ODS after |
+| --- | --- | --- | --- | --- | --- | --- |
+| PT2026 | 2558 ms, 129.3 MiB | 2550 ms, 129.7 MiB | 2129 ms, 113.5 MiB | 2136 ms, 113.1 MiB | 4613 ms, 113.5 MiB | 4559 ms, 113.3 MiB |
+| TC2025 | 3463 ms, 186.5 MiB | 3450 ms, 185.1 MiB | 2654 ms, 187.7 MiB | 2688 ms, 188.4 MiB | 6618 ms, 161.5 MiB | 6527 ms, 160.7 MiB |
+
+Every difference of the medians (at most 1.4 % of time and 1.4 MiB of peak) is inside the spread of the runs of one build (up to 6.9 % of time and 5.5 MiB of peak).
+
 ## Deliberate differences
 
 | Difference | Reason |
