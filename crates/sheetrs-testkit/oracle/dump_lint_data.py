@@ -6,11 +6,16 @@ line per fact, its fields separated by tabs:
 
 - `calc  automatic=<bool>  iteration=<bool>  links=<LinkUpdateMode>`: the document;
 - `created  <YYYY-MM-DDTHH:MM:SS>` or `created  none`: the creation date of the document properties;
+- `view  active=<index>  shown=<index,...>`: the sheet the document opens on and the sheets that are shown;
 - `sheet  <index>  protected=<bool>  used=<column,row,column,row>`: the protection of each sheet and its used
   area (from zero, first and last cell, where the cursor of the office goes to its start and to its end);
 - `merged  <sheet>  <column,row,column,row>`: each merged area whose first cell is in the window;
 - `cell  <sheet>  <row>  <column>  locked=<bool>  formula_hidden=<bool>`: each cell of the window whose protection is
   not locked with the formula shown;
+- `external  <sheet>  <row>  <column>  <document>...`: each formula of the window that refers to other documents,
+  with the names of the documents as its formula shows them;
+- `color  <sheet>  <row>  <column>  font=<rrggbb|auto>  back=<rrggbb|none>`: each cell of the window whose text has a
+  color that is not the automatic one or whose background is not transparent;
 - `format  <sheet>  <ranges>  <entry>...`: each conditional format, its ranges (`column,row,column,row` joined by
   spaces) and its entries, each `type:operator:formula1:formula2`, the type and the operator as the numbers
   that the API gives (the operator and the formulas only for an entry of type 0, a condition);
@@ -34,6 +39,8 @@ spec.loader.exec_module(oracle)
 
 ROWS = 30
 COLUMNS = 12
+# The `CharColor` of the automatic color of a text.
+AUTOMATIC = -1
 
 
 def area(address):
@@ -67,6 +74,34 @@ def created(document):
     )
 
 
+def external_documents(formula):
+    """The documents that a formula refers to, each once in the order of the first reference: the
+    texts between single quotes followed by `#`, outside texts between double quotes."""
+    found = []
+    at = 0
+    while at < len(formula):
+        quote = formula[at]
+        if quote not in "'\"":
+            at += 1
+            continue
+        end = at + 1
+        text = []
+        while end < len(formula):
+            if formula[end] == quote and formula[end + 1 : end + 2] == quote:
+                text.append(quote)
+                end += 2
+            elif formula[end] == quote:
+                break
+            else:
+                text.append(formula[end])
+                end += 1
+        name = "".join(text)
+        if quote == "'" and formula[end + 1 : end + 2] == "#" and name not in found:
+            found.append(name)
+        at = end + 1
+    return found
+
+
 def sheet_lines(index, sheet):
     lines = [
         f"sheet\t{index}\tprotected={sheet.isProtected()}\tused={used_area(sheet)}"
@@ -86,6 +121,24 @@ def sheet_lines(index, sheet):
                     f"cell\t{index}\t{row}\t{column}\tlocked={protection.IsLocked}"
                     f"\tformula_hidden={protection.IsFormulaHidden}"
                 )
+            if cell.Type.value == "FORMULA":
+                documents = external_documents(cell.Formula)
+                if documents:
+                    lines.append(
+                        "\t".join(
+                            ["external", str(index), str(row), str(column), *documents]
+                        )
+                    )
+            font = cell.CharColor
+            transparent = cell.IsCellBackgroundTransparent
+            if font != AUTOMATIC or not transparent:
+                font_text = "auto" if font == AUTOMATIC else f"{font & 0xFFFFFF:06x}"
+                back_text = (
+                    "none" if transparent else f"{cell.CellBackColor & 0xFFFFFF:06x}"
+                )
+                lines.append(
+                    f"color\t{index}\t{row}\t{column}\tfont={font_text}\tback={back_text}"
+                )
     for conditional in sheet.ConditionalFormats.getConditionalFormats():
         ranges = " ".join(area(address) for address in conditional.Range.RangeAddresses)
         entries = [
@@ -96,7 +149,12 @@ def sheet_lines(index, sheet):
 
 
 def escape(text):
-    return text.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+    return (
+        text.replace("\\", "\\\\")
+        .replace("\n", "\\n")
+        .replace("\r", "\\r")
+        .replace("\t", "\\t")
+    )
 
 
 def module_lines(document):
@@ -107,7 +165,9 @@ def module_lines(document):
             libraries.loadLibrary(library)
         container = libraries.getByName(library)
         for module in container.ElementNames:
-            lines.append(f"module\t{library}\t{module}\t{escape(container.getByName(module))}")
+            lines.append(
+                f"module\t{library}\t{module}\t{escape(container.getByName(module))}"
+            )
     return sorted(lines)
 
 
@@ -118,6 +178,12 @@ def document_lines(document):
         f"\titeration={document.IsIterationEnabled}\tlinks={settings.LinkUpdateMode}",
         f"created\t{created(document)}",
     ]
+    names = list(document.Sheets.ElementNames)
+    active = names.index(document.CurrentController.ActiveSheet.Name)
+    shown = ",".join(
+        str(index) for index, sheet in enumerate(document.Sheets) if sheet.IsVisible
+    )
+    lines.append(f"view\tactive={active}\tshown={shown}")
     for index, sheet in enumerate(document.Sheets):
         lines.extend(sheet_lines(index, sheet))
     return lines + module_lines(document)

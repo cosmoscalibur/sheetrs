@@ -8,7 +8,7 @@ use std::io::BufRead;
 use quick_xml::escape::resolve_xml_entity;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
-use sheetrs_core::{CellProtection, Locale};
+use sheetrs_core::{CellProtection, Locale, Rgb};
 
 /// How deep the chain of parent styles of a cell style is followed.
 const MAX_PARENTS: usize = 32;
@@ -118,6 +118,60 @@ struct CellStyle {
     data: Option<String>,
     parent: Option<String>,
     protect: Option<String>,
+    /// The color of the text that its text properties say.
+    font_color: Option<Paint>,
+    /// The background that its cell properties say.
+    background: Option<Paint>,
+}
+
+/// A color that a style says: none (the automatic color of a text, a transparent background) or
+/// one.
+#[derive(Debug, Clone, Copy)]
+enum Paint {
+    Nothing,
+    Color(Rgb),
+}
+
+impl Paint {
+    fn color(self) -> Option<Rgb> {
+        match self {
+            Self::Nothing => None,
+            Self::Color(color) => Some(color),
+        }
+    }
+}
+
+/// Reads into `style` its `style:cell-protect` and `fo:background-color` (`transparent` or a
+/// color) of the `style:table-cell-properties` `tag`, or the `fo:color` of its
+/// `style:text-properties`, where `style:use-window-font-color` `true` is the automatic color.
+/// A color that is not `#` and six digits says nothing.
+fn read_cell_properties(style: &mut CellStyle, local: &str, tag: &BytesStart<'_>) {
+    if local == "table-cell-properties" {
+        style.protect = attribute(tag, "cell-protect");
+        if let Some(background) = attribute(tag, "background-color") {
+            if background.trim() == "transparent" {
+                style.background = Some(Paint::Nothing);
+            } else if let Some(color) = parse_color(&background) {
+                style.background = Some(Paint::Color(color));
+            }
+        }
+    } else if attribute(tag, "use-window-font-color").as_deref() == Some("true") {
+        style.font_color = Some(Paint::Nothing);
+    } else if let Some(color) = attribute(tag, "color").as_deref().and_then(parse_color) {
+        style.font_color = Some(Paint::Color(color));
+    }
+}
+
+/// The name of the cell style that every cell style extends in the end.
+const DEFAULT_STYLE: &str = "Default";
+
+/// The color of a `fo:color` or `fo:background-color`: `#` and six hexadecimal digits.
+fn parse_color(text: &str) -> Option<Rgb> {
+    let digits = text.trim().strip_prefix('#')?;
+    if digits.len() != 6 {
+        return None;
+    }
+    u32::from_str_radix(digits, 16).ok().map(Rgb)
 }
 
 /// The protection that a `style:cell-protect` gives: a list of `protected`, `formula-hidden` and
@@ -760,20 +814,20 @@ impl NumberStyles {
                     CellStyle {
                         data: attribute(tag, "data-style-name"),
                         parent: attribute(tag, "parent-style-name"),
-                        protect: None,
+                        ..CellStyle::default()
                     },
                 );
                 self.open_cell = (!empty).then_some(name);
             }
             return;
         }
-        if local == "table-cell-properties"
+        if matches!(local, "table-cell-properties" | "text-properties")
             && let Some(style) = self
                 .open_cell
                 .as_ref()
                 .and_then(|name| self.cells.get_mut(name))
         {
-            style.protect = attribute(tag, "cell-protect");
+            read_cell_properties(style, local, tag);
             return;
         }
         let Some((_, style)) = current.as_mut() else {
@@ -875,6 +929,44 @@ impl NumberStyles {
             next = style.parent.as_deref();
         }
         CellProtection::default()
+    }
+
+    /// The first value that `pick` finds in the cell style `name`, the styles it extends and
+    /// last the style `Default`, which every style extends; `None` when none says it. `name`
+    /// `None` is a cell without a style.
+    fn inherited<T>(
+        &self,
+        name: Option<&str>,
+        pick: impl Fn(&CellStyle) -> Option<T>,
+    ) -> Option<T> {
+        let mut next = name;
+        for _ in 0..MAX_PARENTS {
+            let Some(style) = next.and_then(|name| self.cells.get(name)) else {
+                break;
+            };
+            if let Some(found) = pick(style) {
+                return Some(found);
+            }
+            if next == Some(DEFAULT_STYLE) {
+                return None;
+            }
+            next = style.parent.as_deref();
+        }
+        self.cells.get(DEFAULT_STYLE).and_then(pick)
+    }
+
+    /// The color of the text of the cell style `name` (see [`NumberStyles::inherited`]); `None`
+    /// for the automatic color.
+    pub(crate) fn font_color_of(&self, name: Option<&str>) -> Option<Rgb> {
+        self.inherited(name, |style| style.font_color)
+            .and_then(Paint::color)
+    }
+
+    /// The background of the cell style `name` (see [`NumberStyles::inherited`]); `None` for a
+    /// transparent one.
+    pub(crate) fn background_of(&self, name: Option<&str>) -> Option<Rgb> {
+        self.inherited(name, |style| style.background)
+            .and_then(Paint::color)
     }
 
     /// The names of the cell styles.

@@ -6,6 +6,7 @@ mod coord;
 mod date;
 mod digit;
 mod digit_data;
+mod external;
 mod filter;
 mod lines;
 mod locale;
@@ -33,10 +34,11 @@ pub fn threads_for(cells: usize) -> usize {
     }
 }
 
-pub use cell_style::{CellProtection, CellStyle};
+pub use cell_style::{CellProtection, CellStyle, Rgb};
 pub use conditional::{ConditionOperator, ConditionalEntry, ConditionalFormat};
 pub use coord::{AxisRef, CellPos, CellRef, MAX_COLS, MAX_ROWS, RefError};
 pub use digit::digit_twips;
+pub use external::{external_addresses, external_numbers};
 pub use filter::{AutoFilter, FilterCondition, FilterOperator};
 pub use lines::{LineAttrs, LineVisibility, Size};
 pub use locale::{DateOrder, Locale, UnknownLocale};

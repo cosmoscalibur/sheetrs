@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::CellPos;
 use crate::Locale;
-use crate::cell_style::{CellProtection, CellStyle};
+use crate::cell_style::{CellProtection, CellStyle, Rgb};
 use crate::opaque::OpaquePackage;
 use crate::settings::{Environment, Overrides, Settings};
 use crate::store::{
@@ -248,8 +248,11 @@ pub struct Workbook {
     date_system: DateSystem,
     grammar: FormulaGrammar,
     external_links: Vec<ExternalLink>,
-    /// The targets of `external_links`, to tell a repeated one at once.
-    external_targets: std::collections::HashSet<String>,
+    /// The place in `external_links` of each target, to tell a repeated one at once.
+    external_targets: std::collections::HashMap<String, usize>,
+    /// The place in `external_links` of the document that each number of the formulas of XLSX
+    /// names (`[1]`).
+    external_numbers: std::collections::HashMap<usize, usize>,
     macro_modules: Vec<MacroModule>,
     /// The code of each module of `macro_modules`, by its place, when the reader read it.
     macro_code: Vec<Option<String>>,
@@ -275,12 +278,21 @@ pub struct Workbook {
     default_font_issue: Option<String>,
     /// The cell styles, by their number.
     cell_styles: Vec<CellStyle>,
+    /// The number of the first style of `cell_styles` that equals each one.
+    style_numbers: std::collections::HashMap<CellStyle, u32>,
+    /// The style of the cells that name none.
+    default_cell_style: CellStyle,
     file: FileProperties,
 }
 
 impl Workbook {
     /// Sets the cell styles: `styles[style]` is the style of that number.
     pub fn set_cell_styles(&mut self, styles: Vec<CellStyle>) {
+        self.style_numbers.clear();
+        for (number, style) in styles.iter().enumerate().rev() {
+            self.style_numbers
+                .insert(style.clone(), u32::try_from(number).unwrap_or(0));
+        }
         self.cell_styles = styles;
     }
 
@@ -288,14 +300,15 @@ impl Workbook {
     /// with the default protection is the style 0, which a workbook has from the start.
     pub fn style_for(&mut self, style: CellStyle) -> u32 {
         if self.cell_styles.is_empty() {
-            self.cell_styles.push(CellStyle::default());
+            self.set_cell_styles(vec![CellStyle::default()]);
         }
-        let found = self.cell_styles.iter().position(|known| *known == style);
-        let index = found.unwrap_or_else(|| {
-            self.cell_styles.push(style);
-            self.cell_styles.len() - 1
-        });
-        u32::try_from(index).unwrap_or(0)
+        if let Some(&number) = self.style_numbers.get(&style) {
+            return number;
+        }
+        let number = u32::try_from(self.cell_styles.len()).unwrap_or(0);
+        self.style_numbers.insert(style.clone(), number);
+        self.cell_styles.push(style);
+        number
     }
 
     /// The number of the style whose number format is `code`, as the office shows it, with the
@@ -310,31 +323,53 @@ impl Workbook {
         &self.cell_styles
     }
 
-    /// The style of the cell at `pos` of the sheet `sheet`: the style of the cell, else that of its
-    /// row, else that of its column; `None` when none is set or the workbook knows no styles.
+    /// The style of the cells that name none, nor do their row and column.
     #[must_use]
-    pub fn cell_style_of(&self, sheet: usize, pos: CellPos) -> Option<&CellStyle> {
+    pub fn default_cell_style(&self) -> &CellStyle {
+        &self.default_cell_style
+    }
+
+    /// Sets the style of the cells that name none (see [`Workbook::default_cell_style`]).
+    pub fn set_default_cell_style(&mut self, style: CellStyle) {
+        self.default_cell_style = style;
+    }
+
+    /// The style of the cell at `pos` of the sheet `sheet`: the style of the cell, else that of its
+    /// row, else that of its column, else [`Workbook::default_cell_style`].
+    #[must_use]
+    pub fn cell_style_of(&self, sheet: usize, pos: CellPos) -> &CellStyle {
         self.sheets()
             .nth(sheet)
             .and_then(|view| view.style_at(pos))
             .and_then(|style| self.cell_styles.get(usize::try_from(style).ok()?))
+            .unwrap_or(&self.default_cell_style)
     }
 
     /// The code of the number format of the cell at `pos` of the sheet `sheet`, as the office
-    /// shows it (see [`Workbook::cell_style_of`]); `General` when the cell has no style.
+    /// shows it (see [`Workbook::cell_style_of`]).
     #[must_use]
     pub fn number_format_of(&self, sheet: usize, pos: CellPos) -> &str {
-        self.cell_style_of(sheet, pos)
-            .map_or("General", |style| &*style.number_format)
+        &self.cell_style_of(sheet, pos).number_format
     }
 
-    /// The protection of the cell at `pos` of the sheet `sheet` (see [`Workbook::cell_style_of`]);
-    /// that of the default style when the cell has no style.
+    /// The protection of the cell at `pos` of the sheet `sheet` (see [`Workbook::cell_style_of`]).
     #[must_use]
     pub fn protection_of(&self, sheet: usize, pos: CellPos) -> CellProtection {
-        self.cell_style_of(sheet, pos)
-            .map(|style| style.protection)
-            .unwrap_or_default()
+        self.cell_style_of(sheet, pos).protection
+    }
+
+    /// The color of the text of the cell at `pos` of the sheet `sheet` (see
+    /// [`Workbook::cell_style_of`]); `None` for the automatic color.
+    #[must_use]
+    pub fn font_color_of(&self, sheet: usize, pos: CellPos) -> Option<Rgb> {
+        self.cell_style_of(sheet, pos).font_color
+    }
+
+    /// The color of the background of the cell at `pos` of the sheet `sheet` (see
+    /// [`Workbook::cell_style_of`]); `None` for a transparent background.
+    #[must_use]
+    pub fn background_of(&self, sheet: usize, pos: CellPos) -> Option<Rgb> {
+        self.cell_style_of(sheet, pos).background
     }
 
     /// The width in twips of the digit of the default font of the document, by which the width in
@@ -1381,13 +1416,61 @@ impl Workbook {
         self.identity = identity;
     }
 
-    /// Records that a formula refers to the document at `target`, unless it is recorded.
-    pub fn add_external_link(&mut self, target: &str) {
-        if self.external_targets.insert(target.to_owned()) {
-            self.external_links.push(ExternalLink {
-                target: target.to_owned(),
-            });
+    /// Records that a formula refers to the document at `target`, unless it is recorded, and
+    /// gives its place in [`Workbook::external_links`].
+    pub fn add_external_link(&mut self, target: &str) -> usize {
+        if let Some(&place) = self.external_targets.get(target) {
+            return place;
         }
+        let place = self.external_links.len();
+        self.external_targets.insert(target.to_owned(), place);
+        self.external_links.push(ExternalLink {
+            target: target.to_owned(),
+        });
+        place
+    }
+
+    /// Records that the number `number` of the formulas of XLSX (`[1]`) names the document at
+    /// `target` (see [`Workbook::add_external_link`]).
+    pub fn add_numbered_external_link(&mut self, number: usize, target: &str) {
+        let place = self.add_external_link(target);
+        self.external_numbers.insert(number, place);
+    }
+
+    /// The place in [`Workbook::external_links`] of the document that the link of the number
+    /// `number` of the formulas of XLSX names; `None` when no link of that number names one, and
+    /// the formula then refers to no document, though `LibreOffice` lists the number as one.
+    #[must_use]
+    pub fn external_link_numbered(&self, number: usize) -> Option<usize> {
+        self.external_numbers.get(&number).copied()
+    }
+
+    /// The places in [`Workbook::external_links`] of the documents that `expression`, a formula
+    /// or the expression of a name in the grammar of the workbook, refers to, each once, in the
+    /// order of their first reference: by number in Office Open XML (see
+    /// [`external_numbers`](crate::external_numbers)), by address in the others (see
+    /// [`external_addresses`](crate::external_addresses)).
+    #[must_use]
+    pub fn external_links_in(&self, expression: &str) -> Vec<usize> {
+        let places: Vec<usize> = match self.grammar {
+            FormulaGrammar::Ooxml => crate::external_numbers(expression)
+                .into_iter()
+                .filter_map(|number| self.external_link_numbered(number))
+                .collect(),
+            FormulaGrammar::OpenFormula | FormulaGrammar::Native => {
+                crate::external_addresses(expression)
+                    .iter()
+                    .filter_map(|address| self.external_targets.get(address).copied())
+                    .collect()
+            }
+        };
+        let mut seen = Vec::new();
+        for place in places {
+            if !seen.contains(&place) {
+                seen.push(place);
+            }
+        }
+        seen
     }
 }
 

@@ -10,6 +10,7 @@ use sheetrs_core::{CellStyle, DateSystem, Frame, LinkUpdate, Settings, Visibilit
 
 use crate::Error;
 use crate::capture::{Tee, without_start_tag};
+use crate::colors::{ColorSpec, FillSpec, Palette, parse_color, read_fill_element};
 use crate::lexical;
 use crate::namespaces::Namespaces;
 use crate::xml::{
@@ -507,35 +508,113 @@ pub(crate) fn parse_created<R: BufRead>(source: R) -> Option<f64> {
     }
 }
 
+/// The list of the styles part whose elements are being read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StyleList {
+    Other,
+    Fonts,
+    Fills,
+    StyleXfs,
+    CellXfs,
+}
+
+/// The font and the fill that an `xf` names, and the entry of `cellStyleXfs` it is based on.
+#[derive(Clone, Copy, Default)]
+struct XfLinks {
+    font: u32,
+    fill: u32,
+    style: u32,
+}
+
 /// The cell styles of the styles part, in the order of `cellXfs`: the number format of each, as the
-/// office shows its code, and its protection, which an `xf` without a `protection` child, or a
-/// `protection` without an attribute, leaves locked and with its formula shown.
-pub(crate) fn parse_cell_styles<R: BufRead>(source: R) -> Result<Vec<CellStyle>, String> {
+/// office shows its code, its protection, which an `xf` without a `protection` child, or a
+/// `protection` without an attribute, leaves locked and with its formula shown, and the colors of
+/// its font and of its fill (see [`cell_colors`]), with the colors of the theme `theme`.
+pub(crate) fn parse_cell_styles<R: BufRead>(
+    source: R,
+    theme: Option<Vec<Option<u32>>>,
+) -> Result<Vec<CellStyle>, String> {
     let mut reader = Reader::from_reader(source);
     let mut buf = Vec::new();
     let mut defined: HashMap<u32, String> = HashMap::new();
     let mut styles = Vec::new();
-    let mut in_xfs = false;
+    let mut links: Vec<XfLinks> = Vec::new();
+    let mut style_links: Vec<XfLinks> = Vec::new();
+    let mut fonts: Vec<Option<ColorSpec>> = Vec::new();
+    let mut fills: Vec<FillSpec> = Vec::new();
+    let mut palette = Palette {
+        theme,
+        custom_indexed: false,
+    };
+    let mut list = StyleList::Other;
+    // Whether the end of `cellXfs` was read.
+    let mut styles_read = false;
     // Whether the `xf` read last is open, so that a `protection` inside it belongs to it.
     let mut in_xf = false;
     loop {
         buf.clear();
-        let event = reader
-            .read_event_into(&mut buf)
-            .map_err(|error| error.to_string())?;
+        let event = match reader.read_event_into(&mut buf) {
+            Ok(event) => event,
+            // What follows the cell styles only adds the palette: an error there keeps them.
+            Err(_) if styles_read => break,
+            Err(error) => return Err(error.to_string()),
+        };
         let (Event::Empty(element) | Event::Start(element)) = &event else {
             match event {
-                Event::End(element) if element.local_name().as_ref() == "cellXfs" => {
-                    return Ok(styles);
+                Event::End(element)
+                    if ["fonts", "fills", "cellStyleXfs", "cellXfs"]
+                        .contains(&element.local_name().as_ref()) =>
+                {
+                    styles_read |= list == StyleList::CellXfs;
+                    list = StyleList::Other;
                 }
                 Event::End(element) if element.local_name().as_ref() == "xf" => in_xf = false,
-                Event::Eof => return Ok(styles),
+                Event::Eof => break,
                 _ => {}
             }
             continue;
         };
-        match element.local_name().as_ref() {
-            "numFmt" => {
+        let opens = matches!(event, Event::Start(_));
+        let number = |name: &str| {
+            attribute(element, name, "styles")
+                .ok()
+                .flatten()
+                .and_then(|text| text.trim().parse::<u32>().ok())
+                .unwrap_or(0)
+        };
+        let xf_links = || XfLinks {
+            font: number("fontId"),
+            fill: number("fillId"),
+            style: number("xfId"),
+        };
+        let local = element.local_name();
+        let name: &str = local.as_ref();
+        match (list, name) {
+            (_, "fonts") if opens => list = StyleList::Fonts,
+            (_, "fills") if opens => list = StyleList::Fills,
+            (_, "cellStyleXfs") if opens => list = StyleList::StyleXfs,
+            (_, "cellXfs") if opens => list = StyleList::CellXfs,
+            (_, "indexedColors") => palette.custom_indexed = true,
+            (StyleList::Fonts, "font") => fonts.push(None),
+            (StyleList::Fonts, "color") => {
+                if let Some(font) = fonts.last_mut() {
+                    *font = Some(parse_color(element, "styles"));
+                }
+            }
+            (StyleList::Fills, name) => read_fill_element(&mut fills, name, element),
+            (StyleList::StyleXfs, "xf") => style_links.push(xf_links()),
+            (StyleList::CellXfs, "xf") => {
+                links.push(xf_links());
+                let id = number("numFmtId");
+                let code = defined
+                    .get(&id)
+                    .cloned()
+                    .or_else(|| sheetrs_io::built_in_number_format(id).map(str::to_owned))
+                    .unwrap_or_else(|| "General".to_owned());
+                styles.push(CellStyle::with_format(&code));
+                in_xf = opens;
+            }
+            (_, "numFmt") => {
                 let id = attribute(element, "numFmtId", "styles").ok().flatten();
                 let code = attribute(element, "formatCode", "styles").ok().flatten();
                 if let (Some(id), Some(code)) = (id, code)
@@ -544,40 +623,73 @@ pub(crate) fn parse_cell_styles<R: BufRead>(source: R) -> Result<Vec<CellStyle>,
                     defined.insert(id, sheetrs_io::office_number_format(&code));
                 }
             }
-            "cellXfs" if matches!(event, Event::Start(_)) => in_xfs = true,
-            "xf" if in_xfs => {
-                let id = attribute(element, "numFmtId", "styles")
-                    .ok()
-                    .flatten()
-                    .and_then(|text| text.trim().parse::<u32>().ok())
-                    .unwrap_or(0);
-                let code = defined
-                    .get(&id)
-                    .cloned()
-                    .or_else(|| sheetrs_io::built_in_number_format(id).map(str::to_owned))
-                    .unwrap_or_else(|| "General".to_owned());
-                styles.push(CellStyle::with_format(&code));
-                in_xf = matches!(event, Event::Start(_));
-            }
-            "protection" if in_xf => {
+            (_, "protection") if in_xf => {
                 if let Some(style) = styles.last_mut() {
-                    let flag = |name: &str| {
-                        attribute(element, name, "styles")
-                            .ok()
-                            .flatten()
-                            .map(|text| crate::lexical::workbook_flag(&text))
-                    };
-                    if let Some(locked) = flag("locked") {
-                        style.protection.locked = locked;
-                    }
-                    if let Some(hidden) = flag("hidden") {
-                        style.protection.formula_hidden = hidden;
-                    }
+                    read_protection(&mut style.protection, element);
                 }
             }
             _ => {}
         }
     }
+    for (style, xf) in styles.iter_mut().zip(&links) {
+        (style.font_color, style.background) =
+            cell_colors(*xf, &style_links, (&fonts, &fills), &palette);
+    }
+    Ok(styles)
+}
+
+/// Sets in `protection` the `locked` and `hidden` that the `protection` element `element` says.
+fn read_protection(
+    protection: &mut sheetrs_core::CellProtection,
+    element: &quick_xml::events::BytesStart<'_>,
+) {
+    let flag = |name: &str| {
+        attribute(element, name, "styles")
+            .ok()
+            .flatten()
+            .map(|text| crate::lexical::workbook_flag(&text))
+    };
+    if let Some(locked) = flag("locked") {
+        protection.locked = locked;
+    }
+    if let Some(hidden) = flag("hidden") {
+        protection.formula_hidden = hidden;
+    }
+}
+
+/// The colors of the text and of the background of the cell style `xf`. The font and the fill of
+/// an `xf` count when they are not those of the entry of `cellStyleXfs` it is based on; when they
+/// are, those of that entry count, unless they are the ones of the first entry, the default
+/// style, which has the automatic color and no background whatever its font and fill say. The
+/// `applyFont` and `applyFill` of an `xf` change nothing.
+fn cell_colors(
+    xf: XfLinks,
+    style_links: &[XfLinks],
+    (fonts, fills): (&[Option<ColorSpec>], &[FillSpec]),
+    palette: &Palette,
+) -> (Option<sheetrs_core::Rgb>, Option<sheetrs_core::Rgb>) {
+    let default = style_links.first().copied().unwrap_or_default();
+    let base = usize::try_from(xf.style)
+        .ok()
+        .and_then(|index| style_links.get(index))
+        .copied()
+        .unwrap_or(default);
+    let chosen = |own: u32, based: u32, default: u32| {
+        if own != based {
+            Some(own)
+        } else if based != default {
+            Some(based)
+        } else {
+            None
+        }
+    };
+    let font = chosen(xf.font, base.font, default.font)
+        .and_then(|index| fonts.get(usize::try_from(index).ok()?).copied())
+        .and_then(|color| palette.font_color(color));
+    let fill = chosen(xf.fill, base.fill, default.fill)
+        .and_then(|index| fills.get(usize::try_from(index).ok()?))
+        .and_then(|fill| palette.fill_color(fill));
+    (font, fill)
 }
 
 #[cfg(test)]

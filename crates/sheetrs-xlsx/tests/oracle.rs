@@ -2766,6 +2766,102 @@ fn external_documents_named_by_number() -> Result<(), Box<dyn StdError>> {
     )
 }
 
+/// A package of a case, by the name of the case.
+type NamedPackage = (&'static str, Vec<u8>);
+
+/// The packages whose formulas refer to documents by numbers that are not their places among the
+/// documents: two links to one document, a link that names no document and a number that no link has.
+fn numbered_documents() -> Result<Vec<NamedPackage>, Box<dyn StdError>> {
+    let unterminated = || Link {
+        xml: link_xml(r#"<externalBook r:id="rId1"</externalLink>"#),
+        relationship: Some(("externalLinkPath", "file:///tmp/a.xlsx".to_owned(), true)),
+        relationships_text: None,
+    };
+    let formula = |text: &str| format!(r#"<c r="A1"><f>{text}</f><v>1</v></c>"#);
+    Ok(vec![
+        (
+            "repeated_link",
+            external_package_with(
+                &["rId2", "rId3", "rId4"],
+                &[
+                    link_to("file:///tmp/a.xlsx"),
+                    link_to("file:///tmp/a.xlsx"),
+                    link_to("file:///tmp/b.xlsx"),
+                ],
+                &formula("[3]Sheet1!A1+[2]Sheet1!A1+[1]Sheet1!A1+[5]Sheet1!A1"),
+            )?
+            .into_inner(),
+        ),
+        (
+            "link_without_document",
+            external_package_with(
+                &["rId2", "rId3"],
+                &[unterminated(), link_to("file:///tmp/b.xlsx")],
+                &formula("'[2]Sheet1'!A1+[1]Sheet1!A1"),
+            )?
+            .into_inner(),
+        ),
+    ])
+}
+
+/// Each formula names the documents of the numbers it holds as the office names them.
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn formulas_name_their_documents_as_the_office() -> Result<(), Box<dyn StdError>> {
+    let mut paths = Vec::new();
+    let mut models = Vec::new();
+    for (name, bytes) in numbered_documents()? {
+        let path = std::path::PathBuf::from(CRAFTED_DIR).join(format!("numbered_{name}.xlsx"));
+        fs::write(&path, &bytes)?;
+        paths.push(path);
+        let workbook = sheetrs_xlsx::read(std::io::Cursor::new(bytes))?;
+        models.push((
+            name,
+            sheetrs_testkit::lint_data::lines(&workbook, str::to_owned),
+        ));
+    }
+    let dumps = sheetrs_testkit::lint_data::dump(&paths)?;
+    let external = |lines: &[String]| -> Vec<String> {
+        lines
+            .iter()
+            .filter(|line| line.starts_with("external\t"))
+            .cloned()
+            .collect()
+    };
+    for ((name, model), oracle) in models.iter().zip(&dumps) {
+        assert!(!external(oracle).is_empty(), "{name}");
+        assert_eq!(external(model), external(oracle), "{name}");
+    }
+    Ok(())
+}
+
+#[test]
+fn formulas_name_documents_by_their_link() -> Result<(), Box<dyn StdError>> {
+    let targets = |workbook: &sheetrs_core::Workbook, expression: &str| -> Vec<String> {
+        workbook
+            .external_links_in(expression)
+            .iter()
+            .map(|place| workbook.external_links()[*place].target.clone())
+            .collect()
+    };
+    let documents = numbered_documents()?;
+    let workbook = sheetrs_xlsx::read(std::io::Cursor::new(documents[0].1.clone()))?;
+    assert_eq!(
+        targets(
+            &workbook,
+            "[3]Sheet1!A1+[2]Sheet1!A1+[1]Sheet1!A1+[5]Sheet1!A1"
+        ),
+        ["file:///tmp/b.xlsx", "file:///tmp/a.xlsx"]
+    );
+    assert_eq!(workbook.external_link_numbered(5), None);
+    let workbook = sheetrs_xlsx::read(std::io::Cursor::new(documents[1].1.clone()))?;
+    assert_eq!(
+        targets(&workbook, "'[2]Sheet1'!A1+[1]Sheet1!A1"),
+        ["file:///tmp/b.xlsx"]
+    );
+    Ok(())
+}
+
 fn written_package(
     name: &str,
     cells: &[(CellPos, Cell)],
