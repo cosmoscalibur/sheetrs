@@ -282,12 +282,15 @@ struct Planner<'a> {
     unchanged_shape: bool,
     /// Whether some formula depends on which rows are hidden, once known.
     hidden_readers: Option<bool>,
+    /// Whether some formula or name may read a range of sheets, once known.
+    sheet_ranges: Option<bool>,
 }
 
 impl<'a> Planner<'a> {
     fn new(workbook: &'a Workbook) -> Self {
         Self {
             hidden_readers: None,
+            sheet_ranges: None,
             workbook,
             dependencies: None,
             out: Vec::new(),
@@ -390,6 +393,14 @@ impl<'a> Planner<'a> {
         if !commute(&left, &right) {
             return false;
         }
+        // A range of sheets is rewritten by a deletion in one of its sheets according to which sheet loses
+        // the lines, so deletions of lines on the same axis of two sheets keep their order when some formula may read such a range.
+        if let (Class::Lines(_, first), Class::Lines(_, second)) = (&left, &right)
+            && first == second
+            && self.ranges_of_sheets_matter()
+        {
+            return false;
+        }
         // Hiding or showing rows marks stale the formulas that depend on which rows are hidden,
         // found in the workbook as it is at that place, so it keeps its place among the
         // operations that change where the formulas read and among other hiding of rows
@@ -403,6 +414,32 @@ impl<'a> Planner<'a> {
             return false;
         }
         true
+    }
+
+    /// Whether some formula or name of the workbook may read a range of sheets, or the planner cannot tell because
+    /// the plan has written formulas. In XLSX the test is exact on the name before a `!`; in ODS, where a range of
+    /// sheets is a range between two sheets, it reads more than there is, and the cost is a fusion that is not made.
+    fn ranges_of_sheets_matter(&mut self) -> bool {
+        if !self.unchanged_shape {
+            return true;
+        }
+        let workbook = self.workbook;
+        *self.sheet_ranges.get_or_insert_with(|| {
+            let ods = workbook.formula_grammar() == sheetrs_core::FormulaGrammar::OpenFormula;
+            let maybe = |text: &str| {
+                if ods {
+                    text.contains(':') && text.contains('.')
+                } else {
+                    names_a_run_of_sheets(text)
+                }
+            };
+            workbook.names().iter().any(|name| maybe(&name.expression))
+                || workbook.sheets().any(|view| {
+                    view.cells().any(|(_, cell)| {
+                        matches!(cell.formula, Some(sheetrs_core::FormulaRef::Text(text)) if maybe(text))
+                    })
+                })
+        })
     }
 
     /// Whether some formula of the workbook depends on which rows are hidden, or the planner
@@ -812,4 +849,32 @@ pub fn optimize(workbook: &Workbook, operations: &[Operation]) -> Plan {
         operations,
         sources,
     }
+}
+
+/// Whether a formula of XLSX names a run of sheets: the name before a `!` holds a `:` outside quotes
+/// (`S1:S3!A1`) or is quoted around one (`'S1:S3'!A1`).
+fn names_a_run_of_sheets(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut in_string = false;
+    for (at, byte) in bytes.iter().enumerate() {
+        match byte {
+            b'"' => in_string = !in_string,
+            b'!' if !in_string => {
+                let name = if at > 0 && bytes[at - 1] == b'\'' {
+                    let open = text[..at - 1].rfind('\'').unwrap_or(0);
+                    &text[open + 1..at - 1]
+                } else {
+                    let start = text[..at]
+                        .rfind(|c: char| "+-*/^&=<>(),;% ".contains(c))
+                        .map_or(0, |found| found + 1);
+                    &text[start..at]
+                };
+                if name.contains(':') {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }

@@ -503,6 +503,15 @@ fn same_sheet_deletes_fuse() -> TestResult {
 }
 
 #[test]
+fn deletions_of_two_sheets_keep_their_order_when_a_range_of_sheets_is_read() -> TestResult {
+    let base = fresh()?;
+    let operations = [rows("S3", 2, 1), rows("S1", 0, 1), rows("S3", 1, 1)];
+    assert_eq!(planned(&base, &operations), operations.to_vec());
+    assert!(agrees(&base, &operations));
+    Ok(())
+}
+
+#[test]
 fn deletes_fuse_past_other_sheet() -> TestResult {
     let base = fresh()?;
     let operations = [rows("S1", 3, 1), columns("S2", 0, 1), rows("S1", 3, 1)];

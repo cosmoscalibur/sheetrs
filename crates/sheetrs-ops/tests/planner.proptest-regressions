@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 613a1f73d4eb70e0a1568b625ddce4b3f756fb69bc33cd4688daaf2e16e91585 # shrinks to seed = 6703544780009512924, operations = [Delete { target: One(Rows(RowsRef { sheet: "S3", first: 2, count: 1 })) }, Delete { target: One(Rows(RowsRef { sheet: "S1", first: 0, count: 1 })) }, Delete { target: One(Rows(RowsRef { sheet: "S3", first: 1, count: 1 })) }]
