@@ -35,10 +35,10 @@ pub struct Config {
     /// The day of the check, as a serial number of the 1900 date system, for the checks that compare with it; without
     /// it `perfectxl/old-spreadsheet` is not evaluated, because the date of a run is not part of a workbook.
     pub today: Option<f64>,
-    /// The most fixes that `excelint/inconsistent-formula` reports for a sheet; the paper bounds the cells that a reader
+    /// The most fixes that `excelint/inconsistent-reference` reports for a sheet; the paper bounds the cells that a reader
     /// is asked to inspect and a sheet of a million cells is still too many to read.
     pub excelint_most_fixes: usize,
-    /// The share of the cells of a block of a sheet that `excelint/inconsistent-formula` may point at, from 0 to 1.
+    /// The share of the cells of a block of a sheet that `excelint/inconsistent-reference` may point at, from 0 to 1.
     pub excelint_share: f64,
     /// The number of distinct sheets from which `sheetrs/many-sheets-read` reports a formula.
     pub max_sheet_refs: usize,

@@ -1,4 +1,4 @@
-//! `excelint/inconsistent-formula`: the analysis of `ExceLint` over each block of a sheet.
+//! `excelint/inconsistent-reference`: the analysis of `ExceLint` over each block of a sheet.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -27,7 +27,7 @@ pub(super) const AGGREGATES: &[&str] = &[
     "SUM", "AVERAGE", "COUNT", "COUNTA", "MAX", "MIN", "PRODUCT", "SUBTOTAL", "MEDIAN",
 ];
 
-/// `excelint/inconsistent-formula`: a block of formulas that differs from the cells next to it in the way they read the sheet, so that
+/// `excelint/inconsistent-reference`: a block of formulas that differs from the cells next to it in the way they read the sheet, so that
 /// making it read as its neighbours do would make the block more regular. One violation for each proposed fix, in
 /// the order of the analysis, until the cells pointed at are the `excelint_share` of the block; a weakness. A
 /// formula that the model cannot read counts as a blank, and the aggregates (`SUM`, `AVERAGE`...) are not proposed.
@@ -43,7 +43,7 @@ pub struct InconsistentFormula {
 
 impl Rule for InconsistentFormula {
     fn id(&self) -> RuleId {
-        "excelint/inconsistent-formula"
+        "excelint/inconsistent-reference"
     }
 
     fn check(&mut self, workbook: &Workbook, _: &Config, _: &mut Vec<Violation>) {
@@ -137,6 +137,7 @@ fn analyse(sheet: usize, cells: &[Entry], config: &Config, found: &mut Vec<Viola
 
 /// A fix of a block, ready to be ranked with the ones of the other blocks of the sheet.
 struct Candidate {
+    rule: RuleId,
     score: f64,
     cells: usize,
     message: String,
@@ -163,7 +164,7 @@ fn emit_fixes(
         }
         pointed += f64::from(u32::try_from(candidate.cells).unwrap_or(u32::MAX));
         found.push(Violation {
-            rule: "excelint/inconsistent-formula",
+            rule: candidate.rule,
             scope: Scope::Sheet(sheet),
             severity: Severity::Weakness,
             message: candidate.message,
@@ -194,7 +195,7 @@ fn block(
     };
     if rows.saturating_mul(cols) > MOST_CELLS {
         found.push(Violation {
-            rule: "excelint/inconsistent-formula",
+            rule: "excelint/inconsistent-reference",
             scope: Scope::Sheet(sheet),
             severity: Severity::Observation,
             message: format!(
@@ -246,12 +247,17 @@ fn block(
             libm::sqrt(squares).max(1.0)
         },
     );
-    collect_fixes((top, left), fixes, candidates);
+    collect_fixes((top, left), fixes, &|id| table[id as usize].0, candidates);
     rows * cols
 }
 
 /// Turns the fixes of a block into candidates, one for each source; `origin` is the first row and column of the block.
-fn collect_fixes(origin: (u32, u32), fixes: Vec<excelint::Fix>, candidates: &mut Vec<Candidate>) {
+fn collect_fixes(
+    origin: (u32, u32),
+    fixes: Vec<excelint::Fix>,
+    fingerprint_of: &dyn Fn(u32) -> Fingerprint,
+    candidates: &mut Vec<Candidate>,
+) {
     let place = |first: (usize, usize), last: (usize, usize)| {
         text(
             CellPos {
@@ -275,12 +281,24 @@ fn collect_fixes(origin: (u32, u32), fixes: Vec<excelint::Fix>, candidates: &mut
         if !reported.insert(source) {
             continue;
         }
+        let (own, next) = (fingerprint_of(fix.source.id), fingerprint_of(fix.target.id));
+        let (rule, what) = if own.2 != next.2 {
+            ("excelint/inconsistent-sheet", "read another sheet, unlike")
+        } else if own.3 != next.3 {
+            (
+                "excelint/inconsistent-constant",
+                "type a number, unlike (or do not type one, unlike)",
+            )
+        } else {
+            ("excelint/inconsistent-reference", "read other cells than")
+        };
         candidates.push(Candidate {
+            rule,
             score: fix.score,
             cells: (source.2 - source.0 + 1) * (source.3 - source.1 + 1),
             message: format!(
-                "Formulas in range {} differ from the ones next to them; the formulas in range {} are \
-                 expected here.",
+                "Formulas in range {} {what} the ones next to them; the formulas in range {} are expected \
+                 here.",
                 place((source.0, source.1), (source.2, source.3)),
                 place(
                     (fix.target.top, fix.target.left),
@@ -424,7 +442,7 @@ mod tests {
             .lint(&workbook)
             .violations()
             .iter()
-            .filter(|violation| violation.rule == "excelint/inconsistent-formula")
+            .filter(|violation| violation.rule.starts_with("excelint/"))
             .map(|violation| violation.message.clone())
             .collect()
     }
@@ -442,8 +460,65 @@ mod tests {
         let found = messages(&borrowed);
         assert_eq!(found.len(), 1);
         assert!(
-            found[0].starts_with("Formulas in range B7 differ from the ones next to them;"),
+            found[0]
+                .starts_with("Formulas in range B7 read other cells than the ones next to them;"),
             "{found:?}"
+        );
+    }
+
+    fn run(formulas: &[(u32, String)]) -> Vec<(RuleId, String)> {
+        let mut workbook = Workbook::new();
+        workbook.sheet_builder("Other").finish();
+        let mut sheet = workbook.sheet_builder("Data");
+        for (row, text) in formulas {
+            sheet
+                .set(
+                    CellPos { row: *row, col: 1 },
+                    &Cell {
+                        value: Value::Number(0.0),
+                        formula: Some(Formula::Text(text.clone())),
+                        stale: false,
+                    },
+                )
+                .expect("cell");
+        }
+        sheet.finish();
+        Linter::default()
+            .lint(&workbook)
+            .violations()
+            .iter()
+            .filter(|violation| violation.rule.starts_with("excelint/"))
+            .map(|violation| (violation.rule, violation.message.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn the_fix_is_told_by_what_differs_from_the_neighbours() {
+        let column = |odd: &str| -> Vec<(u32, String)> {
+            (0..12)
+                .map(|row| {
+                    let text = if row == 6 {
+                        odd.to_owned()
+                    } else {
+                        format!("ABS(A{})", row + 1)
+                    };
+                    (row, text)
+                })
+                .collect()
+        };
+        let sheet = run(&column("ABS(Other!A1)"));
+        assert!(
+            sheet
+                .iter()
+                .any(|(rule, _)| *rule == "excelint/inconsistent-sheet"),
+            "{sheet:?}"
+        );
+        let constant = run(&column("ABS(A7)+5"));
+        assert!(
+            constant
+                .iter()
+                .any(|(rule, _)| *rule == "excelint/inconsistent-constant"),
+            "{constant:?}"
         );
     }
 
