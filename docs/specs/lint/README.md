@@ -97,6 +97,11 @@ its fifth column. The rules that find the most in the production books are `perf
 41 000), `perfectxl/approximate-lookup` (22 000 and 23 000), `perfectxl/hardcoded-number-in-formula` (22 000 and
 35 000) and `perfectxl/many-nested-functions` (21 000 and 187 000), by cell as the source reports them.
 
+With the settings, a run pays only for what it selects. On `PT2026` (one session, one run each): the whole run took
+20.7 s, of which `sheetrs/unreadable-formula` 37 ms for 360 findings, none with a restored text; `sheetrs lint` with
+`sheetrs/unreadable-formula` alone took 3.2 s (the read and the walk), and with a rule that reads no formula
+(`perfectxl/date-1904-system-enabled`) 1.4 s, the read alone, because the walk (2.0 s) is not done.
+
 Before the walk was shared, each rule that reads formulas parsed them again (1.7 s to 3.6 s per rule) and the total
 was 34.7 s and 55.4 s. The shares of the time that remain:
 
@@ -122,6 +127,7 @@ was 34.7 s and 55.4 s. The shares of the time that remain:
   run the three take 0.85 s in `PT2026` and 1.0 s in `TC2025`. The key is a hash of the tree with a rotation and a
   multiplication per word, not the default hasher; the block of a longer reference is read from the runs of one
   content and style of each line that a range touches, built once per line.
+
 - The peak memory is the one of reading the book plus the findings, which are kept until the end of the run (about
   330 000 in `TC2025`).
 
