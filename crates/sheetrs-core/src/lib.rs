@@ -33,7 +33,7 @@ pub fn threads_for(cells: usize) -> usize {
     }
 }
 
-pub use cell_style::{CellProtection, CellStyle};
+pub use cell_style::{CellProtection, CellStyle, Rgb};
 pub use conditional::{ConditionOperator, ConditionalEntry, ConditionalFormat};
 pub use coord::{AxisRef, CellPos, CellRef, MAX_COLS, MAX_ROWS, RefError};
 pub use digit::digit_twips;

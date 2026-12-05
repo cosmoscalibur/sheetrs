@@ -171,6 +171,15 @@ pub fn lines(workbook: &Workbook, formula: fn(&str) -> String) -> Vec<String> {
                         python(protection.formula_hidden)
                     ));
                 }
+                let font = workbook.font_color_of(index, pos);
+                let back = workbook.background_of(index, pos);
+                if font.is_some() || back.is_some() {
+                    lines.push(format!(
+                        "color\t{index}\t{row}\t{col}\tfont={}\tback={}",
+                        font.map_or_else(|| "auto".to_owned(), |color| format!("{:06x}", color.0)),
+                        back.map_or_else(|| "none".to_owned(), |color| format!("{:06x}", color.0))
+                    ));
+                }
             }
         }
         for format in sheet.conditional_formats() {

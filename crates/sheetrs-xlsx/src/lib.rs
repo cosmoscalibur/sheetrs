@@ -10,6 +10,7 @@
 mod autofilter;
 mod calc;
 mod capture;
+mod colors;
 mod columns;
 mod error;
 mod lexical;
@@ -414,8 +415,18 @@ fn read_default_font<R: Read + Seek>(
     let Some(styles) = styles else {
         return Ok(());
     };
+    // The theme is the one of the relationship of type `theme` with the smaller id.
+    let theme_part = targets
+        .iter()
+        .filter(|(_, found)| !found.external && found.kind.ends_with("/theme"))
+        .min_by_key(|(id, _)| id.as_str())
+        .map(|(_, found)| resolve_target(&found.target));
+    let theme = match theme_part {
+        Some(part) => open_optional(archive, &part)?.and_then(colors::parse_theme),
+        None => None,
+    };
     if let Some(part) = open_optional(archive, &styles)?
-        && let Ok(styles) = parts::parse_cell_styles(part)
+        && let Ok(styles) = parts::parse_cell_styles(part, theme)
     {
         workbook.set_cell_styles(styles);
     }

@@ -255,9 +255,17 @@ pub(crate) fn parse<R: BufRead>(
                 .format_of(name)
                 .map_or_else(|| "General".into(), Into::into),
             protection: number_styles.protection_of(name),
+            font_color: number_styles.font_color_of(Some(name)),
+            background: number_styles.background_of(Some(name)),
         });
         document.formats.insert(name.to_owned(), style);
     }
+    // A cell without a style has the colors of the style `Default`.
+    workbook.set_default_cell_style(CellStyle {
+        font_color: number_styles.font_color_of(None),
+        background: number_styles.background_of(None),
+        ..CellStyle::default()
+    });
     let mut style: Option<(String, String)> = None;
     let mut links = Links::default();
     let mut settings = Settings::ods_absent();

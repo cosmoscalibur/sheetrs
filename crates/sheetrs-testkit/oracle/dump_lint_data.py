@@ -11,6 +11,8 @@ line per fact, its fields separated by tabs:
 - `merged  <sheet>  <column,row,column,row>`: each merged area whose first cell is in the window;
 - `cell  <sheet>  <row>  <column>  locked=<bool>  formula_hidden=<bool>`: each cell of the window whose protection is
   not locked with the formula shown;
+- `color  <sheet>  <row>  <column>  font=<rrggbb|auto>  back=<rrggbb|none>`: each cell of the window whose text has a
+  color that is not the automatic one or whose background is not transparent;
 - `format  <sheet>  <ranges>  <entry>...`: each conditional format, its ranges (`column,row,column,row` joined by
   spaces) and its entries, each `type:operator:formula1:formula2`, the type and the operator as the numbers
   that the API gives (the operator and the formulas only for an entry of type 0, a condition);
@@ -34,6 +36,8 @@ spec.loader.exec_module(oracle)
 
 ROWS = 30
 COLUMNS = 12
+# The `CharColor` of the automatic color of a text.
+AUTOMATIC = -1
 
 
 def area(address):
@@ -86,6 +90,16 @@ def sheet_lines(index, sheet):
                     f"cell\t{index}\t{row}\t{column}\tlocked={protection.IsLocked}"
                     f"\tformula_hidden={protection.IsFormulaHidden}"
                 )
+            font = cell.CharColor
+            transparent = cell.IsCellBackgroundTransparent
+            if font != AUTOMATIC or not transparent:
+                font_text = "auto" if font == AUTOMATIC else f"{font & 0xFFFFFF:06x}"
+                back_text = (
+                    "none" if transparent else f"{cell.CellBackColor & 0xFFFFFF:06x}"
+                )
+                lines.append(
+                    f"color\t{index}\t{row}\t{column}\tfont={font_text}\tback={back_text}"
+                )
     for conditional in sheet.ConditionalFormats.getConditionalFormats():
         ranges = " ".join(area(address) for address in conditional.Range.RangeAddresses)
         entries = [
@@ -96,7 +110,12 @@ def sheet_lines(index, sheet):
 
 
 def escape(text):
-    return text.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+    return (
+        text.replace("\\", "\\\\")
+        .replace("\n", "\\n")
+        .replace("\r", "\\r")
+        .replace("\t", "\\t")
+    )
 
 
 def module_lines(document):
@@ -107,7 +126,9 @@ def module_lines(document):
             libraries.loadLibrary(library)
         container = libraries.getByName(library)
         for module in container.ElementNames:
-            lines.append(f"module\t{library}\t{module}\t{escape(container.getByName(module))}")
+            lines.append(
+                f"module\t{library}\t{module}\t{escape(container.getByName(module))}"
+            )
     return sorted(lines)
 
 

@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::CellPos;
 use crate::Locale;
-use crate::cell_style::{CellProtection, CellStyle};
+use crate::cell_style::{CellProtection, CellStyle, Rgb};
 use crate::opaque::OpaquePackage;
 use crate::settings::{Environment, Overrides, Settings};
 use crate::store::{
@@ -275,6 +275,8 @@ pub struct Workbook {
     default_font_issue: Option<String>,
     /// The cell styles, by their number.
     cell_styles: Vec<CellStyle>,
+    /// The style of the cells that name none.
+    default_cell_style: CellStyle,
     file: FileProperties,
 }
 
@@ -310,31 +312,53 @@ impl Workbook {
         &self.cell_styles
     }
 
-    /// The style of the cell at `pos` of the sheet `sheet`: the style of the cell, else that of its
-    /// row, else that of its column; `None` when none is set or the workbook knows no styles.
+    /// The style of the cells that name none, nor do their row and column.
     #[must_use]
-    pub fn cell_style_of(&self, sheet: usize, pos: CellPos) -> Option<&CellStyle> {
+    pub fn default_cell_style(&self) -> &CellStyle {
+        &self.default_cell_style
+    }
+
+    /// Sets the style of the cells that name none (see [`Workbook::default_cell_style`]).
+    pub fn set_default_cell_style(&mut self, style: CellStyle) {
+        self.default_cell_style = style;
+    }
+
+    /// The style of the cell at `pos` of the sheet `sheet`: the style of the cell, else that of its
+    /// row, else that of its column, else [`Workbook::default_cell_style`].
+    #[must_use]
+    pub fn cell_style_of(&self, sheet: usize, pos: CellPos) -> &CellStyle {
         self.sheets()
             .nth(sheet)
             .and_then(|view| view.style_at(pos))
             .and_then(|style| self.cell_styles.get(usize::try_from(style).ok()?))
+            .unwrap_or(&self.default_cell_style)
     }
 
     /// The code of the number format of the cell at `pos` of the sheet `sheet`, as the office
-    /// shows it (see [`Workbook::cell_style_of`]); `General` when the cell has no style.
+    /// shows it (see [`Workbook::cell_style_of`]).
     #[must_use]
     pub fn number_format_of(&self, sheet: usize, pos: CellPos) -> &str {
-        self.cell_style_of(sheet, pos)
-            .map_or("General", |style| &*style.number_format)
+        &self.cell_style_of(sheet, pos).number_format
     }
 
-    /// The protection of the cell at `pos` of the sheet `sheet` (see [`Workbook::cell_style_of`]);
-    /// that of the default style when the cell has no style.
+    /// The protection of the cell at `pos` of the sheet `sheet` (see [`Workbook::cell_style_of`]).
     #[must_use]
     pub fn protection_of(&self, sheet: usize, pos: CellPos) -> CellProtection {
-        self.cell_style_of(sheet, pos)
-            .map(|style| style.protection)
-            .unwrap_or_default()
+        self.cell_style_of(sheet, pos).protection
+    }
+
+    /// The color of the text of the cell at `pos` of the sheet `sheet` (see
+    /// [`Workbook::cell_style_of`]); `None` for the automatic color.
+    #[must_use]
+    pub fn font_color_of(&self, sheet: usize, pos: CellPos) -> Option<Rgb> {
+        self.cell_style_of(sheet, pos).font_color
+    }
+
+    /// The color of the background of the cell at `pos` of the sheet `sheet` (see
+    /// [`Workbook::cell_style_of`]); `None` for a transparent background.
+    #[must_use]
+    pub fn background_of(&self, sheet: usize, pos: CellPos) -> Option<Rgb> {
+        self.cell_style_of(sheet, pos).background
     }
 
     /// The width in twips of the digit of the default font of the document, by which the width in

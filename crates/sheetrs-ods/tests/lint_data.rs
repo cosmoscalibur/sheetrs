@@ -101,6 +101,69 @@ fn meta_xml(created: &str) -> String {
     )
 }
 
+/// Cell styles with each way of giving a color to the text and the background: a color, the
+/// automatic color, a transparent background, a color that is not one, and the styles `Red` and
+/// `Lit` of `styles.xml` as parents.
+const COLOR_STYLES: &str = concat!(
+    r##"<style:style style:name="ce1" style:family="table-cell"><style:text-properties xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" fo:color="#ff0000"/></style:style>"##,
+    r##"<style:style style:name="ce2" style:family="table-cell"><style:table-cell-properties xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" fo:background-color="#00ff00"/></style:style>"##,
+    r#"<style:style style:name="ce3" style:family="table-cell"><style:table-cell-properties xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" fo:background-color="transparent"/></style:style>"#,
+    r#"<style:style style:name="ce4" style:family="table-cell" style:parent-style-name="Red"/>"#,
+    r##"<style:style style:name="ce5" style:family="table-cell" style:parent-style-name="Red"><style:text-properties xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" fo:color="#00ff00"/></style:style>"##,
+    r##"<style:style style:name="ce6" style:family="table-cell"><style:text-properties xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" style:use-window-font-color="true" fo:color="#ff0000"/></style:style>"##,
+    r##"<style:style style:name="ce7" style:family="table-cell"><style:text-properties xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" fo:color="#FF00FF"/></style:style>"##,
+    r#"<style:style style:name="ce8" style:family="table-cell" style:parent-style-name="Red"><style:table-cell-properties xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" fo:background-color="transparent"/></style:style>"#,
+    r#"<style:style style:name="ce9" style:family="table-cell"><style:text-properties xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" fo:color="red"/></style:style>"#,
+    r##"<style:style style:name="ce10" style:family="table-cell"><style:table-cell-properties xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" fo:background-color="#ffffff"/><style:text-properties xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" fo:color="#ffffff"/></style:style>"##,
+    r#"<style:style style:name="ce11" style:family="table-cell" style:parent-style-name="Missing"/>"#,
+    r#"<style:style style:name="ce12" style:family="table-cell"><style:text-properties style:use-window-font-color="false"/></style:style>"#,
+    r#"<style:style style:name="ce13" style:family="table-cell" style:parent-style-name="Default"/>"#,
+    r#"<style:style style:name="ce14" style:family="table-cell" style:parent-style-name="Lit"/>"#,
+);
+
+/// A `styles.xml` whose default style of cells has `default_style` and whose style `Default` has
+/// `default`, with `Red` (blue text over yellow) and `Lit`, which extends `Red`.
+fn color_styles_xml(default_style: &str, default: &str) -> String {
+    format!(
+        r##"<?xml version="1.0" encoding="UTF-8"?><office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:version="1.3"><office:styles><style:default-style style:family="table-cell">{default_style}</style:default-style><style:style style:name="Default" style:family="table-cell">{default}</style:style><style:style style:name="Red" style:family="table-cell" style:parent-style-name="Default"><style:text-properties fo:color="#0000ff"/><style:table-cell-properties fo:background-color="#ffff00"/></style:style><style:style style:name="Lit" style:family="table-cell" style:parent-style-name="Red"/></office:styles></office:document-styles>"##
+    )
+}
+
+/// A table with a cell of each of `COLOR_STYLES` in its first row, an empty cell and a cell
+/// without a style.
+fn color_table() -> String {
+    let cells = (1..=14).fold(String::new(), |cells, index| {
+        cells
+            + &format!(
+                r#"<table:table-cell table:style-name="ce{index}" office:value-type="float" office:value="1"/>"#
+            )
+    });
+    format!(
+        r#"<table:table table:name="S1"><table:table-row>{cells}</table:table-row><table:table-row><table:table-cell/><table:table-cell office:value-type="float" office:value="1"/></table:table-row></table:table>"#
+    )
+}
+
+/// The cases of the colors: without colors in the style `Default`, with them, and with them in the
+/// default style of cells.
+fn color_cases() -> Vec<(String, Vec<u8>)> {
+    let colors = document(COLOR_STYLES, &color_table());
+    let colored = r##"<style:text-properties fo:color="#123456"/><style:table-cell-properties fo:background-color="#654321"/>"##;
+    let build = |default_style: &str, default: &str| -> Vec<u8> {
+        let styles = (
+            "styles.xml".to_owned(),
+            color_styles_xml(default_style, default),
+        );
+        package_with(&colors, &[styles])
+            .map(Cursor::into_inner)
+            .unwrap_or_default()
+    };
+    vec![
+        ("colors".to_owned(), build("", "")),
+        ("colors_of_default".to_owned(), build("", colored)),
+        ("colors_of_default_style".to_owned(), build(colored, "")),
+    ]
+}
+
 fn cases() -> Vec<(String, Vec<u8>)> {
     let objects = document(
         STYLES,
@@ -204,8 +267,15 @@ fn cases() -> Vec<(String, Vec<u8>)> {
     ]
 }
 
+/// The cases of the settings and objects, then those of the colors.
+fn every_case() -> Vec<(String, Vec<u8>)> {
+    let mut every = cases();
+    every.extend(color_cases());
+    every
+}
+
 fn read(name: &str) -> Result<Workbook, Box<dyn StdError>> {
-    let (_, bytes) = cases()
+    let (_, bytes) = every_case()
         .into_iter()
         .find(|(found, _)| found == name)
         .ok_or("no such case")?;
@@ -228,7 +298,7 @@ fn lint_data_read_as_the_oracle() -> Result<(), Box<dyn StdError>> {
     std::fs::create_dir_all(&directory)?;
     let mut paths = Vec::new();
     let mut models = Vec::new();
-    for (name, bytes) in cases() {
+    for (name, bytes) in every_case() {
         let path = directory.join(format!("{name}.ods"));
         std::fs::write(&path, &bytes)?;
         paths.push(path);
@@ -405,5 +475,41 @@ fn used_area_leaves_out_cells_with_only_a_style() -> Result<(), Box<dyn StdError
     let workbook = read("plain")?;
     let sheet = workbook.sheets().next().ok_or("a sheet")?;
     assert_eq!(sheet.used_area(), Some((at(0, 1), at(0, 1))));
+    Ok(())
+}
+
+#[test]
+fn colors_of_the_cell_styles() -> Result<(), Box<dyn StdError>> {
+    // The colors of the text and background of the cell of `ce{index}`.
+    let colors = |workbook: &Workbook, index: u32| {
+        let pos = at(0, index - 1);
+        (
+            workbook.font_color_of(0, pos).map(|color| color.0),
+            workbook.background_of(0, pos).map(|color| color.0),
+        )
+    };
+    let workbook = read("colors")?;
+    assert_eq!(colors(&workbook, 1), (Some(0xFF_0000), None));
+    assert_eq!(colors(&workbook, 2), (None, Some(0x00_FF00)));
+    assert_eq!(colors(&workbook, 4), (Some(0x00_00FF), Some(0xFF_FF00)));
+    assert_eq!(colors(&workbook, 5), (Some(0x00_FF00), Some(0xFF_FF00)));
+    // The automatic color wins over a color, a transparent background over the parent's.
+    assert_eq!(colors(&workbook, 6), (None, None));
+    assert_eq!(colors(&workbook, 8), (Some(0x00_00FF), None));
+    assert_eq!(colors(&workbook, 9), (None, None));
+    assert_eq!(colors(&workbook, 14), (Some(0x00_00FF), Some(0xFF_FF00)));
+    // The style `Default` gives its colors to the styles that do not say theirs and to the cells
+    // without a style; the default style of cells gives none.
+    let workbook = read("colors_of_default")?;
+    assert_eq!(colors(&workbook, 2), (Some(0x12_3456), Some(0x00_FF00)));
+    assert_eq!(colors(&workbook, 3), (Some(0x12_3456), None));
+    assert_eq!(colors(&workbook, 6), (None, Some(0x65_4321)));
+    assert_eq!(
+        workbook.font_color_of(0, at(1, 0)).map(|color| color.0),
+        Some(0x12_3456)
+    );
+    let workbook = read("colors_of_default_style")?;
+    assert_eq!(colors(&workbook, 2), (None, Some(0x00_FF00)));
+    assert_eq!(workbook.background_of(0, at(1, 0)), None);
     Ok(())
 }
