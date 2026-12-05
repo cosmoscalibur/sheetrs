@@ -9,8 +9,8 @@ use std::hash::{Hash, Hasher};
 
 use sheetrs_core::{
     CellPos, DateSystem, ErrorKind, FormulaGrammar, FormulaRef, Iteration, LineAttrs,
-    LineVisibility, Locale, MacroKind, MacroModule, NamedExpression, SearchMode, Settings, Value,
-    ValueRef, Visibility, Workbook,
+    LineVisibility, Locale, MacroKind, MacroModule, NamedExpression, SearchMode, Settings, Size,
+    Value, ValueRef, Visibility, Workbook,
 };
 use sheetrs_formula::{Context, Dialect, numbers, parse, print, shift};
 
@@ -18,7 +18,7 @@ use crate::Error;
 use crate::cells::CellSet;
 
 /// The version of the compiled form that this build writes and reads.
-pub const VERSION: u8 = 2;
+pub const VERSION: u8 = 3;
 
 const NONE: u8 = 0;
 const FLOAT: u8 = 1;
@@ -239,6 +239,32 @@ fn put_hidden_rows(body: &mut Vec<u8>, view: &sheetrs_core::SheetView<'_>) {
     }
 }
 
+/// Writes the columns of a sheet that are hidden or have a width of their own, which
+/// `CELL("width")` reads, as runs.
+fn put_columns(body: &mut Vec<u8>, view: &sheetrs_core::SheetView<'_>) {
+    let columns: Vec<(u32, u32, &LineAttrs)> = view
+        .column_attrs()
+        .filter(|(_, _, attrs)| attrs.visibility.is_hidden() || attrs.size.is_some())
+        .collect();
+    put(body, columns.len() as u64);
+    for (first, last, attrs) in columns {
+        put(body, u64::from(first));
+        put(body, u64::from(last - first));
+        body.push(u8::from(attrs.visibility.is_hidden()));
+        match attrs.size {
+            None => body.push(0),
+            Some(Size::Points(points)) => {
+                body.push(1);
+                body.extend_from_slice(&points.to_le_bytes());
+            }
+            Some(Size::Characters(characters)) => {
+                body.push(2);
+                body.extend_from_slice(&characters.to_le_bytes());
+            }
+        }
+    }
+}
+
 /// The array formulas of a sheet that stay, as first and last cell, text and whether the file
 /// marks them dynamic, and the cells that the arrays cover.
 type Arrays<'a> = (
@@ -277,6 +303,7 @@ fn encode_sheet(
     put_text(body, view.name());
     body.push(visibility_code(view.visibility()));
     put_hidden_rows(body, view);
+    put_columns(body, view);
 
     let (arrays, covered) = arrays_of(view, index, context.keep);
     put(body, arrays.len() as u64);
@@ -384,6 +411,7 @@ fn put_settings(out: &mut Vec<u8>, workbook: &Workbook) {
             .map(Locale::tag)
             .unwrap_or_default(),
     );
+    out.extend_from_slice(&workbook.digit_twips().to_le_bytes());
 }
 
 /// Which sheets of a workbook of `count` sheets the compiled form keeps: those that have a
@@ -598,6 +626,7 @@ fn get_settings(reader: &mut Reader<'_>, workbook: &mut Workbook) -> Result<(), 
             Some(Locale::from_tag(tag).map_err(|_| Error::Corrupt("a locale is unknown"))?);
     }
     workbook.set_settings(settings);
+    workbook.set_digit_twips(reader.float()?);
     Ok(())
 }
 
@@ -651,6 +680,41 @@ fn owned(value: &ValueRef<'_>) -> Value {
     }
 }
 
+/// Reads the runs of columns that `put_columns` wrote into the sheet that `builder` builds.
+fn get_columns(
+    reader: &mut Reader<'_>,
+    builder: &mut sheetrs_core::SheetBuilder<'_>,
+) -> Result<(), Error> {
+    for _ in 0..reader.count()? {
+        let first = reader.small()?;
+        let last = first
+            .checked_add(reader.small()?)
+            .ok_or(Error::Corrupt("a run of columns"))?;
+        let hidden = reader.byte()? != 0;
+        let size = match reader.byte()? {
+            0 => None,
+            1 => Some(Size::Points(reader.float()?)),
+            2 => Some(Size::Characters(reader.float()?)),
+            _ => return Err(Error::Corrupt("a unit of width is unknown")),
+        };
+        builder.set_column_attrs(
+            first,
+            last,
+            &LineAttrs {
+                visibility: if hidden {
+                    LineVisibility::Hidden
+                } else {
+                    LineVisibility::Shown
+                },
+                size,
+                custom: size.is_some(),
+                ..LineAttrs::default()
+            },
+        );
+    }
+    Ok(())
+}
+
 fn get_sheet(
     reader: &mut Reader<'_>,
     workbook: &mut Workbook,
@@ -689,6 +753,7 @@ fn get_sheet(
             },
         );
     }
+    get_columns(reader, &mut builder)?;
     for _ in 0..reader.count()? {
         let first = CellPos {
             row: reader.small()?,
@@ -826,6 +891,42 @@ mod tests {
         ] {
             assert_eq!(numbers::whole(numbers::float(number)), Some(number));
         }
+    }
+
+    #[test]
+    fn column_widths_and_digit_kept() -> Result<(), Error> {
+        let mut workbook = Workbook::new();
+        workbook.set_default_font("Arial", 12.0);
+        let mut sheet = workbook.sheet_builder("S1");
+        let line = |visibility, size| LineAttrs {
+            visibility,
+            size,
+            custom: size.is_some(),
+            ..LineAttrs::default()
+        };
+        sheet.set_column_attrs(0, 1, &line(LineVisibility::Hidden, None));
+        sheet.set_column_attrs(3, 3, &line(LineVisibility::Shown, Some(Size::Points(40.5))));
+        sheet.set_column_attrs(
+            5,
+            6,
+            &line(LineVisibility::Hidden, Some(Size::Characters(12.25))),
+        );
+        sheet.finish();
+        let (bytes, _) = encode(&workbook, None)?;
+        let decoded = decode(&bytes)?;
+        assert_eq!(decoded.digit_twips().to_bits(), 133.0_f64.to_bits());
+        let columns = |workbook: &Workbook| -> Vec<(u32, u32, LineAttrs)> {
+            workbook
+                .sheets()
+                .flat_map(|view| {
+                    view.column_attrs()
+                        .map(|(first, last, attrs)| (first, last, attrs.clone()))
+                        .collect::<Vec<_>>()
+                })
+                .collect()
+        };
+        assert_eq!(columns(&decoded), columns(&workbook));
+        Ok(())
     }
 
     #[test]
