@@ -154,6 +154,31 @@ pub(crate) fn area_boxes(areas: &[(CellPos, CellPos)]) -> Vec<(CellPos, CellPos)
         .collect()
 }
 
+/// Reports, for each sheet, the boxes of the groups of `areas` (rectangles given by their first and last cell) that
+/// overlap or touch, as [`area_boxes`] finds them.
+pub(crate) fn report_areas(
+    found: &mut Vec<Violation>,
+    rule: RuleId,
+    severity: Severity,
+    areas: &[(usize, (CellPos, CellPos))],
+    message: impl Fn(&str) -> String,
+) {
+    let mut by_sheet: BTreeMap<usize, Vec<(CellPos, CellPos)>> = BTreeMap::new();
+    for (sheet, area) in areas {
+        by_sheet.entry(*sheet).or_default().push(*area);
+    }
+    for (sheet, own) in by_sheet {
+        for (first, last) in area_boxes(&own) {
+            found.push(Violation {
+                rule,
+                scope: Scope::Sheet(sheet),
+                severity,
+                message: message(&text(first, last)),
+            });
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
