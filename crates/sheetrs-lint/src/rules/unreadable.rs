@@ -2,9 +2,8 @@
 //! its text says, and the rules that read the tree of a formula pass over it, so it is reported by itself.
 
 use sheetrs_core::{FormulaGrammar, Workbook};
-use sheetrs_formula::{Context, Dialect, parse, print, shift};
+use sheetrs_formula::{Context, Dialect, parse, print, restore_formula, shift};
 
-use crate::restore::restore_formula;
 use crate::{Config, FormulaCell, Rule, RuleId, Scope, Severity, Violation};
 
 /// `sheetrs/unreadable-formula`: a formula that the model cannot read, a risk, one violation for each cell. When

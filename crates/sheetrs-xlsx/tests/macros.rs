@@ -111,13 +111,20 @@ fn reference_records() -> Vec<u8> {
     out
 }
 
-/// The `dir` stream of a project called `name` with `modules`, which is not compressed yet.
-fn dir_stream(name: &str, modules: &[&str], references: bool, cache: usize) -> Vec<u8> {
+/// The `dir` stream of a project called `name` with `modules` in `code_page`, which is not
+/// compressed yet.
+fn dir_stream(
+    name: &str,
+    modules: &[&str],
+    references: bool,
+    cache: usize,
+    code_page: u16,
+) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend(record(0x0001, &1_u32.to_le_bytes()));
     out.extend(record(0x0002, &0x0409_u32.to_le_bytes()));
     out.extend(record(0x0014, &0x0409_u32.to_le_bytes()));
-    out.extend(record(0x0003, &1252_u16.to_le_bytes()));
+    out.extend(record(0x0003, &code_page.to_le_bytes()));
     out.extend(record(0x0004, name.as_bytes()));
     out.extend(record(0x0005, b""));
     out.extend(record(0x0040, b""));
@@ -422,16 +429,18 @@ fn compound_file(children: Vec<Node>) -> Vec<u8> {
     out
 }
 
-/// The code of the module `module` as the project stores it, in Windows-1252, with a comment that
-/// has a letter outside ASCII.
-fn module_source(module: &str) -> Vec<u8> {
+/// The code of the module `module` as the project stores it, with a comment of the bytes
+/// `comment`, which are in the code page of the project.
+fn module_source(module: &str, comment: &[u8]) -> Vec<u8> {
     let mut source =
-        format!("Attribute VB_Name = \"{module}\"\r\nSub Run()\r\n    ' Acci").into_bytes();
-    // `ó` in Windows-1252.
-    source.push(0xF3);
-    source.extend_from_slice(b"n\r\nEnd Sub\r\n");
+        format!("Attribute VB_Name = \"{module}\"\r\nSub Run()\r\n    ' ").into_bytes();
+    source.extend_from_slice(comment);
+    source.extend_from_slice(b"\r\nEnd Sub\r\n");
     source
 }
+
+/// The comment of the modules of a project in Windows-1252, with a letter outside ASCII (`ó`).
+const COMMENT_1252: &[u8] = b"Acci\xF3n";
 
 /// What a VBA project holds, which the `dir` and `PROJECT` streams may say differently.
 struct Spec<'a> {
@@ -450,6 +459,10 @@ struct Spec<'a> {
     /// The bytes that the stream of each module has before its code, which a real project uses
     /// for compiled code.
     cache: usize,
+    /// The code page of the project.
+    code_page: u16,
+    /// The bytes of the comment of each module, in the code page of the project.
+    comment: &'a [u8],
 }
 
 impl<'a> Spec<'a> {
@@ -463,6 +476,8 @@ impl<'a> Spec<'a> {
             streams: modules,
             references: false,
             cache: 0,
+            code_page: 1252,
+            comment: COMMENT_1252,
         }
     }
 
@@ -475,6 +490,7 @@ impl<'a> Spec<'a> {
                     self.modules,
                     self.references,
                     self.cache,
+                    self.code_page,
                 )),
             ),
             Node::Stream(
@@ -484,7 +500,7 @@ impl<'a> Spec<'a> {
         ];
         for module in self.streams {
             let mut stream = vec![0xA5; self.cache];
-            stream.extend(compress(&module_source(module)));
+            stream.extend(compress(&module_source(module, self.comment)));
             vba.push(Node::Stream((*module).to_owned(), stream));
         }
         compound_file(vec![
@@ -660,11 +676,29 @@ fn no_vba_project_no_modules() -> Result<(), Box<dyn StdError>> {
     Ok(())
 }
 
+/// Every byte above 0x7F, which a code page of one byte defines or leaves undefined.
+fn high_bytes() -> &'static [u8] {
+    (0x80..=0xFF).collect::<Vec<u8>>().leak()
+}
+
+/// A project in `code_page` whose module has the comment `comment`, named by the code page and
+/// the first byte of the comment.
+fn code_page_case(code_page: u16, comment: &'static [u8]) -> (&'static str, Vec<u8>) {
+    let name = format!("code_page_{code_page}_{:02x}", comment[0]).leak();
+    let project = Spec {
+        code_page,
+        comment,
+        ..Spec::of("VBAProject", &["Module1"])
+    }
+    .build();
+    (name, project)
+}
+
 /// VBA projects in the ways a file can lay them out.
 fn project_cases() -> Vec<(&'static str, Vec<u8>)> {
     let names: Vec<String> = (0..60).map(|number| format!("Module{number}")).collect();
     let many: Vec<&str> = names.iter().map(String::as_str).collect();
-    vec![
+    let mut cases = vec![
         ("one_module", Spec::of("VBAProject", &["Module1"]).build()),
         (
             "two_modules",
@@ -754,6 +788,34 @@ fn project_cases() -> Vec<(&'static str, Vec<u8>)> {
             Spec::of("VBAProject", &["Module1", "MODULE1"]).build(),
         ),
         ("not_a_compound_file", b"not a compound file".to_vec()),
+    ];
+    cases.extend(code_page_cases());
+    cases
+}
+
+/// Projects in each code page that the reader has a table for.
+fn code_page_cases() -> Vec<(&'static str, Vec<u8>)> {
+    vec![
+        code_page_case(1250, &[0x8A, 0xEF, 0xB9]),
+        code_page_case(1251, &[0xCF, 0xF0, 0xE8, 0xE2, 0xE5, 0xF2]),
+        code_page_case(1253, &[0xC1, 0xE2, 0xE3]),
+        code_page_case(1254, &[0xD0, 0xFD]),
+        code_page_case(1255, &[0xF9, 0xEC, 0xE5, 0xED]),
+        code_page_case(1256, &[0xE3, 0xD1, 0xCD, 0xC8, 0xC7]),
+        code_page_case(1257, &[0xC0, 0xE8]),
+        code_page_case(1258, &[0xD2, 0xEC]),
+        code_page_case(874, &[0xA1, 0xD2, 0xC3]),
+        code_page_case(932, &[0x93, 0xFA, 0x96, 0x7B, 0xB1]),
+        code_page_case(936, &[0xD6, 0xD0, 0xCE, 0xC4]),
+        code_page_case(949, &[0xC7, 0xD1, 0xB1, 0xDB]),
+        code_page_case(950, &[0xA4, 0xA4, 0xA4, 0xE5]),
+        code_page_case(10000, &[0x87, 0x8E]),
+        code_page_case(1251, high_bytes()),
+        code_page_case(1253, high_bytes()),
+        code_page_case(1255, high_bytes()),
+        code_page_case(874, high_bytes()),
+        code_page_case(932, &[0x80, 0xA0, 0xFD, 0xFE, 0xFF]),
+        code_page_case(936, &[0x80, 0xFF]),
     ]
 }
 

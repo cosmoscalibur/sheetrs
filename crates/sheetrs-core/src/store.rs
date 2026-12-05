@@ -1451,6 +1451,12 @@ impl<'a> SheetBuilder<'a> {
         self.sheet.appearance.set_columns(first, last, attrs);
     }
 
+    /// Records the width of the columns of the sheet that have none of their own; `None` is
+    /// [`Size::STANDARD_COLUMN`](crate::Size::STANDARD_COLUMN).
+    pub fn set_default_column_width(&mut self, width: Option<crate::Size>) {
+        self.sheet.appearance.default_column_width = width;
+    }
+
     /// Records the style that the cell at `pos` has in its package, whether the cell holds a
     /// value or not.
     pub fn set_cell_style(&mut self, pos: CellPos, style: u32) {
@@ -1888,6 +1894,23 @@ impl<'a> SheetView<'a> {
     #[must_use]
     pub fn column_attrs_at(&self, col: u32) -> Option<&'a LineAttrs> {
         self.sheet.appearance.column_attrs(col)
+    }
+
+    /// The width of the columns that have none of their own, when the sheet has one; without it
+    /// they have [`Size::STANDARD_COLUMN`](crate::Size::STANDARD_COLUMN).
+    #[must_use]
+    pub fn default_column_width(&self) -> Option<crate::Size> {
+        self.sheet.appearance.default_column_width
+    }
+
+    /// The width of the column at `col`: its own, else the default width of the sheet, else
+    /// [`Size::STANDARD_COLUMN`](crate::Size::STANDARD_COLUMN).
+    #[must_use]
+    pub fn column_width_at(&self, col: u32) -> crate::Size {
+        self.column_attrs_at(col)
+            .and_then(|attrs| attrs.size)
+            .or(self.default_column_width())
+            .unwrap_or(crate::Size::STANDARD_COLUMN)
     }
 
     /// The style that the cell at `pos` takes: its own, else that of its row, else that of its

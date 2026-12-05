@@ -6,8 +6,8 @@ use sheetrs_core::{
     uppercase_name,
 };
 use sheetrs_formula::{
-    Axis as FormulaAxis, Context, Dialect, Edit, adjust_span, parse, parse_name, print,
-    reads_changed_cells, reads_own_position, uses_name,
+    Axis as FormulaAxis, Context, Dialect, Edit, adjust_span, parse, parse_as_loaded, parse_name,
+    print, reads_changed_cells, reads_own_position, rewrite_references, uses_name,
 };
 
 use crate::Error;
@@ -299,8 +299,24 @@ fn scan_part(
         let parsed = mentions
             .then(|| body(scope.dialect, &text))
             .flatten()
-            .and_then(|source| parse(source, scope.dialect, scope.context()).ok())
+            .and_then(|source| parse_as_loaded(source, scope.dialect, scope.context()).ok())
             .map(keep_reference_errors);
+        if mentions
+            && parsed.is_none()
+            && let Some(moved) = move_unreadable_references(scope, index, &text)
+        {
+            part.changes.push((
+                ordinal,
+                Rewrite {
+                    sheet: index,
+                    pos,
+                    text: moved,
+                    stale: cell.stale,
+                    dirty: false,
+                },
+            ));
+            continue;
+        }
         if let Some(expression) = parsed {
             let after = scope
                 .edits
@@ -348,6 +364,21 @@ fn scan_part(
         }
     }
     part
+}
+
+/// The text of a formula of the sheet at `index` that does not parse, with the references that can be read in it
+/// moved by the edits of `scope`, or `None` when none moves. The text keeps the error it calculates to.
+fn move_unreadable_references(scope: &Scope<'_>, index: usize, text: &str) -> Option<String> {
+    let source = body(scope.dialect, text)?;
+    let moved = rewrite_references(source, scope.dialect, scope.context(), &|expression| {
+        scope
+            .edits
+            .iter()
+            .fold(expression.clone(), |current, edit| {
+                adjust_span(&current, scope.sheet_refs, index, *edit)
+            })
+    })?;
+    Some(format!("{}{moved}", &text[..text.len() - source.len()]))
 }
 
 /// `runs` as the disjoint runs, in order, that delete the same lines: a run of no line goes, and

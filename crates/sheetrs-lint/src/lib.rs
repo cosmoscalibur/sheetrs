@@ -7,14 +7,12 @@ mod formulas;
 mod groups;
 pub mod output;
 mod ranges;
-mod restore;
 pub mod rules;
 mod settings;
 mod violation;
 
 pub use config::{Config, Steps};
 pub use formulas::{FormulaCell, visit_formulas};
-pub use restore::restore_formula;
 pub use settings::{Settings, SettingsError, parse_today};
 pub use violation::{Report, RuleId, Scope, Severity, Violation};
 

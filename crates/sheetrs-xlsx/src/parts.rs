@@ -485,6 +485,29 @@ pub(crate) fn parse_default_font<R: BufRead>(source: R) -> Result<Option<(String
     }
 }
 
+/// Whether a styles part names the built-in style `Normal` (a `cellStyle` whose `builtinId` is 0),
+/// which `LibreOffice` takes as its default cell style.
+pub(crate) fn names_normal_style<R: BufRead>(source: R) -> bool {
+    let mut reader = Reader::from_reader(source);
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(element) | Event::Empty(element))
+                if element.local_name().as_ref() == "cellStyle"
+                    && attribute(&element, "builtinId", "styles")
+                        .ok()
+                        .flatten()
+                        .is_some_and(|id| id.trim() == "0") =>
+            {
+                return true;
+            }
+            Ok(Event::Eof) | Err(_) => return false,
+            _ => {}
+        }
+    }
+}
+
 /// When the document was created, as the `dcterms:created` of the core properties says it: a
 /// serial number of the 1900 date system, in UTC; `None` when the part has none, or not a date.
 pub(crate) fn parse_created<R: BufRead>(source: R) -> Option<f64> {

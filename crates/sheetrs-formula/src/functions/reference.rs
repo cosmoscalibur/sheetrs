@@ -533,30 +533,27 @@ fn cell(args: &mut Args<'_, '_>) -> Operand {
 }
 
 /// What `CELL("width")` gives for the column at `column` of the sheet at `sheet`: 0 for a hidden
-/// column, else its width in whole twips divided by the digit of the default font
-/// ([`Workbook::digit_twips`]) and rounded down. A column without a width of its own gives
-/// [`WIDTH_WITHOUT_SIZE`].
+/// column, else its width in whole twips (a width in digits counts with
+/// [`Workbook::digit_twips`]) divided by the digit of the font of the default cell style
+/// ([`Workbook::cell_style_digit_twips`]) and rounded down. A column without a width of its own has the
+/// default width of its sheet ([`sheetrs_core::SheetView::column_width_at`]).
 fn measure_column_width(workbook: &Workbook, sheet: usize, column: u32) -> f64 {
-    let attrs = workbook
-        .sheets()
-        .nth(sheet)
-        .and_then(|view| view.column_attrs_at(column));
-    if attrs.is_some_and(|attrs| attrs.visibility.is_hidden()) {
+    let Some(view) = workbook.sheets().nth(sheet) else {
+        return 0.0;
+    };
+    if view
+        .column_attrs_at(column)
+        .is_some_and(|attrs| attrs.visibility.is_hidden())
+    {
         return 0.0;
     }
-    attrs
-        .and_then(|attrs| attrs.size)
-        .map_or(WIDTH_WITHOUT_SIZE, |size| {
-            let digit = workbook.digit_twips();
-            (size.in_points_with(digit) * 20.0)
-                .round()
-                .div_euclid(digit)
-        })
+    (view
+        .column_width_at(column)
+        .in_points_with(workbook.digit_twips())
+        * 20.0)
+        .round()
+        .div_euclid(workbook.cell_style_digit_twips())
 }
-
-/// What `CELL("width")` gives for a column without a width of its own: the oracle's answer for
-/// such a column in the bench of formulas (`workbook_observations.tsv`).
-const WIDTH_WITHOUT_SIZE: f64 = 9.0;
 
 fn info(args: &mut Args<'_, '_>) -> Operand {
     let kind = match text(args, 0) {

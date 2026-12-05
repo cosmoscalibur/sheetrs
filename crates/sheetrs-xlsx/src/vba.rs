@@ -62,8 +62,8 @@ const WINDOWS_1252: [char; 32] = [
     '\u{2DC}', '\u{2122}', '\u{161}', '\u{203A}', '\u{153}', '\u{9D}', '\u{17E}', '\u{178}',
 ];
 
-/// The text of `bytes` in the code page `code_page`: UTF-8 for 65001, Windows-1252 for 1252, and
-/// Latin-1 for any other.
+/// The text of `bytes` in the code page `code_page`: UTF-8 for 65001, Windows-1252 for 1252, the
+/// table of the code page for those that [`crate::codepage::decode`] has, and Latin-1 for any other.
 fn decode(bytes: &[u8], code_page: u16) -> String {
     match code_page {
         65_001 => String::from_utf8_lossy(bytes).into_owned(),
@@ -74,7 +74,8 @@ fn decode(bytes: &[u8], code_page: u16) -> String {
                 _ => char::from(*byte),
             })
             .collect(),
-        _ => bytes.iter().copied().map(char::from).collect(),
+        _ => crate::codepage::decode(bytes, code_page)
+            .unwrap_or_else(|| bytes.iter().copied().map(char::from).collect()),
     }
 }
 

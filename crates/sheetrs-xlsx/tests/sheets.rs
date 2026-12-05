@@ -236,8 +236,9 @@ fn columns_keep_other_attributes() -> Result<(), Box<dyn StdError>> {
         ],
         "an element that is not a span of columns of the sheet is dropped"
     );
-    // A hidden column with no width of its own gets the standard width of the office, not the
-    // default width of the part.
+    // A hidden column with no width of its own is written with the default width of the part, which
+    // it has in the model (11 digits of 2 millimeters in a package without styles, written in digits of
+    // 111 twips).
     workbook.replace_column_attrs(
         0,
         10,
@@ -250,7 +251,7 @@ fn columns_keep_other_attributes() -> Result<(), Box<dyn StdError>> {
     let sheet = &written(&workbook)?["xl/worksheets/sheet1.xml"].clone();
     assert!(
         sheet.contains(
-            r#"<sheetFormatPr defaultColWidth="11"/><cols><col min="1" max="4" width="20" customWidth="1" style="2"/><col min="9" max="9" width="5"/><col min="11" max="11" width="11.53" hidden="1"/></cols><sheetData>"#
+            r#"<sheetFormatPr defaultColWidth="11"/><cols><col min="1" max="4" width="20" customWidth="1" style="2"/><col min="9" max="9" width="5"/><col min="11" max="11" width="11.24" hidden="1"/></cols><sheetData>"#
         ),
         "{sheet}"
     );

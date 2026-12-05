@@ -2,20 +2,21 @@
 
 ## The compiled form
 
-The compiled form is the workbook in bytes, version 3, as it is once opened and calculated: the cells hold the results that the
+The compiled form is the workbook in bytes, version 4, as it is once opened and calculated: the cells hold the results that the
 compiler calculated (see [running](run.md)). All numbers are unsigned LEB128 unless the layout says otherwise.
 
 ```text
 model     = version:u8 date_system grammar:u8 settings strings names sheets macros
 settings  = case_sensitive:u8 whole_cell:u8 search:u8 precision_as_shown:u8 iteration_enabled:u8
-            steps minimum_change:f64le locale_tag digit_twips:f64le
+            steps minimum_change:f64le locale_tag digit_twips:f64le cell_style_digit_twips:f64le
 strings   = count (length bytes)*            texts of cells, error texts and formulas, once each
 names     = count (name scope+1 expression hidden:u8)*
 sheets    = count sheet*
 macros    = count (kind:u8 library name)*       the macro modules of the workbook, all of them whatever the pruning keeps; kind 0 Basic, 1 VBA
 sheet     = name visibility:u8 hidden_rows widths arrays columns
 hidden_rows = count (first rows_after filtered:u8)*
-widths    = count (first columns_after hidden:u8 unit:u8 size:f64le?)*   the columns hidden or with a width of their own; unit 0 none (no size), 1 points, 2 characters
+widths    = width count (first columns_after hidden:u8 width)*   the default width of the columns of the sheet, then the columns hidden or with a width of their own
+width     = unit:u8 size:f64le?             unit 0 none (no size), 1 points, 2 characters
 arrays    = count (first_row first_col last_row last_col dynamic:u8 formula_string value*)*   one value for each cell of the area, by columns
 columns   = count (column cell_count (row_distance tag value? formula_string?)*)*
 tag       = kind (0 none, 1 f64le, 2 whole as zigzag, 3 false, 4 true, 5 text, 6 error) | 8 when it has a formula
@@ -29,7 +30,7 @@ The row of a cell is the distance to the one before it in its column.
 The form holds what a calculation reads and no more. The styles and number formats of the cells, the validations, the filters,
 the heights of the rows, the comments, the settings that no calculation reads (`Settings::opaque`) and the opaque parts of the
 package are not stored: no function of the engine reads them (`CELL` gives a constant for `"format"`, `"color"`, `"parentheses"`
-and `"protect"`). The widths and hidden state of the columns and the digit of the default font are stored, since `CELL("width")`
+and `"protect"`). The widths and hidden state of the columns, the default width of the columns of each sheet and the digits of the default font and of the font of the default cell style are stored, since `CELL("width")`
 reads them, so the pruned workbook gives the same results. The embedded workbook (`--embed-book`) is the
 original file, and the workbook that an artifact writes out of it is that file, the template, with the values of the compiled
 workbook laid over it: it keeps them, and its values are the ones that the flow without compiling gives.
@@ -64,7 +65,7 @@ section named `sheetrs.payload` appended to the module, so that the artifact is 
 | --- | --- |
 | The cells, formulas (a shared group written out), values, names and array areas of a workbook read back from the compiled form as they were, and writing what was read gives the same bytes. | `model_roundtrip` in `sheetrs-compile` |
 | A number is stored in as many bytes as it needs, and a signed one as its zigzag. | `varint_zigzag_roundtrip` and `whole_numbers_exact` in `sheetrs-compile` |
-| The hidden state and the width, in points or in characters, of the columns that have either, and the digit of the default font, come back from the compiled form. | `column_widths_and_digit_kept` in `sheetrs-compile` |
+| The hidden state and the width, in points or in characters, of the columns that have either, the default width of the columns of each sheet, and the digits of the default font and of the font of the default cell style, come back from the compiled form. | `column_widths_and_digit_kept` in `sheetrs-compile` |
 | Bytes that are cut short or of another version are an error; an array larger than the bytes that follow is refused before it is built. | `cut_corrupt` (compiled form and payload) in `sheetrs-compile` |
 | The payload reads back as it was written, with and without the workbook, and its sections shrink. | `roundtrip_deflates` and `roundtrip_no_book` in `sheetrs-compile` |
 | The payload is found at the end of the artifact, and a file without the mark carries none. | `artifact_payload_after_runtime` in `sheetrs-compile` |
