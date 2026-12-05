@@ -514,7 +514,7 @@ impl<'a> Reader<'a> {
     /// `text`, the expression of a formula of `workbook` that does not parse, as `LibreOffice` reads it: in
     /// XLSX each operand that names an external workbook by a number that no external link of `workbook` has
     /// (`[1]Ext!A1`) is `#NAME?`, a name that is not found. `None` when no operand is such.
-    fn unlinked_read(
+    fn replace_unlinked(
         workbook: &Workbook,
         dialect: sheetrs_formula::Dialect,
         text: &str,
@@ -529,7 +529,7 @@ impl<'a> Reader<'a> {
     }
 
     /// Parses `text` as `LibreOffice` reads a formula of `workbook` when it loads the file (see
-    /// [`sheetrs_formula::parse_as_loaded`] and [`Reader::unlinked_read`]).
+    /// [`sheetrs_formula::parse_as_loaded`] and [`Reader::replace_unlinked`]).
     fn parse_loaded(
         workbook: &Workbook,
         dialect: sheetrs_formula::Dialect,
@@ -538,7 +538,7 @@ impl<'a> Reader<'a> {
     ) -> Option<Expr> {
         parse_as_loaded(text, dialect, context).ok().or_else(|| {
             parse_as_loaded(
-                &Self::unlinked_read(workbook, dialect, text)?,
+                &Self::replace_unlinked(workbook, dialect, text)?,
                 dialect,
                 context,
             )
@@ -559,7 +559,7 @@ impl<'a> Reader<'a> {
     }
 
     /// The error that the text of a formula that is not read calculates to, when it has one, with
-    /// its operands read as [`Reader::unlinked_read`] reads them.
+    /// its operands read as [`Reader::replace_unlinked`] reads them.
     fn unreadable_error(
         &self,
         view: &SheetView<'_>,
@@ -575,7 +575,7 @@ impl<'a> Reader<'a> {
             }
         };
         let body = self.body(text)?;
-        match Self::unlinked_read(self.workbook, self.dialect, body) {
+        match Self::replace_unlinked(self.workbook, self.dialect, body) {
             Some(read) => sheetrs_formula::unreadable_error(&read, self.dialect),
             None => sheetrs_formula::unreadable_error(body, self.dialect),
         }

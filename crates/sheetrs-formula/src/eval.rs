@@ -1204,7 +1204,7 @@ pub(crate) fn constant(value: Operand) -> Node {
 
 /// The value of a reference that is not there (`#REF!` alone, a sheet that the workbook lacks): a
 /// name that is not found in XLSX, as `LibreOffice` reads it, and the error of a reference in ODS.
-fn missing_reference() -> Node {
+fn read_missing_reference() -> Node {
     Box::new(|site, _| {
         error(if site.dialect() == Dialect::OpenFormula {
             ErrorKind::Ref
@@ -1219,8 +1219,7 @@ fn node(expression: &Expr, sheets: &[&str], sheet: usize) -> Node {
         Kind::Number(number) => constant(Operand::Scalar(Value::Number(*number))),
         Kind::Text(text) => constant(Operand::Scalar(Value::Text(Arc::from(text.as_str())))),
         Kind::Boolean(flag) => constant(Operand::Scalar(Value::Bool(*flag))),
-        // An error that is written alone as `#REF!` is the error that `LibreOffice` reads back in ODS.
-        Kind::Error(text) if text == "#REF!" => missing_reference(),
+        Kind::Error(text) if text == "#REF!" => read_missing_reference(),
         Kind::Error(text) => constant(error(ErrorKind::from_text(text))),
         // `Missing!#REF!` is a name that is not found when the workbook has no such sheet.
         Kind::ReferenceError(Some(named)) => {
@@ -1246,7 +1245,7 @@ fn node(expression: &Expr, sheets: &[&str], sheet: usize) -> Node {
         Kind::ReferenceError(None) => constant(error(ErrorKind::Ref)),
         Kind::Missing => constant(Operand::Scalar(Value::Empty)),
         Kind::Reference(reference) => match resolve(reference, sheets, sheet) {
-            None => missing_reference(),
+            None => read_missing_reference(),
             Some(area) => Box::new(move |site, _| {
                 // A range that holds a cell that a `MULTIPLE.OPERATIONS` replaces is an error where it
                 // is read.

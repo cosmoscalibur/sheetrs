@@ -34,7 +34,7 @@ pub fn rewrite_references(
     let mut written = String::with_capacity(text.len());
     let mut kept = 0;
     let mut changed = false;
-    for (at, end, calls) in operands(text, dialect) {
+    for (at, end, calls) in scan_operands(text, dialect) {
         let run = text[at..end].trim_end_matches([':', '.', '!']);
         let parts = if let Some(expression) = (!calls)
             .then(|| read_reference(run, dialect, context))
@@ -42,7 +42,7 @@ pub fn rewrite_references(
         {
             vec![(at, run.len(), expression)]
         } else {
-            let pieces = colon_parts(run, dialect);
+            let pieces = split_at_colons(run, dialect);
             if pieces.len() < 2 || is_colon_name(run, &pieces, dialect, context) {
                 continue;
             }
@@ -79,12 +79,13 @@ pub fn rewrite_references(
 /// `text`, the text of a formula of XLSX that does not parse, with each operand that names an external workbook by a
 /// number for which `unlinked` holds (`[1]Ext!A1`, `'[1]My Sheet'!A1`) written as `#NAME?`, the error that
 /// `LibreOffice` gives such an operand where it is calculated when the file has no external link of that number
-/// (`IF(1,1,[1]Ext!A1)` is 1). Returns `None` when no operand is such.
+/// (`IF(1,1,[1]Ext!A1)` is 1). The number 0, by which XLSX names the workbook itself (`[0]!Name`), is kept.
+/// Returns `None` when no operand is such.
 #[must_use]
 pub fn replace_external_operands(text: &str, unlinked: &dyn Fn(usize) -> bool) -> Option<String> {
     let mut written = String::with_capacity(text.len());
     let mut kept = 0;
-    for (at, end, _) in operands(text, Dialect::Ooxml) {
+    for (at, end, _) in scan_operands(text, Dialect::Ooxml) {
         let run = &text[at..end];
         let number = run
             .strip_prefix('\'')
@@ -92,7 +93,7 @@ pub fn replace_external_operands(text: &str, unlinked: &dyn Fn(usize) -> bool) -
             .strip_prefix('[')
             .and_then(|rest| rest.split_once(']'))
             .and_then(|(digits, _)| digits.parse::<usize>().ok());
-        if number.is_some_and(unlinked) {
+        if number.is_some_and(|number| number != 0 && unlinked(number)) {
             written.push_str(&text[kept..at]);
             written.push_str("#NAME?");
             kept = end;
@@ -105,15 +106,16 @@ pub fn replace_external_operands(text: &str, unlinked: &dyn Fn(usize) -> bool) -
 }
 
 /// The error of the text of a formula that does not parse for an operand joined by `:` to a name, when it has
-/// one: in XLSX a reference joined to a part that begins with a letter (`A20:B`, `A20:SUM(`) is a name that is not
-/// found, `#NAME?`; in ODS a part that begins with a letter and is not a reference is a name that is not found
-/// (`[.A20]:B`), and `Err:502` when it is called (`[.A20]:SUM()`).
-pub(crate) fn colon_name_error(text: &str, dialect: Dialect) -> Option<&'static str> {
+/// one; an operand that reads as a reference whole (`A1:B2`, `S1:S3!A1`) has none. In XLSX a reference joined to a
+/// part that begins with a letter (`A20:B`, `A20:SUM(`) is a name that is not found, `#NAME?`; in ODS a part that
+/// begins with a letter and is not a reference is a name that is not found (`[.A20]:B`), and `Err:502` when it is
+/// called (`[.A20]:SUM()`).
+pub(crate) fn find_colon_name_error(text: &str, dialect: Dialect) -> Option<&'static str> {
     let context = Context::default();
-    operands(text, dialect).find_map(|(at, end, calls)| {
+    scan_operands(text, dialect).find_map(|(at, end, calls)| {
         let run = text[at..end].trim_end_matches([':', '.', '!']);
-        let pieces = colon_parts(run, dialect);
-        if pieces.len() < 2 {
+        let pieces = split_at_colons(run, dialect);
+        if pieces.len() < 2 || (!calls && read_reference(run, dialect, context).is_some()) {
             return None;
         }
         if dialect == Dialect::Ooxml {
@@ -161,7 +163,7 @@ fn is_colon_name(
 
 /// The parts of the operand `run` between the `:` outside quotes and square brackets, as the byte at which each
 /// starts and the one after its end.
-fn colon_parts(run: &str, dialect: Dialect) -> Vec<(usize, usize)> {
+fn split_at_colons(run: &str, dialect: Dialect) -> Vec<(usize, usize)> {
     let mut parts = Vec::new();
     let mut start = 0;
     let mut at = 0;
@@ -183,7 +185,7 @@ fn colon_parts(run: &str, dialect: Dialect) -> Vec<(usize, usize)> {
 
 /// The operands of `text`, outside text in double quotes: the byte at which each starts, the one after its end and
 /// whether a call follows it.
-fn operands(text: &str, dialect: Dialect) -> impl Iterator<Item = (usize, usize, bool)> + '_ {
+fn scan_operands(text: &str, dialect: Dialect) -> impl Iterator<Item = (usize, usize, bool)> + '_ {
     let mut at = 0;
     std::iter::from_fn(move || {
         while let Some(character) = text[at..].chars().next() {
@@ -382,7 +384,11 @@ mod tests {
 
     #[test]
     fn unlinked_external_operands_are_names_not_found() {
-        let unlinked = |number: usize| number == 2;
+        let unlinked = |number: usize| number != 1;
+        assert_eq!(
+            replace_external_operands("[0]!Name+[2]X!A1", &unlinked).as_deref(),
+            Some("[0]!Name+#NAME?")
+        );
         assert_eq!(
             replace_external_operands("IF(1,1,[2]Ext!A20)+'[2]My Sheet'!A1", &unlinked).as_deref(),
             Some("IF(1,1,#NAME?)+#NAME?")

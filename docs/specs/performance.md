@@ -66,11 +66,10 @@ compared byte by byte:
 The peak of the calculation phase of `formula_phases` on `TC2025` has two levels from run to run of the
 same build, about 444 MB and about 460 MB (the resident set after the phase about 200 MB and about 255 MB):
 the threads that read the formulas and calculate allocate in arenas of the allocator of their own, and how
-the memory they free is reused changes with the order in which they run. A rise of 3 % (about 14 MB)
-measured against `6c4c891` is that change of level, not a change of the code: in an interleaved A/B, the
-build of `6c4c891` reached the higher level in 3 of 11 runs and the later one in 4 of 10, with the same
-lower level (medians 444.6 and 445.4 MB), and with `MALLOC_ARENA_MAX=1` both stay at the lower level
-(medians 446.1 and 443.2 MB over 6 runs each). A comparison of peaks of this phase takes the median of
+the memory they free is reused changes with the order in which they run. In an interleaved A/B of the builds of `6c4c891` and `8074422`, the first reached the higher level in 3 of 11
+runs and the second in 4 of 10, with the same lower level (medians 444.6 and 445.4 MB), and with
+`MALLOC_ARENA_MAX=1` both stay at the lower level (medians 446.1 and 443.2 MB over 6 runs each), so a
+difference of about 14 MB (3 %) between two single runs is that change of level. A comparison of peaks of this phase takes the median of
 several interleaved runs, never one run of each.
 
 Not done, with the reason: the graph is already built once for hiding rows, the conversions and the
