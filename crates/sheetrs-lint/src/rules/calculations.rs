@@ -13,6 +13,10 @@ impl Rule for DoubleOperator {
         "perfectxl/double-operator"
     }
 
+    fn reads_formulas(&self) -> bool {
+        true
+    }
+
     fn check_formula(&mut self, formula: &FormulaCell<'_>, _: &Config, found: &mut Vec<Violation>) {
         if let Some(pair) = first_pair(formula.text) {
             found.push(Violation {

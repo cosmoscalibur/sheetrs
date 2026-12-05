@@ -90,7 +90,7 @@ pub(crate) fn report(
         for (first, last) in boxes(&own) {
             found.push(Violation {
                 rule,
-                scope: Scope::Sheet(sheet),
+                scope: Scope::Range(sheet, first, last),
                 severity,
                 message: message(&text(first, last)),
             });
@@ -171,7 +171,7 @@ pub(crate) fn report_areas(
         for (first, last) in area_boxes(&own) {
             found.push(Violation {
                 rule,
-                scope: Scope::Sheet(sheet),
+                scope: Scope::Range(sheet, first, last),
                 severity,
                 message: message(&text(first, last)),
             });

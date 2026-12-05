@@ -64,6 +64,10 @@ impl Rule for CurrentSheetReference {
         "perfectxl/current-sheet-reference"
     }
 
+    fn reads_formulas(&self) -> bool {
+        true
+    }
+
     fn check(&mut self, workbook: &Workbook, _: &Config, _: &mut Vec<Violation>) {
         self.names = sheet_names(workbook);
         self.cells.clear();
@@ -107,6 +111,10 @@ pub struct DoubleCount;
 impl Rule for DoubleCount {
     fn id(&self) -> RuleId {
         "perfectxl/double-count"
+    }
+
+    fn reads_formulas(&self) -> bool {
+        true
     }
 
     fn check_formula(&mut self, formula: &FormulaCell<'_>, _: &Config, found: &mut Vec<Violation>) {
@@ -201,6 +209,10 @@ pub struct ReferenceToError {
 impl Rule for ReferenceToError {
     fn id(&self) -> RuleId {
         "perfectxl/reference-to-excel-error"
+    }
+
+    fn reads_formulas(&self) -> bool {
+        true
     }
 
     fn check(&mut self, workbook: &Workbook, _: &Config, _: &mut Vec<Violation>) {

@@ -46,6 +46,18 @@ impl Rule for InconsistentFormula {
         "excelint/inconsistent-reference"
     }
 
+    fn ids(&self) -> Vec<RuleId> {
+        vec![
+            "excelint/inconsistent-reference",
+            "excelint/inconsistent-sheet",
+            "excelint/inconsistent-constant",
+        ]
+    }
+
+    fn reads_formulas(&self) -> bool {
+        true
+    }
+
     fn check(&mut self, workbook: &Workbook, _: &Config, _: &mut Vec<Violation>) {
         self.names = workbook
             .sheets()

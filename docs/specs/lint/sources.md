@@ -69,5 +69,7 @@ modes. `excelint/inconsistent-reference`, `excelint/inconsistent-sheet` and `exc
 These rules answer no check of the two sources, so they are rules of the project and are kept apart: `sheetrs/many-sheets`
 (many sheets), `sheetrs/nested-if` (nested `IF`), `sheetrs/many-sheets-read` (many distinct sheets read), `sheetrs/similar-sheet-names` (sheet names that are alike), `sheetrs/empty-sheet` (empty sheet), `sheetrs/whole-line-reference`
 (whole column or row), `sheetrs/name-in-several-scopes` (a name in two scopes), `sheetrs/non-descriptive-sheet-name` (non-descriptive sheet name), `sheetrs/long-text` (long
-text), `sheetrs/name-with-lost-reference` (name with `#REF!`), `sheetrs/personal-data` (the patterns of Sensitive Data) and `sheetrs/empty-string-test` (test against the empty text). Each stays only with its own
+text), `sheetrs/name-with-lost-reference` (name with `#REF!`), `sheetrs/personal-data` (the patterns of Sensitive Data), `sheetrs/empty-string-test` (test against the empty text) and `sheetrs/unreadable-formula` (a formula that the model
+cannot read, which does not calculate what its text says and which the rules over the tree cannot examine; the restored
+text is what `LibreOffice` reads, observed by `observe_unreadable.py` of `sheetrs-testkit`). Each stays only with its own
 justification, and the ones that the owner does not want are removed.

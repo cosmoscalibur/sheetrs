@@ -11,8 +11,13 @@ The identifier of a rule is the name of its origin and the name of the rule: `pe
 
 A violation has a rule (`perfectxl/date-1904-system-enabled`), a scope (the workbook, a sheet or a cell), a severity and a
 message. The rules run in the order of `rules::all`, which groups them by what they read, and report in the
-order of the workbook; the rules about text read the text of an unreadable formula as the file wrote it, and the
-rules about the tree skip it.
+order of the workbook; the rules about text read the text of an unreadable formula as the file wrote it, the
+rules about the tree skip it, and `sheetrs/unreadable-formula` reports it. [Settings](settings.md) say which rules run, the
+least serious severity reported and the parameters; a rule declares its identifiers (`Rule::ids`) and whether it reads the
+formulas (`Rule::reads_formulas`), so a rule none of whose identifiers is selected does not run and the walk over the
+formulas is not done when no rule that runs reads them. `output` writes the report as text, JSON or SARIF 2.1.0, as
+`sheetrs lint` prints it (see [command line](../compile/cli.md#lint)). A finding about a box of cells has the scope
+`Scope::Range` with its first and last cell, besides the box in its message.
 
 A run reads the formulas once. `Linter::lint` calls `Rule::check` on every rule (what a rule reports on the
 workbook as a whole, and what it takes from the workbook to read the formulas), then walks the formulas with
@@ -71,6 +76,7 @@ the walk (`formulas`) apart from the share of each rule.
 | `perfectxl/hidden-worksheet`, `perfectxl/very-hidden-worksheet` | A hidden sheet, and a very hidden one (each its own check in the source), which the message tells apart because the user cannot unhide it from the menu. Hidden rows and columns are `perfectxl/hidden-rows`. | none | Observation for a hidden sheet, Risk for a very hidden one | `hidden_and_very_hidden_sheets_are_told_apart` |
 | `perfectxl/date-1904-system-enabled` | One violation for the workbook when it counts dates from 1904. A custom date system is not that one, and the cells are not read. | none | Weakness | `the_1904_system_is_reported_once`, `a_custom_date_system_is_not_the_1904_one` |
 | `sheetrs/macros-present` | One violation for the workbook when the model lists macro modules, however many; the code is not read. | none | Weakness | `macros_are_reported_once_however_many_modules` |
+| `sheetrs/unreadable-formula` | A formula that the model cannot read, one violation for each cell. When the text once its open parentheses are closed at its end is one that the model reads, the message gives it as the text that `LibreOffice` reads (in the grammar of XLSX, moved to the cell of a shared formula): `LibreOffice` closes them when it loads the file and calculates the closed formula (`=SUM(A20:A22` is `=SUM(A20:A22)`), unless what comes before the closing ones is an operator, a separator or a bare parenthesis (`=ROUND(A20+` stays an error, `Err:511`). Any other text (`=A20+`, `=A20))`, `=Table1[Col]`) is reported without a restored text, because `LibreOffice` keeps it as it is and calculates an error; it moves the references that it could read when lines are deleted (`=A20+` becomes `=A19+`). A rule of the project: a formula that cannot be read does not calculate what its text says. | none | Risk | `an_unreadable_formula_is_reported_with_what_the_office_reads`, `a_shared_formula_is_restored_at_each_cell_and_an_ods_one_in_the_grammar_of_xlsx`, and `open_parentheses_are_closed_at_the_end`, `what_stays_an_error_once_closed_has_no_restored_text` in `restore.rs`; the oracle by `observe_unreadable.py` of `sheetrs-testkit` |
 
 ## Profile
 
@@ -125,7 +131,5 @@ was 34.7 s and 55.4 s. The shares of the time that remain:
 | --- | --- | --- |
 | The rules were first written from the list of the linter that the project had before, not from the sources; each one is to be brought to its source or marked as its own, and ExceLint's analysis departs from the paper where the paper does not say enough (see sources.md). | M6 | [sources.md](sources.md). |
 | The other rules of the reference are not written: `ERR103`, `CALC202`, `CALC205`, `REF304`, `REF305`, `REF306`, `REF309`, `REF310`, `INT401` to `INT403`, `CPX502`, `CPX503`, `VUL601`, `DATA703`, `DATA706`, `EXT801`, `EXT802`, `FILE1001` and `FILE1002`. | M6 | The ones that read formulas need the tree of a formula and the dependencies of the cells (`sheetrs-formula`, `sheetrs-calc`); the ones about conditional formats, merged cells and file properties need the model to expose them. |
-| The parameters have no file: the configuration is a struct with defaults. | M6 | A file format for the configuration and the per-sheet overrides of the reference. |
-| The report has no output formats (text, JSON, SARIF) and the command line has no `lint`. | M6 | The shape of the report and of the command. |
-| Repairing what the linter finds (an unreadable formula that the office would close, `A20+` as `A19+`) is not done. | M6 | The linter owns the detection and the restoration of unreadable formulas. |
+| The model does not read what `LibreOffice` reads of an unreadable formula: it calculates `Err:508` for a parenthesis left open where `LibreOffice` calculates the closed text that `sheetrs/unreadable-formula` gives, and deleting lines does not move the references of an unreadable text as `LibreOffice` does (`A20+` to `A19+`, `observe_unreadable.py`). | M6 | The reading of the closed text in `sheetrs-formula` and `sheetrs-calc`, and a reading of the references of a text that does not parse in the deletion of `sheetrs-ops` (see [delete](../ops/delete.md)). |
 | `excelint/inconsistent-reference` takes about half of the run of the linter, because the cut search reads a region once per level. | M6 | A cut search that does not read the cells of a region at each level. |

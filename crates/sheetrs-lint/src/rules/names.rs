@@ -54,6 +54,10 @@ impl Rule for UnusedName {
         "perfectxl/unused-defined-names"
     }
 
+    fn reads_formulas(&self) -> bool {
+        true
+    }
+
     fn check(&mut self, workbook: &Workbook, _: &Config, _: &mut Vec<Violation>) {
         self.pending = workbook
             .names()

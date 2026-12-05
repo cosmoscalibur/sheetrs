@@ -26,6 +26,10 @@ impl Rule for VolatileFunction {
         "perfectxl/volatile-function"
     }
 
+    fn reads_formulas(&self) -> bool {
+        true
+    }
+
     fn check_formula(&mut self, formula: &FormulaCell<'_>, _: &Config, _: &mut Vec<Violation>) {
         let masked = mask_quoted(formula.text).to_ascii_uppercase();
         if let Some(which) = VOLATILE.iter().position(|name| calls(&masked, name)) {
@@ -56,6 +60,10 @@ pub struct EmptyStringTest {
 impl Rule for EmptyStringTest {
     fn id(&self) -> RuleId {
         "sheetrs/empty-string-test"
+    }
+
+    fn reads_formulas(&self) -> bool {
+        true
     }
 
     fn check_formula(&mut self, formula: &FormulaCell<'_>, _: &Config, _: &mut Vec<Violation>) {
@@ -96,7 +104,7 @@ impl Rule for LegacyArray {
             for (first, last) in groups::area_boxes(&areas) {
                 found.push(Violation {
                     rule: self.id(),
-                    scope: Scope::Sheet(sheet),
+                    scope: Scope::Range(sheet, first, last),
                     severity: Severity::Weakness,
                     message: format!(
                         "Legacy array formula (CSE) found in range: {}. Convert to dynamic array.",

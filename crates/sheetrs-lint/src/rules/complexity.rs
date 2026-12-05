@@ -28,6 +28,19 @@ impl Rule for FormulaComplexity {
         "perfectxl/many-nested-functions"
     }
 
+    fn ids(&self) -> Vec<RuleId> {
+        vec![
+            "perfectxl/many-nested-functions",
+            "perfectxl/many-operations",
+            "perfectxl/many-references",
+            "perfectxl/long-formula",
+        ]
+    }
+
+    fn reads_formulas(&self) -> bool {
+        true
+    }
+
     fn check_formula(
         &mut self,
         formula: &FormulaCell<'_>,
@@ -39,6 +52,7 @@ impl Rule for FormulaComplexity {
             pos,
             tree: Some(tree),
             text,
+            ..
         } = *formula
         else {
             return;
@@ -96,6 +110,10 @@ pub struct NestedIf;
 impl Rule for NestedIf {
     fn id(&self) -> RuleId {
         "sheetrs/nested-if"
+    }
+
+    fn reads_formulas(&self) -> bool {
+        true
     }
 
     fn check_formula(

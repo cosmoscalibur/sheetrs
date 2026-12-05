@@ -1,6 +1,6 @@
 [package]
 name = "sheetrs-lint"
-description = "The rules of the linter, over the workbook that the model reads"
+description = "The rules of the linter, over the workbook that the model reads, their settings and the formats of the report"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,6 +13,8 @@ sheetrs-calc.workspace = true
 sheetrs-core.workspace = true
 sheetrs-formula.workspace = true
 libm.workspace = true
+serde_json.workspace = true
+toml_edit.workspace = true
 
 [lints]
 workspace = true

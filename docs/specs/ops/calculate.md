@@ -16,3 +16,4 @@
 
 | Defect | Closes in | Why it waits |
 | --- | --- | --- |
+| A formula with a parenthesis left open calculates to `Err:508`, where `LibreOffice` closes it at the end when it loads the file and calculates the closed text (`=SUM(A20:A22` is 63 over 20, 21 and 22; `=SUM(` is 0), unless an operator, a separator or a bare parenthesis is left before the closing ones (`=ROUND(A20+` is `Err:511`); `observe_unreadable.py` of `sheetrs-testkit`. The text that `LibreOffice` reads is the one that `sheetrs/unreadable-formula` gives (see [linter](../lint/README.md)). | M6 | The parser reads the closed text as the formula of the cell, which changes what the readers keep as unreadable. |

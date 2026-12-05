@@ -30,6 +30,16 @@ impl Rule for VbaCode {
         "perfectxl/recorded-macro"
     }
 
+    fn ids(&self) -> Vec<RuleId> {
+        vec![
+            "perfectxl/recorded-macro",
+            "perfectxl/auto-run-macro",
+            "perfectxl/long-sub-or-function",
+            "perfectxl/non-modular-code-base",
+            "perfectxl/missing-error-handling",
+        ]
+    }
+
     fn check(&mut self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
         let modules: Vec<(&str, &str)> = workbook
             .macro_modules()

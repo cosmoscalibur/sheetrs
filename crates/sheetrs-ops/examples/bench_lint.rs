@@ -1,5 +1,6 @@
-//! Measures the linter on a workbook, rule by rule: `bench_lint <input.xlsx> [rule]`. With a rule, only that rule runs
-//! (a second argument that is a path to a `.xlsx` file is ignored, for `scripts/profile.sh`).
+//! Measures the linter on a workbook, rule by rule: `bench_lint <input.xlsx> [rule]`. With a rule (any of its
+//! identifiers), only that rule runs (a second argument that is a path to a `.xlsx` file is ignored, for
+//! `scripts/profile.sh`), and the formulas are walked only when it reads them, as `Linter::lint` does.
 //!
 //! It runs the rules as `Linter::lint` does, with one walk over the formulas for all of them, and prints one tab
 //! separated line, `phase<TAB>milliseconds<TAB>peak_kib<TAB>rss_kib`, for `read`, for `formulas` (the walk without
@@ -57,7 +58,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     let mut rules: Vec<Box<dyn Rule>> = rules::all()
         .into_iter()
-        .filter(|rule| only.as_deref().is_none_or(|only| only == rule.id()))
+        .filter(|rule| {
+            only.as_deref()
+                .is_none_or(|only| rule.ids().contains(&only))
+        })
         .collect();
     let mut found: Vec<Vec<Violation>> = vec![Vec::new(); rules.len()];
     let mut spent = vec![Duration::ZERO; rules.len()];
@@ -73,16 +77,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let before_walk: Duration = spent.iter().sum();
     reset_peak();
     let walk_started = Instant::now();
-    visit_formulas(&workbook, |formula| {
-        // One reading of the clock per rule: the end of a rule is the start of the next.
-        let mut begun = Instant::now();
-        for (index, rule) in rules.iter_mut().enumerate() {
-            rule.check_formula(formula, &config, &mut found[index]);
-            let ended = Instant::now();
-            spent[index] += ended.duration_since(begun);
-            begun = ended;
-        }
-    });
+    if rules.iter().any(|rule| rule.reads_formulas()) {
+        visit_formulas(&workbook, |formula| {
+            // One reading of the clock per rule: the end of a rule is the start of the next.
+            let mut begun = Instant::now();
+            for (index, rule) in rules.iter_mut().enumerate() {
+                rule.check_formula(formula, &config, &mut found[index]);
+                let ended = Instant::now();
+                spent[index] += ended.duration_since(begun);
+                begun = ended;
+            }
+        });
+    }
     let walk = walk_started.elapsed();
     let in_rules = spent.iter().sum::<Duration>().saturating_sub(before_walk);
     println!(
