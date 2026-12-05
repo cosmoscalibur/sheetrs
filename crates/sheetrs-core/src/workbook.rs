@@ -278,6 +278,8 @@ pub struct Workbook {
     default_font_issue: Option<String>,
     /// The cell styles, by their number.
     cell_styles: Vec<CellStyle>,
+    /// The number of the first style of `cell_styles` that equals each one.
+    style_numbers: std::collections::HashMap<CellStyle, u32>,
     /// The style of the cells that name none.
     default_cell_style: CellStyle,
     file: FileProperties,
@@ -286,6 +288,11 @@ pub struct Workbook {
 impl Workbook {
     /// Sets the cell styles: `styles[style]` is the style of that number.
     pub fn set_cell_styles(&mut self, styles: Vec<CellStyle>) {
+        self.style_numbers.clear();
+        for (number, style) in styles.iter().enumerate().rev() {
+            self.style_numbers
+                .insert(style.clone(), u32::try_from(number).unwrap_or(0));
+        }
         self.cell_styles = styles;
     }
 
@@ -293,14 +300,15 @@ impl Workbook {
     /// with the default protection is the style 0, which a workbook has from the start.
     pub fn style_for(&mut self, style: CellStyle) -> u32 {
         if self.cell_styles.is_empty() {
-            self.cell_styles.push(CellStyle::default());
+            self.set_cell_styles(vec![CellStyle::default()]);
         }
-        let found = self.cell_styles.iter().position(|known| *known == style);
-        let index = found.unwrap_or_else(|| {
-            self.cell_styles.push(style);
-            self.cell_styles.len() - 1
-        });
-        u32::try_from(index).unwrap_or(0)
+        if let Some(&number) = self.style_numbers.get(&style) {
+            return number;
+        }
+        let number = u32::try_from(self.cell_styles.len()).unwrap_or(0);
+        self.style_numbers.insert(style.clone(), number);
+        self.cell_styles.push(style);
+        number
     }
 
     /// The number of the style whose number format is `code`, as the office shows it, with the

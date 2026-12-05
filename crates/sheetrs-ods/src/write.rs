@@ -327,23 +327,7 @@ pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(),
         let locale = workbook.settings().locale.as_ref();
         let styles = locale.map(|locale| package_styles(package, locale, &version));
         let styles = styles.transpose()?.flatten();
-        // The settings are written again only when they open on another sheet than the model's.
-        let settings = package
-            .parts
-            .iter()
-            .find(|part| part.name == SETTINGS_PART)
-            .filter(|part| {
-                crate::properties::settled_active_sheet(workbook, &part.bytes)
-                    != workbook.active_sheet()
-            })
-            .zip(active_name)
-            .and_then(|(part, name)| crate::properties::with_active_sheet(&part.bytes, name));
-        // A package without settings opens on the first shown table: settings are added when
-        // the model opens on another one.
-        let added_settings = active_name.filter(|_| {
-            !has_part(package, SETTINGS_PART)
-                && crate::properties::settled_active_sheet(workbook, &[]) != workbook.active_sheet()
-        });
+        let (settings, added_settings) = package_settings(workbook, package, active_name);
         let added_styles = styles.is_some() && !has_part(package, "styles.xml");
         for part in package.parts.iter().filter(|part| part.name != "mimetype") {
             archive.start_file(part.name.as_str(), deflated)?;
@@ -383,8 +367,10 @@ pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(),
             }
         }
     } else {
-        // The office opens on the first sheet when no settings name another.
-        let active_name = active_name.filter(|_| workbook.active_sheet() > 0);
+        // The office opens on the first shown table when no settings name another.
+        let active_name = active_name.filter(|_| {
+            crate::properties::settled_active_sheet(workbook, &[]) != workbook.active_sheet()
+        });
         archive.start_file(MANIFEST_PART, deflated)?;
         archive.write_all(
             manifest(workbook.settings().locale.is_some(), active_name.is_some()).as_bytes(),
@@ -402,6 +388,32 @@ pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(),
     }
     archive.finish()?;
     Ok(())
+}
+
+/// The `settings.xml` of `package` rewritten to open on the sheet `active_name` of `workbook`,
+/// when the package has one that opens on another sheet; and the name of that sheet when the
+/// package has none and would open on another sheet, the first shown table, so that settings
+/// are added.
+fn package_settings<'a>(
+    workbook: &Workbook,
+    package: &OpaquePackage,
+    active_name: Option<&'a str>,
+) -> (Option<Vec<u8>>, Option<&'a str>) {
+    let rewritten = package
+        .parts
+        .iter()
+        .find(|part| part.name == SETTINGS_PART)
+        .filter(|part| {
+            crate::properties::settled_active_sheet(workbook, &part.bytes)
+                != workbook.active_sheet()
+        })
+        .zip(active_name)
+        .and_then(|(part, name)| crate::properties::with_active_sheet(&part.bytes, name));
+    let added = active_name.filter(|_| {
+        !has_part(package, SETTINGS_PART)
+            && crate::properties::settled_active_sheet(workbook, &[]) != workbook.active_sheet()
+    });
+    (rewritten, added)
 }
 
 fn has_part(package: &OpaquePackage, name: &str) -> bool {

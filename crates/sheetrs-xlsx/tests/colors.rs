@@ -293,6 +293,16 @@ fn cases() -> Vec<(String, Case)> {
             ),
         ),
         ("bases".to_owned(), bases()),
+        (
+            "first_xf_colored".to_owned(),
+            Case {
+                xfs: [(3, 2, 0)]
+                    .into_iter()
+                    .chain(bases().xfs.into_iter().skip(1))
+                    .collect(),
+                ..bases()
+            },
+        ),
         ("system_0".to_owned(), system_colors(0)),
         ("system_12".to_owned(), system_colors(12)),
         ("system_24".to_owned(), system_colors(24)),
@@ -342,6 +352,8 @@ fn book(case: &Case) -> Result<Cursor<Vec<u8>>, Box<dyn StdError>> {
         }
         rows.push_str("</row>");
     }
+    // The last cell of the window has no style.
+    rows.push_str(r#"<row r="30"><c r="L30"><v>1</v></c></row>"#);
     let mut relationships = format!(
         r#"<Relationship Id="rId1" Type="{REL_NS}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="{REL_NS}/styles" Target="styles.xml"/>"#
     );
@@ -541,5 +553,11 @@ fn fonts_and_fills_count_against_their_base() -> Result<(), Box<dyn StdError>> {
     // The first fill, when it is not the one of the base, is yellow.
     assert_eq!(colors(&workbook, 5).1, Some(0xFF_FF00));
     assert_eq!(colors(&workbook, 6).1, Some(0x00_FF00));
+    // A cell without `s` has no color, whatever the first `xf` says.
+    let workbook = read("first_xf_colored")?;
+    assert_eq!(colors(&workbook, 0), (Some(0x00_00FF), Some(0x00_FF00)));
+    let unstyled = CellPos { row: 29, col: 11 };
+    assert_eq!(workbook.font_color_of(0, unstyled), None);
+    assert_eq!(workbook.background_of(0, unstyled), None);
     Ok(())
 }

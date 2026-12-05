@@ -547,19 +547,25 @@ pub(crate) fn parse_cell_styles<R: BufRead>(
         custom_indexed: false,
     };
     let mut list = StyleList::Other;
+    // Whether the end of `cellXfs` was read.
+    let mut styles_read = false;
     // Whether the `xf` read last is open, so that a `protection` inside it belongs to it.
     let mut in_xf = false;
     loop {
         buf.clear();
-        let event = reader
-            .read_event_into(&mut buf)
-            .map_err(|error| error.to_string())?;
+        let event = match reader.read_event_into(&mut buf) {
+            Ok(event) => event,
+            // What follows the cell styles only adds the palette: an error there keeps them.
+            Err(_) if styles_read => break,
+            Err(error) => return Err(error.to_string()),
+        };
         let (Event::Empty(element) | Event::Start(element)) = &event else {
             match event {
                 Event::End(element)
                     if ["fonts", "fills", "cellStyleXfs", "cellXfs"]
                         .contains(&element.local_name().as_ref()) =>
                 {
+                    styles_read |= list == StyleList::CellXfs;
                     list = StyleList::Other;
                 }
                 Event::End(element) if element.local_name().as_ref() == "xf" => in_xf = false,

@@ -1474,6 +1474,14 @@ impl<'a> SheetBuilder<'a> {
         self.sheet.appearance.line_style(pos).is_some()
     }
 
+    /// The cell style of the number `number` of the workbook.
+    #[must_use]
+    pub fn cell_style(&self, number: u32) -> Option<&crate::CellStyle> {
+        self.workbook
+            .cell_styles()
+            .get(usize::try_from(number).ok()?)
+    }
+
     /// Sets whether the sheet is shown.
     pub fn set_visibility(&mut self, visibility: Visibility) {
         self.sheet.visibility = visibility;

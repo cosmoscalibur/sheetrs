@@ -377,11 +377,12 @@ pub(crate) fn parse_theme<R: BufRead>(source: R) -> Option<Vec<Option<u32>>> {
             Event::End(element) if element.local_name().as_ref() == "clrScheme" => {
                 return Some(colors);
             }
-            Event::Start(element) if in_scheme => {
+            Event::Start(element) | Event::Empty(element) if in_scheme => {
                 let name = element.local_name();
-                slot = THEME_SLOTS.iter().position(|known| *known == name.as_ref());
-            }
-            Event::Empty(element) if in_scheme => {
+                if let Some(found) = THEME_SLOTS.iter().position(|known| *known == name.as_ref()) {
+                    slot = Some(found);
+                    continue;
+                }
                 let Some(index) = slot else { continue };
                 let read = |name: &str| attribute(&element, name, "theme").ok().flatten();
                 let hex = |text: String| u32::from_str_radix(text.trim(), 16).ok();
@@ -403,7 +404,11 @@ pub(crate) fn parse_theme<R: BufRead>(source: R) -> Option<Vec<Option<u32>>> {
                     *entry = color.map(|color| color & 0xFF_FFFF);
                 }
             }
-            Event::End(_) if in_scheme => {}
+            Event::End(element)
+                if in_scheme && THEME_SLOTS.contains(&element.local_name().as_ref()) =>
+            {
+                slot = None;
+            }
             Event::Eof => return Some(colors),
             _ => {}
         }
@@ -431,6 +436,16 @@ mod tests {
         ] {
             assert_eq!(tinted(color, tint), expected, "{color:06X} {tint}");
         }
+    }
+
+    #[test]
+    fn theme_colors_with_and_without_children() {
+        let theme = r#"<a:theme xmlns:a="m"><a:themeElements><a:clrScheme name="T"><a:dk1><a:srgbClr val="1F497D"></a:srgbClr></a:dk1><a:lt1><a:sysClr val="window" lastClr="000000"><a:alpha val="1"/></a:sysClr></a:lt1><a:dk2><a:srgbClr val="44546A"/></a:dk2></a:clrScheme></a:themeElements></a:theme>"#;
+        let colors = parse_theme(theme.as_bytes()).unwrap_or_default();
+        assert_eq!(
+            &colors[..4],
+            &[Some(0xFF_FFFF), Some(0x1F_497D), None, Some(0x44_546A)]
+        );
     }
 
     #[test]
