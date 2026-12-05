@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Observes the width that LibreOffice gives a column without a width of its own, and what `CELL("width")` says of
-it, for XLSX sheets with each `<sheetFormatPr>` and styles part, for ODS files with each default column style, and for
+it, for XLSX sheets with each `<sheetFormatPr>` and styles part, for a column D of an element `<col>` with and without
+`width`, for ODS files with each default column style, and for
 a new document.
 
 `observe_default_width.py <output>` writes `case<TAB>width<TAB>loaded<TAB>calculated` for each case: the width of
@@ -51,6 +52,15 @@ FONTS = {
     "_liberation12_normal": ("Liberation Sans", 12, True),
 }
 
+# The `<cols>` of column D of each XLSX case of `COLS_CASES`: an element without `width`, and one of 10 digits.
+COLS = {
+    "_col_bare": '<cols><col min="4" max="4"/></cols>',
+    "_col_10": '<cols><col min="4" max="4" width="10" customWidth="1"/></cols>',
+}
+
+# The `<sheetFormatPr>` and fonts that the cases of `COLS` are measured with.
+COLS_CASES = [(name, suffix) for name in ("none", "default_15") for suffix in ("", "_calibri11")]
+
 # The styles of an ODS file: the properties of the default style of the columns, of the style of every column, or
 # none.
 ODS_CASES = {
@@ -80,7 +90,7 @@ def styles_xml(font):
     )
 
 
-def xlsx(path, sheet_format, font):
+def xlsx(path, sheet_format, font, cols=""):
     styles_type = (
         '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.'
         'spreadsheetml.styles+xml"/>'
@@ -117,7 +127,7 @@ def xlsx(path, sheet_format, font):
             z.writestr("xl/styles.xml", styles_xml(font))
         z.writestr(
             "xl/worksheets/sheet1.xml",
-            f'<?xml version="1.0"?><worksheet xmlns="{MAIN}">{sheet_format or ""}<sheetData><row r="1">'
+            f'<?xml version="1.0"?><worksheet xmlns="{MAIN}">{sheet_format or ""}{cols}<sheetData><row r="1">'
             f'<c r="A1"><f>{FORMULA.replace(chr(34), "&quot;")}</f></c></row></sheetData></worksheet>',
         )
 
@@ -203,6 +213,15 @@ def main():
                     width, loaded, calculated = measure(document)
                     document.close(True)
                     out.write(f"{name}{suffix}\t{width}\t{loaded:g}\t{calculated:g}\n")
+            for name, suffix in COLS_CASES:
+                for cols_suffix, cols in COLS.items():
+                    case = f"{name}{suffix}{cols_suffix}"
+                    path = work / f"{case}.xlsx"
+                    xlsx(path, FORMATS[name], FONTS[suffix], cols)
+                    document = load(desktop, path)
+                    width, loaded, calculated = measure(document)
+                    document.close(True)
+                    out.write(f"{case}\t{width}\t{loaded:g}\t{calculated:g}\n")
             for name, (default_style, column_width) in ODS_CASES.items():
                 path = work / f"{name}.ods"
                 ods(path, default_style, column_width)

@@ -21,7 +21,7 @@ spec = importlib.util.spec_from_file_location(
 oracle = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(oracle)
 
-from com.sun.star.sheet.ConditionOperator import GREATER
+from com.sun.star.sheet.ConditionOperator import BETWEEN, FORMULA, GREATER
 
 
 def save(desktop, work):
@@ -42,6 +42,23 @@ def save(desktop, work):
         )
     )
     cells.ConditionalFormat = formats
+    # Two more formats, each over cells apart: a range between two numbers and a formula.
+    for cells_name, condition in (
+        ("C1:C2", ((BETWEEN, "1", "3"), "Bad")),
+        ("E2:F3", ((FORMULA, "$A2>2", ""), "Good")),
+    ):
+        (operator, first, second), style = condition
+        cells = sheet.getCellRangeByName(cells_name)
+        formats = cells.ConditionalFormat
+        formats.addNew(
+            (
+                oracle.property_value("Operator", operator),
+                oracle.property_value("Formula1", first),
+                oracle.property_value("Formula2", second),
+                oracle.property_value("StyleName", style),
+            )
+        )
+        cells.ConditionalFormat = formats
     for kind, name in (("xlsx", "Calc MS Excel 2007 XML"), ("ods", "calc8")):
         document.storeToURL(
             (work / f"cf.{kind}").as_uri(), (oracle.property_value("FilterName", name),)
@@ -85,6 +102,12 @@ def main():
         with zipfile.ZipFile(work / "cf.ods") as package:
             content = package.read("content.xml").decode()
         print(f"ods\tstyle:map\t{'<style:map' in content}")
+        for found in re.findall(r"<style:map [^>]*>", content):
+            print(f"ods\tmap\t{found}")
+        for found in re.findall(r"<calcext:condition [^>]*>", content):
+            print(f"ods\tcalcext\t{found}")
+        for found in re.findall(r"<table:table-cell [^>]*style-name=\"ce[^>]*>", content):
+            print(f"ods\tcell\t{found}")
         for name in ("cf.ods", "map_only.ods"):
             document = desktop.loadComponentFromURL(
                 (work / name).as_uri(),
@@ -97,8 +120,20 @@ def main():
                 sheet.getCellByPosition(0, row).ConditionalFormat.getCount()
                 for row in range(5)
             ]
-            formats = len(sheet.ConditionalFormats.getConditionalFormats())
-            print(f"{name}\tformats\t{formats}\tconditions of A1:A5\t{counts}")
+            formats = sheet.ConditionalFormats.getConditionalFormats()
+            print(f"{name}\tformats\t{len(formats)}\tconditions of A1:A5\t{counts}")
+            for format in formats:
+                ranges = format.Range.getRangeAddressesAsString()
+                entries = [
+                    (
+                        format.getByIndex(index).Operator,
+                        format.getByIndex(index).Formula1,
+                        format.getByIndex(index).Formula2,
+                        format.getByIndex(index).StyleName,
+                    )
+                    for index in range(format.getCount())
+                ]
+                print(f"{name}\tformat\t{ranges}\t{entries}")
             document.close(True)
     finally:
         oracle.kill_office(office)

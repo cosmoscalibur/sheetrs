@@ -133,9 +133,9 @@ fn read_with_workers<R: Read + Seek>(mut source: R, workers: usize) -> Result<Wo
     workbook.set_settings(workbook_part.settings.clone());
     let styled = read_default_font(&mut archive, &targets, &mut workbook)?;
     let width_digit = if styled {
-        workbook.digit_twips()
+        (workbook.digit_twips(), false)
     } else {
-        columns::DIGIT_WITHOUT_STYLES
+        (columns::DIGIT_WITHOUT_STYLES, true)
     };
     let mut sheet_parts = std::collections::HashSet::new();
     let mut prefixed = workbook_part.frame.prefixed;
@@ -232,7 +232,7 @@ fn read_sheet<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
     workbook: &mut Workbook,
     context: &ValueContext<'_>,
-    (workers, position, width_digit): (usize, usize, f64),
+    (workers, position, width_digit): (usize, usize, (f64, bool)),
     (name, entry): (String, parts::SheetEntry),
     part: &str,
 ) -> Result<bool, Error> {
@@ -466,17 +466,18 @@ fn read_default_font<R: Read + Seek>(
 }
 
 /// Gives `sheet` what it carries from the part at `part`, whose columns the model reads, with the
-/// default width of its columns converted with a digit of `digit` twips; returns
-/// whether the part names its elements with a prefix.
+/// default width of its columns converted with a digit of `digit` twips, and the widths of its
+/// elements `<col>` too when `own` says so (a package without a styles part); returns whether the
+/// part names its elements with a prefix.
 fn carry(
     sheet: &mut SheetBuilder<'_>,
     mut frame: Frame,
-    (part, digit): (&str, f64),
+    (part, (digit, own)): (&str, (f64, bool)),
     entry: String,
     position: usize,
 ) -> Result<bool, Error> {
     let prefixed = frame.prefixed;
-    columns::take(&mut frame.head, sheet, part)?;
+    columns::take(&mut frame.head, sheet, part, own.then_some(digit))?;
     sheet.set_default_column_width(Some(columns::read_default_width(&frame.head, digit, part)?));
     autofilter::mark(&frame.tail, sheet, part)?;
     autofilter::read(&frame.tail, sheet, part)?;

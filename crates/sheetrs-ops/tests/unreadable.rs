@@ -14,14 +14,16 @@ const OBSERVATIONS: &str = include_str!(concat!(
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
-/// A cell of the observations: its row (from zero), the text the file wrote, the result the oracle shows and the
-/// text it holds after the first row is deleted.
+/// A cell of the observations: its row (from zero), the text the file wrote, the result the oracle shows, the
+/// text it holds after the first row of its sheet is deleted and after the first row of the sheet `S2` is deleted
+/// next.
 struct Observed<'a> {
     row: u32,
     written: &'a str,
     shown: &'a str,
     error: bool,
     after: &'a str,
+    after_other: &'a str,
 }
 
 /// The observations of the format `kind` (`xlsx` or `ods`).
@@ -31,8 +33,8 @@ fn observations(kind: &str) -> Result<Vec<Observed<'_>>, Box<dyn std::error::Err
         .filter(|line| line.starts_with(kind))
         .map(|line| {
             let fields: Vec<&str> = line.split('\t').collect();
-            let [_, cell, written, _, error, shown, after] = fields[..] else {
-                return Err(format!("a line of seven fields: {line}").into());
+            let [_, cell, written, _, error, shown, after, after_other] = fields[..] else {
+                return Err(format!("a line of eight fields: {line}").into());
             };
             Ok(Observed {
                 row: cell.trim_start_matches('B').parse::<u32>()? - 1,
@@ -40,6 +42,7 @@ fn observations(kind: &str) -> Result<Vec<Observed<'_>>, Box<dyn std::error::Err
                 shown,
                 error: error != "0",
                 after,
+                after_other,
             })
         })
         .collect()
@@ -79,18 +82,20 @@ fn build_workbook(grammar: FormulaGrammar, cells: &[Observed<'_>]) -> TestResult
         )?;
     }
     builder.finish();
+    workbook.sheet_builder("S2").finish();
     Ok(workbook)
 }
 
 /// The cells where the model answers otherwise, each with what is compared (`value` or `after`), and why.
-const KNOWN: [(&str, &str, &str); 3] = [
-    // The workbook of the oracle has no external link, which `LibreOffice` reads as a name that is not found.
-    ("xlsx", "[1]Ext!A20", "value"),
-    // A sheet that is not there is `#NAME?` in an XLSX file and `#REF!` in the model (see `ops/rename.md`).
-    ("xlsx", "Nowhere!A20", "value"),
-    // `LibreOffice` moves the row of a reference to a sheet that is not there as if it were the sheet of the
-    // deletion (`$#REF!.A19`); the model keeps the reference.
+const KNOWN: [(&str, &str, &str); 6] = [
+    // `LibreOffice` reads a reference to a sheet that is not there as one to a lost sheet (`$#REF!.A20`) whose row
+    // moves with the lines of the sheet of the formula; the model keeps the reference (see `ops/delete.md`).
     ("ods", "[$Nowhere.A20]", "after"),
+    ("ods", "[$Nowhere.A20]", "after_other"),
+    ("ods", "IF(1;1;[$Nowhere.A20])", "after"),
+    ("ods", "IF(1;1;[$Nowhere.A20])", "after_other"),
+    ("ods", "ISERROR([$Nowhere.A20])", "after"),
+    ("ods", "ISERROR([$Nowhere.A20])", "after_other"),
 ];
 
 /// Whether the model is known to answer otherwise for `written` of `kind` in `what`.
@@ -100,7 +105,8 @@ fn is_known(kind: &str, written: &str, what: &str) -> bool {
 
 /// A text as the oracle shows it, or as the model holds it, in one spelling to compare: without the `=` or the
 /// `of:=`, with the parentheses left open closed, as `LibreOffice` holds the text once loaded, the references of ODS
-/// without their brackets and dots, the separators as `,`, the intersection as a space, in upper case.
+/// without their brackets, dots and single quotes, the sheet `S2` as XLSX names it, the separators as `,`, the
+/// intersection as a space, in upper case.
 fn spell(text: &str) -> String {
     let text = text.strip_prefix("of:=").unwrap_or(text);
     let text = text.strip_prefix('=').unwrap_or(text);
@@ -117,7 +123,8 @@ fn spell(text: &str) -> String {
     format!("{text}{}", ")".repeat(open))
         .replace("[.", "")
         .replace(":.", ":")
-        .replace(']', "")
+        .replace(['[', ']', '\''], "")
+        .replace("$S2.", "S2!")
         .replace([';', '|'], ",")
         .replace('!', " ")
         .to_uppercase()
@@ -147,6 +154,8 @@ fn compare(kind: &str, grammar: FormulaGrammar) -> TestResult<Vec<String>> {
             .value;
         let expected = if cell.error {
             Value::Error(ErrorKind::from_text(cell.shown))
+        } else if let Ok(flag) = cell.shown.to_lowercase().parse::<bool>() {
+            Value::Bool(flag)
         } else {
             cell.shown
                 .parse::<f64>()
@@ -159,25 +168,32 @@ fn compare(kind: &str, grammar: FormulaGrammar) -> TestResult<Vec<String>> {
             ));
         }
     }
-    apply(&mut workbook, &Operation::delete_rows("S1", 0, 1))?;
-    let view = workbook.sheet("S1").ok_or("the sheet")?;
-    for cell in &cells {
-        let formula = view
-            .get(CellPos {
-                row: cell.row - 1,
-                col: 1,
-            })
-            .ok_or("the cell")?
-            .to_cell()
-            .formula;
-        let Some(Formula::Text(text)) = formula else {
-            return Err(format!("a formula at row {}", cell.row).into());
-        };
-        if (spell(&text) != spell(cell.after)) != is_known(kind, cell.written, "after") {
-            differences.push(format!(
-                "{kind} {} after the deletion: {text}, the oracle {}",
-                cell.written, cell.after
-            ));
+    for (sheet, what) in [("S1", "after"), ("S2", "after_other")] {
+        apply(&mut workbook, &Operation::delete_rows(sheet, 0, 1))?;
+        let view = workbook.sheet("S1").ok_or("the sheet")?;
+        for cell in &cells {
+            let formula = view
+                .get(CellPos {
+                    row: cell.row - 1,
+                    col: 1,
+                })
+                .ok_or("the cell")?
+                .to_cell()
+                .formula;
+            let Some(Formula::Text(text)) = formula else {
+                return Err(format!("a formula at row {}", cell.row).into());
+            };
+            let expected = if what == "after" {
+                cell.after
+            } else {
+                cell.after_other
+            };
+            if (spell(&text) != spell(expected)) != is_known(kind, cell.written, what) {
+                differences.push(format!(
+                    "{kind} {} after the deletion in {sheet}: {text}, the oracle {expected}",
+                    cell.written
+                ));
+            }
         }
     }
     Ok(differences)

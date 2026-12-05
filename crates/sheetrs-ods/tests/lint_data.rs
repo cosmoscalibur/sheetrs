@@ -503,6 +503,68 @@ fn conditional_formats_of_the_office() -> Result<(), Box<dyn StdError>> {
     Ok(())
 }
 
+/// The cell styles with `style:map` that the office writes for a condition greater than a cell of
+/// another sheet, one between two numbers and one of a formula (`observe_conditional_forms.py` of
+/// `sheetrs-testkit`).
+const MAPPED_STYLES: &str = concat!(
+    r#"<office:automatic-styles>"#,
+    r#"<style:style style:name="ce1" style:family="table-cell" style:parent-style-name="Default"><style:map style:condition="cell-content()&gt;[$Other.$A$1]" style:apply-style-name="Good" style:base-cell-address="Sheet1.A1"/></style:style>"#,
+    r#"<style:style style:name="ce2" style:family="table-cell" style:parent-style-name="Default"><style:map style:condition="cell-content-is-between(1,3)" style:apply-style-name="Bad" style:base-cell-address="Sheet1.A1"/></style:style>"#,
+    r#"<style:style style:name="ce3" style:family="table-cell" style:parent-style-name="Default"><style:map style:condition="is-true-formula([.$A2]&gt;2)" style:apply-style-name="Good" style:base-cell-address="Sheet1.A1"/></style:style>"#,
+    r#"</office:automatic-styles>"#,
+);
+
+/// The cells of the styles of [`MAPPED_STYLES`]: `A1:A5` of `ce1`, `C1:C2` of `ce2` and `E2:F3` of
+/// `ce3`, as the office writes them.
+const MAPPED_ROWS: &str = concat!(
+    r#"<table:table-row><table:table-cell table:style-name="ce1" office:value-type="float" office:value="0"/><table:table-cell/><table:table-cell table:style-name="ce2"/></table:table-row>"#,
+    r#"<table:table-row><table:table-cell table:style-name="ce1" office:value-type="float" office:value="1"/><table:table-cell/><table:table-cell table:style-name="ce2"/><table:table-cell/><table:table-cell table:style-name="ce3" table:number-columns-repeated="2"/></table:table-row>"#,
+    r#"<table:table-row><table:table-cell table:style-name="ce1" office:value-type="float" office:value="2"/><table:table-cell table:number-columns-repeated="3"/><table:table-cell table:style-name="ce3" table:number-columns-repeated="2"/></table:table-row>"#,
+    r#"<table:table-row table:number-rows-repeated="2"><table:table-cell table:style-name="ce1" office:value-type="float" office:value="3"/></table:table-row>"#,
+);
+
+#[test]
+fn conditional_styles_alone_are_conditional_formats() -> Result<(), Box<dyn StdError>> {
+    let condition = |operator, first: &str, second: &str| ConditionalEntry::Condition {
+        operator,
+        first: first.to_owned(),
+        second: second.to_owned(),
+    };
+    let content = content_xml(MAPPED_ROWS, "", "")
+        .replace("<office:body>", &format!("{MAPPED_STYLES}<office:body>"));
+    let workbook = sheetrs_ods::read(package_with(&content, &[])?)?;
+    let sheet = workbook.sheets().next().ok_or("a sheet")?;
+    let formats: Vec<_> = sheet
+        .conditional_formats()
+        .iter()
+        .map(|format| (format.areas.clone(), format.entries.clone()))
+        .collect();
+    assert_eq!(
+        formats,
+        [
+            (
+                vec![(at(0, 0), at(4, 0))],
+                vec![condition(ConditionOperator::Greater, "[$Other.$A$1]", "")]
+            ),
+            (
+                vec![(at(0, 2), at(1, 2))],
+                vec![condition(ConditionOperator::Between, "1", "3")]
+            ),
+            (
+                vec![(at(1, 4), at(2, 5))],
+                vec![condition(ConditionOperator::Expression, "[.$A2]>2", "")]
+            ),
+        ]
+    );
+    // With the `calcext:conditional-formats` the office writes beside them, those are read alone.
+    let both = content_xml(&format!("{MAPPED_ROWS}{FORMATS}"), "", "")
+        .replace("<office:body>", &format!("{MAPPED_STYLES}<office:body>"));
+    let workbook = sheetrs_ods::read(package_with(&both, &[])?)?;
+    let sheet = workbook.sheets().next().ok_or("a sheet")?;
+    assert_eq!(sheet.conditional_formats().len(), 12);
+    Ok(())
+}
+
 #[test]
 fn table_without_settings_parts() -> Result<(), Box<dyn StdError>> {
     let content = content_xml(

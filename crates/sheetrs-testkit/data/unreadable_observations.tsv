@@ -1,63 +1,82 @@
-xlsx	B2	SUM(A20:A22	=SUM(A20:A22)	0	63	=SUM(A19:A21)
-xlsx	B3	(A20+A21	=(A20+A21)	0	41	=(A19+A20)
-xlsx	B4	SUM(A20,(A21+A22	=SUM(A20;(A21+A22))	0	63	=SUM(A19;(A20+A21))
-xlsx	B5	IF(A20>0,"a(",A21	=IF(A20>0;"a(";A21)	0	a(	=IF(A19>0;"a(";A20)
-xlsx	B6	A20+	=A20+	520	Err:520	=A19+
-xlsx	B7	A20:	=A20:	520	Err:520	=A19:
-xlsx	B8	SUM(A20:A22)+	=SUM(A20:A22)+	520	Err:520	=SUM(A19:A21)+
-xlsx	B9	(A20+)	=(A20+)	511	Err:511	=(A19+)
-xlsx	B10	*A20	=*A20	510	Err:510	=*A19
-xlsx	B11	A20+*2	=A20+*2	510	Err:510	=A19+*2
-xlsx	B12	A20))	=A20))	508	Err:508	=A19))
-xlsx	B13	SUM(A20:A22))	=SUM(A20:A22))	508	Err:508	=SUM(A19:A21))
-xlsx	B14	Table1[Col]	=table1[col]	509	Err:509	=table1[col]
-xlsx	B15	SUM(Table1[Col])	=SUM(table1[col])	508	Err:508	=SUM(table1[col])
-xlsx	B16	Table1[[#This Row],[Col]]	=table1[[#this row];[col]]	507	Err:507	=table1[[#this row];[col]]
-xlsx	B17	[1]Ext!A20	=[1]ext!a20	525	#NAME?	=[1]ext!a20
-xlsx	B18	Nowhere!A20	=nowhere!a20	525	#NAME?	=nowhere!a20
-xlsx	B19	A20 A21	=A20!A21	521	#NULL!	=A19!A20
-xlsx	B20	SUM(A20:A22 A21:A23)	=SUM(A20:A22!A21:A23)	0	43	=SUM(A19:A21!A20:A22)
-xlsx	B21	A20,	=A20;	509	Err:509	=A19;
-xlsx	B22	A20&	=A20&	520	Err:520	=A19&
-xlsx	B23	SUM(A20;A21)	=SUM(A20|A21)	508	Err:508	=SUM(A19|A20)
-xlsx	B24	SUM(A20:A22,	=SUM(A20:A22;)	511	Err:511	=SUM(A19:A21;)
-xlsx	B25	SUM(A20:A22,)	=SUM(A20:A22;)	0	63	=SUM(A19:A21;)
-xlsx	B26	ROUND(A20+	=ROUND(A20+)	511	Err:511	=ROUND(A19+)
-xlsx	B27	1+	=1+	520	Err:520	=1+
-xlsx	B28	A20+A21)	=A20+A21)	508	Err:508	=A19+A20)
-xlsx	B29	(	=()	511	Err:511	=()
-xlsx	B30	)	=)	508	Err:508	=)
-xlsx	B31	SUM(	=SUM()	0	0	=SUM()
-xlsx	B32	NOSUCHFUNC(A20	=nosuchfunc(A20)	525	#NAME?	=nosuchfunc(A19)
-xlsx	B33	A20^	=A20^	520	Err:520	=A19^
-xlsx	B34	-	=-	520	Err:520	=-
-xlsx	B35	A20 +	=A20 +	520	Err:520	=A19 +
-ods	B2	SUM([.A20:.A22]	=SUM(A20:A22)	0	63	=SUM(A19:A21)
-ods	B3	([.A20]+[.A21]	=(A20+A21)	0	41	=(A19+A20)
-ods	B4	SUM([.A20];([.A21]+[.A22]	=SUM(A20;(A21+A22))	0	63	=SUM(A19;(A20+A21))
-ods	B5	IF([.A20]>0;"a(";[.A21]	=IF(A20>0;"a(";A21)	0	a(	=IF(A19>0;"a(";A20)
-ods	B6	[.A20]+	=A20+	520	Err:520	=A19+
-ods	B7	[.A20]:	=A20:	520	Err:520	=A19:
-ods	B8	SUM([.A20:.A22])+	=SUM(A20:A22)+	520	Err:520	=SUM(A19:A21)+
-ods	B9	([.A20]+)	=(A20+)	511	Err:511	=(A19+)
-ods	B10	*[.A20]	=*A20	510	Err:510	=*A19
-ods	B11	[.A20]+*2	=A20+*2	510	Err:510	=A19+*2
-ods	B12	[.A20]))	=A20))	508	Err:508	=A19))
-ods	B13	SUM([.A20:.A22]))	=SUM(A20:A22))	508	Err:508	=SUM(A19:A21))
-ods	B18	[$Nowhere.A20]	=$#REF!.A20	524	#REF!	=$#REF!.A19
-ods	B19	[.A20] [.A21]	=A20 A21	509	Err:509	=A19 A20
-ods	B20	SUM([.A20:.A22] [.A21:.A23])	=SUM(A20:A22 A21:A23)	509	Err:509	=SUM(A19:A21 A20:A22)
-ods	B21	[.A20];	=A20;	509	Err:509	=A19;
-ods	B22	[.A20]&	=A20&	520	Err:520	=A19&
-ods	B24	SUM([.A20:.A22];	=SUM(A20:A22;)	511	Err:511	=SUM(A19:A21;)
-ods	B25	SUM([.A20:.A22];)	=SUM(A20:A22;)	0	63	=SUM(A19:A21;)
-ods	B26	ROUND([.A20]+	=ROUND(A20+)	511	Err:511	=ROUND(A19+)
-ods	B27	1+	=1+	520	Err:520	=1+
-ods	B28	[.A20]+[.A21])	=A20+A21)	508	Err:508	=A19+A20)
-ods	B29	(	=()	511	Err:511	=()
-ods	B30	)	=)	508	Err:508	=)
-ods	B31	SUM(	=SUM()	0	0	=SUM()
-ods	B32	NOSUCHFUNC([.A20]	=nosuchfunc(A20)	525	#NAME?	=nosuchfunc(A19)
-ods	B33	[.A20]^	=A20^	520	Err:520	=A19^
-ods	B34	-	=-	520	Err:520	=-
-ods	B35	[.A20] +	=A20 +	520	Err:520	=A19 +
+xlsx	B2	SUM(A20:A22	=SUM(A20:A22)	0	63	=SUM(A19:A21)	=SUM(A19:A21)
+xlsx	B3	(A20+A21	=(A20+A21)	0	41	=(A19+A20)	=(A19+A20)
+xlsx	B4	SUM(A20,(A21+A22	=SUM(A20;(A21+A22))	0	63	=SUM(A19;(A20+A21))	=SUM(A19;(A20+A21))
+xlsx	B5	IF(A20>0,"a(",A21	=IF(A20>0;"a(";A21)	0	a(	=IF(A19>0;"a(";A20)	=IF(A19>0;"a(";A20)
+xlsx	B6	A20+	=A20+	520	Err:520	=A19+	=A19+
+xlsx	B7	A20:	=A20:	520	Err:520	=A19:	=A19:
+xlsx	B8	SUM(A20:A22)+	=SUM(A20:A22)+	520	Err:520	=SUM(A19:A21)+	=SUM(A19:A21)+
+xlsx	B9	(A20+)	=(A20+)	511	Err:511	=(A19+)	=(A19+)
+xlsx	B10	*A20	=*A20	510	Err:510	=*A19	=*A19
+xlsx	B11	A20+*2	=A20+*2	510	Err:510	=A19+*2	=A19+*2
+xlsx	B12	A20))	=A20))	508	Err:508	=A19))	=A19))
+xlsx	B13	SUM(A20:A22))	=SUM(A20:A22))	508	Err:508	=SUM(A19:A21))	=SUM(A19:A21))
+xlsx	B14	Table1[Col]	=table1[col]	509	Err:509	=table1[col]	=table1[col]
+xlsx	B15	SUM(Table1[Col])	=SUM(table1[col])	508	Err:508	=SUM(table1[col])	=SUM(table1[col])
+xlsx	B16	Table1[[#This Row],[Col]]	=table1[[#this row];[col]]	507	Err:507	=table1[[#this row];[col]]	=table1[[#this row];[col]]
+xlsx	B17	[1]Ext!A20	=[1]ext!a20	525	#NAME?	=[1]ext!a20	=[1]ext!a20
+xlsx	B18	Nowhere!A20	=nowhere!a20	525	#NAME?	=nowhere!a20	=nowhere!a20
+xlsx	B19	A20 A21	=A20!A21	521	#NULL!	=A19!A20	=A19!A20
+xlsx	B20	SUM(A20:A22 A21:A23)	=SUM(A20:A22!A21:A23)	0	43	=SUM(A19:A21!A20:A22)	=SUM(A19:A21!A20:A22)
+xlsx	B21	A20,	=A20;	509	Err:509	=A19;	=A19;
+xlsx	B22	A20&	=A20&	520	Err:520	=A19&	=A19&
+xlsx	B23	SUM(A20;A21)	=SUM(A20|A21)	508	Err:508	=SUM(A19|A20)	=SUM(A19|A20)
+xlsx	B24	SUM(A20:A22,	=SUM(A20:A22;)	511	Err:511	=SUM(A19:A21;)	=SUM(A19:A21;)
+xlsx	B25	SUM(A20:A22,)	=SUM(A20:A22;)	0	63	=SUM(A19:A21;)	=SUM(A19:A21;)
+xlsx	B26	ROUND(A20+	=ROUND(A20+)	511	Err:511	=ROUND(A19+)	=ROUND(A19+)
+xlsx	B27	1+	=1+	520	Err:520	=1+	=1+
+xlsx	B28	A20+A21)	=A20+A21)	508	Err:508	=A19+A20)	=A19+A20)
+xlsx	B29	(	=()	511	Err:511	=()	=()
+xlsx	B30	)	=)	508	Err:508	=)	=)
+xlsx	B31	SUM(	=SUM()	0	0	=SUM()	=SUM()
+xlsx	B32	NOSUCHFUNC(A20	=nosuchfunc(A20)	525	#NAME?	=nosuchfunc(A19)	=nosuchfunc(A19)
+xlsx	B33	A20^	=A20^	520	Err:520	=A19^	=A19^
+xlsx	B34	-	=-	520	Err:520	=-	=-
+xlsx	B35	A20 +	=A20 +	520	Err:520	=A19 +	=A19 +
+xlsx	B36	IF(1,1,Nowhere!A20)	=IF(1;1;nowhere!a20)	0	1	=IF(1;1;nowhere!a20)	=IF(1;1;nowhere!a20)
+xlsx	B37	IF(1,1,[1]Ext!A20)	=IF(1;1;[1]ext!a20)	0	1	=IF(1;1;[1]ext!a20)	=IF(1;1;[1]ext!a20)
+xlsx	B38	ISERROR(Nowhere!A20)	=ISERROR(nowhere!a20)	0	TRUE	=ISERROR(nowhere!a20)	=ISERROR(nowhere!a20)
+xlsx	B39	A20:B	=a20:b	525	#NAME?	=a20:b	=a20:b
+xlsx	B40	A20:SUM(	=a20:sum()	525	#NAME?	=a20:sum()	=a20:sum()
+xlsx	B41	SUM(A20:B	=SUM(a20:b)	525	#NAME?	=SUM(a20:b)	=SUM(a20:b)
+xlsx	B42	A20:B+	=a20:b+	520	Err:520	=a20:b+	=a20:b+
+xlsx	B43	A20:1+	=A20:1+	520	Err:520	=A19:1+	=A19:1+
+xlsx	B44	B:A20+	=b:A20+	520	Err:520	=b:A19+	=b:A19+
+xlsx	B45	S2!A20	=$'S2'.A20	0	0	=$'S2'.A20	=$'S2'.A19
+ods	B2	SUM([.A20:.A22]	=SUM(A20:A22)	0	63	=SUM(A19:A21)	=SUM(A19:A21)
+ods	B3	([.A20]+[.A21]	=(A20+A21)	0	41	=(A19+A20)	=(A19+A20)
+ods	B4	SUM([.A20];([.A21]+[.A22]	=SUM(A20;(A21+A22))	0	63	=SUM(A19;(A20+A21))	=SUM(A19;(A20+A21))
+ods	B5	IF([.A20]>0;"a(";[.A21]	=IF(A20>0;"a(";A21)	0	a(	=IF(A19>0;"a(";A20)	=IF(A19>0;"a(";A20)
+ods	B6	[.A20]+	=A20+	520	Err:520	=A19+	=A19+
+ods	B7	[.A20]:	=A20:	520	Err:520	=A19:	=A19:
+ods	B8	SUM([.A20:.A22])+	=SUM(A20:A22)+	520	Err:520	=SUM(A19:A21)+	=SUM(A19:A21)+
+ods	B9	([.A20]+)	=(A20+)	511	Err:511	=(A19+)	=(A19+)
+ods	B10	*[.A20]	=*A20	510	Err:510	=*A19	=*A19
+ods	B11	[.A20]+*2	=A20+*2	510	Err:510	=A19+*2	=A19+*2
+ods	B12	[.A20]))	=A20))	508	Err:508	=A19))	=A19))
+ods	B13	SUM([.A20:.A22]))	=SUM(A20:A22))	508	Err:508	=SUM(A19:A21))	=SUM(A19:A21))
+ods	B18	[$Nowhere.A20]	=$#REF!.A20	524	#REF!	=$#REF!.A19	=$#REF!.A19
+ods	B19	[.A20] [.A21]	=A20 A21	509	Err:509	=A19 A20	=A19 A20
+ods	B20	SUM([.A20:.A22] [.A21:.A23])	=SUM(A20:A22 A21:A23)	509	Err:509	=SUM(A19:A21 A20:A22)	=SUM(A19:A21 A20:A22)
+ods	B21	[.A20];	=A20;	509	Err:509	=A19;	=A19;
+ods	B22	[.A20]&	=A20&	520	Err:520	=A19&	=A19&
+ods	B24	SUM([.A20:.A22];	=SUM(A20:A22;)	511	Err:511	=SUM(A19:A21;)	=SUM(A19:A21;)
+ods	B25	SUM([.A20:.A22];)	=SUM(A20:A22;)	0	63	=SUM(A19:A21;)	=SUM(A19:A21;)
+ods	B26	ROUND([.A20]+	=ROUND(A20+)	511	Err:511	=ROUND(A19+)	=ROUND(A19+)
+ods	B27	1+	=1+	520	Err:520	=1+	=1+
+ods	B28	[.A20]+[.A21])	=A20+A21)	508	Err:508	=A19+A20)	=A19+A20)
+ods	B29	(	=()	511	Err:511	=()	=()
+ods	B30	)	=)	508	Err:508	=)	=)
+ods	B31	SUM(	=SUM()	0	0	=SUM()	=SUM()
+ods	B32	NOSUCHFUNC([.A20]	=nosuchfunc(A20)	525	#NAME?	=nosuchfunc(A19)	=nosuchfunc(A19)
+ods	B33	[.A20]^	=A20^	520	Err:520	=A19^	=A19^
+ods	B34	-	=-	520	Err:520	=-	=-
+ods	B35	[.A20] +	=A20 +	520	Err:520	=A19 +	=A19 +
+ods	B36	IF(1;1;[$Nowhere.A20])	=IF(1;1;$#REF!.A20)	0	1	=IF(1;1;$#REF!.A19)	=IF(1;1;$#REF!.A19)
+ods	B38	ISERROR([$Nowhere.A20])	=ISERROR($#REF!.A20)	0	TRUE	=ISERROR($#REF!.A19)	=ISERROR($#REF!.A19)
+ods	B39	[.A20]:B	=A20:b	525	#NAME?	=A19:b	=A19:b
+ods	B40	[.A20]:SUM(	=A20:SUM()	502	Err:502	=A19:SUM()	=A19:SUM()
+ods	B41	SUM([.A20]:B	=SUM(A20:b)	525	#NAME?	=SUM(A19:b)	=SUM(A19:b)
+ods	B42	[.A20]:B+	=A20:b+	520	Err:520	=A19:b+	=A19:b+
+ods	B43	[.A20]:1+	=A20:1+	520	Err:520	=A19:1+	=A19:1+
+ods	B44	B:[.A20]+	=b:A20+	520	Err:520	=b:A19+	=b:A19+
+ods	B45	[$S2.A20]	=$'S2'.A20	0	0	=$'S2'.A20	=$'S2'.A19

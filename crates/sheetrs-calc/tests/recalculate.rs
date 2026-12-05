@@ -153,6 +153,7 @@ fn self_reading_circular() -> Result<(), Box<dyn StdError>> {
 #[test]
 fn unread_text_keeps_value() -> Result<(), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
+    workbook.add_numbered_external_link(1, "ext.xlsx");
     let mut sheet = workbook.sheet_builder("S1");
     put(
         &mut sheet,

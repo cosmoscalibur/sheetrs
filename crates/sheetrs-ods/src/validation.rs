@@ -281,7 +281,7 @@ fn paragraphs<R: BufRead>(tokens: &mut Tokens<R>) -> Result<Vec<String>, Error> 
     }
 }
 
-/// The cells of a table that name validations: for each name, the runs of cells as first row,
+/// The cells of a table that name validations, or styles: for each name, the runs of cells as first row,
 /// last row, first column and last column, in the order they were read.
 #[derive(Default)]
 pub(crate) struct Marks {
@@ -312,12 +312,23 @@ impl Marks {
     /// The validations of the table: each definition that a cell names, with the rectangles of
     /// the cells that name it.
     pub(crate) fn validations(self, definitions: &HashMap<String, Definition>) -> Vec<Validation> {
+        self.areas()
+            .into_iter()
+            .filter_map(|(name, areas)| {
+                let Definition(definition) = definitions.get(&name)?;
+                let mut validation = definition.clone();
+                validation.areas = areas;
+                Some(validation)
+            })
+            .collect()
+    }
+
+    /// Each name that cells name, in the order it was first read, with the rectangles of those
+    /// cells.
+    pub(crate) fn areas(self) -> Vec<(String, Vec<(CellPos, CellPos)>)> {
         let mut order: Vec<String> = Vec::new();
         let mut by_name: HashMap<String, Vec<(u64, u64, u64, u64)>> = HashMap::new();
         for (name, first_row, last_row, first_col, last_col) in self.runs {
-            if !definitions.contains_key(&name) {
-                continue;
-            }
             if !by_name.contains_key(&name) {
                 order.push(name.clone());
             }
@@ -329,9 +340,7 @@ impl Marks {
         order
             .into_iter()
             .filter_map(|name| {
-                let Definition(definition) = definitions.get(&name)?;
-                let mut validation = definition.clone();
-                validation.areas = merge(by_name.remove(&name)?)
+                let areas = merge(by_name.remove(&name)?)
                     .into_iter()
                     .filter_map(|(first_row, last_row, first_col, last_col)| {
                         Some((
@@ -346,7 +355,7 @@ impl Marks {
                         ))
                     })
                     .collect();
-                Some(validation)
+                Some((name, areas))
             })
             .collect()
     }

@@ -4,8 +4,9 @@ use std::collections::{HashMap, HashSet};
 use std::io::BufRead;
 
 use sheetrs_core::{
-    CellPos, CellStyle, DateSystem, FormulaRef, LineAttrs, LineVisibility, MAX_COLS, MAX_ROWS,
-    NamedExpression, Settings, SheetBuilder, Size, ValueRef, Visibility, Workbook,
+    CellPos, CellStyle, ConditionalEntry, ConditionalFormat, DateSystem, FormulaRef, LineAttrs,
+    LineVisibility, MAX_COLS, MAX_ROWS, NamedExpression, Settings, SheetBuilder, Size, ValueRef,
+    Visibility, Workbook,
 };
 use sheetrs_io::{DateRules, integer_prefix, iso_day};
 
@@ -53,6 +54,8 @@ struct Document {
     validations: HashMap<String, crate::validation::Definition>,
     /// The cell style of each cell style name: the style of its number format, 0 for `General`.
     formats: HashMap<String, u32>,
+    /// The conditions of each automatic cell style that has `style:map`, in their order.
+    maps: HashMap<String, Vec<ConditionalEntry>>,
 }
 
 /// The size that a row or column style gives.
@@ -169,9 +172,17 @@ fn external_documents(formula: &str, links: &mut Links) {
 
 impl Document {
     /// Records what a `table-properties`, `row-properties` or `column-properties` element says
-    /// about the style `name` of `family`; the first definition of a name is the one that counts.
+    /// about the style `name` of `family`, where the first definition of a name is the one that
+    /// counts, and each condition that a `style:map` of a cell style adds to it.
     fn note_properties(&mut self, tag: Tag, name: &str, family: &str, attrs: &Attrs) {
         match (tag, family) {
+            (Tag::Map, "table-cell") => {
+                self.maps.entry(name.to_owned()).or_default().push(
+                    crate::conditional::parse_map_condition(
+                        attrs.map_condition.as_deref().unwrap_or_default(),
+                    ),
+                );
+            }
             (Tag::TableProperties, "table") => {
                 self.shown_styles
                     .entry(name.to_owned())
@@ -213,6 +224,7 @@ pub(crate) fn parse<R: BufRead>(
         column_styles: HashMap::new(),
         validations: HashMap::new(),
         formats: HashMap::new(),
+        maps: HashMap::new(),
     };
     for name in number_styles.cell_style_names() {
         let style = workbook.style_for(CellStyle {
@@ -250,11 +262,13 @@ pub(crate) fn parse<R: BufRead>(
             }
             Token::End(Tag::Style) => style = None,
             Token::Start(
-                tag @ (Tag::TableProperties | Tag::RowProperties | Tag::ColumnProperties),
+                tag
+                @ (Tag::TableProperties | Tag::RowProperties | Tag::ColumnProperties | Tag::Map),
                 attrs,
             )
             | Token::Empty(
-                tag @ (Tag::TableProperties | Tag::RowProperties | Tag::ColumnProperties),
+                tag
+                @ (Tag::TableProperties | Tag::RowProperties | Tag::ColumnProperties | Tag::Map),
                 attrs,
             ) => {
                 if let Some((name, family)) = &style {
@@ -342,12 +356,24 @@ fn parse_table<R: BufRead>(
     }
     sheet.set_protected(attrs.protected.as_deref() == Some("true"));
     let mut names = Vec::new();
-    let mut marks = crate::validation::Marks::default();
+    let mut marks = TableMarks::default();
     if !empty {
         parse_rows(tokens, document, &mut sheet, links, &mut names, &mut marks)?;
     }
-    for validation in marks.validations(&document.validations) {
+    for validation in marks.validations.validations(&document.validations) {
         sheet.add_validation(validation);
+    }
+    // The office reads the `style:map` of the styles of a table only when the table has no
+    // `calcext:conditional-formats`, which it writes beside them with the same conditions.
+    if !marks.conditional_formats {
+        for (name, areas) in marks.styles.areas() {
+            if let Some(entries) = document.maps.get(&name) {
+                sheet.add_conditional_format(ConditionalFormat {
+                    areas,
+                    entries: entries.clone(),
+                });
+            }
+        }
     }
     sheet.finish();
     let scope = workbook.sheets().len().checked_sub(1);
@@ -401,7 +427,7 @@ fn parse_rows<R: BufRead>(
     sheet: &mut SheetBuilder<'_>,
     links: &mut Links,
     names: &mut Vec<(String, String)>,
-    marks: &mut crate::validation::Marks,
+    marks: &mut TableMarks,
 ) -> Result<(), Error> {
     let mut next_row: u64 = 0;
     let mut next_column: u64 = 0;
@@ -411,9 +437,14 @@ fn parse_rows<R: BufRead>(
             Token::Start(Tag::Row, attrs) => {
                 let repeat = repeated(attrs.rows_repeated.as_deref());
                 record_rows(sheet, document, next_row, repeat, &attrs);
-                let (cells, marked, spans) = parse_row(tokens, document, links)?;
+                let (cells, marked, styled, spans) = parse_row(tokens, document, links)?;
                 for (column, columns, name) in &marked {
-                    marks.add(name, next_row, repeat, *column, *columns);
+                    marks
+                        .validations
+                        .add(name, next_row, repeat, *column, *columns);
+                }
+                for (column, columns, name) in &styled {
+                    marks.styles.add(name, next_row, repeat, *column, *columns);
                 }
                 // The office merges the spans of the first copy of a repeated row only.
                 for (column, columns, rows) in spans {
@@ -437,7 +468,10 @@ fn parse_rows<R: BufRead>(
             Token::Start(Tag::RowContainer | Tag::ColumnContainer, _)
             | Token::End(Tag::RowContainer | Tag::ColumnContainer) => {}
             Token::Start(Tag::NamedExpressions, _) => names.extend(read_names(tokens)?),
-            Token::Start(Tag::ConditionalFormats, _) => crate::conditional::read(tokens, sheet)?,
+            Token::Start(Tag::ConditionalFormats, _) => {
+                marks.conditional_formats = true;
+                crate::conditional::read(tokens, sheet)?;
+            }
             Token::Start(..) => tokens.skip()?,
             Token::End(Tag::Table) | Token::Eof => break,
             _ => {}
@@ -514,13 +548,25 @@ fn clamp(first: u64, repeat: u64, limit: u32) -> Option<(u32, u32)> {
 }
 
 /// What a row holds: its cells, each with the column it starts at, the runs of cells that
-/// name a validation, as the column they start at, their number and the name, and the cells that
-/// span others, as their column and the columns and rows they span.
+/// name a validation and those that name a style with `style:map`, as the column they start at,
+/// their number and the name, and the cells that span others, as their column and the columns
+/// and rows they span.
 type RowRead = (
     Vec<(u64, CellData)>,
     Vec<(u64, u64, String)>,
+    Vec<(u64, u64, String)>,
     Vec<(u64, u64, u64)>,
 );
+
+/// What the cells of a table name, gathered while its rows are read.
+#[derive(Default)]
+struct TableMarks {
+    validations: crate::validation::Marks,
+    /// The cells of the styles that have `style:map`.
+    styles: crate::validation::Marks,
+    /// Whether the table has a `calcext:conditional-formats`.
+    conditional_formats: bool,
+}
 
 /// Merges the area of `columns` columns and `rows` rows whose first cell is at `row` and `column`,
 /// cut at the end of the sheet.
@@ -549,6 +595,7 @@ fn parse_row<R: BufRead>(
 ) -> Result<RowRead, Error> {
     let mut cells = Vec::new();
     let mut marked = Vec::new();
+    let mut styled = Vec::new();
     let mut spans = Vec::new();
     let mut column: u64 = 0;
     loop {
@@ -562,9 +609,20 @@ fn parse_row<R: BufRead>(
                 tokens.skip()?;
                 continue;
             }
-            Token::End(Tag::Row) | Token::Eof => return Ok((cells, marked, spans)),
+            Token::End(Tag::Row) | Token::Eof => return Ok((cells, marked, styled, spans)),
             _ => continue,
         };
+        if let Some(name) = attrs
+            .style_name
+            .as_ref()
+            .filter(|name| document.maps.contains_key(*name))
+        {
+            styled.push((
+                column,
+                repeated(attrs.columns_repeated.as_deref()),
+                name.clone(),
+            ));
+        }
         if let Some(name) = &attrs.validation_name {
             marked.push((
                 column,

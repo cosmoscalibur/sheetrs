@@ -24,6 +24,30 @@ fn package(parts: &[(&str, String)]) -> Result<Cursor<Vec<u8>>, Box<dyn StdError
     Ok(writer.finish()?)
 }
 
+/// The package of `parts` with a styles part of Calibri 11 that its workbook names, so that the widths of the
+/// elements `<col>` count in digits of that font.
+fn package_with_styles(parts: &[(&str, String)]) -> Result<Cursor<Vec<u8>>, Box<dyn StdError>> {
+    let mut styled: Vec<(&str, String)> = parts
+        .iter()
+        .map(|(name, content)| {
+            let content = if *name == "xl/_rels/workbook.xml.rels" {
+                content.replace(
+                    "</Relationships>",
+                    r#"<Relationship Id="rId9" Type="x/styles" Target="styles.xml"/></Relationships>"#,
+                )
+            } else {
+                content.clone()
+            };
+            (*name, content)
+        })
+        .collect();
+    styled.push((
+        "xl/styles.xml",
+        format!(r#"<styleSheet xmlns="{MAIN}"><fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts></styleSheet>"#),
+    ));
+    package(&styled)
+}
+
 fn entries(bytes: Vec<u8>) -> Result<BTreeMap<String, String>, Box<dyn StdError>> {
     let mut archive = ZipArchive::new(Cursor::new(bytes))?;
     let mut found = BTreeMap::new();
@@ -209,7 +233,7 @@ fn columns_keep_other_attributes() -> Result<(), Box<dyn StdError>> {
     let part = format!(
         r#"<worksheet xmlns="{MAIN}">{cols}<sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData></worksheet>"#
     );
-    let source = package(&[
+    let source = package_with_styles(&[
         ("[Content_Types].xml", "<Types/>".to_owned()),
         ("_rels/.rels", "<Relationships/>".to_owned()),
         (
@@ -237,8 +261,7 @@ fn columns_keep_other_attributes() -> Result<(), Box<dyn StdError>> {
         "an element that is not a span of columns of the sheet is dropped"
     );
     // A hidden column with no width of its own is written with the default width of the part, which
-    // it has in the model (11 digits of 2 millimeters in a package without styles, written in digits of
-    // 111 twips).
+    // it has in the model.
     workbook.replace_column_attrs(
         0,
         10,
@@ -251,7 +274,7 @@ fn columns_keep_other_attributes() -> Result<(), Box<dyn StdError>> {
     let sheet = &written(&workbook)?["xl/worksheets/sheet1.xml"].clone();
     assert!(
         sheet.contains(
-            r#"<sheetFormatPr defaultColWidth="11"/><cols><col min="1" max="4" width="20" customWidth="1" style="2"/><col min="9" max="9" width="5"/><col min="11" max="11" width="11.24" hidden="1"/></cols><sheetData>"#
+            r#"<sheetFormatPr defaultColWidth="11"/><cols><col min="1" max="4" width="20" customWidth="1" style="2"/><col min="9" max="9" width="5"/><col min="11" max="11" width="11" hidden="1"/></cols><sheetData>"#
         ),
         "{sheet}"
     );
@@ -464,7 +487,7 @@ fn overlapping_columns_keep_first_attributes() -> Result<(), Box<dyn StdError>> 
     let part = format!(
         r#"<worksheet xmlns="{MAIN}"><cols><col min="1" max="2" customWidth="1"/><col min="2" max="3" width="7"/><col min="3" max="4" width="9"/></cols><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData></worksheet>"#
     );
-    let source = package(&[
+    let source = package_with_styles(&[
         ("[Content_Types].xml", "<Types/>".to_owned()),
         ("_rels/.rels", "<Relationships/>".to_owned()),
         (
@@ -484,10 +507,12 @@ fn overlapping_columns_keep_first_attributes() -> Result<(), Box<dyn StdError>> 
         .column_attrs()
         .map(|(first, last, attrs)| (first, last, attrs.size))
         .collect();
+    // The first element has no `width`, so its columns have the standard width.
     assert_eq!(
         columns,
         [
-            (1, 2, Some(Size::Characters(7.0))),
+            (0, 1, Some(Size::STANDARD_COLUMN)),
+            (2, 2, Some(Size::Characters(7.0))),
             (3, 3, Some(Size::Characters(9.0)))
         ]
     );
@@ -623,7 +648,7 @@ fn sheet_relationships_follow_part() -> Result<(), Box<dyn StdError>> {
 type Runs = Vec<(u32, u32, f64)>;
 
 fn column_runs(cols: &str) -> Result<Runs, Box<dyn StdError>> {
-    let source = package(&[
+    let source = package_with_styles(&[
         ("[Content_Types].xml", "<Types/>".to_owned()),
         ("_rels/.rels", "<Relationships/>".to_owned()),
         (

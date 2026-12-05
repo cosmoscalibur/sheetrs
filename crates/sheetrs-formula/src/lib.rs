@@ -46,7 +46,9 @@ pub use print::{Dialect, print, print_at, print_native, sheet_name};
 pub use relocate::{Relocation, relocate};
 pub use rename::map_sheets;
 pub use resolve::{Resolved, find_name, resolve};
-pub use restore::{parse_as_loaded, restore_formula, rewrite_references};
+pub use restore::{
+    parse_as_loaded, replace_external_operands, restore_formula, rewrite_references,
+};
 pub use shift::shift;
 pub use unreadable::unreadable_error;
 

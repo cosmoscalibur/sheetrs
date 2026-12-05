@@ -16,7 +16,9 @@ use crate::{Dialect, restore_formula};
 /// (`(1+)`) is `Err:511`. A table reference (`Table1[Col]`) is `Err:509`, `Err:508` inside the
 /// arguments of a function and `Err:507` when it holds a special item (`[[#This Row],[Col]]`),
 /// because the workbook has no table for it. In the grammar of XLSX a `;` outside an inline array
-/// is `Err:508`, and in that of ODS two operands with only space between them are `Err:509`.
+/// is `Err:508`, and in that of ODS two operands with only space between them are `Err:509`. Without
+/// any of those, an operand joined by `:` to a name has the error that `find_colon_name_error` gives
+/// (`A20:B` is `#NAME?`).
 #[must_use]
 pub fn unreadable_error(text: &str, dialect: Dialect) -> Option<&'static str> {
     let mut depth = 0_i32;
@@ -99,7 +101,7 @@ pub fn unreadable_error(text: &str, dialect: Dialect) -> Option<&'static str> {
         Some(end) if "+-*/^&=<>:".contains(end) => return Some("Err:520"),
         _ => {}
     }
-    table
+    table.or_else(|| crate::restore::find_colon_name_error(text, dialect))
 }
 
 /// What the scan of [`unreadable_error`] knows of the tokens outside square brackets.
@@ -338,6 +340,9 @@ mod tests {
             "SUM(1,)",
             "-A1*+B1",
             "#DIV/0!+1",
+            "[1]Ext!A1+SUM(A1:B2)",
+            "[1]Ext!A1+S1:S3!A1",
+            "SUMIF(A1:A10,\"x\",[1]Ext!B1:B10)",
         ] {
             assert_eq!(unreadable_error(text, Dialect::Ooxml), None, "{text}");
         }

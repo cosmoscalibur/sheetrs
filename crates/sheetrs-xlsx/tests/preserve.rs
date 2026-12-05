@@ -74,7 +74,15 @@ fn unmodelled_parts_written_back() -> Result<(), Box<dyn StdError>> {
     assert!(workbook_part.contains(r#"<sheet name="S1" sheetId="7" r:id="rId1"/>"#));
     assert!(workbook_part.contains(r#"<calcPr calcId="1"/>"#));
     let sheet = parts.get("xl/worksheets/sheet1.xml").ok_or("sheet part")?;
-    assert!(sheet.starts_with(&HEAD.replace("A1:B2", "A1:B3")));
+    // The package names no styles part, so the 20 digits of the column count with the digit of 2 millimeters,
+    // and the writer gives that width in digits of the default font.
+    assert!(
+        sheet.starts_with(
+            &HEAD
+                .replace("A1:B2", "A1:B3")
+                .replace(r#"width="20""#, r#"width="20.43""#)
+        )
+    );
     assert!(sheet.ends_with(TAIL));
     assert!(sheet.contains(r#"<row r="1" ht="30" customHeight="1" x14ac:dyDescent="0.25">"#));
     assert!(sheet.contains(r#"<row r="2" hidden="1"></row>"#));
