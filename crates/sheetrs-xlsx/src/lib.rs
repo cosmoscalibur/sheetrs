@@ -10,6 +10,7 @@
 mod autofilter;
 mod calc;
 mod capture;
+mod codepage;
 mod colors;
 mod columns;
 mod error;
