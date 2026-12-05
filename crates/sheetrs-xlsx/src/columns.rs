@@ -89,17 +89,21 @@ fn span(head: &str) -> Option<(usize, usize)> {
 /// Moves the elements `<col>` of `frame_head` into the attributes of the columns of `sheet`, from
 /// every element `<cols>` it has. An element whose `min` and `max` are not numbers of columns of
 /// the sheet is dropped (a `max` past the last column stops at it), and where the columns overlap
-/// the first element keeps them.
+/// the first element keeps them. An element without `width` gives its columns the standard width,
+/// as `LibreOffice` does whatever the default width of the sheet. With `digit`, a width in digits is
+/// taken to points with a digit of `digit` twips, as `LibreOffice` does in a package without a
+/// styles part.
 pub(crate) fn take(
     frame_head: &mut Vec<u8>,
     sheet: &mut SheetBuilder<'_>,
     part: &str,
+    digit: Option<f64>,
 ) -> Result<(), Error> {
     let mut head = String::from_utf8_lossy(frame_head).into_owned();
     let mut taken = false;
     while let Some((start, end)) = span(&head) {
         taken = true;
-        read_cols(&head[start..end], sheet, part)?;
+        read_cols(&head[start..end], sheet, part, digit)?;
         head.replace_range(start..end, "");
     }
     if taken {
@@ -109,7 +113,12 @@ pub(crate) fn take(
 }
 
 /// Reads the elements `<col>` of the element `<cols>` `text` into the columns of `sheet`.
-fn read_cols(text: &str, sheet: &mut SheetBuilder<'_>, part: &str) -> Result<(), Error> {
+fn read_cols(
+    text: &str,
+    sheet: &mut SheetBuilder<'_>,
+    part: &str,
+    digit: Option<f64>,
+) -> Result<(), Error> {
     let mut reader = Reader::from_str(text);
     reader.config_mut().check_end_names = false;
     loop {
@@ -125,12 +134,18 @@ fn read_cols(text: &str, sheet: &mut SheetBuilder<'_>, part: &str) -> Result<(),
                     attribute(&element, "max", part)?,
                 ]
                 .map(|text| text.and_then(|text| text.trim().parse::<u32>().ok()));
-                let attrs = line_attributes(&element, &["min", "max"], &COLUMN_NAMES, part)?;
+                let mut attrs = line_attributes(&element, &["min", "max"], &COLUMN_NAMES, part)?;
+                attrs.size = Some(match (attrs.size, digit) {
+                    (None, _) => Size::STANDARD_COLUMN,
+                    (Some(Size::Characters(characters)), Some(digit)) if characters > 0.0 => {
+                        Size::Points((characters * digit).round() / 20.0)
+                    }
+                    (Some(size), _) => size,
+                });
                 if let [Some(min), Some(max)] = bounds
                     && 1 <= min
                     && min <= max
                     && min <= MAX_COLS
-                    && !attrs.is_default()
                 {
                     sheet.set_column_attrs(min - 1, max.min(MAX_COLS) - 1, &attrs);
                 }

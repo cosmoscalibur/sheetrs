@@ -98,6 +98,14 @@ default_15_liberation12_normal	3519	15	15
 default_20.5_liberation12_normal	4810	20	20
 default_60_liberation12_normal	14076	60	60
 base_10_default_15_liberation12_normal	3519	15	15
+none_col_bare	2258	11	11
+none_col_10	2000	10	10
+none_calibri11_col_bare	2258	11	11
+none_calibri11_col_10	1958	10	10
+default_15_col_bare	2258	11	11
+default_15_col_10	2000	10	10
+default_15_calibri11_col_bare	2258	11	11
+default_15_calibri11_col_10	1958	10	10
 ods_plain	2258	11	11
 ods_default_style_3cm	2258	11	11
 ods_column_style_3cm	3000	15	15

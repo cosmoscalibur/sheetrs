@@ -1,4 +1,5 @@
-//! The width of a column without a width of its own, and what `CELL("width")` says of it, as `LibreOffice` gives
+//! The width of a column without a width of its own or of an element `<col>` with and without `width`, and what
+//! `CELL("width")` says of it, as `LibreOffice` gives
 //! them for XLSX sheets with each `<sheetFormatPr>` and styles part, for ODS files and for a new document. The
 //! oracle's answers are `default_width_observations.tsv` of `sheetrs-testkit`, which `observe_default_width.py`
 //! writes over packages built as these are.
@@ -54,9 +55,13 @@ fn zip(parts: &[(&str, String)]) -> TestResult<Vec<u8>> {
     Ok(writer.finish()?.into_inner())
 }
 
-/// The XLSX package of a case: `CELL("width",D1)` in `A1` of a sheet with `sheet_format`, and a styles part whose
-/// font is the name and size of `font`, with the style `Normal` when it says so, when there is one.
-fn xlsx(sheet_format: Option<&str>, font: Option<(&str, &str, bool)>) -> TestResult<Vec<u8>> {
+/// The XLSX package of a case: `CELL("width",D1)` in `A1` of a sheet with `sheet_format` and `cols`, and a styles
+/// part whose font is the name and size of `font`, with the style `Normal` when it says so, when there is one.
+fn xlsx(
+    sheet_format: Option<&str>,
+    cols: &str,
+    font: Option<(&str, &str, bool)>,
+) -> TestResult<Vec<u8>> {
     let mut types = String::new();
     let mut relations = String::new();
     let mut parts = Vec::new();
@@ -104,7 +109,7 @@ fn xlsx(sheet_format: Option<&str>, font: Option<(&str, &str, bool)>) -> TestRes
         (
             "xl/worksheets/sheet1.xml",
             format!(
-                r#"<worksheet xmlns="{MAIN}">{}<sheetData><row r="1"><c r="A1"><f>CELL("width",D1)</f></c></row></sheetData></worksheet>"#,
+                r#"<worksheet xmlns="{MAIN}">{}{cols}<sheetData><row r="1"><c r="A1"><f>CELL("width",D1)</f></c></row></sheetData></worksheet>"#,
                 sheet_format.unwrap_or_default()
             ),
         ),
@@ -172,6 +177,18 @@ fn read_case(name: &str) -> TestResult<Workbook> {
             workbook
         }
         _ => {
+            // The `<cols>` of column D of a case whose name ends in one of these.
+            let cols = [
+                ("_col_bare", r#"<cols><col min="4" max="4"/></cols>"#),
+                (
+                    "_col_10",
+                    r#"<cols><col min="4" max="4" width="10" customWidth="1"/></cols>"#,
+                ),
+            ];
+            let (name, cols) = cols
+                .iter()
+                .find_map(|(suffix, cols)| name.strip_suffix(suffix).map(|name| (name, *cols)))
+                .unwrap_or((name, ""));
             let fonts = [
                 ("_calibri11", ("Calibri", "11", false)),
                 ("_arial10", ("Arial", "10", false)),
@@ -185,7 +202,11 @@ fn read_case(name: &str) -> TestResult<Workbook> {
                         .map(|format| (format, Some(*font)))
                 })
                 .unwrap_or((name, None));
-            sheetrs_xlsx::read(Cursor::new(xlsx(sheet_format(format)?.as_deref(), font)?))?
+            sheetrs_xlsx::read(Cursor::new(xlsx(
+                sheet_format(format)?.as_deref(),
+                cols,
+                font,
+            )?))?
         }
     })
 }
