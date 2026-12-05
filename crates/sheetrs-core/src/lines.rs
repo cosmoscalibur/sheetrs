@@ -26,6 +26,11 @@ pub enum Size {
 }
 
 impl Size {
+    /// The standard width of a column in `LibreOffice`: that of a column of a new document, and of a
+    /// column of a sheet that has no default width of its own (see
+    /// [`SheetView::default_column_width`](crate::SheetView::default_column_width)).
+    pub const STANDARD_COLUMN: Self = Self::Points(STANDARD_COLUMN_POINTS);
+
     /// The size in points. A width in characters is rounded to whole twips, and a width of zero
     /// is the standard width of a column.
     #[must_use]

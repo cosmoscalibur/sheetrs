@@ -13,7 +13,7 @@ use quick_xml::{Reader, XmlVersion};
 use sheetrs_core::{
     CellPos, CellView, DateSystem, ErrorKind, FormulaGrammar, FormulaRef, LineAttrs,
     LineVisibility, MAX_COLS, MAX_ROWS, NamedExpression, OpaquePackage, PackageFormat, SheetView,
-    ValueRef, Visibility, Workbook,
+    Size, ValueRef, Visibility, Workbook,
 };
 use zip::CompressionMethod;
 use zip::ZipArchive;
@@ -62,8 +62,12 @@ impl LineStyles {
             for (_, _, attrs) in sheet.row_attrs() {
                 styles.note(Axis::Rows, attrs);
             }
+            let default = sheet_default_width(sheet);
+            if let Some(size) = default {
+                styles.note(Axis::Columns, &default_attrs(size));
+            }
             for (_, _, attrs) in sheet.column_attrs() {
-                styles.note(Axis::Columns, attrs);
+                styles.note(Axis::Columns, &with_default_width(attrs, default));
             }
         }
         styles
@@ -655,14 +659,49 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
     (year, month, day)
 }
 
-/// Writes the columns of `sheet` that have attributes, and the ones before them that have none.
+/// The default width of the columns of `sheet`, when it is not the standard width that a column
+/// of ODS has without a style.
+fn sheet_default_width(sheet: SheetView<'_>) -> Option<Size> {
+    sheet
+        .default_column_width()
+        .filter(|size| *size != Size::STANDARD_COLUMN)
+}
+
+/// The attributes of a column that has only the default width `size` of its sheet.
+fn default_attrs(size: Size) -> LineAttrs {
+    LineAttrs {
+        size: Some(size),
+        custom: true,
+        ..LineAttrs::default()
+    }
+}
+
+/// `attrs` with the default width of the sheet, `default`, when they have no size of their own.
+fn with_default_width(attrs: &LineAttrs, default: Option<Size>) -> Cow<'_, LineAttrs> {
+    match (attrs.size, default) {
+        (None, Some(size)) => Cow::Owned(LineAttrs {
+            size: Some(size),
+            custom: true,
+            ..attrs.clone()
+        }),
+        _ => Cow::Borrowed(attrs),
+    }
+}
+
+/// Writes the columns of `sheet` that have attributes, and the ones before them that have none;
+/// when the sheet has a default width that is not the standard one, every column of the sheet,
+/// those without a width of their own with that width.
 fn write_columns(out: &mut String, sheet: SheetView<'_>, styles: &LineStyles) {
+    let default = sheet_default_width(sheet);
+    let gap = default.map_or_else(String::new, |size| {
+        styles.attributes(&default_attrs(size), Axis::Columns)
+    });
     let mut next = 0;
     for (first, last, attrs) in sheet.column_attrs() {
         if first > next {
-            push_repeated(out, "table-column", "columns", first - next, "");
+            push_repeated(out, "table-column", "columns", first - next, &gap);
         }
-        let attributes = styles.attributes(attrs, Axis::Columns);
+        let attributes = styles.attributes(&with_default_width(attrs, default), Axis::Columns);
         push_repeated(
             out,
             "table-column",
@@ -671,6 +710,9 @@ fn write_columns(out: &mut String, sheet: SheetView<'_>, styles: &LineStyles) {
             &attributes,
         );
         next = last + 1;
+    }
+    if default.is_some() && next < MAX_COLS {
+        push_repeated(out, "table-column", "columns", MAX_COLS - next, &gap);
     }
 }
 

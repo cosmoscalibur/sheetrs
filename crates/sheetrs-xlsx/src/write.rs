@@ -783,7 +783,7 @@ fn sheet_head(sheet: SheetView<'_>, framing: Framing<'_>, digit: f64, built: boo
             &format!(
                 r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="{MAIN_NAMESPACE}">{}"#,
                 if built {
-                    columns::sheet_format(digit)
+                    columns::sheet_format(sheet, digit)
                 } else {
                     String::new()
                 }

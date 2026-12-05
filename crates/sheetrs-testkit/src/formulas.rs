@@ -718,6 +718,10 @@ pub fn observed_value(observed: &str) -> Value {
     }
 }
 
+/// The default width of the columns of the sheet of the oracle, which the reader of XLSX gives a
+/// part without `<sheetFormatPr>` in a package without a styles part: 964 twips.
+pub const ORACLE_COLUMN_WIDTH: sheetrs_core::Size = sheetrs_core::Size::Points(48.2);
+
 /// The workbook the oracle calculates in, as a model: the data of its sheets, its names and
 /// `formulas` (input and observation) in column `D`, one in each row. The formulas hold the value
 /// the oracle observed for them when `calculated` is set; otherwise they are flagged stale and
@@ -736,6 +740,7 @@ pub fn fixture(
     // The workbook of the oracle is an XLSX, which `LibreOffice` reads without regard to case.
     workbook.set_settings(sheetrs_core::Settings::xlsx_absent());
     let mut sheet = workbook.sheet_builder("S1");
+    sheet.set_default_column_width(Some(ORACLE_COLUMN_WIDTH));
     for row in 0..3_u32 {
         for (column, base) in [(0_u32, 1.0), (1, 4.0)] {
             sheet.set(

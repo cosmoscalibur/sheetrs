@@ -18,7 +18,7 @@ use crate::Error;
 use crate::cells::CellSet;
 
 /// The version of the compiled form that this build writes and reads.
-pub const VERSION: u8 = 3;
+pub const VERSION: u8 = 4;
 
 const NONE: u8 = 0;
 const FLOAT: u8 = 1;
@@ -239,9 +239,10 @@ fn put_hidden_rows(body: &mut Vec<u8>, view: &sheetrs_core::SheetView<'_>) {
     }
 }
 
-/// Writes the columns of a sheet that are hidden or have a width of their own, which
-/// `CELL("width")` reads, as runs.
+/// Writes the default width of the columns of a sheet and the columns that are hidden or have a
+/// width of their own, which `CELL("width")` reads, as runs.
 fn put_columns(body: &mut Vec<u8>, view: &sheetrs_core::SheetView<'_>) {
+    put_size(body, view.default_column_width());
     let columns: Vec<(u32, u32, &LineAttrs)> = view
         .column_attrs()
         .filter(|(_, _, attrs)| attrs.visibility.is_hidden() || attrs.size.is_some())
@@ -251,16 +252,21 @@ fn put_columns(body: &mut Vec<u8>, view: &sheetrs_core::SheetView<'_>) {
         put(body, u64::from(first));
         put(body, u64::from(last - first));
         body.push(u8::from(attrs.visibility.is_hidden()));
-        match attrs.size {
-            None => body.push(0),
-            Some(Size::Points(points)) => {
-                body.push(1);
-                body.extend_from_slice(&points.to_le_bytes());
-            }
-            Some(Size::Characters(characters)) => {
-                body.push(2);
-                body.extend_from_slice(&characters.to_le_bytes());
-            }
+        put_size(body, attrs.size);
+    }
+}
+
+/// Writes a width as its unit (0 none, 1 points, 2 characters) and its number.
+fn put_size(body: &mut Vec<u8>, size: Option<Size>) {
+    match size {
+        None => body.push(0),
+        Some(Size::Points(points)) => {
+            body.push(1);
+            body.extend_from_slice(&points.to_le_bytes());
+        }
+        Some(Size::Characters(characters)) => {
+            body.push(2);
+            body.extend_from_slice(&characters.to_le_bytes());
         }
     }
 }
@@ -412,6 +418,7 @@ fn put_settings(out: &mut Vec<u8>, workbook: &Workbook) {
             .unwrap_or_default(),
     );
     out.extend_from_slice(&workbook.digit_twips().to_le_bytes());
+    out.extend_from_slice(&workbook.cell_style_digit_twips().to_le_bytes());
 }
 
 /// Which sheets of a workbook of `count` sheets the compiled form keeps: those that have a
@@ -627,6 +634,7 @@ fn get_settings(reader: &mut Reader<'_>, workbook: &mut Workbook) -> Result<(), 
     }
     workbook.set_settings(settings);
     workbook.set_digit_twips(reader.float()?);
+    workbook.set_cell_style_digit_twips(reader.float()?);
     Ok(())
 }
 
@@ -680,23 +688,30 @@ fn owned(value: &ValueRef<'_>) -> Value {
     }
 }
 
-/// Reads the runs of columns that `put_columns` wrote into the sheet that `builder` builds.
+/// Reads a width that `put_size` wrote.
+fn get_size(reader: &mut Reader<'_>) -> Result<Option<Size>, Error> {
+    Ok(match reader.byte()? {
+        0 => None,
+        1 => Some(Size::Points(reader.float()?)),
+        2 => Some(Size::Characters(reader.float()?)),
+        _ => return Err(Error::Corrupt("a unit of width is unknown")),
+    })
+}
+
+/// Reads the default width and the runs of columns that `put_columns` wrote into the sheet that
+/// `builder` builds.
 fn get_columns(
     reader: &mut Reader<'_>,
     builder: &mut sheetrs_core::SheetBuilder<'_>,
 ) -> Result<(), Error> {
+    builder.set_default_column_width(get_size(reader)?);
     for _ in 0..reader.count()? {
         let first = reader.small()?;
         let last = first
             .checked_add(reader.small()?)
             .ok_or(Error::Corrupt("a run of columns"))?;
         let hidden = reader.byte()? != 0;
-        let size = match reader.byte()? {
-            0 => None,
-            1 => Some(Size::Points(reader.float()?)),
-            2 => Some(Size::Characters(reader.float()?)),
-            _ => return Err(Error::Corrupt("a unit of width is unknown")),
-        };
+        let size = get_size(reader)?;
         builder.set_column_attrs(
             first,
             last,
@@ -897,6 +912,7 @@ mod tests {
     fn column_widths_and_digit_kept() -> Result<(), Error> {
         let mut workbook = Workbook::new();
         workbook.set_default_font("Arial", 12.0);
+        workbook.set_cell_style_digit_twips(111.0);
         let mut sheet = workbook.sheet_builder("S1");
         let line = |visibility, size| LineAttrs {
             visibility,
@@ -911,10 +927,15 @@ mod tests {
             6,
             &line(LineVisibility::Hidden, Some(Size::Characters(12.25))),
         );
+        sheet.set_default_column_width(Some(Size::Points(48.2)));
         sheet.finish();
         let (bytes, _) = encode(&workbook, None)?;
         let decoded = decode(&bytes)?;
         assert_eq!(decoded.digit_twips().to_bits(), 133.0_f64.to_bits());
+        assert_eq!(
+            decoded.cell_style_digit_twips().to_bits(),
+            111.0_f64.to_bits()
+        );
         let columns = |workbook: &Workbook| -> Vec<(u32, u32, LineAttrs)> {
             workbook
                 .sheets()
@@ -926,6 +947,13 @@ mod tests {
                 .collect()
         };
         assert_eq!(columns(&decoded), columns(&workbook));
+        let defaults = |workbook: &Workbook| -> Vec<Option<Size>> {
+            workbook
+                .sheets()
+                .map(|view| view.default_column_width())
+                .collect()
+        };
+        assert_eq!(defaults(&decoded), defaults(&workbook));
         Ok(())
     }
 

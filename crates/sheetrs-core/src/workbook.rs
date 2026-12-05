@@ -272,6 +272,9 @@ pub struct Workbook {
     locale: Arc<Locale>,
     /// The width in twips of the digit of the default font, when the document names the font.
     digit_twips: Option<f64>,
+    /// The width in twips of the digit of the font of the default cell style, when it is not the
+    /// default font.
+    cell_style_digit_twips: Option<f64>,
     /// Why the package the workbook was read from is not carried with it, when it is not.
     uncarried: Option<String>,
     /// Why the default font of the document was not applied, when it was not.
@@ -408,6 +411,20 @@ impl Workbook {
     /// Sets [`Workbook::digit_twips`] to `twips`, the digit of a default font already measured.
     pub fn set_digit_twips(&mut self, twips: f64) {
         self.digit_twips = Some(twips);
+    }
+
+    /// The width in twips of the digit of the font of the default cell style, by which
+    /// `CELL("width")` divides the width of a column: [`Workbook::digit_twips`] unless
+    /// [`Workbook::set_cell_style_digit_twips`] says otherwise.
+    #[must_use]
+    pub fn cell_style_digit_twips(&self) -> f64 {
+        self.cell_style_digit_twips
+            .unwrap_or_else(|| self.digit_twips())
+    }
+
+    /// Sets [`Workbook::cell_style_digit_twips`] to `twips`, the digit of a font already measured.
+    pub fn set_cell_style_digit_twips(&mut self, twips: f64) {
+        self.cell_style_digit_twips = Some(twips);
     }
 
     /// Why the default font of the document was not applied to the sizes of the columns, when it was
@@ -1360,6 +1377,7 @@ impl Workbook {
             for (first, last, attrs) in sheet.column_attrs() {
                 (1_u8, first, last, attrs).hash(&mut hasher);
             }
+            sheet.default_column_width().hash(&mut hasher);
         }
         self.cell_styles.hash(&mut hasher);
         for name in &self.names {

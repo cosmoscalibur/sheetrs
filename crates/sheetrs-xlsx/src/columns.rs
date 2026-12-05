@@ -12,7 +12,62 @@ use crate::xml::{COLUMN_NAMES, attribute, line_attributes};
 
 /// The size of a column whose element `<col>` has no `width`: the standard width of `LibreOffice`,
 /// whatever `defaultColWidth` the sheet has.
-const WIDTH_WITHOUT_ATTRIBUTE: Size = Size::Points(64.0);
+const WIDTH_WITHOUT_ATTRIBUTE: Size = Size::STANDARD_COLUMN;
+
+/// The twips of the digit with which `LibreOffice` converts the default width of the columns of a
+/// package without a styles part: 2 millimeters, where the digit of its default font is 111.
+pub(crate) const DIGIT_WITHOUT_STYLES: f64 = 1440.0 * 2.0 / 25.4;
+
+/// The default width, in digits, of the columns of a sheet without `<sheetFormatPr>`, or whose
+/// `baseColWidth` is 0.
+const DIGITS_WITHOUT_FORMAT: f64 = 8.5;
+
+/// The `baseColWidth` of a `<sheetFormatPr>` that has none.
+const BASE_WITHOUT_ATTRIBUTE: f64 = 8.0;
+
+/// The twips that `LibreOffice` adds to the digits of `baseColWidth`: five pixels.
+const BASE_PADDING_TWIPS: f64 = 75.0;
+
+/// The width that `LibreOffice` gives the columns without a `<col>` of the sheet whose part begins
+/// with `head`, with a digit of `digit` twips: `defaultColWidth` digits when it is above 0, else
+/// `baseColWidth` digits (8 without the attribute) and five pixels, else, without
+/// `<sheetFormatPr>` or with a `baseColWidth` of 0, eight digits and a half; each rounded to whole
+/// twips.
+pub(crate) fn read_default_width(head: &[u8], digit: f64, part: &str) -> Result<Size, Error> {
+    let mut reader = Reader::from_reader(head);
+    reader.config_mut().check_end_names = false;
+    let mut buffer = Vec::new();
+    let mut twips = (DIGITS_WITHOUT_FORMAT * digit).round();
+    loop {
+        match reader
+            .read_event_into(&mut buffer)
+            .map_err(|source| Error::xml(part, source))?
+        {
+            Event::Start(element) | Event::Empty(element)
+                if element.local_name().as_ref() == "sheetFormatPr" =>
+            {
+                let number = |name| -> Result<Option<f64>, Error> {
+                    Ok(attribute(&element, name, part)?
+                        .and_then(|text| text.trim().parse::<f64>().ok())
+                        .filter(|number| number.is_finite() && *number >= 0.0))
+                };
+                twips = match (number("defaultColWidth")?, number("baseColWidth")?) {
+                    (Some(width), _) if width > 0.0 => (width * digit).round(),
+                    (_, Some(0.0)) => twips,
+                    (_, base) => (base.unwrap_or(BASE_WITHOUT_ATTRIBUTE) * digit
+                        + BASE_PADDING_TWIPS)
+                        .round(),
+                };
+                break;
+            }
+            Event::Start(element) if element.local_name().as_ref() == "sheetData" => break,
+            Event::Eof => break,
+            _ => {}
+        }
+        buffer.clear();
+    }
+    Ok(Size::Points(twips / 20.0))
+}
 
 /// Where the element `<cols>` is in `head`, as the start of its tag and the end of its element.
 fn span(head: &str) -> Option<(usize, usize)> {
@@ -92,13 +147,17 @@ fn read_cols(text: &str, sheet: &mut SheetBuilder<'_>, part: &str) -> Result<(),
 }
 
 /// The `<sheetFormatPr>` of a sheet whose part and styles the writer builds: the width of a column
-/// without a `<col>` is the standard width of `LibreOffice`, in characters of a digit of `digit`
+/// without a `<col>` is the default width of `sheet`, or the standard width of `LibreOffice` when it
+/// has none, in characters of a digit of `digit`
 /// twips, and the height of a row is the one `LibreOffice` writes for its default font (12.8
 /// points). Without it `LibreOffice` gives such a column the width of eight characters and a half.
-pub(crate) fn sheet_format(digit: f64) -> String {
+pub(crate) fn sheet_format(sheet: SheetView<'_>, digit: f64) -> String {
     format!(
         r#"<sheetFormatPr defaultColWidth="{}" defaultRowHeight="12.8"/>"#,
-        WIDTH_WITHOUT_ATTRIBUTE.in_characters_with(digit)
+        sheet
+            .default_column_width()
+            .unwrap_or(Size::STANDARD_COLUMN)
+            .in_characters_with(digit)
     )
 }
 

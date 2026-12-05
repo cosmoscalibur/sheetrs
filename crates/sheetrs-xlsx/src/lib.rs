@@ -130,7 +130,12 @@ fn read_with_workers<R: Read + Seek>(mut source: R, workers: usize) -> Result<Wo
     let mut workbook = Workbook::new();
     workbook.set_date_system(workbook_part.date_system);
     workbook.set_settings(workbook_part.settings.clone());
-    read_default_font(&mut archive, &targets, &mut workbook)?;
+    let styled = read_default_font(&mut archive, &targets, &mut workbook)?;
+    let width_digit = if styled {
+        workbook.digit_twips()
+    } else {
+        columns::DIGIT_WITHOUT_STYLES
+    };
     let mut sheet_parts = std::collections::HashSet::new();
     let mut prefixed = workbook_part.frame.prefixed;
     let active = workbook_part.active;
@@ -154,7 +159,7 @@ fn read_with_workers<R: Read + Seek>(mut source: R, workers: usize) -> Result<Wo
             &mut archive,
             &mut workbook,
             &context,
-            (workers, position),
+            (workers, position, width_digit),
             (name, entry),
             &part,
         )?;
@@ -226,7 +231,7 @@ fn read_sheet<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
     workbook: &mut Workbook,
     context: &ValueContext<'_>,
-    (workers, position): (usize, usize),
+    (workers, position, width_digit): (usize, usize, f64),
     (name, entry): (String, parts::SheetEntry),
     part: &str,
 ) -> Result<bool, Error> {
@@ -275,7 +280,13 @@ fn read_sheet<R: Read + Seek>(
     } else {
         frame
     };
-    let prefixed = carry(&mut sheet, frame, &part, entry.attributes, position)?;
+    let prefixed = carry(
+        &mut sheet,
+        frame,
+        (&part, width_digit),
+        entry.attributes,
+        position,
+    )?;
     sheet.finish_loaded();
     Ok(prefixed)
 }
@@ -404,12 +415,13 @@ fn name_unlisted_documents(workbook: &mut Workbook, named: &[bool]) {
     }
 }
 
-/// Gives `workbook` the default font that the styles part of the package names, if it names one.
+/// Gives `workbook` the default font that the styles part of the package names, if it names one;
+/// returns whether the package has a styles part.
 fn read_default_font<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
     targets: &std::collections::HashMap<String, parts::Relationship>,
     workbook: &mut Workbook,
-) -> Result<(), Error> {
+) -> Result<bool, Error> {
     // With two relationships of styles the one with the smaller id is read.
     let styles = targets
         .iter()
@@ -417,7 +429,7 @@ fn read_default_font<R: Read + Seek>(
         .min_by_key(|(id, _)| id.as_str())
         .map(|(_, found)| resolve_target(&found.target));
     let Some(styles) = styles else {
-        return Ok(());
+        return Ok(false);
     };
     // The theme is the one of the relationship of type `theme` with the smaller id.
     let theme_part = targets
@@ -435,27 +447,36 @@ fn read_default_font<R: Read + Seek>(
         workbook.set_cell_styles(styles);
     }
     let Some(part) = open_optional(archive, &styles)? else {
-        return Ok(());
+        return Ok(false);
     };
     match parts::parse_default_font(part) {
         Ok(Some((font, size))) => workbook.set_default_font(&font, size),
         Ok(None) => {}
         Err(reason) => workbook.set_default_font_issue(&format!("{styles}: {reason}")),
     }
-    Ok(())
+    // Without a style `Normal` the default cell style of `LibreOffice` keeps its own font.
+    if !open_optional(archive, &styles)?.is_some_and(parts::names_normal_style) {
+        workbook.set_cell_style_digit_twips(
+            sheetrs_core::digit_twips("Liberation Sans", 10.0)
+                .expect("Liberation Sans 10 is measured"),
+        );
+    }
+    Ok(true)
 }
 
-/// Gives `sheet` what it carries from the part at `part`, whose columns the model reads; returns
+/// Gives `sheet` what it carries from the part at `part`, whose columns the model reads, with the
+/// default width of its columns converted with a digit of `digit` twips; returns
 /// whether the part names its elements with a prefix.
 fn carry(
     sheet: &mut SheetBuilder<'_>,
     mut frame: Frame,
-    part: &str,
+    (part, digit): (&str, f64),
     entry: String,
     position: usize,
 ) -> Result<bool, Error> {
     let prefixed = frame.prefixed;
     columns::take(&mut frame.head, sheet, part)?;
+    sheet.set_default_column_width(Some(columns::read_default_width(&frame.head, digit, part)?));
     autofilter::mark(&frame.tail, sheet, part)?;
     autofilter::read(&frame.tail, sheet, part)?;
     validation::read(&frame.tail, sheet, part)?;

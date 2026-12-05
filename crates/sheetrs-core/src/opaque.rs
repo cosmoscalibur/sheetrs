@@ -275,6 +275,8 @@ pub(crate) struct Appearance {
     pub(crate) rows: Runs,
     /// The attributes of the columns, by run.
     pub(crate) cols: Runs,
+    /// The width of the columns that have none of their own.
+    pub(crate) default_column_width: Option<Size>,
     lines: LineTable,
     /// The style id of the cells, by column.
     pub(crate) styles: BTreeMap<u32, Runs>,
