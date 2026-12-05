@@ -24,6 +24,6 @@ the tests that run without it.
 
 | Defect | Stage | Depends on | Why it is open |
 | --- | --- | --- | --- |
-| The conditional formats of `extLst` (`x14:conditionalFormatting`, which Excel writes for rules that refer to other sheets and for the extension of data bars) are not read. | M1 model | a package from Excel with them | No producer the project has writes them, and the office reads part of them; measuring it needs such a file. |
+| The conditional formats of `extLst` (`x14:conditionalFormatting`, which Excel writes for rules that refer to other sheets and for the extension of data bars) are not read. | M1 model | a package from Excel with them | No producer the project has writes them: the office writes a rule that reads another sheet as a plain `<conditionalFormatting>` with no `extLst` (`observe_conditional_forms.py` of `sheetrs-testkit`), and the model keeps a data bar as `ConditionalEntry::DataBar` without the parameters that its `x14` extension carries; measuring it needs a file from Excel. |
 | The core properties are read at `docProps/core.xml`, not where the relationship of the package says. | M1 model | — | Every package that the office and Excel write has them there. |
 | The changes of a color of the color scheme of the theme (`lumMod`, `lumOff`, `shade` and the others, children of its `srgbClr` or `sysClr`) are not applied: the entry is its base color. | M1 model | — | No producer the project has writes them in a color scheme; what the office makes of them was not measured. |
