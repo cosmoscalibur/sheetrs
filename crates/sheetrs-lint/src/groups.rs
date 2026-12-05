@@ -111,36 +111,72 @@ pub(crate) fn area_boxes(areas: &[(CellPos, CellPos)]) -> Vec<(CellPos, CellPos)
         let cols_overlap = a.0.col <= b.1.col && b.0.col <= a.1.col;
         (rows_overlap && cols_meet) || (cols_overlap && rows_meet)
     };
-    let mut component: Vec<usize> = (0..areas.len()).collect();
-    for from in 0..areas.len() {
-        for to in 0..from {
-            if touch(&areas[from], &areas[to]) {
-                let (keep, join) = (component[to], component[from]);
-                for entry in &mut component {
-                    if *entry == join {
-                        *entry = keep;
-                    }
-                }
+    // Each group is a tree whose root is its first area; the areas are swept by their first row, against the ones
+    // above that still reach the row before.
+    let mut parent: Vec<usize> = (0..areas.len()).collect();
+    let root = |parent: &mut Vec<usize>, mut index: usize| {
+        while parent[index] != index {
+            parent[index] = parent[parent[index]];
+            index = parent[index];
+        }
+        index
+    };
+    let mut by_row: Vec<usize> = (0..areas.len()).collect();
+    by_row.sort_by_key(|index| areas[*index].0.row);
+    let mut open: Vec<usize> = Vec::new();
+    for index in by_row {
+        let top = areas[index].0.row;
+        open.retain(|other| areas[*other].1.row.saturating_add(1) >= top);
+        for other in &open {
+            if touch(&areas[index], &areas[*other]) {
+                let (a, b) = (root(&mut parent, index), root(&mut parent, *other));
+                parent[a.max(b)] = a.min(b);
             }
         }
+        open.push(index);
     }
-    let mut found: Vec<(usize, (CellPos, CellPos))> = Vec::new();
+    let mut boxes = areas.to_vec();
     for (index, area) in areas.iter().enumerate() {
-        match found.iter_mut().find(|(id, _)| *id == component[index]) {
-            Some((_, (first, last))) => {
-                *first = CellPos {
-                    row: first.row.min(area.0.row),
-                    col: first.col.min(area.0.col),
-                };
-                *last = CellPos {
-                    row: last.row.max(area.1.row),
-                    col: last.col.max(area.1.col),
-                };
-            }
-            None => found.push((component[index], *area)),
+        let group = root(&mut parent, index);
+        let held = &mut boxes[group];
+        held.0 = CellPos {
+            row: held.0.row.min(area.0.row),
+            col: held.0.col.min(area.0.col),
+        };
+        held.1 = CellPos {
+            row: held.1.row.max(area.1.row),
+            col: held.1.col.max(area.1.col),
+        };
+    }
+    (0..areas.len())
+        .filter(|index| parent[*index] == *index)
+        .map(|index| boxes[index])
+        .collect()
+}
+
+/// Reports, for each sheet, the boxes of the groups of `areas` (rectangles given by their first and last cell) that
+/// overlap or touch, as [`area_boxes`] finds them.
+pub(crate) fn report_areas(
+    found: &mut Vec<Violation>,
+    rule: RuleId,
+    severity: Severity,
+    areas: &[(usize, (CellPos, CellPos))],
+    message: impl Fn(&str) -> String,
+) {
+    let mut by_sheet: BTreeMap<usize, Vec<(CellPos, CellPos)>> = BTreeMap::new();
+    for (sheet, area) in areas {
+        by_sheet.entry(*sheet).or_default().push(*area);
+    }
+    for (sheet, own) in by_sheet {
+        for (first, last) in area_boxes(&own) {
+            found.push(Violation {
+                rule,
+                scope: Scope::Sheet(sheet),
+                severity,
+                message: message(&text(first, last)),
+            });
         }
     }
-    found.into_iter().map(|(_, area)| area).collect()
 }
 
 #[cfg(test)]

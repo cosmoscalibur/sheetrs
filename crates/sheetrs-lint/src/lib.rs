@@ -5,6 +5,7 @@ mod config;
 mod excelint;
 mod formulas;
 mod groups;
+mod ranges;
 pub mod rules;
 mod violation;
 

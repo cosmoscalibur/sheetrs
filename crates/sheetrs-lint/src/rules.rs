@@ -5,6 +5,7 @@ mod circular;
 mod complexity;
 mod consistency;
 mod data;
+mod formula_ranges;
 mod lines;
 mod names;
 mod pii;
@@ -33,6 +34,9 @@ pub fn all() -> Vec<Box<dyn Rule>> {
         Box::new(reading::CurrentSheetReference::default()),
         Box::new(reading::DoubleCount),
         Box::new(reading::ReferenceToError::default()),
+        Box::<formula_ranges::FormulaInterrupted>::default(),
+        Box::<formula_ranges::ReferenceToEmpty>::default(),
+        Box::<formula_ranges::LongerReference>::default(),
         Box::new(circular::CircularReference),
         Box::new(calculations::DoubleOperator),
         Box::new(references::ApproximateLookup),
