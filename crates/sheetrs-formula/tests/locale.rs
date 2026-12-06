@@ -107,13 +107,14 @@ fn calculate(tag: &str, how: &str) -> Result<Vec<String>, Box<dyn StdError>> {
             locale: Some(Locale::from_tag(tag)?),
             ..Overrides::default()
         }),
-        _ => book.set_settings(Settings {
+        "document" => book.set_settings(Settings {
             locale: Some(Locale::from_tag(&format!(
                 "{}.UTF-8",
                 tag.replace('-', "_")
             ))?),
             ..Settings::xlsx_absent()
         }),
+        other => return Err(format!("no way to set a locale called {other}").into()),
     }
     let inputs = fs::read_to_string(INPUTS)?;
     let table = fs::read_to_string(observations(tag))?;
