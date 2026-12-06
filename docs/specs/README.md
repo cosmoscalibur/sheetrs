@@ -11,7 +11,7 @@ and not fixed. Every such difference is a defect.
 | [`io/`](io/) | `sheetrs-io` and the readers | Behaviour common to formats goes in `io/`, behaviour of one format in `io/<format>/` |
 | [`io/xlsx/`](io/xlsx/) | `sheetrs-xlsx` | Values, workbook, cell placement, formulas and writing of XLSX |
 | [`io/ods/`](io/ods/) | `sheetrs-ods` | Values, workbook, cell placement and formulas of ODS |
-| [`io/csv/`](io/csv/) | `sheetrs-csv` | Fields and dates of delimited text |
+| [`io/csv/`](io/csv/) | `sheetrs-csv` | Fields, dates and writing of delimited text |
 | [`formulas/`](formulas/) | `sheetrs-testkit` and the formula crates | The text of formulas and what they calculate |
 | [`lint/`](lint/) | `sheetrs-lint` | The rules of the linter, what each reports and the data it reads from the model |
 | [`ops/`](ops/) | `sheetrs-testkit` and the planner | Operations applied to a workbook |

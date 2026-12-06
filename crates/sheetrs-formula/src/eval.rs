@@ -273,53 +273,13 @@ impl Site<'_> {
             .is_ok_and(|expression| crate::deps::calls_any(&expression, &["SUBTOTAL", "AGGREGATE"]))
     }
 
-    /// The text of the formula of a cell, in the syntax `LibreOffice` shows; `None` for a cell that
-    /// holds no formula or whose formula is not read.
+    /// The text of the formula of a cell, in the syntax `LibreOffice` shows (see [`formula_text`]).
     pub(crate) fn formula_text(&self, sheet: usize, row: u32, column: u32) -> Option<String> {
-        let view = self.workbook.sheets().nth(sheet)?;
-        let cell = view.get(CellPos { row, col: column })?;
-        let (text, rows, columns) = match cell.formula? {
-            sheetrs_core::FormulaRef::Text(text) => (text, 0, 0),
-            sheetrs_core::FormulaRef::Shared { index } => {
-                let anchor = view.shared_anchor(index)?;
-                let sheetrs_core::FormulaRef::Text(text) = view.get(anchor)?.formula? else {
-                    return None;
-                };
-                (
-                    text,
-                    i64::from(row) - i64::from(anchor.row),
-                    i64::from(column) - i64::from(anchor.col),
-                )
-            }
-        };
-        let names: Vec<&str> = self
-            .workbook
-            .names()
-            .iter()
-            .map(|n| n.name.as_str())
-            .collect();
-        let body = match self.dialect() {
-            Dialect::Ooxml => text,
-            Dialect::OpenFormula => text.strip_prefix("of:=")?,
-        };
-        let sheets: Vec<&str> = self.workbook.sheets().map(|view| view.name()).collect();
-        let context = Context {
-            names: &names,
-            sheets: Some(&sheets),
-        };
-        let expression = parse(body, self.dialect(), context).ok()?;
-        Some(crate::print_native(&crate::shift(
-            &expression,
-            rows,
-            columns,
-        )))
+        formula_text(self.workbook, sheet, CellPos { row, col: column })
     }
 
     fn dialect(&self) -> Dialect {
-        match self.workbook.formula_grammar() {
-            FormulaGrammar::OpenFormula => Dialect::OpenFormula,
-            FormulaGrammar::Ooxml | FormulaGrammar::Native => Dialect::Ooxml,
-        }
+        dialect_of(self.workbook)
     }
 
     /// The value a single cell or a row or column of cells has where the formula is, by implicit
@@ -1608,6 +1568,55 @@ fn array_node(rows: &[Vec<(Expr, String)>], sheets: &[&str], sheet: usize) -> No
                 .collect(),
         )
     })
+}
+
+/// The text of the formula of the cell at `pos` of the sheet `sheet`, in the syntax `LibreOffice`
+/// shows it in (`SUM(A1,B1)`, `$Sheet2.A1`), without the `=`; `None` for a cell that holds no
+/// formula or whose formula is not read.
+#[must_use]
+pub fn formula_text(workbook: &Workbook, sheet: usize, pos: CellPos) -> Option<String> {
+    let view = workbook.sheets().nth(sheet)?;
+    let cell = view.get(pos)?;
+    let (text, rows, columns) = match cell.formula? {
+        sheetrs_core::FormulaRef::Text(text) => (text, 0, 0),
+        sheetrs_core::FormulaRef::Shared { index } => {
+            let anchor = view.shared_anchor(index)?;
+            let sheetrs_core::FormulaRef::Text(text) = view.get(anchor)?.formula? else {
+                return None;
+            };
+            (
+                text,
+                i64::from(pos.row) - i64::from(anchor.row),
+                i64::from(pos.col) - i64::from(anchor.col),
+            )
+        }
+    };
+    let names: Vec<&str> = workbook.names().iter().map(|n| n.name.as_str()).collect();
+    let dialect = dialect_of(workbook);
+    let body = match workbook.formula_grammar() {
+        FormulaGrammar::Ooxml => text,
+        FormulaGrammar::Native => text.strip_prefix('=').unwrap_or(text),
+        FormulaGrammar::OpenFormula => text.strip_prefix("of:=")?,
+    };
+    let sheets: Vec<&str> = workbook.sheets().map(|view| view.name()).collect();
+    let context = Context {
+        names: &names,
+        sheets: Some(&sheets),
+    };
+    let expression = parse(body, dialect, context).ok()?;
+    Some(crate::print_native(&crate::shift(
+        &expression,
+        rows,
+        columns,
+    )))
+}
+
+/// The dialect that the formulas of `workbook` are written in.
+fn dialect_of(workbook: &Workbook) -> Dialect {
+    match workbook.formula_grammar() {
+        FormulaGrammar::OpenFormula => Dialect::OpenFormula,
+        FormulaGrammar::Ooxml | FormulaGrammar::Native => Dialect::Ooxml,
+    }
 }
 
 #[cfg(test)]

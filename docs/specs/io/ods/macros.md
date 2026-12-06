@@ -15,5 +15,6 @@
   through the API of the document `LibreOffice` gives no script provider to list them (the
   attribute is absent) and reports no bound event for a package that has an `office:event-listeners`
   with a script, with or without `Scripts/python/x.py`; the Basic libraries are the only inventory
-  it gives, so a listing of the others would have nothing to be compared with. M1, once the oracle
-  can read them (a dispatch of the macro dialog needs a screen).
+  it gives, so a listing of the others would have nothing to be compared with. Stage 0.5.0: open by
+  decision of the maintainer until the oracle can read them (a dispatch of the macro dialog needs a
+  screen).

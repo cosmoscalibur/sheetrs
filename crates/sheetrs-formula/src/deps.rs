@@ -510,6 +510,9 @@ mod tests {
             "{1,RAND()}",
             "-INDIRECT(\"A1\")",
             "SUM(Range)",
+            "CELL(\"width\",A1)",
+            "CELL(\"address\")",
+            "INFO(\"system\")",
         ] {
             assert!(volatile(text), "{text}");
         }

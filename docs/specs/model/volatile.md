@@ -28,6 +28,57 @@ work in two modes.
 | --- | --- | --- | --- |
 | `replicate` of `CELL("filename")` is empty: the engine does not know where the document was read from until the caller sets it. | Volatile functions | the formula engine (M2) | The readers take a stream, not a path. |
 
+## `CELL` and `INFO`: when they are calculated again (state and proposal)
+
+`CELL` and `INFO` read what no reference of their formula names: the width, format, protection or alignment of a cell,
+the location of the document, the system. `observe_cell_recalc.py` (`cell_recalc_observations.tsv`) saved a document
+with the types of `CELL` of the table below, with and without a reference, and the types of `INFO` as XLSX and as ODS with -999 as the
+cached result of each formula, loaded it, and read the results after each of these steps: a new width of the column of
+the reference, an edit of an unrelated cell, a new number format of the reference, another unrelated edit,
+`calculate()` and `calculateAll()`.
+
+- At the load of the XLSX, the office replaced the cache of every `CELL` and `INFO` call measured, whatever its type and
+  with or without a reference, and of an expression that holds one (`CELL("type";B2)&""`, `CELL(D1;B2)`), and kept the -999 of
+  `B2*2` and `1+1` until `calculateAll()`. The ODS case does not tell: the office replaced the cache of `B2*2` and
+  `1+1` too.
+- After the load, in both formats, no step but `calculateAll()` changed a result: `CELL("width";B2)` stayed 11 after the
+  new width, the unrelated edits and `calculate()`, and was 25 after `calculateAll()`; `CELL("format";B2)` stayed `F0`
+  after the format `0.00%` and was `P2` after `calculateAll()`. `hiding_column_dirties_no_formula` in `sheetrs-ops`
+  shows the same for a hidden column (a calculation keeps the width, a forced one gives 0).
+
+So the office calculates `CELL` and `INFO` again when it loads a file and when every formula is calculated, and not at
+each calculation, as it does `NOW` or `RAND`. The model has one kind of volatile function (`VOLATILE` of
+`sheetrs-formula/src/deps.rs`): `CELL` and `INFO` are due at every calculation, as `NOW` is (`volatile_call_or_name` in
+`sheetrs-formula`), so after an operation that hides a column the model gives `CELL("width")` of that column as 0 in a
+calculation that the office leaves at the old width.
+
+| Type | Calculated again by the oracle | Calculated again by the model | Test |
+| --- | --- | --- | --- |
+| `CELL` `"width"`, `"format"`, `"color"`, `"parentheses"`, `"prefix"`, `"protect"` | at the load of XLSX and by `calculateAll()`; not after an edit or `calculate()` | at every calculation | `cell_recalc_observations.tsv`; `volatile_call_or_name` |
+| `CELL` `"filename"` | the same; its text is the location of the document once it is saved or loaded (`''#$Sheet1` in a new one) | at every calculation; empty until the caller gives the location (open defect above) | the same, and `injected_system_values` |
+| `CELL` `"address"`, `"col"`, `"row"`, `"sheet"`, `"type"`, `"contents"` | the same; the result follows the references, which an edit of the cells read makes due anyway | at every calculation | the same |
+| `INFO` (the types of `observe_cell_recalc.py`) | the same; `"system"` `LINUX`, `"osversion"` the kernel, `"release"` the build, `"numfile"` 1, `"recalc"` `Automatic`, the others `#N/A` | at every calculation | the same, and `workbook_functions_calculate` in `sheetrs-formula` |
+
+Only the types whose result depends on what an operation can change without changing a cell (a width, a format, a
+protection, the alignment, the location of the document) differ in a result, and only after an operation followed by a
+calculation that is not forced. A compiled run is a load of the workbook, where both calculate the calls again.
+
+Options, for the maintainer to decide:
+
+1. Keep one kind of volatile function. The difference stays for the operations that change a width, a format, a
+   protection or an alignment (hiding a column already does), and is documented as a deliberate difference.
+2. A second kind, "calculated again at the load and by a forced calculation", for `CELL` and `INFO`: due when a workbook
+   is read and in `Options::all`, and not at the other calculations. It matches the observations; it needs a second flag
+   in `deps::Reads`, in the entries of the graph and in the frozen graph of the compiled form, and the calculation has to
+   know whether it is the one of a load. The other functions of `VOLATILE` have not been measured this way and may
+   belong to either kind.
+3. By type: volatile only the types of the first two rows. It does not match the oracle, which calculates every type
+   measured again at the load and none after an edit.
+
+Recommendation: option 2, after measuring the other functions of `VOLATILE` with the same script, since it would settle
+the kind of each. Not measured: whether `INFO("recalc")` follows a document whose calculation is manual (the model
+always gives `Automatic`), and whether `INFO("numfile")` counts the documents of a session.
+
 ## Deliberate differences
 
 | Difference | Reason |

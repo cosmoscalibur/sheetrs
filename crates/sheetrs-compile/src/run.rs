@@ -641,8 +641,8 @@ pub fn read_book(book: &Book) -> Result<Workbook, Error> {
 }
 
 /// Writes `workbook` to `path` in `format`. A delimited text file holds one sheet, so a workbook
-/// with several is written as one file for each, named after the path and the sheet
-/// (`out.csv`, `out.Sheet2.csv`).
+/// with several is written as one file for each, named as `LibreOffice` names the files of an
+/// export of every sheet: the stem of the path, `-` and the name of the sheet (`out-Sheet2.csv`).
 ///
 /// # Errors
 ///
@@ -662,27 +662,20 @@ pub fn write_book(
             let options = sheetrs_csv::WriteOptions::default();
             let count = workbook.sheets().len();
             for (index, view) in workbook.sheets().enumerate() {
-                let target = if index == 0 || count == 1 {
+                let target = if count == 1 {
                     path.to_path_buf()
                 } else {
                     let stem = path
                         .file_stem()
-                        .and_then(|stem| stem.to_str())
-                        .unwrap_or("out");
-                    let safe: String = view
-                        .name()
-                        .chars()
-                        .map(|character| {
-                            if character.is_alphanumeric() || character == '_' || character == '-' {
-                                character
-                            } else {
-                                '_'
-                            }
-                        })
-                        .collect();
-                    path.with_file_name(format!("{stem}.{safe}.csv"))
+                        .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
+                    let extension = path.extension().map_or_else(String::new, |extension| {
+                        format!(".{}", extension.to_string_lossy())
+                    });
+                    // A separator of paths would make the name of the sheet a directory.
+                    let name = view.name().replace(['/', '\\'], "_");
+                    path.with_file_name(format!("{stem}-{name}{extension}"))
                 };
-                sheetrs_csv::write(view, &options, std::fs::File::create(target)?)
+                sheetrs_csv::write(workbook, index, &options, std::fs::File::create(target)?)
                     .map_err(|error| Error::Format(format!("CSV: {error}")))?;
             }
             Ok(())

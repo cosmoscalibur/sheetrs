@@ -13,7 +13,8 @@
 
 - The projects of the tests are built from the public layouts of the compound file and of the
   project, because LibreOffice saves no VBA project. Protected and signed projects, and projects
-  with a performance cache, have not been compared.
+  with a performance cache, have not been compared. Stage 0.5.0: open by decision of the maintainer, since Excel
+  is the only source of such projects.
 - The reader does not look at a project of more than 64 MiB, at a `dir` stream of more than
   16 MiB of text, or at a compound file whose header lies about its sectors; it lists no module
   for them. The limits of LibreOffice are not known.
@@ -25,4 +26,4 @@
 - `Workbook::macro_code` keeps the code as stored, where the office gives it changed (the row above): the checks of
   VBA are about the code that the project holds, `Attribute` lines included (a recorded macro, the name of a
   module).
-- XLM macro sheets are read as sheets and not listed. Blocked: no producer that the project has (LibreOffice saves no macro sheets) makes one, and a hand-written `xl/macrosheets` part would measure the writer of the test and not a file from Excel.
+- XLM macro sheets are read as sheets and not listed. Blocked: no producer that the project has (LibreOffice saves no macro sheets) makes one, and a hand-written `xl/macrosheets` part would measure the writer of the test and not a file from Excel. Stage 0.5.0: open by decision of the maintainer, since Excel is the only source of such a file.

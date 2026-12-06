@@ -83,4 +83,4 @@ section named `sheetrs.payload` appended to the module, so that the artifact is 
 
 | Defect | Closes in | Depends on |
 | --- | --- | --- |
-| The locale of the document is stored as the tag of its numeric locale, so a locale whose separators or symbols were set apart from its table is stored as its table. | M3 (configuration and localization) | The locale owns which of its parts the calculation reads. |
+| The locale of the document is stored as the tag of its locale, so a locale whose separators or symbols were set apart from its table is stored as its table. | M3 (configuration and localization) | The locale owns which of its parts the calculation reads. |

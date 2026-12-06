@@ -1,8 +1,8 @@
 //! Locales: the separators, names and symbols that reading and showing a value depend on.
 //!
 //! The data of each locale is a table that is written from what `LibreOffice` reports
-//! (`locale_data.rs`), so no library of the system is read. A locale comes from an explicit tag, from
-//! the document, or from the environment of the process, and any of its separators can be set.
+//! (`locale_data.rs`), so no library of the system is read. A locale comes from an explicit tag or
+//! from the document, and any of its separators can be set.
 
 use std::sync::Arc;
 
@@ -54,14 +54,11 @@ impl std::fmt::Display for UnknownLocale {
 
 impl std::error::Error for UnknownLocale {}
 
-/// The locale a calculation reads and shows values in. The numbers, the dates and the money can
-/// each follow a locale of their own, as the categories of the environment do, and each separator
-/// can be set apart from them.
+/// The locale a calculation reads and shows values in, whose separators can each be set apart
+/// from its table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Locale {
-    numeric: &'static LocaleData,
-    time: &'static LocaleData,
-    monetary: &'static LocaleData,
+    data: &'static LocaleData,
     decimal: Option<char>,
     group: Option<char>,
     list: Option<char>,
@@ -106,9 +103,7 @@ fn parse(tag: &str) -> Result<&'static LocaleData, UnknownLocale> {
 impl Locale {
     fn of(data: &'static LocaleData) -> Self {
         Self {
-            numeric: data,
-            time: data,
-            monetary: data,
+            data,
             decimal: None,
             group: None,
             list: None,
@@ -131,38 +126,6 @@ impl Locale {
         parse(tag).map(Self::of)
     }
 
-    /// The locale that the variables of an environment give, as `get` reads them: for each of the
-    /// numbers (`LC_NUMERIC`), the dates (`LC_TIME`) and the money (`LC_MONETARY`), the first of
-    /// `LC_ALL`, its own variable and `LANG` that is set and not empty. A value that names no locale
-    /// of the tables is `en_US`, as an unknown one is `C` in POSIX.
-    pub fn from_environment(get: impl Fn(&str) -> Option<String>) -> Self {
-        let category = |name: &str| {
-            ["LC_ALL", name, "LANG"]
-                .iter()
-                .filter_map(|variable| get(variable))
-                .find(|value| !value.trim().is_empty())
-                .map_or_else(
-                    || find("en", "US").unwrap_or(&LOCALES[0]),
-                    |value| parse(&value).unwrap_or(find("en", "US").unwrap_or(&LOCALES[0])),
-                )
-        };
-        Self {
-            numeric: category("LC_NUMERIC"),
-            time: category("LC_TIME"),
-            monetary: category("LC_MONETARY"),
-            decimal: None,
-            group: None,
-            list: None,
-            currency_symbol: None,
-        }
-    }
-
-    /// The locale of the environment of the process.
-    #[must_use]
-    pub fn from_system() -> Self {
-        Self::from_environment(|name| std::env::var(name).ok())
-    }
-
     /// The tags of the locales that have a table.
     pub fn supported() -> impl Iterator<Item = String> {
         LOCALES
@@ -170,10 +133,10 @@ impl Locale {
             .map(|data| format!("{}-{}", data.language, data.country))
     }
 
-    /// The tag of the locale of the numbers, as `es-CO`.
+    /// The tag of the locale, as `es-CO`.
     #[must_use]
     pub fn tag(&self) -> String {
-        format!("{}-{}", self.numeric.language, self.numeric.country)
+        format!("{}-{}", self.data.language, self.data.country)
     }
 
     /// The same locale with another decimal separator.
@@ -204,50 +167,43 @@ impl Locale {
         self
     }
 
-    /// The same locale with the dates and the names of its months and days of `other`.
-    #[must_use]
-    pub fn with_time_of(mut self, other: &Self) -> Self {
-        self.time = other.time;
-        self
-    }
-
     /// The decimal separator.
     #[must_use]
     pub fn decimal(&self) -> char {
-        self.decimal.unwrap_or(self.numeric.decimal)
+        self.decimal.unwrap_or(self.data.decimal)
     }
 
     /// The separator of thousands.
     #[must_use]
     pub fn group(&self) -> char {
-        self.group.unwrap_or(self.numeric.group)
+        self.group.unwrap_or(self.data.group)
     }
 
     /// The separator of the arguments of a function.
     #[must_use]
     pub fn list(&self) -> char {
-        self.list.unwrap_or(self.numeric.list)
+        self.list.unwrap_or(self.data.list)
     }
 
     /// The text that stands for the hours before noon.
     #[must_use]
     pub fn am(&self) -> &'static str {
-        self.time.am
+        self.data.am
     }
 
     /// The text that stands for the hours from noon.
     #[must_use]
     pub fn pm(&self) -> &'static str {
-        self.time.pm
+        self.data.pm
     }
 
     /// The name of the month `month` (from 1), whole or abbreviated.
     #[must_use]
     pub fn month_name(&self, month: usize, short: bool) -> &'static str {
         let names = if short {
-            &self.time.months_short
+            &self.data.months_short
         } else {
-            &self.time.months
+            &self.data.months
         };
         names
             .get(month.wrapping_sub(1))
@@ -259,9 +215,9 @@ impl Locale {
     #[must_use]
     pub fn day_name(&self, day: usize, short: bool) -> &'static str {
         let names = if short {
-            &self.time.days_short
+            &self.data.days_short
         } else {
-            &self.time.days
+            &self.data.days
         };
         names.get(day).copied().unwrap_or_default()
     }
@@ -275,8 +231,8 @@ impl Locale {
                 .iter()
                 .position(|candidate| candidate.to_lowercase() == lowered)
         };
-        found(&self.time.months)
-            .or_else(|| found(&self.time.months_short))
+        found(&self.data.months)
+            .or_else(|| found(&self.data.months_short))
             .map(|at| at + 1)
     }
 
@@ -284,13 +240,13 @@ impl Locale {
     /// character as it is (`D.M.Y`, `M/D/Y`, `Y年M月D日`).
     #[must_use]
     pub fn date_patterns(&self) -> &'static [&'static str] {
-        self.time.date_patterns
+        self.data.date_patterns
     }
 
     /// The order of the parts of a date written with numbers.
     #[must_use]
     pub fn date_order(&self) -> DateOrder {
-        self.time.date_order
+        self.data.date_order
     }
 
     /// The symbol of the currency.
@@ -298,18 +254,18 @@ impl Locale {
     pub fn currency_symbol(&self) -> &str {
         self.currency_symbol
             .as_deref()
-            .unwrap_or(self.monetary.currency_symbol)
+            .unwrap_or(self.data.currency_symbol)
     }
 
     /// Whether the symbol of the currency goes before the amount.
     #[must_use]
     pub fn currency_symbol_first(&self) -> bool {
-        self.monetary.currency_symbol_first
+        self.data.currency_symbol_first
     }
 
     /// Whether a negative amount of money is written between parentheses and not with a sign.
     #[must_use]
     pub fn currency_parentheses(&self) -> bool {
-        self.monetary.currency_parentheses
+        self.data.currency_parentheses
     }
 }

@@ -1,6 +1,6 @@
 //! A locale changes what the formulas of a workbook read and show as it changes what the oracle
-//! reads and shows when its system locale is the same. Each locale is set the three ways that the
-//! engine takes one: as a parameter, as the locale of the document, and from the environment.
+//! reads and shows when its system locale is the same. Each locale is set the two ways that the
+//! engine takes one: as a parameter and as the locale of the document.
 
 use std::error::Error as StdError;
 use std::fs;
@@ -102,19 +102,19 @@ fn calculate(tag: &str, how: &str) -> Result<Vec<String>, Box<dyn StdError>> {
     let mut book = workbook()?;
     // The workbook of the oracle is an XLSX.
     book.set_settings(Settings::xlsx_absent());
-    let posix = format!("{}.UTF-8", tag.replace('-', "_"));
     match how {
         "parameter" => book.set_overrides(Overrides {
             locale: Some(Locale::from_tag(tag)?),
             ..Overrides::default()
         }),
         "document" => book.set_settings(Settings {
-            locale: Some(Locale::from_tag(tag)?),
+            locale: Some(Locale::from_tag(&format!(
+                "{}.UTF-8",
+                tag.replace('-', "_")
+            ))?),
             ..Settings::xlsx_absent()
         }),
-        _ => book.set_system_locale(Locale::from_environment(|name| {
-            (name == "LC_ALL").then(|| posix.clone())
-        })),
+        other => return Err(format!("no way to set a locale called {other}").into()),
     }
     let inputs = fs::read_to_string(INPUTS)?;
     let table = fs::read_to_string(observations(tag))?;
@@ -156,7 +156,7 @@ fn calculate(tag: &str, how: &str) -> Result<Vec<String>, Box<dyn StdError>> {
 
 fn check(tag: &str) -> Result<(), Box<dyn StdError>> {
     let mut found = Vec::new();
-    for how in ["parameter", "document", "environment"] {
+    for how in ["parameter", "document"] {
         found.extend(calculate(tag, how)?);
     }
     assert!(found.is_empty(), "\n{}", found.join("\n"));

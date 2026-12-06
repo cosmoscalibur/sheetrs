@@ -5,7 +5,7 @@
 use std::io::Cursor;
 
 use sheetrs_calc::{Clock, Options, recalculate};
-use sheetrs_core::{CellPos, Locale, Value, ValueRef, Workbook};
+use sheetrs_core::{CellPos, Locale, Overrides, Value, ValueRef, Workbook};
 use sheetrs_ops::{Operation, apply};
 use sheetrs_testkit::stale::{Book, CACHED_NUMBER, Content, package};
 
@@ -364,7 +364,10 @@ fn text_cached_in_other_locale_kept_until_forced() -> TestResult {
     );
 
     let mut workbook = day_name_book()?;
-    workbook.set_system_locale(Locale::from_tag("es_CO")?);
+    workbook.set_overrides(Overrides {
+        locale: Some(Locale::from_tag("es_CO")?),
+        ..Overrides::default()
+    });
     calculate(&mut workbook, false)?;
     assert_eq!(
         value(&workbook, "S1", "C1")?,
@@ -375,7 +378,10 @@ fn text_cached_in_other_locale_kept_until_forced() -> TestResult {
         value(&workbook, "S1", "C1")?,
         Value::Text("miércoles".into())
     );
-    workbook.set_system_locale(Locale::from_tag("en_US")?);
+    workbook.set_overrides(Overrides {
+        locale: Some(Locale::from_tag("en_US")?),
+        ..Overrides::default()
+    });
     calculate(&mut workbook, true)?;
     assert_eq!(
         value(&workbook, "S1", "C1")?,

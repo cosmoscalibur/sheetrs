@@ -108,3 +108,29 @@ fn unclosed_quotes_linear_time() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn fields_of_29_february_1900_are_text() -> TestResult {
+    let mut special = Options::comma_separated();
+    special.special_numbers = sheetrs_csv::SpecialNumbers::Detected;
+    for (field, options) in [
+        ("1900-02-29", &Options::comma_separated()),
+        ("1900-02-29", &special),
+        ("2/29/1900", &special),
+    ] {
+        assert_eq!(
+            cell(&format!("{field}\n"), options, 0, 0)?,
+            Some(Value::Text(field.into())),
+            "{field}"
+        );
+    }
+    assert_eq!(
+        cell("2/28/1900\n", &special, 0, 0)?,
+        Some(Value::Number(60.0))
+    );
+    assert_eq!(
+        cell("1900-03-01\n", &special, 0, 0)?,
+        Some(Value::Number(61.0))
+    );
+    Ok(())
+}

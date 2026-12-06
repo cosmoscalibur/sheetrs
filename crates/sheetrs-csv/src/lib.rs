@@ -1,4 +1,4 @@
-//! Reader of delimited text files into the sheetrs model.
+//! Reader of delimited text files into the sheetrs model, and writer of a sheet as one.
 //!
 //! A file is read as `LibreOffice` imports it with the text filter: the options below are the
 //! ones of that filter. The file holds one sheet, which the caller names, because a name is not
@@ -23,7 +23,7 @@ use sheetrs_core::{CellPos, FormulaRef, MAX_COLS, MAX_ROWS, ValueRef, Workbook};
 
 pub use charset::Charset;
 pub use error::Error;
-pub use write::{WriteOptions, write};
+pub use write::{Contents, FormulaCells, TextQuotes, WriteOptions, write};
 
 /// What the filter makes of a field that is quoted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

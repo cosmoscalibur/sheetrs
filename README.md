@@ -14,7 +14,7 @@ is free to differ.
 | `sheetrs-io` | Lexical rules shared by the format readers |
 | `sheetrs-xlsx` | Streaming XLSX reader |
 | `sheetrs-ods` | Streaming ODS reader |
-| `sheetrs-csv` | Reader of delimited text files |
+| `sheetrs-csv` | Reader and writer of delimited text files |
 | `sheetrs-lint` | The rules of the linter, which read the workbook as the model holds it, their settings and the formats of the report |
 | `sheetrs-compile` | Compiler of a workbook: manifest of inputs and outputs, pruning, compiled form and its execution |
 | `sheetrs-cli` | `sheetrs` (manifest, compile, run, lint) and `sheetrs-runtime`, the program that a compiled artifact is made of |

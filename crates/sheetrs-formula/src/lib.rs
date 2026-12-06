@@ -35,9 +35,10 @@ pub use adjust::{
 pub use conversion::{StringConversion, TextConversion, set_text_conversion, text_conversion};
 pub use deps::{Defined, Reads, precedents, reads};
 pub use eval::{
-    Array, Compiled, Place, Replacement, Resolver, Site, compile, evaluate, typed_input,
+    Array, Compiled, Place, Replacement, Resolver, Site, compile, evaluate, formula_text,
+    typed_input,
 };
-pub use format::edit_text;
+pub use format::{edit_text, shown_text};
 pub use leaves::{map_leaves, visit};
 pub use loaded::{Grammar, grammar_prefix, keeps_cached_result};
 pub use matcher::search_fold;
