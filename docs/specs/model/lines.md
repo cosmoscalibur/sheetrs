@@ -40,19 +40,14 @@ width that goes through the other format and comes back keeps its hundredths of 
 
 | Defect | Stage | Depends on | Why it is open |
 | --- | --- | --- | --- |
-| A font size in another unit than points, millimeters, centimeters or inches in the default style of an ODS leaves the digit of Arial 10, and a first font of `styles.xml` that is not the one the office takes as the default (for example a default style whose `xf` names another font) is not looked for; only the first font was measured. | Row and column attributes | the model of fonts, fills and borders | Not measured: the oracle was driven with the font in `fonts[0]` and in the default style only. |
+| A font size in another unit than points, millimeters, centimeters or inches in the default style of an ODS leaves the digit of Arial 10, and a first font of `styles.xml` that is not the one the office takes as the default (for example a default style whose `xf` names another font) is not looked for; only the first font was measured. | 0.5.0 | the model of fonts, fills and borders | Not measured: the oracle was driven with the font in `fonts[0]` and in the default style only. |
 | Applying a filter is not an operation of the model: `LibreOffice` shows again the rows hidden by hand inside the range it filters and filters those that do not meet the condition, and the model can do neither. | M3 operations | the filter conditions of the model | The conditions of the filter are in the model (`AutoFilter`) and are read and written in XLSX and ODS; the operation that evaluates them over the rows is the remaining work. |
-| The oracle observes the hidden state and the size of the rows and columns of the used area only. | Row and column attributes | the observers of the bench (`SheetState`) | The bench reports by used area; a case that needs more adds what it needs. |
+| The oracle observes the hidden state and the size of the rows and columns of the used area only. | 0.5.0 | the observers of the bench (`SheetState`) | The bench reports by used area; a case that needs more adds what it needs. |
 
 ## Deliberate differences
 
 | Difference | Reason |
 | --- | --- |
 | The XLSX writer writes a `<row>` for every row of a run of rows that has attributes, so a run of a million hidden rows (an ODS `number-rows-repeated` of 1048576) is a million elements. Rows whose attributes are the default are not recorded and write nothing. | XLSX has no repeated rows: every row that is hidden or has a height must be a `<row>` of its own. |
-
-## Deliberate differences
-
-| Difference | Reason |
-| --- | --- |
 | The model keeps no hidden button of a column of the filter (`hiddenButton` of `filterColumn`): the office keeps it in its own state and writes it back to XLSX, and no ODS file says it. | `hidden_button` of `autofilter_observations.tsv`: the ODS the office saves is the same with and without it. |
 | The model has no dynamic filter (`dynamicFilter`): the office drops it on loading (`dynamic` of the observations). | The same observation. |

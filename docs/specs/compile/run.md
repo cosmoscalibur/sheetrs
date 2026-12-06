@@ -30,7 +30,8 @@ run puts the inputs in, calculates what depends on the inputs that changed, and 
   data output (`--output`) and the book come from that one run. Without `--embed-book` the artifact gives data output only
   and refuses `--output-book`. An artifact reads no workbook from a path. A delimited text file holds one sheet, so a workbook
   of several is written as one file for each, named as the office names the files when it exports every sheet
-  (`out-Sheet1.csv`, `out-Sheet2.csv`); a workbook of one sheet is written to the path itself. The options of the export
+  (`out-Sheet1.csv`, `out-Sheet2.csv`), with each `/` and `\` of the name of a sheet written as `_` so that the name
+  does not make a directory; a workbook of one sheet is written to the path itself. The options of the export
   are those the dialog of the office starts with (see [CSV writing](../io/csv/write.md)).
 
 ## Observations

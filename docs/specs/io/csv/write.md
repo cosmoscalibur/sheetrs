@@ -21,6 +21,12 @@ a character set instead of its code (`UTF-8`, `MS_1252`) is the system's, UTF-8:
 the options the dialog starts with (`exported_options` in `sheetrs-csv`). No token is about the end of a line, which is
 `\n` in every case.
 
+## Decision: the options of the export
+
+The maintainer decided on 2026-12-06 that the writer mirrors the options of the export of LibreOffice, as the rest of
+the interface mirrors the office: `WriteOptions` has the field of each token in the table above and no option of its
+own. What the office writes and the writer does not is an open defect below.
+
 ## Observations
 
 | Behaviour | Test |
@@ -49,6 +55,6 @@ number of the format General is written with the decimal comma of `es-CO` (`1,5`
 
 | Defect | Stage | Depends on | Why it is open |
 | --- | --- | --- | --- |
-| In a locale whose language is not English, the oracle writes booleans in the language (`VERDADERO` in `es_CO`) and the formulas with its separators (`=SUM(A1;A2)`, `=1,5&""`); the writer writes `TRUE`, `FALSE` and the syntax of `en_US`. | CSV writer | the words of the booleans and the syntax of formulas of each locale in the model | Measured with the office started in `es_CO` (`SHEETRS_ORACLE_LOCALE`); the model has no boolean words or formula syntax of other locales. |
-| The command line (`--output-book FILE.csv`) writes with the options the dialog starts with and takes none of the others. | CSV writer | a decision on how the command line takes them (one flag each, or the string of filter options) | The writer takes every option; the command line has no flag for them. |
-| The option of fixed column widths (`FIX` as the first token) is not written: each field is padded to the width of its column in characters, numbers to the right, and a number wider than its column is `###`. | CSV writer | the widths of the columns in characters of the font of the cells | Measured once (a probe of the dialog's options); the width in characters of a column depends on the font, which the model does not hold beyond the digit of the default font. |
+| In a locale whose language is not English, the oracle writes booleans in the language (`VERDADERO` in `es_CO`) and the formulas with its separators (`=SUM(A1;A2)`, `=1,5&""`); the writer writes `TRUE`, `FALSE` and the syntax of `en_US`. | 0.5.0 | the words of the booleans and the syntax of formulas of each locale in the model | Measured with the office started in `es_CO` (`SHEETRS_ORACLE_LOCALE`); the model has no boolean words or formula syntax of other locales. |
+| The command line (`--output-book FILE.csv`) writes with the options the dialog starts with and takes none of the others. | 0.5.0 | a decision of the maintainer on how the command line takes them (one flag each, the string of filter options, or none) | The writer takes every option; the command line has no flag for them. |
+| The option of fixed column widths (`FIX` as the first token) is not written: each field is padded to the width of its column in characters, numbers to the right, and a number wider than its column is `###`. | 0.5.0 | the widths of the columns in characters of the font of the cells | Measured once (a probe of the dialog's options); the width in characters of a column depends on the font, which the model does not hold beyond the digit of the default font. |

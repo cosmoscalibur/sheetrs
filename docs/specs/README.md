@@ -5,6 +5,10 @@ states, grouped as the crates are. Each page lists its observations with the tes
 shows them, and its open defects: differences between sheetrs and the oracle that are known
 and not fixed. Every such difference is a defect.
 
+An open defect is a row of the table of its page with its stage, the milestone whose function owns the behaviour (`M2`,
+`M3`, or `0.5.0` for the defects of M1 left open for that version), what it depends on and why it is open; a fixed
+defect is deleted, not relabelled. The maintainer set this form on 2026-11-23.
+
 | Area | Crate | Covers |
 | --- | --- | --- |
 | [`model/`](model/) | `sheetrs-core` | What a cell holds, dates, storage limits: whatever does not depend on a file format |

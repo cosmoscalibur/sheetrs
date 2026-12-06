@@ -19,6 +19,12 @@ Formula elements read by `sheetrs-xlsx`: types, cached results, shared groups an
 | The number cached by a plain formula is trusted unless the text calls a function the office calculates again on load (`NOW`, `TODAY`, `RAND`, `RANDBETWEEN`, `OFFSET`, `INDIRECT`, `INFO`, `CELL`, `HYPERLINK`, `_xlfn.RANDARRAY`, `_xlfn.FILTERXML`, `_xlfn.FORMULATEXT`; the name inside a text is not a call) or does not compile. Does not compile: an empty or blank text, a missing operand (`1+`, `SUM(1,`), a leading or doubled operator, two operands side by side, a `)` that closes nothing, an empty group, `;` outside an array, a ragged array, `1.2.3`, a range that ends in `:`. Compiles, and keeps its cache: a call or group left open at the end, an unknown function or name, an unknown sheet, `=` before the text, a text that is an error (`#N/A`, `#NOPE!`), a union, `%`, a sign, an array, `&`, and line breaks and tabs between tokens. | `plain_number_cache_trusted` (oracle) in `sheetrs-xlsx`, 56 cases; `plain_formulas_compile` and `broken_formulas_do_not` in `sheetrs-xlsx` |
 | A data table (`<f t="dataTable" ref=... dt2D dtr r1 r2>`) makes a formula of every cell of its `ref`, which starts at the cell that holds it, as the office does (`datatable_observations.tsv`): `TABLE(B$2,$A$1,$A3)` for a table by column (the formula cell above the area, the input cell, the value to the left), `TABLE($B3,$A$1,C$2)` for one by row and `TABLE($B$4,$A$2,$B5,$A$1,C$4)` for one of two variables (`r2` pairs with the values to the left, `r1` with those above); a table with no input cell (`r1` missing, not an address or deleted) leaves its first cell empty and the others constants. `TABLE` is the `MULTIPLE.OPERATIONS` of the office, which the formula engine calculates. | `data_tables_become_table_formulas` and `data_tables_without_input_make_no_formula` in `sheetrs-xlsx` |
 
+## Deliberate differences
+
+| Difference | Reason |
+| --- | --- |
+| The reader refuses an array formula over the whole sheet (`A1:XFD1048576`). | LibreOffice fails to load such a file (`oversized_array_formula_refused` in `sheetrs-xlsx`); see [storage limits](../../model/storage.md). |
+
 ## Open defects
 
 - A plain formula with a number cached is flagged as trusted, but LibreOffice recalculates it
@@ -27,5 +33,3 @@ Formula elements read by `sheetrs-xlsx`: types, cached results, shared groups an
   does not compile and the functions that are calculated on load are handled (see above), judged
   by the scanner of `sheetrs-formula` with the separators of XLSX put in its terms: a text it
   judges differently from the office, in forms that were not measured, is flagged the other way. Stage: M2, cached results on load.
-- An array formula over the whole sheet (`A1:XFD1048576`) makes LibreOffice fail to load the
-  file, and the reader refuses it; see [storage limits](../../model/storage.md).

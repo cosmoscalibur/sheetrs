@@ -20,4 +20,6 @@ Where `sheetrs-xlsx` places the cells of a worksheet: addresses, rows, repeated 
 
 ## Open defects
 
-- A part that is cut short inside a block after the first reads in one piece only when the block does not close its rows; a repeated attribute or a forbidden character inside the text of a formula, a value or an inline string in a block after the first is found by the block failing, and in a part read in one piece it is not looked for there (`well_formed` checks the elements that the scan reads one by one).
+| Defect | Stage | Depends on | Why it is open |
+| --- | --- | --- | --- |
+| A part that is cut short inside a block after the first reads in one piece only when the block does not close its rows; a repeated attribute or a forbidden character inside the text of a formula, a value or an inline string in a block after the first is found by the block failing, and in a part read in one piece it is not looked for there. | 0.5.0 | a measure of what widening `well_formed` costs the reading | `well_formed` checks the elements that the scan reads one by one. |

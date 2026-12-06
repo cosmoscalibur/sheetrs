@@ -80,8 +80,7 @@ fail their validation (M6) builds on them.
 
 ## Open defects
 
-- The areas and references of a validation are not adjusted when operations move or delete cells
-  (stage: M3 operations, see [opaque content](opaque.md)). In an XLSX package the text of the part is
-  the one the operations adjust, and the validations of the model are the ones read.
-- A validation of an ODS package that the reader leaves out (a condition that is not one of the forms
-  above) is lost when the workbook is written again after a change.
+| Defect | Stage | Depends on | Why it is open |
+| --- | --- | --- | --- |
+| The areas and references of a validation are not adjusted when operations move or delete cells (see [opaque content](opaque.md)). In an XLSX package the text of the part is the one the operations adjust, and the validations of the model are the ones read. | M3 operations | the opaque content of the model | The adjustment is the semantics of those operations. |
+| A validation of an ODS package that the reader leaves out (a condition that is not one of the forms above) is lost when the workbook is written again after a change. | 0.5.0 | a workbook with such a form | The reader models the forms documented above. |

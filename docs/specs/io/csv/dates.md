@@ -14,7 +14,8 @@ A field `1900-02-29` (and `2/29/1900` with special numbers detected), a day that
 programs counts, is text, as the oracle reads it; `2/28/1900` is 60 and `1900-03-01` is 61
 (`fields_of_29_february_1900_are_text` in `sheetrs-csv`, and the same fields in `iso_dates` and
 `special_numbers`, which compare them with the oracle). The fields of these days were taken from what the
-oracle gives and not derived from a rule of its own; the maintainer accepted it as it is.
+oracle gives and not derived from a rule of its own; the maintainer accepted it as it is on 2026-12-06, so these
+fields stay text and are no open defect.
 
 ## Open defects
 

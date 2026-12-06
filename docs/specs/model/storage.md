@@ -16,6 +16,12 @@ Capacities of the cell store (`sheetrs-core`) that can make a read fail where
 | --- | --- |
 | The store refuses an array formula of more than `MAX_ARRAY_CELLS` (2^27, 134217728) cells with `LimitError::ArrayCells`, and the cap is per array, not per sheet (several overlapping arrays can each fill up to it). | `LibreOffice` loads an area of 27 million cells and a table of 256 million repeated cells (3107 MiB, killed at 512 million in a 4 GiB container, `table_limit_observations.tsv`), so where it stops depends on the memory of the machine. A table of 2^27 cells takes 2258 MiB in the store of the reader, under the memory of the container. On WebAssembly (`wasm32`, `wasmtime` with 2 GiB) the cap is 2^25 (33554432): 33 million repeated cells take 856 MiB, 50 million take 963 MiB and 67 million fail with `memory allocation failed`; `cell_cap_fits_platform_memory` in `sheetrs-core` checks the constants against these peaks. The error is explicit instead of a failure of the allocator. |
 
+## Decision: a silent failure is an explicit error
+
+The maintainer decided during M1 that a silent failure of `LibreOffice` (a load that ends without a message, a crash)
+is not reproduced: where it fails is measured, sheetrs takes a cap under it, and the cap is an explicit error recorded as
+a deliberate difference, as the one above.
+
 ## Open defects
 
 None known.
