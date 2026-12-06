@@ -181,6 +181,7 @@ scripts/oracle-run.sh observe_config.py   <data> <inputs> <variants> <output>   
 scripts/oracle-run.sh observe_iteration.py <cases> <output>                      # circular formulas
 scripts/oracle-run.sh observe_settings.py <cases> <output>                       # what a file says
 scripts/oracle-run.sh observe_locale.py   <tag> <data> <inputs> <output>         # a system locale of the office
+scripts/oracle-run.sh observe_l10n_office.py <output-dir>                         # the locale of each format against the profile of the office
 scripts/oracle-run.sh dump_locale.py <output.json> <tag>...                       # what the office knows of a locale
 scripts/run.sh python3 crates/sheetrs-testkit/oracle/gen_locale_data.py crates/sheetrs-core/data/locales.json crates/sheetrs-core/src/locale_data.rs
 scripts/run.sh python3 crates/sheetrs-testkit/oracle/gen_collation_data.py crates/sheetrs-formula/src/collation_data.rs
