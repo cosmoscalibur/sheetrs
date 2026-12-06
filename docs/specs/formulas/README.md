@@ -10,6 +10,7 @@ the printer and the evaluator are checked against, with or without the oracle.
 | --- | --- |
 | [text](text.md) | How a formula is read and written in XLSX and in ODS |
 | [recalculation](recalculation.md) | What is calculated again in a workbook, and in what order |
+| [volatile](volatile.md) | The functions that read what is outside the document or are calculated again when the workbook loads: `NOW`, `RAND`, `INFO`, `CELL` |
 | [values](values.md) | What a formula calculates: coercions, comparisons, rounding and errors |
 | [profile](profile.md) | Time and memory of parse, print and calculation on the books of production, against the office |
 | [solver](solver.md) | The solvers that the office offers and what they give on a linear problem |
