@@ -83,8 +83,9 @@ enum Field {
 /// Writes the sheet at index `sheet` of `workbook` to `destination`: one line per row from the
 /// first row to the last one that has a cell, each ended by `\n` and with a field for every column
 /// up to the last one that has a cell. A field is quoted when it holds the separator, the
-/// delimiter or a line break, and a delimiter inside it is doubled. Numbers, dates and the text
-/// of booleans follow the number format of the cell and the locale of the workbook.
+/// delimiter or a line break, and a delimiter inside it is doubled. Numbers and dates follow the
+/// number format of the cell and the locale of the workbook; booleans are `TRUE` and `FALSE`. A
+/// formula that the engine cannot read is written as its result, even with the formulas saved.
 ///
 /// # Errors
 ///

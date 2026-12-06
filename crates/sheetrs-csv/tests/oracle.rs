@@ -977,6 +977,35 @@ fn export_options() -> Vec<(&'static str, &'static str, WriteOptions)> {
             },
         ),
     ];
+    // The tokens of the import, the language and a character set by its name write what the
+    // options the dialog starts with write.
+    for (name, filter) in [
+        ("language", "44,34,76,1,,9226,false,true,true,false,false,0"),
+        ("no_language", "44,34,76,1,,,false,true,true,false,false,0"),
+        (
+            "special_off",
+            "44,34,76,1,,1033,false,false,true,false,false,0",
+        ),
+        ("trimmed", "44,34,76,1,,1033,false,true,true,false,true,0"),
+        (
+            "evaluated",
+            "44,34,76,1,,1033,false,true,true,false,false,0,true",
+        ),
+        (
+            "scientific_off",
+            "44,34,76,1,,1033,false,true,true,false,false,0,false,false,false",
+        ),
+        (
+            "charset_name",
+            "44,34,UTF-8,1,,1033,false,true,true,false,false,0",
+        ),
+        (
+            "charset_other_name",
+            "44,34,MS_1252,1,,1033,false,true,true,false,false,0",
+        ),
+    ] {
+        options.push((name, filter, base));
+    }
     options.extend(charset_options());
     options
 }
@@ -1053,17 +1082,26 @@ fn exported_options() -> Result<(), Box<dyn StdError>> {
         expected.push((name.to_owned(), path, written));
     }
     let base = WriteOptions::default();
-    for (name, token, sheets) in [("second", "2", vec![1]), ("all", "-1", vec![0, 1, 2])] {
+    let formulas = WriteOptions {
+        formula_cells: FormulaCells::Formulas,
+        ..base
+    };
+    for (name, options, token, sheets) in [
+        ("second", "false", "2", vec![1]),
+        ("all", "false", "-1", vec![0, 1, 2]),
+        ("third", "true", "3", vec![2]),
+    ] {
         ops.push(Op::SaveAs {
             format: Format::Csv,
             path: format!("{DIR}/options_{name}.csv"),
             filter_options: Some(format!(
-                "44,34,76,1,,1033,false,true,true,false,false,{token}"
+                "44,34,76,1,,1033,false,true,true,{options},false,{token}"
             )),
         });
+        let write_options = if options == "true" { formulas } else { base };
         for sheet in sheets {
             let mut written = Vec::new();
-            sheetrs_csv::write(&workbook, sheet, &base, &mut written)?;
+            sheetrs_csv::write(&workbook, sheet, &write_options, &mut written)?;
             let file = format!("{DIR}/options_{name}-{}.csv", OPTIONED_SHEETS[sheet]);
             expected.push((format!("{name}_{sheet}"), file, written));
         }
@@ -1101,6 +1139,62 @@ fn exported_options() -> Result<(), Box<dyn StdError>> {
         }
     }
     assert!(differences.is_empty(), "\n{}", differences.join("\n"));
+    Ok(())
+}
+
+/// In a workbook whose locale is `es-CO`, the numbers of the format General are written with its
+/// decimal comma, as the office started in `es-CO` writes them.
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn exported_numbers_follow_the_locale() -> Result<(), Box<dyn StdError>> {
+    let numbers = [1.5, 1e-7, 1.234_567_890_123_456_8e17, -2.25, 3.0];
+    let path = format!("{DIR}/locale_es_co.csv");
+    let case = Case {
+        name: "locale".to_owned(),
+        sheets: vec![SheetSpec {
+            name: "S1".to_owned(),
+            cells: number_sheet(&numbers)
+                .into_iter()
+                .map(|cell| (cell.address, cell.input))
+                .collect(),
+        }],
+        ops: vec![Op::SaveAs {
+            format: Format::Csv,
+            path: path.clone(),
+            filter_options: Some("44,34,76,1,,1033,false,true,true,false,false,0".to_owned()),
+        }],
+        reads: vec![Read {
+            sheet: "S1".to_owned(),
+            range: "A1:A1".to_owned(),
+        }],
+    };
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    for (row, number) in numbers.iter().enumerate() {
+        sheet.set(
+            CellPos {
+                row: u32::try_from(row)?,
+                col: 0,
+            },
+            &Cell {
+                value: Value::Number(*number),
+                formula: None,
+                stale: false,
+            },
+        )?;
+    }
+    sheet.finish();
+    workbook.set_overrides(sheetrs_core::Overrides {
+        locale: Some(sheetrs_core::Locale::from_tag("es-CO")?),
+        ..sheetrs_core::Overrides::default()
+    });
+    oracle::run_in_locale(&[case], Some("es-CO"))?.into_observed()?;
+    let mut written = Vec::new();
+    sheetrs_csv::write(&workbook, 0, &WriteOptions::default(), &mut written)?;
+    assert_eq!(
+        String::from_utf8_lossy(&std::fs::read(&path)?),
+        String::from_utf8_lossy(&written)
+    );
     Ok(())
 }
 
