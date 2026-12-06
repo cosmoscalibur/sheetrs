@@ -35,11 +35,11 @@ here.
 ## Decision: the remaining defects of M1
 
 The maintainer decided on 2026-12-06 that M1 closes with its remaining open defects as defects of version 0.5.0: each is
-a row with the stage `0.5.0` and what it depends on in the page that owns it, and the review moves on to M2.
+a row with the stage `M1 (0.5.0)` (the functional stage, and the version that carries the defect) and what it depends on in the page that owns it, and the review moves on to M2.
 
 ## M1 closure state for 0.5.0
 
-The open defects of version 0.5.0 are the rows with that stage in the tables of open defects of these pages:
+The open defects of version 0.5.0 are the rows with the stage `M1 (0.5.0)` in the tables of open defects of these pages:
 
 - Files that only Excel writes: [XLSX data for the linter](xlsx/lint-data.md#open-defects) and
   [XLSX macros](xlsx/macros.md#open-defects).

@@ -36,4 +36,4 @@ What the writer keeps from the package a workbook was read from is in [opaque co
 
 | Defect | Stage | Depends on | Why it is open |
 | --- | --- | --- | --- |
-| The fonts, fills and borders of a workbook that was not read from an XLSX package are not written: the styles part has the number formats of the model (see [number formats](styles.md)) on the one font, fill and border of the minimal style. | 0.5.0 | the model of fonts, fills and borders | The model holds no fonts, fills or borders; they only travel as opaque content. |
+| The fonts, fills and borders of a workbook that was not read from an XLSX package are not written: the styles part has the number formats of the model (see [number formats](styles.md)) on the one font, fill and border of the minimal style. | M1 (0.5.0) | the model of fonts, fills and borders | The model holds no fonts, fills or borders; they only travel as opaque content. |

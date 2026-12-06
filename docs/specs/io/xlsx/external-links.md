@@ -16,4 +16,4 @@
 
 | Defect | Stage | Depends on | Why it is open |
 | --- | --- | --- | --- |
-| A target that is a path relative to the workbook (`other.xlsx`, `sub/other.xlsx`) stays relative, with its separators and escapes as the office has them, where the office names it by its address in the folder of the workbook. | 0.5.0 | the caller giving the folder of the workbook | A reader of a stream does not know the folder. `sheetrs_io::external_document_in(name, folder)` gives the name of the office for the folder of the workbook (`file:///folder`); the oracle test compares the end of the address. |
+| A target that is a path relative to the workbook (`other.xlsx`, `sub/other.xlsx`) stays relative, with its separators and escapes as the office has them, where the office names it by its address in the folder of the workbook. | M1 (0.5.0) | the caller giving the folder of the workbook | A reader of a stream does not know the folder. `sheetrs_io::external_document_in(name, folder)` gives the name of the office for the folder of the workbook (`file:///folder`); the oracle test compares the end of the address. |

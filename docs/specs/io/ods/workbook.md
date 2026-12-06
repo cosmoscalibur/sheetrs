@@ -14,5 +14,5 @@
 
 | Defect | Stage | Depends on | Why it is open |
 | --- | --- | --- | --- |
-| A table name of more than 31 characters stays in both formats; names of tables that `LibreOffice` renames when a formula refers to them are not rewritten (the defined names and formulas keep the name of the file). | 0.5.0 | cases of comparison with the oracle | Not measured. |
-| A package read with a `settings.xml` that does not bind the prefix `config` is written without the active sheet, so it opens on the first shown table. | 0.5.0 | — | The oracle never writes such a part, and the writer keeps the part it cannot rewrite. |
+| A table name of more than 31 characters stays in both formats; names of tables that `LibreOffice` renames when a formula refers to them are not rewritten (the defined names and formulas keep the name of the file). | M1 (0.5.0) | cases of comparison with the oracle | Not measured. |
+| A package read with a `settings.xml` that does not bind the prefix `config` is written without the active sheet, so it opens on the first shown table. | M1 (0.5.0) | — | The oracle never writes such a part, and the writer keeps the part it cannot rewrite. |

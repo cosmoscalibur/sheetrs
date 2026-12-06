@@ -36,4 +36,4 @@ writes back from the model. The oracle is the office loading the file that the o
 
 | Defect | Stage | Depends on | Why it is open |
 | --- | --- | --- | --- |
-| The fonts (but the color of the text), fills (but the color of the background), borders and alignment of a cell style are not in the model, and its protection and colors (which the model reads, see [data for the linter](lint-data.md)) are not written: a workbook changed after it was read and written as ODS has the number formats and the sizes of its rows and columns, and not those. | 0.5.0 | the model of fonts, fills and borders | The unchanged workbook is written as it was read. |
+| The fonts (but the color of the text), fills (but the color of the background), borders and alignment of a cell style are not in the model, and its protection and colors (which the model reads, see [data for the linter](lint-data.md)) are not written: a workbook changed after it was read and written as ODS has the number formats and the sizes of its rows and columns, and not those. | M1 (0.5.0) | the model of fonts, fills and borders | The unchanged workbook is written as it was read. |
