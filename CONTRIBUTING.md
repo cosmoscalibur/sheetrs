@@ -189,7 +189,7 @@ scripts/run.sh python3 crates/sheetrs-testkit/oracle/gen_collation_data.py crate
 
 `locale_data.rs` and `collation_data.rs` are written by those two generators; a locale is added by dumping
 it and running the first. The behaviour is in [settings](docs/specs/model/settings.md),
-[localization](docs/specs/model/l10n.md) and [volatile functions](docs/specs/model/volatile.md).
+[localization](docs/specs/model/l10n.md) and [volatile functions](docs/specs/formulas/volatile.md).
 
 ## GitHub CI
 
