@@ -1,58 +1,28 @@
-//! The circular references of a workbook, read without calculating it: the cells that cache the error of a loop, and
-//! the clusters of formulas that read each other whether or not a value was ever calculated.
+//! The circular references of a workbook, read without calculating it: the clusters of formulas that read each other,
+//! the hidden ones included.
 
 use sheetrs_calc::find_circular_references;
 use sheetrs_core::{ErrorKind, ValueRef, Workbook};
 
-use crate::groups::{report, text};
+use crate::groups::text;
 use crate::{Config, Rule, RuleId, Scope, Severity, Violation};
 
 /// The texts of the errors that the office gives to a formula that reads itself and to one that does not converge.
 const LOOP_ERRORS: &[&str] = &["Err:522", "Err:523"];
 
-/// `perfectxl/circular-reference`: a formula whose cached value is the error of a loop (`Err:522` or `Err:523`): the
-/// reference was calculated and failed, a risk. The cells that touch are one violation of the sheet. The rule reads
-/// the cache that the file holds and calculates nothing, so a workbook whose loop was never calculated, or whose
-/// file does not store the error (Excel stores the last number), is reported by [`CircularCluster`].
+/// `perfectxl/circular-reference`: formulas that read each other, directly or through others, a risk. `PerfectXL` finds
+/// the visible circular references and the hidden ones, those that only close when a branch is taken (`=IF(D4>0,100,E4)`
+/// in `E4`), and it does so with iterative calculation on too, so the rule reads the formulas and not the values: a
+/// formula reads the cells its text names, in every branch, and a cluster of formulas that read each other is one
+/// circular reference whatever the cache says. One violation for each cluster, at its first formula (by sheet, row and
+/// column), with the formulas it has, the sheets it spans and how many of them cache the error of a loop (`Err:522`
+/// or `Err:523`: the executed case; Excel stores the last number instead). Read-only: it costs the graph of the reads
+/// of the workbook, which a calculation builds first.
 pub struct CircularReference;
 
 impl Rule for CircularReference {
     fn id(&self) -> RuleId {
         "perfectxl/circular-reference"
-    }
-
-    fn check(&mut self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
-        let mut cells = Vec::new();
-        for (sheet, view) in workbook.sheets().enumerate() {
-            for (pos, cell) in view.cells() {
-                if cell.formula.is_some()
-                    && matches!(
-                        cell.value,
-                        ValueRef::Error(ErrorKind::Other(text)) if LOOP_ERRORS.contains(&&*text)
-                    )
-                {
-                    cells.push((sheet, pos));
-                }
-            }
-        }
-        report(found, self.id(), Severity::Risk, &cells, |place| {
-            format!("Circular references in range: {place}")
-        });
-    }
-}
-
-/// `sheetrs/circular-cluster`: formulas that read each other, directly or through others, whatever the cache says. A
-/// formula reads the cells its text names, in every branch, so the cluster is a loop that the values decide: it is
-/// an error when the branch that closes it is taken, and an iteration, or a number that nothing recalculates, when it
-/// is not. The risk is that the result depends on the values at calculation and not on the formulas. One violation for
-/// each cluster, a weakness, at the first formula of the cluster (the first by sheet, row and column), with how many
-/// formulas it has, over how many sheets, and how many of them cache a loop error. The rule is read-only and costs a
-/// graph of the reads of the workbook, which is what a calculation builds first.
-pub struct CircularCluster;
-
-impl Rule for CircularCluster {
-    fn id(&self) -> RuleId {
-        "sheetrs/circular-cluster"
     }
 
     fn check(&mut self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
@@ -79,9 +49,9 @@ impl Rule for CircularCluster {
             found.push(Violation {
                 rule: self.id(),
                 scope: Scope::Cell(sheet, first),
-                severity: Severity::Weakness,
+                severity: Severity::Risk,
                 message: format!(
-                    "Cluster of {} formulas that read each other, from {} on {} sheet(s); {cached} cache a loop error.",
+                    "Circular reference of {} formulas from {} on {} sheet(s); {cached} cache a loop error.",
                     group.len(),
                     text(first, first),
                     sheets
@@ -131,52 +101,50 @@ mod tests {
     }
 
     #[test]
-    fn a_cached_loop_error_is_a_risk_and_only_that() {
-        let cells = [
-            (0, 0, "B1", loop_error()),
-            (0, 1, "A1", loop_error()),
-            (5, 0, "1+1", Value::Number(2.0)),
-            (6, 0, "1/0", Value::Error(ErrorKind::DivZero)),
-        ];
-        assert_eq!(
-            found(&cells, "perfectxl/circular-reference"),
-            [(
-                Severity::Risk,
-                "Circular references in range: A1:B1".to_owned()
-            )]
-        );
-    }
-
-    #[test]
-    fn a_cluster_is_one_weakness_with_or_without_the_error_in_the_cache() {
+    fn a_cluster_is_one_risk_with_or_without_the_error_in_the_cache() {
         let with = [(0, 0, "B1", loop_error()), (0, 1, "A1", loop_error())];
         assert_eq!(
-            found(&with, "sheetrs/circular-cluster"),
+            found(&with, "perfectxl/circular-reference"),
             [(
-                Severity::Weakness,
-                "Cluster of 2 formulas that read each other, from A1 on 1 sheet(s); 2 cache a loop error."
+                Severity::Risk,
+                "Circular reference of 2 formulas from A1 on 1 sheet(s); 2 cache a loop error."
                     .to_owned()
             )]
         );
-        // A loop through a branch that is not taken: no error was calculated, and the cluster is still there.
-        let branch = [(0, 0, "IF(1,2,A1)", Value::Number(2.0))];
-        assert_eq!(found(&branch, "perfectxl/circular-reference"), []);
+        let without = [
+            (0, 0, "B1", Value::Number(0.0)),
+            (0, 1, "A1", Value::Number(0.0)),
+        ];
         assert_eq!(
-            found(&branch, "sheetrs/circular-cluster"),
+            found(&without, "perfectxl/circular-reference"),
             [(
-                Severity::Weakness,
-                "Cluster of 1 formulas that read each other, from A1 on 1 sheet(s); 0 cache a loop error."
+                Severity::Risk,
+                "Circular reference of 2 formulas from A1 on 1 sheet(s); 0 cache a loop error."
                     .to_owned()
             )]
         );
     }
 
     #[test]
-    fn formulas_that_do_not_read_each_other_are_no_cluster() {
+    fn a_hidden_circular_reference_in_a_branch_that_is_not_taken_is_reported() {
+        // `=IF(D4>0,100,E4)` in E4 with D4 above zero: the loop is there and no error was ever calculated.
+        let hidden = [(3, 4, "IF(D4>0,100,E4)", Value::Number(100.0))];
+        assert_eq!(
+            found(&hidden, "perfectxl/circular-reference"),
+            [(
+                Severity::Risk,
+                "Circular reference of 1 formulas from E4 on 1 sheet(s); 0 cache a loop error."
+                    .to_owned()
+            )]
+        );
+    }
+
+    #[test]
+    fn formulas_that_do_not_read_each_other_are_no_circular_reference() {
         let cells = [
             (0, 0, "B1", Value::Number(1.0)),
             (0, 1, "1+1", Value::Number(2.0)),
         ];
-        assert_eq!(found(&cells, "sheetrs/circular-cluster"), []);
+        assert_eq!(found(&cells, "perfectxl/circular-reference"), []);
     }
 }

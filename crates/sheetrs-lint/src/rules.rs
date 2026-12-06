@@ -41,7 +41,6 @@ pub fn all() -> Vec<Box<dyn Rule>> {
         Box::<formula_ranges::ReferenceToEmpty>::default(),
         Box::<formula_ranges::LongerReference>::default(),
         Box::new(circular::CircularReference),
-        Box::new(circular::CircularCluster),
         Box::new(calculations::DoubleOperator),
         Box::new(references::ApproximateLookup),
         Box::new(complexity::NestedIf),
