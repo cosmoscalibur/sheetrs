@@ -23,3 +23,48 @@ sheetrs and two of the office, greatest peak, one machine, in the container of t
 | `TC2025` | 3.30 s | 10.61 s | 0.31 | 2.48 s | 15.97 s | 0.16 | 6.16 s | 11.92 s | 0.52 | 188 MiB | 2609 MiB | 0.07 |
 
 Writing ODS takes sheetrs about twice what writing XLSX takes, and is the phase nearest to the office's.
+
+## Decision: defects that need a file from Excel
+
+The maintainer decided on 2026-12-06 that the defects whose only source is a file written by Excel (the conditional
+formats of `x14`, XLM macro sheets, protected or signed VBA projects) stay open for version 0.5.0: LibreOffice writes
+none of them, and a part written by hand would measure the writer of the test. They are the rows of
+[XLSX data for the linter](xlsx/lint-data.md#open-defects) and [XLSX macros](xlsx/macros.md#open-defects) that link
+here.
+
+## Decision: the remaining defects of M1
+
+The maintainer decided on 2026-12-06 that M1 closes with its remaining open defects as defects of version 0.5.0: each is
+a row with the stage `0.5.0` and what it depends on in the page that owns it, and the review moves on to M2.
+
+## M1 closure state for 0.5.0
+
+The open defects of version 0.5.0 are the rows with that stage in the tables of open defects of these pages:
+
+- Files that only Excel writes: [XLSX data for the linter](xlsx/lint-data.md#open-defects) and
+  [XLSX macros](xlsx/macros.md#open-defects).
+- Styles and content that travels opaque: [opaque content](../model/opaque.md#open-defects),
+  [data for the linter](../model/lint-data.md#open-defects), [XLSX number formats](xlsx/styles.md#open-defects),
+  [XLSX writing](xlsx/write.md#open-defects), [ODS number formats](ods/styles.md#open-defects) and
+  [row and column attributes](../model/lines.md#open-defects).
+- Forms of a file not yet compared with the oracle: [XLSX cell placement](xlsx/cells.md#open-defects),
+  [XLSX external links](xlsx/external-links.md#open-defects), [XLSX macros](xlsx/macros.md#open-defects),
+  [ODS data for the linter](ods/lint-data.md#open-defects), [ODS values](ods/values.md#open-defects),
+  [ODS workbook](ods/workbook.md#open-defects) and [validation](../model/validation.md#open-defects).
+- Macros: [ODS macros](ods/macros.md#open-defects) and [the inventory](../model/inventory.md#open-defects).
+- Delimited text: [CSV writing](csv/write.md#open-defects).
+
+The decisions in force for M1:
+
+- [Defects that need a file from Excel](#decision-defects-that-need-a-file-from-excel) and
+  [the remaining defects of M1](#decision-the-remaining-defects-of-m1).
+- [The inventory of ODS scripts](ods/macros.md#decision-the-inventory-of-scripts).
+- [The options of the CSV export](csv/write.md#decision-the-options-of-the-export) and
+  [29 February 1900 in delimited text](csv/dates.md#decision-29-february-1900).
+- [A silent failure is an explicit error](../model/storage.md#decision-a-silent-failure-is-an-explicit-error).
+- [The deliberate differences of sheets](../ops/sheets.md#deliberate-differences), among them the sheet name that XLSX
+  cannot hold.
+
+Waiting for a decision of the maintainer: the [macro warning](../model/inventory.md#macro-warning-state-and-options),
+how the command line takes the [options of the CSV export](csv/write.md#open-defects), and whether keeping the code of
+a VBA module as stored is a deliberate difference ([XLSX macros](xlsx/macros.md#open-defects)).

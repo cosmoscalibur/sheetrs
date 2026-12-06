@@ -21,6 +21,12 @@ a character set instead of its code (`UTF-8`, `MS_1252`) is the system's, UTF-8:
 the options the dialog starts with (`exported_options` in `sheetrs-csv`). No token is about the end of a line, which is
 `\n` in every case.
 
+## Decision: the options of the export
+
+The maintainer decided on 2026-12-06 that the writer mirrors the options of the export of LibreOffice, as the rest of
+the interface mirrors the office: `WriteOptions` has the field of each token in the table above and no option of its
+own. What the office writes and the writer does not is an open defect below.
+
 ## Observations
 
 | Behaviour | Test |
