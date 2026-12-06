@@ -8,7 +8,8 @@ is edited, the number format of B2 changes, another unrelated cell is edited, an
 `calculateAll()` run, with the results read after each step.
 
 `observe_cell_recalc.py <output>`: a header with the steps, then a line for each formula with its
-result after each step; the location of the document is written as `<dir>`.
+result after each step; the location of the document is written as `<dir>` and a control
+character as `\\u{0000}`.
 """
 
 import importlib.util
@@ -64,6 +65,11 @@ def formulas():
     rows.extend(f'INFO("{kind}")' for kind in INFOS)
     rows.extend(["B2*2", "1+1", 'CELL("type";B2)&""', "CELL(D1;B2)"])
     return rows
+
+
+def shown(text):
+    """`text` with its control characters escaped (`CELL("prefix")` is U+0000)."""
+    return "".join(f"\\u{{{ord(c):04x}}}" if ord(c) < 0x20 else c for c in text)
 
 
 def read(sheet, rows):
@@ -185,7 +191,7 @@ def main():
         with open(out, "w", encoding="utf-8") as handle:
             handle.write("formula\t" + "\t".join(label for label, _ in lines) + "\n")
             for row, formula in enumerate(rows):
-                results = (values[row].replace(directory, "<dir>") for _, values in lines)
+                results = (shown(values[row].replace(directory, "<dir>")) for _, values in lines)
                 handle.write(formula + "\t" + "\t".join(results) + "\n")
     finally:
         oracle.kill_office(office)

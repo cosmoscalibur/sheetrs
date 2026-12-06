@@ -5,8 +5,12 @@ and for each level (`None` keeps the default) and `MacroExecutionMode` of the lo
 none), `AllowMacroExecution` of the document, the text of A1, and whether the controller of the
 frame has an information bar (`XInfobarProvider.hasInfobar`) for each id of `IDS`.
 
+It also looks for the English strings of `STRINGS` in `program/libmergedlo.so` of the installation
+(its bytes, not its source) and gives the names of resources (`STR_...`) that lie among them.
+
 `observe_macro_warning.py <output>`: `default<TAB>setting<TAB>value` lines, then
-`load<TAB>level=<TAB>mode=<TAB>allow=<TAB>A1=<TAB>bars` lines.
+`load<TAB>level=<TAB>mode=<TAB>allow=<TAB>A1=<TAB>bars` lines, then `string<TAB>text<TAB>found`
+and `resource<TAB>name` lines.
 """
 
 import importlib.util
@@ -35,6 +39,16 @@ MODULE = (
     '<?xml version="1.0" encoding="UTF-8"?><script:module xmlns:script="http://openoffice.org/2000/script" '
     'script:name="Mod1" script:language="StarBasic">Function TWICE(x)\nTWICE = 2*x\nEnd Function\n</script:module>'
 )
+STRINGS = [
+    "Macros disabled",
+    "Macros are disabled due to the Macro Security settings.",
+    "Macros in this document are disabled due to the Macro Security settings.",
+    "Macros are signed, but the document (containing document events) is not signed.",
+    "Macros are signed, but at least one signature has problems.",
+    "Execution of macros is disabled for this document.",
+    "Show Macros",
+    "Show Security Options",
+]
 IDS = [
     "macro",
     "macros",
@@ -89,6 +103,20 @@ def access(context, update):
             ),
         ),
     )
+
+
+def library_strings():
+    """The strings of `STRINGS` found in the merged library of the office, and the names of the
+    resources about macros that it holds."""
+    import re
+    import shutil
+
+    program = Path(shutil.which("soffice")).resolve().parent
+    data = (program / "libmergedlo.so").read_bytes()
+    lines = [f"string\t{text}\t{text.encode() in data}" for text in STRINGS]
+    names = sorted(set(re.findall(rb"STR_(?:MACROS|CONTAINS_MACROS)[A-Z_]*", data)))
+    lines.extend(f"resource\t{name.decode()}" for name in names)
+    return lines
 
 
 def main():
@@ -149,6 +177,7 @@ def main():
                     f"load\tlevel={level}\tmode={mode}\tallow={allow}\tA1={cell.getString()}\t{' '.join(bars)}"
                 )
                 loaded.close(True)
+        lines.extend(library_strings())
         out.write_text("\n".join(lines) + "\n", encoding="utf-8")
     finally:
         oracle.kill_office(office)

@@ -39,7 +39,7 @@ the information bar); nothing here is decided.
   `hiddentrackchanges`, `whatsnew`). The oracle runs without a screen (`--headless`), so what the interface shows was
   not observed.
 - The English strings of the office about disabled macros, found in `program/libmergedlo.so` of the installation (its
-  strings, not its source): `Macros disabled`; `Macros are disabled due to the Macro Security settings.`; `Macros in
+  bytes, not its source; `string` and `resource` lines of `macro_warning_observations.tsv`): `Macros disabled`; `Macros are disabled due to the Macro Security settings.`; `Macros in
   this document are disabled due to the Macro Security settings.`; `Macros are signed, but the document (containing
   document events) is not signed.`; `Macros are signed, but at least one signature has problems.`; `Execution of
   macros is disabled for this document.`; and the buttons `Show Macros` and `Show Security Options`. The names of
@@ -86,4 +86,5 @@ value of a cell that calls a macro (`#MACRO?` in the oracle at the default level
   `sheetrs-cli`) show it when a cell that stays after the pruning uses a macro (see
   [the compiled form](../compile/compiled-form.md)). The linter (M6) reads the inventory as it is (see
   [data for the linter](lint-data.md)).
-- That the calculation behaves as if a macro did not exist has not been compared with the oracle.
+- The value of a cell that calls a macro has not been compared with the model: the oracle gives `#MACRO?` at every
+  security level when the macros are not allowed, and `#NAME?` when they are (`macro_warning_observations.tsv`).

@@ -21,3 +21,17 @@ load	level=3	mode=None	allow=False	A1=#MACRO?	macro=False macros=False macrosecu
 load	level=3	mode=0	allow=False	A1=#MACRO?	macro=False macros=False macrosecurity=False readonly=False signature=False securitywarn=False hiddentrackchanges=False whatsnew=False
 load	level=3	mode=2	allow=False	A1=#MACRO?	macro=False macros=False macrosecurity=False readonly=False signature=False securitywarn=False hiddentrackchanges=False whatsnew=False
 load	level=3	mode=4	allow=True	A1=#NAME?	macro=False macros=False macrosecurity=False readonly=False signature=False securitywarn=False hiddentrackchanges=False whatsnew=False
+string	Macros disabled	True
+string	Macros are disabled due to the Macro Security settings.	True
+string	Macros in this document are disabled due to the Macro Security settings.	True
+string	Macros are signed, but the document (containing document events) is not signed.	True
+string	Macros are signed, but at least one signature has problems.	True
+string	Execution of macros is disabled for this document.	True
+string	Show Macros	True
+string	Show Security Options	True
+resource	STR_CONTAINS_MACROS
+resource	STR_MACROS
+resource	STR_MACROS_DISABLED
+resource	STR_MACROS_DISABLED_CONTENT_UNSIGNED
+resource	STR_MACROS_DISABLED_SIGNATURE_INVALID
+resource	STR_MACROS_DISABLED_TITLE
