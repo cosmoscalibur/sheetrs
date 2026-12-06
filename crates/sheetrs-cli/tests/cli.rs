@@ -524,3 +524,98 @@ fn uncompiled_flow_is_a_run_of_sheetrs() -> TestResult {
     );
     Ok(())
 }
+
+/// A book whose `L!B1` joins the number of `L!A1`, 1.5, to a text, so that it shows the decimal
+/// separator of the locale: an XLSX one without a locale, or an ODS one whose document says
+/// `locale`.
+fn locale_book(path: &Path, locale: Option<&str>) -> TestResult {
+    let mut workbook = Workbook::new();
+    let mut builder = workbook.sheet_builder("L");
+    builder.set(
+        CellPos { row: 0, col: 0 },
+        &Cell {
+            value: Value::Number(1.5),
+            formula: None,
+            stale: false,
+        },
+    )?;
+    builder.set(
+        CellPos { row: 0, col: 1 },
+        &Cell {
+            value: Value::Text("".into()),
+            formula: Some(Formula::Text("A1&\"\"".to_owned())),
+            stale: true,
+        },
+    )?;
+    builder.finish();
+    if let Some(tag) = locale {
+        let settings = sheetrs_core::Settings {
+            locale: Some(sheetrs_core::Locale::from_tag(tag)?),
+            ..workbook.settings().clone()
+        };
+        workbook.set_settings(settings);
+        sheetrs_ods::write(&workbook, std::fs::File::create(path)?)?;
+    } else {
+        sheetrs_xlsx::write(&workbook, std::fs::File::create(path)?)?;
+    }
+    Ok(())
+}
+
+/// The text of `L!B1` that a command prints, run with the locale variables of the environment
+/// set to `es_CO`.
+fn joined_text(command: &mut Command) -> Result<String, Box<dyn std::error::Error>> {
+    let output = command
+        .env("LC_ALL", "es_CO.UTF-8")
+        .env("LC_NUMERIC", "es_CO.UTF-8")
+        .env("LANG", "es_CO.UTF-8")
+        .output()?;
+    let value: serde_json::Value = serde_json::from_str(&ok(&output))?;
+    Ok(value["outputs"]["L!B1"]
+        .as_str()
+        .ok_or("L!B1 is not a text")?
+        .to_owned())
+}
+
+#[test]
+fn the_locale_comes_from_the_option_then_the_book_and_never_from_the_environment() -> TestResult {
+    let dir = directory("locale")?;
+    let (xlsx, ods, program) = (
+        dir.join("plain.xlsx"),
+        dir.join("es.ods"),
+        dir.join("program"),
+    );
+    locale_book(&xlsx, None)?;
+    locale_book(&ods, Some("es-CO"))?;
+    let (xlsx_arg, ods_arg) = (xlsx.to_str().expect("path"), ods.to_str().expect("path"));
+    let run = |arguments: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_sheetrs"));
+        command.args(arguments);
+        joined_text(&mut command)
+    };
+    // Without an option or a locale in the book, `en_US`, whatever the environment says. A locale
+    // given to a run calculates again only what is pending, so the runs with one calculate all.
+    assert_eq!(run(&["run", xlsx_arg])?, "1.5");
+    assert_eq!(run(&["run", xlsx_arg, "--uncompiled"])?, "1.5");
+    assert_eq!(
+        run(&["run", xlsx_arg, "--locale", "es-CO", "--all"])?,
+        "1,5"
+    );
+    // The locale of the book, and the option over it.
+    assert_eq!(run(&["run", ods_arg])?, "1,5");
+    assert_eq!(run(&["run", ods_arg, "--locale", "en-US", "--all"])?, "1.5");
+    // An artifact under the same environment.
+    ok(&sheetrs(&[
+        "compile",
+        xlsx_arg,
+        "--runtime",
+        env!("CARGO_BIN_EXE_sheetrs-runtime"),
+        "-o",
+        program.to_str().expect("path"),
+    ])?);
+    assert_eq!(joined_text(&mut Command::new(&program))?, "1.5");
+    assert_eq!(
+        joined_text(Command::new(&program).args(["--locale", "es-CO", "--all"]))?,
+        "1,5"
+    );
+    Ok(())
+}

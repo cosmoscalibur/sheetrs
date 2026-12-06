@@ -67,10 +67,6 @@ fn locale_without_region_default_region() -> Result<(), Box<dyn std::error::Erro
     assert_eq!(Locale::from_tag("C")?.tag(), "en-US");
     assert!(Locale::from_tag("xx-YY").is_err());
     assert!(Locale::from_tag("de").is_err());
-    let environment = Locale::from_environment(|name| (name == "LANG").then(|| "es".to_owned()));
-    assert_eq!(environment.tag(), "es-ES");
-    let unknown = Locale::from_environment(|name| (name == "LANG").then(|| "xx_YY".to_owned()));
-    assert_eq!(unknown.tag(), "en-US");
     Ok(())
 }
 

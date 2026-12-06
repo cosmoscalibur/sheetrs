@@ -265,10 +265,8 @@ pub struct Workbook {
     /// `settings` with `overrides` on top, which the calculation reads.
     effective: Settings,
     environment: Environment,
-    /// The locale of the system, the last layer of the locale of the calculation.
-    system_locale: Locale,
     /// The locale the calculation reads and shows values in: the explicit one, else the one of the
-    /// document, else the one of the system.
+    /// document, else `en_US`.
     locale: Arc<Locale>,
     /// The width in twips of the digit of the default font, when the document names the font.
     digit_twips: Option<f64>,
@@ -474,30 +472,20 @@ impl Workbook {
         self.layer();
     }
 
-    /// Computes what the calculation reads from the three layers.
+    /// Computes what the calculation reads from the document and the parameters.
     fn layer(&mut self) {
         self.effective = self.settings.layered(&self.overrides);
-        let chosen = self
-            .effective
-            .locale
-            .as_ref()
-            .unwrap_or(&self.system_locale);
-        if *self.locale != *chosen {
-            self.locale = Arc::new(chosen.clone());
+        let chosen = self.effective.locale.clone().unwrap_or_default();
+        if *self.locale != chosen {
+            self.locale = Arc::new(chosen);
         }
     }
 
-    /// The locale the calculation reads and shows values in.
+    /// The locale the calculation reads and shows values in: the one of the parameters, else the
+    /// one of the document, else `en_US`, the locale the engine replicates.
     #[must_use]
     pub fn locale(&self) -> &Arc<Locale> {
         &self.locale
-    }
-
-    /// The locale of the system, which the calculation follows when neither the parameters nor
-    /// the document name one. It starts as `en_US`, the locale the engine replicates.
-    pub fn set_system_locale(&mut self, locale: Locale) {
-        self.system_locale = locale;
-        self.layer();
     }
 
     /// The explicit parameters.
