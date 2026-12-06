@@ -49,10 +49,5 @@ width that goes through the other format and comes back keeps its hundredths of 
 | Difference | Reason |
 | --- | --- |
 | The XLSX writer writes a `<row>` for every row of a run of rows that has attributes, so a run of a million hidden rows (an ODS `number-rows-repeated` of 1048576) is a million elements. Rows whose attributes are the default are not recorded and write nothing. | XLSX has no repeated rows: every row that is hidden or has a height must be a `<row>` of its own. |
-
-## Deliberate differences
-
-| Difference | Reason |
-| --- | --- |
 | The model keeps no hidden button of a column of the filter (`hiddenButton` of `filterColumn`): the office keeps it in its own state and writes it back to XLSX, and no ODS file says it. | `hidden_button` of `autofilter_observations.tsv`: the ODS the office saves is the same with and without it. |
 | The model has no dynamic filter (`dynamicFilter`): the office drops it on loading (`dynamic` of the observations). | The same observation. |
