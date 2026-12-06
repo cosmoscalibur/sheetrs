@@ -671,7 +671,9 @@ pub fn write_book(
                     let extension = path.extension().map_or_else(String::new, |extension| {
                         format!(".{}", extension.to_string_lossy())
                     });
-                    path.with_file_name(format!("{stem}-{}{extension}", view.name()))
+                    // A separator of paths would make the name of the sheet a directory.
+                    let name = view.name().replace(['/', '\\'], "_");
+                    path.with_file_name(format!("{stem}-{name}{extension}"))
                 };
                 sheetrs_csv::write(workbook, index, &options, std::fs::File::create(target)?)
                     .map_err(|error| Error::Format(format!("CSV: {error}")))?;
