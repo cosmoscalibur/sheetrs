@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
 """Observes which locale LibreOffice uses for each format and setting: the file or the office.
 
-`observe_l10n_office.py <output-dir>` writes four tables of `profile<TAB>source<TAB>item<TAB>value`:
+`observe_l10n_office.py <output-dir>` writes these tables of `profile<TAB>source<TAB>item<TAB>value`:
 
 - `l10n_office_observations.tsv`: the formulas of `FORMULAS` calculated in each source (`col` A has the
   default style of cells; B a cell locale: `[$-407]General` in XLSX, a cell style with `fo:language` `de`
   in ODS; C `[$-240A]General` in XLSX, a data style with `number:language` `de` in ODS), the strings
   that cells with a number format show (`DISPLAYS`), the type of text cells after the load (`TEXTS`),
-  what `setFormula` and `setString` make of an entry (`ENTRIES`) and the cells of a delimited text.
+  what `setFormula` and `setString` make of an entry (`ENTRIES`), the cells of a delimited text, and for each
+  document its locales, its standard formats and the separators of each formula language.
 - `l10n_office_saved.tsv`: the attributes of language that a source saved again as XLSX and as ODS holds.
-- `l10n_office_config.tsv`: the locale settings that the configuration of the office reads, the locale of a
-  new document, of its standard formats, and what the profile holds when the office ends.
+- `l10n_office_config.tsv`: the locale settings that the configuration of the office reads, and what the
+  profile holds when the office ends (`profile-after`, or `office-still-running` when it did not end).
 
 Each profile of `PROFILES` starts an office with a profile of its own (the keys of `registrymodifications.xcu`)
-and the environment it names.
+and the environment it names. `L10N_PROFILES`, a list of names separated by commas, runs only those profiles
+and writes the tables with them alone.
 """
 
 import os
@@ -35,7 +37,8 @@ spec = importlib.util.spec_from_file_location(
 oracle = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(oracle)
 
-from com.sun.star.lang import Locale
+from com.sun.star.container import NoSuchElementException
+from com.sun.star.lang import DisposedException, Locale
 from com.sun.star.sheet.FormulaResult import STRING
 from com.sun.star.table.CellContentType import EMPTY, FORMULA, TEXT
 
@@ -272,8 +275,6 @@ NS = (
 
 
 def lang(tag):
-    if not tag:
-        return ""
     language, country = tag.split("-")
     return f' number:language="{language}" number:country="{country}"'
 
@@ -549,7 +550,7 @@ def save(document, path, filter_name):
     )
 
 
-def run_profile(name, keys, env, sources, out, saved, config):
+def run_profile(name, keys, env, sources, csv, out, saved, config):
     work = Path(tempfile.mkdtemp(prefix=f"l10n_{name}_", dir=oracle_work()))
     office, pipe = start(work, keys, env)
     try:
@@ -562,7 +563,7 @@ def run_profile(name, keys, env, sources, out, saved, config):
                 config.write(
                     f"{name}\toffice\t{path_key}/{item}\t{config_value(context, path_key, item)}\n"
                 )
-            except Exception as error:
+            except NoSuchElementException as error:
                 config.write(
                     f"{name}\toffice\t{path_key}/{item}\tfailed:{type(error).__name__}\n"
                 )
@@ -573,7 +574,7 @@ def run_profile(name, keys, env, sources, out, saved, config):
             documents.append(
                 (
                     label,
-                    sources_dir(sources) / "book.csv",
+                    csv,
                     (
                         hidden,
                         oracle.property_value(
@@ -620,11 +621,14 @@ def run_profile(name, keys, env, sources, out, saved, config):
             document.close(True)
         try:
             desktop.terminate()
-        except Exception:  # the office ends the connection when it terminates
+        except DisposedException:  # the office ends the connection when it terminates
             pass
         deadline = time.monotonic() + 20
         while office.poll() is None and time.monotonic() < deadline:
             time.sleep(0.25)
+        if office.poll() is None:
+            config.write(f"{name}\toffice-still-running\t-\t-\n")
+            return
         written = (work / "profile" / "user" / "registrymodifications.xcu").read_text(
             encoding="utf-8"
         )
@@ -644,10 +648,6 @@ def oracle_work():
     return Path(
         os.environ.get("SHEETRS_WORK", "/home/cosmoscalibur/.cache/sheetrs-work")
     )
-
-
-def sources_dir(sources):
-    return sources[0][1].parent
 
 
 def main():
@@ -676,7 +676,9 @@ def main():
         for name, keys, env in PROFILES:
             if only and name not in only.split(","):
                 continue
-            run_profile(name, keys, env, sources, out, saved, config)
+            run_profile(
+                name, keys, env, sources, books / "book.csv", out, saved, config
+            )
             print("done", name, flush=True)
 
 
