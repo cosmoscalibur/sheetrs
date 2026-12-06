@@ -1,6 +1,6 @@
 [package]
 name = "sheetrs-csv"
-description = "Reader of delimited text files into the sheetrs model"
+description = "Reader and writer of delimited text files for the sheetrs model"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,6 +10,7 @@ authors.workspace = true
 
 [dependencies]
 sheetrs-core.workspace = true
+sheetrs-formula.workspace = true
 sheetrs-io.workspace = true
 thiserror.workspace = true
 

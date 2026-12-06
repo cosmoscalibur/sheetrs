@@ -901,10 +901,17 @@ fn embedded_book_written_with_inputs() -> TestResult {
     let mut running = Program::load(&compiled.payload)?;
     let outputs = running.run(&inputs, &clock())?;
     assert_eq!(scalar(&outputs, "Calc!B3"), Some(number(14.0)));
-    // Delimited text holds one sheet: the others get a file each.
+    // Delimited text holds one sheet: each sheet gets a file, named as the office names them.
     let csv = directory.join("embedded_out.csv");
     write_book(&whole, BookFormat::Csv, &csv)?;
-    assert!(std::fs::read_to_string(directory.join("embedded_out.Calc.csv"))?.contains("7,"));
+    assert!(std::fs::read_to_string(directory.join("embedded_out-Calc.csv"))?.contains("7,"));
+    for view in whole.sheets() {
+        assert!(
+            directory
+                .join(format!("embedded_out-{}.csv", view.name()))
+                .exists()
+        );
+    }
     Ok(())
 }
 

@@ -609,6 +609,7 @@ name = "sheetrs-csv"
 version = "0.5.0"
 dependencies = [
  "sheetrs-core",
+ "sheetrs-formula",
  "sheetrs-io",
  "sheetrs-testkit",
  "thiserror",

@@ -1,5 +1,5 @@
-//! The character sets that the text filter reads, by the codes it takes (`76`, `12`, `11` and
-//! `65535`): what bytes of each become.
+//! The character sets that the text filter reads and writes, by the codes it takes (`76`, `12`,
+//! `1`, `11` and `65535`): what bytes of each become, and the bytes of each character.
 
 use std::borrow::Cow;
 
@@ -10,9 +10,12 @@ pub enum Charset {
     Utf8,
     /// ISO 8859-1: every byte is the character of its number (code 12).
     Latin1,
-    /// Windows 1252 (code 11): the bytes 0x80 to 0x9F are the characters of the table, and the
+    /// Windows 1252 (code 1): the bytes 0x80 to 0x9F are the characters of the table, and the
     /// five that the table leaves undefined are U+F181, U+F18D, U+F18F, U+F190 and U+F19D.
     Windows1252,
+    /// ASCII (code 11): read as [`Charset::Windows1252`], and written with the characters below
+    /// 0x80 only.
+    Ascii,
     /// UTF-16 (code 65535): a byte order mark of either order says which, and without one the
     /// order is little endian; a file that starts with the byte order mark of UTF-8 is UTF-8.
     Utf16,
@@ -25,7 +28,8 @@ impl Charset {
         match self {
             Self::Utf8 => 76,
             Self::Latin1 => 12,
-            Self::Windows1252 => 11,
+            Self::Windows1252 => 1,
+            Self::Ascii => 11,
             Self::Utf16 => 65_535,
         }
     }
@@ -44,7 +48,7 @@ pub(crate) fn decode(bytes: &[u8], charset: Charset) -> Cow<'_, str> {
     match charset {
         Charset::Utf8 => String::from_utf8_lossy(bytes),
         Charset::Latin1 => Cow::Owned(bytes.iter().map(|byte| char::from(*byte)).collect()),
-        Charset::Windows1252 => Cow::Owned(
+        Charset::Windows1252 | Charset::Ascii => Cow::Owned(
             bytes
                 .iter()
                 .map(|byte| match byte {
@@ -75,5 +79,28 @@ pub(crate) fn decode(bytes: &[u8], charset: Charset) -> Cow<'_, str> {
                     .collect(),
             )
         }
+    }
+}
+
+/// The byte of `character` in a set of one byte for each character; `None` when the set has no
+/// byte for it, and for the sets of more bytes.
+pub(crate) fn byte_of(character: char, charset: Charset) -> Option<u8> {
+    let code = u32::from(character);
+    if let (Charset::Ascii | Charset::Latin1 | Charset::Windows1252, 0xf100..=0xf1ff) =
+        (charset, code)
+    {
+        return u8::try_from(code - 0xf100).ok();
+    }
+    match charset {
+        Charset::Ascii => u8::try_from(code).ok().filter(u8::is_ascii),
+        Charset::Latin1 => u8::try_from(code).ok(),
+        Charset::Windows1252 => match u8::try_from(code) {
+            Ok(byte) if !(0x80..=0x9f).contains(&byte) => Some(byte),
+            _ => WINDOWS_1252
+                .iter()
+                .position(|candidate| *candidate == character)
+                .and_then(|at| u8::try_from(at + 0x80).ok()),
+        },
+        Charset::Utf8 | Charset::Utf16 => None,
     }
 }

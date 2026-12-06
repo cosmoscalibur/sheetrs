@@ -991,6 +991,33 @@ pub(crate) fn number_with(format: &str, value: f64) -> String {
     write_number(format, value, Marks::of(format))
 }
 
+/// The text that a cell whose number format is `format` shows for `value` in `locale`, as `TEXT`
+/// writes it: a number through the sections of the format, a text through its text section. A
+/// boolean is `TRUE` or `FALSE`; an empty cell, an error, a number that is not finite and a format
+/// that `TEXT` refuses give no text.
+#[must_use]
+pub fn shown_text(
+    format: &str,
+    value: &ValueRef<'_>,
+    locale: &std::sync::Arc<Locale>,
+) -> Option<String> {
+    match value {
+        ValueRef::Text(text) => Some(text_with(format, text)),
+        ValueRef::Bool(flag) => Some(if *flag { "TRUE" } else { "FALSE" }.to_owned()),
+        ValueRef::Number(number) if number.is_finite() && !format_refused(format) => {
+            let previous = crate::locale_scope::current();
+            crate::locale_scope::use_locale(locale);
+            let text = match fraction_text(format, *number) {
+                Some(written) => written.ok(),
+                None => Some(number_with(format, *number)),
+            };
+            crate::locale_scope::use_locale(&previous);
+            text
+        }
+        ValueRef::Number(_) | ValueRef::Empty | ValueRef::Error(_) => None,
+    }
+}
+
 /// The text that a search of values compares with a cell: the one that its edit line shows, which is
 /// not the one that its number format writes. A text is itself and a boolean is `TRUE` or `FALSE`;
 /// an empty cell, an error and a number that is not finite are no text. A number is written with 15 significant digits whatever
