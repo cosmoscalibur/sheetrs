@@ -8,13 +8,14 @@
 | The libraries that `LibreOffice` saves in a document are the ones it holds when it loads it again. | `saved_basic_libraries` in `sheetrs-ods` |
 | The code of a module is the text of the `script:module` element of `Basic/<library>/<module>.xml`, with its entities and character references resolved and its tabs and line ends as they are; the office gives the same text. | `code_of_basic_modules` and `lint_data_read_as_the_oracle` (oracle) in `sheetrs-ods` |
 
+## Decision: the inventory of scripts
+
+The maintainer decided on 2026-12-06 that the listing of the scripts of other languages and of those that events call
+stays an open defect of version 0.5.0, until the oracle can read them: the dialog of macros that would show them needs
+a screen, and the oracle runs without one. The inventory of an ODS document is its Basic libraries until then.
+
 ## Open defects
 
-- Scripts in other languages (`Scripts/`) and the scripts that events call in `content.xml` are
-  not listed. Blocked by what the oracle exposes (`observe_scripts.py`, `script_observations.tsv`):
-  through the API of the document `LibreOffice` gives no script provider to list them (the
-  attribute is absent) and reports no bound event for a package that has an `office:event-listeners`
-  with a script, with or without `Scripts/python/x.py`; the Basic libraries are the only inventory
-  it gives, so a listing of the others would have nothing to be compared with. Stage 0.5.0: open by
-  decision of the maintainer until the oracle can read them (a dispatch of the macro dialog needs a
-  screen).
+| Defect | Stage | Depends on | Why it is open |
+| --- | --- | --- | --- |
+| Scripts in other languages (`Scripts/`) and the scripts that events call in `content.xml` are not listed. | 0.5.0 | an oracle that can read them ([decision](#decision-the-inventory-of-scripts)) | Through the API of the document `LibreOffice` gives no script provider to list them (the attribute is absent) and reports no bound event for a package that has an `office:event-listeners` with a script, with or without `Scripts/python/x.py` (`observe_scripts.py`, `script_observations.tsv`); the Basic libraries are the only inventory it gives, so a listing of the others would have nothing to be compared with. |

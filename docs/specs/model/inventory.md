@@ -78,13 +78,7 @@ value of a cell that calls a macro (`#MACRO?` in the oracle at the default level
 
 ## Open defects
 
-- The mapping of the strings `Macros disabled` and `Macros are disabled due to the Macro Security
-  settings.` to the information bar of the interface is an inference from the strings of the
-  library of the office 26.8: only the API was driven, which shows no bar. The model gives the warning
-  (`Workbook::security_warning`, a `SecurityWarning` with title and message, `None` without
-  macros) for both readers; the compilation and the execution of a workbook (`sheetrs-compile`,
-  `sheetrs-cli`) show it when a cell that stays after the pruning uses a macro (see
-  [the compiled form](../compile/compiled-form.md)). The linter (M6) reads the inventory as it is (see
-  [data for the linter](lint-data.md)).
-- The value of a cell that calls a macro has not been compared with the model: the oracle gives `#MACRO?` at every
-  security level when the macros are not allowed, and `#NAME?` when they are (`macro_warning_observations.tsv`).
+| Defect | Stage | Depends on | Why it is open |
+| --- | --- | --- | --- |
+| The mapping of the strings `Macros disabled` and `Macros are disabled due to the Macro Security settings.` to the information bar of the interface is an inference from the strings of the library of the office 26.8. The model gives the warning (`Workbook::security_warning`, a `SecurityWarning` with title and message, `None` without macros) for both readers; the compilation and the execution of a workbook (`sheetrs-compile`, `sheetrs-cli`) show it when a cell that stays after the pruning uses a macro (see [the compiled form](../compile/compiled-form.md)). The linter (M6) reads the inventory as it is (see [data for the linter](lint-data.md)). | 0.5.0 | the decision of the maintainer on the macro warning ([state and options](#macro-warning-state-and-options)) | Only the API was driven, which shows no bar. |
+| The value of a cell that calls a macro has not been compared with the model: the oracle gives `#MACRO?` at every security level when the macros are not allowed, and `#NAME?` when they are (`macro_warning_observations.tsv`). | 0.5.0 | a case of the model against that table | No case compares them. |
