@@ -1,0 +1,23 @@
+default	MacroSecurityLevel	2
+default	DisableMacrosExecution	False
+default	BlockUntrustedRefererLinks	False
+load	level=None	mode=None	allow=False	A1=#MACRO?	macro=False macros=False macrosecurity=False readonly=False signature=False securitywarn=False hiddentrackchanges=False whatsnew=False
+load	level=None	mode=0	allow=False	A1=#MACRO?	macro=False macros=False macrosecurity=False readonly=False signature=False securitywarn=False hiddentrackchanges=False whatsnew=False
+load	level=None	mode=2	allow=False	A1=#MACRO?	macro=False macros=False macrosecurity=False readonly=False signature=False securitywarn=False hiddentrackchanges=False whatsnew=False
+load	level=None	mode=4	allow=True	A1=#NAME?	macro=False macros=False macrosecurity=False readonly=False signature=False securitywarn=False hiddentrackchanges=False whatsnew=False
+load	level=0	mode=None	allow=False	A1=#MACRO?	macro=False macros=False macrosecurity=False readonly=False signature=False securitywarn=False hiddentrackchanges=False whatsnew=False
+load	level=0	mode=0	allow=False	A1=#MACRO?	macro=False macros=False macrosecurity=False readonly=False signature=False securitywarn=False hiddentrackchanges=False whatsnew=False
+load	level=0	mode=2	allow=False	A1=#MACRO?	macro=False macros=False macrosecurity=False readonly=False signature=False securitywarn=False hiddentrackchanges=False whatsnew=False
+load	level=0	mode=4	allow=True	A1=#NAME?	macro=False macros=False macrosecurity=False readonly=False signature=False securitywarn=False hiddentrackchanges=False whatsnew=False
+load	level=1	mode=None	allow=False	A1=#MACRO?	macro=False macros=False macrosecurity=False readonly=False signature=False securitywarn=False hiddentrackchanges=False whatsnew=False
+load	level=1	mode=0	allow=False	A1=#MACRO?	macro=False macros=False macrosecurity=False readonly=False signature=False securitywarn=False hiddentrackchanges=False whatsnew=False
+load	level=1	mode=2	allow=False	A1=#MACRO?	macro=False macros=False macrosecurity=False readonly=False signature=False securitywarn=False hiddentrackchanges=False whatsnew=False
+load	level=1	mode=4	allow=True	A1=#NAME?	macro=False macros=False macrosecurity=False readonly=False signature=False securitywarn=False hiddentrackchanges=False whatsnew=False
+load	level=2	mode=None	allow=False	A1=#MACRO?	macro=False macros=False macrosecurity=False readonly=False signature=False securitywarn=False hiddentrackchanges=False whatsnew=False
+load	level=2	mode=0	allow=False	A1=#MACRO?	macro=False macros=False macrosecurity=False readonly=False signature=False securitywarn=False hiddentrackchanges=False whatsnew=False
+load	level=2	mode=2	allow=False	A1=#MACRO?	macro=False macros=False macrosecurity=False readonly=False signature=False securitywarn=False hiddentrackchanges=False whatsnew=False
+load	level=2	mode=4	allow=True	A1=#NAME?	macro=False macros=False macrosecurity=False readonly=False signature=False securitywarn=False hiddentrackchanges=False whatsnew=False
+load	level=3	mode=None	allow=False	A1=#MACRO?	macro=False macros=False macrosecurity=False readonly=False signature=False securitywarn=False hiddentrackchanges=False whatsnew=False
+load	level=3	mode=0	allow=False	A1=#MACRO?	macro=False macros=False macrosecurity=False readonly=False signature=False securitywarn=False hiddentrackchanges=False whatsnew=False
+load	level=3	mode=2	allow=False	A1=#MACRO?	macro=False macros=False macrosecurity=False readonly=False signature=False securitywarn=False hiddentrackchanges=False whatsnew=False
+load	level=3	mode=4	allow=True	A1=#NAME?	macro=False macros=False macrosecurity=False readonly=False signature=False securitywarn=False hiddentrackchanges=False whatsnew=False
