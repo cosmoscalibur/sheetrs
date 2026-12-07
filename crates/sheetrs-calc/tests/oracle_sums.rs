@@ -1194,6 +1194,54 @@ fn aggregate_column_patterns() -> TestResult {
     Ok(())
 }
 
+/// The functions of two arguments of `argument_error_order`.
+const TWO_ARGUMENTS: [&str; 22] = [
+    "CEILING.XCL",
+    "FLOOR.XCL",
+    "ROUND",
+    "ROUNDUP",
+    "ROUNDDOWN",
+    "POWER",
+    "ATAN2",
+    "LOG",
+    "QUOTIENT",
+    "TRUNC",
+    "MROUND",
+    "COMBIN",
+    "PERMUT",
+    "SEARCH",
+    "EXACT",
+    "MOD",
+    "LEFT",
+    "RIGHT",
+    "REPT",
+    "FIXED",
+    "FIND",
+    "INDEX",
+];
+
+/// The functions of three arguments of `argument_error_order`.
+const THREE_ARGUMENTS: [&str; 10] = [
+    "SUBSTITUTE",
+    "REPLACE",
+    "MID",
+    "AND",
+    "CHOOSE",
+    "FIXED",
+    "FIND",
+    "INDEX",
+    "VLOOKUP",
+    "HLOOKUP",
+];
+
+/// The calls of `argument_error_order` that are open defects of `docs/specs/formulas/values.md`: the approximate
+/// search over a vector whose items are errors.
+const OPEN_CALLS: [&str; 3] = [
+    "VLOOKUP(A5,A1:B2,A5)",
+    "HLOOKUP(A5,A1:A8,A5)",
+    "HLOOKUP(A5,A1:B2,A5)",
+];
+
 /// Functions of two and three arguments whose arguments are cells with errors, numbers, text and
 /// empty cells, or ranges of them: the error is the one of the oracle.
 #[test]
@@ -1218,30 +1266,8 @@ fn argument_error_order() -> TestResult {
     let arguments = [
         "A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "C1", "A1:A8", "B1:B8", "A1:B2", "A5:A6",
     ];
-    let two = [
-        "CEILING.XCL",
-        "FLOOR.XCL",
-        "ROUND",
-        "ROUNDUP",
-        "ROUNDDOWN",
-        "POWER",
-        "ATAN2",
-        "LOG",
-        "QUOTIENT",
-        "TRUNC",
-        "MROUND",
-        "COMBIN",
-        "PERMUT",
-        "SEARCH",
-        "EXACT",
-        "MOD",
-        "LEFT",
-        "RIGHT",
-        "REPT",
-    ];
-    let three = ["SUBSTITUTE", "REPLACE", "MID", "AND", "CHOOSE"];
     let mut formulas = Vec::new();
-    for name in two {
+    for name in TWO_ARGUMENTS {
         for first in arguments {
             for second in arguments {
                 let (oracle, engine) = call(name, &[first.to_owned(), second.to_owned()]);
@@ -1250,7 +1276,7 @@ fn argument_error_order() -> TestResult {
             }
         }
     }
-    for name in three {
+    for name in THREE_ARGUMENTS {
         for first in ["A1", "A2", "A5", "A1:A8", "B1:B8"] {
             for second in arguments {
                 for third in ["A1", "A3", "A5", "B1:B8", "A1:A8", "C1"] {
@@ -1283,6 +1309,73 @@ fn argument_error_order() -> TestResult {
                     "LOOKUP",
                     &[first.to_owned(), second.to_owned(), third.to_owned()],
                 ));
+            }
+        }
+    }
+    let mut found = Vec::new();
+    for (index, chunk) in formulas.chunks(3000).enumerate() {
+        for line in differences(&data, chunk)? {
+            if !OPEN_CALLS.iter().any(|call| line.starts_with(call)) {
+                found.push(format!("{index}: {line}"));
+            }
+        }
+    }
+    assert_none(&found);
+    Ok(())
+}
+
+/// Functions over two vectors of cells with errors, numbers, text and empty cells: the error is the one
+/// of the oracle, for every pair of ranges of the same and of different sizes.
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn vector_error_order() -> TestResult {
+    let cells = [
+        Data::Formula("NA()"),
+        Data::Formula("1/0"),
+        Data::Formula("SQRT(-1)"),
+        Data::Formula("VALUE(\"x\")"),
+        Data::Number(2.0),
+        Data::Number(-3.0),
+        Data::Text("x"),
+        Data::Formula("1=1"),
+    ];
+    let mut data = BTreeMap::new();
+    for (row, content) in cells.iter().enumerate() {
+        data.insert(format!("A{}", row + 1), content.clone());
+        data.insert(format!("B{}", 8 - row), content.clone());
+        data.insert(
+            format!("C{}", row + 1),
+            Data::Number(f64::from(u8::try_from(row + 1).unwrap_or(1))),
+        );
+    }
+    let ranges = [
+        "A1:A8", "B1:B8", "C1:C8", "A1:A4", "A5:A8", "B1:B4", "B5:B8", "A1:B2", "A5:A6", "B5:B6",
+        "A3:A4", "A1", "A2", "A4", "A5", "A7", "C1:C4", "C5:C8", "D1:D8",
+    ];
+    let names = [
+        "SUMPRODUCT",
+        "CORREL",
+        "SLOPE",
+        "SUMX2MY2",
+        "SUMX2PY2",
+        "SUMXMY2",
+        "COVAR",
+        "RSQ",
+        "INTERCEPT",
+        "STEYX",
+        "PEARSON",
+        "FORECAST",
+    ];
+    let mut formulas = Vec::new();
+    for name in names {
+        for first in ranges {
+            for second in ranges {
+                let arguments: Vec<String> = if name == "FORECAST" {
+                    vec!["2".to_owned(), first.to_owned(), second.to_owned()]
+                } else {
+                    vec![first.to_owned(), second.to_owned()]
+                };
+                formulas.push(call(name, &arguments));
             }
         }
     }

@@ -159,6 +159,14 @@ enum ErrorOrder {
     /// The one of the last argument that is a cell, as the oracle takes the parameters off its
     /// stack, the last one first.
     LastCell,
+    /// Like `LastCell`, for `INDEX`: its first argument is the reference it picks from, so an error in
+    /// it is the result only when the others are valid, and a range in another is read where it meets the cell
+    /// of the formula.
+    LastCellAfterFirst,
+    /// Like `LastCell`, for `VLOOKUP` and `HLOOKUP`: the index and the flag are read first, a range in them
+    /// is read where it meets the cell of the formula, and an index outside the table is `Err:502` before
+    /// the error of a cell in the searched value or the table.
+    LastLookup,
     /// Like `LastCell`, for a function whose parameters are all numbers: a text that is not a number
     /// is found, and fails the call, at the place of its argument in the same order.
     LastNumeric,
@@ -169,6 +177,9 @@ enum ErrorOrder {
     /// Like `LastCell`, for a function whose parameters are all single values: a range in one is
     /// read where it meets the cell of the formula.
     LastScalar,
+    /// Like `LastScalar`, for `FIND`: a start under 1 or past the end of the text searched is `#VALUE!`
+    /// before the error of a cell in the text to find.
+    LastScalarFrom,
     /// Like `LastScalar`, for a function whose parameters have the kinds listed: a number that does not fit its
     /// kind is `Err:502` and a text that is not a number is `#VALUE!` where a number is wanted.
     LastTyped(&'static [Param]),
@@ -228,17 +239,18 @@ impl ErrorOrder {
         }
         if matches!(
             name,
-            "LEFT"
-                | "RIGHT"
-                | "MID"
-                | "REPT"
-                | "FIND"
-                | "SEARCH"
-                | "EXACT"
-                | "SUBSTITUTE"
-                | "REPLACE"
+            "LEFT" | "RIGHT" | "MID" | "REPT" | "SEARCH" | "EXACT" | "SUBSTITUTE" | "REPLACE"
         ) {
             return Self::LastScalar;
+        }
+        if name == "FIND" {
+            return Self::LastScalarFrom;
+        }
+        if name == "INDEX" {
+            return Self::LastCellAfterFirst;
+        }
+        if matches!(name, "VLOOKUP" | "HLOOKUP") {
+            return Self::LastLookup;
         }
         if matches!(
             name,
@@ -251,10 +263,7 @@ impl ErrorOrder {
                 | "DATE"
                 | "SUBSTITUTE"
                 | "REPT"
-                | "INDEX"
                 | "SUMPRODUCT"
-                | "VLOOKUP"
-                | "HLOOKUP"
                 | "RIGHT"
                 | "MID"
                 | "FIND"
@@ -465,7 +474,7 @@ pub(crate) fn call(spec: &Spec, args: &mut Args<'_, '_>) -> Operand {
         && count >= 2
         && matches!(result, Operand::Scalar(Value::Error(_)))
     {
-        return last_error_of_arguments(args, spec.errors).unwrap_or(result);
+        return last_error_of_arguments(args, spec.errors, &result).unwrap_or(result);
     }
     result
 }
@@ -510,15 +519,50 @@ fn non_negative_error(args: &mut Args<'_, '_>) -> Option<Operand> {
 /// The error that the oracle gives for a call whose arguments are cells that hold errors: the one of the
 /// last cell. `None` when no argument is such a cell, or one is an error written or calculated in the
 /// call, whose place in the order the function decides.
-fn last_error_of_arguments(args: &mut Args<'_, '_>, order: ErrorOrder) -> Option<Operand> {
+fn last_error_of_arguments(
+    args: &mut Args<'_, '_>,
+    order: ErrorOrder,
+    result: &Operand,
+) -> Option<Operand> {
     let numeric = order == ErrorOrder::LastNumeric;
     let typed = match order {
         ErrorOrder::LastTyped(kinds) => Some(kinds),
         _ => None,
     };
-    let scalar = numeric || typed.is_some() || order == ErrorOrder::LastScalar;
+    let from = order == ErrorOrder::LastScalarFrom;
+    let scalar = numeric
+        || typed.is_some()
+        || from
+        || matches!(
+            order,
+            ErrorOrder::LastScalar | ErrorOrder::LastCellAfterFirst
+        );
+    if from
+        && let (Ok(haystack), Ok(start)) = (text(args, 1), count_arg(args, 2, 1.0))
+        && !(1.0..=count_as_float(haystack.chars().count())).contains(&start)
+    {
+        return Some(error(ErrorKind::Value));
+    }
+    if order == ErrorOrder::LastLookup {
+        for at in (2..args.len()).rev() {
+            match args.operand(at) {
+                Operand::Scalar(Value::Error(_)) => return None,
+                Operand::Scalar(_) => {}
+                operand => {
+                    if let Value::Error(kind) = args.site.scalar(operand) {
+                        return Some(error(kind));
+                    }
+                }
+            }
+        }
+        if matches!(result, Operand::Scalar(Value::Error(ErrorKind::Other(code))) if &**code == INVALID_ARGUMENT)
+        {
+            return None;
+        }
+    }
     let mut deferred: Option<Value> = None;
-    for at in 0..args.len() {
+    let first = usize::from(order == ErrorOrder::LastCellAfterFirst);
+    for at in first..args.len() {
         if args.missing[at] {
             continue;
         }
@@ -1527,7 +1571,14 @@ fn len(args: &mut Args<'_, '_>) -> Operand {
 }
 
 fn find(args: &mut Args<'_, '_>) -> Operand {
-    let (needle, haystack, start) = match (text(args, 0), text(args, 1), count_arg(args, 2, 1.0)) {
+    let (needle, haystack, start) = (text(args, 0), text(args, 1), count_arg(args, 2, 1.0));
+    // A start under 1 or past the end of the text is `#VALUE!` before the error of the text to find is read.
+    if let (Ok(haystack), Ok(start)) = (&haystack, &start)
+        && !(1.0..=count_as_float(haystack.chars().count())).contains(start)
+    {
+        return error(ErrorKind::Value);
+    }
+    let (needle, haystack, start) = match (needle, haystack, start) {
         (Ok(needle), Ok(haystack), Ok(start)) => (needle, haystack, start),
         (Err(kind), _, _) | (_, Err(kind), _) | (_, _, Err(kind)) => return error(kind),
     };
@@ -2218,13 +2269,15 @@ impl Table {
 /// the first column (or row) holds the value looked up.
 fn table_lookup(args: &mut Args<'_, '_>, vertical: bool) -> Operand {
     let wanted = args.scalar(0);
-    if matches!(wanted, Value::Error(_)) {
-        return parameter_error();
-    }
     let table = match args.operand(1) {
         Operand::Area(area) => Table::Area(area),
         Operand::Array(array) => Table::Array(array),
-        _ => return error(ErrorKind::Na),
+        _ => {
+            return match wanted {
+                Value::Error(_) => parameter_error(),
+                _ => error(ErrorKind::Na),
+            };
+        }
     };
     if table.rows() == 0 || table.columns() == 0 {
         return error(ErrorKind::Na);
@@ -2238,8 +2291,17 @@ fn table_lookup(args: &mut Args<'_, '_>, vertical: bool) -> Operand {
     } else {
         table.rows()
     };
+    // The index is checked before the searched value is read.
     if index < 1.0 || whole(index) > size {
         return invalid();
+    }
+    if let Value::Error(kind) = &wanted {
+        // An error written in the call is a parameter error; the one of a cell is the result.
+        return if matches!(args.operand(0), Operand::Area(_)) {
+            error(kind.clone())
+        } else {
+            parameter_error()
+        };
     }
     let exact = if args.len() > 3 {
         match args.number(3) {
@@ -2374,14 +2436,15 @@ fn sumproduct(args: &mut Args<'_, '_>) -> Operand {
     }
     let mut sum = Sum::default();
     for at in 0..first.values.len() {
-        let mut product = 1.0;
-        for grid in &grids {
+        // The error of the last argument decides first, the numbers multiply from the first.
+        let mut items = Vec::with_capacity(grids.len());
+        for grid in grids.iter().rev() {
             match product_item(&grid.values[at]) {
-                Ok(n) => product *= n,
+                Ok(n) => items.push(n),
                 Err(kind) => return error(kind),
             }
         }
-        sum.push(product);
+        sum.push(items.iter().rev().product::<f64>());
     }
     let total = sum.result();
     if total.is_finite() {

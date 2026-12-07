@@ -700,26 +700,83 @@ fn number_in(value: &Value) -> Result<Option<f64>, ErrorKind> {
     }
 }
 
+/// The rows and columns of argument `at`, which a call of two vectors compares before it reads a cell.
+fn shape_of(args: &mut Args<'_, '_>, at: usize) -> (usize, usize) {
+    match args.operand(at) {
+        Operand::Area(area) => (
+            usize::try_from(area.rows.1 - area.rows.0 + 1).unwrap_or(1),
+            usize::try_from(area.columns.1 - area.columns.0 + 1).unwrap_or(1),
+        ),
+        Operand::Array(array) => (array.values.len() / array.columns.max(1), array.columns),
+        Operand::Areas(areas) => {
+            let count: u64 = areas
+                .iter()
+                .map(|area| {
+                    u64::from(area.rows.1 - area.rows.0 + 1)
+                        * u64::from(area.columns.1 - area.columns.0 + 1)
+                })
+                .sum();
+            (usize::try_from(count).unwrap_or(usize::MAX), 1)
+        }
+        Operand::Scalar(_) => (1, 1),
+    }
+}
+
+/// The cells of two arguments that a call of two vectors reads: the error of an argument of one cell
+/// comes before the comparison of the shapes, and the two have to have the same rows and columns.
+fn vectors(
+    args: &mut Args<'_, '_>,
+    first: usize,
+    second: usize,
+    unequal: ErrorKind,
+) -> Result<(Vec<Value>, Vec<Value>), ErrorKind> {
+    let (a, b) = (cells_of(args, first)?, cells_of(args, second)?);
+    for cells in [&b, &a] {
+        if let [Value::Error(kind)] = cells.as_slice() {
+            return Err(kind.clone());
+        }
+    }
+    if shape_of(args, first) != shape_of(args, second) {
+        return Err(unequal);
+    }
+    Ok((a, b))
+}
+
 /// The pairs of numbers of the arguments `first` and `second`: a pair with a text or an empty cell
-/// is left out, and the two have to hold as many cells.
+/// is left out, and the two have the same shape.
 fn pairs(
     args: &mut Args<'_, '_>,
     first: usize,
     second: usize,
 ) -> Result<(Vec<f64>, Vec<f64>), ErrorKind> {
-    let (a, b) = (cells_of(args, first)?, cells_of(args, second)?);
-    if a.len() != b.len() {
-        return Err(invalid_argument());
-    }
+    let (a, b) = vectors(args, first, second, invalid_argument())?;
     let (mut xs, mut ys) = (Vec::new(), Vec::new());
     for (left, right) in a.iter().zip(&b) {
-        let (left, right) = (number_in(left)?, number_in(right)?);
-        if let (Some(left), Some(right)) = (left, right) {
+        if matches!(left, Value::Empty | Value::Text(_))
+            || matches!(right, Value::Empty | Value::Text(_))
+        {
+            continue;
+        }
+        let right = number_in(right)?;
+        if let (Some(left), Some(right)) = (number_in(left)?, right) {
             xs.push(left);
             ys.push(right);
         }
     }
     Ok((xs, ys))
+}
+
+/// The pairs of the call of a regression: none is `#VALUE!`.
+fn regression_pairs(
+    args: &mut Args<'_, '_>,
+    first: usize,
+    second: usize,
+) -> Result<(Vec<f64>, Vec<f64>), ErrorKind> {
+    let (x, y) = pairs(args, first, second)?;
+    if x.is_empty() {
+        return Err(ErrorKind::Value);
+    }
+    Ok((x, y))
 }
 
 fn paired(
@@ -728,7 +785,7 @@ fn paired(
     second: usize,
     calculate: fn(&[f64], &[f64]) -> Result<f64, ErrorKind>,
 ) -> Operand {
-    match pairs(args, first, second).and_then(|(x, y)| calculate(&x, &y)) {
+    match regression_pairs(args, first, second).and_then(|(x, y)| calculate(&x, &y)) {
         Ok(value) => finite(value),
         Err(kind) => error(kind),
     }
@@ -809,7 +866,7 @@ fn forecast(args: &mut Args<'_, '_>) -> Operand {
         Ok(at) => at,
         Err(kind) => return error(kind),
     };
-    match pairs(args, 1, 2).and_then(|(y, x)| line(&y, &x)) {
+    match regression_pairs(args, 1, 2).and_then(|(y, x)| line(&y, &x)) {
         Ok((slope, intercept)) => finite(intercept + slope * at),
         Err(kind) => error(kind),
     }
@@ -818,23 +875,53 @@ fn forecast(args: &mut Args<'_, '_>) -> Operand {
 /// `SUMX2MY2`, `SUMX2PY2` and `SUMXMY2`: a sum over the pairs of two lists of the same size; a pair
 /// with a text is left out, or is `#VALUE!` when `strict`.
 fn sum_of_squares(args: &mut Args<'_, '_>, strict: bool, term: fn(f64, f64) -> f64) -> Operand {
-    let (a, b) = match (cells_of(args, 0), cells_of(args, 1)) {
-        (Ok(a), Ok(b)) => (a, b),
-        (Err(kind), _) | (_, Err(kind)) => return error(kind),
-    };
-    if a.len() != b.len() {
-        return error(ErrorKind::Value);
+    let terms = vectors(args, 0, 1, ErrorKind::Value).and_then(|(a, b)| {
+        if strict {
+            squared_differences(&a, &b, term)
+        } else {
+            let mut terms = Vec::new();
+            for (left, right) in a.iter().zip(&b) {
+                if matches!(left, Value::Empty | Value::Text(_))
+                    || matches!(right, Value::Empty | Value::Text(_))
+                {
+                    continue;
+                }
+                if let (Some(x), Some(y)) = (number_in(left)?, number_in(right)?) {
+                    terms.push(term(x, y));
+                }
+            }
+            Ok(terms)
+        }
+    });
+    match terms {
+        Ok(terms) => finite(Sum::of(&terms)),
+        Err(kind) => error(kind),
     }
-    let mut terms = Vec::new();
-    for (left, right) in a.iter().zip(&b) {
-        match (number_in(left), number_in(right)) {
-            (Ok(Some(x)), Ok(Some(y))) => terms.push(term(x, y)),
-            (Err(kind), _) | (_, Err(kind)) => return error(kind),
-            _ if strict => return error(ErrorKind::Value),
-            _ => {}
+}
+
+/// The terms of `SUMXMY2`: an error cell decides before a text does, the one of the second vector
+/// before the one of the first, and an empty cell is 0.
+fn squared_differences(
+    a: &[Value],
+    b: &[Value],
+    term: fn(f64, f64) -> f64,
+) -> Result<Vec<f64>, ErrorKind> {
+    for (left, right) in a.iter().zip(b) {
+        for value in [right, left] {
+            if let Value::Error(kind) = value {
+                return Err(kind.clone());
+            }
         }
     }
-    finite(Sum::of(&terms))
+    let read = |value: &Value| match value {
+        Value::Text(_) => Err(ErrorKind::Value),
+        Value::Empty => Ok(0.0),
+        other => number_in(other).map(Option::unwrap_or_default),
+    };
+    a.iter()
+        .zip(b)
+        .map(|(left, right)| Ok(term(read(left)?, read(right)?)))
+        .collect()
 }
 
 fn sample_variance(values: &[f64]) -> f64 {

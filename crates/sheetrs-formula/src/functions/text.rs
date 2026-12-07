@@ -393,10 +393,7 @@ fn fixed(args: &mut Args<'_, '_>) -> Operand {
             return error(kind);
         }
     }
-    let decimals = match decimals {
-        Ok(decimals) => decimals,
-        Err(kind) => return error(kind),
-    };
+    // The arguments are read from the last to the first.
     let without_commas = if args.len() > 2 {
         match args.number(2) {
             Ok(flag) => !same(flag, 0.0),
@@ -404,6 +401,10 @@ fn fixed(args: &mut Args<'_, '_>) -> Operand {
         }
     } else {
         false
+    };
+    let decimals = match decimals {
+        Ok(decimals) => decimals,
+        Err(kind) => return error(kind),
     };
     let value = match args.number(0) {
         Ok(value) => value,
