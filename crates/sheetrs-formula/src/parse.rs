@@ -64,6 +64,30 @@ pub fn parse_at(
     context: Context<'_>,
     base: Option<CellPos>,
 ) -> Result<Expr, Error> {
+    parse_in(text, dialect, context, base, false)
+}
+
+/// Reads the expression of a name like [`parse`]; the parts of a name may be separated by the
+/// separator of arguments outside any parentheses (`S1!A1,S1!B1`), which the oracle keeps.
+///
+/// # Errors
+///
+/// [`Error`] when the text is not an expression.
+pub(crate) fn parse_list(
+    text: &str,
+    dialect: Dialect,
+    context: Context<'_>,
+) -> Result<Expr, Error> {
+    parse_in(text, dialect, context, None, true)
+}
+
+fn parse_in(
+    text: &str,
+    dialect: Dialect,
+    context: Context<'_>,
+    base: Option<CellPos>,
+    list: bool,
+) -> Result<Expr, Error> {
     let text = text.strip_prefix('=').unwrap_or(text);
     let mut parser = Parser {
         base,
@@ -77,6 +101,11 @@ pub fn parse_at(
         },
     };
     let mut expression = parser.expression(0)?;
+    while list && parser.peek() == Some(parser.argument_separator()) {
+        parser.at += 1;
+        let right = parser.expression(0)?;
+        expression = join(expression, Binary::List, String::new(), right);
+    }
     // The space before the first part and after the last one has nowhere to be kept, and
     // `LibreOffice` drops it.
     expression.before.clear();
@@ -101,6 +130,7 @@ fn precedence(operator: Binary) -> u8 {
         Binary::Multiply | Binary::Divide => 4,
         Binary::Power => 5,
         Binary::Intersection | Binary::Union | Binary::Range => 7,
+        Binary::List => 0,
     }
 }
 

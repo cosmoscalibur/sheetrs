@@ -88,6 +88,9 @@ pub enum Binary {
     Union,
     /// `:` between two parts that are not a plain reference.
     Range,
+    /// The separator of arguments between the parts of the expression of a name, outside any
+    /// parentheses.
+    List,
 }
 
 /// The function a call names.

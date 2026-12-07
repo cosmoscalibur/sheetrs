@@ -410,6 +410,7 @@ fn combine(
         Binary::Intersection => return intersection(&first, &second),
         Binary::Union => return union(&first, &second),
         Binary::Range => return spanning(first, second),
+        Binary::List => return error(ErrorKind::Other("Err:509".into())),
         _ => {}
     }
     if matches!(first, Operand::Areas(_)) || matches!(second, Operand::Areas(_)) {

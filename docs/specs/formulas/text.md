@@ -38,6 +38,13 @@ has to be; any other is saved as an expression with the text of a formula; the b
 either is `A1` of the first sheet. The table is `name_observations.tsv`, and the contract is
 `names_written` in `sheetrs-formula`.
 
+The parts of an expression of a name may be separated by the separator of arguments outside any
+parentheses (`S1!A1,S1!B1` is saved `'S1'!A1,'S1'!B1`, in ODS `[$'S1'.A1];[$'S1'.B1]`); a union in parentheses
+is `~` in ODS. The text is `names_written` in `sheetrs-formula`. The
+sheet of a reference written without one is added when the oracle saves the name (`(A1,B1)` is saved
+`('S1'!A1,'S1'!B1)`, `A1+1` is saved `DB!A1+1` and `A1` alone `DB!A1`, with `DB` the sheet of the cell that the
+oracle takes as the base): that is the open defect of the relative references of a name.
+
 ## References in the style `R1C1`
 
 The same reference is read and written as `A1` text or as `R1C1` text relative to a base cell: `R[1]C[-1]`
@@ -96,5 +103,5 @@ or a name that is not found and what follows the colon is the reference of the l
 | The separators and the `R`/`C` letters of the `R1C1` style depend on the language and the configuration of the application, and are those of `en_US` only. | M2 | Localization is the stage that holds them (see [l10n](../model/l10n.md)).  |
 | External-link caches (`[1]Sheet!A1`) and structured references (`Table[Column]`) are not read. | M2 | None of the private books of the M1 rounds has an external link or a table part; they only matter when a formula is calculated. Observed: `[1]Sheet1!A1` is saved `[1]sheet1!a1` and is `#NAME?`; `Table1[Col]` is saved `table1[col]` and is `Err:509` (`Err:508` inside `SUM`, `Err:507` for `Table1[[#This Row],[Col]]`, which ODS saves `table1#this row];[col]]`): the oracle does not calculate them from XLSX, so they are read as text and give those errors.  |
 | `print_at` writes a base cell only in the XLSX grammar; the OpenFormula grammar ignores it when printing and applies it when reading. | M2 | R1C1 is a setting of the application, not of the document.  |
-| An expression of a name with a comma at its top level (a union) is not parsed. | M2 | It is not found in the private books of the M1 rounds. Observed: `(A1,B1)` is saved `(A1,B1)` and is `#VALUE!`, `SUM((A1,B1))` is 5 and `SUM(A1:B2 B2:C3)` is 5.  |
 | ODS writes the second sheet of a run of sheets followed by a range without the `$` that the first one has (`S1:'Hoja 2'!A1:B2` → `of:=[$'S1'.A1:'Hoja 2'.B2]`, `SUM(S1:'Hoja 2'!A1:A1)` the same); the engine writes the `$` on both ends. | M2 (0.5.0) | Measured with `observe_formulas`; a run followed by one cell and a range of two references (`S1!A1:'Hoja 2'!B2`) keep the `$` on both. `Sheets` does not tell the two spellings apart, and the formulas of `sheetrs-ops` build it too (`KNOWN` in `table.rs`). |
+| A name whose expression is a list or a union is calculated as `Err:509` by the engine in every call; the oracle answers `Err:509` for the bare list, `#VALUE!` for the bare union and, inside a call, `Err:522` for `SUM`, `MAX`, `Err:504` for `+`, `ROWS`, `N`, 0 for `COUNT`, 2 for `AREAS` and a result for `INDEX` with an area number. | M2 (0.5.0) | Measured with `observe_formulas` over the names `un` (`(S1!A1,S1!B1)`) and `unl` (`S1!A1,S1!B1`) in a workbook whose formulas sit in column D; the code of `SUM` over a union that a name holds is not one a reference to the same cells gives, and its cause is not isolated. |

@@ -240,7 +240,7 @@ pub fn parse_name(text: &str, dialect: Dialect, context: Context<'_>) -> Result<
     if dialect == Dialect::OpenFormula && is_address(text) {
         parse(&format!("[{text}]"), dialect, context)
     } else {
-        parse(text, dialect, context)
+        parse::parse_list(text, dialect, context)
     }
 }
 
