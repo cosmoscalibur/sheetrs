@@ -21,11 +21,6 @@ const TABLE: &str = concat!(
     "/../sheetrs-testkit/data/spill_observations.tsv"
 );
 
-/// The edits whose result the oracle does not give: it leaves a dynamic array that spilled in the last
-/// calculation as it is when a cell that it reads changes, until the next calculation of everything (see
-/// the open defects of `formulas/values.md`).
-const OPEN: &[&str] = &["input_edit"];
-
 const NOW: Clock = Clock::Fixed(46_000.5);
 
 /// The cell of an address such as `B12`.
@@ -186,9 +181,7 @@ fn dynamic_arrays_spill_as_the_oracle() -> TestResult {
     }
     for step in &edits {
         edit(&mut workbook, step)?;
-        if !OPEN.contains(&step.step) {
-            compare(&workbook, step.step, step.case, step.reads);
-        }
+        compare(&workbook, step.step, step.case, step.reads);
     }
     assert!(differences.is_empty(), "{}", differences.join("\n"));
     Ok(())

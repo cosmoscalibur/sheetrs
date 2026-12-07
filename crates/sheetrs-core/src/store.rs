@@ -486,6 +486,9 @@ pub(crate) struct Sheet {
     arrays: Vec<(CellPos, CellPos)>,
     /// The first cells of the array formulas that the file marks as dynamic, which spill.
     dynamic_arrays: Vec<CellPos>,
+    /// The first cells of the dynamic arrays whose spill grew in a calculation that was not made after an edit, which
+    /// the edits that follow recalculate in their first cell only.
+    frozen_spills: Vec<CellPos>,
     /// The first cells of the array formulas that the file says are dynamic (`cm` of XLSX), which the office
     /// calculates as legacy arrays and so do not spill.
     declared_dynamic: Vec<CellPos>,
@@ -1004,6 +1007,7 @@ impl Sheet {
         self.arrays.retain(|(a, _)| !dissolved.contains(a));
         self.dynamic_arrays.retain(|pos| !dissolved.contains(pos));
         self.declared_dynamic.retain(|pos| !dissolved.contains(pos));
+        self.frozen_spills.retain(|pos| !dissolved.contains(pos));
         self.appearance.clear_region(first, last);
         for (pos, cell) in encoded {
             self.set_encoded(pos, cell);
@@ -1059,6 +1063,19 @@ impl Sheet {
         self.arrays.retain(|area| *area != (first, last));
         self.dynamic_arrays.retain(|pos| *pos != first);
         self.declared_dynamic.retain(|pos| *pos != first);
+        self.frozen_spills.retain(|pos| *pos != first);
+    }
+
+    /// Records whether the dynamic array that starts at `first` is frozen (see `SheetView::frozen_spills`).
+    pub(crate) fn set_spill_frozen(&mut self, first: CellPos, frozen: bool) {
+        let at = self.frozen_spills.iter().position(|pos| *pos == first);
+        match (frozen, at) {
+            (true, None) => self.frozen_spills.push(first),
+            (false, Some(at)) => {
+                self.frozen_spills.swap_remove(at);
+            }
+            _ => {}
+        }
     }
 
     /// The cell at `pos` as it is stored, wherever the column holds it.
@@ -1306,6 +1323,7 @@ impl Sheet {
             .iter()
             .map(|pos| moved(*pos))
             .collect();
+        self.frozen_spills = self.frozen_spills.iter().map(|pos| moved(*pos)).collect();
         Ok(())
     }
 
@@ -1382,6 +1400,12 @@ impl Sheet {
             .filter(|pos| coordinate(**pos) < first || coordinate(**pos) >= end)
             .map(|pos| moved(*pos))
             .collect();
+        self.frozen_spills = self
+            .frozen_spills
+            .iter()
+            .filter(|pos| coordinate(**pos) < first || coordinate(**pos) >= end)
+            .map(|pos| moved(*pos))
+            .collect();
         Ok(())
     }
 }
@@ -1419,6 +1443,7 @@ impl<'a> SheetBuilder<'a> {
                 arrays: Vec::new(),
                 dynamic_arrays: Vec::new(),
                 declared_dynamic: Vec::new(),
+                frozen_spills: Vec::new(),
                 shared_valid: BTreeSet::new(),
                 shared_texts: FxHashMap::default(),
                 history: FxHashMap::default(),
@@ -1680,6 +1705,11 @@ impl<'a> SheetBuilder<'a> {
         self.sheet.dynamic_arrays.push(first);
     }
 
+    /// Marks the dynamic array that starts at `first` as frozen (see [`SheetView::frozen_spills`]).
+    pub fn mark_frozen_spill(&mut self, first: CellPos) {
+        self.sheet.set_spill_frozen(first, true);
+    }
+
     /// Records that the file says the array formula that starts at `first` is dynamic, though the office calculates it
     /// as a legacy array and it does not spill (see [`SheetView::declared_dynamic_arrays`]).
     pub fn mark_declared_dynamic_array(&mut self, first: CellPos) {
@@ -1745,6 +1775,9 @@ impl<'a> SheetBuilder<'a> {
         self.sheet
             .declared_dynamic
             .extend_from_slice(&other.sheet.declared_dynamic);
+        self.sheet
+            .frozen_spills
+            .extend_from_slice(&other.sheet.frozen_spills);
         for (index, anchor) in &other.sheet.shared_anchors {
             self.sheet.shared_anchors.insert(*index, *anchor);
         }
@@ -2131,6 +2164,15 @@ impl<'a> SheetView<'a> {
     #[must_use]
     pub fn dynamic_arrays(&self) -> &'a [CellPos] {
         &self.sheet.dynamic_arrays
+    }
+
+    /// The first cells of the dynamic arrays whose spill grew in a calculation that was not made after an edit (the one
+    /// that opens a document, or a calculation of everything). The office recalculates such an array in its first cell
+    /// only when a cell that it reads is edited, and gives its other cells the new result with the next calculation of
+    /// everything, which keeps it frozen: it does not read the cells it spilled over again as another array does.
+    #[must_use]
+    pub fn frozen_spills(&self) -> &'a [CellPos] {
+        &self.sheet.frozen_spills
     }
 
     /// The first cells of the array formulas that the file says are dynamic but that are calculated as legacy arrays,

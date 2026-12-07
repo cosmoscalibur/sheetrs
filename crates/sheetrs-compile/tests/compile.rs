@@ -1510,3 +1510,49 @@ fn pruning_keeps_the_label_that_a_name_stands_for() -> TestResult {
     assert_eq!(scalar(&outputs, "S!D2"), Some(Scalar::Number(14.0)));
     Ok(())
 }
+
+/// A workbook with a dynamic array that reads the three inputs and spills over three cells.
+fn spill_book() -> Result<Workbook, Box<dyn std::error::Error>> {
+    let mut book = Workbook::new();
+    let mut sheet = book.sheet_builder("S");
+    for (address, cell) in [("B1", num(1.0)), ("B2", num(2.0)), ("B3", num(3.0))] {
+        sheet.set(at(address)?, &cell)?;
+    }
+    sheet.fill_array(at("D1")?, at("D1")?, "B1:B3*2")?;
+    sheet.mark_dynamic_array(at("D1")?);
+    sheet.finish();
+    let spill = Value::Error(sheetrs_core::ErrorKind::Other("#SPILL!".into()));
+    book.set_result(0, at("D1")?, &spill)?;
+    Ok(book)
+}
+
+#[test]
+fn compiled_run_calculates_a_dynamic_array_whole_as_the_workbook_with_the_inputs_does() -> TestResult
+{
+    let manifest = Manifest::from_json(
+        br#"{"version": 2, "inputs": [{"ref": "S!B1:B3"}], "outputs": [{"ref": "S!D1:D3"}]}"#,
+    )?;
+    let mut book = spill_book()?;
+    let compiled = compile(&mut book, Some(&manifest), None)?;
+    let inputs = Values(vec![(
+        "S!B1:B3".into(),
+        Data::Table(vec![
+            vec![Scalar::Number(1.0)],
+            vec![Scalar::Number(10.0)],
+            vec![Scalar::Number(7.0)],
+        ]),
+    )]);
+    let (reference, _) = sheetrs_compile::reference_run(
+        manifest.to_json()?.as_bytes(),
+        spill_book()?,
+        &inputs,
+        &clock(),
+    )?;
+    let mut program = Program::load(&compiled.payload)?;
+    assert_eq!(program.run(&inputs, &clock())?, reference);
+    let Some(Data::Table(rows)) = reference.0.first().map(|(_, data)| data.clone()) else {
+        return Err("the outputs are a table".into());
+    };
+    assert_eq!(rows[1], vec![Scalar::Number(20.0)]);
+    Ok(())
+}

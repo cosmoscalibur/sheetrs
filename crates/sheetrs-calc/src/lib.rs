@@ -288,6 +288,32 @@ impl Dependencies {
         changed: &[(usize, CellPos, CellPos)],
         now: Clock,
     ) -> Result<Report, Error> {
+        self.recalculate_after(workbook, changed, now, true)
+    }
+
+    /// Calculates what [`Dependencies::recalculate_changed`] does, for the cells of `changed` that hold the inputs of a
+    /// run: a dynamic array that reads them is calculated whole, as it is in a workbook that is opened with the inputs
+    /// in it, where `recalculate_changed` gives a frozen array its first cell only.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`recalculate`].
+    pub fn recalculate_inputs(
+        &self,
+        workbook: &mut Workbook,
+        changed: &[(usize, CellPos, CellPos)],
+        now: Clock,
+    ) -> Result<Report, Error> {
+        self.recalculate_after(workbook, changed, now, false)
+    }
+
+    fn recalculate_after(
+        &self,
+        workbook: &mut Workbook,
+        changed: &[(usize, CellPos, CellPos)],
+        now: Clock,
+        edited: bool,
+    ) -> Result<Report, Error> {
         let rectangles: Vec<graph::Rect> = changed
             .iter()
             .map(|(sheet, first, last)| {
@@ -299,7 +325,9 @@ impl Dependencies {
             })
             .collect();
         let due = self.graph.due_after(workbook, &rectangles, true);
-        self.graph.run_due(workbook, now, &due, false)
+        let touched = self.graph.arrays_touched(workbook, &rectangles);
+        self.graph
+            .run_due(workbook, now, &due, (false, edited.then_some(&touched[..])))
     }
 
     /// Calculates every formula, as [`recalculate`] does with `all` set, with the dependencies that

@@ -87,6 +87,104 @@ xlsx	reads_inputs	D1	2	{=B1:B3*2}
 xlsx	reads_inputs	D2		
 xlsx	reads_inputs	D3		
 xlsx	reads_inputs	E1	2	=SUM(D1:D3)
+xlsx	listen_last	D1	2	{=B1:B3*2}
+xlsx	listen_last	D2		
+xlsx	listen_last	D3		
+xlsx	listen_last	E1	2	=SUM(D1:D3)
+xlsx	listen_first	D1	2	{=B1:B3*2}
+xlsx	listen_first	D2		
+xlsx	listen_first	D3		
+xlsx	listen_first	E1	2	=SUM(D1:D3)
+xlsx	listen_twice	D1	2	{=B1:B3*2}
+xlsx	listen_twice	D2		
+xlsx	listen_twice	D3		
+xlsx	listen_twice	E1	2	=SUM(D1:D3)
+xlsx	listen_unrelated	D1	2	{=B1:B3*2}
+xlsx	listen_unrelated	D2		
+xlsx	listen_unrelated	D3		
+xlsx	listen_unrelated	E1	2	=SUM(D1:D3)
+xlsx	listen_soft	D1	2	{=B1:B3*2}
+xlsx	listen_soft	D2		
+xlsx	listen_soft	D3		
+xlsx	listen_soft	E1	2	=SUM(D1:D3)
+xlsx	listen_hard_first	D1	2	{=B1:B3*2}
+xlsx	listen_hard_first	D2		
+xlsx	listen_hard_first	D3		
+xlsx	listen_hard_first	E1	2	=SUM(D1:D3)
+xlsx	listen_by_edit	A1	1	{=IF(D1>1;B1:B5*2;1)}
+xlsx	listen_by_edit	A2		
+xlsx	listen_by_edit	A3		
+xlsx	listen_by_edit	A4		
+xlsx	listen_by_edit	A5		
+xlsx	listen_by_edit	E1	1	=SUM(A1:A5)
+xlsx	chain12	A1	1	{=SEQUENCE(3)}
+xlsx	chain12	A3		
+xlsx	chain12	B1	2	{=A1:A3*2}
+xlsx	chain12	B3		
+xlsx	chain12	C1	4	{=B1:B3*2}
+xlsx	chain12	C3		
+xlsx	chain12	D1	8	{=C1:C3*2}
+xlsx	chain12	D3		
+xlsx	chain12	E1	16	{=D1:D3*2}
+xlsx	chain12	E3		
+xlsx	chain12	F1	32	{=E1:E3*2}
+xlsx	chain12	F3		
+xlsx	chain12	G1	64	{=F1:F3*2}
+xlsx	chain12	G3		
+xlsx	chain12	H1	128	{=G1:G3*2}
+xlsx	chain12	H3		
+xlsx	chain12	I1	256	{=H1:H3*2}
+xlsx	chain12	I3		
+xlsx	chain12	J1	512	{=I1:I3*2}
+xlsx	chain12	J3		
+xlsx	chain12	K1	1024	{=J1:J3*2}
+xlsx	chain12	K3		
+xlsx	chain12	L1	2048	{=K1:K3*2}
+xlsx	chain12	L3		
+xlsx	chain12_reversed	A1	1	{=SEQUENCE(3)}
+xlsx	chain12_reversed	A3		
+xlsx	chain12_reversed	B1	2	{=A1:A3*2}
+xlsx	chain12_reversed	B3		
+xlsx	chain12_reversed	C1	4	{=B1:B3*2}
+xlsx	chain12_reversed	C3		
+xlsx	chain12_reversed	D1	8	{=C1:C3*2}
+xlsx	chain12_reversed	D3		
+xlsx	chain12_reversed	E1	16	{=D1:D3*2}
+xlsx	chain12_reversed	E3		
+xlsx	chain12_reversed	F1	32	{=E1:E3*2}
+xlsx	chain12_reversed	F3		
+xlsx	chain12_reversed	G1	64	{=F1:F3*2}
+xlsx	chain12_reversed	G3		
+xlsx	chain12_reversed	H1	128	{=G1:G3*2}
+xlsx	chain12_reversed	H3		
+xlsx	chain12_reversed	I1	256	{=H1:H3*2}
+xlsx	chain12_reversed	I3		
+xlsx	chain12_reversed	J1	512	{=I1:I3*2}
+xlsx	chain12_reversed	J3		
+xlsx	chain12_reversed	K1	1024	{=J1:J3*2}
+xlsx	chain12_reversed	K3		
+xlsx	chain12_reversed	L1	2048	{=K1:K3*2}
+xlsx	chain12_reversed	L3		
+xlsx	oscillate	A1	1	{=IF(ISNUMBER(C1);1;SEQUENCE(2))}
+xlsx	oscillate	A2		
+xlsx	oscillate	C1	1	{=IF(ISNUMBER(A2);1;SEQUENCE(2))}
+xlsx	oscillate	C2		
+xlsx	block_mutual	A1	1	{=SEQUENCE(2;2)}
+xlsx	block_mutual	A2		
+xlsx	block_mutual	B1	1	{=SEQUENCE(2;2)}
+xlsx	block_mutual	B2		
+xlsx	self_read	A1	Err:522	{=SEQUENCE(3)+N(A1)}
+xlsx	self_read	A2		
+xlsx	self_read	A3		
+xlsx	self_count	A1	1	{=SEQUENCE(3+COUNT(A1:A4))}
+xlsx	self_count	A2		
+xlsx	self_count	A3		
+xlsx	self_count	A4		
+xlsx	chain_anchor	A1	1	{=SEQUENCE(2)}
+xlsx	chain_anchor	A2		
+xlsx	chain_anchor	B1	1	{=SEQUENCE(A1+1)}
+xlsx	chain_anchor	B2		
+xlsx	chain_anchor	B3		
 xlsx	edit_next_cell	A1	1	{=SEQUENCE(3)}
 xlsx	edit_next_cell	A2	5	5
 xlsx	edit_next_cell	A3		
@@ -146,6 +244,82 @@ xlsx	input_edit_after	D1	10	{=B1:B3*2}
 xlsx	input_edit_after	D2		
 xlsx	input_edit_after	D3		
 xlsx	input_edit_after	E1	10	=SUM(D1:D3)
+xlsx	last_B3	D1	2	{=B1:B3*2}
+xlsx	last_B3	D2		
+xlsx	last_B3	D3		
+xlsx	last_B3	E1	2	=SUM(D1:D3)
+xlsx	last_B1_after	D1	10	{=B1:B3*2}
+xlsx	last_B1_after	D2		
+xlsx	last_B1_after	D3		
+xlsx	last_B1_after	E1	10	=SUM(D1:D3)
+xlsx	first_B1	D1	10	{=B1:B3*2}
+xlsx	first_B1	D2		
+xlsx	first_B1	D3		
+xlsx	first_B1	E1	10	=SUM(D1:D3)
+xlsx	first_B2_after	D1	10	{=B1:B3*2}
+xlsx	first_B2_after	D2		
+xlsx	first_B2_after	D3		
+xlsx	first_B2_after	E1	10	=SUM(D1:D3)
+xlsx	twice_B2_a	D1	2	{=B1:B3*2}
+xlsx	twice_B2_a	D2		
+xlsx	twice_B2_a	D3		
+xlsx	twice_B2_a	E1	2	=SUM(D1:D3)
+xlsx	twice_B2_b	D1	2	{=B1:B3*2}
+xlsx	twice_B2_b	D2		
+xlsx	twice_B2_b	D3		
+xlsx	twice_B2_b	E1	2	=SUM(D1:D3)
+xlsx	twice_B1	D1	10	{=B1:B3*2}
+xlsx	twice_B1	D2		
+xlsx	twice_B1	D3		
+xlsx	twice_B1	E1	10	=SUM(D1:D3)
+xlsx	unrelated_Z1	D1	2	{=B1:B3*2}
+xlsx	unrelated_Z1	D2		
+xlsx	unrelated_Z1	D3		
+xlsx	unrelated_Z1	E1	2	=SUM(D1:D3)
+xlsx	unrelated_B2	D1	2	{=B1:B3*2}
+xlsx	unrelated_B2	D2		
+xlsx	unrelated_B2	D3		
+xlsx	unrelated_B2	E1	2	=SUM(D1:D3)
+xlsx	soft_B2	D1	2	{=B1:B3*2}
+xlsx	soft_B2	D2		
+xlsx	soft_B2	D3		
+xlsx	soft_B2	E1	2	=SUM(D1:D3)
+xlsx	soft_B3	D1	2	{=B1:B3*2}
+xlsx	soft_B3	D2		
+xlsx	soft_B3	D3		
+xlsx	soft_B3	E1	2	=SUM(D1:D3)
+xlsx	hardfirst_B2	D1	2	{=B1:B3*2}
+xlsx	hardfirst_B2	D2		
+xlsx	hardfirst_B2	D3		
+xlsx	hardfirst_B2	E1	2	=SUM(D1:D3)
+xlsx	hardfirst_B3	D1	2	{=B1:B3*2}
+xlsx	hardfirst_B3	D2		
+xlsx	hardfirst_B3	D3		
+xlsx	hardfirst_B3	E1	2	=SUM(D1:D3)
+xlsx	by_edit_D1	A1	2	{=IF(D1>1;B1:B5*2;1)}
+xlsx	by_edit_D1	A2		
+xlsx	by_edit_D1	A3		
+xlsx	by_edit_D1	A4		
+xlsx	by_edit_D1	A5		
+xlsx	by_edit_D1	E1	2	=SUM(A1:A5)
+xlsx	by_edit_B3	A1	2	{=IF(D1>1;B1:B5*2;1)}
+xlsx	by_edit_B3	A2		
+xlsx	by_edit_B3	A3		
+xlsx	by_edit_B3	A4		
+xlsx	by_edit_B3	A5		
+xlsx	by_edit_B3	E1	2	=SUM(A1:A5)
+xlsx	by_edit_B3_soft	A1	2	{=IF(D1>1;B1:B5*2;1)}
+xlsx	by_edit_B3_soft	A2		
+xlsx	by_edit_B3_soft	A3		
+xlsx	by_edit_B3_soft	A4		
+xlsx	by_edit_B3_soft	A5		
+xlsx	by_edit_B3_soft	E1	2	=SUM(A1:A5)
+xlsx	by_edit_B1	A1	14	{=IF(D1>1;B1:B5*2;1)}
+xlsx	by_edit_B1	A2		
+xlsx	by_edit_B1	A3		
+xlsx	by_edit_B1	A4		
+xlsx	by_edit_B1	A5		
+xlsx	by_edit_B1	E1	14	=SUM(A1:A5)
 ods	free_column	A1	1	{=SEQUENCE(3)}
 ods	free_column	A2	2	{=SEQUENCE(3)}
 ods	free_column	A3	3	{=SEQUENCE(3)}
@@ -235,6 +409,104 @@ ods	reads_inputs	D1	2	{=B1:B3*2}
 ods	reads_inputs	D2	4	{=B1:B3*2}
 ods	reads_inputs	D3	6	{=B1:B3*2}
 ods	reads_inputs	E1	12	=SUM(D1:D3)
+ods	listen_last	D1	2	{=B1:B3*2}
+ods	listen_last	D2	4	{=B1:B3*2}
+ods	listen_last	D3	6	{=B1:B3*2}
+ods	listen_last	E1	12	=SUM(D1:D3)
+ods	listen_first	D1	2	{=B1:B3*2}
+ods	listen_first	D2	4	{=B1:B3*2}
+ods	listen_first	D3	6	{=B1:B3*2}
+ods	listen_first	E1	12	=SUM(D1:D3)
+ods	listen_twice	D1	2	{=B1:B3*2}
+ods	listen_twice	D2	4	{=B1:B3*2}
+ods	listen_twice	D3	6	{=B1:B3*2}
+ods	listen_twice	E1	12	=SUM(D1:D3)
+ods	listen_unrelated	D1	2	{=B1:B3*2}
+ods	listen_unrelated	D2	4	{=B1:B3*2}
+ods	listen_unrelated	D3	6	{=B1:B3*2}
+ods	listen_unrelated	E1	12	=SUM(D1:D3)
+ods	listen_soft	D1	2	{=B1:B3*2}
+ods	listen_soft	D2	4	{=B1:B3*2}
+ods	listen_soft	D3	6	{=B1:B3*2}
+ods	listen_soft	E1	12	=SUM(D1:D3)
+ods	listen_hard_first	D1	2	{=B1:B3*2}
+ods	listen_hard_first	D2	4	{=B1:B3*2}
+ods	listen_hard_first	D3	6	{=B1:B3*2}
+ods	listen_hard_first	E1	12	=SUM(D1:D3)
+ods	listen_by_edit	A1	1	{=IF(D1>1;B1:B5*2;1)}
+ods	listen_by_edit	A2		
+ods	listen_by_edit	A3		
+ods	listen_by_edit	A4		
+ods	listen_by_edit	A5		
+ods	listen_by_edit	E1	1	=SUM(A1:A5)
+ods	chain12	A1	1	{=SEQUENCE(3)}
+ods	chain12	A3	3	{=SEQUENCE(3)}
+ods	chain12	B1	2	{=A1:A3*2}
+ods	chain12	B3	6	{=A1:A3*2}
+ods	chain12	C1	4	{=B1:B3*2}
+ods	chain12	C3	12	{=B1:B3*2}
+ods	chain12	D1	8	{=C1:C3*2}
+ods	chain12	D3	24	{=C1:C3*2}
+ods	chain12	E1	16	{=D1:D3*2}
+ods	chain12	E3	48	{=D1:D3*2}
+ods	chain12	F1	32	{=E1:E3*2}
+ods	chain12	F3	96	{=E1:E3*2}
+ods	chain12	G1	64	{=F1:F3*2}
+ods	chain12	G3	192	{=F1:F3*2}
+ods	chain12	H1	128	{=G1:G3*2}
+ods	chain12	H3	384	{=G1:G3*2}
+ods	chain12	I1	256	{=H1:H3*2}
+ods	chain12	I3	768	{=H1:H3*2}
+ods	chain12	J1	512	{=I1:I3*2}
+ods	chain12	J3	1536	{=I1:I3*2}
+ods	chain12	K1	1024	{=J1:J3*2}
+ods	chain12	K3	3072	{=J1:J3*2}
+ods	chain12	L1	2048	{=K1:K3*2}
+ods	chain12	L3	6144	{=K1:K3*2}
+ods	chain12_reversed	A1	1	{=SEQUENCE(3)}
+ods	chain12_reversed	A3	3	{=SEQUENCE(3)}
+ods	chain12_reversed	B1	2	{=A1:A3*2}
+ods	chain12_reversed	B3	6	{=A1:A3*2}
+ods	chain12_reversed	C1	4	{=B1:B3*2}
+ods	chain12_reversed	C3	12	{=B1:B3*2}
+ods	chain12_reversed	D1	8	{=C1:C3*2}
+ods	chain12_reversed	D3	24	{=C1:C3*2}
+ods	chain12_reversed	E1	16	{=D1:D3*2}
+ods	chain12_reversed	E3	48	{=D1:D3*2}
+ods	chain12_reversed	F1	32	{=E1:E3*2}
+ods	chain12_reversed	F3	96	{=E1:E3*2}
+ods	chain12_reversed	G1	64	{=F1:F3*2}
+ods	chain12_reversed	G3	192	{=F1:F3*2}
+ods	chain12_reversed	H1	128	{=G1:G3*2}
+ods	chain12_reversed	H3	384	{=G1:G3*2}
+ods	chain12_reversed	I1	256	{=H1:H3*2}
+ods	chain12_reversed	I3	768	{=H1:H3*2}
+ods	chain12_reversed	J1	512	{=I1:I3*2}
+ods	chain12_reversed	J3	1536	{=I1:I3*2}
+ods	chain12_reversed	K1	1024	{=J1:J3*2}
+ods	chain12_reversed	K3	3072	{=J1:J3*2}
+ods	chain12_reversed	L1	2048	{=K1:K3*2}
+ods	chain12_reversed	L3	6144	{=K1:K3*2}
+ods	oscillate	A1	1	{=IF(ISNUMBER(C1);1;SEQUENCE(2))}
+ods	oscillate	A2		
+ods	oscillate	C1	1	{=IF(ISNUMBER(A2);1;SEQUENCE(2))}
+ods	oscillate	C2	2	{=IF(ISNUMBER(A2);1;SEQUENCE(2))}
+ods	block_mutual	A1	#SPILL!	{=SEQUENCE(2;2)}
+ods	block_mutual	A2		
+ods	block_mutual	B1	1	{=SEQUENCE(2;2)}
+ods	block_mutual	B2	3	{=SEQUENCE(2;2)}
+ods	self_read	A1	Err:522	{=SEQUENCE(3)+N(A1)}
+ods	self_read	A2		
+ods	self_read	A3		
+ods	self_count	A1	1	{=SEQUENCE(3+COUNT(A1:A4))}
+ods	self_count	A2	2	{=SEQUENCE(3+COUNT(A1:A4))}
+ods	self_count	A3	3	{=SEQUENCE(3+COUNT(A1:A4))}
+ods	self_count	A4		
+ods	chain_anchor	A1	1	{=SEQUENCE(2)}
+ods	chain_anchor	A2	2	{=SEQUENCE(2)}
+ods	chain_anchor	B1	1	{=SEQUENCE(A1+1)}
+ods	chain_anchor	B2	2	{=SEQUENCE(A1+1)}
+ods	chain_anchor	B3		
 ods	edit_next_cell	A1	#SPILL!	{=SEQUENCE(3)}
 ods	edit_next_cell	A2	5	5
 ods	edit_next_cell	A3		
@@ -294,3 +566,79 @@ ods	input_edit_after	D1	10	{=B1:B3*2}
 ods	input_edit_after	D2	20	{=B1:B3*2}
 ods	input_edit_after	D3	14	{=B1:B3*2}
 ods	input_edit_after	E1	44	=SUM(D1:D3)
+ods	last_B3	D1	2	{=B1:B3*2}
+ods	last_B3	D2	4	{=B1:B3*2}
+ods	last_B3	D3	6	{=B1:B3*2}
+ods	last_B3	E1	12	=SUM(D1:D3)
+ods	last_B1_after	D1	10	{=B1:B3*2}
+ods	last_B1_after	D2	4	{=B1:B3*2}
+ods	last_B1_after	D3	6	{=B1:B3*2}
+ods	last_B1_after	E1	20	=SUM(D1:D3)
+ods	first_B1	D1	10	{=B1:B3*2}
+ods	first_B1	D2	4	{=B1:B3*2}
+ods	first_B1	D3	6	{=B1:B3*2}
+ods	first_B1	E1	20	=SUM(D1:D3)
+ods	first_B2_after	D1	10	{=B1:B3*2}
+ods	first_B2_after	D2	4	{=B1:B3*2}
+ods	first_B2_after	D3	6	{=B1:B3*2}
+ods	first_B2_after	E1	20	=SUM(D1:D3)
+ods	twice_B2_a	D1	2	{=B1:B3*2}
+ods	twice_B2_a	D2	4	{=B1:B3*2}
+ods	twice_B2_a	D3	6	{=B1:B3*2}
+ods	twice_B2_a	E1	12	=SUM(D1:D3)
+ods	twice_B2_b	D1	2	{=B1:B3*2}
+ods	twice_B2_b	D2	4	{=B1:B3*2}
+ods	twice_B2_b	D3	6	{=B1:B3*2}
+ods	twice_B2_b	E1	12	=SUM(D1:D3)
+ods	twice_B1	D1	10	{=B1:B3*2}
+ods	twice_B1	D2	4	{=B1:B3*2}
+ods	twice_B1	D3	6	{=B1:B3*2}
+ods	twice_B1	E1	20	=SUM(D1:D3)
+ods	unrelated_Z1	D1	2	{=B1:B3*2}
+ods	unrelated_Z1	D2	4	{=B1:B3*2}
+ods	unrelated_Z1	D3	6	{=B1:B3*2}
+ods	unrelated_Z1	E1	12	=SUM(D1:D3)
+ods	unrelated_B2	D1	2	{=B1:B3*2}
+ods	unrelated_B2	D2	4	{=B1:B3*2}
+ods	unrelated_B2	D3	6	{=B1:B3*2}
+ods	unrelated_B2	E1	12	=SUM(D1:D3)
+ods	soft_B2	D1	2	{=B1:B3*2}
+ods	soft_B2	D2	4	{=B1:B3*2}
+ods	soft_B2	D3	6	{=B1:B3*2}
+ods	soft_B2	E1	12	=SUM(D1:D3)
+ods	soft_B3	D1	2	{=B1:B3*2}
+ods	soft_B3	D2	4	{=B1:B3*2}
+ods	soft_B3	D3	6	{=B1:B3*2}
+ods	soft_B3	E1	12	=SUM(D1:D3)
+ods	hardfirst_B2	D1	2	{=B1:B3*2}
+ods	hardfirst_B2	D2	20	{=B1:B3*2}
+ods	hardfirst_B2	D3	6	{=B1:B3*2}
+ods	hardfirst_B2	E1	28	=SUM(D1:D3)
+ods	hardfirst_B3	D1	2	{=B1:B3*2}
+ods	hardfirst_B3	D2	20	{=B1:B3*2}
+ods	hardfirst_B3	D3	6	{=B1:B3*2}
+ods	hardfirst_B3	E1	28	=SUM(D1:D3)
+ods	by_edit_D1	A1	2	{=IF(D1>1;B1:B5*2;1)}
+ods	by_edit_D1	A2	4	{=IF(D1>1;B1:B5*2;1)}
+ods	by_edit_D1	A3	6	{=IF(D1>1;B1:B5*2;1)}
+ods	by_edit_D1	A4	8	{=IF(D1>1;B1:B5*2;1)}
+ods	by_edit_D1	A5	10	{=IF(D1>1;B1:B5*2;1)}
+ods	by_edit_D1	E1	30	=SUM(A1:A5)
+ods	by_edit_B3	A1	2	{=IF(D1>1;B1:B5*2;1)}
+ods	by_edit_B3	A2	4	{=IF(D1>1;B1:B5*2;1)}
+ods	by_edit_B3	A3	60	{=IF(D1>1;B1:B5*2;1)}
+ods	by_edit_B3	A4	8	{=IF(D1>1;B1:B5*2;1)}
+ods	by_edit_B3	A5	10	{=IF(D1>1;B1:B5*2;1)}
+ods	by_edit_B3	E1	84	=SUM(A1:A5)
+ods	by_edit_B3_soft	A1	2	{=IF(D1>1;B1:B5*2;1)}
+ods	by_edit_B3_soft	A2	4	{=IF(D1>1;B1:B5*2;1)}
+ods	by_edit_B3_soft	A3	62	{=IF(D1>1;B1:B5*2;1)}
+ods	by_edit_B3_soft	A4	8	{=IF(D1>1;B1:B5*2;1)}
+ods	by_edit_B3_soft	A5	10	{=IF(D1>1;B1:B5*2;1)}
+ods	by_edit_B3_soft	E1	86	=SUM(A1:A5)
+ods	by_edit_B1	A1	14	{=IF(D1>1;B1:B5*2;1)}
+ods	by_edit_B1	A2	4	{=IF(D1>1;B1:B5*2;1)}
+ods	by_edit_B1	A3	62	{=IF(D1>1;B1:B5*2;1)}
+ods	by_edit_B1	A4	8	{=IF(D1>1;B1:B5*2;1)}
+ods	by_edit_B1	A5	10	{=IF(D1>1;B1:B5*2;1)}
+ods	by_edit_B1	E1	98	=SUM(A1:A5)

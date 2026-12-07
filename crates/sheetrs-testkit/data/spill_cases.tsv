@@ -24,6 +24,20 @@ reads_below_spill	B1,B2	A1|d:_xlfn.SEQUENCE(2)	A5|n:7	B1|d:A5:A6*2
 sized	A1,A2,A3,A4,A5,B1,C1	D1|n:3	A1|d:_xlfn.SEQUENCE(D1)	B1|f:SUM(A1:A5)	C1|f:B1*2
 text_spill	A1,B1,C1,D1,A3	A1|d:_xlfn.TEXTSPLIT("a b c"," ")	A3|f:C1&B1
 reads_inputs	D1,D2,D3,E1	B1|n:1	B2|n:2	B3|n:3	D1|d:B1:B3*2	E1|f:SUM(D1:D3)
+listen_last	D1,D2,D3,E1	B1|n:1	B2|n:2	B3|n:3	D1|d:B1:B3*2	E1|f:SUM(D1:D3)
+listen_first	D1,D2,D3,E1	B1|n:1	B2|n:2	B3|n:3	D1|d:B1:B3*2	E1|f:SUM(D1:D3)
+listen_twice	D1,D2,D3,E1	B1|n:1	B2|n:2	B3|n:3	D1|d:B1:B3*2	E1|f:SUM(D1:D3)
+listen_unrelated	D1,D2,D3,E1	B1|n:1	B2|n:2	B3|n:3	D1|d:B1:B3*2	E1|f:SUM(D1:D3)
+listen_soft	D1,D2,D3,E1	B1|n:1	B2|n:2	B3|n:3	D1|d:B1:B3*2	E1|f:SUM(D1:D3)
+listen_hard_first	D1,D2,D3,E1	B1|n:1	B2|n:2	B3|n:3	D1|d:B1:B3*2	E1|f:SUM(D1:D3)
+listen_by_edit	A1,A2,A3,A4,A5,E1	B1|n:1	B2|n:2	B3|n:3	B4|n:4	B5|n:5	D1|n:1	A1|d:IF(D1>1,B1:B5*2,1)	E1|f:SUM(A1:A5)
+chain12	A1,A3,B1,B3,C1,C3,D1,D3,E1,E3,F1,F3,G1,G3,H1,H3,I1,I3,J1,J3,K1,K3,L1,L3	A1|d:_xlfn.SEQUENCE(3)	B1|d:A1:A3*2	C1|d:B1:B3*2	D1|d:C1:C3*2	E1|d:D1:D3*2	F1|d:E1:E3*2	G1|d:F1:F3*2	H1|d:G1:G3*2	I1|d:H1:H3*2	J1|d:I1:I3*2	K1|d:J1:J3*2	L1|d:K1:K3*2
+chain12_reversed	A1,A3,B1,B3,C1,C3,D1,D3,E1,E3,F1,F3,G1,G3,H1,H3,I1,I3,J1,J3,K1,K3,L1,L3	L1|d:K1:K3*2	K1|d:J1:J3*2	J1|d:I1:I3*2	I1|d:H1:H3*2	H1|d:G1:G3*2	G1|d:F1:F3*2	F1|d:E1:E3*2	E1|d:D1:D3*2	D1|d:C1:C3*2	C1|d:B1:B3*2	B1|d:A1:A3*2	A1|d:_xlfn.SEQUENCE(3)
+oscillate	A1,A2,C1,C2	A1|d:IF(ISNUMBER(C1),1,_xlfn.SEQUENCE(2))	C1|d:IF(ISNUMBER(A2),1,_xlfn.SEQUENCE(2))
+block_mutual	A1,A2,B1,B2	A1|d:_xlfn.SEQUENCE(2,2)	B1|d:_xlfn.SEQUENCE(2,2)
+self_read	A1,A2,A3	A1|d:_xlfn.SEQUENCE(3)+N(A1)
+self_count	A1,A2,A3,A4	A1|d:_xlfn.SEQUENCE(3+COUNT(A1:A4))
+chain_anchor	A1,A2,B1,B2,B3	A1|d:_xlfn.SEQUENCE(2)	B1|d:_xlfn.SEQUENCE(A1+1)
 edit:free_column	edit_next_cell	A2=5	A1,A2,A3
 edit:free_column	clear_next_cell	A2=	A1,A2,A3
 edit:sized	grow	D1=5	A1,A2,A3,A4,A5,B1,C1	all
@@ -35,3 +49,20 @@ edit:sized	regrow	D1=5	A1,A2,A3,A4,A5,B1,C1	all
 edit:reads_inputs	input_edit	B2=10	D1,D2,D3,E1
 edit:reads_inputs	input_edit_hard	B3=7	D1,D2,D3,E1	all
 edit:reads_inputs	input_edit_after	B1=5	D1,D2,D3,E1
+edit:listen_last	last_B3	B3=10	D1,D2,D3,E1
+edit:listen_last	last_B1_after	B1=5	D1,D2,D3,E1
+edit:listen_first	first_B1	B1=5	D1,D2,D3,E1
+edit:listen_first	first_B2_after	B2=10	D1,D2,D3,E1
+edit:listen_twice	twice_B2_a	B2=10	D1,D2,D3,E1
+edit:listen_twice	twice_B2_b	B2=11	D1,D2,D3,E1
+edit:listen_twice	twice_B1	B1=5	D1,D2,D3,E1
+edit:listen_unrelated	unrelated_Z1	Z1=1	D1,D2,D3,E1
+edit:listen_unrelated	unrelated_B2	B2=10	D1,D2,D3,E1
+edit:listen_soft	soft_B2	B2=10	D1,D2,D3,E1	soft
+edit:listen_soft	soft_B3	B3=7	D1,D2,D3,E1
+edit:listen_hard_first	hardfirst_B2	B2=10	D1,D2,D3,E1	all
+edit:listen_hard_first	hardfirst_B3	B3=7	D1,D2,D3,E1
+edit:listen_by_edit	by_edit_D1	D1=2	A1,A2,A3,A4,A5,E1	soft
+edit:listen_by_edit	by_edit_B3	B3=30	A1,A2,A3,A4,A5,E1
+edit:listen_by_edit	by_edit_B3_soft	B3=31	A1,A2,A3,A4,A5,E1	soft
+edit:listen_by_edit	by_edit_B1	B1=7	A1,A2,A3,A4,A5,E1

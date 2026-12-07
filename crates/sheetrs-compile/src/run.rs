@@ -424,7 +424,7 @@ impl Program {
             self.dependencies.recalculate_all(&mut self.workbook, now)?
         } else {
             self.dependencies
-                .recalculate_changed(&mut self.workbook, &changed, now)?
+                .recalculate_inputs(&mut self.workbook, &changed, now)?
         });
         Ok(self.outputs())
     }

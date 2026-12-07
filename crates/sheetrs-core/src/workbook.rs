@@ -603,6 +603,14 @@ impl Workbook {
         }
     }
 
+    /// Records whether the dynamic array that starts at `first` in the sheet at index `sheet` is frozen (see
+    /// [`SheetView::frozen_spills`](crate::SheetView::frozen_spills)).
+    pub fn set_spill_frozen(&mut self, sheet: usize, first: CellPos, frozen: bool) {
+        if let Some(found) = self.sheets.get_mut(sheet) {
+            found.set_spill_frozen(first, frozen);
+        }
+    }
+
     /// Makes the area of the array formula that starts at `first` in the sheet at index `sheet` end at
     /// `last`, as the spill of a dynamic array does when its result changes size: the cells that the
     /// area gains hold the formula of the array, and those that it loses, which still hold the text
@@ -1402,6 +1410,7 @@ impl Workbook {
             }
             sheet.dynamic_arrays().hash(&mut hasher);
             sheet.declared_dynamic_arrays().hash(&mut hasher);
+            sheet.frozen_spills().hash(&mut hasher);
             sheet.validations().hash(&mut hasher);
             sheet.conditional_formats().hash(&mut hasher);
             (sheet.merged_areas(), sheet.is_protected()).hash(&mut hasher);

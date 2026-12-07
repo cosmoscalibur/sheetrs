@@ -705,6 +705,37 @@ impl Graph {
         }
     }
 
+    /// The dynamic arrays whose area a cell of `changed` could be in or block, which is the cells below and to the right
+    /// of the first cell of the array.
+    pub(crate) fn arrays_touched(&self, workbook: &Workbook, changed: &[Rect]) -> Vec<bool> {
+        let mut touched = vec![false; self.entries.len()];
+        for (sheet, view) in workbook.sheets().enumerate() {
+            for pos in view.dynamic_arrays() {
+                let Some(id) = self.find(sheet, *pos) else {
+                    continue;
+                };
+                touched[id] = changed.iter().any(|(changed_sheet, rows, columns)| {
+                    *changed_sheet == sheet && rows.1 >= pos.row && columns.1 >= pos.col
+                });
+            }
+        }
+        touched
+    }
+
+    /// Whether formula `id` reads a cell of any of `rectangles` that is not `own`.
+    fn reads_any_but(&self, id: usize, rectangles: &[Rect], own: Rect) -> bool {
+        self.precedent_areas(&self.entries[id]).any(|read| {
+            rectangles.iter().any(|(sheet, rows, columns)| {
+                (*sheet, *rows, *columns) != own
+                    && (read.sheets.0..=read.sheets.1).contains(sheet)
+                    && read.rows.0 <= rows.1
+                    && rows.0 <= read.rows.1
+                    && read.columns.0 <= columns.1
+                    && columns.0 <= read.columns.1
+            })
+        })
+    }
+
     /// The rectangles that `entry` reads, in the order of its text.
     fn precedent_areas<'a>(&'a self, entry: &Entry) -> impl Iterator<Item = &'a Resolved> + 'a {
         self.area_ids[entry.precedents()]
@@ -1432,7 +1463,7 @@ impl Graph {
         } else {
             self.due()
         };
-        self.run_due(workbook, options.now, &due, options.all)
+        self.run_due(workbook, options.now, &due, (options.all, None))
     }
 
     /// The formulas that are due when the cells in `changed`, given as a sheet, rows and columns,
@@ -1565,24 +1596,40 @@ impl Graph {
         workbook: &mut Workbook,
         now: crate::Clock,
         due: &[bool],
-        hard: bool,
+        mode: (bool, Option<&[bool]>),
     ) -> Result<Report, Error> {
-        let (mut report, mut respilled) = self.run_pass(workbook, now, due, hard)?;
+        let (mut report, mut respilled) = self.run_pass(workbook, now, due, mode)?;
+        if respilled.is_empty() {
+            return Ok(report);
+        }
+        // The graph that knows the areas of the spills is read once and then follows them.
+        let mut graph = Graph::of(workbook);
+        // Each pass settles at least one more array of a chain of arrays that read each other's spills, so
+        // the passes that a chain needs are at most the arrays there are; more means the spills never settle.
+        let most = workbook
+            .sheets()
+            .map(|view| view.dynamic_arrays().len())
+            .sum::<usize>()
+            + 1;
         let mut passes = 0;
-        while !respilled.is_empty() && passes < SPILL_PASSES {
+        while !respilled.is_empty() && passes < most {
             passes += 1;
-            let graph = Graph::of(workbook);
             let rectangles: Vec<Rect> = respilled.iter().map(|spill| spill.area).collect();
             let mut due = graph.due_after(workbook, &rectangles, false);
-            // An array that the last pass gave its area keeps its result.
+            // An array that the last pass gave its area keeps its result, unless it reads the spill of another.
             for spill in &respilled {
-                if let Some(id) = graph.find(spill.area.0, spill.first) {
+                if let Some(id) = graph.find(spill.area.0, spill.first)
+                    && !graph.reads_any_but(id, &rectangles, spill.area)
+                {
                     due[id] = false;
                 }
             }
-            let (next, again) = graph.run_pass(workbook, now, &due, hard)?;
+            let (next, again) = graph.run_pass(workbook, now, &due, mode)?;
             report.calculated += next.calculated;
             respilled = again;
+            if !respilled.is_empty() && !graph.refresh(workbook) {
+                graph = Graph::of(workbook);
+            }
         }
         Ok(report)
     }
@@ -1627,7 +1674,7 @@ impl Graph {
         workbook: &mut Workbook,
         now: crate::Clock,
         due: &[bool],
-        hard: bool,
+        (hard, edited): (bool, Option<&[bool]>),
     ) -> Result<(Report, Vec<Respilled>), Error> {
         let sheets: Vec<String> = workbook
             .sheets()
@@ -1668,6 +1715,7 @@ impl Graph {
                 round: RefCell::new(None),
                 minimum_calculations: std::cell::Cell::new(3),
                 hard,
+                edited,
             };
             for (id, is_due) in due.iter().enumerate() {
                 if *is_due {
@@ -1702,7 +1750,7 @@ impl Graph {
             return Err(Error::ChainTooLong);
         };
         let mut report = self.build_report(&looped, loops);
-        let (calculated, respilled) = self.store(workbook, results, &spills)?;
+        let (calculated, respilled) = self.store(workbook, results, &spills, edited.is_some())?;
         report.calculated = calculated;
         Ok((report, respilled))
     }
@@ -1715,6 +1763,7 @@ impl Graph {
         workbook: &mut Workbook,
         results: Vec<Slot>,
         spills: &HashMap<usize, (usize, usize)>,
+        edited: bool,
     ) -> Result<(usize, Vec<Respilled>), Error> {
         let mut calculated = 0;
         let mut respilled = Vec::new();
@@ -1738,6 +1787,10 @@ impl Graph {
                     .unwrap_or(entry.pos);
                 workbook.resize_array(entry.sheet(), entry.pos, last)?;
                 if before != last {
+                    // A spill that grows when the document is calculated, and not after an edit, is frozen.
+                    if !edited {
+                        workbook.set_spill_frozen(entry.sheet(), entry.pos, true);
+                    }
                     respilled.push(Respilled {
                         first: entry.pos,
                         area: (
@@ -1785,10 +1838,6 @@ struct Respilled {
     first: CellPos,
     area: Rect,
 }
-
-/// How many times the formulas that read a spill are calculated again after it changed, which
-/// ends a chain of dynamic arrays that read each other's spills.
-const SPILL_PASSES: usize = 8;
 
 /// How much stack the calculation has: a formula that reads another is calculated inside it.
 #[cfg(not(target_family = "wasm"))]
@@ -1911,6 +1960,10 @@ struct Resolution<'a> {
     /// Whether every formula is calculated, as a forced calculation does, which goes on from the numbers
     /// that a loop holds.
     hard: bool,
+    /// After an edit of cells, which formulas are dynamic arrays whose area the edited cells touch; a frozen dynamic
+    /// array that is not one of them answers the edit in its first cell. `None` when the calculation does not follow an
+    /// edit.
+    edited: Option<&'a [bool]>,
 }
 
 /// A round of the iteration of a loop: the formulas of the loop, in the order they were opened, how many
@@ -1996,10 +2049,7 @@ impl Resolution<'_> {
             if let Some(spill) = self.spills.borrow_mut().get_mut(&id) {
                 *spill = (1, 1);
             }
-            let cells = self.spills.borrow().get(&id).map_or_else(
-                || self.graph.cells_filled_by(id).len(),
-                |(rows, columns)| rows * columns,
-            );
+            let cells = self.cells_filled_by(id).len();
             Slot::of(vec![circular(); cells])
         } else {
             calculated.unwrap_or_default()
@@ -2027,8 +2077,9 @@ impl Resolution<'_> {
             || members
                 .iter()
                 .any(|member| self.graph.entries[*member].stale);
+        members.dedup();
         let before = |member: &usize| {
-            let cells = self.graph.cells_filled_by(*member);
+            let cells = self.cells_filled_by(*member);
             let entry = &self.graph.entries[*member];
             let view = self.workbook.sheets().nth(entry.sheet());
             cells
@@ -2050,7 +2101,6 @@ impl Resolution<'_> {
                 change(&[before(member)], &[now]) <= settings.minimum_change
             })
             .collect();
-        members.dedup();
         let minimum = if fresh { 3 } else { 2 };
         let outer = self.round.replace(Some(Round {
             counts: vec![1; members.len()],
@@ -2092,7 +2142,7 @@ impl Resolution<'_> {
                 .is_some_and(|round| round.small.iter().all(|small| *small));
         if !converged {
             for member in &members {
-                let cells = self.graph.cells_filled_by(*member).len();
+                let cells = self.cells_filled_by(*member).len();
                 self.results.borrow_mut()[*member] = Slot::of(vec![not_converged(); cells]);
                 self.looped.borrow_mut()[*member] = true;
             }
@@ -2171,12 +2221,31 @@ impl Resolution<'_> {
             )));
         };
         let array = compiled.evaluate_array(&site);
+        // A dynamic array that reads its own cells and gets only the circular error is that error in its cell.
+        if array.values.len() > 1
+            && view.dynamic_arrays().contains(&entry.pos)
+            && array.values.iter().all(|value| *value == circular())
+        {
+            self.spills.borrow_mut().insert(id, (1, 1));
+            return Some(Slot::One(circular()));
+        }
         let columns = array.columns.max(1);
         let rows = array.values.len() / columns;
         // A formula that the file marks as dynamic spills a result of several items over the cells
         // next to it, and is the area of its result. Once it spilled, and while its area holds only
         // the cells that the spill filled, it is calculated over that area as any array is.
         let (first, last) = if view.dynamic_arrays().contains(&entry.pos) {
+            // After an edit a frozen array is calculated in its first cell only.
+            if self.edited.is_some_and(|touched| !touched[id])
+                && view.frozen_spills().contains(&entry.pos)
+            {
+                let first = array.values.first().cloned().unwrap_or(Value::Empty);
+                return Some(Slot::One(self.round_result(
+                    entry.sheet(),
+                    entry.pos,
+                    first,
+                )));
+            }
             if let Some(held) = Self::find_held_spill(&view, entry.pos) {
                 let (rows, columns) = (held.row - entry.pos.row + 1, held.col - entry.pos.col + 1);
                 self.spills.borrow_mut().insert(
@@ -2283,9 +2352,11 @@ impl Resolution<'_> {
         };
         let rows = u32::try_from(rows).unwrap_or(u32::MAX);
         let columns = u32::try_from(columns).unwrap_or(u32::MAX);
-        // A result that passes the last row or the last column of the sheet has no room to spill.
+        // A result that passes the last row or the last column of the sheet has no room to spill, and neither
+        // has one that is more cells than an array holds (the oracle ends where one of that size is spilled).
         if entry.pos.row.saturating_add(rows) > sheetrs_core::MAX_ROWS
             || entry.pos.col.saturating_add(columns) > sheetrs_core::MAX_COLS
+            || u64::from(rows) * u64::from(columns) > sheetrs_core::MAX_ARRAY_CELLS
         {
             return true;
         }
@@ -2365,6 +2436,17 @@ impl Resolution<'_> {
                 .is_some_and(|view| view.dynamic_arrays().contains(&entry.pos))
     }
 
+    /// The cells that formula `id` fills in this calculation: its own, or those of its array, which for a dynamic array
+    /// are the ones of its spill (see [`Resolution::find_extent`]).
+    fn cells_filled_by(&self, id: usize) -> Vec<CellPos> {
+        match self.find_extent(id) {
+            None => vec![self.graph.entries[id].pos],
+            Some((first, last)) => (first.row..=last.row)
+                .flat_map(|row| (first.col..=last.col).map(move |col| CellPos { row, col }))
+                .collect(),
+        }
+    }
+
     /// The first and the last cell of the array that formula `id` fills in this calculation: the area of
     /// the spill that a dynamic array has now, or what the graph holds.
     fn find_extent(&self, id: usize) -> Option<(CellPos, CellPos)> {
@@ -2403,11 +2485,12 @@ impl Resolver for Resolution<'_> {
         let results = self.results.borrow();
         let Some(values) = results[id].as_slice() else {
             // It is being calculated, or its text is not read; in a loop that is iterated its first
-            // value is 0.
-            return (self.states.borrow()[id] == State::Calculating
-                && !self.reads_its_own_spill(id))
-            .then(|| {
-                if self.workbook.config().iteration.enabled {
+            // value is 0. A dynamic array that reads its own cells finds the circular error there, which
+            // each function takes as it takes any error (`COUNT` leaves it out).
+            return (self.states.borrow()[id] == State::Calculating).then(|| {
+                if self.reads_its_own_spill(id) {
+                    circular()
+                } else if self.workbook.config().iteration.enabled {
                     self.read_unsettled(id, sheet, pos)
                 } else {
                     circular()
