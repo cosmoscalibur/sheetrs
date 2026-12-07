@@ -4,8 +4,9 @@ text it holds after the load, the error it calculates to, the text after the fir
 the text after the first row of a second sheet, `S2`, is deleted next.
 
 `observe_unreadable.py <output>` writes
-`format<TAB>cell<TAB>written<TAB>loaded<TAB>error<TAB>shown<TAB>after_delete<TAB>after_other_delete` for each cell, as
-the office holds it.
+`format<TAB>cell<TAB>written<TAB>loaded<TAB>error<TAB>shown<TAB>after_delete<TAB>after_other_delete<TAB>saved_xlsx<TAB>saved_ods`
+for each cell, as the office holds it; the last two are the text of the formula in the XLSX file and in the ODS
+file that the office saves from the document it loaded.
 """
 
 import importlib.util
@@ -14,6 +15,7 @@ import tempfile
 import uuid
 import zipfile
 from pathlib import Path
+from xml.etree import ElementTree
 from xml.sax.saxutils import escape
 
 spec = importlib.util.spec_from_file_location(
@@ -168,6 +170,37 @@ def ods(path):
         z.writestr("content.xml", content)
 
 
+TABLE_NS = "{urn:oasis:names:tc:opendocument:xmlns:table:1.0}"
+MAIN_NS = "{" + MAIN + "}"
+
+
+def saved_formulas(document, work, name, kind):
+    """The text of the formula of each cell of column B of the first sheet in the `kind` file that the office saves from
+    `document`, by row number (from one); a cell with no formula is not in it."""
+    path = work / f"{name}.{kind}"
+    filter_name = "Calc MS Excel 2007 XML" if kind == "xlsx" else "calc8"
+    document.storeToURL(path.as_uri(), (oracle.property_value("FilterName", filter_name),))
+    found = {}
+    with zipfile.ZipFile(path) as z:
+        if kind == "xlsx":
+            root = ElementTree.fromstring(z.read("xl/worksheets/sheet1.xml"))
+            for cell in root.iter(MAIN_NS + "c"):
+                formula = cell.find(MAIN_NS + "f")
+                if cell.get("r", "").startswith("B") and formula is not None:
+                    found[int(cell.get("r")[1:])] = formula.text or ""
+        else:
+            root = ElementTree.fromstring(z.read("content.xml"))
+            table = next(root.iter(TABLE_NS + "table"))
+            row = 0
+            for element in table.iter(TABLE_NS + "table-row"):
+                repeated = int(element.get(TABLE_NS + "number-rows-repeated", "1"))
+                cells = list(element.findall(TABLE_NS + "table-cell"))
+                if repeated == 1 and len(cells) > 1 and cells[1].get(TABLE_NS + "formula") is not None:
+                    found[row + 1] = cells[1].get(TABLE_NS + "formula")
+                row += repeated
+    return found
+
+
 def main():
     output = sys.argv[1]
     work = Path(tempfile.mkdtemp(prefix="unreadable_", dir=config.WORK))
@@ -201,6 +234,9 @@ def main():
                     loaded.append(
                         (written, cell.getFormula(), cell.getError(), cell.getString())
                     )
+                saved = {
+                    other: saved_formulas(document, work, f"saved_{kind}", other) for other in ("xlsx", "ods")
+                }
                 sheet.Rows.removeByIndex(0, 1)
                 after = [
                     sheet.getCellByPosition(1, row).getFormula()
@@ -211,8 +247,9 @@ def main():
                     if written is None:
                         continue
                     other = sheet.getCellByPosition(1, row).getFormula()
+                    texts = "\t".join(saved[other].get(row + 2, "") for other in ("xlsx", "ods"))
                     out.write(
-                        f"{kind}\tB{row + 2}\t{written}\t{formula}\t{error}\t{shown}\t{after[row]}\t{other}\n"
+                        f"{kind}\tB{row + 2}\t{written}\t{formula}\t{error}\t{shown}\t{after[row]}\t{other}\t{texts}\n"
                     )
                 document.close(True)
     finally:

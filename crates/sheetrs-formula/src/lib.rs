@@ -28,6 +28,7 @@ mod resolve;
 mod restore;
 mod shift;
 mod unreadable;
+mod unreadable_text;
 
 pub use adjust::{
     Axis, Deletion, Edit, Insertion, adjust_span, delete_span, insert_span, reads_changed_cells,
@@ -76,8 +77,10 @@ pub fn translate(
         Dialect::OpenFormula => text.strip_prefix(ODS_PREFIX).ok_or(Error)?,
     };
     let written = match parse(body, from, context) {
-        Ok(expression) => print(&expression, to),
-        Err(_) => body.to_owned(),
+        Ok(expression) if !unreadable_text::names_unknown_sheet(body, from, context) => {
+            print(&expression, to)
+        }
+        _ => unreadable_text::translate_unreadable(body, from, to, context),
     };
     Ok(match to {
         Dialect::Ooxml => written,

@@ -16,6 +16,8 @@ struct Tables {
     from_ods: HashMap<String, &'static str>,
     /// The name in `LibreOffice` to its names in XLSX and in ODS.
     names: HashMap<&'static str, (&'static str, &'static str)>,
+    /// The name in `LibreOffice` to the number of arguments that XLSX needs for a call of it.
+    arguments: HashMap<&'static str, usize>,
 }
 
 fn tables() -> &'static Tables {
@@ -25,10 +27,11 @@ fn tables() -> &'static Tables {
             from_xlsx: HashMap::new(),
             from_ods: HashMap::new(),
             names: HashMap::new(),
+            arguments: HashMap::new(),
         };
         for line in LISTING.lines() {
             let fields: Vec<&'static str> = line.split('\t').collect();
-            let [internal, _, _, xlsx, ods] = fields.as_slice() else {
+            let [internal, _, arguments, xlsx, ods] = fields.as_slice() else {
                 continue;
             };
             // A name that `LibreOffice` saves in lower case is one it has no name for outside
@@ -56,6 +59,9 @@ fn tables() -> &'static Tables {
                     .entry(ods.to_ascii_uppercase())
                     .or_insert(internal);
                 tables.names.insert(internal, (xlsx, ods));
+                if let Ok(arguments) = arguments.parse() {
+                    tables.arguments.insert(internal, arguments);
+                }
             }
         }
         tables
@@ -99,6 +105,13 @@ pub fn to_xlsx(internal: &str) -> Option<&'static str> {
 #[must_use]
 pub fn to_ods(internal: &str) -> Option<&'static str> {
     tables().names.get(internal).map(|(_, ods)| *ods)
+}
+
+/// The number of arguments that XLSX needs for a call of the function that `LibreOffice` calls
+/// `internal`.
+#[must_use]
+pub fn arguments_needed(internal: &str) -> Option<usize> {
+    tables().arguments.get(internal).copied()
 }
 
 #[cfg(test)]

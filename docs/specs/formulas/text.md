@@ -103,11 +103,20 @@ found and what follows the colon is the reference of the last sheet (`nosuch:S1!
 rest as one name (`S1:nosuch!#REF!` → `S1:nosuch!#ref!`): `formulas_written` and
 `runs_with_unknown_sheet_calculated` in `sheetrs-formula`.
 
+A formula whose text cannot be read is written in the other format token by token, as the oracle writes what
+it made of the text when it saved it (`unreadable_text` in `sheetrs-formula`): the cells and ranges in the
+grammar of the target (`A20+` → `[.A20]+`, `[.A20]:` → `A20:`), the separators (`,` is `;` in ODS, `;` is `|`, and
+`;` of ODS is `,`), the space between two operands as the intersection that ODS writes `!`, the names, the
+functions that the oracle does not know and the tables in lower case (`NOSUCHFUNC(A20` → `nosuchfunc([.A20])`,
+`A20:B` → `a20:b`, `Table1[Col]` → `table1[col]`), a sheet that the workbook has not as a name in lower case in
+ODS and `#REF!` in XLSX, the parentheses left open closed, and, in XLSX, the arguments that a function needs
+and the text lacks written as `0` (`SUM(` → `SUM(0)`, `ROUND(A20+` → `ROUND(A20+,0)`): `unreadable_formulas_are_written_as_the_oracle_writes_them`
+in `sheetrs-formula`, over the 82 texts of `unreadable_observations.tsv` in both directions.
+
 ## Open defects
 
 | Defect | Stage | Evidence and depends on |
 | --- | --- | --- |
-| A formula that cannot be read is written as it was written in the other format, where the oracle writes what it made of it (`SUM(1;2)` → `SUM(1\|2)`, `A1:` → `[.A1]:`). | M2 | It depends on how each function reads the text of an argument it cannot place. Observed: `A1:` is saved `A1:` (ODS `[.A1]:`) and is `Err:520`.  |
 | `#REF!` written alone is saved as `#REF!` by `LibreOffice` in 26 cells of a workbook that it had saved itself, and as `#ref!` in the observations; the difference between the two is not found. | M2 | It only shows in private books, and the closure of those is where its cause is measured. |
 | The separators and the `R`/`C` letters of the `R1C1` style depend on the language and the configuration of the application, and are those of `en_US` only. | M2 | Localization is the stage that holds them (see [l10n](../model/l10n.md)).  |
 | External-link caches (`[1]Sheet!A1`) and structured references (`Table[Column]`) are not read. | M2 | None of the private books of the M1 rounds has an external link or a table part; they only matter when a formula is calculated. Observed: `[1]Sheet1!A1` is saved `[1]sheet1!a1` and is `#NAME?`; `Table1[Col]` is saved `table1[col]` and is `Err:509` (`Err:508` inside `SUM`, `Err:507` for `Table1[[#This Row],[Col]]`, which ODS saves `table1#this row];[col]]`): the oracle does not calculate them from XLSX, so they are read as text and give those errors.  |

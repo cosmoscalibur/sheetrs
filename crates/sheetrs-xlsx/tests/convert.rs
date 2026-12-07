@@ -66,8 +66,17 @@ fn ods_package(formulas: &[&str]) -> Result<Vec<u8>, Box<dyn StdError>> {
             r#"<table:table-row><table:table-cell/><table:table-cell/><table:table-cell/><table:table-cell table:formula="{escaped}"/></table:table-row>"#
         );
     }
+    // The other sheets of the workbook of the oracle, which the formulas name.
+    let mut others = String::new();
+    for name in std::iter::once(&"Hoja 2").chain(sheetrs_testkit::formulas::EXTRA_SHEETS) {
+        let escaped = name
+            .replace('&', "&amp;")
+            .replace('"', "&quot;")
+            .replace('<', "&lt;");
+        let _ = write!(others, r#"<table:table table:name="{escaped}"/>"#);
+    }
     let content = format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.3"><office:body><office:spreadsheet><table:table table:name="S1">{rows}</table:table></office:spreadsheet></office:body></office:document-content>"#
+        r#"<?xml version="1.0" encoding="UTF-8"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.3"><office:body><office:spreadsheet><table:table table:name="S1">{rows}</table:table>{others}</office:spreadsheet></office:body></office:document-content>"#
     );
     let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
     let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);

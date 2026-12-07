@@ -33,8 +33,8 @@ fn observations(kind: &str) -> Result<Vec<Observed<'_>>, Box<dyn std::error::Err
         .filter(|line| line.starts_with(kind))
         .map(|line| {
             let fields: Vec<&str> = line.split('\t').collect();
-            let [_, cell, written, _, error, shown, after, after_other] = fields[..] else {
-                return Err(format!("a line of eight fields: {line}").into());
+            let [_, cell, written, _, error, shown, after, after_other, _, _] = fields[..] else {
+                return Err(format!("a line of ten fields: {line}").into());
             };
             Ok(Observed {
                 row: cell.trim_start_matches('B').parse::<u32>()? - 1,
