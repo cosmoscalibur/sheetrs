@@ -2036,10 +2036,14 @@ impl Resolution<'_> {
         };
         let extent = self.graph.array_extent(id);
         let Some((first, last)) = extent else {
-            return Some(Slot::One(match compiled.evaluate_unfilled(&site) {
-                Value::Empty => Value::EmptyResult,
-                value => value,
-            }));
+            return Some(Slot::One(self.as_shown(
+                entry.sheet(),
+                entry.pos,
+                match compiled.evaluate_unfilled(&site) {
+                    Value::Empty => Value::EmptyResult,
+                    value => value,
+                },
+            )));
         };
         let array = compiled.evaluate_array(&site);
         let columns = array.columns.max(1);
@@ -2102,11 +2106,16 @@ impl Resolution<'_> {
                     };
                     // An empty cell of an array of several items is an empty result; an array of
                     // one item is not measured and keeps what the evaluation gave.
-                    if array.values.len() > 1 && value == Value::Empty {
+                    let value = if array.values.len() > 1 && value == Value::Empty {
                         Value::EmptyResult
                     } else {
                         value
-                    }
+                    };
+                    let pos = CellPos {
+                        row: first.row + u32::try_from(row).unwrap_or(0),
+                        col: first.col + u32::try_from(column).unwrap_or(0),
+                    };
+                    self.as_shown(entry.sheet(), pos, value)
                 })
                 .collect(),
         ))
@@ -2188,6 +2197,17 @@ impl Resolution<'_> {
                     })
             })
         })
+    }
+
+    /// The number that the cell at `pos` shows when the document calculates with precision as shown, and
+    /// `value` otherwise.
+    fn as_shown(&self, sheet: usize, pos: CellPos, value: Value) -> Value {
+        match value {
+            Value::Number(number) if self.workbook.config().precision_as_shown => Value::Number(
+                sheetrs_formula::round_as_shown(self.workbook.number_format_of(sheet, pos), number),
+            ),
+            other => other,
+        }
     }
 
     /// Whether the formula being calculated is the dynamic array `id`, which reads the cells of its own

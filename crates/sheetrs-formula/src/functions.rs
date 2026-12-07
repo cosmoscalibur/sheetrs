@@ -823,7 +823,7 @@ fn each_cell_by_column(
             let formula = cell.formula.is_some() || matches!(cell.value, ValueRef::Error(_));
             let opens = !(formula && formula_row.is_some_and(|row| row + 1 == pos.row));
             formula_row = formula.then_some(pos.row);
-            match site.resolved(sheet, pos, &cell) {
+            match site.read_as_shown(sheet, pos, &cell) {
                 Some(value) => visit(Some(Item::Cell(as_ref(&value))), opens),
                 None => visit(Some(Item::Cell(cell.value)), opens),
             }
@@ -1164,7 +1164,7 @@ fn snap(value: f64) -> f64 {
 }
 
 #[derive(Clone, Copy)]
-enum Rounding {
+pub(crate) enum Rounding {
     Nearest,
     AwayFromZero,
     TowardZero,
@@ -1183,7 +1183,7 @@ fn round_with(args: &mut Args<'_, '_>, mode: Rounding) -> Operand {
     }
 }
 
-fn round_to(value: f64, digits: f64, mode: Rounding) -> f64 {
+pub(crate) fn round_to(value: f64, digits: f64, mode: Rounding) -> f64 {
     if digits >= 0.0 {
         let scale = fmath::powf(10_f64, digits);
         let scaled = value * scale;
@@ -2610,7 +2610,7 @@ fn area_source(site: &Site<'_>, area: Resolved) -> Source {
             };
             for (pos, cell) in view.cells_in(first, last) {
                 let value = site
-                    .resolved(sheet, pos, &cell)
+                    .read_as_shown(sheet, pos, &cell)
                     .unwrap_or_else(|| crate::eval::owned(cell.value));
                 cells.push((
                     usize::try_from(pos.row - area.rows.0).unwrap_or(usize::MAX),

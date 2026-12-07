@@ -1,5 +1,5 @@
 //! The settings of a document that the calculation reads: how texts are compared, what a criterion
-//! matches and the iteration of circular formulas. The precision as shown is kept but not applied
+//! matches and the iteration of circular formulas. The precision as shown rounds what a cell holds to the places it shows
 //! (see `docs/specs/model/settings.md`). They are layered: an explicit parameter wins over the
 //! settings the document carries, which win over the defaults of the system that read it.
 

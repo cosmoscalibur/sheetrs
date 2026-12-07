@@ -140,7 +140,7 @@ impl Site<'_> {
             .nth(sheet)
             .and_then(|view| view.get(pos))
             .map_or(Value::Empty, |cell| {
-                self.resolved(sheet, pos, &cell)
+                self.read_as_shown(sheet, pos, &cell)
                     .unwrap_or_else(|| owned(cell.value))
             })
     }
@@ -178,6 +178,29 @@ impl Site<'_> {
         }
         cell.formula?;
         self.resolver?.resolve(sheet, pos)
+    }
+
+    /// The value of a cell that holds a formula, when it is not the one in the workbook, or its number as
+    /// the cell shows it when the document calculates with precision as shown. `None` when the value in
+    /// the workbook stands.
+    pub(crate) fn read_as_shown(
+        &self,
+        sheet: usize,
+        pos: CellPos,
+        cell: &sheetrs_core::CellView<'_>,
+    ) -> Option<Value> {
+        let found = self.resolved(sheet, pos, cell);
+        if !self.workbook.config().precision_as_shown {
+            return found;
+        }
+        let number = match (&found, &cell.value) {
+            (Some(Value::Number(number)), _) | (None, ValueRef::Number(number)) => *number,
+            _ => return found,
+        };
+        Some(Value::Number(crate::format::round_as_shown(
+            self.workbook.number_format_of(sheet, pos),
+            number,
+        )))
     }
 
     /// Whether a cell is one of those that an array formula fills.
@@ -644,7 +667,7 @@ fn collect_values(site: &Site<'_>, area: Resolved, dense: bool, read: bool) -> V
                 .cells_in(first, last)
                 .map(|(pos, cell)| {
                     let value = site
-                        .resolved(sheet, pos, &cell)
+                        .read_as_shown(sheet, pos, &cell)
                         .unwrap_or_else(|| owned(cell.value));
                     let value = if read
                         && cell.formula.is_none()

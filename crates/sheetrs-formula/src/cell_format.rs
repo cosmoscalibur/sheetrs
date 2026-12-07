@@ -28,7 +28,7 @@ const DATE_NAMES: [(&str, &str); 18] = [
 
 /// What a section of a format writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub(crate) enum Kind {
     Empty,
     /// Only text between quotes or marks, with no place for a digit.
     Literal,
@@ -43,7 +43,7 @@ enum Kind {
 
 /// What a section of a format has in it that tells what it writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Mark {
+pub(crate) enum Mark {
     Percent,
     Exponent,
     CurrencySymbol,
@@ -55,17 +55,19 @@ enum Mark {
 }
 
 #[derive(Debug, Default)]
-struct Section {
+pub(crate) struct Section {
     /// The places for digits after the decimal point, up to the exponent.
-    decimals: usize,
+    pub(crate) decimals: usize,
     places: usize,
     grouped: bool,
     color: bool,
+    /// The commas after the last place for a digit, each of which divides the number by 1000.
+    pub(crate) scale: usize,
     marks: Vec<Mark>,
 }
 
 impl Section {
-    fn has(&self, mark: Mark) -> bool {
+    pub(crate) fn has(&self, mark: Mark) -> bool {
         self.marks.contains(&mark)
     }
 }
@@ -81,9 +83,10 @@ fn names_color(name: &str) -> bool {
         .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
 }
 
-fn scan(text: &str) -> Section {
+pub(crate) fn scan(text: &str) -> Section {
     let characters: Vec<char> = text.chars().collect();
     let mut found = Section::default();
+    let mut commas = 0;
     let mut at = 0;
     let mut seen_point = false;
     let mut previous_place = false;
@@ -93,6 +96,15 @@ fn scan(text: &str) -> Section {
         at += 1;
         let after_place = std::mem::take(&mut previous_place);
         let after_group = std::mem::take(&mut pending_group);
+        // The commas that follow a place and that no place follows are the scale; those that a place follows
+        // group its digits.
+        if character == ',' && (after_place || commas > 0) {
+            commas += 1;
+        } else if matches!(character, '0' | '#' | '?') {
+            commas = 0;
+        } else if commas > 0 {
+            found.scale += std::mem::take(&mut commas);
+        }
         match character {
             '"' => {
                 while at < characters.len() && characters[at] != '"' {
@@ -168,10 +180,11 @@ fn scan(text: &str) -> Section {
             _ => {}
         }
     }
+    found.scale += commas;
     found
 }
 
-fn kind_of(text: &str, section: &Section) -> Kind {
+pub(crate) fn kind_of(text: &str, section: &Section) -> Kind {
     if text.trim().is_empty() {
         Kind::Empty
     } else if section.has(Mark::Text) {
@@ -206,6 +219,18 @@ pub(crate) struct Description {
     pub parentheses: bool,
 }
 
+/// Whether the sections of a format agree on what they write, except for a text in the last one and for
+/// the ones left empty; a format whose sections do not agree is not of any kind.
+pub(crate) fn sections_agree(kinds: &[Kind]) -> bool {
+    (1..kinds.len().min(3)).all(|at| match kinds[at] {
+        Kind::Empty => true,
+        Kind::Text => kinds[at + 1..kinds.len().min(3)]
+            .iter()
+            .all(|later| *later == Kind::Empty),
+        other => other == kinds[0],
+    })
+}
+
 /// The description of the format `code`, as written in the grammar of the office (`en-US`).
 pub(crate) fn describe(code: &str) -> Description {
     let texts = split_sections(code);
@@ -217,16 +242,8 @@ pub(crate) fn describe(code: &str) -> Description {
         .collect();
     let negative_color = sections.get(1).is_some_and(|section| section.color);
     let parentheses = code.contains('(');
-    // The sections of a format agree on what they write, except for a text in the last one and
-    // for the ones left empty; a format whose sections do not agree is not of any kind.
     let first = kinds[0];
-    let agrees = (1..kinds.len().min(3)).all(|at| match kinds[at] {
-        Kind::Empty => true,
-        Kind::Text => kinds[at + 1..kinds.len().min(3)]
-            .iter()
-            .all(|later| *later == Kind::Empty),
-        other => other == first,
-    });
+    let agrees = sections_agree(&kinds);
     let section = &sections[0];
     let name = match first {
         Kind::Date if texts.len() == 1 => {

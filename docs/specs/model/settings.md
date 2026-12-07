@@ -1,7 +1,6 @@
 # Settings of the calculation
 
-A document carries settings that the calculation reads, and one that it only keeps (precision as shown, see the
-open defects). They are read from the document, written back, and layered: an explicit parameter (`Workbook::set_overrides`) wins over the settings of the document
+A document carries settings that the calculation reads. They are read from the document, written back, and layered: an explicit parameter (`Workbook::set_overrides`) wins over the settings of the document
 (`Workbook::settings`), which win over the defaults of the system that read it (`Settings::default`, `Settings::ods_absent`,
 `Settings::xlsx_absent`). `Workbook::config` is the result that the calculation reads, and it includes the locale: `Settings::layered`
 applies `Overrides::locale` as it applies the other parameters.
@@ -33,9 +32,19 @@ Every row cites the test that holds it; the observations are those of the oracle
 | `LibreOffice` takes a language without a region as the region it uses for it (`es` is `es_ES`, `en` is `en_US`), an empty tag and an unknown one as `en_US`; a parameter of locale is applied by `Settings::layered` like the other parameters. | `locale_without_region_default_region` and `layered_applies_locale_parameter` in `sheetrs-core` |
 | Letters that differ in case are one for a criterion and for a search, but not the same ones: a criterion with no wildcard character compares `ς`, `σ` and `Σ`, and `i`, `I` and `ı`, as equal and keeps `ß`, `İ` and the Kelvin, Ohm and Angstrom signs apart; a pattern with wildcards and `SEARCH` spell `ß` as `ss`, keep `ı` and `İ`, and let `?` stand for one letter of that spelling, reporting the position of the character the match starts in. A pattern of any number of `*` is matched in time proportional to the lengths of the pattern and of the text. | `case_folding_calculate`, `many_stars_long_text_bounded` and `many_stars_match_found` in `sheetrs-formula` |
 
+Precision as shown (`Settings::precision_as_shown`, `fullPrecision="0"` in XLSX, `table:precision-as-shown` in ODS) makes a
+calculation read each number of a cell as the cell shows it, and store each result of a formula as its cell shows it. The places
+are those of the section of the number format that the number takes (a negative number takes the second section, a condition
+picks its own): the decimals, two more for a percent, those of the exponent less the power of ten of the number for a scientific
+format, three less for each comma of scale after the last place, none for a text format; a fraction is the one that the format
+writes. A number with `General`, a date or a time is as it is, and a format whose sections write different things
+(`0.00E+00;0.0`) rounds to the places of the section that the number takes. The cell keeps the number that was written in
+it, and what reads it reads the rounded one (`1.005` in `0.00` is read as `1.01`). The oracle gives the same numbers when the file
+says it and when the property is set after the load (`numbers_are_read_and_stored_as_shown`).
+
 ## Options that are kept and change nothing that is calculated
 
-`LookUpLabels` (`table:automatic-find-labels`), the two-digit year of `table:null-year`, `StandardDecimals`, the
+`LookUpLabels` (`table:automatic-find-labels`, see the open defects), the two-digit year of `table:null-year`, `StandardDecimals`, the
 `calcId` and `fullCalcOnLoad` of XLSX, and the other attributes of `calcPr` are read and written back as they are.
 
 The calculation mode (`Settings::calculation`) and the update of links (`Settings::link_update`) are read into the
@@ -48,6 +57,6 @@ linked document. How each format says them is in [data for the linter](lint-data
 | --- | --- | --- | --- |
 | A loop of two or more formulas whose change is under the minimum from the first calculation (a minimum of 1000 on `=H2` and `=H1+1`) takes more calculations in the oracle than the rule above gives, in a number that grows with the formulas of the loop (the cases `k1` to `k13` of the probe, 3 formulas stop after the fifth round). | M2 formula engine | calculation settings of the model | The rule of the oracle is that of its recursion over the cells being calculated, which the evaluator does not have; loops with a change that is not coarse do match. |
 | A hard recalculation (`calculateAll`) starts an iteration from the values of the last one, where a load starts from 0; only the load is calculated. | M2 formula engine | calculation settings of the model | Needs the cached values of the loop as the start of the iteration. |
-| Precision as shown (`CalcAsShown`) is read and written but not applied. | M2 formula engine | calculation settings of the model | A cell is rounded to the places of its number format, which the model keeps as opaque styles of the file. |
+| A cell of the general format that holds a formula takes the format of its kind from what the formula reads, and the oracle rounds its result to the places of that format: `A1*3` and `SUM(A1:B1)` over cells in a currency format give the cents (`1.005*3` is `3.03` and not `3.0300000000000002`), and the sum over cells in a format of fractions is a fraction of the format `# ?/?` whatever the denominator of the cells. A product of cells in a format of fractions keeps the number. | M2 (0.5.0) | The kind of the result comes from each operator and function of the interpreter, and the engine has no result format for a formula; measured with `observe_precision.py` (`$#,##0.00`, `[$€-407] #,##0.00`, `# ??/??`). |
 | `table:automatic-find-labels` is read and written but a formula does not find a label as a name. | M2 formula engine | calculation settings of the model | Labels of rows and columns are not in the model. |
 | The regular expressions are those of the `regex` crate, without backreferences and look-around, where the oracle uses those of ICU. | M2 formula engine | calculation settings of the model | A pattern that uses them is a text that matches nothing. |

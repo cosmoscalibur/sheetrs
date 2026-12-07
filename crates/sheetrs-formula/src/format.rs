@@ -1220,3 +1220,81 @@ pub(crate) fn text_with(format: &str, text: &str) -> String {
         })
         .collect()
 }
+
+/// The number that a cell shows when it holds `value` and its number format is `format`, which is what a
+/// calculation with precision as shown reads: the places of the section that the number takes
+/// (two more for a percent, those of the exponent for a scientific one, three fewer for each comma of
+/// scale, none for a text format), the fraction that a format of fractions writes. A number with no places
+/// to round (`General`, a date, a time) is as it is.
+#[must_use]
+pub fn round_as_shown(format: &str, value: f64) -> f64 {
+    use crate::cell_format::{Kind, Mark, kind_of, scan};
+    if !value.is_finite() || format.is_empty() {
+        return value;
+    }
+    let texts = split_sections(format);
+    let marks = Marks::of(format);
+    let sections: Vec<Section> = texts
+        .iter()
+        .map(|text| parse_section(text, marks))
+        .collect();
+    let (index, _) = pick_section(&texts, &sections, value);
+    let found = scan(&texts[index]);
+    let kinds: Vec<Kind> = texts
+        .iter()
+        .map(|text| kind_of(text, &scan(text)))
+        .collect();
+    let places = |places: f64| {
+        let rounded =
+            crate::functions::round_to(value, places, crate::functions::Rounding::Nearest);
+        if crate::eval::approx_equal(value, rounded) {
+            value
+        } else {
+            rounded
+        }
+    };
+    let count = |count: usize| f64::from(u32::try_from(count).unwrap_or(0));
+    let decimals = count(found.decimals);
+    let kind = match kind_of(&texts[index], &found) {
+        // A format whose sections write different things is a number with the places of its section.
+        Kind::Percent | Kind::Scientific | Kind::Fraction
+            if !crate::cell_format::sections_agree(&kinds) =>
+        {
+            Kind::Number
+        }
+        kind => kind,
+    };
+    match kind {
+        Kind::Date | Kind::Empty | Kind::Literal => value,
+        _ if found.has(Mark::General) => value,
+        Kind::Text => places(0.0),
+        Kind::Percent => places(decimals + 2.0),
+        Kind::Scientific if value == 0.0 => places(0.0),
+        Kind::Scientific => places(decimals - crate::fmath::log10(value.abs()).floor()),
+        Kind::Fraction => fraction_value(format, value).unwrap_or(value),
+        Kind::Number | Kind::Currency => places(decimals - 3.0 * count(found.scale)),
+    }
+}
+
+/// The value of a number written with a format of fractions, or `None` when the text is not one.
+fn fraction_value(format: &str, value: f64) -> Option<f64> {
+    let Some(Ok(text)) = fraction_text(format, value) else {
+        return None;
+    };
+    let text = text.trim();
+    let negative = text.starts_with('-');
+    let text = text.trim_start_matches('-').trim();
+    let magnitude = match text.split_once('/') {
+        None => text.parse::<f64>().ok()?,
+        Some((left, right)) => {
+            let denominator = right.trim().parse::<f64>().ok()?;
+            let left = left.trim_end();
+            let (whole, numerator) = match left.rsplit_once(char::is_whitespace) {
+                Some((whole, numerator)) => (whole.trim().parse::<f64>().ok()?, numerator),
+                None => (0.0, left),
+            };
+            whole + numerator.trim().parse::<f64>().ok()? / denominator
+        }
+    };
+    Some(if negative { -magnitude } else { magnitude })
+}
