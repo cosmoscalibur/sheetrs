@@ -45,6 +45,11 @@ is the cell one row below and one column before the base, `R1C1` is absolute, an
 itself; the arguments of a call are separated by `;`, as the oracle writes them. Whole rows and columns are `R2:R4` and `C1:C3`. The table is `r1c1_observations.tsv`
 (`references_a1_r1c1_round_trip` in `sheetrs-formula`).
 
+A reference in R1C1 whose shift or number leaves the sheet is one name that is not found, saved in lower
+case and calculated as `#NAME?` (`R[-10]C` from `D5` is `r[-10]c`, `RC[-4]` is `rc[-4]`, `R0C1` is `r0c1`);
+the engine reads it that way when every axis is a shift or a number and no axis inside the sheet follows
+one outside (`sheet_references_r1c1_round_trip`, measured with `crates/sheetrs-testkit/oracle/r1c1.py`).
+
 A reference is resolved against a workbook by `resolve`: the sheets it names (or the sheet of the
 formula) become positions, and its ends are ordered whichever way they were written; whole rows and
 columns cover the full extent of the sheet. `find_name` looks a name up in the sheet of the formula
@@ -81,7 +86,6 @@ written in lower case and calculated as `#NAME?`, and a `:` and a cell after it 
 | `#REF!` written alone is saved as `#REF!` by `LibreOffice` in 26 cells of a workbook that it had saved itself, and as `#ref!` in the observations; the difference between the two is not found. | M2 | It only shows in private books, and the closure of those is where its cause is measured. |
 | The separators and the `R`/`C` letters of the `R1C1` style depend on the language and the configuration of the application, and are those of `en_US` only. | M2 | Localization is the stage that holds them (see [l10n](../model/l10n.md)).  |
 | External-link caches (`[1]Sheet!A1`) and structured references (`Table[Column]`) are not read. | M2 | None of the private books of the M1 rounds has an external link or a table part; they only matter when a formula is calculated. Observed: `[1]Sheet1!A1` is saved `[1]sheet1!a1` and is `#NAME?`; `Table1[Col]` is saved `table1[col]` and is `Err:509` (`Err:508` inside `SUM`, `Err:507` for `Table1[[#This Row],[Col]]`, which ODS saves `table1#this row];[col]]`): the oracle does not calculate them from XLSX, so they are read as text and give those errors.  |
-| A reference in R1C1 whose shift leaves the sheet (`R[-10]C` from `D5`) is not read; the oracle is not observed on it, and the observations go from A1 to R1C1 only. | M2 | It needs observations of R1C1 text read by the oracle, which the private books do not call for.  |
 | `print_at` writes a base cell only in the XLSX grammar; the OpenFormula grammar ignores it when printing and applies it when reading. | M2 | R1C1 is a setting of the application, not of the document.  |
 | A run of sheets with an end that is not a sheet is read as a run when an end is quoted (`'nosuch':S1!A1`, `S1:'no such'!A1`) or when what follows the `!` is not a cell (`nosuch:S1!A:A`, `nosuch:S1!#REF!`), where an unquoted run before a cell is a name that is not found. | M2 | The oracle is observed only on unquoted runs before a cell (`unobserved_runs_read_as_runs` in `sheetrs-formula`). |
 | An expression of a name with a comma at its top level (a union) is not parsed. | M2 | It is not found in the private books of the M1 rounds. Observed: `(A1,B1)` is saved `(A1,B1)` and is `#VALUE!`, `SUM((A1,B1))` is 5 and `SUM(A1:B2 B2:C3)` is 5.  |

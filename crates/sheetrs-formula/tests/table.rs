@@ -271,7 +271,20 @@ fn sheet_references_r1c1_round_trip() -> Result<(), Box<dyn StdError>> {
             "{written}"
         );
     }
-    // A shift that leaves the sheet is not read as a reference.
-    assert!(sheetrs_formula::parse_at("R[-10]C", Dialect::Ooxml, context, Some(base)).is_err());
+    // A shift that leaves the sheet is a name that is not found, as the oracle reads it.
+    for (r1c1, a1) in [
+        ("R[-10]C", "r[-10]c"),
+        ("R[-5]C", "r[-5]c"),
+        ("RC[-4]", "rc[-4]"),
+        ("R[1048576]C", "r[1048576]c"),
+        ("R0C1", "r0c1"),
+        ("R1C[-4]", "r1c[-4]"),
+        ("R[-5]C[-1]+1", "r[-5]c[-1]+1"),
+        ("SUM(R[-5]C)", "SUM(r[-5]c)"),
+    ] {
+        let read = sheetrs_formula::parse_at(r1c1, Dialect::Ooxml, context, Some(base))
+            .map_err(|e| format!("r1c1 {r1c1}: {e}"))?;
+        assert_eq!(print(&read, Dialect::Ooxml), a1, "{r1c1}");
+    }
     Ok(())
 }

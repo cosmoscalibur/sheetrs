@@ -232,6 +232,12 @@ impl Parser<'_> {
                 });
             }
             self.at = mark;
+            if let Some(kind) = self.r1c1_outside() {
+                return Ok(Expr {
+                    before: String::new(),
+                    kind,
+                });
+            }
         }
         let kind = match character {
             '(' => self.group()?,
@@ -303,6 +309,69 @@ impl Parser<'_> {
             }
             _ => relative(0),
         }
+    }
+
+    /// A reference in R1C1 whose shift or number leaves the sheet (`R[-10]C` from `D5`): the
+    /// oracle reads it as one name that is not found. The text is not a name when an axis that is
+    /// inside the sheet follows an axis that is outside, or when it runs into a longer word.
+    fn r1c1_outside(&mut self) -> Option<Kind> {
+        let base = self.base?;
+        let start = self.at;
+        let mut outside = false;
+        let mut inside_after_outside = false;
+        for (letter, base, limit) in [('R', base.row, MAX_ROWS), ('C', base.col, MAX_COLS)] {
+            if !self.peek().is_some_and(|c| c.eq_ignore_ascii_case(&letter)) {
+                continue;
+            }
+            self.at += 1;
+            let from = self.at;
+            let bracketed = self.peek() == Some('[');
+            if bracketed {
+                self.at += 1;
+            }
+            while self
+                .peek()
+                .is_some_and(|c| c.is_ascii_digit() || (bracketed && matches!(c, '-' | '+')))
+            {
+                self.at += 1;
+            }
+            if bracketed && self.peek() != Some(']') {
+                self.at = start;
+                return None;
+            }
+            if bracketed {
+                self.at += 1;
+            }
+            let digits: String = self.chars[from..self.at]
+                .iter()
+                .filter(|c| !matches!(c, '[' | ']'))
+                .collect();
+            let value: Option<i64> = digits.parse().ok();
+            let within = match (bracketed, value) {
+                (true, Some(delta)) => {
+                    (0..i64::from(limit)).contains(&(i64::from(base) + delta))
+                }
+                (true, None) => false,
+                (false, _) if digits.is_empty() => true,
+                (false, Some(number)) => (1..=i64::from(limit)).contains(&number),
+                (false, None) => false,
+            };
+            if within && !bracketed && !digits.is_empty() && outside {
+                inside_after_outside = true;
+            }
+            outside |= !within;
+        }
+        let runs_into_word = self
+            .peek()
+            .is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '(' | ':'));
+        if self.at == start || !outside || inside_after_outside || runs_into_word {
+            self.at = start;
+            return None;
+        }
+        Some(Kind::Name {
+            text: self.chars[start..self.at].iter().collect(),
+            defined: false,
+        })
     }
 
     /// One end of a reference in R1C1: a cell, or a row or a column alone.
