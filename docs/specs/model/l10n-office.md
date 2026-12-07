@@ -68,7 +68,7 @@ The language of the default style of an ODS (`fo:language` and `fo:country`) is,
 | `NUMBERVALUE` with one argument | — | — | — | nothing: it reads with no separator (see [values](../formulas/values.md)), so `"1,5"` and `"1.5"` are `#VALUE!` in every profile and source | `numbervalue_1,5`, `numbervalue_1.5` |
 | `FIXED`, `DOLLAR`, a number joined to a text (`1.5&""`) | office | office | — | the office only (`1.234,50 €` in `de-DE`, `$1.234,50` in `es-CO`) | `fixed`, `dollar`, `number&text` (`@A`, `@B` and `@C` equal) |
 | A date or a boolean joined to a text (`DATE(2024,3,5)&""`, `TRUE()&""`) | — | — | — | nothing: `45356` and `1` everywhere | `date&text`, `bool&text` |
-| Order of texts (`"a"<"B"`, `"ñ"<"o"`, `"ä"<"b"`, `"z"<"ä"`, `"ch"<"d"`) | — | — | — | the same in `en-US`, `es-CO` and `de-DE`; only the word shown for the boolean follows the format | `a<B`, `ñ<o`, `ä<b`, `z<ä`, `ch<d` |
+| Order of texts (`"a"<"B"`, `"ñ"<"o"`, `"ä"<"b"`, `"z"<"ä"`, `"ch"<"d"`) | — | — | — | the same in `en-US`, `es-CO` and `de-DE` for these pairs; the collation of other locales tailors other pairs (see [the order of texts](l10n.md#the-order-of-texts)); only the word shown for the boolean follows the format | `a<B`, `ñ<o`, `ä<b`, `z<ä`, `ch<d` |
 | What a number format without a language shows (`dddd`, `#,##0.00`, `General`; in XLSX also the built-in formats 4 and 14) | office | office | — | the office; the default style of an ODS does not change it | `display_dddd`, `display_#,##0.00`, `display_general_1.5`, and for XLSX `display_builtin4`; the short date of XLSX (format 14) is `3/5/2024`, `05/03/2024`, `05.03.2024` by profile (`display_short_date`) |
 | What a date style of ODS with its parts in a written order shows (`number:automatic-order="true"`) | — | file | — | the file: `5/3/2024` in every profile | `display_short_date` of the ODS sources |
 | What a number format with a language shows | file | file | — | the file | `display_[$-407]dddd`, `display_[$-407]#,##0.00` are the same in every profile |
@@ -108,5 +108,4 @@ The language of the default style of an ODS (`fo:language` and `fo:country`) is,
 | Which of `LC_ALL` and `LANG` wins | `env-de-DE` sets both to the same locale. |
 | The standard formats of an ODS | The ODS sources have no format that stands for a standard one. |
 | Which German data style of an ODS loses its prefix when saved as XLSX | The saved file was not compared format by format. |
-| A locale whose order of texts differs from these three (`sv-SE`, where `ä` follows `z`) | The probe runs `en-US`, `es-CO` and `de-DE`, which order the pairs the same. |
 | `number:automatic-order` of a date style of ODS | The style shows `5/3/2024` in every profile, the order written in the style; whether the attribute is read is not established. |

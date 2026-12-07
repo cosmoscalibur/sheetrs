@@ -497,10 +497,10 @@ fn combine_values(op: Binary, a: &Value, b: &Value, sensitive: bool) -> Value {
         Binary::Concat => Value::Text(Arc::from(format!("{}{}", text_of(a), text_of(b)))),
         Binary::Equal => Value::Bool(compare(a, b, sensitive).is_eq()),
         Binary::NotEqual => Value::Bool(compare(a, b, sensitive).is_ne()),
-        Binary::Less => Value::Bool(compare(a, b, sensitive).is_lt()),
-        Binary::LessEqual => Value::Bool(compare(a, b, sensitive).is_le()),
-        Binary::Greater => Value::Bool(compare(a, b, sensitive).is_gt()),
-        Binary::GreaterEqual => Value::Bool(compare(a, b, sensitive).is_ge()),
+        Binary::Less => Value::Bool(order(a, b, sensitive).is_lt()),
+        Binary::LessEqual => Value::Bool(order(a, b, sensitive).is_le()),
+        Binary::Greater => Value::Bool(order(a, b, sensitive).is_gt()),
+        Binary::GreaterEqual => Value::Bool(order(a, b, sensitive).is_ge()),
         _ => match arithmetic(op, a, b) {
             Ok(number) => Value::Number(number),
             Err(kind) => Value::Error(kind),
@@ -1071,12 +1071,30 @@ fn arithmetic(op: Binary, a: &Value, b: &Value) -> Result<f64, ErrorKind> {
 
 /// How two values order: numbers (booleans are numbers) before texts. Texts that differ only in
 /// case are the same order unless `sensitive`, which puts a lower case letter before its capital.
+/// Texts that are the same in capitals are equal without `sensitive` (`i` and the dotless `ı`, which
+/// the collation tells apart and the comparison for equality does not).
 pub(crate) fn compare(a: &Value, b: &Value, sensitive: bool) -> std::cmp::Ordering {
+    let found = order(a, b, sensitive);
+    if let (false, true, Value::Text(x), Value::Text(y)) = (sensitive, found.is_ne(), a, b)
+        && !(x.is_ascii() && y.is_ascii())
+        && x.to_uppercase() == y.to_uppercase()
+    {
+        return std::cmp::Ordering::Equal;
+    }
+    found
+}
+
+/// How two values order by the collation of the locale, which is what `<`, `<=`, `>` and `>=` use.
+fn order(a: &Value, b: &Value, sensitive: bool) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     match (a, b) {
-        (Value::Text(x), Value::Text(y)) => compare_text(x, y, sensitive),
-        (Value::Text(x), Value::Empty | Value::EmptyResult) => compare_text(x, "", sensitive),
-        (Value::Empty | Value::EmptyResult, Value::Text(y)) => compare_text("", y, sensitive),
+        (Value::Text(x), Value::Text(y)) => crate::collation::compare(x, y, sensitive),
+        (Value::Text(x), Value::Empty | Value::EmptyResult) => {
+            crate::collation::compare(x, "", sensitive)
+        }
+        (Value::Empty | Value::EmptyResult, Value::Text(y)) => {
+            crate::collation::compare("", y, sensitive)
+        }
         (Value::Text(_), _) => Ordering::Greater,
         (_, Value::Text(_)) => Ordering::Less,
         _ => {
@@ -1088,20 +1106,6 @@ pub(crate) fn compare(a: &Value, b: &Value, sensitive: bool) -> std::cmp::Orderi
             }
         }
     }
-}
-
-fn compare_text(a: &str, b: &str, sensitive: bool) -> std::cmp::Ordering {
-    let order = crate::collation::compare(a, b, sensitive);
-    // Without regard to case, texts that are the same in capitals are the same (`i` and the dotless
-    // `ı`, which only the capitals tell are one letter).
-    if !sensitive
-        && order.is_ne()
-        && !(a.is_ascii() && b.is_ascii())
-        && a.to_uppercase() == b.to_uppercase()
-    {
-        return std::cmp::Ordering::Equal;
-    }
-    order
 }
 
 pub(crate) type Node = Box<dyn Fn(&Site<'_>, &mut Frame) -> Operand>;

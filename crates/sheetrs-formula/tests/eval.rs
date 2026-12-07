@@ -28,9 +28,6 @@ const KNOWN: &[&str] = &[
     r#""-$1"+1"#,
     r#""$-1"+1"#,
     r#""1$"+1"#,
-    // The order of texts with accents follows the collation of the locale: M2.
-    r#""é"<"f""#,
-    r#""ä"="a""#,
     // A difference between one and two times 2^-48 of the operand is zero for operands near a
     // power of ten and is kept for others: M2.
     "1+4E-15-1",

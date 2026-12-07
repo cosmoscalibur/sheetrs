@@ -133,6 +133,18 @@ impl Locale {
             .map(|data| format!("{}-{}", data.language, data.country))
     }
 
+    /// The language of the locale, as `es`.
+    #[must_use]
+    pub fn language(&self) -> &'static str {
+        self.data.language
+    }
+
+    /// The country of the locale, as `CO`.
+    #[must_use]
+    pub fn country(&self) -> &'static str {
+        self.data.country
+    }
+
     /// The tag of the locale, as `es-CO`.
     #[must_use]
     pub fn tag(&self) -> String {
