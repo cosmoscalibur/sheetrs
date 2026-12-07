@@ -60,6 +60,8 @@ struct Node {
 
 struct Document {
     nodes: Vec<Node>,
+    /// The attributes that the document type declares of the type `ID`, as (element, attribute).
+    ids: Vec<(String, String)>,
 }
 
 impl Document {
@@ -71,6 +73,7 @@ impl Document {
                 parent: None,
                 children: Vec::new(),
             }],
+            ids: Vec::new(),
         };
         let chars: Vec<char> = source.chars().collect();
         let mut at = 0;
@@ -89,6 +92,10 @@ impl Document {
                     at = end;
                 } else if rest.starts_with("<?") {
                     at = find_after(&chars, at, "?>")?;
+                } else if rest.starts_with("<!DOCTYPE") {
+                    let (end, ids) = read_doctype(&chars, at)?;
+                    document.ids = ids;
+                    at = end;
                 } else if rest.starts_with("<!") {
                     at = find_after(&chars, at, ">")?;
                 } else if rest.starts_with("</") {
@@ -197,12 +204,132 @@ impl Document {
         }
     }
 
+    /// The elements whose attribute of the type `ID` is one of the words of `wanted`, in document order.
+    fn elements_with_id(&self, wanted: &str) -> Vec<NodeRef> {
+        let words: Vec<&str> = wanted.split_whitespace().collect();
+        (0..self.nodes.len())
+            .filter(|index| match &self.nodes[*index].kind {
+                Kind::Element {
+                    name, attributes, ..
+                } => attributes.iter().any(|(key, value)| {
+                    self.ids
+                        .iter()
+                        .any(|(element, id)| element == name && id == key)
+                        && words.contains(&value.as_str())
+                }),
+                _ => false,
+            })
+            .map(|index| NodeRef {
+                index,
+                attribute: None,
+            })
+            .collect()
+    }
+
+    /// Whether the language of `node`, the `xml:lang` of the nearest element that has one, is `wanted`
+    /// or a variant of it (`en-US` for `en`), whatever the case.
+    fn is_language(&self, node: NodeRef, wanted: &str) -> bool {
+        let mut at = Some(node.index);
+        while let Some(index) = at {
+            if let Kind::Element { attributes, .. } = &self.nodes[index].kind
+                && let Some((_, language)) = attributes.iter().find(|(key, _)| key == "xml:lang")
+            {
+                let (language, wanted) = (language.to_lowercase(), wanted.to_lowercase());
+                return language == wanted
+                    || language
+                        .strip_prefix(&wanted)
+                        .is_some_and(|rest| rest.starts_with('-'));
+            }
+            at = self.nodes[index].parent;
+        }
+        false
+    }
+
     fn descendants(&self, index: usize, out: &mut Vec<usize>) {
         for child in &self.nodes[index].children {
             out.push(*child);
             self.descendants(*child, out);
         }
     }
+}
+
+/// Reads a document type declaration from `at`: where it ends and the attributes that its internal
+/// subset declares of the type `ID`, as (element, attribute).
+fn read_doctype(chars: &[char], at: usize) -> Option<(usize, Vec<(String, String)>)> {
+    let mut ids = Vec::new();
+    let mut i = at + "<!DOCTYPE".len();
+    let mut quote: Option<char> = None;
+    while i < chars.len() {
+        let c = chars[i];
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'') => quote = Some(c),
+            (None, '>') => return Some((i + 1, ids)),
+            (None, '[') => {
+                // The internal subset runs to the `]` that closes it.
+                i += 1;
+                while i < chars.len() && chars[i] != ']' {
+                    if chars[i..].starts_with(&['<', '!', '-', '-']) {
+                        i = find_after(chars, i, "-->")?;
+                    } else if chars[i..].starts_with(&['<', '!', 'A', 'T', 'T', 'L', 'I', 'S', 'T']) {
+                        let end = find_after(chars, i, ">")?;
+                        let body: String = chars[i + "<!ATTLIST".len()..end - 1].iter().collect();
+                        ids.extend(id_attributes(&body));
+                        i = end;
+                    } else if chars[i] == '<' {
+                        i = find_after(chars, i, ">")?;
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The attributes of the type `ID` in the body of an attribute list declaration.
+fn id_attributes(body: &str) -> Vec<(String, String)> {
+    let mut tokens: Vec<String> = Vec::new();
+    let chars: Vec<char> = body.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i].is_whitespace() {
+            i += 1;
+        } else if matches!(chars[i], '"' | '\'' | '(') {
+            let close = if chars[i] == '(' { ')' } else { chars[i] };
+            let start = i;
+            i += 1;
+            while i < chars.len() && chars[i] != close {
+                i += 1;
+            }
+            i += 1;
+            tokens.push(chars[start..i.min(chars.len())].iter().collect());
+        } else {
+            let start = i;
+            while i < chars.len() && !chars[i].is_whitespace() {
+                i += 1;
+            }
+            tokens.push(chars[start..i].iter().collect());
+        }
+    }
+    let mut found = Vec::new();
+    let mut rest = tokens.into_iter();
+    let Some(element) = rest.next() else {
+        return found;
+    };
+    while let (Some(name), Some(kind), Some(default)) = (rest.next(), rest.next(), rest.next()) {
+        if default == "#FIXED" {
+            rest.next();
+        }
+        if kind == "ID" {
+            found.push((element.clone(), name));
+        }
+    }
+    found
 }
 
 /// The index after the first `marker` found from `from`.
@@ -1161,6 +1288,17 @@ impl Call<'_> {
                 ),
                 _ => Answer::Number(f64::NAN),
             },
+            ("id", 1) => {
+                let wanted = match self.value(0) {
+                    Answer::Nodes(nodes) => nodes
+                        .iter()
+                        .map(|node| self.document.string_value(*node))
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                    other => to_text(&other, self.document),
+                };
+                Answer::Nodes(self.document.elements_with_id(&wanted))
+            }
             ("name", 0 | 1) => Answer::Text(self.node_name(0, false)),
             ("local-name", 0 | 1) => Answer::Text(self.node_name(0, true)),
             _ => return None,
@@ -1239,6 +1377,10 @@ impl Call<'_> {
         Some(match (name, self.arguments.len()) {
             ("boolean", 1) => Answer::Bool(to_bool(&self.value(0))),
             ("not", 1) => Answer::Bool(!to_bool(&self.value(0))),
+            ("lang", 1) => Answer::Bool(
+                self.document
+                    .is_language(self.context.node, &self.text_arg(0)),
+            ),
             ("true", 0) => Answer::Bool(true),
             ("false", 0) => Answer::Bool(false),
             ("number", 0) => Answer::Number(to_number(
