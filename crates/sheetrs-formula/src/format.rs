@@ -38,7 +38,7 @@ struct Section {
 
 /// Splits a format into its sections, leaving alone the `;` that are quoted, escaped or in
 /// brackets.
-fn split_sections(format: &str) -> Vec<String> {
+pub(crate) fn split_sections(format: &str) -> Vec<String> {
     let mut sections = Vec::new();
     let mut current = String::new();
     let mut quoted = false;

@@ -1,7 +1,7 @@
 //! The functions of the catalog that read or build references and the workbook around a cell.
 
 use crate::fmath;
-use sheetrs_core::{ErrorKind, Value, Workbook};
+use sheetrs_core::{CellPos, ErrorKind, Value, Workbook};
 
 use super::{Args, MANY, Operand, Run, error, number, string, text};
 use crate::resolve::Resolved;
@@ -453,6 +453,13 @@ fn cell(args: &mut Args<'_, '_>) -> Operand {
     let (row_number, column_number) = (row + 1, column + 1);
     let value = || args.site.cell_value(sheet, row, column);
     let formula = || args.site.holds_formula(sheet, row, column);
+    let described = || {
+        crate::cell_format::describe(
+            args.site
+                .workbook
+                .number_format_of(sheet, CellPos { row, col: column }),
+        )
+    };
     match kind.as_str() {
         "address" => {
             let own = sheet == args.site.sheet;
@@ -482,14 +489,15 @@ fn cell(args: &mut Args<'_, '_>) -> Operand {
                 .nth(sheet)
                 .map(|view| view.name().to_owned())
                 .unwrap_or_default();
-            string(
+            string(format!(
+                "'{}'#${name}",
                 args.site
                     .workbook
                     .environment()
                     .document_url
-                    .as_ref()
-                    .map_or_else(String::new, |url| format!("'{url}'#${name}")),
-            )
+                    .as_deref()
+                    .unwrap_or_default()
+            ))
         }
         "col" => number(f64::from(column_number)),
         "row" => number(f64::from(row_number)),
@@ -518,10 +526,11 @@ fn cell(args: &mut Args<'_, '_>) -> Operand {
             }
             .to_owned(),
         ),
-        "color" | "parentheses" => number(0.0),
+        "color" => number(f64::from(u8::from(described().negative_color))),
+        "parentheses" => number(f64::from(u8::from(described().parentheses))),
         "protect" => number(1.0),
         "width" => number(measure_column_width(args.site.workbook, sheet, column)),
-        "format" => string("F0".to_owned()),
+        "format" => string(described().format),
         "coord" => string(format!(
             "${}:${}${}",
             letters(u32::try_from(sheet + 1).unwrap_or(1)),

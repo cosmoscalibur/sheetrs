@@ -3,6 +3,7 @@
 mod adjust;
 pub mod ast;
 pub mod catalog;
+mod cell_format;
 mod collation;
 mod collation_data;
 mod conversion;

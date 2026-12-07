@@ -26,7 +26,7 @@ work in two modes.
 
 | Defect | Stage | Depends on | Why it is open |
 | --- | --- | --- | --- |
-| `replicate` of `CELL("filename")` is empty: the engine does not know where the document was read from until the caller sets it. | Volatile functions | the formula engine (M2) | The readers take a stream, not a path. |
+| `replicate` of `CELL("filename")` is `''#$Sheet1`, what the oracle gives a document with no location, where the oracle gives the location of the file it loaded (`'file:///dir/book.xlsx'#$Sheet1`). | Volatile functions | the formula engine (M2) | The readers take a stream, not a path; the caller sets the location in `Environment`. |
 
 ## `CELL` and `INFO`: when they are calculated again (state and proposal)
 
@@ -55,7 +55,7 @@ calculation that the office leaves at the old width.
 | Type | Calculated again by the oracle | Calculated again by the model | Test |
 | --- | --- | --- | --- |
 | `CELL` `"width"`, `"format"`, `"color"`, `"parentheses"`, `"prefix"`, `"protect"` | at the load of XLSX and by `calculateAll()`; not after an edit or `calculate()` | at every calculation | `cell_recalc_observations.tsv`; `volatile_call_or_name` |
-| `CELL` `"filename"` | the same; its text is the location of the document once it is saved or loaded (`''#$Sheet1` in a new one) | at every calculation; empty until the caller gives the location (open defect above) | the same, and `injected_system_values` |
+| `CELL` `"filename"` | the same; its text is the location of the document once it is saved or loaded (`''#$Sheet1` in a new one) | at every calculation; `''#$Sheet1` until the caller gives the location (open defect above) | the same, and `injected_system_values` |
 | `CELL` `"address"`, `"col"`, `"row"`, `"sheet"`, `"type"`, `"contents"` | the same; the result follows the references, which an edit of the cells read makes due anyway | at every calculation | the same |
 | `INFO` (the types of `observe_cell_recalc.py`) | the same; `"system"` `LINUX`, `"osversion"` the kernel, `"release"` the build, `"numfile"` 1, `"recalc"` `Automatic`, the others `#N/A` | at every calculation | the same, and `workbook_functions_calculate` in `sheetrs-formula` |
 
