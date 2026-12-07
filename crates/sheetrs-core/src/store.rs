@@ -486,6 +486,9 @@ pub(crate) struct Sheet {
     arrays: Vec<(CellPos, CellPos)>,
     /// The first cells of the array formulas that the file marks as dynamic, which spill.
     dynamic_arrays: Vec<CellPos>,
+    /// The first cells of the array formulas that the file says are dynamic (`cm` of XLSX), which the office
+    /// calculates as legacy arrays and so do not spill.
+    declared_dynamic: Vec<CellPos>,
     /// Groups with an anchor whose `ref` is valid.
     shared_valid: BTreeSet<u32>,
     /// The group of the cells that carry formula text for a shared group.
@@ -1000,6 +1003,7 @@ impl Sheet {
         }
         self.arrays.retain(|(a, _)| !dissolved.contains(a));
         self.dynamic_arrays.retain(|pos| !dissolved.contains(pos));
+        self.declared_dynamic.retain(|pos| !dissolved.contains(pos));
         self.appearance.clear_region(first, last);
         for (pos, cell) in encoded {
             self.set_encoded(pos, cell);
@@ -1054,6 +1058,7 @@ impl Sheet {
     pub(crate) fn remove_array(&mut self, first: CellPos, last: CellPos) {
         self.arrays.retain(|area| *area != (first, last));
         self.dynamic_arrays.retain(|pos| *pos != first);
+        self.declared_dynamic.retain(|pos| *pos != first);
     }
 
     /// The cell at `pos` as it is stored, wherever the column holds it.
@@ -1296,6 +1301,11 @@ impl Sheet {
             *b = moved(*b);
         }
         self.dynamic_arrays = self.dynamic_arrays.iter().map(|pos| moved(*pos)).collect();
+        self.declared_dynamic = self
+            .declared_dynamic
+            .iter()
+            .map(|pos| moved(*pos))
+            .collect();
         Ok(())
     }
 
@@ -1366,6 +1376,12 @@ impl Sheet {
             .filter(|pos| coordinate(**pos) < first || coordinate(**pos) >= end)
             .map(|pos| moved(*pos))
             .collect();
+        self.declared_dynamic = self
+            .declared_dynamic
+            .iter()
+            .filter(|pos| coordinate(**pos) < first || coordinate(**pos) >= end)
+            .map(|pos| moved(*pos))
+            .collect();
         Ok(())
     }
 }
@@ -1402,6 +1418,7 @@ impl<'a> SheetBuilder<'a> {
                 shared_anchors: BTreeMap::new(),
                 arrays: Vec::new(),
                 dynamic_arrays: Vec::new(),
+                declared_dynamic: Vec::new(),
                 shared_valid: BTreeSet::new(),
                 shared_texts: FxHashMap::default(),
                 history: FxHashMap::default(),
@@ -1663,6 +1680,12 @@ impl<'a> SheetBuilder<'a> {
         self.sheet.dynamic_arrays.push(first);
     }
 
+    /// Records that the file says the array formula that starts at `first` is dynamic, though the office calculates it
+    /// as a legacy array and it does not spill (see [`SheetView::declared_dynamic_arrays`]).
+    pub fn mark_declared_dynamic_array(&mut self, first: CellPos) {
+        self.sheet.declared_dynamic.push(first);
+    }
+
     /// Records the cell that carries the formula text of shared group `index`.
     pub fn set_shared_anchor(&mut self, index: u32, anchor: CellPos) {
         self.sheet.shared_anchors.insert(index, anchor);
@@ -1719,6 +1742,9 @@ impl<'a> SheetBuilder<'a> {
         self.sheet
             .dynamic_arrays
             .extend_from_slice(&other.sheet.dynamic_arrays);
+        self.sheet
+            .declared_dynamic
+            .extend_from_slice(&other.sheet.declared_dynamic);
         for (index, anchor) in &other.sheet.shared_anchors {
             self.sheet.shared_anchors.insert(*index, *anchor);
         }
@@ -2105,6 +2131,14 @@ impl<'a> SheetView<'a> {
     #[must_use]
     pub fn dynamic_arrays(&self) -> &'a [CellPos] {
         &self.sheet.dynamic_arrays
+    }
+
+    /// The first cells of the array formulas that the file says are dynamic but that are calculated as legacy arrays,
+    /// which one cell holds the result of (`cm` of an XLSX: the office reads only the first item of the result, so they
+    /// do not spill).
+    #[must_use]
+    pub fn declared_dynamic_arrays(&self) -> &'a [CellPos] {
+        &self.sheet.declared_dynamic
     }
 
     /// The cells inside the array areas, other than the first cell of each, that still hold the

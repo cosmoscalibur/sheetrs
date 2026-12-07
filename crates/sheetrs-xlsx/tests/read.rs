@@ -739,11 +739,16 @@ fn shared_formula_text_cache_trusted() -> TestResult {
 }
 
 #[test]
-fn one_cell_array_cm_dynamic() -> TestResult {
+fn one_cell_array_cm_does_not_spill() -> TestResult {
     let rows = r#"<row r="1"><c r="A1" cm="1"><f t="array" ref="A1">B1:B3</f><v>0</v></c><c r="C1"><f t="array" ref="C1">B1:B3</f><v>0</v></c></row>"#;
     let workbook = single_sheet(rows, None)?;
     let sheet = sheet_of(&workbook)?;
-    assert_eq!(sheet.dynamic_arrays(), [CellPos { row: 0, col: 0 }]);
+    // The office gives the first item only (`cm` is not a spill), and the file still says that the array is dynamic.
+    assert!(sheet.dynamic_arrays().is_empty());
+    assert_eq!(
+        sheet.declared_dynamic_arrays(),
+        [CellPos { row: 0, col: 0 }]
+    );
     Ok(())
 }
 

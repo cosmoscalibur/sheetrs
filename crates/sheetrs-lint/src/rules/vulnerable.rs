@@ -94,7 +94,12 @@ impl Rule for LegacyArray {
 
     fn check(&mut self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
         for (sheet, view) in workbook.sheets().enumerate() {
-            let dynamic = view.dynamic_arrays();
+            let dynamic: Vec<CellPos> = view
+                .dynamic_arrays()
+                .iter()
+                .chain(view.declared_dynamic_arrays())
+                .copied()
+                .collect();
             let areas: Vec<(CellPos, CellPos)> = view
                 .array_areas()
                 .iter()
@@ -272,6 +277,10 @@ mod tests {
             .fill_array(at(8, 0), at(8, 0), "SEQUENCE(3)")
             .expect("array");
         sheet.mark_dynamic_array(at(8, 0));
+        sheet
+            .fill_array(at(10, 0), at(10, 0), "SEQUENCE(3)")
+            .expect("array");
+        sheet.mark_declared_dynamic_array(at(10, 0));
         sheet.finish();
         assert_eq!(
             messages(&workbook, "perfectxl/legacy-array-formula"),

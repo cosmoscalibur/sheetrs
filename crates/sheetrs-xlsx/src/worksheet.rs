@@ -823,7 +823,8 @@ fn load_data_table(
 
 /// An array formula fills the area of its `ref`, which has to start at the cell that holds
 /// the formula; with any other `ref` the cell is dropped, and a range whose end is open fills
-/// only its first row.
+/// only its first row. The `cm` of a cell is kept apart from the arrays that spill: the office
+/// gives the first item only.
 fn load_array(
     pos: CellPos,
     text: &str,
@@ -841,7 +842,7 @@ fn load_array(
     let row = if area.open_ended { pos.row } else { row };
     sheet.fill_array(pos, CellPos { row, col }, text)?;
     if dynamic {
-        sheet.mark_dynamic_array(pos);
+        sheet.mark_declared_dynamic_array(pos);
     }
     Ok(())
 }

@@ -1401,6 +1401,7 @@ impl Workbook {
                 (first, last).hash(&mut hasher);
             }
             sheet.dynamic_arrays().hash(&mut hasher);
+            sheet.declared_dynamic_arrays().hash(&mut hasher);
             sheet.validations().hash(&mut hasher);
             sheet.conditional_formats().hash(&mut hasher);
             (sheet.merged_areas(), sheet.is_protected()).hash(&mut hasher);
@@ -1446,6 +1447,7 @@ impl Workbook {
                 (first, last).hash(&mut hasher);
             }
             sheet.dynamic_arrays().hash(&mut hasher);
+            sheet.declared_dynamic_arrays().hash(&mut hasher);
         }
         for name in &self.names {
             (&name.name, name.scope, &name.expression).hash(&mut hasher);
