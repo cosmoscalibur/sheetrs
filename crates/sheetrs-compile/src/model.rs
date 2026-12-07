@@ -805,6 +805,33 @@ fn get_columns(
     Ok(())
 }
 
+/// Reads the runs of hidden rows that `put_hidden_rows` wrote into the sheet that `builder` builds.
+fn get_hidden_rows(
+    reader: &mut Reader<'_>,
+    builder: &mut sheetrs_core::SheetBuilder<'_>,
+) -> Result<(), Error> {
+    for _ in 0..reader.count()? {
+        let first = reader.small()?;
+        let last = first
+            .checked_add(reader.small()?)
+            .ok_or(Error::Corrupt("a run of rows"))?;
+        let filtered = reader.byte()? != 0;
+        builder.set_row_run(
+            first,
+            last,
+            &LineAttrs {
+                visibility: if filtered {
+                    LineVisibility::Filtered
+                } else {
+                    LineVisibility::Hidden
+                },
+                ..LineAttrs::default()
+            },
+        );
+    }
+    Ok(())
+}
+
 fn get_sheet(
     reader: &mut Reader<'_>,
     workbook: &mut Workbook,
@@ -831,25 +858,7 @@ fn get_sheet(
         2 => Visibility::VeryHidden,
         _ => return Err(Error::Corrupt("a visibility is unknown")),
     });
-    for _ in 0..reader.count()? {
-        let first = reader.small()?;
-        let last = first
-            .checked_add(reader.small()?)
-            .ok_or(Error::Corrupt("a run of rows"))?;
-        let filtered = reader.byte()? != 0;
-        builder.set_row_run(
-            first,
-            last,
-            &LineAttrs {
-                visibility: if filtered {
-                    LineVisibility::Filtered
-                } else {
-                    LineVisibility::Hidden
-                },
-                ..LineAttrs::default()
-            },
-        );
-    }
+    get_hidden_rows(reader, &mut builder)?;
     get_columns(reader, &mut builder)?;
     for _ in 0..reader.count()? {
         let first = CellPos {

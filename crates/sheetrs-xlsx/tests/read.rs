@@ -744,7 +744,7 @@ fn one_cell_array_cm_does_not_spill() -> TestResult {
     let workbook = single_sheet(rows, None)?;
     let sheet = sheet_of(&workbook)?;
     // The office gives the first item only (`cm` is not a spill), and the file still says that the array is dynamic.
-    assert!(sheet.dynamic_arrays().is_empty());
+    assert_eq!(sheet.dynamic_arrays(), []);
     assert_eq!(
         sheet.declared_dynamic_arrays(),
         [CellPos { row: 0, col: 0 }]

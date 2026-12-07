@@ -1324,10 +1324,12 @@ struct Shown {
     kinds: Vec<crate::cell_format::Kind>,
 }
 
+/// The code of a format and the characters of the decimal point and of the thousands that it is read with.
+type ShownKey = (String, char, char, Option<char>);
+
 thread_local! {
-    /// The formats read so far, by code and by the characters of the decimal point and of the thousands that the locale
-    /// of the calculation gives them.
-    static SHOWN: std::cell::RefCell<std::collections::HashMap<(String, char, char, Option<char>), std::rc::Rc<Shown>>> =
+    /// The formats read so far, which the locale of the calculation gives each its characters.
+    static SHOWN: std::cell::RefCell<std::collections::HashMap<ShownKey, std::rc::Rc<Shown>>> =
         std::cell::RefCell::new(std::collections::HashMap::new());
 }
 

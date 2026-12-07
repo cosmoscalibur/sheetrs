@@ -2277,9 +2277,21 @@ impl Resolution<'_> {
         } else {
             (first, last)
         };
+        Some(self.fill_area(entry, (first, last), &array, (rows, columns)))
+    }
+
+    /// The values of the cells from `first` to `last` of the array of formula `entry`, whose result is `array` of
+    /// `rows` and `columns`.
+    fn fill_area(
+        &self,
+        entry: &Entry,
+        (first, last): (CellPos, CellPos),
+        array: &sheetrs_formula::Array,
+        (rows, columns): (usize, usize),
+    ) -> Slot {
         let width = usize::try_from(last.col - first.col + 1).unwrap_or(usize::MAX);
         let count = width * usize::try_from(last.row - first.row + 1).unwrap_or(usize::MAX);
-        Some(Slot::of(
+        Slot::of(
             (0..count)
                 .map(|at| {
                     let (row, column) = (at / width, at % width);
@@ -2312,7 +2324,7 @@ impl Resolution<'_> {
                     self.round_result(entry.sheet(), pos, value)
                 })
                 .collect(),
-        ))
+        )
     }
 }
 
