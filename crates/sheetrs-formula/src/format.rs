@@ -1317,7 +1317,7 @@ pub(crate) fn text_with(format: &str, text: &str) -> String {
 /// The number that a cell shows when it holds `value` and its number format is `format`, which is what a
 /// calculation with precision as shown reads: the places of the section that the number takes
 /// (two more for a percent, those of the exponent for a scientific one, three fewer for each comma of
-/// scale, none for a text format), the fraction that a format of fractions writes. A number with no places
+/// scale, 0 decimals for a text format), the fraction that a format of fractions writes. A number with no places
 /// to round (`General`, a date, a time) is as it is.
 #[must_use]
 pub fn round_as_shown(format: &str, value: f64) -> f64 {

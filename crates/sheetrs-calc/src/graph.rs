@@ -1589,7 +1589,7 @@ impl Graph {
 
     /// What a calculation did, but for the formulas it calculated: `looped` tells which formulas read
     /// themselves, and `loops` are the first ones that were found.
-    fn report_of(&self, looped: &[bool], loops: Vec<Vec<usize>>) -> Report {
+    fn build_report(&self, looped: &[bool], loops: Vec<Vec<usize>>) -> Report {
         Report {
             formulas: self.entries.iter().filter(|entry| entry.live()).count(),
             stale: self
@@ -1701,7 +1701,7 @@ impl Graph {
         let Some((results, looped, loops, spills)) = finished else {
             return Err(Error::ChainTooLong);
         };
-        let mut report = self.report_of(&looped, loops);
+        let mut report = self.build_report(&looped, loops);
         let (calculated, respilled) = self.store(workbook, results, &spills)?;
         report.calculated = calculated;
         Ok((report, respilled))
@@ -2023,9 +2023,10 @@ impl Resolution<'_> {
         let steps = usize::from(settings.steps);
         // A loop that held no number before is read as 0, and so is one that a calculation of the formulas due
         // finds: only a calculation of everything goes on from the numbers of a loop that was calculated.
-        let fresh = members
-            .iter()
-            .any(|member| self.graph.entries[*member].stale);
+        let fresh = !self.hard
+            || members
+                .iter()
+                .any(|member| self.graph.entries[*member].stale);
         let before = |member: &usize| {
             let cells = self.graph.cells_filled_by(*member);
             let entry = &self.graph.entries[*member];
@@ -2160,7 +2161,7 @@ impl Resolution<'_> {
         };
         let extent = self.graph.array_extent(id);
         let Some((first, last)) = extent else {
-            return Some(Slot::One(self.as_shown(
+            return Some(Slot::One(self.round_result(
                 entry.sheet(),
                 entry.pos,
                 match compiled.evaluate_unfilled(&site) {
@@ -2176,7 +2177,7 @@ impl Resolution<'_> {
         // next to it, and is the area of its result. Once it spilled, and while its area holds only
         // the cells that the spill filled, it is calculated over that area as any array is.
         let (first, last) = if view.dynamic_arrays().contains(&entry.pos) {
-            if let Some(held) = Self::spill_held(&view, entry.pos) {
+            if let Some(held) = Self::find_held_spill(&view, entry.pos) {
                 let (rows, columns) = (held.row - entry.pos.row + 1, held.col - entry.pos.col + 1);
                 self.spills.borrow_mut().insert(
                     id,
@@ -2239,7 +2240,7 @@ impl Resolution<'_> {
                         row: first.row + u32::try_from(row).unwrap_or(0),
                         col: first.col + u32::try_from(column).unwrap_or(0),
                     };
-                    self.as_shown(entry.sheet(), pos, value)
+                    self.round_result(entry.sheet(), pos, value)
                 })
                 .collect(),
         ))
@@ -2250,7 +2251,7 @@ impl Resolution<'_> {
     /// The last cell of the area that the spill of the dynamic array at `first` holds, when the area
     /// is more than the cell of the formula and every other cell of it still holds the text that
     /// the spill filled it with.
-    fn spill_held(view: &sheetrs_core::SheetView<'_>, first: CellPos) -> Option<CellPos> {
+    fn find_held_spill(view: &sheetrs_core::SheetView<'_>, first: CellPos) -> Option<CellPos> {
         let (_, last) = view
             .array_areas()
             .iter()
@@ -2325,7 +2326,7 @@ impl Resolution<'_> {
 
     /// The number that the cell at `pos` shows when the document calculates with precision as shown, and
     /// `value` otherwise.
-    fn as_shown(&self, sheet: usize, pos: CellPos, value: Value) -> Value {
+    fn round_result(&self, sheet: usize, pos: CellPos, value: Value) -> Value {
         match value {
             Value::Number(number) if self.workbook.config().precision_as_shown => Value::Number(
                 sheetrs_formula::round_as_shown(self.workbook.number_format_of(sheet, pos), number),
@@ -2336,7 +2337,7 @@ impl Resolution<'_> {
 
     /// What a formula of a loop that has no result yet is read as: 0 when the loop was never calculated,
     /// and the number its cell holds otherwise.
-    fn first_value(&self, id: usize, sheet: usize, pos: CellPos) -> Value {
+    fn read_unsettled(&self, id: usize, sheet: usize, pos: CellPos) -> Value {
         let held = (self.hard && !self.graph.entries[id].stale)
             .then(|| {
                 self.workbook
@@ -2366,7 +2367,7 @@ impl Resolution<'_> {
 
     /// The first and the last cell of the array that formula `id` fills in this calculation: the area of
     /// the spill that a dynamic array has now, or what the graph holds.
-    fn extent_of(&self, id: usize) -> Option<(CellPos, CellPos)> {
+    fn find_extent(&self, id: usize) -> Option<(CellPos, CellPos)> {
         let spill = self.spills.borrow().get(&id).copied();
         match spill {
             Some((rows, columns)) => {
@@ -2407,13 +2408,13 @@ impl Resolver for Resolution<'_> {
                 && !self.reads_its_own_spill(id))
             .then(|| {
                 if self.workbook.config().iteration.enabled {
-                    self.first_value(id, sheet, pos)
+                    self.read_unsettled(id, sheet, pos)
                 } else {
                     circular()
                 }
             });
         };
-        let at = match self.extent_of(id) {
+        let at = match self.find_extent(id) {
             None => 0,
             Some((first, last)) => {
                 if pos.row > last.row || pos.col > last.col {

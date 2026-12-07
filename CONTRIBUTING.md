@@ -183,6 +183,8 @@ scripts/oracle-run.sh observe_settings.py <cases> <output>                      
 scripts/oracle-run.sh observe_spill.py    <cases> <output>                       # dynamic arrays that spill
 scripts/oracle-run.sh observe_precision.py <cases> <output>                       # precision as shown
 scripts/oracle-run.sh observe_labels.py    <cases> <output>                       # names read as labels
+scripts/oracle-run.sh observe_external.py <output>                              # references to the cache of an external link
+scripts/oracle-run.sh observe_tables.py   <output>                              # structured references of a table part
 scripts/oracle-run.sh observe_locale.py   <tag> <data> <inputs> <output>         # a system locale of the office
 scripts/oracle-run.sh observe_l10n_office.py <output-dir>                         # the locale of each format against the profile of the office
 scripts/oracle-run.sh dump_locale.py <output.json> <tag>[=<lcid>]...              # what the office knows of a locale

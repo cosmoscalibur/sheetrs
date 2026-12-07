@@ -347,7 +347,7 @@ fn at(row: u32, col: u32) -> CellPos {
 }
 
 /// A formula of ODS as the office shows it: its references without brackets and without the point.
-fn as_shown(formula: &str) -> String {
+fn show_formula(formula: &str) -> String {
     formula.replace("[.", "").replace(']', "")
 }
 
@@ -363,7 +363,7 @@ fn lint_data_read_as_the_oracle() -> Result<(), Box<dyn StdError>> {
         std::fs::write(&path, &bytes)?;
         paths.push(path);
         let workbook = sheetrs_ods::read(Cursor::new(bytes))?;
-        models.push((name, sheetrs_testkit::lint_data::lines(&workbook, as_shown)));
+        models.push((name, sheetrs_testkit::lint_data::lines(&workbook, show_formula)));
     }
     let dumps = sheetrs_testkit::lint_data::dump(&paths)?;
     for ((name, model), oracle) in models.iter().zip(&dumps) {

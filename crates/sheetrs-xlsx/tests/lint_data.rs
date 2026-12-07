@@ -240,7 +240,7 @@ fn at(row: u32, col: u32) -> CellPos {
 }
 
 /// The formulas of the conditional formats of an XLSX are in the grammar that the office shows.
-fn as_shown(formula: &str) -> String {
+fn show_formula(formula: &str) -> String {
     formula.to_owned()
 }
 
@@ -257,7 +257,7 @@ fn lint_data_read_as_the_oracle() -> Result<(), Box<dyn StdError>> {
         std::fs::write(&path, &bytes)?;
         paths.push(path);
         let workbook = sheetrs_xlsx::read(Cursor::new(bytes))?;
-        models.push((name, sheetrs_testkit::lint_data::lines(&workbook, as_shown)));
+        models.push((name, sheetrs_testkit::lint_data::lines(&workbook, show_formula)));
     }
     let dumps = sheetrs_testkit::lint_data::dump(&paths)?;
     for ((name, model), oracle) in models.iter().zip(&dumps) {

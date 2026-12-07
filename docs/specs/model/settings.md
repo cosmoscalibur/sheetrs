@@ -37,7 +37,7 @@ Precision as shown (`Settings::precision_as_shown`, `fullPrecision="0"` in XLSX,
 calculation read each number of a cell as the cell shows it, and store each result of a formula as its cell shows it. The places
 are those of the section of the number format that the number takes (a negative number takes the second section, a condition
 picks its own): the decimals, two more for a percent, those of the exponent less the power of ten of the number for a scientific
-format, three less for each comma of scale after the last place, none for a text format; a fraction is the one that the format
+format, three less for each comma of scale after the last place, 0 decimals for a text format (`@`); a fraction is the one that the format
 writes. A number with `General`, a date or a time is as it is, and a format whose sections write different things
 (`0.00E+00;0.0`) rounds to the places of the section that the number takes. The cell keeps the number that was written in
 it, and what reads it reads the rounded one (`1.005` in `0.00` is read as `1.01`), `SUBTOTAL` and `AGGREGATE` among the functions that read ranges. The oracle gives the same numbers when the file
