@@ -1,0 +1,13 @@
+[1]Data!A1	5	='file:///nowhere/other.xlsx'#$Data.A1
+[1]Data!A1+[1]Data!A2	12	='file:///nowhere/other.xlsx'#$Data.A1+'file:///nowhere/other.xlsx'#$Data.A2
+SUM([1]Data!A1:A2)	12	=SUM('file:///nowhere/other.xlsx'#$Data.A1:A2)
+[1]Data!A3	x	='file:///nowhere/other.xlsx'#$Data.A3
+[1]Data!B1	1	='file:///nowhere/other.xlsx'#$Data.B1
+[1]Data!A4	#N/A	='file:///nowhere/other.xlsx'#$Data.A4
+[1]Data!A9	0	='file:///nowhere/other.xlsx'#$Data.A9
+[1]Missing!A1	Err:540	='file:///nowhere/other.xlsx'#$Missing.A1
+[2]Data!A1	#NAME?	=[2]data!a1
+SUM([1]Data!A1:A3)	12	=SUM('file:///nowhere/other.xlsx'#$Data.A1:A3)
+COUNT([1]Data!A1:A4)	2	=COUNT('file:///nowhere/other.xlsx'#$Data.A1:A4)
+ISERROR([1]Data!A4)	FALSE	=ISERROR('file:///nowhere/other.xlsx'#$Data.A4)
+ROWS([1]Data!A1:A4)	4	=ROWS('file:///nowhere/other.xlsx'#$Data.A1:A4)

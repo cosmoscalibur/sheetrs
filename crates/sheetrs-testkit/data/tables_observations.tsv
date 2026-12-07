@@ -1,0 +1,13 @@
+SUM(Table1[Col])	6	=SUM(Table1[Col])
+Table1[[#This Row],[Col2]]*2	20	=Table1[[#This Row];[Col2]]*2
+Table1[@Col2]	#NAME?	=Table1[@col2]
+Table1[[#Headers],[Col]]	Col	=Table1[[#Headers];[Col]]
+SUM(Table1[#All])	66	=SUM(Table1[#All])
+ROWS(Table1)	4	=ROWS(Table1)
+SUM(Table1[[Col]:[Col2]])	66	=SUM(Table1[[Col]:[Col2]])
+Table1[Col]	#VALUE!	=Table1[Col]
+COUNTA(Table1[#Headers])	2	=COUNTA(Table1[#Headers])
+SUM(Table1[[#Data],[Col2]])	60	=SUM(Table1[[#Data];[Col2]])
+INDEX(Table1[Col],2)	2	=INDEX(Table1[Col];2)
+SUM(Table1[[#Totals],[Col]])	#REF!	=SUM(Table1[[#Totals];[Col]])
+database ranges	Table1
