@@ -126,7 +126,29 @@ its row in `performance-budget.tsv`, so each of them can only improve.
 | Time of the books of `motor usuario` | 25–27 % of the office, over the goal of 15 % | Not a point of pain for the maintainer. Writing with the fastest compression takes 0.5 s less but makes the file 55 % larger, over the 5 % limit of the output size. |
 | Time of the read of `TC2025` and `usuario 5` | 0.24 s and 0.18 s over the reader before the XLSX read fix of 23 November | What remains is spread in pieces of 1 % to 6 % of the read (the scanner of `compiles`, `well_formed`, `calls_any`, decoding), none worth more than 0.05 s alone. |
 | The graph built again after the deletions | 0.33 s in `PT2026`, 0.65 s in `TC2025` | The last calculation needs it. Giving it the reads of the deletion saves only the reading of the texts. |
-| Dynamic arrays in one sheet | Each of them a `SEQUENCE(2)` that spills for the first time in a calculation of everything (release build, `Options::all`, median of 15 runs), stacked in a column every third row: 0.1 ms for 1 and for 10, 1.4 ms for 100, 30 ms for 500, 165 ms for 1 000 and 1.1 s for 2 000; side by side in a row, 1.5 s for 2 000. The time grows with more than the square of the arrays | The areas of the arrays of a sheet are looked up one by one by the graph and by `Workbook::resize_array`. A workbook with that many dynamic arrays is not among the books measured. |
+| Dynamic arrays in one sheet | The time grows in proportion to the arrays: 6 ms for 2 000 `SEQUENCE(2)` stacked in a column, 58 ms for 20 000 and 123 ms for 40 000 (release build, `Options::all`, first spill of each in a calculation of everything), see the table below | The peak memory is 3 % to 6 % over the one before the change (`SpillIndex`, the area maps of the graph), 7.1 MB against 6.9 MB at 2 000 arrays. A workbook with that many dynamic arrays is not among the books measured. |
+
+Dynamic arrays in one sheet, the first calculation of everything of a sheet of `SEQUENCE(2)` arrays one cell apart from
+each other (`cargo run --release -p sheetrs-calc --example dynamic_arrays -- <count> <column|row> <runs>`; median of 15 runs,
+two rounds interleaved, in the container; peak is `VmHWM` of the process), before (`e56df8b`) and after the change that makes
+the questions about the areas of the arrays cost the same whatever their number:
+
+| Arrays | Layout | Before | After | Peak before | Peak after |
+| --- | --- | --- | --- | --- | --- |
+| 1 | column | 0.09–0.11 ms | 0.10–0.11 ms | 5.8 MB | 5.7–5.8 MB |
+| 10 | column | 0.11–0.15 ms | 0.10–0.11 ms | 5.6–5.9 MB | 5.7–5.8 MB |
+| 100 | column | 1.3–1.4 ms | 0.33–0.34 ms | 5.8 MB | 5.9 MB |
+| 500 | column | 28 ms | 2.0 ms | 6.1 MB | 6.3–6.4 MB |
+| 1 000 | column | 159–164 ms | 3.5–3.7 ms | 6.4–6.5 MB | 6.7–6.8 MB |
+| 2 000 | column | 1.05 s | 6.3–7.0 ms | 6.8–6.9 MB | 7.1 MB |
+| 2 000 | row | 1.49–1.51 s | 6.8–7.1 ms | 7.7 MB | 8.2–8.3 MB |
+| 5 000 | column | 14.7–14.9 s (1 run) | 15 ms | 7.9–8.1 MB | 9.0 MB |
+| 20 000 | column | not run | 58 ms | not run | 21 MB |
+| 20 000 | row | not run | 57 ms | not run | 32 MB |
+| 40 000 | column | not run | 123 ms | not run | 30 MB |
+
+Before the change the time went with more than the square of the arrays (`spill_blocked` read the areas of every dynamic array of the sheet
+for each array, and looked each up by a scan) and the writes of the spills sealed the columns of the sheet once for each array.
 
 ## Optimization candidates (M8)
 
