@@ -1,7 +1,8 @@
 //! A name that is not defined is read as the label of a column or a row that holds it as text, as the oracle
 //! reads it in a document of ODS: each case of `labels_cases.tsv` is a sheet and the value that the oracle shows
 //! in `labels_observations.tsv` for the cells it reads, with the setting of the document that finds the labels
-//! on and off.
+//! on and off. The edits of the cases (`edit:` lines) are the ones that the oracle keeps its value for (see the
+//! open defects of `model/settings.md`).
 
 use std::collections::HashMap;
 use std::error::Error as StdError;
@@ -49,9 +50,6 @@ fn shown(workbook: &Workbook, sheet: &str, pos: CellPos) -> String {
     }
 }
 
-/// The cases whose formula the parser does not read (see the open defects of `formulas/text.md`).
-const OPEN: &[&str] = &["spaces_true", "spaces_false"];
-
 #[test]
 fn labels_are_names_as_the_oracle_reads_them() -> TestResult {
     let mut observed: HashMap<(String, String), String> = HashMap::new();
@@ -63,11 +61,11 @@ fn labels_are_names_as_the_oracle_reads_them() -> TestResult {
         );
     }
     let mut differences = Vec::new();
-    for line in fs::read_to_string(CASES)?.lines().filter(|l| !l.is_empty()) {
+    for line in fs::read_to_string(CASES)?
+        .lines()
+        .filter(|l| !l.is_empty() && !l.starts_with("edit:"))
+    {
         let fields: Vec<&str> = line.split('\t').collect();
-        if OPEN.contains(&fields[0]) {
-            continue;
-        }
         let mut workbook = Workbook::new();
         workbook.set_formula_grammar(FormulaGrammar::OpenFormula);
         workbook.set_settings(Settings {

@@ -459,12 +459,10 @@ fn read_chunk(
             .map(|(pos, formula, _, _)| {
                 let expression = reader.read(view, sheet, *pos, *formula)?;
                 let mut found = reads(&expression, sheets, sheet, defined);
-                found.areas.extend(sheetrs_formula::label_areas(
-                    reader.workbook,
-                    sheet,
-                    *pos,
-                    &expression,
-                ));
+                let labels =
+                    sheetrs_formula::find_label_reads(reader.workbook, sheet, *pos, &expression);
+                found.areas.extend(labels.areas);
+                found.places.extend(labels.places);
                 Some(found)
             })
             .collect()

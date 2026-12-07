@@ -6,7 +6,9 @@ and then each cell as `address|kind:content`, where `kind` is `n` for a number, 
 in the grammar of ODS (`of:=` is added). `flag` is `table:automatic-find-labels` of the document. The sheets are
 cells of one document of ODS that the office loads and calculates; each line of the output is
 `name<TAB>cell<TAB>value<TAB>formula` for the cells that the case reads, with the value as the office shows it
-and the formula as it holds it.
+and the formula as it holds it. A line `edit:case<TAB>step<TAB>address=content<TAB>cells to read` writes `content` in
+the cell (`s:text` is a text, a number is a number, nothing clears it) after the cases are read, with no calculation
+of everything, and its output lines are those of the `step`.
 """
 
 import importlib.util
@@ -87,9 +89,12 @@ def package(path, cases):
 
 def main():
     cases_path, output = sys.argv[1:3]
-    cases = []
+    cases, edits = [], []
     for line in config.read_lines(cases_path):
         name, flag, reads, *cells = line.split("\t")
+        if name.startswith("edit:"):
+            edits.append((name[5:], flag, reads, cells[0].split(",")))
+            continue
         cases.append((name, flag, [tuple(cell.split("|", 1)) for cell in cells], reads.split(",")))
     work = Path(tempfile.mkdtemp(prefix="labels_", dir=config.WORK))
     pipe = "p" + uuid.uuid4().hex[:8]
@@ -109,6 +114,21 @@ def main():
                     for address in reads:
                         cell = sheet.getCellRangeByName(address)
                         out.write(f"{name}\t{address}\t{cell.getString()}\t{cell.getFormula()}\n")
+                for case, step, edit, reads in edits:
+                    if not any(n == case and f == flag for n, f, _, _ in chosen):
+                        continue
+                    sheet = document.Sheets.getByName(case)
+                    address, content = edit.split("=", 1)
+                    cell = sheet.getCellRangeByName(address)
+                    if content.startswith("s:"):
+                        cell.setString(content[2:])
+                    elif content:
+                        cell.setValue(float(content))
+                    else:
+                        cell.clearContents(1 | 2 | 4 | 16)
+                    for address in reads:
+                        cell = sheet.getCellRangeByName(address)
+                        out.write(f"{step}\t{address}\t{cell.getString()}\t{cell.getFormula()}\n")
                 document.close(True)
     finally:
         oracle.kill_office(office)

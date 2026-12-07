@@ -49,7 +49,7 @@ counts, by the rows and the columns between them taken together, and the first b
 with a number right under it is the column below it, and any other is the row to its right, each to the end of the
 sheet, whatever the next cell holds. A single value of a name is the cell where the row or the column of the formula meets it;
 where they do not, or where that is the cell of the formula, it is `#REF!`, and a function that reads a range (`SUM(Sales)`) reads
-all of it. A formula that reads a label depends on the cells it stands for. The oracle gives `#NAME?` for each of them when the
+all of it. A name between single quotes that no sheet answers to (`'Net Sales'`) is a name, and the label with the text between the quotes. A formula that reads a label depends on the cells it stands for. The oracle gives `#NAME?` for each of them when the
 setting is off, and for a name that no cell holds, or that a number holds (`labels_are_names_as_the_oracle_reads_them`).
 
 ## Options that are kept and change nothing that is calculated

@@ -1476,3 +1476,37 @@ fn compiled_form_calculates_with_precision_as_shown_as_the_workbook_does() -> Te
     assert_eq!(program.run(&Values::default(), &clock_all())?, reference);
     Ok(())
 }
+
+#[test]
+fn pruning_keeps_the_label_that_a_name_stands_for() -> TestResult {
+    let mut book = Workbook::new();
+    book.set_formula_grammar(sheetrs_core::FormulaGrammar::OpenFormula);
+    book.set_settings(sheetrs_core::Settings::ods_absent());
+    let mut sheet = book.sheet_builder("S");
+    for (address, cell) in [
+        ("A1", text("Sales")),
+        ("A2", num(10.0)),
+        ("A3", num(20.0)),
+        // The label of a farther cell, which the nearest one wins over.
+        ("H1", text("Sales")),
+        ("D2", formula("of:=Sales*2")),
+    ] {
+        sheet.set(at(address)?, &cell)?;
+    }
+    sheet.finish();
+    let manifest = Manifest::from_json(
+        br#"{"version": 2, "inputs": [{"ref": "S!A2"}], "outputs": [{"ref": "S!D2"}]}"#,
+    )?;
+    let compiled = compile(&mut book, Some(&manifest), None)?;
+    let kept = decode(&compiled.payload.model)?;
+    for address in ["A1", "A2", "A3", "H1"] {
+        let pos = at(address)?;
+        let held = kept.sheet("S").and_then(|view| view.get(pos));
+        assert!(held.is_some(), "{address}");
+    }
+    let mut program = Program::load(&compiled.payload)?;
+    let inputs = Values(vec![("S!A2".into(), Data::Cell(Scalar::Number(7.0)))]);
+    let outputs = program.run(&inputs, &clock())?;
+    assert_eq!(scalar(&outputs, "S!D2"), Some(Scalar::Number(14.0)));
+    Ok(())
+}

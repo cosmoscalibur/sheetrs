@@ -42,3 +42,27 @@ label_with_data_both	true	B2,C1	A1|s:Sales	A2|n:10	B1|n:3	B2|f:Sales*1	C1|f:Sale
 empty_below_row_data	true	C2	A1|s:Sales	B1|n:3	A2|n:4	C2|f:Sales*1
 in_range_op	true	C2	A1|s:Sales	A2|n:4	A3|n:5	C2|f:SUM(Sales)+MAX(Sales)
 label_ref_range	true	C2	A1|s:Sales	A2|n:4	A3|n:5	C2|f:SUM(Sales;A3)
+self_in_column	true	A4,A3	A1|s:Sales	A2|n:10	A3|n:20	A4|f:Sales
+self_in_column_sum	true	A4	A1|s:Sales	A2|n:10	A3|n:20	A4|f:SUM(Sales)
+self_in_row	true	D1,C2	A1|s:Total	B1|n:5	C1|n:6	D1|f:Total*2	A2|n:0
+self_in_row_sum	true	D1	A1|s:Total	B1|n:5	C1|n:6	D1|f:SUM(Total)
+self_in_column_after	true	B1	A1|s:Sales	A2|n:10	A3|n:20	B1|f:Sales
+self_sum_middle	true	A3	A1|s:Sales	A2|n:10	A3|f:SUM(Sales)	A4|n:30
+self_sum_row_middle	true	C1	A1|s:Total	B1|n:5	C1|f:SUM(Total)	D1|n:7
+self_count_middle	true	A3	A1|s:Sales	A2|n:10	A3|f:COUNT(Sales)	A4|n:30
+self_sum_off	false	A4	A1|s:Sales	A2|n:10	A3|n:20	A4|f:SUM(Sales)
+self_sum_first	true	A2	A1|s:Sales	A2|f:SUM(Sales)	A3|n:5
+self_sum_row_first	true	B1	A1|s:Total	B1|f:SUM(Total)	C1|n:3
+self_sum_below_number	true	A4	A1|s:Sales	A2|n:10	A3|n:20	A4|f:SUM(Sales)	A5|n:7
+below_formula_number	true	C2	A1|s:Sales	A2|f:1+1	C2|f:Sales*1
+below_formula_text	true	C2	A1|s:Sales	A2|f:"x"&"y"	C2|f:Sales&"z"
+below_formula_empty_text	true	C2	A1|s:Sales	A2|f:""	C2|f:Sales&"z"
+below_formula_error	true	C2	A1|s:Sales	A2|f:1/0	C2|f:Sales&"z"
+edit_new_label	true	D2	A1|s:Sales	A2|n:10	A3|n:20	D2|f:Sales*1
+edit_retyped	true	D2	A1|s:Sales	A2|n:10	A3|n:20	D2|f:Sales*1
+edit_cleared	true	D2	A1|s:Sales	A2|n:10	A3|n:20	D2|f:Sales*1
+edit_label_below	true	D2	A1|s:Sales	A2|n:10	A3|n:20	D2|f:Sales*1
+edit:edit_new_label	new_label_typed	B1=s:Sales	D2
+edit:edit_retyped	label_retyped	A1=s:Other	D2
+edit:edit_cleared	label_cleared	A1=	D2
+edit:edit_label_below	label_below_text	A2=s:abc	D2

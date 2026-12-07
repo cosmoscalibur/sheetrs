@@ -378,18 +378,13 @@ pub(crate) fn name(text: &str, site: &Site<'_>, frame: &mut Frame) -> Operand {
         .map(|name| (name.name.as_str(), name.scope))
         .collect();
     let Some(found) = find_name(text, site.sheet, &defined) else {
-        // A label is a name for the cells next to it; the formula that holds it cannot be among them.
+        // A label is a name for the cells next to it, but for the cell of the formula.
         return match crate::labels::find_label(site.workbook, site.sheet, site.cell, text) {
-            Some(area)
-                if (area.rows.0..=area.rows.1).contains(&site.cell.row)
-                    && (area.columns.0..=area.columns.1).contains(&site.cell.col) =>
-            {
-                error(ErrorKind::Ref)
-            }
-            Some(area) => {
+            Some(crate::labels::Label::Cells(area)) => {
                 crate::labels::mark(area);
                 Operand::Area(area)
             }
+            Some(crate::labels::Label::Nothing) => error(ErrorKind::Ref),
             None => error(ErrorKind::Name),
         };
     };

@@ -630,7 +630,12 @@ impl Parser<'_> {
             });
         }
         if self.peek() != Some('!') {
-            return Err(Error);
+            // A text between single quotes that names no sheet is a name that is not defined, which can be a
+            // label with spaces (`'Net Sales'*2`).
+            return Ok(Kind::Name {
+                text: self.chars[start..self.at].iter().collect(),
+                defined: false,
+            });
         }
         self.at += 1;
         let sheets = match name.split_once(':') {
