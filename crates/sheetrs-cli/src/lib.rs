@@ -31,8 +31,8 @@ pub struct RunArgs {
     pub output_book: Option<PathBuf>,
     /// The moment of the calculation as a serial date; the clock of the system when it is not given.
     pub now: Option<f64>,
-    /// The minutes east of UTC of the clock of the system, as `--utc-offset` gives them or as the
-    /// zone of `--timezone` has them now; the one that comes last wins.
+    /// The minutes east of UTC of the clock of the system, as `--utc-offset` gives them; UTC when it
+    /// is not given.
     pub utc_offset: i32,
     /// The seed of the random functions.
     pub seed: Option<u64>,
@@ -82,7 +82,6 @@ impl RunArgs {
                     .parse()
                     .map_err(|_| "--utc-offset is minutes")?;
             }
-            "--timezone" => self.utc_offset = zone::offset_minutes_now(&value(name)?)?,
             "--seed" => self.seed = Some(value(name)?.parse().map_err(|_| "--seed is a number")?),
             "--payload" => self.payload = Some(PathBuf::from(value(name)?)),
             "--manifest" => self.print_manifest = true,
