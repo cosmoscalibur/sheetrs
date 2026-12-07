@@ -816,21 +816,47 @@ fn utc_clock_is_the_system_time() -> Result<(), Box<dyn StdError>> {
     Ok(())
 }
 
+/// The zones that `local_clock_is_the_system_time_in_the_zone_of_the_system` runs in, with their offset from UTC in
+/// hours: a fraction of an hour, and an offset that puts the local day ahead of the day in UTC for most of the day.
+#[cfg(not(target_family = "wasm"))]
+const ZONES: &[(&str, f64)] = &[("Asia/Kolkata", 5.5), ("Pacific/Kiritimati", 14.0)];
+
+/// The local clock is the time of the system in the zone that `TZ` names: the test runs again in a process whose `TZ`
+/// is each of `ZONES`, where it reads the offset it was given.
+#[cfg(not(target_family = "wasm"))]
 #[test]
 fn local_clock_is_the_system_time_in_the_zone_of_the_system() -> Result<(), Box<dyn StdError>> {
-    let offset_days = || -> Result<f64, Box<dyn StdError>> {
-        let seconds = i64::try_from(
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)?
-                .as_secs(),
-        )?;
-        let zone = jiff::tz::TimeZone::system();
-        Ok(f64::from(zone.to_offset(jiff::Timestamp::new(seconds, 0)?).seconds()) / 86_400.0)
-    };
-    let before = epoch_days_now()? + offset_days()? + 25_569.0;
-    let got = at_clock(DateSystem::Date1900, Clock::Local, "NOW()")??;
-    let after = epoch_days_now()? + offset_days()? + 25_569.0;
-    assert!(before - 1e-9 <= got && got <= after + 1e-9, "{got}");
+    if let Ok(hours) = std::env::var("SHEETRS_ZONE_HOURS") {
+        let hours: f64 = hours.parse()?;
+        let local = at_clock(DateSystem::Date1900, Clock::Local, "NOW()")??;
+        let utc = at_clock(DateSystem::Date1900, Clock::Utc, "NOW()")??;
+        assert!(
+            (local - utc - hours / 24.0).abs() < 1e-3,
+            "local {local}, UTC {utc}, hours {hours}"
+        );
+        return Ok(());
+    }
+    for (zone, hours) in ZONES {
+        let status = std::process::Command::new(std::env::current_exe()?)
+            .args([
+                "--exact",
+                "local_clock_is_the_system_time_in_the_zone_of_the_system",
+            ])
+            .env("TZ", zone)
+            .env("SHEETRS_ZONE_HOURS", hours.to_string())
+            .status()?;
+        assert!(status.success(), "{zone}");
+    }
+    Ok(())
+}
+
+/// A WebAssembly target reads no zone of the system, whatever `TZ` and the files of its host say.
+#[cfg(target_family = "wasm")]
+#[test]
+fn local_clock_is_utc_on_webassembly() -> Result<(), Box<dyn StdError>> {
+    let local = at_clock(DateSystem::Date1900, Clock::Local, "NOW()")??;
+    let utc = at_clock(DateSystem::Date1900, Clock::Utc, "NOW()")??;
+    assert!((local - utc).abs() < 1e-3, "local {local}, UTC {utc}");
     Ok(())
 }
 

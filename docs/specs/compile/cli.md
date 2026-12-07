@@ -33,9 +33,9 @@ sheetrs run <artifact|payload|book> [run options] [--utc] [--locale TAG]     (--
   compiler as the locale does: `--utc` (or `"clock": "utc"` in the manifest; the option wins) chooses UTC, and without it the
   clock is local time (`"clock": "local"`). The compiled form keeps the choice, so an artifact or a payload takes no clock option,
   and `run` takes `--utc` only for a book (compiled in memory, or `--uncompiled`). Local time is the time zone that the system where the
-  calculation runs has, as its configuration gives it (`TZ`, `/etc/localtime`, the settings of Windows), at the instant of the
-  reading, so an artifact compiled with local time gives the local time of each machine it runs on and one compiled with `--utc`
-  gives UTC on all of them. No option names a time zone or an offset. `--now` gives the instant and wins over either choice.
+  calculation runs has, as its configuration gives it (`TZ` and the zone database of the system, `/etc/localtime`, the settings of Windows), at the instant of the
+  reading (UTC where the system has no zone, and on WebAssembly, see [WebAssembly](wasm.md)), so an artifact compiled with local time gives the local time of each machine it runs on and one compiled with `--utc`
+  gives UTC on all of them. No option names a time zone or an offset. `--now` gives the moment and wins over either choice.
 - `--locale TAG` (`es-CO`, `es_CO.UTF-8`) is the locale of the calculation, and it belongs to the compiler: `compile` takes it (or
   the `locale` of its manifest; the option wins) and the compiled form is calculated again in it and keeps it, so an artifact or
   a payload takes no locale option, and `run` takes it only for a book (compiled in memory, or `--uncompiled`). Without it is

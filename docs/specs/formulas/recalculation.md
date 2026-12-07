@@ -32,7 +32,8 @@ results of the model.
 
 `TODAY` and `NOW` are the moment of `Options::now`, a `Clock`: `Fixed` is a serial date of the date
 system of the workbook, `Utc` is the time of the system in UTC and `Local` is the time of the system in the time zone that
-the system where the calculation runs has at that instant. Both are converted
+the system where the calculation runs has at that instant, UTC where the system has none and on WebAssembly (measured in
+[WebAssembly](../compile/wasm.md)). Both are converted
 to a serial date of the date system. Tests: `utc_clock_is_the_system_time`,
 `local_clock_is_the_system_time_in_the_zone_of_the_system` and `clock_outside_dates_errors`
 in `sheetrs-calc`.

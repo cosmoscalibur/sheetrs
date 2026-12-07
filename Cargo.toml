@@ -23,7 +23,7 @@ sheetrs-xlsx = { path = "crates/sheetrs-xlsx" }
 sheetrs-testkit = { path = "crates/sheetrs-testkit" }
 dhat = "0.3"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
-jiff = { version = "1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+jiff = { version = "1.0", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 libm = { version = "=0.2.16", default-features = false }
 proptest = { version = "1", default-features = false, features = ["std", "bit-set"] }
 quick-xml = "0.42"

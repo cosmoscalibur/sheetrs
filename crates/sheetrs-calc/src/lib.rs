@@ -14,7 +14,9 @@ pub enum Clock {
     /// A serial date of the date system of the workbook with the time as its fraction.
     Fixed(f64),
     /// The clock of the system in local time: the time zone that the system the calculation runs
-    /// on has, with the rules of its daylight saving time at that instant.
+    /// on has, with the rules of its daylight saving time at that instant. A WebAssembly target has no zone
+    /// of the system that its host gives (neither `TZ` nor the zone files are read there), so it is UTC, as it is
+    /// on a machine that has no zone configured.
     Local,
     /// The clock of the system in UTC.
     Utc,
@@ -28,6 +30,7 @@ impl Clock {
         }
         let elapsed = since_epoch()?;
         let seconds = i64::try_from(elapsed.as_secs()).map_err(|_| Error::Clock)?;
+        #[cfg(not(target_family = "wasm"))]
         let offset = match self {
             Self::Local => {
                 let instant = jiff::Timestamp::new(seconds, 0).map_err(|_| Error::Clock)?;
@@ -35,6 +38,8 @@ impl Clock {
             }
             _ => 0,
         };
+        #[cfg(target_family = "wasm")]
+        let offset = 0_i64;
         let local = seconds.checked_add(offset).ok_or(Error::Clock)?;
         let day = date_system
             .serial_of_epoch_day(local.div_euclid(86_400))

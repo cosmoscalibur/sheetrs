@@ -9,9 +9,12 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
-jiff.workspace = true
 sheetrs-core.workspace = true
 sheetrs-formula.workspace = true
+
+# A WebAssembly target has no zone of the system to read.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+jiff.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

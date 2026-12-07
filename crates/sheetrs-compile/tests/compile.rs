@@ -187,28 +187,53 @@ fn manifest_clock_is_local_or_utc() -> TestResult {
     Ok(())
 }
 
+/// The zone in which `compiled_workbook_runs_with_the_clock_it_was_compiled_with` runs, 14 hours ahead of UTC.
+#[cfg(not(target_family = "wasm"))]
+const ZONE: &str = "Pacific/Kiritimati";
+
+/// A compiled workbook reads the clock that its manifest chose: the test runs again in a process whose zone is 14
+/// hours ahead of UTC, where `NOW` of the local clock is 14 hours after the one of UTC.
+#[cfg(not(target_family = "wasm"))]
 #[test]
 fn compiled_workbook_runs_with_the_clock_it_was_compiled_with() -> TestResult {
-    let mut book = workbook(&[("S", vec![("A1", formula("TODAY()"))])], &[], &[])?;
-    let manifest =
-        Manifest::from_json(br#"{"version": 2, "outputs": [{"ref": "S!A1"}], "clock": "utc"}"#)?;
-    let compiled = compile(&mut book, Some(&manifest), None)?;
-    let mut program = Program::load(&compiled.payload)?;
-    let epoch_day = |seconds: u64| seconds / 86_400 + 25_569;
-    let now = || -> Result<u64, Box<dyn std::error::Error>> {
-        Ok(std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)?
-            .as_secs())
+    if std::env::var_os("SHEETRS_ZONE_CHILD").is_none() {
+        let status = std::process::Command::new(std::env::current_exe()?)
+            .args([
+                "--exact",
+                "compiled_workbook_runs_with_the_clock_it_was_compiled_with",
+            ])
+            .env("TZ", ZONE)
+            .env("SHEETRS_ZONE_CHILD", "1")
+            .status()?;
+        assert!(status.success());
+        return Ok(());
+    }
+    let run = |clock: &str| -> Result<f64, Box<dyn std::error::Error>> {
+        let mut book = workbook(&[("S", vec![("A1", formula("NOW()"))])], &[], &[])?;
+        let manifest = Manifest::from_json(
+            format!(r#"{{"version": 2, "outputs": [{{"ref": "S!A1"}}], "clock": "{clock}"}}"#)
+                .as_bytes(),
+        )?;
+        let compiled = compile(&mut book, Some(&manifest), None)?;
+        let mut program = Program::load(&compiled.payload)?;
+        let values = program.run(&Values::default(), &RunOptions::default())?;
+        match scalar(&values, "S!A1") {
+            Some(Scalar::Number(serial)) => Ok(serial),
+            other => Err(format!("{other:?}").into()),
+        }
     };
-    let before = epoch_day(now()?);
-    let got = scalar(
-        &program.run(&Values::default(), &RunOptions::default())?,
-        "S!A1",
-    );
+    let utc = run("utc")?;
+    let local = run("local")?;
     assert!(
-        matches!(got, Some(Scalar::Number(day)) if (f64::from(u32::try_from(before)?)..=f64::from(u32::try_from(epoch_day(now()?))?)).contains(&day)),
-        "{got:?}"
+        (local - utc - 14.0 / 24.0).abs() < 1e-3,
+        "local {local}, UTC {utc}"
     );
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_secs_f64()
+        / 86_400.0
+        + 25_569.0;
+    assert!((utc - now).abs() < 1e-3, "UTC {utc}, system {now}");
     Ok(())
 }
 

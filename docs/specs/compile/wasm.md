@@ -22,10 +22,20 @@ wasmtime run -S inherit-env -W max-memory-size=2147483648 -W max-wasm-stack=2684
 (512 KiB by default): the parser and the calculation recurse, and a real workbook overflows the default. The module path
 `--dir /path/to/dir` with the same absolute path did not find the module; mapping the directory as `.` does.
 
+## The clock
+
+A WebAssembly runtime has no time zone of the system: `TZ` and the zone files of the host do not reach the guest (measured under
+Wasmtime 51 with `TZ=Asia/Kolkata`, with and without `--dir /usr/share/zoneinfo --dir /etc` and `-S inherit-env`, `jiff` gave
+UTC in all of them), so the local clock of a compiled workbook is UTC there, as it is on a machine with no zone configured,
+and a native runtime gives the local time of its machine. A host that needs the local time of its zone gives the moment
+with `--now` (or `RunOptions::now`). The runtime of `wasm32-unknown-unknown` has no system clock either, so a run
+without a moment is the error `Error::Clock`.
+
 ## Observations
 
 | Behaviour | Test |
 | --- | --- |
+| The local clock is UTC on WebAssembly. | `local_clock_is_utc_on_webassembly` in `sheetrs-calc` (runs under `scripts/ci-local.sh`) |
 | The artifact made of the WebAssembly runtime and the same module with a payload kept apart give, for three sets of inputs, the same bytes of output as the native runtime, for a workbook with numbers, texts, errors, a name, an array formula and volatile functions with the clock and the seed given. | `wasm_matches_native` in `sheetrs-cli` (needs `wasmtime` and the target) |
 | The tests of the compiler run compiled for `wasm32-wasip1`. | `scripts/ci-local.sh` |
 | The book that the WebAssembly runtime writes with `--output-book` out of the embedded file is, byte by byte, the one that the native runtime writes for the same inputs. | `wasm_writes_the_book_the_native_runtime_writes` in `sheetrs-cli` (needs `wasmtime` and the target) |
