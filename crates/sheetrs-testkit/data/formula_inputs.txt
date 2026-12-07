@@ -346,3 +346,25 @@ SUM( )
 MIN( )
 IF(1,)
 ROUND( )
+'nosuch':S1!A1
+S1:'no such'!A1
+nosuch:S1!A:A
+nosuch:S1!#REF!
+'S1':'Hoja 2'!A1
+'nosuch':'no such'!A1
+'nosuch':S1!A1:B2
+nosuch:S1!A1:B2
+'S1':nosuch!A1
+S1:'Hoja 2'!A:A
+S1:'Hoja 2'!A1:B2
+'nosuch':S1!A:A
+'nosuch':S1!#REF!
+'nosuch':S1!1:1
+nosuch:S1!1:1
+S1:nosuch!#REF!
+Sheet1:Hoja1!A:A
+Sheet1:Hoja1!1:1
+SUM(Sheet1:Hoja1!A:A)
+Sheet1:Hoja1!A1:B2
+Sheet1:Hoja1!#REF!
+Sheet1:Hoja1!A:B

@@ -141,6 +141,7 @@ impl Parser<'_> {
             ('^', _) => (Binary::Power, 1),
             ('!', _) if self.dialect == Dialect::OpenFormula => (Binary::Intersection, 1),
             ('~', _) if self.dialect == Dialect::OpenFormula => (Binary::Union, 1),
+            (':', _) => (Binary::Range, 1),
             _ => return None,
         })
     }
@@ -169,6 +170,9 @@ impl Parser<'_> {
                 }
                 self.at += length;
                 let right = self.expression(level + 1)?;
+                if operator == Binary::Range && (!can_intersect(&left) || !can_intersect(&right)) {
+                    return Err(Error);
+                }
                 left = join(left, operator, before, right);
                 continue;
             }
@@ -569,15 +573,29 @@ impl Parser<'_> {
     }
 
     fn quoted_sheet_reference(&mut self) -> Result<Kind, Error> {
+        let start = self.at;
         let name = self.quoted_name()?;
         // `'a.b':Hoja1!A1` is a run of sheets whose first name is quoted.
         if self.peek() == Some(':') {
+            let first_end = self.at;
             self.at += 1;
-            let last = self.sheet_name()?;
-            if self.peek() != Some('!') {
-                return Err(Error);
+            let last = self.sheet_name().ok();
+            let Some(last) = last.filter(|_| self.peek() == Some('!')) else {
+                // `'nosuch':[$'S1'.A:.A]` is a name that is not found and a range from it.
+                self.at = first_end;
+                return Ok(Kind::Name {
+                    text: self.chars[start..first_end].iter().collect(),
+                    defined: false,
+                });
+            };
+            self.at += 1;
+            let target = self.at;
+            if !self.is_sheet(&name) || !self.is_sheet(&last) || !self.cell_ahead() {
+                if let Some(run) = self.unknown_run(start, first_end, &name, &last) {
+                    return Ok(run);
+                }
+                self.at = target;
             }
-            self.at += 1;
             return self.sheet_target(Sheets {
                 first: name,
                 last: Some(last),
@@ -606,6 +624,15 @@ impl Parser<'_> {
     /// What follows a sheet name and its `!`: a reference or the error that stands for one.
     fn sheet_target(&mut self, sheets: Sheets) -> Result<Kind, Error> {
         if self.peek() == Some('#') {
+            // The `#ref!` that the office saves for a sheet that does not exist is a name.
+            let written: String = self.chars[self.at..].iter().take(5).collect();
+            if written == "#ref!" && sheets.last.is_none() && !self.is_sheet(&sheets.first) {
+                self.at += 5;
+                return Ok(Kind::Name {
+                    text: format!("{}!#ref!", sheets.first),
+                    defined: false,
+                });
+            }
             return match self.error_constant()? {
                 Kind::Error(text) if text == "#REF!" => Ok(Kind::ReferenceError(Some(sheets))),
                 _ => Err(Error),
@@ -873,8 +900,9 @@ impl Parser<'_> {
                 if let (Some(last), Some('!')) = (last, self.peek()) {
                     self.at += 1;
                     let target = self.at;
-                    if !quoted && (!self.is_sheet(&word) || !self.is_sheet(&last)) {
-                        if let Some(name) = self.unknown_run(start) {
+                    if !self.is_sheet(&word) || !self.is_sheet(&last) || !self.cell_ahead() {
+                        let first_end = start + word.chars().count();
+                        if let Some(name) = self.unknown_run(start, first_end, &word, &last) {
                             return Ok(name);
                         }
                         self.at = target;
@@ -920,6 +948,14 @@ impl Parser<'_> {
         })
     }
 
+    /// Whether a cell follows, as the target of a run of sheets does.
+    fn cell_ahead(&mut self) -> bool {
+        let mark = self.at;
+        let found = self.cell().is_some();
+        self.at = mark;
+        found
+    }
+
     /// Whether `name` is a sheet of the workbook, or may be one when the sheets are not known.
     fn is_sheet(&self, name: &str) -> bool {
         self.context.sheets.is_none_or(|sheets| {
@@ -929,12 +965,81 @@ impl Parser<'_> {
         })
     }
 
-    /// A run of sheets from `start` to its `!` with an end that is not a sheet, and the cell after
-    /// it: one name that is not found, as `LibreOffice` keeps it. A `:` and a cell after it make a
-    /// range from the name to that cell (`nosuch:S1!A1:B2`, `nosuch:S1!A1:[.B2]` in ODS). `None`
-    /// when no cell follows the `!`: the oracle is observed only on a cell there.
-    fn unknown_run(&mut self, start: usize) -> Option<Kind> {
-        self.cell()?;
+    /// A run of sheets from `start` to its `!` with an end that is not a sheet, quoted or not,
+    /// and the cell after it: one name that is not found, as `LibreOffice` keeps it. A `:` and a
+    /// cell after it make a range from the name to that cell (`nosuch:S1!A1:B2`,
+    /// `nosuch:S1!A1:[.B2]` in ODS). When a column, a row or `#REF!` follows instead, the first
+    /// end is a name that is not found and the rest is the reference of the last sheet
+    /// (`nosuch:S1!A:A` is the range from `nosuch` to `S1!A:A`). `None` for the other cases, which
+    /// the oracle is not observed on (a first end that is a sheet before a column).
+    fn unknown_run(
+        &mut self,
+        start: usize,
+        first_end: usize,
+        first: &str,
+        last: &str,
+    ) -> Option<Kind> {
+        let target = self.at;
+        if self.cell().is_none() {
+            self.at = target;
+            let right = if !self.is_sheet(last) {
+                // The last end is no sheet: what follows the colon is one name.
+                while self
+                    .peek()
+                    .is_some_and(|c| !c.is_whitespace() && !matches!(c, ',' | ';' | ')' | '+' | '-' | '*' | '/' | '^' | '&' | '=' | '<' | '>' | '%'))
+                {
+                    self.at += 1;
+                }
+                Kind::Name {
+                    text: self.chars[first_end + 1..self.at].iter().collect(),
+                    defined: false,
+                }
+            } else if self.peek() == Some('#') {
+                match self.error_constant().ok()? {
+                    Kind::Error(text) if text == "#REF!" => Kind::ReferenceError(None),
+                    _ => return None,
+                }
+            } else {
+                let area = self.sheet_area().ok()?;
+                Kind::Reference(Reference {
+                    sheets: Some(Sheets {
+                        first: last.to_owned(),
+                        last: None,
+                        repeated: false,
+                    }),
+                    area,
+                })
+            };
+            let left = if self.is_sheet(first) {
+                // A first end that is a sheet and a cell too (`S1`) is the cell.
+                let end = self.at;
+                self.at = start;
+                let cell = self.cell().filter(|_| self.at == first_end);
+                self.at = end;
+                cell.map(|cell| Kind::Reference(Reference {
+                    sheets: None,
+                    area: Area::Cell(cell),
+                }))
+            } else {
+                None
+            }
+            .unwrap_or_else(|| Kind::Name {
+                text: self.chars[start..first_end].iter().collect(),
+                defined: false,
+            });
+            return Some(Kind::Binary {
+                left: Box::new(Expr {
+                    before: String::new(),
+                    kind: left,
+                }),
+                operator: Binary::Range,
+                operator_before: String::new(),
+                right: Box::new(Expr {
+                    before: String::new(),
+                    kind: right,
+                }),
+            });
+        }
         let name = Kind::Name {
             text: self.chars[start..self.at].iter().collect(),
             defined: false,

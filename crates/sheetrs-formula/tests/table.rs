@@ -19,6 +19,7 @@ const KNOWN: &[(&str, &str)] = &[
     ("SUM(1;2)", "ods"),
     ("A1:", "ods"),
     ("SUM(S1:'Hoja 2'!A1:A1)", "ods"),
+    ("S1:'Hoja 2'!A1:B2", "ods"),
 ];
 
 /// The names the workbook of the observations defines.
@@ -132,6 +133,11 @@ fn runs_with_unknown_sheet_calculated() -> Result<(), Box<dyn StdError>> {
         "SUM(rng:S1!A1:B2)",
         "nosuch:S1!A1",
         "S1:nosuch!A1",
+        "'nosuch':S1!A1",
+        "S1:'no such'!A1",
+        "nosuch:S1!A:A",
+        "nosuch:S1!#REF!",
+        "'nosuch':S1!1:1",
     ];
     let table = fs::read_to_string(TABLE)?;
     let rows: Vec<(&str, &str, &str)> = table
@@ -173,35 +179,6 @@ fn runs_with_unknown_sheet_calculated() -> Result<(), Box<dyn StdError>> {
             sheetrs_formula::evaluate(&from_ods, &site),
             expected,
             "{text}"
-        );
-    }
-    Ok(())
-}
-
-/// The runs of sheets with an end that is not a sheet that the oracle is not observed on are read as
-/// runs: a quoted end, or something other than a cell after the `!`.
-#[test]
-fn unobserved_runs_read_as_runs() -> Result<(), Box<dyn StdError>> {
-    let sheets = sheets();
-    let context = Context {
-        names: NAMES,
-        sheets: Some(&sheets),
-    };
-    for text in [
-        "S1:'no such'!A1",
-        "'no such':S1!A1",
-        "nosuch:S1!A:A",
-        "nosuch:S1!#REF!",
-    ] {
-        let expression = parse(text, Dialect::Ooxml, context)?;
-        assert!(
-            matches!(
-                expression.kind,
-                sheetrs_formula::ast::Kind::Reference(_)
-                    | sheetrs_formula::ast::Kind::ReferenceError(Some(_))
-            ),
-            "{text}: {:?}",
-            expression.kind
         );
     }
     Ok(())

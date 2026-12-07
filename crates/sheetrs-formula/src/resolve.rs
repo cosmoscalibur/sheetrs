@@ -92,8 +92,11 @@ mod tests {
         let found = resolve(&reference("B3:A1"), &sheets, 1).expect("in the workbook");
         assert_eq!(found.sheets, (1, 1));
         assert_eq!((found.rows, found.columns), ((0, 2), (0, 1)));
-        let found = resolve(&reference("S3:'hoja 2'!A:A"), &sheets, 0).expect("in the workbook");
+        let found = resolve(&reference("S3:'hoja 2'!A1:C3"), &sheets, 0).expect("in the workbook");
         assert_eq!(found.sheets, (1, 2));
+        assert_eq!(found.rows, (0, 2));
+        let found = resolve(&reference("'hoja 2'!A:A"), &sheets, 0).expect("in the workbook");
+        assert_eq!(found.sheets, (1, 1));
         assert_eq!(found.rows, (0, MAX_ROWS - 1));
         assert_eq!(resolve(&reference("Nope!A1"), &sheets, 0), None);
     }
