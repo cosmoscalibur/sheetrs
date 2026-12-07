@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
 use sheetrs_core::{
-    CellPos, DateSystem, ErrorKind, FormulaGrammar, FormulaRef, Iteration, LineAttrs,
+    CellPos, DateSystem, ErrorKind, FormulaGrammar, FormulaRef, Iteration, LabelLookup, LineAttrs,
     LineVisibility, Locale, MacroKind, MacroModule, NamedExpression, Overrides, SearchMode,
     Settings, Size, Value, ValueRef, Visibility, Workbook,
 };
@@ -18,7 +18,7 @@ use crate::Error;
 use crate::cells::CellSet;
 
 /// The version of the compiled form that this build writes and reads.
-pub const VERSION: u8 = 5;
+pub const VERSION: u8 = 6;
 
 const NONE: u8 = 0;
 const FLOAT: u8 = 1;
@@ -406,6 +406,7 @@ fn put_settings(out: &mut Vec<u8>, workbook: &Workbook) {
     out.push(u8::from(settings.whole_cell));
     out.push(search_code(settings.search));
     out.push(u8::from(settings.precision_as_shown));
+    out.push(u8::from(settings.label_lookup == LabelLookup::Automatic));
     out.push(u8::from(settings.iteration.enabled));
     put(out, u64::from(settings.iteration.steps));
     out.extend_from_slice(&settings.iteration.minimum_change.to_bits().to_le_bytes());
@@ -620,6 +621,11 @@ fn get_settings(reader: &mut Reader<'_>, workbook: &mut Workbook) -> Result<(), 
             _ => return Err(Error::Corrupt("a search mode is unknown")),
         },
         precision_as_shown: reader.byte()? != 0,
+        label_lookup: if reader.byte()? != 0 {
+            LabelLookup::Automatic
+        } else {
+            LabelLookup::Off
+        },
         iteration: Iteration {
             enabled: reader.byte()? != 0,
             steps: u16::try_from(reader.number()?).map_err(|_| Error::Corrupt("steps"))?,

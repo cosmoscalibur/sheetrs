@@ -329,6 +329,7 @@ impl Site<'_> {
         };
         match (row, column) {
             (Some(row), Some(column)) => self.read_cell(sheet, row, column),
+            _ if crate::labels::is_read(&area) => Value::Error(ErrorKind::Ref),
             _ => Value::Error(ErrorKind::Value),
         }
     }
@@ -377,7 +378,20 @@ pub(crate) fn name(text: &str, site: &Site<'_>, frame: &mut Frame) -> Operand {
         .map(|name| (name.name.as_str(), name.scope))
         .collect();
     let Some(found) = find_name(text, site.sheet, &defined) else {
-        return error(ErrorKind::Name);
+        // A label is a name for the cells next to it; the formula that holds it cannot be among them.
+        return match crate::labels::find_label(site.workbook, site.sheet, site.cell, text) {
+            Some(area)
+                if (area.rows.0..=area.rows.1).contains(&site.cell.row)
+                    && (area.columns.0..=area.columns.1).contains(&site.cell.col) =>
+            {
+                error(ErrorKind::Ref)
+            }
+            Some(area) => {
+                crate::labels::mark(area);
+                Operand::Area(area)
+            }
+            None => error(ErrorKind::Name),
+        };
     };
     if frame.trail.contains(&found) {
         return error(ErrorKind::Other("Err:522".into()));
@@ -1107,6 +1121,7 @@ impl Compiled {
         crate::datetext::use_now(site.now);
         crate::locale_scope::use_locale(site.workbook.locale());
         let _scope = crate::functions::begin_cell();
+        crate::labels::forget();
         let site = &Site {
             sheet: self.sheet,
             ..*site
@@ -1125,6 +1140,7 @@ impl Compiled {
         crate::datetext::use_now(site.now);
         crate::locale_scope::use_locale(site.workbook.locale());
         let _scope = crate::functions::begin_cell();
+        crate::labels::forget();
         let site = &Site {
             sheet: self.sheet,
             ..*site
@@ -1141,6 +1157,7 @@ impl Compiled {
         crate::datetext::use_now(site.now);
         crate::locale_scope::use_locale(site.workbook.locale());
         let _scope = crate::functions::begin_cell();
+        crate::labels::forget();
         let site = &Site {
             sheet: self.sheet,
             ..*site

@@ -98,6 +98,13 @@ fn settings_of(properties: &str) -> Settings {
             "RegularExpressions" => regex = flag,
             "CalcAsShown" => settings.precision_as_shown = flag,
             "IsIterationEnabled" => settings.iteration.enabled = flag,
+            "LookUpLabels" => {
+                settings.label_lookup = if flag {
+                    sheetrs_core::LabelLookup::Automatic
+                } else {
+                    sheetrs_core::LabelLookup::Off
+                };
+            }
             "IterationCount" => settings.iteration.steps = value.parse().unwrap_or(100),
             "IterationEpsilon" => {
                 settings.iteration.minimum_change = value.parse().unwrap_or(0.001);

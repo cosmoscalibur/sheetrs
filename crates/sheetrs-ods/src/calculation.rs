@@ -1,10 +1,10 @@
 //! The `table:calculation-settings` of a document: what the format keeps of the settings of the
 //! calculation, read into [`Settings`] and written back from it.
 
-use sheetrs_core::{Iteration, SearchMode, Settings};
+use sheetrs_core::{Iteration, LabelLookup, SearchMode, Settings};
 
 const PREFIX: &str = "calculation-settings@";
-const KEYS: &[&str] = &["automatic-find-labels", "null-year"];
+const KEYS: &[&str] = &["null-year"];
 
 fn attribute<'a>(attrs: &'a [(String, String)], name: &str) -> Option<&'a str> {
     attrs
@@ -42,6 +42,13 @@ pub(crate) fn read_settings(settings: &mut Settings, attrs: &[(String, String)])
     }
     if let Some(text) = attribute(attrs, "precision-as-shown") {
         settings.precision_as_shown = flag(text);
+    }
+    if let Some(text) = attribute(attrs, "automatic-find-labels") {
+        settings.label_lookup = if flag(text) {
+            LabelLookup::Automatic
+        } else {
+            LabelLookup::Off
+        };
     }
     if let Some(text) = attribute(attrs, "search-criteria-must-apply-to-whole-cell") {
         settings.whole_cell = flag(text);
@@ -89,6 +96,9 @@ pub(crate) fn element(settings: &Settings, null_date: Option<&str>) -> String {
     }
     if !settings.whole_cell {
         attributes.push_str(r#" table:search-criteria-must-apply-to-whole-cell="false""#);
+    }
+    if settings.label_lookup == LabelLookup::Off {
+        attributes.push_str(r#" table:automatic-find-labels="false""#);
     }
     // A document that says nothing about the patterns has regular expressions, so the three
     // modes are written out.

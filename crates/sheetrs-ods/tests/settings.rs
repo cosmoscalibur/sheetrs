@@ -90,10 +90,7 @@ fn rendered(workbook: &Workbook, labels: bool) -> String {
 }
 
 fn labels(workbook: &Workbook) -> bool {
-    workbook
-        .settings()
-        .opaque_value("calculation-settings@automatic-find-labels")
-        .is_none_or(|text| text == "true")
+    workbook.settings().label_lookup == sheetrs_core::LabelLookup::Automatic
 }
 
 fn observations() -> Result<Vec<(String, String)>, Box<dyn StdError>> {

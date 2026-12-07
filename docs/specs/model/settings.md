@@ -12,12 +12,12 @@ Every row cites the test that holds it; the observations are those of the oracle
 
 | Behaviour | Test |
 | --- | --- |
-| An ODS reads `table:case-sensitive`, `table:precision-as-shown`, `table:search-criteria-must-apply-to-whole-cell`, `table:use-wildcards`, `table:use-regular-expressions` and the `table:iteration` of `table:calculation-settings`; what it leaves out is case sensitive, whole cell, no precision as shown, no iteration of 100 steps and a change of 0.001. | `settings_read` in `sheetrs-ods` |
+| An ODS reads `table:case-sensitive`, `table:precision-as-shown`, `table:search-criteria-must-apply-to-whole-cell`, `table:automatic-find-labels`, `table:use-wildcards`, `table:use-regular-expressions` and the `table:iteration` of `table:calculation-settings`; what it leaves out is case sensitive, whole cell, labels looked up, no precision as shown, no iteration of 100 steps and a change of 0.001. | `settings_read` in `sheetrs-ods` |
 | The steps and the change of an iteration are read from the text as `LibreOffice` reads it, in both formats: leading spaces, a sign and the digits (or the number) that come first, 0 when there are none; the steps are kept in sixteen bits, so `65536` is 0, `70000` is 4464, `-5` is 65531 and a number that does not fit 32 bits is 0, and `Iteration::steps` is a `u16`; the change is `INF`, `-INF` or `NaN` (written so, without a sign for `NaN`), a number out of range is infinite or 0, and an `Iteration` equals another with the same bits. A count of `4294967295` therefore does not make a loop run for ever. | `settings_read` in `sheetrs-ods` and `sheetrs-xlsx`, `steps_text_wraps_sixteen_bits` and `change_text_reads_number_prefix` in `sheetrs-core` |
 | In an ODS the patterns are wildcards when `table:use-wildcards` is true, and otherwise regular expressions unless `table:use-regular-expressions` is false, which is plain text: a document that says nothing has regular expressions. | `settings_read` in `sheetrs-ods` |
-| An ODS written from the model holds the three modes of the patterns explicitly and keeps `table:automatic-find-labels` and `table:null-year` as it read them, with the characters of markup in the values written as entities; a workbook read from an ODS package whose settings changed has its `content.xml` written again, since the settings are part of what `Workbook::fingerprint` tells apart. | `settings_written` and `opaque_attribute_with_markup_written_back` in `sheetrs-ods` |
+| An ODS written from the model holds the three modes of the patterns explicitly and writes `table:automatic-find-labels` when labels are not looked up and keeps `table:null-year` as it read it, with the characters of markup in the values written as entities; a workbook read from an ODS package whose settings changed has its `content.xml` written again, since the settings are part of what `Workbook::fingerprint` tells apart. | `settings_written` and `opaque_attribute_with_markup_written_back` in `sheetrs-ods` |
 | An XLSX reads `iterate`, `iterateCount`, `iterateDelta` and `fullPrecision` of `calcPr`; the other attributes of `calcPr` are kept as they are. An XLSX is read without regard to case, with wildcards and whole cells whatever it says: it has no field for them, so the writer cannot keep them. | `settings_read`, `settings_written` in `sheetrs-xlsx` |
-| An XLSX without `calcPr` iterates with a change of 0.001; a `calcPr` that says nothing has one of 0.0001. | `settings_read` in `sheetrs-xlsx` |
+| An XLSX without `calcPr` iterates with a change of 0.001; a `calcPr` that says nothing has one of 0.0001. An XLSX has no field for the labels, and the oracle never looks them up in one (`LabelLookup::Off`). | `settings_read` in `sheetrs-xlsx` |
 | When the settings changed, the `calcPr` of the package is replaced as a whole, self-closed or with its end tag, and the XML around it stays; the values of its other attributes are kept and written with the characters of markup as entities. | `calc_with_end_tag_replaced_alone` and `calc_attribute_with_markup_written_back` in `sheetrs-xlsx` |
 | The null date is the date system of the workbook (`date1904` in XLSX, `table:null-date` in ODS). | `settings_read` in `sheetrs-ods` and `sheetrs-xlsx` |
 
@@ -42,9 +42,18 @@ writes. A number with `General`, a date or a time is as it is, and a format whos
 it, and what reads it reads the rounded one (`1.005` in `0.00` is read as `1.01`). The oracle gives the same numbers when the file
 says it and when the property is set after the load (`numbers_are_read_and_stored_as_shown`).
 
+Labels (`Settings::label_lookup`, `table:automatic-find-labels`) make a name that no defined name answers to the cells next to a
+cell of the same sheet that holds it as a text, whatever the case. Of the cells that hold it the nearest to the formula
+counts, by the rows and the columns between them taken together, and the first by column among the equally near ones. A label
+with a number right under it is the column below it, and any other is the row to its right, each to the end of the
+sheet, whatever the next cell holds. A single value of a name is the cell where the row or the column of the formula meets it;
+where they do not, or where that is the cell of the formula, it is `#REF!`, and a function that reads a range (`SUM(Sales)`) reads
+all of it. A formula that reads a label depends on the cells it stands for. The oracle gives `#NAME?` for each of them when the
+setting is off, and for a name that no cell holds, or that a number holds (`labels_are_names_as_the_oracle_reads_them`).
+
 ## Options that are kept and change nothing that is calculated
 
-`LookUpLabels` (`table:automatic-find-labels`, see the open defects), the two-digit year of `table:null-year`, `StandardDecimals`, the
+the two-digit year of `table:null-year`, `StandardDecimals`, the
 `calcId` and `fullCalcOnLoad` of XLSX, and the other attributes of `calcPr` are read and written back as they are.
 
 The calculation mode (`Settings::calculation`) and the update of links (`Settings::link_update`) are read into the
@@ -57,5 +66,4 @@ linked document. How each format says them is in [data for the linter](lint-data
 | --- | --- | --- | --- |
 | A calculation of everything after a loop that ended as `Err:523` goes on from the number of the last step, where the cell no longer holds one (`self_halve_five` with 5 steps ends at `Err:523` and then gives 1.9990234375, which its 11th step gives; `cap_1400` ends at `Err:523` and then gives 1500). | M2 (0.5.0) | calculation settings of the model | The cell keeps the error as its result, which is all the model stores; the number under it is not kept. |
 | A cell of the general format that holds a formula takes the format of its kind from what the formula reads, and the oracle rounds its result to the places of that format: `A1*3` and `SUM(A1:B1)` over cells in a currency format give the cents (`1.005*3` is `3.03` and not `3.0300000000000002`), and the sum over cells in a format of fractions is a fraction of the format `# ?/?` whatever the denominator of the cells. A product of cells in a format of fractions keeps the number. | M2 (0.5.0) | The kind of the result comes from each operator and function of the interpreter, and the engine has no result format for a formula; measured with `observe_precision.py` (`$#,##0.00`, `[$€-407] #,##0.00`, `# ??/??`). |
-| `table:automatic-find-labels` is read and written but a formula does not find a label as a name. | M2 formula engine | calculation settings of the model | Labels of rows and columns are not in the model. |
 | The regular expressions are those of the `regex` crate, without backreferences and look-around, where the oracle uses those of ICU. | M2 formula engine | calculation settings of the model | A pattern that uses them is a text that matches nothing. |

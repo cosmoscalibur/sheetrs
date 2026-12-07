@@ -15,6 +15,7 @@ mod eval;
 mod fmath;
 mod format;
 mod functions;
+mod labels;
 mod leaves;
 mod loaded;
 mod locale_scope;
@@ -41,6 +42,7 @@ pub use eval::{
     typed_input,
 };
 pub use format::{edit_text, round_as_shown, shown_text};
+pub use labels::{find_label, label_areas};
 pub use leaves::{map_leaves, visit};
 pub use loaded::{Grammar, grammar_prefix, keeps_cached_result};
 pub use matcher::search_fold;

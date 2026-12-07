@@ -169,6 +169,16 @@ pub enum LinkUpdate {
     Global,
 }
 
+/// Whether a name that is not defined is looked up among the labels of the rows and columns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LabelLookup {
+    /// A name that is the text of a cell is the cells next to it.
+    #[default]
+    Automatic,
+    /// A name that is not defined is `#NAME?`.
+    Off,
+}
+
 /// The settings of a document that the calculation reads.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
@@ -180,6 +190,8 @@ pub struct Settings {
     pub search: SearchMode,
     /// Whether a cell holds the number as its format shows it.
     pub precision_as_shown: bool,
+    /// Whether a name that is not defined is read as the label of a row or a column that holds it as text.
+    pub label_lookup: LabelLookup,
     /// The iteration of circular formulas.
     pub iteration: Iteration,
     /// Whether a formula reads the text that a cell holds as a constant with its line feeds and carriage returns.
@@ -211,6 +223,7 @@ impl Default for Settings {
             whole_cell: true,
             search: SearchMode::Wildcards,
             precision_as_shown: false,
+            label_lookup: LabelLookup::Automatic,
             iteration: Iteration {
                 enabled: false,
                 steps: 100,
@@ -242,6 +255,7 @@ impl Settings {
     pub fn xlsx_absent() -> Self {
         Self {
             case_sensitive: false,
+            label_lookup: LabelLookup::Off,
             ..Self::default()
         }
     }

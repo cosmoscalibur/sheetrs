@@ -1,0 +1,44 @@
+col_same_row_true	true	B2,B3	A1|s:Sales	A2|n:10	A3|n:20	B2|f:Sales*2	B3|f:Sales*3
+col_other_cell_true	true	D5,D2	A1|s:Sales	A2|n:10	A3|n:20	A4|n:30	D5|f:Sales+1	D2|f:Sales+1
+row_label_true	true	B2,C2	A1|s:Total	B1|n:5	C1|n:6	B2|f:Total*2	C2|f:Total*3
+unknown_true	true	B2	A1|s:Sales	A2|n:1	B2|f:Costs*2
+two_labels_true	true	C2	A1|s:Sales	A2|n:10	B1|s:Sales	B2|n:20	C2|f:Sales*2
+label_case_true	true	B2	A1|s:Sales	A2|n:10	B2|f:SALES*2
+label_number_true	true	B2	A1|n:5	A2|n:10	B2|f:Sales*2
+in_function_true	true	B2,B3	A1|s:Sales	A2|n:10	A3|n:20	B2|f:SUM(Sales)	B3|f:Sales
+cell_ref_is_not_label_true	true	B2	A1|s:A2	A2|n:10	B2|f:A2*2
+label_in_formula_cell_row_true	true	C3	B1|s:Sales	B2|n:1	B3|n:2	C3|f:Sales+0
+label_below_true	true	A3	A1|n:10	A2|n:20	A4|s:Sales	A3|f:Sales
+two_columns_true	true	C3,D3	A1|s:Sales	B1|s:Costs	A2|n:1	B2|n:2	A3|n:10	B3|n:20	C3|f:Sales+Costs	D3|f:Sales-Costs
+spaces_true	true	B2	A1|s:Net Sales	A2|n:10	B2|f:'Net Sales'*2
+nearer_true	true	C4	A1|s:Sales	A2|n:1	A3|n:2	A4|n:3	C1|s:Sales	C2|n:100	C3|n:200	C4|f:Sales
+col_same_row_false	false	B2,B3	A1|s:Sales	A2|n:10	A3|n:20	B2|f:Sales*2	B3|f:Sales*3
+col_other_cell_false	false	D5,D2	A1|s:Sales	A2|n:10	A3|n:20	A4|n:30	D5|f:Sales+1	D2|f:Sales+1
+row_label_false	false	B2,C2	A1|s:Total	B1|n:5	C1|n:6	B2|f:Total*2	C2|f:Total*3
+unknown_false	false	B2	A1|s:Sales	A2|n:1	B2|f:Costs*2
+two_labels_false	false	C2	A1|s:Sales	A2|n:10	B1|s:Sales	B2|n:20	C2|f:Sales*2
+label_case_false	false	B2	A1|s:Sales	A2|n:10	B2|f:SALES*2
+label_number_false	false	B2	A1|n:5	A2|n:10	B2|f:Sales*2
+in_function_false	false	B2,B3	A1|s:Sales	A2|n:10	A3|n:20	B2|f:SUM(Sales)	B3|f:Sales
+cell_ref_is_not_label_false	false	B2	A1|s:A2	A2|n:10	B2|f:A2*2
+label_in_formula_cell_row_false	false	C3	B1|s:Sales	B2|n:1	B3|n:2	C3|f:Sales+0
+label_below_false	false	A3	A1|n:10	A2|n:20	A4|s:Sales	A3|f:Sales
+two_columns_false	false	C3,D3	A1|s:Sales	B1|s:Costs	A2|n:1	B2|n:2	A3|n:10	B3|n:20	C3|f:Sales+Costs	D3|f:Sales-Costs
+spaces_false	false	B2	A1|s:Net Sales	A2|n:10	B2|f:'Net Sales'*2
+nearer_false	false	C4	A1|s:Sales	A2|n:1	A3|n:2	A4|n:3	C1|s:Sales	C2|n:100	C3|n:200	C4|f:Sales
+far_below	true	B100,B2	A1|s:Sales	A2|n:1	A3|n:2	B100|f:Sales+1	B2|f:Sales+1
+gap	true	B5,B8	A1|s:Sales	A2|n:1	A3|n:2	A5|n:50	B5|f:Sales+1	B8|f:Sales+1
+next_label	true	B5,B3	A1|s:Sales	A2|n:1	A3|n:2	A4|s:Costs	A5|n:3	B5|f:Sales+1	B3|f:Sales+1
+above_label	true	B1,B2	A3|s:Sales	A4|n:1	B1|f:Sales+1	B2|f:Sales+1
+tie_cols	true	B2	A1|s:Sales	A2|n:10	C1|s:Sales	C2|n:20	B2|f:Sales*1
+tie_cols_rev	true	B2	C1|s:Sales	C2|n:20	A1|s:Sales	A2|n:10	B2|f:Sales*1
+col_vs_row	true	C3	A1|s:Sales	A2|n:1	A3|n:2	C1|s:Sales	D1|n:7	C3|f:Sales*1
+row_dist	true	D3	A3|s:Sales	B3|n:4	A1|s:Sales	A2|n:9	D3|f:Sales*1
+text_data	true	B2	A1|s:Sales	A2|s:abc	B2|f:Sales&"x"
+row_label_far	true	B9,B2	A1|s:Total	B1|n:5	C1|n:6	B9|f:Total*2	B2|f:Total*2
+row_label_left_of	true	A2	B1|s:Total	C1|n:5	A2|f:Total*2
+row_label_range	true	A3	A1|s:Total	B1|n:5	C1|n:6	A3|f:SUM(Total)
+label_with_data_both	true	B2,C1	A1|s:Sales	A2|n:10	B1|n:3	B2|f:Sales*1	C1|f:Sales*1
+empty_below_row_data	true	C2	A1|s:Sales	B1|n:3	A2|n:4	C2|f:Sales*1
+in_range_op	true	C2	A1|s:Sales	A2|n:4	A3|n:5	C2|f:SUM(Sales)+MAX(Sales)
+label_ref_range	true	C2	A1|s:Sales	A2|n:4	A3|n:5	C2|f:SUM(Sales;A3)
