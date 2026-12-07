@@ -170,7 +170,7 @@ pub enum LinkUpdate {
 }
 
 /// Whether a name that is not defined is looked up among the labels of the rows and columns.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum LabelLookup {
     /// A name that is the text of a cell is the cells next to it.
     #[default]
@@ -293,6 +293,9 @@ impl Settings {
         if let Some(value) = overrides.precision_as_shown {
             settings.precision_as_shown = value;
         }
+        if let Some(value) = overrides.label_lookup {
+            settings.label_lookup = value;
+        }
         if let Some(value) = overrides.iteration_enabled {
             settings.iteration.enabled = value;
         }
@@ -320,6 +323,8 @@ pub struct Overrides {
     pub search: Option<SearchMode>,
     /// See [`Settings::precision_as_shown`].
     pub precision_as_shown: Option<bool>,
+    /// See [`Settings::label_lookup`].
+    pub label_lookup: Option<LabelLookup>,
     /// See [`Iteration::enabled`].
     pub iteration_enabled: Option<bool>,
     /// See [`Iteration::steps`].
@@ -329,7 +334,7 @@ pub struct Overrides {
 }
 
 /// What a formula reads of the line feeds and carriage returns of the text that a cell holds as a constant.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum CellLineBreaks {
     /// The text without them.
     #[default]

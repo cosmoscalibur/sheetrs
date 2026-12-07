@@ -1,7 +1,10 @@
 //! The text of a file that says how many steps and what change an iteration has is read as the
 //! oracle reads it, and a locale tag without a region is the region the oracle gives it.
 
-use sheetrs_core::{Cell, CellPos, Formula, Iteration, Locale, Overrides, Settings, Value};
+use sheetrs_core::{
+    Cell, CellLineBreaks, CellPos, Formula, Iteration, LabelLookup, Locale, Overrides, Settings,
+    Value,
+};
 
 #[test]
 fn steps_text_wraps_sixteen_bits() {
@@ -84,6 +87,33 @@ fn layered_leaves_the_language_of_the_document() -> Result<(), Box<dyn std::erro
     });
     assert_eq!(chosen.locale, base.locale);
     Ok(())
+}
+
+#[test]
+fn layered_applies_the_lookup_of_labels() {
+    let base = Settings::default();
+    assert_eq!(base.label_lookup, LabelLookup::Automatic);
+    let off = base.layered(&Overrides {
+        label_lookup: Some(LabelLookup::Off),
+        ..Overrides::default()
+    });
+    assert_eq!(off.label_lookup, LabelLookup::Off);
+}
+
+#[test]
+fn fingerprint_follows_the_settings_that_a_formula_reads() {
+    let mut workbook = sheetrs_core::Workbook::new();
+    let before = workbook.fingerprint();
+    for change in [
+        |settings: &mut Settings| settings.label_lookup = LabelLookup::Off,
+        |settings: &mut Settings| settings.cell_line_breaks = CellLineBreaks::Kept,
+    ] {
+        let mut settings = workbook.settings().clone();
+        change(&mut settings);
+        workbook.set_settings(settings);
+        assert_ne!(workbook.fingerprint(), before);
+        workbook.set_settings(Settings::default());
+    }
 }
 
 #[test]

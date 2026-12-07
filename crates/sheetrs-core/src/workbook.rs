@@ -1369,6 +1369,8 @@ impl Workbook {
             settings.whole_cell,
             settings.search as u8,
             settings.precision_as_shown,
+            settings.label_lookup,
+            settings.cell_line_breaks,
             settings.iteration.enabled,
             settings.iteration.steps,
             settings.iteration.minimum_change.to_bits(),

@@ -30,12 +30,12 @@ def read_cases(path):
     `address|kind:content`, where `kind` is `n` for a number, `f` for a formula and `d` for a dynamic array. A line
     `edit:case<TAB>step<TAB>address=number<TAB>cells to read` edits a cell of the case once all of them are read (the
     cell is cleared when the number is missing), in the order of the lines, and a last field `all` calculates every
-    formula after the edit."""
+    formula after the edit, or `soft` calculates the cells that the edit made dirty."""
     cases, edits = [], []
     for line in config.read_lines(path):
         name, first, *rest = line.split("\t")
         if name.startswith("edit:"):
-            edits.append((name[5:], first, rest[0], rest[1].split(","), rest[2:] == ["all"]))
+            edits.append((name[5:], first, rest[0], rest[1].split(","), rest[2] if rest[2:] else ""))
         else:
             cases.append((name, [tuple(cell.split("|", 1)) for cell in rest], first.split(",")))
     return cases, edits
@@ -221,15 +221,17 @@ def main():
                         cell = sheet.getCellRangeByName(address)
                         out.write(f"{kind}\t{name}\t{address}\t{cell.getString()}\t{cell.getFormula()}\n")
                 # A cell is edited and the cells that the step reads are read again, with no calculation of everything.
-                for case, step, edit, reads, hard in EDITS:
+                for case, step, edit, reads, calculation in EDITS:
                     sheet = document.Sheets.getByName(case)
                     address, content = edit.split("=", 1)
                     if content:
                         sheet.getCellRangeByName(address).setValue(float(content))
                     else:
                         sheet.getCellRangeByName(address).clearContents(1 | 2 | 4 | 16)
-                    if hard:
+                    if calculation == "all":
                         document.calculateAll()
+                    elif calculation == "soft":
+                        document.calculate()
                     for address in reads:
                         cell = sheet.getCellRangeByName(address)
                         out.write(f"{kind}\t{step}\t{address}\t{cell.getString()}\t{cell.getFormula()}\n")
