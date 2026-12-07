@@ -8,7 +8,7 @@ use sheetrs_compile::{
     Data, Error, Manifest, Payload, Program, RunOptions, Scalar, SystemClock, Values, artifact,
     compile, decode, detect, encode, payload_of,
 };
-use sheetrs_core::{CellPos, Value, ValueRef, Workbook};
+use sheetrs_core::{CellPos, Settings, Value, ValueRef, Workbook};
 
 fn model() -> Result<Workbook, Box<dyn std::error::Error>> {
     workbook(
@@ -1611,5 +1611,41 @@ fn compiled_run_spills_a_dynamic_array_of_another_size_as_the_workbook_with_the_
         let mut program = Program::load(&compiled.payload)?;
         assert_eq!(program.run(&inputs, &clock())?, reference, "{size}");
     }
+    Ok(())
+}
+
+#[test]
+fn compiled_run_reads_the_line_breaks_of_the_text_as_the_workbook_it_was_compiled_from()
+-> TestResult {
+    let manifest = Manifest::from_json(
+        br#"{"version": 2, "inputs": [{"ref": "S!A1"}], "outputs": [{"ref": "S!B1"}]}"#,
+    )?;
+    let length = |breaks| -> Result<Option<Scalar>, Box<dyn std::error::Error>> {
+        let mut book = workbook(
+            &[("S", vec![("A1", text("a")), ("B1", formula("LEN(A1)"))])],
+            &[],
+            &[],
+        )?;
+        let settings = Settings {
+            cell_line_breaks: breaks,
+            ..book.settings().clone()
+        };
+        book.set_settings(settings);
+        let compiled = compile(&mut book, Some(&manifest), None)?;
+        let mut program = Program::load(&compiled.payload)?;
+        let inputs = Values(vec![(
+            "S!A1".into(),
+            Data::Cell(Scalar::Text("x\ny".into())),
+        )]);
+        Ok(scalar(&program.run(&inputs, &clock())?, "S!B1"))
+    };
+    assert_eq!(
+        length(sheetrs_core::CellLineBreaks::Kept)?,
+        Some(Scalar::Number(3.0))
+    );
+    assert_eq!(
+        length(sheetrs_core::CellLineBreaks::Dropped)?,
+        Some(Scalar::Number(2.0))
+    );
     Ok(())
 }

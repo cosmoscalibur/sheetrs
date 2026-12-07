@@ -2,12 +2,12 @@
 
 ## The compiled form
 
-The compiled form is the workbook in bytes, version 7, as it is once opened and calculated: the cells hold the results that the
+The compiled form is the workbook in bytes, version 8, as it is once opened and calculated: the cells hold the results that the
 compiler calculated (see [running](run.md)). All numbers are unsigned LEB128 unless the layout says otherwise.
 
 ```text
 model     = version:u8 date_system grammar:u8 settings strings formats names sheets macros
-settings  = case_sensitive:u8 whole_cell:u8 search:u8 precision_as_shown:u8 label_lookup:u8 iteration_enabled:u8
+settings  = case_sensitive:u8 whole_cell:u8 search:u8 precision_as_shown:u8 label_lookup:u8 cell_line_breaks:u8 iteration_enabled:u8
             steps minimum_change:f64le document_language_tag calculation_locale_tag digit_twips:f64le cell_style_digit_twips:f64le
 strings   = count (length bytes)*            texts of cells, error texts, formulas and number formats, once each
 formats   = count string_index*              the number formats of the cells, by their text; no one unless precision_as_shown

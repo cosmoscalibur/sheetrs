@@ -8,9 +8,9 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
 use sheetrs_core::{
-    CellPos, DateSystem, ErrorKind, FormulaGrammar, FormulaRef, Iteration, LabelLookup, LineAttrs,
-    LineVisibility, Locale, MacroKind, MacroModule, NamedExpression, Overrides, SearchMode,
-    Settings, Size, Value, ValueRef, Visibility, Workbook,
+    CellLineBreaks, CellPos, DateSystem, ErrorKind, FormulaGrammar, FormulaRef, Iteration,
+    LabelLookup, LineAttrs, LineVisibility, Locale, MacroKind, MacroModule, NamedExpression,
+    Overrides, SearchMode, Settings, Size, Value, ValueRef, Visibility, Workbook,
 };
 use sheetrs_formula::{Context, Dialect, numbers, parse_as_loaded, print, shift};
 
@@ -18,7 +18,7 @@ use crate::Error;
 use crate::cells::CellSet;
 
 /// The version of the compiled form that this build writes and reads.
-pub const VERSION: u8 = 7;
+pub const VERSION: u8 = 8;
 
 const NONE: u8 = 0;
 const FLOAT: u8 = 1;
@@ -170,6 +170,20 @@ fn search_code(mode: SearchMode) -> u8 {
         SearchMode::Wildcards => 0,
         SearchMode::Regex => 1,
         SearchMode::Literal => 2,
+    }
+}
+
+fn label_lookup_code(lookup: LabelLookup) -> u8 {
+    match lookup {
+        LabelLookup::Automatic => 0,
+        LabelLookup::Off => 1,
+    }
+}
+
+fn line_breaks_code(breaks: CellLineBreaks) -> u8 {
+    match breaks {
+        CellLineBreaks::Dropped => 0,
+        CellLineBreaks::Kept => 1,
     }
 }
 
@@ -462,7 +476,8 @@ fn put_settings(out: &mut Vec<u8>, workbook: &Workbook) {
     out.push(u8::from(settings.whole_cell));
     out.push(search_code(settings.search));
     out.push(u8::from(settings.precision_as_shown));
-    out.push(u8::from(settings.label_lookup == LabelLookup::Automatic));
+    out.push(label_lookup_code(settings.label_lookup));
+    out.push(line_breaks_code(settings.cell_line_breaks));
     out.push(u8::from(settings.iteration.enabled));
     put(out, u64::from(settings.iteration.steps));
     out.extend_from_slice(&settings.iteration.minimum_change.to_bits().to_le_bytes());
@@ -682,10 +697,15 @@ fn get_settings(reader: &mut Reader<'_>, workbook: &mut Workbook) -> Result<(), 
             _ => return Err(Error::Corrupt("a search mode is unknown")),
         },
         precision_as_shown: reader.byte()? != 0,
-        label_lookup: if reader.byte()? != 0 {
-            LabelLookup::Automatic
-        } else {
-            LabelLookup::Off
+        label_lookup: match reader.byte()? {
+            0 => LabelLookup::Automatic,
+            1 => LabelLookup::Off,
+            _ => return Err(Error::Corrupt("a label lookup is unknown")),
+        },
+        cell_line_breaks: match reader.byte()? {
+            0 => CellLineBreaks::Dropped,
+            1 => CellLineBreaks::Kept,
+            _ => return Err(Error::Corrupt("a line break setting is unknown")),
         },
         iteration: Iteration {
             enabled: reader.byte()? != 0,
