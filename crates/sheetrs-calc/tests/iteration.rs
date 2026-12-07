@@ -42,6 +42,10 @@ fn same(calculated: &str, observed: &str) -> bool {
     calculated == observed
 }
 
+/// The calculations of everything after a loop that ended as `Err:523`: the oracle goes on from the number
+/// of the last step, which the cell no longer holds (see the open defects of `model/settings.md`).
+const OPEN: &[&str] = &["self_halve_five@hard", "cap_1400@hard"];
+
 #[test]
 fn circular_formulas_iterate() -> Result<(), Box<dyn StdError>> {
     let mut observed: HashMap<(String, usize), String> = HashMap::new();
@@ -98,21 +102,38 @@ fn circular_formulas_iterate() -> Result<(), Box<dyn StdError>> {
                 all: true,
             },
         )?;
-        let view = book.sheets().next().ok_or("sheet")?;
-        for row in 0..formulas.len() {
-            let cell = view
-                .get(CellPos {
-                    row: u32::try_from(row)?,
-                    col: 7,
-                })
-                .ok_or("cell")?;
-            let calculated = text_of(cell.value);
-            let seen = observed.get(&(name.to_owned(), row)).ok_or("missing")?;
-            if !same(&calculated, seen) {
-                found.push(format!(
-                    "{name} H{}: oracle {seen}, calculated {calculated}",
-                    row + 1
-                ));
+        // The load, and then a calculation of everything, which goes on from what the loop holds.
+        for suffix in ["", "@hard"] {
+            if !suffix.is_empty() {
+                recalculate(
+                    &mut book,
+                    Options {
+                        now: Clock::Fixed(46_000.5),
+                        all: true,
+                    },
+                )?;
+            }
+            let view = book.sheets().next().ok_or("sheet")?;
+            for row in 0..formulas.len() {
+                let cell = view
+                    .get(CellPos {
+                        row: u32::try_from(row)?,
+                        col: 7,
+                    })
+                    .ok_or("cell")?;
+                let calculated = text_of(cell.value);
+                if OPEN.contains(&format!("{name}{suffix}").as_str()) {
+                    continue;
+                }
+                let seen = observed
+                    .get(&(format!("{name}{suffix}"), row))
+                    .ok_or("missing")?;
+                if !same(&calculated, seen) {
+                    found.push(format!(
+                        "{name}{suffix} H{}: oracle {seen}, calculated {calculated}",
+                        row + 1
+                    ));
+                }
             }
         }
     }

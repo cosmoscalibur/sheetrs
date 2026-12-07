@@ -4,7 +4,8 @@
 `observe_iteration.py <cases> <output>`: `cases` has one case per line, `name<TAB>count<TAB>epsilon`
 and then the formulas of the cells `H1`, `H2` and so on, one for each tab-separated field, in the
 grammar of XLSX; `A1` holds the number 1. The workbook says `calcPr iterate` with the count and the
-epsilon of the case. The output has `name<TAB>row<TAB>observation`.
+epsilon of the case. The output has `name<TAB>row<TAB>observation` for the load and `name@hard<TAB>row<TAB>observation`
+after a calculation of everything that follows it.
 """
 
 import importlib.util
@@ -41,6 +42,10 @@ def main():
                 for row in range(len(formulas)):
                     cell = sheet.getCellRangeByName(f"{config.FORMULA_COLUMN}{row + 1}")
                     out.write(f"{name}\t{row}\t{config.observation(cell)}\n")
+                document.calculateAll()
+                for row in range(len(formulas)):
+                    cell = sheet.getCellRangeByName(f"{config.FORMULA_COLUMN}{row + 1}")
+                    out.write(f"{name}@hard\t{row}\t{config.observation(cell)}\n")
                 document.close(True)
     finally:
         oracle.kill_office(office)

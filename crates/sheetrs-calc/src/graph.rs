@@ -1427,7 +1427,7 @@ impl Graph {
         } else {
             self.due()
         };
-        self.run_due(workbook, options.now, &due)
+        self.run_due(workbook, options.now, &due, options.all)
     }
 
     /// The formulas that are due when the cells in `changed`, given as a sheet, rows and columns,
@@ -1560,8 +1560,9 @@ impl Graph {
         workbook: &mut Workbook,
         now: crate::Clock,
         due: &[bool],
+        hard: bool,
     ) -> Result<Report, Error> {
-        let (mut report, mut respilled) = self.run_pass(workbook, now, due)?;
+        let (mut report, mut respilled) = self.run_pass(workbook, now, due, hard)?;
         let mut passes = 0;
         while !respilled.is_empty() && passes < SPILL_PASSES {
             passes += 1;
@@ -1574,11 +1575,45 @@ impl Graph {
                     due[id] = false;
                 }
             }
-            let (next, again) = graph.run_pass(workbook, now, &due)?;
+            let (next, again) = graph.run_pass(workbook, now, &due, hard)?;
             report.calculated += next.calculated;
             respilled = again;
         }
         Ok(report)
+    }
+
+    /// What a calculation did, but for the formulas it calculated: `looped` tells which formulas read
+    /// themselves, and `loops` are the first ones that were found.
+    fn report_of(&self, looped: &[bool], loops: Vec<Vec<usize>>) -> Report {
+        Report {
+            formulas: self.entries.iter().filter(|entry| entry.live()).count(),
+            stale: self
+                .entries
+                .iter()
+                .filter(|entry| entry.live() && entry.stale)
+                .count(),
+            calculated: 0,
+            circular: looped.iter().filter(|looped| **looped).count(),
+            unread: self
+                .unreadable
+                .iter()
+                .filter(|id| self.entries[**id].live())
+                .count(),
+            loops: loops
+                .into_iter()
+                .map(|ids| {
+                    ids.into_iter()
+                        .map(|id| (self.entries[id].sheet(), self.entries[id].pos))
+                        .collect()
+                })
+                .collect(),
+            circular_at: looped
+                .iter()
+                .enumerate()
+                .filter(|(_, looped)| **looped)
+                .map(|(id, _)| (self.entries[id].sheet(), self.entries[id].pos))
+                .collect(),
+        }
     }
 
     /// Calculates the formulas of `due`, once, and returns the dynamic arrays whose spill changed.
@@ -1587,6 +1622,7 @@ impl Graph {
         workbook: &mut Workbook,
         now: crate::Clock,
         due: &[bool],
+        hard: bool,
     ) -> Result<(Report, Vec<Respilled>), Error> {
         let sheets: Vec<String> = workbook
             .sheets()
@@ -1624,6 +1660,9 @@ impl Graph {
                 too_long: std::cell::Cell::new(false),
                 loops: RefCell::new(Vec::new()),
                 cycles: RefCell::new(std::collections::HashMap::new()),
+                round: RefCell::new(None),
+                minimum_calculations: std::cell::Cell::new(3),
+                hard,
             };
             for (id, is_due) in due.iter().enumerate() {
                 if *is_due {
@@ -1657,35 +1696,7 @@ impl Graph {
         let Some((results, looped, loops, spills)) = finished else {
             return Err(Error::ChainTooLong);
         };
-        let mut report = Report {
-            formulas: self.entries.iter().filter(|entry| entry.live()).count(),
-            stale: self
-                .entries
-                .iter()
-                .filter(|entry| entry.live() && entry.stale)
-                .count(),
-            calculated: 0,
-            circular: looped.iter().filter(|looped| **looped).count(),
-            unread: self
-                .unreadable
-                .iter()
-                .filter(|id| self.entries[**id].live())
-                .count(),
-            loops: loops
-                .into_iter()
-                .map(|ids| {
-                    ids.into_iter()
-                        .map(|id| (self.entries[id].sheet(), self.entries[id].pos))
-                        .collect()
-                })
-                .collect(),
-            circular_at: looped
-                .iter()
-                .enumerate()
-                .filter(|(_, looped)| **looped)
-                .map(|(id, _)| (self.entries[id].sheet(), self.entries[id].pos))
-                .collect(),
-        };
+        let mut report = self.report_of(&looped, loops);
         let (calculated, respilled) = self.store(workbook, results, &spills)?;
         report.calculated = calculated;
         Ok((report, respilled))
@@ -1887,6 +1898,25 @@ struct Resolution<'a> {
     /// With iteration on, the formulas that make each loop, by the one that is read again, in the
     /// order they were opened.
     cycles: RefCell<std::collections::HashMap<usize, Vec<usize>>>,
+    /// The round of the loop that is being iterated, if one is.
+    round: RefCell<Option<Round>>,
+    /// How many times each formula of the loop that is being iterated is calculated before the round may
+    /// end.
+    minimum_calculations: std::cell::Cell<usize>,
+    /// Whether every formula is calculated, as a forced calculation does, which goes on from the numbers
+    /// that a loop holds.
+    hard: bool,
+}
+
+/// A round of the iteration of a loop: the formulas of the loop, in the order they were opened, how many
+/// times each was calculated, and whether the change of its last calculation was under the minimum.
+struct Round {
+    members: Vec<usize>,
+    counts: Vec<usize>,
+    small: Vec<bool>,
+    /// Whether every formula of the loop was calculated enough times and changed by less than the
+    /// minimum, which ends the round where it is.
+    done: bool,
 }
 
 impl std::fmt::Debug for Resolution<'_> {
@@ -1898,10 +1928,20 @@ impl std::fmt::Debug for Resolution<'_> {
 impl Resolution<'_> {
     /// Calculates a formula that is due, unless it is being calculated or already was.
     fn ensure(&self, id: usize) {
-        match self.states.borrow()[id] {
+        let state = self.states.borrow()[id];
+        match state {
             State::Done => return,
             State::Calculating => {
                 if self.reads_its_own_spill(id) {
+                    return;
+                }
+                // A formula of the loop that a round is calculating is read as it was.
+                if self
+                    .round
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|round| round.members.contains(&id))
+                {
                     return;
                 }
                 // The formulas from this one to the last being calculated read themselves.
@@ -1927,7 +1967,17 @@ impl Resolution<'_> {
                 }
                 return;
             }
-            State::Waiting => {}
+            State::Waiting => {
+                let member = self
+                    .round
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|round| round.members.contains(&id));
+                if member {
+                    self.calculate_in_round(id);
+                    return;
+                }
+            }
         }
         if self.stack.borrow().len() >= LONGEST_CHAIN {
             self.too_long.set(true);
@@ -1951,62 +2001,131 @@ impl Resolution<'_> {
         };
         self.states.borrow_mut()[id] = State::Done;
         let members = self.cycles.borrow_mut().remove(&id);
-        if let Some(mut members) = members {
-            // The loop is iterated in the order of its formulas in the sheet.
-            members.sort_unstable();
-            self.iterate(&members);
+        if let Some(members) = members {
+            self.iterate(id, members);
         }
     }
 
-    /// Calculates the formulas of a loop again and again, each from the values the others have,
-    /// until each one changed by less than the minimum change the last time it was calculated, as
-    /// `LibreOffice` does when iteration is on: the first calculation reads the formulas of the
-    /// loop as 0, a formula is calculated at least three times, and a loop that is not under the
-    /// minimum change after the most steps (one more calculation than steps) is `Err:523`.
-    fn iterate(&self, members: &[usize]) {
+    /// Calculates the formulas of a loop again and again, each round from the formula `start` where the loop
+    /// closed, which calculates what it reads first, until each formula changed by less than the minimum
+    /// change the last time it was calculated, as `LibreOffice` does when iteration is on. The first
+    /// calculation reads the formulas of the loop as 0, and as what they held when everything is calculated
+    /// again and the loop was calculated before; a formula is calculated at least three times in the first case and at least twice
+    /// in the other; a loop that is not under the minimum change after the most steps (one more calculation
+    /// than steps) is `Err:523`. A round that finds every formula under the minimum ends where it is.
+    fn iterate(&self, start: usize, mut members: Vec<usize>) {
         let settings = self.workbook.config().iteration;
         let steps = usize::from(settings.steps);
-        let zeros =
-            |member: &usize| vec![Value::Number(0.0); self.graph.cells_filled_by(*member).len()];
-        let mut previous: Vec<Vec<Value>> = members.iter().map(zeros).collect();
-        let mut small: Vec<bool> = members
+        // A loop that held no number before is read as 0, and so is one that a calculation of the formulas due
+        // finds: only a calculation of everything goes on from the numbers of a loop that was calculated.
+        let fresh = members
             .iter()
-            .enumerate()
-            .map(|(at, member)| {
+            .any(|member| self.graph.entries[*member].stale);
+        let before = |member: &usize| {
+            let cells = self.graph.cells_filled_by(*member);
+            let entry = &self.graph.entries[*member];
+            let view = self.workbook.sheets().nth(entry.sheet());
+            cells
+                .into_iter()
+                .map(|pos| {
+                    if fresh {
+                        return Value::Number(0.0);
+                    }
+                    view.as_ref()
+                        .and_then(|view| view.get(pos))
+                        .map_or(Value::Number(0.0), |cell| cell.to_cell().value)
+                })
+                .collect::<Vec<Value>>()
+        };
+        let small: Vec<bool> = members
+            .iter()
+            .map(|member| {
                 let now = self.results.borrow()[*member].clone().into_values();
-                change(&previous[at..=at], &[now]) <= settings.minimum_change
+                change(&[before(member)], &[now]) <= settings.minimum_change
             })
             .collect();
-        previous = members
-            .iter()
-            .map(|member| self.results.borrow()[*member].clone().into_values())
-            .collect();
-        let mut calculations = 1_usize;
-        loop {
-            for (at, member) in members.iter().enumerate() {
-                let values = self
-                    .calculate(*member)
-                    .map(Slot::into_values)
-                    .unwrap_or_default();
-                small[at] = change(&previous[at..=at], std::slice::from_ref(&values))
-                    <= settings.minimum_change;
-                previous[at].clone_from(&values);
-                self.results.borrow_mut()[*member] = Slot::of(values);
-                if calculations >= 2 && small.iter().all(|small| *small) {
-                    return;
+        members.dedup();
+        let minimum = if fresh { 3 } else { 2 };
+        let outer = self.round.replace(Some(Round {
+            counts: vec![1; members.len()],
+            small,
+            members: members.clone(),
+            done: false,
+        }));
+        // A loop that goes on from its values has no calculation that reads it as 0, so it has one round less.
+        let rounds = if fresh {
+            steps.max(1)
+        } else {
+            steps.saturating_sub(1)
+        };
+        let mut done = false;
+        for _ in 0..rounds {
+            for member in &members {
+                self.states.borrow_mut()[*member] = State::Waiting;
+            }
+            self.minimum_calculations.set(minimum);
+            self.calculate_in_round(start);
+            for member in &members {
+                if self.states.borrow()[*member] == State::Waiting {
+                    self.calculate_in_round(*member);
                 }
             }
-            calculations += 1;
-            if calculations > steps {
-                if !small.iter().all(|small| *small) {
-                    for member in members {
-                        let cells = self.graph.cells_filled_by(*member).len();
-                        self.results.borrow_mut()[*member] = Slot::of(vec![not_converged(); cells]);
-                        self.looped.borrow_mut()[*member] = true;
-                    }
-                }
-                return;
+            done = self.round.borrow().as_ref().is_some_and(|round| round.done);
+            if done {
+                break;
             }
+            if let Some(round) = self.round.borrow_mut().as_mut() {
+                round.done = false;
+            }
+        }
+        let converged = done
+            || self
+                .round
+                .borrow()
+                .as_ref()
+                .is_some_and(|round| round.small.iter().all(|small| *small));
+        if !converged {
+            for member in &members {
+                let cells = self.graph.cells_filled_by(*member).len();
+                self.results.borrow_mut()[*member] = Slot::of(vec![not_converged(); cells]);
+                self.looped.borrow_mut()[*member] = true;
+            }
+        }
+        self.round.replace(outer);
+    }
+
+    /// Calculates formula `id` of the loop that is being iterated, unless the round is over, from the values
+    /// that the other formulas of the loop have now.
+    fn calculate_in_round(&self, id: usize) {
+        if self.states.borrow()[id] != State::Waiting {
+            return;
+        }
+        if self.round.borrow().as_ref().is_none_or(|round| round.done) {
+            self.states.borrow_mut()[id] = State::Done;
+            return;
+        }
+        self.states.borrow_mut()[id] = State::Calculating;
+        self.stack.borrow_mut().push(id);
+        let calculated = self.calculate(id);
+        self.stack.borrow_mut().pop();
+        // A formula that was being calculated when what it read ended the round keeps what it had.
+        if self.round.borrow().as_ref().is_none_or(|round| round.done) {
+            self.states.borrow_mut()[id] = State::Done;
+            return;
+        }
+        let values = calculated.map(Slot::into_values).unwrap_or_default();
+        let minimum_change = self.workbook.config().iteration.minimum_change;
+        let before = self.results.borrow()[id].clone().into_values();
+        self.results.borrow_mut()[id] = Slot::of(values.clone());
+        self.states.borrow_mut()[id] = State::Done;
+        if let Some(round) = self.round.borrow_mut().as_mut()
+            && let Some(at) = round.members.iter().position(|member| *member == id)
+        {
+            round.small[at] = change(&[before], &[values]) <= minimum_change;
+            round.counts[at] += 1;
+            let enough = self.minimum_calculations.get();
+            round.done = round.counts.iter().all(|count| *count >= enough)
+                && round.small.iter().all(|small| *small);
         }
     }
 
@@ -2210,6 +2329,24 @@ impl Resolution<'_> {
         }
     }
 
+    /// What a formula of a loop that has no result yet is read as: 0 when the loop was never calculated,
+    /// and the number its cell holds otherwise.
+    fn first_value(&self, id: usize, sheet: usize, pos: CellPos) -> Value {
+        let held = (self.hard && !self.graph.entries[id].stale)
+            .then(|| {
+                self.workbook
+                    .sheets()
+                    .nth(sheet)
+                    .and_then(|view| view.get(pos))
+                    .and_then(|cell| match cell.value {
+                        ValueRef::Number(number) => Some(number),
+                        _ => None,
+                    })
+            })
+            .flatten();
+        Value::Number(held.unwrap_or(0.0))
+    }
+
     /// Whether the formula being calculated is the dynamic array `id`, which reads the cells of its own
     /// spill and finds there what they held before, where any other formula that reads itself is a loop.
     fn reads_its_own_spill(&self, id: usize) -> bool {
@@ -2265,7 +2402,7 @@ impl Resolver for Resolution<'_> {
                 && !self.reads_its_own_spill(id))
             .then(|| {
                 if self.workbook.config().iteration.enabled {
-                    Value::Number(0.0)
+                    self.first_value(id, sheet, pos)
                 } else {
                     circular()
                 }

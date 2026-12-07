@@ -296,7 +296,7 @@ impl Dependencies {
             })
             .collect();
         let due = self.graph.due_after(workbook, &rectangles, true);
-        self.graph.run_due(workbook, now, &due)
+        self.graph.run_due(workbook, now, &due, false)
     }
 
     /// Calculates every formula, as [`recalculate`] does with `all` set, with the dependencies that
