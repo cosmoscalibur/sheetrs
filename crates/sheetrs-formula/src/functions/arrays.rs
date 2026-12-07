@@ -258,7 +258,7 @@ fn stack(args: &mut Args<'_, '_>, horizontally: bool) -> Operand {
         };
         if rows
             .checked_mul(columns)
-            .is_none_or(|cells| cells > 10_000_000)
+            .is_none_or(|cells| cells > super::MAX_FORMULA_ARRAY_CELLS)
         {
             return Err(invalid());
         }
@@ -612,8 +612,13 @@ fn split(args: &mut Args<'_, '_>) -> Operand {
                 at += 1;
             }
         }
-        line.push(piece);
-        table.push(line);
+        // The text after the last delimiter is a piece only when it is not empty.
+        if !piece.is_empty() {
+            line.push(piece);
+        }
+        if !line.is_empty() || table.is_empty() {
+            table.push(line);
+        }
         if ignore_empty {
             for line in &mut table {
                 line.retain(|piece| !piece.is_empty());
@@ -621,6 +626,13 @@ fn split(args: &mut Args<'_, '_>) -> Operand {
             table.retain(|line| !line.is_empty());
         }
         let width = table.iter().map(Vec::len).max().unwrap_or(0).max(1);
+        if table
+            .len()
+            .checked_mul(width)
+            .is_none_or(|cells| cells > super::MAX_FORMULA_ARRAY_CELLS)
+        {
+            return Err(bad());
+        }
         let grid: Vec<Vec<Value>> = table
             .into_iter()
             .map(|line| {

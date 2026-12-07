@@ -143,7 +143,7 @@ fn multiply(args: &mut Args<'_, '_>) -> Operand {
         }
         if a.rows
             .checked_mul(b.columns)
-            .is_none_or(|cells| cells > 10_000_000)
+            .is_none_or(|cells| cells > super::MAX_FORMULA_ARRAY_CELLS)
         {
             return Err(invalid());
         }
