@@ -13,7 +13,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use std::sync::Arc;
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use thiserror::Error;
 
 use crate::coord::{CellPos, MAX_COLS, MAX_ROWS};
@@ -480,6 +480,9 @@ pub(crate) struct Sheet {
     /// The areas that array formulas filled, as their first and last cells, in the order they
     /// were filled.
     arrays: Vec<(CellPos, CellPos)>,
+    /// Where each area is in `arrays`, as the last search found them; a place is trusted only when `arrays` still has
+    /// the area there.
+    array_places: FxHashMap<CellPos, usize>,
     /// The first cells of the array formulas that the file marks as dynamic, which spill.
     dynamic_arrays: Vec<CellPos>,
     /// The first cells of the dynamic arrays whose spill grew in a calculation that was not made after an edit, which
@@ -572,6 +575,17 @@ impl Sheet {
 
     pub(crate) fn seal(&mut self) {
         for (_, column) in &mut self.columns {
+            column.seal();
+        }
+    }
+
+    /// Seals the columns from `from` to `to`, the only ones a write to those columns leaves pending.
+    pub(crate) fn seal_columns(&mut self, from: u32, to: u32) {
+        let start = self.columns.partition_point(|(number, _)| *number < from);
+        for (number, column) in &mut self.columns[start..] {
+            if *number > to {
+                break;
+            }
             column.seal();
         }
     }
@@ -723,7 +737,14 @@ impl Sheet {
         };
         let column = &mut self.columns[column].1;
         let Ok(row) = column.rows.binary_search(&pos.row) else {
-            return Ok(false);
+            // A cell that a write left pending takes the value in place.
+            let Some((tag, held, _)) = column.pending.get_mut(&pos.row) else {
+                return Ok(false);
+            };
+            let (kind, payload) = tables.encode_value(value)?;
+            *tag = (*tag & !KIND_MASK & !STALE_BIT & !LOAD_BIT) | kind;
+            *held = payload;
+            return Ok(true);
         };
         let (kind, payload) = tables.encode_value(value)?;
         column.tags[row] = (column.tags[row] & !KIND_MASK & !STALE_BIT & !LOAD_BIT) | kind;
@@ -1001,6 +1022,7 @@ impl Sheet {
             self.shared_anchors.remove(group);
         }
         self.arrays.retain(|(a, _)| !dissolved.contains(a));
+        self.array_places.clear();
         self.dynamic_arrays.retain(|pos| !dissolved.contains(pos));
         self.declared_dynamic.retain(|pos| !dissolved.contains(pos));
         self.frozen_spills.retain(|pos| !dissolved.contains(pos));
@@ -1057,16 +1079,38 @@ impl Sheet {
     /// formulas are cleared one by one.
     pub(crate) fn remove_array(&mut self, first: CellPos, last: CellPos) {
         self.arrays.retain(|area| *area != (first, last));
+        self.array_places.clear();
         self.dynamic_arrays.retain(|pos| *pos != first);
         self.declared_dynamic.retain(|pos| *pos != first);
         self.frozen_spills.retain(|pos| *pos != first);
     }
 
-    /// Freezes the dynamic array that starts at `first` (see `SheetView::frozen_spills`).
-    pub(crate) fn freeze_spill(&mut self, first: CellPos) {
-        if !self.frozen_spills.contains(&first) {
-            self.frozen_spills.push(first);
+    /// Freezes the dynamic arrays that start at `firsts` (see `SheetView::frozen_spills`).
+    pub(crate) fn freeze_spills(&mut self, firsts: &[CellPos]) {
+        let mut frozen: FxHashSet<CellPos> = self.frozen_spills.iter().copied().collect();
+        for first in firsts {
+            if frozen.insert(*first) {
+                self.frozen_spills.push(*first);
+            }
         }
+    }
+
+    /// Where the array that starts at `first` is in `arrays`: the place that a search found before when the area is
+    /// still there, and a search of all the areas otherwise.
+    fn place_array(&mut self, first: CellPos) -> Option<usize> {
+        if let Some(at) = self.array_places.get(&first)
+            && self
+                .arrays
+                .get(*at)
+                .is_some_and(|(start, _)| *start == first)
+        {
+            return Some(*at);
+        }
+        self.array_places.clear();
+        for (at, (start, _)) in self.arrays.iter().enumerate() {
+            self.array_places.entry(*start).or_insert(at);
+        }
+        self.array_places.get(&first).copied()
     }
 
     /// The cell at `pos` as it is stored, wherever the column holds it.
@@ -1080,19 +1124,22 @@ impl Sheet {
 
     /// Makes the area of the array formula that starts at `first` end at `last`: the cells that the
     /// area gains hold the formula of the array and the cells that it loses, which still hold the
-    /// text that filled them, are emptied. `false` when no array starts at `first`.
-    pub(crate) fn resize_array(&mut self, tables: &Tables, first: CellPos, last: CellPos) -> bool {
-        let Some(at) = self.arrays.iter().position(|(start, _)| *start == first) else {
-            return false;
-        };
+    /// text that filled them, are emptied. The cells that the area gains may stay pending: the columns from the
+    /// first to the last of the pair that is returned are to be sealed before the sheet is read. `None` when no
+    /// array starts at `first`.
+    pub(crate) fn resize_array(
+        &mut self,
+        tables: &Tables,
+        first: CellPos,
+        last: CellPos,
+    ) -> Option<(u32, u32)> {
+        let at = self.place_array(first)?;
         let old = self.arrays[at].1;
-        let Some((_, _, slot)) = self.encoded_at(first).filter(|(_, _, slot)| *slot != 0) else {
-            return false;
-        };
+        let (_, _, slot) = self.encoded_at(first).filter(|(_, _, slot)| *slot != 0)?;
+        let columns = (first.col, old.col.max(last.col));
         if old == last {
-            return true;
+            return Some(columns);
         }
-        self.seal();
         let text = tables.formulas.get(slot);
         let inside = |pos: CellPos, (from, to): (CellPos, CellPos)| {
             (from.row..=to.row).contains(&pos.row) && (from.col..=to.col).contains(&pos.col)
@@ -1114,9 +1161,8 @@ impl Sheet {
                 }
             }
         }
-        self.seal();
         self.arrays[at].1 = last;
-        true
+        Some(columns)
     }
 
     pub(crate) fn set_visibility(&mut self, visibility: Visibility) {
@@ -1375,6 +1421,7 @@ impl Sheet {
         self.last_column = 0;
         self.arrays
             .retain(|(a, b)| coordinate(*a) < first || coordinate(*b) >= end);
+        self.array_places.clear();
         for (a, b) in &mut self.arrays {
             *a = moved(*a);
             *b = moved(*b);
@@ -1432,6 +1479,7 @@ impl<'a> SheetBuilder<'a> {
                 columns: Vec::new(),
                 shared_anchors: BTreeMap::new(),
                 arrays: Vec::new(),
+                array_places: FxHashMap::default(),
                 dynamic_arrays: Vec::new(),
                 declared_dynamic: Vec::new(),
                 frozen_spills: Vec::new(),

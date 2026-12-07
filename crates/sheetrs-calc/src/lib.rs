@@ -3,6 +3,7 @@
 //! read them, each after the formulas it reads.
 
 mod graph;
+mod spills;
 
 use sheetrs_core::{CellPos, ErrorKind, FormulaGrammar, Value, Workbook};
 

@@ -603,11 +603,11 @@ impl Workbook {
         }
     }
 
-    /// Freezes the dynamic array that starts at `first` in the sheet at index `sheet` (see
+    /// Freezes the dynamic arrays that start at `firsts` in the sheet at index `sheet` (see
     /// [`SheetView::frozen_spills`](crate::SheetView::frozen_spills)).
-    pub fn freeze_spill(&mut self, sheet: usize, first: CellPos) {
+    pub fn freeze_spills(&mut self, sheet: usize, firsts: &[CellPos]) {
         if let Some(found) = self.sheets.get_mut(sheet) {
-            found.freeze_spill(first);
+            found.freeze_spills(firsts);
         }
     }
 
@@ -633,7 +633,42 @@ impl Workbook {
         let Some(found) = self.sheets.get_mut(sheet) else {
             return Ok(false);
         };
-        Ok(found.resize_array(&self.tables, first, last))
+        let columns = found.resize_array(&self.tables, first, last);
+        if let Some((from, to)) = columns {
+            found.seal_columns(from, to);
+        }
+        Ok(columns.is_some())
+    }
+
+    /// Like [`Workbook::resize_array`], and the cells that the area gains stay pending: [`Workbook::set_result`]
+    /// writes them, and [`Workbook::seal`] has to run before the sheet is read, which costs once for all the
+    /// areas that were resized and not once for each.
+    ///
+    /// # Errors
+    ///
+    /// [`LimitError::ArrayCells`] when the area would hold more than [`MAX_ARRAY_CELLS`] cells.
+    pub fn resize_array_unsealed(
+        &mut self,
+        sheet: usize,
+        first: CellPos,
+        last: CellPos,
+    ) -> Result<bool, LimitError> {
+        let cells = (u64::from(last.row.saturating_sub(first.row)) + 1)
+            * (u64::from(last.col.saturating_sub(first.col)) + 1);
+        if cells > crate::MAX_ARRAY_CELLS {
+            return Err(LimitError::ArrayCells);
+        }
+        let Some(found) = self.sheets.get_mut(sheet) else {
+            return Ok(false);
+        };
+        Ok(found.resize_array(&self.tables, first, last).is_some())
+    }
+
+    /// Merges into the sheets the cells that [`Workbook::resize_array_unsealed`] left pending.
+    pub fn seal(&mut self) {
+        for sheet in &mut self.sheets {
+            sheet.seal();
+        }
     }
 
     /// Gives the formula of the cell at `pos` of the sheet at index `sheet`, which has to hold a
