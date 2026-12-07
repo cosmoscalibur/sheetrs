@@ -108,29 +108,38 @@ fn linear(needle: &Value, list: &[Value], mode: i32, backwards: bool) -> Option<
     best
 }
 
-/// The same by binary search, in a list that is ascending or descending.
-fn binary(needle: &Value, list: &[Value], ascending: bool, mode: i32) -> Option<usize> {
-    let (mut low, mut high) = (0_usize, list.len());
-    while low < high {
-        let middle = low + (high - low) / 2;
-        let ordering = order(&list[middle], needle);
-        let ordering = if ascending {
+/// The same by binary search, which the oracle does as `MATCH` does whatever the list and the
+/// direction of the search are (see [`super::halve_list`]): the match modes `0` and `1` go past the
+/// items over the needle, as `MATCH` of type -1 does, and `-1` the items under it, as type 1 does;
+/// the mode `0` gives the position that is found even when the item there is not the needle.
+fn binary(needle: &Value, list: &[Value], mode: i32) -> Option<usize> {
+    if mode == 2 {
+        return exact_halving(needle, list);
+    }
+    let ascending = mode == -1;
+    super::halve_list(list.len(), |at| {
+        let ordering = order(&list[at], needle);
+        if ascending {
             ordering
         } else {
             ordering.reverse()
-        };
-        match ordering {
+        }
+    })
+}
+
+/// The position of an item equal to `needle` that a halving of the list reaches, in a list in
+/// ascending order, which is how the match mode `2` searches.
+fn exact_halving(needle: &Value, list: &[Value]) -> Option<usize> {
+    let (mut low, mut high) = (0_usize, list.len());
+    while low < high {
+        let middle = low + (high - low) / 2;
+        match order(&list[middle], needle) {
             Ordering::Equal => return Some(middle),
             Ordering::Less => low = middle + 1,
             Ordering::Greater => high = middle,
         }
     }
-    // `low` is the first item after the needle, and the one before it is the last before it.
-    match (mode, ascending) {
-        (-1, true) | (1, false) => low.checked_sub(1),
-        (1, true) | (-1, false) => (low < list.len()).then_some(low),
-        _ => None,
-    }
+    None
 }
 
 /// The mode of an option argument, or `default` when it is left out or is not a number.
@@ -240,8 +249,7 @@ fn x_lookup_item(
         return Err(bad());
     }
     let found = match search_mode {
-        2 => binary(needle, &look.values, true, match_mode),
-        -2 => binary(needle, &look.values, false, match_mode),
+        2 | -2 => binary(needle, &look.values, match_mode),
         _ => linear(needle, &look.values, match_mode, search_mode == -1),
     };
     let Some(at) = found else {
@@ -330,8 +338,7 @@ fn x_match(args: &mut Args<'_, '_>) -> Operand {
                 return Err(bad());
             }
             let found = match search_mode {
-                2 => binary(&items[0], &list.values, true, match_mode),
-                -2 => binary(&items[0], &list.values, false, match_mode),
+                2 | -2 => binary(&items[0], &list.values, match_mode),
                 _ => linear(&items[0], &list.values, match_mode, search_mode == -1),
             };
             found
@@ -391,8 +398,16 @@ fn lookup_item(args: &mut Args<'_, '_>, items: &[Value]) -> Result<Value, ErrorK
     };
     // The position is the one of the binary search that `MATCH` makes with its type 1, which a list that is
     // not in order or that mixes numbers and texts gives as the oracle does.
-    let line = super::Line::Values(searched.clone());
-    let at = super::sorted_match(args.site, &line, &items[0], true).ok_or(ErrorKind::Na)?;
+    // A row of cells is read from its start and stops at an equal cell, as `MATCH` does; any other list
+    // goes past the cells equal to the searched value.
+    let row_of_cells = matches!(args.operand(1), Operand::Area(area)
+        if area.rows.0 == area.rows.1 && area.columns.0 != area.columns.1);
+    let line = match super::lookup_line(args, 1) {
+        Some(line) if row_of_cells => line,
+        _ => super::Line::Values(searched.clone()),
+    };
+    let at = super::sorted_match(args.site, &line, &items[0], true, !row_of_cells)
+        .ok_or(ErrorKind::Na)?;
     let list = returned.as_ref().unwrap_or(&searched);
     // A result vector that is a range and is shorter than the one searched gives an empty cell where the position
     // goes past its end; a value or an array written in the call gives `#N/A`.

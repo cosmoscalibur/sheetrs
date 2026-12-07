@@ -2,6 +2,7 @@
 
 use crate::fmath;
 use crate::matcher::Matcher;
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 use sheetrs_core::Settings;
@@ -2004,7 +2005,7 @@ fn matching(args: &mut Args<'_, '_>) -> Operand {
     let found = if same(kind, 0.0) {
         first_equal(args.site, &line, &wanted)
     } else {
-        sorted_match(args.site, &line, &wanted, kind > 0.0)
+        sorted_match(args.site, &line, &wanted, kind > 0.0, false)
     };
     found.map_or_else(|| error(ErrorKind::Na), |at| count_result(at + 1))
 }
@@ -2039,10 +2040,20 @@ fn exact_match(wanted: &Value, matcher: Option<&Matcher>, value: &Value) -> bool
 }
 
 /// The index of the last value not over `wanted` in a line that is in order (or, if not
-/// `ascending`, the last not under it), found by halving the cells that hold something and
-/// reading only those it halves to, after the leading cells of a sheet that are of the other
-/// kind than `wanted` (see the lookups in `values.md`).
-fn sorted_match(site: &Site<'_>, line: &Line, wanted: &Value, ascending: bool) -> Option<usize> {
+/// `ascending`, the last not under it), after the leading cells of a sheet that are of the other
+/// kind than `wanted` (see the lookups in `values.md`). With `equal_goes_past` an item equal to
+/// `wanted` is one that the search goes past, which is how `LOOKUP` and `VLOOKUP` search; otherwise
+/// the search stops at it. A list written in the call is halved from
+/// both ends ([`halve_list`]), a row of cells is read from its start while its cells are not over
+/// `wanted`, and a column is halved to the cells that hold something, reading only those it
+/// halves to.
+fn sorted_match(
+    site: &Site<'_>,
+    line: &Line,
+    wanted: &Value,
+    ascending: bool,
+    equal_goes_past: bool,
+) -> Option<usize> {
     let is_text = |value: &Value| matches!(value, Value::Text(_));
     let mut places = line.present(site);
     // The cells of a sheet start where the first one of the kind of `wanted` is, so that a
@@ -2054,24 +2065,95 @@ fn sorted_match(site: &Site<'_>, line: &Line, wanted: &Value, ascending: bool) -
             .count();
         places.drain(..header);
     }
-    let (mut low, mut high) = (1_usize, places.len());
-    while low <= high {
-        let middle = low + (high - low) / 2;
-        let ordering = crate::eval::compare(&line.value(site, places[middle - 1]), wanted, false);
-        let goes_on = if ascending {
-            ordering.is_le()
-        } else {
-            ordering.is_ge()
-        };
-        if goes_on {
-            low = middle + 1;
-        } else {
-            high = middle - 1;
+    // Where the value at the `at`-th place is, against `wanted`, in the order of the search: `Less`
+    // is a value that the search goes past.
+    let compare_at = |at: usize| {
+        let ordering = crate::eval::compare(&line.value(site, places[at]), wanted, false);
+        match (ascending, ordering) {
+            (_, Ordering::Equal) if equal_goes_past => Ordering::Less,
+            (true, ordering) => ordering,
+            (false, ordering) => ordering.reverse(),
         }
-    }
-    let found = places.get(high.checked_sub(1)?).copied()?;
+    };
+    let found = match line {
+        Line::Values(_) => halve_list(places.len(), compare_at),
+        Line::Cells {
+            vertical: false, ..
+        } => scan_row(places.len(), compare_at),
+        Line::Cells { .. } => {
+            let (mut low, mut high) = (1_usize, places.len());
+            while low <= high {
+                let middle = low + (high - low) / 2;
+                if compare_at(middle - 1).is_le() {
+                    low = middle + 1;
+                } else {
+                    high = middle - 1;
+                }
+            }
+            high.checked_sub(1)
+        }
+    };
+    let found = places.get(found?).copied()?;
     // A text finds no number and a number finds no text.
     (is_text(&line.value(site, found)) == is_text(wanted)).then_some(found)
+}
+
+/// The last of the equal items that follow the item `from`, which is one of them.
+fn last_equal(count: usize, compare_at: &impl Fn(usize) -> Ordering, from: usize) -> usize {
+    (from + 1..count)
+        .take_while(|at| compare_at(*at).is_eq())
+        .last()
+        .unwrap_or(from)
+}
+
+/// The position that the oracle finds in a row of `count` cells that is not in order, where
+/// `compare_at` tells a cell against the searched value (`Less` for a cell to go past): the cells
+/// are read from the start up to the first one that is not gone past, and an equal one gives the
+/// last of the equal cells that follow it.
+fn scan_row(count: usize, compare_at: impl Fn(usize) -> Ordering) -> Option<usize> {
+    let mut gone_past = None;
+    for at in 0..count {
+        match compare_at(at) {
+            Ordering::Less => gone_past = Some(at),
+            Ordering::Equal => return Some(last_equal(count, &compare_at, at)),
+            Ordering::Greater => break,
+        }
+    }
+    gone_past
+}
+
+/// The position that the oracle finds in a list of `count` items that is not in order, where
+/// `compare_at` tells an item against the searched value (`Less` for an item to go past). The
+/// search keeps the last item it went past and the first one it did not, starts with the first and
+/// the last item and halves what is between them, and stops at an equal item, which gives the last
+/// of the equal items that follow it. When the first item was never gone past, it is the only
+/// one looked at, to say that none is.
+fn halve_list(count: usize, compare_at: impl Fn(usize) -> Ordering) -> Option<usize> {
+    let last_equal = |from: usize| last_equal(count, &compare_at, from);
+    let (mut low, mut high) = (0_usize, count.checked_sub(1)?);
+    while high - low > 1 {
+        let middle = low + (high - low) / 2;
+        match compare_at(middle) {
+            Ordering::Less => low = middle,
+            Ordering::Equal => return Some(last_equal(middle)),
+            Ordering::Greater => high = middle,
+        }
+    }
+    if low == 0 {
+        match compare_at(0) {
+            Ordering::Equal => return Some(last_equal(0)),
+            Ordering::Greater => return None,
+            Ordering::Less => {}
+        }
+    }
+    if high != low {
+        match compare_at(high) {
+            Ordering::Equal => return Some(last_equal(high)),
+            Ordering::Less => return Some(high),
+            Ordering::Greater => {}
+        }
+    }
+    Some(low)
 }
 
 /// The cells of the table that `VLOOKUP` and `HLOOKUP` look in.
@@ -2171,7 +2253,7 @@ fn table_lookup(args: &mut Args<'_, '_>, vertical: bool) -> Operand {
     let found = if exact {
         first_equal(args.site, &keys, &wanted)
     } else {
-        sorted_match(args.site, &keys, &wanted, true)
+        sorted_match(args.site, &keys, &wanted, true, true)
     };
     let line = whole(index) - 1;
     found.map_or_else(
@@ -2421,7 +2503,7 @@ impl Criterion {
     }
 
     fn ordered(&self, cell: &Value) -> bool {
-        use std::cmp::Ordering;
+        use Ordering;
         let ordering = match (&self.target, cell) {
             (Target::Number(n, _), Value::Number(x)) => x.partial_cmp(n),
             (Target::Number(n, _), Value::Bool(flag)) => f64::from(u8::from(*flag)).partial_cmp(n),
