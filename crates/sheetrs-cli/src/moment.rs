@@ -1,12 +1,12 @@
-//! The instant that `--now` names.
+//! The moment that `--now` names.
 
 /// Reads the moment of `--now`: a serial date, or an ISO 8601 timestamp (`2026-11-27T14:30:00-05:00`,
-/// `2026-11-27 19:30Z`, `2026-11-27`) whose offset, `Z` or none (UTC), is applied to give the serial of the instant in UTC.
+/// `2026-11-27 19:30Z`, `2026-11-27`) whose offset, `Z` or none (UTC), is applied to give the serial of the moment in UTC.
 ///
 /// # Errors
 ///
 /// The text to print when the value is neither a finite serial nor a timestamp.
-pub fn moment(text: &str) -> Result<f64, String> {
+pub fn read(text: &str) -> Result<f64, String> {
     const MESSAGE: &str = "--now is a serial date or a timestamp such as 2026-11-27T14:30:00-05:00";
     if let Ok(serial) = text.parse::<f64>() {
         return if serial.is_finite() {
@@ -81,9 +81,9 @@ pub fn moment(text: &str) -> Result<f64, String> {
             };
         }
         let days = days_from_civil(year, month, day) + 25_569;
-        let instant = f64::from(i32::try_from(days).ok()?) * 86_400.0 + seconds
+        let moment = f64::from(i32::try_from(days).ok()?) * 86_400.0 + seconds
             - f64::from(i32::try_from(offset * 60).ok()?);
-        Some(instant / 86_400.0)
+        Some(moment / 86_400.0)
     };
     parse().ok_or_else(|| MESSAGE.to_owned())
 }
@@ -104,19 +104,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn moment_reads_serials_and_timestamps() {
-        assert_eq!(moment("46000.5"), Ok(46_000.5));
-        // 1970-01-01 is serial 25569; the offset moves the instant to UTC.
-        assert_eq!(moment("1970-01-01"), Ok(25_569.0));
-        assert_eq!(moment("1970-01-01T12:00:00Z"), Ok(25_569.5));
-        assert_eq!(moment("1970-01-01 12:00"), Ok(25_569.5));
-        assert_eq!(moment("1970-01-01T07:00:00-05:00"), Ok(25_569.5));
-        assert_eq!(moment("1970-01-01T17:30+0530"), Ok(25_569.5));
+    fn reads_serials_and_timestamps() {
+        assert_eq!(read("46000.5"), Ok(46_000.5));
+        // 1970-01-01 is serial 25569; the offset moves the moment to UTC.
+        assert_eq!(read("1970-01-01"), Ok(25_569.0));
+        assert_eq!(read("1970-01-01T12:00:00Z"), Ok(25_569.5));
+        assert_eq!(read("1970-01-01 12:00"), Ok(25_569.5));
+        assert_eq!(read("1970-01-01T07:00:00-05:00"), Ok(25_569.5));
+        assert_eq!(read("1970-01-01T17:30+0530"), Ok(25_569.5));
         assert_eq!(
-            moment("1970-01-01T12:00:00.5Z"),
+            read("1970-01-01T12:00:00.5Z"),
             Ok(25_569.5 + 0.5 / 86_400.0)
         );
-        assert_eq!(moment("2024-02-29"), Ok(45_351.0));
+        assert_eq!(read("2024-02-29"), Ok(45_351.0));
         for bad in [
             "x",
             "NaN",
@@ -125,7 +125,7 @@ mod tests {
             "2026-11-27T10:00+5",
             "2026-1-1",
         ] {
-            assert!(moment(bad).is_err(), "{bad}");
+            assert!(read(bad).is_err(), "{bad}");
         }
     }
 

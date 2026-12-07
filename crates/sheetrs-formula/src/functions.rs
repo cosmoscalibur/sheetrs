@@ -1683,7 +1683,7 @@ fn replace(args: &mut Args<'_, '_>) -> Operand {
 }
 
 /// The area an argument is, when it is a reference to one.
-fn area_of(args: &mut Args<'_, '_>, at: usize) -> Option<Resolved> {
+fn resolve_area(args: &mut Args<'_, '_>, at: usize) -> Option<Resolved> {
     if args.missing[at] {
         return None;
     }
@@ -1708,7 +1708,7 @@ fn position(args: &mut Args<'_, '_>, rows: bool) -> Operand {
         };
         return number(f64::from(at) + 1.0);
     }
-    let Some(area) = area_of(args, 0) else {
+    let Some(area) = resolve_area(args, 0) else {
         return match args.operand(0) {
             Operand::Scalar(Value::Error(kind)) => error(kind),
             _ => parameter_error(),
@@ -1751,7 +1751,7 @@ fn extent(args: &mut Args<'_, '_>, rows: bool) -> Operand {
 
 /// The cell that a reference is when it is one cell, or that it meets in the row of the formula.
 fn single_cell(args: &mut Args<'_, '_>) -> Option<(usize, u32, u32)> {
-    let area = area_of(args, 0)?;
+    let area = resolve_area(args, 0)?;
     if area.sheets.0 != area.sheets.1 {
         return None;
     }
@@ -1784,7 +1784,7 @@ fn isformula(args: &mut Args<'_, '_>) -> Operand {
 }
 
 fn formula(args: &mut Args<'_, '_>) -> Operand {
-    let several_cells = area_of(args, 0)
+    let several_cells = resolve_area(args, 0)
         .is_some_and(|area| area.rows.0 != area.rows.1 || area.columns.0 != area.columns.1);
     match single_cell(args) {
         None if several_cells => error(ErrorKind::Value),
@@ -3251,7 +3251,7 @@ fn days360(args: &mut Args<'_, '_>) -> Operand {
 /// `OFFSET`: the reference that is `rows` and `columns` away from a reference, of its size or of
 /// the height and width given.
 fn offset(args: &mut Args<'_, '_>) -> Operand {
-    let Some(area) = area_of(args, 0) else {
+    let Some(area) = resolve_area(args, 0) else {
         return parameter_error();
     };
     let (rows, columns) = match (small_shift(args, 1), small_shift(args, 2)) {

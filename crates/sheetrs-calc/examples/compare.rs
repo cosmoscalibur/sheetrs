@@ -467,11 +467,6 @@ impl Tally {
     }
 }
 
-/// The clock of the calculation: the local time of the system, which is the clock the oracle uses.
-fn clock() -> Clock {
-    Clock::Local
-}
-
 /// The kinds of the oracle and the places that differ.
 type Compared = (OracleKinds, Vec<(usize, CellPos)>);
 
@@ -608,7 +603,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let report = recalculate(
         &mut workbook,
         Options {
-            now: clock(),
+            now: Clock::Local,
             all: std::env::var("ALL").is_ok(),
         },
     )?;

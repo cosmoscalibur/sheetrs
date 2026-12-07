@@ -707,7 +707,7 @@ impl Graph {
 
     /// The dynamic arrays whose area a cell of `changed` could be in or block, which is the cells below and to the right
     /// of the first cell of the array.
-    pub(crate) fn arrays_touched(&self, workbook: &Workbook, changed: &[Rect]) -> Vec<bool> {
+    pub(crate) fn find_touched_arrays(&self, workbook: &Workbook, changed: &[Rect]) -> Vec<bool> {
         let mut touched = vec![false; self.entries.len()];
         for (sheet, view) in workbook.sheets().enumerate() {
             for pos in view.dynamic_arrays() {
@@ -1463,7 +1463,16 @@ impl Graph {
         } else {
             self.due()
         };
-        self.run_due(workbook, options.now, &due, (options.all, None))
+        self.run_due(
+            workbook,
+            options.now,
+            &due,
+            if options.all {
+                Pass::Everything
+            } else {
+                Pass::Opening
+            },
+        )
     }
 
     /// The formulas that are due when the cells in `changed`, given as a sheet, rows and columns,
@@ -1596,9 +1605,9 @@ impl Graph {
         workbook: &mut Workbook,
         now: crate::Clock,
         due: &[bool],
-        mode: (bool, Option<&[bool]>),
+        pass: Pass<'_>,
     ) -> Result<Report, Error> {
-        let (mut report, mut respilled) = self.run_pass(workbook, now, due, mode)?;
+        let (mut report, mut respilled) = self.run_pass(workbook, now, due, pass)?;
         if respilled.is_empty() {
             return Ok(report);
         }
@@ -1624,7 +1633,7 @@ impl Graph {
                     due[id] = false;
                 }
             }
-            let (next, again) = graph.run_pass(workbook, now, &due, mode)?;
+            let (next, again) = graph.run_pass(workbook, now, &due, pass)?;
             report.calculated += next.calculated;
             respilled = again;
             if !respilled.is_empty() && !graph.refresh(workbook) {
@@ -1674,7 +1683,7 @@ impl Graph {
         workbook: &mut Workbook,
         now: crate::Clock,
         due: &[bool],
-        (hard, edited): (bool, Option<&[bool]>),
+        pass: Pass<'_>,
     ) -> Result<(Report, Vec<Respilled>), Error> {
         let sheets: Vec<String> = workbook
             .sheets()
@@ -1714,8 +1723,8 @@ impl Graph {
                 cycles: RefCell::new(std::collections::HashMap::new()),
                 round: RefCell::new(None),
                 minimum_calculations: std::cell::Cell::new(3),
-                hard,
-                edited,
+                hard: matches!(pass, Pass::Everything),
+                edited: pass.touched(),
             };
             for (id, is_due) in due.iter().enumerate() {
                 if *is_due {
@@ -1750,7 +1759,7 @@ impl Graph {
             return Err(Error::ChainTooLong);
         };
         let mut report = self.build_report(&looped, loops);
-        let (calculated, respilled) = self.store(workbook, results, &spills, edited.is_some())?;
+        let (calculated, respilled) = self.store(workbook, results, &spills, pass)?;
         report.calculated = calculated;
         Ok((report, respilled))
     }
@@ -1763,7 +1772,7 @@ impl Graph {
         workbook: &mut Workbook,
         results: Vec<Slot>,
         spills: &HashMap<usize, (usize, usize)>,
-        edited: bool,
+        pass: Pass<'_>,
     ) -> Result<(usize, Vec<Respilled>), Error> {
         let mut calculated = 0;
         let mut respilled = Vec::new();
@@ -1788,8 +1797,8 @@ impl Graph {
                 workbook.resize_array(entry.sheet(), entry.pos, last)?;
                 if before != last {
                     // A spill that grows when the document is calculated, and not after an edit, is frozen.
-                    if !edited {
-                        workbook.set_spill_frozen(entry.sheet(), entry.pos, true);
+                    if !matches!(pass, Pass::Edit(_)) {
+                        workbook.freeze_spill(entry.sheet(), entry.pos);
                     }
                     respilled.push(Respilled {
                         first: entry.pos,
@@ -1829,6 +1838,27 @@ impl Graph {
             }
         }
         Ok((calculated, respilled))
+    }
+}
+
+/// What a calculation is for, which decides how a dynamic array that was frozen and how a loop are calculated.
+#[derive(Clone, Copy)]
+pub(crate) enum Pass<'a> {
+    /// The calculation that opens a document, and the one of the inputs of a run.
+    Opening,
+    /// The calculation of every formula, which goes on from the numbers that a loop holds.
+    Everything,
+    /// The calculation after an edit of cells, with the dynamic arrays whose area the edited cells touch (one place for
+    /// each formula): a frozen dynamic array that is not one of them answers the edit in its first cell.
+    Edit(&'a [bool]),
+}
+
+impl<'a> Pass<'a> {
+    fn touched(self) -> Option<&'a [bool]> {
+        match self {
+            Self::Edit(touched) => Some(touched),
+            _ => None,
+        }
     }
 }
 

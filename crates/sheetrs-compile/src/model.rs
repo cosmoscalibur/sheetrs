@@ -70,6 +70,8 @@ struct Pool {
     by_hash: HashMap<u64, Vec<u32>>,
     /// The texts that are number formats, by the place they have in the table of formats.
     formats: Vec<u32>,
+    /// The place in the table of formats of each text that is a number format.
+    format_places: HashMap<u32, u32>,
 }
 
 impl Pool {
@@ -91,21 +93,14 @@ impl Pool {
         self.by_hash.entry(hash).or_default().push(id);
         id
     }
-}
 
-impl Pool {
-    /// The place that the number format `code` has in the table of formats.
-    fn format(&mut self, code: &str) -> u32 {
+    /// The place that the number format `code` has in the table of formats, which the first use gives it.
+    fn place_format(&mut self, code: &str) -> u32 {
         let text = self.id(code);
-        let place = self
-            .formats
-            .iter()
-            .position(|held| *held == text)
-            .unwrap_or_else(|| {
-                self.formats.push(text);
-                self.formats.len() - 1
-            });
-        u32::try_from(place).unwrap_or(u32::MAX)
+        *self.format_places.entry(text).or_insert_with(|| {
+            self.formats.push(text);
+            u32::try_from(self.formats.len() - 1).unwrap_or(u32::MAX)
+        })
     }
 }
 
@@ -227,7 +222,7 @@ impl Encoding<'_> {
     /// The place in the table of formats of the number format of a cell that holds `value`, when the
     /// workbook calculates with precision as shown and the cell can hold a number: a calculation reads
     /// the number as the format shows it, and the compiled form holds no styles.
-    fn format_of(
+    fn place_cell_format(
         &self,
         pool: &mut Pool,
         sheet: usize,
@@ -241,7 +236,7 @@ impl Encoding<'_> {
             return None;
         }
         let code = self.workbook.number_format_of(sheet, pos);
-        (!code.is_empty() && code != "General").then(|| pool.format(code))
+        (!code.is_empty() && code != "General").then(|| pool.place_format(code))
     }
 }
 
@@ -381,7 +376,7 @@ fn encode_sheet(
             for row in first.row..=last.row {
                 let pos = CellPos { row, col };
                 let value = view.get(pos).map_or(ValueRef::Empty, |cell| cell.value);
-                let format = context.format_of(pool, index, pos, &value, true);
+                let format = context.place_cell_format(pool, index, pos, &value, true);
                 put_value(
                     body,
                     pool,
@@ -440,7 +435,8 @@ fn encode_sheet(
         put(&mut column.bytes, u64::from(pos.row - before));
         column.cells += 1;
         column.last_row = pos.row;
-        let format = context.format_of(pool, index, pos, &cell.value, cell.formula.is_some());
+        let format =
+            context.place_cell_format(pool, index, pos, &cell.value, cell.formula.is_some());
         let flags = if cell.formula.is_some() { FORMULA } else { 0 }
             | if format.is_some() { FORMAT } else { 0 };
         put_value(&mut column.bytes, pool, &cell.value, flags);

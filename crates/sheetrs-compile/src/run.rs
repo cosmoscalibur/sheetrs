@@ -276,10 +276,10 @@ fn configure(workbook: &mut Workbook, options: &RunOptions) {
 }
 
 /// The moment of a run: the one given, or the clock of the system that the manifest chooses.
-fn clock_of(manifest: &Manifest, options: &RunOptions) -> Clock {
+fn choose_clock(manifest: &Manifest, options: &RunOptions) -> Clock {
     options
         .now
-        .map_or_else(|| manifest.system_clock().clock(), Clock::Fixed)
+        .map_or_else(|| manifest.system_clock().select_clock(), Clock::Fixed)
 }
 
 /// What a workbook that is read from its file does after the inputs are put in: the formulas that
@@ -301,7 +301,7 @@ fn calculate_pending(
     Ok(session.recalculate(
         workbook,
         Options {
-            now: clock_of(manifest, options),
+            now: choose_clock(manifest, options),
             all: options.all,
         },
     )?)
@@ -419,7 +419,7 @@ impl Program {
     pub fn run(&mut self, inputs: &Values, options: &RunOptions) -> Result<Values, Error> {
         let changed = apply(&mut self.workbook, &self.inputs, inputs)?;
         configure(&mut self.workbook, options);
-        let now = clock_of(&self.manifest, options);
+        let now = choose_clock(&self.manifest, options);
         self.last = Some(if options.all {
             self.dependencies.recalculate_all(&mut self.workbook, now)?
         } else {

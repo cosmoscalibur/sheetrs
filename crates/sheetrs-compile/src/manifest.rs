@@ -48,7 +48,7 @@ pub enum SystemClock {
 impl SystemClock {
     /// The clock of the calculation that this choice stands for.
     #[must_use]
-    pub fn clock(self) -> sheetrs_calc::Clock {
+    pub fn select_clock(self) -> sheetrs_calc::Clock {
         match self {
             Self::Local => sheetrs_calc::Clock::Local,
             Self::Utc => sheetrs_calc::Clock::Utc,

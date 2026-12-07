@@ -603,11 +603,11 @@ impl Workbook {
         }
     }
 
-    /// Records whether the dynamic array that starts at `first` in the sheet at index `sheet` is frozen (see
+    /// Freezes the dynamic array that starts at `first` in the sheet at index `sheet` (see
     /// [`SheetView::frozen_spills`](crate::SheetView::frozen_spills)).
-    pub fn set_spill_frozen(&mut self, sheet: usize, first: CellPos, frozen: bool) {
+    pub fn freeze_spill(&mut self, sheet: usize, first: CellPos) {
         if let Some(found) = self.sheets.get_mut(sheet) {
-            found.set_spill_frozen(first, frozen);
+            found.freeze_spill(first);
         }
     }
 

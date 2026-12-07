@@ -17,7 +17,7 @@ fn unquoted(name: &str) -> String {
 /// The cells that hold `name` as a text (the case does not matter) in the sheet at index `sheet`, and the
 /// one nearest to `cell` by rows and columns taken together, the first of those that are equally near by
 /// column.
-fn labels_named(
+fn find_labels(
     workbook: &Workbook,
     sheet: usize,
     cell: CellPos,
@@ -56,7 +56,7 @@ pub enum Label {
 /// What `label` stands for in a formula at `cell`: the column below it when a number or a formula is right under it, and the
 /// row to its right otherwise, each to the end of the sheet. The formula is not one of the cells it reads: when it
 /// is in the column or the row, the cells before it are read, and the cells after it when there are none before.
-fn area_of(workbook: &Workbook, sheet: usize, label: CellPos, cell: CellPos) -> Option<Label> {
+fn find_area(workbook: &Workbook, sheet: usize, label: CellPos, cell: CellPos) -> Option<Label> {
     let view = workbook.sheets().nth(sheet)?;
     let below = view.get(CellPos {
         row: label.row.checked_add(1)?,
@@ -114,8 +114,8 @@ pub fn find_label(workbook: &Workbook, sheet: usize, cell: CellPos, name: &str) 
     if workbook.config().label_lookup == sheetrs_core::LabelLookup::Off {
         return None;
     }
-    let (label, _) = labels_named(workbook, sheet, cell, name)?;
-    area_of(workbook, sheet, label, cell)
+    let (label, _) = find_labels(workbook, sheet, cell, name)?;
+    find_area(workbook, sheet, label, cell)
 }
 
 /// The cells that a formula reads through the names that are labels.
@@ -150,7 +150,7 @@ pub fn find_label_reads(
         else {
             return;
         };
-        let Some((label, holders)) = labels_named(workbook, sheet, cell, text) else {
+        let Some((label, holders)) = find_labels(workbook, sheet, cell, text) else {
             return;
         };
         let at = |pos: CellPos| Resolved {
@@ -158,7 +158,7 @@ pub fn find_label_reads(
             rows: (pos.row, pos.row),
             columns: (pos.col, pos.col),
         };
-        if let Some(Label::Cells(area)) = area_of(workbook, sheet, label, cell) {
+        if let Some(Label::Cells(area)) = find_area(workbook, sheet, label, cell) {
             found.areas.push(area);
         }
         found.places.extend(holders.into_iter().map(at));

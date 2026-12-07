@@ -1062,15 +1062,10 @@ impl Sheet {
         self.frozen_spills.retain(|pos| *pos != first);
     }
 
-    /// Records whether the dynamic array that starts at `first` is frozen (see `SheetView::frozen_spills`).
-    pub(crate) fn set_spill_frozen(&mut self, first: CellPos, frozen: bool) {
-        let at = self.frozen_spills.iter().position(|pos| *pos == first);
-        match (frozen, at) {
-            (true, None) => self.frozen_spills.push(first),
-            (false, Some(at)) => {
-                self.frozen_spills.swap_remove(at);
-            }
-            _ => {}
+    /// Freezes the dynamic array that starts at `first` (see `SheetView::frozen_spills`).
+    pub(crate) fn freeze_spill(&mut self, first: CellPos) {
+        if !self.frozen_spills.contains(&first) {
+            self.frozen_spills.push(first);
         }
     }
 
@@ -1699,11 +1694,6 @@ impl<'a> SheetBuilder<'a> {
     /// spills over the cells below and to the right of it.
     pub fn mark_dynamic_array(&mut self, first: CellPos) {
         self.sheet.dynamic_arrays.push(first);
-    }
-
-    /// Marks the dynamic array that starts at `first` as frozen (see [`SheetView::frozen_spills`]).
-    pub fn mark_frozen_spill(&mut self, first: CellPos) {
-        self.sheet.set_spill_frozen(first, true);
     }
 
     /// Records that the file says the array formula that starts at `first` is dynamic, though the office calculates it

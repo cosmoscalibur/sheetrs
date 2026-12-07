@@ -14,7 +14,7 @@ use sheetrs_compile::{
 use sheetrs_core::Workbook;
 
 pub mod cli;
-pub mod instant;
+pub mod moment;
 pub mod runtime;
 
 /// What a command can fail with, as the text it prints.
@@ -72,7 +72,7 @@ impl RunArgs {
             "--input" | "-i" => self.input = Some(value(name)?),
             "--output" | "-o" => self.output = Some(value(name)?),
             "--output-book" => self.output_book = Some(PathBuf::from(value(name)?)),
-            "--now" => self.now = Some(instant::moment(&value(name)?)?),
+            "--now" => self.now = Some(moment::read(&value(name)?)?),
             "--seed" => self.seed = Some(value(name)?.parse().map_err(|_| "--seed is a number")?),
             "--payload" => self.payload = Some(PathBuf::from(value(name)?)),
             "--manifest" => self.print_manifest = true,

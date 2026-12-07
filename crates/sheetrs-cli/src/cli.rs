@@ -130,7 +130,7 @@ fn compile_command(arguments: Vec<String>) -> Result<(), Failure> {
             "--embed-book" => embed = true,
             "--payload-only" => payload_only = true,
             "--locale" => locale = Some(value(&name)?),
-            "--now" => now = Some(crate::instant::moment(&value(&name)?)?),
+            "--now" => now = Some(crate::moment::read(&value(&name)?)?),
             "--utc" => utc = true,
             _ if book.is_none() && !name.starts_with('-') => book = Some(PathBuf::from(name)),
             _ => return Err(format!("{name} is not an option\n{USAGE}").into()),

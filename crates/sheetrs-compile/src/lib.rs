@@ -98,7 +98,7 @@ pub fn compile_at(
         || {
             manifest
                 .map_or(SystemClock::Local, Manifest::system_clock)
-                .clock()
+                .select_clock()
         },
         Clock::Fixed,
     );

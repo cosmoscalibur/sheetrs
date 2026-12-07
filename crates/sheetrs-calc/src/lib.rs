@@ -330,9 +330,17 @@ impl Dependencies {
             })
             .collect();
         let due = self.graph.due_after(workbook, &rectangles, true);
-        let touched = self.graph.arrays_touched(workbook, &rectangles);
-        self.graph
-            .run_due(workbook, now, &due, (false, edited.then_some(&touched[..])))
+        let touched = self.graph.find_touched_arrays(workbook, &rectangles);
+        self.graph.run_due(
+            workbook,
+            now,
+            &due,
+            if edited {
+                graph::Pass::Edit(&touched)
+            } else {
+                graph::Pass::Opening
+            },
+        )
     }
 
     /// Calculates every formula, as [`recalculate`] does with `all` set, with the dependencies that
