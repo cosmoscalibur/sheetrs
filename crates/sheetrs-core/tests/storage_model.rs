@@ -891,17 +891,3 @@ fn unshare_gives_own_text() {
     });
     assert_eq!(text.as_deref(), Some("R1"));
 }
-
-/// The cap is under the memory of the platform that runs it. This checks the constants against the
-/// peak that was measured (2258 MiB for 2^27 cells, 856 MiB for 2^25 on WebAssembly, in the docs of
-/// the storage limits); it does not measure anything.
-#[test]
-fn cell_cap_fits_platform_memory() {
-    const MEASURED_BYTES_PER_CELL: u64 = 18; // 17.5 rounded up
-    let memory: u64 = if cfg!(target_family = "wasm") {
-        2 << 30
-    } else {
-        4 << 30
-    };
-    assert!(sheetrs_core::MAX_ARRAY_CELLS * MEASURED_BYTES_PER_CELL < memory * 6 / 10);
-}

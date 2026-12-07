@@ -52,20 +52,16 @@ pub enum LimitError {
     /// More formulas than numbers of 32 bits can name.
     #[error("more than 4294967295 formulas")]
     Formulas,
-    /// An array formula covering more cells than [`MAX_ARRAY_CELLS`].
-    #[error("an array formula covers more than {MAX_ARRAY_CELLS} cells")]
+    /// An array formula, a spill or a table covering more cells than [`MAX_ARRAY_CELLS`].
+    #[error("an array formula, a spill or a table covers more than {MAX_ARRAY_CELLS} cells")]
     ArrayCells,
 }
 
-/// The most cells one array formula, or one table of a file, may hold. A cell takes about 17.5
-/// bytes at the peak of a read, so 2^27 cells are the 2258 MiB that were measured, which the 4 GiB of the container hold;
-/// on WebAssembly, where the memory of the tests is 2 GiB and a read of 67 million cells fails to allocate, the
-/// cap is 2^25 (33 million cells, 856 MiB measured).
-pub const MAX_ARRAY_CELLS: u64 = if cfg!(target_family = "wasm") {
-    1 << 25
-} else {
-    1 << 27
-};
+/// The most cells one array formula, one spill or one table of a file may hold. It is a capacity of the store, not a
+/// behaviour of the oracle, and it is the same on every target, so that a compiled workbook gives the same result
+/// whichever runtime runs it: a cell takes about 17.5 bytes at the peak of a read, so 2^25 cells (33 million) peak at
+/// 856 MiB, which fit the 2 GiB of memory that a WebAssembly runtime gets in the tests of this repository.
+pub const MAX_ARRAY_CELLS: u64 = 1 << 25;
 
 /// The table index a stored number stands for.
 fn index_of(number: u32) -> usize {

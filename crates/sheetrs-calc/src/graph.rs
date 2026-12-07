@@ -2266,6 +2266,14 @@ impl Resolution<'_> {
                 }
                 let (rows, columns) = if spills { (rows, columns) } else { (1, 1) };
                 self.spills.borrow_mut().insert(id, (rows, columns));
+                // The area of a result of more cells than the store holds is refused when the results are
+                // stored ([`sheetrs_core::LimitError::ArrayCells`]), so its cells are not made.
+                if u64::try_from(rows * columns)
+                    .map_or(true, |cells| cells > sheetrs_core::MAX_ARRAY_CELLS)
+                {
+                    let first = array.values.first().cloned().unwrap_or(Value::Empty);
+                    return Some(Slot::One(first));
+                }
                 (
                     entry.pos,
                     CellPos {
@@ -2364,11 +2372,9 @@ impl Resolution<'_> {
         };
         let rows = u32::try_from(rows).unwrap_or(u32::MAX);
         let columns = u32::try_from(columns).unwrap_or(u32::MAX);
-        // A result that passes the last row or the last column of the sheet has no room to spill, and neither
-        // has one that is more cells than an array holds (the oracle ends where one of that size is spilled).
+        // A result that passes the last row or the last column of the sheet has no room to spill.
         if entry.pos.row.saturating_add(rows) > sheetrs_core::MAX_ROWS
             || entry.pos.col.saturating_add(columns) > sheetrs_core::MAX_COLS
-            || u64::from(rows) * u64::from(columns) > sheetrs_core::MAX_ARRAY_CELLS
         {
             return true;
         }
