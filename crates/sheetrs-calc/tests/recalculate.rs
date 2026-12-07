@@ -468,6 +468,36 @@ fn blocked_spill_errors_only_dynamic() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
+fn spill_past_the_last_row_or_column_errors() -> Result<(), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    for (row, column) in [
+        (1_048_573_u32, 0_u32),
+        (1_048_574, 2),
+        (2, 16_381),
+        (0, 16_383),
+    ] {
+        let anchor = CellPos { row, col: column };
+        let (formula, last) = if column == 16_381 || column == 16_383 {
+            ("COLUMN(A1:C1)", anchor)
+        } else {
+            ("ROW(A1:A3)", anchor)
+        };
+        sheet.fill_array(anchor, last, formula)?;
+        sheet.mark_dynamic_array(anchor);
+    }
+    sheet.finish();
+    recalculate(&mut workbook, OPTIONS)?;
+    let spill = Value::Error(ErrorKind::Other("#SPILL!".into()));
+    // The first fits in the last three rows and the third in the last three columns; the others pass.
+    assert_eq!(value_of(&workbook, 1_048_573, 0)?, Value::Number(1.0));
+    assert_eq!(value_of(&workbook, 1_048_574, 2)?, spill);
+    assert_eq!(value_of(&workbook, 2, 16_381)?, Value::Number(1.0));
+    assert_eq!(value_of(&workbook, 0, 16_383)?, spill);
+    Ok(())
+}
+
+#[test]
 fn sums_carry_each_addition_error() -> Result<(), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");

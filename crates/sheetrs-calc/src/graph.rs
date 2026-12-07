@@ -1921,8 +1921,9 @@ impl Resolution<'_> {
 }
 
 impl Resolution<'_> {
-    /// Whether a cell of the rectangle that a dynamic array of `rows` and `columns` would spill
-    /// over, other than the cell of the formula, holds a value or a formula.
+    /// Whether the rectangle that a dynamic array of `rows` and `columns` would spill over passes the last
+    /// row or column of the sheet, or one of its cells other than the cell of the formula holds a value or
+    /// a formula.
     fn spill_blocked(&self, id: usize, rows: usize, columns: usize) -> bool {
         let entry = &self.graph.entries[id];
         let Some(view) = self.workbook.sheets().nth(entry.sheet()) else {
@@ -1930,6 +1931,12 @@ impl Resolution<'_> {
         };
         let rows = u32::try_from(rows).unwrap_or(u32::MAX);
         let columns = u32::try_from(columns).unwrap_or(u32::MAX);
+        // A result that passes the last row or the last column of the sheet has no room to spill.
+        if entry.pos.row.saturating_add(rows) > sheetrs_core::MAX_ROWS
+            || entry.pos.col.saturating_add(columns) > sheetrs_core::MAX_COLS
+        {
+            return true;
+        }
         (0..rows).any(|row| {
             (0..columns).any(|column| {
                 let pos = CellPos {
