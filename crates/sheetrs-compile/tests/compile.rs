@@ -50,7 +50,6 @@ fn clock() -> RunOptions {
     RunOptions {
         now: Clock::Fixed(45_000.5),
         seed: Some(1),
-        locale: None,
         all: false,
     }
 }
@@ -800,7 +799,6 @@ fn volatile_injected_clock_seed() -> TestResult {
             &RunOptions {
                 now: Clock::Fixed(now),
                 seed: Some(seed),
-                locale: None,
                 all: false,
             },
         )

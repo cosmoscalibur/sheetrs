@@ -613,9 +613,13 @@ fn the_locale_comes_from_the_option_and_never_from_the_book_or_the_environment()
         program.to_str().expect("path"),
     ])?);
     assert_eq!(joined_text(&mut Command::new(&program))?, "1.5");
-    assert_eq!(
-        joined_text(Command::new(&program).args(["--locale", "es-CO", "--all"]))?,
-        "1,5"
+    // The locale belongs to the compiler: an artifact takes no option for it.
+    assert!(
+        !Command::new(&program)
+            .args(["--locale", "es-CO"])
+            .output()?
+            .status
+            .success()
     );
     Ok(())
 }

@@ -8,7 +8,7 @@ compiler calculated (see [running](run.md)). All numbers are unsigned LEB128 unl
 ```text
 model     = version:u8 date_system grammar:u8 settings strings names sheets macros
 settings  = case_sensitive:u8 whole_cell:u8 search:u8 precision_as_shown:u8 iteration_enabled:u8
-            steps minimum_change:f64le locale_tag calculation_locale_tag digit_twips:f64le cell_style_digit_twips:f64le
+            steps minimum_change:f64le document_language_tag calculation_locale_tag digit_twips:f64le cell_style_digit_twips:f64le
 strings   = count (length bytes)*            texts of cells, error texts and formulas, once each
 names     = count (name scope+1 expression hidden:u8)*
 sheets    = count sheet*

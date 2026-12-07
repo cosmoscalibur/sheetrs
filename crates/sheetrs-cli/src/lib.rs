@@ -36,8 +36,6 @@ pub struct RunArgs {
     pub utc_offset: i32,
     /// The seed of the random functions.
     pub seed: Option<u64>,
-    /// The locale of the calculation, as a tag.
-    pub locale: Option<String>,
     /// A payload, or an artifact that carries one, in place of the one at the end of the program.
     pub payload: Option<PathBuf>,
     /// Whether to print the manifest and nothing else.
@@ -86,7 +84,6 @@ impl RunArgs {
             }
             "--timezone" => self.utc_offset = zone::offset_minutes_now(&value(name)?)?,
             "--seed" => self.seed = Some(value(name)?.parse().map_err(|_| "--seed is a number")?),
-            "--locale" => self.locale = Some(value(name)?),
             "--payload" => self.payload = Some(PathBuf::from(value(name)?)),
             "--manifest" => self.print_manifest = true,
             "--template" => self.print_template = true,
@@ -106,7 +103,6 @@ impl RunArgs {
                 Clock::Fixed,
             ),
             seed: self.seed,
-            locale: self.locale.clone(),
             all: self.calculation == Calculation::Everything,
         }
     }

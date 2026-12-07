@@ -2,9 +2,7 @@
 //! come out. The clock and the seed are the ones the caller gives, so a run reproduces.
 
 use sheetrs_calc::{Clock, Dependencies, Options, Session};
-use sheetrs_core::{
-    Block, Cell, CellPos, Environment, Locale, Overrides, Value, ValueRef, Workbook,
-};
+use sheetrs_core::{Block, Cell, CellPos, Environment, Value, ValueRef, Workbook};
 
 use crate::data::{Data, Scalar, Values};
 use crate::manifest::{Input, Manifest, Output};
@@ -19,8 +17,6 @@ pub struct RunOptions {
     /// The seed of `RAND`, `RANDBETWEEN` and `RANDARRAY`; the generator of the system when it
     /// is not given.
     pub seed: Option<u64>,
-    /// The locale of the calculation, as a tag (`es-CO`); `en_US` when it is not given.
-    pub locale: Option<String>,
     /// Whether every formula is calculated, as a forced calculation does, and not only what the
     /// inputs change and what is volatile.
     pub all: bool,
@@ -33,7 +29,6 @@ impl Default for RunOptions {
                 utc_offset_minutes: 0,
             },
             seed: None,
-            locale: None,
             all: false,
         }
     }
@@ -283,20 +278,12 @@ fn apply(workbook: &mut Workbook, inputs: &Inputs, given: &Values) -> Result<Vec
 /// A cell that an input changed: its sheet, and the first and last cell of the rectangle.
 type Changed = (usize, CellPos, CellPos);
 
-/// Gives the workbook what the volatile functions and the locale read from outside it.
-fn configure(workbook: &mut Workbook, options: &RunOptions) -> Result<(), Error> {
+/// Gives the workbook what the volatile functions read from outside it.
+fn configure(workbook: &mut Workbook, options: &RunOptions) {
     workbook.set_environment(Environment {
         seed: options.seed,
         ..Environment::default()
     });
-    if let Some(tag) = &options.locale {
-        let locale = Locale::from_tag(tag).map_err(|error| Error::Book(error.to_string()))?;
-        workbook.set_overrides(Overrides {
-            locale: Some(locale),
-            ..Overrides::default()
-        });
-    }
-    Ok(())
 }
 
 /// What a workbook that is read from its file does after the inputs are put in: the formulas that
@@ -307,7 +294,7 @@ fn calculate_pending(
     changed: &[Changed],
     options: &RunOptions,
 ) -> Result<sheetrs_calc::Report, Error> {
-    configure(workbook, options)?;
+    configure(workbook, options);
     let mut session = Session::new();
     if !options.all {
         for (sheet, pos) in session.formulas_that_read_any(workbook, changed) {
@@ -434,7 +421,7 @@ impl Program {
     /// one that does not fit its input and [`Error::Calculation`] when the calculation fails.
     pub fn run(&mut self, inputs: &Values, options: &RunOptions) -> Result<Values, Error> {
         let changed = apply(&mut self.workbook, &self.inputs, inputs)?;
-        configure(&mut self.workbook, options)?;
+        configure(&mut self.workbook, options);
         self.last = Some(if options.all {
             self.dependencies
                 .recalculate_all(&mut self.workbook, options.now)?

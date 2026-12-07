@@ -15,7 +15,7 @@ const USAGE: &str = "usage:
                   [--target <triple>] [--runtime <path>] [--payload-only] [--now SERIAL|TIMESTAMP] [--locale TAG]
   sheetrs run <artifact|payload|book> [--input FILE|-] [--output FILE|-]
               [--output-book FILE.xlsx|.ods|.csv] [--now SERIAL|TIMESTAMP] [--utc-offset MINUTES | --timezone NAME]
-              [--seed N] [--locale TAG] [--manifest] [--template] [--uncompiled [--manifest-file FILE]] [--report] [--all]
+              [--seed N] [--manifest] [--template] [--uncompiled [--manifest-file FILE] [--locale TAG]] [--report] [--all]
   sheetrs lint <book> [--config FILE] [--format text|json|sarif] [--select RULES] [--ignore RULES]
                [--severity risk|weakness|observation] [--today DATE|SERIAL]";
 
@@ -172,6 +172,7 @@ fn run_command(arguments: Vec<String>) -> Result<(), Failure> {
     let mut source = None;
     let mut uncompiled = false;
     let mut declared = None;
+    let mut locale: Option<String> = None;
     let mut args = RunArgs::default();
     let mut values = arguments.into_iter();
     while let Some(name) = values.next() {
@@ -183,6 +184,10 @@ fn run_command(arguments: Vec<String>) -> Result<(), Failure> {
             declared = Some(PathBuf::from(
                 values.next().ok_or("--manifest-file needs a value")?,
             ));
+            continue;
+        }
+        if name == "--locale" {
+            locale = Some(values.next().ok_or("--locale needs a value")?);
             continue;
         }
         if args.flag(&name, &mut values)? {
@@ -209,11 +214,24 @@ fn run_command(arguments: Vec<String>) -> Result<(), Failure> {
                     .into(),
             );
         }
-        let (workbook, _) = read_book_file(&source)?;
+        let (mut workbook, _) = read_book_file(&source)?;
         let manifest = match &declared {
             Some(path) => Some(Manifest::from_json(&std::fs::read(path)?)?),
             None => None,
         };
+        let tag = locale.or_else(|| {
+            manifest
+                .as_ref()
+                .and_then(|declared| declared.locale.clone())
+        });
+        if let Some(tag) = tag {
+            let locale = sheetrs_core::Locale::from_tag(&tag).map_err(|error| error.to_string())?;
+            workbook.set_overrides(sheetrs_core::Overrides {
+                locale: Some(locale),
+                ..sheetrs_core::Overrides::default()
+            });
+            args.calculation = crate::Calculation::Everything;
+        }
         return execute_uncompiled(workbook, manifest, &args);
     }
     // An artifact or a payload runs as it is; a book is compiled in memory with its detected
@@ -222,7 +240,15 @@ fn run_command(arguments: Vec<String>) -> Result<(), Failure> {
         payload
     } else {
         let (mut workbook, original) = read_book_file(&source)?;
-        compile(&mut workbook, None, Some(original))?
+        let declared = match locale {
+            Some(tag) => {
+                let mut manifest = sheetrs_compile::detect(&workbook)?;
+                manifest.locale = Some(tag);
+                Some(manifest)
+            }
+            None => None,
+        };
+        compile(&mut workbook, declared.as_ref(), Some(original))?
             .payload
             .to_bytes()?
     };

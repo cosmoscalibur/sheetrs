@@ -45,7 +45,6 @@ fn options() -> RunOptions {
     RunOptions {
         now: Clock::Fixed(46_000.5),
         seed: Some(1),
-        locale: None,
         all: false,
     }
 }

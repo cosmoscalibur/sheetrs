@@ -332,7 +332,7 @@ pub(crate) const NAMED_COLORS: [(&str, &str); 8] = [
 
 /// The Windows language identifier, in hexadecimal as `[$-409]` has it, of each locale, and of
 /// each language alone.
-pub(crate) const LANGUAGE_IDS: [(&str, Option<&str>, &str); 38] = [
+pub(crate) const LANGUAGE_IDS: [(&str, Option<&str>, &str); 39] = [
     ("en", Some("US"), "409"),
     ("en", Some("GB"), "809"),
     ("en", Some("AU"), "C09"),
@@ -346,6 +346,7 @@ pub(crate) const LANGUAGE_IDS: [(&str, Option<&str>, &str); 38] = [
     ("es", Some("ES"), "C0A"),
     ("es", Some("MX"), "80A"),
     ("es", Some("AR"), "2C0A"),
+    ("es", Some("CO"), "240A"),
     ("it", Some("IT"), "410"),
     ("pt", Some("BR"), "416"),
     ("pt", Some("PT"), "816"),
@@ -1024,5 +1025,23 @@ mod tests {
         assert_eq!(styles(SHEET).format_of("ce3").as_deref(), Some("#,##0.00"));
         assert_eq!(styles(SHEET).format_of("ce5"), None);
         assert_eq!(styles(SHEET).format_of("missing"), None);
+    }
+
+    #[test]
+    fn a_language_of_a_data_style_is_marked_but_en_us() {
+        let found = styles(
+            r#"<doc xmlns:style="s" xmlns:number="n">
+            <number:number-style style:name="Es"><number:number number:decimal-places="2" number:min-integer-digits="1" number:grouping="true"/><number:text>.</number:text></number:number-style>
+            <number:date-style style:name="De" number:language="de" number:country="DE"><number:day number:style="long"/></number:date-style>
+            <number:date-style style:name="Us" number:language="en" number:country="US"><number:day number:style="long"/></number:date-style>
+            <number:date-style style:name="Co" number:language="es" number:country="CO"><number:day number:style="long"/></number:date-style>
+            <style:style style:name="c1" style:family="table-cell" style:data-style-name="De"/>
+            <style:style style:name="c2" style:family="table-cell" style:data-style-name="Us"/>
+            <style:style style:name="c3" style:family="table-cell" style:data-style-name="Co"/>
+        </doc>"#,
+        );
+        assert_eq!(found.format_of("c1").as_deref(), Some("[$-407]DD"));
+        assert_eq!(found.format_of("c2").as_deref(), Some("DD"));
+        assert_eq!(found.format_of("c3").as_deref(), Some("[$-240A]DD"));
     }
 }

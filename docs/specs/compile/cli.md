@@ -12,7 +12,7 @@ sheetrs compile <book> -o <artifact> [--manifest m.json] [--embed-book] [--now S
 sheetrs run <artifact|payload|book> [run options]
 
 <artifact> [--input FILE|-] [--output FILE|-] [--output-book FILE.xlsx|.ods|.csv] [--now SERIAL|TIMESTAMP]
-           [--utc-offset MINUTES | --timezone NAME] [--seed N] [--locale TAG] [--manifest] [--template] [--uncompiled] [--report] [--all]
+           [--utc-offset MINUTES | --timezone NAME] [--seed N] [--manifest] [--template] [--uncompiled] [--report] [--all]
            [--payload FILE]
 ```
 
@@ -34,11 +34,11 @@ sheetrs run <artifact|payload|book> [run options]
   the offset of the system clock. It reads the compiled zone file from `$TZDIR` or `/usr/share/zoneinfo`, and the rule at the end of
   the file for the moments after its last transition; WebAssembly and Windows have no such files and refuse it. `--utc-offset` and
   `--timezone` set the same offset and the one given last wins.
-- `--locale TAG` (`es-CO`, `es_CO.UTF-8`) is the locale of the calculation; without it is `en_US`, whatever the book says (the
-  office takes none from a file) and whatever the environment (`LC_ALL`, `LANG`) or the settings of the system say, which are
-  never read (see [localization](../model/l10n.md)). `compile` takes it too, or reads the `locale` of its manifest (the option
-  wins), and the compiled form is calculated in it and keeps it. A locale given to a run calculates again only what is pending;
-  `--all` calculates every formula in it.
+- `--locale TAG` (`es-CO`, `es_CO.UTF-8`) is the locale of the calculation, and it belongs to the compiler: `compile` takes it (or
+  the `locale` of its manifest; the option wins) and the compiled form is calculated again in it and keeps it, so an artifact or
+  a payload takes no locale option, and `run` takes it only for a book (compiled in memory, or `--uncompiled`). Without it is
+  `en_US`, whatever the book says (the office takes none from a file) and whatever the environment (`LC_ALL`, `LANG`) or the
+  settings of the system say, which are never read (see [localization](../model/l10n.md)).
 - The input comes from `--input` (a file, or `-` for the standard input), the output goes to `--output` (a file, or `-` or
   nothing for the standard output); when only `--output-book` is given the data output is not written.
 
@@ -96,7 +96,7 @@ today = "2026-12-04"
 | `compile`, `run` of a book and the runtime of a payload print the macro warning on the standard error (`warning: Macros disabled: Macros are disabled due to the Macro Security settings.`) when a cell that stays after the pruning calls a macro; with no such cell nothing is printed. | `macro_warning_on_stderr_when_a_cell_uses_a_macro` in `sheetrs-cli` |
 | A payload file runs under the runtime with `--payload`. | `payload_file_runs_under_runtime` in `sheetrs-cli` |
 | A runtime with no payload, an unknown command and a missing book fail, with exit code 2 for the command. | `no_payload_bad_arguments_fail` in `sheetrs-cli` |
-| With `LC_ALL`, `LC_NUMERIC` and `LANG` set to `es_CO.UTF-8`, `run` of a book (compiled in memory or `--uncompiled`) and an artifact calculate `1.5&""` as `1.5`; with `--locale es-CO` as `1,5`; an ODS book that says `es-CO` also gives `1.5`; `compile --locale es-CO` fixes `1,5` in the artifact. | `the_locale_comes_from_the_option_and_never_from_the_book_or_the_environment` and `a_locale_given_to_compile_is_fixed_in_the_artifact` in `sheetrs-cli` |
+| With `LC_ALL`, `LC_NUMERIC` and `LANG` set to `es_CO.UTF-8`, `run` of a book (compiled in memory or `--uncompiled`) and an artifact calculate `1.5&""` as `1.5`; a book with `--locale es-CO` as `1,5`, and an artifact refuses the option; an ODS book that says `es-CO` also gives `1.5`; `compile --locale es-CO` fixes `1,5` in the artifact. | `the_locale_comes_from_the_option_and_never_from_the_book_or_the_environment` and `a_locale_given_to_compile_is_fixed_in_the_artifact` in `sheetrs-cli` |
 | `lint` prints the report as text, JSON or SARIF, with exit code 1 when it finds something and 0 when the selected rules and severities find nothing. | `the_report_is_text_json_or_sarif_and_the_exit_code_says_whether_something_was_found` in `sheetrs-cli` |
 | `lint` reads `sheetrs-lint.toml` from the current directory, or the file of `--config`, and `--select` takes the place of its selection and ignores; an ODS book is read as an XLSX one is. | `the_settings_come_from_the_current_directory_or_from_config_and_the_flags_win` in `sheetrs-cli` |
 | A file of settings with an unknown key, a selector that names no rule, a format or severity that does not exist, a day that does not read, a second book, a missing book or a missing file of settings are errors of use, with exit code 2. | `what_cannot_be_read_is_an_error_of_use` in `sheetrs-cli` |

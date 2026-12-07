@@ -155,7 +155,6 @@ fn wasm_writes_the_book_the_native_runtime_writes() -> TestResult {
     let options = RunOptions {
         now: Clock::Fixed(46_000.75),
         seed: Some(11),
-        locale: None,
         all: false,
     };
     let whole = Program::load(&compiled.payload)?
@@ -196,7 +195,6 @@ fn wasm_matches_native() -> TestResult {
     let options = RunOptions {
         now: Clock::Fixed(46_000.75),
         seed: Some(11),
-        locale: None,
         all: false,
     };
     for (index, scenario) in scenarios.iter().enumerate() {

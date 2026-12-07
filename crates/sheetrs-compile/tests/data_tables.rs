@@ -164,7 +164,6 @@ fn compiled_data_table_is_the_workbook_without_compiling() -> Result<(), Box<dyn
     let options = RunOptions {
         now: Clock::Fixed(45_000.5),
         seed: Some(1),
-        locale: None,
         all: false,
     };
     let base = Program::load(&compiled.payload)?.run(&Values::default(), &options)?;
