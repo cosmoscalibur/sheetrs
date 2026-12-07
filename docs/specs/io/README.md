@@ -65,6 +65,12 @@ The decisions in force for M1:
 - [The deliberate differences of sheets](../ops/sheets.md#deliberate-differences), among them the sheet name that XLSX
   cannot hold.
 
-Waiting for a decision of the maintainer: the [macro warning](../model/inventory.md#macro-warning-state-and-options),
-how the command line takes the [options of the CSV export](csv/write.md#open-defects), and whether keeping the code of
-a VBA module as stored is a deliberate difference ([XLSX macros](xlsx/macros.md#open-defects)).
+- [Localization](../model/l10n.md#where-a-locale-comes-from): the file fixes no locale of the calculation (measured in
+  [the file or the settings](../model/l10n-office.md)); the locale is a parameter of the compiler and `en_US` without it.
+  What is left open for 0.5.0 is the names of the functions in other languages and the mark of an `en-US` data style, both in
+  the [open defects of localization](../model/l10n.md#open-defects).
+- [Macro code](xlsx/macros.md): `Workbook::macro_code` is the code as LibreOffice gives it and `Workbook::macro_stored_code` the one
+  stored, which the checks of VBA read.
+
+Waiting for a decision of the maintainer: the [macro warning](../model/inventory.md#macro-warning-state-and-options) and how
+the command line takes the [options of the CSV export](csv/write.md#open-defects).
