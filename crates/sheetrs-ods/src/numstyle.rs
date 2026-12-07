@@ -330,33 +330,10 @@ pub(crate) const NAMED_COLORS: [(&str, &str); 8] = [
     ("#ffff00", "YELLOW"),
 ];
 
-/// The Windows language identifier, in hexadecimal as `[$-409]` has it, of each language alone: the
-/// locales have theirs in their tables.
-pub(crate) const NEUTRAL_LANGUAGE_IDS: [(&str, &str); 13] = [
-    ("ar", "1"),
-    ("en", "9"),
-    ("de", "7"),
-    ("fr", "C"),
-    ("es", "A"),
-    ("it", "10"),
-    ("pt", "16"),
-    ("nl", "13"),
-    ("ru", "19"),
-    ("pl", "15"),
-    ("ja", "11"),
-    ("ko", "12"),
-    ("sv", "1D"),
-];
-
-/// The Windows language identifier of the locale, or of the language when `country` is `None`.
+/// The Windows language identifier of the locale, or of the language when `country` is `None`, in hexadecimal as
+/// `[$-409]` has it.
 fn language_id(language: &str, country: Option<&str>) -> Option<String> {
-    match country {
-        Some(country) => Locale::lcid_of(language, Some(country)).map(|id| format!("{id:X}")),
-        None => NEUTRAL_LANGUAGE_IDS
-            .iter()
-            .find(|(known, _)| known.eq_ignore_ascii_case(language))
-            .map(|(_, id)| (*id).to_owned()),
-    }
+    Locale::lcid_of(language, country).map(|id| format!("{id:X}"))
 }
 
 /// What `text` stands for in a format code: the text itself when it is made of characters that

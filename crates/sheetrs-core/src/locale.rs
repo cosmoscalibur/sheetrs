@@ -76,6 +76,9 @@ impl Default for Locale {
     }
 }
 
+/// The bits of a Windows language identifier that name the language, whatever the country.
+const PRIMARY_LANGUAGE: u32 = 0x3FF;
+
 fn find(language: &str, country: &str) -> Option<&'static LocaleData> {
     LOCALES.iter().find(|data| {
         data.language.eq_ignore_ascii_case(language) && data.country.eq_ignore_ascii_case(country)
@@ -150,26 +153,30 @@ impl Locale {
     /// (its primary language: `0xA` of Spanish) when `country` is `None`.
     #[must_use]
     pub fn lcid_of(language: &str, country: Option<&str>) -> Option<u32> {
+        let named = |data: &&LocaleData| data.language.eq_ignore_ascii_case(language);
         match country {
             Some(country) => find(language, country).and_then(|data| data.lcid),
             None => LOCALES
                 .iter()
-                .find(|data| data.language.eq_ignore_ascii_case(language))
-                .and_then(|data| data.lcid)
-                .map(|lcid| lcid & 0x3FF),
+                .filter(named)
+                .find_map(|data| data.lcid)
+                .map(|lcid| lcid & PRIMARY_LANGUAGE),
         }
+    }
+
+    /// The language that a primary language identifier names (`0xA` is `es`).
+    #[must_use]
+    pub fn language_of_lcid(lcid: u32) -> Option<&'static str> {
+        LOCALES
+            .iter()
+            .find(|data| data.lcid.is_some_and(|id| id & PRIMARY_LANGUAGE == lcid))
+            .map(|data| data.language)
     }
 
     /// The sizes of the groups of digits of the locale from the right: the first and then the one that repeats.
     #[must_use]
     pub fn grouping(&self) -> &'static [u8] {
         self.data.grouping
-    }
-
-    /// The Windows language identifier that `[$-LCID]` names the locale by, when the oracle reads one for it.
-    #[must_use]
-    pub fn lcid(&self) -> Option<u32> {
-        self.data.lcid
     }
 
     /// The language of the locale, as `es`.

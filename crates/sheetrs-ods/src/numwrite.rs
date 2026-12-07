@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 use sheetrs_core::Locale;
 
-use crate::numstyle::{NAMED_COLORS, NEUTRAL_LANGUAGE_IDS};
+use crate::numstyle::NAMED_COLORS;
 
 /// What a section of a code holds, apart from its marks.
 #[derive(Debug, Clone, PartialEq)]
@@ -615,16 +615,11 @@ fn digits_element(digits: &Digits, scientific: bool) -> String {
 }
 
 fn language_of(lcid: &str) -> Option<(&'static str, Option<&'static str>)> {
-    if let Some(locale) = u32::from_str_radix(lcid, 16)
-        .ok()
-        .and_then(Locale::from_lcid)
-    {
-        return Some((locale.language(), Some(locale.country())));
+    let id = u32::from_str_radix(lcid, 16).ok()?;
+    match Locale::from_lcid(id) {
+        Some(locale) => Some((locale.language(), Some(locale.country()))),
+        None => Locale::language_of_lcid(id).map(|language| (language, None)),
     }
-    NEUTRAL_LANGUAGE_IDS
-        .iter()
-        .find(|(_, id)| id.eq_ignore_ascii_case(lcid))
-        .map(|(language, _)| (*language, None))
 }
 
 /// What a section formats, from its items.
