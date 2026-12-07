@@ -1064,17 +1064,50 @@ fn arithmetic(op: Binary, a: &Value, b: &Value) -> Result<f64, ErrorKind> {
     }
 }
 
+/// The text with its letters folded as the comparison for equality folds them: each character in capitals and then
+/// in lower case, with the full mappings (`ﬁ` is `fi`, `K` of Kelvin is `k`), the dotted and the dotless `i` of
+/// Turkish and Azeri as their own letters, and `ß` kept apart from `SS`.
+fn fold(text: &str) -> String {
+    let turkic = crate::locale_scope::with(|locale| matches!(locale.language(), "tr" | "az"));
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        let capitals = match c {
+            'ß' | 'ẞ' => {
+                out.push('ß');
+                continue;
+            }
+            'i' if turkic => 'İ'.to_string(),
+            'ı' if turkic => 'I'.to_string(),
+            _ => c.to_uppercase().collect(),
+        };
+        for capital in capitals.chars() {
+            match capital {
+                'I' if turkic => out.push('ı'),
+                'İ' if turkic => out.push('i'),
+                _ => out.extend(capital.to_lowercase()),
+            }
+        }
+    }
+    out
+}
+
 /// How two values order: numbers (booleans are numbers) before texts. Texts that differ only in
 /// case are the same order unless `sensitive`, which puts a lower case letter before its capital.
-/// Texts that are the same in capitals are equal without `sensitive` (`i` and the dotless `ı`, which
-/// the collation tells apart and the comparison for equality does not).
+/// Without `sensitive` two texts are equal when they fold to the same letters (`i` and the dotless `ı`, which the
+/// collation tells apart) and are not when they do not (`é` and `e` with the acute accent as a mark, which the
+/// collation takes as one letter).
 pub(crate) fn compare(a: &Value, b: &Value, sensitive: bool) -> std::cmp::Ordering {
     let found = order(a, b, sensitive);
-    if let (false, true, Value::Text(x), Value::Text(y)) = (sensitive, found.is_ne(), a, b)
+    if let (false, Value::Text(x), Value::Text(y)) = (sensitive, a, b)
         && !(x.is_ascii() && y.is_ascii())
-        && x.to_uppercase() == y.to_uppercase()
     {
-        return std::cmp::Ordering::Equal;
+        let (folded_x, folded_y) = (fold(x), fold(y));
+        if folded_x == folded_y {
+            return std::cmp::Ordering::Equal;
+        }
+        if found.is_eq() {
+            return folded_x.cmp(&folded_y);
+        }
     }
     found
 }

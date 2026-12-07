@@ -151,3 +151,54 @@ fn every_locale_orders_texts_as_the_oracle() -> Result<(), Box<dyn StdError>> {
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
 }
+
+/// `=`, `<>` and `<` of texts that differ in case, in the shape of a letter or in how it is written, in the
+/// locales of `case_equal_observations.tsv` (`observe_locales.py` with `case_equal_inputs.txt`).
+#[test]
+fn equality_of_texts_is_the_oracle_s() -> Result<(), Box<dyn StdError>> {
+    let inputs = fs::read_to_string(format!("{DATA}/case_equal_inputs.txt"))?;
+    let inputs: Vec<&str> = inputs.lines().collect();
+    let observed = fs::read_to_string(format!("{DATA}/case_equal_observations.tsv"))?;
+    let mut found = Vec::new();
+    for line in observed.lines() {
+        let mut fields = line.splitn(3, '\t');
+        let (Some(tags), Some(row), Some(seen)) = (fields.next(), fields.next(), fields.next())
+        else {
+            return Err("observation".into());
+        };
+        let input = inputs.get(row.parse::<usize>()?).ok_or("row")?;
+        let expression = parse(
+            input,
+            Dialect::Ooxml,
+            Context {
+                names: &[],
+                sheets: None,
+            },
+        )
+        .map_err(|_| "formula")?;
+        let wanted: f64 = seen.strip_prefix("n:").ok_or("observation")?.parse()?;
+        for tag in tags.split(',') {
+            let book = book(&[], tag, false)?;
+            let site = Site {
+                workbook: &book,
+                sheet: 0,
+                cell: CellPos { row: 0, col: 5 },
+                now: 46_000.5,
+                resolver: None,
+            };
+            let value = evaluate(&expression, &site);
+            if !matches!(&value, Value::Number(n) if (*n - wanted).abs() < f64::EPSILON) {
+                found.push(format!(
+                    "{tag} {input}: oracle {wanted}, calculated {value:?}"
+                ));
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "{} differences\n{}",
+        found.len(),
+        found.join("\n")
+    );
+    Ok(())
+}
