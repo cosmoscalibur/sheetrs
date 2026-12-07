@@ -30,6 +30,17 @@ in `sheetrs-testkit` checks against the oracle.
 | A call that leaves out arguments at its end is saved with arguments added at its end: in XLSX `ROUND`, `ROUNDUP` and `ROUNDDOWN` get `0` as their second argument and `IF` gets `TRUE()`, and `SUM` and `PRODUCT` without arguments are saved with `0`, `MIN` and `MAX` with `#VALUE!`, `AVERAGE` with `#DIV/0!` and `COUNT` with `""`; in both formats `WEEKNUM` gets `1` as its second argument and `LOGINV` and `LOGNORMDIST` get `0` and `1`. An argument left empty is kept as it is, and every other function of the catalog called without arguments is saved as it was written. | `ROUND(1.5)` → `ROUND(1.5,0)` → `of:=ROUND(1.5)`, `MIN()` → `MIN(#VALUE!)`, `SUM( )` → `SUM( 0)`, `ROUND()` → `ROUND(,0)`, `LOGINV(0.5)` → `LOGINV(0.5,0,1)` → `of:=LOGINV(0.5;0;1)`, `SUM(,)` → `SUM(,)` |
 | A formula that cannot be parsed is saved as it was written. | `1+` → `1+` |
 
+The names of the functions in XLSX and ODS are those of `crates/sheetrs-formula/data/functions.tsv`, which
+`oracle/catalog.py` writes for the functions the oracle lists. `MULTIPLE.OPERATIONS`, which the list leaves out,
+is `TABLE` in XLSX and `MULTIPLE.OPERATIONS` in ODS, and written as `MULTIPLE.OPERATIONS` in XLSX it is a function
+that is not found (`multiple.operations`). The case of a function name does not matter in either format
+(`log10(100)` → `LOG10(100)`, `Stdev.S` after `_xlfn.` → `_xlfn.STDEV.S`; a name without its prefix, such as
+`stdev.s`, `concat` and `rank.eq`, is not found whatever its case, and `_xlfn.LOG10` is not found either);
+a name that is a function and a cell too (`LOG10`, `ATAN2`) is the function before a parenthesis and a cell or a name
+that is not found (`LOG10` → `LOG10`, `ATAN2` → `atan2`) otherwise. ODS reads the names of the functions whatever their
+case, with `COM.MICROSOFT.` too (`observe_ods_function_case.py`; `ods_function_names_ignore_case` in
+`sheetrs-formula`), and `TABLE` is not a function of ODS.
+
 ## Defined names
 
 The expression of a name is written like a formula. In ODS a name that is a reference and nothing
@@ -98,7 +109,6 @@ or a name that is not found and what follows the colon is the reference of the l
 | Defect | Stage | Evidence and depends on |
 | --- | --- | --- |
 | A formula that cannot be read is written as it was written in the other format, where the oracle writes what it made of it (`SUM(1;2)` → `SUM(1\|2)`, `A1:` → `[.A1]:`). | M2 | It depends on how each function reads the text of an argument it cannot place. Observed: `A1:` is saved `A1:` (ODS `[.A1]:`) and is `Err:520`.  |
-| The names of the functions in XLSX and ODS come from the oracle for the 531 functions it lists and for `MULTIPLE.OPERATIONS`, which it does not list and XLSX writes as `TABLE`; the case of a function that exists under two names, and the spelling of a name that is a function and also a cell, are not observed. | M2 | They are measured with the catalog of the 26.8 family.  |
 | `#REF!` written alone is saved as `#REF!` by `LibreOffice` in 26 cells of a workbook that it had saved itself, and as `#ref!` in the observations; the difference between the two is not found. | M2 | It only shows in private books, and the closure of those is where its cause is measured. |
 | The separators and the `R`/`C` letters of the `R1C1` style depend on the language and the configuration of the application, and are those of `en_US` only. | M2 | Localization is the stage that holds them (see [l10n](../model/l10n.md)).  |
 | External-link caches (`[1]Sheet!A1`) and structured references (`Table[Column]`) are not read. | M2 | None of the private books of the M1 rounds has an external link or a table part; they only matter when a formula is calculated. Observed: `[1]Sheet1!A1` is saved `[1]sheet1!a1` and is `#NAME?`; `Table1[Col]` is saved `table1[col]` and is `Err:509` (`Err:508` inside `SUM`, `Err:507` for `Table1[[#This Row],[Col]]`, which ODS saves `table1#this row];[col]]`): the oracle does not calculate them from XLSX, so they are read as text and give those errors.  |

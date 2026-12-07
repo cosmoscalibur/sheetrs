@@ -20,6 +20,7 @@ const KNOWN: &[(&str, &str)] = &[
     ("A1:", "ods"),
     ("SUM(S1:'Hoja 2'!A1:A1)", "ods"),
     ("S1:'Hoja 2'!A1:B2", "ods"),
+    ("Sheet1:Hoja1!A1:B2", "ods"),
 ];
 
 /// The names the workbook of the observations defines.
@@ -87,9 +88,14 @@ fn ods_formulas_both_grammars() -> Result<(), Box<dyn StdError>> {
         let [input, xlsx, ods, _value] = fields.as_slice() else {
             return Err(format!("not a row: {line:?}").into());
         };
-        // Only the formulas that can be read were saved as formulas.
+        // Only the formulas that can be read were saved as formulas. The names of the functions that
+        // the office does not know in XLSX and that ODS does (`multiple.operations`) are known when read from
+        // ODS, whatever the case: `ods_function_names_ignore_case`.
         if parse(input, Dialect::Ooxml, context).is_err()
             || KNOWN.iter().any(|(known, _)| known == input)
+            || ["MULTIPLE.OPERATIONS(", "COM.MICROSOFT.CONCAT("]
+                .iter()
+                .any(|name| input.to_ascii_uppercase().starts_with(name))
         {
             continue;
         }
@@ -180,6 +186,59 @@ fn runs_with_unknown_sheet_calculated() -> Result<(), Box<dyn StdError>> {
             expected,
             "{text}"
         );
+    }
+    Ok(())
+}
+
+/// A function name written in ODS is read whatever its case, and a name that ODS does not give to a
+/// function (`TABLE`, `STDEV.S`, `CONCAT`) is not found: the formulas are the ones of
+/// `observe_ods_function_case.py`, each with whether the oracle found the function.
+#[test]
+fn ods_function_names_ignore_case() -> Result<(), Box<dyn StdError>> {
+    const CASES: &[(&str, bool)] = &[
+        ("SUM(1)", true),
+        ("sum(1)", true),
+        ("Sum(1)", true),
+        ("MULTIPLE.OPERATIONS([.A1];[.B1];[.C1])", true),
+        ("multiple.operations([.A1];[.B1];[.C1])", true),
+        ("Multiple.Operations([.A1];[.B1];[.C1])", true),
+        ("COM.MICROSOFT.CONCAT([.A1])", true),
+        ("com.microsoft.concat([.A1])", true),
+        ("Com.Microsoft.Concat([.A1])", true),
+        ("COM.MICROSOFT.STDEV.S([.A1:.A3])", true),
+        ("com.microsoft.stdev.s([.A1:.A3])", true),
+        ("STDEV.S([.A1:.A3])", false),
+        ("stdev.s([.A1:.A3])", false),
+        ("CONCAT([.A1])", false),
+        ("concat([.A1])", false),
+        ("ISFORMULA([.A1])", true),
+        ("isformula([.A1])", true),
+        ("FORMULA([.A1])", true),
+        ("formula([.A1])", true),
+        ("LOG10(100)", true),
+        ("log10(100)", true),
+        ("ATAN2(1;1)", true),
+        ("atan2(1;1)", true),
+        ("NOSUCH(1)", false),
+        ("nosuch(1)", false),
+        ("TABLE([.A1];[.B1];[.C1])", false),
+        ("table([.A1];[.B1];[.C1])", false),
+    ];
+    let sheets = sheets();
+    let context = Context {
+        names: NAMES,
+        sheets: Some(&sheets),
+    };
+    for (text, known) in CASES {
+        let expression = parse(text, Dialect::OpenFormula, context)?;
+        let found = matches!(
+            expression.kind,
+            sheetrs_formula::ast::Kind::Call {
+                function: sheetrs_formula::ast::Function::Known(_),
+                ..
+            }
+        );
+        assert_eq!(found, *known, "{text}");
     }
     Ok(())
 }
