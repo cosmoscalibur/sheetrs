@@ -100,7 +100,15 @@ fn a_changed_locale_replaces_the_language_and_keeps_the_rest_of_the_part() -> Te
     ] {
         assert!(part.contains(kept), "{kept} is not in {part}");
     }
-    assert_eq!(again.locale().tag(), "en-US");
+    assert_eq!(
+        again
+            .settings()
+            .locale
+            .as_ref()
+            .map(sheetrs_core::Locale::tag)
+            .unwrap_or_default(),
+        "en-US"
+    );
     Ok(())
 }
 
@@ -109,7 +117,15 @@ fn the_same_locale_leaves_the_part_as_it_was() -> TestResult {
     let original = styles(SPANISH);
     let (part, again) = rewritten(Some(&original), "es-CO")?;
     assert_eq!(part.as_deref(), Some(original.as_str()));
-    assert_eq!(again.locale().tag(), "es-CO");
+    assert_eq!(
+        again
+            .settings()
+            .locale
+            .as_ref()
+            .map(sheetrs_core::Locale::tag)
+            .unwrap_or_default(),
+        "es-CO"
+    );
     Ok(())
 }
 
@@ -127,7 +143,16 @@ fn a_default_style_without_language_gets_it() -> TestResult {
             part.contains(r#"fo:language="es""#),
             "{default_style}: {part}"
         );
-        assert_eq!(again.locale().tag(), "es-MX", "{default_style}");
+        assert_eq!(
+            again
+                .settings()
+                .locale
+                .as_ref()
+                .map(sheetrs_core::Locale::tag)
+                .unwrap_or_default(),
+            "es-MX",
+            "{default_style}"
+        );
         assert!(part.contains(r#"style:name="Heading""#));
     }
     Ok(())
@@ -137,7 +162,15 @@ fn a_default_style_without_language_gets_it() -> TestResult {
 fn a_package_without_styles_gets_the_part_and_its_manifest_entry() -> TestResult {
     let (part, again) = rewritten(None, "es-CO")?;
     assert!(part.is_some_and(|text| text.contains(r#"fo:country="CO""#)));
-    assert_eq!(again.locale().tag(), "es-CO");
+    assert_eq!(
+        again
+            .settings()
+            .locale
+            .as_ref()
+            .map(sheetrs_core::Locale::tag)
+            .unwrap_or_default(),
+        "es-CO"
+    );
     Ok(())
 }
 
@@ -146,7 +179,15 @@ fn an_empty_element_of_styles_gets_the_default_style() -> TestResult {
     let document = r#"<?xml version="1.0" encoding="UTF-8"?><office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" office:version="1.3"><office:styles/></office:document-styles>"#;
     let (part, again) = rewritten(Some(document), "de-DE")?;
     assert!(part.is_some_and(|text| text.contains(r#"fo:language="de""#)));
-    assert_eq!(again.locale().tag(), "de-DE");
+    assert_eq!(
+        again
+            .settings()
+            .locale
+            .as_ref()
+            .map(sheetrs_core::Locale::tag)
+            .unwrap_or_default(),
+        "de-DE"
+    );
     Ok(())
 }
 
@@ -180,7 +221,16 @@ fn the_manifest_is_extended_with_its_own_prefix() -> TestResult {
     ] {
         let (part, again) = rewritten_in(package_with_manifest(None, Some(manifest))?, "es-CO")?;
         assert!(part.is_some());
-        assert_eq!(again.locale().tag(), "es-CO", "{manifest}");
+        assert_eq!(
+            again
+                .settings()
+                .locale
+                .as_ref()
+                .map(sheetrs_core::Locale::tag)
+                .unwrap_or_default(),
+            "es-CO",
+            "{manifest}"
+        );
     }
     Ok(())
 }

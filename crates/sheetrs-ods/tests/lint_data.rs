@@ -585,7 +585,7 @@ fn code_of_basic_modules() -> Result<(), Box<dyn StdError>> {
     let workbook = read("basic")?;
     assert_eq!(workbook.macro_modules().len(), 1);
     assert_eq!(
-        workbook.macro_code(0),
+        workbook.macro_code(0).as_deref(),
         Some("Sub Main\n\tx = \"a&b\"\nREM \\\nEnd Sub\n")
     );
     assert_eq!(read("plain")?.macro_code(0), None);

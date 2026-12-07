@@ -576,9 +576,16 @@ fn code_of_the_modules() -> Result<(), Box<dyn StdError>> {
         }
         .build();
         let workbook = sheetrs_xlsx::read(macro_package(&project)?)?;
-        assert_eq!(workbook.macro_code(0), Some(source), "{cache}");
+        assert_eq!(workbook.macro_stored_code(0), Some(source), "{cache}");
         assert_eq!(
-            workbook.macro_code(1),
+            workbook.macro_code(0).as_deref(),
+            Some(
+                "Rem Attribute VBA_ModuleType=VBAModule\nOption VBASupport 1\nSub Run()\n    ' Acci\u{f3}n\nEnd Sub\n\n"
+            ),
+            "{cache}"
+        );
+        assert_eq!(
+            workbook.macro_stored_code(1),
             Some(source.replace("Module1", "Module2").as_str())
         );
     }
@@ -590,20 +597,12 @@ fn code_of_the_modules() -> Result<(), Box<dyn StdError>> {
     .build();
     let workbook = sheetrs_xlsx::read(macro_package(&project)?)?;
     assert_eq!(workbook.macro_modules().len(), 2);
-    assert_eq!(workbook.macro_code(1), Some(""));
+    assert_eq!(workbook.macro_stored_code(1), Some(""));
+    assert_eq!(
+        workbook.macro_code(1).as_deref(),
+        Some("Rem Attribute VBA_ModuleType=VBAModule\nOption VBASupport 1\n")
+    );
     Ok(())
-}
-
-/// The code of a VBA module as the office gives it in its Basic library: without the `Attribute`
-/// lines, with line feeds, after two lines of its own and with a line feed more at the end.
-fn as_the_office_gives(code: &str) -> String {
-    let body: String = code
-        .split("\r\n")
-        .filter(|line| !line.starts_with("Attribute "))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let end = if body.is_empty() { "" } else { "\n" };
-    format!("Rem Attribute VBA_ModuleType=VBAModule\nOption VBASupport 1\n{body}{end}")
 }
 
 #[test]
@@ -622,7 +621,7 @@ fn code_of_the_modules_as_the_oracle() -> Result<(), Box<dyn StdError>> {
             .iter()
             .enumerate()
             .filter_map(|(index, module)| {
-                let code = as_the_office_gives(workbook.macro_code(index)?);
+                let code = workbook.macro_code(index)?;
                 Some(format!(
                     "module\t{}\t{}\t{}",
                     module.library,

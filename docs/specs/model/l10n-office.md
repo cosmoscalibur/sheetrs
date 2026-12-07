@@ -55,9 +55,9 @@ default style; `@B` has `[$-407]General` in XLSX and a cell style with `fo:langu
 where only the office decides, the value is the same for all the sources of one profile; in every row where a file
 decides, it is the same for all the profiles.
 
-The calculation locale that the engine takes from an ODS (`fo:language` and `fo:country` of the default style, see
-[localization](l10n.md)) is, in the office, only the language of the text (`CharLocale` below): no result of the table
-changes with it.
+The language of the default style of an ODS (`fo:language` and `fo:country`) is, in the office, only the language of the text
+(`CharLocale` below): no result of the table changes with it, and the engine does not calculate with it (see
+[localization](l10n.md)).
 
 | Behaviour | XLSX | ODS | CSV | Decided by | Evidence (`l10n_office_observations.tsv` unless named) |
 | --- | --- | --- | --- | --- | --- |

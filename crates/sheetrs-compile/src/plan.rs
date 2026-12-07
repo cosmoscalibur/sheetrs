@@ -155,6 +155,7 @@ pub fn detect(workbook: &Workbook) -> Result<Manifest, Error> {
         version: VERSION,
         inputs,
         outputs,
+        locale: None,
     })
 }
 

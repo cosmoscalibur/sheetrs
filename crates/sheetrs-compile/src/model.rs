@@ -9,8 +9,8 @@ use std::hash::{Hash, Hasher};
 
 use sheetrs_core::{
     CellPos, DateSystem, ErrorKind, FormulaGrammar, FormulaRef, Iteration, LineAttrs,
-    LineVisibility, Locale, MacroKind, MacroModule, NamedExpression, SearchMode, Settings, Size,
-    Value, ValueRef, Visibility, Workbook,
+    LineVisibility, Locale, MacroKind, MacroModule, NamedExpression, Overrides, SearchMode,
+    Settings, Size, Value, ValueRef, Visibility, Workbook,
 };
 use sheetrs_formula::{Context, Dialect, numbers, parse_as_loaded, print, shift};
 
@@ -18,7 +18,7 @@ use crate::Error;
 use crate::cells::CellSet;
 
 /// The version of the compiled form that this build writes and reads.
-pub const VERSION: u8 = 4;
+pub const VERSION: u8 = 5;
 
 const NONE: u8 = 0;
 const FLOAT: u8 = 1;
@@ -417,6 +417,7 @@ fn put_settings(out: &mut Vec<u8>, workbook: &Workbook) {
             .map(Locale::tag)
             .unwrap_or_default(),
     );
+    put_text(out, &workbook.locale().tag());
     out.extend_from_slice(&workbook.digit_twips().to_le_bytes());
     out.extend_from_slice(&workbook.cell_style_digit_twips().to_le_bytes());
 }
@@ -633,6 +634,13 @@ fn get_settings(reader: &mut Reader<'_>, workbook: &mut Workbook) -> Result<(), 
             Some(Locale::from_tag(tag).map_err(|_| Error::Corrupt("a locale is unknown"))?);
     }
     workbook.set_settings(settings);
+    let calculation = reader.text()?;
+    workbook.set_overrides(Overrides {
+        locale: Some(
+            Locale::from_tag(calculation).map_err(|_| Error::Corrupt("a locale is unknown"))?,
+        ),
+        ..Overrides::default()
+    });
     workbook.set_digit_twips(reader.float()?);
     workbook.set_cell_style_digit_twips(reader.float()?);
     Ok(())

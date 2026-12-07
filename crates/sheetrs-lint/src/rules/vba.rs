@@ -46,7 +46,9 @@ impl Rule for VbaCode {
             .iter()
             .enumerate()
             .filter(|(_, module)| module.kind == MacroKind::Vba)
-            .filter_map(|(index, module)| Some((module.name.as_str(), workbook.macro_code(index)?)))
+            .filter_map(|(index, module)| {
+                Some((module.name.as_str(), workbook.macro_stored_code(index)?))
+            })
             .collect();
         if modules.is_empty() {
             return;

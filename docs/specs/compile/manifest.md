@@ -8,9 +8,13 @@ once a person has narrowed it. It is also the first part of the payload of an ar
 {
   "version": 2,
   "inputs":  [{"name": "rate", "ref": "Data!B1"}],
-  "outputs": [{"name": "total", "ref": "Calc!A1:A3"}]
+  "outputs": [{"name": "total", "ref": "Calc!A1:A3"}],
+  "locale": "es-CO"
 }
 ```
+
+`locale` is optional (`en_US` without it): the locale in which the workbook is calculated when it is compiled, which the compiled
+form keeps; `sheetrs compile --locale` wins over it. The field is added without a new version of the manifest, so a reader of this version that precedes it refuses a manifest that has it.
 
 `name` is optional (the reference names the entry then). An input takes any value, and the workbook is always pruned, so the
 manifest has no type and no pruning flag; a file of version 1 is refused by its version. A reference is `Sheet!A1` or `Sheet!A1:B2`; a sheet name with anything

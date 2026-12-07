@@ -2,13 +2,13 @@
 
 ## The compiled form
 
-The compiled form is the workbook in bytes, version 4, as it is once opened and calculated: the cells hold the results that the
+The compiled form is the workbook in bytes, version 5, as it is once opened and calculated: the cells hold the results that the
 compiler calculated (see [running](run.md)). All numbers are unsigned LEB128 unless the layout says otherwise.
 
 ```text
 model     = version:u8 date_system grammar:u8 settings strings names sheets macros
 settings  = case_sensitive:u8 whole_cell:u8 search:u8 precision_as_shown:u8 iteration_enabled:u8
-            steps minimum_change:f64le locale_tag digit_twips:f64le cell_style_digit_twips:f64le
+            steps minimum_change:f64le locale_tag calculation_locale_tag digit_twips:f64le cell_style_digit_twips:f64le
 strings   = count (length bytes)*            texts of cells, error texts and formulas, once each
 names     = count (name scope+1 expression hidden:u8)*
 sheets    = count sheet*
@@ -83,4 +83,4 @@ section named `sheetrs.payload` appended to the module, so that the artifact is 
 
 | Defect | Closes in | Depends on |
 | --- | --- | --- |
-| The locale of the document is stored as the tag of its locale, so a locale whose separators or symbols were set apart from its table is stored as its table. | M3 (configuration and localization) | The locale owns which of its parts the calculation reads. |
+| The locale of the calculation and the language of the text of the document are stored as tags of their locales, so a locale whose separators or symbols were set apart from its table is stored as its table. | M3 (configuration and localization) | The locale owns which of its parts the calculation reads. |

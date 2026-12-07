@@ -190,7 +190,6 @@ fn parse_cell_protect(protect: &str) -> CellProtection {
 pub(crate) struct NumberStyles {
     data: HashMap<String, DataStyle>,
     cells: HashMap<String, CellStyle>,
-    locale: Option<(String, String)>,
     /// The cell style whose element is open, which the cell properties that follow belong to.
     open_cell: Option<String>,
 }
@@ -667,12 +666,11 @@ impl DataStyle {
 
     /// The marks before the code of a section: the system format, the transliteration and the
     /// color.
-    fn marks(&self, document: Option<&(String, String)>) -> String {
+    fn marks(&self) -> String {
         let mut out = String::new();
         if let (Some(language), Some(country)) = (&self.language, &self.country)
             && let Some(id) = language_id(language, Some(country))
-            && document != Some(&(language.clone(), country.clone()))
-            && !(document.is_none() && (language.as_str(), country.as_str()) == ("en", "US"))
+            && (language.as_str(), country.as_str()) != ("en", "US")
         {
             let _ = write!(out, "[$-{id}]");
         }
@@ -884,7 +882,7 @@ impl NumberStyles {
     fn code(&self, name: &str, depth: usize) -> Option<String> {
         let style = self.data.get(name)?;
         if depth > 1 {
-            return Some(style.marks(self.locale.as_ref()) + &style.body());
+            return Some(style.marks() + &style.body());
         }
         let count = style.maps.len() + 1;
         let mut sections = Vec::new();
@@ -897,7 +895,7 @@ impl NumberStyles {
             };
             sections.push(insert_mark(&section, &mark));
         }
-        sections.push(style.marks(self.locale.as_ref()) + &style.body());
+        sections.push(style.marks() + &style.body());
         Some(sections.join(";"))
     }
 
@@ -972,15 +970,6 @@ impl NumberStyles {
     /// The names of the cell styles.
     pub(crate) fn cell_style_names(&self) -> impl Iterator<Item = &str> {
         self.cells.keys().map(String::as_str)
-    }
-
-    /// Sets the locale of the document, which a number style of another locale marks.
-    pub(crate) fn set_locale(&mut self, locale: Option<&Locale>) {
-        self.locale = locale.and_then(|locale| {
-            let tag = locale.tag();
-            let (language, country) = tag.split_once('-')?;
-            Some((language.to_owned(), country.to_owned()))
-        });
     }
 }
 

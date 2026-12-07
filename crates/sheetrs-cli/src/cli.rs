@@ -12,7 +12,7 @@ use crate::{Failure, RunArgs, execute, execute_uncompiled, payload_in, read_book
 const USAGE: &str = "usage:
   sheetrs manifest <book> [-o manifest.json]
   sheetrs compile <book> -o <artifact> [--manifest m.json] [--embed-book]
-                  [--target <triple>] [--runtime <path>] [--payload-only] [--now SERIAL|TIMESTAMP]
+                  [--target <triple>] [--runtime <path>] [--payload-only] [--now SERIAL|TIMESTAMP] [--locale TAG]
   sheetrs run <artifact|payload|book> [--input FILE|-] [--output FILE|-]
               [--output-book FILE.xlsx|.ods|.csv] [--now SERIAL|TIMESTAMP] [--utc-offset MINUTES | --timezone NAME]
               [--seed N] [--locale TAG] [--manifest] [--template] [--uncompiled [--manifest-file FILE]] [--report] [--all]
@@ -91,6 +91,7 @@ fn compile_command(arguments: Vec<String>) -> Result<(), Failure> {
     let (mut book, mut output, mut manifest, mut target, mut runtime) =
         (None, None, None, None, None);
     let (mut embed, mut payload_only) = (false, false);
+    let mut locale: Option<String> = None;
     let mut clock = Clock::System {
         utc_offset_minutes: 0,
     };
@@ -104,6 +105,7 @@ fn compile_command(arguments: Vec<String>) -> Result<(), Failure> {
             "--runtime" => runtime = Some(PathBuf::from(value(&name)?)),
             "--embed-book" => embed = true,
             "--payload-only" => payload_only = true,
+            "--locale" => locale = Some(value(&name)?),
             "--now" => {
                 clock = Clock::Fixed(crate::zone::moment(&value(&name)?)?);
             }
@@ -116,10 +118,18 @@ fn compile_command(arguments: Vec<String>) -> Result<(), Failure> {
         output.ok_or("compile needs -o <artifact>")?,
     );
     let (mut workbook, original) = read_book_file(&book)?;
-    let declared = match &manifest {
+    let mut declared = match &manifest {
         Some(path) => Some(Manifest::from_json(&std::fs::read(path)?)?),
         None => None,
     };
+    if let Some(tag) = locale {
+        let mut chosen = match declared.take() {
+            Some(manifest) => manifest,
+            None => sheetrs_compile::detect(&workbook)?,
+        };
+        chosen.locale = Some(tag);
+        declared = Some(chosen);
+    }
     let compiled = compile_at(
         &mut workbook,
         declared.as_ref(),

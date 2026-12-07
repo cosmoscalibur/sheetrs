@@ -100,6 +100,14 @@ pub fn compile_at(
     book: Option<Book>,
     now: Clock,
 ) -> Result<Compiled, Error> {
+    if let Some(tag) = manifest.and_then(|declared| declared.locale.as_deref()) {
+        let locale = sheetrs_core::Locale::from_tag(tag)
+            .map_err(|error| Error::Manifest(error.to_string()))?;
+        workbook.set_overrides(sheetrs_core::Overrides {
+            locale: Some(locale),
+            ..workbook.overrides().clone()
+        });
+    }
     sheetrs_calc::recalculate(workbook, sheetrs_calc::Options { now, all: false })?;
     let workbook: &Workbook = workbook;
     let manifest = match manifest {

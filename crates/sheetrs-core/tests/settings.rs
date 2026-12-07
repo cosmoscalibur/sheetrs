@@ -71,7 +71,7 @@ fn locale_without_region_default_region() -> Result<(), Box<dyn std::error::Erro
 }
 
 #[test]
-fn layered_applies_locale_parameter() -> Result<(), Box<dyn std::error::Error>> {
+fn layered_leaves_the_language_of_the_document() -> Result<(), Box<dyn std::error::Error>> {
     let base = Settings {
         locale: Some(Locale::from_tag("es-MX")?),
         ..Settings::default()
@@ -82,7 +82,7 @@ fn layered_applies_locale_parameter() -> Result<(), Box<dyn std::error::Error>> 
         locale: Some(Locale::from_tag("es-CO")?),
         ..Overrides::default()
     });
-    assert_eq!(chosen.locale, Some(Locale::from_tag("es-CO")?));
+    assert_eq!(chosen.locale, base.locale);
     Ok(())
 }
 
@@ -120,5 +120,22 @@ fn every_supported_locale_is_found_by_its_tag() -> Result<(), Box<dyn std::error
             "{tag}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn the_language_of_the_document_is_not_the_locale_of_the_calculation()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut workbook = sheetrs_core::Workbook::new();
+    workbook.set_settings(Settings {
+        locale: Some(Locale::from_tag("es-CO")?),
+        ..Settings::default()
+    });
+    assert_eq!(workbook.locale().tag(), "en-US");
+    workbook.set_overrides(Overrides {
+        locale: Some(Locale::from_tag("es-CO")?),
+        ..Overrides::default()
+    });
+    assert_eq!(workbook.locale().tag(), "es-CO");
     Ok(())
 }

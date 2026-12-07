@@ -47,11 +47,6 @@ pub fn read<R: Read + Seek>(mut source: R) -> Result<Workbook, Error> {
     let mut workbook = Workbook::new();
     workbook.set_formula_grammar(sheetrs_core::FormulaGrammar::OpenFormula);
     let mut number_styles = numstyle::NumberStyles::default();
-    let locale = archive
-        .by_name("styles.xml")
-        .ok()
-        .and_then(|part| styles::document_locale(BufReader::new(part)));
-    number_styles.set_locale(locale.as_ref());
     if let Ok(part) = archive.by_name("styles.xml") {
         number_styles.read(BufReader::with_capacity(BUFFER_BYTES, part));
     }

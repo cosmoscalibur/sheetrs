@@ -182,7 +182,9 @@ pub struct Settings {
     pub precision_as_shown: bool,
     /// The iteration of circular formulas.
     pub iteration: Iteration,
-    /// The locale the document says it is in, when its file says one.
+    /// The language of the text of the document, when its file says one (`fo:language` and
+    /// `fo:country` of the default style of an ODS). It is written back and the calculation never
+    /// reads it: the office does not (see `docs/specs/model/l10n-office.md`).
     pub locale: Option<Locale>,
     /// When the office calculates the document again; the engine calculates when it is asked to,
     /// whatever this says.
@@ -279,9 +281,6 @@ impl Settings {
         }
         if let Some(value) = overrides.iteration_minimum_change {
             settings.iteration.minimum_change = value;
-        }
-        if let Some(locale) = &overrides.locale {
-            settings.locale = Some(locale.clone());
         }
         settings
     }

@@ -19,8 +19,7 @@ pub struct RunOptions {
     /// The seed of `RAND`, `RANDBETWEEN` and `RANDARRAY`; the generator of the system when it
     /// is not given.
     pub seed: Option<u64>,
-    /// The locale of the calculation, as a tag (`es-CO`); the one the document says when it
-    /// is not given.
+    /// The locale of the calculation, as a tag (`es-CO`); `en_US` when it is not given.
     pub locale: Option<String>,
     /// Whether every formula is calculated, as a forced calculation does, and not only what the
     /// inputs change and what is volatile.

@@ -265,8 +265,7 @@ pub struct Workbook {
     /// `settings` with `overrides` on top, which the calculation reads.
     effective: Settings,
     environment: Environment,
-    /// The locale the calculation reads and shows values in: the explicit one, else the one of the
-    /// document, else `en_US`.
+    /// The locale the calculation reads and shows values in: the explicit one, else `en_US`.
     locale: Arc<Locale>,
     /// The width in twips of the digit of the default font, when the document names the font.
     digit_twips: Option<f64>,
@@ -475,14 +474,15 @@ impl Workbook {
     /// Computes what the calculation reads from the document and the parameters.
     fn layer(&mut self) {
         self.effective = self.settings.layered(&self.overrides);
-        let chosen = self.effective.locale.clone().unwrap_or_default();
+        let chosen = self.overrides.locale.clone().unwrap_or_default();
         if *self.locale != chosen {
             self.locale = Arc::new(chosen);
         }
     }
 
-    /// The locale the calculation reads and shows values in: the one of the parameters, else the
-    /// one of the document, else `en_US`, the locale the engine replicates.
+    /// The locale the calculation reads and shows values in: the one of the parameters, else
+    /// `en_US`, the locale of an office whose system locale is not set. The locale a file names
+    /// for the language of its text (`Settings::locale`) is not read by the calculation.
     #[must_use]
     pub fn locale(&self) -> &Arc<Locale> {
         &self.locale
@@ -1212,10 +1212,32 @@ impl Workbook {
         self.macro_code.push(Some(code));
     }
 
-    /// The code of the module at `index` of [`Workbook::macro_modules`], as the file stores it,
-    /// with the line ends it has; `None` when the reader did not read it.
+    /// The code of the module at `index` of [`Workbook::macro_modules`] as the office gives it in
+    /// its Basic library; `None` when the reader did not read it. The code of a VBA module has no
+    /// `Attribute` lines, has line feeds, comes after the lines `Rem Attribute VBA_ModuleType=VBAModule`
+    /// and `Option VBASupport 1`, and ends with a line feed when it is not empty; a Basic module is
+    /// as it is stored. [`Workbook::macro_stored_code`] gives the code as the file stores it.
     #[must_use]
-    pub fn macro_code(&self, index: usize) -> Option<&str> {
+    pub fn macro_code(&self, index: usize) -> Option<std::borrow::Cow<'_, str>> {
+        let code = self.macro_stored_code(index)?;
+        if self.macro_modules.get(index)?.kind != MacroKind::Vba {
+            return Some(std::borrow::Cow::Borrowed(code));
+        }
+        let body: String = code
+            .split("\r\n")
+            .filter(|line| !line.starts_with("Attribute "))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let end = if body.is_empty() { "" } else { "\n" };
+        Some(std::borrow::Cow::Owned(format!(
+            "Rem Attribute VBA_ModuleType=VBAModule\nOption VBASupport 1\n{body}{end}"
+        )))
+    }
+
+    /// The code of the module at `index` of [`Workbook::macro_modules`], as the file stores it,
+    /// with the `Attribute` lines and the line ends it has; `None` when the reader did not read it.
+    #[must_use]
+    pub fn macro_stored_code(&self, index: usize) -> Option<&str> {
         self.macro_code.get(index)?.as_deref()
     }
 

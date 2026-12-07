@@ -577,7 +577,7 @@ fn joined_text(command: &mut Command) -> Result<String, Box<dyn std::error::Erro
 }
 
 #[test]
-fn the_locale_comes_from_the_option_then_the_book_and_never_from_the_environment() -> TestResult {
+fn the_locale_comes_from_the_option_and_never_from_the_book_or_the_environment() -> TestResult {
     let dir = directory("locale")?;
     let (xlsx, ods, program) = (
         dir.join("plain.xlsx"),
@@ -592,7 +592,7 @@ fn the_locale_comes_from_the_option_then_the_book_and_never_from_the_environment
         command.args(arguments);
         joined_text(&mut command)
     };
-    // Without an option or a locale in the book, `en_US`, whatever the environment says. A locale
+    // Without an option, `en_US`, whatever the environment says. A locale
     // given to a run calculates again only what is pending, so the runs with one calculate all.
     assert_eq!(run(&["run", xlsx_arg])?, "1.5");
     assert_eq!(run(&["run", xlsx_arg, "--uncompiled"])?, "1.5");
@@ -600,9 +600,9 @@ fn the_locale_comes_from_the_option_then_the_book_and_never_from_the_environment
         run(&["run", xlsx_arg, "--locale", "es-CO", "--all"])?,
         "1,5"
     );
-    // The locale of the book, and the option over it.
-    assert_eq!(run(&["run", ods_arg])?, "1,5");
-    assert_eq!(run(&["run", ods_arg, "--locale", "en-US", "--all"])?, "1.5");
+    // The language of the text that an ODS book names is not a locale of the calculation.
+    assert_eq!(run(&["run", ods_arg])?, "1.5");
+    assert_eq!(run(&["run", ods_arg, "--locale", "es-CO", "--all"])?, "1,5");
     // An artifact under the same environment.
     ok(&sheetrs(&[
         "compile",
@@ -617,5 +617,45 @@ fn the_locale_comes_from_the_option_then_the_book_and_never_from_the_environment
         joined_text(Command::new(&program).args(["--locale", "es-CO", "--all"]))?,
         "1,5"
     );
+    Ok(())
+}
+
+#[test]
+fn a_locale_given_to_compile_is_fixed_in_the_artifact() -> TestResult {
+    let dir = directory("locale_compiled")?;
+    let (xlsx, program, manifest) = (
+        dir.join("plain.xlsx"),
+        dir.join("program"),
+        dir.join("manifest.json"),
+    );
+    locale_book(&xlsx, None)?;
+    let xlsx_arg = xlsx.to_str().expect("path");
+    let compile = |extra: &[&str]| {
+        let mut arguments = vec![
+            "compile",
+            xlsx_arg,
+            "--runtime",
+            env!("CARGO_BIN_EXE_sheetrs-runtime"),
+            "-o",
+            program.to_str().expect("path"),
+        ];
+        arguments.extend_from_slice(extra);
+        sheetrs(&arguments)
+    };
+    ok(&compile(&["--locale", "es-CO"])?);
+    assert_eq!(joined_text(&mut Command::new(&program))?, "1,5");
+    // The manifest says it too, and the option wins over it.
+    let declared = sheetrs(&["manifest", xlsx_arg])?;
+    let text = String::from_utf8(declared.stdout)?.replacen('{', "{\"locale\": \"es-CO\",", 1);
+    std::fs::write(&manifest, text)?;
+    ok(&compile(&["--manifest", manifest.to_str().expect("path")])?);
+    assert_eq!(joined_text(&mut Command::new(&program))?, "1,5");
+    ok(&compile(&[
+        "--manifest",
+        manifest.to_str().expect("path"),
+        "--locale",
+        "en-US",
+    ])?);
+    assert_eq!(joined_text(&mut Command::new(&program))?, "1.5");
     Ok(())
 }

@@ -46,6 +46,10 @@ pub struct Manifest {
     /// The outputs.
     #[serde(default)]
     pub outputs: Vec<Output>,
+    /// The locale the workbook is calculated in when it is compiled (`es-CO`); `en_US` when it is
+    /// not given. The compiled form keeps it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locale: Option<String>,
 }
 
 impl Manifest {
@@ -93,6 +97,10 @@ impl Manifest {
     pub fn check(&self) -> Result<(), Error> {
         if self.version != VERSION {
             return Err(Error::ManifestVersion(self.version));
+        }
+        if let Some(tag) = &self.locale {
+            sheetrs_core::Locale::from_tag(tag)
+                .map_err(|error| Error::Manifest(error.to_string()))?;
         }
         let mut seen = HashSet::new();
         for input in &self.inputs {

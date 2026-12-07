@@ -152,7 +152,7 @@ fn locale_of_document_is_written_and_read() -> Result<(), Box<dyn StdError>> {
     write(&workbook, &mut bytes)?;
     let again = read(Cursor::new(bytes.into_inner()))?;
     assert_eq!(again.settings().locale, workbook.settings().locale);
-    assert_eq!(again.locale().tag(), "es-CO");
+    assert_eq!(again.locale().tag(), "en-US");
     Ok(())
 }
 
@@ -176,7 +176,13 @@ fn locale_of_default_style_is_read() -> Result<(), Box<dyn StdError>> {
     writer.start_file("styles.xml", options)?;
     std::io::Write::write_all(&mut writer, styles.as_bytes())?;
     let workbook = read(Cursor::new(writer.finish()?.into_inner()))?;
-    assert_eq!(workbook.locale().tag(), "es-CO");
+    // The language of the text is kept as a property of the document; the calculation reads `en_US`
+    // because the office takes no locale from the file.
+    assert_eq!(
+        workbook.settings().locale,
+        Some(sheetrs_core::Locale::from_tag("es-CO")?)
+    );
+    assert_eq!(workbook.locale().tag(), "en-US");
     Ok(())
 }
 

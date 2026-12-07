@@ -256,7 +256,7 @@ pub fn lines(workbook: &Workbook, formula: fn(&str) -> String) -> Vec<String> {
                 "module\t{}\t{}\t{}",
                 module.library,
                 module.name,
-                escape(workbook.macro_code(index).unwrap_or("none"))
+                escape(workbook.macro_code(index).as_deref().unwrap_or("none"))
             )
         })
         .collect();

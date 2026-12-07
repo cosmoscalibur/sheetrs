@@ -16,7 +16,7 @@ stores it is in [XLSX](../io/xlsx/lint-data.md) and [ODS](../io/ods/lint-data.md
 | Calculation mode, iteration, update of links | `Settings::calculation` (`CalculationMode`), `Settings::iteration` (see [settings](settings.md)), `Settings::link_update` (`LinkUpdate`) | both |
 | Creation date, size in bytes and extension of the file | `Workbook::file_properties`, `FileProperties` | both |
 | Documents linked to, and which of them a formula or a name reads | `Workbook::external_links` (see [inventory](inventory.md)), `Workbook::external_links_in` on the text of a formula or the expression of a name, `Workbook::external_link_numbered` | [XLSX](../io/xlsx/external-links.md), [ODS](../io/ods/external-links.md) |
-| Macro modules and their code (its lines are those of the text) | `Workbook::macro_modules`, `Workbook::macro_code` (see [inventory](inventory.md)) | [XLSX](../io/xlsx/macros.md), [ODS](../io/ods/macros.md) |
+| Macro modules and their code (its lines are those of the text) | `Workbook::macro_modules`; `Workbook::macro_code` (as the office gives it, which the dump of the oracle compares) and `Workbook::macro_stored_code` (as stored, which the checks of VBA read) (see [inventory](inventory.md)) | [XLSX](../io/xlsx/macros.md), [ODS](../io/ods/macros.md) |
 | Number format of a cell, and whether it is a date | `Workbook::number_format_of`, and `number_format_kind` of `sheetrs-io` on its code | [XLSX](../io/xlsx/styles.md), [ODS](../io/ods/styles.md) |
 | Color of the text and of the background of a cell, to tell a value that cannot be seen | `Workbook::font_color_of`, `Workbook::background_of` (`Rgb`, part of `CellStyle`; `None` is the automatic color and a transparent background), `Workbook::default_cell_style` | both |
 

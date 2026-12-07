@@ -6,7 +6,7 @@ and never opens the documents.
 ## Behaviour of the model
 
 - `Workbook::macro_modules` lists each module as the library (or project) it is in, its name and
-  its kind, `Basic` or `Vba`, and `Workbook::macro_code` gives its code as the file stores it (see
+  its kind, `Basic` or `Vba`, and `Workbook::macro_code` gives its code as the office gives it and `Workbook::macro_stored_code` as the file stores it (see
   [XLSX](../io/xlsx/macros.md) and [ODS](../io/ods/macros.md)), or nothing when it could not be read.
 - `Workbook::external_links` lists each document once, with the target as the file writes it. A
   path relative to the workbook stays relative, because a reader of a stream does not know where
