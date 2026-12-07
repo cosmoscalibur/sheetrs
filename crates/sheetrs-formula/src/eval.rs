@@ -1255,6 +1255,22 @@ fn node(expression: &Expr, sheets: &[&str], sheet: usize) -> Node {
             right,
             ..
         } => {
+            // A number or an error written as an operand of an intersection is a missing operator.
+            if *operator == Binary::Intersection
+                && [&left, &right]
+                    .iter()
+                    .any(|side| matches!(side.kind, Kind::Number(_) | Kind::Error(_)))
+            {
+                return constant(error(ErrorKind::Other("Err:509".into())));
+            }
+            // A name that is not found at the start of a union is `#NAME?`, where an error written there
+            // is a missing operator.
+            let unknown_first = *operator == Binary::Union
+                && match &left.kind {
+                    Kind::Name { defined: false, .. } | Kind::ReferenceError(None) => true,
+                    Kind::Error(text) => text == "#REF!",
+                    _ => false,
+                };
             let (op, left, right) = (
                 *operator,
                 node(left, sheets, sheet),
@@ -1263,6 +1279,9 @@ fn node(expression: &Expr, sheets: &[&str], sheet: usize) -> Node {
             Box::new(move |site, frame| {
                 let first = left(site, frame);
                 let second = right(site, frame);
+                if unknown_first && !matches!(second, Operand::Scalar(Value::Error(_))) {
+                    return error(ErrorKind::Name);
+                }
                 combine(op, first, second, site, (frame.array, frame.inline_only))
             })
         }
@@ -1296,6 +1315,83 @@ fn has_invalid_array(expression: &Expr) -> bool {
         }
         Kind::Binary { left, right, .. } => has_invalid_array(left) || has_invalid_array(right),
         Kind::Array(rows, _) => array_is_invalid(rows),
+        _ => false,
+    }
+}
+
+/// The arguments of a call of `name` that the oracle compiles as the ones that look at errors and
+/// types: the first of `IFERROR` and of the functions of one value that test a kind (`ISNUMBER`,
+/// `TYPE`, `ERROR.TYPE`), and every one of `COUNT` and `COUNTA`; `None` for any other function.
+fn trapped_arguments<'a>(
+    name: &str,
+    arguments: &'a [crate::ast::Argument],
+) -> Option<&'a [crate::ast::Argument]> {
+    match name {
+        "IFERROR" | "ISERROR" | "ISNA" | "ISERR" | "ISNUMBER" | "ISTEXT" | "ISLOGICAL" | "ISREF"
+        | "ISNONTEXT" | "ISBLANK" | "ISFORMULA" | "ERROR.TYPE" | "ERRORTYPE" | "TYPE" => {
+            Some(&arguments[..arguments.len().min(1)])
+        }
+        "COUNT" | "COUNTA" => Some(arguments),
+        _ => None,
+    }
+}
+
+/// Whether `expression` has, anywhere in it, what the oracle cannot compile inside the calls that
+/// look at errors: a function that does not exist called with arguments, a union with an error
+/// written as one of its operands, or an intersection with a number or an error written as one.
+fn compiles_to_trap(expression: &Expr) -> bool {
+    calls_unknown_with_arguments(expression) || has_misplaced_operand(expression)
+}
+
+fn has_misplaced_operand(expression: &Expr) -> bool {
+    match &expression.kind {
+        Kind::Call { arguments, .. } => arguments
+            .iter()
+            .any(|argument| has_misplaced_operand(&argument.value)),
+        Kind::Unary(_, inner) | Kind::Percent(inner, _) | Kind::Group(inner, _) => {
+            has_misplaced_operand(inner)
+        }
+        Kind::Binary {
+            left,
+            operator,
+            right,
+            ..
+        } => {
+            (*operator == Binary::Union
+                && (matches!(left.kind, Kind::Error(_)) || matches!(right.kind, Kind::Error(_))))
+                || (*operator == Binary::Intersection
+                    && [left, right]
+                        .iter()
+                        .any(|side| matches!(side.kind, Kind::Number(_) | Kind::Error(_))))
+                || has_misplaced_operand(left)
+                || has_misplaced_operand(right)
+        }
+        _ => false,
+    }
+}
+
+/// Whether `expression` has a function that does not exist, or a name that is not found, that is not
+/// inside a call that the oracle compiles as one that looks at errors.
+fn reads_unknown_outside_traps(expression: &Expr) -> bool {
+    match &expression.kind {
+        Kind::Name { defined: false, .. } => true,
+        Kind::Call {
+            function,
+            arguments,
+            ..
+        } => match function {
+            Function::Unknown(_) => true,
+            Function::Known(name) if trapped_arguments(name, arguments).is_some() => false,
+            _ => arguments
+                .iter()
+                .any(|argument| reads_unknown_outside_traps(&argument.value)),
+        },
+        Kind::Unary(_, inner) | Kind::Percent(inner, _) | Kind::Group(inner, _) => {
+            reads_unknown_outside_traps(inner)
+        }
+        Kind::Binary { left, right, .. } => {
+            reads_unknown_outside_traps(left) || reads_unknown_outside_traps(right)
+        }
         _ => false,
     }
 }
@@ -1430,12 +1526,23 @@ fn call_node(
     if name == "LET" {
         return let_node(arguments, sheets, sheet);
     }
-    // The oracle cannot compile a function that does not exist, called with arguments, inside the
-    // calls that look at errors: the whole formula is a missing operator.
-    if matches!(name.as_str(), "IFERROR" | "ISERROR" | "ISNA")
-        && arguments
-            .first()
-            .is_some_and(|argument| calls_unknown_with_arguments(&argument.value))
+    // `#REF!` as an operand of an intersection that is the argument of a call is a wrong parameter.
+    if arguments.iter().any(|argument| {
+        matches!(&argument.value.kind, Kind::Binary { left, operator: Binary::Intersection, right, .. }
+            if [left, right].iter().any(|side| matches!(&side.kind, Kind::Error(text) if text == "#REF!")))
+    }) {
+        return constant(error(ErrorKind::Other("Err:508".into())));
+    }
+    // The oracle cannot compile a function that does not exist, called with arguments, or a union with
+    // an error among its operands, inside the calls that look at what their arguments are: the whole
+    // formula is a missing operator. A name or a function that does not exist after the first argument
+    // of `IFERROR` is read first and gives `#NAME?`.
+    if let Some(looked_at) = trapped_arguments(name, arguments)
+        && looked_at.iter().any(|argument| compiles_to_trap(&argument.value))
+        && !(name == "IFERROR"
+            && arguments
+                .get(1)
+                .is_some_and(|argument| reads_unknown_outside_traps(&argument.value)))
     {
         return constant(error(ErrorKind::Other("Err:509".into())));
     }

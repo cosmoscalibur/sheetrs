@@ -225,7 +225,22 @@ impl Printer {
                 right,
             } => {
                 self.expression(left);
-                self.binary(*operator, operator_before);
+                // An intersection with a number or an error written as an operand is a text that the
+                // office keeps with the space it was written with.
+                if *operator == Binary::Intersection
+                    && self.dialect == Dialect::OpenFormula
+                    && [left, right]
+                        .iter()
+                        .any(|side| matches!(side.kind, Kind::Number(_) | Kind::Error(_)))
+                {
+                    self.out.push_str(if operator_before.is_empty() {
+                        " "
+                    } else {
+                        operator_before
+                    });
+                } else {
+                    self.binary(*operator, operator_before);
+                }
                 self.expression(right);
             }
             Kind::Group(inner, close_before) => {

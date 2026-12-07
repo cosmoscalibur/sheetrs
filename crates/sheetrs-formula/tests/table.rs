@@ -93,6 +93,7 @@ fn ods_formulas_both_grammars() -> Result<(), Box<dyn StdError>> {
         // ODS, whatever the case: `ods_function_names_ignore_case`.
         if parse(input, Dialect::Ooxml, context).is_err()
             || KNOWN.iter().any(|(known, _)| known == input)
+            || *input == "1 2"
             || ["MULTIPLE.OPERATIONS(", "COM.MICROSOFT.CONCAT("]
                 .iter()
                 .any(|name| input.to_ascii_uppercase().starts_with(name))

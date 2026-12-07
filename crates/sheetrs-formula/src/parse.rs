@@ -1305,12 +1305,7 @@ impl Parser<'_> {
 fn can_intersect(operand: &Expr) -> bool {
     !matches!(
         operand.kind,
-        Kind::Number(_)
-            | Kind::Text(_)
-            | Kind::Boolean(_)
-            | Kind::Error(_)
-            | Kind::Array(..)
-            | Kind::Missing
+        Kind::Text(_) | Kind::Boolean(_) | Kind::Array(..) | Kind::Missing
     )
 }
 

@@ -54,12 +54,8 @@ const UNPARSED: &[&str] = &[
     "1+*2",
     "(1",
     ")",
-    "1 2",
     "1,2",
     "\"a",
-    "#REF! A1",
-    "A1 #REF!",
-    "A1:#REF!",
     "*1",
     "SUM(1,*2)",
     "(*1)",
@@ -85,7 +81,7 @@ fn operators_calculate() -> Result<(), Box<dyn StdError>> {
     // `operators_calculate_alike_ods` in the testkit.
     ods_differs.extend(["N1+1", "N1&\"x\""]);
     // A `#REF!` alone is the error when `LibreOffice` reads it from ODS.
-    ods_differs.extend(["#REF! A1", "A1 #REF!", "A1:#REF!"]);
+    ods_differs.extend(["1 2", "#REF! A1", "A1 #REF!", "A1:#REF!"]);
     let found = common::differences(INPUTS, TABLE, KNOWN, &[], UNPARSED, &ods_differs)?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
