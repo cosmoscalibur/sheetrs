@@ -554,6 +554,9 @@ fn declining_balance(args: &mut Args<'_, '_>) -> Operand {
     finite(depreciation.max(0.0))
 }
 
+/// The longest life `DB` accepts; a longer one, even by a fraction of a period, is `Err:502`.
+const DB_LIFE_LIMIT: f64 = 1200.0;
+
 fn fixed_declining_balance(args: &mut Args<'_, '_>) -> Operand {
     let values: Result<[f64; 5], ErrorKind> = (|| {
         Ok([
@@ -568,30 +571,34 @@ fn fixed_declining_balance(args: &mut Args<'_, '_>) -> Operand {
         Ok(values) => values,
         Err(failure) => return error(failure),
     };
+    let too_long = life > DB_LIFE_LIMIT;
     let (life, period, month) = (life.trunc(), period.trunc(), month.trunc());
-    if cost < 0.0 || salvage < 0.0 || life <= 0.0 || period <= 0.0 || !(1.0..=12.0).contains(&month)
+    if too_long
+        || cost < 0.0
+        || salvage < 0.0
+        || life <= 0.0
+        || period <= 0.0
+        || !(1.0..=12.0).contains(&month)
     {
         return error(invalid_argument());
     }
     let rate = ((1.0 - fmath::powf(salvage / cost, 1.0 / life)) * 1000.0).round() / 1000.0;
-    let mut book = cost;
-    let mut paid = 0.0;
-    let mut step = 1.0;
-    while step <= period.min(life + 1.0) {
-        paid = if same(step, 1.0) {
-            book * rate * month / 12.0
-        } else if same(step, life + 1.0) {
-            book * rate * (12.0 - month) / 12.0
-        } else {
-            book * rate
-        };
-        book -= paid;
-        step += 1.0;
-    }
     if period > life + 1.0 {
-        paid = 0.0;
+        return finite(0.0);
     }
-    finite(paid)
+    if same(period, 1.0) {
+        return finite(cost * rate * month / 12.0);
+    }
+    // The book value before the period: the first period depreciates a fraction of a year, then each
+    // period takes the same fraction of what is left, as a power through the logarithm of the factor.
+    let remaining = fmath::exp((period - 2.0) * fmath::ln_1p(-rate));
+    let book = cost * remaining - cost * rate * (month / 12.0) * remaining;
+    let paid = book * rate;
+    finite(if same(period, life + 1.0) {
+        paid * (12.0 - month) / 12.0
+    } else {
+        paid
+    })
 }
 
 /// The net present value of `flows` at `rate` and its derivative with respect to the rate, each
