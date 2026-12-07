@@ -85,7 +85,7 @@ class Order:
     def probe_with(self, contractions):
         """Chooses the three letters, in order, that the probes are written with: letters that no contraction of
         the locale holds, so that a probe is never read as a letter of its own."""
-        safe = [c for c in "qxjykvwpfb" if not any(c in s for s in contractions)][:3]
+        safe = [c for c in "qxjykvwpfbmhgdnrstlczaeiou" if not any(c in s for s in contractions)][:3]
         self.low, self.mid, self.high = sorted(safe, key=functools.cmp_to_key(self.ci))
 
     def ignorable(self, c):
@@ -99,15 +99,14 @@ class Order:
 
     def contractions(self):
         """The strings of ASCII letters that the locale sorts as one letter of their own."""
-        beyond = next(c for c in "яאก" if self.ci(c, "z") > 0)
-
-        def after(letter):
-            return beyond if letter == "z" else "z"
-
+        # A letter of another script that sorts after every Latin letter in this locale.
+        beyond = next(
+            c for c in "я\u05d0\u0e01\u4e00" if all(self.ci(c, letter) > 0 for letter in LETTERS)
+        )
         # A unit sorts after its first letter followed by any later letter; two letters that are not one do not.
-        found = [a + b for a in LETTERS for b in LETTERS if self.ci(a + b, a + after(b)) > 0]
+        found = [a + b for a in LETTERS for b in LETTERS if self.ci(a + b, a + beyond) > 0]
         for pair in list(found):
-            found += [pair + z for z in LETTERS if self.ci(pair + z, pair + after(z)) > 0]
+            found += [pair + z for z in LETTERS if self.ci(pair + z, pair + beyond) > 0]
         return found
 
     def expansions(self, chars):
@@ -121,8 +120,12 @@ class Order:
                 candidates.setdefault(c, parts)
         found = {}
         for c, parts in candidates.items():
-            if self.ci(c + self.high, parts + self.low) > 0 and self.ci(c + self.low, parts + self.high) < 0:
-                assert self.ci(c, parts) >= 0 and self.cs(c, parts) >= 0, c
+            same_levels = (
+                self.ci(c + self.high, parts + self.low) > 0
+                and self.ci(c + self.low, parts + self.high) < 0
+            )
+            # A character that sorts below the characters it is written with is a character of its own.
+            if same_levels and self.ci(c, parts) >= 0 and self.cs(c, parts) >= 0:
                 found[c] = (parts, int(self.ci(c, parts) > 0), int(self.cs(c, parts) > 0))
         return found
 
@@ -178,12 +181,16 @@ def fill(candidates, floor, spacing):
     between their neighbours."""
     out = []
     previous = floor
+    pending = 0
     for candidate in candidates:
         if candidate is None:
             out.append(None)
+            pending += 1
         else:
-            previous = max(candidate, previous + 1)
+            # The places without a number that come before it need room between this one and the last.
+            previous = max(candidate, previous + pending + 1)
             out.append(previous)
+            pending = 0
     at = 0
     while at < len(out):
         if out[at] is not None:
@@ -284,6 +291,33 @@ def compositions(known):
     return found
 
 
+def observe(context, tag, chars, root_expansions, root_sequence, root):
+    """What the order of a locale changes of the root order."""
+    order = Order(context, tag)
+    contractions = order.contractions()
+    order.probe_with(contractions)
+    expansions = order.expansions(chars)
+    items = [c for c in chars if c not in expansions] + contractions
+    flags = {c: order.ignorable(c) for c in chars}
+    flags.update({s: False for s in contractions})
+    sequence = order.sequence(items, flags)
+    empty = {c for c in chars if flags[c] and order.empty(c)}
+    weights = number_locale(sequence, flags, empty, root_sequence, root)
+    return {
+        "patch": [
+            [item, *weights[item]]
+            for item, _ in sequence
+            if len(item) == 1 and root.get(item) != weights[item]
+        ],
+        "contractions": [[s, *weights[s]] for s in sorted(contractions)],
+        "expansions": {
+            c: list(v) for c, v in sorted(expansions.items()) if root_expansions.get(c) != v
+        },
+        "ideographs": ideographs(order, sequence, weights),
+        "backward": order.backward(),
+    }
+
+
 def main():
     output, root_tag, *tags = sys.argv[1:]
     tags = [root_tag] + [t for t in tags if t != root_tag]
@@ -308,42 +342,24 @@ def main():
             "orders": {},
         }
         by_signature = {}
+        failed = []
         for tag in tags:
-            order = Order(context, tag)
-            contractions = order.contractions()
-            order.probe_with(contractions)
-            expansions = order.expansions(chars)
-            items = [c for c in chars if c not in expansions] + contractions
-            flags = {c: order.ignorable(c) for c in chars}
-            flags.update({s: False for s in contractions})
-            sequence = order.sequence(items, flags)
-            empty = {c for c in chars if flags[c] and order.empty(c)}
-            weights = number_locale(sequence, flags, empty, root_sequence, root)
-            patch = [
-                [item, *weights[item]]
-                for item, _ in sequence
-                if len(item) == 1 and root.get(item) != weights[item]
-            ]
-            entry = {
-                "patch": patch,
-                "contractions": [[s, *weights[s]] for s in sorted(contractions)],
-                "expansions": {
-                    c: list(v)
-                    for c, v in sorted(expansions.items())
-                    if root_expansions.get(c) != v
-                },
-                "ideographs": ideographs(order, sequence, weights),
-                "backward": order.backward(),
-            }
+            try:
+                entry = observe(context, tag, chars, root_expansions, root_sequence, root)
+            except (AssertionError, StopIteration, ValueError) as error:
+                failed.append(f"{tag}: {error!r}")
+                continue
             signature = json.dumps(entry, sort_keys=True, ensure_ascii=False)
             by_signature.setdefault(signature, []).append(tag)
-            print(tag, len(patch), len(contractions), len(expansions), file=sys.stderr)
+            print(tag, len(entry["patch"]), len(entry["contractions"]), file=sys.stderr)
         result["orders"] = [
             {"tags": group, **json.loads(signature)}
             for signature, group in by_signature.items()
         ]
         with open(output, "w", encoding="utf-8") as out:
             json.dump(result, out, ensure_ascii=False, separators=(",", ":"))
+        if failed:
+            sys.exit("not observed: " + "; ".join(failed))
     finally:
         oracle.kill_office(office)
 

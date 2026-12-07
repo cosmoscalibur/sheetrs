@@ -44,9 +44,13 @@ fn book(words: &[String], tag: &str) -> Result<Workbook, Box<dyn StdError>> {
 }
 
 /// The words that the oracle ranks differently from the engine, as `word: oracle rank, engine rank`.
-fn differences(tag: &str) -> Result<Vec<String>, Box<dyn StdError>> {
-    let words = words()?;
-    let book = book(&words, tag)?;
+/// `less(i, j, site)` tells whether the word `i` is below the word `j`.
+fn differences(
+    tag: &str,
+    words: &[String],
+    less: &dyn Fn(usize, usize, &Site<'_>) -> bool,
+) -> Result<Vec<String>, Box<dyn StdError>> {
+    let book = book(words, tag)?;
     let observed = fs::read_to_string(format!("{DATA}/collation_{tag}_observations.tsv"))?;
     let ranks: Vec<usize> = observed
         .lines()
@@ -56,30 +60,18 @@ fn differences(tag: &str) -> Result<Vec<String>, Box<dyn StdError>> {
             Ok(rank.parse()?)
         })
         .collect::<Result<_, Box<dyn StdError>>>()?;
+    let site = Site {
+        workbook: &book,
+        sheet: 0,
+        cell: CellPos { row: 0, col: 5 },
+        now: 46_000.5,
+        resolver: None,
+    };
     let mut found = Vec::new();
     for (index, word) in words.iter().enumerate() {
-        let mut below = 0;
-        for other in 0..words.len() {
-            let expression = parse(
-                &format!("A{}<A{}", other + 1, index + 1),
-                Dialect::Ooxml,
-                Context {
-                    names: &[],
-                    sheets: None,
-                },
-            )
-            .map_err(|_| "formula")?;
-            let site = Site {
-                workbook: &book,
-                sheet: 0,
-                cell: CellPos { row: 0, col: 5 },
-                now: 46_000.5,
-                resolver: None,
-            };
-            if matches!(evaluate(&expression, &site), Value::Bool(true)) {
-                below += 1;
-            }
-        }
+        let below = (0..words.len())
+            .filter(|other| less(*other, index, &site))
+            .count();
         if ranks[index] != below {
             found.push(format!("{word:?}: oracle {}, engine {below}", ranks[index]));
         }
@@ -87,45 +79,36 @@ fn differences(tag: &str) -> Result<Vec<String>, Box<dyn StdError>> {
     Ok(found)
 }
 
-fn check(tag: &str) -> Result<(), Box<dyn StdError>> {
-    let found = differences(tag)?;
-    assert!(found.is_empty(), "{tag}\n{}", found.join("\n"));
-    Ok(())
-}
-
-macro_rules! orders {
-    ($($name:ident: $tag:literal,)*) => {
-        $(
-            #[test]
-            fn $name() -> Result<(), Box<dyn StdError>> {
-                check($tag)
-            }
-        )*
+#[test]
+fn every_locale_orders_texts_as_the_oracle() -> Result<(), Box<dyn StdError>> {
+    let words = words()?;
+    let less = (0..words.len())
+        .map(|other| {
+            (0..words.len())
+                .map(|index| {
+                    parse(
+                        &format!("A{}<A{}", other + 1, index + 1),
+                        Dialect::Ooxml,
+                        Context {
+                            names: &[],
+                            sheets: None,
+                        },
+                    )
+                    .map_err(|_| "formula".into())
+                })
+                .collect::<Result<Vec<_>, Box<dyn StdError>>>()
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let below = |other: usize, index: usize, site: &Site<'_>| {
+        matches!(evaluate(&less[other][index], site), Value::Bool(true))
     };
-}
-
-orders! {
-    en_us_orders: "en-US",
-    es_co_orders: "es-CO",
-    es_es_orders: "es-ES",
-    de_de_orders: "de-DE",
-    fr_fr_orders: "fr-FR",
-    fr_ca_orders: "fr-CA",
-    ja_jp_orders: "ja-JP",
-    ru_ru_orders: "ru-RU",
-    pl_pl_orders: "pl-PL",
-    tr_tr_orders: "tr-TR",
-    zh_cn_orders: "zh-CN",
-    ko_kr_orders: "ko-KR",
-    sv_se_orders: "sv-SE",
-    da_dk_orders: "da-DK",
-    fi_fi_orders: "fi-FI",
-    nb_no_orders: "nb-NO",
-    cs_cz_orders: "cs-CZ",
-    el_gr_orders: "el-GR",
-    hu_hu_orders: "hu-HU",
-    ro_ro_orders: "ro-RO",
-    uk_ua_orders: "uk-UA",
-    vi_vn_orders: "vi-VN",
-    th_th_orders: "th-TH",
+    let mut found = Vec::new();
+    for tag in Locale::supported() {
+        let differences = differences(&tag, &words, &below)?;
+        if !differences.is_empty() {
+            found.push(format!("{tag}\n{}", differences.join("\n")));
+        }
+    }
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
 }
