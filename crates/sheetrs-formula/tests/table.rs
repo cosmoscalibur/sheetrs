@@ -21,6 +21,18 @@ const KNOWN: &[(&str, &str)] = &[
     ("SUM(S1:'Hoja 2'!A1:A1)", "ods"),
     ("S1:'Hoja 2'!A1:B2", "ods"),
     ("Sheet1:Hoja1!A1:B2", "ods"),
+    ("S1:'Hoja 2'!A:A", "xlsx"),
+    ("S1:'Hoja 2'!A:A", "ods"),
+    ("Sheet1:Hoja1!A:A", "xlsx"),
+    ("Sheet1:Hoja1!A:A", "ods"),
+    ("Sheet1:Hoja1!1:1", "xlsx"),
+    ("Sheet1:Hoja1!1:1", "ods"),
+    ("SUM(Sheet1:Hoja1!A:A)", "xlsx"),
+    ("SUM(Sheet1:Hoja1!A:A)", "ods"),
+    ("Sheet1:Hoja1!#REF!", "xlsx"),
+    ("Sheet1:Hoja1!#REF!", "ods"),
+    ("Sheet1:Hoja1!A:B", "xlsx"),
+    ("Sheet1:Hoja1!A:B", "ods"),
 ];
 
 /// The names the workbook of the observations defines.

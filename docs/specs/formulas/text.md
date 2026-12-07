@@ -97,12 +97,11 @@ written in lower case and calculated as `#NAME?`, and a `:` and a cell after it 
 
 A run of sheets with an end that is not a sheet, quoted or not, is one name that is not found up to the
 cell after the `!` (`'nosuch':S1!A1` → `'nosuch':s1!a1`, `S1:'no such'!A1` → `s1:'no such'!a1`). A column, a
-row or `#REF!` after the `!` does not make a run, whether the ends are sheets or not: the first end is a cell
-or a name that is not found and what follows the colon is the reference of the last sheet
-(`nosuch:S1!A:A` → `nosuch:'S1'!A:A`, `'nosuch':S1!#REF!` → `'nosuch':#REF!`, `Sheet1:Hoja1!A:A` →
-`sheet1:Hoja1!A:A`, calculated as `#NAME?`), and a last end that is not a sheet takes the rest as one name
-(`S1:nosuch!#REF!` → `S1:nosuch!#ref!`): `formulas_written` and `runs_with_unknown_sheet_calculated` in
-`sheetrs-formula`.
+row or `#REF!` after the `!` after an end that is not a sheet makes no run: the first end is a name that is not
+found and what follows the colon is the reference of the last sheet (`nosuch:S1!A:A` → `nosuch:'S1'!A:A`,
+`'nosuch':S1!#REF!` → `'nosuch':#REF!`), calculated as `#NAME?`, and a last end that is not a sheet takes the
+rest as one name (`S1:nosuch!#REF!` → `S1:nosuch!#ref!`): `formulas_written` and
+`runs_with_unknown_sheet_calculated` in `sheetrs-formula`.
 
 ## Open defects
 
@@ -115,3 +114,4 @@ or a name that is not found and what follows the colon is the reference of the l
 | `print_at` writes a base cell only in the XLSX grammar; the OpenFormula grammar ignores it when printing and applies it when reading. | M2 | R1C1 is a setting of the application, not of the document.  |
 | ODS writes the second sheet of a run of sheets followed by a range without the `$` that the first one has (`S1:'Hoja 2'!A1:B2` → `of:=[$'S1'.A1:'Hoja 2'.B2]`, `SUM(S1:'Hoja 2'!A1:A1)` the same); the engine writes the `$` on both ends. | M2 (0.5.0) | Measured with `observe_formulas`; a run followed by one cell and a range of two references (`S1!A1:'Hoja 2'!B2`) keep the `$` on both. `Sheets` does not tell the two spellings apart, and the formulas of `sheetrs-ops` build it too (`KNOWN` in `table.rs`). |
 | A name whose expression is a list or a union is calculated as `Err:509` by the engine in every call; the oracle answers `Err:509` for the bare list, `#VALUE!` for the bare union and, inside a call, `Err:522` for `SUM`, `MAX`, `Err:504` for `+`, `ROWS`, `N`, 0 for `COUNT`, 2 for `AREAS` and a result for `INDEX` with an area number. | M2 (0.5.0) | Measured with `observe_formulas` over the names `un` (`(S1!A1,S1!B1)`) and `unl` (`S1!A1,S1!B1`) in a workbook whose formulas sit in column D; the code of `SUM` over a union that a name holds is not one a reference to the same cells gives, and its cause is not isolated. |
+| A run of sheets that are all sheets, followed by a column or a row (`S1:'Hoja 2'!A:A`, `Sheet1:Hoja1!1:1`, `SUM(Sheet1:Hoja1!A:A)`), is read by the oracle from XLSX as the range from the first end (a cell such as `S1`, or a name that is not found: `sheet1`) to the reference of the last sheet, and calculated as `#NAME?` or from the cell; the engine reads it as a reference to the rows or columns of those sheets. | M2 (0.5.0) | Measured with `observe_formulas` (`KNOWN` in `table.rs`). The office writes that text for the whole columns of a range of sheets that it holds (`deletion_into_a_sheet_of_a_range_rewrites_as_the_office_does` reads `SUM(S1:S3!A:A)` as the 3D reference it was written for, 5530), so reading it as the office does from XLSX would break the formulas that the engine keeps after a structural edit: the two readings need the origin of the text in `Context`. |

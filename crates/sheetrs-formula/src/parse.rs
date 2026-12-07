@@ -200,7 +200,7 @@ impl Parser<'_> {
                 }
                 self.at += length;
                 let right = self.expression(level + 1)?;
-                if operator == Binary::Range && (!can_intersect(&left) || !can_intersect(&right)) {
+                if operator == Binary::Range && !can_range(&left, &right) {
                     return Err(Error);
                 }
                 left = join(left, operator, before, right);
@@ -617,7 +617,7 @@ impl Parser<'_> {
             };
             self.at += 1;
             let target = self.at;
-            if !self.is_sheet(&name) || !self.is_sheet(&last) || !self.cell_ahead() {
+            if !self.is_sheet(&name) || !self.is_sheet(&last) {
                 if let Some(run) = self.unknown_run(start, first_end, &name, &last) {
                     return Ok(run);
                 }
@@ -927,7 +927,7 @@ impl Parser<'_> {
                 if let (Some(last), Some('!')) = (last, self.peek()) {
                     self.at += 1;
                     let target = self.at;
-                    if !self.is_sheet(&word) || !self.is_sheet(&last) || !self.cell_ahead() {
+                    if !self.is_sheet(&word) || !self.is_sheet(&last) {
                         let first_end = start + word.chars().count();
                         if let Some(name) = self.unknown_run(start, first_end, &word, &last) {
                             return Ok(name);
@@ -973,14 +973,6 @@ impl Parser<'_> {
             text: word,
             defined,
         })
-    }
-
-    /// Whether a cell follows, as the target of a run of sheets does.
-    fn cell_ahead(&mut self) -> bool {
-        let mark = self.at;
-        let found = self.cell().is_some();
-        self.at = mark;
-        found
     }
 
     /// Whether `name` is a sheet of the workbook, or may be one when the sheets are not known.
@@ -1312,6 +1304,19 @@ impl Parser<'_> {
         self.at = mark;
         self.row_range()
     }
+}
+
+/// Whether the operands of a `:` that the reading of a reference left are a range the oracle reads:
+/// an error on either side, a name that is not found before a reference, or the name that a run of
+/// sheets with an end that is not a sheet makes after it.
+fn can_range(left: &Expr, right: &Expr) -> bool {
+    let is_error = |operand: &Expr| matches!(operand.kind, Kind::Error(_));
+    let is_reference =
+        |operand: &Expr| matches!(operand.kind, Kind::Reference(_) | Kind::ReferenceError(_));
+    is_error(left)
+        || is_error(right)
+        || (matches!(left.kind, Kind::Name { defined: false, .. }) && is_reference(right))
+        || matches!(&right.kind, Kind::Name { text, .. } if text.contains('!'))
 }
 
 /// Whether the operand can be one side of an intersection: a reference, or something that can
