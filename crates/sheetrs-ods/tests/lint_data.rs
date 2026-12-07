@@ -363,7 +363,10 @@ fn lint_data_read_as_the_oracle() -> Result<(), Box<dyn StdError>> {
         std::fs::write(&path, &bytes)?;
         paths.push(path);
         let workbook = sheetrs_ods::read(Cursor::new(bytes))?;
-        models.push((name, sheetrs_testkit::lint_data::lines(&workbook, show_formula)));
+        models.push((
+            name,
+            sheetrs_testkit::lint_data::lines(&workbook, show_formula),
+        ));
     }
     let dumps = sheetrs_testkit::lint_data::dump(&paths)?;
     for ((name, model), oracle) in models.iter().zip(&dumps) {

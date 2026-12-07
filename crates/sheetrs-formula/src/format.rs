@@ -1314,6 +1314,51 @@ pub(crate) fn text_with(format: &str, text: &str) -> String {
         .collect()
 }
 
+/// What a number format says about the places of the number that a cell shows, found once for each code of a
+/// format and each pair of separators.
+struct Shown {
+    texts: Vec<String>,
+    sections: Vec<Section>,
+    /// What each section holds that tells the places it rounds to.
+    found: Vec<crate::cell_format::Section>,
+    kinds: Vec<crate::cell_format::Kind>,
+}
+
+thread_local! {
+    /// The formats read so far, by code and by the characters of the decimal point and of the thousands that the locale
+    /// of the calculation gives them.
+    static SHOWN: std::cell::RefCell<std::collections::HashMap<(String, char, char, Option<char>), std::rc::Rc<Shown>>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// What `format` says about the places, read in the locale of the calculation.
+fn read_shown(format: &str) -> std::rc::Rc<Shown> {
+    use crate::cell_format::{kind_of, scan};
+    let marks = Marks::of(format);
+    let key = (format.to_owned(), marks.point, marks.group, marks.also);
+    SHOWN.with(|shown| {
+        std::rc::Rc::clone(shown.borrow_mut().entry(key).or_insert_with(|| {
+            let texts = split_sections(format);
+            let sections = texts
+                .iter()
+                .map(|text| parse_section(text, marks))
+                .collect();
+            let found: Vec<_> = texts.iter().map(|text| scan(text)).collect();
+            let kinds = texts
+                .iter()
+                .zip(&found)
+                .map(|(text, found)| kind_of(text, found))
+                .collect();
+            std::rc::Rc::new(Shown {
+                texts,
+                sections,
+                found,
+                kinds,
+            })
+        }))
+    })
+}
+
 /// The number that a cell shows when it holds `value` and its number format is `format`, which is what a
 /// calculation with precision as shown reads: the places of the section that the number takes
 /// (two more for a percent, those of the exponent for a scientific one, three fewer for each comma of
@@ -1321,22 +1366,13 @@ pub(crate) fn text_with(format: &str, text: &str) -> String {
 /// to round (`General`, a date, a time) is as it is.
 #[must_use]
 pub fn round_as_shown(format: &str, value: f64) -> f64 {
-    use crate::cell_format::{Kind, Mark, kind_of, scan};
+    use crate::cell_format::{Kind, Mark};
     if !value.is_finite() || format.is_empty() {
         return value;
     }
-    let texts = split_sections(format);
-    let marks = Marks::of(format);
-    let sections: Vec<Section> = texts
-        .iter()
-        .map(|text| parse_section(text, marks))
-        .collect();
-    let (index, _) = pick_section(&texts, &sections, value);
-    let found = scan(&texts[index]);
-    let kinds: Vec<Kind> = texts
-        .iter()
-        .map(|text| kind_of(text, &scan(text)))
-        .collect();
+    let shown = read_shown(format);
+    let (index, _) = pick_section(&shown.texts, &shown.sections, value);
+    let found = &shown.found[index];
     let places = |places: f64| {
         let rounded =
             crate::functions::round_to(value, places, crate::functions::Rounding::Nearest);
@@ -1348,10 +1384,10 @@ pub fn round_as_shown(format: &str, value: f64) -> f64 {
     };
     let count = |count: usize| f64::from(u32::try_from(count).unwrap_or(0));
     let decimals = count(found.decimals);
-    let kind = match kind_of(&texts[index], &found) {
+    let kind = match shown.kinds[index] {
         // A format whose sections write different things is a number with the places of its section.
         Kind::Percent | Kind::Scientific | Kind::Fraction
-            if !crate::cell_format::sections_agree(&kinds) =>
+            if !crate::cell_format::sections_agree(&shown.kinds) =>
         {
             Kind::Number
         }

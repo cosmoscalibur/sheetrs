@@ -91,6 +91,7 @@ its row in `performance-budget.tsv`, so each of them can only improve.
 | Time of the books of `motor usuario` | 25–27 % of the office, over the goal of 15 % | Not a point of pain for the maintainer. Writing with the fastest compression takes 0.5 s less but makes the file 55 % larger, over the 5 % limit of the output size. |
 | Time of the read of `TC2025` and `usuario 5` | 0.24 s and 0.18 s over the reader before the XLSX read fix of 23 November | What remains is spread in pieces of 1 % to 6 % of the read (the scanner of `compiles`, `well_formed`, `calls_any`, decoding), none worth more than 0.05 s alone. |
 | The graph built again after the deletions | 0.33 s in `PT2026`, 0.65 s in `TC2025` | The last calculation needs it. Giving it the reads of the deletion saves only the reading of the texts. |
+| Dynamic arrays in one sheet | 8 ms for 2 000 and 388 ms for 20 000 of `SEQUENCE(2)` (release build, `Options::all`), which grows with the square of the arrays | The areas of the arrays of a sheet are looked up one by one by the graph and by `Workbook::resize_array`. A workbook with that many dynamic arrays is not among the books measured, and the cost at the counts that occur is under a millisecond. |
 
 ## Optimization candidates (M8)
 
