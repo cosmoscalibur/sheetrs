@@ -74,6 +74,20 @@ pub(crate) fn split_sections(format: &str) -> Vec<String> {
 struct Marks {
     point: char,
     group: char,
+    /// A second character that groups thousands.
+    also: Option<char>,
+}
+
+impl Marks {
+    const ENGLISH: Self = Self {
+        point: '.',
+        group: ',',
+        also: None,
+    };
+
+    fn is_group(self, c: char) -> bool {
+        c == self.group || self.also == Some(c)
+    }
 }
 
 /// The codes that the oracle takes as written with the separators of English whatever the locale, because they are
@@ -82,23 +96,67 @@ const STANDARD_CODES: [&str; 10] = [
     "0", "0.00", "#,##0", "#,##0.00", "0%", "0.00%", "0.00E+00", "# ?/?", "# ??/??", "General",
 ];
 
+/// The no-break space, which is how many locales write the separator of thousands.
+const NO_BREAK_SPACE: char = '\u{a0}';
+
+/// What the places of a format hold, leaving out what is quoted or between brackets.
+fn written(format: &str) -> String {
+    let mut out = String::new();
+    let (mut quoted, mut bracketed) = (false, false);
+    for c in format.chars() {
+        match c {
+            '"' if !bracketed => quoted = !quoted,
+            '[' if !quoted => bracketed = true,
+            ']' if !quoted => bracketed = false,
+            _ if !quoted && !bracketed => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
 impl Marks {
-    /// The characters that a format is read with in the locale of the calculation: where the locale writes the
-    /// decimal point as `,` and the thousands as `.`, a format is read with them swapped, except the standard
-    /// codes.
+    /// The characters that a format is read with in the locale of the calculation. The oracle reads the
+    /// decimal point and the separator of thousands of the locale (and `,` as the thousands where the
+    /// locale's decimal point is `.`), except the standard codes, which are English. Where the locale
+    /// writes the decimal point as `,` and groups with neither `,` nor `.`, a `.` is the decimal point only
+    /// in a format that has no `,` and no separator of thousands.
     fn of(format: &str) -> Self {
         let (decimal, group) =
             crate::locale_scope::with(|locale| (locale.decimal(), locale.group()));
-        if decimal == ',' && group == '.' && !STANDARD_CODES.contains(&format) {
-            Self {
+        if STANDARD_CODES.contains(&format) {
+            return Self::ENGLISH;
+        }
+        match (decimal, group) {
+            ('.', ',') => Self::ENGLISH,
+            (',', '.') => Self {
                 point: ',',
                 group: '.',
-            }
-        } else {
-            Self {
+                also: None,
+            },
+            ('.', other) => Self {
                 point: '.',
-                group: ',',
+                group: other,
+                also: Some(','),
+            },
+            (',', other) => {
+                let also = (other == NO_BREAK_SPACE).then_some(' ');
+                let marks = Self {
+                    point: ',',
+                    group: other,
+                    also,
+                };
+                let places = written(format);
+                if places.chars().any(|c| c == ',' || marks.is_group(c)) {
+                    marks
+                } else {
+                    Self {
+                        point: '.',
+                        ..marks
+                    }
+                }
             }
+            _ => Self::ENGLISH,
         }
     }
 }
@@ -144,7 +202,9 @@ fn parse_section(text: &str, marks: Marks) -> Section {
     if let Some(section) = general_section(text) {
         return section;
     }
-    let characters: Vec<char> = text.chars().collect();
+    // The spaces that begin a format are not written (`" 0"`), and a space that is escaped or quoted is.
+    let blank_first = text.starts_with(' ');
+    let characters: Vec<char> = text.trim_start_matches(' ').chars().collect();
     let mut tokens = Vec::new();
     let mut at = 0;
     let mut seen_point = false;
@@ -195,15 +255,15 @@ fn parse_section(text: &str, marks: Marks) -> Section {
                 seen_point = true;
                 tokens.push(Token::Point);
             }
-            separator if separator == marks.group => {
+            separator if marks.is_group(separator) => {
                 let before = matches!(tokens.last(), Some(Token::Digit(_) | Token::Scale));
                 let after = characters[at..]
                     .iter()
-                    .find(|next| **next != marks.group)
+                    .find(|next| !marks.is_group(**next))
                     .is_some_and(|next| matches!(next, '0' | '#' | '?'));
                 tokens.push(if before && after {
                     Token::Group
-                } else if !before && after && !seen_point && separator == '.' {
+                } else if !before && after && !seen_point && separator == '.' && !blank_first {
                     // A `.` with no place before it that the locale groups thousands with is the decimal
                     // point, as it is where it does not.
                     seen_point = true;
@@ -211,7 +271,7 @@ fn parse_section(text: &str, marks: Marks) -> Section {
                 } else if before {
                     Token::Scale
                 } else {
-                    Token::Literal(marks.group.to_string())
+                    Token::Literal(separator.to_string())
                 });
             }
             '%' => tokens.push(Token::Percent),
@@ -384,8 +444,20 @@ fn exponent_parts(
     }
 }
 
+/// Whether a separator of thousands goes after `written` digits from the right in the locale of the
+/// calculation: after the first group and then after each of the next.
+fn separator_after(written: usize) -> bool {
+    let grouping = crate::locale_scope::with(sheetrs_core::Locale::grouping);
+    let first = grouping.first().map_or(3, |size| usize::from(*size));
+    let next = grouping
+        .get(1)
+        .map_or(first, |size| usize::from(*size))
+        .max(1);
+    written >= first && (written - first).is_multiple_of(next)
+}
+
 /// The whole part with its thousands separators, padded for the places that have no digit; the separators
-/// go every three places from the right, the places that have no digit included.
+/// go by the groups of the locale from the right, the places that have no digit included.
 fn whole_text(whole: &[u8], kinds: &[char], grouped: bool) -> String {
     let digits = digit_text(whole);
     let mut places: Vec<char> = Vec::new();
@@ -402,7 +474,7 @@ fn whole_text(whole: &[u8], kinds: &[char], grouped: bool) -> String {
     for (at, place) in places.iter().enumerate() {
         out.push(*place);
         let after = places.len() - at - 1;
-        if grouped && after > 0 && after.is_multiple_of(3) {
+        if grouped && after > 0 && separator_after(after) {
             out.push(crate::locale_scope::with(sheetrs_core::Locale::group));
         }
     }
@@ -437,38 +509,56 @@ fn plain_parts(magnitude: f64, shift: i32, places: usize) -> Parts {
 }
 
 /// The digits of a whole part written in the places of a run of tokens that has literals among
-/// them: the digits fill the places from the right, and the first place takes the rest.
-fn interleaved_text(run: &[Token], whole: &[u8]) -> String {
+/// them: the digits fill the places from the right, and the first place takes the rest. When the
+/// format groups thousands, a separator goes after every three digits from the right, the literals
+/// not counting.
+fn interleaved_text(run: &[Token], whole: &[u8], grouped: bool) -> String {
     let places = run
         .iter()
         .filter(|token| matches!(token, Token::Digit(_)))
         .count();
     let mut left = whole.len();
     let mut seen = 0;
-    let mut reversed: Vec<String> = Vec::new();
+    // From the right: each digit with whether it is one, and each literal.
+    let mut reversed: Vec<(String, bool)> = Vec::new();
     for token in run.iter().rev() {
         match token {
             Token::Digit(kind) => {
                 seen += 1;
                 if left > 0 {
                     let taken = if seen == places { left } else { 1 };
-                    reversed.push(digit_text(&whole[left - taken..left]));
+                    for digit in whole[left - taken..left].iter().rev() {
+                        reversed.push((digit.to_string(), true));
+                    }
                     left -= taken;
                 } else {
                     match kind {
-                        '0' => reversed.push("0".to_owned()),
-                        '?' => reversed.push(FIGURE_SPACE.to_string()),
+                        '0' => reversed.push(("0".to_owned(), true)),
+                        '?' => reversed.push((FIGURE_SPACE.to_string(), true)),
                         _ => {}
                     }
                 }
             }
-            Token::Literal(text) => reversed.push(text.clone()),
-            Token::Percent => reversed.push("%".to_owned()),
+            Token::Literal(text) => reversed.push((text.clone(), false)),
+            Token::Percent => reversed.push(("%".to_owned(), false)),
             _ => {}
         }
     }
-    reversed.reverse();
-    reversed.concat()
+    let separator = crate::locale_scope::with(sheetrs_core::Locale::group).to_string();
+    let total = reversed.iter().filter(|(_, digit)| *digit).count();
+    let mut out: Vec<String> = Vec::new();
+    let mut written = 0;
+    for (text, digit) in reversed {
+        out.push(text);
+        if digit {
+            written += 1;
+            if grouped && written < total && separator_after(written) {
+                out.push(separator.clone());
+            }
+        }
+    }
+    out.reverse();
+    out.concat()
 }
 
 /// The letter of an exponent: the oracle keeps the lower case of the format only when the exponent
@@ -482,6 +572,15 @@ fn exponent_letter(section: &Section, exponent: &[Token]) -> char {
         'e'
     } else {
         'E'
+    }
+}
+
+/// What a place of the fraction writes: its digit, a space as wide as a digit, or nothing.
+fn fraction_digit(kind: char, digit: char, significant: bool, fixed: bool) -> Option<char> {
+    match kind {
+        '0' => Some(digit),
+        '?' => Some(if significant { digit } else { FIGURE_SPACE }),
+        _ => (significant || fixed).then_some(digit),
     }
 }
 
@@ -534,13 +633,21 @@ fn render_number(section: &Section, magnitude: f64) -> (String, bool) {
         .rposition(|(_, kind)| matches!(kind, '0' | '?'));
     let mut out = String::new();
     let mut whole_written = false;
-    let interleaved = interleaved_run(tokens, &whole_places, exponent_at.is_some());
+    let interleaved =
+        interleaved_run(tokens, &whole_places, exponent_at.is_some()).map(|(first, last)| {
+            (
+                first,
+                last,
+                interleaved_text(&tokens[first..=last], &parts.whole, grouped),
+            )
+        });
     for (at, token) in tokens.iter().enumerate() {
-        if interleaved.is_some_and(|(first, last)| (first..=last).contains(&at)) {
-            if Some(at) == interleaved.map(|(first, _)| first) {
+        if let Some((first, last, text)) = &interleaved
+            && (*first..=*last).contains(&at)
+        {
+            if at == *first {
                 whole_written = true;
-                let (first, last) = interleaved.unwrap_or_default();
-                out.push_str(&interleaved_text(&tokens[first..=last], &parts.whole));
+                out.push_str(text);
             }
             continue;
         }
@@ -559,15 +666,8 @@ fn render_number(section: &Section, magnitude: f64) -> (String, bool) {
                     .unwrap_or(0);
                 let digit = char::from(b'0' + parts.fraction.get(place).copied().unwrap_or(0));
                 let significant = last_significant.is_some_and(|last| place <= last);
-                match kind {
-                    '0' => out.push(digit),
-                    '?' => out.push(if significant { digit } else { FIGURE_SPACE }),
-                    _ => {
-                        if significant || last_fixed.is_some_and(|last| place <= last) {
-                            out.push(digit);
-                        }
-                    }
-                }
+                let fixed = last_fixed.is_some_and(|last| place <= last);
+                out.extend(fraction_digit(*kind, digit, significant, fixed));
             }
             Token::Point => {
                 if whole_places.is_empty() && !whole_written && !parts.whole.is_empty() {
@@ -1076,14 +1176,7 @@ fn edit_number(format: &str, number: f64, locale: &Locale) -> String {
 /// A number written with a format that is in English notation (`.` for the decimal point and `,` for the
 /// thousands), as `FIXED` and `DOLLAR` build theirs; the number is written with the separators of the locale.
 pub(crate) fn number_with_english(format: &str, value: f64) -> String {
-    write_number(
-        format,
-        value,
-        Marks {
-            point: '.',
-            group: ',',
-        },
-    )
+    write_number(format, value, Marks::ENGLISH)
 }
 
 fn write_number(format: &str, value: f64, marks: Marks) -> String {
