@@ -1,7 +1,8 @@
 //! Texts order in each locale as the oracle orders them when its system locale is that one: the
-//! words of `collation_words.txt` are ranked by a comparison in a formula, and each locale has the
-//! ranks that the oracle gave them (`observe_order.py`).
+//! words of `collation_words.txt` are ranked by a comparison in a formula, without regard to case and telling
+//! it, and each locale has the ranks that the oracle gave them (`observe_order.py`).
 
+use std::collections::HashMap;
 use std::error::Error as StdError;
 use std::fs;
 
@@ -18,7 +19,7 @@ fn words() -> Result<Vec<String>, Box<dyn StdError>> {
         .collect())
 }
 
-fn book(words: &[String], tag: &str) -> Result<Workbook, Box<dyn StdError>> {
+fn book(words: &[String], tag: &str, sensitive: bool) -> Result<Workbook, Box<dyn StdError>> {
     let mut book = Workbook::new();
     let mut sheet = book.sheet_builder("S1");
     for (row, word) in words.iter().enumerate() {
@@ -35,7 +36,10 @@ fn book(words: &[String], tag: &str) -> Result<Workbook, Box<dyn StdError>> {
         )?;
     }
     sheet.finish();
-    book.set_settings(Settings::xlsx_absent());
+    book.set_settings(Settings {
+        case_sensitive: sensitive,
+        ..Settings::xlsx_absent()
+    });
     book.set_overrides(Overrides {
         locale: Some(Locale::from_tag(tag)?),
         ..Overrides::default()
@@ -43,23 +47,50 @@ fn book(words: &[String], tag: &str) -> Result<Workbook, Box<dyn StdError>> {
     Ok(book)
 }
 
-/// The words that the oracle ranks differently from the engine, as `word: oracle rank, engine rank`.
+/// What the oracle ranked, for each locale: the ranks of the words in the file of the mode (`ignore` or `keep` the
+/// case).
+fn observed(mode: &str) -> Result<HashMap<String, Vec<usize>>, Box<dyn StdError>> {
+    let mut found: HashMap<String, Vec<usize>> = HashMap::new();
+    for line in fs::read_to_string(format!("{DATA}/collation_{mode}_observations.tsv"))?.lines() {
+        let mut fields = line.splitn(3, '\t');
+        let (Some(tags), Some(rank)) = (fields.next(), fields.next()) else {
+            return Err("observation".into());
+        };
+        let rank: usize = rank.parse()?;
+        for tag in tags.split(',') {
+            found.entry(tag.to_owned()).or_default().push(rank);
+        }
+    }
+    Ok(found)
+}
+
+/// The words that the engine does not rank as the oracle does in a locale and mode, from
+/// `collation_known.tsv` (`docs/specs/model/l10n.md`).
+fn known(mode: &str, tag: &str) -> Result<Vec<String>, Box<dyn StdError>> {
+    Ok(fs::read_to_string(format!("{DATA}/collation_known.tsv"))?
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .filter_map(|line| {
+            let mut fields = line.splitn(3, '\t');
+            let (listed_mode, listed_tag, word) = (fields.next()?, fields.next()?, fields.next()?);
+            (listed_mode == mode && listed_tag == tag).then(|| word.to_owned())
+        })
+        .collect())
+}
+
+/// The words that the oracle ranks differently from the engine, as `word: oracle rank, engine rank`, and the
+/// words listed as known that it ranks as the oracle does.
 /// `less(i, j, site)` tells whether the word `i` is below the word `j`.
 fn differences(
+    mode: &str,
     tag: &str,
     words: &[String],
+    ranks: &[usize],
+    sensitive: bool,
     less: &dyn Fn(usize, usize, &Site<'_>) -> bool,
 ) -> Result<Vec<String>, Box<dyn StdError>> {
-    let book = book(words, tag)?;
-    let observed = fs::read_to_string(format!("{DATA}/collation_{tag}_observations.tsv"))?;
-    let ranks: Vec<usize> = observed
-        .lines()
-        .filter(|line| !line.is_empty())
-        .map(|line| {
-            let (rank, _) = line.split_once('\t').ok_or("rank")?;
-            Ok(rank.parse()?)
-        })
-        .collect::<Result<_, Box<dyn StdError>>>()?;
+    let book = book(words, tag, sensitive)?;
+    let known = known(mode, tag)?;
     let site = Site {
         workbook: &book,
         sheet: 0,
@@ -72,8 +103,12 @@ fn differences(
         let below = (0..words.len())
             .filter(|other| less(*other, index, &site))
             .count();
-        if ranks[index] != below {
-            found.push(format!("{word:?}: oracle {}, engine {below}", ranks[index]));
+        let listed = known.contains(word);
+        if (ranks[index] != below) != listed {
+            found.push(format!(
+                "{word:?}: oracle {}, engine {below}, listed as known: {listed}",
+                ranks[index]
+            ));
         }
     }
     Ok(found)
@@ -103,10 +138,14 @@ fn every_locale_orders_texts_as_the_oracle() -> Result<(), Box<dyn StdError>> {
         matches!(evaluate(&less[other][index], site), Value::Bool(true))
     };
     let mut found = Vec::new();
-    for tag in Locale::supported() {
-        let differences = differences(&tag, &words, &below)?;
-        if !differences.is_empty() {
-            found.push(format!("{tag}\n{}", differences.join("\n")));
+    for (mode, sensitive) in [("ignore", false), ("keep", true)] {
+        let observed = observed(mode)?;
+        for tag in Locale::supported() {
+            let ranks = observed.get(&tag).ok_or("locale")?;
+            let differences = differences(mode, &tag, &words, ranks, sensitive, &below)?;
+            if !differences.is_empty() {
+                found.push(format!("{mode} {tag}\n{}", differences.join("\n")));
+            }
         }
     }
     assert!(found.is_empty(), "\n{}", found.join("\n"));

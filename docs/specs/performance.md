@@ -13,6 +13,41 @@ makes the output of a book more than 5 % larger than the accepted size does not 
 saves in time or memory, because the files are stored and storage is billed. Compression level,
 dictionary sharing and any other way of paying for speed with bytes are inside this limit.
 
+## Size of the binaries
+
+The tables of the order of texts and the table of locales are part of the binary. Release builds of `sheetrs` and
+`sheetrs-runtime` for `x86_64` (`size -A`) and for `wasm32-wasip1` (bytes of the file), with `Cargo.lock` as it is
+in each commit:
+
+| Build | `sheetrs` file / `.text` / `.rodata` | `sheetrs-runtime` file | `sheetrs.wasm` / `sheetrs-runtime.wasm` |
+| --- | --- | --- | --- |
+| `8e993ef`, before the tables of 160 locales | 9 780 272 / 5 276 192 / 849 084 | 8 035 424 | 6 611 227 / 5 267 096 |
+| `96a4785`, the weights of each locale as a patch of the root's | 11 351 624 / 5 449 664 / 1 549 060 | 9 606 400 | 7 604 548 / 6 266 242 |
+| the order of each locale as edits of the root's sequence, with the order of the ideographs | 11 021 312 / 5 466 704 / 1 265 732 | 9 276 088 | 7 321 309 / 5 983 066 |
+
+The patches were 26 178 entries of 16 bytes and a root table of 14 091 entries of 16 bytes. The tables now are
+378 541 bytes (3.4 % of `sheetrs`, 5.2 % of `sheetrs.wasm`): the order of the ideographs of five locales 193 KB (it
+orders 28 096 ideographs and 11 172 syllables of Hangul, which the code points did not), the edits of the 73 orders
+126 KB, the sequence of the root 43 KB and the rest 17 KB. The remaining growth from `8e993ef` is the table of locales, whose
+strings carry relocations in a position-independent executable (`.rela.dyn` and `.data.rel.ro` grow by 150 KB and 100 KB).
+An order is numbered once, when the first text that needs it is compared (about 14 000 characters).
+
+A comparison of two texts (`A<B` evaluated, release build, 20 words, medians of two runs; `bench_scratch` was a test
+that is not kept) in the locales whose order has no table for the ASCII texts:
+
+| Locale | Before (`96a4785`) | After |
+| --- | --- | --- |
+| `en_US` | 267 ns | 218 to 238 ns |
+| `cs_CZ` (26 of the 73 orders, those with a letter of several characters or a character of their own among the ASCII ones, have no fast path for ASCII texts) | 303 ns | 263 to 267 ns |
+| `sv_SE` | 248 ns | 217 to 218 ns |
+| `de_DE` | 269 ns | 218 to 219 ns |
+| `TEXT(1234.5, "0.00")` in `cs_CZ` with a locale that is not the current one (`shown_text`, which looks up the order of the locale twice) | 856 ns | 837 to 859 ns |
+
+The comparison reuses the buffers of the thread (without them `cs_CZ` took 610 ns and `en_US` 333 ns), looks up the ASCII
+characters in a table of 128 entries, and looks for a composition of a letter and a mark only before a character that is
+not ASCII. The search of the order of a locale (`order_of`, linear over 160 entries) stays: a binary search measured 889 to
+1 044 ns for `shown_text` against 837 to 859 ns.
+
 ## Guard against regressions
 
 `docs/specs/performance-budget.tsv` has, for each book of the rounds of `scripts/bench-production.sh`,

@@ -1,22 +1,29 @@
 #!/usr/bin/env python3
-"""Observes the order in which the office puts texts, for each locale, and writes it as the root order plus what
-each locale changes of it.
+"""Observes the order in which the office puts texts, for each locale, and writes it as the root order plus the
+edits that each locale makes to it.
 
 `observe_collation.py <output.json> <tag>...`: the first tag is the root order. For each tag the collator that Calc
 compares with (`com.sun.star.i18n.Collator`, first without regard to case and then with case) sorts the letters,
-digits, punctuation, symbols, spaces and marks of the Basic Multilingual Plane (the ideographs, the Hangul syllables
-and the private use are left to the order of their code points), together with the pairs and the triples of ASCII
-letters that the locale sorts as a letter of their own (`ch`, `dzs`, `aa`). The order of a locale is kept as the
-weights of a character: a first level (`p`, the base letter; 0 for a mark, which only counts at the second level),
-a second (`s`, the marks) and a third (`t`, the case), numbered so that a character that has the same place in the
-root order has the same weights, and the file lists only the characters whose weights differ from the root.
-The output is the input of `gen_collation_data.py`.
+digits, punctuation, symbols, spaces and marks of the Basic Multilingual Plane (the characters are those that the
+office's own ICU gives a category of letter, mark, number, separator, punctuation or symbol; the ideographs, the Hangul
+syllables and the private use are left out), together with the pairs and the triples of ASCII letters that the locale
+sorts as a letter of its own (`ch`, `dzs`, `aa`). An order is a sequence of items, each with its relation to the one
+before: `<` a different first level, `i` the first of the characters that have no first level (the marks), `s` the
+same first level and a different second, `t` the same first and second levels and a different case or width, `=`
+nothing that tells them apart. The ideographs are one more item (`\ue000`) where they sort among the letters. The
+output has the sequence of the root and, for each locale, the edits that make its sequence from the root's: `["c",
+start, length, relation]` copies the items of the root from `start` (the first one with `relation` to the item
+before and the others with the relations they have in the root) and `["l", item, relation]` is an item of its own.
+The output is the input of `gen_collation_data.py`, which numbers the sequences.
 """
 
 import difflib
 import functools
 import importlib.util
+import itertools
 import json
+import os
+import shutil
 import sys
 import tempfile
 import unicodedata
@@ -33,8 +40,7 @@ config = locale_probe.config
 import uno
 
 IGNORE_CASE = 1
-SPACING = 1 << 16
-SPACING_S = 1024
+IDEOGRAPHS = "\ue000"
 EXCLUDED = [
     (0x3400, 0x4DBF),
     (0x4E00, 0x9FFF),
@@ -47,12 +53,21 @@ EXCLUDED = [
 LETTERS = "abcdefghijklmnopqrstuvwxyz"
 
 
-def characters():
+# The categories of `com.sun.star.i18n.UnicodeType` that the tables hold: the letters, the marks, the numbers, the
+# separators, the punctuation and the symbols.
+KEPT_TYPES = set(range(1, 15)) | set(range(19, 30))
+
+
+def characters(context):
+    """The characters of the Basic Multilingual Plane that the tables hold, by the categories of the office's ICU."""
+    classification = context.ServiceManager.createInstanceWithContext(
+        "com.sun.star.i18n.CharacterClassification", context
+    )
     out = []
     for code in range(0x20, 0x10000):
         if any(low <= code <= high for low, high in EXCLUDED):
             continue
-        if unicodedata.category(chr(code))[0] in "LNPSZM":
+        if classification.getType(chr(code), 0) in KEPT_TYPES:
             out.append(chr(code))
     return out
 
@@ -97,8 +112,10 @@ class Order:
         """Whether the character counts at no level (a space where the locale ignores spaces)."""
         return self.ci(self.low + c + self.low, self.low + self.low) == 0
 
-    def contractions(self):
-        """The strings of ASCII letters that the locale sorts as one letter of their own."""
+    def contractions(self, written_as):
+        """The strings of letters that the locale sorts as one letter of its own: the pairs and the triples of
+        ASCII letters, and the strings that the characters written as others are written with (`dž`, which is one
+        letter in Bosnian and two in Croatian)."""
         # A letter of another script that sorts after every Latin letter in this locale.
         beyond = next(
             c for c in "я\u05d0\u0e01\u4e00" if all(self.ci(c, letter) > 0 for letter in LETTERS)
@@ -107,7 +124,19 @@ class Order:
         found = [a + b for a in LETTERS for b in LETTERS if self.ci(a + b, a + beyond) > 0]
         for pair in list(found):
             found += [pair + z for z in LETTERS if self.ci(pair + z, pair + beyond) > 0]
-        return found
+        found += [
+            unit
+            for unit in sorted(written_as)
+            if unit not in found and self.ci(unit, unit[0] + beyond) > 0
+        ]
+        # The ways of writing a unit in capitals that are units too (`Aa` and `AA` of the Danish `aa`, not `aA`).
+        units = []
+        for unit in found:
+            for letters in itertools.product(*[sorted({c, c.upper()}) for c in unit]):
+                variant = "".join(letters)
+                if variant == unit or self.ci(variant, variant[0] + beyond) > 0:
+                    units.append(variant)
+        return units
 
     def expansions(self, chars):
         """The characters that the locale sorts as the characters they are written with (`ß` as `ss`, `½` as
@@ -128,6 +157,20 @@ class Order:
             if same_levels and self.ci(c, parts) >= 0 and self.cs(c, parts) >= 0:
                 found[c] = (parts, int(self.ci(c, parts) > 0), int(self.cs(c, parts) > 0))
         return found
+
+    def behaves_as(self, root, c, parts):
+        """Whether `c`, which the root sorts as `parts`, compares with the strings of ASCII letters that begin as
+        `parts` do as it does in the root: a locale whose tailoring leaves the characters written as others as they
+        are (`Ǆ` is `DŽ` in Czech, where `ž` has a place of its own) has no place for them."""
+        base = "".join(
+            x for x in unicodedata.normalize("NFKD", parts).lower() if x.isascii() and x.isalpha()
+        )
+        probes = [base, base + "a", base + "zzz", base[:-1], base[:-1] + "zzzz", "a", "zzzz"]
+        return all(
+            (self.ci(c, p) > 0) - (self.ci(c, p) < 0) == (root.ci(c, p) > 0) - (root.ci(c, p) < 0)
+            and (self.cs(c, p) > 0) - (self.cs(c, p) < 0) == (root.cs(c, p) > 0) - (root.cs(c, p) < 0)
+            for p in probes
+        )
 
     def backward(self):
         """Whether the marks are compared from the end of the text (French of Canada)."""
@@ -166,115 +209,64 @@ class Order:
         return out
 
 
-def runs_of(sequence, starts):
-    """The sequence split before each item whose relation is one of `starts`."""
-    runs = []
-    for item, relation in sequence:
-        if relation in starts or not runs:
-            runs.append([])
-        runs[-1].append((item, relation))
-    return runs
-
-
-def fill(candidates, floor, spacing):
-    """Strictly increasing numbers for a list in which some places have a number to keep and the others get one
-    between their neighbours."""
-    out = []
-    previous = floor
-    pending = 0
-    for candidate in candidates:
-        if candidate is None:
-            out.append(None)
-            pending += 1
-        else:
-            # The places without a number that come before it need room between this one and the last.
-            previous = max(candidate, previous + pending + 1)
-            out.append(previous)
-            pending = 0
-    at = 0
-    while at < len(out):
-        if out[at] is not None:
-            at += 1
-            continue
-        end = at
-        while end < len(out) and out[end] is None:
-            end += 1
-        low = out[at - 1] if at else floor
-        high = out[end] if end < len(out) else low + spacing
-        count = end - at
-        assert high - low > count, (low, high, count)
-        for k in range(count):
-            out[at + k] = low + (high - low) * (k + 1) // (count + 1)
-        at = end
-    return out
-
-
-def number_root(sequence, ignorable, empty):
-    """The weights of the root order: the nth first level is `n * SPACING` and the nth second level `(n + 1) * SPACING_S`
-    (the second level of a mark, which has no first level, is after the one of every letter)."""
-    out = {}
-    level = 0
-    for run in runs_of(sequence, "<"):
-        is_ignorable = ignorable[run[0][0]]
-        if not is_ignorable:
-            level += 1
-        for group, members in enumerate(runs_of(run, "<s")):
-            t = 0
-            for index, (item, relation) in enumerate(members):
-                if index and relation == "t":
-                    t += 1
-                out[item] = (0 if is_ignorable else level * SPACING, (group + 1 + is_ignorable) * SPACING_S, t)
-    out.update({item: (0, 0, 0) for item in empty})
-    return out
-
-
-def number_locale(sequence, ignorable, empty, root_sequence, root):
-    """The weights of a locale: those of the root for the items that keep their place in the order, and levels
-    between the neighbours for the items that move."""
-    root_items = [item for item, _ in root_sequence]
-    items = [item for item, _ in sequence]
-    matcher = difflib.SequenceMatcher(None, root_items, items, autojunk=False)
-    unmoved = set()
-    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
-        if tag == "equal":
-            unmoved.update(items[j1:j2])
-    runs = runs_of(sequence, "<")
-    shown = [run for run in runs if not ignorable[run[0][0]]]
-    ignored = [run for run in runs if ignorable[run[0][0]]]
-    candidates = []
-    for run in shown:
-        kept = [root[item][0] for item, _ in run if item in unmoved and item in root]
-        candidates.append(min(kept) if kept else None)
-    levels = fill(candidates, 0, SPACING)
-    out = {}
-    for run, level in list(zip(ignored, [0] * len(ignored))) + list(zip(shown, levels)):
-        groups = runs_of(run, "<s")
-        kept = []
-        for members in groups:
-            firsts = [root[item][1] for item, _ in members if item in unmoved and item in root]
-            kept.append(min(firsts) if firsts else None)
-        seconds = fill(kept, 0, SPACING_S)
-        for members, second in zip(groups, seconds):
-            t = 0
-            for index, (item, relation) in enumerate(members):
-                if index and relation == "t":
-                    t += 1
-                out[item] = (level, second, t)
-    out.update({item: (0, 0, 0) for item in empty})
-    return out
-
-
-def ideographs(order, sequence, weights):
-    """The first level that the ideographs have: between the classes of the letters that sort before them and
-    after them, or 0 when they sort after every one of them. They are ordered by code point among themselves."""
+def with_ideographs(order, sequence):
+    """The sequence with the item of the ideographs before the first letter that sorts after them, or without it
+    when they sort after every letter (the ideographs are ordered by code point among themselves)."""
     han = "\u6f22"
     at = next((i for i, (item, _) in enumerate(sequence) if order.ci(item, han) > 0), None)
     if at is None:
-        return 0
-    low = weights[sequence[at - 1][0]][0] if at else 0
-    high = weights[sequence[at][0]][0]
-    assert high - low > 1, (low, high)
-    return (low + high) // 2
+        return sequence
+    assert sequence[at][1] in "<i", sequence[at]
+    return sequence[:at] + [(IDEOGRAPHS, "<")] + sequence[at:]
+
+
+def marked(sequence, ignorable):
+    """The relations with `i` for the first of a run of characters that have no first level."""
+    return [
+        (item, "i" if relation == "<" and ignorable.get(item) else relation)
+        for item, relation in sequence
+    ]
+
+
+def edits_of(root, sequence):
+    """The edits that make `sequence` from `root`, both lists of (item, relation)."""
+    root_items = [item for item, _ in root]
+    items = [item for item, _ in sequence]
+    matcher = difflib.SequenceMatcher(None, root_items, items, autojunk=False)
+    edits = []
+
+    def literal(at):
+        edits.append(["l", *sequence[at]])
+
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            # A block of the root, cut where the relation of an item is not the one it has in the root.
+            start = 0
+            for k in range(i2 - i1 + 1):
+                cut = k == i2 - i1 or (k and sequence[j1 + k][1] != root[i1 + k][1])
+                if cut:
+                    if k - start == 1:
+                        literal(j1 + start)
+                    elif k > start:
+                        edits.append(["c", i1 + start, k - start, sequence[j1 + start][1]])
+                    start = k
+        elif tag in ("replace", "insert"):
+            for at in range(j1, j2):
+                literal(at)
+    return edits
+
+
+def decoded(root, edits):
+    """The sequence that `edits` make: the inverse of `edits_of`."""
+    out = []
+    for edit in edits:
+        if edit[0] == "c":
+            _, start, length, relation = edit
+            out.append((root[start][0], relation))
+            out += root[start + 1 : start + length]
+        else:
+            out.append((edit[1], edit[2]))
+    return out
 
 
 def compositions(known):
@@ -291,29 +283,31 @@ def compositions(known):
     return found
 
 
-def observe(context, tag, chars, root_expansions, root_sequence, root):
-    """What the order of a locale changes of the root order."""
+def observe(context, tag, chars, root_order, root_expansions, written_as, root):
+    """What the order of a locale makes of the root order."""
     order = Order(context, tag)
-    contractions = order.contractions()
+    contractions = order.contractions(written_as)
     order.probe_with(contractions)
     expansions = order.expansions(chars)
-    items = [c for c in chars if c not in expansions] + contractions
+    # The characters that the root sorts as others and this locale leaves so keep no place of their own.
+    inherited = {
+        c
+        for c, (parts, *_) in root_expansions.items()
+        if c not in expansions and order.behaves_as(root_order, c, parts)
+    }
+    items = [c for c in chars if c not in expansions and c not in inherited] + contractions
     flags = {c: order.ignorable(c) for c in chars}
     flags.update({s: False for s in contractions})
-    sequence = order.sequence(items, flags)
-    empty = {c for c in chars if flags[c] and order.empty(c)}
-    weights = number_locale(sequence, flags, empty, root_sequence, root)
+    sequence = marked(with_ideographs(order, order.sequence(items, flags)), flags)
+    sequence_empty = sorted(c for c in chars if flags[c] and order.empty(c))
+    edits = edits_of(root, sequence)
+    assert decoded(root, edits) == sequence
     return {
-        "patch": [
-            [item, *weights[item]]
-            for item, _ in sequence
-            if len(item) == 1 and root.get(item) != weights[item]
-        ],
-        "contractions": [[s, *weights[s]] for s in sorted(contractions)],
+        "edits": edits,
+        "empty": sequence_empty,
         "expansions": {
             c: list(v) for c, v in sorted(expansions.items()) if root_expansions.get(c) != v
         },
-        "ideographs": ideographs(order, sequence, weights),
         "backward": order.backward(),
     }
 
@@ -325,33 +319,55 @@ def main():
     office, pipe = locale_probe.start(work, root_tag)
     try:
         context = oracle.connect(office, pipe, work / "soffice.log")
-        chars = characters()
+        chars = characters(context)
         root_order = Order(context, root_tag)
-        root_order.probe_with(root_order.contractions())
-        ignorable = {c: root_order.ignorable(c) for c in chars}
+        root_order.probe_with(root_order.contractions(set()))
         root_expansions = root_order.expansions(chars)
+        written_as = {
+            unicodedata.normalize("NFKC", parts).lower()
+            for parts, *_ in root_expansions.values()
+            if len(parts) in (2, 3)
+            and parts[0].lower() in LETTERS
+            and not parts.isascii()
+            and all(
+                c.lower() in LETTERS or unicodedata.combining(c)
+                for c in unicodedata.normalize("NFD", parts)
+            )
+        }
+        ignorable = {c: root_order.ignorable(c) for c in chars}
         singles = [c for c in chars if c not in root_expansions]
-        root_sequence = root_order.sequence(singles, ignorable)
-        root_empty = {c for c in chars if ignorable[c] and root_order.empty(c)}
-        root = number_root(root_sequence, ignorable, root_empty)
+        root_sequence = marked(
+            with_ideographs(root_order, root_order.sequence(singles, ignorable)), ignorable
+        )
+        root_empty = sorted(c for c in chars if ignorable[c] and root_order.empty(c))
+        root = root_sequence
         result = {
             "root_tag": root_tag,
-            "root": [[item, *root[item]] for item, _ in root_sequence],
+            "sources": {
+                "unicodedata": unicodedata.unidata_version,
+                "icu": sorted(
+                    p.name
+                    for p in Path(os.path.realpath(shutil.which("soffice"))).parent.glob("libicuuc.so.*")
+                ),
+                "characters": len(chars),
+            },
+            "root": [[item, relation] for item, relation in root],
+            "root_empty": root_empty,
             "expansions": {c: list(v) for c, v in sorted(root_expansions.items())},
             "compositions": [[a, b, c] for (a, b), c in sorted(compositions(set(chars)).items())],
-            "orders": {},
+            "orders": [],
         }
         by_signature = {}
         failed = []
         for tag in tags:
             try:
-                entry = observe(context, tag, chars, root_expansions, root_sequence, root)
+                entry = observe(context, tag, chars, root_order, root_expansions, written_as, root)
             except (AssertionError, StopIteration, ValueError) as error:
                 failed.append(f"{tag}: {error!r}")
                 continue
             signature = json.dumps(entry, sort_keys=True, ensure_ascii=False)
             by_signature.setdefault(signature, []).append(tag)
-            print(tag, len(entry["patch"]), len(entry["contractions"]), file=sys.stderr)
+            print(tag, len(entry["edits"]), file=sys.stderr)
         result["orders"] = [
             {"tags": group, **json.loads(signature)}
             for signature, group in by_signature.items()
