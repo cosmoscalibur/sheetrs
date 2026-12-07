@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Observes where a dynamic array spills, and where its spill is blocked, in LibreOffice.
 
-`observe_spill.py <output>`: each case of `CASES` is a sheet whose cells are constants, formulas and dynamic arrays
+`observe_spill.py <cases> <output>`: each case of the file `cases` is a sheet whose cells are constants, formulas and dynamic arrays
 (arrays of one cell). It is written as an XLSX, where `cm="1"` marks the array and the office reads it as an array of one
 cell that gives its first item, and as an ODS, where the office takes an array formula of one cell cached as `#SPILL!`
 for a dynamic array and spills it. The office loads each file and calculates every formula; each line of the output is
@@ -25,32 +25,24 @@ oracle = config.oracle
 MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 RELS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 
-# (case, cells, cells to read); a cell is (address, "n:1" | "f:A1+1" | "d:SEQUENCE(3)")
-CASES = [
-    ("free_column", [("A1", "d:_xlfn.SEQUENCE(3)")], ["A1", "A2", "A3", "A4"]),
-    ("free_row", [("A1", "d:_xlfn.SEQUENCE(1,3)")], ["A1", "B1", "C1", "D1"]),
-    ("free_block", [("B2", "d:_xlfn.SEQUENCE(2,2)")], ["B2", "C2", "B3", "C3", "D3", "B4"]),
-    ("reader_below", [("A1", "d:_xlfn.SEQUENCE(3)"), ("B1", "f:SUM(A1:A3)"), ("B2", "f:A2*10"), ("B5", "f:A3")], ["B1", "B2", "B5"]),
-    ("reader_above_anchor", [("A3", "d:_xlfn.SEQUENCE(3)"), ("B1", "f:A4+0"), ("B2", "f:SUM(A3:A5)")], ["A3", "A4", "A5", "B1", "B2"]),
-    ("last_row_fits", [("A1048574", "d:_xlfn.SEQUENCE(3)")], ["A1048574", "A1048575", "A1048576"]),
-    ("last_row_passes", [("A1048575", "d:_xlfn.SEQUENCE(3)")], ["A1048575", "A1048576"]),
-    ("last_row_single", [("A1048576", "d:_xlfn.SEQUENCE(2)")], ["A1048576"]),
-    ("last_column_fits", [("XFB1", "d:_xlfn.SEQUENCE(1,3)")], ["XFB1", "XFC1", "XFD1"]),
-    ("last_column_passes", [("XFC1", "d:_xlfn.SEQUENCE(1,3)")], ["XFC1", "XFD1"]),
-    ("last_column_single", [("XFD1", "d:_xlfn.SEQUENCE(1,2)")], ["XFD1"]),
-    ("overlap_second_dynamic", [("A1", "d:_xlfn.SEQUENCE(3)"), ("A2", "d:_xlfn.SEQUENCE(2)")], ["A1", "A2", "A3"]),
-    ("overlap_first_below", [("A2", "d:_xlfn.SEQUENCE(2)"), ("A1", "d:_xlfn.SEQUENCE(3)")], ["A1", "A2", "A3"]),
-    ("overlap_side_by_side", [("A1", "d:_xlfn.SEQUENCE(2,2)"), ("B2", "d:_xlfn.SEQUENCE(2)")], ["A1", "B1", "A2", "B2", "B3"]),
-    ("overlap_inside_spill", [("A1", "d:_xlfn.SEQUENCE(3)"), ("A3", "d:_xlfn.SEQUENCE(1)")], ["A1", "A3"]),
-    ("crossing", [("B2", "d:_xlfn.SEQUENCE(1,3)"), ("C1", "d:_xlfn.SEQUENCE(3)")], ["B2", "C2", "D2", "C1", "C3"]),
-    ("crossing_other_order", [("C1", "d:_xlfn.SEQUENCE(3)"), ("B2", "d:_xlfn.SEQUENCE(1,3)")], ["B2", "C2", "D2", "C1", "C3"]),
-    ("spill_in_spill", [("A1", "d:_xlfn.SEQUENCE(4)"), ("B1", "d:_xlfn.SEQUENCE(2)")], ["A1", "A4", "B1", "B2"]),
-    ("constant_below", [("A1", "d:_xlfn.SEQUENCE(3)"), ("A2", "n:5")], ["A1", "A2", "A3"]),
-    ("formula_below", [("A1", "d:_xlfn.SEQUENCE(3)"), ("A3", "f:1+1")], ["A1", "A3"]),
-    ("single_item", [("A1", "d:_xlfn.SEQUENCE(1)"), ("A2", "n:5")], ["A1", "A2"]),
-    ("reads_own_spill", [("A1", "d:_xlfn.SEQUENCE(COUNTA(A1:A4)+2)")], ["A1", "A2", "A3"]),
-    ("reads_below_spill", [("A1", "d:_xlfn.SEQUENCE(2)"), ("A5", "n:7"), ("B1", "d:A5:A6*2")], ["B1", "B2"]),
-]
+def read_cases(path):
+    """The cases of the file `path`: `name<TAB>cells to read, separated by commas<TAB>` and then each cell as
+    `address|kind:content`, where `kind` is `n` for a number, `f` for a formula and `d` for a dynamic array. A line
+    `edit:case<TAB>step<TAB>address=number<TAB>cells to read` edits a cell of the case once all of them are read (the
+    cell is cleared when the number is missing), in the order of the lines, and a last field `all` calculates every
+    formula after the edit."""
+    cases, edits = [], []
+    for line in config.read_lines(path):
+        name, first, *rest = line.split("\t")
+        if name.startswith("edit:"):
+            edits.append((name[5:], first, rest[0], rest[1].split(","), rest[2:] == ["all"]))
+        else:
+            cases.append((name, [tuple(cell.split("|", 1)) for cell in rest], first.split(",")))
+    return cases, edits
+
+
+CASES = []
+EDITS = []
 
 
 def column_number(letters):
@@ -205,7 +197,10 @@ def ods_package(path):
 
 
 def main():
-    output = sys.argv[1]
+    cases, output = sys.argv[1:3]
+    read, edits = read_cases(cases)
+    CASES.extend(read)
+    EDITS.extend(edits)
     work = Path(tempfile.mkdtemp(prefix="spill_", dir=config.WORK))
     book = work / "book.xlsx"
     package(book)
@@ -225,14 +220,17 @@ def main():
                     for address in reads:
                         cell = sheet.getCellRangeByName(address)
                         out.write(f"{kind}\t{name}\t{address}\t{cell.getString()}\t{cell.getFormula()}\n")
-                # A cell next to the array is edited, and the array is read with no calculation of everything.
-                sheet = document.Sheets.getByName("free_column")
-                for step in ("edit_next_cell", "clear_next_cell"):
-                    if step == "edit_next_cell":
-                        sheet.getCellRangeByName("A2").setValue(5)
+                # A cell is edited and the cells that the step reads are read again, with no calculation of everything.
+                for case, step, edit, reads, hard in EDITS:
+                    sheet = document.Sheets.getByName(case)
+                    address, content = edit.split("=", 1)
+                    if content:
+                        sheet.getCellRangeByName(address).setValue(float(content))
                     else:
-                        sheet.getCellRangeByName("A2").clearContents(1 | 2 | 4 | 16)
-                    for address in ("A1", "A2", "A3"):
+                        sheet.getCellRangeByName(address).clearContents(1 | 2 | 4 | 16)
+                    if hard:
+                        document.calculateAll()
+                    for address in reads:
                         cell = sheet.getCellRangeByName(address)
                         out.write(f"{kind}\t{step}\t{address}\t{cell.getString()}\t{cell.getFormula()}\n")
                 document.close(True)

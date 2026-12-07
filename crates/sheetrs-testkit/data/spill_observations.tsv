@@ -1,0 +1,296 @@
+xlsx	free_column	A1	1	{=SEQUENCE(3)}
+xlsx	free_column	A2		
+xlsx	free_column	A3		
+xlsx	free_column	A4		
+xlsx	free_row	A1	1	{=SEQUENCE(1;3)}
+xlsx	free_row	B1		
+xlsx	free_row	C1		
+xlsx	free_row	D1		
+xlsx	free_block	B2	1	{=SEQUENCE(2;2)}
+xlsx	free_block	C2		
+xlsx	free_block	B3		
+xlsx	free_block	C3		
+xlsx	free_block	D3		
+xlsx	free_block	B4		
+xlsx	reader_below	B1	1	=SUM(A1:A3)
+xlsx	reader_below	B2	0	=A2*10
+xlsx	reader_below	B5	0	=A3
+xlsx	reader_above_anchor	A3	1	{=SEQUENCE(3)}
+xlsx	reader_above_anchor	A4		
+xlsx	reader_above_anchor	A5		
+xlsx	reader_above_anchor	B1	0	=A4+0
+xlsx	reader_above_anchor	B2	1	=SUM(A3:A5)
+xlsx	last_row_fits	A1048574	1	{=SEQUENCE(3)}
+xlsx	last_row_fits	A1048575		
+xlsx	last_row_fits	A1048576		
+xlsx	last_row_passes	A1048575	1	{=SEQUENCE(3)}
+xlsx	last_row_passes	A1048576		
+xlsx	last_row_single	A1048576	1	{=SEQUENCE(2)}
+xlsx	last_column_fits	XFB1	1	{=SEQUENCE(1;3)}
+xlsx	last_column_fits	XFC1		
+xlsx	last_column_fits	XFD1		
+xlsx	last_column_passes	XFC1	1	{=SEQUENCE(1;3)}
+xlsx	last_column_passes	XFD1		
+xlsx	last_column_single	XFD1	1	{=SEQUENCE(1;2)}
+xlsx	overlap_second_dynamic	A1	1	{=SEQUENCE(3)}
+xlsx	overlap_second_dynamic	A2	1	{=SEQUENCE(2)}
+xlsx	overlap_second_dynamic	A3		
+xlsx	overlap_first_below	A1	1	{=SEQUENCE(3)}
+xlsx	overlap_first_below	A2	1	{=SEQUENCE(2)}
+xlsx	overlap_first_below	A3		
+xlsx	overlap_side_by_side	A1	1	{=SEQUENCE(2;2)}
+xlsx	overlap_side_by_side	B1		
+xlsx	overlap_side_by_side	A2		
+xlsx	overlap_side_by_side	B2	1	{=SEQUENCE(2)}
+xlsx	overlap_side_by_side	B3		
+xlsx	overlap_inside_spill	A1	1	{=SEQUENCE(3)}
+xlsx	overlap_inside_spill	A3	1	{=SEQUENCE(1)}
+xlsx	crossing	B2	1	{=SEQUENCE(1;3)}
+xlsx	crossing	C2		
+xlsx	crossing	D2		
+xlsx	crossing	C1	1	{=SEQUENCE(3)}
+xlsx	crossing	C3		
+xlsx	crossing_other_order	B2	1	{=SEQUENCE(1;3)}
+xlsx	crossing_other_order	C2		
+xlsx	crossing_other_order	D2		
+xlsx	crossing_other_order	C1	1	{=SEQUENCE(3)}
+xlsx	crossing_other_order	C3		
+xlsx	spill_in_spill	A1	1	{=SEQUENCE(4)}
+xlsx	spill_in_spill	A4		
+xlsx	spill_in_spill	B1	1	{=SEQUENCE(2)}
+xlsx	spill_in_spill	B2		
+xlsx	constant_below	A1	1	{=SEQUENCE(3)}
+xlsx	constant_below	A2	5	5
+xlsx	constant_below	A3		
+xlsx	formula_below	A1	1	{=SEQUENCE(3)}
+xlsx	formula_below	A3	2	=1+1
+xlsx	single_item	A1	1	{=SEQUENCE(1)}
+xlsx	single_item	A2	5	5
+xlsx	reads_own_spill	A1	1	{=SEQUENCE(COUNTA(A1:A4)+2)}
+xlsx	reads_own_spill	A2		
+xlsx	reads_own_spill	A3		
+xlsx	reads_below_spill	B1	14	{=A5:A6*2}
+xlsx	reads_below_spill	B2		
+xlsx	sized	A1	1	{=SEQUENCE(D1)}
+xlsx	sized	A2		
+xlsx	sized	A3		
+xlsx	sized	A4		
+xlsx	sized	A5		
+xlsx	sized	B1	1	=SUM(A1:A5)
+xlsx	sized	C1	2	=B1*2
+xlsx	text_spill	A1	a	{=TEXTSPLIT("a b c";" ")}
+xlsx	text_spill	B1		
+xlsx	text_spill	C1		
+xlsx	text_spill	D1		
+xlsx	text_spill	A3		=C1&B1
+xlsx	reads_inputs	D1	2	{=B1:B3*2}
+xlsx	reads_inputs	D2		
+xlsx	reads_inputs	D3		
+xlsx	reads_inputs	E1	2	=SUM(D1:D3)
+xlsx	edit_next_cell	A1	1	{=SEQUENCE(3)}
+xlsx	edit_next_cell	A2	5	5
+xlsx	edit_next_cell	A3		
+xlsx	clear_next_cell	A1	1	{=SEQUENCE(3)}
+xlsx	clear_next_cell	A2		
+xlsx	clear_next_cell	A3		
+xlsx	grow	A1	1	{=SEQUENCE(D1)}
+xlsx	grow	A2		
+xlsx	grow	A3		
+xlsx	grow	A4		
+xlsx	grow	A5		
+xlsx	grow	B1	1	=SUM(A1:A5)
+xlsx	grow	C1	2	=B1*2
+xlsx	shrink	A1	1	{=SEQUENCE(D1)}
+xlsx	shrink	A2		
+xlsx	shrink	A3		
+xlsx	shrink	A4		
+xlsx	shrink	A5		
+xlsx	shrink	B1	1	=SUM(A1:A5)
+xlsx	shrink	C1	2	=B1*2
+xlsx	block_below	A1	1	{=SEQUENCE(D1)}
+xlsx	block_below	A2		
+xlsx	block_below	A3	9	9
+xlsx	block_below	A4		
+xlsx	block_below	B1	10	=SUM(A1:A5)
+xlsx	block_below	C1	20	=B1*2
+xlsx	grow_blocked	A1	1	{=SEQUENCE(D1)}
+xlsx	grow_blocked	A2		
+xlsx	grow_blocked	A3	9	9
+xlsx	grow_blocked	A4		
+xlsx	grow_blocked	A5		
+xlsx	grow_blocked	B1	10	=SUM(A1:A5)
+xlsx	grow_blocked	C1	20	=B1*2
+xlsx	unblock	A1	1	{=SEQUENCE(D1)}
+xlsx	unblock	A2		
+xlsx	unblock	A3		
+xlsx	unblock	A4		
+xlsx	unblock	A5		
+xlsx	unblock	B1	1	=SUM(A1:A5)
+xlsx	unblock	C1	2	=B1*2
+xlsx	regrow	A1	1	{=SEQUENCE(D1)}
+xlsx	regrow	A2		
+xlsx	regrow	A3		
+xlsx	regrow	A4		
+xlsx	regrow	A5		
+xlsx	regrow	B1	1	=SUM(A1:A5)
+xlsx	regrow	C1	2	=B1*2
+xlsx	input_edit	D1	2	{=B1:B3*2}
+xlsx	input_edit	D2		
+xlsx	input_edit	D3		
+xlsx	input_edit	E1	2	=SUM(D1:D3)
+xlsx	input_edit_hard	D1	2	{=B1:B3*2}
+xlsx	input_edit_hard	D2		
+xlsx	input_edit_hard	D3		
+xlsx	input_edit_hard	E1	2	=SUM(D1:D3)
+xlsx	input_edit_after	D1	10	{=B1:B3*2}
+xlsx	input_edit_after	D2		
+xlsx	input_edit_after	D3		
+xlsx	input_edit_after	E1	10	=SUM(D1:D3)
+ods	free_column	A1	1	{=SEQUENCE(3)}
+ods	free_column	A2	2	{=SEQUENCE(3)}
+ods	free_column	A3	3	{=SEQUENCE(3)}
+ods	free_column	A4		
+ods	free_row	A1	1	{=SEQUENCE(1;3)}
+ods	free_row	B1	2	{=SEQUENCE(1;3)}
+ods	free_row	C1	3	{=SEQUENCE(1;3)}
+ods	free_row	D1		
+ods	free_block	B2	1	{=SEQUENCE(2;2)}
+ods	free_block	C2	2	{=SEQUENCE(2;2)}
+ods	free_block	B3	3	{=SEQUENCE(2;2)}
+ods	free_block	C3	4	{=SEQUENCE(2;2)}
+ods	free_block	D3		
+ods	free_block	B4		
+ods	reader_below	B1	6	=SUM(A1:A3)
+ods	reader_below	B2	20	=A2*10
+ods	reader_below	B5	3	=A3
+ods	reader_above_anchor	A3	1	{=SEQUENCE(3)}
+ods	reader_above_anchor	A4	2	{=SEQUENCE(3)}
+ods	reader_above_anchor	A5	3	{=SEQUENCE(3)}
+ods	reader_above_anchor	B1	2	=A4+0
+ods	reader_above_anchor	B2	6	=SUM(A3:A5)
+ods	last_row_fits	A1048574	1	{=SEQUENCE(3)}
+ods	last_row_fits	A1048575	2	{=SEQUENCE(3)}
+ods	last_row_fits	A1048576	3	{=SEQUENCE(3)}
+ods	last_row_passes	A1048575	#SPILL!	{=SEQUENCE(3)}
+ods	last_row_passes	A1048576		
+ods	last_row_single	A1048576	#SPILL!	{=SEQUENCE(2)}
+ods	last_column_fits	XFB1	1	{=SEQUENCE(1;3)}
+ods	last_column_fits	XFC1	2	{=SEQUENCE(1;3)}
+ods	last_column_fits	XFD1	3	{=SEQUENCE(1;3)}
+ods	last_column_passes	XFC1	#SPILL!	{=SEQUENCE(1;3)}
+ods	last_column_passes	XFD1		
+ods	last_column_single	XFD1	#SPILL!	{=SEQUENCE(1;2)}
+ods	overlap_second_dynamic	A1	#SPILL!	{=SEQUENCE(3)}
+ods	overlap_second_dynamic	A2	1	{=SEQUENCE(2)}
+ods	overlap_second_dynamic	A3	2	{=SEQUENCE(2)}
+ods	overlap_first_below	A1	#SPILL!	{=SEQUENCE(3)}
+ods	overlap_first_below	A2	1	{=SEQUENCE(2)}
+ods	overlap_first_below	A3	2	{=SEQUENCE(2)}
+ods	overlap_side_by_side	A1	#SPILL!	{=SEQUENCE(2;2)}
+ods	overlap_side_by_side	B1		
+ods	overlap_side_by_side	A2		
+ods	overlap_side_by_side	B2	1	{=SEQUENCE(2)}
+ods	overlap_side_by_side	B3	2	{=SEQUENCE(2)}
+ods	overlap_inside_spill	A1	#SPILL!	{=SEQUENCE(3)}
+ods	overlap_inside_spill	A3	1	{=SEQUENCE(1)}
+ods	crossing	B2	1	{=SEQUENCE(1;3)}
+ods	crossing	C2	2	{=SEQUENCE(3)}
+ods	crossing	D2	3	{=SEQUENCE(1;3)}
+ods	crossing	C1	1	{=SEQUENCE(3)}
+ods	crossing	C3	3	{=SEQUENCE(3)}
+ods	crossing_other_order	B2	1	{=SEQUENCE(1;3)}
+ods	crossing_other_order	C2	2	{=SEQUENCE(3)}
+ods	crossing_other_order	D2	3	{=SEQUENCE(1;3)}
+ods	crossing_other_order	C1	1	{=SEQUENCE(3)}
+ods	crossing_other_order	C3	3	{=SEQUENCE(3)}
+ods	spill_in_spill	A1	1	{=SEQUENCE(4)}
+ods	spill_in_spill	A4	4	{=SEQUENCE(4)}
+ods	spill_in_spill	B1	1	{=SEQUENCE(2)}
+ods	spill_in_spill	B2	2	{=SEQUENCE(2)}
+ods	constant_below	A1	#SPILL!	{=SEQUENCE(3)}
+ods	constant_below	A2	5	5
+ods	constant_below	A3		
+ods	formula_below	A1	#SPILL!	{=SEQUENCE(3)}
+ods	formula_below	A3	2	=1+1
+ods	single_item	A1	1	{=SEQUENCE(1)}
+ods	single_item	A2	5	5
+ods	reads_own_spill	A1	1	{=SEQUENCE(COUNTA(A1:A4)+2)}
+ods	reads_own_spill	A2	2	{=SEQUENCE(COUNTA(A1:A4)+2)}
+ods	reads_own_spill	A3	3	{=SEQUENCE(COUNTA(A1:A4)+2)}
+ods	reads_below_spill	B1	14	{=A5:A6*2}
+ods	reads_below_spill	B2	0	{=A5:A6*2}
+ods	sized	A1	1	{=SEQUENCE(D1)}
+ods	sized	A2	2	{=SEQUENCE(D1)}
+ods	sized	A3	3	{=SEQUENCE(D1)}
+ods	sized	A4		
+ods	sized	A5		
+ods	sized	B1	6	=SUM(A1:A5)
+ods	sized	C1	12	=B1*2
+ods	text_spill	A1	a	{=TEXTSPLIT("a b c";" ")}
+ods	text_spill	B1	b	{=TEXTSPLIT("a b c";" ")}
+ods	text_spill	C1	c	{=TEXTSPLIT("a b c";" ")}
+ods	text_spill	D1		
+ods	text_spill	A3	cb	=C1&B1
+ods	reads_inputs	D1	2	{=B1:B3*2}
+ods	reads_inputs	D2	4	{=B1:B3*2}
+ods	reads_inputs	D3	6	{=B1:B3*2}
+ods	reads_inputs	E1	12	=SUM(D1:D3)
+ods	edit_next_cell	A1	#SPILL!	{=SEQUENCE(3)}
+ods	edit_next_cell	A2	5	5
+ods	edit_next_cell	A3		
+ods	clear_next_cell	A1	1	{=SEQUENCE(3)}
+ods	clear_next_cell	A2	2	{=SEQUENCE(3)}
+ods	clear_next_cell	A3	3	{=SEQUENCE(3)}
+ods	grow	A1	1	{=SEQUENCE(D1)}
+ods	grow	A2	2	{=SEQUENCE(D1)}
+ods	grow	A3	3	{=SEQUENCE(D1)}
+ods	grow	A4		
+ods	grow	A5		
+ods	grow	B1	6	=SUM(A1:A5)
+ods	grow	C1	12	=B1*2
+ods	shrink	A1	1	{=SEQUENCE(D1)}
+ods	shrink	A2	2	{=SEQUENCE(D1)}
+ods	shrink	A3	#N/A	{=SEQUENCE(D1)}
+ods	shrink	A4		
+ods	shrink	A5		
+ods	shrink	B1	#N/A	=SUM(A1:A5)
+ods	shrink	C1	#N/A	=B1*2
+ods	block_below	A1	1	{=SEQUENCE(D1)}
+ods	block_below	A2	2	{=SEQUENCE(D1)}
+ods	block_below	A3	9	9
+ods	block_below	A4		
+ods	block_below	B1	12	=SUM(A1:A5)
+ods	block_below	C1	24	=B1*2
+ods	grow_blocked	A1	1	{=SEQUENCE(D1)}
+ods	grow_blocked	A2	2	{=SEQUENCE(D1)}
+ods	grow_blocked	A3	9	9
+ods	grow_blocked	A4		
+ods	grow_blocked	A5		
+ods	grow_blocked	B1	12	=SUM(A1:A5)
+ods	grow_blocked	C1	24	=B1*2
+ods	unblock	A1	1	{=SEQUENCE(D1)}
+ods	unblock	A2	2	{=SEQUENCE(D1)}
+ods	unblock	A3		
+ods	unblock	A4		
+ods	unblock	A5		
+ods	unblock	B1	3	=SUM(A1:A5)
+ods	unblock	C1	6	=B1*2
+ods	regrow	A1	1	{=SEQUENCE(D1)}
+ods	regrow	A2	2	{=SEQUENCE(D1)}
+ods	regrow	A3		
+ods	regrow	A4		
+ods	regrow	A5		
+ods	regrow	B1	3	=SUM(A1:A5)
+ods	regrow	C1	6	=B1*2
+ods	input_edit	D1	2	{=B1:B3*2}
+ods	input_edit	D2	4	{=B1:B3*2}
+ods	input_edit	D3	6	{=B1:B3*2}
+ods	input_edit	E1	12	=SUM(D1:D3)
+ods	input_edit_hard	D1	2	{=B1:B3*2}
+ods	input_edit_hard	D2	20	{=B1:B3*2}
+ods	input_edit_hard	D3	14	{=B1:B3*2}
+ods	input_edit_hard	E1	36	=SUM(D1:D3)
+ods	input_edit_after	D1	10	{=B1:B3*2}
+ods	input_edit_after	D2	20	{=B1:B3*2}
+ods	input_edit_after	D3	14	{=B1:B3*2}
+ods	input_edit_after	E1	44	=SUM(D1:D3)

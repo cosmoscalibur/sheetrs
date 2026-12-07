@@ -603,6 +603,31 @@ impl Workbook {
         }
     }
 
+    /// Makes the area of the array formula that starts at `first` in the sheet at index `sheet` end at
+    /// `last`, as the spill of a dynamic array does when its result changes size: the cells that the
+    /// area gains hold the formula of the array, and those that it loses, which still hold the text
+    /// that filled them, are emptied. Returns `false` when no array starts at `first`.
+    ///
+    /// # Errors
+    ///
+    /// [`LimitError::ArrayCells`] when the area would hold more than [`MAX_ARRAY_CELLS`] cells.
+    pub fn resize_array(
+        &mut self,
+        sheet: usize,
+        first: CellPos,
+        last: CellPos,
+    ) -> Result<bool, LimitError> {
+        let cells = (u64::from(last.row.saturating_sub(first.row)) + 1)
+            * (u64::from(last.col.saturating_sub(first.col)) + 1);
+        if cells > crate::MAX_ARRAY_CELLS {
+            return Err(LimitError::ArrayCells);
+        }
+        let Some(found) = self.sheets.get_mut(sheet) else {
+            return Ok(false);
+        };
+        Ok(found.resize_array(&self.tables, first, last))
+    }
+
     /// Gives the formula of the cell at `pos` of the sheet at index `sheet`, which has to hold a
     /// cell, the text `text`. Returns `false` when there is no such cell.
     ///
@@ -1400,7 +1425,7 @@ impl Workbook {
     /// order, formulas with the same texts at the same places, the same array areas and the same
     /// defined names, and that differs, but for a collision, when they do not. The values that
     /// cells hold, the cells without a formula and whether a formula is stale do not count, so a
-    /// calculation, or a value that is written or emptied, does not change it. It is not stable between versions, and it costs a pass over the cells.
+    /// calculation, or a value that is written or emptied, does not change it, but for the spill of a dynamic array, which changes the area of its array. It is not stable between versions, and it costs a pass over the cells.
     #[must_use]
     pub fn structure_fingerprint(&self) -> u64 {
         use std::hash::{Hash, Hasher};

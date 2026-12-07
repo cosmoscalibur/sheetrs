@@ -295,7 +295,7 @@ impl Dependencies {
                 )
             })
             .collect();
-        let due = self.graph.due_after(&rectangles);
+        let due = self.graph.due_after(workbook, &rectangles, true);
         self.graph.run_due(workbook, now, &due)
     }
 

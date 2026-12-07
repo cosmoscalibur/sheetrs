@@ -715,14 +715,14 @@ impl Graph {
         (reader, interner): (&mut Reader<'_>, &mut Interner),
         threads: Option<usize>,
     ) {
-        let members = view.array_members();
+        let owners = view.array_owners();
         let mut anchors: HashMap<CellPos, usize> = HashMap::new();
         let areas = view.array_areas();
         let threads = threads.unwrap_or_else(|| sheetrs_core::threads_for(view.len()));
         let mut helper = (threads > 1).then(|| Reader::new(reader.workbook, reader.context));
         let mut pending = view.cells_by_column().filter_map(|(pos, cell)| {
             let formula = cell.formula?;
-            (!members.contains(&pos)).then_some((pos, formula, cell.stale, cell.from_load))
+            (!owners.contains_key(&pos)).then_some((pos, formula, cell.stale, cell.from_load))
         });
         loop {
             let chunk: Vec<_> = pending.by_ref().take(CHUNK_FORMULAS).collect();
@@ -783,14 +783,8 @@ impl Graph {
                 }
             }
         }
-        for member in members {
-            let Some((first, _)) = areas.iter().find(|(first, last)| {
-                (first.row..=last.row).contains(&member.row)
-                    && (first.col..=last.col).contains(&member.col)
-            }) else {
-                continue;
-            };
-            let Some(id) = anchors.get(first).copied() else {
+        for (member, first) in owners {
+            let Some(id) = anchors.get(&first).copied() else {
                 continue;
             };
             if let Some(cell) = view.get(member).filter(|cell| cell.stale) {
@@ -845,9 +839,9 @@ impl Graph {
         let total = self.entries.len();
         let mut next = 0;
         for (sheet, view) in workbook.sheets().enumerate() {
-            let members = view.array_members();
+            let owners = view.array_owners();
             for (pos, cell) in view.cells_by_column() {
-                if cell.formula.is_none() || members.contains(&pos) {
+                if cell.formula.is_none() || owners.contains_key(&pos) {
                     continue;
                 }
                 let wanted = key(sheet, pos.col, pos.row);
@@ -871,16 +865,9 @@ impl Graph {
                 entry.flagged = cell.stale && !cell.from_load;
                 next += 1;
             }
-            let areas = view.array_areas();
-            for member in members {
-                let Some((first, _)) = areas.iter().find(|(first, last)| {
-                    (first.row..=last.row).contains(&member.row)
-                        && (first.col..=last.col).contains(&member.col)
-                }) else {
-                    continue;
-                };
+            for (member, first) in owners {
                 let Some(id) = self
-                    .find(sheet, *first)
+                    .find(sheet, first)
                     .filter(|id| self.entries[*id].live())
                 else {
                     continue;
@@ -894,7 +881,54 @@ impl Graph {
         let entries = &self.entries;
         self.index
             .retain(|held| usize::try_from(held.id()).is_ok_and(|id| entries[id].live()));
+        self.follow_spills(workbook);
         true
+    }
+
+    /// Gives each dynamic array the area that its spill has in `workbook`, and the cells of the area
+    /// their formula in the index, when a calculation changed it since the graph was read.
+    fn follow_spills(&mut self, workbook: &Workbook) {
+        let mut changed = false;
+        for (sheet, view) in workbook.sheets().enumerate() {
+            for pos in view.dynamic_arrays() {
+                let Some(id) = self.find(sheet, *pos) else {
+                    continue;
+                };
+                let Some(area) = view.array_areas().iter().find(|(first, _)| first == pos) else {
+                    continue;
+                };
+                let Ok(id32) = u32::try_from(id) else {
+                    continue;
+                };
+                if let Ok(at) = self
+                    .array_extents
+                    .binary_search_by_key(&id32, |(owner, _)| *owner)
+                    && self.array_extents[at].1 != *area
+                {
+                    self.array_extents[at].1 = *area;
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            return;
+        }
+        let entries = &self.entries;
+        self.index.retain(|held| {
+            let entry = &entries[usize::try_from(held.id()).unwrap_or(usize::MAX)];
+            held.key() == key(entry.sheet(), entry.pos.col, entry.pos.row)
+        });
+        for (sheet, view) in workbook.sheets().enumerate() {
+            for (member, first) in view.array_owners() {
+                if let Some(id) = self.find(sheet, first)
+                    && let Ok(id32) = u32::try_from(id)
+                {
+                    self.index
+                        .push(CellHolder::new(key(sheet, member.col, member.row), id32));
+                }
+            }
+        }
+        self.index.sort_unstable();
     }
 
     /// The formula that holds the cell at `pos`.
@@ -1399,10 +1433,22 @@ impl Graph {
     /// The formulas that are due when the cells in `changed`, given as a sheet, rows and columns,
     /// have changed: those the graph keeps due, the formulas that read a changed cell and those
     /// that read these, directly or not.
-    pub(crate) fn due_after(&self, changed: &[Rect]) -> Vec<bool> {
+    ///
+    /// With `edited`, the cells were changed by an operation: the formulas that are due whatever changes
+    /// are due too, and so is each dynamic array that a changed cell could block or free, which is
+    /// one at the top left of it. Without it, the cells are those that the spill of a dynamic array
+    /// gained or lost, and only their readers are due.
+    pub(crate) fn due_after(
+        &self,
+        workbook: &Workbook,
+        changed: &[Rect],
+        edited: bool,
+    ) -> Vec<bool> {
         let reverse = self.reverse.get_or_init(|| Reverse::of(self));
         let count = self.entries.len();
-        let mut due = if let Some(base) = &self.base {
+        let mut due = if !edited {
+            vec![false; count]
+        } else if let Some(base) = &self.base {
             let mut due = vec![false; count];
             for id in base {
                 if let Some(slot) = due.get_mut(usize::try_from(*id).unwrap_or(usize::MAX)) {
@@ -1429,6 +1475,27 @@ impl Graph {
                 visit(id, &mut reached, &mut due, &mut next);
             });
         }
+        // The area of a dynamic array is the one its spill has in the workbook, which the calculation
+        // that gave it the area is the only one to know.
+        let mut spilled: HashMap<usize, (CellPos, CellPos)> = HashMap::new();
+        for (sheet, view) in workbook.sheets().enumerate() {
+            for pos in view.dynamic_arrays() {
+                let Some(id) = self.find(sheet, *pos).filter(|id| self.entries[*id].live()) else {
+                    continue;
+                };
+                if let Some(area) = view.array_areas().iter().find(|(first, _)| first == pos) {
+                    spilled.insert(id, *area);
+                }
+                if edited
+                    && changed.iter().any(|(changed_sheet, rows, columns)| {
+                        *changed_sheet == sheet && rows.1 >= pos.row && columns.1 >= pos.col
+                    })
+                {
+                    let id32 = u32::try_from(id).unwrap_or(u32::MAX);
+                    visit(id32, &mut reached, &mut due, &mut next);
+                }
+            }
+        }
         // The formulas reached are followed a wave at a time: the cells of a wave that are next to
         // each other are asked about as one rectangle, so that a formula that reads many of them
         // is found once and not once for each.
@@ -1437,7 +1504,7 @@ impl Graph {
             wave.clear();
             for id in next.drain(..) {
                 let entry = &self.entries[id];
-                match self.array_extent(id) {
+                match spilled.get(&id).copied().or_else(|| self.array_extent(id)) {
                     None => wave.push((entry.sheet(), entry.pos.col, entry.pos.row, entry.pos.row)),
                     Some((first, last)) => {
                         for col in first.col..=last.col {
@@ -1485,13 +1552,42 @@ impl Graph {
         found
     }
 
-    /// Calculates the formulas of `due`, which has one place for each formula of the graph.
+    /// Calculates the formulas of `due`, which has one place for each formula of the graph, and then
+    /// those that read the cells that the spill of a dynamic array gained or lost, which the
+    /// calculation knows only once it has the result of the array.
     pub(crate) fn run_due(
         &self,
         workbook: &mut Workbook,
         now: crate::Clock,
         due: &[bool],
     ) -> Result<Report, Error> {
+        let (mut report, mut respilled) = self.run_pass(workbook, now, due)?;
+        let mut passes = 0;
+        while !respilled.is_empty() && passes < SPILL_PASSES {
+            passes += 1;
+            let graph = Graph::of(workbook);
+            let rectangles: Vec<Rect> = respilled.iter().map(|spill| spill.area).collect();
+            let mut due = graph.due_after(workbook, &rectangles, false);
+            // An array that the last pass gave its area keeps its result.
+            for spill in &respilled {
+                if let Some(id) = graph.find(spill.area.0, spill.first) {
+                    due[id] = false;
+                }
+            }
+            let (next, again) = graph.run_pass(workbook, now, &due)?;
+            report.calculated += next.calculated;
+            respilled = again;
+        }
+        Ok(report)
+    }
+
+    /// Calculates the formulas of `due`, once, and returns the dynamic arrays whose spill changed.
+    fn run_pass(
+        &self,
+        workbook: &mut Workbook,
+        now: crate::Clock,
+        due: &[bool],
+    ) -> Result<(Report, Vec<Respilled>), Error> {
         let sheets: Vec<String> = workbook
             .sheets()
             .map(|view| view.name().to_owned())
@@ -1523,6 +1619,7 @@ impl Graph {
                 states: RefCell::new(vec![State::Waiting; self.entries.len()]),
                 results: RefCell::new(vec![Slot::Unset; self.entries.len()]),
                 looped: RefCell::new(vec![false; self.entries.len()]),
+                spills: RefCell::new(HashMap::new()),
                 stack: RefCell::new(Vec::new()),
                 too_long: std::cell::Cell::new(false),
                 loops: RefCell::new(Vec::new()),
@@ -1538,6 +1635,7 @@ impl Graph {
                     resolution.results.into_inner(),
                     resolution.looped.into_inner(),
                     resolution.loops.into_inner(),
+                    resolution.spills.into_inner(),
                 )
             })
         };
@@ -1556,7 +1654,7 @@ impl Graph {
         })?;
         #[cfg(target_family = "wasm")]
         let finished = calculate();
-        let Some((results, looped, loops)) = finished else {
+        let Some((results, looped, loops, spills)) = finished else {
             return Err(Error::ChainTooLong);
         };
         let mut report = Report {
@@ -1588,15 +1686,61 @@ impl Graph {
                 .map(|(id, _)| (self.entries[id].sheet(), self.entries[id].pos))
                 .collect(),
         };
-        report.calculated = self.store(workbook, results)?;
-        Ok(report)
+        let (calculated, respilled) = self.store(workbook, results, &spills)?;
+        report.calculated = calculated;
+        Ok((report, respilled))
     }
 
-    /// Puts the results of the formulas in the workbook; returns how many formulas had one.
-    fn store(&self, workbook: &mut Workbook, results: Vec<Slot>) -> Result<usize, Error> {
+    /// Puts the results of the formulas in the workbook; returns how many formulas had one and the
+    /// dynamic arrays whose spill changed. A dynamic array takes the area of its result, in the order
+    /// of the formulas, so that of two whose spills cross the later one holds the cells they share.
+    fn store(
+        &self,
+        workbook: &mut Workbook,
+        results: Vec<Slot>,
+        spills: &HashMap<usize, (usize, usize)>,
+    ) -> Result<(usize, Vec<Respilled>), Error> {
         let mut calculated = 0;
+        let mut respilled = Vec::new();
         for (id, slot) in results.into_iter().enumerate() {
             let entry = &self.entries[id];
+            if let (Some((rows, columns)), false) = (spills.get(&id), matches!(slot, Slot::Unset)) {
+                calculated += 1;
+                let last = CellPos {
+                    row: entry.pos.row + u32::try_from(rows - 1).unwrap_or(0),
+                    col: entry.pos.col + u32::try_from(columns - 1).unwrap_or(0),
+                };
+                let before = workbook
+                    .sheets()
+                    .nth(entry.sheet())
+                    .and_then(|view| {
+                        view.array_areas()
+                            .iter()
+                            .find(|(first, _)| *first == entry.pos)
+                            .map(|(_, last)| *last)
+                    })
+                    .unwrap_or(entry.pos);
+                workbook.resize_array(entry.sheet(), entry.pos, last)?;
+                if before != last {
+                    respilled.push(Respilled {
+                        first: entry.pos,
+                        area: (
+                            entry.sheet(),
+                            (entry.pos.row, before.row.max(last.row)),
+                            (entry.pos.col, before.col.max(last.col)),
+                        ),
+                    });
+                }
+                let width = columns;
+                for (at, value) in slot.into_values().into_iter().enumerate() {
+                    let pos = CellPos {
+                        row: entry.pos.row + u32::try_from(at / width).unwrap_or(0),
+                        col: entry.pos.col + u32::try_from(at % width).unwrap_or(0),
+                    };
+                    workbook.set_result(entry.sheet(), pos, &value)?;
+                }
+                continue;
+            }
             match slot {
                 Slot::Unset => {}
                 Slot::One(value) if self.array_extent(id).is_none() => {
@@ -1615,9 +1759,20 @@ impl Graph {
                 }
             }
         }
-        Ok(calculated)
+        Ok((calculated, respilled))
     }
 }
+
+/// A dynamic array whose spill changed: the cell of the formula and the rectangle that the spill
+/// had and has, as a sheet, rows and columns.
+struct Respilled {
+    first: CellPos,
+    area: Rect,
+}
+
+/// How many times the formulas that read a spill are calculated again after it changed, which
+/// ends a chain of dynamic arrays that read each other's spills.
+const SPILL_PASSES: usize = 8;
 
 /// How much stack the calculation has: a formula that reads another is calculated inside it.
 #[cfg(not(target_family = "wasm"))]
@@ -1721,6 +1876,9 @@ struct Resolution<'a> {
     states: RefCell<Vec<State>>,
     results: RefCell<Vec<Slot>>,
     looped: RefCell<Vec<bool>>,
+    /// The rows and columns of the spill of each dynamic array that was calculated: one of each when
+    /// its result is one item or does not fit.
+    spills: RefCell<HashMap<usize, (usize, usize)>>,
     stack: RefCell<Vec<usize>>,
     /// Whether a chain of formulas was longer than the calculation follows.
     too_long: std::cell::Cell<bool>,
@@ -1743,6 +1901,9 @@ impl Resolution<'_> {
         match self.states.borrow()[id] {
             State::Done => return,
             State::Calculating => {
+                if self.reads_its_own_spill(id) {
+                    return;
+                }
                 // The formulas from this one to the last being calculated read themselves.
                 let stack = self.stack.borrow();
                 let from = stack.iter().rposition(|open| *open == id).unwrap_or(0);
@@ -1777,7 +1938,14 @@ impl Resolution<'_> {
         let calculated = self.calculate(id);
         self.stack.borrow_mut().pop();
         self.results.borrow_mut()[id] = if self.looped.borrow()[id] {
-            Slot::of(vec![circular(); self.graph.cells_filled_by(id).len()])
+            if let Some(spill) = self.spills.borrow_mut().get_mut(&id) {
+                *spill = (1, 1);
+            }
+            let cells = self.spills.borrow().get(&id).map_or_else(
+                || self.graph.cells_filled_by(id).len(),
+                |(rows, columns)| rows * columns,
+            );
+            Slot::of(vec![circular(); cells])
         } else {
             calculated.unwrap_or_default()
         };
@@ -1876,18 +2044,43 @@ impl Resolution<'_> {
         let array = compiled.evaluate_array(&site);
         let columns = array.columns.max(1);
         let rows = array.values.len() / columns;
-        // A formula of one cell that the file marks as dynamic spills a result of several items over
-        // the cells next to it.
-        let dynamic = extent.is_some_and(|(first, last)| {
-            first == last && view.dynamic_arrays().contains(&entry.pos)
-        });
-        if dynamic && array.values.len() > 1 && self.spill_blocked(id, rows, columns) {
-            return Some(Slot::One(Value::Error(sheetrs_core::ErrorKind::Other(
-                SPILL_ERROR.into(),
-            ))));
-        }
+        // A formula that the file marks as dynamic spills a result of several items over the cells
+        // next to it, and is the area of its result. Once it spilled, and while its area holds only
+        // the cells that the spill filled, it is calculated over that area as any array is.
+        let (first, last) = if view.dynamic_arrays().contains(&entry.pos) {
+            if let Some(held) = Self::spill_held(&view, entry.pos) {
+                let (rows, columns) = (held.row - entry.pos.row + 1, held.col - entry.pos.col + 1);
+                self.spills.borrow_mut().insert(
+                    id,
+                    (
+                        usize::try_from(rows).unwrap_or(1),
+                        usize::try_from(columns).unwrap_or(1),
+                    ),
+                );
+                (entry.pos, held)
+            } else {
+                let spills = array.values.len() > 1;
+                if spills && self.spill_blocked(id, rows, columns) {
+                    self.spills.borrow_mut().insert(id, (1, 1));
+                    return Some(Slot::One(Value::Error(sheetrs_core::ErrorKind::Other(
+                        SPILL_ERROR.into(),
+                    ))));
+                }
+                let (rows, columns) = if spills { (rows, columns) } else { (1, 1) };
+                self.spills.borrow_mut().insert(id, (rows, columns));
+                (
+                    entry.pos,
+                    CellPos {
+                        row: entry.pos.row + u32::try_from(rows - 1).unwrap_or(0),
+                        col: entry.pos.col + u32::try_from(columns - 1).unwrap_or(0),
+                    },
+                )
+            }
+        } else {
+            (first, last)
+        };
         let width = usize::try_from(last.col - first.col + 1).unwrap_or(usize::MAX);
-        let count = self.graph.cells_filled_by(id).len();
+        let count = width * usize::try_from(last.row - first.row + 1).unwrap_or(usize::MAX);
         Some(Slot::of(
             (0..count)
                 .map(|at| {
@@ -1921,9 +2114,34 @@ impl Resolution<'_> {
 }
 
 impl Resolution<'_> {
+    /// The last cell of the area that the spill of the dynamic array at `first` holds, when the area
+    /// is more than the cell of the formula and every other cell of it still holds the text that
+    /// the spill filled it with.
+    fn spill_held(view: &sheetrs_core::SheetView<'_>, first: CellPos) -> Option<CellPos> {
+        let (_, last) = view
+            .array_areas()
+            .iter()
+            .find(|(start, _)| *start == first)?;
+        if *last == first {
+            return None;
+        }
+        let formula = view.get(first)?.formula?;
+        let whole = (first.col..=last.col).all(|col| {
+            (first.row..=last.row).all(|row| {
+                let pos = CellPos { row, col };
+                pos == first
+                    || view
+                        .get(pos)
+                        .is_some_and(|cell| cell.formula == Some(formula))
+            })
+        });
+        whole.then_some(*last)
+    }
+
     /// Whether the rectangle that a dynamic array of `rows` and `columns` would spill over passes the last
     /// row or column of the sheet, or one of its cells other than the cell of the formula holds a value or
-    /// a formula.
+    /// a formula. The cells that the spill of a dynamic array holds, its own from the last calculation
+    /// or another's, hold the formula of that array and do not count.
     fn spill_blocked(&self, id: usize, rows: usize, columns: usize) -> bool {
         let entry = &self.graph.entries[id];
         let Some(view) = self.workbook.sheets().nth(entry.sheet()) else {
@@ -1937,6 +2155,26 @@ impl Resolution<'_> {
         {
             return true;
         }
+        let spills: Vec<_> = view
+            .dynamic_arrays()
+            .iter()
+            .filter_map(|first| {
+                let (_, last) = view
+                    .array_areas()
+                    .iter()
+                    .find(|(start, _)| start == first)?;
+                let formula = view.get(*first)?.formula?;
+                Some((*first, *last, formula))
+            })
+            .collect();
+        let spilled = |pos: CellPos, formula: sheetrs_core::FormulaRef<'_>| {
+            spills.iter().any(|(first, last, held)| {
+                pos != *first
+                    && *held == formula
+                    && (first.row..=last.row).contains(&pos.row)
+                    && (first.col..=last.col).contains(&pos.col)
+            })
+        };
         (0..rows).any(|row| {
             (0..columns).any(|column| {
                 let pos = CellPos {
@@ -1944,11 +2182,43 @@ impl Resolution<'_> {
                     col: entry.pos.col.saturating_add(column),
                 };
                 pos != entry.pos
-                    && view
-                        .get(pos)
-                        .is_some_and(|cell| cell.formula.is_some() || cell.value != ValueRef::Empty)
+                    && view.get(pos).is_some_and(|cell| match cell.formula {
+                        Some(formula) => !spilled(pos, formula),
+                        None => cell.value != ValueRef::Empty,
+                    })
             })
         })
+    }
+
+    /// Whether the formula being calculated is the dynamic array `id`, which reads the cells of its own
+    /// spill and finds there what they held before, where any other formula that reads itself is a loop.
+    fn reads_its_own_spill(&self, id: usize) -> bool {
+        let entry = &self.graph.entries[id];
+        self.stack.borrow().last() == Some(&id)
+            && self
+                .workbook
+                .sheets()
+                .nth(entry.sheet())
+                .is_some_and(|view| view.dynamic_arrays().contains(&entry.pos))
+    }
+
+    /// The first and the last cell of the array that formula `id` fills in this calculation: the area of
+    /// the spill that a dynamic array has now, or what the graph holds.
+    fn extent_of(&self, id: usize) -> Option<(CellPos, CellPos)> {
+        let spill = self.spills.borrow().get(&id).copied();
+        match spill {
+            Some((rows, columns)) => {
+                let first = self.graph.entries[id].pos;
+                Some((
+                    first,
+                    CellPos {
+                        row: first.row + u32::try_from(rows - 1).unwrap_or(0),
+                        col: first.col + u32::try_from(columns - 1).unwrap_or(0),
+                    },
+                ))
+            }
+            None => self.graph.array_extent(id),
+        }
     }
 }
 
@@ -1971,7 +2241,9 @@ impl Resolver for Resolution<'_> {
         let Some(values) = results[id].as_slice() else {
             // It is being calculated, or its text is not read; in a loop that is iterated its first
             // value is 0.
-            return (self.states.borrow()[id] == State::Calculating).then(|| {
+            return (self.states.borrow()[id] == State::Calculating
+                && !self.reads_its_own_spill(id))
+            .then(|| {
                 if self.workbook.config().iteration.enabled {
                     Value::Number(0.0)
                 } else {
@@ -1979,9 +2251,12 @@ impl Resolver for Resolution<'_> {
                 }
             });
         };
-        let at = match self.graph.array_extent(id) {
+        let at = match self.extent_of(id) {
             None => 0,
             Some((first, last)) => {
+                if pos.row > last.row || pos.col > last.col {
+                    return None;
+                }
                 let width = usize::try_from(last.col - first.col + 1).ok()?;
                 let row = usize::try_from(pos.row.checked_sub(first.row)?).ok()?;
                 let column = usize::try_from(pos.col.checked_sub(first.col)?).ok()?;

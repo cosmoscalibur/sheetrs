@@ -1056,6 +1056,56 @@ impl Sheet {
         self.dynamic_arrays.retain(|pos| *pos != first);
     }
 
+    /// The cell at `pos` as it is stored, wherever the column holds it.
+    fn encoded_at(&self, pos: CellPos) -> Option<Encoded> {
+        let at = self
+            .columns
+            .binary_search_by_key(&pos.col, |(number, _)| *number)
+            .ok()?;
+        self.columns[at].1.entry(pos.row)
+    }
+
+    /// Makes the area of the array formula that starts at `first` end at `last`: the cells that the
+    /// area gains hold the formula of the array and the cells that it loses, which still hold the
+    /// text that filled them, are emptied. `false` when no array starts at `first`.
+    pub(crate) fn resize_array(&mut self, tables: &Tables, first: CellPos, last: CellPos) -> bool {
+        let Some(at) = self.arrays.iter().position(|(start, _)| *start == first) else {
+            return false;
+        };
+        let old = self.arrays[at].1;
+        let Some((_, _, slot)) = self.encoded_at(first).filter(|(_, _, slot)| *slot != 0) else {
+            return false;
+        };
+        if old == last {
+            return true;
+        }
+        self.seal();
+        let text = tables.formulas.get(slot);
+        let inside = |pos: CellPos, (from, to): (CellPos, CellPos)| {
+            (from.row..=to.row).contains(&pos.row) && (from.col..=to.col).contains(&pos.col)
+        };
+        for col in first.col..=old.col.max(last.col) {
+            for row in first.row..=old.row.max(last.row) {
+                let pos = CellPos { row, col };
+                match (inside(pos, (first, old)), inside(pos, (first, last))) {
+                    (true, false) => {
+                        let holds = self.encoded_at(pos).is_some_and(|(_, _, held)| {
+                            held != 0 && tables.formulas.get(held) == text
+                        });
+                        if holds {
+                            self.set_encoded(pos, (EMPTY, 0, 0));
+                        }
+                    }
+                    (false, true) => self.set_encoded(pos, (EMPTY, 0, slot)),
+                    _ => {}
+                }
+            }
+        }
+        self.seal();
+        self.arrays[at].1 = last;
+        true
+    }
+
     pub(crate) fn set_visibility(&mut self, visibility: Visibility) {
         self.visibility = visibility;
     }
@@ -2061,7 +2111,15 @@ impl<'a> SheetView<'a> {
     /// formula text that filled them: the formula of the array covers them.
     #[must_use]
     pub fn array_members(&self) -> std::collections::HashSet<CellPos> {
-        let mut members = std::collections::HashSet::new();
+        self.array_owners().into_keys().collect()
+    }
+
+    /// The cells of [`SheetView::array_members`], each with the first cell of the array that covers
+    /// it. A cell that two areas hold, as the spills of two dynamic arrays that cross do, belongs to
+    /// the array whose text it holds, and to the later of two that hold the same text.
+    #[must_use]
+    pub fn array_owners(&self) -> std::collections::HashMap<CellPos, CellPos> {
+        let mut owners = std::collections::HashMap::new();
         for (first, last) in self.array_areas() {
             let Some(FormulaRef::Text(text)) = self.get(*first).and_then(|cell| cell.formula)
             else {
@@ -2074,12 +2132,12 @@ impl<'a> SheetView<'a> {
                         .get(pos)
                         .is_some_and(|cell| cell.formula == Some(FormulaRef::Text(text)));
                     if pos != *first && same {
-                        members.insert(pos);
+                        owners.insert(pos, *first);
                     }
                 }
             }
         }
-        members
+        owners
     }
 
     /// The non-empty cells in the rectangle from `first` to `last`, column by column, each column
