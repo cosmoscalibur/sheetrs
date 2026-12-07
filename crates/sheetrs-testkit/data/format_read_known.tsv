@@ -1,4 +1,4 @@
-# The inputs of `format_read_inputs.txt` that are not calculated as the oracle does, by locale; see `docs/specs/model/l10n.md`.
+# The inputs of `format_read_inputs.txt` that are not calculated as the oracle does, by locale; see `docs/specs/model/l10n.md`. A code that looks repeated is written with a space, a no-break space (U+00A0) or a narrow no-break space (U+202F).
 de-CH,de-DE,es-CO,it-IT	TEXT(1234.5,"[$-409]#,##0.00")
 de-CH,de-DE,en-IN,es-CO,it-IT	TEXT(1234567.891,"[$-409]#,##0.00")
 de-CH	TEXT(0.5,"[$-409]#,##0.00")

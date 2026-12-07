@@ -11,9 +11,10 @@ use sheetrs_formula::{Context, Dialect, Site, evaluate, parse};
 
 const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../sheetrs-testkit/data");
 
-/// The inputs that the engine does not calculate as the oracle does in a locale; see `docs/specs/model/l10n.md`.
-fn known(tag: &str) -> Result<Vec<String>, Box<dyn StdError>> {
-    Ok(fs::read_to_string(format!("{DATA}/format_read_known.tsv"))?
+/// The inputs that the engine does not calculate as the oracle does in a locale, from the table `file`; see
+/// `docs/specs/model/l10n.md`.
+fn known_in(file: &str, tag: &str) -> Result<Vec<String>, Box<dyn StdError>> {
+    Ok(fs::read_to_string(format!("{DATA}/{file}"))?
         .lines()
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
         .filter_map(|line| {
@@ -25,8 +26,11 @@ fn known(tag: &str) -> Result<Vec<String>, Box<dyn StdError>> {
         .collect())
 }
 
-fn differences(tag: &str) -> Result<Vec<String>, Box<dyn StdError>> {
-    let skipped = known(tag)?;
+fn known(tag: &str) -> Result<Vec<String>, Box<dyn StdError>> {
+    known_in("format_read_known.tsv", tag)
+}
+
+fn book(tag: &str) -> Result<Workbook, Box<dyn StdError>> {
     let mut book = Workbook::new();
     book.sheet_builder("S1").finish();
     book.set_settings(Settings::xlsx_absent());
@@ -34,6 +38,33 @@ fn differences(tag: &str) -> Result<Vec<String>, Box<dyn StdError>> {
         locale: Some(Locale::from_tag(tag)?),
         ..Overrides::default()
     });
+    Ok(book)
+}
+
+/// The formula `input` calculated in the workbook, which holds the locale.
+fn calculate(book: &Workbook, input: &str) -> Result<Value, Box<dyn StdError>> {
+    let expression = parse(
+        input,
+        Dialect::Ooxml,
+        Context {
+            names: &[],
+            sheets: None,
+        },
+    )
+    .map_err(|_| format!("not read: {input}"))?;
+    let site = Site {
+        workbook: book,
+        sheet: 0,
+        cell: CellPos { row: 0, col: 0 },
+        now: 46_000.5,
+        resolver: None,
+    };
+    Ok(evaluate(&expression, &site))
+}
+
+fn differences(tag: &str) -> Result<Vec<String>, Box<dyn StdError>> {
+    let skipped = known(tag)?;
+    let book = book(tag)?;
     let inputs = fs::read_to_string(format!("{DATA}/format_read_inputs.txt"))?;
     let observed = fs::read_to_string(format!("{DATA}/format_read_{tag}_observations.tsv"))?;
     let mut found = Vec::new();
@@ -41,29 +72,61 @@ fn differences(tag: &str) -> Result<Vec<String>, Box<dyn StdError>> {
         if skipped.iter().any(|known| known == input) {
             continue;
         }
-        let expression = parse(
-            input,
-            Dialect::Ooxml,
-            Context {
-                names: &[],
-                sheets: None,
-            },
-        )
-        .map_err(|_| format!("not read: {input}"))?;
-        let site = Site {
-            workbook: &book,
-            sheet: 0,
-            cell: CellPos { row: 0, col: 0 },
-            now: 46_000.5,
-            resolver: None,
-        };
-        let value = evaluate(&expression, &site);
+        let value = calculate(&book, input)?;
         let seen = line.split_once("\ts:").ok_or("observation")?.1;
         if !matches!(&value, Value::Text(text) if **text == *seen) {
             found.push(format!("{input}: oracle {seen:?}, calculated {value:?}"));
         }
     }
     Ok(found)
+}
+
+/// The codes with spaces, escapes and spaces that begin a section, in every locale of the table: each line
+/// of `format_spaces_observations.tsv` is the result of a row of `format_spaces_inputs.txt` for the group of
+/// locales that gave the same results (`observe_locales.py`).
+#[test]
+fn spaces_and_escapes_are_read_as_the_oracle_reads_them() -> Result<(), Box<dyn StdError>> {
+    let inputs: Vec<String> = fs::read_to_string(format!("{DATA}/format_spaces_inputs.txt"))?
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    let observed = fs::read_to_string(format!("{DATA}/format_spaces_observations.tsv"))?;
+    let mut found = Vec::new();
+    let mut checked = 0;
+    for line in observed.lines() {
+        let mut fields = line.splitn(3, '\t');
+        let (Some(tags), Some(row), Some(seen)) = (fields.next(), fields.next(), fields.next())
+        else {
+            return Err("observation".into());
+        };
+        let input = inputs.get(row.parse::<usize>()?).ok_or("row")?;
+        let seen = seen.strip_prefix("s:").ok_or("observation")?;
+        for tag in tags.split(',') {
+            checked += 1;
+            let value = calculate(&book(tag)?, input)?;
+            let differs = !matches!(&value, Value::Text(text) if **text == *seen);
+            let listed = known_in("format_spaces_known.tsv", tag)?
+                .iter()
+                .any(|known| known == input);
+            if differs != listed {
+                found.push(format!(
+                    "{tag} {input}: oracle {seen:?}, calculated {value:?}, listed as known: {listed}"
+                ));
+            }
+        }
+    }
+    assert_eq!(
+        checked,
+        inputs.len() * Locale::supported().count(),
+        "every input in every locale"
+    );
+    assert!(
+        found.is_empty(),
+        "{} differences\n{}",
+        found.len(),
+        found.join("\n")
+    );
+    Ok(())
 }
 
 macro_rules! locales {

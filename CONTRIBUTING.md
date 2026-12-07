@@ -186,6 +186,7 @@ scripts/oracle-run.sh observe_labels.py    <cases> <output>                     
 scripts/oracle-run.sh observe_external.py <output>                              # references to the cache of an external link
 scripts/oracle-run.sh observe_tables.py   <output>                              # structured references of a table part
 scripts/oracle-run.sh observe_locale.py   <tag> <data> <inputs> <output>         # a system locale of the office
+scripts/oracle-run.sh observe_locales.py <inputs> <output> <tag>...             # the same formulas in many system locales, grouped by result
 scripts/oracle-run.sh observe_l10n_office.py <output-dir>                         # the locale of each format against the profile of the office
 scripts/oracle-run.sh dump_locale.py <output.json> <tag>[=<lcid>]...              # what the office knows of a locale
 scripts/oracle-run.sh observe_collation.py <output.json> <root-tag> <tag>...      # the order of texts of each locale

@@ -99,34 +99,89 @@ const STANDARD_CODES: [&str; 10] = [
 /// The no-break space, which is how many locales write the separator of thousands.
 const NO_BREAK_SPACE: char = '\u{a0}';
 
-/// What the places of a format hold, leaving out what is quoted or between brackets.
-fn written(format: &str) -> String {
-    let mut out = String::new();
-    let (mut quoted, mut bracketed) = (false, false);
-    for c in format.chars() {
-        match c {
-            '"' if !bracketed => quoted = !quoted,
-            '[' if !quoted => bracketed = true,
-            ']' if !quoted => bracketed = false,
-            _ if !quoted && !bracketed => out.push(c),
-            _ => {}
+/// What a code of a format holds that decides how the oracle reads its separators in a locale whose characters are
+/// not English's: the characters that are neither quoted nor between brackets, and the spaces and escapes that it
+/// treats as characters that group thousands.
+#[derive(Default)]
+struct Spelling {
+    /// A `,` that is not escaped, or the character that groups thousands written as it is.
+    separator: bool,
+    /// A space (or a no-break space) after a place for a digit, not before a currency in brackets.
+    space: bool,
+    /// A space that begins a section, before or after its conditions and colors, or an escaped space (after a
+    /// place for a digit or at the start) or an escaped hyphen.
+    marked: bool,
+}
+
+impl Spelling {
+    fn of(format: &str, group: char) -> Self {
+        let mut found = Self::default();
+        for section in split_sections(format) {
+            let (blank, body) = skip_opening(&section);
+            found.marked |= blank;
+            let characters: Vec<char> = body.chars().collect();
+            let (mut quoted, mut after_digit, mut at) = (false, false, 0);
+            while at < characters.len() {
+                let c = characters[at];
+                at += 1;
+                if quoted {
+                    quoted = c != '"';
+                    continue;
+                }
+                match c {
+                    '"' => quoted = true,
+                    '\\' => {
+                        let escaped = characters.get(at);
+                        found.marked |= (escaped == Some(&' ') && (after_digit || at == 1))
+                            || escaped == Some(&'-');
+                        at += 1;
+                        after_digit = false;
+                    }
+                    '_' | '*' => {
+                        at += 1;
+                        after_digit = false;
+                    }
+                    '[' => {
+                        let end = characters[at..].iter().position(|next| *next == ']');
+                        at = end.map_or(characters.len(), |end| at + end + 1);
+                    }
+                    '0' | '#' | '?' => after_digit = true,
+                    ' ' | NO_BREAK_SPACE => {
+                        // A space before a currency bracket is a space of the text, not a group.
+                        let currency = characters[at..].starts_with(&['[', '$']);
+                        found.space |= after_digit && !currency;
+                        found.separator |= c == group;
+                    }
+                    other => {
+                        found.separator |= other == ',' || other == group;
+                        after_digit = false;
+                    }
+                }
+            }
         }
+        found
     }
-    out
+
+    /// Whether the oracle takes a `.` as a character of the text where the decimal point is `,`: the code has a
+    /// character that groups thousands, or one that it treats as such.
+    fn point_is_text(&self) -> bool {
+        self.separator || self.space || self.marked
+    }
 }
 
 impl Marks {
-    /// The characters that a format is read with in the locale of the calculation. The oracle reads the
-    /// decimal point and the separator of thousands of the locale (and `,` as the thousands where the
-    /// locale's decimal point is `.`), except the standard codes, which are English. Where the locale
-    /// writes the decimal point as `,` and groups with neither `,` nor `.`, a `.` is the decimal point only
-    /// in a format that has no `,` and no separator of thousands.
+    /// The characters that a format is read with in the locale of the calculation, as the oracle reads them
+    /// (`l10n.md` has the cases). The standard codes are English. Where the decimal point is `,`, a `.` is the
+    /// decimal point unless the code has a character that groups (see `Spelling`). In the other locales `.`
+    /// and `,` are read as English does, `,` also grouping, until the code has a space or an escape that makes
+    /// the characters of the locale the only separators.
     fn of(format: &str) -> Self {
         let (decimal, group) =
             crate::locale_scope::with(|locale| (locale.decimal(), locale.group()));
         if STANDARD_CODES.contains(&format) {
             return Self::ENGLISH;
         }
+        let spelling = || Spelling::of(format, group);
         match (decimal, group) {
             ('.', ',') => Self::ENGLISH,
             (',', '.') => Self {
@@ -134,20 +189,13 @@ impl Marks {
                 group: '.',
                 also: None,
             },
-            ('.', other) => Self {
-                point: '.',
-                group: other,
-                also: Some(','),
-            },
-            (',', other) => {
-                let also = (other == NO_BREAK_SPACE).then_some(' ');
+            (',', NO_BREAK_SPACE) => {
                 let marks = Self {
                     point: ',',
-                    group: other,
-                    also,
+                    group: NO_BREAK_SPACE,
+                    also: Some(' '),
                 };
-                let places = written(format);
-                if places.chars().any(|c| c == ',' || marks.is_group(c)) {
+                if spelling().point_is_text() {
                     marks
                 } else {
                     Self {
@@ -156,7 +204,46 @@ impl Marks {
                     }
                 }
             }
-            _ => Self::ENGLISH,
+            (',', other) => {
+                let marks = Self {
+                    point: ',',
+                    group: other,
+                    also: None,
+                };
+                if spelling().point_is_text() {
+                    marks
+                } else {
+                    Self {
+                        point: '.',
+                        ..marks
+                    }
+                }
+            }
+            // The other locales read `.` and `,` as English does, with `,` also grouping, unless the code has an
+            // escaped space or hyphen or a space that begins a section (or, where a no-break space groups, a
+            // space after the places), and then only the characters of the locale are the separators.
+            (decimal, other) => {
+                let spelling = spelling();
+                let spaces = other == NO_BREAK_SPACE;
+                let own = spelling.marked || (spaces && spelling.space);
+                match (own, spaces) {
+                    (true, true) => Self {
+                        point: decimal,
+                        group: other,
+                        also: Some(' '),
+                    },
+                    (true, false) => Self {
+                        point: decimal,
+                        group: other,
+                        also: None,
+                    },
+                    (false, _) => Self {
+                        point: '.',
+                        group: ',',
+                        also: (!spaces && other != ',').then_some(other),
+                    },
+                }
+            }
         }
     }
 }
@@ -198,13 +285,42 @@ fn general_section(text: &str) -> Option<Section> {
     })
 }
 
+/// The section without the spaces and the brackets (conditions and colors, not currencies) that open it, and
+/// whether a space was among them.
+fn skip_opening(text: &str) -> (bool, &str) {
+    let mut rest = text;
+    let mut blank = false;
+    loop {
+        let trimmed = rest.trim_start_matches(' ');
+        blank |= trimmed.len() < rest.len();
+        match trimmed.strip_prefix('[') {
+            Some(after) if !after.starts_with('$') => {
+                rest = after.split_once(']').map_or("", |(_, tail)| tail);
+            }
+            _ => return (blank, trimmed),
+        }
+    }
+}
+
+/// Whether a section has a place for a text outside its quotes.
+fn has_text_place(characters: &[char]) -> bool {
+    let mut quoted = false;
+    characters.iter().any(|c| {
+        quoted ^= *c == '"';
+        *c == '@' && !quoted
+    })
+}
+
 fn parse_section(text: &str, marks: Marks) -> Section {
     if let Some(section) = general_section(text) {
         return section;
     }
-    // The spaces that begin a format are not written (`" 0"`), and a space that is escaped or quoted is.
-    let blank_first = text.starts_with(' ');
-    let characters: Vec<char> = text.trim_start_matches(' ').chars().collect();
+    // The spaces that begin a section are not written (`" 0"`, `"[<9] 0"`), whether they come before or after the
+    // conditions and colors that open it; a space that is escaped or quoted is.
+    let (blank_first, body) = skip_opening(text);
+    let characters: Vec<char> = body.chars().collect();
+    // In a section with a place for a text the separators of thousands are written as they are.
+    let for_text = has_text_place(&characters);
     let mut tokens = Vec::new();
     let mut at = 0;
     let mut seen_point = false;
@@ -255,15 +371,24 @@ fn parse_section(text: &str, marks: Marks) -> Section {
                 seen_point = true;
                 tokens.push(Token::Point);
             }
+            // A space before a currency is a space of the text, whether or not it groups.
+            ' ' if characters[at..].starts_with(&['[', '$']) => {
+                tokens.push(Token::Literal(" ".to_owned()));
+            }
+            separator if marks.is_group(separator) && for_text => {
+                tokens.push(Token::Literal(separator.to_string()));
+            }
             separator if marks.is_group(separator) => {
                 let before = matches!(tokens.last(), Some(Token::Digit(_) | Token::Scale));
+                // A literal between places does not end the digits: what follows a place is still grouped.
+                let placed = tokens.iter().any(|token| matches!(token, Token::Digit(_)));
                 let after = characters[at..]
                     .iter()
                     .find(|next| !marks.is_group(**next))
                     .is_some_and(|next| matches!(next, '0' | '#' | '?'));
-                tokens.push(if before && after {
+                tokens.push(if placed && after {
                     Token::Group
-                } else if !before && after && !seen_point && separator == '.' && !blank_first {
+                } else if !placed && after && !seen_point && separator == '.' && !blank_first {
                     // A `.` with no place before it that the locale groups thousands with is the decimal
                     // point, as it is where it does not.
                     seen_point = true;
@@ -1051,7 +1176,8 @@ pub(crate) fn format_refused(format: &str) -> bool {
                     '"' => quoted = true,
                     _ => {}
                 }
-                content = true;
+                // The spaces that begin a section are not content.
+                content |= character != ' ';
                 continue;
             }
             content = true;
@@ -1236,7 +1362,7 @@ fn write_number(format: &str, value: f64, marks: Marks) -> String {
 
 /// The comparison that opens a section of a format (`[>100]`) and the number it compares with.
 fn condition_of(section: &str) -> Option<(&str, f64)> {
-    let mut rest = section;
+    let mut rest = section.trim_start_matches(' ');
     while let Some(after) = rest.strip_prefix('[') {
         let (inside, tail) = after.split_once(']')?;
         let at = inside.find(|c: char| c.is_ascii_digit() || c == '-' || c == '.');
@@ -1246,7 +1372,7 @@ fn condition_of(section: &str) -> Option<(&str, f64)> {
         {
             return Some((&inside[..at], number));
         }
-        rest = tail;
+        rest = tail.trim_start_matches(' ');
     }
     None
 }
@@ -1299,17 +1425,28 @@ pub(crate) fn text_with(format: &str, text: &str) -> String {
         1 => &sections[0],
         _ => return text.to_owned(),
     };
-    let section = parse_section(candidate, Marks::of(format));
-    if !section.tokens.contains(&Token::Text) {
+    // A section of spaces only is no section: the text stays as it is.
+    if !candidate.is_empty() && candidate.chars().all(|c| c == ' ') {
         return text.to_owned();
     }
+    let marks = Marks::of(format);
+    let section = parse_section(candidate, marks);
+    // The fourth section writes only what it holds, and a format of one section leaves a text as it is when
+    // it has no place for one.
+    if sections.len() == 1 && !section.tokens.contains(&Token::Text) {
+        return text.to_owned();
+    }
+    // The places for digits and the point are characters of the text; a separator of thousands is not.
     section
         .tokens
         .iter()
         .map(|token| match token {
             Token::Text => text.to_owned(),
             Token::Literal(literal) => literal.clone(),
-            _ => String::new(),
+            Token::Digit(place) => place.to_string(),
+            Token::Point => marks.point.to_string(),
+            Token::Percent => "%".to_owned(),
+            Token::Group | Token::Scale | Token::Exponent(_) => String::new(),
         })
         .collect()
 }
