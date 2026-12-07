@@ -330,58 +330,33 @@ pub(crate) const NAMED_COLORS: [(&str, &str); 8] = [
     ("#ffff00", "YELLOW"),
 ];
 
-/// The Windows language identifier, in hexadecimal as `[$-409]` has it, of each locale, and of
-/// each language alone.
-pub(crate) const LANGUAGE_IDS: [(&str, Option<&str>, &str); 39] = [
-    ("en", Some("US"), "409"),
-    ("en", Some("GB"), "809"),
-    ("en", Some("AU"), "C09"),
-    ("en", Some("CA"), "1009"),
-    ("de", Some("DE"), "407"),
-    ("de", Some("AT"), "C07"),
-    ("de", Some("CH"), "807"),
-    ("fr", Some("FR"), "40C"),
-    ("fr", Some("CA"), "C0C"),
-    ("fr", Some("CH"), "100C"),
-    ("es", Some("ES"), "C0A"),
-    ("es", Some("MX"), "80A"),
-    ("es", Some("AR"), "2C0A"),
-    ("es", Some("CO"), "240A"),
-    ("it", Some("IT"), "410"),
-    ("pt", Some("BR"), "416"),
-    ("pt", Some("PT"), "816"),
-    ("nl", Some("NL"), "413"),
-    ("ru", Some("RU"), "419"),
-    ("pl", Some("PL"), "415"),
-    ("ja", Some("JP"), "411"),
-    ("zh", Some("CN"), "804"),
-    ("zh", Some("TW"), "404"),
-    ("ko", Some("KR"), "412"),
-    ("sv", Some("SE"), "41D"),
-    ("tr", Some("TR"), "41F"),
-    ("ar", None, "1"),
-    ("en", None, "9"),
-    ("de", None, "7"),
-    ("fr", None, "C"),
-    ("es", None, "A"),
-    ("it", None, "10"),
-    ("pt", None, "16"),
-    ("nl", None, "13"),
-    ("ru", None, "19"),
-    ("pl", None, "15"),
-    ("ja", None, "11"),
-    ("ko", None, "12"),
-    ("sv", None, "1D"),
+/// The Windows language identifier, in hexadecimal as `[$-409]` has it, of each language alone: the
+/// locales have theirs in their tables.
+pub(crate) const NEUTRAL_LANGUAGE_IDS: [(&str, &str); 13] = [
+    ("ar", "1"),
+    ("en", "9"),
+    ("de", "7"),
+    ("fr", "C"),
+    ("es", "A"),
+    ("it", "10"),
+    ("pt", "16"),
+    ("nl", "13"),
+    ("ru", "19"),
+    ("pl", "15"),
+    ("ja", "11"),
+    ("ko", "12"),
+    ("sv", "1D"),
 ];
 
 /// The Windows language identifier of the locale, or of the language when `country` is `None`.
-fn language_id(language: &str, country: Option<&str>) -> Option<&'static str> {
-    let language = language.to_ascii_lowercase();
-    let country = country.map(str::to_ascii_uppercase);
-    LANGUAGE_IDS
-        .iter()
-        .find(|(known, region, _)| *known == language && region.map(str::to_owned) == country)
-        .map(|(_, _, id)| *id)
+fn language_id(language: &str, country: Option<&str>) -> Option<String> {
+    match country {
+        Some(country) => Locale::lcid_of(language, Some(country)).map(|id| format!("{id:X}")),
+        None => NEUTRAL_LANGUAGE_IDS
+            .iter()
+            .find(|(known, _)| known.eq_ignore_ascii_case(language))
+            .map(|(_, id)| (*id).to_owned()),
+    }
 }
 
 /// What `text` stands for in a format code: the text itself when it is made of characters that

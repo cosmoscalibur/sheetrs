@@ -24,6 +24,10 @@ pub enum DateOrder {
 pub(crate) struct LocaleData {
     pub language: &'static str,
     pub country: &'static str,
+    /// The Windows language identifier that `[$-LCID]` names the locale by, when the oracle reads one for it.
+    pub lcid: Option<u32>,
+    /// The sizes of the groups of digits from the right: the first and then the one that repeats.
+    pub grouping: &'static [u8],
     pub decimal: char,
     pub group: char,
     pub list: char,
@@ -131,6 +135,41 @@ impl Locale {
         LOCALES
             .iter()
             .map(|data| format!("{}-{}", data.language, data.country))
+    }
+
+    /// The locale that a Windows language identifier names (`0x409` is `en-US`).
+    #[must_use]
+    pub fn from_lcid(lcid: u32) -> Option<Self> {
+        LOCALES
+            .iter()
+            .find(|data| data.lcid == Some(lcid))
+            .map(Self::of)
+    }
+
+    /// The Windows language identifier of the locale of a language and a country, or of the language alone
+    /// (its primary language: `0xA` of Spanish) when `country` is `None`.
+    #[must_use]
+    pub fn lcid_of(language: &str, country: Option<&str>) -> Option<u32> {
+        match country {
+            Some(country) => find(language, country).and_then(|data| data.lcid),
+            None => LOCALES
+                .iter()
+                .find(|data| data.language.eq_ignore_ascii_case(language))
+                .and_then(|data| data.lcid)
+                .map(|lcid| lcid & 0x3FF),
+        }
+    }
+
+    /// The sizes of the groups of digits of the locale from the right: the first and then the one that repeats.
+    #[must_use]
+    pub fn grouping(&self) -> &'static [u8] {
+        self.data.grouping
+    }
+
+    /// The Windows language identifier that `[$-LCID]` names the locale by, when the oracle reads one for it.
+    #[must_use]
+    pub fn lcid(&self) -> Option<u32> {
+        self.data.lcid
     }
 
     /// The language of the locale, as `es`.

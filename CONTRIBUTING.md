@@ -188,6 +188,7 @@ scripts/oracle-run.sh observe_l10n_office.py <output-dir>                       
 scripts/oracle-run.sh dump_locale.py <output.json> <tag>[=<lcid>]...              # what the office knows of a locale
 scripts/oracle-run.sh observe_collation.py <output.json> <root-tag> <tag>...      # the order of texts of each locale
 scripts/oracle-run.sh observe_order.py    <tag> <words> <output>                  # how a formula orders words in a locale
+scripts/oracle-run.sh observe_lcid.py     <output>                                # the language identifiers of a format that the office reads
 scripts/run.sh python3 crates/sheetrs-testkit/oracle/gen_locale_data.py crates/sheetrs-core/data/locales.json crates/sheetrs-core/src/locale_data.rs
 scripts/run.sh python3 crates/sheetrs-testkit/oracle/gen_collation_data.py <collation.json> crates/sheetrs-formula/src/collation_data.rs
 ```

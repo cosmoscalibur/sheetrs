@@ -96,52 +96,7 @@ fn lcid_locale(code: &str) -> Option<Locale> {
     if !code.bytes().all(|digit| digit.is_ascii_hexdigit()) {
         return None;
     }
-    let tag = match u32::from_str_radix(code, 16).ok()? {
-        0x409 => "en-US",
-        0x240A => "es-CO",
-        0x80A => "es-MX",
-        0xC0A => "es-ES",
-        0x407 => "de-DE",
-        0x40C => "fr-FR",
-        0x809 => "en-GB",
-        0x416 => "pt-BR",
-        0x411 => "ja-JP",
-        0xC09 => "en-AU",
-        0x1009 => "en-CA",
-        0x4009 => "en-IN",
-        0x2C0A => "es-AR",
-        0x340A => "es-CL",
-        0x280A => "es-PE",
-        0x200A => "es-VE",
-        0xC0C => "fr-CA",
-        0x80C => "fr-BE",
-        0x100C => "fr-CH",
-        0xC07 => "de-AT",
-        0x807 => "de-CH",
-        0x410 => "it-IT",
-        0x413 => "nl-NL",
-        0x816 => "pt-PT",
-        0x419 => "ru-RU",
-        0x415 => "pl-PL",
-        0x41F => "tr-TR",
-        0x804 => "zh-CN",
-        0x404 => "zh-TW",
-        0x412 => "ko-KR",
-        0x41D => "sv-SE",
-        0x406 => "da-DK",
-        0x40B => "fi-FI",
-        0x414 => "nb-NO",
-        0x405 => "cs-CZ",
-        0x408 => "el-GR",
-        0x40E => "hu-HU",
-        0x418 => "ro-RO",
-        0x422 => "uk-UA",
-        0x421 => "id-ID",
-        0x42A => "vi-VN",
-        0x41E => "th-TH",
-        _ => return None,
-    };
-    Locale::from_tag(tag).ok()
+    Locale::from_lcid(u32::from_str_radix(code, 16).ok()?)
 }
 
 /// The pieces of a run of `N`: the day of the week short (`NN`), long (`NNN`) and long followed by a comma

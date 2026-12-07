@@ -7,10 +7,22 @@ that a locale is added by dumping it and running this again.
 
 import json
 import sys
+import unicodedata
 
 
 def rust_string(text):
-    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    """A Rust string. Every non-ASCII character is written as `\\u{..}` when the text is not in the normal form NFC,
+    which Rust does not accept as written."""
+    plain = unicodedata.normalize("NFC", text) == text
+    out = []
+    for c in text:
+        if c in ('\\', '"'):
+            out.append("\\" + c)
+        elif c.isascii() or plain:
+            out.append(c)
+        else:
+            out.append(f"\\u{{{ord(c):x}}}")
+    return '"' + "".join(out) + '"'
 
 
 def rust_char(text):
@@ -49,6 +61,8 @@ def main():
             "    LocaleData {",
             f"        language: {rust_string(language)},",
             f"        country: {rust_string(country)},",
+            f"        lcid: {'None' if item['lcid'] is None else 'Some(' + hex(item['lcid']) + ')'},",
+            f"        grouping: &{item['grouping']},",
             f"        decimal: {rust_char(item['decimal'])},",
             f"        group: {rust_char(item['group'])},",
             f"        list: {rust_char(item['list'])},",
