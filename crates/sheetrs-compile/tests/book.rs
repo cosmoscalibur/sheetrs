@@ -43,7 +43,7 @@ fn unique_path(stem: &str, format: BookFormat) -> std::path::PathBuf {
 
 fn options() -> RunOptions {
     RunOptions {
-        now: Clock::Fixed(46_000.5),
+        now: Some(46_000.5),
         seed: Some(1),
         all: false,
     }

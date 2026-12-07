@@ -17,9 +17,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("usage: production <input.xlsx> <output.xlsx>".into());
     };
     let mut workbook = sheetrs_xlsx::read(File::open(input)?)?;
-    let now = Clock::System {
-        utc_offset_minutes: -300,
-    };
+    let now = Clock::Local;
 
     // 1. The operations are composed from the headers of the table.
     let flow = Flow {

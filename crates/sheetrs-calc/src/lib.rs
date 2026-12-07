@@ -13,26 +13,29 @@ pub use graph::{Cone, Report};
 pub enum Clock {
     /// A serial date of the date system of the workbook with the time as its fraction.
     Fixed(f64),
-    /// The time of the system in the time zone `utc_offset_minutes` east of UTC (negative to
-    /// the west), which the caller gives.
-    System {
-        /// Minutes east of UTC.
-        utc_offset_minutes: i32,
-    },
+    /// The clock of the system in local time: the time zone that the system the calculation runs
+    /// on has, with the rules of its daylight saving time at that instant.
+    Local,
+    /// The clock of the system in UTC.
+    Utc,
 }
 
 impl Clock {
     /// The moment as a serial date of `date_system`.
     pub(crate) fn serial(self, date_system: sheetrs_core::DateSystem) -> Result<f64, Error> {
-        let utc_offset_minutes = match self {
-            Self::Fixed(serial) => return Ok(serial),
-            Self::System { utc_offset_minutes } => utc_offset_minutes,
-        };
+        if let Self::Fixed(serial) = self {
+            return Ok(serial);
+        }
         let elapsed = since_epoch()?;
-        let local = i64::try_from(elapsed.as_secs())
-            .map_err(|_| Error::Clock)?
-            .checked_add(i64::from(utc_offset_minutes) * 60)
-            .ok_or(Error::Clock)?;
+        let seconds = i64::try_from(elapsed.as_secs()).map_err(|_| Error::Clock)?;
+        let offset = match self {
+            Self::Local => {
+                let instant = jiff::Timestamp::new(seconds, 0).map_err(|_| Error::Clock)?;
+                i64::from(jiff::tz::TimeZone::system().to_offset(instant).seconds())
+            }
+            _ => 0,
+        };
+        let local = seconds.checked_add(offset).ok_or(Error::Clock)?;
         let day = date_system
             .serial_of_epoch_day(local.div_euclid(86_400))
             .and_then(|serial| i32::try_from(serial).ok())

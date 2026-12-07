@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use sheetrs_compile::{
-    Book, BookFormat, Clock, Document, Program, RunOptions, Values, compile, read_book, write_book,
+    Book, BookFormat, Document, Program, RunOptions, Values, compile, read_book, write_book,
 };
 use sheetrs_core::{Cell, CellPos, CellRef, Formula, NamedExpression, Value, Workbook};
 
@@ -153,7 +153,7 @@ fn wasm_writes_the_book_the_native_runtime_writes() -> TestResult {
     let scenario = r#"{"Inputs!A1": 0.07, "Inputs!A3": 2500}"#;
     std::fs::write(directory.join("in.json"), scenario)?;
     let options = RunOptions {
-        now: Clock::Fixed(46_000.75),
+        now: Some(46_000.75),
         seed: Some(11),
         all: false,
     };
@@ -193,7 +193,7 @@ fn wasm_matches_native() -> TestResult {
         r#"{"Inputs!A2": 0, "Inputs!A4": 16, "Inputs!B1": "zeta", "Inputs!A5": -1.5}"#,
     ];
     let options = RunOptions {
-        now: Clock::Fixed(46_000.75),
+        now: Some(46_000.75),
         seed: Some(11),
         all: false,
     };

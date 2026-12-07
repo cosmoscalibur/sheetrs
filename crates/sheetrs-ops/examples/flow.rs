@@ -169,9 +169,7 @@ fn run_timed(
     operations: &[Operation],
 ) -> Result<(), Box<dyn std::error::Error>> {
     let options = Options {
-        now: Clock::System {
-            utc_offset_minutes: -300,
-        },
+        now: Clock::Local,
         all: false,
     };
     let (mut calculating, mut deleting, mut converting, mut hiding) = (

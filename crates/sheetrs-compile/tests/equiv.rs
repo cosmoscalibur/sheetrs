@@ -194,7 +194,7 @@ fn scenario_inputs(scenario: &[(&str, &str, CellInput)]) -> Values {
 
 fn options() -> RunOptions {
     RunOptions {
-        now: Clock::Fixed(46_000.5),
+        now: Some(46_000.5),
         seed: Some(1),
         all: false,
     }

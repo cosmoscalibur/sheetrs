@@ -9,12 +9,19 @@ once a person has narrowed it. It is also the first part of the payload of an ar
   "version": 2,
   "inputs":  [{"name": "rate", "ref": "Data!B1"}],
   "outputs": [{"name": "total", "ref": "Calc!A1:A3"}],
-  "locale": "es-CO"
+  "locale": "es-CO",
+  "clock": "utc"
 }
 ```
 
 `locale` is optional (`en_US` without it): the locale in which the workbook is calculated when it is compiled, which the compiled
 form keeps; `sheetrs compile --locale` wins over it. The field is added without a new version of the manifest, so a reader of this version that precedes it refuses a manifest that has it.
+
+`clock` is optional (`"local"` without it, and `"utc"`): the clock of the system that `TODAY` and `NOW` read when the workbook is
+compiled and when the compiled form runs without a given moment. `"local"` is the time zone of the system where the calculation
+runs and `"utc"` is UTC; a value that is neither, a time zone and an offset among them, is refused. `sheetrs compile --utc` wins over
+it. The compiled form keeps the choice as part of its manifest, so the program of an artifact has no option for it. The field is added
+without a new version of the manifest, as `locale` was.
 
 `name` is optional (the reference names the entry then). An input takes any value, and the workbook is always pruned, so the
 manifest has no type and no pruning flag; a file of version 1 is refused by its version. A reference is `Sheet!A1` or `Sheet!A1:B2`; a sheet name with anything
@@ -30,4 +37,5 @@ but letters, digits and `_` (or one that starts with a digit) is written between
 | Without a declaration, every cell with a formula is an output and every constant that a formula reads, directly or through other formulas, is an input; labels and cells that no formula reads are not. | `detect_formulas_outputs_constants_inputs` in `sheetrs-compile` |
 | Neighbouring cells are one entry: the cells of a column with a formula are a range, and so are the columns that have the same rows. | `detect_formulas_outputs_constants_inputs` in `sheetrs-compile` |
 | A blank cell that a formula names by itself (`=B1+1` with `B1` empty) is an input; a blank cell inside a range is not. When a formula in the cone reads cells that its text does not name (`INDIRECT`, `OFFSET`), every constant of the workbook is an input. | `detect_blank_cells_and_unknown_reads` in `sheetrs-compile` |
+| `clock` is `local` or `utc`, local time when it is absent, and anything else is refused; a compiled workbook runs with the clock of its manifest. | `manifest_clock_is_local_or_utc` and `compiled_workbook_runs_with_the_clock_it_was_compiled_with` in `sheetrs-compile` |
 | An input that holds a formula is refused when the workbook is compiled. | `bad_inputs_refused` in `sheetrs-compile` |

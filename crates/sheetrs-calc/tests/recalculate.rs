@@ -798,60 +798,45 @@ fn epoch_days_now() -> Result<f64, Box<dyn StdError>> {
 }
 
 #[test]
-fn system_clock_uses_time_zone() -> Result<(), Box<dyn StdError>> {
+fn utc_clock_is_the_system_time() -> Result<(), Box<dyn StdError>> {
     // The serial is between the system time before the call and after it, of each date system.
     for (date_system, zero_to_epoch) in [
         (DateSystem::Date1900, 25_569.0),
         (DateSystem::Date1904, 24_107.0),
         (DateSystem::Custom { zero: -40_000 }, 40_000.0),
     ] {
-        for offset in [0, -300, 330, 840] {
-            let before = epoch_days_now()? + f64::from(offset) / 1_440.0 + zero_to_epoch;
-            let got = at_clock(
-                date_system,
-                Clock::System {
-                    utc_offset_minutes: offset,
-                },
-                "NOW()",
-            )??;
-            let after = epoch_days_now()? + f64::from(offset) / 1_440.0 + zero_to_epoch;
-            assert!(
-                before - 1e-9 <= got && got <= after + 1e-9,
-                "{date_system:?} {offset}"
-            );
-        }
+        let before = epoch_days_now()? + zero_to_epoch;
+        let got = at_clock(date_system, Clock::Utc, "NOW()")??;
+        let after = epoch_days_now()? + zero_to_epoch;
+        assert!(
+            before - 1e-9 <= got && got <= after + 1e-9,
+            "{date_system:?}"
+        );
     }
     Ok(())
 }
 
 #[test]
-fn today_follows_time_zone() -> Result<(), Box<dyn StdError>> {
-    let today = |offset: i32| {
-        at_clock(
-            DateSystem::Date1900,
-            Clock::System {
-                utc_offset_minutes: offset,
-            },
-            "TODAY()",
-        )
+fn local_clock_is_the_system_time_in_the_zone_of_the_system() -> Result<(), Box<dyn StdError>> {
+    let offset_days = || -> Result<f64, Box<dyn StdError>> {
+        let seconds = i64::try_from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_secs(),
+        )?;
+        let zone = jiff::tz::TimeZone::system();
+        Ok(f64::from(zone.to_offset(jiff::Timestamp::new(seconds, 0)?).seconds()) / 86_400.0)
     };
-    // 24 hours apart is one day apart, whatever the moment of the day.
-    let east = today(720)??;
-    let west = today(-720)??;
-    assert_eq!(east - west, 1.0);
-    assert_eq!(east, east.floor());
+    let before = epoch_days_now()? + offset_days()? + 25_569.0;
+    let got = at_clock(DateSystem::Date1900, Clock::Local, "NOW()")??;
+    let after = epoch_days_now()? + offset_days()? + 25_569.0;
+    assert!(before - 1e-9 <= got && got <= after + 1e-9, "{got}");
     Ok(())
 }
 
 #[test]
 fn clock_outside_dates_errors() -> Result<(), Box<dyn StdError>> {
-    let result = at_clock(
-        DateSystem::Custom { zero: i64::MIN },
-        Clock::System {
-            utc_offset_minutes: 0,
-        },
-        "NOW()",
-    )?;
+    let result = at_clock(DateSystem::Custom { zero: i64::MIN }, Clock::Utc, "NOW()")?;
     assert!(matches!(result, Err(sheetrs_calc::Error::Clock)));
     Ok(())
 }

@@ -31,11 +31,10 @@ results of the model.
 | A reference that only gives its place (`ROW(A5)`, `COLUMNS(A5:C6)`, `ISFORMULA(A5)`, `FORMULA(A5)`) is a reader of the cell it names when that cell changes: `Dependencies::recalculate_changed` calculates the formula again, as `readers_of` lists it and as the office does (a cached value of `ROW(A5)` is replaced when `A5` is typed over, and a formula that reads another cell keeps its cached value). The result of `ROW` does not change with the cell, but `ISFORMULA` and `FORMULA` do when the cell goes from a value to a formula, and one rule for the whole family costs a calculation of a cheap formula. The pruning of the compilation reads `Cone::places` apart, because there the cell has to exist but its value is not an input. | `changed_cell_calculates_position_readers` in `sheetrs-calc` and `position_readers_follow_changed_cell` (oracle) |
 
 `TODAY` and `NOW` are the moment of `Options::now`, a `Clock`: `Fixed` is a serial date of the date
-system of the workbook, and `System` is the time of the system in the time zone that the caller gives
-as minutes east of UTC, converted to a serial date of that date system. On the machine where the
-oracle was compared it gave the local time (`UTC-5`), so `compare` sets the zone with
-`UTC_OFFSET_MINUTES`. Tests: `system_clock_uses_time_zone`,
-`today_follows_time_zone` and `clock_outside_dates_errors`
+system of the workbook, `Utc` is the time of the system in UTC and `Local` is the time of the system in the time zone that
+the system where the calculation runs has at that instant. Both are converted
+to a serial date of the date system. Tests: `utc_clock_is_the_system_time`,
+`local_clock_is_the_system_time_in_the_zone_of_the_system` and `clock_outside_dates_errors`
 in `sheetrs-calc`.
 
 The oracle evaluates `NOW` and `TODAY` when each cell is read, which is minutes after the file is

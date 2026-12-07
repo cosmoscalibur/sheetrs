@@ -156,6 +156,7 @@ pub fn detect(workbook: &Workbook) -> Result<Manifest, Error> {
         inputs,
         outputs,
         locale: None,
+        clock: None,
     })
 }
 

@@ -8,14 +8,14 @@ use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use sheetrs_compile::{
-    Book, BookFormat, Clock, Document, Manifest, Program, RunOptions, Values, locate, payload_of,
+    Book, BookFormat, Document, Manifest, Program, RunOptions, Values, locate, payload_of,
     reference_run,
 };
 use sheetrs_core::Workbook;
 
 pub mod cli;
+pub mod instant;
 pub mod runtime;
-pub mod zone;
 
 /// What a command can fail with, as the text it prints.
 pub type Failure = Box<dyn std::error::Error>;
@@ -29,11 +29,9 @@ pub struct RunArgs {
     pub output: Option<String>,
     /// Where the whole workbook goes, which needs the original workbook in the artifact.
     pub output_book: Option<PathBuf>,
-    /// The moment of the calculation as a serial date; the clock of the system when it is not given.
+    /// The moment of the calculation as a serial date; the clock of the system that the workbook was compiled
+    /// with when it is not given.
     pub now: Option<f64>,
-    /// The minutes east of UTC of the clock of the system, as `--utc-offset` gives them; UTC when it
-    /// is not given.
-    pub utc_offset: i32,
     /// The seed of the random functions.
     pub seed: Option<u64>,
     /// A payload, or an artifact that carries one, in place of the one at the end of the program.
@@ -74,14 +72,7 @@ impl RunArgs {
             "--input" | "-i" => self.input = Some(value(name)?),
             "--output" | "-o" => self.output = Some(value(name)?),
             "--output-book" => self.output_book = Some(PathBuf::from(value(name)?)),
-            "--now" => {
-                self.now = Some(zone::moment(&value(name)?)?);
-            }
-            "--utc-offset" => {
-                self.utc_offset = value(name)?
-                    .parse()
-                    .map_err(|_| "--utc-offset is minutes")?;
-            }
+            "--now" => self.now = Some(instant::moment(&value(name)?)?),
             "--seed" => self.seed = Some(value(name)?.parse().map_err(|_| "--seed is a number")?),
             "--payload" => self.payload = Some(PathBuf::from(value(name)?)),
             "--manifest" => self.print_manifest = true,
@@ -95,12 +86,7 @@ impl RunArgs {
 
     fn options(&self) -> RunOptions {
         RunOptions {
-            now: self.now.map_or(
-                Clock::System {
-                    utc_offset_minutes: self.utc_offset,
-                },
-                Clock::Fixed,
-            ),
+            now: self.now,
             seed: self.seed,
             all: self.calculation == Calculation::Everything,
         }

@@ -2,16 +2,17 @@
 
 A compiled workbook is the workbook as it is once opened and calculated: the compiler calculates what `LibreOffice` calculates
 when it opens a file (the formulas the file does not trust, the volatile ones and those that read them), at the moment given by
-`sheetrs compile --now` (the system clock in UTC by default), and keeps the results with the dependencies between the formulas. A
+`sheetrs compile --now` (the clock of the system that the manifest chooses by default), and keeps the results with the dependencies between the formulas. A
 run puts the inputs in, calculates what depends on the inputs that changed, and gives the outputs.
 
 - **What is calculated.** The formulas that read a changed cell, those that read them in turn, and the ones that are always
   pending: volatile formulas (`NOW`, `TODAY`, `RAND`, `RANDBETWEEN`, ...), what reads them, and formulas that read each other.
   An input that is given the value it already has changes nothing. An input that is not given keeps the value it has, which is
   the one of the compiled workbook or the one of the last run.
-- **Clock and seed.** `RunOptions::now` is a [`Clock`](../../../crates/sheetrs-calc/src/lib.rs) (the system one or a serial date)
-  and `seed` the seed of the random functions; with both given, a run reproduces. `--now`, `--utc-offset` and `--seed` of the
-  program give them. The locale is fixed when the workbook is compiled (see [the command line](cli.md)).
+- **Clock and seed.** `RunOptions::now` is a serial date, and without it `TODAY` and `NOW` read the clock of the system that the
+  manifest chose when the workbook was compiled (`clock`, local time or UTC: see [the manifest](manifest.md)); `seed` is the seed
+  of the random functions, and with both given a run reproduces. `--now` and `--seed` of the program give them. The locale and
+  the clock of the system are fixed when the workbook is compiled (see [the command line](cli.md)).
 - **Input data.** A JSON object from a name or a reference to a value: a number, a boolean, a text, `null` for an empty cell or
   `{"error": "#N/A"}`; a range takes a list of rows (a flat list for one row or one column). A reference inside the rectangle
   of an input is an input (`Data!A2` for the input `Data!A1:A3`). `{"inputs": {...}}` is read as the object it holds. An input

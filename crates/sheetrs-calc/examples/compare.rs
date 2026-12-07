@@ -467,13 +467,9 @@ impl Tally {
     }
 }
 
-/// The clock of the calculation: the time of the system in the zone that the environment variable
-/// `UTC_OFFSET_MINUTES` gives (UTC when it is absent), which is the one the oracle uses for its own
-/// clock.
-fn clock() -> Result<Clock, Box<dyn std::error::Error>> {
-    let utc_offset_minutes =
-        std::env::var("UTC_OFFSET_MINUTES").map_or(Ok(0), |text| text.parse())?;
-    Ok(Clock::System { utc_offset_minutes })
+/// The clock of the calculation: the local time of the system, which is the clock the oracle uses.
+fn clock() -> Clock {
+    Clock::Local
 }
 
 /// The kinds of the oracle and the places that differ.
@@ -612,7 +608,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let report = recalculate(
         &mut workbook,
         Options {
-            now: clock()?,
+            now: clock(),
             all: std::env::var("ALL").is_ok(),
         },
     )?;

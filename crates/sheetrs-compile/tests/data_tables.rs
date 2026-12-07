@@ -162,7 +162,7 @@ fn compiled_data_table_is_the_workbook_without_compiling() -> Result<(), Box<dyn
     assert!(view.get(CellPos { row: 1, col: 1 }).is_some());
     assert!(view.get(CellPos { row: 8, col: 0 }).is_none());
     let options = RunOptions {
-        now: Clock::Fixed(45_000.5),
+        now: Some(45_000.5),
         seed: Some(1),
         all: false,
     };

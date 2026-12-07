@@ -10,28 +10,17 @@ use crate::payload::{Book, BookFormat, Payload, Section};
 use crate::{Error, Target, model};
 
 /// What a run reads from outside the workbook.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct RunOptions {
-    /// The moment that `TODAY` and `NOW` give.
-    pub now: Clock,
+    /// The moment that `TODAY` and `NOW` give, as a serial date; the clock of the system that the
+    /// manifest chooses when it is not given.
+    pub now: Option<f64>,
     /// The seed of `RAND`, `RANDBETWEEN` and `RANDARRAY`; the generator of the system when it
     /// is not given.
     pub seed: Option<u64>,
     /// Whether every formula is calculated, as a forced calculation does, and not only what the
     /// inputs change and what is volatile.
     pub all: bool,
-}
-
-impl Default for RunOptions {
-    fn default() -> Self {
-        Self {
-            now: Clock::System {
-                utc_offset_minutes: 0,
-            },
-            seed: None,
-            all: false,
-        }
-    }
 }
 
 /// A cell or a range of the workbook, by the index of its sheet.
@@ -286,12 +275,20 @@ fn configure(workbook: &mut Workbook, options: &RunOptions) {
     });
 }
 
+/// The moment of a run: the one given, or the clock of the system that the manifest chooses.
+fn clock_of(manifest: &Manifest, options: &RunOptions) -> Clock {
+    options
+        .now
+        .map_or_else(|| manifest.system_clock().clock(), Clock::Fixed)
+}
+
 /// What a workbook that is read from its file does after the inputs are put in: the formulas that
 /// read a changed cell are flagged, and what is pending is calculated, as it is when the file is
 /// opened: the formulas the file does not trust, the volatile ones and those that read them.
 fn calculate_pending(
     workbook: &mut Workbook,
     changed: &[Changed],
+    manifest: &Manifest,
     options: &RunOptions,
 ) -> Result<sheetrs_calc::Report, Error> {
     configure(workbook, options);
@@ -304,7 +301,7 @@ fn calculate_pending(
     Ok(session.recalculate(
         workbook,
         Options {
-            now: options.now,
+            now: clock_of(manifest, options),
             all: options.all,
         },
     )?)
@@ -422,12 +419,12 @@ impl Program {
     pub fn run(&mut self, inputs: &Values, options: &RunOptions) -> Result<Values, Error> {
         let changed = apply(&mut self.workbook, &self.inputs, inputs)?;
         configure(&mut self.workbook, options);
+        let now = clock_of(&self.manifest, options);
         self.last = Some(if options.all {
-            self.dependencies
-                .recalculate_all(&mut self.workbook, options.now)?
+            self.dependencies.recalculate_all(&mut self.workbook, now)?
         } else {
             self.dependencies
-                .recalculate_changed(&mut self.workbook, &changed, options.now)?
+                .recalculate_changed(&mut self.workbook, &changed, now)?
         });
         Ok(self.outputs())
     }
@@ -552,7 +549,7 @@ fn evaluate(
 ) -> Result<(Workbook, sheetrs_calc::Report), Error> {
     let places = places_of_inputs(manifest, &workbook)?;
     let changed = apply(&mut workbook, &places, inputs)?;
-    let report = calculate_pending(&mut workbook, &changed, options)?;
+    let report = calculate_pending(&mut workbook, &changed, manifest, options)?;
     Ok((workbook, report))
 }
 

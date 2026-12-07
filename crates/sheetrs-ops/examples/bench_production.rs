@@ -74,9 +74,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // `FIXED_NOW=<serial>` freezes `NOW` and `TODAY`, so that two runs write the same bytes.
     let now = match std::env::var("FIXED_NOW") {
         Ok(serial) => Clock::Fixed(serial.parse()?),
-        Err(_) => Clock::System {
-            utc_offset_minutes: -300,
-        },
+        Err(_) => Clock::Local,
     };
     let (mut total, mut peak) = (0, 0);
 

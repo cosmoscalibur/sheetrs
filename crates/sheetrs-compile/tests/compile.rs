@@ -5,8 +5,8 @@ mod common;
 use common::{TestResult, at, formula, num, text, workbook};
 use sheetrs_calc::{Clock, Options, recalculate};
 use sheetrs_compile::{
-    Data, Error, Manifest, Payload, Program, RunOptions, Scalar, Values, artifact, compile, decode,
-    detect, encode, payload_of,
+    Data, Error, Manifest, Payload, Program, RunOptions, Scalar, SystemClock, Values, artifact,
+    compile, decode, detect, encode, payload_of,
 };
 use sheetrs_core::{CellPos, Value, ValueRef, Workbook};
 
@@ -48,7 +48,7 @@ fn model() -> Result<Workbook, Box<dyn std::error::Error>> {
 
 fn clock() -> RunOptions {
     RunOptions {
-        now: Clock::Fixed(45_000.5),
+        now: Some(45_000.5),
         seed: Some(1),
         all: false,
     }
@@ -156,6 +156,58 @@ fn manifest_json_roundtrip() -> TestResult {
     assert_eq!(
         Manifest::from_json(manifest.to_json()?.as_bytes())?,
         manifest
+    );
+    Ok(())
+}
+
+#[test]
+fn manifest_clock_is_local_or_utc() -> TestResult {
+    let manifest = Manifest::from_json(br#"{"version": 2, "clock": "utc"}"#)?;
+    assert_eq!(manifest.system_clock(), SystemClock::Utc);
+    assert_eq!(
+        Manifest::from_json(manifest.to_json()?.as_bytes())?,
+        manifest
+    );
+    let local = Manifest::from_json(br#"{"version": 2, "clock": "local"}"#)?;
+    assert_eq!(local.system_clock(), SystemClock::Local);
+    assert_eq!(
+        Manifest::from_json(br#"{"version": 2}"#)?.system_clock(),
+        SystemClock::Local
+    );
+    for bad in [r#""+01:00""#, r#""UTC""#, "60"] {
+        let text = format!(r#"{{"version": 2, "clock": {bad}}}"#);
+        assert!(
+            matches!(
+                Manifest::from_json(text.as_bytes()),
+                Err(Error::Manifest(_))
+            ),
+            "{text}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn compiled_workbook_runs_with_the_clock_it_was_compiled_with() -> TestResult {
+    let mut book = workbook(&[("S", vec![("A1", formula("TODAY()"))])], &[], &[])?;
+    let manifest =
+        Manifest::from_json(br#"{"version": 2, "outputs": [{"ref": "S!A1"}], "clock": "utc"}"#)?;
+    let compiled = compile(&mut book, Some(&manifest), None)?;
+    let mut program = Program::load(&compiled.payload)?;
+    let epoch_day = |seconds: u64| seconds / 86_400 + 25_569;
+    let now = || -> Result<u64, Box<dyn std::error::Error>> {
+        Ok(std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_secs())
+    };
+    let before = epoch_day(now()?);
+    let got = scalar(
+        &program.run(&Values::default(), &RunOptions::default())?,
+        "S!A1",
+    );
+    assert!(
+        matches!(got, Some(Scalar::Number(day)) if (f64::from(u32::try_from(before)?)..=f64::from(u32::try_from(epoch_day(now()?))?)).contains(&day)),
+        "{got:?}"
     );
     Ok(())
 }
@@ -797,7 +849,7 @@ fn volatile_injected_clock_seed() -> TestResult {
         program.run(
             &Values::default(),
             &RunOptions {
-                now: Clock::Fixed(now),
+                now: Some(now),
                 seed: Some(seed),
                 all: false,
             },

@@ -1,4 +1,4 @@
-//! The moment that `--now` names.
+//! The instant that `--now` names.
 
 /// Reads the moment of `--now`: a serial date, or an ISO 8601 timestamp (`2026-11-27T14:30:00-05:00`,
 /// `2026-11-27 19:30Z`, `2026-11-27`) whose offset, `Z` or none (UTC), is applied to give the serial of the instant in UTC.

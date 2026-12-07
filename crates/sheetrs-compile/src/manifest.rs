@@ -34,6 +34,28 @@ pub struct Output {
     pub reference: String,
 }
 
+/// The clock of the system that `TODAY` and `NOW` read when no moment is given.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SystemClock {
+    /// The time of the system where the calculation runs, in the time zone that system has.
+    #[default]
+    Local,
+    /// The time of the system in UTC.
+    Utc,
+}
+
+impl SystemClock {
+    /// The clock of the calculation that this choice stands for.
+    #[must_use]
+    pub fn clock(self) -> sheetrs_calc::Clock {
+        match self {
+            Self::Local => sheetrs_calc::Clock::Local,
+            Self::Utc => sheetrs_calc::Clock::Utc,
+        }
+    }
+}
+
 /// What a compiled workbook takes and gives.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -50,9 +72,20 @@ pub struct Manifest {
     /// not given. The compiled form keeps it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub locale: Option<String>,
+    /// The clock of the system that the workbook reads when no moment is given, both when it is
+    /// compiled and when the compiled form runs; local time when it is not given. The compiled form
+    /// keeps the choice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock: Option<SystemClock>,
 }
 
 impl Manifest {
+    /// The clock of the system that the manifest chooses.
+    #[must_use]
+    pub fn system_clock(&self) -> SystemClock {
+        self.clock.unwrap_or_default()
+    }
+
     /// Reads the manifest from its JSON text.
     ///
     /// # Errors
