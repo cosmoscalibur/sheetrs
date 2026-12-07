@@ -62,7 +62,15 @@ edit_new_label	true	D2	A1|s:Sales	A2|n:10	A3|n:20	D2|f:Sales*1
 edit_retyped	true	D2	A1|s:Sales	A2|n:10	A3|n:20	D2|f:Sales*1
 edit_cleared	true	D2	A1|s:Sales	A2|n:10	A3|n:20	D2|f:Sales*1
 edit_label_below	true	D2	A1|s:Sales	A2|n:10	A3|n:20	D2|f:Sales*1
+edit_new_label_hard	true	D2	A1|s:Sales	A2|n:10	A3|n:20	D2|f:Sales*1
+edit_retyped_hard	true	D2	A1|s:Sales	A2|n:10	A3|n:20	D2|f:Sales*1
+edit_cleared_hard	true	D2	A1|s:Sales	A2|n:10	A3|n:20	D2|f:Sales*1
+text_data_number	true	B2,C2	A1|s:Sales	A2|s:abc	B2|f:Sales*1	C2|f:SUM(Sales)
 edit:edit_new_label	new_label_typed	B1=s:Sales	D2
 edit:edit_retyped	label_retyped	A1=s:Other	D2
 edit:edit_cleared	label_cleared	A1=	D2
 edit:edit_label_below	label_below_text	A2=s:abc	D2
+quoted_name_xlsx	xlsx	B2,B3,C3	A1|s:Net Sales	A2|n:10	B2|f:'Net Sales'*2	B3|f:'Nada Y'*2	C3|f:SUM('Net Sales')
+edit:edit_new_label_hard	new_label_typed_hard	B1=s:Sales	D2	all
+edit:edit_retyped_hard	label_retyped_hard	A1=s:Other	D2	all
+edit:edit_cleared_hard	label_cleared_hard	A1=	D2	all

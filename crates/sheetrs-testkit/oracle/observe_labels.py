@@ -3,12 +3,13 @@
 
 `observe_labels.py <cases> <output>`: each line of `cases` is `name<TAB>flag<TAB>cells to read, separated by commas<TAB>`
 and then each cell as `address|kind:content`, where `kind` is `n` for a number, `s` for a text and `f` for a formula
-in the grammar of ODS (`of:=` is added). `flag` is `table:automatic-find-labels` of the document. The sheets are
+in the grammar of ODS (`of:=` is added). `flag` is `table:automatic-find-labels` of the document, or `xlsx` for a
+document of XLSX, whose formulas are written as they are (the cases that use it have no separator of arguments). The sheets are
 cells of one document of ODS that the office loads and calculates; each line of the output is
 `name<TAB>cell<TAB>value<TAB>formula` for the cells that the case reads, with the value as the office shows it
 and the formula as it holds it. A line `edit:case<TAB>step<TAB>address=content<TAB>cells to read` writes `content` in
 the cell (`s:text` is a text, a number is a number, nothing clears it) after the cases are read, with no calculation
-of everything, and its output lines are those of the `step`.
+of everything unless a last field says `all`, and its output lines are those of the `step`.
 """
 
 import importlib.util
@@ -65,7 +66,53 @@ def sheet_xml(name, flag, cells):
     return f'<table:table table:name="{name}">{rows}</table:table>'
 
 
+def xlsx_package(path, cases):
+    main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    rels = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    names, overrides, relations = "", "", ""
+    with zipfile.ZipFile(path, "w") as z:
+        for index, (name, _, cells, _) in enumerate(cases, start=1):
+            rows = {}
+            for address, spec_text in cells:
+                letters = "".join(c for c in address if c.isalpha())
+                kind, content = spec_text.split(":", 1)
+                if kind == "n":
+                    xml = f'<c r="{address}"><v>{content}</v></c>'
+                elif kind == "s":
+                    xml = f'<c r="{address}" t="inlineStr"><is><t>{escape(content)}</t></is></c>'
+                else:
+                    xml = f'<c r="{address}"><f>{escape(content)}</f></c>'
+                rows.setdefault(int(address[len(letters):]), []).append((column_number(letters), xml))
+            body = "".join(
+                f'<row r="{row}">{"".join(xml for _, xml in sorted(found))}</row>' for row, found in sorted(rows.items())
+            )
+            z.writestr(f"xl/worksheets/sheet{index}.xml", f'<?xml version="1.0"?><worksheet xmlns="{main}"><sheetData>{body}</sheetData></worksheet>')
+            names += f'<sheet name="{name}" sheetId="{index}" r:id="rId{index}"/>'
+            overrides += f'<Override PartName="/xl/worksheets/sheet{index}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+            relations += f'<Relationship Id="rId{index}" Type="{rels}/worksheet" Target="worksheets/sheet{index}.xml"/>'
+        z.writestr(
+            "[Content_Types].xml",
+            '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            '<Default Extension="xml" ContentType="application/xml"/>'
+            '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+            f"{overrides}</Types>",
+        )
+        z.writestr(
+            "_rels/.rels",
+            f'<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{rels}/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+        )
+        z.writestr(
+            "xl/_rels/workbook.xml.rels",
+            f'<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{relations}</Relationships>',
+        )
+        z.writestr("xl/workbook.xml", f'<?xml version="1.0"?><workbook xmlns="{main}" xmlns:r="{rels}"><sheets>{names}</sheets></workbook>')
+
+
 def package(path, cases):
+    if cases[0][1] == "xlsx":
+        xlsx_package(path, cases)
+        return
     sheets = "".join(sheet_xml(name, flag, cells) for name, flag, cells, _ in cases)
     flags = {flag for _, flag, _, _ in cases}
     assert len(flags) == 1, "one document has one flag"
@@ -93,7 +140,7 @@ def main():
     for line in config.read_lines(cases_path):
         name, flag, reads, *cells = line.split("\t")
         if name.startswith("edit:"):
-            edits.append((name[5:], flag, reads, cells[0].split(",")))
+            edits.append((name[5:], flag, reads, cells[0].split(","), cells[1] if cells[1:] else ""))
             continue
         cases.append((name, flag, [tuple(cell.split("|", 1)) for cell in cells], reads.split(",")))
     work = Path(tempfile.mkdtemp(prefix="labels_", dir=config.WORK))
@@ -105,7 +152,7 @@ def main():
         with open(output, "w", encoding="utf-8") as out:
             for flag in sorted({flag for _, flag, _, _ in cases}):
                 chosen = [(n, f, cells, reads) for n, f, cells, reads in cases if f == flag]
-                book = work / f"book_{flag}.ods"
+                book = work / f"book_{flag}.{'xlsx' if flag == 'xlsx' else 'ods'}"
                 package(book, [(n, f, cells, reads) for n, f, cells, reads in chosen])
                 document = desktop.loadComponentFromURL(book.as_uri(), "_blank", 0, (oracle.property_value("Hidden", True),))
                 document.calculateAll()
@@ -114,7 +161,7 @@ def main():
                     for address in reads:
                         cell = sheet.getCellRangeByName(address)
                         out.write(f"{name}\t{address}\t{cell.getString()}\t{cell.getFormula()}\n")
-                for case, step, edit, reads in edits:
+                for case, step, edit, reads, calculation in edits:
                     if not any(n == case and f == flag for n, f, _, _ in chosen):
                         continue
                     sheet = document.Sheets.getByName(case)
@@ -126,6 +173,8 @@ def main():
                         cell.setValue(float(content))
                     else:
                         cell.clearContents(1 | 2 | 4 | 16)
+                    if calculation == "all":
+                        document.calculateAll()
                     for address in reads:
                         cell = sheet.getCellRangeByName(address)
                         out.write(f"{step}\t{address}\t{cell.getString()}\t{cell.getFormula()}\n")
