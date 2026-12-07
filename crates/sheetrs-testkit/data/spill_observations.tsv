@@ -185,6 +185,23 @@ xlsx	chain_anchor	A2
 xlsx	chain_anchor	B1	1	{=SEQUENCE(A1+1)}
 xlsx	chain_anchor	B2		
 xlsx	chain_anchor	B3		
+xlsx	open_inputs	D1	2	{=B1:B3*2}
+xlsx	open_inputs	D2		
+xlsx	open_inputs	D3		
+xlsx	open_inputs	E1	2	=SUM(D1:D3)
+xlsx	open_sized	A1	1	{=SEQUENCE(D1)}
+xlsx	open_sized	A2		
+xlsx	open_sized	A3		
+xlsx	open_sized	A4		
+xlsx	open_sized	A5		
+xlsx	open_sized	B1	1	=SUM(A1:A5)
+xlsx	open_sized	C1	2	=B1*2
+xlsx	open_by_cell	A1	2	{=IF(D1>1;B1:B5*2;1)}
+xlsx	open_by_cell	A2		
+xlsx	open_by_cell	A3		
+xlsx	open_by_cell	A4		
+xlsx	open_by_cell	A5		
+xlsx	open_by_cell	E1	2	=SUM(A1:A5)
 xlsx	edit_next_cell	A1	1	{=SEQUENCE(3)}
 xlsx	edit_next_cell	A2	5	5
 xlsx	edit_next_cell	A3		
@@ -507,6 +524,23 @@ ods	chain_anchor	A2	2	{=SEQUENCE(2)}
 ods	chain_anchor	B1	1	{=SEQUENCE(A1+1)}
 ods	chain_anchor	B2	2	{=SEQUENCE(A1+1)}
 ods	chain_anchor	B3		
+ods	open_inputs	D1	2	{=B1:B3*2}
+ods	open_inputs	D2	20	{=B1:B3*2}
+ods	open_inputs	D3	14	{=B1:B3*2}
+ods	open_inputs	E1	36	=SUM(D1:D3)
+ods	open_sized	A1	1	{=SEQUENCE(D1)}
+ods	open_sized	A2	2	{=SEQUENCE(D1)}
+ods	open_sized	A3	3	{=SEQUENCE(D1)}
+ods	open_sized	A4	4	{=SEQUENCE(D1)}
+ods	open_sized	A5	5	{=SEQUENCE(D1)}
+ods	open_sized	B1	15	=SUM(A1:A5)
+ods	open_sized	C1	30	=B1*2
+ods	open_by_cell	A1	2	{=IF(D1>1;B1:B5*2;1)}
+ods	open_by_cell	A2	4	{=IF(D1>1;B1:B5*2;1)}
+ods	open_by_cell	A3	6	{=IF(D1>1;B1:B5*2;1)}
+ods	open_by_cell	A4	8	{=IF(D1>1;B1:B5*2;1)}
+ods	open_by_cell	A5	10	{=IF(D1>1;B1:B5*2;1)}
+ods	open_by_cell	E1	30	=SUM(A1:A5)
 ods	edit_next_cell	A1	#SPILL!	{=SEQUENCE(3)}
 ods	edit_next_cell	A2	5	5
 ods	edit_next_cell	A3		

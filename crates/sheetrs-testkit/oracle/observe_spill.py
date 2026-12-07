@@ -6,7 +6,8 @@
 cell that gives its first item, and as an ODS, where the office takes an array formula of one cell cached as `#SPILL!`
 for a dynamic array and spills it. The office loads each file and calculates every formula; each line of the output is
 `format<TAB>case<TAB>cell<TAB>value<TAB>formula` for the cells that the case reads, with the value as the office shows it
-and its formula as the office holds it. The last cases edit a cell next to an array and read the array again.
+and its formula as the office holds it. The cases `open_*` hold the inputs of an array as constants of the file, which the
+office reads when it opens it. The last cases edit a cell next to an array and read the array again.
 """
 
 import importlib.util

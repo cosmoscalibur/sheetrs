@@ -1556,3 +1556,35 @@ fn compiled_run_calculates_a_dynamic_array_whole_as_the_workbook_with_the_inputs
     assert_eq!(rows[1], vec![Scalar::Number(20.0)]);
     Ok(())
 }
+
+#[test]
+fn compiled_run_spills_a_dynamic_array_of_another_size_as_the_workbook_with_the_inputs_does()
+-> TestResult {
+    let sized = |size: f64| -> Result<Workbook, Box<dyn std::error::Error>> {
+        let mut book = Workbook::new();
+        let mut sheet = book.sheet_builder("S");
+        sheet.set(at("D1")?, &num(size))?;
+        sheet.fill_array(at("A1")?, at("A1")?, "_xlfn.SEQUENCE(D1)")?;
+        sheet.mark_dynamic_array(at("A1")?);
+        sheet.finish();
+        let spill = Value::Error(sheetrs_core::ErrorKind::Other("#SPILL!".into()));
+        book.set_result(0, at("A1")?, &spill)?;
+        Ok(book)
+    };
+    let manifest = Manifest::from_json(
+        br#"{"version": 2, "inputs": [{"ref": "S!D1"}], "outputs": [{"ref": "S!A1:A5"}]}"#,
+    )?;
+    let compiled = compile(&mut sized(3.0)?, Some(&manifest), None)?;
+    for size in [5.0, 2.0] {
+        let inputs = Values(vec![("S!D1".into(), Data::Cell(Scalar::Number(size)))]);
+        let (reference, _) = sheetrs_compile::reference_run(
+            manifest.to_json()?.as_bytes(),
+            sized(3.0)?,
+            &inputs,
+            &clock(),
+        )?;
+        let mut program = Program::load(&compiled.payload)?;
+        assert_eq!(program.run(&inputs, &clock())?, reference, "{size}");
+    }
+    Ok(())
+}
