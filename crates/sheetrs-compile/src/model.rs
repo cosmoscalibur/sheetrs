@@ -18,7 +18,7 @@ use crate::Error;
 use crate::cells::CellSet;
 
 /// The version of the compiled form that this build writes and reads.
-pub const VERSION: u8 = 6;
+pub const VERSION: u8 = 7;
 
 const NONE: u8 = 0;
 const FLOAT: u8 = 1;
@@ -28,6 +28,8 @@ const TRUE: u8 = 4;
 const TEXT: u8 = 5;
 const ERROR: u8 = 6;
 const FORMULA: u8 = 8;
+/// Marks a cell that has a number format, which an index of the table of formats follows.
+const FORMAT: u8 = 16;
 const KIND: u8 = 7;
 
 /// The largest whole number that is stored as one, because an `f64` holds every whole number up
@@ -66,6 +68,8 @@ struct Pool {
     bytes: Vec<u8>,
     spans: Vec<(usize, usize)>,
     by_hash: HashMap<u64, Vec<u32>>,
+    /// The texts that are number formats, by the place they have in the table of formats.
+    formats: Vec<u32>,
 }
 
 impl Pool {
@@ -86,6 +90,22 @@ impl Pool {
         self.bytes.extend_from_slice(text.as_bytes());
         self.by_hash.entry(hash).or_default().push(id);
         id
+    }
+}
+
+impl Pool {
+    /// The place that the number format `code` has in the table of formats.
+    fn format(&mut self, code: &str) -> u32 {
+        let text = self.id(code);
+        let place = self
+            .formats
+            .iter()
+            .position(|held| *held == text)
+            .unwrap_or_else(|| {
+                self.formats.push(text);
+                self.formats.len() - 1
+            });
+        u32::try_from(place).unwrap_or(u32::MAX)
     }
 }
 
@@ -182,10 +202,33 @@ pub struct Counts {
 
 /// What encoding a sheet needs besides the sheet.
 struct Encoding<'a> {
+    workbook: &'a Workbook,
     keep: Option<&'a CellSet>,
     dialect: Dialect,
     names: &'a [&'a str],
     sheets: &'a [&'a str],
+}
+
+impl Encoding<'_> {
+    /// The place in the table of formats of the number format of a cell that holds `value`, when the
+    /// workbook calculates with precision as shown and the cell can hold a number: a calculation reads
+    /// the number as the format shows it, and the compiled form holds no styles.
+    fn format_of(
+        &self,
+        pool: &mut Pool,
+        sheet: usize,
+        pos: CellPos,
+        value: &ValueRef<'_>,
+        has_formula: bool,
+    ) -> Option<u32> {
+        if !self.workbook.settings().precision_as_shown
+            || !(has_formula || matches!(value, ValueRef::Number(_)))
+        {
+            return None;
+        }
+        let code = self.workbook.number_format_of(sheet, pos);
+        (!code.is_empty() && code != "General").then(|| pool.format(code))
+    }
 }
 
 /// The cells of one column, as they are written: the column, how many, the row of the last one and
@@ -322,10 +365,18 @@ fn encode_sheet(
         // The values the cells of the array hold, which the formula gave when it was calculated.
         for col in first.col..=last.col {
             for row in first.row..=last.row {
-                let value = view
-                    .get(CellPos { row, col })
-                    .map_or(ValueRef::Empty, |cell| cell.value);
-                put_value(body, pool, &value, 0);
+                let pos = CellPos { row, col };
+                let value = view.get(pos).map_or(ValueRef::Empty, |cell| cell.value);
+                let format = context.format_of(pool, index, pos, &value, true);
+                put_value(
+                    body,
+                    pool,
+                    &value,
+                    if format.is_some() { FORMAT } else { 0 },
+                );
+                if let Some(format) = format {
+                    put(body, u64::from(format));
+                }
             }
         }
         counts.formulas += 1;
@@ -375,14 +426,19 @@ fn encode_sheet(
         put(&mut column.bytes, u64::from(pos.row - before));
         column.cells += 1;
         column.last_row = pos.row;
-        let has_formula = if cell.formula.is_some() { FORMULA } else { 0 };
-        put_value(&mut column.bytes, pool, &cell.value, has_formula);
+        let format = context.format_of(pool, index, pos, &cell.value, cell.formula.is_some());
+        let flags = if cell.formula.is_some() { FORMULA } else { 0 }
+            | if format.is_some() { FORMAT } else { 0 };
+        put_value(&mut column.bytes, pool, &cell.value, flags);
         if let Some(formula) = cell.formula {
             counts.formulas += 1;
             let text = formulas
                 .text(view, pos, formula)
                 .ok_or_else(|| Error::SharedFormula(view.name().to_owned()))?;
             put(&mut column.bytes, u64::from(pool.id(&text)));
+        }
+        if let Some(format) = format {
+            put(&mut column.bytes, u64::from(format));
         }
     }
     flush(&mut current);
@@ -453,6 +509,7 @@ pub fn encode(workbook: &Workbook, keep: Option<&CellSet>) -> Result<(Vec<u8>, C
         .collect();
     let sheets: Vec<&str> = workbook.sheets().map(|view| view.name()).collect();
     let context = Encoding {
+        workbook,
         keep,
         dialect: dialect_of(workbook),
         names: &names,
@@ -522,6 +579,10 @@ pub fn encode(workbook: &Workbook, keep: Option<&CellSet>) -> Result<(Vec<u8>, C
     for (start, length) in &pool.spans {
         put(&mut out, *length as u64);
         out.extend_from_slice(&pool.bytes[*start..*start + *length]);
+    }
+    put(&mut out, pool.formats.len() as u64);
+    for text in &pool.formats {
+        put(&mut out, u64::from(*text));
     }
     out.extend_from_slice(&body);
     Ok((out, counts))
@@ -748,8 +809,15 @@ fn get_sheet(
     reader: &mut Reader<'_>,
     workbook: &mut Workbook,
     table: &[&str],
+    styles: &[u32],
 ) -> Result<Vec<(CellPos, Value)>, Error> {
     let mut pending = Vec::new();
+    let style = |reader: &mut Reader<'_>| -> Result<u32, Error> {
+        styles
+            .get(usize::try_from(reader.number()?).unwrap_or(usize::MAX))
+            .copied()
+            .ok_or(Error::Corrupt("a format is not in the table"))
+    };
     let string = |id: u32| {
         table
             .get(usize::try_from(id).unwrap_or(usize::MAX))
@@ -811,6 +879,9 @@ fn get_sheet(
             for row in first.row..=last.row {
                 let tag = reader.byte()?;
                 let value = get_value(reader, tag, &string)?;
+                if tag & FORMAT != 0 {
+                    builder.set_cell_style(CellPos { row, col }, style(reader)?);
+                }
                 pending.push((CellPos { row, col }, owned(&value)));
             }
         }
@@ -835,6 +906,9 @@ fn get_sheet(
             } else {
                 None
             };
+            if tag & FORMAT != 0 {
+                builder.set_cell_style(CellPos { row, col }, style(reader)?);
+            }
             builder.set_view(CellPos { row, col }, &value, formula, false)?;
         }
     }
@@ -860,9 +934,17 @@ pub fn decode(bytes: &[u8]) -> Result<Workbook, Error> {
     for _ in 0..strings {
         table.push(reader.text()?);
     }
+    let mut styles = Vec::new();
+    for _ in 0..reader.count()? {
+        let code = table
+            .get(usize::try_from(reader.number()?).unwrap_or(usize::MAX))
+            .copied()
+            .ok_or(Error::Corrupt("a text is not in the table"))?;
+        styles.push(workbook.style_for_format(code));
+    }
     let declared = get_names(&mut reader)?;
     for _ in 0..reader.count()? {
-        let pending = get_sheet(&mut reader, &mut workbook, &table)?;
+        let pending = get_sheet(&mut reader, &mut workbook, &table, &styles)?;
         // A filled array starts with no results; the ones the form holds are put back, which also
         // leaves its cells as calculated and not as waiting to be.
         let sheet = workbook.sheets().len() - 1;

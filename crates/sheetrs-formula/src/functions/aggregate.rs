@@ -111,7 +111,7 @@ fn leaving_out(site: &Site<'_>, operand: Operand, leave: Leave) -> Operand {
                 })
                 .map(|(pos, cell)| {
                     let value = site
-                        .resolved(sheet, pos, &cell)
+                        .read_as_shown(sheet, pos, &cell)
                         .unwrap_or_else(|| owned(cell.value));
                     (pos.row, pos.col, value)
                 })

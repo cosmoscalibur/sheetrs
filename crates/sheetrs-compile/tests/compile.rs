@@ -1413,3 +1413,66 @@ fn no_error_values_no_warning() -> TestResult {
     assert_eq!(compiled.report.warnings, Vec::<String>::new());
     Ok(())
 }
+
+/// A workbook that calculates with precision as shown: `A1` and `A2` are numbers in `0.00`, `B1` a
+/// formula that reads them, and `C1` an array formula that reads them in a cell that has `0`.
+fn shown_book() -> Result<Workbook, Box<dyn std::error::Error>> {
+    let mut book = Workbook::new();
+    book.set_settings(sheetrs_core::Settings {
+        precision_as_shown: true,
+        ..sheetrs_core::Settings::default()
+    });
+    let two_places = book.style_for_format("0.00");
+    let whole = book.style_for_format("0");
+    let mut sheet = book.sheet_builder("S");
+    for (address, cell, style) in [
+        ("A1", num(1.005), Some(two_places)),
+        ("A2", num(2.675), Some(two_places)),
+        ("B1", formula("A1*100+A2*100"), Some(whole)),
+        ("B2", formula("SUM(A1:A2)"), None),
+    ] {
+        sheet.set(at(address)?, &cell)?;
+        if let Some(style) = style {
+            sheet.set_cell_style(at(address)?, style);
+        }
+    }
+    sheet.fill_array(at("C1")?, at("C2")?, "A1:A2*100")?;
+    sheet.set_cell_style(at("C1")?, whole);
+    sheet.finish();
+    Ok(book)
+}
+
+#[test]
+fn compiled_form_calculates_with_precision_as_shown_as_the_workbook_does() -> TestResult {
+    let manifest = Manifest::from_json(
+        br#"{"version": 2, "inputs": [{"ref": "S!A1:A2"}],
+             "outputs": [{"ref": "S!B1:B2"}, {"ref": "S!C1:C2"}]}"#,
+    )?;
+    let mut book = shown_book()?;
+    let compiled = compile(&mut book, Some(&manifest), None)?;
+    let decoded = decode(&compiled.payload.model)?;
+    for pos in ["A1", "A2", "B1", "C1"] {
+        assert_eq!(
+            decoded.number_format_of(0, at(pos)?),
+            shown_book()?.number_format_of(0, at(pos)?),
+            "{pos}"
+        );
+    }
+    let inputs = Values(vec![(
+        "S!A1:A2".into(),
+        Data::Table(vec![
+            vec![Scalar::Number(0.125)],
+            vec![Scalar::Number(7.555)],
+        ]),
+    )]);
+    let (reference, _) = sheetrs_compile::reference_run(
+        manifest.to_json()?.as_bytes(),
+        shown_book()?,
+        &inputs,
+        &clock(),
+    )?;
+    let mut program = Program::load(&compiled.payload)?;
+    assert_eq!(program.run(&inputs, &clock())?, reference);
+    assert_eq!(program.run(&Values::default(), &clock_all())?, reference);
+    Ok(())
+}

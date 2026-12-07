@@ -40,8 +40,8 @@ picks its own): the decimals, two more for a percent, those of the exponent less
 format, three less for each comma of scale after the last place, none for a text format; a fraction is the one that the format
 writes. A number with `General`, a date or a time is as it is, and a format whose sections write different things
 (`0.00E+00;0.0`) rounds to the places of the section that the number takes. The cell keeps the number that was written in
-it, and what reads it reads the rounded one (`1.005` in `0.00` is read as `1.01`). The oracle gives the same numbers when the file
-says it and when the property is set after the load (`numbers_are_read_and_stored_as_shown`).
+it, and what reads it reads the rounded one (`1.005` in `0.00` is read as `1.01`), `SUBTOTAL` and `AGGREGATE` among the functions that read ranges. The oracle gives the same numbers when the file
+says it and when the property is set after the load (`numbers_are_read_and_stored_as_shown`, which reads each cell with `SUM`, `SUBTOTAL` and `AGGREGATE`).
 
 Labels (`Settings::label_lookup`, `table:automatic-find-labels`) make a name that no defined name answers to the cells next to a
 cell of the same sheet that holds it as a text, whatever the case. Of the cells that hold it the nearest to the formula

@@ -3,10 +3,10 @@
 
 `observe_precision.py <cases> <output>`: each line of `cases` is `number format<TAB>number`, a code as XLSX writes it
 (`General` for none) and a number as text. A package of XLSX holds one row for each case: `A` is the number as a
-constant in a cell of the format, `B` is `A*1` in a cell of the format, `C` is `A*3` and `D` is `SUM(A:B)`, both of
-the general format. The office loads it as three variants: `off`, with `fullPrecision` in the file, `file`, where the
+constant in a cell of the format, `B` is `A*1` in a cell of the format, `C` is `A*3`, `D` is `SUM(A:B)`, `E` is
+`SUBTOTAL(9,A:B)` and `F` is `_xlfn.AGGREGATE(9,6,A:B)`, all of the general format. The office loads it as three variants: `off`, with `fullPrecision` in the file, `file`, where the
 file says `fullPrecision="0"`, and `property`, where the property `CalcAsShown` is set after the load; it calculates
-every formula and each line of the output is `variant<TAB>row<TAB>A<TAB>B<TAB>C<TAB>D` with the values as numbers.
+every formula and each line of the output is `variant<TAB>row<TAB>A<TAB>B<TAB>C<TAB>D<TAB>E<TAB>F` with the values as numbers.
 """
 
 import importlib.util
@@ -49,7 +49,8 @@ def package(path, cases, calc):
         rows.append(
             f'<row r="{row}"><c r="A{row}" s="{s}"><v>{number}</v></c>'
             f'<c r="B{row}" s="{s}"><f>A{row}*1</f></c><c r="C{row}"><f>A{row}*3</f></c>'
-            f'<c r="D{row}"><f>SUM(A{row}:B{row})</f></c></row>'
+            f'<c r="D{row}"><f>SUM(A{row}:B{row})</f></c>'
+            f'<c r="E{row}"><f>SUBTOTAL(9,A{row}:B{row})</f></c><c r="F{row}"><f>_xlfn.AGGREGATE(9,6,A{row}:B{row})</f></c></row>'
         )
     sheet = f'<?xml version="1.0"?><worksheet xmlns="{MAIN}"><sheetData>{"".join(rows)}</sheetData></worksheet>'
     workbook = f'<?xml version="1.0"?><workbook xmlns="{MAIN}" xmlns:r="{RELS}"><sheets><sheet name="S1" sheetId="1" r:id="rId1"/></sheets>{calc}</workbook>'
@@ -98,7 +99,7 @@ def main():
                 document.calculateAll()
                 sheet = document.Sheets.getByIndex(0)
                 for row in range(len(cases)):
-                    values = [repr(sheet.getCellRangeByName(f"{column}{row + 1}").getValue()) for column in "ABCD"]
+                    values = [repr(sheet.getCellRangeByName(f"{column}{row + 1}").getValue()) for column in "ABCDEF"]
                     out.write(f"{variant}\t{row}\t" + "\t".join(values) + "\n")
                 document.close(True)
     finally:

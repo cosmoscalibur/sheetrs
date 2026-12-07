@@ -70,6 +70,11 @@ fn numbers_are_read_and_stored_as_shown() -> TestResult {
         sheet.set(at(1), &formula(format!("A{}*1", row + 1)))?;
         sheet.set(at(2), &formula(format!("A{}*3", row + 1)))?;
         sheet.set(at(3), &formula(format!("SUM(A{0}:B{0})", row + 1)))?;
+        sheet.set(at(4), &formula(format!("SUBTOTAL(9,A{0}:B{0})", row + 1)))?;
+        sheet.set(
+            at(5),
+            &formula(format!("_xlfn.AGGREGATE(9,6,A{0}:B{0})", row + 1)),
+        )?;
         sheet.set_cell_style(at(0), *style);
         sheet.set_cell_style(at(1), *style);
     }

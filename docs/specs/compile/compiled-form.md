@@ -2,14 +2,15 @@
 
 ## The compiled form
 
-The compiled form is the workbook in bytes, version 5, as it is once opened and calculated: the cells hold the results that the
+The compiled form is the workbook in bytes, version 7, as it is once opened and calculated: the cells hold the results that the
 compiler calculated (see [running](run.md)). All numbers are unsigned LEB128 unless the layout says otherwise.
 
 ```text
-model     = version:u8 date_system grammar:u8 settings strings names sheets macros
-settings  = case_sensitive:u8 whole_cell:u8 search:u8 precision_as_shown:u8 iteration_enabled:u8
+model     = version:u8 date_system grammar:u8 settings strings formats names sheets macros
+settings  = case_sensitive:u8 whole_cell:u8 search:u8 precision_as_shown:u8 label_lookup:u8 iteration_enabled:u8
             steps minimum_change:f64le document_language_tag calculation_locale_tag digit_twips:f64le cell_style_digit_twips:f64le
-strings   = count (length bytes)*            texts of cells, error texts and formulas, once each
+strings   = count (length bytes)*            texts of cells, error texts, formulas and number formats, once each
+formats   = count string_index*              the number formats of the cells, by their text; no one unless precision_as_shown
 names     = count (name scope+1 expression hidden:u8)*
 sheets    = count sheet*
 macros    = count (kind:u8 library name)*       the macro modules of the workbook, all of them whatever the pruning keeps; kind 0 Basic, 1 VBA
@@ -19,7 +20,8 @@ widths    = width count (first columns_after hidden:u8 width)*   the default wid
 width     = unit:u8 size:f64le?             unit 0 none (no size), 1 points, 2 characters
 arrays    = count (first_row first_col last_row last_col dynamic:u8 formula_string value*)*   one value for each cell of the area, by columns
 columns   = count (column cell_count (row_distance tag value? formula_string?)*)*
-tag       = kind (0 none, 1 f64le, 2 whole as zigzag, 3 false, 4 true, 5 text, 6 error) | 8 when it has a formula
+tag       = kind (0 none, 1 f64le, 2 whole as zigzag, 3 false, 4 true, 5 text, 6 error) | 8 when it has a formula | 16 when it has a format
+            (after the value and the formula of a cell, and after the value of a cell of an array: the index in the formats)
 ```
 
 A whole number is stored as such unless it is `-0`; a text, an error and a formula are an index of the table of strings. The
@@ -27,10 +29,14 @@ formulas of a shared group are written out, each cell with its own text, and an 
 the values of its cells.
 The row of a cell is the distance to the one before it in its column.
 
-The form holds what a calculation reads and no more. The styles and number formats of the cells, the validations, the filters,
+The form holds what a calculation reads and no more. The styles of the cells, the validations, the filters,
 the heights of the rows, the comments, the settings that no calculation reads (`Settings::opaque`) and the opaque parts of the
 package are not stored: no function of the engine reads them (`CELL` gives a constant for `"format"`, `"color"`, `"parentheses"`
-and `"protect"`). The widths and hidden state of the columns, the default width of the columns of each sheet and the digits of the default font and of the font of the default cell style are stored, since `CELL("width")`
+and `"protect"`). The number formats are the exception when the workbook calculates with precision as shown, which reads each number as
+the cell that holds it shows it: then each cell that holds a number or a formula has the code of its number format (the one its own
+style gives, or its row's or column's, or the default style's) in the table of formats, unless that is `General` or empty, and the
+decoded workbook gives each of them a style that holds only that format. A workbook that does not calculate with precision as shown has
+no formats in its form. The widths and hidden state of the columns, the default width of the columns of each sheet and the digits of the default font and of the font of the default cell style are stored, since `CELL("width")`
 reads them, so the pruned workbook gives the same results. The embedded workbook (`--embed-book`) is the
 original file, and the workbook that an artifact writes out of it is that file, the template, with the values of the compiled
 workbook laid over it: it keeps them, and its values are the ones that the flow without compiling gives.
@@ -76,6 +82,7 @@ section named `sheetrs.payload` appended to the module, so that the artifact is 
 | The workbook that the artifact writes out of the embedded file keeps the data validations of its sheets. | `embedded_book_keeps_data_validations` in `sheetrs-compile` |
 | The book that the artifact writes (`run_book`, then `write_book`) is, byte by byte, the book that the flow without compiling writes for the same inputs, with every formula calculated, in XLSX, ODS and delimited text. | `compiled_xlsx_book_is_the_uncompiled_book`, `compiled_ods_book_is_the_uncompiled_book` and `compiled_csv_book_is_the_uncompiled_book` in `sheetrs-compile` |
 | What the compiled form leaves out (styles, number formats, validations, notes and their drawing, the relationships of the sheet) is in the XLSX that the artifact writes, the parts of the package as the embedded file held them. | `xlsx_book_written_carries_what_the_compiled_form_leaves_out` in `sheetrs-compile` |
+| A workbook that calculates with precision as shown keeps the number format of each cell that holds a number, a formula or a cell of an array formula, so that the program loaded from its payload reads and stores the numbers as shown, as the workbook does, whether the inputs change or every formula is calculated. | `compiled_form_calculates_with_precision_as_shown_as_the_workbook_does` in `sheetrs-compile` |
 | The values of the cells of an array formula come back with it, and the cells are not waiting to be calculated. | `model_roundtrip` and `only_dependents_of_changed_inputs_calculated` in `sheetrs-compile` |
 | The dependencies read back as the bytes they were written as; cut ones, ones that name more sheets than the workbook has and ones with bytes after the end are refused. | `changed_inputs_calculate_their_dependents` and `cut_dependencies_are_refused` in `sheetrs-calc` |
 
