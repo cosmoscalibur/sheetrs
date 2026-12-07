@@ -30,8 +30,10 @@ fn formula(text: String) -> Cell {
 }
 
 /// The formats whose cells give the cells of the general format that read them the format of their kind, so
-/// that the oracle rounds what those calculate (see the open defects of `model/settings.md`).
-const INHERITED: &[&str] = &["$#,##0.00", "[$€-407] #,##0.00", "# ?/?", "# ??/??"];
+/// that the oracle rounds what those calculate (see the open defects of `model/settings.md`); the columns of the
+/// formulas of the general format that read them differ for each of these formats, and the test fails when one stops
+/// differing.
+const INHERITED: &[&str] = &["$#,##0.00", "[$€-407] #,##0.00", "# ??/??"];
 
 #[test]
 fn numbers_are_read_and_stored_as_shown() -> TestResult {
@@ -88,6 +90,7 @@ fn numbers_are_read_and_stored_as_shown() -> TestResult {
     )?;
     let view = workbook.sheet("S1").ok_or("sheet")?;
     let mut differences = Vec::new();
+    let mut open = std::collections::HashSet::new();
     for line in fs::read_to_string(TABLE)?.lines() {
         let fields: Vec<&str> = line.split('\t').collect();
         if fields[0] != "file" {
@@ -97,9 +100,6 @@ fn numbers_are_read_and_stored_as_shown() -> TestResult {
         let case = cases.lines().nth(usize::try_from(row)?).ok_or("case")?;
         let code = case.split('\t').next().ok_or("format")?;
         for (col, observed) in fields[2..].iter().enumerate() {
-            if col >= 2 && INHERITED.contains(&code) {
-                continue;
-            }
             let pos = CellPos {
                 row,
                 col: u32::try_from(col)?,
@@ -112,11 +112,21 @@ fn numbers_are_read_and_stored_as_shown() -> TestResult {
                 }
             };
             if ours.to_bits() != observed.parse::<f64>()?.to_bits() {
+                if col >= 2 && INHERITED.contains(&code) {
+                    open.insert(code);
+                    continue;
+                }
                 differences.push(format!(
                     "{case} col {col}: oracle {observed}, calculated {ours:?}"
                 ));
             }
         }
+    }
+    for code in INHERITED {
+        assert!(
+            open.contains(code),
+            "{code} no longer differs: close its defect"
+        );
     }
     assert!(
         differences.is_empty(),
