@@ -126,7 +126,8 @@ fn the_report_is_text_json_or_sarif_and_the_exit_code_says_whether_something_was
 #[test]
 fn the_settings_come_from_the_current_directory_or_from_config_and_the_flags_win() -> TestResult {
     let dir = directory("settings")?;
-    sheetrs_ods::write(&workbook()?, std::fs::File::create(dir.join("book.ods"))?)?;
+    // The text of the formula that cannot be read is written closed in an ODS, which reads it.
+    sheetrs_xlsx::write(&workbook()?, std::fs::File::create(dir.join("book.xlsx"))?)?;
     std::fs::write(
         dir.join("sheetrs-lint.toml"),
         "select = [\"perfectxl/volatile-function\"]\n",
@@ -140,7 +141,7 @@ fn the_settings_come_from_the_current_directory_or_from_config_and_the_flags_win
             .filter_map(|finding| finding["rule"].as_str().map(str::to_owned))
             .collect())
     };
-    let found = sheetrs(&dir, &["lint", "book.ods", "--format", "json"])?;
+    let found = sheetrs(&dir, &["lint", "book.xlsx", "--format", "json"])?;
     assert_eq!(
         rules(&found)?,
         ["perfectxl/volatile-function"],
@@ -151,13 +152,13 @@ fn the_settings_come_from_the_current_directory_or_from_config_and_the_flags_win
         dir.join("other.toml"),
         "select = [\"sheetrs\"]\nignore = [\"sheetrs/unreadable-formula\"]\n",
     )?;
-    let other = sheetrs(&dir, &["lint", "book.ods", "--config", "other.toml"])?;
+    let other = sheetrs(&dir, &["lint", "book.xlsx", "--config", "other.toml"])?;
     assert_eq!(other.status.code(), Some(0), "{}", stdout(&other));
     let flags = sheetrs(
         &dir,
         &[
             "lint",
-            "book.ods",
+            "book.xlsx",
             "--config",
             "other.toml",
             "--select",
