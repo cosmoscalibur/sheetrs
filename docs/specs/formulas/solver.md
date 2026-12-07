@@ -20,4 +20,4 @@ that asks for one (the `solver` settings of a spreadsheet file) is not run by it
 
 | Defect | Stage | Evidence and depends on |
 | --- | --- | --- |
-| The engine does not run a solver. | M2 | The solver is not a function of a cell: it asks a solver of the office for the values of the variables, so the replica would be a linear-programming routine with the options above and not a change of the evaluator. The observation above, for both linear engines and the options they offer, is what it is checked against; whether to build it is the maintainer's decision, and the stage is M2 because the values it gives are what formulas read. |
+| The engine does not run a solver. | M2 (0.5.0) | The solver is not a function of a cell: it asks a solver of the office for the values of the variables, so the replica would be a linear-programming routine with the options above and not a change of the evaluator. The observation above, for both linear engines and the options they offer, is what it is checked against; whether to build it is the maintainer's decision, and the stage is M2 because the values it gives are what formulas read. |
