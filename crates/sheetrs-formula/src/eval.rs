@@ -1254,43 +1254,46 @@ fn node(expression: &Expr, sheets: &[&str], sheet: usize) -> Node {
             operator,
             right,
             ..
-        } => {
-            // A number or an error written as an operand of an intersection is a missing operator.
-            if *operator == Binary::Intersection
-                && [&left, &right]
-                    .iter()
-                    .any(|side| matches!(side.kind, Kind::Number(_) | Kind::Error(_)))
-            {
-                return constant(error(ErrorKind::Other("Err:509".into())));
-            }
-            // A name that is not found at the start of a union is `#NAME?`, where an error written there
-            // is a missing operator.
-            let unknown_first = *operator == Binary::Union
-                && match &left.kind {
-                    Kind::Name { defined: false, .. } | Kind::ReferenceError(None) => true,
-                    Kind::Error(text) => text == "#REF!",
-                    _ => false,
-                };
-            let (op, left, right) = (
-                *operator,
-                node(left, sheets, sheet),
-                node(right, sheets, sheet),
-            );
-            Box::new(move |site, frame| {
-                let first = left(site, frame);
-                let second = right(site, frame);
-                if unknown_first && !matches!(second, Operand::Scalar(Value::Error(_))) {
-                    return error(ErrorKind::Name);
-                }
-                combine(op, first, second, site, (frame.array, frame.inline_only))
-            })
-        }
+        } => binary_node(left, *operator, right, sheets, sheet),
         Kind::Call {
             function,
             arguments,
             ..
         } => call_node(function, arguments, sheets, sheet),
     }
+}
+
+/// The node of an operator and its two operands.
+fn binary_node(left: &Expr, operator: Binary, right: &Expr, sheets: &[&str], sheet: usize) -> Node {
+    // A number or an error written as an operand of an intersection is a missing operator.
+    if operator == Binary::Intersection
+        && [&left, &right]
+            .iter()
+            .any(|side| matches!(side.kind, Kind::Number(_) | Kind::Error(_)))
+    {
+        return constant(error(ErrorKind::Other("Err:509".into())));
+    }
+    // A name that is not found at the start of a union is `#NAME?`, where an error written there
+    // is a missing operator.
+    let unknown_first = operator == Binary::Union
+        && match &left.kind {
+            Kind::Name { defined: false, .. } | Kind::ReferenceError(None) => true,
+            Kind::Error(text) => text == "#REF!",
+            _ => false,
+        };
+    let (op, left, right) = (
+        operator,
+        node(left, sheets, sheet),
+        node(right, sheets, sheet),
+    );
+    Box::new(move |site, frame| {
+        let first = left(site, frame);
+        let second = right(site, frame);
+        if unknown_first && !matches!(second, Operand::Scalar(Value::Error(_))) {
+            return error(ErrorKind::Name);
+        }
+        combine(op, first, second, site, (frame.array, frame.inline_only))
+    })
 }
 
 /// Whether an array written in a formula is not one: its rows differ in size, or an item is an error
@@ -1327,8 +1330,8 @@ fn trapped_arguments<'a>(
     arguments: &'a [crate::ast::Argument],
 ) -> Option<&'a [crate::ast::Argument]> {
     match name {
-        "IFERROR" | "ISERROR" | "ISNA" | "ISERR" | "ISNUMBER" | "ISTEXT" | "ISLOGICAL" | "ISREF"
-        | "ISNONTEXT" | "ISBLANK" | "ISFORMULA" | "ERROR.TYPE" | "ERRORTYPE" | "TYPE" => {
+        "IFERROR" | "ISERROR" | "ISNA" | "ISERR" | "ISNUMBER" | "ISTEXT" | "ISLOGICAL"
+        | "ISREF" | "ISNONTEXT" | "ISBLANK" | "ISFORMULA" | "ERROR.TYPE" | "ERRORTYPE" | "TYPE" => {
             Some(&arguments[..arguments.len().min(1)])
         }
         "COUNT" | "COUNTA" => Some(arguments),
@@ -1538,7 +1541,9 @@ fn call_node(
     // formula is a missing operator. A name or a function that does not exist after the first argument
     // of `IFERROR` is read first and gives `#NAME?`.
     if let Some(looked_at) = trapped_arguments(name, arguments)
-        && looked_at.iter().any(|argument| compiles_to_trap(&argument.value))
+        && looked_at
+            .iter()
+            .any(|argument| compiles_to_trap(&argument.value))
         && !(name == "IFERROR"
             && arguments
                 .get(1)

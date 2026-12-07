@@ -263,7 +263,6 @@ fn read_doctype(chars: &[char], at: usize) -> Option<(usize, Vec<(String, String
         let c = chars[i];
         match (quote, c) {
             (Some(q), c) if c == q => quote = None,
-            (Some(_), _) => {}
             (None, '"' | '\'') => quote = Some(c),
             (None, '>') => return Some((i + 1, ids)),
             (None, '[') => {
@@ -272,7 +271,8 @@ fn read_doctype(chars: &[char], at: usize) -> Option<(usize, Vec<(String, String
                 while i < chars.len() && chars[i] != ']' {
                     if chars[i..].starts_with(&['<', '!', '-', '-']) {
                         i = find_after(chars, i, "-->")?;
-                    } else if chars[i..].starts_with(&['<', '!', 'A', 'T', 'T', 'L', 'I', 'S', 'T']) {
+                    } else if chars[i..].starts_with(&['<', '!', 'A', 'T', 'T', 'L', 'I', 'S', 'T'])
+                    {
                         let end = find_after(chars, i, ">")?;
                         let body: String = chars[i + "<!ATTLIST".len()..end - 1].iter().collect();
                         ids.extend(id_attributes(&body));

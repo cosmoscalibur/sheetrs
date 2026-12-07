@@ -273,9 +273,8 @@ impl Printer {
             (Binary::Union, _) if self.native => ("~", true),
             (Binary::Intersection, Dialect::Ooxml) => ("", true),
             (Binary::Intersection, Dialect::OpenFormula) => ("!", false),
-            (Binary::Union, Dialect::Ooxml) => (",", true),
+            (Binary::Union | Binary::List, Dialect::Ooxml) => (",", true),
             (Binary::Union, Dialect::OpenFormula) => ("~", true),
-            (Binary::List, Dialect::Ooxml) => (",", true),
             (Binary::List, Dialect::OpenFormula) => (";", true),
         };
         if keep_space {

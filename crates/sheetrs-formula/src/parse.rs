@@ -382,13 +382,10 @@ impl Parser<'_> {
                 .collect();
             let value: Option<i64> = digits.parse().ok();
             let within = match (bracketed, value) {
-                (true, Some(delta)) => {
-                    (0..i64::from(limit)).contains(&(i64::from(base) + delta))
-                }
-                (true, None) => false,
+                (true, Some(delta)) => (0..i64::from(limit)).contains(&(i64::from(base) + delta)),
                 (false, _) if digits.is_empty() => true,
                 (false, Some(number)) => (1..=i64::from(limit)).contains(&number),
-                (false, None) => false,
+                (_, None) => false,
             };
             if within && !bracketed && !digits.is_empty() && outside {
                 inside_after_outside = true;
@@ -995,6 +992,79 @@ impl Parser<'_> {
         })
     }
 
+    /// The range from the first end of a run of sheets, a cell or a name that is not found, to what
+    /// follows the `!` when that is no cell (see [`Parser::unknown_run`]).
+    fn range_from_unknown_end(
+        &mut self,
+        start: usize,
+        first_end: usize,
+        first: &str,
+        last: &str,
+    ) -> Option<Kind> {
+        let right = if !self.is_sheet(last) {
+            // The last end is no sheet: what follows the colon is one name.
+            while self.peek().is_some_and(|c| {
+                !c.is_whitespace()
+                    && !matches!(
+                        c,
+                        ',' | ';' | ')' | '+' | '-' | '*' | '/' | '^' | '&' | '=' | '<' | '>' | '%'
+                    )
+            }) {
+                self.at += 1;
+            }
+            Kind::Name {
+                text: self.chars[first_end + 1..self.at].iter().collect(),
+                defined: false,
+            }
+        } else if self.peek() == Some('#') {
+            match self.error_constant().ok()? {
+                Kind::Error(text) if text == "#REF!" => Kind::ReferenceError(None),
+                _ => return None,
+            }
+        } else {
+            let area = self.sheet_area().ok()?;
+            Kind::Reference(Reference {
+                sheets: Some(Sheets {
+                    first: last.to_owned(),
+                    last: None,
+                    repeated: false,
+                }),
+                area,
+            })
+        };
+        let left = if self.is_sheet(first) {
+            // A first end that is a sheet and a cell too (`S1`) is the cell.
+            let end = self.at;
+            self.at = start;
+            let cell = self.cell().filter(|_| self.at == first_end);
+            self.at = end;
+            cell.map(|cell| {
+                Kind::Reference(Reference {
+                    sheets: None,
+                    area: Area::Cell(cell),
+                })
+            })
+        } else {
+            None
+        }
+        .unwrap_or_else(|| Kind::Name {
+            text: self.chars[start..first_end].iter().collect(),
+            defined: false,
+        });
+        Some(Kind::Binary {
+            left: Box::new(Expr {
+                before: String::new(),
+                kind: left,
+            }),
+            operator: Binary::Range,
+            operator_before: String::new(),
+            right: Box::new(Expr {
+                before: String::new(),
+                kind: right,
+            }),
+        })
+    }
+
     /// A run of sheets from `start` to its `!` with an end that is not a sheet, quoted or not,
     /// and the cell after it: one name that is not found, as `LibreOffice` keeps it. A `:` and a
     /// cell after it make a range from the name to that cell (`nosuch:S1!A1:B2`,
@@ -1012,63 +1082,7 @@ impl Parser<'_> {
         let target = self.at;
         if self.cell().is_none() {
             self.at = target;
-            let right = if !self.is_sheet(last) {
-                // The last end is no sheet: what follows the colon is one name.
-                while self
-                    .peek()
-                    .is_some_and(|c| !c.is_whitespace() && !matches!(c, ',' | ';' | ')' | '+' | '-' | '*' | '/' | '^' | '&' | '=' | '<' | '>' | '%'))
-                {
-                    self.at += 1;
-                }
-                Kind::Name {
-                    text: self.chars[first_end + 1..self.at].iter().collect(),
-                    defined: false,
-                }
-            } else if self.peek() == Some('#') {
-                match self.error_constant().ok()? {
-                    Kind::Error(text) if text == "#REF!" => Kind::ReferenceError(None),
-                    _ => return None,
-                }
-            } else {
-                let area = self.sheet_area().ok()?;
-                Kind::Reference(Reference {
-                    sheets: Some(Sheets {
-                        first: last.to_owned(),
-                        last: None,
-                        repeated: false,
-                    }),
-                    area,
-                })
-            };
-            let left = if self.is_sheet(first) {
-                // A first end that is a sheet and a cell too (`S1`) is the cell.
-                let end = self.at;
-                self.at = start;
-                let cell = self.cell().filter(|_| self.at == first_end);
-                self.at = end;
-                cell.map(|cell| Kind::Reference(Reference {
-                    sheets: None,
-                    area: Area::Cell(cell),
-                }))
-            } else {
-                None
-            }
-            .unwrap_or_else(|| Kind::Name {
-                text: self.chars[start..first_end].iter().collect(),
-                defined: false,
-            });
-            return Some(Kind::Binary {
-                left: Box::new(Expr {
-                    before: String::new(),
-                    kind: left,
-                }),
-                operator: Binary::Range,
-                operator_before: String::new(),
-                right: Box::new(Expr {
-                    before: String::new(),
-                    kind: right,
-                }),
-            });
+            return self.range_from_unknown_end(start, first_end, first, last);
         }
         let name = Kind::Name {
             text: self.chars[start..self.at].iter().collect(),
