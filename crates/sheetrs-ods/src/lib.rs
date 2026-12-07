@@ -101,6 +101,18 @@ pub fn read<R: Read + Seek>(mut source: R) -> Result<Workbook, Error> {
         settings.locale = Some(locale);
         workbook.set_settings(settings);
     }
+    // The office keeps the line breaks of the text of a cell that a formula reads unless the document wraps text by
+    // default, which a `styles.xml` of its own does.
+    let wraps = archive
+        .by_name("styles.xml")
+        .is_ok_and(|part| styles::default_wraps(BufReader::new(part)));
+    let mut settings = workbook.settings().clone();
+    settings.cell_line_breaks = if wraps {
+        sheetrs_core::CellLineBreaks::Dropped
+    } else {
+        sheetrs_core::CellLineBreaks::Kept
+    };
+    workbook.set_settings(settings);
     if let Ok(part) = archive.by_name("styles.xml") {
         match styles::default_font(BufReader::new(part)) {
             Ok(Some((font, size))) => workbook.set_default_font(&font, size),

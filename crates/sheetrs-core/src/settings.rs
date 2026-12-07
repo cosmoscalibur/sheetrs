@@ -182,6 +182,11 @@ pub struct Settings {
     pub precision_as_shown: bool,
     /// The iteration of circular formulas.
     pub iteration: Iteration,
+    /// Whether a formula reads the text that a cell holds as a constant with its line feeds and carriage returns.
+    /// The office drops them for every document of XLSX and for an ODS whose default style of cells wraps text
+    /// (the one it writes), and keeps them for an ODS whose default style says nothing of wrapping or that has
+    /// no `styles.xml`.
+    pub cell_line_breaks: CellLineBreaks,
     /// The language of the text of the document, when its file says one (`fo:language` and
     /// `fo:country` of the default style of an ODS). It is written back and the calculation never
     /// reads it: the office does not (see `docs/specs/model/l10n-office.md`).
@@ -211,6 +216,7 @@ impl Default for Settings {
                 steps: 100,
                 minimum_change: 0.001,
             },
+            cell_line_breaks: CellLineBreaks::Dropped,
             locale: None,
             calculation: CalculationMode::Automatic,
             link_update: LinkUpdate::Global,
@@ -306,6 +312,16 @@ pub struct Overrides {
     pub iteration_steps: Option<u16>,
     /// See [`Iteration::minimum_change`].
     pub iteration_minimum_change: Option<f64>,
+}
+
+/// What a formula reads of the line feeds and carriage returns of the text that a cell holds as a constant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CellLineBreaks {
+    /// The text without them.
+    #[default]
+    Dropped,
+    /// The text as the cell holds it.
+    Kept,
 }
 
 /// What the volatile functions read from outside the document, so that a result can be

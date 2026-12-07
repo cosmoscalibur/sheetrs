@@ -314,7 +314,9 @@ impl Site<'_> {
     /// feeds and carriage returns.
     pub(crate) fn read_cell(&self, sheet: usize, row: u32, column: u32) -> Value {
         let value = self.cell_value(sheet, row, column);
-        if self.holds_formula(sheet, row, column) {
+        if self.holds_formula(sheet, row, column)
+            || self.workbook.config().cell_line_breaks == sheetrs_core::CellLineBreaks::Kept
+        {
             return value;
         }
         without_line_breaks(value)
@@ -644,7 +646,11 @@ fn collect_values(site: &Site<'_>, area: Resolved, dense: bool, read: bool) -> V
                     let value = site
                         .resolved(sheet, pos, &cell)
                         .unwrap_or_else(|| owned(cell.value));
-                    let value = if read && cell.formula.is_none() {
+                    let value = if read
+                        && cell.formula.is_none()
+                        && site.workbook.config().cell_line_breaks
+                            == sheetrs_core::CellLineBreaks::Dropped
+                    {
                         without_line_breaks(value)
                     } else {
                         value

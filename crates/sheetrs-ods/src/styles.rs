@@ -32,6 +32,29 @@ pub(crate) fn document_locale<R: BufRead>(source: R) -> Option<Locale> {
     }
 }
 
+/// Whether the default style of cells of `styles.xml` wraps text (`fo:wrap-option="wrap"`).
+pub(crate) fn default_wraps<R: BufRead>(source: R) -> bool {
+    let mut reader = Reader::from_reader(source);
+    let mut buffer = Vec::new();
+    let mut inside = false;
+    loop {
+        buffer.clear();
+        match reader.read_event_into(&mut buffer) {
+            Ok(Event::Start(tag)) if tag.local_name().as_ref() == "default-style" => {
+                inside = attribute(&tag, "family").as_deref() == Some("table-cell");
+            }
+            Ok(Event::End(tag)) if tag.local_name().as_ref() == "default-style" => inside = false,
+            Ok(Event::Empty(tag) | Event::Start(tag))
+                if inside && tag.local_name().as_ref() == "table-cell-properties" =>
+            {
+                return attribute(&tag, "wrap-option").as_deref() == Some("wrap");
+            }
+            Ok(Event::Eof) | Err(_) => return false,
+            _ => {}
+        }
+    }
+}
+
 /// The name and size in points of the font of the default style of cells of `styles.xml`. The
 /// name is the family the `style:font-face` it names gives, the name itself, or the `fo:font-family`
 /// of the style; a size that is absent is 10 points, as the office reads it. `Ok(None)` when the

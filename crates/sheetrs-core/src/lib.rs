@@ -47,7 +47,8 @@ pub use opaque::{
     Frame, OpaquePackage, OpaquePart, PackageFormat, Pristine, SheetOpaque, StyleRun, StyledCells,
 };
 pub use settings::{
-    CalculationMode, Environment, Iteration, LinkUpdate, Overrides, SearchMode, Settings,
+    CalculationMode, CellLineBreaks, Environment, Iteration, LinkUpdate, Overrides, SearchMode,
+    Settings,
 };
 pub use store::{
     AbsorbError, Block, CellView, EditError, FormulaRef, LimitError, Line, MAX_ARRAY_CELLS,
