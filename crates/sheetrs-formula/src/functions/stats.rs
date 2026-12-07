@@ -704,7 +704,8 @@ fn number_in(value: &Value) -> Result<Option<f64>, ErrorKind> {
 fn shape_of(args: &mut Args<'_, '_>, at: usize) -> (usize, usize) {
     match args.operand(at) {
         Operand::Area(area) => (
-            usize::try_from(area.rows.1 - area.rows.0 + 1).unwrap_or(1),
+            usize::try_from(area.rows.1 - area.rows.0 + 1).unwrap_or(1)
+                * (area.sheets.1 - area.sheets.0 + 1),
             usize::try_from(area.columns.1 - area.columns.0 + 1).unwrap_or(1),
         ),
         Operand::Array(array) => (array.values.len() / array.columns.max(1), array.columns),

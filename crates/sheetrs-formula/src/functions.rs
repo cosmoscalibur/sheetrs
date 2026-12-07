@@ -539,7 +539,7 @@ fn last_error_of_arguments(
         );
     if from
         && let (Ok(haystack), Ok(start)) = (text(args, 1), count_arg(args, 2, 1.0))
-        && !(1.0..=count_as_float(haystack.chars().count())).contains(&start)
+        && !(1.0..=count_as_float(haystack.chars().count())).contains(&start.trunc())
     {
         return Some(error(ErrorKind::Value));
     }
@@ -1574,7 +1574,7 @@ fn find(args: &mut Args<'_, '_>) -> Operand {
     let (needle, haystack, start) = (text(args, 0), text(args, 1), count_arg(args, 2, 1.0));
     // A start under 1 or past the end of the text is `#VALUE!` before the error of the text to find is read.
     if let (Ok(haystack), Ok(start)) = (&haystack, &start)
-        && !(1.0..=count_as_float(haystack.chars().count())).contains(start)
+        && !(1.0..=count_as_float(haystack.chars().count())).contains(&start.trunc())
     {
         return error(ErrorKind::Value);
     }

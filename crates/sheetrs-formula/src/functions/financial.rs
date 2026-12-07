@@ -591,7 +591,11 @@ fn fixed_declining_balance(args: &mut Args<'_, '_>) -> Operand {
     }
     // The book value before the period: the first period depreciates a fraction of a year, then each
     // period takes the same fraction of what is left, as a power through the logarithm of the factor.
-    let remaining = fmath::exp((period - 2.0) * fmath::ln_1p(-rate));
+    let remaining = if same(period, 2.0) {
+        1.0
+    } else {
+        fmath::exp((period - 2.0) * fmath::ln_1p(-rate))
+    };
     let book = cost * remaining - cost * rate * (month / 12.0) * remaining;
     let paid = book * rate;
     finite(if same(period, life + 1.0) {

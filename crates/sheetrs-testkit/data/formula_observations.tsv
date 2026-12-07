@@ -393,3 +393,4 @@ RANK.EQ(1,A1:A3)	rank.eq(1,A1:A3)	of:=rank.eq(1;[.A1:.A3])	e:525:#NAME?
 rank.eq(1,A1:A3)	rank.eq(1,A1:A3)	of:=rank.eq(1;[.A1:.A3])	e:525:#NAME?
 _xlfn.Rank.Eq(1,A1:A3)	_xlfn.RANK.EQ(1,A1:A3)	of:=COM.MICROSOFT.RANK.EQ(1;[.A1:.A3])	n:3
 COM.MICROSOFT.CONCAT(A1)	com.microsoft.concat(A1)	of:=com.microsoft.concat([.A1])	e:525:#NAME?
+FIND("c","abc",3.9)	FIND("c","abc",3.9)	of:=FIND("c";"abc";3.9)	n:3
