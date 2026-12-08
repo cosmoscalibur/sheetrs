@@ -9,6 +9,10 @@ use sheetrs_compile::{
 };
 use sheetrs_core::{Cell, CellPos, CellRef, Formula, NamedExpression, Value, Workbook};
 
+mod scratch;
+
+use scratch::Directory;
+
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn at(address: &str) -> Result<CellPos, Box<dyn std::error::Error>> {
@@ -135,8 +139,7 @@ fn host(directory: &std::path::Path, module: &std::path::Path) -> Result<Command
 #[ignore = "needs wasmtime and the wasm32-wasip1 target"]
 fn wasm_writes_the_book_the_native_runtime_writes() -> TestResult {
     let wasm = runtime_module()?;
-    let directory = PathBuf::from("/tmp/sheetrs-cli-wasm-book");
-    std::fs::create_dir_all(&directory)?;
+    let directory = Directory::new("wasm-book")?;
     let original = directory.join("original.xlsx");
     write_book(&synthetic()?, BookFormat::Xlsx, &original)?;
     let book = Book {
@@ -169,7 +172,6 @@ fn wasm_writes_the_book_the_native_runtime_writes() -> TestResult {
             == std::fs::read(directory.join("native.xlsx"))?,
         "the book written under WebAssembly is not the one the native runtime writes"
     );
-    std::fs::remove_dir_all(directory)?;
     Ok(())
 }
 
@@ -178,8 +180,7 @@ fn wasm_writes_the_book_the_native_runtime_writes() -> TestResult {
 fn wasm_matches_native() -> TestResult {
     let wasm = runtime_module()?;
 
-    let directory = PathBuf::from("/tmp/sheetrs-cli-wasm");
-    std::fs::create_dir_all(&directory)?;
+    let directory = Directory::new("wasm")?;
     let compiled = compile(&mut synthetic()?, None, None)?;
     let payload = directory.join("synthetic.shrc");
     std::fs::write(&payload, compiled.payload.to_bytes()?)?;
@@ -221,7 +222,6 @@ fn wasm_matches_native() -> TestResult {
             );
         }
     }
-    std::fs::remove_dir_all(directory)?;
     Ok(())
 }
 
@@ -231,8 +231,7 @@ fn wasm_matches_native() -> TestResult {
 #[ignore = "needs wasmtime and the wasm32-wasip1 target"]
 fn wasm_runs_the_local_clock_only_with_a_moment() -> TestResult {
     let wasm = runtime_module()?;
-    let directory = PathBuf::from("/tmp/sheetrs-cli-wasm-clock");
-    std::fs::create_dir_all(&directory)?;
+    let directory = Directory::new("wasm-clock")?;
     for clock in ["local", "utc"] {
         let mut workbook = Workbook::new();
         let mut sheet = workbook.sheet_builder("S");
@@ -271,6 +270,5 @@ fn wasm_runs_the_local_clock_only_with_a_moment() -> TestResult {
         }
         assert!(attempt(Some("45000.5"))?.status.success(), "{clock}");
     }
-    std::fs::remove_dir_all(directory)?;
     Ok(())
 }

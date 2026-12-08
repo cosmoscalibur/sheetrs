@@ -1,21 +1,20 @@
 //! `sheetrs lint`, run as the process it is.
 #![cfg(not(target_family = "wasm"))]
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output};
 
 use serde_json::Value as Json;
 use sheetrs_core::{Cell, CellPos, Formula, Value, Workbook};
 
+mod scratch;
+
+use scratch::Directory;
+
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-fn directory(name: &str) -> Result<PathBuf, Box<dyn std::error::Error>> {
-    let path = std::env::temp_dir().join(format!("sheetrs-cli-lint-{name}"));
-    if path.exists() {
-        std::fs::remove_dir_all(&path)?;
-    }
-    std::fs::create_dir_all(&path)?;
-    Ok(path)
+fn directory(name: &str) -> Result<Directory, Box<dyn std::error::Error>> {
+    Ok(Directory::new(&format!("lint-{name}"))?)
 }
 
 /// A workbook with a volatile formula, a number typed in a formula and a formula that the model cannot read.
@@ -119,7 +118,6 @@ fn the_report_is_text_json_or_sarif_and_the_exit_code_says_whether_something_was
                 .as_str()
                 .is_some_and(|rule| rule.starts_with("perfectxl/"))
     }));
-    std::fs::remove_dir_all(dir)?;
     Ok(())
 }
 
@@ -175,7 +173,6 @@ fn the_settings_come_from_the_current_directory_or_from_config_and_the_flags_win
         "{}",
         stdout(&flags)
     );
-    std::fs::remove_dir_all(dir)?;
     Ok(())
 }
 
@@ -224,6 +221,5 @@ fn what_cannot_be_read_is_an_error_of_use() -> TestResult {
             stderr(&output)
         );
     }
-    std::fs::remove_dir_all(dir)?;
     Ok(())
 }
