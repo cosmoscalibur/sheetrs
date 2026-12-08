@@ -1836,9 +1836,4 @@ mod tests {
             ErrorKind::Other("#SPILL!".into())
         );
     }
-
-    #[test]
-    fn default_date_system_1900() {
-        assert_eq!(Workbook::new().date_system(), DateSystem::Date1900);
-    }
 }

@@ -140,6 +140,43 @@ fn formats_of_the_observations_survive_ods() -> Result<(), Box<dyn StdError>> {
     Ok(())
 }
 
+/// The digit codes of the sweep (`#`, `0`, `?`, `,` and `.` in every order up to five of them),
+/// written as number styles of an ODS and read back, are of the kind that the oracle gives them.
+#[test]
+fn digit_codes_of_the_sweep_have_the_kind_of_the_oracle_in_ods() -> Result<(), Box<dyn StdError>> {
+    let text = fs::read_to_string(format!("{DATA}/number_format_sweep.tsv"))?;
+    let rows: Vec<(String, u16)> = text
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split('\t');
+            let code = fields.next()?;
+            let kind = fields.nth(1)?.parse::<u16>().ok()?;
+            Some((code.to_owned(), kind & !1))
+        })
+        .collect();
+    assert!(rows.len() > 3_900, "{}", rows.len());
+    let codes: Vec<String> = rows.iter().map(|(code, _)| code.clone()).collect();
+    let workbook = sheetrs_xlsx::read(Cursor::new(package(&codes)?))?;
+    let mut written = Cursor::new(Vec::new());
+    sheetrs_ods::write(&workbook, &mut written)?;
+    let again = sheetrs_ods::read(Cursor::new(written.into_inner()))?;
+    let mut differences = Vec::new();
+    for (index, (code, kind)) in (50u32..).zip(&rows) {
+        let found = again.number_format_of(0, CellPos { row: index, col: 0 });
+        let ours = sheetrs_io::number_format_kind(found).code();
+        if ours != *kind {
+            differences.push(format!("{code:?}: {found:?} is kind {ours}, oracle {kind}"));
+        }
+    }
+    assert!(
+        differences.is_empty(),
+        "{} differences:\n{}",
+        differences.len(),
+        differences.join("\n")
+    );
+    Ok(())
+}
+
 /// What the oracle shows for the formats of a written package is what the reader gives.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
