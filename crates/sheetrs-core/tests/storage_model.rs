@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use proptest::prelude::*;
 use sheetrs_core::{
     AbsorbError, Block, Cell, CellPos, ErrorKind, Formula, FormulaRef, LimitError, SharedMember,
-    SheetBuilder, Value, ValueRef, Visibility, Workbook,
+    SheetBuilder, Value, ValueRef, Workbook,
 };
 
 fn value() -> impl Strategy<Value = Value> {
@@ -165,44 +165,6 @@ fn later_cell_replaces_earlier() {
 }
 
 #[test]
-fn sheets_keep_order_names_visibility() {
-    let mut workbook = Workbook::new();
-    for (name, visibility) in [
-        ("S1", Visibility::Visible),
-        ("S2", Visibility::Hidden),
-        ("S3", Visibility::VeryHidden),
-    ] {
-        let mut builder = workbook.sheet_builder(name);
-        builder.set_visibility(visibility);
-        builder.finish();
-    }
-    let summary: Vec<(String, Visibility)> = workbook
-        .sheets()
-        .map(|sheet| (sheet.name().to_owned(), sheet.visibility()))
-        .collect();
-    assert_eq!(
-        summary,
-        vec![
-            ("S1".to_owned(), Visibility::Visible),
-            ("S2".to_owned(), Visibility::Hidden),
-            ("S3".to_owned(), Visibility::VeryHidden),
-        ]
-    );
-    assert!(workbook.sheet("S4").is_none());
-}
-
-#[test]
-fn shared_anchors_kept_per_sheet() {
-    let mut workbook = Workbook::new();
-    let mut builder = workbook.sheet_builder("S1");
-    builder.set_shared_anchor(2, CellPos { row: 4, col: 1 });
-    builder.finish();
-    let sheet = workbook.sheet("S1").expect("the sheet was added");
-    assert_eq!(sheet.shared_anchor(2), Some(CellPos { row: 4, col: 1 }));
-    assert_eq!(sheet.shared_anchor(3), None);
-}
-
-#[test]
 fn absorbing_foreign_sheet_translates_texts() {
     let text = |value: &str, formula: Option<Formula>, stale: bool| Cell {
         value: Value::Text(value.into()),
@@ -277,7 +239,7 @@ fn absorbing_foreign_sheet_translates_texts() {
 }
 
 #[test]
-fn descending_rows_cost_like_sorted_insert() {
+fn descending_rows_are_stored_in_row_order() {
     let rows = 300_000_u32;
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("S1");

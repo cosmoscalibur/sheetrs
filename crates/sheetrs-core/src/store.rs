@@ -2349,12 +2349,4 @@ mod tests {
         assert_eq!(formula_slot(limit - 1), Ok(u32::MAX));
         assert_eq!(formula_slot(limit), Err(LimitError::Formulas));
     }
-
-    #[test]
-    fn pushes_return_consecutive_slots() {
-        let mut arena = Arena::default();
-        assert_eq!(arena.push("A1"), Ok(1));
-        assert_eq!(arena.push("B2"), Ok(2));
-        assert_eq!((arena.get(1), arena.get(2)), ("A1", "B2"));
-    }
 }

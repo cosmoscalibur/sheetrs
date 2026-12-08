@@ -148,7 +148,7 @@ fn block_shared_formula_refused() -> TestResult {
 }
 
 #[test]
-fn column_filter_refused() -> Result<(), sheetrs_core::EditError> {
+fn a_filtered_column_is_kept_hidden() -> Result<(), sheetrs_core::EditError> {
     use sheetrs_core::{LineAttrs, LineVisibility, Workbook};
     let mut workbook = Workbook::new();
     workbook.add_sheet("S1", 0);
@@ -177,7 +177,7 @@ fn column_filter_refused() -> Result<(), sheetrs_core::EditError> {
 
 #[test]
 fn macros_give_security_warning() {
-    use sheetrs_core::{MACRO_WARNING, MacroKind, MacroModule};
+    use sheetrs_core::{MacroKind, MacroModule, SecurityWarning};
     let mut workbook = Workbook::new();
     assert_eq!(workbook.security_warning(), None);
     workbook.add_macro_module(MacroModule {
@@ -185,5 +185,11 @@ fn macros_give_security_warning() {
         library: "Standard".to_owned(),
         name: "Module1".to_owned(),
     });
-    assert_eq!(workbook.security_warning(), Some(MACRO_WARNING));
+    assert_eq!(
+        workbook.security_warning(),
+        Some(SecurityWarning {
+            title: "Macros disabled",
+            message: "Macros are disabled due to the Macro Security settings.",
+        })
+    );
 }

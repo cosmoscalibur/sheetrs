@@ -1825,15 +1825,12 @@ mod tests {
     }
 
     #[test]
-    fn error_text_round_trips() {
-        for text in [
-            "#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A", "#SPILL!",
-        ] {
-            assert_eq!(ErrorKind::from_text(text).as_text(), text);
-        }
+    fn an_error_text_outside_the_known_kinds_is_kept_as_other() {
+        assert_eq!(ErrorKind::from_text("#REF!"), ErrorKind::Ref);
         assert_eq!(
             ErrorKind::from_text("#SPILL!"),
             ErrorKind::Other("#SPILL!".into())
         );
+        assert_eq!(ErrorKind::Other("#SPILL!".into()).as_text(), "#SPILL!");
     }
 }

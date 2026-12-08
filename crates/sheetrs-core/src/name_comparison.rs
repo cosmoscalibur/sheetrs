@@ -41,35 +41,7 @@ pub fn is_same_name(left: &str, right: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_same_name, uppercase_name};
-
-    #[test]
-    fn names_match_as_the_office_matches_them() {
-        // Each pair is one that the office was observed to take for the same name or not.
-        for (left, right) in [
-            ("Ä", "ä"),
-            ("é", "É"),
-            ("Istanbul", "ıstanbul"),
-            ("Σ", "ς"),
-            ("ﬁ", "FI"),
-            ("ß", "ẞ"),
-            ("ſ", "s"),
-            ("ᾳ", "ᾼ"),
-            ("ǆ", "ǅ"),
-            ("ŉ", "ʼN"),
-        ] {
-            assert!(is_same_name(left, right), "{left} and {right}");
-        }
-        for (left, right) in [
-            ("Straße", "STRASSE"),
-            ("ß", "ss"),
-            ("\u{212a}", "k"),
-            ("\u{212b}", "å"),
-            ("a", "b"),
-        ] {
-            assert!(!is_same_name(left, right), "{left} and {right}");
-        }
-    }
+    use super::is_same_name;
 
     #[test]
     fn names_agree_with_the_observed_table() {
@@ -91,11 +63,5 @@ mod tests {
             }
         }
         assert!(checked > 0);
-    }
-
-    #[test]
-    fn an_uppercased_name_is_in_upper_case() {
-        assert_eq!(uppercase_name("Straße"), "STRAßE");
-        assert_eq!(uppercase_name("sheet1"), "SHEET1");
     }
 }

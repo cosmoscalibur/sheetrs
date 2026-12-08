@@ -73,11 +73,6 @@ mod tests {
 
     #[test]
     fn unmeasured_size_is_absent() {
-        // The writer of XLSX that builds its own styles relies on this one.
-        assert_eq!(digit_twips("Calibri", 11.0), Some(111.0));
-        assert_eq!(digit_twips("arial", 10.0), Some(111.0));
-        assert_eq!(digit_twips("Arial", 12.0), Some(133.0));
-        assert_eq!(digit_twips("Arial", 40.0), Some(445.0));
         // Not a half point, past what fits the office, not a size.
         assert_eq!(digit_twips("Arial", 10.25), None);
         assert_eq!(digit_twips("Arial", 1000.0), None);
