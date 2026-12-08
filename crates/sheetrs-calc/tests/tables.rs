@@ -42,10 +42,9 @@ fn is(value: &Value, observed: &str, input: &str) -> bool {
 #[test]
 fn tables_calculate_reading_order() -> Result<(), Box<dyn StdError>> {
     let mut checked = 0;
-    // For each entry of `EXACT` and `IGNORED`: the inputs it holds out and whether all of them are
-    // calculated as the oracle does.
-    let mut held_out: std::collections::BTreeMap<&str, (usize, bool)> =
-        std::collections::BTreeMap::new();
+    // The inputs of `HELD_OUT` that are calculated as the oracle does.
+    let mut alike: Vec<String> = Vec::new();
+    let mut held_out: Vec<String> = Vec::new();
     for (inputs, table) in TABLES {
         let inputs = fs::read_to_string(format!("{DATA}/{inputs}"))?;
         let table = fs::read_to_string(format!("{DATA}/{table}"))?;
@@ -70,10 +69,7 @@ fn tables_calculate_reading_order() -> Result<(), Box<dyn StdError>> {
         let sheet = workbook.sheets().next().ok_or("no sheet")?;
         let mut differences = Vec::new();
         for (row, (input, observed)) in pairs.iter().enumerate() {
-            let entry = EXACT
-                .iter()
-                .find(|exact| *exact == input)
-                .or_else(|| IGNORED.iter().find(|ignored| input.starts_with(**ignored)));
+            let entry = HELD_OUT.iter().find(|held| *held == input);
             let cell = sheet
                 .get(CellPos {
                     row: u32::try_from(row)?,
@@ -87,10 +83,11 @@ fn tables_calculate_reading_order() -> Result<(), Box<dyn StdError>> {
                 ValueRef::Text(t) => Value::Text(t.into()),
                 ValueRef::Error(kind) => Value::Error(kind),
             };
-            if let Some(entry) = entry {
-                let held = held_out.entry(entry).or_insert((0, true));
-                held.0 += 1;
-                held.1 &= is(&value, observed, input);
+            if entry.is_some() {
+                held_out.push((*input).to_owned());
+                if is(&value, observed, input) {
+                    alike.push((*input).to_owned());
+                }
                 continue;
             }
             checked += 1;
@@ -120,35 +117,36 @@ fn tables_calculate_reading_order() -> Result<(), Box<dyn StdError>> {
         }
         assert!(differences.is_empty(), "\n{}", differences.join("\n"));
     }
-    // An entry that holds out no input, or only inputs that are calculated as the oracle does, leaves
-    // its list.
-    let stale: Vec<&str> = EXACT
+    // An entry that is not in a table, or that is calculated as the oracle does, leaves its list.
+    let absent: Vec<&&str> = HELD_OUT
         .iter()
-        .chain(IGNORED)
-        .filter(|entry| held_out.get(*entry).is_none_or(|(_, all_alike)| *all_alike))
-        .copied()
+        .filter(|entry| !held_out.iter().any(|held| held == **entry))
         .collect();
-    assert!(stale.is_empty(), "held out without a difference: {stale:?}");
+    assert!(absent.is_empty(), "held out and not in a table: {absent:?}");
+    assert!(
+        alike.is_empty(),
+        "held out and calculated as the oracle: {alike:?}"
+    );
     assert!(checked > 1000);
     Ok(())
 }
 
-/// The inputs that the parser does not read, which have an error of the oracle of their own: stage M2.
-const EXACT: &[&str] = &["1,2", "\"a"];
-
-/// The inputs that the evaluation tests do not calculate as the oracle does, which they list with
-/// the stage that closes each; a recalculation gives them the same value. Those that start with
-/// one of these are not compared.
-const IGNORED: &[&str] = &[
-    "CHAR(",
+/// The inputs that are not calculated as the oracle does, with the stage that closes each in
+/// `docs/specs/formulas/values.md` and `docs/specs/formulas/text.md`: the evaluation tests list them
+/// and a recalculation gives them the same value.
+const HELD_OUT: &[&str] = &[
+    // The parser does not read them, and the oracle has an error of its own for each: M2.
+    "1,2",
+    "\"a",
+    "\"1/2\"+1",
+    "\"$-1\"+1",
+    "\"1$\"+1",
+    "VALUE(\"1/2\")",
+    "CHAR(10)",
     "TEXT(0,\"0.00;-0.00;zero\")",
-    "VALUE(\"",
-    "\"1/2\"",
-    "\"$-1\"",
-    "\"1$\"",
+    "HLOOKUP(\"w\",H1:K4,2,TRUE)",
     "MATCH(2,A1:A5,-1)",
-    "HLOOKUP(\"w\"",
-    "DAYS360(-2147483648",
-    "DAYS360(2147483647",
-    "_xlfn.LET(x,A1,_xlfn.LET",
+    "_xlfn.LET(x,A1,_xlfn.LET(x,2,x)+x)",
+    "DAYS360(-2147483648,2147483647)",
+    "DAYS360(2147483647,1)",
 ];

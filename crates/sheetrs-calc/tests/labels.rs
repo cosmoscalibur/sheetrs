@@ -2,7 +2,7 @@
 //! reads it in a document of ODS: each case of `labels_cases.tsv` is a sheet and the value that the oracle shows
 //! in `labels_observations.tsv` for the cells it reads, with the setting of the document that finds the labels
 //! on and off. The edits of the cases (`edit:` lines) are made after each case is calculated; the steps of
-//! `OPEN_STEPS` are the open defect of `model/settings.md` (the oracle keeps the value of a formula that reads a
+//! `OPEN_CELLS` are the open defect of `model/settings.md` (the oracle keeps the value of a formula that reads a
 //! label after a calculation of everything), and the test fails when one of them stops differing.
 
 use std::collections::HashMap;
@@ -53,12 +53,12 @@ fn shown(workbook: &Workbook, sheet: &str, pos: CellPos) -> String {
     }
 }
 
-/// The steps of the edits that the oracle answers with the value it held, which the engine calculates again from the
-/// name (see the open defects of `model/settings.md`).
-const OPEN_STEPS: &[&str] = &[
-    "label_below_text",
-    "label_retyped_hard",
-    "label_cleared_hard",
+/// The cells, by step of the edits, that the oracle answers with the value it held and the engine calculates again
+/// from the name (see the open defects of `model/settings.md`).
+const OPEN_CELLS: &[(&str, &str)] = &[
+    ("label_below_text", "D2"),
+    ("label_retyped_hard", "D2"),
+    ("label_cleared_hard", "D2"),
 ];
 
 /// The edits of `cases` that are for the case `name`: the step, the cell, what it is given and the cells that are read.
@@ -193,11 +193,19 @@ fn labels_are_names_as_the_oracle_reads_them() -> TestResult {
                 let theirs = observed
                     .get(&(step.to_owned(), address.to_owned()))
                     .ok_or("not observed")?;
+                let listed = OPEN_CELLS
+                    .iter()
+                    .find(|(open_step, open_cell)| *open_step == step && *open_cell == address);
                 if *theirs == ours {
+                    if let Some(listed) = listed {
+                        differences.push(format!(
+                            "{listed:?} is listed and is calculated as the oracle: close its defect"
+                        ));
+                    }
                     continue;
                 }
-                if let Some(known) = OPEN_STEPS.iter().find(|known| **known == step) {
-                    open.push(*known);
+                if let Some(listed) = listed {
+                    open.push(*listed);
                 } else {
                     differences.push(format!(
                         "{step} {address}: oracle {theirs:?}, calculated {ours:?}"
@@ -213,12 +221,12 @@ fn labels_are_names_as_the_oracle_reads_them() -> TestResult {
             compare(&workbook, step, reads)?;
         }
     }
-    for step in OPEN_STEPS {
+    assert!(differences.is_empty(), "\n{}", differences.join("\n"));
+    for listed in OPEN_CELLS {
         assert!(
-            open.contains(step),
-            "{step} no longer differs: close its defect"
+            open.contains(listed),
+            "{listed:?} is not in the cases: remove it"
         );
     }
-    assert!(differences.is_empty(), "\n{}", differences.join("\n"));
     Ok(())
 }
