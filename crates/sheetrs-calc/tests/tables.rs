@@ -41,10 +41,11 @@ fn is(value: &Value, observed: &str, input: &str) -> bool {
 
 #[test]
 fn tables_calculate_reading_order() -> Result<(), Box<dyn StdError>> {
+    let open_defects = open_defects();
     let mut checked = 0;
-    // The inputs of `HELD_OUT` that are calculated as the oracle does.
+    // The open defects that are calculated as the oracle does.
     let mut alike: Vec<String> = Vec::new();
-    let mut held_out: Vec<String> = Vec::new();
+    let mut open_defects_seen: Vec<String> = Vec::new();
     for (inputs, table) in TABLES {
         let inputs = fs::read_to_string(format!("{DATA}/{inputs}"))?;
         let table = fs::read_to_string(format!("{DATA}/{table}"))?;
@@ -69,7 +70,7 @@ fn tables_calculate_reading_order() -> Result<(), Box<dyn StdError>> {
         let sheet = workbook.sheets().next().ok_or("no sheet")?;
         let mut differences = Vec::new();
         for (row, (input, observed)) in pairs.iter().enumerate() {
-            let entry = HELD_OUT.iter().find(|held| *held == input);
+            let entry = open_defects.iter().find(|held| *held == input);
             let cell = sheet
                 .get(CellPos {
                     row: u32::try_from(row)?,
@@ -84,7 +85,7 @@ fn tables_calculate_reading_order() -> Result<(), Box<dyn StdError>> {
                 ValueRef::Error(kind) => Value::Error(kind),
             };
             if entry.is_some() {
-                held_out.push((*input).to_owned());
+                open_defects_seen.push((*input).to_owned());
                 if is(&value, observed, input) {
                     alike.push((*input).to_owned());
                 }
@@ -118,35 +119,52 @@ fn tables_calculate_reading_order() -> Result<(), Box<dyn StdError>> {
         assert!(differences.is_empty(), "\n{}", differences.join("\n"));
     }
     // An entry that is not in a table, or that is calculated as the oracle does, leaves its list.
-    let absent: Vec<&&str> = HELD_OUT
+    let absent: Vec<&&str> = open_defects
         .iter()
-        .filter(|entry| !held_out.iter().any(|held| held == **entry))
+        .filter(|entry| !open_defects_seen.iter().any(|held| held == **entry))
         .collect();
-    assert!(absent.is_empty(), "held out and not in a table: {absent:?}");
+    assert!(
+        absent.is_empty(),
+        "an open defect that is not in a table: {absent:?}"
+    );
     assert!(
         alike.is_empty(),
-        "held out and calculated as the oracle: {alike:?}"
+        "an open defect calculated as the oracle: {alike:?}"
     );
     assert!(checked > 1000);
     Ok(())
 }
 
-/// The inputs that are not calculated as the oracle does, with the stage that closes each in
-/// `docs/specs/formulas/values.md` and `docs/specs/formulas/text.md`: the evaluation tests list them
-/// and a recalculation gives them the same value.
-const HELD_OUT: &[&str] = &[
-    // The parser does not read them, and the oracle has an error of its own for each: M2.
-    "1,2",
-    "\"a",
-    "\"1/2\"+1",
-    "\"$-1\"+1",
-    "\"1$\"+1",
-    "VALUE(\"1/2\")",
-    "CHAR(10)",
-    "TEXT(0,\"0.00;-0.00;zero\")",
-    "HLOOKUP(\"w\",H1:K4,2,TRUE)",
-    "MATCH(2,A1:A5,-1)",
-    "_xlfn.LET(x,A1,_xlfn.LET(x,2,x)+x)",
-    "DAYS360(-2147483648,2147483647)",
-    "DAYS360(2147483647,1)",
-];
+/// The parser does not read them, and the oracle has an error of its own for each.
+const TEXTS_THE_PARSER_REJECTS: &[&str] = &["1,2", "\"a"];
+/// Dates and currency read from a text; see `docs/specs/formulas/values.md`.
+const DATES_AND_CURRENCY_READ_FROM_A_TEXT: &[&str] =
+    &["\"1/2\"+1", "\"$-1\"+1", "\"1$\"+1", "VALUE(\"1/2\")"];
+/// A line feed written by `CHAR(10)`.
+const CHAR_OF_A_LINE_FEED: &[&str] = &["CHAR(10)"];
+/// A format of text with letters that are not quoted, which the localization writes; see
+/// `docs/specs/formulas/text.md`.
+const TEXT_FORMAT_WITH_UNQUOTED_LETTERS: &[&str] = &["TEXT(0,\"0.00;-0.00;zero\")"];
+/// The position of a value in a list out of order depends on how the oracle halves it.
+const POSITION_IN_A_LIST_OUT_OF_ORDER: &[&str] =
+    &["HLOOKUP(\"w\",H1:K4,2,TRUE)", "MATCH(2,A1:A5,-1)"];
+/// A `LET` that binds a name that an outer `LET` binds.
+const LET_BINDING_A_NAME_OF_AN_OUTER_LET: &[&str] = &["_xlfn.LET(x,A1,_xlfn.LET(x,2,x)+x)"];
+/// The oracle counts the days of the extreme dates in 32 bits.
+const DAYS360_OF_EXTREME_DATES: &[&str] =
+    &["DAYS360(-2147483648,2147483647)", "DAYS360(2147483647,1)"];
+
+/// Every input that is not calculated as the oracle does: the evaluation tests list them and a
+/// recalculation gives them the same value.
+fn open_defects() -> Vec<&'static str> {
+    [
+        TEXTS_THE_PARSER_REJECTS,
+        DATES_AND_CURRENCY_READ_FROM_A_TEXT,
+        CHAR_OF_A_LINE_FEED,
+        TEXT_FORMAT_WITH_UNQUOTED_LETTERS,
+        POSITION_IN_A_LIST_OUT_OF_ORDER,
+        LET_BINDING_A_NAME_OF_AN_OUTER_LET,
+        DAYS360_OF_EXTREME_DATES,
+    ]
+    .concat()
+}

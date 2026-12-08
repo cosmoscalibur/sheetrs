@@ -166,7 +166,7 @@ fn model_of(
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn reduction_bits_random_data() -> TestResult {
+fn reductions_over_random_data_match_the_oracle_to_the_bit() -> TestResult {
     let sets = data_sets();
     let mut cases = Vec::new();
     for (index, data) in sets.iter().enumerate() {

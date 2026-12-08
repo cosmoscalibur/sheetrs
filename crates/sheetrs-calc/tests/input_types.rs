@@ -1,6 +1,6 @@
 //! What a cell that holds a type other than the one a formula expects gives, for the operators and
 //! the functions that read it: a text, a number written as a text, an error and an empty cell, as the
-//! oracle gives it (`input_types_agree` in `oracle_sums` compares the same inputs with the oracle).
+//! oracle gives it (`operators_and_functions_over_cells_of_every_type_match_the_oracle` in `oracle_sums` compares the same inputs with the oracle).
 //! The default setting of the conversion of texts to numbers applies (see `conversion`).
 
 use sheetrs_calc::{Clock, Options, recalculate};

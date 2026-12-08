@@ -185,7 +185,7 @@ fn assert_none(found: &[String]) {
 /// cancels what the others add up to, in a column, a row and the arguments of a call.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn sum_last_cancels() -> TestResult {
+fn a_sum_cancels_only_with_the_last_number_added_as_the_oracle_does() -> TestResult {
     let mut data = BTreeMap::new();
     let mut formulas = Vec::new();
     for count in [5_usize, 17] {
@@ -240,7 +240,7 @@ fn sum_last_cancels() -> TestResult {
 /// are never equal.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn near_equal_numbers() -> TestResult {
+fn numbers_a_few_units_apart_are_equal_for_addition_subtraction_and_comparison() -> TestResult {
     let mut data = BTreeMap::new();
     let mut formulas = Vec::new();
     let bases = [
@@ -316,7 +316,7 @@ fn sum_error_order() -> TestResult {
 /// text, and a whole one is written in full up to `2^53`.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn joined_big_numbers() -> TestResult {
+fn big_numbers_joined_to_a_text_are_written_as_the_oracle_writes_them() -> TestResult {
     let mut data = BTreeMap::new();
     let mut formulas = Vec::new();
     let values = [
@@ -342,7 +342,7 @@ fn joined_big_numbers() -> TestResult {
 /// by functions of every family, gives what the oracle gives.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn input_types_agree() -> TestResult {
+fn operators_and_functions_over_cells_of_every_type_match_the_oracle() -> TestResult {
     let mut data = BTreeMap::new();
     let cells = [
         Data::Text("abc"),
@@ -402,7 +402,7 @@ fn input_types_agree() -> TestResult {
 /// whose minutes and seconds go past 59, and dates before 1582-10-15, which are of the Julian calendar.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn text_forms_read() -> TestResult {
+fn texts_read_as_numbers_match_the_oracle() -> TestResult {
     let mut texts: Vec<String> = Vec::new();
     for time in [
         "10:60",
@@ -477,7 +477,7 @@ fn text_forms_read() -> TestResult {
 /// `NOT` takes as true.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn arrays_and_traps() -> TestResult {
+fn inline_arrays_and_error_traps_match_the_oracle() -> TestResult {
     let texts = [
         "SUM({1+1})",
         "SUM({A1})",
@@ -621,7 +621,7 @@ fn near_powers_of_ten() -> Vec<String> {
 }
 
 /// The calls of `under_whole_numbers` that are open defects of `docs/specs/formulas/values.md`.
-const OPEN_UNDER_WHOLE: [&str; 10] = [
+const ROUNDDOWN_AND_TRUNC_JUST_UNDER_A_WHOLE_NUMBER: [&str; 10] = [
     "ROUNDDOWN(0.9999999999999993,0)",
     "TRUNC(0.9999999999999993,0)",
     "ROUNDDOWN(1.9999999999999947,0)",
@@ -654,7 +654,7 @@ fn without_open(lines: &[String], open: &[&str]) -> Vec<String> {
 
 /// `ROUNDDOWN` and `TRUNC` of the 40 numbers under a whole number, one unit of the last place apart:
 /// below `1E12` the oracle cuts them as rounded to 15 digits, and from `1E12` as they are. The calls
-/// of `OPEN_UNDER_WHOLE` are the ones where the engine and the oracle differ.
+/// of `ROUNDDOWN_AND_TRUNC_JUST_UNDER_A_WHOLE_NUMBER` are the ones where the engine and the oracle differ.
 fn under_whole_numbers() -> Vec<String> {
     let mut texts: Vec<String> = Vec::new();
     let mut add = |value: f64, places: i32| {
@@ -684,7 +684,7 @@ fn under_whole_numbers() -> Vec<String> {
 /// skips, texts with line breaks, the code pages of `CHAR`, and the numbers `UNIQUE` tells apart.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn rounding_lookups_and_texts() -> TestResult {
+fn rounding_lookups_line_breaks_code_pages_and_unique_match_the_oracle() -> TestResult {
     let nl = "\"a\"&CHAR(10)&\"b\"";
     let mut texts: Vec<String> = [
         "ROUND(2^53+2,-1)",
@@ -778,7 +778,10 @@ fn rounding_lookups_and_texts() -> TestResult {
         .into_iter()
         .map(|text| (format!("={}", to_oracle(&text)), text))
         .collect();
-    let found = without_open(&differences(&data, &formulas)?, &OPEN_UNDER_WHOLE);
+    let found = without_open(
+        &differences(&data, &formulas)?,
+        &ROUNDDOWN_AND_TRUNC_JUST_UNDER_A_WHOLE_NUMBER,
+    );
     assert_none(&found);
     Ok(())
 }
@@ -1029,7 +1032,7 @@ fn error_precedence_other_functions() -> TestResult {
 /// `INDEX` with a position outside the range, in the forms that give one argument and two.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn index_positions_outside() -> TestResult {
+fn index_with_a_position_outside_the_range_gives_the_error_of_the_oracle() -> TestResult {
     let mut data = BTreeMap::new();
     for (at, value) in [("L1", 1.0), ("L2", 2.0), ("M1", 3.0), ("M2", 4.0)] {
         data.insert(at.to_owned(), Data::Number(value));
@@ -1168,7 +1171,7 @@ fn aggregate_order_random() -> TestResult {
 /// error: `SUM` and `MAX` of the column give the error of the oracle.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn aggregate_column_patterns() -> TestResult {
+fn sum_and_max_of_a_column_with_errors_give_the_error_of_the_oracle() -> TestResult {
     let alphabet: [Option<Data>; 6] = [
         None,
         Some(Data::Number(2.0)),
@@ -1257,7 +1260,7 @@ const THREE_ARGUMENTS: [&str; 10] = [
 
 /// The calls of `argument_error_order` that are open defects of `docs/specs/formulas/values.md`: the approximate
 /// search over a vector whose items are errors.
-const OPEN_CALLS: [&str; 3] = [
+const APPROXIMATE_SEARCH_OVER_ERROR_ITEMS: [&str; 3] = [
     "VLOOKUP(A5,A1:B2,A5)",
     "HLOOKUP(A5,A1:A8,A5)",
     "HLOOKUP(A5,A1:B2,A5)",
@@ -1337,7 +1340,7 @@ fn argument_error_order() -> TestResult {
     for chunk in formulas.chunks(3000) {
         lines.extend(differences(&data, chunk)?);
     }
-    let found = without_open(&lines, &OPEN_CALLS);
+    let found = without_open(&lines, &APPROXIMATE_SEARCH_OVER_ERROR_ITEMS);
     assert_none(&found);
     Ok(())
 }
@@ -1487,28 +1490,40 @@ fn beyond_tolerance(
     Ok(found)
 }
 
-/// The calls of `normal_family_follows_oracle` that differ from the oracle, with their units of the last place.
-const OPEN_NORMAL: &[(&str, u64)] = &[
+/// Calls of `ERF` that differ from the oracle in the last place.
+const ERF_LAST_PLACE_OF_THE_LIBRARY: &[(&str, u64)] = &[
     ("ERF(0.3900338343117765)", 1),
-    ("NORMSDIST(-1.62425476387154)", 2),
-    ("NORMSDIST(-1.6412914402855452)", 2),
-    ("NORMSDIST(-7.728883032881852)", 2),
-    ("ERFC(5.825163151802484)", 2),
-    ("NORMSDIST(-7.429033209184403)", 2),
-    ("ERFC(1.328775832870585)", 2),
-    ("NORMSDIST(-4.771267849490559)", 2),
     ("ERF(0.9287453917912883)", 1),
-    ("NORMSDIST(-4.069227111560349)", 2),
     ("ERF(1.0670340248770849)", 1),
     ("ERF(-1.1406554946315195)", 1),
     ("ERF(-0.6810305118299971)", 1),
+    ("ERF(1.0679250263983437)", 1),
+    ("ERF(0.9459201051287377)", 1),
+];
+
+/// Calls of `NORMSDIST` that differ from the oracle in the last places.
+const NORMSDIST_LAST_PLACES_OF_THE_TAIL: &[(&str, u64)] = &[
+    ("NORMSDIST(-1.62425476387154)", 2),
+    ("NORMSDIST(-1.6412914402855452)", 2),
+    ("NORMSDIST(-7.728883032881852)", 2),
+    ("NORMSDIST(-7.429033209184403)", 2),
+    ("NORMSDIST(-4.771267849490559)", 2),
+    ("NORMSDIST(-4.069227111560349)", 2),
     ("NORMSDIST(-1.9069949856009536)", 2),
     ("NORMSDIST(-3.3066469824476887)", 2),
     ("NORMSDIST(-1.7392495657126208)", 2),
-    ("ERF(1.0679250263983437)", 1),
-    ("ERF(0.9459201051287377)", 1),
     ("NORMSDIST(-3.332819411422242)", 2),
     ("NORMSDIST(-4.346037278368515)", 2),
+];
+
+/// Calls of `ERFC` that differ from the oracle in the last places.
+const ERFC_LAST_PLACES_OF_THE_TAIL: &[(&str, u64)] = &[
+    ("ERFC(5.825163151802484)", 2),
+    ("ERFC(1.328775832870585)", 2),
+];
+
+/// Probabilities of `NORMSINV` that differ from the oracle in the last place, whose cause is not found.
+const NORMSINV_PROBABILITIES_OF_UNKNOWN_CAUSE: &[(&str, u64)] = &[
     ("NORMSINV(0.9577424281755329)", 2),
     ("NORMSINV(0.045860640823976694)", 1),
 ];
@@ -1547,7 +1562,16 @@ fn normal_family_follows_oracle() -> TestResult {
         let text = format!("NORMSINV({p:?})");
         formulas.push((format!("={text}"), text));
     }
-    assert_none(&beyond_tolerance(&formulas, OPEN_NORMAL)?);
+    assert_none(&beyond_tolerance(
+        &formulas,
+        &[
+            ERF_LAST_PLACE_OF_THE_LIBRARY,
+            NORMSDIST_LAST_PLACES_OF_THE_TAIL,
+            ERFC_LAST_PLACES_OF_THE_TAIL,
+            NORMSINV_PROBABILITIES_OF_UNKNOWN_CAUSE,
+        ]
+        .concat(),
+    )?);
     Ok(())
 }
 

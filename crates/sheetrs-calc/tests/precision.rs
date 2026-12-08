@@ -33,7 +33,8 @@ fn formula(text: String) -> Cell {
 /// that the oracle rounds what those calculate (see the open defects of `model/settings.md`); the columns of the
 /// formulas of the general format that read them differ for each of these formats, and the test fails when one stops
 /// differing.
-const INHERITED: &[&str] = &["$#,##0.00", "[$€-407] #,##0.00", "# ??/??"];
+const FORMATS_THAT_THE_READERS_OF_A_CELL_INHERIT: &[&str] =
+    &["$#,##0.00", "[$€-407] #,##0.00", "# ??/??"];
 
 #[test]
 fn numbers_are_read_and_stored_as_shown() -> TestResult {
@@ -112,7 +113,7 @@ fn numbers_are_read_and_stored_as_shown() -> TestResult {
                 }
             };
             if ours.to_bits() != observed.parse::<f64>()?.to_bits() {
-                if col >= 2 && INHERITED.contains(&code) {
+                if col >= 2 && FORMATS_THAT_THE_READERS_OF_A_CELL_INHERIT.contains(&code) {
                     open.insert(code);
                     continue;
                 }
@@ -122,7 +123,7 @@ fn numbers_are_read_and_stored_as_shown() -> TestResult {
             }
         }
     }
-    for code in INHERITED {
+    for code in FORMATS_THAT_THE_READERS_OF_A_CELL_INHERIT {
         assert!(
             open.contains(code),
             "{code} no longer differs: close its defect"

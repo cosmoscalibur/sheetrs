@@ -40,10 +40,11 @@ fn escaped(text: &str) -> String {
     text.replace('\\', "\\\\").replace('\t', "\\t")
 }
 
-/// The cells that differ from the oracle by one unit of the last place, an open defect: the oracle
+/// The cell that differs from the oracle by one unit of the last place: the oracle
 /// adds `1` to the time `25:00` read under the setting that converts only what is not ambiguous
 /// and gets the number before the one that `A1*1` gets for the same text; the cause is not found.
-const OPEN: &[(u8, &str, &str)] = &[(2, "25:00", "A1+1")];
+const TIME_25_00_PLUS_ONE_UNDER_UNAMBIGUOUS_CONVERSION: &[(u8, &str, &str)] =
+    &[(2, "25:00", "A1+1")];
 
 /// The lines of the table of one setting, as (text, formula, result).
 type Group = Vec<(String, String, String)>;
@@ -129,7 +130,9 @@ fn text_conversion_follows_the_setting() -> TestResult {
                     |cell| escaped(&shown(&cell.to_cell().value)),
                 );
                 let theirs = &group[line].2;
-                if OPEN.contains(&(mode, text, expression)) {
+                if TIME_25_00_PLUS_ONE_UNDER_UNAMBIGUOUS_CONVERSION
+                    .contains(&(mode, text, expression))
+                {
                     // One unit of the last place away, in the one direction that was measured.
                     let bits = |shown: &str| u64::from_str_radix(&shown[2..], 16).ok();
                     assert_eq!(
@@ -158,7 +161,7 @@ fn text_conversion_follows_the_setting() -> TestResult {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn conversion_observations_are_current() -> TestResult {
+fn text_conversion_data_is_what_the_oracle_reads() -> TestResult {
     let script = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../sheetrs-testkit/oracle/observe_conversion.py"

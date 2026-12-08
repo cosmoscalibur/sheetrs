@@ -2,7 +2,7 @@
 //! reads it in a document of ODS: each case of `labels_cases.tsv` is a sheet and the value that the oracle shows
 //! in `labels_observations.tsv` for the cells it reads, with the setting of the document that finds the labels
 //! on and off. The edits of the cases (`edit:` lines) are made after each case is calculated; the steps of
-//! `OPEN_CELLS` are the open defect of `model/settings.md` (the oracle keeps the value of a formula that reads a
+//! `LABEL_CELLS_THE_ORACLE_ANSWERS_WITH_THE_HELD_VALUE` are the open defect of `model/settings.md` (the oracle keeps the value of a formula that reads a
 //! label after a calculation of everything), and the test fails when one of them stops differing.
 
 use std::collections::HashMap;
@@ -55,7 +55,7 @@ fn shown(workbook: &Workbook, sheet: &str, pos: CellPos) -> String {
 
 /// The cells, by step of the edits, that the oracle answers with the value it held and the engine calculates again
 /// from the name (see the open defects of `model/settings.md`).
-const OPEN_CELLS: &[(&str, &str)] = &[
+const LABEL_CELLS_THE_ORACLE_ANSWERS_WITH_THE_HELD_VALUE: &[(&str, &str)] = &[
     ("label_below_text", "D2"),
     ("label_retyped_hard", "D2"),
     ("label_cleared_hard", "D2"),
@@ -193,7 +193,7 @@ fn labels_are_names_as_the_oracle_reads_them() -> TestResult {
                 let theirs = observed
                     .get(&(step.to_owned(), address.to_owned()))
                     .ok_or("not observed")?;
-                let listed = OPEN_CELLS
+                let listed = LABEL_CELLS_THE_ORACLE_ANSWERS_WITH_THE_HELD_VALUE
                     .iter()
                     .find(|(open_step, open_cell)| *open_step == step && *open_cell == address);
                 if *theirs == ours {
@@ -222,7 +222,7 @@ fn labels_are_names_as_the_oracle_reads_them() -> TestResult {
         }
     }
     assert!(differences.is_empty(), "\n{}", differences.join("\n"));
-    for listed in OPEN_CELLS {
+    for listed in LABEL_CELLS_THE_ORACLE_ANSWERS_WITH_THE_HELD_VALUE {
         assert!(
             open.contains(listed),
             "{listed:?} is not in the cases: remove it"

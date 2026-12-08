@@ -44,7 +44,8 @@ fn same(calculated: &str, observed: &str) -> bool {
 
 /// The calculations of everything after a loop that ended as `Err:523`: the oracle goes on from the number
 /// of the last step, which the cell no longer holds (see the open defects of `model/settings.md`).
-const OPEN: &[&str] = &["self_halve_five@hard", "cap_1400@hard"];
+const LOOP_THAT_ENDED_AS_ERR_523_CALCULATED_AGAIN: &[&str] =
+    &["self_halve_five@hard", "cap_1400@hard"];
 
 #[test]
 fn circular_formulas_iterate() -> Result<(), Box<dyn StdError>> {
@@ -126,7 +127,10 @@ fn circular_formulas_iterate() -> Result<(), Box<dyn StdError>> {
                 let key = format!("{name}{suffix}");
                 let seen = observed.get(&(key.clone(), row)).ok_or("missing")?;
                 let alike = same(&calculated, seen);
-                if let Some(open) = OPEN.iter().find(|open| **open == key) {
+                if let Some(open) = LOOP_THAT_ENDED_AS_ERR_523_CALCULATED_AGAIN
+                    .iter()
+                    .find(|open| **open == key)
+                {
                     if !alike {
                         still_open.insert(*open);
                     }
@@ -139,7 +143,7 @@ fn circular_formulas_iterate() -> Result<(), Box<dyn StdError>> {
             }
         }
     }
-    for open in OPEN {
+    for open in LOOP_THAT_ENDED_AS_ERR_523_CALCULATED_AGAIN {
         assert!(
             still_open.contains(open),
             "{open} no longer differs: close its defect"

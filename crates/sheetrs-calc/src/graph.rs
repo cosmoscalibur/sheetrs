@@ -46,7 +46,7 @@ pub struct Cone {
     /// `COLUMN`, `ROWS`, `COLUMNS`) or whether and what formula its cells hold (`ISFORMULA`, `FORMULA`).
     /// They are not in `areas`: the values of their cells are not read, and the formulas that those
     /// cells hold are not followed. A cell of a place has to exist, with the formula it holds, for the
-    /// result to be the same. The pruning of the compilation (M4) is the consumer of this field; a
+    /// result to be the same. The pruning of the compilation is the consumer of this field; a
     /// test (`places.rs`) is the only reader of it until then.
     pub places: Vec<Resolved>,
     /// Whether a formula depends on more than the values of those rectangles: it is volatile, or
