@@ -97,11 +97,13 @@ fn ods_package(formulas: &[&str]) -> Result<Vec<u8>, Box<dyn StdError>> {
     Ok(writer.finish()?.into_inner())
 }
 
-/// The inputs that the engine does not write as the oracle does in ODS, each the open defect about a
-/// run of sheets in `docs/specs/formulas/text.md` (stage M2, 0.5.0).
-const NOT_AS_THE_ORACLE_IN_ODS: &[&str] = &[
-    "S1:'Hoja 2'!A1:B2",
-    "Sheet1:Hoja1!A1:B2",
+/// A run of sheets followed by a range: the oracle writes in ODS the second sheet of the run without the
+/// `$` that the first one has (`docs/specs/formulas/text.md`).
+const SHEET_RUN_FOLLOWED_BY_A_RANGE_IN_ODS: &[&str] = &["S1:'Hoja 2'!A1:B2", "Sheet1:Hoja1!A1:B2"];
+
+/// A run of sheets followed by a column or a row: the oracle reads the run as the range from its first
+/// end to the reference of the last sheet (`docs/specs/formulas/text.md`).
+const SHEET_RUN_FOLLOWED_BY_A_COLUMN_OR_ROW_IN_ODS: &[&str] = &[
     "S1:'Hoja 2'!A:A",
     "Sheet1:Hoja1!A:A",
     "Sheet1:Hoja1!1:1",
@@ -110,12 +112,20 @@ const NOT_AS_THE_ORACLE_IN_ODS: &[&str] = &[
     "Sheet1:Hoja1!A:B",
 ];
 
-/// The inputs of [`NOT_AS_THE_ORACLE_IN_ODS`] that are still written otherwise than the oracle writes
-/// them in XLSX.
-const NOT_AS_THE_ORACLE_IN_XLSX: &[&str] = &["S1:'Hoja 2'!A:A"];
+/// The same run of sheets followed by a whole column, written in XLSX.
+const SHEET_RUN_FOLLOWED_BY_A_COLUMN_IN_XLSX: &[&str] = &["S1:'Hoja 2'!A:A"];
+
+/// The inputs that the engine does not write as the oracle does in ODS.
+fn written_otherwise_in_ods() -> Vec<&'static str> {
+    [
+        SHEET_RUN_FOLLOWED_BY_A_RANGE_IN_ODS,
+        SHEET_RUN_FOLLOWED_BY_A_COLUMN_OR_ROW_IN_ODS,
+    ]
+    .concat()
+}
 
 #[test]
-fn xlsx_formulas_written_ods() -> Result<(), Box<dyn StdError>> {
+fn xlsx_formulas_are_written_to_ods_as_the_oracle_writes_them() -> Result<(), Box<dyn StdError>> {
     let rows = rows()?;
     let inputs: Vec<String> = rows.iter().map(|(input, ..)| input.clone()).collect();
     let workbook = sheetrs_xlsx::read(Cursor::new(sheetrs_testkit::formulas::package(
@@ -141,7 +151,7 @@ fn xlsx_formulas_written_ods() -> Result<(), Box<dyn StdError>> {
         .iter()
         .zip(&saved)
         .filter(|((input, _, ods), written)| {
-            ods != *written && !NOT_AS_THE_ORACLE_IN_ODS.contains(&input.as_str())
+            ods != *written && !written_otherwise_in_ods().contains(&input.as_str())
         })
         .map(|((input, _, ods), written)| format!("{input:?}: oracle {ods:?}, written {written:?}"))
         .collect();
@@ -153,7 +163,7 @@ fn xlsx_formulas_written_ods() -> Result<(), Box<dyn StdError>> {
         .iter()
         .zip(&saved)
         .filter(|((input, _, ods), written)| {
-            ods == *written && NOT_AS_THE_ORACLE_IN_ODS.contains(&input.as_str())
+            ods == *written && written_otherwise_in_ods().contains(&input.as_str())
         })
         .map(|((input, ..), _)| input.as_str())
         .collect();
@@ -165,7 +175,7 @@ fn xlsx_formulas_written_ods() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn ods_formulas_written_xlsx() -> Result<(), Box<dyn StdError>> {
+fn ods_formulas_are_written_to_xlsx_as_the_oracle_writes_them() -> Result<(), Box<dyn StdError>> {
     let rows = rows()?;
     let formulas: Vec<&str> = rows.iter().map(|(_, _, ods)| ods.as_str()).collect();
     let workbook = sheetrs_ods::read(Cursor::new(ods_package(&formulas)?))?;
@@ -182,7 +192,7 @@ fn ods_formulas_written_xlsx() -> Result<(), Box<dyn StdError>> {
         .iter()
         .zip(&saved)
         .filter(|((input, xlsx, _), written)| {
-            xlsx != *written && !NOT_AS_THE_ORACLE_IN_XLSX.contains(&input.as_str())
+            xlsx != *written && !SHEET_RUN_FOLLOWED_BY_A_COLUMN_IN_XLSX.contains(&input.as_str())
         })
         .map(|((_, xlsx, ods), written)| format!("{ods:?}: oracle {xlsx:?}, written {written:?}"))
         .collect();
@@ -192,7 +202,7 @@ fn ods_formulas_written_xlsx() -> Result<(), Box<dyn StdError>> {
         .iter()
         .zip(&saved)
         .filter(|((input, xlsx, _), written)| {
-            xlsx == *written && NOT_AS_THE_ORACLE_IN_XLSX.contains(&input.as_str())
+            xlsx == *written && SHEET_RUN_FOLLOWED_BY_A_COLUMN_IN_XLSX.contains(&input.as_str())
         })
         .map(|((input, ..), _)| input.as_str())
         .collect();

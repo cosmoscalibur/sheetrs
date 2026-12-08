@@ -23,7 +23,7 @@ const DATA: &str = concat!(
 
 /// The formulas that the office makes of the boolean and error cells, which the reader gives them
 /// too.
-const IMPLIED: [&str; 9] = [
+const FORMULAS_THE_OFFICE_MAKES_OF_BOOLEAN_AND_ERROR_CELLS: [&str; 9] = [
     "=TRUE()", "=FALSE()", "=#N/A", "=#DIV/0!", "=#VALUE!", "=#NUM!", "=#NULL!", "=#NAME?",
     "=#SPILL!",
 ];
@@ -85,7 +85,9 @@ fn differences(wanted: impl Fn(&str) -> bool) -> Result<(Vec<String>, usize), Bo
                 let ours = sheet.get(CellPos { row, col }).map(|view| view.to_cell());
                 // The office compiles the text of an error cell as a formula and the reader gives
                 // the cell that formula: the name for the names above, and the text for any other.
-                let implied = formula_of(cell).is_some_and(|text| IMPLIED.contains(&text.as_str()));
+                let implied = formula_of(cell).is_some_and(|text| {
+                    FORMULAS_THE_OFFICE_MAKES_OF_BOOLEAN_AND_ERROR_CELLS.contains(&text.as_str())
+                });
                 let agrees = if implied {
                     let text = ours.as_ref().and_then(|ours| match &ours.formula {
                         Some(Formula::Text(text)) => Some(format!("={text}")),

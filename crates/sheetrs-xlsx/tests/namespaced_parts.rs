@@ -581,7 +581,7 @@ fn observed_by_the_oracle() -> Result<String, Box<dyn StdError>> {
 /// again, instead of compared, when `SHEETRS_BLESS` is set.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn the_observations_are_what_the_oracle_reads() -> Result<(), Box<dyn StdError>> {
+fn namespaced_parts_data_is_what_the_oracle_reads() -> Result<(), Box<dyn StdError>> {
     let now = observed_by_the_oracle()?;
     if std::env::var_os("SHEETRS_BLESS").is_some() {
         std::fs::write(OBSERVATIONS, &now)?;

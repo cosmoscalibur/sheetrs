@@ -84,7 +84,7 @@ fn codes() -> Result<Vec<String>, Box<dyn StdError>> {
 }
 
 #[test]
-fn styles_give_the_formats_of_the_observations() -> Result<(), Box<dyn StdError>> {
+fn styles_give_the_number_formats_the_office_shows() -> Result<(), Box<dyn StdError>> {
     let codes = codes()?;
     let workbook = sheetrs_xlsx::read(Cursor::new(package(&codes)?))?;
     let text = fs::read_to_string(format!("{DATA}/number_format_observations.jsonl"))?;
@@ -113,7 +113,7 @@ fn styles_give_the_formats_of_the_observations() -> Result<(), Box<dyn StdError>
 /// The formats of the observations, written as the number styles of an ODS and read back, are of
 /// the same kind (date, time, percentage, currency, number, text...).
 #[test]
-fn formats_of_the_observations_survive_ods() -> Result<(), Box<dyn StdError>> {
+fn number_formats_survive_a_conversion_to_ods() -> Result<(), Box<dyn StdError>> {
     let codes = codes()?;
     let workbook = sheetrs_xlsx::read(Cursor::new(package(&codes)?))?;
     let mut written = Cursor::new(Vec::new());

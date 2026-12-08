@@ -1043,7 +1043,7 @@ fn assert_reads_as_the_oracle(
 }
 
 /// The names of the formulas that `LibreOffice` makes of boolean and error cells.
-const IMPLIED: [&str; 9] = [
+const FORMULAS_THE_OFFICE_MAKES_OF_BOOLEAN_AND_ERROR_CELLS: [&str; 9] = [
     "=TRUE()", "=FALSE()", "=#N/A", "=#DIV/0!", "=#VALUE!", "=#NUM!", "=#NULL!", "=#NAME?",
     "=#SPILL!",
 ];
@@ -1051,7 +1051,9 @@ const IMPLIED: [&str; 9] = [
 /// `LibreOffice` compiles the text of an error cell as a formula, and the reader gives the cell
 /// that formula: the one of the names above is the name, and the text of any other is the text.
 fn leniency(expected: &CellValue, actual: Option<&Cell>, implied_values: bool) -> Leniency {
-    let known = compare::formula_of(expected).is_some_and(|text| IMPLIED.contains(&text.as_str()));
+    let known = compare::formula_of(expected).is_some_and(|text| {
+        FORMULAS_THE_OFFICE_MAKES_OF_BOOLEAN_AND_ERROR_CELLS.contains(&text.as_str())
+    });
     if known {
         let text = actual.and_then(|cell| match &cell.formula {
             Some(Formula::Text(text)) => Some(text.as_str()),
