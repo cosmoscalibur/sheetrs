@@ -204,8 +204,12 @@ fn fills() -> Vec<String> {
 fn sweep(theme: bool, tail: &str) -> Case {
     let (fonts, fills) = (font_colors(), fills());
     let mut xfs = vec![(0, 0, 0)];
-    xfs.extend((1..fonts.len()).map(|font| (u32::try_from(font).expect("an index of style"), 0, 0)));
-    xfs.extend((1..fills.len()).map(|fill| (0, u32::try_from(fill).expect("an index of style"), 0)));
+    xfs.extend(
+        (1..fonts.len()).map(|font| (u32::try_from(font).expect("an index of style"), 0, 0)),
+    );
+    xfs.extend(
+        (1..fills.len()).map(|fill| (0, u32::try_from(fill).expect("an index of style"), 0)),
+    );
     Case {
         fonts,
         fills,
@@ -524,9 +528,7 @@ fn colors_without_a_theme_or_with_a_palette_are_unknown() -> Result<(), Box<dyn 
 fn patterns_mix_their_colors() -> Result<(), Box<dyn StdError>> {
     let workbook = read("theme")?;
     let fonts = font_colors().len();
-    let fill = |fill: &str| {
-        colors(&workbook, fonts - 1 + fill_index(fill)).1
-    };
+    let fill = |fill: &str| colors(&workbook, fonts - 1 + fill_index(fill)).1;
     assert_eq!(fill(r#"<patternFill patternType="none"/>"#), None);
     assert_eq!(
         fill(r#"<patternFill patternType="gray125"/>"#),
