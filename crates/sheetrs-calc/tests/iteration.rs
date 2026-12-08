@@ -49,6 +49,7 @@ const OPEN: &[&str] = &["self_halve_five@hard", "cap_1400@hard"];
 #[test]
 fn circular_formulas_iterate() -> Result<(), Box<dyn StdError>> {
     let mut observed: HashMap<(String, usize), String> = HashMap::new();
+    let mut still_open: std::collections::HashSet<&str> = std::collections::HashSet::new();
     for line in fs::read_to_string(TABLE)?.lines() {
         let mut parts = line.splitn(3, '\t');
         let (name, row, value) = (
@@ -122,12 +123,18 @@ fn circular_formulas_iterate() -> Result<(), Box<dyn StdError>> {
                     })
                     .ok_or("cell")?;
                 let calculated = text_of(cell.value);
-                if OPEN.contains(&format!("{name}{suffix}").as_str()) {
-                    continue;
-                }
                 let seen = observed
                     .get(&(format!("{name}{suffix}"), row))
                     .ok_or("missing")?;
+                if let Some(open) = OPEN
+                    .iter()
+                    .find(|open| **open == format!("{name}{suffix}").as_str())
+                {
+                    if !same(&calculated, seen) {
+                        still_open.insert(*open);
+                    }
+                    continue;
+                }
                 if !same(&calculated, seen) {
                     found.push(format!(
                         "{name}{suffix} H{}: oracle {seen}, calculated {calculated}",
@@ -136,6 +143,12 @@ fn circular_formulas_iterate() -> Result<(), Box<dyn StdError>> {
                 }
             }
         }
+    }
+    for open in OPEN {
+        assert!(
+            still_open.contains(open),
+            "{open} no longer differs: close its defect"
+        );
     }
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
