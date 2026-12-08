@@ -3381,38 +3381,20 @@ fn dollar(args: &mut Args<'_, '_>) -> Operand {
 mod rounding_tests {
     use super::*;
 
+    /// The index that the logarithm gives for an exact power of ten must be its own exponent, whatever
+    /// the rounding of `log10` at that power: the correction of `1E(e)` is the one that the documented
+    /// rule of [`CORRECTIONS`] gives, `9E-(15-e)`.
     #[test]
     fn correction_index_at_exact_powers_of_ten() {
-        // Only the index that the logarithm gives for an exact power of ten (its own exponent) and the
-        // two ends of the table; the oracle's values in between are measured in `sheetrs-calc`.
-        let powers = [
-            (-3, 1e-3),
-            (-2, 1e-2),
-            (-1, 1e-1),
-            (0, 1e0),
-            (1, 1e1),
-            (2, 1e2),
-            (3, 1e3),
-            (4, 1e4),
-            (5, 1e5),
-            (6, 1e6),
-            (7, 1e7),
-            (8, 1e8),
-            (9, 1e9),
-            (10, 1e10),
-            (11, 1e11),
-            (12, 1e12),
-            (13, 1e13),
-            (14, 1e14),
-            (15, 1e15),
-            (16, 1e16),
-        ];
-        for (exponent, power) in powers {
-            let expected = match exponent {
-                ..=-1 => 9e-15,
-                0..=13 => CORRECTIONS[usize::try_from(exponent).unwrap_or(0)],
-                _ => 0.0,
-            };
+        for exponent in -3_i32..=16 {
+            let power: f64 = format!("1e{exponent}").parse().expect("a power of ten");
+            let expected: f64 = match exponent {
+                ..=-1 => "9e-15".to_owned(),
+                0..=13 => format!("9e-{}", 15 - exponent),
+                _ => "0".to_owned(),
+            }
+            .parse()
+            .expect("a number");
             assert!(
                 correction(power).to_bits() == expected.to_bits(),
                 "1E{exponent}"

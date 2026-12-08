@@ -93,32 +93,3 @@ fn arrays_fill_cap() {
         1.0
     );
 }
-
-/// The peak resident memory of this process in KiB, from the kernel, on Linux.
-fn peak_kib() -> Option<u64> {
-    std::fs::read_to_string("/proc/self/status")
-        .ok()?
-        .lines()
-        .find_map(|line| line.strip_prefix("VmHWM:"))
-        .and_then(|rest| rest.split_whitespace().next()?.parse().ok())
-}
-
-/// Does nothing unless `SHEETRS_ARRAY_FORMULA` is set. Calculates that formula and prints its value and the peak memory of the
-/// process: one run per formula, as the peak of one cannot be told from the peak of the one before.
-/// The measurements of the documentation are made with it (`docs/specs/formulas/values.md`).
-#[test]
-#[ignore = "measures the peak memory of the formula in SHEETRS_ARRAY_FORMULA"]
-fn peak_memory_of_formula() {
-    let Ok(text) = std::env::var("SHEETRS_ARRAY_FORMULA") else {
-        return;
-    };
-    let value = value_of(&text);
-    let shown = match &value {
-        Value::Number(_) => "a number".to_owned(),
-        other => format!("{other:?}"),
-    };
-    println!(
-        "{text} -> {shown}; peak {} MiB",
-        peak_kib().unwrap_or(0) / 1024
-    );
-}
