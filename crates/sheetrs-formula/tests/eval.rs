@@ -18,20 +18,10 @@ const TABLE: &str = concat!(
 /// What the table holds for these inputs and the interpreter does not calculate alike, with the
 /// stage that closes each; see `docs/specs/formulas/values.md`.
 const KNOWN: &[&str] = &[
-    // Dates, times, currency and thousands separators read from a text: M2.
+    // Dates, times and currency read from a text: M2.
     r#""1/2"+1"#,
-    r#""$1"+1"#,
-    r#""1:30"+1"#,
-    r#""2020-01-01"+1"#,
-    r#""1,000"+1"#,
-    r#""(1)"+1"#,
-    r#""-$1"+1"#,
     r#""$-1"+1"#,
     r#""1$"+1"#,
-    // A difference between one and two times 2^-48 of the operand is zero for operands near a
-    // power of ten and is kept for others: M2.
-    "1+4E-15-1",
-    "1+4E-15=1",
 ];
 
 /// The inputs the parser does not read; the oracle gives them an error of its own (`Err:5xx`),

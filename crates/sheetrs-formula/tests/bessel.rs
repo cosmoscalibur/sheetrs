@@ -24,7 +24,7 @@ fn bessel_calculate() -> Result<(), Box<dyn StdError>> {
     // differently): M2.
     let known_file = fs::read_to_string(KNOWN_FILE)?;
     let known: Vec<&str> = known_file.lines().collect();
-    let found = common::differences(INPUTS, TABLE, &known, &[], &[], &[])?;
+    let found = common::differences_on_platforms(INPUTS, TABLE, &known)?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
 }

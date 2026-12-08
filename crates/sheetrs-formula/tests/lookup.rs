@@ -19,14 +19,7 @@ const KNOWN: &[&str] = &[
     // The position of a value in a list that is not in order, or mixes texts and numbers, depends
     // on how the oracle halves it: M2.
     "HLOOKUP(\"w\",H1:K4,2,TRUE)",
-    "MATCH(3,{1,2,3,2,5},1)",
     "MATCH(2,A1:A5,-1)",
-    "MATCH(\"a\",{1,\"a\",2},1)",
-    // Functions of the next batches.
-    "NOT(1,2)",
-    "ISERROR(1,2)",
-    "ISNA(1,2)",
-    "N(1,2)",
     // The names that are cell addresses are written with `_` in ODS.
     "N1",
 ];

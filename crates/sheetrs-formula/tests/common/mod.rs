@@ -77,6 +77,57 @@ pub fn differences_in(
     unread: &[&str],
     ods_differs: &[&str],
 ) -> Result<Vec<String>, Box<dyn StdError>> {
+    let skips = Skips {
+        known,
+        known_calls,
+        unread,
+        ods_differs,
+        stale_known_fails: true,
+    };
+    differences_skipping(system, inputs, table, &skips)
+}
+
+/// [`differences`] for the functions of the library of mathematics, whose known inputs are the
+/// ones that differ on some platform: one that is calculated as the oracle on this platform stays
+/// in the list.
+pub fn differences_on_platforms(
+    inputs: &str,
+    table: &str,
+    known: &[&str],
+) -> Result<Vec<String>, Box<dyn StdError>> {
+    let skips = Skips {
+        known,
+        known_calls: &[],
+        unread: &[],
+        ods_differs: &[],
+        stale_known_fails: false,
+    };
+    differences_skipping(DateSystem::Date1900, inputs, table, &skips)
+}
+
+/// The inputs that a comparison does not hold to the oracle.
+struct Skips<'a> {
+    known: &'a [&'a str],
+    known_calls: &'a [&'a str],
+    unread: &'a [&'a str],
+    ods_differs: &'a [&'a str],
+    /// Whether a known input that is calculated as the oracle is a difference of its own.
+    stale_known_fails: bool,
+}
+
+fn differences_skipping(
+    system: DateSystem,
+    inputs: &str,
+    table: &str,
+    skips: &Skips<'_>,
+) -> Result<Vec<String>, Box<dyn StdError>> {
+    let Skips {
+        known,
+        known_calls,
+        unread,
+        ods_differs,
+        stale_known_fails,
+    } = *skips;
     let table = fs::read_to_string(table)?;
     let inputs = fs::read_to_string(inputs)?;
     let inputs: Vec<&str> = inputs.lines().filter(|l| !l.trim().is_empty()).collect();
@@ -99,15 +150,17 @@ pub fn differences_in(
     let mut differences = Vec::new();
     let mut not_read = Vec::new();
     for (index, (input, observed)) in pairs.iter().copied().enumerate() {
-        if known.contains(&input) || known_calls.iter().any(|call| input.starts_with(call)) {
-            continue;
-        }
+        let is_known =
+            known.contains(&input) || known_calls.iter().any(|call| input.starts_with(call));
         // The text as the reader of XLSX keeps it: a `#REF!` that is a name not found is `#ref!`.
         let loaded = sheetrs_formula::loaded_ooxml(input);
         let Ok(expression) = parse(&loaded, Dialect::Ooxml, context) else {
-            not_read.push(input);
+            if !is_known {
+                not_read.push(input);
+            }
             continue;
         };
+        let before = differences.len();
         let site = Site {
             workbook: &workbook,
             sheet: 0,
@@ -140,6 +193,17 @@ pub fn differences_in(
                     row.function,
                     row.ulps,
                     distance.unwrap_or(0),
+                ));
+            }
+        }
+        if is_known {
+            // A known input is calculated otherwise than the oracle does; once it is not, it
+            // leaves the list.
+            let calculated_as_the_oracle = differences.len() == before;
+            differences.truncate(before);
+            if calculated_as_the_oracle && stale_known_fails {
+                differences.push(format!(
+                    "{input:?} is listed as known and is calculated as the oracle"
                 ));
             }
         }

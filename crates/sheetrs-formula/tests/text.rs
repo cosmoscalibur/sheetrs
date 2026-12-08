@@ -16,23 +16,12 @@ const TABLE: &str = concat!(
 /// The inputs this stage does not calculate as the oracle does, with the stage that closes each;
 /// see `docs/specs/formulas/values.md`.
 const KNOWN: &[&str] = &[
-    // Dates, times, currency, thousands separators and accounting negatives read from a text: M2.
-    "VALUE(\"$1\")",
-    "VALUE(\"1,000\")",
+    // A date without a year read from a text: M2.
     "VALUE(\"1/2\")",
-    "VALUE(\"2020-01-01\")",
-    "VALUE(\"1:30\")",
-    "VALUE(\"(1)\")",
 ];
 
 /// The formats of dates and of letters that are not quoted, which the localization writes (M2).
-const KNOWN_CALLS: &[&str] = &[
-    "TEXT(43831,\"yyyy-mm-dd\")",
-    "TEXT(43831,\"dd/mm/yyyy\")",
-    "TEXT(43831,\"mmmm\")",
-    "TEXT(0.5,\"hh:mm\")",
-    "TEXT(0,\"0.00;-0.00;zero\")",
-];
+const KNOWN_CALLS: &[&str] = &["TEXT(0,\"0.00;-0.00;zero\")"];
 
 #[test]
 fn text_functions_calculate() -> Result<(), Box<dyn StdError>> {

@@ -13,17 +13,9 @@ const TABLE: &str = concat!(
     "/../sheetrs-testkit/data/text2_observations.tsv"
 );
 
-/// The inputs this stage does not calculate as the oracle does, with the stage that closes each;
-/// see `docs/specs/formulas/values.md`.
-const KNOWN: &[&str] = &[
-    // An error written in the call that precedes a text that is not a number: M2.
-    "FIXED(#N/A,\"a\")",
-    "FIXED(1/0,\"a\")",
-];
-
 #[test]
 fn catalog_text_functions_calculate() -> Result<(), Box<dyn StdError>> {
-    let found = common::differences(INPUTS, TABLE, KNOWN, &[], &[], &[])?;
+    let found = common::differences(INPUTS, TABLE, &[], &[], &[], &[])?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
 }
