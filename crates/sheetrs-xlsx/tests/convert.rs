@@ -20,7 +20,17 @@ const TABLE: &str = concat!(
 type Row = (String, String, String);
 
 fn rows() -> Result<Vec<Row>, Box<dyn StdError>> {
-    let known = ["SUM(1;2)", "A1:", "SUM(S1:'Hoja 2'!A1:A1)"];
+    // The functions that the oracle did not know, which it saved as they were written and
+    // lowercased in ODS (`multiple.operations`): ODS reads them as the function they name, so they are
+    // no formula that goes back to what XLSX held.
+    let known = [
+        "SUM(1;2)",
+        "A1:",
+        "SUM(S1:'Hoja 2'!A1:A1)",
+        "MULTIPLE.OPERATIONS(A1,B1,C1)",
+        "multiple.operations(A1,B1,C1)",
+        "COM.MICROSOFT.CONCAT(A1)",
+    ];
     let mut found = Vec::new();
     for line in fs::read_to_string(TABLE)?.lines() {
         let fields: Vec<&str> = line.split('\t').collect();
@@ -87,9 +97,8 @@ fn ods_package(formulas: &[&str]) -> Result<Vec<u8>, Box<dyn StdError>> {
     Ok(writer.finish()?.into_inner())
 }
 
-/// The inputs that the engine does not write as the oracle does, each a documented open defect of
-/// `docs/specs/formulas/text.md` or an artifact of reading the text that the oracle saved for a
-/// function it did not know (`multiple.operations`), which ODS reads as the function whatever the case.
+/// The inputs that the engine does not write as the oracle does, each the open defect about a run of
+/// sheets in `docs/specs/formulas/text.md` (stage M2, 0.5.0).
 const NOT_AS_THE_ORACLE: &[&str] = &[
     "S1:'Hoja 2'!A1:B2",
     "Sheet1:Hoja1!A1:B2",
@@ -99,10 +108,6 @@ const NOT_AS_THE_ORACLE: &[&str] = &[
     "SUM(Sheet1:Hoja1!A:A)",
     "Sheet1:Hoja1!#REF!",
     "Sheet1:Hoja1!A:B",
-    "MULTIPLE.OPERATIONS(A1,B1,C1)",
-    "multiple.operations(A1,B1,C1)",
-    "COM.MICROSOFT.CONCAT(A1)",
-    "1 2",
 ];
 
 #[test]

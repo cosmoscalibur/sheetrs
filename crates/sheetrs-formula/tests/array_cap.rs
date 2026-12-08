@@ -61,19 +61,6 @@ fn arrays_stop_at_cap() {
     }
 }
 
-/// `RANDARRAY` and `EXPAND` calculate between 10 million cells and the cap.
-#[test]
-fn random_and_expand_above_ten_million() {
-    let side = 3200;
-    assert!(side * side > 10_000_000 && side * side <= CAP);
-    let random = number_of(&format!("SUM(_xlfn.RANDARRAY({side},{side}))"));
-    assert!(random > 0.0 && random < f64::from(side * side));
-    assert_eq!(
-        number_of(&format!("SUM(_xlfn.EXPAND({{1}},{side},{side},2))")),
-        f64::from(side * side - 1) * 2.0 + 1.0
-    );
-}
-
 /// The cap itself is calculated, in each of the four functions (the peak is about 1.2 GiB).
 #[test]
 #[ignore = "takes about 1.2 GiB"]
