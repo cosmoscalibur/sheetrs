@@ -44,6 +44,16 @@ fn package_with_manifest(
     Ok(writer.finish()?)
 }
 
+/// The tag of the locale of the settings of a workbook.
+fn locale_tag(workbook: &sheetrs_core::Workbook) -> String {
+    workbook
+        .settings()
+        .locale
+        .as_ref()
+        .map(sheetrs_core::Locale::tag)
+        .unwrap_or_default()
+}
+
 fn styles(default_style: &str) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?><office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:version="1.3"><office:font-face-decls><style:font-face style:name="Liberation Sans" svg:font-family="Liberation Sans"/></office:font-face-decls><office:styles>{default_style}<style:style style:name="Heading" style:family="table-cell"><style:text-properties fo:font-weight="bold"/></style:style></office:styles></office:document-styles>"#
@@ -58,13 +68,15 @@ fn rewritten(
     styles: Option<&str>,
     locale: &str,
 ) -> Result<(Option<String>, sheetrs_core::Workbook), Box<dyn StdError>> {
-    rewritten_in(package(styles)?, locale)
+    let (part, _, workbook) = rewritten_in(package(styles)?, locale)?;
+    Ok((part, workbook))
 }
 
+/// As `rewritten` for a whole package, with the text of the manifest that comes out.
 fn rewritten_in(
     package: Cursor<Vec<u8>>,
     locale: &str,
-) -> Result<(Option<String>, sheetrs_core::Workbook), Box<dyn StdError>> {
+) -> Result<(Option<String>, String, sheetrs_core::Workbook), Box<dyn StdError>> {
     let mut workbook = read(package)?;
     let mut settings = workbook.settings().clone();
     settings.locale = Some(Locale::from_tag(locale)?);
@@ -81,7 +93,11 @@ fn rewritten_in(
         }
         Err(_) => None,
     };
-    Ok((part, read(Cursor::new(bytes))?))
+    let mut manifest = String::new();
+    archive
+        .by_name("META-INF/manifest.xml")?
+        .read_to_string(&mut manifest)?;
+    Ok((part, manifest, read(Cursor::new(bytes))?))
 }
 
 #[test]
@@ -100,15 +116,7 @@ fn a_changed_locale_replaces_the_language_and_keeps_the_rest_of_the_part() -> Te
     ] {
         assert!(part.contains(kept), "{kept} is not in {part}");
     }
-    assert_eq!(
-        again
-            .settings()
-            .locale
-            .as_ref()
-            .map(sheetrs_core::Locale::tag)
-            .unwrap_or_default(),
-        "en-US"
-    );
+    assert_eq!(locale_tag(&again), "en-US");
     Ok(())
 }
 
@@ -117,15 +125,7 @@ fn the_same_locale_leaves_the_part_as_it_was() -> TestResult {
     let original = styles(SPANISH);
     let (part, again) = rewritten(Some(&original), "es-CO")?;
     assert_eq!(part.as_deref(), Some(original.as_str()));
-    assert_eq!(
-        again
-            .settings()
-            .locale
-            .as_ref()
-            .map(sheetrs_core::Locale::tag)
-            .unwrap_or_default(),
-        "es-CO"
-    );
+    assert_eq!(locale_tag(&again), "es-CO");
     Ok(())
 }
 
@@ -143,16 +143,7 @@ fn a_default_style_without_language_gets_it() -> TestResult {
             part.contains(r#"fo:language="es""#),
             "{default_style}: {part}"
         );
-        assert_eq!(
-            again
-                .settings()
-                .locale
-                .as_ref()
-                .map(sheetrs_core::Locale::tag)
-                .unwrap_or_default(),
-            "es-MX",
-            "{default_style}"
-        );
+        assert_eq!(locale_tag(&again), "es-MX", "{default_style}");
         assert!(part.contains(r#"style:name="Heading""#));
     }
     Ok(())
@@ -160,17 +151,13 @@ fn a_default_style_without_language_gets_it() -> TestResult {
 
 #[test]
 fn a_package_without_styles_gets_the_part_and_its_manifest_entry() -> TestResult {
-    let (part, again) = rewritten(None, "es-CO")?;
+    let (part, manifest, again) = rewritten_in(package(None)?, "es-CO")?;
     assert!(part.is_some_and(|text| text.contains(r#"fo:country="CO""#)));
-    assert_eq!(
-        again
-            .settings()
-            .locale
-            .as_ref()
-            .map(sheetrs_core::Locale::tag)
-            .unwrap_or_default(),
-        "es-CO"
+    assert!(
+        manifest.contains(r#"manifest:full-path="styles.xml""#),
+        "{manifest}"
     );
+    assert_eq!(locale_tag(&again), "es-CO");
     Ok(())
 }
 
@@ -179,15 +166,7 @@ fn an_empty_element_of_styles_gets_the_default_style() -> TestResult {
     let document = r#"<?xml version="1.0" encoding="UTF-8"?><office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" office:version="1.3"><office:styles/></office:document-styles>"#;
     let (part, again) = rewritten(Some(document), "de-DE")?;
     assert!(part.is_some_and(|text| text.contains(r#"fo:language="de""#)));
-    assert_eq!(
-        again
-            .settings()
-            .locale
-            .as_ref()
-            .map(sheetrs_core::Locale::tag)
-            .unwrap_or_default(),
-        "de-DE"
-    );
+    assert_eq!(locale_tag(&again), "de-DE");
     Ok(())
 }
 
@@ -215,22 +194,27 @@ fn the_attributes_of_the_text_properties_are_copied_as_they_are() -> TestResult 
 
 #[test]
 fn the_manifest_is_extended_with_its_own_prefix() -> TestResult {
-    for manifest in [
-        r#"<?xml version="1.0" encoding="UTF-8"?><m:manifest xmlns:m="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" m:version="1.3"><m:file-entry m:full-path="/" m:media-type="application/vnd.oasis.opendocument.spreadsheet"/><m:file-entry m:full-path="content.xml" m:media-type="text/xml"/></m:manifest>"#,
-        r#"<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"/>"#,
-    ] {
-        let (part, again) = rewritten_in(package_with_manifest(None, Some(manifest))?, "es-CO")?;
-        assert!(part.is_some());
-        assert_eq!(
-            again
-                .settings()
-                .locale
-                .as_ref()
-                .map(sheetrs_core::Locale::tag)
-                .unwrap_or_default(),
-            "es-CO",
-            "{manifest}"
-        );
-    }
+    let prefixed = r#"<?xml version="1.0" encoding="UTF-8"?><m:manifest xmlns:m="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" m:version="1.3"><m:file-entry m:full-path="/" m:media-type="application/vnd.oasis.opendocument.spreadsheet"/><m:file-entry m:full-path="content.xml" m:media-type="text/xml"/></m:manifest>"#;
+    let (part, manifest, again) =
+        rewritten_in(package_with_manifest(None, Some(prefixed))?, "es-CO")?;
+    assert!(part.is_some());
+    assert!(
+        manifest.contains(r#"<m:file-entry m:full-path="styles.xml" m:media-type="text/xml"/>"#),
+        "{manifest}"
+    );
+    assert_eq!(locale_tag(&again), "es-CO");
+    Ok(())
+}
+
+#[test]
+fn an_empty_manifest_element_gets_the_entry_of_the_styles() -> TestResult {
+    let empty = r#"<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"/>"#;
+    let (part, manifest, again) = rewritten_in(package_with_manifest(None, Some(empty))?, "es-CO")?;
+    assert!(part.is_some());
+    assert!(
+        manifest.contains(r#"manifest:full-path="styles.xml""#),
+        "{manifest}"
+    );
+    assert_eq!(locale_tag(&again), "es-CO");
     Ok(())
 }

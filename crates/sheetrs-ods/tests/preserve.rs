@@ -81,11 +81,21 @@ fn changed_workbook_keeps_other_parts() -> Result<(), Box<dyn StdError>> {
     workbook = replacement;
     let mut written = Cursor::new(Vec::new());
     sheetrs_ods::write(&workbook, &mut written)?;
-    let (before, after) = (entries(archive()?)?, entries(written.into_inner())?);
+    let written = written.into_inner();
+    let (before, after) = (entries(archive()?)?, entries(written.clone())?);
     for name in ["styles.xml", "Pictures/logo.bin", "META-INF/manifest.xml"] {
         assert_eq!(before.get(name), after.get(name), "{name}");
     }
-    assert_ne!(before.get("content.xml"), after.get("content.xml"));
+    // The content is the new one: the cell added to the sheet is there, beside the one it had.
+    let reread = sheetrs_ods::read(Cursor::new(written))?;
+    let sheet = reread.sheet("S1").ok_or("sheet")?;
+    let value = |row| {
+        sheet
+            .get(CellPos { row, col: 0 })
+            .map(|view| view.to_cell().value)
+    };
+    assert_eq!(value(0), Some(Value::Number(1.0)));
+    assert_eq!(value(4), Some(Value::Number(9.0)));
     Ok(())
 }
 

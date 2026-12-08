@@ -1,0 +1,99 @@
+//! What the model holds of the layout of a sheet is what the reader gets from the package the
+//! writer makes of it.
+
+use std::error::Error as StdError;
+use std::io::Cursor;
+
+use sheetrs_core::{Cell, CellPos, LineAttrs, LineVisibility, Size, Value, Workbook};
+
+type TestResult = Result<(), Box<dyn StdError>>;
+
+fn at(row: u32, col: u32) -> CellPos {
+    CellPos { row, col }
+}
+
+fn number(value: f64) -> Cell {
+    Cell {
+        value: Value::Number(value),
+        formula: None,
+        stale: false,
+    }
+}
+
+fn written_and_read(workbook: &Workbook) -> Result<Workbook, Box<dyn StdError>> {
+    let mut bytes = Cursor::new(Vec::new());
+    sheetrs_ods::write(workbook, &mut bytes)?;
+    Ok(sheetrs_ods::read(Cursor::new(bytes.into_inner()))?)
+}
+
+#[test]
+fn sizes_and_hidden_lines_come_back() -> TestResult {
+    let line = |visibility, size, custom| LineAttrs {
+        visibility,
+        size,
+        custom,
+        ..LineAttrs::default()
+    };
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    sheet.set(at(0, 0), &number(1.0))?;
+    sheet.set_column_attrs(
+        1,
+        1,
+        &line(LineVisibility::Shown, Some(Size::Points(72.0)), true),
+    );
+    sheet.set_column_attrs(3, 4, &line(LineVisibility::Hidden, None, false));
+    sheet.set_row_attrs(
+        2,
+        &line(LineVisibility::Shown, Some(Size::Points(36.0)), true),
+    );
+    sheet.set_row_attrs(5, &line(LineVisibility::Hidden, None, false));
+    sheet.set_row_attrs(6, &line(LineVisibility::Filtered, None, false));
+    sheet.finish();
+    let again = written_and_read(&workbook)?;
+    let sheet = again.sheet("S1").ok_or("sheet")?;
+    let columns: Vec<_> = sheet
+        .column_attrs()
+        .map(|(first, last, attrs)| (first, last, attrs.visibility, attrs.size, attrs.custom))
+        .collect();
+    assert_eq!(
+        columns,
+        [
+            (1, 1, LineVisibility::Shown, Some(Size::Points(72.0)), true),
+            (3, 4, LineVisibility::Hidden, None, false),
+        ]
+    );
+    let rows: Vec<_> = sheet
+        .row_attrs()
+        .map(|(first, last, attrs)| (first, last, attrs.visibility, attrs.size, attrs.custom))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (2, 2, LineVisibility::Shown, Some(Size::Points(36.0)), true),
+            (5, 5, LineVisibility::Hidden, None, false),
+            (6, 6, LineVisibility::Filtered, None, false),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn the_number_format_of_a_cell_comes_back() -> TestResult {
+    let mut workbook = Workbook::new();
+    let percent = workbook.style_for_format("0.00%");
+    let date = workbook.style_for_format("YYYY-MM-DD");
+    let mut sheet = workbook.sheet_builder("S1");
+    sheet.set(at(0, 0), &number(0.25))?;
+    sheet.set(at(1, 0), &number(44_000.0))?;
+    sheet.set(at(2, 0), &number(3.0))?;
+    sheet.set_cell_style(at(0, 0), percent);
+    sheet.set_cell_style(at(1, 0), date);
+    sheet.finish();
+    let again = written_and_read(&workbook)?;
+    let formats: Vec<_> = (0..3)
+        .map(|row| again.number_format_of(0, at(row, 0)).to_owned())
+        .collect();
+    assert_eq!(formats, ["0.00%", "YYYY-MM-DD", "General"]);
+    Ok(())
+}

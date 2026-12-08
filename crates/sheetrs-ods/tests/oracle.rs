@@ -92,10 +92,13 @@ fn assert_reads_as_the_oracle(group: &str, entries: &[Crafted]) -> Result<(), Bo
         None,
         &packages,
         |path| Ok(sheetrs_ods::read(File::open(path)?)?),
-        // The documents cache the number 5 and nothing calculates it: a 5 that the oracle holds is
-        // one it kept, and the reader keeps it too.
+        // The documents cache the number 5 in their formula cells and nothing calculates it: a 5 that
+        // the oracle holds in a formula cell is one it kept, and the reader keeps it too.
         |expected: &CellValue, _: Option<&Cell>| match expected {
-            CellValue::Number { v, .. } if v.to_bits() == 5.0_f64.to_bits() => Leniency::Kept,
+            CellValue::Number {
+                v,
+                formula: Some(_),
+            } if v.to_bits() == 5.0_f64.to_bits() => Leniency::Kept,
             _ => Leniency::Strict,
         },
     )
@@ -2496,8 +2499,7 @@ fn xlsx_grammar_names_translate() -> Result<(), Box<dyn StdError>> {
     sheetrs_ods::write(&workbook, &mut bytes)?;
     let content = stored_content(bytes.into_inner())?;
     assert!(
-        content.contains(r#"table:cell-range-address="$&apos;S1&apos;.$A$1:.$B$2""#)
-            || content.contains(r#"table:cell-range-address="$'S1'.$A$1:.$B$2""#),
+        content.contains(r#"table:cell-range-address="$'S1'.$A$1:.$B$2""#),
         "{content}"
     );
     assert!(content.contains("SUM([$'S1'.$A$1])*2"), "{content}");

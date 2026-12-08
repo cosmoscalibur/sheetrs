@@ -196,11 +196,31 @@ fn paragraph_cell(inner: &str) -> String {
 
 #[test]
 fn unbounded_nesting_refused() -> TestResult {
-    let nested = "<text:x>".repeat(100_000);
-    let rows = paragraph_cell(&nested);
-    let outcome = read(package_with(&content_xml(&rows, "", ""), &[])?);
-    // The document is not well-formed either, but the nesting is what stops the reader first.
-    assert!(matches!(outcome, Err(Error::Malformed { .. })));
+    // Well-formed: every element is closed, so only the depth can stop the reader.
+    let nested =
+        |depth: usize| format!("{}x{}", "<text:x>".repeat(depth), "</text:x>".repeat(depth));
+    let read_depth = |depth| {
+        read(package_with(
+            &content_xml(&paragraph_cell(&nested(depth)), "", ""),
+            &[],
+        )?)
+        .map_err(Box::<dyn StdError>::from)
+    };
+    let workbook = read_depth(200)?;
+    assert_eq!(
+        workbook
+            .sheet("S1")
+            .and_then(|sheet| sheet.get(at(0, 0)))
+            .map(|view| view.to_cell().value),
+        Some(Value::Text("x".into()))
+    );
+    let Err(refused) = read_depth(100_000) else {
+        return Err("a document nested 100000 deep was read".into());
+    };
+    assert!(
+        matches!(refused.downcast_ref(), Some(Error::Malformed { reason, .. }) if reason == "elements nested too deeply"),
+        "{refused}"
+    );
     Ok(())
 }
 
@@ -211,7 +231,9 @@ fn unbounded_spaces_refused() -> TestResult {
         &content_xml(&paragraph_cell(&spaces), "", ""),
         &[],
     )?);
-    assert!(matches!(outcome, Err(Error::Malformed { .. })));
+    assert!(
+        matches!(outcome, Err(Error::Malformed { reason, .. }) if reason == "the text of a paragraph is too long")
+    );
     Ok(())
 }
 
@@ -229,7 +251,7 @@ fn truncated_document_refused() -> TestResult {
     let cut = content.replace("</table:table>", "");
     assert!(matches!(
         read(package_with(&cut, &[])?),
-        Err(Error::Malformed { .. } | Error::Xml { .. })
+        Err(Error::Xml { .. })
     ));
     Ok(())
 }
@@ -294,6 +316,22 @@ fn lines_keep_visibility_sizes() -> TestResult {
             (3, 4, LineVisibility::Hidden, true),
             (5, 5, LineVisibility::Filtered, false)
         ]
+    );
+    Ok(())
+}
+
+#[test]
+fn spans_of_cells_are_merged_areas() -> TestResult {
+    let rows = concat!(
+        r#"<table:table-row><table:table-cell office:value-type="float" office:value="1" table:number-columns-spanned="3" table:number-rows-spanned="2"/><table:covered-table-cell table:number-columns-repeated="2"/></table:table-row>"#,
+        r#"<table:table-row><table:covered-table-cell table:number-columns-repeated="3"/></table:table-row>"#,
+        r#"<table:table-row><table:table-cell/><table:table-cell office:value-type="float" office:value="2" table:number-columns-spanned="2"/><table:covered-table-cell/></table:table-row>"#,
+    );
+    let workbook = read(package_with(&content_xml(rows, "", ""), &[])?)?;
+    let sheet = workbook.sheet("S1").ok_or("sheet")?;
+    assert_eq!(
+        sheet.merged_areas(),
+        [(at(0, 0), at(1, 2)), (at(2, 1), at(2, 2))]
     );
     Ok(())
 }

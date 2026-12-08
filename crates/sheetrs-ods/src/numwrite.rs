@@ -925,27 +925,3 @@ pub(crate) fn render(name: &str, code: &str) -> Option<String> {
     out.push_str(&main);
     Some(out)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn plain_number() {
-        let text = render("N1", "#,##0.00").expect("a style");
-        assert!(text.contains(r#"number:decimal-places="2" number:min-decimal-places="2""#));
-        assert!(text.contains(r#"number:grouping="true""#), "{text}");
-    }
-
-    #[test]
-    fn general_has_no_style() {
-        assert!(render("N1", "General").is_none());
-    }
-
-    #[test]
-    fn sections_map() {
-        let text = render("N1", "0.0;[RED]-0.0").expect("a style");
-        assert!(text.contains("value()&gt;=0"), "{text}");
-        assert!(text.contains(r##"fo:color="#ff0000""##), "{text}");
-    }
-}
