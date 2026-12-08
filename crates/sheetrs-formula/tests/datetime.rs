@@ -13,7 +13,7 @@ const TABLE: &str = concat!(
     "/../sheetrs-testkit/data/datetime_observations.tsv"
 );
 
-/// The inputs this stage does not calculate as the oracle does, with the stage that closes each;
+/// The inputs this stage does not calculate as the oracle does, with the cause of each;
 /// see `docs/specs/formulas/values.md`.
 const KNOWN: &[&str] = &[];
 

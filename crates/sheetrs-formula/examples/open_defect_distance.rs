@@ -1,6 +1,7 @@
-//! How far the inputs that the tests skip (`*_known.txt`) are from what the oracle observed:
-//! `known_status` prints, for each file, how many are the same, within 1 unit of the last place, within
-//! 25, farther, or another kind of value; `known_status same` lists the ones that are the same.
+//! How far the inputs of the open defects of the formula tables (`bessel_last_places.txt` and the other
+//! files listed in `FAMILIES`) are from what the oracle observed: `open_defect_distance` prints, for each
+//! family, how many are the same, within 1 unit of the last place, within 25, farther, or another kind of
+//! value; `open_defect_distance same` lists the ones that are the same.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -11,28 +12,42 @@ use sheetrs_testkit::tolerance::ulps;
 
 const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../sheetrs-testkit/data");
 
-/// The files of a family: the prefix of its inputs and its observations.
-const FAMILIES: &[(&str, &str)] = &[
-    ("bessel", "bessel"),
-    ("bonds", "bonds"),
-    ("convert", "convert"),
-    ("distributions", "distributions"),
-    ("ets", "ets"),
-    ("financial", "financial"),
-    ("fourier", "fourier"),
-    ("lookups", "lookups"),
-    ("math_misc", "math_misc"),
-    ("matrix", "matrix"),
-    ("options", "options"),
-    ("stats", "stats"),
-    ("workbook", "workbook"),
+/// A family: the prefix of its inputs and its observations, and the files of its open defects.
+const FAMILIES: &[(&str, &[&str])] = &[
+    ("bessel", &["bessel_last_places"]),
+    (
+        "bonds",
+        &[
+            "bonds_yield_iteration",
+            "bonds_duration_sum_order",
+            "bonds_treasury_bill_window",
+            "bonds_salvage_equal_to_cost",
+        ],
+    ),
+    ("convert", &["convert_temperature_roundings"]),
+    ("distributions", &["distributions_last_places"]),
+    ("ets", &["ets_parameter_optimization"]),
+    ("financial", &["financial_declining_balance"]),
+    ("fourier", &["fourier_non_power_of_two"]),
+    ("math_misc", &["aggregate_percentile_text_position"]),
+    ("matrix", &["matrix_regression_last_places"]),
+    ("options", &["options_last_places"]),
+    ("stats", &["stats_tests_last_places"]),
+    (
+        "workbook",
+        &["workbook_file_location", "workbook_system_information"],
+    ),
 ];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    for (name, prefix) in FAMILIES {
+    for (prefix, files) in FAMILIES {
+        let name = prefix;
         let inputs = fs::read_to_string(format!("{DATA}/{prefix}_inputs.txt"))?;
         let table = fs::read_to_string(format!("{DATA}/{prefix}_observations.tsv"))?;
-        let known = fs::read_to_string(format!("{DATA}/{name}_known.txt"))?;
+        let mut known = String::new();
+        for file in *files {
+            known.push_str(&fs::read_to_string(format!("{DATA}/{file}.txt"))?);
+        }
         let inputs: Vec<&str> = inputs.lines().filter(|l| !l.trim().is_empty()).collect();
         let observed: Vec<&str> = table
             .lines()

@@ -13,16 +13,21 @@ const TABLE: &str = concat!(
     "/../sheetrs-testkit/data/criteria_observations.tsv"
 );
 
-/// The inputs this stage does not calculate as the oracle does, with the stage that closes each;
+/// The inputs this stage does not calculate as the oracle does, with the cause of each;
 /// see `docs/specs/formulas/values.md`.
-const KNOWN: &[&str] = &[
-    // A `LET` that binds a name that an outer `LET` binds is a name that is not found: M2.
-    "_xlfn.LET(x,A1,_xlfn.LET(x,2,x)+x)",
-];
+/// A `LET` that binds a name that an outer `LET` binds is a name that is not found.
+const LET_BINDING_A_NAME_OF_AN_OUTER_LET: &[&str] = &["_xlfn.LET(x,A1,_xlfn.LET(x,2,x)+x)"];
 
 #[test]
 fn conditional_functions_calculate() -> Result<(), Box<dyn StdError>> {
-    let found = common::differences(INPUTS, TABLE, KNOWN, &[], &[], &[])?;
+    let found = common::differences(
+        INPUTS,
+        TABLE,
+        LET_BINDING_A_NAME_OF_AN_OUTER_LET,
+        &[],
+        &[],
+        &[],
+    )?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
 }

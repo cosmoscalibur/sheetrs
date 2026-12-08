@@ -13,17 +13,22 @@ const TABLE: &str = concat!(
     "/../sheetrs-testkit/data/date_observations.tsv"
 );
 
-/// The inputs this stage does not calculate as the oracle does, with the stage that closes each;
+/// The inputs this stage does not calculate as the oracle does, with the cause of each;
 /// see `docs/specs/formulas/values.md`.
-const KNOWN: &[&str] = &[
-    // The oracle counts the days of the extreme dates in 32 bits, and wraps them: M2.
-    "DAYS360(-2147483648,2147483647)",
-    "DAYS360(2147483647,1)",
-];
+/// The oracle counts the days of the extreme dates in 32 bits, and wraps them.
+const DAYS360_OF_EXTREME_DATES: &[&str] =
+    &["DAYS360(-2147483648,2147483647)", "DAYS360(2147483647,1)"];
 
 #[test]
 fn dates_references_calculate() -> Result<(), Box<dyn StdError>> {
-    let found = common::differences(INPUTS, TABLE, KNOWN, &[], &[], &["LN(2.718281828459045)"])?;
+    let found = common::differences(
+        INPUTS,
+        TABLE,
+        DAYS360_OF_EXTREME_DATES,
+        &[],
+        &[],
+        &["LN(2.718281828459045)"],
+    )?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
 }

@@ -13,17 +13,27 @@ const TABLE: &str = concat!(
     "/../sheetrs-testkit/data/calendar_observations.tsv"
 );
 
-/// The inputs this stage does not calculate as the oracle does, with the stage that closes each;
+/// The inputs this stage does not calculate as the oracle does, with the cause of each;
 /// see `docs/specs/formulas/values.md`.
-const KNOWN: &[&str] = &[
-    // A date without a year, which is of the year the oracle runs in, and a negative year: M2.
-    "DATEVALUE(\"1/1\")",
-    "\"-2023-01-15\"+0",
-];
+/// A date without a year is of the year the oracle runs in.
+const DATE_WITHOUT_YEAR_IS_OF_THE_CURRENT_YEAR: &[&str] = &["DATEVALUE(\"1/1\")"];
+/// A text with a negative year.
+const TEXT_WITH_A_NEGATIVE_YEAR: &[&str] = &["\"-2023-01-15\"+0"];
 
 #[test]
 fn calendar_functions_calculate() -> Result<(), Box<dyn StdError>> {
-    let found = common::differences(INPUTS, TABLE, KNOWN, &[], &[], &[])?;
+    let found = common::differences(
+        INPUTS,
+        TABLE,
+        &[
+            DATE_WITHOUT_YEAR_IS_OF_THE_CURRENT_YEAR,
+            TEXT_WITH_A_NEGATIVE_YEAR,
+        ]
+        .concat(),
+        &[],
+        &[],
+        &[],
+    )?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
 }

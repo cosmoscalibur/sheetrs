@@ -14,21 +14,32 @@ const TABLE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../sheetrs-testkit/data/math_misc_observations.tsv"
 );
-const KNOWN_FILE: &str = concat!(
+const PERCENTILE_TEXT_POSITION_DIFFERS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../sheetrs-testkit/data/math_misc_known.txt"
+    "/../sheetrs-testkit/data/aggregate_percentile_text_position.txt"
 );
 
 /// The inputs whose text in ODS is not read again as the same: the office writes the empty item of `{}` as
 /// `#N/A`, which is an error item when it is read.
-const ODS_DIFFERS: &[&str] = &["SERIESSUM(2,0,1,{})"];
+const SERIESSUM_EMPTY_ITEM_AS_ERROR_IN_ODS: &[&str] = &["SERIESSUM(2,0,1,{})"];
 
 #[test]
-fn aggregates_rest_calculate() -> Result<(), Box<dyn StdError>> {
-    // The text position of a percentile, which the oracle ignores: stage M2.
-    let known_file = fs::read_to_string(KNOWN_FILE)?;
-    let known: Vec<&str> = known_file.lines().collect();
-    let found = common::differences(INPUTS, TABLE, &known, &[], &[], ODS_DIFFERS)?;
+fn aggregates_and_series_calculate() -> Result<(), Box<dyn StdError>> {
+    // The text position of a percentile, which the oracle ignores.
+    let listed = [PERCENTILE_TEXT_POSITION_DIFFERS]
+        .iter()
+        .map(fs::read_to_string)
+        .collect::<Result<Vec<_>, _>>()?
+        .join("\n");
+    let known: Vec<&str> = listed.lines().collect();
+    let found = common::differences(
+        INPUTS,
+        TABLE,
+        &known,
+        &[],
+        &[],
+        SERIESSUM_EMPTY_ITEM_AS_ERROR_IN_ODS,
+    )?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
 }

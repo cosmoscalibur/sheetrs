@@ -13,11 +13,10 @@ const TABLE: &str = concat!(
     "/../sheetrs-testkit/data/engineering_observations.tsv"
 );
 
-/// The inputs this stage does not calculate as the oracle does, with the stage that closes each;
+/// The inputs this stage does not calculate as the oracle does, with the cause of each;
 /// see `docs/specs/formulas/values.md`.
-const KNOWN: &[&str] = &[
-    // Results that differ in the last of their 15 digits, from the way the oracle calculates them:
-    // M2.
+/// Results that differ in the last of their 15 digits, from the way the oracle calculates them.
+const COMPLEX_RESULTS_LAST_DIGIT: &[&str] = &[
     "IMCOT(\"1E2+3i\")",
     "IMCOT(\"-2-3i\")",
     "IMSQRT(\"i\")",
@@ -26,7 +25,7 @@ const KNOWN: &[&str] = &[
 
 #[test]
 fn engineering_functions_calculate() -> Result<(), Box<dyn StdError>> {
-    let found = common::differences(INPUTS, TABLE, KNOWN, &[], &[], &[])?;
+    let found = common::differences(INPUTS, TABLE, COMPLEX_RESULTS_LAST_DIGIT, &[], &[], &[])?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
 }

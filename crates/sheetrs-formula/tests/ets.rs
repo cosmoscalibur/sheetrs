@@ -13,16 +13,20 @@ const TABLE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../sheetrs-testkit/data/ets_observations.tsv"
 );
-const KNOWN_FILE: &str = concat!(
+const ETS_PARAMETER_OPTIMIZATION_DIFFERS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../sheetrs-testkit/data/ets_known.txt"
+    "/../sheetrs-testkit/data/ets_parameter_optimization.txt"
 );
 
 #[test]
 fn ets_functions_calculate() -> Result<(), Box<dyn StdError>> {
-    // The forecasts of series with no season, the multiplicative ones, the intervals and the statistics, which come from another optimization of the parameters: M2.
-    let known_file = fs::read_to_string(KNOWN_FILE)?;
-    let known: Vec<&str> = known_file.lines().collect();
+    // The forecasts of series with no season, the multiplicative ones, the intervals and the statistics, which come from another optimization of the parameters.
+    let listed = [ETS_PARAMETER_OPTIMIZATION_DIFFERS]
+        .iter()
+        .map(fs::read_to_string)
+        .collect::<Result<Vec<_>, _>>()?
+        .join("\n");
+    let known: Vec<&str> = listed.lines().collect();
     let found = common::differences(INPUTS, TABLE, &known, &[], &[], &[])?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())

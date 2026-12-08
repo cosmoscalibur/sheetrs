@@ -18,9 +18,9 @@ const INPUTS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../sheetrs-testkit/data/locale_inputs.txt"
 );
-const KNOWN: &str = concat!(
+const OPEN_DEFECTS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../sheetrs-testkit/data/locale_known.tsv"
+    "/../sheetrs-testkit/data/locale_open_defects.tsv"
 );
 
 fn observations(tag: &str) -> String {
@@ -32,8 +32,8 @@ fn observations(tag: &str) -> String {
 
 /// The inputs of the table that are not calculated as the oracle does, by locale, with the stage
 /// that closes each; see `docs/specs/model/l10n.md`.
-fn known(tag: &str) -> Result<Vec<String>, Box<dyn StdError>> {
-    Ok(fs::read_to_string(KNOWN)?
+fn open_defects(tag: &str) -> Result<Vec<String>, Box<dyn StdError>> {
+    Ok(fs::read_to_string(OPEN_DEFECTS)?
         .lines()
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
         .filter_map(|line| {
@@ -55,7 +55,7 @@ fn calculate(tag: &str) -> Result<Vec<String>, Box<dyn StdError>> {
     });
     let inputs = fs::read_to_string(INPUTS)?;
     let table = fs::read_to_string(observations(tag))?;
-    let skipped = known(tag)?;
+    let skipped = open_defects(tag)?;
     let mut found = Vec::new();
     for (index, (input, line)) in inputs.lines().zip(table.lines()).enumerate() {
         let listed = skipped.iter().any(|known| known == input);
@@ -82,14 +82,14 @@ fn calculate(tag: &str) -> Result<Vec<String>, Box<dyn StdError>> {
         let seen = line.split_once('\t').ok_or("observation")?.1;
         if cells::same_bits(&value, seen) == listed {
             found.push(format!(
-                "{tag}: {input:?}: oracle {seen}, calculated {value:?}, listed as known: {listed}"
+                "{tag}: {input:?}: oracle {seen}, calculated {value:?}, listed as an open defect: {listed}"
             ));
         }
     }
     Ok(found)
 }
 
-fn check(tag: &str) -> Result<(), Box<dyn StdError>> {
+fn assert_calculates_as_the_oracle(tag: &str) -> Result<(), Box<dyn StdError>> {
     let found = calculate(tag)?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
@@ -97,22 +97,22 @@ fn check(tag: &str) -> Result<(), Box<dyn StdError>> {
 
 #[test]
 fn en_us_calculates() -> Result<(), Box<dyn StdError>> {
-    check("en-US")
+    assert_calculates_as_the_oracle("en-US")
 }
 
 #[test]
 fn es_co_calculates() -> Result<(), Box<dyn StdError>> {
-    check("es-CO")
+    assert_calculates_as_the_oracle("es-CO")
 }
 
 #[test]
 fn es_mx_calculates() -> Result<(), Box<dyn StdError>> {
-    check("es-MX")
+    assert_calculates_as_the_oracle("es-MX")
 }
 
 #[test]
 fn es_es_calculates() -> Result<(), Box<dyn StdError>> {
-    check("es-ES")
+    assert_calculates_as_the_oracle("es-ES")
 }
 
 fn text_of(book: &Workbook, formula: &str) -> Result<String, Box<dyn StdError>> {

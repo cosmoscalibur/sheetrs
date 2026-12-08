@@ -14,16 +14,20 @@ const TABLE: &str = concat!(
     "/../sheetrs-testkit/data/distributions_observations.tsv"
 );
 /// The inputs whose result differs from the oracle's in one to three of the last places, one in
-/// each line: M2. See `docs/specs/formulas/values.md`.
-const KNOWN: &str = concat!(
+/// each line. See `docs/specs/formulas/values.md`.
+const DISTRIBUTIONS_LAST_PLACES_DIFFER: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../sheetrs-testkit/data/distributions_known.txt"
+    "/../sheetrs-testkit/data/distributions_last_places.txt"
 );
 
 #[test]
 fn distributions_functions_calculate() -> Result<(), Box<dyn StdError>> {
-    let known = fs::read_to_string(KNOWN)?;
-    let known: Vec<&str> = known.lines().collect();
+    let listed = [DISTRIBUTIONS_LAST_PLACES_DIFFER]
+        .iter()
+        .map(fs::read_to_string)
+        .collect::<Result<Vec<_>, _>>()?
+        .join("\n");
+    let known: Vec<&str> = listed.lines().collect();
     let found = common::differences(INPUTS, TABLE, &known, &[], &[], &[])?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())

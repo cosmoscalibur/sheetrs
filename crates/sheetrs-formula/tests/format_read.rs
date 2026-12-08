@@ -13,7 +13,7 @@ const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../sheetrs-testkit/data
 
 /// The inputs that the engine does not calculate as the oracle does in a locale, from the table `file`; see
 /// `docs/specs/model/l10n.md`.
-fn known_in(file: &str, tag: &str) -> Result<Vec<String>, Box<dyn StdError>> {
+fn open_defects_in(file: &str, tag: &str) -> Result<Vec<String>, Box<dyn StdError>> {
     Ok(fs::read_to_string(format!("{DATA}/{file}"))?
         .lines()
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
@@ -26,8 +26,8 @@ fn known_in(file: &str, tag: &str) -> Result<Vec<String>, Box<dyn StdError>> {
         .collect())
 }
 
-fn known(tag: &str) -> Result<Vec<String>, Box<dyn StdError>> {
-    known_in("format_read_known.tsv", tag)
+fn open_defects(tag: &str) -> Result<Vec<String>, Box<dyn StdError>> {
+    open_defects_in("format_read_open_defects.tsv", tag)
 }
 
 fn book(tag: &str) -> Result<Workbook, Box<dyn StdError>> {
@@ -63,7 +63,7 @@ fn calculate(book: &Workbook, input: &str) -> Result<Value, Box<dyn StdError>> {
 }
 
 fn differences(tag: &str) -> Result<Vec<String>, Box<dyn StdError>> {
-    let skipped = known(tag)?;
+    let skipped = open_defects(tag)?;
     let book = book(tag)?;
     let inputs = fs::read_to_string(format!("{DATA}/format_read_inputs.txt"))?;
     let observed = fs::read_to_string(format!("{DATA}/format_read_{tag}_observations.tsv"))?;
@@ -75,7 +75,7 @@ fn differences(tag: &str) -> Result<Vec<String>, Box<dyn StdError>> {
         let alike = matches!(&value, Value::Text(text) if **text == *seen);
         if alike == listed {
             found.push(format!(
-                "{input}: oracle {seen:?}, calculated {value:?}, listed as known: {listed}"
+                "{input}: oracle {seen:?}, calculated {value:?}, listed as an open defect: {listed}"
             ));
         }
     }
@@ -106,12 +106,12 @@ fn spaces_and_escapes_are_read_as_the_oracle_reads_them() -> Result<(), Box<dyn 
             checked += 1;
             let value = calculate(&book(tag)?, input)?;
             let differs = !matches!(&value, Value::Text(text) if **text == *seen);
-            let listed = known_in("format_spaces_known.tsv", tag)?
+            let listed = open_defects_in("format_spaces_open_defects.tsv", tag)?
                 .iter()
                 .any(|known| known == input);
             if differs != listed {
                 found.push(format!(
-                    "{tag} {input}: oracle {seen:?}, calculated {value:?}, listed as known: {listed}"
+                    "{tag} {input}: oracle {seen:?}, calculated {value:?}, listed as an open defect: {listed}"
                 ));
             }
         }

@@ -69,7 +69,7 @@ fn the_english_identifiers_are_read_as_the_oracle_reads_them() -> Result<(), Box
     let inputs = fs::read_to_string(format!("{DATA}/lcid_english_inputs.txt"))?;
     let inputs: Vec<&str> = inputs.lines().collect();
     // The codes that the engine does not write as the oracle does (`docs/specs/model/l10n.md`).
-    let known: Vec<String> = fs::read_to_string(format!("{DATA}/format_read_known.tsv"))?
+    let known: Vec<String> = fs::read_to_string(format!("{DATA}/format_read_open_defects.tsv"))?
         .lines()
         .filter_map(|line| line.strip_prefix("en-US\t").map(str::to_owned))
         .collect();
@@ -101,7 +101,7 @@ fn the_english_identifiers_are_read_as_the_oracle_reads_them() -> Result<(), Box
         let differs = !matches!(&value, Value::Text(text) if **text == *seen);
         if differs != known.iter().any(|listed| listed == input) {
             found.push(format!(
-                "{input}: oracle {seen:?}, calculated {value:?}, listed as known: {}",
+                "{input}: oracle {seen:?}, calculated {value:?}, listed as an open defect: {}",
                 !differs
             ));
         }

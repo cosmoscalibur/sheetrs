@@ -17,10 +17,10 @@ const TABLE: &str = concat!(
     "/../sheetrs-testkit/data/math_observations.tsv"
 );
 
-/// The inputs this stage does not calculate as the oracle does, with the stage that closes each;
+/// The inputs this stage does not calculate as the oracle does, with the cause of each;
 /// see `docs/specs/formulas/values.md`.
-const KNOWN: &[&str] = &[
-    // A multinomial whose sum is 171 or more, and the limit above which the oracle refuses one: M2.
+/// A multinomial whose sum is 171 or more, and the limit above which the oracle refuses one.
+const MULTINOMIAL_OF_A_SUM_OF_171_OR_MORE: &[&str] = &[
     "MULTINOMIAL(1E10)",
     "MULTINOMIAL(1E300)",
     "MULTINOMIAL(1,171)",
@@ -34,7 +34,14 @@ const KNOWN: &[&str] = &[
 
 #[test]
 fn mathematical_functions_calculate() -> Result<(), Box<dyn StdError>> {
-    let found = common::differences(INPUTS, TABLE, KNOWN, &[], &[], &[])?;
+    let found = common::differences(
+        INPUTS,
+        TABLE,
+        MULTINOMIAL_OF_A_SUM_OF_171_OR_MORE,
+        &[],
+        &[],
+        &[],
+    )?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
 }

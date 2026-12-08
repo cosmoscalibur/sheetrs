@@ -15,16 +15,20 @@ const TABLE: &str = concat!(
 );
 /// The inputs this stage does not calculate as the oracle does, one in each line: `RATE`, which
 /// the oracle iterates in its own way, and results that differ from the oracle's in more than the
-/// last place for the algorithm each uses: M2. See `docs/specs/formulas/values.md`.
-const KNOWN: &str = concat!(
+/// last place for the algorithm each uses. See `docs/specs/formulas/values.md`.
+const DECLINING_BALANCE_DIFFERS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../sheetrs-testkit/data/financial_known.txt"
+    "/../sheetrs-testkit/data/financial_declining_balance.txt"
 );
 
 #[test]
 fn financial_functions_calculate() -> Result<(), Box<dyn StdError>> {
-    let known = fs::read_to_string(KNOWN)?;
-    let known: Vec<&str> = known.lines().collect();
+    let listed = [DECLINING_BALANCE_DIFFERS]
+        .iter()
+        .map(fs::read_to_string)
+        .collect::<Result<Vec<_>, _>>()?
+        .join("\n");
+    let known: Vec<&str> = listed.lines().collect();
     let found = common::differences(INPUTS, TABLE, &known, &[], &[], &[])?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())

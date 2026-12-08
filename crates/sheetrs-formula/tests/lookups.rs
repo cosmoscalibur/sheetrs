@@ -15,11 +15,18 @@ const TABLE: &str = concat!(
 
 /// The inputs whose text in ODS is not read again as the same: the office writes the empty item of `{}` as
 /// `#N/A`, which is an error item when it is read.
-const ODS_DIFFERS: &[&str] = &["LOOKUP(2,{})", "COLUMNS(LOOKUP(2,{}))"];
+const EMPTY_ARRAY_ITEM_AS_ERROR_IN_ODS: &[&str] = &["LOOKUP(2,{})", "COLUMNS(LOOKUP(2,{}))"];
 
 #[test]
 fn lookups_calculate() -> Result<(), Box<dyn StdError>> {
-    let found = common::differences(INPUTS, TABLE, &[], &[], &[], ODS_DIFFERS)?;
+    let found = common::differences(
+        INPUTS,
+        TABLE,
+        &[],
+        &[],
+        &[],
+        EMPTY_ARRAY_ITEM_AS_ERROR_IN_ODS,
+    )?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
 }

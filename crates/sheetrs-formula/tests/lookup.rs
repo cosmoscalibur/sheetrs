@@ -13,20 +13,25 @@ const TABLE: &str = concat!(
     "/../sheetrs-testkit/data/lookup_observations.tsv"
 );
 
-/// The inputs this stage does not calculate as the oracle does, with the stage that closes each;
+/// The inputs this stage does not calculate as the oracle does, with the cause of each;
 /// see `docs/specs/formulas/values.md`.
-const KNOWN: &[&str] = &[
-    // The position of a value in a list that is not in order, or mixes texts and numbers, depends
-    // on how the oracle halves it: M2.
-    "HLOOKUP(\"w\",H1:K4,2,TRUE)",
-    "MATCH(2,A1:A5,-1)",
-    // The names that are cell addresses are written with `_` in ODS.
-    "N1",
-];
+/// The position of a value in a list that is not in order, or mixes texts and numbers, depends
+/// on how the oracle halves it.
+const POSITION_IN_A_LIST_OUT_OF_ORDER: &[&str] =
+    &["HLOOKUP(\"w\",H1:K4,2,TRUE)", "MATCH(2,A1:A5,-1)"];
+/// The names that are cell addresses are written with `_` in ODS.
+const NAME_THAT_IS_A_CELL_ADDRESS: &[&str] = &["N1"];
 
 #[test]
 fn lookups_calculate() -> Result<(), Box<dyn StdError>> {
-    let found = common::differences(INPUTS, TABLE, KNOWN, &[], &[], &[])?;
+    let found = common::differences(
+        INPUTS,
+        TABLE,
+        &[POSITION_IN_A_LIST_OUT_OF_ORDER, NAME_THAT_IS_A_CELL_ADDRESS].concat(),
+        &[],
+        &[],
+        &[],
+    )?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
 }

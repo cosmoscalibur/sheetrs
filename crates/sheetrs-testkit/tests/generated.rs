@@ -11,7 +11,7 @@ const DIR: &str = env!("CARGO_TARGET_TMPDIR");
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
 /// Runs `generator` on `inputs` and compares what it writes with the file `committed`.
-fn generated_as_committed(
+fn assert_generator_writes_the_file(
     generator: &str,
     inputs: &[&str],
     committed: &str,
@@ -45,7 +45,7 @@ fn generated_as_committed(
 
 #[test]
 fn collation_data_is_what_its_generator_writes() -> Result<(), Box<dyn StdError>> {
-    generated_as_committed(
+    assert_generator_writes_the_file(
         "gen_collation_data.py",
         &[
             "crates/sheetrs-testkit/data/collation.json",
@@ -57,7 +57,7 @@ fn collation_data_is_what_its_generator_writes() -> Result<(), Box<dyn StdError>
 
 #[test]
 fn locale_data_is_what_its_generator_writes() -> Result<(), Box<dyn StdError>> {
-    generated_as_committed(
+    assert_generator_writes_the_file(
         "gen_locale_data.py",
         &["crates/sheetrs-core/data/locales.json"],
         "crates/sheetrs-core/src/locale_data.rs",

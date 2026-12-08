@@ -5,7 +5,8 @@ use std::fs;
 use sheetrs_testkit::tolerance::{self, EXCEPTION_LIMIT, Standing, rows};
 
 #[test]
-fn tolerance_cases_exist_in_tables() -> Result<(), Box<dyn std::error::Error>> {
+fn every_tolerance_case_is_a_formula_input_of_the_oracle_data()
+-> Result<(), Box<dyn std::error::Error>> {
     let mut inputs = Vec::new();
     for entry in fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/data"))? {
         let path = entry?.path();

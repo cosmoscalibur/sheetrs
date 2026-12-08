@@ -30,7 +30,7 @@ fn inputs_of(file: &str) -> Result<Vec<String>, Box<dyn StdError>> {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn observation_tables_current() -> Result<(), Box<dyn StdError>> {
+fn formula_data_is_what_the_oracle_reads() -> Result<(), Box<dyn StdError>> {
     let mut differences = Vec::new();
     for (inputs, table) in TABLES {
         let observed = sheetrs_testkit::formulas::table(&sheetrs_testkit::formulas::observe_in(
@@ -60,7 +60,7 @@ fn observation_tables_current() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn every_input_has_table_line() -> Result<(), Box<dyn StdError>> {
+fn every_formula_input_has_the_value_of_the_oracle() -> Result<(), Box<dyn StdError>> {
     for (inputs, table) in TABLES {
         let stored = fs::read_to_string(format!("{DATA}/{table}"))?;
         let heads: Vec<&str> = stored

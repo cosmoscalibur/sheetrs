@@ -65,21 +65,24 @@ fn observed(mode: &str) -> Result<HashMap<String, Vec<usize>>, Box<dyn StdError>
 }
 
 /// The words that the engine does not rank as the oracle does in a locale and mode, from
-/// `collation_known.tsv` (`docs/specs/model/l10n.md`).
-fn known(mode: &str, tag: &str) -> Result<Vec<String>, Box<dyn StdError>> {
-    Ok(fs::read_to_string(format!("{DATA}/collation_known.tsv"))?
-        .lines()
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .filter_map(|line| {
-            let mut fields = line.splitn(3, '\t');
-            let (listed_mode, listed_tag, word) = (fields.next()?, fields.next()?, fields.next()?);
-            (listed_mode == mode && listed_tag == tag).then(|| word.to_owned())
-        })
-        .collect())
+/// `collation_open_defects.tsv` (`docs/specs/model/l10n.md`).
+fn open_defects(mode: &str, tag: &str) -> Result<Vec<String>, Box<dyn StdError>> {
+    Ok(
+        fs::read_to_string(format!("{DATA}/collation_open_defects.tsv"))?
+            .lines()
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .filter_map(|line| {
+                let mut fields = line.splitn(3, '\t');
+                let (listed_mode, listed_tag, word) =
+                    (fields.next()?, fields.next()?, fields.next()?);
+                (listed_mode == mode && listed_tag == tag).then(|| word.to_owned())
+            })
+            .collect(),
+    )
 }
 
 /// The words that the oracle ranks differently from the engine, as `word: oracle rank, engine rank`, and the
-/// words listed as known that it ranks as the oracle does.
+/// words listed as an open defect that it ranks as the oracle does.
 /// `less(i, j, site)` tells whether the word `i` is below the word `j`.
 fn differences(
     mode: &str,
@@ -90,7 +93,7 @@ fn differences(
     less: &dyn Fn(usize, usize, &Site<'_>) -> bool,
 ) -> Result<Vec<String>, Box<dyn StdError>> {
     let book = book(words, tag, sensitive)?;
-    let known = known(mode, tag)?;
+    let known = open_defects(mode, tag)?;
     let site = Site {
         workbook: &book,
         sheet: 0,
@@ -106,7 +109,7 @@ fn differences(
         let listed = known.contains(word);
         if (ranks[index] != below) != listed {
             found.push(format!(
-                "{word:?}: oracle {}, engine {below}, listed as known: {listed}",
+                "{word:?}: oracle {}, engine {below}, listed as an open defect: {listed}",
                 ranks[index]
             ));
         }

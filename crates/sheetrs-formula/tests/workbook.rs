@@ -14,17 +14,25 @@ const TABLE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../sheetrs-testkit/data/workbook_observations.tsv"
 );
-const KNOWN_FILE: &str = concat!(
+/// `CELL("filename")` tells where the file is, and the oracle answers with its own place.
+const FILE_LOCATION: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../sheetrs-testkit/data/workbook_known.txt"
+    "/../sheetrs-testkit/data/workbook_file_location.txt"
+);
+/// `INFO` tells which system the program runs on, and the oracle answers with its own.
+const SYSTEM_INFORMATION: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../sheetrs-testkit/data/workbook_system_information.txt"
 );
 
 #[test]
 fn workbook_functions_calculate() -> Result<(), Box<dyn StdError>> {
-    // The inputs that tell where the file is and which system the program runs on, which the
-    // oracle answers with its own: M2.
-    let known_file = fs::read_to_string(KNOWN_FILE)?;
-    let known: Vec<&str> = known_file.lines().collect();
+    let listed = [FILE_LOCATION, SYSTEM_INFORMATION]
+        .iter()
+        .map(fs::read_to_string)
+        .collect::<Result<Vec<_>, _>>()?
+        .join("\n");
+    let known: Vec<&str> = listed.lines().collect();
     let found = common::differences(INPUTS, TABLE, &known, &[], &[], &[])?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())

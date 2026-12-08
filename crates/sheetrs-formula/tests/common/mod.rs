@@ -45,27 +45,27 @@ pub fn same_at(value: &Value, observed: &str, input: &str, distance: &mut Option
 }
 
 /// Calculates every input of a table of the oracle where the oracle did, in the grammar of XLSX and
-/// of ODS, and lists the inputs whose value is not the observed one. `known` are skipped, so are
-/// the calls of the functions in `known_calls` (`TEXT(`), and one of them that is calculated as the
+/// of ODS, and lists the inputs whose value is not the observed one. `differing` are skipped, so are
+/// the calls of the functions in `differing_calls` (`TEXT(`), and one of them that is calculated as the
 /// oracle fails (within the tolerance of `numeric_tolerances.tsv` for its function). The inputs that
-/// the parser does not read are exactly `unread`, and `ods_differs` are exactly those not read again
+/// the parser does not read are exactly `unparsed`, and `different_in_ods` are exactly those not read again
 /// in ODS.
 pub fn differences(
     inputs: &str,
     table: &str,
-    known: &[&str],
-    known_calls: &[&str],
-    unread: &[&str],
-    ods_differs: &[&str],
+    differing: &[&str],
+    differing_calls: &[&str],
+    unparsed: &[&str],
+    different_in_ods: &[&str],
 ) -> Result<Vec<String>, Box<dyn StdError>> {
     differences_in(
         DateSystem::Date1900,
         inputs,
         table,
-        known,
-        known_calls,
-        unread,
-        ods_differs,
+        differing,
+        differing_calls,
+        unparsed,
+        different_in_ods,
     )
 }
 
@@ -74,10 +74,10 @@ pub fn differences_in(
     system: DateSystem,
     inputs: &str,
     table: &str,
-    known: &[&str],
-    known_calls: &[&str],
-    unread: &[&str],
-    ods_differs: &[&str],
+    differing: &[&str],
+    differing_calls: &[&str],
+    unparsed: &[&str],
+    different_in_ods: &[&str],
 ) -> Result<Vec<String>, Box<dyn StdError>> {
     let table = fs::read_to_string(table)?;
     let inputs = fs::read_to_string(inputs)?;
@@ -101,12 +101,12 @@ pub fn differences_in(
     let mut differences = Vec::new();
     let mut not_read = Vec::new();
     for (index, (input, observed)) in pairs.iter().copied().enumerate() {
-        let is_known =
-            known.contains(&input) || known_calls.iter().any(|call| input.starts_with(call));
+        let is_open_defect = differing.contains(&input)
+            || differing_calls.iter().any(|call| input.starts_with(call));
         // The text as the reader of XLSX keeps it: a `#REF!` that is a name not found is `#ref!`.
         let loaded = sheetrs_formula::loaded_ooxml(input);
         let Ok(expression) = parse(&loaded, Dialect::Ooxml, context) else {
-            if !is_known {
+            if !is_open_defect {
                 not_read.push(input);
             }
             continue;
@@ -127,7 +127,7 @@ pub fn differences_in(
         let mut ods_reads_again = false;
         match parse(&ods, Dialect::OpenFormula, context) {
             Ok(again) if evaluate(&again, &site) == value => ods_reads_again = true,
-            _ if ods_differs.contains(&input) => {}
+            _ if different_in_ods.contains(&input) => {}
             _ => differences.push(format!("{input:?} in ODS as {ods:?} differs")),
         }
         let mut distance = None;
@@ -148,26 +148,26 @@ pub fn differences_in(
                 ));
             }
         }
-        if is_known {
-            // A known input is calculated otherwise than the oracle does; once it is not, it
+        if is_open_defect {
+            // A differing input is calculated otherwise than the oracle does; once it is not, it
             // leaves the list.
             let calculated_as_the_oracle = differences.len() == before;
             differences.truncate(before);
             if calculated_as_the_oracle {
                 differences.push(format!(
-                    "{input:?} is listed as known and is calculated as the oracle"
+                    "{input:?} is listed as differing and is calculated as the oracle"
                 ));
             }
         }
-        // An input listed in `ods_differs` that reads again in ODS leaves the list.
-        if ods_reads_again && ods_differs.contains(&input) {
+        // An input listed in `different_in_ods` that reads again in ODS leaves the list.
+        if ods_reads_again && different_in_ods.contains(&input) {
             differences.push(format!(
                 "{input:?} is listed as differing in ODS and reads again as {ods:?}"
             ));
         }
     }
-    if not_read != unread {
-        differences.push(format!("not read: {not_read:?}, expected {unread:?}"));
+    if not_read != unparsed {
+        differences.push(format!("not read: {not_read:?}, expected {unparsed:?}"));
     }
     Ok(differences)
 }

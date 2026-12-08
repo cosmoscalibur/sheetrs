@@ -15,21 +15,16 @@ const TABLE: &str = concat!(
     "/../sheetrs-testkit/data/eval_observations.tsv"
 );
 
-/// What the table holds for these inputs and the interpreter does not calculate alike, with the
-/// stage that closes each; see `docs/specs/formulas/values.md`.
-const KNOWN: &[&str] = &[
-    // Dates, times and currency read from a text: M2.
-    r#""1/2"+1"#,
-    r#""$-1"+1"#,
-    r#""1$"+1"#,
-];
+/// Dates, times and currency read from a text; see `docs/specs/formulas/values.md`.
+const DATES_AND_CURRENCY_READ_FROM_A_TEXT: &[&str] = &[r#""1/2"+1"#, r#""$-1"+1"#, r#""1$"+1"#];
 
 /// The inputs with a number of more than 15 digits, which ODS cannot keep.
-const ODS_DIFFERS: &[&str] = &["123456789.123456789-123456789", "9007199254740993&\"\""];
+const NUMBERS_OF_MORE_THAN_15_DIGITS_IN_ODS: &[&str] =
+    &["123456789.123456789-123456789", "9007199254740993&\"\""];
 
 /// The inputs the parser does not read; the oracle gives them an error of its own (`Err:5xx`),
-/// which M2 reproduces.
-const UNPARSED: &[&str] = &[
+/// which the engine reproduces.
+const TEXTS_THE_PARSER_REJECTS: &[&str] = &[
     "1+",
     "1+*2",
     "(1",
@@ -53,16 +48,28 @@ const UNPARSED: &[&str] = &[
     "(-)",
 ];
 
+/// ODS writes a name that is a cell address with `_`, so the oracle too calculates these
+/// differently when it loads the file: see `operators_calculate_alike_ods` in the testkit.
+const NAMES_THAT_ARE_CELL_ADDRESSES_IN_ODS: &[&str] = &["N1+1", "N1&\"x\""];
+/// A `#REF!` alone is the error when `LibreOffice` reads it from ODS.
+const BARE_REF_ERROR_IN_ODS: &[&str] = &["1 2", "#REF! A1", "A1 #REF!"];
+
 #[test]
 fn operators_calculate() -> Result<(), Box<dyn StdError>> {
-    let mut ods_differs = ODS_DIFFERS.to_vec();
-    // ODS writes a name that is a cell address with `_`, so the oracle too calculates these
-    // differently when it loads the file: see
-    // `operators_calculate_alike_ods` in the testkit.
-    ods_differs.extend(["N1+1", "N1&\"x\""]);
-    // A `#REF!` alone is the error when `LibreOffice` reads it from ODS.
-    ods_differs.extend(["1 2", "#REF! A1", "A1 #REF!"]);
-    let found = common::differences(INPUTS, TABLE, KNOWN, &[], UNPARSED, &ods_differs)?;
+    let in_ods = [
+        NUMBERS_OF_MORE_THAN_15_DIGITS_IN_ODS,
+        NAMES_THAT_ARE_CELL_ADDRESSES_IN_ODS,
+        BARE_REF_ERROR_IN_ODS,
+    ]
+    .concat();
+    let found = common::differences(
+        INPUTS,
+        TABLE,
+        DATES_AND_CURRENCY_READ_FROM_A_TEXT,
+        &[],
+        TEXTS_THE_PARSER_REJECTS,
+        &in_ods,
+    )?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
 }

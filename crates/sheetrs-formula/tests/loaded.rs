@@ -117,7 +117,8 @@ const PROCESSES: usize = 2;
 /// wrong, as the oracle observed them: the open defect of `docs/specs/io/ods/formulas.md`, forms of
 /// text whose rule is not modelled. A text that is calculated as the oracle fails the test until it
 /// leaves the list.
-const OPEN_DEFECTS: &str = include_str!("../../sheetrs-testkit/data/loaded_open_defects.tsv");
+const TEXT_FORMS_WITH_THE_CACHED_RESULT_NOT_MODELLED: &str =
+    include_str!("../../sheetrs-testkit/data/loaded_unmodelled_text_forms.tsv");
 
 const ORACLE_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../sheetrs-testkit/oracle");
 
@@ -207,7 +208,9 @@ fn random_texts_match_libreoffice() {
         })
         .collect();
     let found = differences(&compared.join("\n"));
-    let listed: Vec<&str> = OPEN_DEFECTS.lines().collect();
+    let listed: Vec<&str> = TEXT_FORMS_WITH_THE_CACHED_RESULT_NOT_MODELLED
+        .lines()
+        .collect();
     let new: Vec<&String> = found
         .iter()
         .filter(|line| !listed.contains(&line.as_str()))
