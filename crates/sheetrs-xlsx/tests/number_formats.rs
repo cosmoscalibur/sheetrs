@@ -110,6 +110,36 @@ fn styles_give_the_formats_of_the_observations() -> Result<(), Box<dyn StdError>
     Ok(())
 }
 
+/// The formats of the observations, written as the number styles of an ODS and read back, are of
+/// the same kind (date, time, percentage, currency, number, text...).
+#[test]
+fn formats_of_the_observations_survive_ods() -> Result<(), Box<dyn StdError>> {
+    let codes = codes()?;
+    let workbook = sheetrs_xlsx::read(Cursor::new(package(&codes)?))?;
+    let mut written = Cursor::new(Vec::new());
+    sheetrs_ods::write(&workbook, &mut written)?;
+    let again = sheetrs_ods::read(Cursor::new(written.into_inner()))?;
+    // ODS has no element for the short am/pm (`A/P`) nor for the year of an era (`E`, `EE`), so a
+    // writer saves them as text.
+    let no_element = ["A/P", "E", "EE"];
+    let mut differences = Vec::new();
+    for (row, code) in (0u32..).zip(std::iter::repeat_n(None, 50).chain(codes.iter().map(Some))) {
+        let pos = CellPos { row, col: 0 };
+        let (before, after) = (
+            workbook.number_format_of(0, pos),
+            again.number_format_of(0, pos),
+        );
+        if no_element.contains(&before.to_uppercase().as_str()) {
+            continue;
+        }
+        if sheetrs_io::number_format_kind(before) != sheetrs_io::number_format_kind(after) {
+            differences.push(format!("{code:?}: {before:?} became {after:?}"));
+        }
+    }
+    assert!(differences.is_empty(), "\n{}", differences.join("\n"));
+    Ok(())
+}
+
 /// What the oracle shows for the formats of a written package is what the reader gives.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
