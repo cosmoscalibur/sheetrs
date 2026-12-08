@@ -42,6 +42,10 @@ fn is(value: &Value, observed: &str, input: &str) -> bool {
 #[test]
 fn tables_calculate_reading_order() -> Result<(), Box<dyn StdError>> {
     let mut checked = 0;
+    // For each entry of `EXACT` and `IGNORED`: the inputs it holds out and whether all of them are
+    // calculated as the oracle does.
+    let mut held_out: std::collections::BTreeMap<&str, (usize, bool)> =
+        std::collections::BTreeMap::new();
     for (inputs, table) in TABLES {
         let inputs = fs::read_to_string(format!("{DATA}/{inputs}"))?;
         let table = fs::read_to_string(format!("{DATA}/{table}"))?;
@@ -66,9 +70,10 @@ fn tables_calculate_reading_order() -> Result<(), Box<dyn StdError>> {
         let sheet = workbook.sheets().next().ok_or("no sheet")?;
         let mut differences = Vec::new();
         for (row, (input, observed)) in pairs.iter().enumerate() {
-            if EXACT.contains(input) || IGNORED.iter().any(|ignored| input.starts_with(ignored)) {
-                continue;
-            }
+            let entry = EXACT
+                .iter()
+                .find(|exact| *exact == input)
+                .or_else(|| IGNORED.iter().find(|ignored| input.starts_with(**ignored)));
             let cell = sheet
                 .get(CellPos {
                     row: u32::try_from(row)?,
@@ -82,6 +87,12 @@ fn tables_calculate_reading_order() -> Result<(), Box<dyn StdError>> {
                 ValueRef::Text(t) => Value::Text(t.into()),
                 ValueRef::Error(kind) => Value::Error(kind),
             };
+            if let Some(entry) = entry {
+                let held = held_out.entry(entry).or_insert((0, true));
+                held.0 += 1;
+                held.1 &= is(&value, observed, input);
+                continue;
+            }
             checked += 1;
             if !is(&value, observed, input) {
                 differences.push(format!(
@@ -109,69 +120,35 @@ fn tables_calculate_reading_order() -> Result<(), Box<dyn StdError>> {
         }
         assert!(differences.is_empty(), "\n{}", differences.join("\n"));
     }
+    // An entry that holds out no input, or only inputs that are calculated as the oracle does, leaves
+    // its list.
+    let stale: Vec<&str> = EXACT
+        .iter()
+        .chain(IGNORED)
+        .filter(|entry| held_out.get(*entry).is_none_or(|(_, all_alike)| *all_alike))
+        .copied()
+        .collect();
+    assert!(stale.is_empty(), "held out without a difference: {stale:?}");
     assert!(checked > 1000);
     Ok(())
 }
 
-/// The inputs that the parser does not read, which have an error of the oracle of their own, and
-/// those that call a function that comes in a later batch: stage M2. `(1` is incomplete: the oracle
-/// closes the parenthesis, and the engine gives `Err:508` and leaves the text as it is.
-const EXACT: &[&str] = &[
-    "(1",
-    "1+*2",
-    ")",
-    "1 2",
-    "1,2",
-    "\"a",
-    "#REF! A1",
-    "A1 #REF!",
-    "A1:#REF!",
-    "NOT(1,2)",
-    "ISERROR(1,2)",
-    "ISNA(1,2)",
-    "N(1,2)",
-];
+/// The inputs that the parser does not read, which have an error of the oracle of their own: stage M2.
+const EXACT: &[&str] = &["1,2", "\"a"];
 
 /// The inputs that the evaluation tests do not calculate as the oracle does, which they list with
 /// the stage that closes each; a recalculation gives them the same value. Those that start with
 /// one of these are not compared.
 const IGNORED: &[&str] = &[
     "CHAR(",
-    "TEXT(43831,\"yyyy-mm-dd\")",
-    "TEXT(43831,\"dd/mm/yyyy\")",
-    "TEXT(43831,\"mmmm\")",
-    "TEXT(0.5,\"hh:mm\")",
     "TEXT(0,\"0.00;-0.00;zero\")",
     "VALUE(\"",
     "\"1/2\"",
-    "\"$1\"",
-    "\"1:30\"",
-    "\"2020",
-    "\"1,000\"",
-    "\"(1)\"",
-    "\"-$1\"",
     "\"$-1\"",
     "\"1$\"",
-    "\"é\"",
-    "\"ä\"",
-    "1+4E-15",
-    "ROW(#REF!)",
-    "SUM(G1,#N/A)",
-    "IFERROR(NOSUCH",
-    "SUM(1E15",
-    "AVERAGE(1E15",
-    "MATCH(3,{1,2,3,2,5}",
-    "MATCH(\"a\",{1,\"a\",2}",
     "MATCH(2,A1:A5,-1)",
     "HLOOKUP(\"w\"",
-    "YEAR(2147483647)",
-    "MONTH(2147483647)",
     "DAYS360(-2147483648",
     "DAYS360(2147483647",
-    "N1",
     "_xlfn.LET(x,A1,_xlfn.LET",
-    "123456789",
-    "9007199254740993",
-    "12345678901234567",
-    "1.2345678901234567",
 ];
