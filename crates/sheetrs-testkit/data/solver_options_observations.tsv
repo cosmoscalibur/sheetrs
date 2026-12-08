@@ -1,0 +1,9 @@
+com.sun.star.comp.Calc.CoinMPSolver	Integer=False,NonNegative=False	True	6.75	2.25,0	0,0
+com.sun.star.comp.Calc.CoinMPSolver	Integer=False,NonNegative=True	True	9	0,4.5	0,0
+com.sun.star.comp.Calc.CoinMPSolver	Integer=True,NonNegative=False	True	-1.79769e+308	2.25,0	0,0
+com.sun.star.comp.Calc.CoinMPSolver	Integer=True,NonNegative=True	True	8	0,4	0,0
+com.sun.star.comp.Calc.LpsolveSolver	Integer=False,NonNegative=False	False	0		0,0
+com.sun.star.comp.Calc.LpsolveSolver	Integer=False,NonNegative=True	True	9	0,4.5	0,0
+com.sun.star.comp.Calc.LpsolveSolver	Integer=True,NonNegative=False	False	9	0,4.5	0,0
+com.sun.star.comp.Calc.LpsolveSolver	Integer=True,NonNegative=True	True	8	0,4	0,0
+names	

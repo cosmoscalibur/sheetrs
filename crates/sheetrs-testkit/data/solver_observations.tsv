@@ -1,0 +1,5 @@
+com.sun.star.comp.Calc.NLPSolver.DEPSSolverImpl	unavailable:Could not create Java implementation loader
+com.sun.star.comp.Calc.NLPSolver.SCOSolverImpl	unavailable:Could not create Java implementation loader
+com.sun.star.comp.Calc.CoinMPSolver	EpsilonLevel,GenSensitivityReport,Integer,LimitBBDepth,NonNegative,SensitivityReport,Timeout	True	11	3,1
+com.sun.star.comp.Calc.LpsolveSolver	EpsilonLevel,GenSensitivityReport,Integer,LimitBBDepth,NonNegative,SensitivityReport,Timeout	True	11	3,1
+com.sun.star.comp.Calc.SwarmSolver	Algorithm,Integer,NonNegative,Timeout	True	0	3,1
