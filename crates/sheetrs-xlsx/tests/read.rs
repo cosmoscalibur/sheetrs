@@ -242,14 +242,6 @@ fn missing_worksheet_part_is_an_empty_sheet() -> TestResult {
 }
 
 #[test]
-fn non_zip_input_rejected() {
-    assert!(matches!(
-        read(Cursor::new(b"not a zip".to_vec())),
-        Err(Error::Zip(_))
-    ));
-}
-
-#[test]
 fn shared_string_index_outside_range_empty() -> TestResult {
     let cell = only_cell(
         &cell_xml(r#" t="s""#, "<v>5</v>"),

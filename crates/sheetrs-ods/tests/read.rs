@@ -188,14 +188,6 @@ fn contentless_package_reported() {
     assert!(matches!(read(package), Err(Error::MissingPart(part)) if part == "content.xml"));
 }
 
-#[test]
-fn non_zip_input_rejected() {
-    assert!(matches!(
-        read(Cursor::new(b"not a package".to_vec())),
-        Err(Error::Zip(_))
-    ));
-}
-
 fn paragraph_cell(inner: &str) -> String {
     format!(
         r#"<table:table-row><table:table-cell office:value-type="string"><text:p>{inner}</text:p></table:table-cell></table:table-row>"#

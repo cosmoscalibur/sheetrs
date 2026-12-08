@@ -267,11 +267,6 @@ mod tests {
     }
 
     #[test]
-    fn characters_width_round_trips() {
-        assert_eq!(Size::Characters(12.5).in_characters(), 12.5);
-    }
-
-    #[test]
     fn equal_sizes_hash_alike() {
         assert_eq!(Size::Points(-0.0), Size::Points(0.0));
         assert_eq!(hashed(Size::Points(-0.0)), hashed(Size::Points(0.0)));

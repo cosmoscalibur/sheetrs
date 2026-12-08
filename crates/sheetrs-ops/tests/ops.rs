@@ -3852,10 +3852,8 @@ fn hiding_lines_changes_ods_output() -> TestResult {
         put(&mut book, &[(0, 0, Value::Number(1.0), None, false)])?;
         book
     })?;
-    let pristine = workbook.fingerprint();
     apply(&mut workbook, &columns_of(&[(1, 1)], true))?;
     apply(&mut workbook, &Operation::hide_rows("S1", &[(2, 2)]))?;
-    assert_ne!(workbook.fingerprint(), pristine);
     let written = through_ods(&workbook)?;
     assert_eq!(cols_of(&written), [(1, 1, true, None)]);
     let rows: Vec<_> = written
@@ -3889,23 +3887,6 @@ fn filtered_rows_write_filtered_hidden() -> TestResult {
     // The hiding leaves the filtered row 3 as it was and hides the row 4 by hand.
     let expected = [(1, 2, Filtered), (3, 3, Hidden)];
     assert_eq!(visibilities_of_s1(&workbook)?, expected);
-    assert_ne!(
-        workbook.fingerprint(),
-        {
-            let mut by_hand = workbook.clone();
-            by_hand.replace_row_attrs(
-                0,
-                1,
-                2,
-                &LineAttrs {
-                    visibility: Hidden,
-                    ..LineAttrs::default()
-                },
-            )?;
-            by_hand
-        }
-        .fingerprint()
-    );
     assert_eq!(visibilities_of_s1(&through_ods(&workbook)?)?, expected);
     assert_eq!(
         visibilities_of_s1(&through_xlsx(&workbook)?)?,

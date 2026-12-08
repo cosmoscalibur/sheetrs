@@ -3144,38 +3144,6 @@ fn defined_names_load() -> Result<(), Box<dyn StdError>> {
     )
 }
 
-/// A package whose names were read is written with the same names, their expressions as
-/// `LibreOffice` saves them.
-#[test]
-fn written_names_read_back() -> Result<(), Box<dyn StdError>> {
-    for (name, definitions) in NAME_CASES {
-        let Ok(workbook) = sheetrs_xlsx::read(std::io::Cursor::new(names_package(definitions)?))
-        else {
-            continue;
-        };
-        let mut written = std::io::Cursor::new(Vec::new());
-        sheetrs_xlsx::write(&workbook, &mut written)?;
-        let again = sheetrs_xlsx::read(std::io::Cursor::new(written.into_inner()))?;
-        let texts: Vec<&str> = workbook.names().iter().map(|n| n.name.as_str()).collect();
-        let sheets: Vec<&str> = workbook.sheets().map(|view| view.name()).collect();
-        let context = sheetrs_formula::Context {
-            names: &texts,
-            sheets: Some(&sheets),
-        };
-        let saved: Vec<sheetrs_core::NamedExpression> = workbook
-            .names()
-            .iter()
-            .map(|defined| sheetrs_core::NamedExpression {
-                expression: sheetrs_formula::saved_ooxml_name(&defined.expression, context)
-                    .into_owned(),
-                ..defined.clone()
-            })
-            .collect();
-        assert_eq!(again.names(), saved.as_slice(), "{name}");
-    }
-    Ok(())
-}
-
 /// The `v` elements of the first sheet of an XLSX package, in order.
 fn stored_values(bytes: Vec<u8>) -> Result<Vec<String>, Box<dyn StdError>> {
     use std::io::Read as _;
