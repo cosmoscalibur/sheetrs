@@ -1,5 +1,5 @@
-//! `MULTIPLE.OPERATIONS` (`TABLE` in XLSX): the values that the oracle gives (`table_operation_follows_oracle` in
-//! `oracle_sums.rs` compares many more).
+//! `MULTIPLE.OPERATIONS` (`TABLE` in XLSX): the replacement of cells through chains and pairs of cells, and the
+//! errors of ranges and loops. `table_operation_follows_oracle` in `oracle_sums.rs` is the comparison with the oracle.
 
 use std::error::Error as StdError;
 

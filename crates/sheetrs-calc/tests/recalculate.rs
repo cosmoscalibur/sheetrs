@@ -308,7 +308,10 @@ fn self_reading_volatile_reach_readers() -> Result<(), Box<dyn StdError>> {
     put(&mut sheet, 0, 4, Value::Number(-1.0), Some("C1+1"), false)?;
     sheet.finish();
     recalculate(&mut workbook, OPTIONS)?;
-    assert_ne!(value_of(&workbook, 0, 1)?, Value::Number(-1.0));
+    assert_eq!(
+        value_of(&workbook, 0, 1)?,
+        Value::Error(ErrorKind::Other("Err:522".into()))
+    );
     assert_eq!(value_of(&workbook, 0, 4)?, Value::Number(46_002.5));
     Ok(())
 }
@@ -837,15 +840,20 @@ fn local_clock_is_the_system_time_in_the_zone_of_the_system() -> Result<(), Box<
         return Ok(());
     }
     for (zone, hours) in ZONES {
-        let status = std::process::Command::new(std::env::current_exe()?)
+        let output = std::process::Command::new(std::env::current_exe()?)
             .args([
                 "--exact",
                 "local_clock_is_the_system_time_in_the_zone_of_the_system",
             ])
             .env("TZ", zone)
             .env("SHEETRS_ZONE_HOURS", hours.to_string())
-            .status()?;
-        assert!(status.success(), "{zone}");
+            .output()?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        // The process that ran no test (the name changed) exits with success too.
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{zone}: {stdout}"
+        );
     }
     Ok(())
 }

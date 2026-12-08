@@ -49,10 +49,13 @@ calls glibc, gives the oracle's bits for the first three):
 
 - `ERF` and `ERFC` are the `erf` and `erfc` of the library of mathematics, and `NORMSDIST`, `NORM.S.DIST`, `NORMDIST` and
   `NORM.DIST` are `0.5*erfc(-x*0.7071067811865476)`; the engine calls `erf` and `erfc` of `libm` (`fmath`), whose result
-  is the oracle's within one unit, and two in the tail of `erfc`, which multiplies two exponentials.
+  is the oracle's within one unit for `ERF`, and within two for `ERFC` and `NORMSDIST`, which multiply two exponentials in the
+  tail. Of the 600 arguments of `normal_family_follows_oracle`, the calls that differ are listed in `OPEN_NORMAL` with their
+  units (7 of `ERF` at 1, 2 of `ERFC` and 11 of `NORMSDIST` at 2), and the test fails when one is calculated as the oracle.
 - `NORMSINV`, `NORMINV` and the functions that rest on the quantile give the oracle's bits with the rational
   approximations of the algorithm AS 241 (Wichura, 1988, `PPND16`), published, without a refinement step
-  (`functions/normal_inverse.rs`); a probability of 0 or 1 is `#VALUE!` and one outside 0 to 1 is `Err:502`.
+  (`functions/normal_inverse.rs`), except two of the 600 probabilities of `normal_family_follows_oracle` (one unit away, and
+  two), whose cause is not found (M2); a probability of 0 or 1 is `#VALUE!` and one outside 0 to 1 is `Err:502`.
 - `GAUSS` is not the distribution function minus a half: the oracle evaluates a series of its own for each stretch of the
   argument, and the series are cut short, so between 0.5 and 1 it differs from the exact value by up to millions of
   units of the last place. From the measures (`functions/gauss.rs`): up to 1 a series in `x` squared with the coefficients

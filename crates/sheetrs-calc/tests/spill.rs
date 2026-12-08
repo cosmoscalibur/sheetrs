@@ -159,7 +159,10 @@ fn dynamic_arrays_spill_as_the_oracle() -> TestResult {
     let mut differences = Vec::new();
     let mut compare = |workbook: &Workbook, step: &str, sheet: &str, cells: &str| {
         for address in cells.split(',') {
-            let Ok(pos) = at(address) else { continue };
+            let Ok(pos) = at(address) else {
+                differences.push(format!("{step} {address}: not an address"));
+                continue;
+            };
             let ours = shown(workbook, sheet, pos);
             match observed.get(&(step.to_owned(), address.to_owned())) {
                 Some(theirs) if *theirs == ours => {}

@@ -8,6 +8,7 @@ use sheetrs_core::{Cell, CellPos, Formula, Value, Workbook};
 use sheetrs_testkit::case::{Case, CellInput, Op, Read, SheetSpec};
 use sheetrs_testkit::oracle;
 use sheetrs_testkit::stale::{model_cell, oracle_cell};
+use sheetrs_testkit::tolerance;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -187,7 +188,7 @@ fn assert_none(found: &[String]) {
 fn sum_last_cancels() -> TestResult {
     let mut data = BTreeMap::new();
     let mut formulas = Vec::new();
-    for (index, count) in [5_usize, 17].into_iter().enumerate() {
+    for count in [5_usize, 17] {
         for cancel in 1..count {
             let slot = formulas.len();
             for position in 0..count {
@@ -212,7 +213,6 @@ fn sum_last_cancels() -> TestResult {
                 "SUM",
                 &[format!("A{}:{last}{}", 100 + slot, 100 + slot)],
             ));
-            let _ = index;
         }
     }
     for scale in ["1E15", "1E16", "1E10"] {
@@ -620,26 +620,46 @@ fn near_powers_of_ten() -> Vec<String> {
     texts
 }
 
+/// The calls of `under_whole_numbers` that are open defects of `docs/specs/formulas/values.md`.
+const OPEN_UNDER_WHOLE: [&str; 10] = [
+    "ROUNDDOWN(0.9999999999999993,0)",
+    "TRUNC(0.9999999999999993,0)",
+    "ROUNDDOWN(1.9999999999999947,0)",
+    "TRUNC(1.9999999999999947,0)",
+    "ROUNDDOWN(999.9999999999994,0)",
+    "TRUNC(999.9999999999994,0)",
+    "ROUNDDOWN(99999.9999999999,0)",
+    "TRUNC(99999.9999999999,0)",
+    "ROUNDDOWN(999.999999999999,2)",
+    "TRUNC(999.999999999999,2)",
+];
+
+/// The lines of `differences` that are not the open calls of `open` (the ones that start with them),
+/// and a line for each open call that is calculated as the oracle, which leaves its list.
+fn without_open(lines: &[String], open: &[&str]) -> Vec<String> {
+    let mut found: Vec<String> = lines
+        .iter()
+        .filter(|line| !open.iter().any(|call| line.starts_with(*call)))
+        .cloned()
+        .collect();
+    for call in open {
+        if !lines.iter().any(|line| line.starts_with(call)) {
+            found.push(format!(
+                "{call} is listed as open and is calculated as the oracle"
+            ));
+        }
+    }
+    found
+}
+
 /// `ROUNDDOWN` and `TRUNC` of the 40 numbers under a whole number, one unit of the last place apart:
-/// below `1E12` the oracle cuts them as rounded to 15 digits, and from `1E12` as they are. `0.9999999999999993` and `1.9999999999999947`, half a
-/// unit of the 15th digit under the whole number to the last place, are cut down by the oracle and up by
-/// the engine; `999.9999999999994` and `99999.9999999999` (also as `999.999999999999` with two places)
-/// count their digits from a logarithm that `libm` rounds to the other power of ten than the oracle's
-/// library does. Those are left out.
+/// below `1E12` the oracle cuts them as rounded to 15 digits, and from `1E12` as they are. The calls
+/// of `OPEN_UNDER_WHOLE` are the ones where the engine and the oracle differ.
 fn under_whole_numbers() -> Vec<String> {
-    let left_out = [
-        0.999_999_999_999_999_3,
-        1.999_999_999_999_994_7,
-        999.999_999_999_999_4,
-        99_999.999_999_999_9,
-        999.999_999_999_999,
-    ];
     let mut texts: Vec<String> = Vec::new();
     let mut add = |value: f64, places: i32| {
-        if !left_out.contains(&value) {
-            texts.push(format!("ROUNDDOWN({value:?},{places})"));
-            texts.push(format!("TRUNC({value:?},{places})"));
-        }
+        texts.push(format!("ROUNDDOWN({value:?},{places})"));
+        texts.push(format!("TRUNC({value:?},{places})"));
     };
     for whole in [
         1.0, 2.0, 7.0, 10.0, 99.0, 123.0, 1000.0, 4096.0, 1e5, 123_456.0, 1e8, 1e13, 5e13, 1e14,
@@ -758,7 +778,8 @@ fn rounding_lookups_and_texts() -> TestResult {
         .into_iter()
         .map(|text| (format!("={}", to_oracle(&text)), text))
         .collect();
-    assert_none(&differences(&data, &formulas)?);
+    let found = without_open(&differences(&data, &formulas)?, &OPEN_UNDER_WHOLE);
+    assert_none(&found);
     Ok(())
 }
 
@@ -1144,7 +1165,7 @@ fn aggregate_order_random() -> TestResult {
 }
 
 /// Every column of four cells over numbers, formulas that give a number, empty cells and three kinds of
-/// error: `SUM`, `MAX` and `AVERAGE` of the column give the error of the oracle.
+/// error: `SUM` and `MAX` of the column give the error of the oracle.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
 fn aggregate_column_patterns() -> TestResult {
@@ -1312,14 +1333,11 @@ fn argument_error_order() -> TestResult {
             }
         }
     }
-    let mut found = Vec::new();
-    for (index, chunk) in formulas.chunks(3000).enumerate() {
-        for line in differences(&data, chunk)? {
-            if !OPEN_CALLS.iter().any(|call| line.starts_with(call)) {
-                found.push(format!("{index}: {line}"));
-            }
-        }
+    let mut lines = Vec::new();
+    for chunk in formulas.chunks(3000) {
+        lines.extend(differences(&data, chunk)?);
     }
+    let found = without_open(&lines, &OPEN_CALLS);
     assert_none(&found);
     Ok(())
 }
@@ -1426,34 +1444,74 @@ fn gauss_follows_oracle() -> TestResult {
         let text = format!("GAUSS({edge:?})");
         formulas.push((format!("={text}"), format!("_xlfn.{text}")));
     }
-    let (found, worst) = distance_report(&formulas)?;
-    eprintln!(
-        "GAUSS: {} of {} differ, worst {worst} units",
-        found.len(),
-        formulas.len()
-    );
-    assert!(worst <= 1, "{}", found.join("\n"));
-    assert!(found.len() * 20 <= formulas.len(), "{}", found.join("\n"));
+    assert_none(&beyond_tolerance(&formulas, &[])?);
     Ok(())
 }
 
-/// The formulas where the engine differs from the oracle, and the most units of the last place by which one
-/// does (`u64::MAX` for a result that is not a number in both).
-fn distance_report(
+/// The formulas where the engine is further from the oracle than the units of the last place that
+/// `tolerance::allowed` approves for their text, except the ones of `listed` (text and exact units),
+/// which differ by exactly those units. A result that is not a number in both is always further.
+fn beyond_tolerance(
     formulas: &[(String, String)],
-) -> Result<(Vec<String>, u64), Box<dyn std::error::Error>> {
-    let found = differences(&BTreeMap::new(), formulas)?;
-    let mut worst = 0;
-    for line in &found {
-        let (_, rest) = line.split_once(": oracle ").ok_or("line")?;
-        let (oracle, model) = rest.split_once(", model ").ok_or("line")?;
-        match (number_bits(oracle), number_bits(model)) {
-            (Some(a), Some(b)) => worst = worst.max(bit_distance(a, b)),
-            _ => worst = u64::MAX,
+    listed: &[(&str, u64)],
+) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let mut found = Vec::new();
+    let mut seen = Vec::new();
+    for line in differences(&BTreeMap::new(), formulas)? {
+        let split = line.split_once(": oracle ").and_then(|(text, rest)| {
+            let (oracle, model) = rest.split_once(", model ")?;
+            Some((
+                text,
+                bit_distance(number_bits(oracle)?, number_bits(model)?),
+            ))
+        });
+        match split {
+            Some((text, units)) => {
+                if let Some(entry) = listed.iter().find(|(entry, _)| *entry == text) {
+                    seen.push(*entry);
+                    if units != entry.1 {
+                        found.push(format!("{line}: listed with {} units", entry.1));
+                    }
+                } else if units > tolerance::allowed(text) {
+                    found.push(line);
+                }
+            }
+            None => found.push(line),
         }
     }
-    Ok((found, worst))
+    for entry in listed {
+        if !seen.contains(entry) {
+            found.push(format!("{} is listed and is not a difference", entry.0));
+        }
+    }
+    Ok(found)
 }
+
+/// The calls of `normal_family_follows_oracle` that differ from the oracle, with their units of the last place.
+const OPEN_NORMAL: &[(&str, u64)] = &[
+    ("ERF(0.3900338343117765)", 1),
+    ("NORMSDIST(-1.62425476387154)", 2),
+    ("NORMSDIST(-1.6412914402855452)", 2),
+    ("NORMSDIST(-7.728883032881852)", 2),
+    ("ERFC(5.825163151802484)", 2),
+    ("NORMSDIST(-7.429033209184403)", 2),
+    ("ERFC(1.328775832870585)", 2),
+    ("NORMSDIST(-4.771267849490559)", 2),
+    ("ERF(0.9287453917912883)", 1),
+    ("NORMSDIST(-4.069227111560349)", 2),
+    ("ERF(1.0670340248770849)", 1),
+    ("ERF(-1.1406554946315195)", 1),
+    ("ERF(-0.6810305118299971)", 1),
+    ("NORMSDIST(-1.9069949856009536)", 2),
+    ("NORMSDIST(-3.3066469824476887)", 2),
+    ("NORMSDIST(-1.7392495657126208)", 2),
+    ("ERF(1.0679250263983437)", 1),
+    ("ERF(0.9459201051287377)", 1),
+    ("NORMSDIST(-3.332819411422242)", 2),
+    ("NORMSDIST(-4.346037278368515)", 2),
+    ("NORMSINV(0.9577424281755329)", 2),
+    ("NORMSINV(0.045860640823976694)", 1),
+];
 
 /// The error function, the normal distribution function and the quantile of the normal distribution over random
 /// arguments: the engine is at most two units of the last place from the oracle, which calls the library of
@@ -1489,14 +1547,7 @@ fn normal_family_follows_oracle() -> TestResult {
         let text = format!("NORMSINV({p:?})");
         formulas.push((format!("={text}"), text));
     }
-    let (found, worst) = distance_report(&formulas)?;
-    eprintln!(
-        "normal family: {} of {} differ, worst {worst} units",
-        found.len(),
-        formulas.len()
-    );
-    assert!(worst <= 2, "{}", found.join("\n"));
-    assert!(found.len() * 15 <= formulas.len(), "{}", found.join("\n"));
+    assert_none(&beyond_tolerance(&formulas, OPEN_NORMAL)?);
     Ok(())
 }
 
