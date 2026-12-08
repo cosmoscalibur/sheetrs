@@ -6,8 +6,10 @@ use std::collections::HashMap;
 use std::error::Error as StdError;
 use std::fs;
 
-use sheetrs_core::{Cell, CellPos, DateSystem, SearchMode, Settings, Value, Workbook};
+use sheetrs_core::{CellPos, DateSystem, SearchMode, Settings};
 use sheetrs_formula::{Context, Dialect, Site, evaluate, parse};
+
+mod cells;
 
 const DATA: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -25,64 +27,6 @@ const TABLE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../sheetrs-testkit/data/config_observations.tsv"
 );
-
-/// The inputs that the engine does not calculate as the oracle does, with the stage that closes each.
-const KNOWN: &[&str] = &[];
-
-/// Whether a value is the one the oracle observed, a boolean being a number there.
-fn same(value: &Value, observed: &str) -> bool {
-    match (value, observed.split_once(':')) {
-        (Value::Number(n), Some(("n", text))) => text
-            .parse::<f64>()
-            .is_ok_and(|o| o.to_bits() == n.to_bits()),
-        (Value::Bool(flag), Some(("n", text))) => {
-            text.parse::<f64>() == Ok(f64::from(u8::from(*flag)))
-        }
-        (Value::Text(t), Some(("s", text))) => **t == text.replace("\\n", "\n"),
-        (Value::Error(kind), Some(("e", rest))) => rest
-            .split_once(':')
-            .is_some_and(|(_, e)| e == kind.as_text()),
-        _ => false,
-    }
-}
-
-fn column(letters: &str) -> u32 {
-    letters
-        .bytes()
-        .fold(0, |n, b| n * 26 + u32::from(b - b'A' + 1))
-        - 1
-}
-
-fn workbook() -> Result<Workbook, Box<dyn StdError>> {
-    let mut book = Workbook::new();
-    let mut sheet = book.sheet_builder("S1");
-    for line in fs::read_to_string(DATA)?.lines().filter(|l| !l.is_empty()) {
-        let (address, content) = line.split_once('\t').ok_or("cell line")?;
-        let letters: String = address
-            .chars()
-            .take_while(char::is_ascii_alphabetic)
-            .collect();
-        let row: u32 = address[letters.len()..].parse()?;
-        let value = match content.split_once(':') {
-            Some(("s", text)) => Value::Text(text.into()),
-            Some((_, number)) => Value::Number(number.parse()?),
-            None => return Err("kind".into()),
-        };
-        sheet.set(
-            CellPos {
-                row: row - 1,
-                col: column(&letters),
-            },
-            &Cell {
-                value,
-                formula: None,
-                stale: false,
-            },
-        )?;
-    }
-    sheet.finish();
-    Ok(book)
-}
 
 /// The settings that the properties of a variant set, on top of those of a workbook of XLSX.
 fn settings_of(properties: &str) -> Settings {
@@ -142,13 +86,10 @@ fn settings_calculate() -> Result<(), Box<dyn StdError>> {
         .filter(|l| !l.is_empty())
     {
         let (name, properties) = line.split_once('\t').unwrap_or((line, ""));
-        let mut book = workbook()?;
+        let mut book = cells::data_workbook(DATA)?;
         book.set_settings(settings_of(properties));
         book.set_date_system(DateSystem::Date1900);
         for (index, input) in inputs.iter().enumerate() {
-            if KNOWN.contains(input) {
-                continue;
-            }
             let expression = parse(
                 input,
                 Dialect::Ooxml,
@@ -172,7 +113,7 @@ fn settings_calculate() -> Result<(), Box<dyn StdError>> {
             let seen = observed
                 .get(&(name.to_owned(), index))
                 .ok_or("missing observation")?;
-            if !same(&value, seen) {
+            if !cells::same_bits(&value, seen) {
                 found.push(format!(
                     "{name}: {input:?}: oracle {seen}, calculated {value:?}"
                 ));

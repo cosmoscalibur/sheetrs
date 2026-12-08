@@ -5,8 +5,10 @@
 use std::error::Error as StdError;
 use std::fs;
 
-use sheetrs_core::{Cell, CellPos, Locale, Overrides, Settings, Value, Workbook};
+use sheetrs_core::{CellPos, Locale, Overrides, Settings, Value, Workbook};
 use sheetrs_formula::{Context, Dialect, Site, evaluate, parse};
+
+mod cells;
 
 const DATA: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -28,61 +30,6 @@ fn observations(tag: &str) -> String {
     )
 }
 
-/// Whether a value is the one the oracle observed, a boolean being a number there.
-fn same(value: &Value, observed: &str) -> bool {
-    match (value, observed.split_once(':')) {
-        (Value::Number(n), Some(("n", text))) => text
-            .parse::<f64>()
-            .is_ok_and(|o| o.to_bits() == n.to_bits()),
-        (Value::Bool(flag), Some(("n", text))) => {
-            text.parse::<f64>() == Ok(f64::from(u8::from(*flag)))
-        }
-        (Value::Text(t), Some(("s", text))) => **t == text.replace("\\n", "\n"),
-        (Value::Error(kind), Some(("e", rest))) => rest
-            .split_once(':')
-            .is_some_and(|(_, e)| e == kind.as_text()),
-        _ => false,
-    }
-}
-
-fn column(letters: &str) -> u32 {
-    letters
-        .bytes()
-        .fold(0, |n, b| n * 26 + u32::from(b - b'A' + 1))
-        - 1
-}
-
-fn workbook() -> Result<Workbook, Box<dyn StdError>> {
-    let mut book = Workbook::new();
-    let mut sheet = book.sheet_builder("S1");
-    for line in fs::read_to_string(DATA)?.lines().filter(|l| !l.is_empty()) {
-        let (address, content) = line.split_once('\t').ok_or("cell line")?;
-        let letters: String = address
-            .chars()
-            .take_while(char::is_ascii_alphabetic)
-            .collect();
-        let row: u32 = address[letters.len()..].parse()?;
-        let value = match content.split_once(':') {
-            Some(("s", text)) => Value::Text(text.into()),
-            Some((_, number)) => Value::Number(number.parse()?),
-            None => return Err("kind".into()),
-        };
-        sheet.set(
-            CellPos {
-                row: row - 1,
-                col: column(&letters),
-            },
-            &Cell {
-                value,
-                formula: None,
-                stale: false,
-            },
-        )?;
-    }
-    sheet.finish();
-    Ok(book)
-}
-
 /// The inputs of the table that are not calculated as the oracle does, by locale, with the stage
 /// that closes each; see `docs/specs/model/l10n.md`.
 fn known(tag: &str) -> Result<Vec<String>, Box<dyn StdError>> {
@@ -99,7 +46,7 @@ fn known(tag: &str) -> Result<Vec<String>, Box<dyn StdError>> {
 }
 
 fn calculate(tag: &str) -> Result<Vec<String>, Box<dyn StdError>> {
-    let mut book = workbook()?;
+    let mut book = cells::data_workbook(DATA)?;
     // The workbook of the oracle is an XLSX.
     book.set_settings(Settings::xlsx_absent());
     book.set_overrides(Overrides {
@@ -133,7 +80,7 @@ fn calculate(tag: &str) -> Result<Vec<String>, Box<dyn StdError>> {
         };
         let value = evaluate(&expression, &site);
         let seen = line.split_once('\t').ok_or("observation")?.1;
-        if same(&value, seen) == listed {
+        if cells::same_bits(&value, seen) == listed {
             found.push(format!(
                 "{tag}: {input:?}: oracle {seen}, calculated {value:?}, listed as known: {listed}"
             ));

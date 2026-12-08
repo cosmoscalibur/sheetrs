@@ -5,8 +5,10 @@
 use std::error::Error as StdError;
 use std::fs;
 
-use sheetrs_core::{Cell, CellPos, DateSystem, Settings, Value, Workbook};
+use sheetrs_core::{CellPos, DateSystem, Settings};
 use sheetrs_formula::{Context, Dialect, Site, evaluate, parse};
+
+mod cells;
 
 const DATA: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -27,38 +29,9 @@ const KNOWN: &str = concat!(
     "/../sheetrs-testkit/data/unordered_lookups_known.txt"
 );
 
-fn column(letters: &str) -> u32 {
-    letters
-        .bytes()
-        .fold(0, |n, b| n * 26 + u32::from(b - b'A' + 1))
-        - 1
-}
-
 #[test]
 fn lookups_in_unordered_lists_find_the_oracle_position() -> Result<(), Box<dyn StdError>> {
-    let mut book = Workbook::new();
-    let mut sheet = book.sheet_builder("S1");
-    for line in fs::read_to_string(DATA)?.lines().filter(|l| !l.is_empty()) {
-        let (address, content) = line.split_once('\t').ok_or("cell line")?;
-        let letters: String = address
-            .chars()
-            .take_while(char::is_ascii_alphabetic)
-            .collect();
-        let row: u32 = address[letters.len()..].parse()?;
-        let number = content.strip_prefix("n:").ok_or("number")?.parse()?;
-        sheet.set(
-            CellPos {
-                row: row - 1,
-                col: column(&letters),
-            },
-            &Cell {
-                value: Value::Number(number),
-                formula: None,
-                stale: false,
-            },
-        )?;
-    }
-    sheet.finish();
+    let mut book = cells::data_workbook(DATA)?;
     book.set_settings(Settings::xlsx_absent());
     book.set_date_system(DateSystem::Date1900);
     let inputs = fs::read_to_string(INPUTS)?;
@@ -87,13 +60,7 @@ fn lookups_in_unordered_lists_find_the_oracle_position() -> Result<(), Box<dyn S
             now: 46_000.5,
             resolver: None,
         };
-        let matches = match (evaluate(&expression, &site), observed.split_once(':')) {
-            (Value::Number(number), Some(("n", text))) => text.parse::<f64>() == Ok(number),
-            (Value::Error(kind), Some(("e", rest))) => rest
-                .split_once(':')
-                .is_some_and(|(_, text)| text == kind.as_text()),
-            _ => false,
-        };
+        let matches = cells::same_bits(&evaluate(&expression, &site), observed);
         if listed == matches {
             found.push(format!(
                 "{input}: oracle {observed}, listed as known: {listed}"
