@@ -409,26 +409,39 @@ mod tests {
         assert_eq!(proposed.len(), 0);
     }
 
-    #[test]
-    fn a_region_of_different_fingerprints_is_halved_and_not_peeled() {
-        let ids: Vec<u32> = (0..6000).collect();
-        let tall = Grid {
-            rows: 6000,
+    /// The regions of a column as (top, bottom, fingerprint), in order from the top.
+    fn spans(ids: Vec<u32>) -> Vec<(usize, usize, u32)> {
+        let mut found: Vec<(usize, usize, u32)> = regions(&Grid {
+            rows: ids.len(),
             cols: 1,
             ids,
-        };
-        assert_eq!(regions(&tall).len(), 6000);
+        })
+        .iter()
+        .map(|region| (region.top, region.bottom, region.id))
+        .collect();
+        found.sort_unstable();
+        found
     }
 
     #[test]
-    fn many_regions_of_one_fingerprint_merge_without_a_search_for_pairs() {
-        // Alternate rows of two fingerprints: each row of the first one is a region of its own.
-        let ids: Vec<u32> = (0..20_000).map(|row| row % 2).collect();
-        let striped = Grid {
-            rows: 20_000,
-            cols: 1,
-            ids,
-        };
-        assert_eq!(regions(&striped).len(), 20_000);
+    fn a_tall_column_of_runs_is_one_region_per_run() {
+        let expected: Vec<(usize, usize, u32)> = (0..2000_u32)
+            .map(|run| {
+                let top = usize::try_from(run).expect("small") * 3;
+                (top, top + 2, run)
+            })
+            .collect();
+        assert_eq!(spans((0..6000).map(|row| row / 3).collect()), expected);
+    }
+
+    #[test]
+    fn alternating_fingerprints_are_one_region_per_row() {
+        let expected: Vec<(usize, usize, u32)> = (0..20_000_u32)
+            .map(|row| {
+                let at = usize::try_from(row).expect("small");
+                (at, at, row % 2)
+            })
+            .collect();
+        assert_eq!(spans((0..20_000).map(|row| row % 2).collect()), expected);
     }
 }

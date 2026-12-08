@@ -216,7 +216,19 @@ mod tests {
         }
         sheet.finish();
         let whole = Linter::default().lint(&workbook);
-        assert!(whole.violations().len() > 5);
+        for fires in [
+            "sheetrs/nested-if",
+            "perfectxl/volatile-function",
+            "perfectxl/double-operator",
+        ] {
+            assert!(
+                whole
+                    .violations()
+                    .iter()
+                    .any(|violation| violation.rule == fires),
+                "{fires}"
+            );
+        }
         for id in rules::ids() {
             let alone = Linter::configured(&Settings {
                 select: Some(vec![id.to_owned()]),

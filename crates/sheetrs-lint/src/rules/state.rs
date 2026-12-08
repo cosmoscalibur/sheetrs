@@ -313,8 +313,7 @@ mod tests {
         assert_eq!(all, [("perfectxl/large-file-size", Severity::Weakness)]);
     }
 
-    #[test]
-    fn a_sheet_with_more_than_the_most_conditional_rules_is_a_weakness() {
+    fn with_conditional_rules(rules: usize) -> Workbook {
         let mut workbook = Workbook::new();
         let mut sheet = workbook.sheet_builder("Data");
         let entry = ConditionalEntry::Condition {
@@ -322,20 +321,46 @@ mod tests {
             first: "1".to_owned(),
             second: String::new(),
         };
-        for _ in 0..3 {
+        // Nine entries to a format, so that the rules are counted across the formats of the sheet.
+        for entries in [9, 9, rules - 18] {
             sheet.add_conditional_format(ConditionalFormat {
                 areas: Vec::new(),
-                entries: vec![entry.clone(); 9],
+                entries: vec![entry.clone(); entries],
             });
         }
         sheet.finish();
+        workbook
+    }
+
+    #[test]
+    fn a_sheet_with_more_than_25_conditional_rules_is_a_weakness() {
         assert_eq!(
-            found(&workbook, Config::default()),
+            found(&with_conditional_rules(26), Config::default()),
             [(
                 "perfectxl/many-conditional-format-rules",
                 Severity::Weakness
             )]
         );
+        let violations = Linter::default().lint(&with_conditional_rules(26));
+        assert_eq!(
+            violations
+                .violations()
+                .iter()
+                .filter(|violation| violation.rule == "perfectxl/many-conditional-format-rules")
+                .map(|violation| violation.message.as_str())
+                .collect::<Vec<_>>(),
+            ["The sheet has 26 conditional format rules."]
+        );
+    }
+
+    #[test]
+    fn a_sheet_with_25_conditional_rules_is_not_reported() {
+        assert_eq!(found(&with_conditional_rules(25), Config::default()), []);
+    }
+
+    #[test]
+    fn the_default_link_update_reports_no_external_reference_rule() {
+        assert_eq!(found(&empty(), Config::default()), []);
     }
 
     #[test]

@@ -504,34 +504,51 @@ mod tests {
             .collect()
     }
 
+    fn column(odd: &str) -> Vec<(u32, String)> {
+        (0..12)
+            .map(|row| {
+                let text = if row == 6 {
+                    odd.to_owned()
+                } else {
+                    format!("ABS(A{})", row + 1)
+                };
+                (row, text)
+            })
+            .collect()
+    }
+
     #[test]
-    fn the_fix_is_told_by_what_differs_from_the_neighbours() {
-        let column = |odd: &str| -> Vec<(u32, String)> {
-            (0..12)
-                .map(|row| {
-                    let text = if row == 6 {
-                        odd.to_owned()
-                    } else {
-                        format!("ABS(A{})", row + 1)
-                    };
-                    (row, text)
-                })
-                .collect()
-        };
-        let sheet = run(&column("ABS(Other!A1)"));
-        assert!(
-            sheet
-                .iter()
-                .any(|(rule, _)| *rule == "excelint/inconsistent-sheet"),
-            "{sheet:?}"
+    fn a_formula_that_reads_another_sheet_is_told_by_its_sheet() {
+        assert_eq!(
+            run(&column("ABS(Other!A1)")),
+            [(
+                "excelint/inconsistent-sheet",
+                "Formulas in range B7 read another sheet, unlike the ones next to them; the formulas in range B1:B6 are expected here."
+                    .to_owned()
+            )]
         );
-        let constant = run(&column("ABS(A7)+5"));
-        assert!(
-            constant
-                .iter()
-                .any(|(rule, _)| *rule == "excelint/inconsistent-constant"),
-            "{constant:?}"
+    }
+
+    #[test]
+    fn a_formula_with_a_constant_the_others_lack_is_told_by_its_constant() {
+        assert_eq!(
+            run(&column("ABS(A7)+5")),
+            [(
+                "excelint/inconsistent-constant",
+                "Formulas in range B7 type a number, unlike (or do not type one, unlike) the ones next to them; the formulas in range B1:B6 are expected here."
+                    .to_owned()
+            )]
         );
+    }
+
+    #[test]
+    fn a_column_that_reads_another_sheet_or_adds_a_constant_throughout_is_not_pointed_at() {
+        for text in ["ABS(Other!A{})", "ABS(A{})+5"] {
+            let rows: Vec<(u32, String)> = (0..12)
+                .map(|row| (row, text.replace("{}", &(row + 1).to_string())))
+                .collect();
+            assert_eq!(run(&rows), [], "{text}");
+        }
     }
 
     #[test]

@@ -423,8 +423,21 @@ sheet My Sheet
     }
 
     #[test]
-    fn an_observation_is_a_note() {
-        assert_eq!(level(Severity::Observation), "note");
+    fn an_observation_is_a_note_in_the_sarif_log() {
+        let report = Report::new(vec![Violation {
+            rule: "sheetrs/empty-sheet",
+            scope: Scope::Sheet(0),
+            severity: Severity::Observation,
+            message: "Empty sheet: Data".to_owned(),
+        }]);
+        let log: Value = serde_json::from_str(&write_sarif(
+            &report,
+            &book(),
+            &["sheetrs/empty-sheet"],
+            "a.xlsx",
+        ))
+        .expect("json");
+        assert_eq!(log["runs"][0]["results"][0]["level"], "note");
     }
 
     #[test]
