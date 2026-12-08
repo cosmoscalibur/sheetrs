@@ -157,6 +157,26 @@ A change that makes the file written for a book more than 5 % larger than the ac
 rejected, even when it saves time or memory. `scripts/bench-production.sh check` enforces it
 together with the budgets of time and memory (see [performance](docs/specs/performance.md)).
 
+## Tests
+
+A test validates logic of the project and the behavior that is expected of it, in every layer (unit tests in `src/`, integration
+tests in `tests/`, oracle tests). A test is removed or rewritten when it is:
+
+- a check of design that is not behavior: that a retired parameter, option or field is no longer accepted or invoked (a retired
+  design is as absent as anything that never existed), or the value of a constant or the shape or size of a type with nothing
+  observable;
+- tautological: its expected value is computed by the same function or constant that the implementation uses, it asserts what
+  cannot fail, or, when the claim is fidelity to the office, it compares with the code of the project instead of with the
+  measured data of `crates/sheetrs-testkit/data` (the oracle);
+- a check of what a library of third parties delivers (`jiff`, `regex`, `libm`, `zip`, `quick-xml`, `serde_json`) and not of the
+  logic of the project that wraps it;
+- one that passes with and without the behavior it names (for instance, one that needs the machine to be in UTC: a test of a zone
+  runs a process with its own `TZ`);
+- an `#[ignore]` that does not run and has no live oracle: a tool that asserts nothing is an example, not a test.
+
+A case that the oracle data already covers needs no test of its own. A valuable test that is badly stated is rewritten, and a
+behavior left without a test by a removal gets a functional one.
+
 ## Oracle tests
 
 Everything runs in the container: the machine only edits code. The oracle tests run through
