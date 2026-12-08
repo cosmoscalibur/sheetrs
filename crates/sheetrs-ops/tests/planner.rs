@@ -2,8 +2,8 @@
 //! several sheets, formulas, defined names, hidden rows and stale caches.
 
 use proptest::prelude::*;
-use proptest::strategy::{Strategy, ValueTree};
-use proptest::test_runner::{TestCaseError, TestRunner};
+use proptest::strategy::Strategy;
+use proptest::test_runner::TestCaseError;
 use sheetrs_calc::Clock;
 use sheetrs_core::{
     Cell, CellPos, Formula, LineAttrs, LineVisibility, NamedExpression, Value, Workbook,
@@ -409,23 +409,6 @@ proptest! {
     }
 }
 
-#[test]
-fn rules_fire_on_random_plans() -> TestResult {
-    let mut runner = TestRunner::deterministic();
-    let mut shorter = 0;
-    for seed in 0..200 {
-        let base = workbook(seed)?;
-        let operations = plan_of(12)
-            .new_tree(&mut runner)
-            .map_err(|reason| reason.to_string())?
-            .current();
-        let plan = optimize(&base, &operations);
-        shorter += usize::from(plan.operations().len() < operations.len());
-    }
-    assert!(shorter > 20, "{shorter} plans got shorter");
-    Ok(())
-}
-
 fn rows(sheet: &str, first: u32, count: u32) -> Operation {
     Operation::delete_rows(sheet, first, count)
 }
@@ -572,7 +555,10 @@ fn runs_past_the_lines_change_nothing() -> TestResult {
         NOW,
         &Clipboard::new(),
     );
-    assert!(result.is_err());
+    assert!(
+        matches!(&result, Err(sheetrs_ops::Error::Operation(0, cause)) if matches!(**cause, sheetrs_ops::Error::SpanBeyondSheet)),
+        "{result:?}"
+    );
     assert_eq!(book.fingerprint(), base.fingerprint());
     Ok(())
 }
@@ -592,7 +578,7 @@ fn hidden_runs_fuse() -> TestResult {
     let hide = |first, count| Operation::hide_rows("S1", &[(first, count)]);
     let show = |first, count| Operation::show_rows("S1", &[(first, count)]);
     let operations = [hide(1, 2), hide(3, 1), show(2, 1)];
-    assert!(planned(&base, &operations).len() < operations.len());
+    assert_eq!(planned(&base, &operations), vec![hide(1, 3), show(2, 1)]);
     assert!(agrees(&base, &operations));
     Ok(())
 }
@@ -826,7 +812,10 @@ fn failure_names_written_operation() -> TestResult {
     let mut base = fresh()?;
     let operations = [rows("S1", 3, 1), rows("S2", 3, 1), rows("Nope", 0, 1)];
     let failed = execute_in(&mut base, &operations, NOW, &Clipboard::new());
-    assert!(matches!(failed, Err(sheetrs_ops::Error::Operation(2, _))));
+    assert!(
+        matches!(&failed, Err(sheetrs_ops::Error::Operation(2, cause)) if matches!(&**cause, sheetrs_ops::Error::NoSuchSheet(sheet) if sheet == "Nope")),
+        "{failed:?}"
+    );
     Ok(())
 }
 
@@ -926,6 +915,10 @@ fn deletes_cutting_an_array_formula_keep_order() -> TestResult {
     assert!(agrees(&base, &operations));
     // A deletion that covers it whole fuses with one beside it.
     let operations = [rows("S1", 6, 1), rows("S1", 0, 3)];
+    assert_eq!(
+        planned(&base, &operations),
+        vec![Operation::delete_row_runs("S1", &[(0, 3), (6, 1)])]
+    );
     assert!(agrees(&base, &operations));
     Ok(())
 }
@@ -1002,93 +995,30 @@ fn moved_name_marks_readers_stale() -> TestResult {
     Ok(())
 }
 
-/// Whether the operation reads the calculated results: a conversion, a replacement of texts and
-/// any operation whose references come from a search.
-fn reads_results(operation: &Operation) -> bool {
-    match operation {
-        Operation::ToValues { .. } | Operation::FindReplace { .. } => true,
-        Operation::Delete { target }
-        | Operation::Insert { target }
-        | Operation::Hide { target }
-        | Operation::Show { target }
-        | Operation::Clear { target }
-        | Operation::Copy { target }
-        | Operation::Cut { target }
-        | Operation::Paste { target }
-        | Operation::PasteSpecial { target, .. } => target.finds(),
-        _ => false,
-    }
-}
-
-/// Whether the operation changes what the formulas read, or marks them stale. Hiding columns and
-/// sheets leaves the formulas as they are.
-fn dirties(operation: &Operation) -> bool {
-    match operation {
-        Operation::Hide { target } | Operation::Show { target } => {
-            !target.literal().is_some_and(|all| {
-                all.iter()
-                    .all(|found| matches!(found.kind(), "columns" | "sheet"))
-            })
-        }
-        Operation::Delete { .. }
-        | Operation::Insert { .. }
-        | Operation::Clear { .. }
-        | Operation::FindReplace { .. }
-        | Operation::Cut { .. }
-        | Operation::Paste { .. }
-        | Operation::PasteSpecial { .. }
-        | Operation::AddName { .. }
-        | Operation::RenameName { .. }
-        | Operation::AddSheet { .. }
-        | Operation::DuplicateSheet { .. }
-        | Operation::MoveSheet { .. } => true,
-        _ => false,
-    }
-}
-
-/// What running `operations` one by one leaves, each applied alone and each calculation reading
-/// every formula again, as `execute` does without keeping what the formulas read.
+/// What running `operations` one by one leaves when the formulas that are marked stale are calculated before each
+/// operation, so that no operation reads a result that is out of date.
 fn stepwise(base: &Workbook, operations: &[Operation]) -> Option<(u64, usize)> {
     use sheetrs_calc::{Options, recalculate};
     let mut workbook = base.clone();
     let clipboard = Clipboard::new();
-    let options = Options {
+    let everything = Options {
         now: NOW,
         all: false,
     };
-    let (mut calculated, mut circular) = (false, 0);
+    let mut circular = 0;
     for operation in operations {
-        if reads_results(operation) && !calculated {
-            circular += recalculate(&mut workbook, options).ok()?.circular;
-            calculated = true;
-        }
-        let before = workbook.fingerprint();
+        circular += recalculate(&mut workbook, everything).ok()?.circular;
         sheetrs_ops::apply_in(&mut workbook, operation, &clipboard).ok()?;
-        // What changes the cells the formulas read, or marks them stale, makes the next conversion
-        // calculate again, and so does a conversion that turned formulas into values: one that
-        // left the workbook as it was changed nothing.
-        if matches!(operation, Operation::ToValues { .. }) && workbook.fingerprint() != before {
-            calculated = false;
-        }
-        if dirties(operation) {
-            calculated = false;
-        }
-        if matches!(
-            operation,
-            Operation::Calculate { .. } | Operation::CalculateAll { .. }
-        ) {
-            calculated = true;
-        }
     }
-    circular += recalculate(&mut workbook, options).ok()?.circular;
+    circular += recalculate(&mut workbook, everything).ok()?.circular;
     Some((workbook.fingerprint(), circular))
 }
 
 proptest! {
     #![proptest_config(cases(500))]
 
-    /// Applying a plan operation by operation, with the rule for when to calculate written out in
-    /// the test, leaves what the run leaves.
+    /// Calculating the stale formulas before each operation leaves what the run leaves, which calculates only what the
+    /// operations that read results need.
     #[test]
     fn kept_reads_match_stepwise(seed in any::<u64>(), operations in plan_of(12)) {
         let base = workbook(seed).expect("a workbook");

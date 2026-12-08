@@ -234,8 +234,9 @@ fn compare(
     let observed = oracle::run(&[case])?.into_observed()?.remove(0);
     let mut found = Vec::new();
     for (read, (sheet_name, range)) in observed.reads.iter().zip(&reads) {
-        let (from, to) = range.split_once(':').unwrap_or((range, range));
-        let (from, to) = (at(from)?, at(to)?);
+        let from = at(range
+            .split_once(':')
+            .map_or(range.as_str(), |(from, _)| from))?;
         for (row_offset, line) in read.cells.iter().enumerate() {
             for (col_offset, oracle_cell) in line.iter().enumerate() {
                 let pos = CellPos {
@@ -258,7 +259,6 @@ fn compare(
                 }
             }
         }
-        let _ = to;
     }
     Ok((found, observed.named_ranges, workbook))
 }
@@ -301,7 +301,7 @@ fn normalized(text: &str) -> String {
         }
     }
     out.push_str(rest);
-    collapse_equal_ends(&drop_repeated_sheet(&out))
+    drop_repeated_sheet(&collapse_equal_ends(&out))
 }
 
 /// `text` without the sheet of the second end of a range that names the sheet of the first again
@@ -2448,6 +2448,14 @@ fn hiding_column_dirties_no_formula() -> TestResult {
     let sum = |index: usize| observed[index].reads[0].cells[1][0].clone();
     assert_eq!(sum(1), sum(0));
     assert_eq!(sum(2), sum(0));
+    // The model leaves the formulas as they were: the office does not read the width again until a hard calculation.
+    let mut workbook = workbook_of(&case("model", Vec::new()), &[])?;
+    apply(&mut workbook, &Operation::hide_columns("S1", &[(1, 1)]))?;
+    let view = workbook.sheet("S1").ok_or("no sheet")?;
+    for row in [2, 3] {
+        let held = view.get(CellPos { row, col: 0 }).ok_or("no formula")?;
+        assert!(!held.stale, "A{}", row + 1);
+    }
     Ok(())
 }
 
@@ -3898,6 +3906,32 @@ fn styles_carried_other_document() -> TestResult {
             color: 255,
         }]
     );
+    // The model does not write the style in the other document (an open defect of `docs/specs/ops/clipboard.md`): this
+    // fails when it does, which is when the defect is closed and the oracle's background is the one to compare with.
+    let mut source = Workbook::new();
+    let mut builder = source.sheet_builder("S1");
+    builder.set(
+        CellPos { row: 0, col: 0 },
+        &Cell {
+            value: Value::Number(1.0),
+            formula: None,
+            stale: false,
+        },
+    )?;
+    builder.set_cell_style(CellPos { row: 0, col: 0 }, 7);
+    builder.finish();
+    let mut receiver = Workbook::new();
+    receiver.sheet_builder("S1").finish();
+    let clipboard = Clipboard::new();
+    sheetrs_ops::apply_in(&mut source, &copy_step("S1", "A1:B1")?.model, &clipboard)?;
+    sheetrs_ops::apply_in(&mut receiver, &paste_step("S1", "A10")?.model, &clipboard)?;
+    let carried = receiver
+        .sheet("S1")
+        .map_or(0, |view| view.styled_cells().count());
+    assert_eq!(
+        carried, 0,
+        "the model writes the style in the other document now"
+    );
     Ok(())
 }
 
@@ -4186,13 +4220,17 @@ fn unrenamable_sheet_refused() -> TestResult {
         )?;
         let before = workbook.fingerprint();
         let result = apply(&mut workbook, &rename_sheet_operation("S1", name));
-        assert!(
-            matches!(
-                result,
-                Err(Error::InvalidSheetName { .. } | Error::SheetExists(_))
-            ),
-            "{name:?}: {result:?}"
-        );
+        if *name == "s2" {
+            assert!(
+                matches!(result, Err(Error::SheetExists(_))),
+                "{name:?}: {result:?}"
+            );
+        } else {
+            assert!(
+                matches!(result, Err(Error::InvalidSheetName { .. })),
+                "{name:?}: {result:?}"
+            );
+        }
         assert_eq!(workbook.fingerprint(), before, "{name:?}");
     }
     // A sheet that is not there is an error in both, and a name that differs from the sheet's own
@@ -4395,13 +4433,17 @@ fn unchecked_name_rename_refused() -> TestResult {
         define(&mut workbook, "G", None, "S1!$A$1");
         define(&mut workbook, "N", None, "S1!$A$1+1");
         let result = apply(&mut workbook, &rename_name_operation("G", None, new_name));
-        assert!(
-            matches!(
-                result,
-                Err(Error::NameExists(_) | Error::InvalidName { .. })
-            ),
-            "{new_name:?}: {result:?}"
-        );
+        if matches!(*new_name, "N" | "n") {
+            assert!(
+                matches!(result, Err(Error::NameExists(_))),
+                "{new_name:?}: {result:?}"
+            );
+        } else {
+            assert!(
+                matches!(result, Err(Error::InvalidName { .. })),
+                "{new_name:?}: {result:?}"
+            );
+        }
         assert_eq!(workbook.names().len(), 2);
     }
     let mut ops = setup();
@@ -6012,15 +6054,6 @@ fn deleting_sheet_reads_ref_drops_names() -> TestResult {
             &[],
             true,
         )?;
-        // A reference that is lost is `#REF!` alone in XLSX, which the model calculates as the
-        // oracle does when it reads a file (`#NAME?`), and as the error of a reference after the
-        // deletion in the same session.
-        let found: Vec<String> = found
-            .into_iter()
-            .filter(|line| {
-                !(line.contains("oracle Error { code: 524") && line.contains("text: \"#NAME?\""))
-            })
-            .collect();
         let mut found = found;
         let ours: Vec<(String, String, String)> = {
             let mut names = names_of_model(&workbook);

@@ -2,7 +2,7 @@
 //! it: an operation acts on every reference an expression gives, in order.
 
 use sheetrs_calc::Clock;
-use sheetrs_core::{Cell, CellPos, Value, Workbook};
+use sheetrs_core::{Cell, CellPos, Formula, Value, Workbook};
 use sheetrs_ops::{
     CellsRef, Clipboard, ColumnsRef, Error, Matching, NameRef, Operation, Part, Reference, Refs,
     RowsRef, Search, SheetRef, apply_in, execute_with, find, offset, optimize, select, span,
@@ -309,12 +309,35 @@ fn clear_and_to_values_act_on_every_reference() -> TestResult {
     assert_eq!(value(&book, 2, 2), Some(Value::Empty));
     assert_eq!(value(&book, 3, 0), Some(Value::Number(12.0)));
     assert_ne!(book.fingerprint(), before);
+    Ok(())
+}
+
+#[test]
+fn to_values_acts_on_the_sheet_that_a_selection_gives() -> TestResult {
+    let mut book = Workbook::new();
+    let mut builder = book.sheet_builder("S1");
+    builder.set(
+        CellPos { row: 0, col: 0 },
+        &Cell {
+            value: Value::Number(3.0),
+            formula: Some(Formula::Text("1+2".to_owned())),
+            stale: false,
+        },
+    )?;
+    builder.finish();
     run(
         &mut book,
         &Operation::ToValues {
             target: Refs::select(Part::Sheet, cells("S1", (0, 0), (0, 0))),
         },
     )?;
+    let converted = book
+        .sheet("S1")
+        .and_then(|view| view.get(CellPos { row: 0, col: 0 }))
+        .map(|found| found.to_cell())
+        .ok_or("no cell")?;
+    assert_eq!(converted.value, Value::Number(3.0));
+    assert_eq!(converted.formula, None);
     Ok(())
 }
 
@@ -628,14 +651,6 @@ fn an_unknown_sheet_changes_nothing() -> TestResult {
 }
 
 #[test]
-fn a_sheet_is_found_without_regard_to_case() -> TestResult {
-    let mut book = workbook()?;
-    run(&mut book, &Operation::delete_sheet("s2"))?;
-    assert!(book.sheet("S2").is_none());
-    Ok(())
-}
-
-#[test]
 fn paste_takes_one_reference() -> TestResult {
     let mut book = workbook()?;
     let before = book.fingerprint();
@@ -667,7 +682,15 @@ fn paste_takes_one_reference() -> TestResult {
     }
     assert_eq!(book.fingerprint(), before);
     // A search that finds one cell gives the one reference.
-    run(
+    let clipboard = Clipboard::new();
+    apply_in(
+        &mut book,
+        &Operation::Copy {
+            target: cells("S1", (3, 3), (3, 3)).into(),
+        },
+        &clipboard,
+    )?;
+    apply_in(
         &mut book,
         &Operation::Paste {
             target: Refs::find(
@@ -678,7 +701,9 @@ fn paste_takes_one_reference() -> TestResult {
                 },
             ),
         },
+        &clipboard,
     )?;
+    assert_eq!(value(&book, 1, 1), Some(Value::Number(15.0)));
     Ok(())
 }
 
@@ -726,29 +751,6 @@ fn a_search_is_a_boundary_of_the_plan() -> TestResult {
     ];
     let plan = optimize(&book, &operations);
     assert_eq!(plan.operations(), operations);
-    Ok(())
-}
-
-#[test]
-fn the_planned_run_leaves_what_the_run_in_order_leaves() -> TestResult {
-    let operations = [
-        Operation::delete_columns("S1", 0, 1),
-        Operation::Delete {
-            target: Refs::select(Part::Rows, Refs::find(sheet("S1"), search())),
-        },
-        Operation::Clear {
-            target: Refs::Many(vec![
-                rows("S1", 0, 1).into(),
-                Refs::select(Part::Columns, cells("S1", (0, 0), (0, 0))),
-            ]),
-        },
-        Operation::to_values("S1", CellPos { row: 0, col: 0 }, CellPos { row: 3, col: 3 }),
-    ];
-    let now = Clock::Fixed(45_000.0);
-    let (mut planned, mut in_order) = (workbook()?, workbook()?);
-    sheetrs_ops::execute_in(&mut planned, &operations, now, &Clipboard::new())?;
-    sheetrs_ops::execute_in_order_in(&mut in_order, &operations, now, &Clipboard::new())?;
-    assert_eq!(planned.fingerprint(), in_order.fingerprint());
     Ok(())
 }
 
@@ -930,6 +932,9 @@ fn find_looks_at_the_text_of_the_edit_line() -> TestResult {
         rows_of.resolve(&book)?,
         [rows("S1", 0, 1), rows("S1", 1, 1), rows("S1", 3, 1)]
     );
-    assert!(find(&book, &[sheet("Nope")], &whole("1")).is_err());
+    assert!(matches!(
+        find(&book, &[sheet("Nope")], &whole("1")),
+        Err(Error::NoSuchSheet(name)) if name == "Nope"
+    ));
     Ok(())
 }

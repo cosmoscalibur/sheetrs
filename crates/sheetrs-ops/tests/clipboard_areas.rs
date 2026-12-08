@@ -5,7 +5,7 @@
 use sheetrs_core::{Cell, CellPos, ErrorKind, Formula, Value, Workbook};
 use sheetrs_ops::{
     AreasFault, CellsRef, Clipboard, ColumnsRef, Error, Operation, PasteOperation, PasteShift,
-    PasteWhat, Reference, Refs, apply_in,
+    PasteWhat, Reference, Refs, RowsRef, apply_in,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -286,14 +286,24 @@ fn nothing_to_copy_leaves_the_clipboard_as_it_was() -> TestResult {
     let clipboard = Clipboard::new();
     apply_in(&mut book, &copy(Vec::new()), &clipboard)?;
     assert!(clipboard.is_empty());
-    let none: Reference = ColumnsRef {
-        sheet: "S1".to_owned(),
-        first: 0,
-        count: 0,
+    let none: [Reference; 2] = [
+        ColumnsRef {
+            sheet: "S1".to_owned(),
+            first: 0,
+            count: 0,
+        }
+        .into(),
+        RowsRef {
+            sheet: "S1".to_owned(),
+            first: 0,
+            count: 0,
+        }
+        .into(),
+    ];
+    for none in none {
+        apply_in(&mut book, &copy(vec![none]), &clipboard)?;
+        assert!(clipboard.is_empty());
     }
-    .into();
-    apply_in(&mut book, &copy(vec![none]), &clipboard)?;
-    assert!(clipboard.is_empty());
     Ok(())
 }
 

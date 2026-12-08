@@ -84,6 +84,47 @@ fn names_starting_with_r1c1_refused() {
 }
 
 #[test]
+fn names_that_read_as_a_cell_or_hold_characters_the_office_refuses_are_refused() {
+    for name in [
+        "",
+        "A1",
+        "a1",
+        "R1C1",
+        "c",
+        "R1",
+        "C2",
+        "XFD1",
+        "AB1000000",
+        "1abc",
+        "a b",
+        "a.b",
+        "a-b",
+        "a\\b",
+        "a!b",
+        "a,b",
+        "a/b",
+        "a(b",
+        "n\u{303}andu",
+    ] {
+        let mut workbook = book();
+        let result = execute_with(
+            &mut workbook,
+            &[add_name(name, "1")],
+            Clock::Fixed(45_000.5),
+            &Clipboard::new(),
+        );
+        assert!(
+            matches!(
+                &result,
+                Err(sheetrs_ops::Error::Operation(_, cause))
+                    if matches!(**cause, sheetrs_ops::Error::InvalidName { .. })
+            ),
+            "{name}: {result:?}"
+        );
+    }
+}
+
+#[test]
 fn names_that_look_like_other_things_accepted() -> TestResult {
     for name in [
         "_x", "ZZZ1", "TRUE", "SUM", "ñandú", "a?b", "A1048577", "XFE1", "RCx", "CR", "cR1x",

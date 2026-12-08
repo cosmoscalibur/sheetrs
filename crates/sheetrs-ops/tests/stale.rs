@@ -5,7 +5,7 @@
 use std::io::Cursor;
 
 use sheetrs_calc::{Clock, Options, recalculate};
-use sheetrs_core::{CellPos, Locale, Overrides, Value, ValueRef, Workbook};
+use sheetrs_core::{CellPos, ErrorKind, Locale, Overrides, Value, ValueRef, Workbook};
 use sheetrs_ops::{Operation, apply};
 use sheetrs_testkit::stale::{Book, CACHED_NUMBER, Content, package};
 
@@ -280,8 +280,9 @@ fn flagged_formula_readers_calculate_after_deletion() -> TestResult {
     apply(&mut workbook, &Operation::delete_columns("S1", 1, 1))?;
     calculate(&mut workbook, false)?;
     for address in ["A1", "A2", "A3"] {
-        assert!(
-            matches!(value(&workbook, "S2", address)?, Value::Error(_)),
+        assert_eq!(
+            value(&workbook, "S2", address)?,
+            Value::Error(ErrorKind::Ref),
             "{address}"
         );
     }

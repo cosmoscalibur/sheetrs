@@ -260,8 +260,8 @@ fn differing_results(observed: &Observed, workbook: &Workbook, rows: u32) -> Vec
             .and_then(|view| view.get(CellPos { row, col: 3 }))
             .map(|view| view.to_cell().value);
         let same = match (cell, &ours) {
-            (CellValue::Empty, None | Some(Value::Empty))
-            | (CellValue::Error { .. }, Some(Value::Error(_))) => true,
+            (CellValue::Empty, None | Some(Value::Empty)) => true,
+            (CellValue::Error { text, .. }, Some(Value::Error(kind))) => kind.as_text() == text,
             (CellValue::Number { v, .. }, Some(Value::Number(n))) => (v - n).abs() < 1e-9,
             _ => false,
         };
