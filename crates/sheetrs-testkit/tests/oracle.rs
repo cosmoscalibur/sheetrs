@@ -29,6 +29,33 @@ fn run_one(case: Case) -> Result<Observed, oracle::Error> {
     Ok(observed.remove(0))
 }
 
+/// Converting a formula that evaluates to an error (`#DIV/0!`, `#N/A`, ...) yields an empty text cell.
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn error_formula_conversion_empty_string() -> Result<(), oracle::Error> {
+    let observed = run_one(Case {
+        name: "to_values_error_cell".to_owned(),
+        sheets: vec![sheet(
+            "S1",
+            &[("A1", formula("=1/0")), ("A2", formula("=A1"))],
+        )],
+        ops: vec![Op::ToValues {
+            sheet: "S1".to_owned(),
+            range: "A1:A2".to_owned(),
+        }],
+        reads: vec![read("S1", "A1:A2")],
+    })?;
+    let empty_text = || CellValue::String {
+        v: String::new(),
+        formula: None,
+    };
+    assert_eq!(
+        observed.reads[0].cells,
+        vec![vec![empty_text()], vec![empty_text()]]
+    );
+    Ok(())
+}
+
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
 fn numbers_keep_every_bit_round_trip() -> Result<(), oracle::Error> {
