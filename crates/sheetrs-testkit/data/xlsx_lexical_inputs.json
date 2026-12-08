@@ -68,7 +68,9 @@
 "1.#nan",
 "1.#NaN",
 "1.#SNAN",
-"\t 1"
+"\t 1",
+" 1 ",
+"abc"
 ],
 "boolean":[
 "yes",
@@ -105,7 +107,8 @@
 "boolean_more":[
 "\n1",
 "&#13;1",
-"\t1"
+"\t1",
+"maybe"
 ],
 "index":[
 "abc",
