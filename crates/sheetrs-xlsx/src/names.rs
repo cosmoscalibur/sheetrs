@@ -164,7 +164,10 @@ mod tests {
     #[test]
     fn missing_sheet_name_refused() {
         let mut book = workbook();
-        assert!(load_names(&mut book, &[entry("A", Some("9"), "1")], &[]).is_err());
+        assert!(matches!(
+            load_names(&mut book, &[entry("A", Some("9"), "1")], &[]),
+            Err(Error::Malformed { part, .. }) if part == WORKBOOK_PART
+        ));
     }
 
     #[test]

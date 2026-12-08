@@ -6,8 +6,11 @@ use std::fmt::Write as _;
 use std::fs::File;
 use std::io::{Cursor, Write as _};
 
+use sheetrs_core::{CellPos, Value};
+use sheetrs_testkit::case::{Case as OracleCase, CellValue, Op, Read, SheetSpec};
 use sheetrs_testkit::compare::Leniency;
 use sheetrs_testkit::crafted::{self, Package};
+use sheetrs_testkit::oracle;
 use zip::CompressionMethod;
 use zip::write::{SimpleFileOptions, ZipWriter};
 
@@ -525,16 +528,102 @@ fn package_of(case: &Case, bytes: Vec<u8>) -> Package {
     }
 }
 
+const OBSERVATIONS: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../sheetrs-testkit/data/namespaced_parts_observations.tsv"
+);
+
+/// The cell as a line of the observations holds it: `n:` and the number, `s:` and the text, or
+/// nothing for an empty cell.
+fn observed_text(cell: &CellValue) -> String {
+    match cell {
+        CellValue::Number { v, .. } => format!("n:{v}"),
+        CellValue::NonFinite { v, .. } => format!("n:{v}"),
+        CellValue::String { v, .. } => format!("s:{v}"),
+        CellValue::Error { text, .. } => format!("e:{text}"),
+        CellValue::Empty => String::new(),
+    }
+}
+
+/// What the oracle read in `A1:C1` of the sheet it has first, in each package: a line per case,
+/// its name and the three cells, separated by tabs.
+fn observed_by_the_oracle() -> Result<String, Box<dyn StdError>> {
+    let all: Vec<Case> = cases().into_iter().chain(part_cases()).collect();
+    let mut cases = Vec::new();
+    for (index, case) in all.iter().enumerate() {
+        let path = format!("{DIR}/ns_observed_{index}.xlsx");
+        std::fs::write(&path, bytes_of(case)?)?;
+        cases.push(OracleCase {
+            name: case.name.to_owned(),
+            sheets: vec![SheetSpec {
+                name: "Dummy".to_owned(),
+                cells: std::collections::BTreeMap::new(),
+            }],
+            ops: vec![Op::Open { path, filter: None }],
+            reads: vec![Read {
+                sheet: case.first_sheet.to_owned(),
+                range: "A1:C1".to_owned(),
+            }],
+        });
+    }
+    let mut text = String::new();
+    for observed in oracle::run(&cases)?.into_observed()? {
+        let cells: Vec<String> = observed.reads[0].cells[0]
+            .iter()
+            .map(observed_text)
+            .collect();
+        writeln!(text, "{}\t{}", observed.name, cells.join("\t"))?;
+    }
+    Ok(text)
+}
+
+/// The observations in the data of the oracle are what the oracle reads now. They are written
+/// again, instead of compared, when `SHEETRS_BLESS` is set.
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn the_observations_are_what_the_oracle_reads() -> Result<(), Box<dyn StdError>> {
+    let now = observed_by_the_oracle()?;
+    if std::env::var_os("SHEETRS_BLESS").is_some() {
+        std::fs::write(OBSERVATIONS, &now)?;
+    }
+    assert_eq!(std::fs::read_to_string(OBSERVATIONS)?, now);
+    Ok(())
+}
+
 /// Each package has the sheet that the oracle has first (`Case::first_sheet`, taken from it),
-/// whatever the prefix or namespace of the elements of the parts, and a package whose workbook
-/// names no sheet has the one the office adds.
+/// whatever the prefix or namespace of the elements of the parts, with the cells that the oracle
+/// read in `A1:C1`, and a package whose workbook names no sheet has the one the office adds.
 #[test]
 fn the_sheet_of_the_oracle_is_read() -> Result<(), Box<dyn StdError>> {
+    let observations = std::fs::read_to_string(OBSERVATIONS)?;
+    let mut checked = 0;
     for case in cases().into_iter().chain(part_cases()) {
         let workbook = sheetrs_xlsx::read(Cursor::new(bytes_of(&case)?))
             .map_err(|error| format!("{}: {error}", case.name))?;
-        assert!(workbook.sheet(case.first_sheet).is_some(), "{}", case.name);
+        let sheet = workbook
+            .sheet(case.first_sheet)
+            .ok_or_else(|| format!("{}: no sheet {}", case.name, case.first_sheet))?;
+        let found: Vec<String> = (0..3)
+            .map(|col| {
+                match sheet
+                    .get(CellPos { row: 0, col })
+                    .map(|view| view.to_cell().value)
+                {
+                    Some(Value::Number(number)) => format!("n:{number}"),
+                    Some(Value::Text(text)) => format!("s:{text}"),
+                    _ => String::new(),
+                }
+            })
+            .collect();
+        let line = observations
+            .lines()
+            .find(|line| line.split('\t').next() == Some(case.name))
+            .ok_or_else(|| format!("{}: not observed", case.name))?;
+        let observed: Vec<&str> = line.split('\t').skip(1).collect();
+        assert_eq!(found, observed, "{}", case.name);
+        checked += 1;
     }
+    assert!(checked >= 35, "{checked} packages");
     Ok(())
 }
 

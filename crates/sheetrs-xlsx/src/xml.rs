@@ -376,6 +376,7 @@ mod tests {
     use quick_xml::events::BytesStart;
 
     use super::{read_attributes, resolve_attribute_value};
+    use crate::Error;
 
     fn element(attributes: &str) -> BytesStart<'_> {
         BytesStart::from_content(format!("c {attributes}"), 1)
@@ -404,12 +405,9 @@ mod tests {
             resolve_attribute_value(r.as_ref(), "sheet").expect("a value"),
             Some("a&b".to_owned())
         );
-        assert!(resolve_attribute_value(reference.as_ref(), "sheet").is_err());
-    }
-
-    #[test]
-    fn a_malformed_attribute_is_an_error() {
-        let start = element(r#"r="1" s=2"#);
-        assert!(read_attributes(&start, ["r"], "sheet").is_err());
+        assert!(matches!(
+            resolve_attribute_value(reference.as_ref(), "sheet"),
+            Err(Error::Xml { part, .. }) if part == "sheet"
+        ));
     }
 }

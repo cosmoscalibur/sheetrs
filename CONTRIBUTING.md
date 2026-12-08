@@ -200,6 +200,12 @@ Each reader crate (`sheetrs-xlsx`, `sheetrs-ods`, `sheetrs-csv`) has its own ora
 `tests/oracle.rs`, so the crate says the format. They run one at a time because each starts a
 LibreOffice process.
 
+What the oracle read from hand-written files is kept in `crates/sheetrs-testkit/data` so that the tests of the
+reader run without it. The tables that a script of `crates/sheetrs-testkit/oracle` makes are read by the
+tests of the crate; the table of `namespaced_parts_observations.tsv` is made by the oracle test
+`the_observations_are_what_the_oracle_reads` of `sheetrs-xlsx`, which fails when the table is not what the oracle
+reads and writes it again when `SHEETRS_BLESS` is set (`scripts/run.sh env SHEETRS_BLESS=1 cargo test ...`).
+
 ### Settings, locales and volatile functions
 
 The observations of the settings and of the locales are tables in `crates/sheetrs-testkit/data` that the oracle

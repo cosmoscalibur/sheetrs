@@ -562,15 +562,25 @@ fn default_font_gives_digit() -> Result<(), Box<dyn StdError>> {
     }
     // A size that was not measured, or is not a number, and a part that is not well-formed leave
     // the digit as it was and say why.
-    for font in [
-        r#"<font><sz val="1e308"/><name val="Arial"/></font>"#,
-        r#"<font><sz val="10.25"/><name val="Arial"/></font>"#,
-        r#"<font><sz val="x"/><name val="Arial"/></font>"#,
-        r#"<font><name val="Arial"></sz></font>"#,
+    for (font, reason) in [
+        (
+            r#"<font><sz val="1e308"/><name val="Arial"/></font>"#,
+            "points is not measured",
+        ),
+        (
+            r#"<font><sz val="10.25"/><name val="Arial"/></font>"#,
+            "the digit of Arial at 10.25 points is not measured",
+        ),
+        (
+            r#"<font><sz val="x"/><name val="Arial"/></font>"#,
+            "xl/styles.xml: the size of the first font is not a number",
+        ),
+        (r#"<font><name val="Arial"></sz></font>"#, "xl/styles.xml: "),
     ] {
         let workbook = with_font(font)?;
         assert_eq!(workbook.digit_twips(), 111.0, "{font}");
-        assert!(workbook.default_font_issue().is_some(), "{font}");
+        let issue = workbook.default_font_issue().ok_or(font)?;
+        assert!(issue.contains(reason), "{font}: {issue}");
     }
     Ok(())
 }
@@ -795,7 +805,10 @@ fn unmeasured_font_refuses_conversion_of_widths() -> Result<(), Box<dyn StdError
     // A size that was not measured leaves the digit unapplied; the widths in digits would be
     // converted with another one, so the writer that converts them refuses instead.
     let workbook = with_font(r#"<font><sz val="10.25"/><name val="Arial"/></font>"#)?;
-    assert!(workbook.default_font_issue().is_some());
+    assert_eq!(
+        workbook.default_font_issue(),
+        Some("the digit of Arial at 10.25 points is not measured")
+    );
     let mut ods = Cursor::new(Vec::new());
     assert!(matches!(
         sheetrs_ods::write(&workbook, &mut ods),

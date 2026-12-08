@@ -1,0 +1,231 @@
+//! What the model of a workbook that was built in memory holds is what the reader gets from the
+//! package that the writer makes of it: the values, the formulas and the arrays, the number
+//! formats, the sizes and the hidden state of the rows and columns, the names, the visibility of the
+//! sheets and the date system.
+
+use std::error::Error as StdError;
+use std::io::Cursor;
+
+use sheetrs_core::{
+    Cell, CellPos, DateSystem, ErrorKind, Formula, LineAttrs, LineVisibility, NamedExpression,
+    Size, Value, Visibility, Workbook,
+};
+
+type TestResult = Result<(), Box<dyn StdError>>;
+
+fn at(row: u32, col: u32) -> CellPos {
+    CellPos { row, col }
+}
+
+fn constant(value: Value) -> Cell {
+    Cell {
+        value,
+        formula: None,
+        stale: false,
+    }
+}
+
+fn written_and_read(workbook: &Workbook) -> Result<Workbook, Box<dyn StdError>> {
+    let mut bytes = Cursor::new(Vec::new());
+    sheetrs_xlsx::write(workbook, &mut bytes)?;
+    Ok(sheetrs_xlsx::read(Cursor::new(bytes.into_inner()))?)
+}
+
+fn value_at(workbook: &Workbook, sheet: &str, row: u32, col: u32) -> Option<Value> {
+    workbook
+        .sheet(sheet)
+        .and_then(|sheet| sheet.get(at(row, col)))
+        .map(|view| view.to_cell().value)
+}
+
+#[test]
+fn values_come_back() -> TestResult {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    let values = [
+        Value::Number(1.5),
+        Value::Number(-0.1),
+        Value::Text("text & <more>".into()),
+        Value::Text("  padded\nlines\ttabs ".into()),
+        Value::Bool(true),
+        Value::Bool(false),
+        Value::Error(ErrorKind::DivZero),
+        Value::Error(ErrorKind::Na),
+    ];
+    for (row, value) in (0..).zip(&values) {
+        sheet.set(at(row, 0), &constant(value.clone()))?;
+    }
+    sheet.finish();
+    let again = written_and_read(&workbook)?;
+    for (row, value) in (0..).zip(&values) {
+        // An error is a formula that is that error, which the reader gives its text.
+        let found = value_at(&again, "S1", row, 0);
+        match value {
+            Value::Error(kind) => assert!(
+                matches!(&found, Some(Value::Error(found)) if found == kind)
+                    || matches!(&found, Some(Value::Text(text)) if &**text == kind.as_text()),
+                "row {row}: {found:?}"
+            ),
+            _ => assert_eq!(found.as_ref(), Some(value), "row {row}"),
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn formulas_and_arrays_come_back() -> TestResult {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    sheet.set(at(0, 0), &constant(Value::Number(4.0)))?;
+    sheet.set(
+        at(1, 0),
+        &Cell {
+            value: Value::Number(8.0),
+            formula: Some(Formula::Text("A1*2".to_owned())),
+            stale: false,
+        },
+    )?;
+    sheet.fill_array(at(0, 2), at(1, 3), "1+1")?;
+    sheet.finish();
+    let again = written_and_read(&workbook)?;
+    let sheet = again.sheet("S1").ok_or("sheet")?;
+    let formula = |pos| sheet.get(pos).and_then(|view| view.to_cell().formula);
+    assert_eq!(formula(at(1, 0)), Some(Formula::Text("A1*2".to_owned())));
+    assert_eq!(value_at(&again, "S1", 1, 0), Some(Value::Number(8.0)));
+    assert_eq!(sheet.array_areas(), [(at(0, 2), at(1, 3))]);
+    assert_eq!(formula(at(0, 2)), Some(Formula::Text("1+1".to_owned())));
+    Ok(())
+}
+
+#[test]
+fn number_formats_come_back() -> TestResult {
+    let mut workbook = Workbook::new();
+    let percent = workbook.style_for_format("0.00%");
+    let date = workbook.style_for_format("YYYY-MM-DD");
+    let mut sheet = workbook.sheet_builder("S1");
+    sheet.set(at(0, 0), &constant(Value::Number(0.25)))?;
+    sheet.set(at(1, 0), &constant(Value::Number(44_000.0)))?;
+    sheet.set(at(2, 0), &constant(Value::Number(3.0)))?;
+    sheet.set_cell_style(at(0, 0), percent);
+    sheet.set_cell_style(at(1, 0), date);
+    sheet.finish();
+    let again = written_and_read(&workbook)?;
+    let formats: Vec<_> = (0..3)
+        .map(|row| again.number_format_of(0, at(row, 0)).to_owned())
+        .collect();
+    assert_eq!(formats, ["0.00%", "YYYY-MM-DD", "General"]);
+    Ok(())
+}
+
+#[test]
+fn sizes_and_hidden_lines_come_back() -> TestResult {
+    let line = |visibility, size, custom| LineAttrs {
+        visibility,
+        size,
+        custom,
+        ..LineAttrs::default()
+    };
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    sheet.set(at(0, 0), &constant(Value::Number(1.0)))?;
+    sheet.set_column_attrs(
+        1,
+        1,
+        &line(LineVisibility::Shown, Some(Size::Points(72.0)), true),
+    );
+    sheet.set_column_attrs(3, 4, &line(LineVisibility::Hidden, None, false));
+    sheet.set_row_attrs(
+        2,
+        &line(LineVisibility::Shown, Some(Size::Points(36.0)), true),
+    );
+    sheet.set_row_attrs(5, &line(LineVisibility::Hidden, None, false));
+    sheet.finish();
+    let again = written_and_read(&workbook)?;
+    let sheet = again.sheet("S1").ok_or("sheet")?;
+    let columns: Vec<_> = sheet
+        .column_attrs()
+        .map(|(first, last, attrs)| (first, last, attrs.visibility, attrs.custom))
+        .collect();
+    assert_eq!(
+        columns,
+        [
+            (1, 1, LineVisibility::Shown, true),
+            (3, 4, LineVisibility::Hidden, false),
+        ]
+    );
+    let width = sheet.column_width_at(1).in_points();
+    assert!((width - 72.0).abs() < 0.5, "{width}");
+    let rows: Vec<_> = sheet
+        .row_attrs()
+        .map(|(first, last, attrs)| (first, last, attrs.visibility, attrs.size, attrs.custom))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (2, 2, LineVisibility::Shown, Some(Size::Points(36.0)), true),
+            (5, 5, LineVisibility::Hidden, None, false),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn names_and_sheet_visibility_come_back() -> TestResult {
+    let mut workbook = Workbook::new();
+    for (name, visibility) in [
+        ("S1", Visibility::Visible),
+        ("S2", Visibility::Hidden),
+        ("S3", Visibility::VeryHidden),
+    ] {
+        let mut sheet = workbook.sheet_builder(name);
+        sheet.set_visibility(visibility);
+        sheet.set(at(0, 0), &constant(Value::Number(1.0)))?;
+        sheet.finish();
+    }
+    for (name, scope, expression) in [
+        ("Global", None, "S1!$A$1"),
+        ("Local", Some(1), "S2!$A$1:$B$2"),
+        ("Twice", None, "SUM(S1!$A$1)*2"),
+    ] {
+        workbook.define_name_replacing(NamedExpression {
+            name: name.to_owned(),
+            scope,
+            expression: expression.to_owned(),
+            hidden: false,
+        });
+    }
+    let again = written_and_read(&workbook)?;
+    let states: Vec<_> = again.sheets().map(|sheet| sheet.visibility()).collect();
+    // The office writes a sheet that is very hidden as hidden.
+    assert_eq!(
+        states,
+        [Visibility::Visible, Visibility::Hidden, Visibility::Hidden]
+    );
+    let mut names: Vec<_> = again
+        .names()
+        .iter()
+        .map(|name| (name.name.clone(), name.scope, name.expression.clone()))
+        .collect();
+    names.sort();
+    // The writer prints a name as the office does, with the name of the sheet between quotes.
+    assert_eq!(
+        names,
+        [
+            ("Global".to_owned(), None, "'S1'!$A$1".to_owned()),
+            ("Local".to_owned(), Some(1), "'S2'!$A$1:$B$2".to_owned()),
+            ("Twice".to_owned(), None, "SUM('S1'!$A$1)*2".to_owned()),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn the_date_system_comes_back() -> TestResult {
+    for system in [DateSystem::Date1900, DateSystem::Date1904] {
+        let mut workbook = Workbook::new();
+        workbook.set_date_system(system);
+        workbook.sheet_builder("S1").finish();
+        assert_eq!(written_and_read(&workbook)?.date_system(), system);
+    }
+    Ok(())
+}

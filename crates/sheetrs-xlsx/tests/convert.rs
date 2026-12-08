@@ -97,9 +97,9 @@ fn ods_package(formulas: &[&str]) -> Result<Vec<u8>, Box<dyn StdError>> {
     Ok(writer.finish()?.into_inner())
 }
 
-/// The inputs that the engine does not write as the oracle does, each the open defect about a run of
-/// sheets in `docs/specs/formulas/text.md` (stage M2, 0.5.0).
-const NOT_AS_THE_ORACLE: &[&str] = &[
+/// The inputs that the engine does not write as the oracle does in ODS, each the open defect about a
+/// run of sheets in `docs/specs/formulas/text.md` (stage M2, 0.5.0).
+const NOT_AS_THE_ORACLE_IN_ODS: &[&str] = &[
     "S1:'Hoja 2'!A1:B2",
     "Sheet1:Hoja1!A1:B2",
     "S1:'Hoja 2'!A:A",
@@ -109,6 +109,10 @@ const NOT_AS_THE_ORACLE: &[&str] = &[
     "Sheet1:Hoja1!#REF!",
     "Sheet1:Hoja1!A:B",
 ];
+
+/// The inputs of [`NOT_AS_THE_ORACLE_IN_ODS`] that are still written otherwise than the oracle writes
+/// them in XLSX.
+const NOT_AS_THE_ORACLE_IN_XLSX: &[&str] = &["S1:'Hoja 2'!A:A"];
 
 #[test]
 fn xlsx_formulas_written_ods() -> Result<(), Box<dyn StdError>> {
@@ -136,14 +140,27 @@ fn xlsx_formulas_written_ods() -> Result<(), Box<dyn StdError>> {
     let differences: Vec<String> = rows
         .iter()
         .zip(&saved)
-        // A parenthesis left open is not closed here, as the oracle closes it.
         .filter(|((input, _, ods), written)| {
-            ods != *written && input != "(1" && !NOT_AS_THE_ORACLE.contains(&input.as_str())
+            ods != *written && !NOT_AS_THE_ORACLE_IN_ODS.contains(&input.as_str())
         })
         .map(|((input, _, ods), written)| format!("{input:?}: oracle {ods:?}, written {written:?}"))
         .collect();
     assert!(differences.is_empty(), "\n{}", differences.join("\n"));
     assert_eq!(saved.len(), rows.len());
+    // An input that is held out of the comparison is one that is still written otherwise than the
+    // oracle writes it: the list leaves only the open defects.
+    let fixed: Vec<&str> = rows
+        .iter()
+        .zip(&saved)
+        .filter(|((input, _, ods), written)| {
+            ods == *written && NOT_AS_THE_ORACLE_IN_ODS.contains(&input.as_str())
+        })
+        .map(|((input, ..), _)| input.as_str())
+        .collect();
+    assert!(
+        fixed.is_empty(),
+        "{fixed:?} is written as the oracle writes it"
+    );
     Ok(())
 }
 
@@ -165,12 +182,24 @@ fn ods_formulas_written_xlsx() -> Result<(), Box<dyn StdError>> {
         .iter()
         .zip(&saved)
         .filter(|((input, xlsx, _), written)| {
-            xlsx != *written && !NOT_AS_THE_ORACLE.contains(&input.as_str())
+            xlsx != *written && !NOT_AS_THE_ORACLE_IN_XLSX.contains(&input.as_str())
         })
         .map(|((_, xlsx, ods), written)| format!("{ods:?}: oracle {xlsx:?}, written {written:?}"))
         .collect();
     assert!(differences.is_empty(), "\n{}", differences.join("\n"));
     assert_eq!(saved.len(), rows.len());
+    let fixed: Vec<&str> = rows
+        .iter()
+        .zip(&saved)
+        .filter(|((input, xlsx, _), written)| {
+            xlsx == *written && NOT_AS_THE_ORACLE_IN_XLSX.contains(&input.as_str())
+        })
+        .map(|((input, ..), _)| input.as_str())
+        .collect();
+    assert!(
+        fixed.is_empty(),
+        "{fixed:?} is written as the oracle writes it"
+    );
     Ok(())
 }
 

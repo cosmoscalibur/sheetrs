@@ -93,19 +93,19 @@ fn unmodelled_parts_written_back() -> Result<(), Box<dyn StdError>> {
 
 #[test]
 fn changed_cell_keeps_style() -> Result<(), Box<dyn StdError>> {
-    let workbook = sheetrs_xlsx::read(archive()?)?;
-    let sheet = workbook.sheet("S1").ok_or("sheet")?;
-    assert_eq!(
-        sheet
-            .get(CellPos { row: 0, col: 1 })
-            .map(|cell| cell.to_cell().value),
-        Some(Value::Number(2.0))
-    );
+    let mut workbook = sheetrs_xlsx::read(archive()?)?;
+    assert!(workbook.set_result(0, CellPos { row: 0, col: 1 }, &Value::Number(9.0))?);
     let mut written = Cursor::new(Vec::new());
     sheetrs_xlsx::write(&workbook, &mut written)?;
-    let workbook = sheetrs_xlsx::read(Cursor::new(written.into_inner()))?;
-    let again = workbook.sheet("S1").ok_or("sheet")?;
-    assert_eq!(again.styled_cells().count(), 3);
+    let parts = entries(written.into_inner())?;
+    let sheet = parts.get("xl/worksheets/sheet1.xml").ok_or("sheet part")?;
+    // The new number is in the cell, and the cell and its neighbours keep their styles.
+    assert!(sheet.contains(r#"<c r="B1" s="4"><v>9</v></c>"#), "{sheet}");
+    assert!(
+        sheet.contains(r#"<c r="A1" s="3" t="s"><v>0</v></c>"#),
+        "{sheet}"
+    );
+    assert!(sheet.contains(r#"<c r="A3" s="5"/>"#), "{sheet}");
     Ok(())
 }
 
@@ -237,8 +237,7 @@ fn ods_grammar_names_translate() -> Result<(), Box<dyn StdError>> {
     let parts = written(&workbook)?;
     let text = parts.get("xl/workbook.xml").ok_or("workbook")?;
     assert!(
-        text.contains("<definedName name=\"N\">&apos;S1&apos;!$A$1:$B$2</definedName>")
-            || text.contains("'S1'!$A$1:$B$2"),
+        text.contains("<definedName name=\"N\">&apos;S1&apos;!$A$1:$B$2</definedName>"),
         "{text}"
     );
     Ok(())

@@ -239,11 +239,6 @@ fn at(row: u32, col: u32) -> CellPos {
     CellPos { row, col }
 }
 
-/// The formulas of the conditional formats of an XLSX are in the grammar that the office shows.
-fn show_formula(formula: &str) -> String {
-    formula.to_owned()
-}
-
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
 fn lint_data_read_as_the_oracle() -> Result<(), Box<dyn StdError>> {
@@ -259,7 +254,7 @@ fn lint_data_read_as_the_oracle() -> Result<(), Box<dyn StdError>> {
         let workbook = sheetrs_xlsx::read(Cursor::new(bytes))?;
         models.push((
             name,
-            sheetrs_testkit::lint_data::lines(&workbook, show_formula),
+            sheetrs_testkit::lint_data::lines(&workbook, str::to_owned),
         ));
     }
     let dumps = sheetrs_testkit::lint_data::dump(&paths)?;

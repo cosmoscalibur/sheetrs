@@ -337,18 +337,36 @@ fn ods_validations_equal_xlsx_ones() -> Result<(), Box<dyn StdError>> {
     let from_ods = validations_of(&sheetrs_ods::read(Cursor::new(
         ods(&saved_definitions()?)?,
     ))?);
+    assert!(from_xlsx.len() >= 20, "{}", from_xlsx.len());
     assert_eq!(from_ods.len(), from_xlsx.len());
+    // The limits are in the grammar of each file: `ods_validations_written_to_xlsx` compares them.
     for (ods, xlsx) in from_ods.iter().zip(&from_xlsx) {
-        // The limits and formulas are in the grammar of each file.
-        let strip = |validation: &Validation| normalized(validation);
-        let plain = |validation: &Validation| {
-            !validation.first.contains(['[', '$', 'A', 'B']) && !validation.second.contains('[')
-        };
-        assert_eq!(strip(ods), strip(xlsx), "{:?}", xlsx.areas);
-        if plain(xlsx) {
-            assert_eq!(ods.first, xlsx.first);
-            assert_eq!(ods.second, xlsx.second);
-        }
+        assert_eq!(normalized(ods), normalized(xlsx), "{:?}", xlsx.areas);
+    }
+    Ok(())
+}
+
+/// What the writer of ODS makes of the validations of a workbook read from XLSX is what the office
+/// saved in ODS for the same validations, limits included: both are read by the reader of ODS.
+#[test]
+fn written_ods_reads_as_the_ods_that_the_office_saved() -> Result<(), Box<dyn StdError>> {
+    let fragment = fs::read_to_string(format!("{DATA}/validation_sheet.xml"))?;
+    let workbook = sheetrs_xlsx::read(xlsx(&fragment)?)?;
+    let mut bytes = Cursor::new(Vec::new());
+    sheetrs_ods::write(&workbook, &mut bytes)?;
+    let written = validations_of(&sheetrs_ods::read(Cursor::new(bytes.into_inner()))?);
+    let saved = validations_of(&sheetrs_ods::read(Cursor::new(
+        ods(&saved_definitions()?)?,
+    ))?);
+    assert!(saved.len() >= 20, "{}", saved.len());
+    assert_eq!(written.len(), saved.len());
+    // A validation of any value has no use for the empty cells, which its default differs on.
+    let blank = |validation: &Validation| Validation {
+        allow_blank: validation.allow_blank || validation.kind == ValidationKind::Any,
+        ..validation.clone()
+    };
+    for (found, expected) in written.iter().zip(&saved) {
+        assert_eq!(blank(found), blank(expected), "{:?}", expected.areas);
     }
     Ok(())
 }

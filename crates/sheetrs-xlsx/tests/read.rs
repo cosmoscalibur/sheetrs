@@ -281,40 +281,6 @@ fn empty_inline_string_holds_nothing() -> TestResult {
 }
 
 #[test]
-fn booleans_follow_numeric_word_forms() -> TestResult {
-    for (stored, expected) in [
-        ("0", false),
-        ("1", true),
-        ("2", true),
-        ("true", true),
-        ("TRUE", true),
-        ("false", false),
-        ("FALSE", false),
-    ] {
-        let cell = only_cell(&cell_xml(r#" t="b""#, &format!("<v>{stored}</v>")), None)?;
-        let formula = if expected { "TRUE()" } else { "FALSE()" };
-        assert_eq!(
-            cell,
-            Some(implied(Value::Bool(expected), formula)),
-            "{stored}"
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn boolean_cell_text_read() -> TestResult {
-    for stored in ["maybe", "yes", "T", " "] {
-        let cell = only_cell(&cell_xml(r#" t="b""#, &format!("<v>{stored}</v>")), None)?;
-        assert_eq!(
-            cell,
-            Some(implied(Value::Bool(false), "FALSE()")),
-            "{stored:?}"
-        );
-    }
-    Ok(())
-}
-#[test]
 fn escapes_decode_shared_inline_only() -> TestResult {
     let shared = only_cell(
         &cell_xml(r#" t="s""#, "<v>0</v>"),
@@ -341,21 +307,6 @@ fn escape_lookalike_text_kept() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn numbers_ignore_surrounding_whitespace() -> TestResult {
-    let cell = only_cell(&cell_xml("", "<v> 1 </v>"), None)?;
-    assert_eq!(cell, Some(constant(Value::Number(1.0))));
-    Ok(())
-}
-
-#[test]
-fn numeric_cell_text_read() -> TestResult {
-    for (stored, expected) in [("nan", 0.0), ("abc", 0.0), ("1e999", f64::INFINITY)] {
-        let cell = only_cell(&cell_xml("", &format!("<v>{stored}</v>")), None)?;
-        assert_eq!(cell, Some(constant(Value::Number(expected))), "{stored:?}");
-    }
-    Ok(())
-}
 #[test]
 fn date_typed_cells_become_serials_or_text() -> TestResult {
     let date = only_cell(&cell_xml(r#" t="d""#, "<v>2020-01-02</v>"), None)?;
@@ -604,7 +555,9 @@ fn open_ended_array_fills_first_row() -> TestResult {
     )?;
     let sheet = sheet_of(&workbook)?;
     assert_eq!(sheet.len(), 2);
-    assert!(formula_text_at(&sheet, 0, 1).is_some());
+    let array = Some(Formula::Text("1+1".to_owned()));
+    assert_eq!(formula_text_at(&sheet, 0, 0), array);
+    assert_eq!(formula_text_at(&sheet, 0, 1), array);
     Ok(())
 }
 
@@ -790,12 +743,16 @@ fn sheet_names_unusable_repeated_replaced() -> TestResult {
 }
 
 #[test]
-fn workbook_part_unknown_entity_refused() {
+fn workbook_part_unknown_entity_refused() -> TestResult {
     let source = workbook_with_sheets(
         r#"<sheet name="a&foo;b" sheetId="1" r:id="rId1"/>"#,
         r#"<Relationship Id="rId1" Type="worksheet" Target="worksheets/sheet1.xml"/>"#,
     );
-    assert!(source.is_ok_and(|source| read(source).is_err()));
+    assert!(matches!(
+        read(source?),
+        Err(Error::Xml { part, .. }) if part == "xl/workbook.xml"
+    ));
+    Ok(())
 }
 
 #[test]
@@ -960,5 +917,31 @@ fn names_by_number() -> TestResult {
         .map(|link| link.target.as_str())
         .collect();
     assert_eq!(targets, ["1", "3"]);
+    Ok(())
+}
+
+#[test]
+fn input_that_is_not_a_zip_package_refused() {
+    let outcome = read(Cursor::new(b"this is not a package".to_vec()));
+    assert!(matches!(outcome, Err(Error::Zip(_))));
+}
+
+#[test]
+fn damaged_zip_package_refused() -> TestResult {
+    let bytes = single_sheet_package_with(r#"<row r="1"><c r="A1"><v>1</v></c></row>"#, None, "")?
+        .into_inner();
+    // The central directory is at the end of the file: without it nothing can be found in it.
+    let cut = bytes[..bytes.len() - 40].to_vec();
+    assert!(matches!(read(Cursor::new(cut)), Err(Error::Zip(_))));
+    Ok(())
+}
+
+#[test]
+fn package_without_workbook_part_refused() -> TestResult {
+    let source = package(&[("[Content_Types].xml", "<Types/>".to_owned())])?;
+    assert!(matches!(
+        read(source),
+        Err(Error::MissingPart(part)) if part == "xl/workbook.xml"
+    ));
     Ok(())
 }

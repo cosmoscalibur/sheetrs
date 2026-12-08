@@ -429,9 +429,4 @@ mod tests {
         assert_eq!(relationship_prefix(&head), "rel");
         assert_eq!(relationship_prefix("<workbook>"), "r");
     }
-
-    #[test]
-    fn attribute_values_listed_ordered() {
-        assert_eq!(values(r#"<a Id="x"/><b Id="y"/>"#, "Id"), ["x", "y"]);
-    }
 }

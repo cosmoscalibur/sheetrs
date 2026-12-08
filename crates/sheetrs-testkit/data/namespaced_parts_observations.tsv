@@ -1,0 +1,36 @@
+workbook_prefixed	s:one	s:two	n:7
+strings_prefixed_with_runs	s:one	s:two	n:7
+worksheet_prefixed_with_tail	s:one	s:two	n:7
+foreign_sheet_entry	s:one	s:two	n:7
+foreign_strings	s:one	s:two	n:7
+workbook_root_in_another_namespace			
+workbook_default_foreign_prefixed_main	s:one	s:two	n:7
+prefix_declared_below_the_root	n:5		
+strings_repeated_attribute			n:7
+strings_end_tag_closes_other			n:7
+strings_root_closed_by_other	s:one	s:two	n:7
+workbook_without_sheets			
+strings_cut_short	s:one	s:two	n:7
+strings_undefined_entity	s:one		n:7
+strings_control_reference	s:one		n:7
+strings_control_character	s:one		n:7
+strings_repeated_attribute_second	s:one		n:7
+strings_end_tag_second	s:one		n:7
+strings_end_tag_in_text	s:one		n:7
+strings_repeated_attribute_in_text			n:7
+strings_unfinished_tag_after	s:one	s:two	n:7
+strings_by_the_smallest_id	s:one	s:two	n:7
+strings_by_the_smallest_id_reversed	s:one	s:two	n:7
+strings_by_id_not_by_place	s:uno	s:dos	n:7
+strings_type_in_capitals	s:one	s:two	n:7
+strings_strict_type	s:one	s:two	n:7
+strings_other_type			n:7
+strings_absolute_target	s:uno	s:dos	n:7
+strings_external_target			n:7
+strings_target_missing			n:7
+sheet_target_missing			
+relationships_cut_in_a_tag			n:7
+relationships_repeated_attribute_first			
+relationships_repeated_attribute_last	s:one	s:two	n:7
+relationship_without_target_first	s:one	s:two	n:7
+relationship_without_id_first	s:one	s:two	n:7

@@ -7,8 +7,9 @@
 use std::collections::BTreeMap;
 use std::error::Error as StdError;
 use std::io::{Cursor, Read, Write};
+use std::sync::{Mutex, PoisonError};
 
-use sheetrs_xlsx::{read, read_parallel};
+use sheetrs_xlsx::{read, read_parallel, worksheets_read_in_blocks};
 use zip::write::{SimpleFileOptions, ZipWriter};
 
 const MAIN: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
@@ -119,22 +120,30 @@ fn outcome(workbook: Result<sheetrs_core::Workbook, sheetrs_xlsx::Error>) -> Out
     Outcome::Read { cells, written }
 }
 
-/// Reads `package` in one piece and in blocks, and says whether they gave the same.
-fn same(package: &[u8]) -> (Outcome, Outcome) {
-    (
-        outcome(read(Cursor::new(package.to_vec()))),
-        outcome(read_parallel(Cursor::new(package.to_vec()), 2)),
-    )
+/// Serializes the reads in blocks of the tests of this file, which count them in the same process.
+static COUNTING: Mutex<()> = Mutex::new(());
+
+/// Reads `package` in one piece and in blocks: what each gave, and how many worksheets the read in
+/// blocks read in blocks, a worksheet that it had to read in one piece not being counted.
+fn same(package: &[u8]) -> (Outcome, Outcome, usize) {
+    let single = outcome(read(Cursor::new(package.to_vec())));
+    let _counting = COUNTING.lock().unwrap_or_else(PoisonError::into_inner);
+    let before = worksheets_read_in_blocks();
+    let blocks = outcome(read_parallel(Cursor::new(package.to_vec()), 2));
+    (single, blocks, worksheets_read_in_blocks() - before)
 }
 
 type Case = (String, String, String);
 
 /// Checks that each case, as (name, what precedes the rows, the rows), reads the same in one piece
-/// and in blocks.
+/// and in blocks, and that only the case `plain`, without anything odd in it, is read in blocks:
+/// each of the others is one that the reader has to read in one piece.
 fn assert_same(cases: Vec<Case>) -> Result<(), Box<dyn StdError>> {
     for (name, root, inner) in cases {
-        let (single, blocks) = same(&part_package(&root, &format!("{inner}</sheetData>"))?);
+        let (single, blocks, in_blocks) =
+            same(&part_package(&root, &format!("{inner}</sheetData>"))?);
         assert_eq!(single, blocks, "{name}");
+        assert_eq!(in_blocks, usize::from(name == "plain"), "{name}");
     }
     Ok(())
 }
@@ -273,8 +282,9 @@ fn blocks_read_as_one_piece_data_end() -> Result<(), Box<dyn StdError>> {
         ("sheet_data_closed_only_rows_follow", early_end),
         ("sheet_data_reopened", reopened),
     ] {
-        let (single, blocks) = same(&part_package(&plain, &inner)?);
+        let (single, blocks, in_blocks) = same(&part_package(&plain, &inner)?);
         assert_eq!(single, blocks, "{name}");
+        assert_eq!(in_blocks, 0, "{name} is read in one piece");
     }
     Ok(())
 }

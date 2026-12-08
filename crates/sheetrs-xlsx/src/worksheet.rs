@@ -919,7 +919,7 @@ fn cell_value<'a>(
 mod tests {
     use quick_xml::events::BytesStart;
 
-    use super::{FormulaKind, ensure_well_formed, formula_kind};
+    use super::{Error, FormulaKind, ensure_well_formed, formula_kind};
 
     fn element(attributes: &str) -> BytesStart<'_> {
         BytesStart::from_content(format!("c {attributes}"), 1)
@@ -932,31 +932,30 @@ mod tests {
     }
 
     #[test]
-    fn a_repeated_attribute_is_not_well_formed() {
-        assert!(ensure_well_formed(&element(r#"r="A1" s="1" r="B2""#), "sheet").is_err());
-    }
-
-    #[test]
-    fn more_attributes_than_are_compared_are_still_checked() {
-        let names: Vec<String> = (0..12).map(|n| format!(r#"a{n}="1""#)).collect();
-        let distinct = names.join(" ");
-        assert!(ensure_well_formed(&element(&distinct), "sheet").is_ok());
-        let repeated = format!(r#"{distinct} a3="2""#);
-        assert!(ensure_well_formed(&element(&repeated), "sheet").is_err());
-    }
-
-    #[test]
-    fn the_limit_of_compared_attributes_is_not_a_limit_of_attributes() {
-        let names: Vec<String> = (0..8).map(|n| format!(r#"a{n}="1""#)).collect();
-        let eight = names.join(" ");
-        assert!(ensure_well_formed(&element(&eight), "sheet").is_ok());
-        assert!(ensure_well_formed(&element(&format!(r#"{eight} a7="2""#)), "sheet").is_err());
-        assert!(ensure_well_formed(&element(&format!(r#"{eight} a9="2""#)), "sheet").is_ok());
+    fn a_repeated_attribute_is_found_however_many_attributes_the_element_has() {
+        for count in [1_usize, 2, 8, 9, 12, 20] {
+            let names: Vec<String> = (0..count).map(|n| format!(r#"a{n}="1""#)).collect();
+            let distinct = names.join(" ");
+            assert!(ensure_well_formed(&element(&distinct), "sheet").is_ok());
+            for repeated in 0..count {
+                let element_text = format!(r#"{distinct} a{repeated}="2""#);
+                assert!(
+                    matches!(
+                        ensure_well_formed(&element(&element_text), "sheet"),
+                        Err(Error::Xml { part, .. }) if part == "sheet"
+                    ),
+                    "{count} attributes, a{repeated} repeated"
+                );
+            }
+        }
     }
 
     #[test]
     fn a_prefix_is_part_of_the_name_of_an_attribute() {
-        assert!(ensure_well_formed(&element(r#"x:a="1" x:a="2""#), "sheet").is_err());
+        assert!(matches!(
+            ensure_well_formed(&element(r#"x:a="1" x:a="2""#), "sheet"),
+            Err(Error::Xml { .. })
+        ));
         assert!(ensure_well_formed(&element(r#"x:a="1" y:a="2""#), "sheet").is_ok());
     }
 
@@ -987,7 +986,10 @@ mod tests {
     }
 
     #[test]
-    fn a_malformed_attribute_is_not_well_formed() {
-        assert!(ensure_well_formed(&element(r#"r="A1" s=1"#), "sheet").is_err());
+    fn an_attribute_without_quotes_is_not_well_formed() {
+        assert!(matches!(
+            ensure_well_formed(&element(r#"r="A1" s=1"#), "sheet"),
+            Err(Error::Xml { part, .. }) if part == "sheet"
+        ));
     }
 }

@@ -2561,7 +2561,7 @@ fn written_workbooks_load() -> Result<(), Box<dyn StdError>> {
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
 fn written_back_package_loads() -> Result<(), Box<dyn StdError>> {
-    let rows = r#"<row r="1" ht="30" customHeight="1"><c r="A1" s="0"><v>1.5</v></c><c r="B1" t="inlineStr"><is><t>texto &amp; m\u{e1}s</t></is></c></row><row r="2" hidden="1"><c r="A2"><f>A1*2</f><v>3</v></c></row>"#;
+    let rows = r#"<row r="1" ht="30" customHeight="1"><c r="A1" s="0"><v>1.5</v></c><c r="B1" t="inlineStr"><is><t>texto &amp; más</t></is></c></row><row r="2" hidden="1"><c r="A2"><f>A1*2</f><v>3</v></c></row>"#;
     let original = single_sheet_package_with(rows, None, "")?;
     let workbook = sheetrs_xlsx::read(original)?;
     let mut written = std::io::Cursor::new(Vec::new());
@@ -2954,8 +2954,14 @@ fn cell_metadata_not_saved() -> Result<(), Box<dyn StdError>> {
     };
     oracle::run(&[case])?.into_observed()?;
     let saved = stored_cells(fs::read(&output)?)?;
+    // The writer of the crate writes the same cells without them.
+    let workbook = sheetrs_xlsx::read(single_sheet_package_with(rows, None, "")?)?;
+    let mut written = std::io::Cursor::new(Vec::new());
+    sheetrs_xlsx::write(&workbook, &mut written)?;
+    let ours = stored_cells(written.into_inner())?;
     for attribute in [" cm=\"", " vm=\"", " ph=\""] {
         assert!(!saved.contains(attribute), "{attribute} was written");
+        assert!(!ours.contains(attribute), "{attribute} was written by us");
     }
     Ok(())
 }

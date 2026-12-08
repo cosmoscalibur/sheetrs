@@ -15,10 +15,9 @@ use sheetrs_core::{
 use zip::CompressionMethod;
 use zip::write::{SimpleFileOptions, ZipWriter};
 
+#[path = "common/parts.rs"]
 mod common;
-use common::{
-    package, package_of_one_sheet, rels_xml, single_sheet_package_with, workbook_xml, worksheet_xml,
-};
+use common::{package, rels_xml, workbook_xml, worksheet_xml};
 
 const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../sheetrs-testkit/data");
 const ORACLE_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../sheetrs-testkit/oracle");
@@ -351,36 +350,5 @@ fn ext_validations_cover_the_cells_the_oracle_reads() -> Result<(), Box<dyn StdE
         assert_eq!(ours, theirs);
     }
     assert_eq!(cells.len(), 4);
-    Ok(())
-}
-
-#[test]
-fn written_ods_reads_back_the_validations() -> Result<(), Box<dyn StdError>> {
-    // The shared helpers of the tests that this file does not use.
-    let _ = (single_sheet_package_with, package_of_one_sheet);
-    let fragment = fs::read_to_string(format!("{DATA}/validation_sheet.xml"))?;
-    let workbook = sheetrs_xlsx::read(xlsx_with(&fragment)?)?;
-    let mut bytes = Cursor::new(Vec::new());
-    sheetrs_ods::write(&workbook, &mut bytes)?;
-    let again = sheetrs_ods::read(Cursor::new(bytes.into_inner()))?;
-    let validations = |book: &Workbook| {
-        book.sheets()
-            .next()
-            .map(|sheet| sheet.validations().to_vec())
-            .unwrap_or_default()
-    };
-    let (written, source) = (validations(&again), validations(&workbook));
-    assert_eq!(written.len(), source.len());
-    for (found, expected) in written.iter().zip(&source) {
-        // The limits are in the grammar of each file, and a validation of any value has no use
-        // for the empty cells that its default differs on.
-        let plain = |validation: &Validation| Validation {
-            first: String::new(),
-            second: String::new(),
-            allow_blank: validation.allow_blank || validation.kind == ValidationKind::Any,
-            ..validation.clone()
-        };
-        assert_eq!(plain(found), plain(expected), "{:?}", expected.areas);
-    }
     Ok(())
 }

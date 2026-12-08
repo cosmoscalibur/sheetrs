@@ -3,18 +3,18 @@
 use std::error::Error as StdError;
 use std::io::{Cursor, Write as _};
 
-use sheetrs_core::{CellPos, CellRef, Formula, Workbook};
+use sheetrs_core::{CellPos, CellRef, Formula, Value, Workbook};
 use zip::CompressionMethod;
 use zip::write::{SimpleFileOptions, ZipWriter};
 
 const MAIN: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const RELS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 
-/// The rows of a sheet and the formula that each cell of the area of its table has.
+/// The rows of a sheet, named as the variant of `datatable_observations.tsv` that holds what the
+/// office made of the cells of the area of its table.
 struct Variant {
     name: &'static str,
     rows: String,
-    formulas: Vec<(&'static str, &'static str)>,
 }
 
 fn number(address: &str, value: f64) -> String {
@@ -43,11 +43,6 @@ fn by_column() -> Variant {
             number("A5", 3.0),
             number("B5", 6.0)
         ),
-        formulas: vec![
-            ("B3", "TABLE(B$2,$A$1,$A3)"),
-            ("B4", "TABLE(B$2,$A$1,$A4)"),
-            ("B5", "TABLE(B$2,$A$1,$A5)"),
-        ],
     }
 }
 
@@ -65,11 +60,6 @@ fn by_row() -> Variant {
             number("D3", 4.0),
             number("E3", 6.0)
         ),
-        formulas: vec![
-            ("C3", "TABLE($B3,$A$1,C$2)"),
-            ("D3", "TABLE($B3,$A$1,D$2)"),
-            ("E3", "TABLE($B3,$A$1,E$2)"),
-        ],
     }
 }
 
@@ -90,12 +80,6 @@ fn two_dimensions() -> Variant {
             number("C6", 21.0),
             number("D6", 22.0)
         ),
-        formulas: vec![
-            ("C5", "TABLE($B$4,$A$2,$B5,$A$1,C$4)"),
-            ("D5", "TABLE($B$4,$A$2,$B5,$A$1,D$4)"),
-            ("C6", "TABLE($B$4,$A$2,$B6,$A$1,C$4)"),
-            ("D6", "TABLE($B$4,$A$2,$B6,$A$1,D$4)"),
-        ],
     }
 }
 
@@ -126,18 +110,51 @@ fn position(address: &str) -> Result<CellPos, Box<dyn StdError>> {
     })
 }
 
-/// The cells of the area of a data table are the formulas that the office makes of them
-/// (`datatable_observations.tsv`).
+const OBSERVATIONS: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../sheetrs-testkit/data/datatable_observations.tsv"
+);
+
+/// A line of the observations: the cell, the kind and the text.
+type Observed = (String, String, String);
+
+/// The lines of the variant `name` in the observations: the cell, the kind of what the office holds
+/// there (`FORMULA`, `VALUE` or `EMPTY`) and its text.
+fn observed(name: &str) -> Result<Vec<Observed>, Box<dyn StdError>> {
+    let text = std::fs::read_to_string(OBSERVATIONS)?;
+    Ok(text
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split('\t');
+            let (variant, cell, kind, text) = (
+                fields.next()?,
+                fields.next()?,
+                fields.next()?,
+                fields.next()?,
+            );
+            (variant == name && matches!(kind, "FORMULA" | "VALUE" | "EMPTY"))
+                .then(|| (cell.to_owned(), kind.to_owned(), text.to_owned()))
+        })
+        .collect())
+}
+
+/// The cells of the area of a data table are the formulas that the office makes of them, which the
+/// observations write in the grammar of ODS (`=TABLE(B$2;$A$1;$A3)`) and the model holds in the one
+/// of XLSX.
 #[test]
 fn data_tables_become_table_formulas() -> Result<(), Box<dyn StdError>> {
     for variant in [by_column(), by_row(), two_dimensions()] {
         let workbook = read(&variant.rows)?;
         let view = workbook.sheet("S1").ok_or("a sheet")?;
-        for (address, text) in &variant.formulas {
-            let cell = view.get(position(address)?).ok_or("a cell")?.to_cell();
+        let lines = observed(variant.name)?;
+        assert!(lines.len() >= 3, "{}", variant.name);
+        for (address, kind, text) in lines {
+            assert_eq!(kind, "FORMULA", "{} {address}", variant.name);
+            let cell = view.get(position(&address)?).ok_or("a cell")?.to_cell();
+            let office = text.trim_start_matches('=').replace(';', ",");
             assert_eq!(
                 cell.formula,
-                Some(Formula::Text((*text).to_owned())),
+                Some(Formula::Text(office)),
                 "{} {address}",
                 variant.name
             );
@@ -150,10 +167,13 @@ fn data_tables_become_table_formulas() -> Result<(), Box<dyn StdError>> {
 /// others stay constants.
 #[test]
 fn data_tables_without_input_make_no_formula() -> Result<(), Box<dyn StdError>> {
-    for attributes in [
-        r#"ref="B2:B3""#,
-        r#"ref="B2:B3" r1="ZZZZ99999""#,
-        r#"ref="B2:B3" dt2D="0" dtr="0" r1="A1" del1="1""#,
+    for (name, attributes) in [
+        ("no_inputs", r#"ref="B2:B3""#),
+        ("bad_input", r#"ref="B2:B3" r1="ZZZZ99999""#),
+        (
+            "deleted_input",
+            r#"ref="B2:B3" dt2D="0" dtr="0" r1="A1" del1="1""#,
+        ),
     ] {
         let rows = format!(
             r#"<row r="1">{}</row><row r="2">{}</row><row r="3">{}</row>"#,
@@ -163,13 +183,21 @@ fn data_tables_without_input_make_no_formula() -> Result<(), Box<dyn StdError>> 
         );
         let workbook = read(&rows)?;
         let view = workbook.sheet("S1").ok_or("a sheet")?;
-        let first = view.get(position("B2")?).map(|cell| cell.to_cell().formula);
-        let second = view.get(position("B3")?).map(|cell| cell.to_cell().formula);
-        assert!(
-            first.is_none_or(|formula| formula.is_none()),
-            "{attributes}"
-        );
-        assert_eq!(second, Some(None), "{attributes}");
+        let lines = observed(name)?;
+        assert_eq!(lines.len(), 2, "{name}");
+        for (address, kind, text) in lines {
+            let cell = view.get(position(&address)?).map(|cell| cell.to_cell());
+            if kind == "EMPTY" {
+                assert!(
+                    cell.is_none_or(|cell| cell.formula.is_none()),
+                    "{name} {address}"
+                );
+            } else {
+                let cell = cell.ok_or("a cell")?;
+                assert_eq!(cell.formula, None, "{name} {address}");
+                assert_eq!(cell.value, Value::Number(text.parse()?), "{name} {address}");
+            }
+        }
     }
     Ok(())
 }
