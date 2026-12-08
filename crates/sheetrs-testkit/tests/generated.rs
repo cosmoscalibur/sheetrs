@@ -1,6 +1,6 @@
 //! The tables that a generator writes are the ones that the generator writes from the data in the repository:
 //! `collation_data.rs` from `collation.json` and `ideographs.json` and `locale_data.rs` from `locales.json`, formatted as `cargo fmt`
-//! formats them. A machine without `python3` or `rustfmt` has nothing to check them with.
+//! formats them. The check needs `python3` and `rustfmt`, and fails without them.
 
 use std::error::Error as StdError;
 use std::fs;
@@ -16,11 +16,11 @@ fn generated_as_committed(
     inputs: &[&str],
     committed: &str,
 ) -> Result<(), Box<dyn StdError>> {
-    if ["python3", "rustfmt"]
-        .iter()
-        .any(|tool| Command::new(tool).arg("--version").output().is_err())
-    {
-        return Ok(());
+    for tool in ["python3", "rustfmt"] {
+        assert!(
+            Command::new(tool).arg("--version").output().is_ok(),
+            "{tool} is needed to check the generated tables: run the tests in the container"
+        );
     }
     let output = format!(
         "{DIR}/{}",
