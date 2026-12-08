@@ -38,10 +38,11 @@ pub struct Output {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SystemClock {
-    /// The time of the system where the calculation runs, in the time zone that system has.
-    #[default]
+    /// The time of the system where the calculation runs, in the time zone that system has. It is not available on
+    /// WebAssembly, which has no time zone to read: a calculation that needs the moment there is an error.
     Local,
-    /// The time of the system in UTC.
+    /// The time of the system in UTC, which every platform has.
+    #[default]
     Utc,
 }
 
@@ -73,7 +74,7 @@ pub struct Manifest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub locale: Option<String>,
     /// The clock of the system that the workbook reads when no moment is given, both when it is
-    /// compiled and when the compiled form runs; local time when it is not given. The compiled form
+    /// compiled and when the compiled form runs; UTC when it is not given. The compiled form
     /// keeps the choice.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clock: Option<SystemClock>,

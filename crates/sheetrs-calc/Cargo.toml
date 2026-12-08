@@ -12,9 +12,9 @@ authors.workspace = true
 sheetrs-core.workspace = true
 sheetrs-formula.workspace = true
 
-# A WebAssembly target has no zone of the system to read.
+# The zone of the system is read only where the system gives one: a WebAssembly target has none.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-jiff.workspace = true
+jiff = { workspace = true, features = ["tz-system", "tzdb-zoneinfo"] }
 
 [dev-dependencies]
 proptest.workspace = true

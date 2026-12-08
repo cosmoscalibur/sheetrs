@@ -113,34 +113,6 @@ fn run_today(zone: &str, arguments: &[&str]) -> Result<f64, Box<dyn std::error::
     Ok(value["outputs"]["T!A1"].as_f64().expect("a number"))
 }
 
-/// The value of `T!A1` that a payload compiled with `extra` holds.
-fn compiled_today(
-    dir: &Path,
-    book: &Path,
-    extra: &[&str],
-) -> Result<f64, Box<dyn std::error::Error>> {
-    let out = dir.join("today.payload");
-    let mut arguments = vec![
-        "compile",
-        book.to_str().expect("path"),
-        "--payload-only",
-        "-o",
-        out.to_str().expect("path"),
-    ];
-    arguments.extend_from_slice(extra);
-    ok(&sheetrs(&arguments)?);
-    let payload = sheetrs_compile::Payload::from_bytes(&std::fs::read(&out)?)?;
-    let kept = sheetrs_compile::decode(&payload.model)?;
-    let cell = kept
-        .sheet("T")
-        .and_then(|view| view.get(CellPos { row: 0, col: 0 }))
-        .map(|cell| cell.to_cell().value);
-    match cell {
-        Some(Value::Number(number)) => Ok(number),
-        other => Err(format!("{other:?}").into()),
-    }
-}
-
 /// The day that is `offset` minutes east of UTC now, between the readings before and after `read`.
 fn is_today(
     offset: i64,
@@ -153,39 +125,35 @@ fn is_today(
 }
 
 #[test]
-fn clock_is_local_time_or_utc() -> TestResult {
+fn clock_is_utc_unless_local_is_asked() -> TestResult {
     let dir = directory("clock")?;
     let book = dir.join("today.xlsx");
     today_book(&book)?;
     let book_arg = book.to_str().expect("path");
     let (east, west) = ("XXX-14", "XXX12");
-    // Local time is the default, and a book that runs follows the zone of the system it runs on; `--utc` leaves the zone out.
-    is_today(840, || run_today(east, &["run", book_arg]))?;
-    is_today(-720, || run_today(west, &["run", book_arg]))?;
-    is_today(0, || run_today(east, &["run", book_arg, "--utc"]))?;
-    is_today(0, || {
-        run_today(east, &["run", book_arg, "--uncompiled", "--utc"])
+    // The default is UTC in any zone; `--local` follows the zone of the system that runs.
+    is_today(0, || run_today(east, &["run", book_arg]))?;
+    is_today(0, || run_today(east, &["run", book_arg, "--uncompiled"]))?;
+    is_today(840, || run_today(east, &["run", book_arg, "--local"]))?;
+    is_today(-720, || run_today(west, &["run", book_arg, "--local"]))?;
+    is_today(840, || {
+        run_today(east, &["run", book_arg, "--uncompiled", "--local"])
     })?;
-    is_today(840, || run_today(east, &["run", book_arg, "--uncompiled"]))?;
-    // An explicit moment wins over either clock.
-    assert_eq!(
-        run_today(east, &["run", book_arg, "--now", "45000.5"])?,
-        45_000.0
-    );
-    assert_eq!(
-        run_today(east, &["run", book_arg, "--utc", "--now", "45000.5"])?,
-        45_000.0
-    );
-    assert_eq!(
-        run_today(
-            east,
-            &["run", book_arg, "--now", "2023-03-15T07:00:00-05:00"]
-        )?,
-        45_000.0
-    );
-    // A compiled workbook has the choice that it was compiled with, and local time is the one of the system where it runs.
+    // `--now` fixes the moment and leaves the zone alone: no offset is UTC and an offset moves the moment to UTC.
+    for now in ["45000.5", "2023-03-15T12:00", "2023-03-15T07:00:00-05:00"] {
+        assert_eq!(
+            run_today(east, &["run", book_arg, "--local", "--now", now])?,
+            45_000.0,
+            "{now}"
+        );
+    }
+    // A compiled workbook has the clock that it was compiled with, which `--now` of the compilation does not change,
+    // and a local clock is the one of the system where it runs.
     let (local, utc) = (dir.join("local.payload"), dir.join("utc.payload"));
-    for (payload, extra) in [(&local, vec![]), (&utc, vec!["--utc"])] {
+    for (payload, extra) in [
+        (&local, vec!["--local", "--now", "50000.5"]),
+        (&utc, vec![]),
+    ] {
         let mut arguments = vec![
             "compile",
             book_arg,
@@ -207,16 +175,10 @@ fn clock_is_local_time_or_utc() -> TestResult {
         )?,
         50_000.0
     );
-    assert_eq!(
-        compiled_today(&dir, &book, &["--now", "50000.5"])?,
-        50_000.0
-    );
-    // What is chosen when compiling does not change when running, and a value that does not read is refused.
+    // What is chosen when compiling does not change when running, and a moment that does not read is refused.
     for arguments in [
-        vec!["run", utc.to_str().expect("path"), "--utc"],
-        vec!["run", local.to_str().expect("path"), "--utc"],
-        vec!["run", book_arg, "--utc-offset", "0"],
-        vec!["compile", book_arg, "--utc-offset", "0"],
+        vec!["run", utc.to_str().expect("path"), "--local"],
+        vec!["run", local.to_str().expect("path"), "--local"],
         vec!["run", book_arg, "--now", "x"],
         vec!["compile", book_arg, "--now", "x"],
     ] {

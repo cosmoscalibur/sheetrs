@@ -2,7 +2,7 @@
 
 A compiled workbook is the workbook as it is once opened and calculated: the compiler calculates what `LibreOffice` calculates
 when it opens a file (the formulas the file does not trust, the volatile ones and those that read them), at the moment given by
-`sheetrs compile --now` (the clock of the system that the manifest chooses by default), and keeps the results with the dependencies between the formulas. A
+`sheetrs compile --now` (the clock of the system that the manifest chooses, UTC by default), and keeps the results with the dependencies between the formulas. A
 run puts the inputs in, calculates what depends on the inputs that changed, and gives the outputs.
 
 - **What is calculated.** The formulas that read a changed cell, those that read them in turn, and the ones that are always
@@ -10,7 +10,7 @@ run puts the inputs in, calculates what depends on the inputs that changed, and 
   An input that is given the value it already has changes nothing. An input that is not given keeps the value it has, which is
   the one of the compiled workbook or the one of the last run.
 - **Clock and seed.** `RunOptions::now` is a serial date, and without it `TODAY` and `NOW` read the clock of the system that the
-  manifest chose when the workbook was compiled (`clock`, local time or UTC: see [the manifest](manifest.md)); `seed` is the seed
+  manifest chose when the workbook was compiled (`clock`, UTC or local time: see [the manifest](manifest.md); on WebAssembly a run that needs the local clock is an error, see [WebAssembly](wasm.md)); `seed` is the seed
   of the random functions, and with both given a run reproduces. `--now` and `--seed` of the program give them. The locale and
   the clock of the system are fixed when the workbook is compiled (see [the command line](cli.md)).
 - **Input data.** A JSON object from a name or a reference to a value: a number, a boolean, a text, `null` for an empty cell or

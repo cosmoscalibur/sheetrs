@@ -23,6 +23,7 @@ sheetrs-csv.workspace = true
 sheetrs-lint.workspace = true
 sheetrs-ods.workspace = true
 sheetrs-xlsx.workspace = true
+jiff.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]

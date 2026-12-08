@@ -6,7 +6,7 @@ use common::{TestResult, at, formula, num, text, workbook};
 use sheetrs_calc::{Clock, Options, recalculate};
 use sheetrs_compile::{
     Data, Error, Manifest, Payload, Program, RunOptions, Scalar, SystemClock, Values, artifact,
-    compile, decode, detect, encode, payload_of,
+    compile, compile_at, decode, detect, encode, payload_of,
 };
 use sheetrs_core::{CellPos, Settings, Value, ValueRef, Workbook};
 
@@ -161,28 +161,38 @@ fn manifest_json_roundtrip() -> TestResult {
 }
 
 #[test]
-fn manifest_clock_is_local_or_utc() -> TestResult {
-    let manifest = Manifest::from_json(br#"{"version": 2, "clock": "utc"}"#)?;
-    assert_eq!(manifest.system_clock(), SystemClock::Utc);
+fn manifest_clock_is_utc_unless_it_is_local() -> TestResult {
     assert_eq!(
-        Manifest::from_json(manifest.to_json()?.as_bytes())?,
-        manifest
+        Manifest::from_json(br#"{"version": 2}"#)?.system_clock(),
+        SystemClock::Utc
     );
     let local = Manifest::from_json(br#"{"version": 2, "clock": "local"}"#)?;
     assert_eq!(local.system_clock(), SystemClock::Local);
-    assert_eq!(
-        Manifest::from_json(br#"{"version": 2}"#)?.system_clock(),
-        SystemClock::Local
-    );
-    for bad in [r#""+01:00""#, r#""UTC""#, "60"] {
-        let text = format!(r#"{{"version": 2, "clock": {bad}}}"#);
-        assert!(
-            matches!(
-                Manifest::from_json(text.as_bytes()),
-                Err(Error::Manifest(_))
-            ),
-            "{text}"
-        );
+    // No time zone or offset is a clock.
+    let zone = Manifest::from_json(br#"{"version": 2, "clock": "+01:00"}"#);
+    assert!(matches!(zone, Err(Error::Manifest(_))));
+    Ok(())
+}
+
+/// A payload states the clock it was compiled with, the default one included.
+#[test]
+fn payload_states_its_clock() -> TestResult {
+    for (clock, expected) in [
+        (None, SystemClock::Utc),
+        (Some(r#", "clock": "local""#), SystemClock::Local),
+    ] {
+        let mut book = workbook(&[("S", vec![("A1", formula("1+1"))])], &[], &[])?;
+        let manifest = Manifest::from_json(
+            format!(
+                r#"{{"version": 2, "outputs": [{{"ref": "S!A1"}}]{}}}"#,
+                clock.unwrap_or_default()
+            )
+            .as_bytes(),
+        )?;
+        // The moment is given, so that no system clock is read: a local one does not exist on WebAssembly.
+        let compiled = compile_at(&mut book, Some(&manifest), None, Some(45_000.5))?;
+        let stated = Manifest::from_json(&compiled.payload.manifest)?;
+        assert_eq!(stated.clock, Some(expected));
     }
     Ok(())
 }

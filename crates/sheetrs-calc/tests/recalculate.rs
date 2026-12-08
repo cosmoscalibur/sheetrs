@@ -850,13 +850,50 @@ fn local_clock_is_the_system_time_in_the_zone_of_the_system() -> Result<(), Box<
     Ok(())
 }
 
-/// A WebAssembly target reads no zone of the system, whatever `TZ` and the files of its host say.
+/// A WebAssembly target has no zone of the system, so a calculation that has a formula to calculate does not take the
+/// local clock, stale or with `Options::all`.
 #[cfg(target_family = "wasm")]
 #[test]
-fn local_clock_is_utc_on_webassembly() -> Result<(), Box<dyn StdError>> {
-    let local = at_clock(DateSystem::Date1900, Clock::Local, "NOW()")??;
-    let utc = at_clock(DateSystem::Date1900, Clock::Utc, "NOW()")??;
-    assert!((local - utc).abs() < 1e-3, "local {local}, UTC {utc}");
+fn local_clock_is_an_error_on_webassembly() -> Result<(), Box<dyn StdError>> {
+    let stale = at_clock(DateSystem::Date1900, Clock::Local, "1+1")?;
+    assert!(matches!(stale, Err(sheetrs_calc::Error::LocalClock)));
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    put(&mut sheet, 0, 0, Value::Number(2.0), Some("1+1"), false)?;
+    sheet.finish();
+    let all = Options {
+        now: Clock::Local,
+        all: true,
+    };
+    assert!(matches!(
+        recalculate(&mut workbook, all),
+        Err(sheetrs_calc::Error::LocalClock)
+    ));
+    Ok(())
+}
+
+/// The moment is read only when a formula is calculated: with the date system out of reach of the clock, a pass with
+/// nothing due is fine and one that calculates is the clock error.
+#[test]
+fn clock_is_read_only_where_a_formula_is_calculated() -> Result<(), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    workbook.set_date_system(DateSystem::Custom { zero: i64::MIN });
+    let mut sheet = workbook.sheet_builder("S1");
+    put(&mut sheet, 0, 0, Value::Number(2.0), Some("1+1"), false)?;
+    sheet.finish();
+    let nothing_due = Options {
+        now: Clock::Utc,
+        all: false,
+    };
+    recalculate(&mut workbook, nothing_due)?;
+    let everything = recalculate(
+        &mut workbook,
+        Options {
+            all: true,
+            ..nothing_due
+        },
+    );
+    assert!(matches!(everything, Err(sheetrs_calc::Error::Clock)));
     Ok(())
 }
 

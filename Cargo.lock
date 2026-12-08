@@ -624,6 +624,7 @@ dependencies = [
 name = "sheetrs-cli"
 version = "0.5.0"
 dependencies = [
+ "jiff",
  "serde_json",
  "sheetrs-compile",
  "sheetrs-core",

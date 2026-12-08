@@ -16,8 +16,8 @@ pub enum Clock {
     Fixed(f64),
     /// The clock of the system in local time: the time zone that the system the calculation runs
     /// on has, with the rules of its daylight saving time at that instant. A WebAssembly target has no zone
-    /// of the system that its host gives (neither `TZ` nor the zone files are read there), so it is UTC, as it is
-    /// on a machine that has no zone configured.
+    /// of the system that its host gives (neither `TZ` nor the zone files are read there), so a calculation
+    /// that needs this moment there ends with [`Error::LocalClock`].
     Local,
     /// The clock of the system in UTC.
     Utc,
@@ -28,6 +28,10 @@ impl Clock {
     pub(crate) fn serial(self, date_system: sheetrs_core::DateSystem) -> Result<f64, Error> {
         if let Self::Fixed(serial) = self {
             return Ok(serial);
+        }
+        #[cfg(target_family = "wasm")]
+        if self == Self::Local {
+            return Err(Error::LocalClock);
         }
         let elapsed = since_epoch()?;
         let seconds = i64::try_from(elapsed.as_secs()).map_err(|_| Error::Clock)?;
@@ -90,6 +94,9 @@ pub enum Error {
     ChainTooLong,
     /// The time of the system is before 1970, or its day is not a serial date of the workbook.
     Clock,
+    /// The calculation needs the local time of the system on a WebAssembly target, which has no time zone to
+    /// read: the moment has to be given (`Clock::Fixed`) or the clock has to be UTC.
+    LocalClock,
 }
 
 impl std::fmt::Display for Error {
@@ -101,6 +108,9 @@ impl std::fmt::Display for Error {
             Self::Clock => {
                 formatter.write_str("the time of the system is not a date of the workbook")
             }
+            Self::LocalClock => formatter.write_str(
+                "WebAssembly has no local time zone: give the moment or use the UTC clock",
+            ),
         }
     }
 }

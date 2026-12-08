@@ -97,7 +97,7 @@ pub fn compile_at(
     let now = now.map_or_else(
         || {
             manifest
-                .map_or(SystemClock::Local, Manifest::system_clock)
+                .map_or_else(SystemClock::default, Manifest::system_clock)
                 .select_clock()
         },
         Clock::Fixed,
@@ -117,10 +117,12 @@ pub fn compile_at(
     };
     sheetrs_calc::recalculate(workbook, sheetrs_calc::Options { now, all })?;
     let workbook: &Workbook = workbook;
-    let manifest = match manifest {
+    let mut manifest = match manifest {
         Some(manifest) => manifest.clone(),
         None => detect(workbook)?,
     };
+    // The payload states the clock it runs with, so that it does not depend on a default.
+    manifest.clock = Some(manifest.system_clock());
     manifest.check()?;
     for input in &manifest.inputs {
         let target = Target::parse(&input.reference)?;

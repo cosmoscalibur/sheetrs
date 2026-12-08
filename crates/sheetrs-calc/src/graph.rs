@@ -1701,7 +1701,12 @@ impl Graph {
         let sheet_names: Vec<&str> = sheets.iter().map(String::as_str).collect();
         let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
         let source: &Workbook = workbook;
-        let now = now.serial(source.date_system())?;
+        // The moment is read when a formula is calculated, which is when it can be needed.
+        let now = if due.contains(&true) {
+            now.serial(source.date_system())?
+        } else {
+            0.0
+        };
         // A chain of formulas that read each other is calculated one inside the other.
         let calculate = || {
             let resolution = Resolution {

@@ -13,10 +13,10 @@ use crate::{Failure, RunArgs, execute, execute_uncompiled, payload_in, read_book
 const USAGE: &str = "usage:
   sheetrs manifest <book> [-o manifest.json]
   sheetrs compile <book> -o <artifact> [--manifest m.json] [--embed-book]
-                  [--target <triple>] [--runtime <path>] [--payload-only] [--now SERIAL|TIMESTAMP] [--utc] [--locale TAG]
+                  [--target <triple>] [--runtime <path>] [--payload-only] [--now SERIAL|TIMESTAMP] [--local] [--locale TAG]
   sheetrs run <artifact|payload|book> [--input FILE|-] [--output FILE|-]
               [--output-book FILE.xlsx|.ods|.csv] [--now SERIAL|TIMESTAMP]
-              [--seed N] [--manifest] [--template] [--uncompiled [--manifest-file FILE]] [--utc] [--locale TAG] [--report] [--all]
+              [--seed N] [--manifest] [--template] [--uncompiled [--manifest-file FILE]] [--local] [--locale TAG] [--report] [--all]
   sheetrs lint <book> [--config FILE] [--format text|json|sarif] [--select RULES] [--ignore RULES]
                [--severity risk|weakness|observation] [--today DATE|SERIAL]";
 
@@ -89,14 +89,14 @@ fn runtime_for(explicit: Option<&Path>, target: Option<&str>) -> Result<Vec<u8>,
 }
 
 /// The manifest with the choices of the command line laid over it: the one that is read or detected, with the locale and
-/// the clock of the system that `--locale` and `--utc` give. `None` when nothing is chosen and nothing is declared.
+/// the clock of the system that `--locale` and `--local` give. `None` when nothing is chosen and nothing is declared.
 fn choose(
     workbook: &Workbook,
     declared: Option<Manifest>,
     locale: Option<String>,
-    utc: bool,
+    local: bool,
 ) -> Result<Option<Manifest>, Failure> {
-    if locale.is_none() && !utc {
+    if locale.is_none() && !local {
         return Ok(declared);
     }
     let mut manifest = match declared {
@@ -106,8 +106,8 @@ fn choose(
     if locale.is_some() {
         manifest.locale = locale;
     }
-    if utc {
-        manifest.clock = Some(SystemClock::Utc);
+    if local {
+        manifest.clock = Some(SystemClock::Local);
     }
     Ok(Some(manifest))
 }
@@ -118,7 +118,7 @@ fn compile_command(arguments: Vec<String>) -> Result<(), Failure> {
     let (mut embed, mut payload_only) = (false, false);
     let mut locale: Option<String> = None;
     let mut now = None;
-    let mut utc = false;
+    let mut local = false;
     let mut values = arguments.into_iter();
     while let Some(name) = values.next() {
         let mut value = |flag: &str| values.next().ok_or_else(|| format!("{flag} needs a value"));
@@ -130,8 +130,8 @@ fn compile_command(arguments: Vec<String>) -> Result<(), Failure> {
             "--embed-book" => embed = true,
             "--payload-only" => payload_only = true,
             "--locale" => locale = Some(value(&name)?),
-            "--now" => now = Some(crate::moment::read(&value(&name)?)?),
-            "--utc" => utc = true,
+            "--now" => now = Some(crate::read_moment(&value(&name)?)?),
+            "--local" => local = true,
             _ if book.is_none() && !name.starts_with('-') => book = Some(PathBuf::from(name)),
             _ => return Err(format!("{name} is not an option\n{USAGE}").into()),
         }
@@ -145,7 +145,7 @@ fn compile_command(arguments: Vec<String>) -> Result<(), Failure> {
         Some(path) => Some(Manifest::from_json(&std::fs::read(path)?)?),
         None => None,
     };
-    let declared = choose(&workbook, declared, locale, utc)?;
+    let declared = choose(&workbook, declared, locale, local)?;
     let compiled = compile_at(
         &mut workbook,
         declared.as_ref(),
@@ -189,7 +189,7 @@ fn run_command(arguments: Vec<String>) -> Result<(), Failure> {
     let mut uncompiled = false;
     let mut declared = None;
     let mut locale: Option<String> = None;
-    let mut utc = false;
+    let mut local = false;
     let mut args = RunArgs::default();
     let mut values = arguments.into_iter();
     while let Some(name) = values.next() {
@@ -207,8 +207,8 @@ fn run_command(arguments: Vec<String>) -> Result<(), Failure> {
             locale = Some(values.next().ok_or("--locale needs a value")?);
             continue;
         }
-        if name == "--utc" {
-            utc = true;
+        if name == "--local" {
+            local = true;
             continue;
         }
         if args.flag(&name, &mut values)? {
@@ -240,7 +240,7 @@ fn run_command(arguments: Vec<String>) -> Result<(), Failure> {
             Some(path) => Some(Manifest::from_json(&std::fs::read(path)?)?),
             None => None,
         };
-        let manifest = choose(&workbook, manifest, locale, utc)?;
+        let manifest = choose(&workbook, manifest, locale, local)?;
         let tag = manifest
             .as_ref()
             .and_then(|declared| declared.locale.clone());
@@ -257,13 +257,13 @@ fn run_command(arguments: Vec<String>) -> Result<(), Failure> {
     // An artifact or a payload runs as it is; a book is compiled in memory with its detected
     // inputs and outputs, and carries itself so that it can be written.
     let payload = if let Some(payload) = payload_in(&source)? {
-        if locale.is_some() || utc {
-            return Err("--locale and --utc are chosen when the workbook is compiled".into());
+        if locale.is_some() || local {
+            return Err("--locale and --local are chosen when the workbook is compiled".into());
         }
         payload
     } else {
         let (mut workbook, original) = read_book_file(&source)?;
-        let declared = choose(&workbook, None, locale, utc)?;
+        let declared = choose(&workbook, None, locale, local)?;
         compile(&mut workbook, declared.as_ref(), Some(original))?
             .payload
             .to_bytes()?

@@ -37,13 +37,15 @@ The exponential, logarithmic, power, trigonometric and hyperbolic functions of t
 (`f64::powf`, `f64::ln`, ...) everywhere else. The differences against the oracle that `libm` causes are in
 [docs/numeric-exceptions.md](docs/numeric-exceptions.md).
 
-Local time (`Clock::Local`, the default clock of `TODAY` and `NOW`) is read from the zone of the system by
+The clock of `TODAY` and `NOW` is UTC (`Clock::Utc`) unless local time is asked for (`Clock::Local`, `--local` of the command line,
+`"clock": "local"` of the manifest). Local time is read from the zone of the system by
 [`jiff`](https://crates.io/crates/jiff) (Unlicense or MIT, locked in `Cargo.lock` at a version at least two weeks old), which
 takes `TZ` and the zone database of the system (`/usr/share/zoneinfo` on Linux and macOS, so the package of the zone
 database, `tzdata`, has to be installed where a workbook compiled with local time runs; the settings of Windows on Windows). A
-machine with no zone configured, and a WebAssembly runtime, which has no zone to read, give UTC and do not link it. In the release
-build of `sheetrs-runtime` it adds 423 864 bytes (4.7 %) to the native program (9 104 672 to 9 528 536 bytes); the CLI reads
-`--now` with its own parser, since `jiff` for it alone adds 208 166 bytes (3.6 %) to the WebAssembly runtime.
+machine with no zone configured gives UTC. A WebAssembly runtime has no zone to read: the engine does not link the zone features
+there and a calculation that needs the local clock is an error (see [WebAssembly](docs/specs/compile/wasm.md)). `jiff` is also the
+only time library of the command line, which reads `--now` with it on every target (its `std` feature alone on WebAssembly).
+Linking it for `--now` costs 204 674 bytes (3.5 %) in the release `sheetrs-runtime.wasm` and 204 657 (2.8 %) in `sheetrs.wasm`.
 
 ## License
 

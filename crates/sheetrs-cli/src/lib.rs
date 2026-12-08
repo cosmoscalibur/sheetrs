@@ -14,7 +14,6 @@ use sheetrs_compile::{
 use sheetrs_core::Workbook;
 
 pub mod cli;
-pub mod moment;
 pub mod runtime;
 
 /// What a command can fail with, as the text it prints.
@@ -56,6 +55,40 @@ pub enum Calculation {
     Everything,
 }
 
+/// Reads the moment of `--now`: a serial date, or an ISO 8601 timestamp (`2026-11-27T14:30:00-05:00`,
+/// `2026-11-27 19:30Z`, `2026-11-27`) that gives the serial of the moment in UTC, taking a timestamp with no offset as UTC.
+///
+/// # Errors
+///
+/// The text to print when the value is neither a finite serial nor a timestamp.
+pub fn read_moment(text: &str) -> Result<f64, String> {
+    const MESSAGE: &str = "--now is a serial date or a timestamp such as 2026-11-27T14:30:00-05:00";
+    if let Ok(serial) = text.parse::<f64>() {
+        return if serial.is_finite() {
+            Ok(serial)
+        } else {
+            Err(MESSAGE.to_owned())
+        };
+    }
+    let utc = |civil: jiff::civil::DateTime| civil.to_zoned_datetime(jiff::tz::TimeZone::UTC);
+    let moment = text
+        .parse::<jiff::Timestamp>()
+        .or_else(|_| text.parse().and_then(utc).map(|zoned| zoned.timestamp()))
+        .or_else(|_| {
+            let date: jiff::civil::Date = text.parse()?;
+            utc(date.at(0, 0, 0, 0)).map(|zoned| zoned.timestamp())
+        })
+        .map_err(|_| MESSAGE.to_owned())?;
+    // The serial 25569 is 1970-01-01 of the 1900 date system.
+    let seconds = moment.as_second();
+    let day = i32::try_from(seconds.div_euclid(86_400) + 25_569).map_err(|_| MESSAGE.to_owned())?;
+    let second_of_day =
+        u32::try_from(seconds.rem_euclid(86_400)).map_err(|_| MESSAGE.to_owned())?;
+    Ok(f64::from(day)
+        + f64::from(second_of_day) / 86_400.0
+        + f64::from(moment.subsec_nanosecond()) / 8.64e13)
+}
+
 impl RunArgs {
     /// Reads one flag of a run; `false` when it is not one.
     ///
@@ -72,7 +105,7 @@ impl RunArgs {
             "--input" | "-i" => self.input = Some(value(name)?),
             "--output" | "-o" => self.output = Some(value(name)?),
             "--output-book" => self.output_book = Some(PathBuf::from(value(name)?)),
-            "--now" => self.now = Some(moment::read(&value(name)?)?),
+            "--now" => self.now = Some(read_moment(&value(name)?)?),
             "--seed" => self.seed = Some(value(name)?.parse().map_err(|_| "--seed is a number")?),
             "--payload" => self.payload = Some(PathBuf::from(value(name)?)),
             "--manifest" => self.print_manifest = true,
@@ -324,4 +357,25 @@ fn write_outputs(args: &RunArgs, outputs: &Values) -> Result<(), Failure> {
 #[must_use]
 pub fn payload_from_file(file: &[u8]) -> Option<&[u8]> {
     payload_of(file)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_moment;
+
+    #[test]
+    fn a_moment_is_a_serial_of_the_1900_system_in_utc() {
+        assert_eq!(read_moment("46000.5"), Ok(46_000.5));
+        // 1970-01-01 is the serial 25569, and a moment with no offset is in UTC.
+        assert_eq!(read_moment("1970-01-01"), Ok(25_569.0));
+        assert_eq!(read_moment("1970-01-01 12:00"), Ok(25_569.5));
+        assert_eq!(read_moment("1970-01-01T07:00:00-05:00"), Ok(25_569.5));
+    }
+
+    #[test]
+    fn a_moment_that_is_not_a_serial_or_a_timestamp_is_refused() {
+        for bad in ["x", "NaN", "inf"] {
+            assert!(read_moment(bad).is_err(), "{bad}");
+        }
+    }
 }

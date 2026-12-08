@@ -224,3 +224,53 @@ fn wasm_matches_native() -> TestResult {
     std::fs::remove_dir_all(directory)?;
     Ok(())
 }
+
+/// A workbook compiled on a native target with the local clock is an error on WebAssembly when its moment is
+/// not given, and runs when it is; one compiled with the UTC clock runs there as it is.
+#[test]
+#[ignore = "needs wasmtime and the wasm32-wasip1 target"]
+fn wasm_runs_the_local_clock_only_with_a_moment() -> TestResult {
+    let wasm = runtime_module()?;
+    let directory = PathBuf::from("/tmp/sheetrs-cli-wasm-clock");
+    std::fs::create_dir_all(&directory)?;
+    for clock in ["local", "utc"] {
+        let mut workbook = Workbook::new();
+        let mut sheet = workbook.sheet_builder("S");
+        sheet.set(
+            at("A1")?,
+            &Cell {
+                value: Value::Number(0.0),
+                formula: Some(Formula::Text("NOW()".to_owned())),
+                stale: true,
+            },
+        )?;
+        sheet.finish();
+        let manifest = sheetrs_compile::Manifest::from_json(
+            format!(r#"{{"version": 2, "outputs": [{{"ref": "S!A1"}}], "clock": "{clock}"}}"#)
+                .as_bytes(),
+        )?;
+        let compiled = compile(&mut workbook, Some(&manifest), None)?;
+        std::fs::write(
+            directory.join(format!("{clock}.shrc")),
+            compiled.payload.to_bytes()?,
+        )?;
+        let attempt =
+            |now: Option<&str>| -> Result<std::process::Output, Box<dyn std::error::Error>> {
+                let mut command = host(&directory, &wasm)?;
+                command.args(["--payload", &format!("{clock}.shrc")]);
+                if let Some(now) = now {
+                    command.args(["--now", now]);
+                }
+                Ok(command.output()?)
+            };
+        let without = attempt(None)?;
+        assert_eq!(without.status.success(), clock == "utc", "{clock}");
+        if clock == "local" {
+            let message = String::from_utf8_lossy(&without.stderr);
+            assert!(message.contains("no local time zone"), "{message}");
+        }
+        assert!(attempt(Some("45000.5"))?.status.success(), "{clock}");
+    }
+    std::fs::remove_dir_all(directory)?;
+    Ok(())
+}

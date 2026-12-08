@@ -32,11 +32,13 @@ results of the model.
 
 `TODAY` and `NOW` are the moment of `Options::now`, a `Clock`: `Fixed` is a serial date of the date
 system of the workbook, `Utc` is the time of the system in UTC and `Local` is the time of the system in the time zone that
-the system where the calculation runs has at that instant, UTC where the system has none and on WebAssembly (measured in
-[WebAssembly](../compile/wasm.md)). Both are converted
-to a serial date of the date system. Tests: `utc_clock_is_the_system_time`,
-`local_clock_is_the_system_time_in_the_zone_of_the_system` and `clock_outside_dates_errors`
-in `sheetrs-calc`.
+the system where the calculation runs has at that instant, UTC where the system has none. Both are converted
+to a serial date of the date system. The clock is read once per pass, and only when the pass has a formula to calculate
+(`Options::all` makes every formula due): a pass with nothing due reads none. On WebAssembly, which has no zone to read
+(measured in [WebAssembly](../compile/wasm.md)), `Local` is `Error::LocalClock` where the clock is read and `Utc` and `Fixed`
+work. Tests: `utc_clock_is_the_system_time`,
+`local_clock_is_the_system_time_in_the_zone_of_the_system`, `local_clock_is_an_error_on_webassembly`, `clock_is_read_only_where_a_formula_is_calculated` and
+`clock_outside_dates_errors` in `sheetrs-calc`.
 
 The oracle evaluates `NOW` and `TODAY` when each cell is read, which is minutes after the file is
 loaded, so a comparison always differs on the cells that depend on them, by the time between the
