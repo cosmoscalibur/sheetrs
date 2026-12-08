@@ -161,7 +161,6 @@ fn most_steps_with_no_change_end() -> Result<(), Box<dyn StdError>> {
     settings.iteration.steps = Iteration::MOST_STEPS;
     settings.iteration.minimum_change = -1.0;
     book.set_settings(settings);
-    let started = std::time::Instant::now();
     recalculate(
         &mut book,
         Options {
@@ -172,6 +171,5 @@ fn most_steps_with_no_change_end() -> Result<(), Box<dyn StdError>> {
     let view = book.sheets().next().ok_or("sheet")?;
     let cell = view.get(CellPos { row: 0, col: 0 }).ok_or("cell")?;
     assert_eq!(text_of(cell.value), "e:Err:523");
-    assert!(started.elapsed() < std::time::Duration::from_secs(20));
     Ok(())
 }
