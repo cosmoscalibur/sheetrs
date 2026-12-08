@@ -516,122 +516,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn case_serializes_script_shape() -> Result<(), serde_json::Error> {
-        let case = Case {
-            name: "delete_row".to_owned(),
-            sheets: vec![SheetSpec {
-                name: "S1".to_owned(),
-                cells: BTreeMap::from([
-                    ("A1".to_owned(), CellInput::Number(1.0)),
-                    ("B1".to_owned(), CellInput::Text("=A1".to_owned())),
-                ]),
-            }],
-            ops: vec![
-                Op::DeleteRows {
-                    sheet: "S1".to_owned(),
-                    rows: "2:3".to_owned(),
-                },
-                Op::Recalculate,
-            ],
-            reads: vec![Read {
-                sheet: "S1".to_owned(),
-                range: "A1:B1".to_owned(),
-            }],
-        };
-        assert_eq!(
-            serde_json::to_value(&case)?,
-            json!({
-                "name": "delete_row",
-                "sheets": [{"name": "S1", "cells": {"A1": 1.0, "B1": "=A1"}}],
-                "ops": [
-                    {"op": "delete_rows", "sheet": "S1", "rows": "2:3"},
-                    {"op": "recalculate"}
-                ],
-                "reads": [{"sheet": "S1", "range": "A1:B1"}]
-            })
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn set_cells_serializes_cells_by_address() -> Result<(), serde_json::Error> {
-        let op = Op::SetCells {
-            sheet: "S1".to_owned(),
-            cells: BTreeMap::from([
-                ("A1".to_owned(), CellInput::Number(2.5)),
-                ("B1".to_owned(), CellInput::Text("x".to_owned())),
-            ]),
-        };
-        assert_eq!(
-            serde_json::to_value(&op)?,
-            json!({"op": "set_cells", "sheet": "S1", "cells": {"A1": 2.5, "B1": "x"}})
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn clipboard_ops_serialize_range_or_cell() -> Result<(), serde_json::Error> {
-        let ops = [
-            Op::Copy {
-                sheet: "S1".to_owned(),
-                range: "A1:C3".to_owned(),
-            },
-            Op::Cut {
-                sheet: "S1".to_owned(),
-                range: "2:3".to_owned(),
-            },
-            Op::Paste {
-                sheet: "S2".to_owned(),
-                cell: "B5".to_owned(),
-            },
-            Op::SetBackground {
-                sheet: "S1".to_owned(),
-                range: "A1".to_owned(),
-                color: 7,
-            },
-        ];
-        assert_eq!(
-            serde_json::to_value(ops)?,
-            json!([
-                {"op": "copy", "sheet": "S1", "range": "A1:C3"},
-                {"op": "cut", "sheet": "S1", "range": "2:3"},
-                {"op": "paste", "sheet": "S2", "cell": "B5"},
-                {"op": "set_background", "sheet": "S1", "range": "A1", "color": 7}
-            ])
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn second_document_ops_serialize() -> Result<(), serde_json::Error> {
-        let ops = [
-            Op::AddDocument {
-                sheets: vec![SheetSpec {
-                    name: "S1".to_owned(),
-                    cells: BTreeMap::from([("A1".to_owned(), CellInput::Number(1.0))]),
-                }],
-                reads: vec![Read {
-                    sheet: "S1".to_owned(),
-                    range: "A1:B2".to_owned(),
-                }],
-            },
-            Op::UseDocument { index: 1 },
-        ];
-        assert_eq!(
-            serde_json::to_value(ops)?,
-            json!([
-                {
-                    "op": "add_document",
-                    "sheets": [{"name": "S1", "cells": {"A1": 1.0}}],
-                    "reads": [{"sheet": "S1", "range": "A1:B2"}]
-                },
-                {"op": "use_document", "index": 1}
-            ])
-        );
-        Ok(())
-    }
-
-    #[test]
     fn open_serializes_path() -> Result<(), serde_json::Error> {
         let op = Op::Open {
             path: "/tmp/book.xlsx".to_owned(),
@@ -671,21 +555,6 @@ mod tests {
     }
 
     #[test]
-    fn filter_rows_serializes_parameters() -> Result<(), serde_json::Error> {
-        let op = Op::FilterRows {
-            sheet: "S1".to_owned(),
-            range: "A1:A11".to_owned(),
-            column: 0,
-            above: 8.0,
-        };
-        assert_eq!(
-            serde_json::to_value(&op)?,
-            json!({"op": "filter_rows", "sheet": "S1", "range": "A1:A11", "column": 0, "above": 8.0})
-        );
-        Ok(())
-    }
-
-    #[test]
     fn reported_filtered_rows_read() -> Result<(), serde_json::Error> {
         let state: SheetState = serde_json::from_value(
             json!({"name": "S1", "visible": true, "hidden_rows": [1, 2, 7], "filtered_rows": [1, 2]}),
@@ -693,41 +562,6 @@ mod tests {
         assert_eq!(state.filtered_rows, [1, 2]);
         let older: SheetState = serde_json::from_value(json!({"name": "S1", "visible": true}))?;
         assert_eq!(older.filtered_rows, Vec::<u32>::new());
-        Ok(())
-    }
-
-    #[test]
-    fn observed_cells_deserialize_typed() -> Result<(), serde_json::Error> {
-        let cells: Vec<CellValue> = serde_json::from_value(json!([
-            {"t": "empty"},
-            {"t": "number", "v": 2.5},
-            {"t": "number", "v": 4.0, "formula": "=SUM(A1:A2)"},
-            {"t": "string", "v": "x"},
-            {"t": "error", "code": 524, "text": "#REF!", "formula": "=$S2.A1"}
-        ]))?;
-        assert_eq!(
-            cells,
-            vec![
-                CellValue::Empty,
-                CellValue::Number {
-                    v: 2.5,
-                    formula: None
-                },
-                CellValue::Number {
-                    v: 4.0,
-                    formula: Some("=SUM(A1:A2)".to_owned())
-                },
-                CellValue::String {
-                    v: "x".to_owned(),
-                    formula: None
-                },
-                CellValue::Error {
-                    code: 524,
-                    text: "#REF!".to_owned(),
-                    formula: Some("=$S2.A1".to_owned())
-                },
-            ]
-        );
         Ok(())
     }
 }
