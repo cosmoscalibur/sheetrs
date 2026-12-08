@@ -175,9 +175,12 @@ tests in `tests/`, oracle tests). A test is removed or rewritten when it is:
   runs a process with its own `TZ`);
 - an `#[ignore]` that does not run and has no live oracle: a tool that asserts nothing is an example, not a test.
 
-A list of inputs held out of a comparison with the oracle (the `known` lists of the table tests, the inputs that are not read again in ODS, the open
+A list of inputs held out of a comparison with the oracle (the lists of the table tests, the inputs that are not read again in ODS, the open
 calls and steps of the oracle tests) is a list of open defects, with an entry for each input and not for a prefix: a test fails when an entry
 of it is calculated as the oracle does (within the tolerance of `numeric_tolerances.tsv`), so that the list leaves only what still differs.
+Each list is a constant or a data file named by the behavior that differs (`bessel_last_places.txt`,
+`SHEET_RUN_FOLLOWED_BY_A_COLUMN_OR_ROW_IN_ODS`), one for each cause, and the cause is documented in the open defects of `docs/specs`; a
+name such as `known`, `open` or `held out` says nothing about the behavior and a list that groups several causes is split.
 
 A case that the oracle data already covers needs no test of its own. A valuable test that is badly stated is rewritten, and a
 behavior left without a test by a removal gets a functional one.
@@ -203,7 +206,7 @@ LibreOffice process.
 What the oracle read from hand-written files is kept in `crates/sheetrs-testkit/data` so that the tests of the
 reader run without it. The tables that a script of `crates/sheetrs-testkit/oracle` makes are read by the
 tests of the crate; the table of `namespaced_parts_observations.tsv` is made by the oracle test
-`the_observations_are_what_the_oracle_reads` of `sheetrs-xlsx`, which fails when the table is not what the oracle
+`namespaced_parts_data_is_what_the_oracle_reads` of `sheetrs-xlsx`, which fails when the table is not what the oracle
 reads and writes it again when `SHEETRS_BLESS` is set (`scripts/run.sh env SHEETRS_BLESS=1 cargo test ...`).
 
 ### Settings, locales and volatile functions

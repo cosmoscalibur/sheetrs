@@ -19,7 +19,7 @@ since the last one.
 | The operations of a list are named by the lines as the operations before them left them, as a person names them in the application. | `short_plans_match_order` |
 | The references of an operation are what its expression gives when the operation runs: a literal reference and a part of one need nothing of the workbook, so the planner reads what they name; a `find` reads the calculated cells of the workbook where the operation stands. | `a_part_of_a_literal_fuses_with_the_lines_it_names`, `a_search_is_a_boundary_of_the_plan` |
 | An error of a run names the first operation of the list that was given which the failing step stands for. | `failure_names_written_operation` |
-| A conversion to values that turns no formula into a value marks no formula stale, so the next conversion does not calculate again. | `kept_reads_match_stepwise` |
+| A conversion to values that turns no formula into a value marks no formula stale, so the next conversion does not calculate again. | `a_plan_leaves_what_calculating_before_each_operation_leaves` |
 
 ## Rules
 

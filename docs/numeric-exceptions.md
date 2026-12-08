@@ -50,7 +50,7 @@ calls glibc, gives the oracle's bits for the first three):
 - `ERF` and `ERFC` are the `erf` and `erfc` of the library of mathematics, and `NORMSDIST`, `NORM.S.DIST`, `NORMDIST` and
   `NORM.DIST` are `0.5*erfc(-x*0.7071067811865476)`; the engine calls `erf` and `erfc` of `libm` (`fmath`), whose result
   is the oracle's within one unit for `ERF`, and within two for `ERFC` and `NORMSDIST`, which multiply two exponentials in the
-  tail. Of the 600 arguments of `normal_family_follows_oracle`, the calls that differ are listed in `OPEN_NORMAL` with their
+  tail. Of the 600 arguments of `normal_family_follows_oracle`, the calls that differ are listed with their
   units (7 of `ERF` at 1, 2 of `ERFC` and 11 of `NORMSDIST` at 2), and the test fails when one is calculated as the oracle.
 - `NORMSINV`, `NORMINV` and the functions that rest on the quantile give the oracle's bits with the rational
   approximations of the algorithm AS 241 (Wichura, 1988, `PPND16`), published, without a refinement step
@@ -89,7 +89,7 @@ The rows were recalculated with the functions of Rust's standard library (glibc)
 `GAUSS` algorithms changed. A row that glibc leaves at one unit or none is of the library: an approved exception when its cap is
 under 25 and an open defect with the reason `libm over the ceiling` otherwise; a row of the distributions that glibc leaves at
 under 25 units and not over its cap is an exception of that family, with the units glibc leaves; the others are open defects
-with the reason `not libm`. The 336 inputs of `distributions_known.txt` and `stats_known.txt` that still differ: 83 are an error
+with the reason `not libm`. The 336 inputs of `distributions_last_places.txt` and `stats_tests_last_places.txt` that still differ: 83 are an error
 of another kind, 2 give the oracle's bits with glibc and 238 differ with glibc too (the incomplete beta function and the
 quantiles that search over it), so they are not of the library.
 
@@ -1208,7 +1208,7 @@ fails if it grows or shrinks.
   `OPT_PROB_HIT(100,0.2,0.05,1,95,105)`, and farther for this input. Varying the number of images of the series, the order of the sum, the form of the normal
   distribution and the way the two halves are added does not reproduce the oracle's value for two barriers, so what
   differs is the structure of its series and not the order or the library; its expression is not identified.
-- **Order of the operations of the oracle in reductions and matrices.** `reduction_bits_random_data` (oracle test of
+- **Order of the operations of the oracle in reductions and matrices.** `reductions_over_random_data_match_the_oracle_to_the_bit` (oracle test of
   `sheetrs-calc`) gives random data sets to `SUM`, `SUMSQ`, `PRODUCT`, `AVERAGE`, `COUNT`, `MAX`, `MIN`,
   `AVEDEV`, `KURT`, `SKEW`, `VAR`, `VARP`, `STDEV`, `STDEVP`, `DEVSQ`, `COVAR`, `SLOPE`, `INTERCEPT`, `RSQ`,
   `CORREL` (two references and two numbers as arguments) and to the cells of `LINEST` of one variable with an

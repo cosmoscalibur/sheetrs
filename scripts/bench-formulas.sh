@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Measures the formula engine (stage M2) against LibreOffice on the private books of production, one
+# Measures the formula engine (formula engine) against LibreOffice on the private books of production, one
 # measurement at a time, inside the container of the project:
 #   scripts/bench-formulas.sh measure <round> [seed] [count]   the books of dump and `count` (default 7) books of
 #                                                               "motor usuario" picked with `seed` (default 7), as

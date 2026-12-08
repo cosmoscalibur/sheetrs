@@ -1,7 +1,7 @@
 # Formula text
 
 How the oracle reads a formula in XLSX and writes it back in XLSX and in ODS. Every line below is a
-row of `formula_observations.tsv`, which `observation_tables_current`
+row of `formula_observations.tsv`, which `formula_data_is_what_the_oracle_reads`
 in `sheetrs-testkit` checks against the oracle.
 
 ## Observations
