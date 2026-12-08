@@ -6,7 +6,7 @@ made of, and the artifact does what the runtime does with the payload that follo
 ```text
 sheetrs lint <book> [--config FILE] [--format text|json|sarif] [--select RULES] [--ignore RULES]
              [--severity risk|weakness|observation] [--today DATE|SERIAL]
-sheetrs manifest <book> [-o manifest.json]
+sheetrs manifest <book> [-o manifest.json|-]
 sheetrs compile <book> -o <artifact> [--manifest m.json] [--embed-book] [--now SERIAL|TIMESTAMP] [--local] [--locale TAG]
                 [--target <triple>] [--runtime <path>] [--payload-only]
 sheetrs run <artifact|payload|book> [run options] [--local] [--locale TAG]     (--local and --locale: a book only)

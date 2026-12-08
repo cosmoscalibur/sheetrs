@@ -11,7 +11,7 @@ use sheetrs_lint::{Linter, Settings, Severity, parse_today};
 use crate::{Failure, RunArgs, execute, execute_uncompiled, payload_in, read_book_file};
 
 const USAGE: &str = "usage:
-  sheetrs manifest <book> [-o manifest.json]
+  sheetrs manifest <book> [-o manifest.json|-]
   sheetrs compile <book> -o <artifact> [--manifest m.json] [--embed-book]
                   [--target <triple>] [--runtime <path>] [--payload-only] [--now SERIAL|TIMESTAMP] [--local] [--locale TAG]
   sheetrs run <artifact|payload|book> [--input FILE|-] [--output FILE|-]
@@ -37,9 +37,9 @@ fn write_manifest(arguments: Vec<String>) -> Result<(), Failure> {
     let book = book.ok_or(USAGE)?;
     let (workbook, _) = read_book_file(&book)?;
     let text = detect(&workbook)?.to_json()?;
-    match output {
+    match output.as_deref() {
+        None | Some("-") => print!("{text}"),
         Some(path) => std::fs::write(path, text)?,
-        None => print!("{text}"),
     }
     Ok(())
 }

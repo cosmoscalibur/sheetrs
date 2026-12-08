@@ -1,17 +1,19 @@
 //! The commands, run as the processes they are.
 #![cfg(not(target_family = "wasm"))]
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 use sheetrs_core::{Cell, CellPos, Formula, Value, Workbook};
 
+mod scratch;
+
+use scratch::Directory;
+
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-fn directory(name: &str) -> Result<PathBuf, Box<dyn std::error::Error>> {
-    let path = std::env::temp_dir().join(format!("sheetrs-cli-{name}"));
-    std::fs::create_dir_all(&path)?;
-    Ok(path)
+fn directory(name: &str) -> Result<Directory, Box<dyn std::error::Error>> {
+    Ok(Directory::new(name)?)
 }
 
 fn book(path: &Path) -> TestResult {
@@ -289,7 +291,25 @@ fn manifest_compile_run_artifact() -> TestResult {
         input.to_str().expect("path"),
     ])?);
     assert!(direct.contains(r#""Model!B1":35.0"#));
-    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+/// The manifest goes to the standard output without `-o` and with `-o -`, as the outputs of a run do,
+/// and to the file that `-o` names.
+#[test]
+fn manifest_goes_to_stdout_unless_a_file_is_named() -> TestResult {
+    let dir = directory("manifest-output")?;
+    let xlsx = dir.join("model.xlsx");
+    book(&xlsx)?;
+    let xlsx_arg = xlsx.to_str().expect("path");
+    let printed = ok(&sheetrs(&["manifest", xlsx_arg])?);
+    assert!(printed.contains("Model!B1"), "{printed}");
+    let dash = Command::new(env!("CARGO_BIN_EXE_sheetrs"))
+        .args(["manifest", xlsx_arg, "-o", "-"])
+        .current_dir(&*dir)
+        .output()?;
+    assert_eq!(ok(&dash), printed);
+    assert!(!dir.join("-").exists(), "a file named - was written");
     Ok(())
 }
 
@@ -309,7 +329,6 @@ fn payload_file_runs_under_runtime() -> TestResult {
         .args(["--payload", payload.to_str().expect("path")])
         .output()?;
     assert!(ok(&output).contains(r#""Model!B1":6.0"#));
-    std::fs::remove_dir_all(dir)?;
     Ok(())
 }
 
@@ -418,7 +437,6 @@ fn macro_warning_on_stderr_when_a_cell_uses_a_macro() -> TestResult {
         .args(["--payload", &path(&payload)])
         .output()?;
     assert!(output.status.success() && warned(&output));
-    std::fs::remove_dir_all(dir)?;
     Ok(())
 }
 
