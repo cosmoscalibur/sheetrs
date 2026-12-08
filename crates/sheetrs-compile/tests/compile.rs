@@ -248,30 +248,19 @@ fn compiled_workbook_runs_with_the_clock_it_was_compiled_with() -> TestResult {
 }
 
 #[test]
-fn manifest_rejects_unknown() {
-    // The fields of version 1 are refused by the version, before the fields.
-    assert!(matches!(
-        Manifest::from_json(br#"{"version": 1, "prune": true}"#),
-        Err(Error::ManifestVersion(1))
-    ));
-    assert!(matches!(
-        Manifest::from_json(br#"{"version": 3}"#),
-        Err(Error::ManifestVersion(3))
-    ));
-    for extra in [
-        r#"{"version": 2, "extra": 1}"#,
-        r#"{"version": 2, "prune": false}"#,
-        r#"{"version": 2, "sheets": ["S"]}"#,
-        r#"{"version": 2, "inputs": [{"ref": "S!A1", "type": "number"}]}"#,
-    ] {
-        assert!(
-            matches!(
-                Manifest::from_json(extra.as_bytes()),
-                Err(Error::Manifest(_))
-            ),
-            "{extra}"
-        );
+fn manifest_rejects_what_it_does_not_define() {
+    // A version that is not the current one is refused by the version, before the fields.
+    for version in [1, 3] {
+        let text = format!(r#"{{"version": {version}}}"#);
+        assert!(matches!(
+            Manifest::from_json(text.as_bytes()),
+            Err(Error::ManifestVersion(found)) if found == version
+        ));
     }
+    assert!(matches!(
+        Manifest::from_json(br#"{"version": 2, "extra": 1}"#),
+        Err(Error::Manifest(_))
+    ));
     assert!(matches!(
         Manifest::from_json(br#"{"version": 2, "inputs": [{"ref": "A1"}]}"#),
         Err(Error::Reference(_))

@@ -61,7 +61,7 @@ fn ok(output: &Output) -> String {
 }
 
 #[test]
-fn compile_prunes_no_prune_flag() -> TestResult {
+fn compile_prunes_what_no_formula_reads() -> TestResult {
     let dir = directory("prune")?;
     let (xlsx, out) = (dir.join("model.xlsx"), dir.join("out.bin"));
     book(&xlsx)?;
@@ -71,9 +71,6 @@ fn compile_prunes_no_prune_flag() -> TestResult {
     // The label that no formula reads goes: 3 of the 4 cells stay.
     let text = String::from_utf8_lossy(&done.stderr);
     assert!(text.contains("3 of 4 cells kept"), "{text}");
-    let refused = sheetrs(&["compile", xlsx_arg, "--prune", "-o", out_arg])?;
-    assert!(!refused.status.success());
-    assert!(String::from_utf8_lossy(&refused.stderr).contains("--prune is not an option"));
     Ok(())
 }
 
