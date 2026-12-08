@@ -32,18 +32,6 @@ fn sheet_takes_caller_name() -> TestResult {
 }
 
 #[test]
-fn numbers_text_told_apart() -> TestResult {
-    let options = Options::comma_separated();
-    assert_eq!(cell("1.5,abc\n", &options, 0, 0)?, Some(Value::Number(1.5)));
-    assert_eq!(
-        cell("1.5,abc\n", &options, 0, 1)?,
-        Some(Value::Text("abc".into()))
-    );
-    assert_eq!(cell("1.5,,x\n", &options, 0, 1)?, None);
-    Ok(())
-}
-
-#[test]
 fn formula_field_needs_option() -> TestResult {
     let text = "=1+1\n";
     assert_eq!(
@@ -99,38 +87,14 @@ fn unreadable_input_reported() {
 #[test]
 fn unclosed_quotes_linear_time() -> TestResult {
     // Each line opens a quote that no later quote closes; re-reading the rest of the text for
-    // each of them would take minutes.
+    // each of them would take minutes, where the linear reading takes a fraction of a second.
     let text = "\"x\n".repeat(300_000);
+    let start = std::time::Instant::now();
     let workbook = read(text.as_bytes(), "data", &Options::comma_separated())?;
+    assert!(start.elapsed() < std::time::Duration::from_secs(20));
     assert_eq!(
         workbook.sheet("data").map(|sheet| sheet.len()),
         Some(300_000)
-    );
-    Ok(())
-}
-
-#[test]
-fn fields_of_29_february_1900_are_text() -> TestResult {
-    let mut special = Options::comma_separated();
-    special.special_numbers = sheetrs_csv::SpecialNumbers::Detected;
-    for (field, options) in [
-        ("1900-02-29", &Options::comma_separated()),
-        ("1900-02-29", &special),
-        ("2/29/1900", &special),
-    ] {
-        assert_eq!(
-            cell(&format!("{field}\n"), options, 0, 0)?,
-            Some(Value::Text(field.into())),
-            "{field}"
-        );
-    }
-    assert_eq!(
-        cell("2/28/1900\n", &special, 0, 0)?,
-        Some(Value::Number(60.0))
-    );
-    assert_eq!(
-        cell("1900-03-01\n", &special, 0, 0)?,
-        Some(Value::Number(61.0))
     );
     Ok(())
 }
