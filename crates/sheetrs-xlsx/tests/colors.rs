@@ -123,6 +123,23 @@ fn font_colors() -> Vec<String> {
     colors
 }
 
+/// The style of the first font whose element is `color`: the one that the cases give to the cell of
+/// that style.
+fn font_index(color: &str) -> usize {
+    font_colors()
+        .iter()
+        .position(|known| known == color)
+        .unwrap_or_else(|| panic!("no font of color {color}"))
+}
+
+/// The style of the fill whose element is `fill`.
+fn fill_index(fill: &str) -> usize {
+    fills()
+        .iter()
+        .position(|known| known == fill)
+        .unwrap_or_else(|| panic!("no fill {fill}"))
+}
+
 /// The fills that the cases try: every pattern, the default colors, a gradient.
 fn fills() -> Vec<String> {
     let mut fills: Vec<String> = vec![
@@ -187,8 +204,8 @@ fn fills() -> Vec<String> {
 fn sweep(theme: bool, tail: &str) -> Case {
     let (fonts, fills) = (font_colors(), fills());
     let mut xfs = vec![(0, 0, 0)];
-    xfs.extend((1..fonts.len()).map(|font| (u32::try_from(font).unwrap_or(0), 0, 0)));
-    xfs.extend((1..fills.len()).map(|fill| (0, u32::try_from(fill).unwrap_or(0), 0)));
+    xfs.extend((1..fonts.len()).map(|font| (u32::try_from(font).expect("an index of style"), 0, 0)));
+    xfs.extend((1..fills.len()).map(|fill| (0, u32::try_from(fill).expect("an index of style"), 0)));
     Case {
         fonts,
         fills,
@@ -400,8 +417,8 @@ fn read(name: &str) -> Result<Workbook, Box<dyn StdError>> {
 /// The position of the cell of the case whose style is `style`.
 fn cell_of(style: usize) -> CellPos {
     CellPos {
-        row: u32::try_from(style / COLUMNS).unwrap_or(0),
-        col: u32::try_from(style % COLUMNS).unwrap_or(0),
+        row: u32::try_from(style / COLUMNS).expect("a style that fits a row"),
+        col: u32::try_from(style % COLUMNS).expect("a style that fits a column"),
     }
 }
 
@@ -467,14 +484,14 @@ fn font_colors_follow_the_theme_the_tint_and_the_palette() -> Result<(), Box<dyn
     assert_eq!(font(20), Some(0x44_72C4));
     assert_eq!(font(21), Some(0x00_FF00));
     assert_eq!(font(23), Some(0x00_FF00));
-    let first_theme = 27;
+    let first_theme = font_index(r#"<color theme="0"/>"#);
     // The first two entries of a theme are its light and dark colors, the system ones the office has.
     assert_eq!(font(first_theme), Some(0xFF_FFFF));
     assert_eq!(font(first_theme + 1), Some(0x00_0000));
     assert_eq!(font(first_theme + 2), Some(0xE7_E6E6));
     assert_eq!(font(first_theme + 3), Some(0x44_546A));
     assert_eq!(font(first_theme + 12), None);
-    let first_indexed = first_theme + 14;
+    let first_indexed = font_index(r#"<color indexed="0"/>"#);
     assert_eq!(font(first_indexed + 10), Some(0xFF_0000));
     assert_eq!(font(first_indexed + 63), Some(0x33_3333));
     assert_eq!(font(first_indexed + 64), Some(0x00_0000));
@@ -486,8 +503,8 @@ fn font_colors_follow_the_theme_the_tint_and_the_palette() -> Result<(), Box<dyn
 #[test]
 fn colors_without_a_theme_or_with_a_palette_are_unknown() -> Result<(), Box<dyn StdError>> {
     let fonts = font_colors().len();
-    let first_theme = 27;
-    let first_indexed = first_theme + 14;
+    let first_theme = font_index(r#"<color theme="0"/>"#);
+    let first_indexed = font_index(r#"<color indexed="0"/>"#);
     let workbook = read("no_theme")?;
     assert_eq!(colors(&workbook, first_theme + 4).0, None);
     // A fill of a color that is not known is white.
@@ -495,7 +512,7 @@ fn colors_without_a_theme_or_with_a_palette_are_unknown() -> Result<(), Box<dyn 
         + fills()
             .iter()
             .position(|fill| fill.contains("tint=\"0.5999"))
-            .unwrap_or(0);
+            .expect("a fill with that tint");
     assert_eq!(colors(&workbook, solid_theme).1, Some(0xFF_FFFF));
     let workbook = read("palette")?;
     assert_eq!(colors(&workbook, first_indexed + 10).0, None);
@@ -508,8 +525,7 @@ fn patterns_mix_their_colors() -> Result<(), Box<dyn StdError>> {
     let workbook = read("theme")?;
     let fonts = font_colors().len();
     let fill = |fill: &str| {
-        let index = fills().iter().position(|known| known == fill).unwrap_or(0);
-        colors(&workbook, fonts - 1 + index).1
+        colors(&workbook, fonts - 1 + fill_index(fill)).1
     };
     assert_eq!(fill(r#"<patternFill patternType="none"/>"#), None);
     assert_eq!(
