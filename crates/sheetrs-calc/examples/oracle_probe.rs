@@ -1,8 +1,8 @@
-//! A tool to ask the oracle for the bits of formulas, to try an algorithm against them offline. It
-//! reads the formulas (grammar of the oracle, one per line; a line `CELL<TAB>content` sets a cell of the sheet
-//! and its value is reported) from the file that `SHEETRS_PROBE_IN` names
-//! and writes `formula`, a tab and the result (`n:` and the hexadecimal bits of a number, `e:` and an
-//! error, `s:` and a text) to the file that `SHEETRS_PROBE_OUT` names. It checks nothing of the engine.
+//! A tool to ask the oracle for the bits of formulas, to try an algorithm against them offline:
+//! `oracle_probe <input> <output>` (needs `LibreOffice` 26.8 and the Python UNO bridge). It reads the formulas
+//! (grammar of the oracle, one per line; a line `CELL<TAB>content` sets a cell of the sheet and its value is
+//! reported) from `input` and writes `formula`, a tab and the result (`n:` and the hexadecimal bits of a number,
+//! `e:` and an error, `s:` and a text) to `output`. It checks nothing of the engine.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -11,14 +11,10 @@ use sheetrs_testkit::case::{Case, CellInput, Op, Read, SheetSpec};
 use sheetrs_testkit::oracle;
 use sheetrs_testkit::stale::oracle_cell;
 
-#[test]
-#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn probe_formulas() -> Result<(), Box<dyn std::error::Error>> {
-    let (Ok(input), Ok(output)) = (
-        std::env::var("SHEETRS_PROBE_IN"),
-        std::env::var("SHEETRS_PROBE_OUT"),
-    ) else {
-        return Ok(());
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut arguments = std::env::args().skip(1);
+    let (Some(input), Some(output)) = (arguments.next(), arguments.next()) else {
+        return Err("usage: oracle_probe <input> <output>".into());
     };
     let formulas: Vec<String> = std::fs::read_to_string(input)?
         .lines()

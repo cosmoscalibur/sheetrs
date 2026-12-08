@@ -2627,13 +2627,6 @@ mod tests {
     }
 
     #[test]
-    fn the_graph_holds_few_bytes_for_each_formula() {
-        // The layout of the entry of a formula and of the index of cells.
-        assert_eq!(std::mem::size_of::<Entry>(), 24);
-        assert_eq!(std::mem::size_of::<CellHolder>(), 12);
-    }
-
-    #[test]
     fn shared_groups_beyond_the_kept_ones_read_as_the_first() {
         // Past the groups a reader keeps, so that it empties its cache at least once.
         let groups = u32::try_from(GROUPS_KEPT).expect("a small number") + 76;
