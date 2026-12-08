@@ -12,6 +12,11 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 const DIR: &str = env!("CARGO_TARGET_TMPDIR");
 
+const OBSERVATIONS: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../sheetrs-testkit/data/table_edit_observations.tsv"
+));
+
 const MAIN: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const RELATIONSHIPS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const PACKAGE_RELATIONSHIPS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
@@ -247,8 +252,10 @@ fn tables_follow_the_lines_as_the_office_saves_them() -> TestResult {
         .collect();
     oracle::run(&cases)?.into_observed()?;
     let mut found = Vec::new();
+    let mut observed = String::new();
     for (index, (name, _, operation)) in edits.iter().enumerate() {
         let theirs = table_of(&std::fs::read(format!("{DIR}/table_oracle_{index}.xlsx"))?)?;
+        writeln!(observed, "{name}\t{}", theirs.as_deref().unwrap_or("none"))?;
         let mut workbook = sheetrs_xlsx::read(Cursor::new(std::fs::read(&source)?))?;
         apply(&mut workbook, operation)?;
         let mut written = Cursor::new(Vec::new());
@@ -259,6 +266,39 @@ fn tables_follow_the_lines_as_the_office_saves_them() -> TestResult {
         }
     }
     assert!(found.is_empty(), "\n{}", found.join("\n"));
+    assert_eq!(
+        observed, OBSERVATIONS,
+        "table_edit_observations.tsv is not what the oracle saves"
+    );
+    Ok(())
+}
+
+/// What the table of the package says after the model applies `operation` and writes the package.
+fn table_after(operation: &Operation) -> Result<Option<String>, Box<dyn std::error::Error>> {
+    let mut workbook = sheetrs_xlsx::read(Cursor::new(package()?))?;
+    apply(&mut workbook, operation)?;
+    let mut written = Cursor::new(Vec::new());
+    sheetrs_xlsx::write(&workbook, &mut written)?;
+    table_of(written.get_ref())
+}
+
+/// The table of the package follows each edit of the lines as the oracle's does when it saves the package
+/// (`table_edit_observations.tsv`).
+#[test]
+fn tables_follow_the_lines_as_the_observations_say() -> TestResult {
+    let edits = table_edits();
+    let mut seen = 0;
+    for line in OBSERVATIONS.lines() {
+        let (name, theirs) = line.split_once('\t').ok_or("a line of two fields")?;
+        let (_, _, operation) = edits
+            .iter()
+            .find(|(edit, ..)| *edit == name)
+            .ok_or_else(|| format!("no edit called {name:?}"))?;
+        let ours = table_after(operation)?;
+        assert_eq!(ours.as_deref().unwrap_or("none"), theirs, "{name}");
+        seen += 1;
+    }
+    assert_eq!(seen, edits.len(), "an edit has no observation");
     Ok(())
 }
 

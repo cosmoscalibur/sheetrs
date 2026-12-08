@@ -696,6 +696,43 @@ fn searching_values_looks_at_what_each_replacement_leaves_in_the_readers() -> Te
     Ok(())
 }
 
+#[test]
+fn a_replacement_visits_by_columns_whatever_the_search_says() -> TestResult {
+    // `A2` reads `B1`: it is visited before `B1` is replaced, and it still shows what matches, also when the search
+    // is by rows (which the oracle does not honor when it replaces).
+    for by_row in [false, true] {
+        let mut workbook = Workbook::new();
+        put(
+            &mut workbook,
+            &[
+                (0, 1, Value::Text("foo".into()), None, false),
+                (1, 0, Value::Text("foo".into()), Some("B1"), false),
+            ],
+        )?;
+        run(
+            &mut workbook,
+            &Clipboard::new(),
+            &[Operation::FindReplace {
+                within: rect("S1", (0, 0), (1, 1)).into(),
+                search: sheetrs_ops::Search {
+                    text: "foo".to_owned(),
+                    matching: sheetrs_ops::Matching::Contains,
+                    case_sensitive: false,
+                    by_row,
+                    syntax: sheetrs_ops::Syntax::Text,
+                    look_in: sheetrs_ops::SearchIn::Values,
+                    filtered_rows: false,
+                },
+                replacement: "zap".to_owned(),
+            }],
+        )?;
+        assert_eq!(held(&workbook, "S1", 0, 1).0, Value::Text("zap".into()));
+        assert_eq!(held(&workbook, "S1", 1, 0).0, Value::Text("zap".into()));
+        assert_eq!(clip_formula(&workbook, "S1", 1, 0), None, "by_row {by_row}");
+    }
+    Ok(())
+}
+
 /// An XLSX of one sheet, `S1`, with a note in each of `A1`, `B2`, `C3` and `D4`: the part with their
 /// texts, the legacy drawing that places them and the relationships of the sheet.
 fn workbook_with_notes() -> Result<Workbook, Box<dyn std::error::Error>> {
@@ -3308,6 +3345,55 @@ fn named(workbook: &mut Workbook, name: &str, scope: Option<usize>, expression: 
 }
 
 #[test]
+fn a_copy_keeps_the_arrays_the_merged_areas_and_the_conditional_formats() -> TestResult {
+    use sheetrs_core::{ConditionOperator, ConditionalEntry, ConditionalFormat};
+    let mut workbook = Workbook::new();
+    let mut builder = workbook.sheet_builder("A");
+    builder.fill_array(
+        CellPos { row: 1, col: 0 },
+        CellPos { row: 3, col: 0 },
+        "ROW(1:3)",
+    )?;
+    assert!(builder.add_merged_area(CellPos { row: 4, col: 1 }, CellPos { row: 5, col: 2 }));
+    builder.add_conditional_format(ConditionalFormat {
+        areas: Vec::new(),
+        entries: vec![ConditionalEntry::Condition {
+            operator: ConditionOperator::Greater,
+            first: "1".to_owned(),
+            second: String::new(),
+        }],
+    });
+    builder.finish();
+    apply(&mut workbook, &duplicate("A", Some("X"), 1))?;
+    let original = workbook.sheet("A").ok_or("no sheet")?;
+    let copy = workbook.sheet("X").ok_or("no copy")?;
+    assert_eq!(
+        copy.array_areas(),
+        [(CellPos { row: 1, col: 0 }, CellPos { row: 3, col: 0 })]
+    );
+    assert_eq!(copy.array_areas(), original.array_areas());
+    assert_eq!(
+        copy.merged_areas(),
+        [(CellPos { row: 4, col: 1 }, CellPos { row: 5, col: 2 })]
+    );
+    assert_eq!(copy.conditional_formats(), original.conditional_formats());
+    assert_eq!(copy.conditional_formats().len(), 1);
+    // The arrays of the copy move with the copy alone.
+    apply(&mut workbook, &Operation::add_rows("X", 0, 2))?;
+    let copy = workbook.sheet("X").ok_or("no copy")?;
+    let original = workbook.sheet("A").ok_or("no sheet")?;
+    assert_eq!(
+        copy.array_areas(),
+        [(CellPos { row: 3, col: 0 }, CellPos { row: 5, col: 0 })]
+    );
+    assert_eq!(
+        original.array_areas(),
+        [(CellPos { row: 1, col: 0 }, CellPos { row: 3, col: 0 })]
+    );
+    Ok(())
+}
+
+#[test]
 fn sheet_copy_keeps_cells_formulas_rows() -> TestResult {
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("A");
@@ -3650,6 +3736,22 @@ fn hidden_columns_round_trip() -> TestResult {
             [(1, 2, true), (5, 5, true)]
         );
     }
+    Ok(())
+}
+
+#[test]
+fn columns_given_as_filtered_are_hidden_and_shown_as_any_hidden_column() -> TestResult {
+    let mut workbook = framed_workbook()?;
+    let filtered = LineAttrs {
+        visibility: LineVisibility::Filtered,
+        ..LineAttrs::default()
+    };
+    workbook.replace_column_attrs(0, 1, 2, &filtered)?;
+    assert_eq!(cols_of(&workbook), [(1, 2, true, None)]);
+    apply(&mut workbook, &columns_of(&[(1, 2)], true))?;
+    assert_eq!(cols_of(&workbook), [(1, 2, true, None)]);
+    apply(&mut workbook, &columns_of(&[(1, 2)], false))?;
+    assert_eq!(cols_of(&workbook), []);
     Ok(())
 }
 

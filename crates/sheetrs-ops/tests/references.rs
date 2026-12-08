@@ -630,6 +630,9 @@ fn an_unknown_sheet_changes_nothing() -> TestResult {
         Operation::Hide {
             target: Refs::Many(vec![rows("S1", 1, 1).into(), sheet("Other").into()]),
         },
+        Operation::Insert {
+            target: Refs::Many(vec![rows("S1", 1, 1).into(), rows("Other", 1, 1).into()]),
+        },
         Operation::Clear {
             target: Refs::Many(vec![
                 cells("S1", (0, 0), (0, 0)).into(),
@@ -647,6 +650,27 @@ fn an_unknown_sheet_changes_nothing() -> TestResult {
         assert!(matches!(result, Err(Error::NoSuchSheet(_))), "{result:?}");
         assert_eq!(book.fingerprint(), before);
     }
+    Ok(())
+}
+
+#[test]
+fn a_failed_show_leaves_the_hidden_rows_hidden() -> TestResult {
+    let mut book = workbook()?;
+    run(
+        &mut book,
+        &Operation::Hide {
+            target: rows("S1", 1, 1).into(),
+        },
+    )?;
+    let before = book.fingerprint();
+    let result = run(
+        &mut book,
+        &Operation::Show {
+            target: Refs::Many(vec![rows("S1", 1, 1).into(), sheet("Other").into()]),
+        },
+    );
+    assert!(matches!(result, Err(Error::NoSuchSheet(_))), "{result:?}");
+    assert_eq!(book.fingerprint(), before);
     Ok(())
 }
 

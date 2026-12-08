@@ -1289,6 +1289,55 @@ fn replacing_values_makes_constants() -> TestResult {
     Ok(())
 }
 
+/// A replacement of values that the order of the visit decides: `A2` reads `B1`, which a search by columns reaches
+/// after `A2` and a search by rows before it. The oracle replaces by columns whatever the search says.
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_replacement_visits_by_columns_whatever_the_search_says() -> TestResult {
+    for by_row in [false, true] {
+        let case = Case {
+            name: "replace_by_row".to_owned(),
+            sheets: vec![sheet(
+                "S1",
+                &[
+                    ("B1", CellInput::Text("foo".to_owned())),
+                    ("A2", formula("=B1")),
+                ],
+            )],
+            ops: vec![
+                Op::FindReplace {
+                    sheet: "S1".to_owned(),
+                    range: "A1:B2".to_owned(),
+                    search: "foo".to_owned(),
+                    replace: "zap".to_owned(),
+                    case_sensitive: false,
+                    whole_cell: false,
+                    values: true,
+                    options: sheetrs_testkit::case::SearchOptions {
+                        by_row,
+                        ..sheetrs_testkit::case::SearchOptions::default()
+                    },
+                },
+                Op::Recalculate,
+            ],
+            reads: vec![read("S1", "A1:B2")],
+        };
+        let mut model = replace_in_model("foo", "zap", sheetrs_ops::SearchIn::Values);
+        if let Operation::FindReplace { within, search, .. } = &mut model {
+            *within = sheetrs_ops::CellsRef {
+                sheet: "S1".to_owned(),
+                first: CellPos { row: 0, col: 0 },
+                last: CellPos { row: 1, col: 1 },
+            }
+            .into();
+            search.by_row = by_row;
+        }
+        let found = differences_with(case, calculated_all, &[model], recalculated, &[])?;
+        assert!(found.is_empty(), "by_row {by_row}\n{}", found.join("\n"));
+    }
+    Ok(())
+}
+
 /// The cells of a column with the number formats they have in the oracle: what a number, a
 /// percentage, a date and a time show is not what a search looks at.
 const EDIT_LINE_CELLS: &[(&str, f64, &str)] = &[

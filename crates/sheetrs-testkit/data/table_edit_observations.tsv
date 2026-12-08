@@ -1,0 +1,20 @@
+row inside	ref Some("B2:E6") filter Some("B2:E6") columns 1:h1,2:h2,3:h3,4:h4
+header row	ref Some("B2:E6") filter Some("B2:E6") columns 1:h1,2:h2,3:h3,4:h4
+row before	ref Some("B1:E6") filter Some("B1:E6") columns 1:h1,2:h2,3:h3,4:h4
+last row	ref Some("B2:E6") filter Some("B2:E6") columns 1:h1,2:h2,3:h3,4:h4
+rows after	ref Some("B2:E7") filter Some("B2:E7") columns 1:h1,2:h2,3:h3,4:h4
+every data row	none
+every row	none
+column inside	ref Some("B2:D7") filter Some("B2:D7") columns 1:h1,2:h3,3:h4
+first column	ref Some("B2:D7") filter Some("B2:D7") columns 1:h2,2:h3,3:h4
+column before	ref Some("A2:D7") filter Some("A2:D7") columns 1:h1,2:h2,3:h3,4:h4
+last column	ref Some("B2:D7") filter Some("B2:D7") columns 1:h1,2:h2,3:h3
+column after	ref Some("B2:E7") filter Some("B2:E7") columns 1:h1,2:h2,3:h3,4:h4
+two columns	ref Some("B2:C7") filter Some("B2:C7") columns 1:h1,2:h4
+every column	none
+rows added inside	ref Some("B2:E9") filter Some("B2:E9") columns 1:h1,2:h2,3:h3,4:h4
+row added at the header	ref Some("B3:E8") filter Some("B3:E8") columns 1:h1,2:h2,3:h3,4:h4
+row added after	ref Some("B2:E7") filter Some("B2:E7") columns 1:h1,2:h2,3:h3,4:h4
+column added inside	ref Some("B2:F7") filter Some("B2:F7") columns 1:h1,2:Column2,3:h2,4:h3,5:h4
+column added at the start	ref Some("C2:F7") filter Some("C2:F7") columns 1:h1,2:h2,3:h3,4:h4
+column added after	ref Some("B2:E7") filter Some("B2:E7") columns 1:h1,2:h2,3:h3,4:h4

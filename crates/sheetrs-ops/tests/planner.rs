@@ -584,6 +584,33 @@ fn hidden_runs_fuse() -> TestResult {
 }
 
 #[test]
+fn hidden_columns_fuse() -> TestResult {
+    let base = fresh()?;
+    let hide = |first, count| Operation::hide_columns("S1", &[(first, count)]);
+    let show = |first, count| Operation::show_columns("S1", &[(first, count)]);
+    let operations = [hide(1, 2), hide(3, 1), show(2, 1)];
+    // What is left is the last state of each column: column 2 shown, columns 1 and 3 hidden.
+    assert_eq!(
+        planned(&base, &operations),
+        vec![show(2, 1), Operation::hide_columns("S1", &[(1, 1), (3, 1)])]
+    );
+    assert!(agrees(&base, &operations));
+    Ok(())
+}
+
+#[test]
+fn consecutive_column_insertions_keep_their_order() -> TestResult {
+    let base = fresh()?;
+    let operations = [
+        Operation::add_columns("S1", 1, 1),
+        Operation::add_columns("S1", 1, 2),
+    ];
+    assert_eq!(planned(&base, &operations), operations.to_vec());
+    assert!(agrees(&base, &operations));
+    Ok(())
+}
+
+#[test]
 fn calculations_fuse() -> TestResult {
     let base = fresh()?;
     let calculate = Operation::Calculate { now: NOW };

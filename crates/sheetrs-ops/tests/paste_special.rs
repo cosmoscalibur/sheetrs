@@ -1113,6 +1113,67 @@ fn cut_and_other_workbooks_refuse_new_options() -> TestResult {
 }
 
 #[test]
+fn another_workbook_takes_the_kinds_of_cells_that_are_asked_for_and_skips_the_empty_ones()
+-> TestResult {
+    let clipboard = Clipboard::new();
+    let mut source = workbook_of(&[num("A1", 1.0), text("B1", "x"), form("C1", n(2.0), "A1+1")])?;
+    execute_with(
+        &mut source,
+        &[Operation::Copy {
+            target: cells((0, 0), (0, 3)).into(),
+        }],
+        Clock::Fixed(45_000.5),
+        &clipboard,
+    )?;
+    let paste = |what: PasteWhat, skip_empty: bool| Operation::PasteSpecial {
+        target: cells((4, 0), (4, 0)).into(),
+        what,
+        skip_empty,
+        operation: None,
+        transpose: false,
+        shift: None,
+    };
+    let prefilled = || workbook_of(&[num("A5", 9.0), text("B5", "y"), num("D5", 7.0)]);
+    // Numbers only: the text stays, the formula arrives as the number it shows, and the empty cell of the source
+    // empties the one it covers.
+    let mut other = prefilled()?;
+    execute_with(
+        &mut other,
+        &[paste(PasteWhat::NUMBERS, false)],
+        Clock::Fixed(45_000.5),
+        &clipboard,
+    )?;
+    assert_eq!(observed(&other, 4, 0), (Held::Number(1.0), String::new()));
+    assert_eq!(
+        observed(&other, 4, 1),
+        (Held::Text("y".to_owned()), String::new())
+    );
+    assert_eq!(observed(&other, 4, 2), (Held::Number(2.0), String::new()));
+    assert_eq!(observed(&other, 4, 3), (Held::Empty, String::new()));
+    // Everything but the empty cells: what the empty cell would empty stays.
+    let mut other = prefilled()?;
+    execute_with(
+        &mut other,
+        &[paste(
+            PasteWhat::NUMBERS | PasteWhat::STRINGS | PasteWhat::FORMULAS,
+            true,
+        )],
+        Clock::Fixed(45_000.5),
+        &clipboard,
+    )?;
+    assert_eq!(
+        observed(&other, 4, 1),
+        (Held::Text("x".to_owned()), String::new())
+    );
+    assert_eq!(
+        observed(&other, 4, 2),
+        (Held::Number(2.0), "=A5+1".to_owned())
+    );
+    assert_eq!(observed(&other, 4, 3), (Held::Number(7.0), String::new()));
+    Ok(())
+}
+
+#[test]
 fn shift_reads_sheet_name_other_case() -> TestResult {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("Ñandú");
