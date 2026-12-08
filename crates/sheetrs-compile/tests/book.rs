@@ -10,6 +10,8 @@ use sheetrs_compile::{
 };
 use sheetrs_core::{Cell, CellPos, CellRef, Formula, Validation, ValidationKind, Value, Workbook};
 
+mod paths;
+
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn at(address: &str) -> Result<CellPos, Box<dyn std::error::Error>> {
@@ -24,21 +26,8 @@ const NOTES: &str = "<comments><authors><author>a</author></authors><commentList
 const SHAPES: &str = "<xml xmlns:v=\"v\" xmlns:x=\"x\"><v:shape id=\"A1\"><x:ClientData ObjectType=\"Note\"><x:Row>0</x:Row><x:Column>0</x:Column></x:ClientData></v:shape></xml>";
 const SHEET_RELS: &str = "<Relationships><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments\" Target=\"../comments1.xml\"/><Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/vmlDrawing\" Target=\"../drawings/vmlDrawing1.vml\"/></Relationships>";
 
-/// A path of its own for each call, since the tests run side by side.
 fn unique_path(stem: &str, format: BookFormat) -> std::path::PathBuf {
-    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let count = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    // The identifier of the process is not available under WASI.
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_nanos());
-    // The standard library knows no directory for temporary files under WASI.
-    let directory = if cfg!(target_os = "wasi") {
-        std::path::PathBuf::from("/tmp")
-    } else {
-        std::env::temp_dir()
-    };
-    directory.join(format!("{stem}_{stamp}_{count}.{}", format.extension()))
+    paths::unique_path(stem, format.extension())
 }
 
 fn options() -> RunOptions {

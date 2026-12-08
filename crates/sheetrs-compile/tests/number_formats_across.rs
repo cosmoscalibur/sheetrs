@@ -157,6 +157,14 @@ fn compare_codes(
     found: &[(String, u16)],
     differences: &mut Vec<String>,
 ) {
+    if expected.len() != found.len() {
+        differences.push(format!(
+            "{what}: {} rows of the oracle, {} of ours",
+            expected.len(),
+            found.len()
+        ));
+        return;
+    }
     for (row, (want, got)) in expected.iter().zip(found).enumerate() {
         if (&want.0, want.1) != (&got.0, got.1) {
             differences.push(format!(
@@ -178,6 +186,15 @@ fn compare_shown(
     found: &[Shown],
     differences: &mut Vec<String>,
 ) {
+    if expected.len() < codes.len() || found.len() < codes.len() {
+        differences.push(format!(
+            "{what}: {} rows of the oracle and {} written for {} codes",
+            expected.len(),
+            found.len(),
+            codes.len()
+        ));
+        return;
+    }
     let mut parts = what.split(" written as ");
     let same_format = parts.next() == parts.next();
     for (row, (want, got)) in expected.iter().zip(found).take(codes.len()).enumerate() {
@@ -270,6 +287,15 @@ fn formats_survive_both_formats() -> Result<(), Box<dyn StdError>> {
             &dump(&path, rows)?,
             &mut differences,
         );
+    }
+    // A known format that shows no difference leaves the list.
+    for (code, _) in KNOWN {
+        let marker = format!("Some({code:?})");
+        if !differences.iter().any(|line| line.contains(&marker)) {
+            differences.push(format!(
+                "{code:?} is listed as known and shows no difference"
+            ));
+        }
     }
     differences.retain(|line| {
         !KNOWN

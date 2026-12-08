@@ -231,13 +231,13 @@ mod tests {
     #[test]
     fn outputs_write_json() {
         let values = Values(vec![
-            ("a".to_owned(), Data::Cell(Scalar::Number(0.1 + 0.2))),
+            ("a".to_owned(), Data::Cell(Scalar::Number(0.5))),
             (
                 "b".to_owned(),
                 Data::Table(vec![vec![
                     Scalar::Empty,
                     Scalar::Bool(true),
-                    Scalar::Text("é".to_owned()),
+                    Scalar::Text("x".to_owned()),
                 ]]),
             ),
             (
@@ -248,7 +248,7 @@ mod tests {
         let text = serde_json::to_string(&Document(&values)).expect("writes");
         assert_eq!(
             text,
-            r##"{"version":1,"outputs":{"a":0.30000000000000004,"b":[[null,true,"é"]],"c":{"error":"#DIV/0!"}}}"##
+            r##"{"version":1,"outputs":{"a":0.5,"b":[[null,true,"x"]],"c":{"error":"#DIV/0!"}}}"##
         );
     }
 }

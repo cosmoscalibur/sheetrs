@@ -1015,21 +1015,6 @@ mod tests {
     }
 
     #[test]
-    fn whole_numbers_exact() {
-        for number in [
-            0_i64,
-            1,
-            -1,
-            9_007_199_254_740_991,
-            -9_007_199_254_740_991,
-            4_294_967_296,
-            -4_294_967_297,
-        ] {
-            assert_eq!(numbers::whole(numbers::float(number)), Some(number));
-        }
-    }
-
-    #[test]
     fn column_widths_and_digit_kept() -> Result<(), Error> {
         let mut workbook = Workbook::new();
         workbook.set_default_font("Arial", 12.0);

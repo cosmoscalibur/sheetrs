@@ -1,12 +1,13 @@
 //! The compiler: manifest, detection, pruning, the compiled form and the run.
 
 mod common;
+mod paths;
 
 use common::{TestResult, at, formula, num, text, workbook};
 use sheetrs_calc::{Clock, Options, recalculate};
 use sheetrs_compile::{
-    Data, Error, Manifest, Payload, Program, RunOptions, Scalar, SystemClock, Values, artifact,
-    compile, compile_at, decode, detect, encode, payload_of,
+    Data, Error, Manifest, Program, RunOptions, Scalar, SystemClock, Values, artifact, compile,
+    compile_at, decode, detect, encode, payload_of,
 };
 use sheetrs_core::{CellPos, Settings, Value, ValueRef, Workbook};
 
@@ -70,6 +71,17 @@ fn scalar(values: &Values, name: &str) -> Option<Scalar> {
         .and_then(|(_, data)| match data {
             Data::Cell(scalar) => Some(scalar.clone()),
             Data::Table(_) => None,
+        })
+}
+
+fn table(values: &Values, name: &str) -> Option<Vec<Vec<Scalar>>> {
+    values
+        .0
+        .iter()
+        .find(|(key, _)| key == name)
+        .and_then(|(_, data)| match data {
+            Data::Table(rows) => Some(rows.clone()),
+            Data::Cell(_) => None,
         })
 }
 
@@ -207,15 +219,20 @@ const ZONE: &str = "Pacific/Kiritimati";
 #[test]
 fn compiled_workbook_runs_with_the_clock_it_was_compiled_with() -> TestResult {
     if std::env::var_os("SHEETRS_ZONE_CHILD").is_none() {
-        let status = std::process::Command::new(std::env::current_exe()?)
+        let output = std::process::Command::new(std::env::current_exe()?)
             .args([
                 "--exact",
                 "compiled_workbook_runs_with_the_clock_it_was_compiled_with",
             ])
             .env("TZ", ZONE)
             .env("SHEETRS_ZONE_CHILD", "1")
-            .status()?;
-        assert!(status.success());
+            .output()?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        // The process that ran no test (the name changed) exits with success too.
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}"
+        );
         return Ok(());
     }
     let run = |clock: &str| -> Result<f64, Box<dyn std::error::Error>> {
@@ -844,7 +861,6 @@ fn bad_inputs_refused() -> TestResult {
 fn payload_artifact_roundtrip() -> TestResult {
     let compiled = compile(&mut model()?, None, None)?;
     let bytes = compiled.payload.to_bytes()?;
-    assert_eq!(Payload::from_bytes(&bytes)?, compiled.payload);
     let file = artifact(b"\x7fELF-runtime", &bytes);
     let found = payload_of(&file).expect("payload");
     let mut program = sheetrs_compile::load(found)?;
@@ -893,19 +909,27 @@ fn volatile_injected_clock_seed() -> TestResult {
 }
 
 #[test]
-fn json_in_out() -> TestResult {
+fn json_inputs_drive_the_run() -> TestResult {
     let compiled = compile(&mut model()?, None, None)?;
     let mut program = Program::load(&compiled.payload)?;
     let inputs = Values::from_json(br#"{"inputs": {"Data!B1": 2, "Data!A1:A3": [1, 2, 4]}}"#)?;
     let outputs = program.run(&inputs, &clock())?;
-    let text = serde_json::to_string(&sheetrs_compile::Document(&outputs))?;
-    assert!(
-        text.contains(r##""Calc!B1":{"error":"#DIV/0!"}"##),
-        "{text}"
+    assert_eq!(
+        scalar(&outputs, "Calc!B1"),
+        Some(Scalar::Error("#DIV/0!".to_owned()))
     );
-    assert!(
-        text.contains(r#""Calc!A1:A3":[[7.0],[14.0],["low"]]"#),
-        "{text}"
+    let table = outputs
+        .0
+        .iter()
+        .find(|(key, _)| key == "Calc!A1:A3")
+        .map(|(_, data)| data.clone());
+    assert_eq!(
+        table,
+        Some(Data::Table(vec![
+            vec![number(7.0)],
+            vec![number(14.0)],
+            vec![Scalar::Text("low".to_owned())],
+        ]))
     );
     Ok(())
 }
@@ -962,7 +986,8 @@ fn embedded_book_written_with_inputs() -> TestResult {
     let mut program = Program::load(&compiled.payload)?;
     let inputs = Values::from_json(br#"{"Data!B1": 2, "Data!A1:A3": [1, 2, 4]}"#)?;
     let whole = program.run_book(&inputs, &clock())?;
-    let directory = common::scratch();
+    let directory = paths::unique_path("embedded_out", "d");
+    std::fs::create_dir_all(&directory)?;
     let path = directory.join("embedded_out.xlsx");
     write_book(&whole, BookFormat::Xlsx, &path)?;
     let back = sheetrs_xlsx::read(std::fs::File::open(&path)?)?;
@@ -986,6 +1011,7 @@ fn embedded_book_written_with_inputs() -> TestResult {
                 .exists()
         );
     }
+    std::fs::remove_dir_all(&directory)?;
     Ok(())
 }
 
@@ -1498,6 +1524,12 @@ fn compiled_form_calculates_with_precision_as_shown_as_the_workbook_does() -> Te
     let mut program = Program::load(&compiled.payload)?;
     assert_eq!(program.run(&inputs, &clock())?, reference);
     assert_eq!(program.run(&Values::default(), &clock_all())?, reference);
+    // The inputs are 0.125 and 7.555, which `A1` and `A2` show as 0.13 and 7.56 (precision as shown):
+    // `B1` is 13 + 756 and the array cell `C1` is 13.
+    let first = table(&reference, "S!B1:B2").ok_or("the outputs of B")?;
+    assert_eq!(first[0], vec![Scalar::Number(769.0)]);
+    let second = table(&reference, "S!C1:C2").ok_or("the outputs of C")?;
+    assert_eq!(second[0], vec![Scalar::Number(13.0)]);
     Ok(())
 }
 
@@ -1608,7 +1640,20 @@ fn compiled_run_spills_a_dynamic_array_of_another_size_as_the_workbook_with_the_
             &clock(),
         )?;
         let mut program = Program::load(&compiled.payload)?;
-        assert_eq!(program.run(&inputs, &clock())?, reference, "{size}");
+        let outputs = program.run(&inputs, &clock())?;
+        assert_eq!(outputs, reference, "{size}");
+        // The array spills over as many cells as the input says, and the rest of the output is empty.
+        let rows = table(&outputs, "S!A1:A5").ok_or("the outputs are a table")?;
+        let expected: Vec<Vec<Scalar>> = (1..=5)
+            .map(|row| {
+                vec![if f64::from(row) <= size {
+                    Scalar::Number(f64::from(row))
+                } else {
+                    Scalar::Empty
+                }]
+            })
+            .collect();
+        assert_eq!(rows, expected, "{size}");
     }
     Ok(())
 }

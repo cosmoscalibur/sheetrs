@@ -12,6 +12,8 @@ use sheetrs_core::{
     Cell, CellPos, CellRef, Formula, LineAttrs, LineVisibility, NamedExpression, Value, Workbook,
 };
 
+mod paths;
+
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 /// What a cell of a test workbook holds.
@@ -57,16 +59,6 @@ fn n(value: f64) -> CellInput {
 
 fn t(value: &str) -> CellInput {
     CellInput::Text(value.to_owned())
-}
-
-/// A directory the tests write in: the one of the system, and `/tmp` under WASI, where the
-/// standard library does not know one.
-fn scratch() -> std::path::PathBuf {
-    if cfg!(target_os = "wasi") {
-        std::path::PathBuf::from("/tmp")
-    } else {
-        std::env::temp_dir()
-    }
 }
 
 fn at(address: &str) -> Result<CellPos, Box<dyn std::error::Error>> {
@@ -243,7 +235,7 @@ fn save(book: &Spec, label: &str, format: BookFormat) -> Result<Book, Box<dyn st
             all: true,
         },
     )?;
-    let path = scratch().join(format!("equiv_{label}.{}", format.extension()));
+    let path = paths::unique_path(&format!("equiv_{label}"), format.extension());
     write_book(&workbook, format, &path)?;
     let bytes = std::fs::read(&path)?;
     std::fs::remove_file(path)?;
@@ -594,6 +586,73 @@ fn sheets_names_and_hidden_rows() -> Spec {
             vec![("S1", "C1", n(0.0))],
         ],
     }
+}
+
+/// The rows of an output that the compiled workbook gives for the inputs it was made with.
+fn output_rows(spec: &Spec, key: &str) -> Result<Vec<Vec<Scalar>>, Box<dyn std::error::Error>> {
+    let compiled = compile(&mut spec.workbook()?, None, None)?;
+    let values = Program::load(&compiled.payload)?.run(&Values::default(), &options())?;
+    values
+        .0
+        .iter()
+        .find(|(name, _)| name == key)
+        .map(|(_, data)| rows_of_data(data))
+        .ok_or_else(|| {
+            format!(
+                "{key} is not an output of {:?}",
+                values.0.iter().map(|(name, _)| name).collect::<Vec<_>>()
+            )
+            .into()
+        })
+}
+
+/// Equivalence with the workbook does not tell a result that both get wrong: the lookups give the
+/// values that their formulas define.
+#[test]
+fn compiled_lookups_give_the_defined_values() -> TestResult {
+    let rows = output_rows(&lookups(), "Out!A1:A10")?;
+    let column: Vec<Scalar> = rows.into_iter().map(|row| row[0].clone()).collect();
+    assert_eq!(
+        column,
+        [
+            Scalar::Number(30.0),
+            Scalar::Number(2.0),
+            Scalar::Number(2.5),
+            Scalar::Number(120.0),
+            Scalar::Number(3.0),
+            Scalar::Number(550.0),
+            Scalar::Error("#N/A".to_owned()),
+            Scalar::Text("none".to_owned()),
+            Scalar::Bool(true),
+            Scalar::Text("30-beta".to_owned()),
+        ]
+    );
+    Ok(())
+}
+
+/// The financial functions of the workbook give the annuity, the net present value and the future
+/// value of their definitions (to the 9th decimal, the same on every platform).
+#[test]
+fn compiled_finance_gives_the_defined_values() -> TestResult {
+    let rows = output_rows(&finance(), "Calc!B1:B9")?;
+    let column: Vec<Scalar> = rows.into_iter().map(|row| row[0].clone()).collect();
+    let close = |scalar: &Scalar, expected: f64| matches!(scalar, Scalar::Number(found) if (found - expected).abs() < 1e-9);
+    // 1000 over 120 months at 5 % a year, 1000 compounded 10 years with 100 paid in each year, the
+    // net present value of 100 to 500 at 5 %, the sum of them times 5 %, and the same value rounded.
+    assert!(close(&column[0], 10.606_551_523_907_555), "{:?}", column[0]);
+    assert!(close(&column[1], 2_886.683_880_332_326), "{:?}", column[1]);
+    assert!(
+        close(&column[2], 1_256.639_343_640_130_2),
+        "{:?}",
+        column[2]
+    );
+    assert_eq!(column[3], Scalar::Number(75.0));
+    assert_eq!(column[4], Scalar::Text("rich".to_owned()));
+    assert_eq!(column[5], Scalar::Error("#DIV/0!".to_owned()));
+    assert_eq!(column[6], Scalar::Number(-1.0));
+    assert_eq!(column[7], Scalar::Number(1_256.64));
+    assert!(close(&column[8], 1_331.64), "{:?}", column[8]);
+    Ok(())
 }
 
 #[test]

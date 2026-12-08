@@ -13,8 +13,24 @@ use zip::write::{SimpleFileOptions, ZipWriter};
 const MAIN: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const RELS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 
-/// A name, the rows of the sheet and the values the oracle gives.
-type Variant = (&'static str, String, Vec<(&'static str, f64)>);
+/// A name and the rows of the sheet.
+type Variant = (&'static str, String);
+
+const OBSERVATIONS: &str = include_str!("../../sheetrs-testkit/data/datatable_observations.tsv");
+
+/// The values that the oracle gives to the cells of the table of a variant.
+fn observed(name: &str) -> Result<Vec<(String, f64)>, Box<dyn StdError>> {
+    let mut cells = Vec::new();
+    for line in OBSERVATIONS.lines() {
+        let fields: Vec<&str> = line.split('\t').collect();
+        if let [variant, address, "FORMULA", _, value] = fields[..]
+            && variant == name
+        {
+            cells.push((address.to_owned(), value.parse()?));
+        }
+    }
+    Ok(cells)
+}
 
 fn n(address: &str, value: f64) -> String {
     format!(r#"<c r="{address}"><v>{value}</v></c>"#)
@@ -76,7 +92,6 @@ fn data_tables_calculate_as_the_oracle() -> Result<(), Box<dyn StdError>> {
                 n("A5", 3.0),
                 n("B5", 6.0)
             ),
-            vec![("B3", 2.0), ("B4", 4.0), ("B5", 6.0)],
         ),
         (
             "row",
@@ -91,7 +106,6 @@ fn data_tables_calculate_as_the_oracle() -> Result<(), Box<dyn StdError>> {
                 n("D3", 4.0),
                 n("E3", 6.0)
             ),
-            vec![("C3", 2.0), ("D3", 4.0), ("E3", 6.0)],
         ),
         (
             "two_dimensions",
@@ -109,10 +123,11 @@ fn data_tables_calculate_as_the_oracle() -> Result<(), Box<dyn StdError>> {
                 n("C6", 21.0),
                 n("D6", 22.0)
             ),
-            vec![("C5", 11.0), ("D5", 12.0), ("C6", 21.0), ("D6", 22.0)],
         ),
     ];
-    for (name, rows, expected) in variants {
+    for (name, rows) in variants {
+        let expected = observed(name)?;
+        assert!(!expected.is_empty(), "{name} has no observed cells");
         let mut workbook = read(&rows)?;
         recalculate(
             &mut workbook,
@@ -123,7 +138,7 @@ fn data_tables_calculate_as_the_oracle() -> Result<(), Box<dyn StdError>> {
         )?;
         for (address, value) in expected {
             assert_eq!(
-                value_at(&workbook, address)?,
+                value_at(&workbook, &address)?,
                 Some(value),
                 "{name} {address}"
             );

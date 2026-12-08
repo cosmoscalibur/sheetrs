@@ -67,13 +67,3 @@ pub fn workbook(
     }
     Ok(workbook)
 }
-
-/// A directory the tests write in: the one of the system, and `/tmp` under WASI, where the
-/// standard library does not know one.
-pub fn scratch() -> std::path::PathBuf {
-    if cfg!(target_os = "wasi") {
-        std::path::PathBuf::from("/tmp")
-    } else {
-        std::env::temp_dir()
-    }
-}

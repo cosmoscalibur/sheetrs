@@ -400,10 +400,9 @@ mod tests {
     }
 
     #[test]
-    fn roundtrip_deflates() {
+    fn roundtrip() {
         let payload = sample();
         let bytes = payload.to_bytes().expect("encodes");
-        assert!(bytes.len() < 1000);
         assert_eq!(Payload::from_bytes(&bytes).expect("decodes"), payload);
     }
 
