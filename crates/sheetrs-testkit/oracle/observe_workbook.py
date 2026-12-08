@@ -2,7 +2,7 @@
 """Observes what LibreOffice makes of workbook parts that are odd: sheet names it cannot use or that
 repeat, a sheet whose relationship is missing, an undefined entity or a cut part.
 
-`observe_workbook.py <output>` writes `case<TAB>loaded<TAB>sheet names joined by |<TAB>A1 of each sheet`.
+`observe_workbook.py <output>` writes `case<TAB>sheet names given, joined by |<TAB>loaded<TAB>sheet names found, joined by |<TAB>A1 of each sheet`.
 """
 
 import importlib.util
@@ -121,30 +121,32 @@ def main():
         desktop = context.ServiceManager.createInstanceWithContext("com.sun.star.frame.Desktop", context)
         with open(output, "w", encoding="utf-8") as out:
             for name, (names, mode, cut) in CASES.items():
+                given = "|".join(names)
                 path = work / f"{name}.xlsx"
                 package(path, names, mode, cut)
                 document = desktop.loadComponentFromURL(path.as_uri(), "_blank", 0, (oracle.property_value("Hidden", True),))
                 if document is None:
-                    out.write(f"{name}\tno\t\t\n")
+                    out.write(f"{name}\t{given}\tno\t\t\n")
                     continue
                 sheets = document.Sheets
                 found = list(sheets.ElementNames)
                 values = [sheets.getByIndex(i).getCellByPosition(0, 0).getString() for i in range(len(found))]
-                out.write(f"{name}\tyes\t{'|'.join(found)}\t{'|'.join(values)}\n")
+                out.write(f"{name}\t{given}\tyes\t{'|'.join(found)}\t{'|'.join(values)}\n")
                 document.close(True)
             for name, (names, mode, cut) in CASES.items():
+                given = "|".join(names)
                 if mode or cut:
                     continue
                 path = work / f"{name}.ods"
                 ods_package(path, names)
                 document = desktop.loadComponentFromURL(path.as_uri(), "_blank", 0, (oracle.property_value("Hidden", True),))
                 if document is None:
-                    out.write(f"ods_{name}\tno\t\t\n")
+                    out.write(f"ods_{name}\t{given}\tno\t\t\n")
                     continue
                 sheets = document.Sheets
                 found = list(sheets.ElementNames)
                 values = [sheets.getByIndex(i).getCellByPosition(0, 0).getString() for i in range(len(found))]
-                out.write(f"ods_{name}\tyes\t{'|'.join(found)}\t{'|'.join(values)}\n")
+                out.write(f"ods_{name}\t{given}\tyes\t{'|'.join(found)}\t{'|'.join(values)}\n")
                 document.close(True)
     finally:
         oracle.kill_office(office)

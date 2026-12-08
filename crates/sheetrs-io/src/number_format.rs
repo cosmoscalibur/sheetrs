@@ -544,19 +544,13 @@ mod tests {
             let value: serde_json::Value = serde_json::from_str(line).expect("json");
             let shown = value["fmt"].as_str().expect("fmt");
             let kind = value["type"].as_u64().expect("type") & !1;
-            let (code, from_file) = match value["kind"].as_str() {
-                Some("b") => (
-                    built_in_number_format(
-                        u32::try_from(value["src"].as_u64().expect("id")).expect("id"),
-                    )
-                    .expect("a built-in")
-                    .to_owned(),
-                    false,
-                ),
-                _ => (
-                    office_number_format(value["src"].as_str().expect("code")),
-                    true,
-                ),
+            let code = match value["kind"].as_str() {
+                Some("b") => built_in_number_format(
+                    u32::try_from(value["src"].as_u64().expect("id")).expect("id"),
+                )
+                .expect("a built-in")
+                .to_owned(),
+                _ => office_number_format(value["src"].as_str().expect("code")),
             };
             if code != shown {
                 failures.push(format!("code {:?}: {code:?} but {shown:?}", value["src"]));
@@ -567,7 +561,6 @@ mod tests {
                     number_format_kind(shown)
                 ));
             }
-            let _ = from_file;
             checked += 1;
         }
         assert!(checked >= 140, "{checked}");
