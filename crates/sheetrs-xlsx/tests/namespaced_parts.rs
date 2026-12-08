@@ -525,6 +525,19 @@ fn package_of(case: &Case, bytes: Vec<u8>) -> Package {
     }
 }
 
+/// Each package has the sheet that the oracle has first (`Case::first_sheet`, taken from it),
+/// whatever the prefix or namespace of the elements of the parts, and a package whose workbook
+/// names no sheet has the one the office adds.
+#[test]
+fn the_sheet_of_the_oracle_is_read() -> Result<(), Box<dyn StdError>> {
+    for case in cases().into_iter().chain(part_cases()) {
+        let workbook = sheetrs_xlsx::read(Cursor::new(bytes_of(&case)?))
+            .map_err(|error| format!("{}: {error}", case.name))?;
+        assert!(workbook.sheet(case.first_sheet).is_some(), "{}", case.name);
+    }
+    Ok(())
+}
+
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
 fn parts_read_as_the_oracle() -> Result<(), Box<dyn StdError>> {
