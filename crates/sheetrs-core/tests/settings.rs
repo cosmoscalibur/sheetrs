@@ -89,10 +89,13 @@ fn layered_leaves_the_language_of_the_document() -> Result<(), Box<dyn std::erro
     Ok(())
 }
 
+/// An override and the change that it makes to the settings.
+type Case = (Overrides, Box<dyn Fn(&mut Settings)>);
+
 #[test]
 fn layered_applies_each_override_and_only_it() {
     let base = Settings::default();
-    let cases: [(Overrides, Box<dyn Fn(&mut Settings)>); 8] = [
+    let cases: [Case; 8] = [
         (
             Overrides {
                 case_sensitive: Some(!base.case_sensitive),

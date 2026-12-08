@@ -242,6 +242,9 @@ fn several_references_of_a_sheet_delete_as_one() -> TestResult {
     Ok(())
 }
 
+/// The rows and the columns of `S1` that are hidden, and whether `S2` is.
+type Hidden = (Vec<u32>, Vec<u32>, bool);
+
 #[test]
 fn hide_and_show_take_rows_columns_and_sheets() -> TestResult {
     let mut book = workbook()?;
@@ -252,27 +255,25 @@ fn hide_and_show_take_rows_columns_and_sheets() -> TestResult {
             sheet("S2").into(),
         ])
     };
-    let hidden =
-        |book: &Workbook| -> Result<(Vec<u32>, Vec<u32>, bool), Box<dyn std::error::Error>> {
-            let view = book.sheet("S1").ok_or("no sheet S1")?;
-            let lines = |attrs: Vec<(u32, u32, &sheetrs_core::LineAttrs)>| -> Vec<u32> {
-                attrs
-                    .into_iter()
-                    .filter(|(_, _, attrs)| attrs.visibility.is_hidden())
-                    .flat_map(|(first, last, _)| first..=last)
-                    .collect()
-            };
-            Ok((
-                lines(view.row_attrs().collect()),
-                lines(view.column_attrs().collect()),
-                book.sheet("S2").ok_or("no sheet S2")?.visibility()
-                    != sheetrs_core::Visibility::Visible,
-            ))
+    let hidden = |book: &Workbook| -> Option<Hidden> {
+        let view = book.sheet("S1")?;
+        let lines = |attrs: Vec<(u32, u32, &sheetrs_core::LineAttrs)>| -> Vec<u32> {
+            attrs
+                .into_iter()
+                .filter(|(_, _, attrs)| attrs.visibility.is_hidden())
+                .flat_map(|(first, last, _)| first..=last)
+                .collect()
         };
+        Some((
+            lines(view.row_attrs().collect()),
+            lines(view.column_attrs().collect()),
+            book.sheet("S2")?.visibility() != sheetrs_core::Visibility::Visible,
+        ))
+    };
     run(&mut book, &Operation::Hide { target: target() })?;
-    assert_eq!(hidden(&book)?, (vec![1, 2], vec![0], true));
+    assert_eq!(hidden(&book), Some((vec![1, 2], vec![0], true)));
     run(&mut book, &Operation::Show { target: target() })?;
-    assert_eq!(hidden(&book)?, (vec![], vec![], false));
+    assert_eq!(hidden(&book), Some((vec![], vec![], false)));
     Ok(())
 }
 

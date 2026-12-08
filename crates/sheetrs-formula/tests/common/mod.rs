@@ -46,8 +46,9 @@ pub fn same_at(value: &Value, observed: &str, input: &str, distance: &mut Option
 
 /// Calculates every input of a table of the oracle where the oracle did, in the grammar of XLSX and
 /// of ODS, and lists the inputs whose value is not the observed one. `known` are skipped, so are
-/// the calls of the functions in `known_calls` (`TEXT(`), the inputs that the parser does not read
-/// are exactly `unread`, and `ods_differs` are not read again in ODS.
+/// the calls of the functions in `known_calls` (`TEXT(`), and one of them that is calculated as the
+/// oracle fails, unless the tolerance approved for its function is not zero. The inputs that the
+/// parser does not read are exactly `unread`, and `ods_differs` are not read again in ODS.
 pub fn differences(
     inputs: &str,
     table: &str,
@@ -77,57 +78,6 @@ pub fn differences_in(
     unread: &[&str],
     ods_differs: &[&str],
 ) -> Result<Vec<String>, Box<dyn StdError>> {
-    let skips = Skips {
-        known,
-        known_calls,
-        unread,
-        ods_differs,
-        stale_known_fails: true,
-    };
-    differences_skipping(system, inputs, table, &skips)
-}
-
-/// [`differences`] for the functions of the library of mathematics, whose known inputs are the
-/// ones that differ on some platform: one that is calculated as the oracle on this platform stays
-/// in the list.
-pub fn differences_on_platforms(
-    inputs: &str,
-    table: &str,
-    known: &[&str],
-) -> Result<Vec<String>, Box<dyn StdError>> {
-    let skips = Skips {
-        known,
-        known_calls: &[],
-        unread: &[],
-        ods_differs: &[],
-        stale_known_fails: false,
-    };
-    differences_skipping(DateSystem::Date1900, inputs, table, &skips)
-}
-
-/// The inputs that a comparison does not hold to the oracle.
-struct Skips<'a> {
-    known: &'a [&'a str],
-    known_calls: &'a [&'a str],
-    unread: &'a [&'a str],
-    ods_differs: &'a [&'a str],
-    /// Whether a known input that is calculated as the oracle is a difference of its own.
-    stale_known_fails: bool,
-}
-
-fn differences_skipping(
-    system: DateSystem,
-    inputs: &str,
-    table: &str,
-    skips: &Skips<'_>,
-) -> Result<Vec<String>, Box<dyn StdError>> {
-    let Skips {
-        known,
-        known_calls,
-        unread,
-        ods_differs,
-        stale_known_fails,
-    } = *skips;
     let table = fs::read_to_string(table)?;
     let inputs = fs::read_to_string(inputs)?;
     let inputs: Vec<&str> = inputs.lines().filter(|l| !l.trim().is_empty()).collect();
@@ -201,7 +151,9 @@ fn differences_skipping(
             // leaves the list.
             let calculated_as_the_oracle = differences.len() == before;
             differences.truncate(before);
-            if calculated_as_the_oracle && stale_known_fails {
+            // A function with a tolerance approved calls the library of mathematics, whose result
+            // differs between platforms: its known inputs stay listed.
+            if calculated_as_the_oracle && tolerance::allowed(input) == 0 {
                 differences.push(format!(
                     "{input:?} is listed as known and is calculated as the oracle"
                 ));

@@ -123,21 +123,16 @@ fn circular_formulas_iterate() -> Result<(), Box<dyn StdError>> {
                     })
                     .ok_or("cell")?;
                 let calculated = text_of(cell.value);
-                let seen = observed
-                    .get(&(format!("{name}{suffix}"), row))
-                    .ok_or("missing")?;
-                if let Some(open) = OPEN
-                    .iter()
-                    .find(|open| **open == format!("{name}{suffix}").as_str())
-                {
-                    if !same(&calculated, seen) {
+                let key = format!("{name}{suffix}");
+                let seen = observed.get(&(key.clone(), row)).ok_or("missing")?;
+                let alike = same(&calculated, seen);
+                if let Some(open) = OPEN.iter().find(|open| **open == key) {
+                    if !alike {
                         still_open.insert(*open);
                     }
-                    continue;
-                }
-                if !same(&calculated, seen) {
+                } else if !alike {
                     found.push(format!(
-                        "{name}{suffix} H{}: oracle {seen}, calculated {calculated}",
+                        "{key} H{}: oracle {seen}, calculated {calculated}",
                         row + 1
                     ));
                 }

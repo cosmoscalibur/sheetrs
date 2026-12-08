@@ -22,12 +22,18 @@ fn field(text: &str, options: &Options) -> Result<Option<Value>, Box<dyn StdErro
     value(format!("{text}\n").as_bytes(), options)
 }
 
-fn text(text: &str) -> Option<Value> {
-    Some(Value::Text(text.into()))
+/// The value of a text cell, as a cell that holds it.
+macro_rules! text {
+    ($text:expr) => {
+        Some(Value::Text($text.into()))
+    };
 }
 
-fn number(number: f64) -> Option<Value> {
-    Some(Value::Number(number))
+/// The value of a number cell, as a cell that holds it.
+macro_rules! number {
+    ($number:expr) => {
+        Some(Value::Number($number))
+    };
 }
 
 fn detected() -> Options {
@@ -48,25 +54,25 @@ fn serial(text: &str) -> Result<f64, Box<dyn StdError>> {
 fn plain_number_forms() -> TestResult {
     let options = Options::comma_separated();
     for (input, expected) in [
-        ("+1", number(1.0)),
-        ("1.", number(1.0)),
-        (".5", number(0.5)),
-        ("-.5", number(-0.5)),
-        ("1E3", number(1000.0)),
-        ("1e+3", number(1000.0)),
-        ("007", number(7.0)),
-        (" 1 ", number(1.0)),
-        ("1,000", number(1000.0)),
-        ("1,00", text("1,00")),
-        ("1e", text("1e")),
-        ("1e999", text("1e999")),
-        ("NaN", text("NaN")),
-        ("inf", text("inf")),
-        ("TRUE", text("TRUE")),
-        ("#N/A", text("#N/A")),
-        ("0x10", text("0x10")),
-        ("1.5.5", text("1.5.5")),
-        ("٣", text("٣")),
+        ("+1", number!(1.0)),
+        ("1.", number!(1.0)),
+        (".5", number!(0.5)),
+        ("-.5", number!(-0.5)),
+        ("1E3", number!(1000.0)),
+        ("1e+3", number!(1000.0)),
+        ("007", number!(7.0)),
+        (" 1 ", number!(1.0)),
+        ("1,000", number!(1000.0)),
+        ("1,00", text!("1,00")),
+        ("1e", text!("1e")),
+        ("1e999", text!("1e999")),
+        ("NaN", text!("NaN")),
+        ("inf", text!("inf")),
+        ("TRUE", text!("TRUE")),
+        ("#N/A", text!("#N/A")),
+        ("0x10", text!("0x10")),
+        ("1.5.5", text!("1.5.5")),
+        ("٣", text!("٣")),
     ] {
         // A comma that is not the separator of a field needs a quote around it.
         let quoted = format!("\"{input}\"");
@@ -81,8 +87,8 @@ fn quoted_fields_as_text_option() -> TestResult {
         quoted_fields: QuotedFields::Text,
         ..Options::comma_separated()
     };
-    assert_eq!(field("\"1\"", &as_text)?, text("1"));
-    assert_eq!(field("\"1\"", &Options::comma_separated())?, number(1.0));
+    assert_eq!(field("\"1\"", &as_text)?, text!("1"));
+    assert_eq!(field("\"1\"", &Options::comma_separated())?, number!(1.0));
     Ok(())
 }
 
@@ -96,10 +102,10 @@ fn quotes_close_at_a_quote_before_a_separator() -> TestResult {
             .get(CellPos { row: 0, col })
             .map(|v| v.to_cell().value)
     };
-    assert_eq!(at(0), text("a\"b"));
+    assert_eq!(at(0), text!("a\"b"));
     // A quote that no separator follows is content.
-    assert_eq!(at(1), text("c\"d"));
-    assert_eq!(at(2), text("e"));
+    assert_eq!(at(1), text!("c\"d"));
+    assert_eq!(at(2), text!("e"));
     Ok(())
 }
 
@@ -119,11 +125,11 @@ fn line_breaks_and_marks() -> TestResult {
     assert_eq!(rows(b"a\r\nb\r\nc")?, 3);
     assert_eq!(rows(b"a\n\rb\n\rc")?, 3);
     // A line break inside a quoted field is a line feed of its text.
-    assert_eq!(value(b"\"a\r\nb\"\n", &options)?, text("a\nb"));
+    assert_eq!(value(b"\"a\r\nb\"\n", &options)?, text!("a\nb"));
     // The byte order mark and the null characters are dropped.
-    assert_eq!(value(b"\xef\xbb\xbfa\0b\n", &options)?, text("ab"));
+    assert_eq!(value(b"\xef\xbb\xbfa\0b\n", &options)?, text!("ab"));
     // A byte that is not UTF-8 is the replacement character.
-    assert_eq!(value(b"a\xffb\n", &options)?, text("a\u{fffd}b"));
+    assert_eq!(value(b"a\xffb\n", &options)?, text!("a\u{fffd}b"));
     Ok(())
 }
 
@@ -133,34 +139,34 @@ fn character_sets_read() -> TestResult {
         charset,
         ..Options::comma_separated()
     };
-    assert_eq!(value(b"\xe9\n", &with(Charset::Latin1))?, text("\u{e9}"));
-    assert_eq!(value(b"\x80\n", &with(Charset::Latin1))?, text("\u{80}"));
+    assert_eq!(value(b"\xe9\n", &with(Charset::Latin1))?, text!("\u{e9}"));
+    assert_eq!(value(b"\x80\n", &with(Charset::Latin1))?, text!("\u{80}"));
     assert_eq!(
         value(b"\x80\n", &with(Charset::Windows1252))?,
-        text("\u{20ac}")
+        text!("\u{20ac}")
     );
     assert_eq!(
         value(b"\x81\n", &with(Charset::Windows1252))?,
-        text("\u{f181}")
+        text!("\u{f181}")
     );
     assert_eq!(
         value(b"\x9d\n", &with(Charset::Windows1252))?,
-        text("\u{f19d}")
+        text!("\u{f19d}")
     );
     // ASCII is read as Windows 1252.
-    assert_eq!(value(b"\x80\n", &with(Charset::Ascii))?, text("\u{20ac}"));
+    assert_eq!(value(b"\x80\n", &with(Charset::Ascii))?, text!("\u{20ac}"));
     let utf16 = with(Charset::Utf16);
-    assert_eq!(value(b"\xff\xfea\0\n\0", &utf16)?, text("a"));
-    assert_eq!(value(b"\xfe\xff\0a\0\n", &utf16)?, text("a"));
+    assert_eq!(value(b"\xff\xfea\0\n\0", &utf16)?, text!("a"));
+    assert_eq!(value(b"\xfe\xff\0a\0\n", &utf16)?, text!("a"));
     // Without a byte order mark the order is little endian.
-    assert_eq!(value(b"a\0\n\0", &utf16)?, text("a"));
+    assert_eq!(value(b"a\0\n\0", &utf16)?, text!("a"));
     // The byte order mark of UTF-8 makes the file UTF-8 whatever the set.
-    assert_eq!(value(b"\xef\xbb\xbf\xc3\xa9\n", &utf16)?, text("\u{e9}"));
-    assert_eq!(value(b"\xc3\xa9\n", &with(Charset::Utf8))?, text("\u{e9}"));
+    assert_eq!(value(b"\xef\xbb\xbf\xc3\xa9\n", &utf16)?, text!("\u{e9}"));
+    assert_eq!(value(b"\xc3\xa9\n", &with(Charset::Utf8))?, text!("\u{e9}"));
     // A file of UTF-16 read as UTF-8 is not detected.
     assert_eq!(
         value(b"\xff\xfea\0\n", &Options::comma_separated())?,
-        text("\u{fffd}\u{fffd}a")
+        text!("\u{fffd}\u{fffd}a")
     );
     Ok(())
 }
@@ -193,7 +199,7 @@ fn iso_dates_are_numbers_without_the_detection() -> TestResult {
         "-0002-02-29",
         "1900-02-29",
     ] {
-        assert_eq!(field(input, &options)?, text(input), "{input}");
+        assert_eq!(field(input, &options)?, text!(input), "{input}");
     }
     Ok(())
 }
@@ -203,7 +209,7 @@ fn dates_run_on_across_the_gregorian_switch() -> TestResult {
     assert_eq!(serial("1582-10-15")? - serial("1582-10-04")?, 1.0);
     let options = Options::comma_separated();
     for input in ["1582-10-05", "1582-10-14"] {
-        assert_eq!(field(input, &options)?, text(input), "{input}");
+        assert_eq!(field(input, &options)?, text!(input), "{input}");
     }
     Ok(())
 }
@@ -265,7 +271,7 @@ fn special_numbers_are_text_until_detected() -> TestResult {
             other => panic!("{input}: {other:?}"),
         }
         if !matches!(input, "1,000" | "12,345,678") {
-            assert_eq!(field(input, &plain)?, text(input), "{input}");
+            assert_eq!(field(input, &plain)?, text!(input), "{input}");
         }
     }
     for input in [
@@ -284,7 +290,7 @@ fn special_numbers_are_text_until_detected() -> TestResult {
         "1 000",
         "EUR 1",
     ] {
-        assert_eq!(field(input, &on)?, text(input), "{input}");
+        assert_eq!(field(input, &on)?, text!(input), "{input}");
     }
     Ok(())
 }
@@ -295,10 +301,10 @@ fn a_date_without_a_year_takes_the_year_of_the_import() -> TestResult {
         separator: ';',
         ..detected()
     };
-    assert_eq!(field("1/2", &options)?, text("1/2"));
+    assert_eq!(field("1/2", &options)?, text!("1/2"));
     options.current_year = Some(2020);
-    assert_eq!(field("1/2", &options)?, number(43_832.0));
-    assert_eq!(field("Jan 5", &options)?, number(43_835.0));
+    assert_eq!(field("1/2", &options)?, number!(43_832.0));
+    assert_eq!(field("Jan 5", &options)?, number!(43_835.0));
     Ok(())
 }
 
