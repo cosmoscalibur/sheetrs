@@ -123,3 +123,57 @@ fn cut_dependencies_are_refused() -> TestResult {
     }
     Ok(())
 }
+
+/// The last cell of a sheet, a formula that reads it and a dynamic array of three cells that reads an input
+/// to its right: the dependencies of the places at the limits of the sheet and of the extent of an array
+/// are kept in the bytes, and a change of the input calculates the same cells as calculating from nothing.
+#[test]
+fn dependencies_keep_the_last_cell_and_the_extent_of_an_array() -> TestResult {
+    const LAST_ROW: u32 = 1_048_575;
+    const LAST_COLUMN: u32 = 16_383;
+    let build = |input: f64| -> Result<Workbook, Box<dyn std::error::Error>> {
+        let mut workbook = Workbook::new();
+        let mut sheet = workbook.sheet_builder("S1");
+        sheet.set(at(0, 0), &cell(Value::Number(1.0), None))?;
+        sheet.set(at(0, 4), &cell(Value::Number(input), None))?;
+        sheet.set(at(LAST_ROW, LAST_COLUMN), &cell(Value::Empty, Some("A1+1")))?;
+        sheet.set(at(0, 1), &cell(Value::Empty, Some("XFD1048576*2")))?;
+        sheet.fill_array(at(0, 2), at(0, 2), "_xlfn.SEQUENCE(3)*E1")?;
+        sheet.mark_dynamic_array(at(0, 2));
+        sheet.finish();
+        Ok(workbook)
+    };
+    let mut workbook = build(3.0)?;
+    recalculate(&mut workbook, options())?;
+    let frozen = Dependencies::of(&workbook).to_bytes();
+    let dependencies = Dependencies::from_bytes(&frozen, 1).ok_or("reads back")?;
+    assert_eq!(dependencies.to_bytes(), frozen);
+
+    // The three cells of the array are calculated again from the bytes, which `recalculate_changed` would
+    // not do (it gives the array its first cell only, as the office does after an edit).
+    let mut changed = workbook.clone();
+    changed.set_result(0, at(0, 4), &Value::Number(5.0))?;
+    dependencies.recalculate_inputs(
+        &mut changed,
+        &[(0, at(0, 4), at(0, 4))],
+        Clock::Fixed(45_000.5),
+    )?;
+    let mut full = build(5.0)?;
+    recalculate(
+        &mut full,
+        Options {
+            all: true,
+            ..options()
+        },
+    )?;
+    assert_eq!(values(&changed), values(&full));
+    let held = |pos: CellPos| {
+        changed
+            .sheet("S1")
+            .and_then(|view| view.get(pos))
+            .map(|cell| cell.to_cell().value)
+    };
+    assert_eq!(held(at(0, 1)), Some(Value::Number(4.0)));
+    assert_eq!(held(at(2, 2)), Some(Value::Number(15.0)));
+    Ok(())
+}
