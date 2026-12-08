@@ -503,7 +503,7 @@ mod tests {
     /// Every code of up to five of the characters `#`, `0`, `?`, `,` and `.`: the office reads the
     /// commas as thousands separators and writes the code its own way.
     #[test]
-    fn digit_codes_follow_the_sweep() {
+    fn digit_codes_are_shown_and_typed_as_the_office_does() {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../sheetrs-testkit/data/number_format_sweep.tsv"
@@ -532,7 +532,7 @@ mod tests {
     }
 
     #[test]
-    fn formats_follow_the_observations() {
+    fn number_formats_are_shown_and_typed_as_the_office_does() {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../sheetrs-testkit/data/number_format_observations.jsonl"

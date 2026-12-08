@@ -666,7 +666,7 @@ mod tests {
     }
 
     #[test]
-    fn dates_before_year_one_follow_the_observations() {
+    fn dates_before_year_one_are_read_as_the_office_reads_them() {
         let directory = concat!(env!("CARGO_MANIFEST_DIR"), "/../sheetrs-testkit/data");
         let mut checked = 0;
         // XLSX: the date class of the office; 0 is a date that the office refuses.
@@ -817,7 +817,7 @@ mod sheet_name_tests {
     /// (columns: case, names given, loaded, names found); the names with a character reference are
     /// those of the reader of the format, which decodes them before.
     #[test]
-    fn names_follow_observations() {
+    fn sheet_names_are_adjusted_as_the_office_adjusts_them() {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../sheetrs-testkit/data/sheet_names_observations.tsv"

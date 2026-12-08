@@ -47,7 +47,7 @@ mod tests {
     /// the oracle (`observe_digit.py`): the width read for a column of 100 characters, for the
     /// sizes that did not wrap.
     #[test]
-    fn digit_matches_observations() {
+    fn digit_width_is_the_one_the_office_measures() {
         let text = include_str!("../../sheetrs-testkit/data/digit_observations.tsv");
         let mut found = 0;
         for line in text.lines().skip(1) {

@@ -44,7 +44,7 @@ mod tests {
     use super::is_same_name;
 
     #[test]
-    fn names_agree_with_the_observed_table() {
+    fn sheet_names_compare_as_the_office_compares_them() {
         let table = std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../sheetrs-testkit/data/sheet_name_observations.tsv"
