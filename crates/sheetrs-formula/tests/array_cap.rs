@@ -63,7 +63,6 @@ fn arrays_stop_at_cap() {
 
 /// The cap itself is calculated, in each of the four functions (the peak is about 1.2 GiB).
 #[test]
-#[ignore = "takes about 1.2 GiB"]
 fn arrays_fill_cap() {
     let side = square();
     assert_eq!(
@@ -74,7 +73,11 @@ fn arrays_fill_cap() {
         number_of(&format!("SUM(_xlfn.MUNIT({side}))")),
         f64::from(side)
     );
-    assert!(number_of(&format!("SUM(_xlfn.RANDARRAY({side},{side}))")) > 0.0);
+    // The mean of the numbers in [0, 1) of `RANDARRAY` is a half: over millions of cells the sum is
+    // within 1 % of the half of the cells.
+    let cells = f64::from(side) * f64::from(side);
+    let sum = number_of(&format!("SUM(_xlfn.RANDARRAY({side},{side}))"));
+    assert!((sum - cells / 2.0).abs() < cells / 100.0, "{sum}");
     assert_eq!(
         number_of(&format!("SUM(_xlfn.EXPAND({{1}},{side},{side},0))")),
         1.0

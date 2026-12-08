@@ -113,11 +113,11 @@ const TEXTS_PER_SEED: usize = 2_500;
 /// How many processes of the oracle share the texts: the container of the project has two CPUs and
 /// 4 GiB, which two processes of `LibreOffice` use without swapping.
 const PROCESSES: usize = 2;
-/// How many of the random texts of the seeds of `random_texts_match_libreoffice` `keeps_cached_result`
-/// gets wrong: the open defect of `docs/specs/io/ods/formulas.md`, forms of text whose rule is not
-/// modelled. The number only goes down: a change that fixes a text lowers it, one that breaks a text
-/// fails the test.
-const OPEN_DEFECTS: usize = 18;
+/// The random texts of the seeds of `random_texts_match_libreoffice` that `keeps_cached_result` gets
+/// wrong, as the oracle observed them: the open defect of `docs/specs/io/ods/formulas.md`, forms of
+/// text whose rule is not modelled. A text that is calculated as the oracle fails the test until it
+/// leaves the list.
+const OPEN_DEFECTS: &str = include_str!("../../sheetrs-testkit/data/loaded_open_defects.tsv");
 
 const ORACLE_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../sheetrs-testkit/oracle");
 
@@ -207,12 +207,28 @@ fn random_texts_match_libreoffice() {
         })
         .collect();
     let found = differences(&compared.join("\n"));
-    assert_eq!(
-        found.len(),
-        OPEN_DEFECTS,
-        "{} of {} differ, the open defects are {OPEN_DEFECTS}; lower OPEN_DEFECTS if the number fell:\n{}",
+    let listed: Vec<&str> = OPEN_DEFECTS.lines().collect();
+    let new: Vec<&String> = found
+        .iter()
+        .filter(|line| !listed.contains(&line.as_str()))
+        .collect();
+    let fixed: Vec<&&str> = listed
+        .iter()
+        .filter(|line| !found.iter().any(|found| found == **line))
+        .collect();
+    assert!(
+        new.is_empty() && fixed.is_empty(),
+        "{} of {} differ.\ndiffer and are not listed:\n{}\nlisted and no longer differ:\n{}",
         found.len(),
         compared.len(),
-        found.join("\n")
+        new.iter()
+            .map(|line| line.as_str())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        fixed
+            .iter()
+            .map(|line| **line)
+            .collect::<Vec<_>>()
+            .join("\n"),
     );
 }

@@ -81,9 +81,14 @@ fn replicate_types_ranges() -> Result<(), Box<dyn StdError>> {
         let value = value_at(&book, input, u32::try_from(index)?, 7)?;
         let seen = line.split_once('\t').ok_or("observation")?.1;
         let ok = if BY_TYPE.contains(&input) {
-            // A document that is not saved has no location: the oracle's is a text, the engine's
-            // is empty until it is given one.
-            kind(&value) == "s" || input.starts_with("CELL")
+            if input.starts_with("CELL") {
+                // A document that is not saved has no location: the oracle's is a text with the
+                // location, the engine's holds the sheet and an empty location until it is given
+                // one.
+                matches!(&value, Value::Text(t) if t.ends_with("'#$S1"))
+            } else {
+                kind(&value) == "s"
+            }
         } else {
             match (&value, seen.split_once(':')) {
                 (Value::Number(n), Some(("n", text))) => text.parse::<f64>() == Ok(*n),
