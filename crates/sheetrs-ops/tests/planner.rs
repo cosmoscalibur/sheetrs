@@ -1024,7 +1024,10 @@ fn moved_name_marks_readers_stale() -> TestResult {
 
 /// What running `operations` one by one leaves when the formulas that are marked stale are calculated before each
 /// operation, so that no operation reads a result that is out of date.
-fn stepwise(base: &Workbook, operations: &[Operation]) -> Option<(u64, usize)> {
+fn run_calculating_before_each_operation(
+    base: &Workbook,
+    operations: &[Operation],
+) -> Option<(u64, usize)> {
     use sheetrs_calc::{Options, recalculate};
     let mut workbook = base.clone();
     let clipboard = Clipboard::new();
@@ -1047,10 +1050,10 @@ proptest! {
     /// Calculating the stale formulas before each operation leaves what the run leaves, which calculates only what the
     /// operations that read results need.
     #[test]
-    fn kept_reads_match_stepwise(seed in any::<u64>(), operations in plan_of(12)) {
+    fn a_plan_leaves_what_calculating_before_each_operation_leaves(seed in any::<u64>(), operations in plan_of(12)) {
         let base = workbook(seed).expect("a workbook");
         let kept = outcome(&base, &operations, false);
-        let alone = stepwise(&base, &operations);
+        let alone = run_calculating_before_each_operation(&base, &operations);
         match (kept, alone) {
             (Some((left, order)), Some((right, circular))) => {
                 // Where a formula reads itself, what it holds depends on how often it was calculated.

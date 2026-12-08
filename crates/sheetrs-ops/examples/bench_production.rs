@@ -7,7 +7,7 @@
 //! that phase alone (it includes what earlier phases left in memory). `FIXED_NOW=<serial>` freezes the clock and `PLAN_JSON=<path>` writes
 //! the plan as lines of JSON for `production_uno.py`. `ORDER=1` applies the plan one operation after the other (`execute_in_order_in`) instead of planning the run (`execute_in`). `DETAIL=1` runs the operations one at a time
 //! and prints how long the calculations and each operation take, with the peak of the resident set
-//! of each, and then measures in the same way the operations of M3 that the plan has not
+//! of each, and then measures in the same way the operations that the plan has not
 //! ([`EXTRA_OPERATIONS`]), which the plan of `PLAN_JSON` then has too; the lines of `execute`
 //! and `total` then hold the extra operations and the peak of the last one only. `WORKERS=<n>` sets the
 //! threads that read the large sheets (the number the machine gives, by default).
@@ -227,7 +227,7 @@ fn detail(
     Ok(())
 }
 
-/// The operations of M3 that the plan of production has not, applied to the table after the
+/// The operations that the plan of production has not, applied to the table after the
 /// plan, in this order: a replacement of the key header (by [`REPLACEMENT`]) in the formulas and
 /// texts of the sheet, a copy of the used range of the table pasted at its right, a name of the
 /// workbook ([`PROFILE_NAME`]) for the first cell of the table added and then deleted, and a rename

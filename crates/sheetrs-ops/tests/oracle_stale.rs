@@ -395,7 +395,7 @@ const ALL_SHEETS: &[(&str, &str)] = &[("S1", "A1:N50"), ("S2", "A1:C25"), ("S3",
 fn on(name: &'static str, steps: Vec<Step>) -> Scenario {
     Scenario {
         name,
-        generator: KNOWN,
+        generator: GENERATOR_THAT_THE_OFFICE_TRUSTS,
         several: false,
         steps,
         reads: ALL_SHEETS,
@@ -403,7 +403,7 @@ fn on(name: &'static str, steps: Vec<Step>) -> Scenario {
 }
 
 /// A program that `LibreOffice` knows, whose cached texts it trusts.
-const KNOWN: Option<&str> = Some("Microsoft Excel");
+const GENERATOR_THAT_THE_OFFICE_TRUSTS: Option<&str> = Some("Microsoft Excel");
 
 fn line_scenarios() -> Vec<Scenario> {
     vec![
@@ -494,7 +494,7 @@ fn other_scenarios() -> Vec<Scenario> {
         ),
         Scenario {
             name: "delete_chained_name",
-            generator: KNOWN,
+            generator: GENERATOR_THAT_THE_OFFICE_TRUSTS,
             several: false,
             steps: vec![step("S1", Change::DeleteName("N_moves"))],
             reads: ALL_SHEETS,
@@ -529,21 +529,21 @@ fn other_scenarios() -> Vec<Scenario> {
         ),
         Scenario {
             name: "delete_sheet_middle",
-            generator: KNOWN,
+            generator: GENERATOR_THAT_THE_OFFICE_TRUSTS,
             several: false,
             steps: vec![step("S2", Change::DeleteSheet)],
             reads: &[("S1", "A1:N50"), ("S3", "A1:A6")],
         },
         Scenario {
             name: "delete_sheet_last",
-            generator: KNOWN,
+            generator: GENERATOR_THAT_THE_OFFICE_TRUSTS,
             several: false,
             steps: vec![step("S3", Change::DeleteSheet)],
             reads: &[("S1", "A1:N50"), ("S2", "A1:C25")],
         },
         Scenario {
             name: "rename_sheet",
-            generator: KNOWN,
+            generator: GENERATOR_THAT_THE_OFFICE_TRUSTS,
             several: false,
             steps: vec![step("S2", Change::RenameSheet("T2"))],
             reads: &[("S1", "A1:N50"), ("T2", "A1:C25"), ("S3", "A1:A6")],
@@ -552,14 +552,14 @@ fn other_scenarios() -> Vec<Scenario> {
         on("move_sheet_next", vec![step("S2", Change::MoveSheet(1))]),
         Scenario {
             name: "move_sheet_first",
-            generator: KNOWN,
+            generator: GENERATOR_THAT_THE_OFFICE_TRUSTS,
             several: false,
             steps: vec![step("S3", Change::MoveSheet(0))],
             reads: ALL_SHEETS,
         },
         Scenario {
             name: "move_sheet_last",
-            generator: KNOWN,
+            generator: GENERATOR_THAT_THE_OFFICE_TRUSTS,
             several: false,
             steps: vec![step("S1", Change::MoveSheet(2))],
             reads: ALL_SHEETS,
@@ -582,7 +582,7 @@ fn several_scenarios() -> Vec<Scenario> {
         ]
         .map(|(name, change)| Scenario {
             name,
-            generator: KNOWN,
+            generator: GENERATOR_THAT_THE_OFFICE_TRUSTS,
             several: true,
             steps: vec![change],
             reads: &[("S3", "A1:H20")],
@@ -696,7 +696,7 @@ const READ_AS_CONSTANT: &[(&str, Content<'static>)] = &[
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
 fn adding_a_name_that_reads_as_a_constant() -> TestResult {
     let bytes = package(&Book {
-        generator: KNOWN,
+        generator: GENERATOR_THAT_THE_OFFICE_TRUSTS,
         sheets: &[("S1", READ_AS_CONSTANT)],
         names: &[],
     })?;

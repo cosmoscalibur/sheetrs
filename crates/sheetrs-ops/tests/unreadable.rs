@@ -86,8 +86,8 @@ fn build_workbook(grammar: FormulaGrammar, cells: &[Observed<'_>]) -> TestResult
     Ok(workbook)
 }
 
-/// The cells where the model answers otherwise, each with what is compared (`value` or `after`), and why.
-const KNOWN: [(&str, &str, &str); 6] = [
+/// The cells where the model answers otherwise, each with what is compared (`value` or `after`).
+const REFERENCE_TO_A_SHEET_THAT_IS_NOT_THERE: [(&str, &str, &str); 6] = [
     // `LibreOffice` reads a reference to a sheet that is not there as one to a lost sheet (`$#REF!.A20`) whose row
     // moves with the lines of the sheet of the formula; the model keeps the reference (see `ops/delete.md`).
     ("ods", "[$Nowhere.A20]", "after"),
@@ -98,9 +98,9 @@ const KNOWN: [(&str, &str, &str); 6] = [
     ("ods", "ISERROR([$Nowhere.A20])", "after_other"),
 ];
 
-/// Whether the model is known to answer otherwise for `written` of `kind` in `what`.
-fn is_known(kind: &str, written: &str, what: &str) -> bool {
-    KNOWN.contains(&(kind, written, what))
+/// Whether the model answers otherwise than the oracle for `written` of `kind` in `what`.
+fn is_reference_to_a_sheet_that_is_not_there(kind: &str, written: &str, what: &str) -> bool {
+    REFERENCE_TO_A_SHEET_THAT_IS_NOT_THERE.contains(&(kind, written, what))
 }
 
 /// A text as the oracle shows it, or as the model holds it, in one spelling to compare: without the `=` or the
@@ -130,7 +130,7 @@ fn spell(text: &str) -> String {
         .to_uppercase()
 }
 
-/// The cells of `kind` where the model answers otherwise than the oracle and that [`KNOWN`] does not list, and
+/// The cells of `kind` where the model answers otherwise than the oracle and that [`REFERENCE_TO_A_SHEET_THAT_IS_NOT_THERE`] does not list, and
 /// those that it lists and where the model answers as the oracle.
 fn compare(kind: &str, grammar: FormulaGrammar) -> TestResult<Vec<String>> {
     let cells = observations(kind)?;
@@ -161,7 +161,9 @@ fn compare(kind: &str, grammar: FormulaGrammar) -> TestResult<Vec<String>> {
                 .parse::<f64>()
                 .map_or_else(|_| Value::Text(cell.shown.into()), Value::Number)
         };
-        if (value != expected) != is_known(kind, cell.written, "value") {
+        if (value != expected)
+            != is_reference_to_a_sheet_that_is_not_there(kind, cell.written, "value")
+        {
             differences.push(format!(
                 "{kind} {}: {value:?}, the oracle {expected:?}",
                 cell.written
@@ -188,7 +190,9 @@ fn compare(kind: &str, grammar: FormulaGrammar) -> TestResult<Vec<String>> {
             } else {
                 cell.after_other
             };
-            if (spell(&text) != spell(expected)) != is_known(kind, cell.written, what) {
+            if (spell(&text) != spell(expected))
+                != is_reference_to_a_sheet_that_is_not_there(kind, cell.written, what)
+            {
                 differences.push(format!(
                     "{kind} {} after the deletion in {sheet}: {text}, the oracle {expected}",
                     cell.written

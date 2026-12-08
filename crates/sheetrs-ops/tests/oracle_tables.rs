@@ -285,7 +285,7 @@ fn table_after(operation: &Operation) -> Result<Option<String>, Box<dyn std::err
 /// The table of the package follows each edit of the lines as the oracle's does when it saves the package
 /// (`table_edit_observations.tsv`).
 #[test]
-fn tables_follow_the_lines_as_the_observations_say() -> TestResult {
+fn tables_follow_the_lines_as_the_stored_office_data_says() -> TestResult {
     let edits = table_edits();
     let mut seen = 0;
     for line in OBSERVATIONS.lines() {
