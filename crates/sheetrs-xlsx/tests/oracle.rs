@@ -146,113 +146,6 @@ struct Crafted {
     properties: String,
 }
 
-const NUMBERS: &[&str] = &[
-    "1_0",
-    "1d5",
-    "1e",
-    "1 2",
-    "1,5",
-    "0x10",
-    ".",
-    "+",
-    ".e1",
-    "nan",
-    "inf",
-    "Infinity",
-    "1e999",
-    "-1e999",
-    "1e-999",
-    "  ",
-    "+5",
-    "-.5",
-    "5.",
-    "1E+2",
-    "1e+",
-    "0.5.5",
-    "--1",
-    "1-",
-    "\u{661}\u{662}",
-    "1\u{a0}",
-    "\u{a0}1",
-    "NaN",
-    "-NaN",
-    "Inf",
-    "INF",
-    "1e5x",
-    "-",
-    "-0",
-    "0e0",
-    "1e400",
-    "123456789012345678901234567890",
-    "0.1000000000000000055511151231257827",
-    "NaNx",
-    "INFx",
-    "-INF",
-    "+INF",
-    "NAN",
-    "nAn",
-    " NaN",
-    "Nan",
-    "1.#INF",
-    "1.#QNAN",
-    "1.#IND",
-    "-1.#INF",
-    "INF1",
-    "NaN1",
-    "\tINF",
-    "+NaN",
-];
-const BOOLEANS: &[&str] = &[
-    "yes", "T", "t", "inf", "nan", "NaN", "1e999", "-1e999", " ", "True", " 1 ", "1abc", "abc1",
-    "0abc", "+1", "-1", ".5", "0x1", "tRuE", "TRUE ", "false", "-0", "0e0", "Infinity", "INF",
-    "-INF", "TRUE", "tRUE", "truE", "T R U E",
-];
-const INDEXES: &[&str] = &[
-    "abc",
-    " 0 ",
-    "-1",
-    "+0",
-    "0x0",
-    "1e0",
-    "00",
-    "99999999999",
-    "1.0",
-    "2147483647",
-    "2147483648",
-    "4294967296",
-    "-0",
-    "0 ",
-];
-const ERRORS: &[&str] = &[
-    " ",
-    "\t",
-    "\n",
-    "&#160;",
-    "#FOO!",
-    "#n/a",
-    " #N/A ",
-    "#SPILL!",
-    "#CALC!",
-    "#GETTING_DATA",
-    "#NULL!",
-    "#REF!",
-    "#NUM!",
-    "#VALUE!",
-    "#DIV/0!",
-    "#NAME?",
-    "#N/A",
-    "Err:502",
-    "#FIELD!",
-    "#NAME",
-    "x",
-    "#div/0!",
-    " #DIV/0! ",
-    "#Spill!",
-    "#getting_data",
-    "#N/A ",
-    "#NULL!x",
-    "#ref!",
-];
 const CELL_TYPES: &[&str] = &["x", "N", "S", "B", "STR", "inlinestr", "E", "D"];
 const DATES: &[&str] = &[
     "2020-01-02",
@@ -308,24 +201,6 @@ const DATES_1904: &[&str] = &[
     "2020-01-02Z",
 ];
 
-const NUMBERS_MORE: &[&str] = &[
-    "\n1", "&#13;1", " \n1", "\n\n-5", "\nNaN", "\nINF", "1.#NAN", "-1.#NAN", "1.#NANx", "1.#nan",
-    "1.#NaN", "1.#SNAN", "\t 1",
-];
-const BOOLEANS_MORE: &[&str] = &["\n1", "&#13;1", "\t1"];
-const INDEXES_MORE: &[&str] = &[
-    "\u{2003}1",
-    "\u{2000}-1",
-    "\u{200B}1",
-    "\u{200C}1",
-    "\u{2028}1",
-    "\u{a0}1",
-    "-2147483648",
-    "-2147483649",
-    "\n1",
-    "1",
-    "&#8195;1",
-];
 const DATES_MORE: &[&str] = &[
     "-0002-03-01",
     "-0100-03-01",
@@ -978,185 +853,6 @@ fn add_matrix(
     }
 }
 
-/// The `ref` attribute of a shared formula anchor spelled in many ways. The whole sheet,
-/// `A1:XFD1048576`, is absent: `LibreOffice` runs out of memory materialising it, so the oracle
-/// has no answer; the reader's refusal is covered in `tests/read.rs`.
-const SHARED_REFERENCES: &[&str] = &[
-    "A1:A",
-    "A1:1",
-    "A1:$A",
-    "A1:A$",
-    "A1:$",
-    "A1:0",
-    "A1:-1",
-    "A1:+1",
-    "A1:+A1",
-    "A1:!",
-    "A1:A1048577x",
-    "A1:$A$0",
-    "A1:A$0",
-    "A1:A0$",
-    "A1:B",
-    "A1:B0z",
-    "A1:XFD0",
-    "A1:XFE",
-    "A1:XFE0",
-    "A1:AAAA0",
-    "A1:A0:A2",
-    "A2:A0",
-    "A$1:A0",
-    "A1:a0",
-    "A1:A+1x",
-    "A1:A-x",
-    "A1:A0",
-    "A1:A00",
-    "A+0:A1",
-    "A-0:A1",
-    "A+1:A0",
-    "A-1:A1",
-    "A1:A+0x2",
-    "A1:A-0x2",
-    "A1:A0x0",
-    "A0x1:A2",
-    "A0x2:A3",
-    "A1:A0X2",
-    "A1:A0x",
-    "A1:A0xg",
-    "A1:A+",
-    "A1:A-",
-    "A1:A+-1",
-    "A1:A1+1",
-    "A1:A 2",
-    "A1:A1 2",
-    "A1:A0b1",
-    "A1:A0o7",
-    "A1:A1_0",
-    "A1:A2",
-    "A1",
-    "$A$1:$A$2",
-    "a1:a2",
-    "A1:",
-    ":A2",
-    "",
-    "A1:A2:A3",
-    "A1:A2 B1",
-    " A1:A2",
-    "A1:A2 ",
-    "A1:A2000000",
-    "A1:XFE2",
-    "A0:A2",
-    "A2:A3",
-    "A1:B1",
-    "1:2",
-    "A:A",
-    "R1C1:R2C1",
-    "Sheet1!A1:A2",
-    "A1:A2,B1",
-    "A1:A2\t",
-    "A1 :A2",
-    "A1: A2",
-    "&#10;A1:A2",
-    "A1:A99999999999999999999",
-    "A1:A1048577",
-    "A1048577:A1048578",
-    "A:XFE",
-    "A:A1",
-    "1:A2",
-    "AAAA1:A2",
-    "A1:A-1",
-    "A1:A+2",
-    "A1:A2x",
-    "$A1:A$2",
-    "A$1:$A2",
-    "A1:$A$2",
-    "$$A1:A2",
-    "0:2",
-    "XFD1:XFD2",
-    "A1:A2;",
-    "A1;A2",
-    "A1:a$2",
-    "A1:A2&#10;",
-    "A1:A2&#13;",
-    "A1:A2&#9;",
-    "A1:A2&#32;",
-    "A01:A2",
-    "A1:A02",
-    "1:02",
-    "A1:XFD1",
-    "A1:A18446744073709551616",
-    "A1:A4294967297",
-    "A1:A2  ",
-    "A1:AAA1",
-    "a:a",
-    "$A:$A",
-    "$1:$2",
-    "A1:A2&#160;",
-    "A1 ",
-    "A1:A2\n",
-    "A+1:A2",
-    "A-1:A2",
-    "A+1",
-    "A-1",
-    "+A1:A2",
-    "A1:+A2",
-    "A+1:A+2",
-    "A+0:A1",
-    "A1:A2.5",
-    "A1:A2e0",
-    "A1:A0x2",
-    "A1:A+0",
-    "A1:A+1",
-    "A1:A+3",
-    "A1:A+4",
-    "A1:A+5",
-    "A1:A+6",
-    "A1:A+7",
-    "A1:A-0",
-    "A1:A-2",
-    "A1:A-3",
-    "A1:A-4",
-    "A1:A-5",
-    "A1:A-6",
-    "A1:A-7",
-    "A1:A+22",
-    "A1:B+2",
-    "A1:A-22",
-    "A1:A+2 ",
-    "A1:A+002",
-    "A1:A+4294967297",
-    "A1:A-4294967295",
-];
-
-/// Shared formula anchors with the `ref` attribute spelled in many ways.
-fn shared_reference_entries(entries: &mut Vec<Crafted>) {
-    for reference in SHARED_REFERENCES {
-        entries.push(Crafted {
-            name: format!("shared_ref[{reference}]"),
-            rows: format!(
-                r#"<row r="1"><c r="A1"><f t="shared" ref="{reference}" si="0">1+1</f><v>2</v></c></row><row r="2"><c r="A2"><f t="shared" si="0"/><v>9</v></c></row>"#
-            ),
-            strings: None,
-            range: "A1:A3",
-            properties: String::new(),
-        });
-    }
-}
-
-/// Array formula anchors with the `ref` attribute spelled in many ways.
-fn array_reference_entries(entries: &mut Vec<Crafted>) {
-    for reference in SHARED_REFERENCES {
-        entries.push(Crafted {
-            name: format!("array_ref[{reference}]"),
-            rows: format!(
-                r#"<row r="1"><c r="A1"><f t="array" ref="{reference}">1+1</f><v>2</v></c></row>"#
-            ),
-            strings: None,
-            range: "A1:B3",
-            properties: String::new(),
-        });
-    }
-}
-
 fn entry(name: String, rows: String, range: &'static str) -> Crafted {
     Crafted {
         name,
@@ -1180,29 +876,6 @@ fn value_entries() -> Vec<Crafted> {
             properties: String::new(),
         })
         .collect();
-    let indexed = Some("<si><t>a</t></si>");
-    let indexed_more = Some("<si><t>a</t></si><si><t>b</t></si>");
-    add_matrix(&mut entries, "number", "", None, "", NUMBERS);
-    add_matrix(&mut entries, "number", "", None, "", NUMBERS_MORE);
-    add_matrix(&mut entries, "boolean", r#" t="b""#, None, "", BOOLEANS);
-    add_matrix(
-        &mut entries,
-        "boolean",
-        r#" t="b""#,
-        None,
-        "",
-        BOOLEANS_MORE,
-    );
-    add_matrix(&mut entries, "index", r#" t="s""#, indexed, "", INDEXES);
-    add_matrix(
-        &mut entries,
-        "index",
-        r#" t="s""#,
-        indexed_more,
-        "",
-        INDEXES_MORE,
-    );
-    add_matrix(&mut entries, "error", r#" t="e""#, None, "", ERRORS);
     add_matrix(&mut entries, "date", r#" t="d""#, None, "", DATES);
     add_matrix(&mut entries, "date", r#" t="d""#, None, "", DATES_MORE);
     for text in STRING_TEXTS {
@@ -1311,7 +984,6 @@ fn shared_formula_entries() -> Vec<Crafted> {
             "A1:A3",
         ));
     }
-    shared_reference_entries(&mut entries);
     for kind in ["", "bogus", "Shared", " normal", "NORMAL", "normal"] {
         entries.push(entry(
             format!("formula_type[{kind}]"),
@@ -1327,77 +999,9 @@ fn shared_formula_entries() -> Vec<Crafted> {
     entries
 }
 
-/// Functions, as an XLSX file writes them, that `LibreOffice` may recalculate on load although
-/// the cell caches a number; each is written with a number cached that its result is not.
-const FUNCTIONS: &[&str] = &[
-    "NOW()",
-    "TODAY()",
-    "RAND()",
-    "RANDBETWEEN(1,2)",
-    "_xlfn.RANDARRAY()",
-    "OFFSET(B1,0,0)",
-    "INDIRECT(\"B1\")",
-    "INFO(\"system\")",
-    "CELL(\"row\")",
-    "CELL(\"filename\")",
-    "CELL(\"contents\",B1)",
-    "HYPERLINK(\"x\",\"y\")",
-    "_xlfn.FILTERXML(\"<a/>\",\"/a\")",
-    "_xlfn.FORMULATEXT(B1)",
-    "ROW()",
-    "COLUMN()",
-    "SUM(B1)",
-    "_xlfn.WEBSERVICE(\"x\")",
-    "IF(1,1,2)",
-    "ISFORMULA(B1)",
-    "now()",
-    "Now()",
-    "NOW ()",
-    "NOW( )",
-    "_xlfn.NOW()",
-    "1+NOW()",
-    "IF(1,NOW(),2)",
-    "\"NOW()\"",
-    "SUM(NOW())",
-    "NOW",
-    "'NOW'()",
-    "NOW(),1",
-    "_xlfn._xlws.FILTER(B1:B2,B1:B2)",
-    "_xlfn.RANDARRAY(1)",
-    "rand()",
-    "OFFSET (B1,0,0)",
-    "Sheet1!NOW()",
-    "INDIRECT (\"B1\")",
-    "TODAY()+0",
-    "(NOW())",
-    "-NOW()",
-    "NOW()*0",
-    "CELL (\"row\")",
-    "_xlfn.FORMULATEXT (B1)",
-    "AINFO()",
-    "NOWADAYS()",
-    "XNOW()",
-    "MYNOW()",
-];
-
-/// Cells that cache a number the function does not give.
-fn function_entries() -> Vec<Crafted> {
-    FUNCTIONS
-        .iter()
-        .map(|function| {
-            entry(
-                format!("function[{function}]"),
-                format!(r#"<row r="1"><c r="A1"><f>{function}</f><v>999</v></c></row>"#),
-                "A1:A1",
-            )
-        })
-        .collect()
-}
-
 /// Array formulas with their `ref` spellings and their overlaps with other cells.
 fn array_formula_entries() -> Vec<Crafted> {
     let mut entries = Vec::new();
-    array_reference_entries(&mut entries);
     entries.extend(
         ARRAY_GROUPS
             .iter()
@@ -1492,13 +1096,6 @@ fn cell_addresses_rows_duplicates() -> Result<(), Box<dyn StdError>> {
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
 fn formula_types_shared_groups() -> Result<(), Box<dyn StdError>> {
     assert_reads_as_the_oracle("shared_formula", &shared_formula_entries(), false)
-}
-
-/// Array formulas load as the oracle loads them.
-#[test]
-#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn stale_number_functions() -> Result<(), Box<dyn StdError>> {
-    assert_reads_as_the_oracle("functions", &function_entries(), false)
 }
 
 #[test]

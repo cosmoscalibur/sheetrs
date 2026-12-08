@@ -66,8 +66,9 @@ target, so one failing test hides the ones after it in its file.
   `.cargo/config.toml` sets to 256 MiB for this target, and a worksheet is read in order whatever the number of workers.
   The longest chain of formulas that read each other is shorter there (see
   [recalculation](docs/specs/formulas/recalculation.md)).
-- The tests of `sheetrs-cli` that start processes do not run there (`cfg(not(target_family = "wasm"))`); the one that runs the
-  runtime built for this target under Wasmtime (`wasm_matches_native`) is an oracle-step test and builds that runtime itself.
+- The tests of `sheetrs-cli` that start processes do not run there (`cfg(not(target_family = "wasm"))`); the three that run the
+  runtime built for this target under Wasmtime (`tests/wasm.rs`, compared with the native runtime as the reference) are
+  `#[ignore]` and build that runtime themselves: `scripts/run.sh cargo test --locked -p sheetrs-cli --test wasm -- --ignored`.
   Running an artifact needs `-W max-wasm-stack=268435456` besides the flags above (see
   [WebAssembly](docs/specs/compile/wasm.md)).
 - The browser target, `wasm32-unknown-unknown`, is only compiled (`cargo check`), since running it needs a JavaScript host.
@@ -208,6 +209,8 @@ scripts/oracle-run.sh observe_config.py   <data> <inputs> <variants> <output>   
 scripts/oracle-run.sh observe_iteration.py <cases> <output>                      # circular formulas
 scripts/oracle-run.sh observe_settings.py <cases> <output>                       # what a file says
 scripts/oracle-run.sh observe_spill.py    <cases> <output>                       # dynamic arrays that spill
+scripts/oracle-run.sh observe_solver.py > crates/sheetrs-testkit/data/solver_observations.tsv                  # solvers of the office
+scripts/oracle-run.sh observe_solver_options.py > crates/sheetrs-testkit/data/solver_options_observations.tsv  # their options
 scripts/oracle-run.sh observe_precision.py <cases> <output>                       # precision as shown
 scripts/oracle-run.sh observe_labels.py    <cases> <output>                       # names read as labels
 scripts/oracle-run.sh observe_external.py <output>                              # references to the cache of an external link
@@ -221,6 +224,7 @@ scripts/oracle-run.sh observe_ideographs.py <output.json> <tag>...              
 scripts/oracle-run.sh observe_order.py    <words> <output> <ignore|keep> <tag>...  # how a formula orders words, in each locale, without regard to case or telling it
 scripts/oracle-run.sh observe_lcid.py     <output>                                # the language identifiers of a format that the office reads
 scripts/oracle-run.sh observe_csv_read.py <inputs.json> <output.jsonl>              # how the text filter reads files (crates/sheetrs-testkit/data/csv_read_inputs.json)
+scripts/oracle-run.sh observe_xlsx_lexical.py <inputs.json> <output.jsonl>          # how the office reads the text of the cells of a worksheet (crates/sheetrs-testkit/data/xlsx_lexical_inputs.json)
 scripts/oracle-run.sh observe_workbook.py <output>                              # the names of the sheets of a package, as the office gives them
 scripts/run.sh python3 crates/sheetrs-testkit/oracle/gen_locale_data.py crates/sheetrs-core/data/locales.json crates/sheetrs-core/src/locale_data.rs
 scripts/run.sh python3 crates/sheetrs-testkit/oracle/gen_collation_data.py <collation.json> crates/sheetrs-formula/src/collation_data.rs
