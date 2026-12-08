@@ -174,6 +174,9 @@ tests in `tests/`, oracle tests). A test is removed or rewritten when it is:
   runs a process with its own `TZ`);
 - an `#[ignore]` that does not run and has no live oracle: a tool that asserts nothing is an example, not a test.
 
+A list of inputs held out of a comparison with the oracle (the `known` lists of the table tests) is a list of open defects: a test fails when an entry
+of it is calculated as the oracle does, so that the list leaves only what still differs.
+
 A case that the oracle data already covers needs no test of its own. A valuable test that is badly stated is rewritten, and a
 behavior left without a test by a removal gets a functional one.
 
