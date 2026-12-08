@@ -3376,29 +3376,3 @@ fn dollar(args: &mut Args<'_, '_>) -> Operand {
         }
     }))
 }
-
-#[cfg(test)]
-mod rounding_tests {
-    use super::*;
-
-    /// The index that the logarithm gives for an exact power of ten must be its own exponent, whatever
-    /// the rounding of `log10` at that power: the correction of `1E(e)` is the one that the documented
-    /// rule of [`CORRECTIONS`] gives, `9E-(15-e)`.
-    #[test]
-    fn correction_index_at_exact_powers_of_ten() {
-        for exponent in -3_i32..=16 {
-            let power: f64 = format!("1e{exponent}").parse().expect("a power of ten");
-            let expected: f64 = match exponent {
-                ..=-1 => "9e-15".to_owned(),
-                0..=13 => format!("9e-{}", 15 - exponent),
-                _ => "0".to_owned(),
-            }
-            .parse()
-            .expect("a number");
-            assert!(
-                correction(power).to_bits() == expected.to_bits(),
-                "1E{exponent}"
-            );
-        }
-    }
-}

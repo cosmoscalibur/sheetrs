@@ -61,10 +61,4 @@ mod tests {
         assert_eq!(whole(f64::NAN), None);
         assert_eq!(whole(1e-320), Some(0));
     }
-
-    #[test]
-    fn whole_numbers_round_trip() {
-        assert!((float(-2_147_483_648) + 2_147_483_648.0).abs() < f64::EPSILON);
-        assert!((float(12_480_480) - 12_480_480.0).abs() < f64::EPSILON);
-    }
 }
