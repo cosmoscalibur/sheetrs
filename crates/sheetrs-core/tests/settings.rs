@@ -2,8 +2,8 @@
 //! oracle reads it, and a locale tag without a region is the region the oracle gives it.
 
 use sheetrs_core::{
-    Cell, CellLineBreaks, CellPos, Formula, Iteration, LabelLookup, Locale, Overrides, Settings,
-    Value,
+    Cell, CellLineBreaks, CellPos, Formula, Iteration, LabelLookup, Locale, Overrides, SearchMode,
+    Settings, Value,
 };
 
 #[test]
@@ -90,14 +90,73 @@ fn layered_leaves_the_language_of_the_document() -> Result<(), Box<dyn std::erro
 }
 
 #[test]
-fn layered_applies_the_lookup_of_labels() {
+fn layered_applies_each_override_and_only_it() {
     let base = Settings::default();
-    assert_eq!(base.label_lookup, LabelLookup::Automatic);
-    let off = base.layered(&Overrides {
-        label_lookup: Some(LabelLookup::Off),
-        ..Overrides::default()
-    });
-    assert_eq!(off.label_lookup, LabelLookup::Off);
+    let cases: [(Overrides, Box<dyn Fn(&mut Settings)>); 8] = [
+        (
+            Overrides {
+                case_sensitive: Some(!base.case_sensitive),
+                ..Overrides::default()
+            },
+            Box::new(|settings| settings.case_sensitive = !settings.case_sensitive),
+        ),
+        (
+            Overrides {
+                whole_cell: Some(!base.whole_cell),
+                ..Overrides::default()
+            },
+            Box::new(|settings| settings.whole_cell = !settings.whole_cell),
+        ),
+        (
+            Overrides {
+                search: Some(SearchMode::Regex),
+                ..Overrides::default()
+            },
+            Box::new(|settings| settings.search = SearchMode::Regex),
+        ),
+        (
+            Overrides {
+                precision_as_shown: Some(!base.precision_as_shown),
+                ..Overrides::default()
+            },
+            Box::new(|settings| settings.precision_as_shown = !settings.precision_as_shown),
+        ),
+        (
+            Overrides {
+                label_lookup: Some(LabelLookup::Off),
+                ..Overrides::default()
+            },
+            Box::new(|settings| settings.label_lookup = LabelLookup::Off),
+        ),
+        (
+            Overrides {
+                iteration_enabled: Some(!base.iteration.enabled),
+                ..Overrides::default()
+            },
+            Box::new(|settings| settings.iteration.enabled = !settings.iteration.enabled),
+        ),
+        (
+            Overrides {
+                iteration_steps: Some(base.iteration.steps + 7),
+                ..Overrides::default()
+            },
+            Box::new(|settings| settings.iteration.steps += 7),
+        ),
+        (
+            Overrides {
+                iteration_minimum_change: Some(base.iteration.minimum_change + 0.5),
+                ..Overrides::default()
+            },
+            Box::new(|settings| settings.iteration.minimum_change += 0.5),
+        ),
+    ];
+    assert_eq!(base.layered(&Overrides::default()), base);
+    for (index, (overrides, change)) in cases.iter().enumerate() {
+        let mut expected = base.clone();
+        change(&mut expected);
+        assert_ne!(expected, base, "override {index} changes nothing");
+        assert_eq!(base.layered(overrides), expected, "override {index}");
+    }
 }
 
 #[test]
