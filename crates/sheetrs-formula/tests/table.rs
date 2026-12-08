@@ -55,6 +55,7 @@ fn formulas_written() -> Result<(), Box<dyn StdError>> {
         sheets: Some(&sheets),
     };
     let mut differences = Vec::new();
+    let mut still_differ: Vec<(&str, &str)> = Vec::new();
     for line in table.lines() {
         let fields: Vec<&str> = line.split('\t').collect();
         let [input, xlsx, ods, _value] = fields.as_slice() else {
@@ -71,14 +72,30 @@ fn formulas_written() -> Result<(), Box<dyn StdError>> {
             Err(_) => ((*input).to_owned(), format!("of:={input}")),
         };
         let known = |dialect: &str| KNOWN.contains(&(*input, dialect));
-        if written_xlsx != *xlsx && !known("xlsx") {
-            differences.push(format!(
-                "xlsx {input:?}: oracle {xlsx:?}, written {written_xlsx:?}"
-            ));
+        if written_xlsx != *xlsx {
+            if known("xlsx") {
+                still_differ.push((input, "xlsx"));
+            } else {
+                differences.push(format!(
+                    "xlsx {input:?}: oracle {xlsx:?}, written {written_xlsx:?}"
+                ));
+            }
         }
-        if written_ods != *ods && !known("ods") {
+        if written_ods != *ods {
+            if known("ods") {
+                still_differ.push((input, "ods"));
+            } else {
+                differences.push(format!(
+                    "ods  {input:?}: oracle {ods:?}, written {written_ods:?}"
+                ));
+            }
+        }
+    }
+    // An entry of `KNOWN` that is written as the oracle saved it leaves the list.
+    for (input, dialect) in KNOWN {
+        if !still_differ.contains(&(*input, *dialect)) {
             differences.push(format!(
-                "ods  {input:?}: oracle {ods:?}, written {written_ods:?}"
+                "{input:?} in {dialect} is listed as known and is written as the oracle"
             ));
         }
     }
