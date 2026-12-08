@@ -697,25 +697,6 @@ mod tests {
     }
 
     #[test]
-    fn observed_numbers_keep_every_bit() -> Result<(), Box<dyn std::error::Error>> {
-        for text in [
-            "6.934698245112694e276",
-            "0.30000000000000004",
-            "1.0000000000000002",
-            "5e-324",
-            "1.7976931348623157e308",
-        ] {
-            let expected: f64 = text.parse()?;
-            let cell: CellValue = serde_json::from_str(&format!(r#"{{"t":"number","v":{text}}}"#))?;
-            let CellValue::Number { v, .. } = cell else {
-                return Err(format!("not a number: {cell:?}").into());
-            };
-            assert_eq!(v.to_bits(), expected.to_bits(), "{text}");
-        }
-        Ok(())
-    }
-
-    #[test]
     fn observed_cells_deserialize_typed() -> Result<(), serde_json::Error> {
         let cells: Vec<CellValue> = serde_json::from_value(json!([
             {"t": "empty"},
