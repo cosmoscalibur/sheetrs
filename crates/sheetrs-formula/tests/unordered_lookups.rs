@@ -66,9 +66,7 @@ fn lookups_in_unordered_lists_find_the_oracle_position() -> Result<(), Box<dyn S
     let known = fs::read_to_string(KNOWN)?;
     let mut found = Vec::new();
     for (index, (input, line)) in inputs.lines().zip(table.lines()).enumerate() {
-        if known.lines().any(|skipped| skipped == input) {
-            continue;
-        }
+        let listed = known.lines().any(|skipped| skipped == input);
         let observed = line.splitn(3, '\t').nth(2).ok_or("observation")?;
         let expression = parse(
             input,
@@ -96,8 +94,10 @@ fn lookups_in_unordered_lists_find_the_oracle_position() -> Result<(), Box<dyn S
                 .is_some_and(|(_, text)| text == kind.as_text()),
             _ => false,
         };
-        if !matches {
-            found.push(format!("{input}: oracle {observed}"));
+        if listed == matches {
+            found.push(format!(
+                "{input}: oracle {observed}, listed as known: {listed}"
+            ));
         }
     }
     assert!(

@@ -111,9 +111,7 @@ fn calculate(tag: &str) -> Result<Vec<String>, Box<dyn StdError>> {
     let skipped = known(tag)?;
     let mut found = Vec::new();
     for (index, (input, line)) in inputs.lines().zip(table.lines()).enumerate() {
-        if skipped.iter().any(|known| known == input) {
-            continue;
-        }
+        let listed = skipped.iter().any(|known| known == input);
         let expression = parse(
             input,
             Dialect::Ooxml,
@@ -135,9 +133,9 @@ fn calculate(tag: &str) -> Result<Vec<String>, Box<dyn StdError>> {
         };
         let value = evaluate(&expression, &site);
         let seen = line.split_once('\t').ok_or("observation")?.1;
-        if !same(&value, seen) {
+        if same(&value, seen) == listed {
             found.push(format!(
-                "{tag}: {input:?}: oracle {seen}, calculated {value:?}"
+                "{tag}: {input:?}: oracle {seen}, calculated {value:?}, listed as known: {listed}"
             ));
         }
     }

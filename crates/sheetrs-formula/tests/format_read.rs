@@ -69,13 +69,14 @@ fn differences(tag: &str) -> Result<Vec<String>, Box<dyn StdError>> {
     let observed = fs::read_to_string(format!("{DATA}/format_read_{tag}_observations.tsv"))?;
     let mut found = Vec::new();
     for (input, line) in inputs.lines().zip(observed.lines()) {
-        if skipped.iter().any(|known| known == input) {
-            continue;
-        }
+        let listed = skipped.iter().any(|known| known == input);
         let value = calculate(&book, input)?;
         let seen = line.split_once("\ts:").ok_or("observation")?.1;
-        if !matches!(&value, Value::Text(text) if **text == *seen) {
-            found.push(format!("{input}: oracle {seen:?}, calculated {value:?}"));
+        let alike = matches!(&value, Value::Text(text) if **text == *seen);
+        if alike == listed {
+            found.push(format!(
+                "{input}: oracle {seen:?}, calculated {value:?}, listed as known: {listed}"
+            ));
         }
     }
     Ok(found)

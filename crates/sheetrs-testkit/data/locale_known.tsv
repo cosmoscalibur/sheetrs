@@ -1,3 +1,2 @@
-# The inputs of the tables that are not calculated as the oracle does, by locale, with the stage in
-# `docs/specs/model/l10n.md`: the fractions, which the engine does not write (see `docs/specs/formulas/values.md`).
-en-US,es-CO,es-MX,es-ES	TEXT(0.5,"# ?/?")
+# The inputs of the tables that are not calculated as the oracle does, one per line: the locales
+# separated by commas, a tab and the input; the stage is in `docs/specs/model/l10n.md`.
