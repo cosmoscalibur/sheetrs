@@ -57,7 +57,7 @@ operation after the other and `DETAIL=1` prints each operation and each calculat
 `fusion_metrics` (a number of deletions of one sheet as one operation, one by one in order and one
 by one planned) run the planner on a workbook of the caller; `scripts/bench-production.sh` runs the
 production flow on the private workbooks, in the container. The times depend on the machine and
-the workbooks, so the milestone artifacts of the performance work keep them. The counts a run
+the workbooks, so the performance artifacts of the work keep them. The counts a run
 reports (`Stats`) are the ones that do not: on the production workbook `TC2025` the flow is 7
 operations, 4 rewrites and 2 calculations, and the 10 deletions of one sheet that a person writes
 one at a time are 1 operation and 1 rewrite once planned.
@@ -66,5 +66,5 @@ one at a time are 1 operation and 1 rewrite once planned.
 
 | Defect | Stage | Depends on |
 | --- | --- | --- |
-| `Copy`, `Cut`, `Paste`, `FindReplace`, the operations on names and the operations on sheets (`AddSheet`, `DuplicateSheet`, `RenameSheet`, `MoveSheet`, and `Delete`, `Hide` and `Show` given a sheet) have no rule: they keep their order and stop every rule that would pass them. A `DuplicateSheet` stops all rules for the rest of the plan because the name of its copy is not known without running it. | M3 operations | Each one reads or writes the text of formulas, the names or the order of sheets, and a rule needs a proof of the same kind as the one for deletions. |
-| The planner takes the formulas of the workbook as it was read: conversions fuse only when the operations before them are deletions, hiding, showing, conversions, `Clear` and calculations. | M3 operations | Any operation that writes formulas, names or sheets would need the dependencies of the workbook at that place, which the planner does not build. |
+| `Copy`, `Cut`, `Paste`, `FindReplace`, the operations on names and the operations on sheets (`AddSheet`, `DuplicateSheet`, `RenameSheet`, `MoveSheet`, and `Delete`, `Hide` and `Show` given a sheet) have no rule: they keep their order and stop every rule that would pass them. A `DuplicateSheet` stops all rules for the rest of the plan because the name of its copy is not known without running it. | operations | Each one reads or writes the text of formulas, the names or the order of sheets, and a rule needs a proof of the same kind as the one for deletions. |
+| The planner takes the formulas of the workbook as it was read: conversions fuse only when the operations before them are deletions, hiding, showing, conversions, `Clear` and calculations. | operations | Any operation that writes formulas, names or sheets would need the dependencies of the workbook at that place, which the planner does not build. |

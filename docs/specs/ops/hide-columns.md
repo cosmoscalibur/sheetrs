@@ -29,4 +29,4 @@ format, as [row and column attributes](../model/lines.md).
 
 | Defect | Closes in | Why it waits |
 | --- | --- | --- |
-| What the readers do with columns that overlap or are not readable, and the other defects of the widths and the units, are listed in [row and column attributes](../model/lines.md). | M3 | See there. |
+| What the readers do with columns that overlap or are not readable, and the other defects of the widths and the units, are listed in [row and column attributes](../model/lines.md). | operations | See there. |

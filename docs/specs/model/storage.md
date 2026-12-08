@@ -18,7 +18,7 @@ Capacities of the cell store (`sheetrs-core`) that can make a read fail where
 
 ## Decision: a silent failure is an explicit error
 
-The maintainer decided during M1 that a silent failure of `LibreOffice` (a load that ends without a message, a crash)
+The maintainer decided while the readers were built that a silent failure of `LibreOffice` (a load that ends without a message, a crash)
 is not reproduced: where it fails is measured, sheetrs takes a cap under it, and the cap is an explicit error recorded as
 a deliberate difference, as the one above.
 

@@ -88,7 +88,7 @@ compared byte by byte:
 
 | Change | Time | Peak memory |
 | --- | --- | --- |
-| The scan that cuts the blocks of a sheet with `memchr` (the regression of the reader since M1) | `TC2025` read −0.5 s | none |
+| The scan that cuts the blocks of a sheet with `memchr` (the regression of the reader since the first reader) | `TC2025` read −0.5 s | none |
 | Each rectangle that formulas read once in the graph, and the walk over rectangles | `TC2025` −5.6 %, `usuario 5` −7.5 %, `usuario 4` −8 % | −22 % in `TC2025`, −25 % in `usuario 5` |
 | Two threads read the formulas that a deletion rewrites | `TC2025` −18 %, `PT2026` −17 % | +3 % |
 | Two threads read what the formulas read, to build the graph | `TC2025` −22 %, `usuario 5` −13 % | +4 % |
@@ -116,7 +116,7 @@ calculation and the deletion costs about 1.8 KB for each formula (905 MB in `usu
 
 ## Accepted limits
 
-The maintainer closed M7 with these figures. The guard (`scripts/bench-production.sh check`) fails
+The maintainer accepted these figures. The guard (`scripts/bench-production.sh check`) fails
 a change that makes a book slower, larger in memory or larger in its output than the budget of
 its row in `performance-budget.tsv`, so each of them can only improve.
 
@@ -150,9 +150,9 @@ the questions about the areas of the arrays cost the same whatever their number:
 Before the change the time went with more than the square of the arrays (`spill_blocked` read the areas of every dynamic array of the sheet
 for each array, and looked each up by a scan) and the writes of the spills sealed the columns of the sheet once for each array.
 
-## Optimization candidates (M8)
+## Optimization candidates
 
-Optimization of the compiled workbook and measurements that M7 left, none of them a defect of the
+Optimization of the compiled workbook and measurements that the changes above left, none of them a defect of the
 compiler (whose acceptance is that it gives what the flow without compiling gives).
 
 | Candidate | What it needs |
@@ -168,12 +168,12 @@ compiler (whose acceptance is that it gives what the flow without compiling give
 | A formula that reads a chain of more than 1100000 formulas is an error of the recalculation (`ChainTooLong`), more than the rows of a column and within the stack of 2 GiB of the calculation. | Calculating by levels, and the limit of the office on a chain, which is not measured. |
 | Time and peak memory against UNO on Windows, macOS and WebAssembly; the guard failing by threshold per platform; the full calculation of the `motor usuario` books besides the calculation on opening. | The UNO of the containers of each platform. |
 
-## Profile of M3
+## Profile of the operations
 
 Each operation of the flow measured alone on the two books of production that have a plan
 (`PT2026` and `TC2025`; the books of `motor usuario` only go through read, calculation and
 write), with `DETAIL=1` on both sides: `bench_production` applies the plan one operation at a time
-and then the operations of M3 that the plan has not (a replacement of the key header in the
+and then the operations that the plan has not (a replacement of the key header in the
 formulas and texts of the table, a copy of the used range of the table pasted at its right, a name
 of the workbook added and deleted, and a rename of the table sheet); `production_uno.py` applies
 the same plan, written by `bench_production`, through the public API of `LibreOffice` 26.8. The
@@ -233,7 +233,7 @@ The peak of memory of every operation is at most 26 % of the office's, and the t
 operations that dominate the flow, hiding rows and deleting columns, is under half of it. The
 conversion, the replacement, the copy, the names and the rename take longer than in the office, by
 0.1 s to 1.1 s each: what they share is reading the text of the formulas they look at, which the
-office keeps read; they are candidates of M8 with the cache of parsed formulas that [the changes
+office keeps read; they are optimization candidates with the cache of parsed formulas that [the changes
 and what they gave](#changes-and-what-they-gave) left out for its memory. The calculation before
 the conversion is the calculation on load that the office does inside its load, so it is not a
 cost the office avoids.

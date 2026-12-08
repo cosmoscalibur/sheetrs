@@ -30,6 +30,6 @@ Operation observed through `sheetrs-testkit`, applied by `sheetrs-ops` (`find_re
 
 | Defect | Closes in | Why it waits |
 | --- | --- | --- |
-| A formula that reads a cell of the range only through `INDIRECT` or `OFFSET` is not found as a reader when the search decides whether replacing cell by cell is needed, so it is looked at with what it showed when the search began; the oracle is not measured on it. | M3 | The dependencies the planner reads are the static ones. |
-| The text that results is typed as the office types it, except a text that starts with `=` (the office makes a formula, the model keeps the text), a date written without a year (it takes the year of the clock, which a replacement does not receive), and a cell with the Text format (the office keeps text there). | M3 | The formula needs the grammar of what is typed; the others need the clock and the number formats of the cells. |
-| The regular expressions are those of [Find](find.md), with the same differences from the oracle's. | M3 | See there. |
+| A formula that reads a cell of the range only through `INDIRECT` or `OFFSET` is not found as a reader when the search decides whether replacing cell by cell is needed, so it is looked at with what it showed when the search began; the oracle is not measured on it. | operations | The dependencies the planner reads are the static ones. |
+| The text that results is typed as the office types it, except a text that starts with `=` (the office makes a formula, the model keeps the text), a date written without a year (it takes the year of the clock, which a replacement does not receive), and a cell with the Text format (the office keeps text there). | operations | The formula needs the grammar of what is typed; the others need the clock and the number formats of the cells. |
+| The regular expressions are those of [Find](find.md), with the same differences from the oracle's. | operations | See there. |

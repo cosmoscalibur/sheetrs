@@ -1,6 +1,6 @@
 # Data for the linter
 
-What the model reads, besides cells and formulas, so that the rules of the linter (M6, see
+What the model reads, besides cells and formulas, so that the rules of the linter (see
 [sources](../lint/sources.md)) can check a workbook. Everything here is read from the file and is
 not changed by the operations; the oracle is the office loading the same file
 (`crates/sheetrs-testkit/oracle/dump_lint_data.py`, compared by `sheetrs_testkit::lint_data`). How each format
@@ -73,7 +73,7 @@ Every difference of the medians (at most 1.4 % of time and 1.4 MiB of peak) is i
 
 | Defect | Stage | Depends on | Why it is open |
 | --- | --- | --- | --- |
-| The writers write the conditional formats, merged areas and protection only as the text of the package they were read from: a workbook written in the other format, or built without a package, loses them. | M1 (0.5.0) | the writers of each kind | The exposure for the linter is read only; writing each kind is the opaque content work of M1. |
-| The operations do not move the conditional formats, merged areas and protection when they insert or delete lines (see [opaque content](opaque.md)). | M3 operations | the model of these objects | Same as validations. |
-| The colors that a conditional format gives a cell (the style of an entry) are not in the model, so a value hidden by a format that applies the color of its background is not told apart. | M1 (0.5.0) | the differential styles of XLSX and the styles that `calcext:apply-style-name` names | The entries keep their conditions; their styles are the next part of the conditional formats. |
-| The pivot tables and the charts are not in the model, nor the documents that their data comes from. | M1 (0.5.0) | the model of pivot tables and charts | They travel as opaque parts of the package; the linter reads formulas and names. |
+| The writers write the conditional formats, merged areas and protection only as the text of the package they were read from: a workbook written in the other format, or built without a package, loses them. | XLSX and ODS writers (0.5.0) | the writers of each kind | The exposure for the linter is read only; writing each kind is the work of the writers on the opaque content. |
+| The operations do not move the conditional formats, merged areas and protection when they insert or delete lines (see [opaque content](opaque.md)). | operations | the model of these objects | Same as validations. |
+| The colors that a conditional format gives a cell (the style of an entry) are not in the model, so a value hidden by a format that applies the color of its background is not told apart. | model (0.5.0) | the differential styles of XLSX and the styles that `calcext:apply-style-name` names | The entries keep their conditions; their styles are the next part of the conditional formats. |
+| The pivot tables and the charts are not in the model, nor the documents that their data comes from. | model (0.5.0) | the model of pivot tables and charts | They travel as opaque parts of the package; the linter reads formulas and names. |

@@ -32,14 +32,14 @@ none of them, and a part written by hand would measure the writer of the test. T
 [XLSX data for the linter](xlsx/lint-data.md#open-defects) and [XLSX macros](xlsx/macros.md#open-defects) that link
 here.
 
-## Decision: the remaining defects of M1
+## Decision: the remaining defects of the readers and writers
 
-The maintainer decided on 2026-12-06 that M1 closes with its remaining open defects as defects of version 0.5.0: each is
-a row with the stage `M1 (0.5.0)` (the functional stage, and the version that carries the defect) and what it depends on in the page that owns it, and the review moves on to M2.
+The maintainer decided on 2026-12-06 that the readers, writers and the model close with their remaining open defects as defects of version 0.5.0: each is
+a row with the layer and the version (`XLSX reader (0.5.0)`, `ODS writer (0.5.0)`, `CSV writer (0.5.0)`, `model (0.5.0)`) and what it depends on in the page that owns it.
 
-## M1 closure state for 0.5.0
+## Open defects of version 0.5.0
 
-The open defects of version 0.5.0 are the rows with the stage `M1 (0.5.0)` in the tables of open defects of these pages:
+The open defects of version 0.5.0 are the rows of the readers, the writers and the model with the version `(0.5.0)` in the tables of open defects of these pages:
 
 - Files that only Excel writes: [XLSX data for the linter](xlsx/lint-data.md#open-defects) and
   [XLSX macros](xlsx/macros.md#open-defects).
@@ -54,10 +54,10 @@ The open defects of version 0.5.0 are the rows with the stage `M1 (0.5.0)` in th
 - Macros: [ODS macros](ods/macros.md#open-defects) and [the inventory](../model/inventory.md#open-defects).
 - Delimited text: [CSV writing](csv/write.md#open-defects).
 
-The decisions in force for M1:
+The decisions in force for the readers, writers and model:
 
 - [Defects that need a file from Excel](#decision-defects-that-need-a-file-from-excel) and
-  [the remaining defects of M1](#decision-the-remaining-defects-of-m1).
+  [the remaining defects of the readers and writers](#decision-the-remaining-defects-of-the-readers-and-writers).
 - [The inventory of ODS scripts](ods/macros.md#decision-the-inventory-of-scripts).
 - [The options of the CSV export](csv/write.md#decision-the-options-of-the-export) and
   [29 February 1900 in delimited text](csv/dates.md#decision-29-february-1900).

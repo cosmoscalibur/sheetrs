@@ -35,7 +35,7 @@ standard library, which call the glibc of the container (the same that the oracl
   belongs to the distributions, the one family whose results are calculated with `libm` that the maintainer approves as
   such. The financial functions and the matrices and regressions are not approved as families. If glibc leaves more
   units than the engine gives, the cause is not the library.
-- **Open defect** (any cap, with the stage M2 and a technical reason): the rest, among them a difference of one unit
+- **Open defect** (any cap, with the stage formula engine and a technical reason): the rest, among them a difference of one unit
   in a function that does not call the library, and every difference of 25 units or more.
 
 The ceiling of 25 units is the most that the maintainer accepts for an exception. Every function without a row is
@@ -55,7 +55,7 @@ calls glibc, gives the oracle's bits for the first three):
 - `NORMSINV`, `NORMINV` and the functions that rest on the quantile give the oracle's bits with the rational
   approximations of the algorithm AS 241 (Wichura, 1988, `PPND16`), published, without a refinement step
   (`functions/normal_inverse.rs`), except two of the 600 probabilities of `normal_family_follows_oracle` (one unit away, and
-  two), whose cause is not found (M2); a probability of 0 or 1 is `#VALUE!` and one outside 0 to 1 is `Err:502`.
+  two), whose cause is not found; a probability of 0 or 1 is `#VALUE!` and one outside 0 to 1 is `Err:502`.
 - `GAUSS` is not the distribution function minus a half: the oracle evaluates a series of its own for each stretch of the
   argument, and the series are cut short, so between 0.5 and 1 it differs from the exact value by up to millions of
   units of the last place. From the measures (`functions/gauss.rs`): up to 1 a series in `x` squared with the coefficients
@@ -1228,302 +1228,302 @@ fails if it grows or shrinks.
 
 | Function | Case | Cap (units of the last place) | Stage | Test | Technical reason |
 | --- | --- | --- | --- | --- | --- |
-| `BETA.INV` | `_xlfn.BETA.INV(0.5,0.5,0.5,-1,2)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
-| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(2,10.5,1,FALSE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
-| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(10,2,0.5,FALSE)` | 7 | M2 | `distributions_functions_calculate` | not libm: measured 7 units |
-| `PMT` | `PMT(0.05,360,1000,0,1)` | 22 | M2 | `financial_functions_calculate` | not libm: measured 22 units |
-| `PMT` | `PMT(0.05,360,-1000,0,1)` | 22 | M2 | `financial_functions_calculate` | not libm: measured 22 units |
-| `PMT` | `PMT(0.1,360,1000,0,1)` | 19 | M2 | `financial_functions_calculate` | not libm: measured 19 units |
-| `PMT` | `PMT(0.1,360,-1000,0,1)` | 19 | M2 | `financial_functions_calculate` | not libm: measured 19 units |
-| `PMT` | `PMT(0.005,10,1000,0,1)` | 2 | M2 | `financial_functions_calculate` | not libm: measured 2 units |
-| `PMT` | `PMT(0.005,10,-1000,0,1)` | 2 | M2 | `financial_functions_calculate` | not libm: measured 2 units |
-| `T.DIST` | `_xlfn.T.DIST(1,3,FALSE)` | 3 | M2 | `distributions_functions_calculate` | not libm: measured 3 units |
-| `T.DIST` | `_xlfn.T.DIST(2,10,FALSE)` | 3 | M2 | `distributions_functions_calculate` | not libm: measured 3 units |
-| `T.DIST` | `_xlfn.T.DIST(-1,1,TRUE)` | 7 | M2 | `distributions_functions_calculate` | not libm: measured 7 units |
-| `T.DIST` | `_xlfn.T.DIST(-1,3,FALSE)` | 3 | M2 | `distributions_functions_calculate` | not libm: measured 3 units |
-| `T.DIST` | `_xlfn.T.DIST(-2,10,FALSE)` | 3 | M2 | `distributions_functions_calculate` | not libm: measured 3 units |
-| `T.DIST` | `_xlfn.T.DIST(100,10,FALSE)` | 32 | M2 | `distributions_functions_calculate` | not libm: measured 32 units; recalculated with glibc the engine leaves 32 |
-| `T.INV` | `_xlfn.T.INV(0.025,10)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
-| `T.INV` | `_xlfn.T.INV(0.975,10)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
-| `BETA.DIST` | `_xlfn.BETA.DIST(0.5,0.5,0.5,TRUE)` | 7 | M2 | `distributions_functions_calculate` | not libm: measured 7 units |
-| `BETA.DIST` | `_xlfn.BETA.DIST(0.5,0.5,0.5,TRUE,0,1)` | 7 | M2 | `distributions_functions_calculate` | not libm: measured 7 units |
-| `BETA.DIST` | `_xlfn.BETA.DIST(0.5,0.5,0.5,TRUE,-1,2)` | 7 | M2 | `distributions_functions_calculate` | not libm: measured 7 units |
-| `BETADIST` | `BETADIST(0.5,0.5,0.5)` | 7 | M2 | `distributions_functions_calculate` | not libm: measured 7 units |
-| `BETADIST` | `BETADIST(0.5,0.5,0.5,0,1)` | 7 | M2 | `distributions_functions_calculate` | not libm: measured 7 units |
-| `CHIDIST` | `CHIDIST(5,1)` | 28 | M2 | `distributions_functions_calculate` | not libm: measured 28 units; recalculated with glibc the engine leaves 28 |
-| `CHISQ.DIST.RT` | `_xlfn.CHISQ.DIST.RT(5,1)` | 28 | M2 | `distributions_functions_calculate` | not libm: measured 28 units; recalculated with glibc the engine leaves 28 |
-| `F.DIST` | `_xlfn.F.DIST(5,10,5,FALSE)` | 25 | M2 | `distributions_functions_calculate` | not libm: measured 25 units; recalculated with glibc the engine leaves 25 |
-| `GROWTH` | `INDEX(GROWTH({3;5;8;9},{1,2;3,4;5,6;7,9}),1,1)` | 3 | M2 | `matrix_functions_calculate` | not libm: measured 3 units |
-| `GROWTH` | `INDEX(GROWTH({3;5;8;9},{1,2;3,4;5,6;7,9},{1,2}),1,1)` | 3 | M2 | `matrix_functions_calculate` | not libm: measured 3 units |
-| `GROWTH` | `INDEX(GROWTH({3;5;8;9},{1,2;3,4;5,6;7,9},{1,2;3,4}),1,1)` | 3 | M2 | `matrix_functions_calculate` | not libm: measured 3 units |
-| `IPMT` | `IPMT(0.05,5,5,-1000,0,1)` | 8 | M2 | `financial_functions_calculate` | not libm: measured 8 units |
-| `IPMT` | `IPMT(0.05,5,5,1000,0,1)` | 8 | M2 | `financial_functions_calculate` | not libm: measured 8 units |
-| `IPMT` | `IPMT(-0.01,5,5,1000,0,1)` | 6 | M2 | `financial_functions_calculate` | not libm: measured 6 units |
-| `IPMT` | `IPMT(-0.01,5,5,-1000,0,1)` | 6 | M2 | `financial_functions_calculate` | not libm: measured 6 units |
-| `LOGEST` | `INDEX(LOGEST({3;5;8;9},{1,2;3,4;5,6;7,9},FALSE,FALSE),1,1)` | 3 | M2 | `matrix_functions_calculate` | not libm: measured 3 units |
-| `LOGEST` | `INDEX(LOGEST({3;5;8;9},{1,2;3,4;5,6;7,9},FALSE,FALSE),1,2)` | 3 | M2 | `matrix_functions_calculate` | not libm: measured 3 units |
-| `LOGEST` | `INDEX(LOGEST({3;5;8;9},{1,2;3,4;5,6;7,9},FALSE,TRUE),1,1)` | 3 | M2 | `matrix_functions_calculate` | not libm: measured 3 units |
-| `LOGEST` | `INDEX(LOGEST({3;5;8;9},{1,2;3,4;5,6;7,9},FALSE,TRUE),1,2)` | 3 | M2 | `matrix_functions_calculate` | not libm: measured 3 units |
-| `LOGEST` | `INDEX(LOGEST({3;5;8;9},{1,2;3,4;5,6;7,9},FALSE,TRUE),2,1)` | 12 | M2 | `matrix_functions_calculate` | not libm: measured 12 units |
-| `LOGEST` | `INDEX(LOGEST({3;5;8;9},{1,2;3,4;5,6;7,9},FALSE,TRUE),2,2)` | 15 | M2 | `matrix_functions_calculate` | not libm: measured 15 units |
-| `LOGEST` | `INDEX(LOGEST({3;5;8;9},{1,2;3,4;5,6;7,9},FALSE,TRUE),5,2)` | 2 | M2 | `matrix_functions_calculate` | not libm: measured 2 units |
-| `LOGEST` | `INDEX(LOGEST({3;5;8;9},{1,2;3,4;5,6;7,9},TRUE,TRUE),1,3)` | 5 | M2 | `matrix_functions_calculate` | not libm: measured 5 units |
-| `LOGEST` | `INDEX(LOGEST({3;5;8;9},{1,2;3,4;5,6;7,9},TRUE,TRUE),5,1)` | 4 | M2 | `matrix_functions_calculate` | not libm: measured 4 units |
-| `NEGBINOM.DIST` | `_xlfn.NEGBINOM.DIST(1,10,0.1,FALSE)` | 43 | M2 | `distributions_functions_calculate` | not libm: measured 43 units; recalculated with glibc the engine leaves 43 |
-| `NEGBINOM.DIST` | `_xlfn.NEGBINOM.DIST(2.5,10,0.1,FALSE)` | 34 | M2 | `distributions_functions_calculate` | not libm: measured 34 units; recalculated with glibc the engine leaves 34 |
-| `POISSON` | `POISSON(2.5,10,TRUE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
-| `POISSON.DIST` | `_xlfn.POISSON.DIST(10,1,FALSE)` | 11 | M2 | `distributions_functions_calculate` | not libm: measured 11 units |
-| `POISSON.DIST` | `_xlfn.POISSON.DIST(2.5,10,TRUE)` | 2 | M2 | `distributions_functions_calculate` | not libm: measured 2 units |
-| `PPMT` | `PPMT(0.05,2.5,5,1000,0,1)` | 2 | M2 | `financial_functions_calculate` | not libm: measured 2 units |
-| `PPMT` | `PPMT(0.05,2.5,5,-1000,0,1)` | 2 | M2 | `financial_functions_calculate` | not libm: measured 2 units |
-| `PPMT` | `PPMT(0.05,1,5,1000,0,1)` | 2 | M2 | `financial_functions_calculate` | not libm: measured 2 units |
-| `PPMT` | `PPMT(0.05,1,5,-1000,0,1)` | 2 | M2 | `financial_functions_calculate` | not libm: measured 2 units |
-| `PPMT` | `PPMT(0.05,5,5,1000,0,1)` | 3 | M2 | `financial_functions_calculate` | not libm: measured 3 units |
-| `PPMT` | `PPMT(0.05,5,5,-1000,0,1)` | 3 | M2 | `financial_functions_calculate` | not libm: measured 3 units |
-| `RATE` | `RATE(10,-100,0,100)` | 5 | M2 | `financial_functions_calculate` | not libm: measured 5 units |
-| `RATE` | `RATE(12,-50,500,100)` | 781085510708884 | M2 | `financial_functions_calculate` | libm over the ceiling: recalculated with glibc the engine gives the oracle's bits; the root is 0 and the iterate that the oracle answers is 8.5E-10 against 9.3E-10 here, so the difference in units of the last place is not a measure of it (the difference is 8E-11) |
-| `RATE` | `RATE(10.5,-100,1000)` | 490 | M2 | `financial_functions_calculate` | libm over the ceiling: recalculated with glibc the engine gives the oracle's bits; `libm::pow` of a fractional exponent differs from glibc's in the last place and the iteration of Newton's method keeps the difference |
-| `NEGBINOMDIST` | `NEGBINOMDIST(1,10,0.1)` | 43 | M2 | `distributions_functions_calculate` | not libm: measured 43 units; recalculated with glibc the engine leaves 43 |
-| `NEGBINOMDIST` | `NEGBINOMDIST(2.5,10,0.1)` | 34 | M2 | `distributions_functions_calculate` | not libm: measured 34 units; recalculated with glibc the engine leaves 34 |
-| `HYPGEOM.DIST` | `_xlfn.HYPGEOM.DIST(4,4,8,20,FALSE)` | 31 | M2 | `distributions_functions_calculate` | not libm: measured 31 units; recalculated with glibc the engine leaves 31 |
-| `MIRR` | `MIRR({-1000,300,400,500,100},0.08,0.1)` | 16 | M2 | `financial_functions_calculate` | not libm: measured 16 units |
-| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.999,0.5,0.5)` | 79 | M2 | `distributions_functions_calculate` | not libm: measured 79 units; recalculated with glibc the engine leaves 79 |
-| `GAMMAINV` | `GAMMAINV(0.999,0.5,0.5)` | 79 | M2 | `distributions_functions_calculate` | not libm: measured 79 units; recalculated with glibc the engine leaves 79 |
-| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.999,0.5,1)` | 79 | M2 | `distributions_functions_calculate` | not libm: measured 79 units; recalculated with glibc the engine leaves 79 |
-| `GAMMAINV` | `GAMMAINV(0.999,0.5,1)` | 79 | M2 | `distributions_functions_calculate` | not libm: measured 79 units; recalculated with glibc the engine leaves 79 |
-| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.999,1,0.5)` | 116 | M2 | `distributions_functions_calculate` | not libm: measured 116 units; recalculated with glibc the engine leaves 116 |
-| `GAMMAINV` | `GAMMAINV(0.999,1,0.5)` | 116 | M2 | `distributions_functions_calculate` | not libm: measured 116 units; recalculated with glibc the engine leaves 116 |
-| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.999,1,1)` | 116 | M2 | `distributions_functions_calculate` | not libm: measured 116 units; recalculated with glibc the engine leaves 116 |
-| `GAMMAINV` | `GAMMAINV(0.999,1,1)` | 116 | M2 | `distributions_functions_calculate` | not libm: measured 116 units; recalculated with glibc the engine leaves 116 |
-| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.999,2,0.5)` | 34 | M2 | `distributions_functions_calculate` | not libm: measured 34 units; recalculated with glibc the engine leaves 34 |
-| `GAMMAINV` | `GAMMAINV(0.999,2,0.5)` | 34 | M2 | `distributions_functions_calculate` | not libm: measured 34 units; recalculated with glibc the engine leaves 34 |
-| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.999,2,1)` | 34 | M2 | `distributions_functions_calculate` | not libm: measured 34 units; recalculated with glibc the engine leaves 34 |
-| `GAMMAINV` | `GAMMAINV(0.999,2,1)` | 34 | M2 | `distributions_functions_calculate` | not libm: measured 34 units; recalculated with glibc the engine leaves 34 |
-| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.999,5,0.5)` | 82 | M2 | `distributions_functions_calculate` | not libm: measured 82 units; recalculated with glibc the engine leaves 80 |
-| `GAMMAINV` | `GAMMAINV(0.999,5,0.5)` | 82 | M2 | `distributions_functions_calculate` | not libm: measured 82 units; recalculated with glibc the engine leaves 80 |
-| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.999,5,1)` | 82 | M2 | `distributions_functions_calculate` | not libm: measured 82 units; recalculated with glibc the engine leaves 80 |
-| `GAMMAINV` | `GAMMAINV(0.999,5,1)` | 82 | M2 | `distributions_functions_calculate` | not libm: measured 82 units; recalculated with glibc the engine leaves 80 |
-| `CHISQ.INV.RT` | `_xlfn.CHISQ.INV.RT(0.001,1)` | 60 | M2 | `distributions_functions_calculate` | not libm: measured 60 units; recalculated with glibc the engine leaves 60 |
-| `CHIINV` | `CHIINV(0.001,1)` | 60 | M2 | `distributions_functions_calculate` | not libm: measured 60 units; recalculated with glibc the engine leaves 60 |
-| `CHISQ.INV.RT` | `_xlfn.CHISQ.INV.RT(0.001,2)` | 65 | M2 | `distributions_functions_calculate` | not libm: measured 65 units; recalculated with glibc the engine leaves 65 |
-| `CHIINV` | `CHIINV(0.001,2)` | 65 | M2 | `distributions_functions_calculate` | not libm: measured 65 units; recalculated with glibc the engine leaves 65 |
-| `CHISQ.INV.RT` | `_xlfn.CHISQ.INV.RT(0.001,3)` | 34 | M2 | `distributions_functions_calculate` | not libm: measured 34 units; recalculated with glibc the engine leaves 34 |
-| `CHIINV` | `CHIINV(0.001,3)` | 34 | M2 | `distributions_functions_calculate` | not libm: measured 34 units; recalculated with glibc the engine leaves 34 |
-| `CHISQ.INV.RT` | `_xlfn.CHISQ.INV.RT(0.001,10)` | 43 | M2 | `distributions_functions_calculate` | not libm: measured 43 units; recalculated with glibc the engine leaves 41 |
-| `CHIINV` | `CHIINV(0.001,10)` | 43 | M2 | `distributions_functions_calculate` | not libm: measured 43 units; recalculated with glibc the engine leaves 41 |
-| `CHISQ.INV.RT` | `_xlfn.CHISQ.INV.RT(0.001,2.5)` | 65 | M2 | `distributions_functions_calculate` | not libm: measured 65 units; recalculated with glibc the engine leaves 65 |
-| `CHIINV` | `CHIINV(0.001,2.5)` | 65 | M2 | `distributions_functions_calculate` | not libm: measured 65 units; recalculated with glibc the engine leaves 65 |
-| `CHISQ.INV` | `_xlfn.CHISQ.INV(0.999,1)` | 79 | M2 | `distributions_functions_calculate` | not libm: measured 79 units; recalculated with glibc the engine leaves 79 |
-| `CHISQINV` | `CHISQINV(0.999,1)` | 79 | M2 | `distributions_functions_calculate` | not libm: measured 79 units; recalculated with glibc the engine leaves 79 |
-| `CHISQ.INV.RT` | `_xlfn.CHISQ.INV.RT(0.999,1)` | 187 | M2 | `distributions_functions_calculate` | not libm: measured 187 units; recalculated with glibc the engine leaves 187 |
-| `CHIINV` | `CHIINV(0.999,1)` | 187 | M2 | `distributions_functions_calculate` | not libm: measured 187 units; recalculated with glibc the engine leaves 187 |
-| `CHISQ.INV` | `_xlfn.CHISQ.INV(0.999,2)` | 116 | M2 | `distributions_functions_calculate` | not libm: measured 116 units; recalculated with glibc the engine leaves 116 |
-| `CHISQINV` | `CHISQINV(0.999,2)` | 116 | M2 | `distributions_functions_calculate` | not libm: measured 116 units; recalculated with glibc the engine leaves 116 |
-| `CHISQ.INV.RT` | `_xlfn.CHISQ.INV.RT(0.999,2)` | 72 | M2 | `distributions_functions_calculate` | not libm: measured 72 units; recalculated with glibc the engine leaves 72 |
-| `CHIINV` | `CHIINV(0.999,2)` | 72 | M2 | `distributions_functions_calculate` | not libm: measured 72 units; recalculated with glibc the engine leaves 72 |
-| `CHISQ.INV` | `_xlfn.CHISQ.INV(0.999,10)` | 82 | M2 | `distributions_functions_calculate` | not libm: measured 82 units; recalculated with glibc the engine leaves 80 |
-| `CHISQINV` | `CHISQINV(0.999,10)` | 82 | M2 | `distributions_functions_calculate` | not libm: measured 82 units; recalculated with glibc the engine leaves 80 |
-| `CHISQ.INV.RT` | `_xlfn.CHISQ.INV.RT(0.999,10)` | 73 | M2 | `distributions_functions_calculate` | not libm: measured 73 units; recalculated with glibc the engine leaves 73 |
-| `CHIINV` | `CHIINV(0.999,10)` | 73 | M2 | `distributions_functions_calculate` | not libm: measured 73 units; recalculated with glibc the engine leaves 73 |
-| `CHISQ.INV` | `_xlfn.CHISQ.INV(0.999,2.5)` | 116 | M2 | `distributions_functions_calculate` | not libm: measured 116 units; recalculated with glibc the engine leaves 116 |
-| `CHISQINV` | `CHISQINV(0.999,2.5)` | 116 | M2 | `distributions_functions_calculate` | not libm: measured 116 units; recalculated with glibc the engine leaves 116 |
-| `CHISQ.INV.RT` | `_xlfn.CHISQ.INV.RT(0.999,2.5)` | 72 | M2 | `distributions_functions_calculate` | not libm: measured 72 units; recalculated with glibc the engine leaves 72 |
-| `CHIINV` | `CHIINV(0.999,2.5)` | 72 | M2 | `distributions_functions_calculate` | not libm: measured 72 units; recalculated with glibc the engine leaves 72 |
-| `T.DIST.RT` | `_xlfn.T.DIST.RT(0.5,1E10)` | 50710431253 | M2 | `distributions_functions_calculate` | not libm: measured 50710431253 units; recalculated with glibc the engine leaves 50710431253 |
-| `T.DIST.2T` | `_xlfn.T.DIST.2T(0.5,1E10)` | 50710431253 | M2 | `distributions_functions_calculate` | not libm: measured 50710431253 units; recalculated with glibc the engine leaves 50710431253 |
-| `TDIST` | `TDIST(0.5,1E10,1)` | 50710431253 | M2 | `distributions_functions_calculate` | not libm: measured 50710431253 units; recalculated with glibc the engine leaves 50710431253 |
-| `TDIST` | `TDIST(0.5,1E10,2)` | 50710431253 | M2 | `distributions_functions_calculate` | not libm: measured 50710431253 units; recalculated with glibc the engine leaves 50710431253 |
-| `T.DIST.RT` | `_xlfn.T.DIST.RT(1,30)` | 27 | M2 | `distributions_functions_calculate` | not libm: measured 27 units; recalculated with glibc the engine leaves 27 |
-| `T.DIST.2T` | `_xlfn.T.DIST.2T(1,30)` | 27 | M2 | `distributions_functions_calculate` | not libm: measured 27 units; recalculated with glibc the engine leaves 27 |
-| `TDIST` | `TDIST(1,30,1)` | 27 | M2 | `distributions_functions_calculate` | not libm: measured 27 units; recalculated with glibc the engine leaves 27 |
-| `TDIST` | `TDIST(1,30,2)` | 27 | M2 | `distributions_functions_calculate` | not libm: measured 27 units; recalculated with glibc the engine leaves 27 |
-| `T.DIST.RT` | `_xlfn.T.DIST.RT(1,1E10)` | 174250475689 | M2 | `distributions_functions_calculate` | not libm: measured 174250475689 units; recalculated with glibc the engine leaves 174250475689 |
-| `T.DIST.2T` | `_xlfn.T.DIST.2T(1,1E10)` | 174250475689 | M2 | `distributions_functions_calculate` | not libm: measured 174250475689 units; recalculated with glibc the engine leaves 174250475689 |
-| `TDIST` | `TDIST(1,1E10,1)` | 174250475689 | M2 | `distributions_functions_calculate` | not libm: measured 174250475689 units; recalculated with glibc the engine leaves 174250475689 |
-| `TDIST` | `TDIST(1,1E10,2)` | 174250475689 | M2 | `distributions_functions_calculate` | not libm: measured 174250475689 units; recalculated with glibc the engine leaves 174250475689 |
-| `T.DIST.RT` | `_xlfn.T.DIST.RT(2,1E10)` | 103529272730 | M2 | `distributions_functions_calculate` | not libm: measured 103529272730 units; recalculated with glibc the engine leaves 103529272730 |
-| `T.DIST.2T` | `_xlfn.T.DIST.2T(2,1E10)` | 103529272730 | M2 | `distributions_functions_calculate` | not libm: measured 103529272730 units; recalculated with glibc the engine leaves 103529272730 |
-| `TDIST` | `TDIST(2,1E10,1)` | 103529272730 | M2 | `distributions_functions_calculate` | not libm: measured 103529272730 units; recalculated with glibc the engine leaves 103529272730 |
-| `TDIST` | `TDIST(2,1E10,2)` | 103529272730 | M2 | `distributions_functions_calculate` | not libm: measured 103529272730 units; recalculated with glibc the engine leaves 103529272730 |
-| `T.DIST.RT` | `_xlfn.T.DIST.RT(3.5,10)` | 44 | M2 | `distributions_functions_calculate` | not libm: measured 44 units; recalculated with glibc the engine leaves 44 |
-| `T.DIST.2T` | `_xlfn.T.DIST.2T(3.5,10)` | 44 | M2 | `distributions_functions_calculate` | not libm: measured 44 units; recalculated with glibc the engine leaves 44 |
-| `TDIST` | `TDIST(3.5,10,1)` | 44 | M2 | `distributions_functions_calculate` | not libm: measured 44 units; recalculated with glibc the engine leaves 44 |
-| `TDIST` | `TDIST(3.5,10,2)` | 44 | M2 | `distributions_functions_calculate` | not libm: measured 44 units; recalculated with glibc the engine leaves 44 |
-| `T.DIST.RT` | `_xlfn.T.DIST.RT(3.5,30)` | 380 | M2 | `distributions_functions_calculate` | not libm: measured 380 units; recalculated with glibc the engine leaves 380 |
-| `T.DIST.2T` | `_xlfn.T.DIST.2T(3.5,30)` | 380 | M2 | `distributions_functions_calculate` | not libm: measured 380 units; recalculated with glibc the engine leaves 380 |
-| `TDIST` | `TDIST(3.5,30,1)` | 380 | M2 | `distributions_functions_calculate` | not libm: measured 380 units; recalculated with glibc the engine leaves 380 |
-| `TDIST` | `TDIST(3.5,30,2)` | 380 | M2 | `distributions_functions_calculate` | not libm: measured 380 units; recalculated with glibc the engine leaves 380 |
-| `T.DIST.RT` | `_xlfn.T.DIST.RT(3.5,1E10)` | 131373481964 | M2 | `distributions_functions_calculate` | not libm: measured 131373481964 units; recalculated with glibc the engine leaves 131373481964 |
-| `T.DIST.2T` | `_xlfn.T.DIST.2T(3.5,1E10)` | 131373481964 | M2 | `distributions_functions_calculate` | not libm: measured 131373481964 units; recalculated with glibc the engine leaves 131373481964 |
-| `TDIST` | `TDIST(3.5,1E10,1)` | 131373481964 | M2 | `distributions_functions_calculate` | not libm: measured 131373481964 units; recalculated with glibc the engine leaves 131373481964 |
-| `TDIST` | `TDIST(3.5,1E10,2)` | 131373481964 | M2 | `distributions_functions_calculate` | not libm: measured 131373481964 units; recalculated with glibc the engine leaves 131373481964 |
-| `T.DIST.RT` | `_xlfn.T.DIST.RT(10,2)` | 52 | M2 | `distributions_functions_calculate` | not libm: measured 52 units; recalculated with glibc the engine leaves 52 |
-| `T.DIST.2T` | `_xlfn.T.DIST.2T(10,2)` | 52 | M2 | `distributions_functions_calculate` | not libm: measured 52 units; recalculated with glibc the engine leaves 52 |
-| `TDIST` | `TDIST(10,2,1)` | 52 | M2 | `distributions_functions_calculate` | not libm: measured 52 units; recalculated with glibc the engine leaves 52 |
-| `TDIST` | `TDIST(10,2,2)` | 52 | M2 | `distributions_functions_calculate` | not libm: measured 52 units; recalculated with glibc the engine leaves 52 |
-| `T.DIST.RT` | `_xlfn.T.DIST.RT(10,3)` | 160 | M2 | `distributions_functions_calculate` | not libm: measured 160 units; recalculated with glibc the engine leaves 160 |
-| `T.DIST.2T` | `_xlfn.T.DIST.2T(10,3)` | 160 | M2 | `distributions_functions_calculate` | not libm: measured 160 units; recalculated with glibc the engine leaves 160 |
-| `TDIST` | `TDIST(10,3,1)` | 160 | M2 | `distributions_functions_calculate` | not libm: measured 160 units; recalculated with glibc the engine leaves 160 |
-| `TDIST` | `TDIST(10,3,2)` | 160 | M2 | `distributions_functions_calculate` | not libm: measured 160 units; recalculated with glibc the engine leaves 160 |
-| `T.DIST.RT` | `_xlfn.T.DIST.RT(10,10)` | 316223 | M2 | `distributions_functions_calculate` | not libm: measured 316223 units; recalculated with glibc the engine leaves 316223 |
-| `T.DIST.2T` | `_xlfn.T.DIST.2T(10,10)` | 316223 | M2 | `distributions_functions_calculate` | not libm: measured 316223 units; recalculated with glibc the engine leaves 316223 |
-| `TDIST` | `TDIST(10,10,1)` | 316223 | M2 | `distributions_functions_calculate` | not libm: measured 316223 units; recalculated with glibc the engine leaves 316223 |
-| `TDIST` | `TDIST(10,10,2)` | 316223 | M2 | `distributions_functions_calculate` | not libm: measured 316223 units; recalculated with glibc the engine leaves 316223 |
-| `T.DIST.RT` | `_xlfn.T.DIST.RT(10,30)` | 184590557 | M2 | `distributions_functions_calculate` | not libm: measured 184590557 units; recalculated with glibc the engine leaves 184590557 |
-| `T.DIST.2T` | `_xlfn.T.DIST.2T(10,30)` | 184590557 | M2 | `distributions_functions_calculate` | not libm: measured 184590557 units; recalculated with glibc the engine leaves 184590557 |
-| `TDIST` | `TDIST(10,30,1)` | 184590557 | M2 | `distributions_functions_calculate` | not libm: measured 184590557 units; recalculated with glibc the engine leaves 184590557 |
-| `TDIST` | `TDIST(10,30,2)` | 184590557 | M2 | `distributions_functions_calculate` | not libm: measured 184590557 units; recalculated with glibc the engine leaves 184590557 |
-| `T.DIST.RT` | `_xlfn.T.DIST.RT(10,2.5)` | 52 | M2 | `distributions_functions_calculate` | not libm: measured 52 units; recalculated with glibc the engine leaves 52 |
-| `T.DIST.2T` | `_xlfn.T.DIST.2T(10,2.5)` | 52 | M2 | `distributions_functions_calculate` | not libm: measured 52 units; recalculated with glibc the engine leaves 52 |
-| `TDIST` | `TDIST(10,2.5,1)` | 52 | M2 | `distributions_functions_calculate` | not libm: measured 52 units; recalculated with glibc the engine leaves 52 |
-| `TDIST` | `TDIST(10,2.5,2)` | 52 | M2 | `distributions_functions_calculate` | not libm: measured 52 units; recalculated with glibc the engine leaves 52 |
-| `T.DIST.RT` | `_xlfn.T.DIST.RT(10,1E10)` | 4261087451576157277 | M2 | `distributions_functions_calculate` | not libm: measured 4261087451576157277 units; recalculated with glibc the engine leaves 4261087451576157277 |
-| `T.DIST.2T` | `_xlfn.T.DIST.2T(10,1E10)` | 4265591051203527773 | M2 | `distributions_functions_calculate` | not libm: measured 4265591051203527773 units; recalculated with glibc the engine leaves 4265591051203527773 |
-| `TDIST` | `TDIST(10,1E10,1)` | 4261087451576157277 | M2 | `distributions_functions_calculate` | not libm: measured 4261087451576157277 units; recalculated with glibc the engine leaves 4261087451576157277 |
-| `TDIST` | `TDIST(10,1E10,2)` | 4265591051203527773 | M2 | `distributions_functions_calculate` | not libm: measured 4265591051203527773 units; recalculated with glibc the engine leaves 4265591051203527773 |
-| `T.DIST.RT` | `_xlfn.T.DIST.RT(100,1)` | 102 | M2 | `distributions_functions_calculate` | not libm: measured 102 units; recalculated with glibc the engine leaves 102 |
-| `T.DIST.2T` | `_xlfn.T.DIST.2T(100,1)` | 102 | M2 | `distributions_functions_calculate` | not libm: measured 102 units; recalculated with glibc the engine leaves 102 |
-| `TDIST` | `TDIST(100,1,1)` | 102 | M2 | `distributions_functions_calculate` | not libm: measured 102 units; recalculated with glibc the engine leaves 102 |
-| `TDIST` | `TDIST(100,1,2)` | 102 | M2 | `distributions_functions_calculate` | not libm: measured 102 units; recalculated with glibc the engine leaves 102 |
-| `T.DIST.RT` | `_xlfn.T.DIST.RT(100,2)` | 5437 | M2 | `distributions_functions_calculate` | not libm: measured 5437 units; recalculated with glibc the engine leaves 5437 |
-| `T.DIST.2T` | `_xlfn.T.DIST.2T(100,2)` | 5437 | M2 | `distributions_functions_calculate` | not libm: measured 5437 units; recalculated with glibc the engine leaves 5437 |
-| `TDIST` | `TDIST(100,2,1)` | 5437 | M2 | `distributions_functions_calculate` | not libm: measured 5437 units; recalculated with glibc the engine leaves 5437 |
-| `TDIST` | `TDIST(100,2,2)` | 5437 | M2 | `distributions_functions_calculate` | not libm: measured 5437 units; recalculated with glibc the engine leaves 5437 |
-| `T.DIST.RT` | `_xlfn.T.DIST.RT(100,3)` | 112371 | M2 | `distributions_functions_calculate` | not libm: measured 112371 units; recalculated with glibc the engine leaves 112371 |
-| `T.DIST.2T` | `_xlfn.T.DIST.2T(100,3)` | 112371 | M2 | `distributions_functions_calculate` | not libm: measured 112371 units; recalculated with glibc the engine leaves 112371 |
-| `TDIST` | `TDIST(100,3,1)` | 112371 | M2 | `distributions_functions_calculate` | not libm: measured 112371 units; recalculated with glibc the engine leaves 112371 |
-| `TDIST` | `TDIST(100,3,2)` | 112371 | M2 | `distributions_functions_calculate` | not libm: measured 112371 units; recalculated with glibc the engine leaves 112371 |
-| `T.DIST.RT` | `_xlfn.T.DIST.RT(100,10)` | 464961069110765 | M2 | `distributions_functions_calculate` | not libm: measured 464961069110765 units; recalculated with glibc the engine leaves 464961069110765 |
-| `T.DIST.2T` | `_xlfn.T.DIST.2T(100,10)` | 464961069110765 | M2 | `distributions_functions_calculate` | not libm: measured 464961069110765 units; recalculated with glibc the engine leaves 464961069110765 |
-| `TDIST` | `TDIST(100,10,1)` | 464961069110765 | M2 | `distributions_functions_calculate` | not libm: measured 464961069110765 units; recalculated with glibc the engine leaves 464961069110765 |
-| `TDIST` | `TDIST(100,10,2)` | 464961069110765 | M2 | `distributions_functions_calculate` | not libm: measured 464961069110765 units; recalculated with glibc the engine leaves 464961069110765 |
-| `T.DIST.RT` | `_xlfn.T.DIST.RT(100,30)` | 4023293685072150380 | M2 | `distributions_functions_calculate` | not libm: measured 4023293685072150380 units; recalculated with glibc the engine leaves 4023293685072150380 |
-| `T.DIST.2T` | `_xlfn.T.DIST.2T(100,30)` | 4027797284699520876 | M2 | `distributions_functions_calculate` | not libm: measured 4027797284699520876 units; recalculated with glibc the engine leaves 4027797284699520876 |
-| `TDIST` | `TDIST(100,30,1)` | 4023293685072150380 | M2 | `distributions_functions_calculate` | not libm: measured 4023293685072150380 units; recalculated with glibc the engine leaves 4023293685072150380 |
-| `TDIST` | `TDIST(100,30,2)` | 4027797284699520876 | M2 | `distributions_functions_calculate` | not libm: measured 4027797284699520876 units; recalculated with glibc the engine leaves 4027797284699520876 |
-| `T.DIST.RT` | `_xlfn.T.DIST.RT(100,2.5)` | 5437 | M2 | `distributions_functions_calculate` | not libm: measured 5437 units; recalculated with glibc the engine leaves 5437 |
-| `T.DIST.2T` | `_xlfn.T.DIST.2T(100,2.5)` | 5437 | M2 | `distributions_functions_calculate` | not libm: measured 5437 units; recalculated with glibc the engine leaves 5437 |
-| `TDIST` | `TDIST(100,2.5,1)` | 5437 | M2 | `distributions_functions_calculate` | not libm: measured 5437 units; recalculated with glibc the engine leaves 5437 |
-| `TDIST` | `TDIST(100,2.5,2)` | 5437 | M2 | `distributions_functions_calculate` | not libm: measured 5437 units; recalculated with glibc the engine leaves 5437 |
-| `T.INV` | `_xlfn.T.INV(0.001,1)` | 165 | M2 | `distributions_functions_calculate` | not libm: measured 165 units; recalculated with glibc the engine leaves 165 |
-| `T.INV` | `_xlfn.T.INV(0.001,2)` | 264 | M2 | `distributions_functions_calculate` | not libm: measured 264 units; recalculated with glibc the engine leaves 264 |
-| `T.INV` | `_xlfn.T.INV(0.001,3)` | 69 | M2 | `distributions_functions_calculate` | not libm: measured 69 units; recalculated with glibc the engine leaves 69 |
-| `T.INV` | `_xlfn.T.INV(0.001,10)` | 50 | M2 | `distributions_functions_calculate` | not libm: measured 50 units; recalculated with glibc the engine leaves 48 |
-| `T.INV` | `_xlfn.T.INV(0.001,30)` | 72 | M2 | `distributions_functions_calculate` | not libm: measured 72 units; recalculated with glibc the engine leaves 72 |
-| `T.INV` | `_xlfn.T.INV(0.001,2.5)` | 264 | M2 | `distributions_functions_calculate` | not libm: measured 264 units; recalculated with glibc the engine leaves 264 |
-| `T.INV` | `_xlfn.T.INV(0.1,10)` | 5 | M2 | `distributions_functions_calculate` | not libm: measured 5 units |
-| `T.INV` | `_xlfn.T.INV(0.9,10)` | 5 | M2 | `distributions_functions_calculate` | not libm: measured 5 units |
-| `T.INV` | `_xlfn.T.INV(0.999,1)` | 165 | M2 | `distributions_functions_calculate` | not libm: measured 165 units; recalculated with glibc the engine leaves 165 |
-| `T.INV` | `_xlfn.T.INV(0.999,2)` | 264 | M2 | `distributions_functions_calculate` | not libm: measured 264 units; recalculated with glibc the engine leaves 264 |
-| `T.INV` | `_xlfn.T.INV(0.999,3)` | 69 | M2 | `distributions_functions_calculate` | not libm: measured 69 units; recalculated with glibc the engine leaves 69 |
-| `T.INV` | `_xlfn.T.INV(0.999,10)` | 50 | M2 | `distributions_functions_calculate` | not libm: measured 50 units; recalculated with glibc the engine leaves 48 |
-| `T.INV` | `_xlfn.T.INV(0.999,30)` | 72 | M2 | `distributions_functions_calculate` | not libm: measured 72 units; recalculated with glibc the engine leaves 72 |
-| `T.INV` | `_xlfn.T.INV(0.999,2.5)` | 264 | M2 | `distributions_functions_calculate` | not libm: measured 264 units; recalculated with glibc the engine leaves 264 |
-| `F.INV` | `_xlfn.F.INV(1,2,3)` | 3069203120283189248 | M2 | `distributions_functions_calculate` | not libm: measured 3069203120283189248 units; recalculated with glibc the engine leaves 3069203120283189248 |
-| `F.INV` | `_xlfn.F.INV(1,10,5)` | 1841572600546886534 | M2 | `distributions_functions_calculate` | not libm: measured 1841572600546886534 units; recalculated with glibc the engine leaves 1841572600546886534 |
-| `BINOMDIST` | `BINOMDIST(0,100,0.5,TRUE)` | 205 | M2 | `distributions_functions_calculate` | not libm: measured 205 units; recalculated with glibc the engine leaves 204 |
-| `BINOMDIST` | `BINOMDIST(0,100,0.1,TRUE)` | 163 | M2 | `distributions_functions_calculate` | not libm: measured 163 units; recalculated with glibc the engine leaves 163 |
-| `BINOMDIST` | `BINOMDIST(3,100,0.5,TRUE)` | 151 | M2 | `distributions_functions_calculate` | not libm: measured 151 units; recalculated with glibc the engine leaves 151 |
-| `BINOMDIST` | `BINOMDIST(3,100,0.1,TRUE)` | 155 | M2 | `distributions_functions_calculate` | not libm: measured 155 units; recalculated with glibc the engine leaves 155 |
-| `BINOMDIST` | `BINOMDIST(5,100,0.5,TRUE)` | 75 | M2 | `distributions_functions_calculate` | not libm: measured 75 units; recalculated with glibc the engine leaves 75 |
-| `BINOMDIST` | `BINOMDIST(5,100,0.1,TRUE)` | 26 | M2 | `distributions_functions_calculate` | not libm: measured 26 units; recalculated with glibc the engine leaves 26 |
-| `BINOMDIST` | `BINOMDIST(11,100,0.5,TRUE)` | 32 | M2 | `distributions_functions_calculate` | not libm: measured 32 units; recalculated with glibc the engine leaves 32 |
-| `BINOMDIST` | `BINOMDIST(2.5,100,0.5,TRUE)` | 202 | M2 | `distributions_functions_calculate` | not libm: measured 202 units; recalculated with glibc the engine leaves 202 |
-| `BINOMDIST` | `BINOMDIST(2.5,100,0.1,TRUE)` | 317 | M2 | `distributions_functions_calculate` | not libm: measured 317 units; recalculated with glibc the engine leaves 317 |
-| `T.TEST` | `_xlfn.T.TEST({1,2,3,4,5},{2,4,5,4,5},1,1)` | 6 | M2 | `statistical_functions_calculate` | not libm: measured 6 units |
-| `TTEST` | `TTEST({1,2,3,4,5},{2,4,5,4,5},1,1)` | 6 | M2 | `statistical_functions_calculate` | not libm: measured 6 units |
-| `T.TEST` | `_xlfn.T.TEST({1,2,3,4,5},{2,4,5,4,5},1,2)` | 6 | M2 | `statistical_functions_calculate` | not libm: measured 6 units |
-| `TTEST` | `TTEST({1,2,3,4,5},{2,4,5,4,5},1,2)` | 6 | M2 | `statistical_functions_calculate` | not libm: measured 6 units |
-| `T.TEST` | `_xlfn.T.TEST({1,2,3,4,5},{2,4,5,4,5},1,3)` | 10 | M2 | `statistical_functions_calculate` | not libm: measured 10 units |
-| `TTEST` | `TTEST({1,2,3,4,5},{2,4,5,4,5},1,3)` | 10 | M2 | `statistical_functions_calculate` | not libm: measured 10 units |
-| `T.TEST` | `_xlfn.T.TEST({1,2,3,4,5},{2,4,5,4,5},2,1)` | 6 | M2 | `statistical_functions_calculate` | not libm: measured 6 units |
-| `TTEST` | `TTEST({1,2,3,4,5},{2,4,5,4,5},2,1)` | 6 | M2 | `statistical_functions_calculate` | not libm: measured 6 units |
-| `T.TEST` | `_xlfn.T.TEST({1,2,3,4,5},{2,4,5,4,5},2,2)` | 6 | M2 | `statistical_functions_calculate` | not libm: measured 6 units |
-| `TTEST` | `TTEST({1,2,3,4,5},{2,4,5,4,5},2,2)` | 6 | M2 | `statistical_functions_calculate` | not libm: measured 6 units |
-| `T.TEST` | `_xlfn.T.TEST({1,2,3,4,5},{2,4,5,4,5},2,3)` | 10 | M2 | `statistical_functions_calculate` | not libm: measured 10 units |
-| `TTEST` | `TTEST({1,2,3,4,5},{2,4,5,4,5},2,3)` | 10 | M2 | `statistical_functions_calculate` | not libm: measured 10 units |
-| `T.TEST` | `_xlfn.T.TEST({1,2,3},{4,5,6,7},1,2)` | 48 | M2 | `statistical_functions_calculate` | not libm: measured 48 units; recalculated with glibc the engine leaves 48 |
-| `TTEST` | `TTEST({1,2,3},{4,5,6,7},1,2)` | 48 | M2 | `statistical_functions_calculate` | not libm: measured 48 units; recalculated with glibc the engine leaves 48 |
-| `T.TEST` | `_xlfn.T.TEST({1,2,3},{4,5,6,7},1,3)` | 33 | M2 | `statistical_functions_calculate` | not libm: measured 33 units; recalculated with glibc the engine leaves 33 |
-| `TTEST` | `TTEST({1,2,3},{4,5,6,7},1,3)` | 33 | M2 | `statistical_functions_calculate` | not libm: measured 33 units; recalculated with glibc the engine leaves 33 |
-| `T.TEST` | `_xlfn.T.TEST({1,2,3},{4,5,6,7},2,2)` | 48 | M2 | `statistical_functions_calculate` | not libm: measured 48 units; recalculated with glibc the engine leaves 48 |
-| `TTEST` | `TTEST({1,2,3},{4,5,6,7},2,2)` | 48 | M2 | `statistical_functions_calculate` | not libm: measured 48 units; recalculated with glibc the engine leaves 48 |
-| `T.TEST` | `_xlfn.T.TEST({1,2,3},{4,5,6,7},2,3)` | 33 | M2 | `statistical_functions_calculate` | not libm: measured 33 units; recalculated with glibc the engine leaves 33 |
-| `TTEST` | `TTEST({1,2,3},{4,5,6,7},2,3)` | 33 | M2 | `statistical_functions_calculate` | not libm: measured 33 units; recalculated with glibc the engine leaves 33 |
-| `T.TEST` | `_xlfn.T.TEST({1,2,3,4},{4,5,6},1,2)` | 8 | M2 | `statistical_functions_calculate` | not libm: measured 8 units |
-| `TTEST` | `TTEST({1,2,3,4},{4,5,6},1,2)` | 8 | M2 | `statistical_functions_calculate` | not libm: measured 8 units |
-| `T.TEST` | `_xlfn.T.TEST({1,2,3,4},{4,5,6},2,2)` | 8 | M2 | `statistical_functions_calculate` | not libm: measured 8 units |
-| `TTEST` | `TTEST({1,2,3,4},{4,5,6},2,2)` | 8 | M2 | `statistical_functions_calculate` | not libm: measured 8 units |
-| `T.TEST` | `_xlfn.T.TEST(A1:A3,B1:B3,1,2)` | 34 | M2 | `statistical_functions_calculate` | not libm: measured 34 units; recalculated with glibc the engine leaves 34 |
-| `TTEST` | `TTEST(A1:A3,B1:B3,1,2)` | 34 | M2 | `statistical_functions_calculate` | not libm: measured 34 units; recalculated with glibc the engine leaves 34 |
-| `T.TEST` | `_xlfn.T.TEST(A1:A3,B1:B3,1,3)` | 34 | M2 | `statistical_functions_calculate` | not libm: measured 34 units; recalculated with glibc the engine leaves 34 |
-| `TTEST` | `TTEST(A1:A3,B1:B3,1,3)` | 34 | M2 | `statistical_functions_calculate` | not libm: measured 34 units; recalculated with glibc the engine leaves 34 |
-| `T.TEST` | `_xlfn.T.TEST(A1:A3,B1:B3,2,2)` | 34 | M2 | `statistical_functions_calculate` | not libm: measured 34 units; recalculated with glibc the engine leaves 34 |
-| `TTEST` | `TTEST(A1:A3,B1:B3,2,2)` | 34 | M2 | `statistical_functions_calculate` | not libm: measured 34 units; recalculated with glibc the engine leaves 34 |
-| `T.TEST` | `_xlfn.T.TEST(A1:A3,B1:B3,2,3)` | 34 | M2 | `statistical_functions_calculate` | not libm: measured 34 units; recalculated with glibc the engine leaves 34 |
-| `TTEST` | `TTEST(A1:A3,B1:B3,2,3)` | 34 | M2 | `statistical_functions_calculate` | not libm: measured 34 units; recalculated with glibc the engine leaves 34 |
-| `T.TEST` | `_xlfn.T.TEST({1,"a",3},{4,5,6},1,2)` | 3 | M2 | `statistical_functions_calculate` | not libm: measured 3 units |
-| `TTEST` | `TTEST({1,"a",3},{4,5,6},1,2)` | 3 | M2 | `statistical_functions_calculate` | not libm: measured 3 units |
-| `T.TEST` | `_xlfn.T.TEST({1,"a",3},{4,5,6},2,2)` | 3 | M2 | `statistical_functions_calculate` | not libm: measured 3 units |
-| `TTEST` | `TTEST({1,"a",3},{4,5,6},2,2)` | 3 | M2 | `statistical_functions_calculate` | not libm: measured 3 units |
-| `T.TEST` | `_xlfn.T.TEST({5,5,5},{1,2,3},1,1)` | 11 | M2 | `statistical_functions_calculate` | not libm: measured 11 units |
-| `TTEST` | `TTEST({5,5,5},{1,2,3},1,1)` | 11 | M2 | `statistical_functions_calculate` | not libm: measured 11 units |
-| `T.TEST` | `_xlfn.T.TEST({5,5,5},{1,2,3},1,2)` | 110 | M2 | `statistical_functions_calculate` | not libm: measured 110 units; recalculated with glibc the engine leaves 110 |
-| `TTEST` | `TTEST({5,5,5},{1,2,3},1,2)` | 110 | M2 | `statistical_functions_calculate` | not libm: measured 110 units; recalculated with glibc the engine leaves 110 |
-| `T.TEST` | `_xlfn.T.TEST({5,5,5},{1,2,3},1,3)` | 11 | M2 | `statistical_functions_calculate` | not libm: measured 11 units |
-| `TTEST` | `TTEST({5,5,5},{1,2,3},1,3)` | 11 | M2 | `statistical_functions_calculate` | not libm: measured 11 units |
-| `T.TEST` | `_xlfn.T.TEST({5,5,5},{1,2,3},2,1)` | 11 | M2 | `statistical_functions_calculate` | not libm: measured 11 units |
-| `TTEST` | `TTEST({5,5,5},{1,2,3},2,1)` | 11 | M2 | `statistical_functions_calculate` | not libm: measured 11 units |
-| `T.TEST` | `_xlfn.T.TEST({5,5,5},{1,2,3},2,2)` | 110 | M2 | `statistical_functions_calculate` | not libm: measured 110 units; recalculated with glibc the engine leaves 110 |
-| `TTEST` | `TTEST({5,5,5},{1,2,3},2,2)` | 110 | M2 | `statistical_functions_calculate` | not libm: measured 110 units; recalculated with glibc the engine leaves 110 |
-| `T.TEST` | `_xlfn.T.TEST({5,5,5},{1,2,3},2,3)` | 11 | M2 | `statistical_functions_calculate` | not libm: measured 11 units |
-| `TTEST` | `TTEST({5,5,5},{1,2,3},2,3)` | 11 | M2 | `statistical_functions_calculate` | not libm: measured 11 units |
-| `T.TEST` | `_xlfn.T.TEST({1,2,3},{5,5,5},1,1)` | 11 | M2 | `statistical_functions_calculate` | not libm: measured 11 units |
-| `TTEST` | `TTEST({1,2,3},{5,5,5},1,1)` | 11 | M2 | `statistical_functions_calculate` | not libm: measured 11 units |
-| `T.TEST` | `_xlfn.T.TEST({1,2,3},{5,5,5},1,2)` | 110 | M2 | `statistical_functions_calculate` | not libm: measured 110 units; recalculated with glibc the engine leaves 110 |
-| `TTEST` | `TTEST({1,2,3},{5,5,5},1,2)` | 110 | M2 | `statistical_functions_calculate` | not libm: measured 110 units; recalculated with glibc the engine leaves 110 |
-| `T.TEST` | `_xlfn.T.TEST({1,2,3},{5,5,5},1,3)` | 11 | M2 | `statistical_functions_calculate` | not libm: measured 11 units |
-| `TTEST` | `TTEST({1,2,3},{5,5,5},1,3)` | 11 | M2 | `statistical_functions_calculate` | not libm: measured 11 units |
-| `T.TEST` | `_xlfn.T.TEST({1,2,3},{5,5,5},2,1)` | 11 | M2 | `statistical_functions_calculate` | not libm: measured 11 units |
-| `TTEST` | `TTEST({1,2,3},{5,5,5},2,1)` | 11 | M2 | `statistical_functions_calculate` | not libm: measured 11 units |
-| `T.TEST` | `_xlfn.T.TEST({1,2,3},{5,5,5},2,2)` | 110 | M2 | `statistical_functions_calculate` | not libm: measured 110 units; recalculated with glibc the engine leaves 110 |
-| `TTEST` | `TTEST({1,2,3},{5,5,5},2,2)` | 110 | M2 | `statistical_functions_calculate` | not libm: measured 110 units; recalculated with glibc the engine leaves 110 |
-| `T.TEST` | `_xlfn.T.TEST({1,2,3},{5,5,5},2,3)` | 11 | M2 | `statistical_functions_calculate` | not libm: measured 11 units |
-| `TTEST` | `TTEST({1,2,3},{5,5,5},2,3)` | 11 | M2 | `statistical_functions_calculate` | not libm: measured 11 units |
-| `T.TEST` | `_xlfn.T.TEST({2,3,9,1,8},{6,5,11,7,5},1,1)` | 16 | M2 | `statistical_functions_calculate` | not libm: measured 16 units |
-| `TTEST` | `TTEST({2,3,9,1,8},{6,5,11,7,5},1,1)` | 16 | M2 | `statistical_functions_calculate` | not libm: measured 16 units |
-| `T.TEST` | `_xlfn.T.TEST({2,3,9,1,8},{6,5,11,7,5},1,2)` | 3 | M2 | `statistical_functions_calculate` | not libm: measured 3 units |
-| `TTEST` | `TTEST({2,3,9,1,8},{6,5,11,7,5},1,2)` | 3 | M2 | `statistical_functions_calculate` | not libm: measured 3 units |
-| `T.TEST` | `_xlfn.T.TEST({2,3,9,1,8},{6,5,11,7,5},1,3)` | 5 | M2 | `statistical_functions_calculate` | not libm: measured 5 units |
-| `TTEST` | `TTEST({2,3,9,1,8},{6,5,11,7,5},1,3)` | 5 | M2 | `statistical_functions_calculate` | not libm: measured 5 units |
-| `T.TEST` | `_xlfn.T.TEST({2,3,9,1,8},{6,5,11,7,5},2,1)` | 16 | M2 | `statistical_functions_calculate` | not libm: measured 16 units |
-| `TTEST` | `TTEST({2,3,9,1,8},{6,5,11,7,5},2,1)` | 16 | M2 | `statistical_functions_calculate` | not libm: measured 16 units |
-| `T.TEST` | `_xlfn.T.TEST({2,3,9,1,8},{6,5,11,7,5},2,2)` | 3 | M2 | `statistical_functions_calculate` | not libm: measured 3 units |
-| `TTEST` | `TTEST({2,3,9,1,8},{6,5,11,7,5},2,2)` | 3 | M2 | `statistical_functions_calculate` | not libm: measured 3 units |
-| `T.TEST` | `_xlfn.T.TEST({2,3,9,1,8},{6,5,11,7,5},2,3)` | 5 | M2 | `statistical_functions_calculate` | not libm: measured 5 units |
-| `TTEST` | `TTEST({2,3,9,1,8},{6,5,11,7,5},2,3)` | 5 | M2 | `statistical_functions_calculate` | not libm: measured 5 units |
-| `T.TEST` | `_xlfn.T.TEST({1.5,2.5,3.5,10},{2,4,6,9,12},1,2)` | 14 | M2 | `statistical_functions_calculate` | not libm: measured 14 units |
-| `TTEST` | `TTEST({1.5,2.5,3.5,10},{2,4,6,9,12},1,2)` | 14 | M2 | `statistical_functions_calculate` | not libm: measured 14 units |
-| `T.TEST` | `_xlfn.T.TEST({1.5,2.5,3.5,10},{2,4,6,9,12},1,3)` | 10 | M2 | `statistical_functions_calculate` | not libm: measured 10 units |
-| `TTEST` | `TTEST({1.5,2.5,3.5,10},{2,4,6,9,12},1,3)` | 10 | M2 | `statistical_functions_calculate` | not libm: measured 10 units |
-| `T.TEST` | `_xlfn.T.TEST({1.5,2.5,3.5,10},{2,4,6,9,12},2,2)` | 14 | M2 | `statistical_functions_calculate` | not libm: measured 14 units |
-| `TTEST` | `TTEST({1.5,2.5,3.5,10},{2,4,6,9,12},2,2)` | 14 | M2 | `statistical_functions_calculate` | not libm: measured 14 units |
-| `T.TEST` | `_xlfn.T.TEST({1.5,2.5,3.5,10},{2,4,6,9,12},2,3)` | 10 | M2 | `statistical_functions_calculate` | not libm: measured 10 units |
-| `TTEST` | `TTEST({1.5,2.5,3.5,10},{2,4,6,9,12},2,3)` | 10 | M2 | `statistical_functions_calculate` | not libm: measured 10 units |
-| `T.TEST` | `_xlfn.T.TEST(L1:L9,M1:M9,1,1)` | 998 | M2 | `statistical_functions_calculate` | not libm: measured 998 units; recalculated with glibc the engine leaves 998 |
-| `TTEST` | `TTEST(L1:L9,M1:M9,1,1)` | 998 | M2 | `statistical_functions_calculate` | not libm: measured 998 units; recalculated with glibc the engine leaves 998 |
-| `T.TEST` | `_xlfn.T.TEST(L1:L9,M1:M9,1,2)` | 110 | M2 | `statistical_functions_calculate` | not libm: measured 110 units; recalculated with glibc the engine leaves 110 |
-| `TTEST` | `TTEST(L1:L9,M1:M9,1,2)` | 110 | M2 | `statistical_functions_calculate` | not libm: measured 110 units; recalculated with glibc the engine leaves 110 |
-| `T.TEST` | `_xlfn.T.TEST(L1:L9,M1:M9,1,3)` | 109 | M2 | `statistical_functions_calculate` | not libm: measured 109 units; recalculated with glibc the engine leaves 109 |
-| `TTEST` | `TTEST(L1:L9,M1:M9,1,3)` | 109 | M2 | `statistical_functions_calculate` | not libm: measured 109 units; recalculated with glibc the engine leaves 109 |
-| `T.TEST` | `_xlfn.T.TEST(L1:L9,M1:M9,2,1)` | 998 | M2 | `statistical_functions_calculate` | not libm: measured 998 units; recalculated with glibc the engine leaves 998 |
-| `TTEST` | `TTEST(L1:L9,M1:M9,2,1)` | 998 | M2 | `statistical_functions_calculate` | not libm: measured 998 units; recalculated with glibc the engine leaves 998 |
-| `T.TEST` | `_xlfn.T.TEST(L1:L9,M1:M9,2,2)` | 110 | M2 | `statistical_functions_calculate` | not libm: measured 110 units; recalculated with glibc the engine leaves 110 |
-| `TTEST` | `TTEST(L1:L9,M1:M9,2,2)` | 110 | M2 | `statistical_functions_calculate` | not libm: measured 110 units; recalculated with glibc the engine leaves 110 |
-| `T.TEST` | `_xlfn.T.TEST(L1:L9,M1:M9,2,3)` | 109 | M2 | `statistical_functions_calculate` | not libm: measured 109 units; recalculated with glibc the engine leaves 109 |
-| `TTEST` | `TTEST(L1:L9,M1:M9,2,3)` | 109 | M2 | `statistical_functions_calculate` | not libm: measured 109 units; recalculated with glibc the engine leaves 109 |
-| `CONFIDENCE.T` | `_xlfn.CONFIDENCE.T(0.05,2,50)` | 7 | M2 | `statistical_functions_calculate` | not libm: measured 7 units |
-| `CONFIDENCE.T` | `_xlfn.CONFIDENCE.T(0.05,2,2)` | 9 | M2 | `statistical_functions_calculate` | not libm: measured 9 units |
-| `CONFIDENCE.T` | `_xlfn.CONFIDENCE.T(0.05,2,50.9)` | 7 | M2 | `statistical_functions_calculate` | not libm: measured 7 units |
-| `CONFIDENCE.T` | `_xlfn.CONFIDENCE.T(0.01,10,1000)` | 63 | M2 | `statistical_functions_calculate` | not libm: measured 63 units; recalculated with glibc the engine leaves 63 |
-| `CONFIDENCE.T` | `_xlfn.CONFIDENCE.T(0.05,2,1E6)` | 205438 | M2 | `statistical_functions_calculate` | not libm: measured 205438 units; recalculated with glibc the engine leaves 205438 |
+| `BETA.INV` | `_xlfn.BETA.INV(0.5,0.5,0.5,-1,2)` | 2 | formula engine | `distributions_functions_calculate` | not libm: measured 2 units |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(2,10.5,1,FALSE)` | 2 | formula engine | `distributions_functions_calculate` | not libm: measured 2 units |
+| `GAMMA.DIST` | `_xlfn.GAMMA.DIST(10,2,0.5,FALSE)` | 7 | formula engine | `distributions_functions_calculate` | not libm: measured 7 units |
+| `PMT` | `PMT(0.05,360,1000,0,1)` | 22 | formula engine | `financial_functions_calculate` | not libm: measured 22 units |
+| `PMT` | `PMT(0.05,360,-1000,0,1)` | 22 | formula engine | `financial_functions_calculate` | not libm: measured 22 units |
+| `PMT` | `PMT(0.1,360,1000,0,1)` | 19 | formula engine | `financial_functions_calculate` | not libm: measured 19 units |
+| `PMT` | `PMT(0.1,360,-1000,0,1)` | 19 | formula engine | `financial_functions_calculate` | not libm: measured 19 units |
+| `PMT` | `PMT(0.005,10,1000,0,1)` | 2 | formula engine | `financial_functions_calculate` | not libm: measured 2 units |
+| `PMT` | `PMT(0.005,10,-1000,0,1)` | 2 | formula engine | `financial_functions_calculate` | not libm: measured 2 units |
+| `T.DIST` | `_xlfn.T.DIST(1,3,FALSE)` | 3 | formula engine | `distributions_functions_calculate` | not libm: measured 3 units |
+| `T.DIST` | `_xlfn.T.DIST(2,10,FALSE)` | 3 | formula engine | `distributions_functions_calculate` | not libm: measured 3 units |
+| `T.DIST` | `_xlfn.T.DIST(-1,1,TRUE)` | 7 | formula engine | `distributions_functions_calculate` | not libm: measured 7 units |
+| `T.DIST` | `_xlfn.T.DIST(-1,3,FALSE)` | 3 | formula engine | `distributions_functions_calculate` | not libm: measured 3 units |
+| `T.DIST` | `_xlfn.T.DIST(-2,10,FALSE)` | 3 | formula engine | `distributions_functions_calculate` | not libm: measured 3 units |
+| `T.DIST` | `_xlfn.T.DIST(100,10,FALSE)` | 32 | formula engine | `distributions_functions_calculate` | not libm: measured 32 units; recalculated with glibc the engine leaves 32 |
+| `T.INV` | `_xlfn.T.INV(0.025,10)` | 2 | formula engine | `distributions_functions_calculate` | not libm: measured 2 units |
+| `T.INV` | `_xlfn.T.INV(0.975,10)` | 2 | formula engine | `distributions_functions_calculate` | not libm: measured 2 units |
+| `BETA.DIST` | `_xlfn.BETA.DIST(0.5,0.5,0.5,TRUE)` | 7 | formula engine | `distributions_functions_calculate` | not libm: measured 7 units |
+| `BETA.DIST` | `_xlfn.BETA.DIST(0.5,0.5,0.5,TRUE,0,1)` | 7 | formula engine | `distributions_functions_calculate` | not libm: measured 7 units |
+| `BETA.DIST` | `_xlfn.BETA.DIST(0.5,0.5,0.5,TRUE,-1,2)` | 7 | formula engine | `distributions_functions_calculate` | not libm: measured 7 units |
+| `BETADIST` | `BETADIST(0.5,0.5,0.5)` | 7 | formula engine | `distributions_functions_calculate` | not libm: measured 7 units |
+| `BETADIST` | `BETADIST(0.5,0.5,0.5,0,1)` | 7 | formula engine | `distributions_functions_calculate` | not libm: measured 7 units |
+| `CHIDIST` | `CHIDIST(5,1)` | 28 | formula engine | `distributions_functions_calculate` | not libm: measured 28 units; recalculated with glibc the engine leaves 28 |
+| `CHISQ.DIST.RT` | `_xlfn.CHISQ.DIST.RT(5,1)` | 28 | formula engine | `distributions_functions_calculate` | not libm: measured 28 units; recalculated with glibc the engine leaves 28 |
+| `F.DIST` | `_xlfn.F.DIST(5,10,5,FALSE)` | 25 | formula engine | `distributions_functions_calculate` | not libm: measured 25 units; recalculated with glibc the engine leaves 25 |
+| `GROWTH` | `INDEX(GROWTH({3;5;8;9},{1,2;3,4;5,6;7,9}),1,1)` | 3 | formula engine | `matrix_functions_calculate` | not libm: measured 3 units |
+| `GROWTH` | `INDEX(GROWTH({3;5;8;9},{1,2;3,4;5,6;7,9},{1,2}),1,1)` | 3 | formula engine | `matrix_functions_calculate` | not libm: measured 3 units |
+| `GROWTH` | `INDEX(GROWTH({3;5;8;9},{1,2;3,4;5,6;7,9},{1,2;3,4}),1,1)` | 3 | formula engine | `matrix_functions_calculate` | not libm: measured 3 units |
+| `IPMT` | `IPMT(0.05,5,5,-1000,0,1)` | 8 | formula engine | `financial_functions_calculate` | not libm: measured 8 units |
+| `IPMT` | `IPMT(0.05,5,5,1000,0,1)` | 8 | formula engine | `financial_functions_calculate` | not libm: measured 8 units |
+| `IPMT` | `IPMT(-0.01,5,5,1000,0,1)` | 6 | formula engine | `financial_functions_calculate` | not libm: measured 6 units |
+| `IPMT` | `IPMT(-0.01,5,5,-1000,0,1)` | 6 | formula engine | `financial_functions_calculate` | not libm: measured 6 units |
+| `LOGEST` | `INDEX(LOGEST({3;5;8;9},{1,2;3,4;5,6;7,9},FALSE,FALSE),1,1)` | 3 | formula engine | `matrix_functions_calculate` | not libm: measured 3 units |
+| `LOGEST` | `INDEX(LOGEST({3;5;8;9},{1,2;3,4;5,6;7,9},FALSE,FALSE),1,2)` | 3 | formula engine | `matrix_functions_calculate` | not libm: measured 3 units |
+| `LOGEST` | `INDEX(LOGEST({3;5;8;9},{1,2;3,4;5,6;7,9},FALSE,TRUE),1,1)` | 3 | formula engine | `matrix_functions_calculate` | not libm: measured 3 units |
+| `LOGEST` | `INDEX(LOGEST({3;5;8;9},{1,2;3,4;5,6;7,9},FALSE,TRUE),1,2)` | 3 | formula engine | `matrix_functions_calculate` | not libm: measured 3 units |
+| `LOGEST` | `INDEX(LOGEST({3;5;8;9},{1,2;3,4;5,6;7,9},FALSE,TRUE),2,1)` | 12 | formula engine | `matrix_functions_calculate` | not libm: measured 12 units |
+| `LOGEST` | `INDEX(LOGEST({3;5;8;9},{1,2;3,4;5,6;7,9},FALSE,TRUE),2,2)` | 15 | formula engine | `matrix_functions_calculate` | not libm: measured 15 units |
+| `LOGEST` | `INDEX(LOGEST({3;5;8;9},{1,2;3,4;5,6;7,9},FALSE,TRUE),5,2)` | 2 | formula engine | `matrix_functions_calculate` | not libm: measured 2 units |
+| `LOGEST` | `INDEX(LOGEST({3;5;8;9},{1,2;3,4;5,6;7,9},TRUE,TRUE),1,3)` | 5 | formula engine | `matrix_functions_calculate` | not libm: measured 5 units |
+| `LOGEST` | `INDEX(LOGEST({3;5;8;9},{1,2;3,4;5,6;7,9},TRUE,TRUE),5,1)` | 4 | formula engine | `matrix_functions_calculate` | not libm: measured 4 units |
+| `NEGBINOM.DIST` | `_xlfn.NEGBINOM.DIST(1,10,0.1,FALSE)` | 43 | formula engine | `distributions_functions_calculate` | not libm: measured 43 units; recalculated with glibc the engine leaves 43 |
+| `NEGBINOM.DIST` | `_xlfn.NEGBINOM.DIST(2.5,10,0.1,FALSE)` | 34 | formula engine | `distributions_functions_calculate` | not libm: measured 34 units; recalculated with glibc the engine leaves 34 |
+| `POISSON` | `POISSON(2.5,10,TRUE)` | 2 | formula engine | `distributions_functions_calculate` | not libm: measured 2 units |
+| `POISSON.DIST` | `_xlfn.POISSON.DIST(10,1,FALSE)` | 11 | formula engine | `distributions_functions_calculate` | not libm: measured 11 units |
+| `POISSON.DIST` | `_xlfn.POISSON.DIST(2.5,10,TRUE)` | 2 | formula engine | `distributions_functions_calculate` | not libm: measured 2 units |
+| `PPMT` | `PPMT(0.05,2.5,5,1000,0,1)` | 2 | formula engine | `financial_functions_calculate` | not libm: measured 2 units |
+| `PPMT` | `PPMT(0.05,2.5,5,-1000,0,1)` | 2 | formula engine | `financial_functions_calculate` | not libm: measured 2 units |
+| `PPMT` | `PPMT(0.05,1,5,1000,0,1)` | 2 | formula engine | `financial_functions_calculate` | not libm: measured 2 units |
+| `PPMT` | `PPMT(0.05,1,5,-1000,0,1)` | 2 | formula engine | `financial_functions_calculate` | not libm: measured 2 units |
+| `PPMT` | `PPMT(0.05,5,5,1000,0,1)` | 3 | formula engine | `financial_functions_calculate` | not libm: measured 3 units |
+| `PPMT` | `PPMT(0.05,5,5,-1000,0,1)` | 3 | formula engine | `financial_functions_calculate` | not libm: measured 3 units |
+| `RATE` | `RATE(10,-100,0,100)` | 5 | formula engine | `financial_functions_calculate` | not libm: measured 5 units |
+| `RATE` | `RATE(12,-50,500,100)` | 781085510708884 | formula engine | `financial_functions_calculate` | libm over the ceiling: recalculated with glibc the engine gives the oracle's bits; the root is 0 and the iterate that the oracle answers is 8.5E-10 against 9.3E-10 here, so the difference in units of the last place is not a measure of it (the difference is 8E-11) |
+| `RATE` | `RATE(10.5,-100,1000)` | 490 | formula engine | `financial_functions_calculate` | libm over the ceiling: recalculated with glibc the engine gives the oracle's bits; `libm::pow` of a fractional exponent differs from glibc's in the last place and the iteration of Newton's method keeps the difference |
+| `NEGBINOMDIST` | `NEGBINOMDIST(1,10,0.1)` | 43 | formula engine | `distributions_functions_calculate` | not libm: measured 43 units; recalculated with glibc the engine leaves 43 |
+| `NEGBINOMDIST` | `NEGBINOMDIST(2.5,10,0.1)` | 34 | formula engine | `distributions_functions_calculate` | not libm: measured 34 units; recalculated with glibc the engine leaves 34 |
+| `HYPGEOM.DIST` | `_xlfn.HYPGEOM.DIST(4,4,8,20,FALSE)` | 31 | formula engine | `distributions_functions_calculate` | not libm: measured 31 units; recalculated with glibc the engine leaves 31 |
+| `MIRR` | `MIRR({-1000,300,400,500,100},0.08,0.1)` | 16 | formula engine | `financial_functions_calculate` | not libm: measured 16 units |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.999,0.5,0.5)` | 79 | formula engine | `distributions_functions_calculate` | not libm: measured 79 units; recalculated with glibc the engine leaves 79 |
+| `GAMMAINV` | `GAMMAINV(0.999,0.5,0.5)` | 79 | formula engine | `distributions_functions_calculate` | not libm: measured 79 units; recalculated with glibc the engine leaves 79 |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.999,0.5,1)` | 79 | formula engine | `distributions_functions_calculate` | not libm: measured 79 units; recalculated with glibc the engine leaves 79 |
+| `GAMMAINV` | `GAMMAINV(0.999,0.5,1)` | 79 | formula engine | `distributions_functions_calculate` | not libm: measured 79 units; recalculated with glibc the engine leaves 79 |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.999,1,0.5)` | 116 | formula engine | `distributions_functions_calculate` | not libm: measured 116 units; recalculated with glibc the engine leaves 116 |
+| `GAMMAINV` | `GAMMAINV(0.999,1,0.5)` | 116 | formula engine | `distributions_functions_calculate` | not libm: measured 116 units; recalculated with glibc the engine leaves 116 |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.999,1,1)` | 116 | formula engine | `distributions_functions_calculate` | not libm: measured 116 units; recalculated with glibc the engine leaves 116 |
+| `GAMMAINV` | `GAMMAINV(0.999,1,1)` | 116 | formula engine | `distributions_functions_calculate` | not libm: measured 116 units; recalculated with glibc the engine leaves 116 |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.999,2,0.5)` | 34 | formula engine | `distributions_functions_calculate` | not libm: measured 34 units; recalculated with glibc the engine leaves 34 |
+| `GAMMAINV` | `GAMMAINV(0.999,2,0.5)` | 34 | formula engine | `distributions_functions_calculate` | not libm: measured 34 units; recalculated with glibc the engine leaves 34 |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.999,2,1)` | 34 | formula engine | `distributions_functions_calculate` | not libm: measured 34 units; recalculated with glibc the engine leaves 34 |
+| `GAMMAINV` | `GAMMAINV(0.999,2,1)` | 34 | formula engine | `distributions_functions_calculate` | not libm: measured 34 units; recalculated with glibc the engine leaves 34 |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.999,5,0.5)` | 82 | formula engine | `distributions_functions_calculate` | not libm: measured 82 units; recalculated with glibc the engine leaves 80 |
+| `GAMMAINV` | `GAMMAINV(0.999,5,0.5)` | 82 | formula engine | `distributions_functions_calculate` | not libm: measured 82 units; recalculated with glibc the engine leaves 80 |
+| `GAMMA.INV` | `_xlfn.GAMMA.INV(0.999,5,1)` | 82 | formula engine | `distributions_functions_calculate` | not libm: measured 82 units; recalculated with glibc the engine leaves 80 |
+| `GAMMAINV` | `GAMMAINV(0.999,5,1)` | 82 | formula engine | `distributions_functions_calculate` | not libm: measured 82 units; recalculated with glibc the engine leaves 80 |
+| `CHISQ.INV.RT` | `_xlfn.CHISQ.INV.RT(0.001,1)` | 60 | formula engine | `distributions_functions_calculate` | not libm: measured 60 units; recalculated with glibc the engine leaves 60 |
+| `CHIINV` | `CHIINV(0.001,1)` | 60 | formula engine | `distributions_functions_calculate` | not libm: measured 60 units; recalculated with glibc the engine leaves 60 |
+| `CHISQ.INV.RT` | `_xlfn.CHISQ.INV.RT(0.001,2)` | 65 | formula engine | `distributions_functions_calculate` | not libm: measured 65 units; recalculated with glibc the engine leaves 65 |
+| `CHIINV` | `CHIINV(0.001,2)` | 65 | formula engine | `distributions_functions_calculate` | not libm: measured 65 units; recalculated with glibc the engine leaves 65 |
+| `CHISQ.INV.RT` | `_xlfn.CHISQ.INV.RT(0.001,3)` | 34 | formula engine | `distributions_functions_calculate` | not libm: measured 34 units; recalculated with glibc the engine leaves 34 |
+| `CHIINV` | `CHIINV(0.001,3)` | 34 | formula engine | `distributions_functions_calculate` | not libm: measured 34 units; recalculated with glibc the engine leaves 34 |
+| `CHISQ.INV.RT` | `_xlfn.CHISQ.INV.RT(0.001,10)` | 43 | formula engine | `distributions_functions_calculate` | not libm: measured 43 units; recalculated with glibc the engine leaves 41 |
+| `CHIINV` | `CHIINV(0.001,10)` | 43 | formula engine | `distributions_functions_calculate` | not libm: measured 43 units; recalculated with glibc the engine leaves 41 |
+| `CHISQ.INV.RT` | `_xlfn.CHISQ.INV.RT(0.001,2.5)` | 65 | formula engine | `distributions_functions_calculate` | not libm: measured 65 units; recalculated with glibc the engine leaves 65 |
+| `CHIINV` | `CHIINV(0.001,2.5)` | 65 | formula engine | `distributions_functions_calculate` | not libm: measured 65 units; recalculated with glibc the engine leaves 65 |
+| `CHISQ.INV` | `_xlfn.CHISQ.INV(0.999,1)` | 79 | formula engine | `distributions_functions_calculate` | not libm: measured 79 units; recalculated with glibc the engine leaves 79 |
+| `CHISQINV` | `CHISQINV(0.999,1)` | 79 | formula engine | `distributions_functions_calculate` | not libm: measured 79 units; recalculated with glibc the engine leaves 79 |
+| `CHISQ.INV.RT` | `_xlfn.CHISQ.INV.RT(0.999,1)` | 187 | formula engine | `distributions_functions_calculate` | not libm: measured 187 units; recalculated with glibc the engine leaves 187 |
+| `CHIINV` | `CHIINV(0.999,1)` | 187 | formula engine | `distributions_functions_calculate` | not libm: measured 187 units; recalculated with glibc the engine leaves 187 |
+| `CHISQ.INV` | `_xlfn.CHISQ.INV(0.999,2)` | 116 | formula engine | `distributions_functions_calculate` | not libm: measured 116 units; recalculated with glibc the engine leaves 116 |
+| `CHISQINV` | `CHISQINV(0.999,2)` | 116 | formula engine | `distributions_functions_calculate` | not libm: measured 116 units; recalculated with glibc the engine leaves 116 |
+| `CHISQ.INV.RT` | `_xlfn.CHISQ.INV.RT(0.999,2)` | 72 | formula engine | `distributions_functions_calculate` | not libm: measured 72 units; recalculated with glibc the engine leaves 72 |
+| `CHIINV` | `CHIINV(0.999,2)` | 72 | formula engine | `distributions_functions_calculate` | not libm: measured 72 units; recalculated with glibc the engine leaves 72 |
+| `CHISQ.INV` | `_xlfn.CHISQ.INV(0.999,10)` | 82 | formula engine | `distributions_functions_calculate` | not libm: measured 82 units; recalculated with glibc the engine leaves 80 |
+| `CHISQINV` | `CHISQINV(0.999,10)` | 82 | formula engine | `distributions_functions_calculate` | not libm: measured 82 units; recalculated with glibc the engine leaves 80 |
+| `CHISQ.INV.RT` | `_xlfn.CHISQ.INV.RT(0.999,10)` | 73 | formula engine | `distributions_functions_calculate` | not libm: measured 73 units; recalculated with glibc the engine leaves 73 |
+| `CHIINV` | `CHIINV(0.999,10)` | 73 | formula engine | `distributions_functions_calculate` | not libm: measured 73 units; recalculated with glibc the engine leaves 73 |
+| `CHISQ.INV` | `_xlfn.CHISQ.INV(0.999,2.5)` | 116 | formula engine | `distributions_functions_calculate` | not libm: measured 116 units; recalculated with glibc the engine leaves 116 |
+| `CHISQINV` | `CHISQINV(0.999,2.5)` | 116 | formula engine | `distributions_functions_calculate` | not libm: measured 116 units; recalculated with glibc the engine leaves 116 |
+| `CHISQ.INV.RT` | `_xlfn.CHISQ.INV.RT(0.999,2.5)` | 72 | formula engine | `distributions_functions_calculate` | not libm: measured 72 units; recalculated with glibc the engine leaves 72 |
+| `CHIINV` | `CHIINV(0.999,2.5)` | 72 | formula engine | `distributions_functions_calculate` | not libm: measured 72 units; recalculated with glibc the engine leaves 72 |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(0.5,1E10)` | 50710431253 | formula engine | `distributions_functions_calculate` | not libm: measured 50710431253 units; recalculated with glibc the engine leaves 50710431253 |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(0.5,1E10)` | 50710431253 | formula engine | `distributions_functions_calculate` | not libm: measured 50710431253 units; recalculated with glibc the engine leaves 50710431253 |
+| `TDIST` | `TDIST(0.5,1E10,1)` | 50710431253 | formula engine | `distributions_functions_calculate` | not libm: measured 50710431253 units; recalculated with glibc the engine leaves 50710431253 |
+| `TDIST` | `TDIST(0.5,1E10,2)` | 50710431253 | formula engine | `distributions_functions_calculate` | not libm: measured 50710431253 units; recalculated with glibc the engine leaves 50710431253 |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(1,30)` | 27 | formula engine | `distributions_functions_calculate` | not libm: measured 27 units; recalculated with glibc the engine leaves 27 |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(1,30)` | 27 | formula engine | `distributions_functions_calculate` | not libm: measured 27 units; recalculated with glibc the engine leaves 27 |
+| `TDIST` | `TDIST(1,30,1)` | 27 | formula engine | `distributions_functions_calculate` | not libm: measured 27 units; recalculated with glibc the engine leaves 27 |
+| `TDIST` | `TDIST(1,30,2)` | 27 | formula engine | `distributions_functions_calculate` | not libm: measured 27 units; recalculated with glibc the engine leaves 27 |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(1,1E10)` | 174250475689 | formula engine | `distributions_functions_calculate` | not libm: measured 174250475689 units; recalculated with glibc the engine leaves 174250475689 |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(1,1E10)` | 174250475689 | formula engine | `distributions_functions_calculate` | not libm: measured 174250475689 units; recalculated with glibc the engine leaves 174250475689 |
+| `TDIST` | `TDIST(1,1E10,1)` | 174250475689 | formula engine | `distributions_functions_calculate` | not libm: measured 174250475689 units; recalculated with glibc the engine leaves 174250475689 |
+| `TDIST` | `TDIST(1,1E10,2)` | 174250475689 | formula engine | `distributions_functions_calculate` | not libm: measured 174250475689 units; recalculated with glibc the engine leaves 174250475689 |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(2,1E10)` | 103529272730 | formula engine | `distributions_functions_calculate` | not libm: measured 103529272730 units; recalculated with glibc the engine leaves 103529272730 |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(2,1E10)` | 103529272730 | formula engine | `distributions_functions_calculate` | not libm: measured 103529272730 units; recalculated with glibc the engine leaves 103529272730 |
+| `TDIST` | `TDIST(2,1E10,1)` | 103529272730 | formula engine | `distributions_functions_calculate` | not libm: measured 103529272730 units; recalculated with glibc the engine leaves 103529272730 |
+| `TDIST` | `TDIST(2,1E10,2)` | 103529272730 | formula engine | `distributions_functions_calculate` | not libm: measured 103529272730 units; recalculated with glibc the engine leaves 103529272730 |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(3.5,10)` | 44 | formula engine | `distributions_functions_calculate` | not libm: measured 44 units; recalculated with glibc the engine leaves 44 |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(3.5,10)` | 44 | formula engine | `distributions_functions_calculate` | not libm: measured 44 units; recalculated with glibc the engine leaves 44 |
+| `TDIST` | `TDIST(3.5,10,1)` | 44 | formula engine | `distributions_functions_calculate` | not libm: measured 44 units; recalculated with glibc the engine leaves 44 |
+| `TDIST` | `TDIST(3.5,10,2)` | 44 | formula engine | `distributions_functions_calculate` | not libm: measured 44 units; recalculated with glibc the engine leaves 44 |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(3.5,30)` | 380 | formula engine | `distributions_functions_calculate` | not libm: measured 380 units; recalculated with glibc the engine leaves 380 |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(3.5,30)` | 380 | formula engine | `distributions_functions_calculate` | not libm: measured 380 units; recalculated with glibc the engine leaves 380 |
+| `TDIST` | `TDIST(3.5,30,1)` | 380 | formula engine | `distributions_functions_calculate` | not libm: measured 380 units; recalculated with glibc the engine leaves 380 |
+| `TDIST` | `TDIST(3.5,30,2)` | 380 | formula engine | `distributions_functions_calculate` | not libm: measured 380 units; recalculated with glibc the engine leaves 380 |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(3.5,1E10)` | 131373481964 | formula engine | `distributions_functions_calculate` | not libm: measured 131373481964 units; recalculated with glibc the engine leaves 131373481964 |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(3.5,1E10)` | 131373481964 | formula engine | `distributions_functions_calculate` | not libm: measured 131373481964 units; recalculated with glibc the engine leaves 131373481964 |
+| `TDIST` | `TDIST(3.5,1E10,1)` | 131373481964 | formula engine | `distributions_functions_calculate` | not libm: measured 131373481964 units; recalculated with glibc the engine leaves 131373481964 |
+| `TDIST` | `TDIST(3.5,1E10,2)` | 131373481964 | formula engine | `distributions_functions_calculate` | not libm: measured 131373481964 units; recalculated with glibc the engine leaves 131373481964 |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(10,2)` | 52 | formula engine | `distributions_functions_calculate` | not libm: measured 52 units; recalculated with glibc the engine leaves 52 |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(10,2)` | 52 | formula engine | `distributions_functions_calculate` | not libm: measured 52 units; recalculated with glibc the engine leaves 52 |
+| `TDIST` | `TDIST(10,2,1)` | 52 | formula engine | `distributions_functions_calculate` | not libm: measured 52 units; recalculated with glibc the engine leaves 52 |
+| `TDIST` | `TDIST(10,2,2)` | 52 | formula engine | `distributions_functions_calculate` | not libm: measured 52 units; recalculated with glibc the engine leaves 52 |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(10,3)` | 160 | formula engine | `distributions_functions_calculate` | not libm: measured 160 units; recalculated with glibc the engine leaves 160 |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(10,3)` | 160 | formula engine | `distributions_functions_calculate` | not libm: measured 160 units; recalculated with glibc the engine leaves 160 |
+| `TDIST` | `TDIST(10,3,1)` | 160 | formula engine | `distributions_functions_calculate` | not libm: measured 160 units; recalculated with glibc the engine leaves 160 |
+| `TDIST` | `TDIST(10,3,2)` | 160 | formula engine | `distributions_functions_calculate` | not libm: measured 160 units; recalculated with glibc the engine leaves 160 |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(10,10)` | 316223 | formula engine | `distributions_functions_calculate` | not libm: measured 316223 units; recalculated with glibc the engine leaves 316223 |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(10,10)` | 316223 | formula engine | `distributions_functions_calculate` | not libm: measured 316223 units; recalculated with glibc the engine leaves 316223 |
+| `TDIST` | `TDIST(10,10,1)` | 316223 | formula engine | `distributions_functions_calculate` | not libm: measured 316223 units; recalculated with glibc the engine leaves 316223 |
+| `TDIST` | `TDIST(10,10,2)` | 316223 | formula engine | `distributions_functions_calculate` | not libm: measured 316223 units; recalculated with glibc the engine leaves 316223 |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(10,30)` | 184590557 | formula engine | `distributions_functions_calculate` | not libm: measured 184590557 units; recalculated with glibc the engine leaves 184590557 |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(10,30)` | 184590557 | formula engine | `distributions_functions_calculate` | not libm: measured 184590557 units; recalculated with glibc the engine leaves 184590557 |
+| `TDIST` | `TDIST(10,30,1)` | 184590557 | formula engine | `distributions_functions_calculate` | not libm: measured 184590557 units; recalculated with glibc the engine leaves 184590557 |
+| `TDIST` | `TDIST(10,30,2)` | 184590557 | formula engine | `distributions_functions_calculate` | not libm: measured 184590557 units; recalculated with glibc the engine leaves 184590557 |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(10,2.5)` | 52 | formula engine | `distributions_functions_calculate` | not libm: measured 52 units; recalculated with glibc the engine leaves 52 |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(10,2.5)` | 52 | formula engine | `distributions_functions_calculate` | not libm: measured 52 units; recalculated with glibc the engine leaves 52 |
+| `TDIST` | `TDIST(10,2.5,1)` | 52 | formula engine | `distributions_functions_calculate` | not libm: measured 52 units; recalculated with glibc the engine leaves 52 |
+| `TDIST` | `TDIST(10,2.5,2)` | 52 | formula engine | `distributions_functions_calculate` | not libm: measured 52 units; recalculated with glibc the engine leaves 52 |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(10,1E10)` | 4261087451576157277 | formula engine | `distributions_functions_calculate` | not libm: measured 4261087451576157277 units; recalculated with glibc the engine leaves 4261087451576157277 |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(10,1E10)` | 4265591051203527773 | formula engine | `distributions_functions_calculate` | not libm: measured 4265591051203527773 units; recalculated with glibc the engine leaves 4265591051203527773 |
+| `TDIST` | `TDIST(10,1E10,1)` | 4261087451576157277 | formula engine | `distributions_functions_calculate` | not libm: measured 4261087451576157277 units; recalculated with glibc the engine leaves 4261087451576157277 |
+| `TDIST` | `TDIST(10,1E10,2)` | 4265591051203527773 | formula engine | `distributions_functions_calculate` | not libm: measured 4265591051203527773 units; recalculated with glibc the engine leaves 4265591051203527773 |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(100,1)` | 102 | formula engine | `distributions_functions_calculate` | not libm: measured 102 units; recalculated with glibc the engine leaves 102 |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(100,1)` | 102 | formula engine | `distributions_functions_calculate` | not libm: measured 102 units; recalculated with glibc the engine leaves 102 |
+| `TDIST` | `TDIST(100,1,1)` | 102 | formula engine | `distributions_functions_calculate` | not libm: measured 102 units; recalculated with glibc the engine leaves 102 |
+| `TDIST` | `TDIST(100,1,2)` | 102 | formula engine | `distributions_functions_calculate` | not libm: measured 102 units; recalculated with glibc the engine leaves 102 |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(100,2)` | 5437 | formula engine | `distributions_functions_calculate` | not libm: measured 5437 units; recalculated with glibc the engine leaves 5437 |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(100,2)` | 5437 | formula engine | `distributions_functions_calculate` | not libm: measured 5437 units; recalculated with glibc the engine leaves 5437 |
+| `TDIST` | `TDIST(100,2,1)` | 5437 | formula engine | `distributions_functions_calculate` | not libm: measured 5437 units; recalculated with glibc the engine leaves 5437 |
+| `TDIST` | `TDIST(100,2,2)` | 5437 | formula engine | `distributions_functions_calculate` | not libm: measured 5437 units; recalculated with glibc the engine leaves 5437 |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(100,3)` | 112371 | formula engine | `distributions_functions_calculate` | not libm: measured 112371 units; recalculated with glibc the engine leaves 112371 |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(100,3)` | 112371 | formula engine | `distributions_functions_calculate` | not libm: measured 112371 units; recalculated with glibc the engine leaves 112371 |
+| `TDIST` | `TDIST(100,3,1)` | 112371 | formula engine | `distributions_functions_calculate` | not libm: measured 112371 units; recalculated with glibc the engine leaves 112371 |
+| `TDIST` | `TDIST(100,3,2)` | 112371 | formula engine | `distributions_functions_calculate` | not libm: measured 112371 units; recalculated with glibc the engine leaves 112371 |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(100,10)` | 464961069110765 | formula engine | `distributions_functions_calculate` | not libm: measured 464961069110765 units; recalculated with glibc the engine leaves 464961069110765 |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(100,10)` | 464961069110765 | formula engine | `distributions_functions_calculate` | not libm: measured 464961069110765 units; recalculated with glibc the engine leaves 464961069110765 |
+| `TDIST` | `TDIST(100,10,1)` | 464961069110765 | formula engine | `distributions_functions_calculate` | not libm: measured 464961069110765 units; recalculated with glibc the engine leaves 464961069110765 |
+| `TDIST` | `TDIST(100,10,2)` | 464961069110765 | formula engine | `distributions_functions_calculate` | not libm: measured 464961069110765 units; recalculated with glibc the engine leaves 464961069110765 |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(100,30)` | 4023293685072150380 | formula engine | `distributions_functions_calculate` | not libm: measured 4023293685072150380 units; recalculated with glibc the engine leaves 4023293685072150380 |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(100,30)` | 4027797284699520876 | formula engine | `distributions_functions_calculate` | not libm: measured 4027797284699520876 units; recalculated with glibc the engine leaves 4027797284699520876 |
+| `TDIST` | `TDIST(100,30,1)` | 4023293685072150380 | formula engine | `distributions_functions_calculate` | not libm: measured 4023293685072150380 units; recalculated with glibc the engine leaves 4023293685072150380 |
+| `TDIST` | `TDIST(100,30,2)` | 4027797284699520876 | formula engine | `distributions_functions_calculate` | not libm: measured 4027797284699520876 units; recalculated with glibc the engine leaves 4027797284699520876 |
+| `T.DIST.RT` | `_xlfn.T.DIST.RT(100,2.5)` | 5437 | formula engine | `distributions_functions_calculate` | not libm: measured 5437 units; recalculated with glibc the engine leaves 5437 |
+| `T.DIST.2T` | `_xlfn.T.DIST.2T(100,2.5)` | 5437 | formula engine | `distributions_functions_calculate` | not libm: measured 5437 units; recalculated with glibc the engine leaves 5437 |
+| `TDIST` | `TDIST(100,2.5,1)` | 5437 | formula engine | `distributions_functions_calculate` | not libm: measured 5437 units; recalculated with glibc the engine leaves 5437 |
+| `TDIST` | `TDIST(100,2.5,2)` | 5437 | formula engine | `distributions_functions_calculate` | not libm: measured 5437 units; recalculated with glibc the engine leaves 5437 |
+| `T.INV` | `_xlfn.T.INV(0.001,1)` | 165 | formula engine | `distributions_functions_calculate` | not libm: measured 165 units; recalculated with glibc the engine leaves 165 |
+| `T.INV` | `_xlfn.T.INV(0.001,2)` | 264 | formula engine | `distributions_functions_calculate` | not libm: measured 264 units; recalculated with glibc the engine leaves 264 |
+| `T.INV` | `_xlfn.T.INV(0.001,3)` | 69 | formula engine | `distributions_functions_calculate` | not libm: measured 69 units; recalculated with glibc the engine leaves 69 |
+| `T.INV` | `_xlfn.T.INV(0.001,10)` | 50 | formula engine | `distributions_functions_calculate` | not libm: measured 50 units; recalculated with glibc the engine leaves 48 |
+| `T.INV` | `_xlfn.T.INV(0.001,30)` | 72 | formula engine | `distributions_functions_calculate` | not libm: measured 72 units; recalculated with glibc the engine leaves 72 |
+| `T.INV` | `_xlfn.T.INV(0.001,2.5)` | 264 | formula engine | `distributions_functions_calculate` | not libm: measured 264 units; recalculated with glibc the engine leaves 264 |
+| `T.INV` | `_xlfn.T.INV(0.1,10)` | 5 | formula engine | `distributions_functions_calculate` | not libm: measured 5 units |
+| `T.INV` | `_xlfn.T.INV(0.9,10)` | 5 | formula engine | `distributions_functions_calculate` | not libm: measured 5 units |
+| `T.INV` | `_xlfn.T.INV(0.999,1)` | 165 | formula engine | `distributions_functions_calculate` | not libm: measured 165 units; recalculated with glibc the engine leaves 165 |
+| `T.INV` | `_xlfn.T.INV(0.999,2)` | 264 | formula engine | `distributions_functions_calculate` | not libm: measured 264 units; recalculated with glibc the engine leaves 264 |
+| `T.INV` | `_xlfn.T.INV(0.999,3)` | 69 | formula engine | `distributions_functions_calculate` | not libm: measured 69 units; recalculated with glibc the engine leaves 69 |
+| `T.INV` | `_xlfn.T.INV(0.999,10)` | 50 | formula engine | `distributions_functions_calculate` | not libm: measured 50 units; recalculated with glibc the engine leaves 48 |
+| `T.INV` | `_xlfn.T.INV(0.999,30)` | 72 | formula engine | `distributions_functions_calculate` | not libm: measured 72 units; recalculated with glibc the engine leaves 72 |
+| `T.INV` | `_xlfn.T.INV(0.999,2.5)` | 264 | formula engine | `distributions_functions_calculate` | not libm: measured 264 units; recalculated with glibc the engine leaves 264 |
+| `F.INV` | `_xlfn.F.INV(1,2,3)` | 3069203120283189248 | formula engine | `distributions_functions_calculate` | not libm: measured 3069203120283189248 units; recalculated with glibc the engine leaves 3069203120283189248 |
+| `F.INV` | `_xlfn.F.INV(1,10,5)` | 1841572600546886534 | formula engine | `distributions_functions_calculate` | not libm: measured 1841572600546886534 units; recalculated with glibc the engine leaves 1841572600546886534 |
+| `BINOMDIST` | `BINOMDIST(0,100,0.5,TRUE)` | 205 | formula engine | `distributions_functions_calculate` | not libm: measured 205 units; recalculated with glibc the engine leaves 204 |
+| `BINOMDIST` | `BINOMDIST(0,100,0.1,TRUE)` | 163 | formula engine | `distributions_functions_calculate` | not libm: measured 163 units; recalculated with glibc the engine leaves 163 |
+| `BINOMDIST` | `BINOMDIST(3,100,0.5,TRUE)` | 151 | formula engine | `distributions_functions_calculate` | not libm: measured 151 units; recalculated with glibc the engine leaves 151 |
+| `BINOMDIST` | `BINOMDIST(3,100,0.1,TRUE)` | 155 | formula engine | `distributions_functions_calculate` | not libm: measured 155 units; recalculated with glibc the engine leaves 155 |
+| `BINOMDIST` | `BINOMDIST(5,100,0.5,TRUE)` | 75 | formula engine | `distributions_functions_calculate` | not libm: measured 75 units; recalculated with glibc the engine leaves 75 |
+| `BINOMDIST` | `BINOMDIST(5,100,0.1,TRUE)` | 26 | formula engine | `distributions_functions_calculate` | not libm: measured 26 units; recalculated with glibc the engine leaves 26 |
+| `BINOMDIST` | `BINOMDIST(11,100,0.5,TRUE)` | 32 | formula engine | `distributions_functions_calculate` | not libm: measured 32 units; recalculated with glibc the engine leaves 32 |
+| `BINOMDIST` | `BINOMDIST(2.5,100,0.5,TRUE)` | 202 | formula engine | `distributions_functions_calculate` | not libm: measured 202 units; recalculated with glibc the engine leaves 202 |
+| `BINOMDIST` | `BINOMDIST(2.5,100,0.1,TRUE)` | 317 | formula engine | `distributions_functions_calculate` | not libm: measured 317 units; recalculated with glibc the engine leaves 317 |
+| `T.TEST` | `_xlfn.T.TEST({1,2,3,4,5},{2,4,5,4,5},1,1)` | 6 | formula engine | `statistical_functions_calculate` | not libm: measured 6 units |
+| `TTEST` | `TTEST({1,2,3,4,5},{2,4,5,4,5},1,1)` | 6 | formula engine | `statistical_functions_calculate` | not libm: measured 6 units |
+| `T.TEST` | `_xlfn.T.TEST({1,2,3,4,5},{2,4,5,4,5},1,2)` | 6 | formula engine | `statistical_functions_calculate` | not libm: measured 6 units |
+| `TTEST` | `TTEST({1,2,3,4,5},{2,4,5,4,5},1,2)` | 6 | formula engine | `statistical_functions_calculate` | not libm: measured 6 units |
+| `T.TEST` | `_xlfn.T.TEST({1,2,3,4,5},{2,4,5,4,5},1,3)` | 10 | formula engine | `statistical_functions_calculate` | not libm: measured 10 units |
+| `TTEST` | `TTEST({1,2,3,4,5},{2,4,5,4,5},1,3)` | 10 | formula engine | `statistical_functions_calculate` | not libm: measured 10 units |
+| `T.TEST` | `_xlfn.T.TEST({1,2,3,4,5},{2,4,5,4,5},2,1)` | 6 | formula engine | `statistical_functions_calculate` | not libm: measured 6 units |
+| `TTEST` | `TTEST({1,2,3,4,5},{2,4,5,4,5},2,1)` | 6 | formula engine | `statistical_functions_calculate` | not libm: measured 6 units |
+| `T.TEST` | `_xlfn.T.TEST({1,2,3,4,5},{2,4,5,4,5},2,2)` | 6 | formula engine | `statistical_functions_calculate` | not libm: measured 6 units |
+| `TTEST` | `TTEST({1,2,3,4,5},{2,4,5,4,5},2,2)` | 6 | formula engine | `statistical_functions_calculate` | not libm: measured 6 units |
+| `T.TEST` | `_xlfn.T.TEST({1,2,3,4,5},{2,4,5,4,5},2,3)` | 10 | formula engine | `statistical_functions_calculate` | not libm: measured 10 units |
+| `TTEST` | `TTEST({1,2,3,4,5},{2,4,5,4,5},2,3)` | 10 | formula engine | `statistical_functions_calculate` | not libm: measured 10 units |
+| `T.TEST` | `_xlfn.T.TEST({1,2,3},{4,5,6,7},1,2)` | 48 | formula engine | `statistical_functions_calculate` | not libm: measured 48 units; recalculated with glibc the engine leaves 48 |
+| `TTEST` | `TTEST({1,2,3},{4,5,6,7},1,2)` | 48 | formula engine | `statistical_functions_calculate` | not libm: measured 48 units; recalculated with glibc the engine leaves 48 |
+| `T.TEST` | `_xlfn.T.TEST({1,2,3},{4,5,6,7},1,3)` | 33 | formula engine | `statistical_functions_calculate` | not libm: measured 33 units; recalculated with glibc the engine leaves 33 |
+| `TTEST` | `TTEST({1,2,3},{4,5,6,7},1,3)` | 33 | formula engine | `statistical_functions_calculate` | not libm: measured 33 units; recalculated with glibc the engine leaves 33 |
+| `T.TEST` | `_xlfn.T.TEST({1,2,3},{4,5,6,7},2,2)` | 48 | formula engine | `statistical_functions_calculate` | not libm: measured 48 units; recalculated with glibc the engine leaves 48 |
+| `TTEST` | `TTEST({1,2,3},{4,5,6,7},2,2)` | 48 | formula engine | `statistical_functions_calculate` | not libm: measured 48 units; recalculated with glibc the engine leaves 48 |
+| `T.TEST` | `_xlfn.T.TEST({1,2,3},{4,5,6,7},2,3)` | 33 | formula engine | `statistical_functions_calculate` | not libm: measured 33 units; recalculated with glibc the engine leaves 33 |
+| `TTEST` | `TTEST({1,2,3},{4,5,6,7},2,3)` | 33 | formula engine | `statistical_functions_calculate` | not libm: measured 33 units; recalculated with glibc the engine leaves 33 |
+| `T.TEST` | `_xlfn.T.TEST({1,2,3,4},{4,5,6},1,2)` | 8 | formula engine | `statistical_functions_calculate` | not libm: measured 8 units |
+| `TTEST` | `TTEST({1,2,3,4},{4,5,6},1,2)` | 8 | formula engine | `statistical_functions_calculate` | not libm: measured 8 units |
+| `T.TEST` | `_xlfn.T.TEST({1,2,3,4},{4,5,6},2,2)` | 8 | formula engine | `statistical_functions_calculate` | not libm: measured 8 units |
+| `TTEST` | `TTEST({1,2,3,4},{4,5,6},2,2)` | 8 | formula engine | `statistical_functions_calculate` | not libm: measured 8 units |
+| `T.TEST` | `_xlfn.T.TEST(A1:A3,B1:B3,1,2)` | 34 | formula engine | `statistical_functions_calculate` | not libm: measured 34 units; recalculated with glibc the engine leaves 34 |
+| `TTEST` | `TTEST(A1:A3,B1:B3,1,2)` | 34 | formula engine | `statistical_functions_calculate` | not libm: measured 34 units; recalculated with glibc the engine leaves 34 |
+| `T.TEST` | `_xlfn.T.TEST(A1:A3,B1:B3,1,3)` | 34 | formula engine | `statistical_functions_calculate` | not libm: measured 34 units; recalculated with glibc the engine leaves 34 |
+| `TTEST` | `TTEST(A1:A3,B1:B3,1,3)` | 34 | formula engine | `statistical_functions_calculate` | not libm: measured 34 units; recalculated with glibc the engine leaves 34 |
+| `T.TEST` | `_xlfn.T.TEST(A1:A3,B1:B3,2,2)` | 34 | formula engine | `statistical_functions_calculate` | not libm: measured 34 units; recalculated with glibc the engine leaves 34 |
+| `TTEST` | `TTEST(A1:A3,B1:B3,2,2)` | 34 | formula engine | `statistical_functions_calculate` | not libm: measured 34 units; recalculated with glibc the engine leaves 34 |
+| `T.TEST` | `_xlfn.T.TEST(A1:A3,B1:B3,2,3)` | 34 | formula engine | `statistical_functions_calculate` | not libm: measured 34 units; recalculated with glibc the engine leaves 34 |
+| `TTEST` | `TTEST(A1:A3,B1:B3,2,3)` | 34 | formula engine | `statistical_functions_calculate` | not libm: measured 34 units; recalculated with glibc the engine leaves 34 |
+| `T.TEST` | `_xlfn.T.TEST({1,"a",3},{4,5,6},1,2)` | 3 | formula engine | `statistical_functions_calculate` | not libm: measured 3 units |
+| `TTEST` | `TTEST({1,"a",3},{4,5,6},1,2)` | 3 | formula engine | `statistical_functions_calculate` | not libm: measured 3 units |
+| `T.TEST` | `_xlfn.T.TEST({1,"a",3},{4,5,6},2,2)` | 3 | formula engine | `statistical_functions_calculate` | not libm: measured 3 units |
+| `TTEST` | `TTEST({1,"a",3},{4,5,6},2,2)` | 3 | formula engine | `statistical_functions_calculate` | not libm: measured 3 units |
+| `T.TEST` | `_xlfn.T.TEST({5,5,5},{1,2,3},1,1)` | 11 | formula engine | `statistical_functions_calculate` | not libm: measured 11 units |
+| `TTEST` | `TTEST({5,5,5},{1,2,3},1,1)` | 11 | formula engine | `statistical_functions_calculate` | not libm: measured 11 units |
+| `T.TEST` | `_xlfn.T.TEST({5,5,5},{1,2,3},1,2)` | 110 | formula engine | `statistical_functions_calculate` | not libm: measured 110 units; recalculated with glibc the engine leaves 110 |
+| `TTEST` | `TTEST({5,5,5},{1,2,3},1,2)` | 110 | formula engine | `statistical_functions_calculate` | not libm: measured 110 units; recalculated with glibc the engine leaves 110 |
+| `T.TEST` | `_xlfn.T.TEST({5,5,5},{1,2,3},1,3)` | 11 | formula engine | `statistical_functions_calculate` | not libm: measured 11 units |
+| `TTEST` | `TTEST({5,5,5},{1,2,3},1,3)` | 11 | formula engine | `statistical_functions_calculate` | not libm: measured 11 units |
+| `T.TEST` | `_xlfn.T.TEST({5,5,5},{1,2,3},2,1)` | 11 | formula engine | `statistical_functions_calculate` | not libm: measured 11 units |
+| `TTEST` | `TTEST({5,5,5},{1,2,3},2,1)` | 11 | formula engine | `statistical_functions_calculate` | not libm: measured 11 units |
+| `T.TEST` | `_xlfn.T.TEST({5,5,5},{1,2,3},2,2)` | 110 | formula engine | `statistical_functions_calculate` | not libm: measured 110 units; recalculated with glibc the engine leaves 110 |
+| `TTEST` | `TTEST({5,5,5},{1,2,3},2,2)` | 110 | formula engine | `statistical_functions_calculate` | not libm: measured 110 units; recalculated with glibc the engine leaves 110 |
+| `T.TEST` | `_xlfn.T.TEST({5,5,5},{1,2,3},2,3)` | 11 | formula engine | `statistical_functions_calculate` | not libm: measured 11 units |
+| `TTEST` | `TTEST({5,5,5},{1,2,3},2,3)` | 11 | formula engine | `statistical_functions_calculate` | not libm: measured 11 units |
+| `T.TEST` | `_xlfn.T.TEST({1,2,3},{5,5,5},1,1)` | 11 | formula engine | `statistical_functions_calculate` | not libm: measured 11 units |
+| `TTEST` | `TTEST({1,2,3},{5,5,5},1,1)` | 11 | formula engine | `statistical_functions_calculate` | not libm: measured 11 units |
+| `T.TEST` | `_xlfn.T.TEST({1,2,3},{5,5,5},1,2)` | 110 | formula engine | `statistical_functions_calculate` | not libm: measured 110 units; recalculated with glibc the engine leaves 110 |
+| `TTEST` | `TTEST({1,2,3},{5,5,5},1,2)` | 110 | formula engine | `statistical_functions_calculate` | not libm: measured 110 units; recalculated with glibc the engine leaves 110 |
+| `T.TEST` | `_xlfn.T.TEST({1,2,3},{5,5,5},1,3)` | 11 | formula engine | `statistical_functions_calculate` | not libm: measured 11 units |
+| `TTEST` | `TTEST({1,2,3},{5,5,5},1,3)` | 11 | formula engine | `statistical_functions_calculate` | not libm: measured 11 units |
+| `T.TEST` | `_xlfn.T.TEST({1,2,3},{5,5,5},2,1)` | 11 | formula engine | `statistical_functions_calculate` | not libm: measured 11 units |
+| `TTEST` | `TTEST({1,2,3},{5,5,5},2,1)` | 11 | formula engine | `statistical_functions_calculate` | not libm: measured 11 units |
+| `T.TEST` | `_xlfn.T.TEST({1,2,3},{5,5,5},2,2)` | 110 | formula engine | `statistical_functions_calculate` | not libm: measured 110 units; recalculated with glibc the engine leaves 110 |
+| `TTEST` | `TTEST({1,2,3},{5,5,5},2,2)` | 110 | formula engine | `statistical_functions_calculate` | not libm: measured 110 units; recalculated with glibc the engine leaves 110 |
+| `T.TEST` | `_xlfn.T.TEST({1,2,3},{5,5,5},2,3)` | 11 | formula engine | `statistical_functions_calculate` | not libm: measured 11 units |
+| `TTEST` | `TTEST({1,2,3},{5,5,5},2,3)` | 11 | formula engine | `statistical_functions_calculate` | not libm: measured 11 units |
+| `T.TEST` | `_xlfn.T.TEST({2,3,9,1,8},{6,5,11,7,5},1,1)` | 16 | formula engine | `statistical_functions_calculate` | not libm: measured 16 units |
+| `TTEST` | `TTEST({2,3,9,1,8},{6,5,11,7,5},1,1)` | 16 | formula engine | `statistical_functions_calculate` | not libm: measured 16 units |
+| `T.TEST` | `_xlfn.T.TEST({2,3,9,1,8},{6,5,11,7,5},1,2)` | 3 | formula engine | `statistical_functions_calculate` | not libm: measured 3 units |
+| `TTEST` | `TTEST({2,3,9,1,8},{6,5,11,7,5},1,2)` | 3 | formula engine | `statistical_functions_calculate` | not libm: measured 3 units |
+| `T.TEST` | `_xlfn.T.TEST({2,3,9,1,8},{6,5,11,7,5},1,3)` | 5 | formula engine | `statistical_functions_calculate` | not libm: measured 5 units |
+| `TTEST` | `TTEST({2,3,9,1,8},{6,5,11,7,5},1,3)` | 5 | formula engine | `statistical_functions_calculate` | not libm: measured 5 units |
+| `T.TEST` | `_xlfn.T.TEST({2,3,9,1,8},{6,5,11,7,5},2,1)` | 16 | formula engine | `statistical_functions_calculate` | not libm: measured 16 units |
+| `TTEST` | `TTEST({2,3,9,1,8},{6,5,11,7,5},2,1)` | 16 | formula engine | `statistical_functions_calculate` | not libm: measured 16 units |
+| `T.TEST` | `_xlfn.T.TEST({2,3,9,1,8},{6,5,11,7,5},2,2)` | 3 | formula engine | `statistical_functions_calculate` | not libm: measured 3 units |
+| `TTEST` | `TTEST({2,3,9,1,8},{6,5,11,7,5},2,2)` | 3 | formula engine | `statistical_functions_calculate` | not libm: measured 3 units |
+| `T.TEST` | `_xlfn.T.TEST({2,3,9,1,8},{6,5,11,7,5},2,3)` | 5 | formula engine | `statistical_functions_calculate` | not libm: measured 5 units |
+| `TTEST` | `TTEST({2,3,9,1,8},{6,5,11,7,5},2,3)` | 5 | formula engine | `statistical_functions_calculate` | not libm: measured 5 units |
+| `T.TEST` | `_xlfn.T.TEST({1.5,2.5,3.5,10},{2,4,6,9,12},1,2)` | 14 | formula engine | `statistical_functions_calculate` | not libm: measured 14 units |
+| `TTEST` | `TTEST({1.5,2.5,3.5,10},{2,4,6,9,12},1,2)` | 14 | formula engine | `statistical_functions_calculate` | not libm: measured 14 units |
+| `T.TEST` | `_xlfn.T.TEST({1.5,2.5,3.5,10},{2,4,6,9,12},1,3)` | 10 | formula engine | `statistical_functions_calculate` | not libm: measured 10 units |
+| `TTEST` | `TTEST({1.5,2.5,3.5,10},{2,4,6,9,12},1,3)` | 10 | formula engine | `statistical_functions_calculate` | not libm: measured 10 units |
+| `T.TEST` | `_xlfn.T.TEST({1.5,2.5,3.5,10},{2,4,6,9,12},2,2)` | 14 | formula engine | `statistical_functions_calculate` | not libm: measured 14 units |
+| `TTEST` | `TTEST({1.5,2.5,3.5,10},{2,4,6,9,12},2,2)` | 14 | formula engine | `statistical_functions_calculate` | not libm: measured 14 units |
+| `T.TEST` | `_xlfn.T.TEST({1.5,2.5,3.5,10},{2,4,6,9,12},2,3)` | 10 | formula engine | `statistical_functions_calculate` | not libm: measured 10 units |
+| `TTEST` | `TTEST({1.5,2.5,3.5,10},{2,4,6,9,12},2,3)` | 10 | formula engine | `statistical_functions_calculate` | not libm: measured 10 units |
+| `T.TEST` | `_xlfn.T.TEST(L1:L9,M1:M9,1,1)` | 998 | formula engine | `statistical_functions_calculate` | not libm: measured 998 units; recalculated with glibc the engine leaves 998 |
+| `TTEST` | `TTEST(L1:L9,M1:M9,1,1)` | 998 | formula engine | `statistical_functions_calculate` | not libm: measured 998 units; recalculated with glibc the engine leaves 998 |
+| `T.TEST` | `_xlfn.T.TEST(L1:L9,M1:M9,1,2)` | 110 | formula engine | `statistical_functions_calculate` | not libm: measured 110 units; recalculated with glibc the engine leaves 110 |
+| `TTEST` | `TTEST(L1:L9,M1:M9,1,2)` | 110 | formula engine | `statistical_functions_calculate` | not libm: measured 110 units; recalculated with glibc the engine leaves 110 |
+| `T.TEST` | `_xlfn.T.TEST(L1:L9,M1:M9,1,3)` | 109 | formula engine | `statistical_functions_calculate` | not libm: measured 109 units; recalculated with glibc the engine leaves 109 |
+| `TTEST` | `TTEST(L1:L9,M1:M9,1,3)` | 109 | formula engine | `statistical_functions_calculate` | not libm: measured 109 units; recalculated with glibc the engine leaves 109 |
+| `T.TEST` | `_xlfn.T.TEST(L1:L9,M1:M9,2,1)` | 998 | formula engine | `statistical_functions_calculate` | not libm: measured 998 units; recalculated with glibc the engine leaves 998 |
+| `TTEST` | `TTEST(L1:L9,M1:M9,2,1)` | 998 | formula engine | `statistical_functions_calculate` | not libm: measured 998 units; recalculated with glibc the engine leaves 998 |
+| `T.TEST` | `_xlfn.T.TEST(L1:L9,M1:M9,2,2)` | 110 | formula engine | `statistical_functions_calculate` | not libm: measured 110 units; recalculated with glibc the engine leaves 110 |
+| `TTEST` | `TTEST(L1:L9,M1:M9,2,2)` | 110 | formula engine | `statistical_functions_calculate` | not libm: measured 110 units; recalculated with glibc the engine leaves 110 |
+| `T.TEST` | `_xlfn.T.TEST(L1:L9,M1:M9,2,3)` | 109 | formula engine | `statistical_functions_calculate` | not libm: measured 109 units; recalculated with glibc the engine leaves 109 |
+| `TTEST` | `TTEST(L1:L9,M1:M9,2,3)` | 109 | formula engine | `statistical_functions_calculate` | not libm: measured 109 units; recalculated with glibc the engine leaves 109 |
+| `CONFIDENCE.T` | `_xlfn.CONFIDENCE.T(0.05,2,50)` | 7 | formula engine | `statistical_functions_calculate` | not libm: measured 7 units |
+| `CONFIDENCE.T` | `_xlfn.CONFIDENCE.T(0.05,2,2)` | 9 | formula engine | `statistical_functions_calculate` | not libm: measured 9 units |
+| `CONFIDENCE.T` | `_xlfn.CONFIDENCE.T(0.05,2,50.9)` | 7 | formula engine | `statistical_functions_calculate` | not libm: measured 7 units |
+| `CONFIDENCE.T` | `_xlfn.CONFIDENCE.T(0.01,10,1000)` | 63 | formula engine | `statistical_functions_calculate` | not libm: measured 63 units; recalculated with glibc the engine leaves 63 |
+| `CONFIDENCE.T` | `_xlfn.CONFIDENCE.T(0.05,2,1E6)` | 205438 | formula engine | `statistical_functions_calculate` | not libm: measured 205438 units; recalculated with glibc the engine leaves 205438 |

@@ -18,5 +18,5 @@ Operation observed through `sheetrs-testkit`, applied by `sheetrs-ops` (`Operati
 
 | Defect | Closes in | Why it waits |
 | --- | --- | --- |
-| A formula whose text cannot be read is not marked when a name is added; the oracle is not measured on it. | M3 | It belongs with the decision on formulas that cannot be read. |
-| The oracle rewrites an expression that cannot be read when it saves (`SUM(` as `SUM(0)` in XLSX); the model keeps the text. | M3 | It belongs with the decision on names that cannot be read. |
+| A formula whose text cannot be read is not marked when a name is added; the oracle is not measured on it. | operations | It belongs with the decision on formulas that cannot be read. |
+| The oracle rewrites an expression that cannot be read when it saves (`SUM(` as `SUM(0)` in XLSX); the model keeps the text. | operations | It belongs with the decision on names that cannot be read. |

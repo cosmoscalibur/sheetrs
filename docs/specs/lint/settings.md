@@ -47,4 +47,4 @@ today = 2026-12-04                               # a TOML date, "2026-12-04" or 
 
 | Defect | Stage | Depends on |
 | --- | --- | --- |
-| The per-sheet overrides of the parameters of the reference are not read. | M6 | A key for a sheet in the file and the rules reading their parameters by sheet. |
+| The per-sheet overrides of the parameters of the reference are not read. | linter | A key for a sheet in the file and the rules reading their parameters by sheet. |

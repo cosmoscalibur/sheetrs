@@ -18,4 +18,4 @@
 
 | Defect | Closes in | Why it waits |
 | --- | --- | --- |
-| An XLSX operand whose number names an external link part that the reader cannot read (and drops) is `#NAME?` as one with no link, where `LibreOffice` lists the document under that number. | M3 | The probe has files without an external link only; a file with an unreadable link part is a case to add to `observe_unreadable.py`. |
+| An XLSX operand whose number names an external link part that the reader cannot read (and drops) is `#NAME?` as one with no link, where `LibreOffice` lists the document under that number. | operations | The probe has files without an external link only; a file with an unreadable link part is a case to add to `observe_unreadable.py`. |

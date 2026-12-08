@@ -58,7 +58,7 @@ Observed with `LibreOffice` 26.8 (`observe_validation.py`, `validation_observati
 - A calculation never checks a cell: the results of formulas are not validated, and a value that
   is already in a cell is not removed when a validation is added or read.
 
-## Decision for compiled execution (M3, M4)
+## Decision for compiled execution
 
 Execution puts the inputs into the cells as the API does: a value is stored whatever the
 validation of its cell says, the result of a formula is never checked, and the validations are
@@ -66,7 +66,7 @@ not consulted. Checking a value against its
 validation is the work of a person at the interface, which the engine does not replicate, so a
 failing validation is not an error of the run. The model gives `Validation::covers` to find the
 validation of a cell and the fields above to apply it; a linter that wants to report cells that
-fail their validation (M6) builds on them.
+fail their validation builds on them.
 
 ## Observations
 
@@ -82,5 +82,5 @@ fail their validation (M6) builds on them.
 
 | Defect | Stage | Depends on | Why it is open |
 | --- | --- | --- | --- |
-| The areas and references of a validation are not adjusted when operations move or delete cells (see [opaque content](opaque.md)). In an XLSX package the text of the part is the one the operations adjust, and the validations of the model are the ones read. | M3 operations | the opaque content of the model | The adjustment is the semantics of those operations. |
-| A validation of an ODS package that the reader leaves out (a condition that is not one of the forms above) is lost when the workbook is written again after a change. | M1 (0.5.0) | a workbook with such a form | The reader models the forms documented above. |
+| The areas and references of a validation are not adjusted when operations move or delete cells (see [opaque content](opaque.md)). In an XLSX package the text of the part is the one the operations adjust, and the validations of the model are the ones read. | operations | the opaque content of the model | The adjustment is the semantics of those operations. |
+| A validation of an ODS package that the reader leaves out (a condition that is not one of the forms above) is lost when the workbook is written again after a change. | ODS writer (0.5.0) | a workbook with such a form | The reader models the forms documented above. |

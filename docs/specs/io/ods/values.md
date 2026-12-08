@@ -20,5 +20,5 @@ How `LibreOffice` 26.8 reads the value of a `table:table-cell` (`sheetrs-ods`).
 
 | Defect | Stage | Depends on | Why it is open |
 | --- | --- | --- | --- |
-| The reader refuses a paragraph whose text grows past 16777216 bytes through `text:s` and elements nested more than 256 deep inside a paragraph. | M1 (0.5.0) | probes of the oracle | The limits of LibreOffice are not known. |
-| Fields of text inside a paragraph (`text:date` and the like) are read as their content, while `LibreOffice` evaluates them. | M1 (0.5.0) | the formula engine (M2), for the moment of the calculation | Evaluating a field needs the moment of the calculation. |
+| The reader refuses a paragraph whose text grows past 16777216 bytes through `text:s` and elements nested more than 256 deep inside a paragraph. | ODS reader (0.5.0) | probes of the oracle | The limits of LibreOffice are not known. |
+| Fields of text inside a paragraph (`text:date` and the like) are read as their content, while `LibreOffice` evaluates them. | ODS reader (0.5.0) | the formula engine, for the moment of the calculation | Evaluating a field needs the moment of the calculation. |

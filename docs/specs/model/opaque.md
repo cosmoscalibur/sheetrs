@@ -28,14 +28,14 @@ attribute `spans` it can derive, so not writing them is what it does.
 
 An object the model does not interpret travels as opaque content and survives only when the
 workbook is written in the format it was read from; written in another format it is lost.
-Interpreting such objects in a neutral form, one kind at a time, is M1 work: it changes no other part of the design, because opaque content sits beside the cells and not in them. A kind of object moves out of the opaque content earlier when a
+Interpreting such objects in a neutral form, one kind at a time, is work of the model and the writers: it changes no other part of the design, because opaque content sits beside the cells and not in them. A kind of object moves out of the opaque content earlier when a
 workbook of the private sets needs it for correct behaviour.
 
 | Defect | Stage | Depends on | Why it is open |
 | --- | --- | --- | --- |
-| A workbook written in a format other than the one it was read from loses its opaque content: the fonts, fills, borders and alignment of styles, the protection of cells and sheets, the merged areas and the conditional formats (which the model reads, see [data for the linter](lint-data.md)), the drawings, the themes and the document properties. The number formats and the styles of cells, rows and columns are in the model and are written (see [ODS](../io/ods/styles.md) and [XLSX](../io/xlsx/styles.md) number formats). | M1 (0.5.0) | the model of each kind of content | See above. |
-| The formatting of a text that was changed after it was read is dropped. | M3 operations | the opaque content of the model | Which formatting a changed text keeps is what the operations that edit cells define. |
-| Opaque references to cells (defined names, merged cells, conditional formats, data validations (the model also reads these three, see [validation](validation.md) and [data for the linter](lint-data.md)), hyperlinks, drawing anchors) are not adjusted when rows, columns or sheets are deleted. | M3 operations | the opaque content of the model | The adjustment is the semantics of those operations. |
+| A workbook written in a format other than the one it was read from loses its opaque content: the fonts, fills, borders and alignment of styles, the protection of cells and sheets, the merged areas and the conditional formats (which the model reads, see [data for the linter](lint-data.md)), the drawings, the themes and the document properties. The number formats and the styles of cells, rows and columns are in the model and are written (see [ODS](../io/ods/styles.md) and [XLSX](../io/xlsx/styles.md) number formats). | XLSX and ODS writers (0.5.0) | the model of each kind of content | See above. |
+| The formatting of a text that was changed after it was read is dropped. | operations | the opaque content of the model | Which formatting a changed text keeps is what the operations that edit cells define. |
+| Opaque references to cells (defined names, merged cells, conditional formats, data validations (the model also reads these three, see [validation](validation.md) and [data for the linter](lint-data.md)), hyperlinks, drawing anchors) are not adjusted when rows, columns or sheets are deleted. | operations | the opaque content of the model | The adjustment is the semantics of those operations. |
 
 ## Deliberate differences
 

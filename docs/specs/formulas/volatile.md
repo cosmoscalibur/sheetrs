@@ -26,7 +26,7 @@ work in two modes.
 
 | Defect | Stage | Depends on | Why it is open |
 | --- | --- | --- | --- |
-| `replicate` of `CELL("filename")` is `''#$Sheet1`, what the oracle gives a document with no location, where the oracle gives the location of the file it loaded (`'file:///dir/book.xlsx'#$Sheet1`). | Volatile functions | the formula engine (M2) | The readers take a stream, not a path; the caller sets the location in `Environment`. |
+| `replicate` of `CELL("filename")` is `''#$Sheet1`, what the oracle gives a document with no location, where the oracle gives the location of the file it loaded (`'file:///dir/book.xlsx'#$Sheet1`). | Volatile functions | the formula engine | The readers take a stream, not a path; the caller sets the location in `Environment`. |
 
 ## `CELL` and `INFO`: when they are calculated again (state and proposal)
 

@@ -32,7 +32,7 @@ until the formula engine exists.
   or swapped, behind the prefix of a grammar or none), each measured alone in a document, differ
   at 89 of 50 000 for ten seeds that were not looked at before (0.18%), of which 10 are a prefix
   alone, which the reader decides and not this function, and at 18 of 9 996 for the seeds of
-  `random_texts_match_libreoffice`, which fails when the texts that differ are not exactly those of `loaded_open_defects.tsv` in `sheetrs-testkit/data` (a text that is fixed leaves the file) and prints the ones that are not listed or no longer differ. Stage: M2, cached results on load; the scan of the text in `sheetrs-formula` (`loaded.rs`), which reads the
+  `random_texts_match_libreoffice`, which fails when the texts that differ are not exactly those of `loaded_open_defects.tsv` in `sheetrs-testkit/data` (a text that is fixed leaves the file) and prints the ones that are not listed or no longer differ. Stage: formula engine, cached results on load; the scan of the text in `sheetrs-formula` (`loaded.rs`), which reads the
   operands and operators in one pass and has no table of the characters that the compiler of
   `LibreOffice` treats apart. Reason: the rules of those forms were measured on texts of up to
   three characters and on the random texts, and what is still wrong comes from forms that have
@@ -48,9 +48,9 @@ until the formula engine exists.
 - The attributes of `table:calculation-settings` that the format defines (null year, precision as
   shown, regular expressions and wildcards, and others) say nothing about calculating on load,
   and no other flag of the document that does so is known; whether one exists is not measured,
-  and a workbook that asks for it in XLSX (`fullCalcOnLoad`) is loaded as any other. Stage: M2, cached results on load: the formula
+  and a workbook that asks for it in XLSX (`fullCalcOnLoad`) is loaded as any other. Stage: formula engine, cached results on load: the formula
   engine calculates what the cached results do not say.
 - A formula that reads a volatile one (`NOW()`, `OFFSET`) is recalculated even with a cached
   string, as in XLSX; a formula that reads a formula without cache is not recalculated in XLSX
   in a document of a few formulas, but is in the private books, so the reader and the
-  recalculation keep the formulas that read a stale one as due. Stage: M2, cached results on load.
+  recalculation keep the formulas that read a stale one as due. Stage: formula engine, cached results on load.
