@@ -72,7 +72,14 @@ fn names_starting_with_r1c1_refused() {
             Clock::Fixed(45_000.5),
             &Clipboard::new(),
         );
-        assert!(result.is_err(), "{name}");
+        assert!(
+            matches!(
+                &result,
+                Err(sheetrs_ops::Error::Operation(_, cause))
+                    if matches!(**cause, sheetrs_ops::Error::InvalidName { .. })
+            ),
+            "{name}: {result:?}"
+        );
     }
 }
 
