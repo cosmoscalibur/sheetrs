@@ -1002,7 +1002,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn varint_zigzag_roundtrip() {
+    fn numbers_are_decoded_as_they_were_encoded() {
         for number in [0_u64, 1, 127, 128, 300, u64::from(u32::MAX), u64::MAX] {
             let mut out = Vec::new();
             put(&mut out, number);
@@ -1064,7 +1064,7 @@ mod tests {
     }
 
     #[test]
-    fn cut_corrupt() {
+    fn a_model_cut_short_is_corrupt() {
         assert!(matches!(decode(&[VERSION, 0]), Err(Error::Corrupt(_))));
         assert!(matches!(decode(&[]), Err(Error::Corrupt(_))));
     }

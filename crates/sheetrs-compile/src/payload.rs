@@ -400,14 +400,14 @@ mod tests {
     }
 
     #[test]
-    fn roundtrip() {
+    fn a_payload_with_a_book_is_decoded_as_it_was_encoded() {
         let payload = sample();
         let bytes = payload.to_bytes().expect("encodes");
         assert_eq!(Payload::from_bytes(&bytes).expect("decodes"), payload);
     }
 
     #[test]
-    fn roundtrip_no_book() {
+    fn a_payload_without_a_book_is_decoded_as_it_was_encoded() {
         let payload = Payload {
             book: None,
             ..sample()
@@ -417,7 +417,7 @@ mod tests {
     }
 
     #[test]
-    fn cut_corrupt() {
+    fn a_payload_cut_short_is_corrupt() {
         let bytes = sample().to_bytes().expect("encodes");
         for length in [0, 5, 12, bytes.len() - 1] {
             assert!(matches!(
@@ -428,7 +428,7 @@ mod tests {
     }
 
     #[test]
-    fn artifact_payload_after_runtime() {
+    fn the_payload_of_an_artifact_is_found_after_the_runtime() {
         let payload = sample().to_bytes().expect("encodes");
         let file = artifact(b"\x7fELFcode", &payload);
         assert!(file.starts_with(b"\x7fELFcode"));
@@ -437,7 +437,7 @@ mod tests {
     }
 
     #[test]
-    fn wasm_custom_section() {
+    fn the_payload_follows_the_wasm_module_as_a_custom_section() {
         let payload = sample().to_bytes().expect("encodes");
         let module = b"\0asm\x01\0\0\0";
         let file = artifact(module, &payload);

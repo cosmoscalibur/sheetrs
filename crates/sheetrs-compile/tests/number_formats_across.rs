@@ -11,27 +11,31 @@ use std::process::Command;
 
 const DIR: &str = env!("CARGO_TARGET_TMPDIR");
 const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../sheetrs-testkit/data");
-/// The formats that the office writes in a document but ODS cannot say, or says another way,
-/// with the reason: the differences they show are the ones that are known.
-const KNOWN: [(&str, &str); 8] = [
-    ("MMMMM", "the first letter of a month has no element in ODS"),
-    ("A/P", "the short am/pm has no element in ODS"),
-    ("E", "the year of an era has no element in ODS"),
-    ("EE", "the year of an era has no element in ODS"),
-    ("GE.M.D", "the year of an era has no element in ODS"),
-    (
-        "[DBNum1]0",
-        "the office keeps the language of the digits in XLSX only",
-    ),
-    (
-        "[COLOR3]0",
-        "the colors of the palette have no name in the reader",
-    ),
-    (
-        "[$-F800]DDDD, MMMM DD, YYYY",
-        "the long date of the system is the pattern of the language, not the elements",
-    ),
-];
+/// The first letter of a month has no element in ODS.
+const FIRST_LETTER_OF_A_MONTH: &[&str] = &["MMMMM"];
+/// The short am/pm has no element in ODS.
+const SHORT_AM_PM: &[&str] = &["A/P"];
+/// The year of an era has no element in ODS.
+const YEAR_OF_AN_ERA: &[&str] = &["E", "EE", "GE.M.D"];
+/// The office keeps the language of the digits in XLSX only.
+const LANGUAGE_OF_THE_DIGITS: &[&str] = &["[DBNum1]0"];
+/// The colors of the palette have no name in the reader.
+const PALETTE_COLOR_WITHOUT_A_NAME: &[&str] = &["[COLOR3]0"];
+/// The long date of the system is the pattern of the language, not the elements.
+const LONG_DATE_OF_THE_SYSTEM: &[&str] = &["[$-F800]DDDD, MMMM DD, YYYY"];
+
+/// The formats that the office writes in a document but ODS cannot say, or says another way.
+fn formats_that_odf_cannot_say() -> Vec<&'static str> {
+    [
+        FIRST_LETTER_OF_A_MONTH,
+        SHORT_AM_PM,
+        YEAR_OF_AN_ERA,
+        LANGUAGE_OF_THE_DIGITS,
+        PALETTE_COLOR_WITHOUT_A_NAME,
+        LONG_DATE_OF_THE_SYSTEM,
+    ]
+    .concat()
+}
 
 const ORACLE_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../sheetrs-testkit/oracle");
 
@@ -288,19 +292,18 @@ fn formats_survive_both_formats() -> Result<(), Box<dyn StdError>> {
             &mut differences,
         );
     }
-    // A known format that shows no difference leaves the list.
-    for (code, _) in KNOWN {
+    // A format of the list that shows no difference leaves it.
+    let listed = formats_that_odf_cannot_say();
+    for code in &listed {
         let marker = format!("Some({code:?})");
         if !differences.iter().any(|line| line.contains(&marker)) {
-            differences.push(format!(
-                "{code:?} is listed as known and shows no difference"
-            ));
+            differences.push(format!("{code:?} is listed and shows no difference"));
         }
     }
     differences.retain(|line| {
-        !KNOWN
+        !listed
             .iter()
-            .any(|(code, _)| line.contains(&format!("Some({code:?})")))
+            .any(|code| line.contains(&format!("Some({code:?})")))
     });
     assert!(
         differences.is_empty(),

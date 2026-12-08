@@ -248,7 +248,7 @@ fn save(book: &Spec, label: &str, format: BookFormat) -> Result<Book, Box<dyn st
 
 /// Puts each scenario in the compiled workbook and in the workbook as it was before compiling it,
 /// and compares what both give for every output, byte by byte.
-fn check(
+fn assert_compiled_matches_the_workbook(
     book: &Spec,
     manifest: Option<&Manifest>,
     label: &str,
@@ -325,11 +325,11 @@ fn check(
 }
 
 /// Every output of the detected manifest, and then only the first one.
-fn check_both(book: &Spec, label: &str) -> TestResult {
-    check(book, None, label, Source::Built)?;
+fn assert_compiled_matches_the_workbook_built(book: &Spec, label: &str) -> TestResult {
+    assert_compiled_matches_the_workbook(book, None, label, Source::Built)?;
     let mut declared = detect(&book.workbook()?)?;
     declared.outputs.truncate(1);
-    check(
+    assert_compiled_matches_the_workbook(
         book,
         Some(&declared),
         &format!("{label}_first"),
@@ -338,8 +338,12 @@ fn check_both(book: &Spec, label: &str) -> TestResult {
 }
 
 /// The workbook is a file that the engine wrote, which the artifact carries and writes again.
-fn check_file(book: &Spec, label: &str, format: BookFormat) -> TestResult {
-    check(
+fn assert_compiled_matches_the_workbook_saved(
+    book: &Spec,
+    label: &str,
+    format: BookFormat,
+) -> TestResult {
+    assert_compiled_matches_the_workbook(
         book,
         None,
         &format!("{label}_{}", format.extension()),
@@ -656,68 +660,76 @@ fn compiled_finance_gives_the_defined_values() -> TestResult {
 }
 
 #[test]
-fn equiv_finance() -> TestResult {
-    check_both(&finance(), "finance")
+fn financial_compiled_run_matches_the_workbook() -> TestResult {
+    assert_compiled_matches_the_workbook_built(&finance(), "finance")
 }
 
 #[test]
-fn equiv_lookups() -> TestResult {
-    check_both(&lookups(), "lookups")
+fn lookups_compiled_run_matches_the_workbook() -> TestResult {
+    assert_compiled_matches_the_workbook_built(&lookups(), "lookups")
 }
 
 #[test]
-fn equiv_text_dates() -> TestResult {
-    check_both(&text_and_dates(), "text_dates")
+fn texts_and_dates_compiled_run_matches_the_workbook() -> TestResult {
+    assert_compiled_matches_the_workbook_built(&text_and_dates(), "text_dates")
 }
 
 #[test]
-fn equiv_math_arrays() -> TestResult {
-    check_both(&math_and_arrays(), "math_arrays")
+fn math_and_arrays_compiled_run_matches_the_workbook() -> TestResult {
+    assert_compiled_matches_the_workbook_built(&math_and_arrays(), "math_arrays")
 }
 
 #[test]
-fn equiv_chain_names_hidden() -> TestResult {
-    check_both(&sheets_names_and_hidden_rows(), "chain")
+fn chains_names_and_hidden_rows_compiled_run_matches_the_workbook() -> TestResult {
+    assert_compiled_matches_the_workbook_built(&sheets_names_and_hidden_rows(), "chain")
 }
 
 #[test]
-fn file_finance_xlsx() -> TestResult {
-    check_file(&finance(), "finance", BookFormat::Xlsx)
+fn financial_xlsx_file_compiled_run_matches_the_workbook() -> TestResult {
+    assert_compiled_matches_the_workbook_saved(&finance(), "finance", BookFormat::Xlsx)
 }
 
 #[test]
-fn file_finance_ods() -> TestResult {
-    check_file(&finance(), "finance", BookFormat::Ods)
+fn financial_ods_file_compiled_run_matches_the_workbook() -> TestResult {
+    assert_compiled_matches_the_workbook_saved(&finance(), "finance", BookFormat::Ods)
 }
 
 #[test]
-fn file_lookups_xlsx() -> TestResult {
-    check_file(&lookups(), "lookups", BookFormat::Xlsx)
+fn lookups_xlsx_file_compiled_run_matches_the_workbook() -> TestResult {
+    assert_compiled_matches_the_workbook_saved(&lookups(), "lookups", BookFormat::Xlsx)
 }
 
 #[test]
-fn file_lookups_ods() -> TestResult {
-    check_file(&lookups(), "lookups", BookFormat::Ods)
+fn lookups_ods_file_compiled_run_matches_the_workbook() -> TestResult {
+    assert_compiled_matches_the_workbook_saved(&lookups(), "lookups", BookFormat::Ods)
 }
 
 #[test]
-fn file_text_dates_xlsx() -> TestResult {
-    check_file(&text_and_dates(), "text_dates", BookFormat::Xlsx)
+fn texts_and_dates_xlsx_file_compiled_run_matches_the_workbook() -> TestResult {
+    assert_compiled_matches_the_workbook_saved(&text_and_dates(), "text_dates", BookFormat::Xlsx)
 }
 
 #[test]
-fn file_text_dates_ods() -> TestResult {
-    check_file(&text_and_dates(), "text_dates", BookFormat::Ods)
+fn texts_and_dates_ods_file_compiled_run_matches_the_workbook() -> TestResult {
+    assert_compiled_matches_the_workbook_saved(&text_and_dates(), "text_dates", BookFormat::Ods)
 }
 
 #[test]
-fn file_chain_xlsx() -> TestResult {
-    check_file(&sheets_names_and_hidden_rows(), "chain", BookFormat::Xlsx)
+fn chains_xlsx_file_compiled_run_matches_the_workbook() -> TestResult {
+    assert_compiled_matches_the_workbook_saved(
+        &sheets_names_and_hidden_rows(),
+        "chain",
+        BookFormat::Xlsx,
+    )
 }
 
 #[test]
-fn file_chain_ods() -> TestResult {
-    check_file(&sheets_names_and_hidden_rows(), "chain", BookFormat::Ods)
+fn chains_ods_file_compiled_run_matches_the_workbook() -> TestResult {
+    assert_compiled_matches_the_workbook_saved(
+        &sheets_names_and_hidden_rows(),
+        "chain",
+        BookFormat::Ods,
+    )
 }
 
 /// Formulas that look at other cells for their place or their formula (`ISFORMULA`, `FORMULATEXT`,
@@ -753,15 +765,15 @@ fn probes() -> Result<(Spec, Manifest), Box<dyn std::error::Error>> {
 }
 
 #[test]
-fn equiv_formula_probes() -> TestResult {
+fn formula_probes_compiled_run_matches_the_workbook() -> TestResult {
     let (book, manifest) = probes()?;
-    check(&book, Some(&manifest), "probes", Source::Built)
+    assert_compiled_matches_the_workbook(&book, Some(&manifest), "probes", Source::Built)
 }
 
 #[test]
-fn file_formula_probes_xlsx() -> TestResult {
+fn formula_probes_xlsx_file_compiled_run_matches_the_workbook() -> TestResult {
     let (book, manifest) = probes()?;
-    check(
+    assert_compiled_matches_the_workbook(
         &book,
         Some(&manifest),
         "probes_xlsx",
@@ -770,9 +782,9 @@ fn file_formula_probes_xlsx() -> TestResult {
 }
 
 #[test]
-fn file_formula_probes_ods() -> TestResult {
+fn formula_probes_ods_file_compiled_run_matches_the_workbook() -> TestResult {
     let (book, manifest) = probes()?;
-    check(
+    assert_compiled_matches_the_workbook(
         &book,
         Some(&manifest),
         "probes_ods",
