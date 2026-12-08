@@ -24,18 +24,11 @@ const KNOWN: &[&str] = &[
     r#""1$"+1"#,
 ];
 
+/// The inputs with a number of more than 15 digits, which ODS cannot keep.
+const ODS_DIFFERS: &[&str] = &["123456789.123456789-123456789", "9007199254740993&\"\""];
+
 /// The inputs the parser does not read; the oracle gives them an error of its own (`Err:5xx`),
 /// which M2 reproduces.
-/// The inputs with a number of more than 15 digits, which ODS cannot keep.
-const ODS_DIFFERS: &[&str] = &[
-    "123456789.123456789-123456789",
-    "9007199254740993&\"\"",
-    "123456789012345678&\"\"",
-    "12345678901234567&\"\"",
-    "1.23456789012345678&\"\"",
-    "2^53+1&\"\"",
-];
-
 const UNPARSED: &[&str] = &[
     "1+",
     "1+*2",
@@ -68,7 +61,7 @@ fn operators_calculate() -> Result<(), Box<dyn StdError>> {
     // `operators_calculate_alike_ods` in the testkit.
     ods_differs.extend(["N1+1", "N1&\"x\""]);
     // A `#REF!` alone is the error when `LibreOffice` reads it from ODS.
-    ods_differs.extend(["1 2", "#REF! A1", "A1 #REF!", "A1:#REF!"]);
+    ods_differs.extend(["1 2", "#REF! A1", "A1 #REF!"]);
     let found = common::differences(INPUTS, TABLE, KNOWN, &[], UNPARSED, &ods_differs)?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())

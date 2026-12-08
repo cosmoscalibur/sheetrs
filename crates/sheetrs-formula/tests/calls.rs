@@ -22,7 +22,7 @@ fn functions_calculate() -> Result<(), Box<dyn StdError>> {
         &[],
         &[],
         &[],
-        &["ROUND(502458821290627.3,2)", "IFERROR(#REF!,1)"],
+        &["ROUND(502458821290627.3,2)"],
     )?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())

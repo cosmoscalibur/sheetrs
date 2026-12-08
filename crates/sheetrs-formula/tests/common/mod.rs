@@ -47,8 +47,9 @@ pub fn same_at(value: &Value, observed: &str, input: &str, distance: &mut Option
 /// Calculates every input of a table of the oracle where the oracle did, in the grammar of XLSX and
 /// of ODS, and lists the inputs whose value is not the observed one. `known` are skipped, so are
 /// the calls of the functions in `known_calls` (`TEXT(`), and one of them that is calculated as the
-/// oracle fails, unless the tolerance approved for its function is not zero. The inputs that the
-/// parser does not read are exactly `unread`, and `ods_differs` are not read again in ODS.
+/// oracle fails (within the tolerance of `numeric_tolerances.tsv` for its function). The inputs that
+/// the parser does not read are exactly `unread`, and `ods_differs` are exactly those not read again
+/// in ODS.
 pub fn differences(
     inputs: &str,
     table: &str,
@@ -123,8 +124,9 @@ pub fn differences_in(
         };
         let value = evaluate(&expression, &site);
         let ods = sheetrs_formula::print(&expression, Dialect::OpenFormula);
+        let mut ods_reads_again = false;
         match parse(&ods, Dialect::OpenFormula, context) {
-            Ok(again) if evaluate(&again, &site) == value => {}
+            Ok(again) if evaluate(&again, &site) == value => ods_reads_again = true,
             _ if ods_differs.contains(&input) => {}
             _ => differences.push(format!("{input:?} in ODS as {ods:?} differs")),
         }
@@ -151,13 +153,17 @@ pub fn differences_in(
             // leaves the list.
             let calculated_as_the_oracle = differences.len() == before;
             differences.truncate(before);
-            // A function with a tolerance approved calls the library of mathematics, whose result
-            // differs between platforms: its known inputs stay listed.
-            if calculated_as_the_oracle && tolerance::allowed(input) == 0 {
+            if calculated_as_the_oracle {
                 differences.push(format!(
                     "{input:?} is listed as known and is calculated as the oracle"
                 ));
             }
+        }
+        // An input listed in `ods_differs` that reads again in ODS leaves the list.
+        if ods_reads_again && ods_differs.contains(&input) {
+            differences.push(format!(
+                "{input:?} is listed as differing in ODS and reads again as {ods:?}"
+            ));
         }
     }
     if not_read != unread {
