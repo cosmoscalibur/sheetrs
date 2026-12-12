@@ -1078,31 +1078,64 @@ fn arithmetic(op: Binary, a: &Value, b: &Value) -> Result<f64, ErrorKind> {
     }
 }
 
-/// The text with its letters folded as the comparison for equality folds them: each character in capitals and then
-/// in lower case, with the full mappings (`ﬁ` is `fi`, `K` of Kelvin is `k`), the dotted and the dotless `i` of
-/// Turkish and Azeri as their own letters, and `ß` kept apart from `SS`.
-fn fold(text: &str) -> String {
-    let turkic = crate::locale_scope::with(|locale| matches!(locale.language(), "tr" | "az"));
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        let capitals = match c {
-            'ß' | 'ẞ' => {
-                out.push('ß');
-                continue;
-            }
-            'i' if turkic => 'İ'.to_string(),
-            'ı' if turkic => 'I'.to_string(),
-            _ => c.to_uppercase().collect(),
+/// The letters of one character folded as the comparison for equality folds them, kept in the iterator so that no
+/// text is built.
+struct Folded {
+    letters: [char; Self::MOST],
+    at: usize,
+    length: usize,
+}
+
+impl Folded {
+    /// The most letters that one character folds to: up to three capitals, each up to three letters in lower case.
+    const MOST: usize = 9;
+
+    fn of(c: char, turkic: bool) -> Self {
+        let mut folded = Self {
+            letters: ['\0'; Self::MOST],
+            at: 0,
+            length: 0,
         };
-        for capital in capitals.chars() {
-            match capital {
-                'I' if turkic => out.push('ı'),
-                'İ' if turkic => out.push('i'),
-                _ => out.extend(capital.to_lowercase()),
+        let mut push = |letter: char| {
+            folded.letters[folded.length] = letter;
+            folded.length += 1;
+        };
+        match c {
+            'ß' | 'ẞ' => push('ß'),
+            'i' if turkic => push('i'),
+            'ı' if turkic => push('ı'),
+            _ => {
+                for capital in c.to_uppercase() {
+                    match capital {
+                        'I' if turkic => push('ı'),
+                        'İ' if turkic => push('i'),
+                        _ => capital.to_lowercase().for_each(&mut push),
+                    }
+                }
             }
         }
+        folded
     }
-    out
+}
+
+impl Iterator for Folded {
+    type Item = char;
+
+    fn next(&mut self) -> Option<char> {
+        let letter = self
+            .letters
+            .get(self.at)
+            .filter(|_| self.at < self.length)?;
+        self.at += 1;
+        Some(*letter)
+    }
+}
+
+/// The letters of the text folded as the comparison for equality folds them: each character in capitals and then
+/// in lower case, with the full mappings (`ﬁ` is `fi`, `K` of Kelvin is `k`), the dotted and the dotless `i` of
+/// Turkish and Azeri as their own letters, and `ß` kept apart from `SS`.
+fn fold(text: &str, turkic: bool) -> impl Iterator<Item = char> + '_ {
+    text.chars().flat_map(move |c| Folded::of(c, turkic))
 }
 
 /// How two values order: numbers (booleans are numbers) before texts. Texts that differ only in
@@ -1115,12 +1148,10 @@ pub(crate) fn compare(a: &Value, b: &Value, sensitive: bool) -> std::cmp::Orderi
     if let (false, Value::Text(x), Value::Text(y)) = (sensitive, a, b)
         && !(x.is_ascii() && y.is_ascii())
     {
-        let (folded_x, folded_y) = (fold(x), fold(y));
-        if folded_x == folded_y {
-            return std::cmp::Ordering::Equal;
-        }
-        if found.is_eq() {
-            return folded_x.cmp(&folded_y);
+        let turkic = crate::locale_scope::with(|locale| matches!(locale.language(), "tr" | "az"));
+        let folded = fold(x, turkic).cmp(fold(y, turkic));
+        if folded.is_eq() || found.is_eq() {
+            return folded;
         }
     }
     found
@@ -1841,5 +1872,147 @@ mod half_unit_tests {
         assert!(half_unit(10).to_bits() == 5e-5_f64.to_bits(), "1E10");
         assert!(close(half_unit(-20), 5e-35), "1E-20");
         assert!(close(half_unit(40), 5e25), "1E40");
+    }
+}
+
+#[cfg(test)]
+mod order_tests {
+    use std::cmp::Ordering;
+    use std::sync::Arc;
+
+    use sheetrs_core::{Locale, Value};
+
+    use super::compare;
+
+    /// Every text of up to `length` letters of `alphabet`, the empty one included.
+    fn texts(alphabet: &[&str], length: usize) -> Vec<String> {
+        let mut found = vec![String::new()];
+        let mut last = vec![String::new()];
+        for _ in 0..length {
+            last = last
+                .iter()
+                .flat_map(|text| alphabet.iter().map(move |letter| format!("{text}{letter}")))
+                .collect();
+            found.extend(last.iter().cloned());
+        }
+        found
+    }
+
+    /// How each text orders against each other, by `order`.
+    fn matrix(words: &[String], order: &dyn Fn(&str, &str) -> Ordering) -> Vec<Vec<Ordering>> {
+        words
+            .iter()
+            .map(|a| words.iter().map(|b| order(a, b)).collect())
+            .collect()
+    }
+
+    /// What breaks the laws of an order.
+    struct Breaks {
+        pairs: Vec<(usize, usize)>,
+        triples: Vec<(usize, usize, usize)>,
+    }
+
+    /// The pairs of `matrix` that are not the same order both ways, and the triples with `a <= b <= c` and
+    /// `a > c`, as the indexes of the texts.
+    fn broken(matrix: &[Vec<Ordering>]) -> Breaks {
+        let mut pairs = Vec::new();
+        let mut triples = Vec::new();
+        for (a, row) in matrix.iter().enumerate() {
+            for (b, found) in row.iter().enumerate() {
+                if *found != matrix[b][a].reverse() {
+                    pairs.push((a, b));
+                }
+                if found.is_le() {
+                    triples.extend(
+                        (0..matrix.len())
+                            .filter(|c| matrix[b][*c].is_le() && row[*c].is_gt())
+                            .map(|c| (a, b, c)),
+                    );
+                }
+            }
+        }
+        Breaks { pairs, triples }
+    }
+
+    /// The collation orders texts totally; `compare` follows it except that texts that fold to the same letters are
+    /// equal, as the oracle has them (`ı` and `i` are equal, `i` sorts before `İ` and `ı` after it). The only
+    /// triples that break transitivity are those with a pair that `compare` takes as equal and the collation orders.
+    #[test]
+    fn collation_is_a_total_order_and_folded_equality_is_the_only_break_of_transitivity() {
+        let letters = [
+            "i", "I", "\u{131}", "\u{130}", "z", "Z", "\u{17e}", "e", "\u{e9}", "\u{301}",
+            "\u{30c}", "\u{307}",
+        ];
+        let sets = [
+            texts(&letters, 2),
+            texts(&["i", "\u{131}", "\u{130}", "z", "\u{307}"], 3),
+        ];
+        let mut found = Vec::new();
+        for tag in [
+            "en-US", "tr-TR", "az-AZ", "cs-CZ", "hr-HR", "lt-LT", "da-DK",
+        ] {
+            let Ok(locale) = Locale::from_tag(tag) else {
+                found.push(format!("{tag}: no locale"));
+                continue;
+            };
+            crate::locale_scope::use_locale(&Arc::new(locale));
+            for sensitive in [false, true] {
+                for words in &sets {
+                    let collated =
+                        matrix(words, &|a, b| crate::collation::compare(a, b, sensitive));
+                    let compared = matrix(words, &|a, b| {
+                        compare(&Value::Text(a.into()), &Value::Text(b.into()), sensitive)
+                    });
+                    let Breaks { pairs, triples } = broken(&collated);
+                    if let Some((a, b)) = pairs.first() {
+                        found.push(format!(
+                            "{tag} collation {:?} {:?} not the same both ways",
+                            words[*a], words[*b]
+                        ));
+                    }
+                    if let Some((a, b, c)) = triples.first() {
+                        found.push(format!(
+                            "{tag} collation {:?} <= {:?} <= {:?} but not {:?} <= {:?}",
+                            words[*a], words[*b], words[*c], words[*a], words[*c]
+                        ));
+                    }
+                    let Breaks { pairs, triples } = broken(&compared);
+                    if let Some((a, b)) = pairs.first() {
+                        found.push(format!(
+                            "{tag} compare {:?} {:?} not the same both ways",
+                            words[*a], words[*b]
+                        ));
+                    }
+                    // A triple that breaks transitivity has a pair that compare takes as equal and the collation does not.
+                    let linked =
+                        |x: usize, y: usize| compared[x][y].is_eq() && collated[x][y].is_ne();
+                    for (a, b, c) in triples {
+                        if !(linked(a, b) || linked(b, c)) {
+                            found.push(format!(
+                                "{tag} compare {:?} <= {:?} <= {:?} but not {:?} <= {:?}",
+                                words[a], words[b], words[c], words[a], words[c]
+                            ));
+                            break;
+                        }
+                    }
+                    // Equal texts are an equivalence class: they are equal to the same texts.
+                    for a in 0..words.len() {
+                        for b in 0..words.len() {
+                            if compared[a][b].is_eq()
+                                && compared[a] != compared[b]
+                                && words[a] != words[b]
+                            {
+                                let differs = (0..words.len())
+                                    .any(|c| compared[a][c].is_eq() != compared[b][c].is_eq());
+                                if differs {
+                                    found.push(format!("{tag} compare {:?} = {:?} but they are not equal to the same texts", words[a], words[b]));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(found.is_empty(), "\n{}", found.join("\n"));
     }
 }
