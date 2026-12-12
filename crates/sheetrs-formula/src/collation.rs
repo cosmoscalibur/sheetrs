@@ -3,16 +3,17 @@
 //! character (the base letter), then by the second (the marks) and then, when case counts, by the
 //! third. A letter written as two weighs
 //! twice, and a letter of a locale that sorts as one of its own (`ch` in Czech, `ñ` in Spanish) has
-//! a weight of its own. A letter followed by the marks that make one character with it is that
-//! character. The tables are in `collation_data.rs`: the order of each locale is a sequence of characters
-//! with the relation of each to the one before, which the first text that needs it numbers.
+//! a weight of its own. A letter that has marks weighs as the letter followed by one weight for each mark, whether it is
+//! written as one character (`é`) or as the letter and the marks apart; the letters of their own that a mark makes with a
+//! letter (`ñ`, `ė` in Lithuanian) are one weight. The tables are in `collation_data.rs`: the order of each locale is a
+//! sequence of characters with the relation of each to the one before, which the first text that needs it numbers.
 
 use std::cmp::Ordering;
 use std::sync::OnceLock;
 
 use crate::collation_data::{
-    ASCII, COMBINING, COMMON, COMPOSITIONS, CONTRACTION_BASE, COPY, EXPANSION_PARTS, EXPANSIONS,
-    Expansion, IDEOGRAPH_NUMBERS_LENGTHS, IDEOGRAPH_NUMBERS_STARTS, IDEOGRAPH_ORDERS,
+    ASCII, CANONICAL, COMBINING, COMMON, COMPOSITIONS, CONTRACTION_BASE, COPY, EXPANSION_PARTS,
+    EXPANSIONS, Expansion, IDEOGRAPH_NUMBERS_LENGTHS, IDEOGRAPH_NUMBERS_STARTS, IDEOGRAPH_ORDERS,
     IDEOGRAPH_RANGES, IDEOGRAPHS, IdeographOrder, Marks, Order, RELATION_SHIFT, ROOT_ITEMS,
     ROOT_RELATIONS, SPACING, SPACING_S,
 };
@@ -28,10 +29,6 @@ pub(crate) struct Compiled {
     contractions: Vec<(Vec<char>, u32, u32, u8)>,
     /// The characters that a contraction begins with.
     starts: Vec<char>,
-    /// The characters that are a letter and a mark where the other case of the letter has no character with that
-    /// mark (`İ` is `I` and a dot above, and `i` and a dot above are the same letter without regard to case), by
-    /// character, with whether the letter of the character is a capital.
-    twinless: Vec<(char, bool)>,
     /// The entries of the ASCII characters, by character, for the texts that are mostly ASCII.
     ascii: Box<[Option<Entry>; 128]>,
     /// The first level of the ideographs; 0 when they follow every letter.
@@ -171,6 +168,7 @@ fn compile(order: &'static Order) -> Compiled {
         }
     }
     characters.sort_unstable_by_key(|entry| entry.0);
+    place_tailored(order, &mut characters);
     for listed in order.empty {
         let c = char::from_u32(u32::from(*listed));
         if let Some(at) = c.and_then(|c| characters.binary_search_by_key(&c, |entry| entry.0).ok())
@@ -191,37 +189,38 @@ fn compile(order: &'static Order) -> Compiled {
             .ok()
             .map(|at| characters[at])
     }));
-    let twinless = twinless_in(&characters);
     Compiled {
         characters,
         contractions,
         starts,
-        twinless,
         ascii,
         ideographs,
         ranks: OnceLock::new(),
     }
 }
 
-/// The second level of the mark at `at` in an order that reads the second level from the end: the one of the
-/// character that the mark makes with the letter before it (`ź` for an acute after `ž`), so that it compares with the
-/// marks that the letters of its class are written with, which weigh with their letter. `None` when the mark makes
-/// no character with it.
-fn mark_in_class_of(compiled: &Compiled, characters: &[char], at: usize) -> Option<u32> {
-    let mark = characters[at];
-    if combining_class(mark) == 0 {
-        return None;
-    }
-    let mut letter = *characters[..at]
+/// Moves the second level of the tailored letters of an order to just above the one of a letter without marks and
+/// below the one of every mark, in the order that the letters have: a letter with a second level of its own is
+/// after the letter, and a mark that follows it is after both.
+fn place_tailored(order: &Order, characters: &mut [Entry]) {
+    let tailored: Vec<(u32, u32, char)> = order
+        .tailored
         .iter()
-        .rev()
-        .find(|c| combining_class(**c) == 0)?;
-    while let Some((base, _)) = split(letter) {
-        letter = base;
+        .filter_map(|&c| {
+            let c = char::from_u32(u32::from(c))?;
+            let at = characters.binary_search_by_key(&c, |entry| entry.0).ok()?;
+            Some((characters[at].1, characters[at].2, c))
+        })
+        .collect();
+    for &(primary, secondary, c) in &tailored {
+        let before = tailored
+            .iter()
+            .filter(|&&(other, lower, _)| other == primary && lower < secondary)
+            .count();
+        if let Ok(at) = characters.binary_search_by_key(&c, |entry| entry.0) {
+            characters[at].2 = COMMON + 1 + u32::try_from(before).unwrap_or(0);
+        }
     }
-    let joined = join(letter, mark)?;
-    let weight = entry_of(&compiled.characters, joined)?;
-    (primary_of(&compiled.characters, letter) == Some(weight.primary)).then_some(weight.secondary)
 }
 
 /// The first level of a character that the entries list.
@@ -230,42 +229,6 @@ fn primary_of(characters: &[Entry], c: char) -> Option<u32> {
         .binary_search_by_key(&c, |entry| entry.0)
         .ok()
         .map(|at| characters[at].1)
-}
-
-/// The letter of the other case of `c`, when it is one character.
-fn other_case(c: char) -> Option<char> {
-    let letters: Vec<char> = if c.is_lowercase() {
-        c.to_uppercase().collect()
-    } else if c.is_uppercase() {
-        c.to_lowercase().collect()
-    } else {
-        return None;
-    };
-    match letters[..] {
-        [letter] => Some(letter),
-        _ => None,
-    }
-}
-
-/// The characters of the entries that are a letter and a mark whose other case has no character with that mark
-/// (`İ`, `ǰ`) and that share the first level of the letter, with whether the letter is a capital.
-fn twinless_in(characters: &[Entry]) -> Vec<(char, bool)> {
-    let mut found: Vec<(char, bool)> = COMPOSITIONS
-        .iter()
-        .filter_map(|&(base, mark, joined)| {
-            let (base, mark, joined) = (
-                char::from_u32(u32::from(base))?,
-                char::from_u32(u32::from(mark))?,
-                char::from_u32(u32::from(joined))?,
-            );
-            let twin_joins = other_case(base).is_some_and(|twin| join(twin, mark).is_some());
-            let own = primary_of(characters, joined)?;
-            (!twin_joins && primary_of(characters, base) == Some(own))
-                .then_some((joined, base.is_uppercase()))
-        })
-        .collect();
-    found.sort_unstable();
-    found
 }
 
 /// What a character weighs: a first level that is 0 for a mark, a second and a third. Characters that
@@ -311,6 +274,11 @@ fn expansion_of(order: &Order, c: char) -> Option<(&'static str, u8, u8)> {
 
 /// The weights of a character: its own where the order lists it, or those of the characters it is written with.
 fn push_character(order: &Order, compiled: &Compiled, c: char, out: &mut Vec<Weight>) {
+    if let Some((first, Some(second))) = canonical_of(c).filter(|_| combining_class(c) != 0) {
+        push_character(order, compiled, first, out);
+        push_character(order, compiled, second, out);
+        return;
+    }
     let listed = if c.is_ascii() {
         compiled.ascii[usize::from(u8::try_from(u32::from(c)).unwrap_or(0))].map(
             |(_, primary, secondary, tertiary)| Weight {
@@ -329,8 +297,11 @@ fn push_character(order: &Order, compiled: &Compiled, c: char, out: &mut Vec<Wei
     }
     if let Some((parts, secondary, tertiary)) = expansion_of(order, c) {
         let start = out.len();
-        let parts: Vec<char> = parts.chars().collect();
-        push_run(order, compiled, &parts, &[], out);
+        let mut read = Vec::new();
+        parts
+            .chars()
+            .for_each(|part| push_canonical(part, &mut read));
+        push_run(order, compiled, &read, out);
         if let Some(first) = out.get_mut(start) {
             first.secondary += u32::from(secondary);
             first.tertiary += tertiary + u8::from(capital_counts(order, c.is_uppercase()));
@@ -441,26 +412,41 @@ fn split(c: char) -> Option<(char, char)> {
     Some((char::from_u32(letter.into())?, char::from_u32(mark.into())?))
 }
 
-/// Appends the character and the marks it is made of, down to a letter that is none.
-fn push_split(c: char, out: &mut Vec<char>) {
-    match split(c) {
-        Some((letter, mark)) => {
-            push_split(letter, out);
-            out.push(mark);
-        }
-        None => out.push(c),
-    }
+/// The characters that `c` decomposes to when it is not a letter and a mark that compose to it: a mark that is
+/// another (U+0341 is U+0301) or a character that Unicode leaves out of composition (U+0958).
+fn canonical_of(c: char) -> Option<(char, Option<char>)> {
+    let code = u16::try_from(u32::from(c)).ok()?;
+    let at = CANONICAL
+        .binary_search_by_key(&code, |&(listed, ..)| listed)
+        .ok()?;
+    let (_, first, second) = CANONICAL[at];
+    Some((
+        char::from_u32(first.into())?,
+        char::from_u32(second.into()).filter(|_| second != 0),
+    ))
 }
 
-/// Whether the character is made of a letter and two marks or more (`ệ` is `e`, a dot below and a circumflex).
-fn has_two_marks(c: char) -> bool {
-    split(c).is_some_and(|(letter, _)| split(letter).is_some())
+/// Appends the characters that `c` is made of, down to a letter that is made of none and the marks.
+fn push_canonical(c: char, out: &mut Vec<char>) {
+    if c.is_ascii() {
+        out.push(c);
+    } else if let Some((first, second)) = canonical_of(c) {
+        push_canonical(first, out);
+        if let Some(second) = second {
+            push_canonical(second, out);
+        }
+    } else if let Some((letter, mark)) = split(c) {
+        push_canonical(letter, out);
+        push_canonical(mark, out);
+    } else {
+        out.push(c);
+    }
 }
 
 /// Joins to the character at `start` the marks that follow it and that `accept` takes, given the character, the
 /// mark and the greatest class of the marks that stay between them; a mark that a mark of its class or a higher one
 /// is between it and the character does not join. The marks that stay keep their order.
-fn join_marks(out: &mut Vec<char>, start: usize, accept: &dyn Fn(char, char, u8) -> bool) {
+fn join_marks(out: &mut Vec<char>, start: usize, accept: &dyn Fn(char, char) -> bool) {
     let mut base = out[start];
     let mut kept = start + 1;
     let mut blocking = 0;
@@ -469,7 +455,7 @@ fn join_marks(out: &mut Vec<char>, start: usize, accept: &dyn Fn(char, char, u8)
         let class = combining_class(mark);
         let joined = join(base, mark)
             .filter(|_| blocking < class)
-            .filter(|_| accept(base, mark, blocking));
+            .filter(|_| accept(base, mark));
         if let Some(joined) = joined {
             base = joined;
         } else {
@@ -488,109 +474,168 @@ struct Reading<'a> {
     decomposed: bool,
     /// The pairs of marks in which the first counts at no level when the second follows it.
     absorbed: &'a [(u16, u16)],
-    /// Whether a mark makes a letter of its own with a letter: one that has a first level that the letter has not.
-    joins_letter: &'a dyn Fn(char, char) -> bool,
-    /// Whether a character is a letter of its own made of a letter and a mark (`ê` in Vietnamese), which takes no
-    /// further mark into a character: the marks that follow it are weighed after it.
-    is_own_letter: &'a dyn Fn(char) -> bool,
+    /// Whether a mark makes a letter of its own with a letter: one that has a first level that the letter has not, or
+    /// a second level that no mark makes with the letter.
+    makes_letter: &'a dyn Fn(char, char) -> bool,
+    /// The pairs of a letter of its own that is a letter and a mark and a mark written after it, which is read before
+    /// the mark of the letter.
+    promoted: &'a [(u16, u16)],
+    /// The pairs of a mark that is two marks and the letter after which it is not read as those marks.
+    unsplit: &'a [(u16, u16)],
+    /// Whether a mark makes a character with a letter that has the second level of its own (`ė` in Lithuanian).
+    is_tailored: &'a dyn Fn(char, char) -> bool,
 }
 
-/// Removes from the marks that follow the character at `start` those that the next mark absorbs.
-fn drop_absorbed(out: &mut Vec<char>, start: usize, absorbed: &[(u16, u16)]) {
-    let mut kept = start + 1;
-    for read in start + 1..out.len() {
-        let mark = out[read];
-        let is_absorbed = out.get(read + 1).is_some_and(|&next| {
-            absorbed.iter().any(|&(first, second)| {
-                u32::from(first) == u32::from(mark) && u32::from(second) == u32::from(next)
-            })
-        });
-        if !is_absorbed {
-            out[kept] = mark;
-            kept += 1;
-        }
+impl Reading<'_> {
+    /// Whether `mark` is kept as one character after `letter`: the order does not read it as the two marks it is made of.
+    fn is_unsplit(&self, letter: char, mark: char) -> bool {
+        self.unsplit.iter().any(|&(listed, base)| {
+            u32::from(listed) == u32::from(mark) && u32::from(base) == u32::from(letter)
+        })
     }
-    out.truncate(kept);
+
+    /// Whether `mark`, written after the letter of its own `letter`, is read before the mark that the letter is made of.
+    fn is_promoted(&self, letter: char, mark: char) -> bool {
+        self.promoted.iter().any(|&(listed, after)| {
+            u32::from(listed) == u32::from(letter) && u32::from(after) == u32::from(mark)
+        })
+    }
 }
 
-/// Writes the text with the marks that follow a character joined to it as the order reads them into `out`: the
-/// marks that the order absorbs are left out, a mark that makes a letter of its own with the character is joined to
-/// it past the marks of a lower class between them, and the others are joined to it.
+/// Whether the written mark `first` at `at` of `out` is absorbed by the mark `next` that is written after it, unless
+/// the letter right before it makes a letter of its own with it (a dot above on `e` in Lithuanian is `ė`).
+fn is_absorbed(reading: &Reading<'_>, out: &[char], at: usize, next: char) -> bool {
+    let first = out[at];
+    let listed = reading.absorbed.iter().any(|&(listed, then)| {
+        u32::from(listed) == u32::from(first) && u32::from(then) == u32::from(next)
+    });
+    let letter = at
+        .checked_sub(1)
+        .map(|before| out[before])
+        .filter(|&c| combining_class(c) == 0);
+    listed && letter.is_none_or(|letter| !(reading.is_tailored)(letter, first))
+}
+
+/// Writes the text as the order reads it into `out`: every character is its letter and its marks, a mark that the
+/// order absorbs and that is written apart is left out, a mark that is written after a letter of its own and is read
+/// before the mark of that letter goes right after the base (`ơ` and a circumflex are `ô` and a horn), and a mark that
+/// makes a letter of its own with the letter is joined to it past the marks of a lower class between them. The other
+/// marks stay apart, each with a weight of its own.
 fn normalize_into(characters: &[char], reading: &Reading<'_>, out: &mut Vec<char>) {
     out.clear();
-    let mut at = 0;
-    while at < characters.len() {
-        let mut end = at + 1;
-        while end < characters.len() && combining_class(characters[end]) != 0 {
-            end += 1;
+    // Where the character written before starts in `out`, and the character.
+    let mut previous: Option<(usize, char)> = None;
+    // Where the last letter written starts in `out`, and the letter.
+    let mut letter: Option<(usize, char)> = None;
+    for &c in characters {
+        let is_mark = combining_class(c) != 0;
+        if let Some((at, _)) =
+            previous.filter(|&(at, _)| is_mark && is_absorbed(reading, out, at, c))
+        {
+            out.remove(at);
+        }
+        if let Some((start, before)) = letter.filter(|&(start, before)| {
+            is_mark
+                && reading.is_promoted(before, c)
+                && out[start + 1..]
+                    .iter()
+                    .all(|&mark| combining_class(mark) < combining_class(c))
+        }) {
+            out.insert(start + 1, c);
+            letter = Some((start, before));
+            previous = None;
+            continue;
         }
         let start = out.len();
-        if reading.decomposed {
-            characters[at..end].iter().for_each(|&c| push_split(c, out));
-            out[start + 1..].sort_by_key(|&mark| combining_class(mark));
-        } else if end == at + 1 && !has_two_marks(characters[at]) {
-            out.push(characters[at]);
+        if is_mark && previous.is_some_and(|(_, before)| reading.is_unsplit(before, c)) {
+            out.push(c);
         } else {
-            // A character with marks after it, or one made of a letter and two marks, is its letter and its marks,
-            // which a later mark, or the second one, may make a letter of its own with.
-            push_split(characters[at], out);
-            out.extend_from_slice(&characters[at + 1..end]);
+            push_canonical(c, out);
         }
-        drop_absorbed(out, start, reading.absorbed);
-        if reading.decomposed {
-            join_marks(out, start, &|_, _, _| true);
+        previous = Some((start, c));
+        if !is_mark {
+            letter = Some((start, c));
+        }
+    }
+    let mut at = 0;
+    while at < out.len() {
+        let mut end = at + 1;
+        while end < out.len() && combining_class(out[end]) != 0 {
+            end += 1;
+        }
+        if end > at + 1 {
+            // The marks of the run are in the characters that follow it, which move when the run shortens.
+            let mut run: Vec<char> = out.drain(at..end).collect();
+            if reading.decomposed {
+                run[1..].sort_by_key(|&mark| combining_class(mark));
+            }
+            join_marks(&mut run, 0, reading.makes_letter);
+            let length = run.len();
+            out.splice(at..at, run);
+            at += length;
         } else {
-            // The letters of their own first, so that a mark between does not take the joint of the letter.
-            join_marks(out, start, &|base, mark, _| {
-                (reading.joins_letter)(base, mark)
-            });
-            join_marks(out, start, &|base, _, blocking| {
-                blocking == 0 && !(reading.is_own_letter)(base)
-            });
+            at = end;
         }
-        at = end;
+    }
+    // A mark that has no combining class makes a letter of its own with the character before it.
+    let mut at = 0;
+    while at + 1 < out.len() {
+        let next = out[at + 1];
+        let joined = join(out[at], next)
+            .filter(|_| !next.is_ascii() && (reading.makes_letter)(out[at], next));
+        match joined {
+            Some(joined) => {
+                out[at] = joined;
+                out.remove(at + 1);
+            }
+            None => at += 1,
+        }
     }
 }
 
-/// A character joined with the marks that follow it that make one character with it, how many characters that took,
-/// and whether the letter is the other case of the one that the character is written with (`i` and a dot above is
-/// `İ`, a character of `twinless`). A letter of its own (`is_own_letter`) takes no mark.
-fn composed_at(
-    characters: &[char],
-    at: usize,
-    twinless: &[(char, bool)],
-    is_own_letter: &dyn Fn(char) -> bool,
-) -> (char, usize, bool) {
-    let (mut c, mut used, mut other) = (characters[at], 1, false);
-    // The marks are not ASCII.
-    while let Some(mark) = characters
-        .get(at + used)
-        .filter(|mark| !mark.is_ascii() && !is_own_letter(c))
-    {
-        let Some((joined, flipped)) = join(c, *mark).map(|joined| (joined, false)).or_else(|| {
-            let joined = join(other_case(c)?, *mark)?;
-            twinless
-                .binary_search_by_key(&joined, |(listed, _)| *listed)
-                .ok()
-                .map(|_| (joined, true))
-        }) else {
-            break;
-        };
-        c = joined;
-        used += 1;
-        other ^= flipped;
-    }
-    (c, used, other)
+/// The characters of a text as the order reads them: its letters, the letters of their own that marks make with them,
+/// and the marks apart.
+fn read_into(text: &[char], order: &Order, compiled: &Compiled, out: &mut Vec<char>) {
+    let makes_letter = |letter: char, mark: char| {
+        join(letter, mark).is_some_and(|joined| {
+            let weigh = |c| entry_of(&compiled.characters, c);
+            // The order lists the letter with a second level that a letter and the mark cannot have: below the one
+            // of the letter, or with a mark that has no weight.
+            let unit = matches!(
+                (weigh(joined), weigh(letter), weigh(mark)),
+                (Some(made), Some(base), Some(by))
+                    if made.primary == base.primary
+                        && (made.secondary < base.secondary || by.secondary == 0)
+            );
+            primary_of(&compiled.characters, joined) != primary_of(&compiled.characters, letter)
+                || unit
+                || is_tailored_letter(order, joined)
+        })
+    };
+    let is_tailored = |letter: char, mark: char| {
+        join(letter, mark).is_some_and(|joined| is_tailored_letter(order, joined))
+    };
+    let reading = Reading {
+        decomposed: order.marks == Marks::Decomposed,
+        absorbed: order.absorbed,
+        makes_letter: &makes_letter,
+        promoted: order.promoted,
+        unsplit: order.unsplit,
+        is_tailored: &is_tailored,
+    };
+    normalize_into(text, &reading, out);
 }
 
-/// The characters of a text in the stages of their reading: as written (`composed`, until the marks are joined), as
-/// the order reads the marks (`characters`) and with the marks joined to their letters (`composed`), and which of
-/// those are written with the other case of their letter (`twins`).
+/// Whether the order gives the character a second level of its own, after that of the letter with any mark.
+fn is_tailored_letter(order: &Order, c: char) -> bool {
+    u16::try_from(u32::from(c)).is_ok_and(|code| order.tailored.contains(&code))
+}
+
+/// The characters of a text in the stages of their reading: as written and as the order reads them.
 #[derive(Default)]
 struct Scratch {
+    written: Vec<char>,
     characters: Vec<char>,
-    composed: Vec<char>,
-    twins: Vec<bool>,
 }
 
 /// The buffers of the texts that are being compared, kept for the next comparison so that none allocates.
@@ -605,8 +650,9 @@ thread_local! {
     static BUFFERS: std::cell::RefCell<Buffers> = std::cell::RefCell::default();
 }
 
-/// Writes the weights of a text into `out`: the letters that are written with the marks that make them one character
-/// are that character, and a run of letters that the order sorts as one letter is one weight.
+/// Writes the weights of a text into `out`: a letter weighs its first level and the second of the letter, each mark
+/// that stays apart from it weighs a second level of its own, a letter that a mark makes of its own is one weight, and
+/// a run of letters that the order sorts as one letter is one weight.
 fn weights_into(
     text: &str,
     order: &Order,
@@ -615,40 +661,14 @@ fn weights_into(
     out: &mut Vec<Weight>,
 ) {
     let Scratch {
+        written,
         characters,
-        composed,
-        twins,
     } = scratch;
-    composed.clear();
-    composed.extend(text.chars());
-    let joins_letter = |letter: char, mark: char| {
-        join(letter, mark).is_some_and(|joined| {
-            primary_of(&compiled.characters, joined) != primary_of(&compiled.characters, letter)
-        })
-    };
-    let is_own_letter = |c: char| {
-        split(c).is_some_and(|(letter, _)| {
-            primary_of(&compiled.characters, c) != primary_of(&compiled.characters, letter)
-        })
-    };
-    let reading = Reading {
-        decomposed: order.marks == Marks::Decomposed,
-        absorbed: order.absorbed,
-        joins_letter: &joins_letter,
-        is_own_letter: &is_own_letter,
-    };
-    normalize_into(composed, &reading, characters);
-    composed.clear();
-    twins.clear();
-    let mut at = 0;
-    while at < characters.len() {
-        let (c, used, other) = composed_at(characters, at, &compiled.twinless, &is_own_letter);
-        composed.push(c);
-        twins.push(other);
-        at += used;
-    }
+    written.clear();
+    written.extend(text.chars());
+    read_into(written, order, compiled, characters);
     out.clear();
-    push_run(order, compiled, composed, twins, out);
+    push_run(order, compiled, characters, out);
     // A character that counts at no level (a space that the locale ignores) is not in the text.
     out.retain(|w| w.primary != 0 || w.secondary != 0);
 }
@@ -658,17 +678,9 @@ fn capital_counts(order: &Order, capital: bool) -> bool {
     capital != order.upper_first
 }
 
-/// Pushes the weights of the characters of a text, whose marks are already joined to their letters (the parts of an
-/// expansion are the letter and the mark apart that the locale has not tailored). `twins` tells which characters
-/// are written with the other case of their letter; a character of `twinless` counts as a capital when its letter
-/// is.
-fn push_run(
-    order: &Order,
-    compiled: &Compiled,
-    characters: &[char],
-    twins: &[bool],
-    out: &mut Vec<Weight>,
-) {
+/// Pushes the weights of the characters of a text, as the order reads them (the parts of an expansion are read in
+/// the same way before they weigh).
+fn push_run(order: &Order, compiled: &Compiled, characters: &[char], out: &mut Vec<Weight>) {
     let mut at = 0;
     while at < characters.len() {
         // The longest contraction that begins here: the orders list each way of writing a letter that is more than
@@ -690,30 +702,8 @@ fn push_run(
                 tertiary: *tertiary,
             });
             at += letters.len();
-        } else if let Some(secondary) = order
-            .backward
-            .then(|| mark_in_class_of(compiled, characters, at))
-            .flatten()
-        {
-            out.push(Weight {
-                primary: 0,
-                minor: 0,
-                secondary,
-                tertiary: 0,
-            });
-            at += 1;
         } else {
-            let c = characters[at];
-            push_character(order, compiled, c, out);
-            if let Ok(found) = compiled
-                .twinless
-                .binary_search_by_key(&c, |(listed, _)| *listed)
-            {
-                let capital = compiled.twinless[found].1 != twins.get(at).copied().unwrap_or(false);
-                if let Some(last) = out.last_mut() {
-                    last.tertiary += u8::from(capital_counts(order, capital));
-                }
-            }
+            push_character(order, compiled, characters[at], out);
             at += 1;
         }
     }

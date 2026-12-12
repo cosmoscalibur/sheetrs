@@ -379,6 +379,14 @@ def main():
         "    pub(crate) contractions: &'static [&'static str],",
         "    /// The pairs of marks in which the first counts at no level when the second follows it.",
         "    pub(crate) absorbed: &'static [(u16, u16)],",
+        "    /// The characters that are a letter and a mark with the first level of the letter and a second level of their",
+        "    /// own, after the second level of the letter with any mark.",
+        "    pub(crate) tailored: &'static [u16],",
+        "    /// The pairs of a letter of its own that is a letter and a mark and a mark written after it, which is read",
+        "    /// before the mark of the letter.",
+        "    pub(crate) promoted: &'static [(u16, u16)],",
+        "    /// The pairs of a mark that is two marks and the letter after which it is not read as those marks.",
+        "    pub(crate) unsplit: &'static [(u16, u16)],",
         "    /// The characters that this locale sorts as others and the root does not.",
         "    pub(crate) expansions: &'static [Expansion],",
         "    /// Whether the second level is read from the end of the text.",
@@ -425,6 +433,16 @@ def main():
         *[
             f"    (0x{ord(a):X}, 0x{ord(b):X}, 0x{ord(c):X}),"
             for (a, b), c in compositions
+        ],
+        "];",
+        "",
+        "/// The characters that decompose to others without being a letter and a mark that compose to them: the first and",
+        "/// the second of the characters they decompose to (0 when it is one).",
+        "#[rustfmt::skip]",
+        "pub(crate) static CANONICAL: &[(u16, u16, u16)] = &[",
+        *[
+            f"    (0x{ord(c):X}, 0x{ord(first):X}, 0x{ord(second) if second else 0:X}),"
+            for c, first, second in sorted(data["canonical"])
         ],
         "];",
         "",
@@ -485,6 +503,24 @@ def main():
                 *[f"    (0x{ord(a):X}, 0x{ord(b):X})," for a, b in order["absorbed"]],
                 "];",
             ]
+        if order["tailored"]:
+            lines += [
+                f"static {name}_TAILORED: [u16; {len(order['tailored'])}] = [",
+                "    " + ", ".join(f"0x{ord(c):X}" for c in order["tailored"]) + ",",
+                "];",
+            ]
+        if order["promoted"]:
+            lines += [
+                f"static {name}_PROMOTED: [(u16, u16); {len(order['promoted'])}] = [",
+                *[f"    (0x{ord(a):X}, 0x{ord(b):X})," for a, b in sorted(order["promoted"])],
+                "];",
+            ]
+        if order["unsplit"]:
+            lines += [
+                f"static {name}_UNSPLIT: [(u16, u16); {len(order['unsplit'])}] = [",
+                *[f"    (0x{ord(a):X}, 0x{ord(b):X})," for a, b in sorted(order["unsplit"])],
+                "];",
+            ]
         lines.append(
             "static {}_CONTRACTIONS: [&str; {}] = [{}];".format(
                 name, len(contractions), ", ".join(rust_str(c) for c in contractions)
@@ -512,6 +548,9 @@ def main():
             else "        empty: ROOT_EMPTY,",
             f"        contractions: &{name}_CONTRACTIONS,",
             f"        absorbed: &{name}_ABSORBED," if order["absorbed"] else "        absorbed: &[],",
+            f"        tailored: &{name}_TAILORED," if order["tailored"] else "        tailored: &[],",
+            f"        promoted: &{name}_PROMOTED," if order["promoted"] else "        promoted: &[],",
+            f"        unsplit: &{name}_UNSPLIT," if order["unsplit"] else "        unsplit: &[],",
             f"        expansions: &{name}_EXPANSIONS,"
             if order["expansions"]
             else "        expansions: &[],",
