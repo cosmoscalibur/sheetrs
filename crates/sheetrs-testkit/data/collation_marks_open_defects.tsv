@@ -1,0 +1,27 @@
+# The words of `collation_marks_words.txt` that the engine ranks differently from the oracle, by mode (without regard to case, `ignore`, or telling it, `keep`) and locale; see `docs/specs/model/l10n.md`.
+ignore	fr-CA	dž
+ignore	fr-CA	dž
+ignore	fr-CA	Dž
+ignore	fr-CA	Dž
+ignore	fr-CA	dž́
+ignore	fr-CA	ž
+ignore	fr-CA	ž
+ignore	fr-CA	ż́
+ignore	vi-VN	ệ
+ignore	lt-LT	ż́
+ignore	lt-LT	ź̇
+ignore	tn-ZA	ệ
+ignore	nso-ZA	ệ
+keep	fr-CA	dž
+keep	fr-CA	dž
+keep	fr-CA	Dž
+keep	fr-CA	Dž
+keep	fr-CA	dž́
+keep	fr-CA	ž
+keep	fr-CA	ž
+keep	fr-CA	ż́
+keep	vi-VN	ệ
+keep	lt-LT	ż́
+keep	lt-LT	ź̇
+keep	tn-ZA	ệ
+keep	nso-ZA	ệ

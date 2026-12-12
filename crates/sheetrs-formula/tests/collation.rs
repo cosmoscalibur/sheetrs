@@ -11,12 +11,16 @@ use sheetrs_formula::{Context, Dialect, Site, evaluate, parse};
 
 const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../sheetrs-testkit/data");
 
-fn words() -> Result<Vec<String>, Box<dyn StdError>> {
-    Ok(fs::read_to_string(format!("{DATA}/collation_words.txt"))?
-        .lines()
-        .filter(|line| !line.is_empty())
-        .map(str::to_owned)
-        .collect())
+/// The files of a set of words that the oracle ranked: the words (`collation_<set>words.txt`) and what it observed
+/// (`collation_<set><mode>_observations.tsv`); the first set has no name.
+fn words(set: &str) -> Result<Vec<String>, Box<dyn StdError>> {
+    Ok(
+        fs::read_to_string(format!("{DATA}/collation_{set}words.txt"))?
+            .lines()
+            .filter(|line| !line.is_empty())
+            .map(str::to_owned)
+            .collect(),
+    )
 }
 
 fn book(words: &[String], tag: &str, sensitive: bool) -> Result<Workbook, Box<dyn StdError>> {
@@ -49,9 +53,11 @@ fn book(words: &[String], tag: &str, sensitive: bool) -> Result<Workbook, Box<dy
 
 /// What the oracle ranked, for each locale: the ranks of the words in the file of the mode (`ignore` or `keep` the
 /// case).
-fn observed(mode: &str) -> Result<HashMap<String, Vec<usize>>, Box<dyn StdError>> {
+fn observed(set: &str, mode: &str) -> Result<HashMap<String, Vec<usize>>, Box<dyn StdError>> {
     let mut found: HashMap<String, Vec<usize>> = HashMap::new();
-    for line in fs::read_to_string(format!("{DATA}/collation_{mode}_observations.tsv"))?.lines() {
+    for line in
+        fs::read_to_string(format!("{DATA}/collation_{set}{mode}_observations.tsv"))?.lines()
+    {
         let mut fields = line.splitn(3, '\t');
         let (Some(tags), Some(rank)) = (fields.next(), fields.next()) else {
             return Err("observation".into());
@@ -65,10 +71,11 @@ fn observed(mode: &str) -> Result<HashMap<String, Vec<usize>>, Box<dyn StdError>
 }
 
 /// The words that the engine does not rank as the oracle does in a locale and mode, from
-/// `collation_open_defects.tsv` (`docs/specs/model/l10n.md`).
-fn open_defects(mode: &str, tag: &str) -> Result<Vec<String>, Box<dyn StdError>> {
+/// `collation_open_defects.tsv`, or `collation_marks_open_defects.tsv` for the set of the marks
+/// (`docs/specs/model/l10n.md`).
+fn open_defects(set: &str, mode: &str, tag: &str) -> Result<Vec<String>, Box<dyn StdError>> {
     Ok(
-        fs::read_to_string(format!("{DATA}/collation_open_defects.tsv"))?
+        fs::read_to_string(format!("{DATA}/collation_{set}open_defects.tsv"))?
             .lines()
             .filter(|line| !line.is_empty() && !line.starts_with('#'))
             .filter_map(|line| {
@@ -85,6 +92,7 @@ fn open_defects(mode: &str, tag: &str) -> Result<Vec<String>, Box<dyn StdError>>
 /// words listed as an open defect that it ranks as the oracle does.
 /// `less(i, j, site)` tells whether the word `i` is below the word `j`.
 fn differences(
+    set: &str,
     mode: &str,
     tag: &str,
     words: &[String],
@@ -93,7 +101,7 @@ fn differences(
     less: &dyn Fn(usize, usize, &Site<'_>) -> bool,
 ) -> Result<Vec<String>, Box<dyn StdError>> {
     let book = book(words, tag, sensitive)?;
-    let known = open_defects(mode, tag)?;
+    let known = open_defects(set, mode, tag)?;
     let site = Site {
         workbook: &book,
         sheet: 0,
@@ -117,9 +125,9 @@ fn differences(
     Ok(found)
 }
 
-#[test]
-fn every_locale_orders_texts_as_the_oracle() -> Result<(), Box<dyn StdError>> {
-    let words = words()?;
+/// The ranks of the words of a set, in each locale and mode, that the engine does not give as the oracle does.
+fn set_differences(set: &str) -> Result<Vec<String>, Box<dyn StdError>> {
+    let words = words(set)?;
     let less = (0..words.len())
         .map(|other| {
             (0..words.len())
@@ -142,15 +150,31 @@ fn every_locale_orders_texts_as_the_oracle() -> Result<(), Box<dyn StdError>> {
     };
     let mut found = Vec::new();
     for (mode, sensitive) in [("ignore", false), ("keep", true)] {
-        let observed = observed(mode)?;
+        let observed = observed(set, mode)?;
         for tag in Locale::supported() {
             let ranks = observed.get(&tag).ok_or("locale")?;
-            let differences = differences(mode, &tag, &words, ranks, sensitive, &below)?;
+            let differences = differences(set, mode, &tag, &words, ranks, sensitive, &below)?;
             if !differences.is_empty() {
                 found.push(format!("{mode} {tag}\n{}", differences.join("\n")));
             }
         }
     }
+    Ok(found)
+}
+
+#[test]
+fn every_locale_orders_texts_as_the_oracle() -> Result<(), Box<dyn StdError>> {
+    let found = set_differences("")?;
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+/// Letters written with marks apart from them (`dž` as `z` and a caron, a letter with two marks in either order)
+/// rank as the oracle ranks them (`collation_marks_words.txt`).
+#[test]
+fn texts_written_with_marks_apart_from_their_letters_order_as_the_oracle()
+-> Result<(), Box<dyn StdError>> {
+    let found = set_differences("marks_")?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
 }

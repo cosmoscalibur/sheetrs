@@ -3,14 +3,15 @@
 (`crates/sheetrs-testkit/data/collation.json`).
 
 `gen_collation_data.py <collation.json> <ideographs.json> <output.rs>`: the sequence of the root order, the characters
-that it sorts as others, the pairs of letter and mark that are one character, for each order that the locales follow
-the edits that make its sequence from the root's, and the order of the ideographs that each locale follows. The engine numbers a sequence when a locale uses it
-(`collation.rs`); the weights of the ASCII characters are written here for the texts that need no table.
+that it sorts as others, the pairs of letter and mark that are one character, the combining class of the marks, for
+each order that the locales follow the edits that make its sequence from the root's and whether it reads a text as its
+canonical decomposition, and the order of the ideographs that each locale follows. The engine numbers a sequence when
+a locale uses it (`collation.rs`); the weights of the ASCII characters are written here for the texts that need no
+table. Nothing is read from the `unicodedata` of Python: what it gave is in the JSON.
 """
 
 import json
 import sys
-import unicodedata
 
 SPACING = 1 << 16
 SPACING_S = 1024
@@ -70,7 +71,20 @@ def classes(weights):
     return {item: frozenset(group) for group in by_level.values() for item in group}
 
 
-def own_expansions(order, root_expansions, weights, root_classes):
+def decomposer(compositions):
+    """The function that writes a text with each character that a letter and a mark make as the two, as many times as
+    it takes: the decomposition of the characters of the JSON."""
+    parts = {joined: pair for pair, joined in compositions}
+
+    def decompose(text):
+        return "".join(
+            decompose("".join(parts[c])) if c in parts else c for c in text
+        )
+
+    return decompose
+
+
+def own_expansions(order, root_expansions, weights, root_classes, decompose):
     """The expansions of an order: its own, and those of the root whose parts include a letter that the order has
     put in a first level of its own. The root sorts `Ǆ` by `D`, `Z` and a mark, so a locale that tailors `Ž` (Czech)
     sorts it by the letters it has not tailored: its parts are written with the mark apart from the letter."""
@@ -78,7 +92,7 @@ def own_expansions(order, root_expansions, weights, root_classes):
 
     def tailored(letter):
         """Whether the root takes the letter as its base letter with a mark and the locale does not."""
-        base = unicodedata.normalize("NFD", letter)[0]
+        base = decompose(letter)[0]
         return (
             len(letter) == 1
             and base != letter
@@ -88,7 +102,7 @@ def own_expansions(order, root_expansions, weights, root_classes):
 
     found = {c: tuple(v) for c, v in order["expansions"].items()}
     for c, (parts, second, third) in root_expansions.items():
-        spelled = unicodedata.normalize("NFD", parts)
+        spelled = decompose(parts)
         if c not in found and spelled != parts and any(tailored(p) for p in parts):
             found[c] = (spelled, second, third)
     return found
@@ -293,6 +307,7 @@ def main():
     root_classes = classes(root_weights)
     compositions = sorted({(a, b): c for a, b, c in data["compositions"]}.items())
     assert len(compositions) == len(data["compositions"])
+    decompose = decomposer(compositions)
     expansions = sorted(data["expansions"].items())
     pool = Pool()
     root_tag = data.get("root_tag", "en-US")
@@ -345,6 +360,15 @@ def main():
         "/// long it is, and the second and third levels that tell the character from them.",
         "pub(crate) type Expansion = (u16, u16, u8, u8, u8);",
         "",
+        "/// How an order reads the marks of a letter.",
+        "#[derive(Clone, Copy, PartialEq, Eq)]",
+        "pub(crate) enum Marks {",
+        "    /// As written: two marks in the other order are another text.",
+        "    AsWritten,",
+        "    /// As the letter and the marks of its canonical decomposition, in the order of the classes of the marks.",
+        "    Decomposed,",
+        "}",
+        "",
         "/// What an order is made of (see `observe_collation.py`).",
         "pub(crate) struct Order {",
         "    /// The edits that make its sequence from the root's.",
@@ -360,6 +384,8 @@ def main():
         "    /// Whether a capital letter sorts before its lower case letter, which reverses the third level of the",
         "    /// letters that are weighed by the case of what they are written with.",
         "    pub(crate) upper_first: bool,",
+        "    /// How the order reads the marks of a letter.",
+        "    pub(crate) marks: Marks,",
         "    /// Whether ASCII texts order as the table of ASCII says.",
         "    pub(crate) ascii: bool,",
         "    /// The order of the ideographs, in `IDEOGRAPH_ORDERS`.",
@@ -400,6 +426,12 @@ def main():
         ],
         "];",
         "",
+        "/// The marks that have a combining class, as the first and the last character of a run of marks that have the",
+        "/// same class, and the class.",
+        "pub(crate) static COMBINING: &[(u16, u16, u8)] = &[",
+        *[f"    (0x{first:X}, 0x{last:X}, {kind})," for first, last, kind in data["combining"]],
+        "];",
+        "",
         "/// The weights of the ASCII characters (the first and third levels), as the root order has them.",
         "#[rustfmt::skip]",
         "pub(crate) static ASCII: [(u32, u8); 128] = [",
@@ -435,7 +467,9 @@ def main():
                 *lines_of([f"0x{ord(c):X}" for c in order["empty"]]),
                 "];",
             ]
-        order["expansions"] = own_expansions(order, data["expansions"], weights, root_classes)
+        order["expansions"] = own_expansions(
+            order, data["expansions"], weights, root_classes, decompose
+        )
         if order["expansions"]:
             lines += [
                 "#[rustfmt::skip]",
@@ -474,6 +508,7 @@ def main():
             else "        expansions: &[],",
             f"        backward: {'true' if order['backward'] else 'false'},",
             f"        upper_first: {'true' if order['upper_first'] else 'false'},",
+            f"        marks: Marks::{'Decomposed' if order['normalization'] else 'AsWritten'},",
             f"        ascii: {'true' if order['plain'] else 'false'},",
             f"        ideographs: {ideograph},",
             "        compiled: OnceLock::new(),",

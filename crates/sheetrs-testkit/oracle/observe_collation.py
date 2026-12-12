@@ -14,7 +14,9 @@ nothing that tells them apart. The ideographs are one more item (`\ue000`) where
 output has the sequence of the root and, for each locale, the edits that make its sequence from the root's: `["c",
 start, length, relation]` copies the items of the root from `start` (the first one with `relation` to the item
 before and the others with the relations they have in the root) and `["l", item, relation]` is an item of its own.
-The output is the input of `gen_collation_data.py`, which numbers the sequences.
+The output also has the pairs of letter and mark that are one character (`compositions`), the combining class of the
+marks (`combining`) and, for each locale, whether it reads two marks written in the other order as the same text
+(`normalization`). The output is the input of `gen_collation_data.py`, which numbers the sequences.
 """
 
 import difflib
@@ -102,6 +104,12 @@ class Order:
         the locale holds, so that a probe is never read as a letter of its own."""
         safe = [c for c in "qxjykvwpfbmhgdnrstlczaeiou" if not any(c in s for s in contractions)][:3]
         self.low, self.mid, self.high = sorted(safe, key=functools.cmp_to_key(self.ci))
+
+    def normalizes(self):
+        """Whether the order reads a text as its canonical decomposition: two marks written in the other order (an
+        acute, of class 230, and a dot below, of class 220) are the same text."""
+        x = self.low
+        return self.ci(x + "\u0301\u0323", x + "\u0323\u0301") == 0
 
     def ignorable(self, c):
         """Whether the character has no first level: a letter after it is the same as without it."""
@@ -269,6 +277,19 @@ def decoded(root, edits):
     return out
 
 
+def combining(known):
+    """The ranges of characters that have a combining class, as `[first, last, class]`: the marks that a canonical
+    decomposition puts in order."""
+    found = []
+    for code in sorted(ord(c) for c in known if unicodedata.combining(c)):
+        kind = unicodedata.combining(chr(code))
+        if found and found[-1][1] == code - 1 and found[-1][2] == kind:
+            found[-1][1] = code
+        else:
+            found.append([code, code, kind])
+    return found
+
+
 def compositions(known):
     """The pairs of a character and a mark that are written as one character, with that character."""
     found = {}
@@ -309,6 +330,7 @@ def observe(context, tag, chars, root_order, root_expansions, written_as, root):
             c: list(v) for c, v in sorted(expansions.items()) if root_expansions.get(c) != v
         },
         "backward": order.backward(),
+        "normalization": order.normalizes(),
     }
 
 
@@ -355,6 +377,7 @@ def main():
             "root_empty": root_empty,
             "expansions": {c: list(v) for c, v in sorted(root_expansions.items())},
             "compositions": [[a, b, c] for (a, b), c in sorted(compositions(set(chars)).items())],
+            "combining": combining(chars),
             "orders": [],
         }
         by_signature = {}
