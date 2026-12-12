@@ -1934,11 +1934,15 @@ mod order_tests {
         Breaks { pairs, triples }
     }
 
-    /// The collation orders texts totally; `compare` follows it except that texts that fold to the same letters are
-    /// equal, as the oracle has them (`ı` and `i` are equal, `i` sorts before `İ` and `ı` after it). The only
-    /// triples that break transitivity are those with a pair that `compare` takes as equal and the collation orders.
-    #[test]
-    fn collation_is_a_total_order_and_folded_equality_is_the_only_break_of_transitivity() {
+    /// How the collation and `compare` order each pair of the texts of a set.
+    struct Orders {
+        collated: Vec<Vec<Ordering>>,
+        compared: Vec<Vec<Ordering>>,
+    }
+
+    /// Calls `check` with the tag, the texts and the orders of each set of texts, in each locale and with and without
+    /// regard to case, and collects what it reports.
+    fn in_each_case(mut check: impl FnMut(&str, &[String], &Orders) -> Vec<String>) -> Vec<String> {
         let letters = [
             "i", "I", "\u{131}", "\u{130}", "z", "Z", "\u{17e}", "e", "\u{e9}", "\u{301}",
             "\u{30c}", "\u{307}",
@@ -1958,61 +1962,115 @@ mod order_tests {
             crate::locale_scope::use_locale(&Arc::new(locale));
             for sensitive in [false, true] {
                 for words in &sets {
-                    let collated =
-                        matrix(words, &|a, b| crate::collation::compare(a, b, sensitive));
-                    let compared = matrix(words, &|a, b| {
-                        compare(&Value::Text(a.into()), &Value::Text(b.into()), sensitive)
-                    });
-                    let Breaks { pairs, triples } = broken(&collated);
-                    if let Some((a, b)) = pairs.first() {
-                        found.push(format!(
-                            "{tag} collation {:?} {:?} not the same both ways",
-                            words[*a], words[*b]
-                        ));
-                    }
-                    if let Some((a, b, c)) = triples.first() {
-                        found.push(format!(
-                            "{tag} collation {:?} <= {:?} <= {:?} but not {:?} <= {:?}",
-                            words[*a], words[*b], words[*c], words[*a], words[*c]
-                        ));
-                    }
-                    let Breaks { pairs, triples } = broken(&compared);
-                    if let Some((a, b)) = pairs.first() {
-                        found.push(format!(
-                            "{tag} compare {:?} {:?} not the same both ways",
-                            words[*a], words[*b]
-                        ));
-                    }
-                    // A triple that breaks transitivity has a pair that compare takes as equal and the collation does not.
-                    let linked =
-                        |x: usize, y: usize| compared[x][y].is_eq() && collated[x][y].is_ne();
-                    for (a, b, c) in triples {
-                        if !(linked(a, b) || linked(b, c)) {
-                            found.push(format!(
-                                "{tag} compare {:?} <= {:?} <= {:?} but not {:?} <= {:?}",
-                                words[a], words[b], words[c], words[a], words[c]
-                            ));
-                            break;
-                        }
-                    }
-                    // Equal texts are an equivalence class: they are equal to the same texts.
-                    for a in 0..words.len() {
-                        for b in 0..words.len() {
-                            if compared[a][b].is_eq()
-                                && compared[a] != compared[b]
-                                && words[a] != words[b]
-                            {
-                                let differs = (0..words.len())
-                                    .any(|c| compared[a][c].is_eq() != compared[b][c].is_eq());
-                                if differs {
-                                    found.push(format!("{tag} compare {:?} = {:?} but they are not equal to the same texts", words[a], words[b]));
-                                }
-                            }
-                        }
-                    }
+                    let orders = Orders {
+                        collated: matrix(words, &|a, b| crate::collation::compare(a, b, sensitive)),
+                        compared: matrix(words, &|a, b| {
+                            compare(&Value::Text(a.into()), &Value::Text(b.into()), sensitive)
+                        }),
+                    };
+                    found.extend(check(tag, words, &orders));
                 }
             }
         }
+        found
+    }
+
+    /// The first pair and the first triple of `matrix` that break the laws of an order, as messages.
+    fn breaks_of(
+        label: &str,
+        words: &[String],
+        matrix: &[Vec<Ordering>],
+    ) -> (Vec<String>, Vec<String>) {
+        let Breaks { pairs, triples } = broken(matrix);
+        let pair = pairs.first().map(|(a, b)| {
+            format!(
+                "{label} {:?} {:?} not the same both ways",
+                words[*a], words[*b]
+            )
+        });
+        let triple = triples.first().map(|(a, b, c)| {
+            format!(
+                "{label} {:?} <= {:?} <= {:?} but not {:?} <= {:?}",
+                words[*a], words[*b], words[*c], words[*a], words[*c]
+            )
+        });
+        (pair.into_iter().collect(), triple.into_iter().collect())
+    }
+
+    /// The collation puts two texts in the same order from either one.
+    #[test]
+    fn collation_orders_a_pair_of_texts_the_same_both_ways() {
+        let found = in_each_case(|tag, words, orders| {
+            breaks_of(&format!("{tag} collation"), words, &orders.collated).0
+        });
+        assert!(found.is_empty(), "\n{}", found.join("\n"));
+    }
+
+    /// The collation is transitive: a text below or equal to another that is below or equal to a third is below or
+    /// equal to the third.
+    #[test]
+    fn collation_is_transitive() {
+        let found = in_each_case(|tag, words, orders| {
+            breaks_of(&format!("{tag} collation"), words, &orders.collated).1
+        });
+        assert!(found.is_empty(), "\n{}", found.join("\n"));
+    }
+
+    /// `compare` puts two texts in the same order from either one.
+    #[test]
+    fn compare_orders_a_pair_of_texts_the_same_both_ways() {
+        let found = in_each_case(|tag, words, orders| {
+            breaks_of(&format!("{tag} compare"), words, &orders.compared).0
+        });
+        assert!(found.is_empty(), "\n{}", found.join("\n"));
+    }
+
+    /// `compare` follows the collation except that texts that fold to the same letters are equal, as the oracle has
+    /// them (`ı` and `i` are equal, `i` sorts before `İ` and `ı` after it): a triple that breaks transitivity has a
+    /// pair that `compare` takes as equal and the collation orders.
+    #[test]
+    fn folded_equality_is_the_only_break_of_transitivity_of_compare() {
+        let found = in_each_case(|tag, words, orders| {
+            let Orders { collated, compared } = orders;
+            let linked = |x: usize, y: usize| compared[x][y].is_eq() && collated[x][y].is_ne();
+            broken(compared)
+                .triples
+                .into_iter()
+                .find(|&(a, b, c)| !(linked(a, b) || linked(b, c)))
+                .map(|(a, b, c)| {
+                    format!(
+                        "{tag} compare {:?} <= {:?} <= {:?} but not {:?} <= {:?}",
+                        words[a], words[b], words[c], words[a], words[c]
+                    )
+                })
+                .into_iter()
+                .collect()
+        });
+        assert!(found.is_empty(), "\n{}", found.join("\n"));
+    }
+
+    /// Texts that `compare` takes as equal and that are written differently are equal to the same texts.
+    #[test]
+    fn texts_that_compare_equal_are_equal_to_the_same_texts() {
+        let found = in_each_case(|tag, words, orders| {
+            let compared = &orders.compared;
+            let mut found = Vec::new();
+            for a in 0..words.len() {
+                for b in 0..words.len() {
+                    let differs = compared[a][b].is_eq()
+                        && words[a] != words[b]
+                        && (0..words.len())
+                            .any(|c| compared[a][c].is_eq() != compared[b][c].is_eq());
+                    if differs {
+                        found.push(format!(
+                            "{tag} compare {:?} = {:?} but they are not equal to the same texts",
+                            words[a], words[b]
+                        ));
+                    }
+                }
+            }
+            found
+        });
         assert!(found.is_empty(), "\n{}", found.join("\n"));
     }
 }
