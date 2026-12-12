@@ -15,31 +15,27 @@ dictionary sharing and any other way of paying for speed with bytes are inside t
 
 ## Size of the binaries
 
-The 5 % of the previous section applies to the output file, not to the binary. The binary carries the tables of the
-order of texts and the table of locales, and its growth for them is accepted: `sheetrs.wasm` 6 611 227 to 7 321 309
-bytes (+10.7 %) and `sheetrs-runtime.wasm` 5 267 096 to 5 983 066 bytes (+13.6 %), measured before the tables of the 160
-locales.
+The 5 % of the previous section applies to the output file. The size of the binary carries the tables of the order of
+texts and the table of locales, and it is reviewed in the optimization stage. The base is the build of `8e993ef`, before
+those tables.
 
 Release builds for `wasm32-wasip1` (bytes of the file) and for `x86_64` (bytes of the file, `size -A` for the sections):
 
 | Build | `sheetrs.wasm` | `sheetrs-runtime.wasm` | `sheetrs` / `.text` / `.rodata` | `sheetrs-runtime` |
 | --- | --- | --- | --- | --- |
-| before the tables | 6 611 227 | 5 267 096 | 9 780 272 / 5 276 192 / 849 084 | 8 035 424 |
-| with the tables, the marks of the letters read as the oracle reads them, 161 locales | 7 502 792 (+13.5 %) | 6 157 328 (+16.9 %) | 11 369 592 / 5 613 168 / 1 317 484 | 9 626 208 |
+| `8e993ef`, before the tables | 6 611 227 | 5 267 096 | 9 780 272 / 5 276 192 / 849 084 | 8 035 424 |
+| with the tables | 7 509 010 (+13.6 %) | 6 163 530 (+17.0 %) | 11 375 416 / 5 615 152 / 1 317 228 | 9 631 904 |
 
-The weights of each locale are the edits that make its sequence from the root's, with the order of the ideographs
-(the order of 28 096 ideographs and 11 172 syllables of Hangul): the tables are 3.4 % of `sheetrs` and 5.2 % of `sheetrs.wasm`.
-The combining classes, the reading of the marks and the locale `no_NO` add 52 668 bytes to `sheetrs.wasm` and 52 828 to
-`sheetrs-runtime.wasm` (+0.7 % and +0.9 %) to the tree without them. An order is numbered once, when the first text that
-needs it is compared (about 14 000 characters).
+The percentages are over the size of `8e993ef`. The weights of each locale are the edits that make its sequence from
+the root's, with the order of the ideographs; an order is numbered once, when the first text that needs it is compared.
 
 A comparison of two texts (`A<B` evaluated, release build, medians of runs) in `en_US`: 218 to 238 ns for 20 words
 of ASCII, and 396.6 ns for 144 pairs of 12 words with non-ASCII letters, 6 runs interleaved with the build that
 allocated a text for each letter that is not ASCII (932.5 ns). The comparison reuses the buffers of the thread,
 looks up the ASCII characters in a table of 128 entries, folds the letters of a text one by one without building a
 text, and looks for a composition of a letter and a mark only before a character that is not ASCII. The search of the
-order of a locale (`order_of`, linear over the locales of the table) is not binary: a binary search measured 889 to
-1 044 ns for `shown_text` against 837 to 859 ns.
+order of a locale (`order_of`) is linear over the locales of the table: it measured 837 to 859 ns for `shown_text`,
+against 889 to 1 044 ns for a binary search.
 
 ## Guard against regressions
 
