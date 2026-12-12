@@ -56,6 +56,12 @@ pub trait Resolver: std::fmt::Debug {
     fn table_operation(&self, _formula: Place, _pairs: &[Replacement]) -> Option<Value> {
         None
     }
+
+    /// The reading of the clock that `NOW` and `TODAY` make in each call, as a serial date of the workbook;
+    /// `None` when every call gives [`Site::now`].
+    fn clock(&self) -> Option<std::rc::Rc<dyn Fn() -> f64>> {
+        None
+    }
 }
 
 /// The place where a formula is calculated: the workbook, and the sheet and cell that hold it.
@@ -68,7 +74,7 @@ pub struct Site<'a> {
     /// The cell of the formula.
     pub cell: CellPos,
     /// The moment of the calculation, as a serial date of the date system of the workbook with
-    /// the time as its fraction, which `TODAY` and `NOW` give.
+    /// the time as its fraction, which `TODAY` and `NOW` give when the resolver reads no clock.
     pub now: f64,
     /// Where the value of a formula cell comes from when it is not the one in the workbook.
     pub resolver: Option<&'a dyn Resolver>,
@@ -127,6 +133,14 @@ pub(crate) fn owned(value: ValueRef<'_>) -> Value {
 }
 
 impl Site<'_> {
+    /// Where `NOW` and `TODAY` take the moment of the calculation from.
+    fn moment(&self) -> crate::datetext::Moment {
+        match self.resolver.and_then(Resolver::clock) {
+            Some(read) => crate::datetext::Moment::Live(read),
+            None => crate::datetext::Moment::Fixed(self.now),
+        }
+    }
+
     pub(crate) fn cell_value(&self, sheet: usize, row: u32, column: u32) -> Value {
         let pos = CellPos { row, col: column };
         if let Some(value) = self
@@ -838,7 +852,7 @@ pub fn typed_input(
     let dates = crate::datetext::snapshot();
     let before = crate::locale_scope::current();
     crate::datetext::use_system(system);
-    crate::datetext::use_now(now);
+    crate::datetext::use_now(crate::datetext::Moment::Fixed(now));
     crate::locale_scope::use_locale(locale);
     let typed = match text_number(text) {
         Some(number) if number.is_finite() => Value::Number(number + 0.0),
@@ -1150,7 +1164,7 @@ impl Compiled {
     #[must_use]
     pub fn evaluate(&self, site: &Site<'_>) -> Value {
         crate::datetext::use_system(site.workbook.date_system());
-        crate::datetext::use_now(site.now);
+        crate::datetext::use_now(site.moment());
         crate::locale_scope::use_locale(site.workbook.locale());
         let _scope = crate::functions::begin_cell();
         crate::labels::forget();
@@ -1169,7 +1183,7 @@ impl Compiled {
     #[must_use]
     pub fn evaluate_unfilled(&self, site: &Site<'_>) -> Value {
         crate::datetext::use_system(site.workbook.date_system());
-        crate::datetext::use_now(site.now);
+        crate::datetext::use_now(site.moment());
         crate::locale_scope::use_locale(site.workbook.locale());
         let _scope = crate::functions::begin_cell();
         crate::labels::forget();
@@ -1186,7 +1200,7 @@ impl Compiled {
     #[must_use]
     pub fn evaluate_array(&self, site: &Site<'_>) -> Array {
         crate::datetext::use_system(site.workbook.date_system());
-        crate::datetext::use_now(site.now);
+        crate::datetext::use_now(site.moment());
         crate::locale_scope::use_locale(site.workbook.locale());
         let _scope = crate::functions::begin_cell();
         crate::labels::forget();

@@ -393,8 +393,8 @@ pub(crate) fn lookup(name: &str) -> Option<Spec> {
         "YEAR" => (1, 1, |a| date_part(a, DatePart::Year)),
         "DATE" => (3, 3, date_function),
         "DAYS360" => (2, 3, days360),
-        "TODAY" => (0, 0, |a| number(a.site.now.floor())),
-        "NOW" => (0, 0, |a| number(a.site.now)),
+        "TODAY" => (0, 0, |_| number(crate::datetext::now().floor())),
+        "NOW" => (0, 0, |_| number(crate::datetext::now())),
         "OFFSET" => (3, 5, offset),
         _ => modules::find(name)?,
     };

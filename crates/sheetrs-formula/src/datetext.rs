@@ -1,15 +1,34 @@
 //! The dates and times that a text writes, as the serial numbers the oracle converts them to.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
 use sheetrs_core::{DateOrder, DateSystem, Locale};
 
 use crate::dates::{days_from_civil, zero_of};
 
+/// Where the moment of the calculation being made comes from.
+#[derive(Clone)]
+pub(crate) enum Moment {
+    /// A serial date that every reading gives.
+    Fixed(f64),
+    /// A reading of the clock, made each time the moment is needed.
+    Live(Rc<dyn Fn() -> f64>),
+}
+
+impl Moment {
+    fn serial(&self) -> f64 {
+        match self {
+            Self::Fixed(serial) => *serial,
+            Self::Live(read) => read(),
+        }
+    }
+}
+
 thread_local! {
-    /// The day, from 1970, of the moment of the calculation being made: the year of a date that
-    /// is written without one.
-    static TODAY: Cell<i64> = const { Cell::new(0) };
+    /// The moment of the calculation being made, which `NOW`, `TODAY` and the year of a date that is
+    /// written without one read.
+    static NOW: RefCell<Moment> = const { RefCell::new(Moment::Fixed(0.0)) };
     /// The day, from 1970, of the serial number 0 of the workbook being calculated.
     static ZERO: Cell<i64> = Cell::new(days_from_civil(1899, 12, 30));
 }
@@ -20,19 +39,26 @@ pub(crate) fn use_system(system: DateSystem) {
 }
 
 /// Takes the moment of the calculation, as a serial date of the workbook being calculated.
-pub(crate) fn use_now(now: f64) {
-    let serial = crate::numbers::whole(now.floor()).unwrap_or(0);
-    TODAY.with(|today| today.set(serial + ZERO.with(Cell::get)));
+pub(crate) fn use_now(now: Moment) {
+    NOW.with(|cell| *cell.borrow_mut() = now);
+}
+
+/// The moment of the calculation, as a serial date of the workbook being calculated. A live moment reads the
+/// clock at each call.
+pub(crate) fn now() -> f64 {
+    // The reading is made outside the borrow, so that it can calculate with another moment.
+    let moment = NOW.with(|cell| cell.borrow().clone());
+    moment.serial()
 }
 
 /// The moment and the zero of the dates of this thread, to put back with [`restore`].
-pub(crate) fn snapshot() -> (i64, i64) {
-    (TODAY.with(Cell::get), ZERO.with(Cell::get))
+pub(crate) fn snapshot() -> (Moment, i64) {
+    (NOW.with(|cell| cell.borrow().clone()), ZERO.with(Cell::get))
 }
 
 /// Puts back what [`snapshot`] gave.
-pub(crate) fn restore((today, zero): (i64, i64)) {
-    TODAY.with(|cell| cell.set(today));
+pub(crate) fn restore((now, zero): (Moment, i64)) {
+    use_now(now);
     ZERO.with(|cell| cell.set(zero));
 }
 
@@ -235,7 +261,8 @@ fn short_date(first: &str, second: &str) -> Option<f64> {
         DateOrder::DayMonthYear => (second, first),
         DateOrder::YearMonthDay => return None,
     };
-    let (year, _, _) = crate::dates::civil_from_days(TODAY.with(Cell::get));
+    let today = crate::numbers::whole(now().floor()).unwrap_or(0) + ZERO.with(Cell::get);
+    let (year, _, _) = crate::dates::civil_from_days(today);
     serial(
         year,
         digits(month, 2)?.parse().ok()?,

@@ -858,50 +858,134 @@ fn local_clock_is_the_system_time_in_the_zone_of_the_system() -> Result<(), Box<
     Ok(())
 }
 
-/// A WebAssembly target has no zone of the system, so a calculation that has a formula to calculate does not take the
-/// local clock, stale or with `Options::all`.
-#[cfg(target_family = "wasm")]
+/// A clock at an offset from UTC is the system time in UTC plus that offset.
 #[test]
-fn local_clock_is_an_error_on_webassembly() -> Result<(), Box<dyn StdError>> {
-    let stale = at_clock(DateSystem::Date1900, Clock::Local, "1+1")?;
-    assert!(matches!(stale, Err(sheetrs_calc::Error::LocalClock)));
-    let mut workbook = Workbook::new();
-    let mut sheet = workbook.sheet_builder("S1");
-    put(&mut sheet, 0, 0, Value::Number(2.0), Some("1+1"), false)?;
-    sheet.finish();
-    let all = Options {
-        now: Clock::Local,
-        all: true,
-    };
-    assert!(matches!(
-        recalculate(&mut workbook, all),
-        Err(sheetrs_calc::Error::LocalClock)
-    ));
+fn offset_clock_is_the_system_time_in_utc_plus_the_offset() -> Result<(), Box<dyn StdError>> {
+    for (seconds, hours) in [(19_800, 5.5), (-10_800, -3.0), (0, 0.0)] {
+        let offset = at_clock(DateSystem::Date1900, Clock::Offset(seconds), "NOW()")??;
+        let utc = at_clock(DateSystem::Date1900, Clock::Utc, "NOW()")??;
+        assert!(
+            (offset - utc - hours / 24.0).abs() < 1e-3,
+            "offset {offset}, UTC {utc}, hours {hours}"
+        );
+    }
     Ok(())
 }
 
-/// The moment is read only when a formula is calculated: with the date system out of reach of the clock, a pass with
-/// nothing due is fine and one that calculates is the clock error.
+/// A platform with a zone of the system reads the local clock without a warning.
+#[cfg(not(target_family = "wasm"))]
 #[test]
-fn clock_is_read_only_where_a_formula_is_calculated() -> Result<(), Box<dyn StdError>> {
-    let mut workbook = Workbook::new();
-    workbook.set_date_system(DateSystem::Custom { zero: i64::MIN });
-    let mut sheet = workbook.sheet_builder("S1");
-    put(&mut sheet, 0, 0, Value::Number(2.0), Some("1+1"), false)?;
-    sheet.finish();
-    let nothing_due = Options {
-        now: Clock::Utc,
-        all: false,
-    };
-    recalculate(&mut workbook, nothing_due)?;
-    let everything = recalculate(
-        &mut workbook,
-        Options {
-            all: true,
-            ..nothing_due
-        },
+fn local_clock_gives_no_warning_where_the_system_has_a_zone() -> Result<(), Box<dyn StdError>> {
+    let report = report_at_clock(Clock::Local, "NOW()")?;
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    Ok(())
+}
+
+/// A WebAssembly target has no zone of the system: the local clock reads UTC and the report of the calculation says so,
+/// once, when `NOW` or `TODAY` read it, and a calculation that reads no clock says nothing.
+#[cfg(target_family = "wasm")]
+#[test]
+fn local_clock_reads_utc_and_warns_on_webassembly() -> Result<(), Box<dyn StdError>> {
+    let local = at_clock(DateSystem::Date1900, Clock::Local, "NOW()")??;
+    let utc = at_clock(DateSystem::Date1900, Clock::Utc, "NOW()")??;
+    assert!((local - utc).abs() < 1e-3, "local {local}, UTC {utc}");
+    let report = report_at_clock(Clock::Local, "NOW()+TODAY()")?;
+    assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
+    assert!(
+        report.warnings[0].contains("local"),
+        "{:?}",
+        report.warnings
     );
-    assert!(matches!(everything, Err(sheetrs_calc::Error::Clock)));
+    assert!(report_at_clock(Clock::Local, "1+1")?.warnings.is_empty());
+    assert!(report_at_clock(Clock::Utc, "NOW()")?.warnings.is_empty());
+    Ok(())
+}
+
+/// The report of the calculation of a workbook whose only formula is `formula`, with the clock `now`.
+fn report_at_clock(now: Clock, formula: &str) -> Result<sheetrs_calc::Report, Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    put(&mut sheet, 0, 0, Value::Empty, Some(formula), true)?;
+    sheet.finish();
+    Ok(recalculate(&mut workbook, Options { now, all: false })?)
+}
+
+/// The values of `count` formulas `formula` in a column, calculated with the clock `now`.
+fn column_at_clock(now: Clock, formula: &str, count: u32) -> Result<Vec<f64>, Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    for row in 0..count {
+        put(&mut sheet, row, 0, Value::Empty, Some(formula), true)?;
+    }
+    sheet.finish();
+    recalculate(&mut workbook, Options { now, all: false })?;
+    (0..count)
+        .map(|row| match value_of(&workbook, row, 0)? {
+            Value::Number(serial) => Ok(serial),
+            other => Err(format!("{other:?}").into()),
+        })
+        .collect()
+}
+
+/// `NOW` reads the system clock in each call, so the calls of one calculation do not give one moment.
+#[test]
+fn each_call_of_now_reads_the_system_clock() -> Result<(), Box<dyn StdError>> {
+    for clock in [Clock::Utc, Clock::Local, Clock::Offset(3_600)] {
+        let calls = column_at_clock(clock, "NOW()", 5_000)?;
+        let earliest = calls.iter().copied().fold(f64::INFINITY, f64::min);
+        let latest = calls.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        assert!(earliest < latest, "{clock:?}: every call gave {earliest}");
+    }
+    Ok(())
+}
+
+/// A moment that is given is the value of every call of `NOW`, and its day the value of every call of `TODAY`.
+#[test]
+fn every_call_gives_the_moment_that_is_given() -> Result<(), Box<dyn StdError>> {
+    let moment = Clock::Fixed(46_000.75);
+    assert!(
+        column_at_clock(moment, "NOW()", 2_000)?
+            .iter()
+            .all(|serial| serial.to_bits() == 46_000.75_f64.to_bits())
+    );
+    assert!(
+        column_at_clock(moment, "TODAY()", 2_000)?
+            .iter()
+            .all(|serial| serial.to_bits() == 46_000.0_f64.to_bits())
+    );
+    Ok(())
+}
+
+/// Only `NOW` and `TODAY` read the clock: with the date system out of reach of it, a calculation of every formula that
+/// calls neither is fine, and one that calls either is the clock error.
+#[test]
+fn clock_is_read_only_by_now_and_today() -> Result<(), Box<dyn StdError>> {
+    let out_of_reach =
+        |formula: &str| -> Result<Result<f64, sheetrs_calc::Error>, Box<dyn StdError>> {
+            let mut workbook = Workbook::new();
+            workbook.set_date_system(DateSystem::Custom { zero: i64::MIN });
+            let mut sheet = workbook.sheet_builder("S1");
+            put(&mut sheet, 0, 0, Value::Number(2.0), Some(formula), false)?;
+            sheet.finish();
+            let all = Options {
+                now: Clock::Utc,
+                all: true,
+            };
+            if let Err(error) = recalculate(&mut workbook, all) {
+                return Ok(Err(error));
+            }
+            match value_of(&workbook, 0, 0)? {
+                Value::Number(number) => Ok(Ok(number)),
+                other => Err(format!("{other:?}").into()),
+            }
+        };
+    assert_eq!(out_of_reach("1+1")?.ok(), Some(2.0));
+    for formula in ["NOW()", "TODAY()", "1+TODAY()", "IF(FALSE,1,NOW())"] {
+        assert!(
+            matches!(out_of_reach(formula)?, Err(sheetrs_calc::Error::Clock)),
+            "{formula}"
+        );
+    }
     Ok(())
 }
 

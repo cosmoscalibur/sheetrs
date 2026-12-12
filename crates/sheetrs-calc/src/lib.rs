@@ -9,42 +9,45 @@ use sheetrs_core::{CellPos, ErrorKind, FormulaGrammar, Value, Workbook};
 
 pub use graph::{Cone, Report};
 
-/// Where the moment of a calculation comes from, which `TODAY` and `NOW` give.
+/// The warning that a calculation gives when the local clock reads UTC because the platform has no time zone to read.
+pub(crate) const LOCAL_CLOCK_WARNING: &str =
+    "the platform has no local time zone: the local clock reads UTC";
+
+/// Where the moment of a calculation comes from, which `TODAY` and `NOW` give. The clocks of the system are read in
+/// each call of `NOW` and `TODAY`, so nothing is read when no formula calls them.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Clock {
-    /// A serial date of the date system of the workbook with the time as its fraction.
+    /// A serial date of the date system of the workbook with the time as its fraction, which every call gives.
     Fixed(f64),
     /// The clock of the system in local time: the time zone that the system the calculation runs
     /// on has, with the rules of its daylight saving time at that instant. A WebAssembly target has no zone
-    /// of the system that its host gives (neither `TZ` nor the zone files are read there), so a calculation
-    /// that needs this moment there ends with [`Error::LocalClock`].
+    /// that its host gives (neither `TZ` nor the zone files are read there), so it reads UTC and the
+    /// [`Report`] of the calculation carries a warning.
     Local,
     /// The clock of the system in UTC.
     Utc,
+    /// The clock of the system at a fixed offset from UTC, in seconds east of it.
+    Offset(i32),
 }
 
 impl Clock {
-    /// The moment as a serial date of `date_system`.
-    pub(crate) fn serial(self, date_system: sheetrs_core::DateSystem) -> Result<f64, Error> {
+    /// The moment as a serial date of `date_system`. `fell_to_utc` is set when the local clock reads UTC
+    /// because the platform has no time zone.
+    pub(crate) fn serial(
+        self,
+        date_system: sheetrs_core::DateSystem,
+        fell_to_utc: &std::sync::atomic::AtomicBool,
+    ) -> Result<f64, Error> {
         if let Self::Fixed(serial) = self {
             return Ok(serial);
         }
-        #[cfg(target_family = "wasm")]
-        if self == Self::Local {
-            return Err(Error::LocalClock);
-        }
         let elapsed = since_epoch()?;
         let seconds = i64::try_from(elapsed.as_secs()).map_err(|_| Error::Clock)?;
-        #[cfg(not(target_family = "wasm"))]
         let offset = match self {
-            Self::Local => {
-                let instant = jiff::Timestamp::new(seconds, 0).map_err(|_| Error::Clock)?;
-                i64::from(jiff::tz::TimeZone::system().to_offset(instant).seconds())
-            }
-            _ => 0,
+            Self::Local => local_offset(seconds, fell_to_utc)?,
+            Self::Offset(east) => i64::from(east),
+            Self::Fixed(_) | Self::Utc => 0,
         };
-        #[cfg(target_family = "wasm")]
-        let offset = 0_i64;
         let local = seconds.checked_add(offset).ok_or(Error::Clock)?;
         let day = date_system
             .serial_of_epoch_day(local.div_euclid(86_400))
@@ -55,6 +58,21 @@ impl Clock {
             + f64::from(seconds) / 86_400.0
             + f64::from(elapsed.subsec_nanos()) / 8.64e13)
     }
+}
+
+/// The offset from UTC, in seconds, of the time zone of the system at the instant `seconds` after the Unix epoch.
+#[cfg(not(target_family = "wasm"))]
+fn local_offset(seconds: i64, _fell_to_utc: &std::sync::atomic::AtomicBool) -> Result<i64, Error> {
+    let instant = jiff::Timestamp::new(seconds, 0).map_err(|_| Error::Clock)?;
+    Ok(i64::from(
+        jiff::tz::TimeZone::system().to_offset(instant).seconds(),
+    ))
+}
+
+#[cfg(target_family = "wasm")]
+fn local_offset(_seconds: i64, fell_to_utc: &std::sync::atomic::AtomicBool) -> Result<i64, Error> {
+    fell_to_utc.store(true, std::sync::atomic::Ordering::Relaxed);
+    Ok(0)
 }
 
 /// The time since the Unix epoch that the system gives. A browser target has no system clock
@@ -94,9 +112,6 @@ pub enum Error {
     ChainTooLong,
     /// The time of the system is before 1970, or its day is not a serial date of the workbook.
     Clock,
-    /// The calculation needs the local time of the system on a WebAssembly target, which has no time zone to
-    /// read: the moment has to be given (`Clock::Fixed`) or the clock has to be UTC.
-    LocalClock,
 }
 
 impl std::fmt::Display for Error {
@@ -108,9 +123,6 @@ impl std::fmt::Display for Error {
             Self::Clock => {
                 formatter.write_str("the time of the system is not a date of the workbook")
             }
-            Self::LocalClock => formatter.write_str(
-                "WebAssembly has no local time zone: give the moment or use the UTC clock",
-            ),
         }
     }
 }

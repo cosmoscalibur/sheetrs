@@ -3,7 +3,8 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 
 mod frozen;
 mod table;
@@ -35,6 +36,8 @@ pub struct Report {
     pub circular_at: Vec<(usize, CellPos)>,
     /// The first loops that were found, each as the formulas that read the next in turn.
     pub loops: Vec<Vec<(usize, CellPos)>>,
+    /// What the calculation did that the caller needs to know about, each once.
+    pub warnings: Vec<String>,
 }
 
 /// What the results of some formulas depend on.
@@ -1639,6 +1642,11 @@ impl Graph {
             }
             let (next, again) = graph.run_pass(workbook, now, &due, pass)?;
             report.calculated += next.calculated;
+            for warning in next.warnings {
+                if !report.warnings.contains(&warning) {
+                    report.warnings.push(warning);
+                }
+            }
             respilled = again;
             if !respilled.is_empty() && !graph.refresh(workbook) {
                 graph = Graph::of(workbook);
@@ -1678,6 +1686,7 @@ impl Graph {
                 .filter(|(_, looped)| **looped)
                 .map(|(id, _)| (self.entries[id].sheet(), self.entries[id].pos))
                 .collect(),
+            warnings: Vec::new(),
         }
     }
 
@@ -1701,19 +1710,31 @@ impl Graph {
         let sheet_names: Vec<&str> = sheets.iter().map(String::as_str).collect();
         let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
         let source: &Workbook = workbook;
-        // The moment is read when a formula is calculated, which is when it can be needed.
-        let now = if due.contains(&true) {
-            now.serial(source.date_system())?
-        } else {
-            0.0
-        };
+        let system = source.date_system();
+        let failed = Arc::new(AtomicBool::new(false));
+        let fell_to_utc = Arc::new(AtomicBool::new(false));
         // A chain of formulas that read each other is calculated one inside the other.
         let calculate = || {
+            // `NOW` and `TODAY` read the clock in each call, so nothing is read when no formula calls them.
+            let (fixed, live) = match now {
+                crate::Clock::Fixed(serial) => (serial, None),
+                clock => {
+                    let (failed, fell_to_utc) = (Arc::clone(&failed), Arc::clone(&fell_to_utc));
+                    let read: Rc<dyn Fn() -> f64> = Rc::new(move || {
+                        clock.serial(system, &fell_to_utc).unwrap_or_else(|_| {
+                            failed.store(true, Ordering::Relaxed);
+                            0.0
+                        })
+                    });
+                    (0.0, Some(read))
+                }
+            };
             let resolution = Resolution {
                 graph: self,
                 workbook: source,
                 sheets: &sheet_names,
-                now,
+                now: fixed,
+                live,
                 due,
                 reader: RefCell::new(Reader::new(
                     source,
@@ -1768,7 +1789,13 @@ impl Graph {
         let Some((results, looped, loops, spills)) = finished else {
             return Err(Error::ChainTooLong);
         };
+        if failed.load(Ordering::Relaxed) {
+            return Err(Error::Clock);
+        }
         let mut report = self.build_report(&looped, loops);
+        if fell_to_utc.load(Ordering::Relaxed) {
+            report.warnings.push(crate::LOCAL_CLOCK_WARNING.to_owned());
+        }
         let (calculated, respilled) = self.store(workbook, results, &spills, pass)?;
         report.calculated = calculated;
         Ok((report, respilled))
@@ -1995,8 +2022,11 @@ struct Resolution<'a> {
     graph: &'a Graph,
     workbook: &'a Workbook,
     sheets: &'a [&'a str],
-    /// The moment of the calculation as a serial date of the date system of the workbook.
+    /// The moment that every call of `NOW` and `TODAY` gives when `live` is `None`, as a serial date of the date
+    /// system of the workbook.
     now: f64,
+    /// The reading of the clock that each call of `NOW` and `TODAY` makes.
+    live: Option<Rc<dyn Fn() -> f64>>,
     due: &'a [bool],
     reader: RefCell<Reader<'a>>,
     states: RefCell<Vec<State>>,
@@ -2549,6 +2579,10 @@ impl<'a> Resolution<'a> {
 }
 
 impl Resolver for Resolution<'_> {
+    fn clock(&self) -> Option<Rc<dyn Fn() -> f64>> {
+        self.live.clone()
+    }
+
     fn table_operation(
         &self,
         formula: sheetrs_formula::Place,

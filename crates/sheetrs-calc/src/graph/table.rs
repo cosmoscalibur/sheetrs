@@ -151,6 +151,10 @@ impl<'r, 'a> Table<'r, 'a> {
 }
 
 impl Resolver for Table<'_, '_> {
+    fn clock(&self) -> Option<std::rc::Rc<dyn Fn() -> f64>> {
+        self.base.clock()
+    }
+
     fn resolve(&self, sheet: usize, pos: CellPos) -> Option<Value> {
         if let Some(with) = self.replacement_of(sheet, pos) {
             return Some(self.value_of(with));

@@ -31,13 +31,14 @@ results of the model.
 | A reference that only gives its place (`ROW(A5)`, `COLUMNS(A5:C6)`, `ISFORMULA(A5)`, `FORMULA(A5)`) is a reader of the cell it names when that cell changes: `Dependencies::recalculate_changed` calculates the formula again, as `readers_of` lists it and as the office does (a cached value of `ROW(A5)` is replaced when `A5` is typed over, and a formula that reads another cell keeps its cached value). The result of `ROW` does not change with the cell, but `ISFORMULA` and `FORMULA` do when the cell goes from a value to a formula, and one rule for the whole family costs a calculation of a cheap formula. The pruning of the compilation reads `Cone::places` apart, because there the cell has to exist but its value is not an input. | `changed_cell_calculates_position_readers` in `sheetrs-calc` and `position_readers_follow_changed_cell` (oracle) |
 
 `TODAY` and `NOW` are the moment of `Options::now`, a `Clock`: `Fixed` is a serial date of the date
-system of the workbook, `Utc` is the time of the system in UTC and `Local` is the time of the system in the time zone that
-the system where the calculation runs has at that instant, UTC where the system has none. Both are converted
-to a serial date of the date system. The clock is read once per pass, and only when the pass has a formula to calculate
-(`Options::all` makes every formula due): a pass with nothing due reads none. On WebAssembly, which has no zone to read
-(measured in [WebAssembly](../compile/wasm.md)), `Local` is `Error::LocalClock` where the clock is read and `Utc` and `Fixed`
-work. Tests: `utc_clock_is_the_system_time`,
-`local_clock_is_the_system_time_in_the_zone_of_the_system`, `local_clock_is_an_error_on_webassembly`, `clock_is_read_only_where_a_formula_is_calculated` and
+system of the workbook that every call gives, `Utc` is the time of the system in UTC, `Offset` is the time of the system at a
+fixed offset from UTC and `Local` is the time of the system in the time zone that the system where the calculation runs has at that
+instant. The clocks of the system are read in each call of `NOW` and `TODAY`, as the oracle does for each cell, and converted to a
+serial date of the date system; a calculation with no call reads none. On WebAssembly, which has no zone to read (measured in
+[WebAssembly](../compile/wasm.md)), `Local` reads UTC and `Report::warnings` says so. Tests: `utc_clock_is_the_system_time`,
+`offset_clock_is_the_system_time_in_utc_plus_the_offset`, `local_clock_is_the_system_time_in_the_zone_of_the_system`,
+`local_clock_gives_no_warning_where_the_system_has_a_zone`, `local_clock_reads_utc_and_warns_on_webassembly`,
+`each_call_of_now_reads_the_system_clock`, `every_call_gives_the_moment_that_is_given`, `clock_is_read_only_by_now_and_today` and
 `clock_outside_dates_errors` in `sheetrs-calc`.
 
 The oracle evaluates `NOW` and `TODAY` when each cell is read, which is minutes after the file is
