@@ -6,8 +6,8 @@ mod paths;
 use common::{TestResult, at, formula, num, text, workbook};
 use sheetrs_calc::{Clock, Options, recalculate};
 use sheetrs_compile::{
-    Data, Error, Manifest, Now, Program, RunOptions, Scalar, Values, artifact, compile, compile_at,
-    decode, detect, encode, payload_of,
+    Data, Error, Manifest, Now, Offset, Program, RunOptions, Scalar, Values, artifact, compile,
+    compile_at, decode, detect, encode, payload_of,
 };
 use sheetrs_core::{CellPos, DateSystem, Settings, Value, ValueRef, Workbook};
 
@@ -172,6 +172,11 @@ fn manifest_json_roundtrip() -> TestResult {
     Ok(())
 }
 
+/// The offset of `minutes` east of UTC.
+fn offset(minutes: i16) -> Now {
+    Now::Offset(Offset::from_minutes(minutes).expect("under a day"))
+}
+
 /// The moment of `text`, as the clock of a workbook of the date system.
 fn clock_of(text: &str, date_system: DateSystem) -> Result<Clock, Box<dyn std::error::Error>> {
     Ok(text.parse::<Now>()?.clock(date_system)?)
@@ -182,9 +187,11 @@ fn now_reads_a_clock_an_offset_a_timestamp_or_a_serial() -> TestResult {
     let system = DateSystem::Date1900;
     assert_eq!("local".parse::<Now>()?, Now::Local);
     assert_eq!("utc".parse::<Now>()?, Now::Utc);
-    assert_eq!("+05:30".parse::<Now>()?, Now::Offset(19_800));
-    assert_eq!("-03:00".parse::<Now>()?, Now::Offset(-10_800));
-    assert_eq!("+00:00".parse::<Now>()?, Now::Offset(0));
+    assert_eq!("+05:30".parse::<Now>()?, offset(330));
+    assert_eq!("-03:00".parse::<Now>()?, offset(-180));
+    assert_eq!("+00:00".parse::<Now>()?, offset(0));
+    assert_eq!("-00:00".parse::<Now>()?, offset(0));
+    assert_eq!("+23:59".parse::<Now>()?, offset(1_439));
     assert_eq!("46000.5".parse::<Now>()?, Now::Serial(46_000.5));
     assert_eq!(clock_of("46000.5", system)?, Clock::Fixed(46_000.5));
     // 1970-01-01 is the serial 25569 of the 1900 system.
@@ -237,6 +244,95 @@ fn a_timestamp_is_a_serial_of_the_date_system_of_the_workbook() -> TestResult {
     Ok(())
 }
 
+/// The serial date that the timestamp `text` fixes in a workbook of `date_system`.
+fn serial_of(text: &str, date_system: DateSystem) -> Result<f64, Box<dyn std::error::Error>> {
+    match clock_of(text, date_system)? {
+        Clock::Fixed(serial) => Ok(serial),
+        other => Err(format!("{text}: {other:?}").into()),
+    }
+}
+
+/// The fraction of a second of a timestamp is part of the time, before 1970 as well as after it.
+#[test]
+fn a_timestamp_keeps_the_fraction_of_a_second() -> TestResult {
+    let system = DateSystem::Date1900;
+    for (text, serial) in [
+        ("1970-01-01T00:00:00.5", 25_569.0 + 0.5 / 86_400.0),
+        ("1970-01-01T00:00:01.25", 25_569.0 + 1.25 / 86_400.0),
+        ("1969-12-31T23:59:59.5", 25_569.0 - 0.5 / 86_400.0),
+        ("1969-12-31T23:59:58.75", 25_569.0 - 1.25 / 86_400.0),
+        ("1900-01-01T12:00:00.25", 2.5 + 0.25 / 86_400.0),
+        ("1899-12-29T12:00:00.5", -0.5 + 0.5 / 86_400.0),
+    ] {
+        let got = serial_of(text, system)?;
+        assert!((got - serial).abs() < 1e-11, "{text}: {got}, {serial}");
+    }
+    Ok(())
+}
+
+/// Leap days are days of the calendar of the date system: 1900 is not a leap year, 2000 is.
+#[test]
+fn a_timestamp_counts_the_leap_days() -> TestResult {
+    let (system_1900, system_1904) = (DateSystem::Date1900, DateSystem::Date1904);
+    for (text, system, serial) in [
+        ("2024-02-29", system_1900, 45_351.0),
+        ("2024-03-01", system_1900, 45_352.0),
+        ("2000-02-29", system_1900, 36_585.0),
+        ("1900-02-28", system_1900, 60.0),
+        ("1900-03-01", system_1900, 61.0),
+        ("1904-02-29", system_1904, 59.0),
+        ("1904-03-01", system_1904, 60.0),
+        ("2024-02-29", system_1904, 45_351.0 - 1_462.0),
+    ] {
+        assert_eq!(serial_of(text, system)?, serial, "{text} in {system:?}");
+    }
+    for bad in ["1900-02-29", "2023-02-29", "2100-02-29"] {
+        assert!(
+            matches!(bad.parse::<Now>(), Err(Error::Now(_))),
+            "{bad} is accepted"
+        );
+    }
+    Ok(())
+}
+
+/// A day before the zero of the date system is a negative serial, as `LibreOffice` counts it (`DATE(1899;12;29)` is
+/// -1 in the 1900 system, and `DATE(1903;12;31)` is -1 in the 1904 one).
+#[test]
+fn a_timestamp_before_the_zero_of_the_date_system_is_a_negative_serial() -> TestResult {
+    let (system_1900, system_1904) = (DateSystem::Date1900, DateSystem::Date1904);
+    for (text, system, serial) in [
+        ("1899-12-30", system_1900, 0.0),
+        ("1899-12-29", system_1900, -1.0),
+        ("1850-01-01", system_1900, -18_260.0),
+        ("1904-01-01", system_1904, 0.0),
+        ("1903-12-31", system_1904, -1.0),
+        ("1900-03-01", system_1904, -1_401.0),
+        ("1850-01-01", system_1904, -19_722.0),
+    ] {
+        assert_eq!(serial_of(text, system)?, serial, "{text} in {system:?}");
+    }
+    assert_eq!(
+        serial_of("1903-12-31T18:00", system_1904)?,
+        -1.0 + 0.75,
+        "a time of a negative day is counted from the start of that day"
+    );
+    Ok(())
+}
+
+/// The `Z` that closes a timestamp is ignored with the rest of its offset, a date alone included.
+#[test]
+fn a_timestamp_may_end_in_z_with_or_without_a_time() -> TestResult {
+    for good in [
+        "2026-11-27Z",
+        "2026-11-27z",
+        "2026-11-27T00:00Z",
+        "2026-11-27t00:00:00z",
+    ] {
+        assert_eq!(serial_of(good, DateSystem::Date1900)?, 46_353.0, "{good}");
+    }
+    Ok(())
+}
+
 #[test]
 fn now_refuses_what_is_not_a_clock_an_offset_a_timestamp_or_a_serial() {
     for bad in [
@@ -261,9 +357,9 @@ fn now_refuses_what_is_not_a_clock_an_offset_a_timestamp_or_a_serial() {
     }
 }
 
-/// The `now` of a manifest is written as it is read.
+/// The `now` of a manifest is written back by its value, as it is read.
 #[test]
-fn manifest_now_is_kept_as_it_is_written() -> TestResult {
+fn manifest_now_is_written_back_by_its_value() -> TestResult {
     for written in [
         r#""local""#,
         r#""utc""#,
@@ -288,6 +384,29 @@ fn manifest_now_is_kept_as_it_is_written() -> TestResult {
             .to_json()?
             .contains("now")
     );
+    Ok(())
+}
+
+/// What a manifest writes back is the canonical spelling of `now`, not the characters it was read from: a date alone has
+/// its time, a timestamp loses the offset it wrote, and `-00:00` is `+00:00`.
+#[test]
+fn manifest_now_is_written_in_its_canonical_spelling() -> TestResult {
+    for (read, written) in [
+        (r#""2026-11-27""#, r#""2026-11-27T00:00:00""#),
+        (r#""2026-11-27T14:30:00Z""#, r#""2026-11-27T14:30:00""#),
+        (r#""2026-11-27 14:30-05:00""#, r#""2026-11-27T14:30:00""#),
+        (r#""-00:00""#, r#""+00:00""#),
+        ("46000", "46000.0"),
+    ] {
+        let manifest =
+            Manifest::from_json(format!(r#"{{"version": 2, "now": {read}}}"#).as_bytes())?;
+        let value: serde_json::Value = serde_json::from_str(&manifest.to_json()?)?;
+        assert_eq!(
+            value["now"],
+            serde_json::from_str::<serde_json::Value>(written)?,
+            "{read}"
+        );
+    }
     Ok(())
 }
 
@@ -323,14 +442,14 @@ fn compiled_with(
     Ok(compile_at(&mut book, Some(&manifest), None, given)?.payload)
 }
 
-/// Nothing is resolved when compiling: the payload keeps `now` as it was given, and the one given to the compiler wins
+/// Nothing is resolved when compiling: the payload keeps the `now` it was given, and the one given to the compiler wins
 /// over the one of the manifest.
 #[test]
-fn payload_keeps_now_as_it_was_given() -> TestResult {
+fn payload_keeps_the_now_it_was_given() -> TestResult {
     for (declared, expected) in [
         (None, None),
         (Some(r#""utc""#), Some(Now::Utc)),
-        (Some(r#""-03:00""#), Some(Now::Offset(-10_800))),
+        (Some(r#""-03:00""#), Some(offset(-180))),
         (Some("46000.5"), Some(Now::Serial(46_000.5))),
     ] {
         let payload = compiled_with("NOW()", declared, None)?;
@@ -430,11 +549,7 @@ fn compiled_workbook_reads_the_moment_it_was_compiled_with() -> TestResult {
     assert_eq!(run(Some("46000.5"))?, 46_000.5);
     // The moment that a run gives wins over the one of the manifest.
     let payload = compiled_with("NOW()", Some("46000.5"), None)?;
-    for (given, ahead) in [
-        (Now::Utc, 0.0),
-        (Now::Local, 14.0),
-        (Now::Offset(-10_800), -3.0),
-    ] {
+    for (given, ahead) in [(Now::Utc, 0.0), (Now::Local, 14.0), (offset(-180), -3.0)] {
         let options = RunOptions {
             now: Some(given),
             ..RunOptions::default()
@@ -1892,5 +2007,29 @@ fn compiled_run_reads_the_line_breaks_of_the_text_as_the_workbook_it_was_compile
         length(sheetrs_core::CellLineBreaks::Dropped)?,
         Some(Scalar::Number(2.0))
     );
+    Ok(())
+}
+
+/// The warnings of the calculation of the compilation are those of the compilation: a platform with no time zone reads
+/// the local clock as UTC and says so, when a formula calls `NOW`.
+#[test]
+fn compilation_carries_the_warnings_of_its_calculation() -> TestResult {
+    let compile_with =
+        |formula_text: &str, now: Now| -> Result<Vec<String>, Box<dyn std::error::Error>> {
+            let mut book = workbook(&[("S", vec![("A1", formula(formula_text))])], &[], &[])?;
+            let manifest = Manifest::from_json(br#"{"version": 2, "outputs": [{"ref": "S!A1"}]}"#)?;
+            Ok(compile_at(&mut book, Some(&manifest), None, Some(now))?
+                .report
+                .warnings)
+        };
+    let local = compile_with("NOW()", Now::Local)?;
+    let has_zone = !cfg!(target_family = "wasm");
+    assert_eq!(
+        local.iter().any(|warning| warning.contains("local")),
+        !has_zone,
+        "{local:?}"
+    );
+    assert_eq!(compile_with("1+1", Now::Local)?.len(), 0);
+    assert_eq!(compile_with("NOW()", Now::Utc)?.len(), 0);
     Ok(())
 }

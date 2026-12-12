@@ -1711,21 +1711,14 @@ impl Graph {
         let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
         let source: &Workbook = workbook;
         let system = source.date_system();
-        let failed = Arc::new(AtomicBool::new(false));
-        let fell_to_utc = Arc::new(AtomicBool::new(false));
+        let trouble = Arc::new(ClockTrouble::default());
         // A chain of formulas that read each other is calculated one inside the other.
         let calculate = || {
-            // `NOW` and `TODAY` read the clock in each call, so nothing is read when no formula calls them.
+            // The clock is read in each call of `NOW` and `TODAY`.
             let (fixed, live) = match now {
                 crate::Clock::Fixed(serial) => (serial, None),
                 clock => {
-                    let (failed, fell_to_utc) = (Arc::clone(&failed), Arc::clone(&fell_to_utc));
-                    let read: Rc<dyn Fn() -> f64> = Rc::new(move || {
-                        clock.serial(system, &fell_to_utc).unwrap_or_else(|_| {
-                            failed.store(true, Ordering::Relaxed);
-                            0.0
-                        })
-                    });
+                    let read = ClockTrouble::reading(&trouble, clock, system);
                     (0.0, Some(read))
                 }
             };
@@ -1789,11 +1782,11 @@ impl Graph {
         let Some((results, looped, loops, spills)) = finished else {
             return Err(Error::ChainTooLong);
         };
-        if failed.load(Ordering::Relaxed) {
+        if trouble.failed.load(Ordering::Relaxed) {
             return Err(Error::Clock);
         }
         let mut report = self.build_report(&looped, loops);
-        if fell_to_utc.load(Ordering::Relaxed) {
+        if trouble.fell_to_utc.load(Ordering::Relaxed) {
             report.warnings.push(crate::LOCAL_CLOCK_WARNING.to_owned());
         }
         let (calculated, respilled) = self.store(workbook, results, &spills, pass)?;
@@ -2014,6 +2007,37 @@ enum State {
     Waiting,
     Calculating,
     Done,
+}
+
+/// What the reads of the clock of a calculation found, set from the closure that the calls of `NOW` and `TODAY`
+/// share with the calculation.
+#[derive(Default)]
+struct ClockTrouble {
+    /// A reading failed: the time is not a date of the workbook.
+    failed: AtomicBool,
+    /// The local clock read UTC because the platform has no time zone.
+    fell_to_utc: AtomicBool,
+}
+
+impl ClockTrouble {
+    /// The reading of `clock` that each call of `NOW` and `TODAY` makes, which notes in `this` what it finds.
+    fn reading(
+        this: &Arc<Self>,
+        clock: crate::Clock,
+        system: sheetrs_core::DateSystem,
+    ) -> Rc<dyn Fn() -> f64> {
+        let trouble = Arc::clone(this);
+        Rc::new(move || {
+            let Ok((serial, fell_to_utc)) = clock.serial(system) else {
+                trouble.failed.store(true, Ordering::Relaxed);
+                return 0.0;
+            };
+            if fell_to_utc {
+                trouble.fell_to_utc.store(true, Ordering::Relaxed);
+            }
+            serial
+        })
+    }
 }
 
 /// The calculation in progress: what each formula that is due has given, and the formulas being

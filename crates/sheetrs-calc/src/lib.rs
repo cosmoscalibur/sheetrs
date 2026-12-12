@@ -13,8 +13,26 @@ pub use graph::{Cone, Report};
 pub(crate) const LOCAL_CLOCK_WARNING: &str =
     "the platform has no local time zone: the local clock reads UTC";
 
+/// An offset from UTC, east of it, in whole minutes and under a day: the offsets that a clock at an offset can have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Offset(i16);
+
+impl Offset {
+    /// The offset of `minutes` east of UTC (west when it is negative), when it is under 24 hours.
+    #[must_use]
+    pub fn from_minutes(minutes: i16) -> Option<Self> {
+        (minutes.unsigned_abs() < 24 * 60).then_some(Self(minutes))
+    }
+
+    /// The minutes east of UTC.
+    #[must_use]
+    pub fn minutes(self) -> i16 {
+        self.0
+    }
+}
+
 /// Where the moment of a calculation comes from, which `TODAY` and `NOW` give. The clocks of the system are read in
-/// each call of `NOW` and `TODAY`, so nothing is read when no formula calls them.
+/// each call of `NOW` and `TODAY`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Clock {
     /// A serial date of the date system of the workbook with the time as its fraction, which every call gives.
@@ -26,27 +44,26 @@ pub enum Clock {
     Local,
     /// The clock of the system in UTC.
     Utc,
-    /// The clock of the system at a fixed offset from UTC, in seconds east of it.
-    Offset(i32),
+    /// The clock of the system at a fixed offset from UTC.
+    Offset(Offset),
 }
 
 impl Clock {
-    /// The moment as a serial date of `date_system`. `fell_to_utc` is set when the local clock reads UTC
-    /// because the platform has no time zone.
+    /// The moment as a serial date of `date_system`, with microseconds as the finest part, and whether the local
+    /// clock read UTC because the platform has no time zone.
     pub(crate) fn serial(
         self,
         date_system: sheetrs_core::DateSystem,
-        fell_to_utc: &std::sync::atomic::AtomicBool,
-    ) -> Result<f64, Error> {
+    ) -> Result<(f64, bool), Error> {
         if let Self::Fixed(serial) = self {
-            return Ok(serial);
+            return Ok((serial, false));
         }
         let elapsed = since_epoch()?;
         let seconds = i64::try_from(elapsed.as_secs()).map_err(|_| Error::Clock)?;
-        let offset = match self {
-            Self::Local => local_offset(seconds, fell_to_utc)?,
-            Self::Offset(east) => i64::from(east),
-            Self::Fixed(_) | Self::Utc => 0,
+        let (offset, fell_to_utc) = match self {
+            Self::Local => local_offset(seconds)?,
+            Self::Offset(east) => (i64::from(east.minutes()) * 60, false),
+            Self::Fixed(_) | Self::Utc => (0, false),
         };
         let local = seconds.checked_add(offset).ok_or(Error::Clock)?;
         let day = date_system
@@ -54,25 +71,29 @@ impl Clock {
             .and_then(|serial| i32::try_from(serial).ok())
             .ok_or(Error::Clock)?;
         let seconds = u32::try_from(local.rem_euclid(86_400)).map_err(|_| Error::Clock)?;
-        Ok(f64::from(day)
-            + f64::from(seconds) / 86_400.0
-            + f64::from(elapsed.subsec_nanos()) / 8.64e13)
+        Ok((
+            f64::from(day)
+                + f64::from(seconds) / 86_400.0
+                + f64::from(elapsed.subsec_micros()) / 8.64e10,
+            fell_to_utc,
+        ))
     }
 }
 
-/// The offset from UTC, in seconds, of the time zone of the system at the instant `seconds` after the Unix epoch.
+/// The offset from UTC, in seconds, of the time zone of the system at the instant `seconds` after the Unix epoch, and
+/// whether it is UTC because the platform has no time zone.
 #[cfg(not(target_family = "wasm"))]
-fn local_offset(seconds: i64, _fell_to_utc: &std::sync::atomic::AtomicBool) -> Result<i64, Error> {
+fn local_offset(seconds: i64) -> Result<(i64, bool), Error> {
     let instant = jiff::Timestamp::new(seconds, 0).map_err(|_| Error::Clock)?;
-    Ok(i64::from(
-        jiff::tz::TimeZone::system().to_offset(instant).seconds(),
+    Ok((
+        i64::from(jiff::tz::TimeZone::system().to_offset(instant).seconds()),
+        false,
     ))
 }
 
 #[cfg(target_family = "wasm")]
-fn local_offset(_seconds: i64, fell_to_utc: &std::sync::atomic::AtomicBool) -> Result<i64, Error> {
-    fell_to_utc.store(true, std::sync::atomic::Ordering::Relaxed);
-    Ok(0)
+fn local_offset(_seconds: i64) -> Result<(i64, bool), Error> {
+    Ok((0, true))
 }
 
 /// The time since the Unix epoch that the system gives. A browser target has no system clock

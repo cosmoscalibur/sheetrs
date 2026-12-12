@@ -2,7 +2,7 @@
 
 use std::error::Error as StdError;
 
-use sheetrs_calc::{Clock, Options, recalculate};
+use sheetrs_calc::{Clock, Offset, Options, recalculate};
 use sheetrs_core::{
     Cell, CellPos, DateSystem, ErrorKind, Formula, FormulaRef, Value, ValueRef, Workbook,
 };
@@ -861,8 +861,9 @@ fn local_clock_is_the_system_time_in_the_zone_of_the_system() -> Result<(), Box<
 /// A clock at an offset from UTC is the system time in UTC plus that offset.
 #[test]
 fn offset_clock_is_the_system_time_in_utc_plus_the_offset() -> Result<(), Box<dyn StdError>> {
-    for (seconds, hours) in [(19_800, 5.5), (-10_800, -3.0), (0, 0.0)] {
-        let offset = at_clock(DateSystem::Date1900, Clock::Offset(seconds), "NOW()")??;
+    for (minutes, hours) in [(330, 5.5), (-180, -3.0), (0, 0.0)] {
+        let clock = Clock::Offset(Offset::from_minutes(minutes).ok_or("an offset")?);
+        let offset = at_clock(DateSystem::Date1900, clock, "NOW()")??;
         let utc = at_clock(DateSystem::Date1900, Clock::Utc, "NOW()")??;
         assert!(
             (offset - utc - hours / 24.0).abs() < 1e-3,
@@ -870,6 +871,20 @@ fn offset_clock_is_the_system_time_in_utc_plus_the_offset() -> Result<(), Box<dy
         );
     }
     Ok(())
+}
+
+/// An offset is under a day, east or west, which is what `+hh:mm` can write.
+#[test]
+fn offset_is_under_a_day() {
+    for minutes in [0, 1, -1, 1_439, -1_439] {
+        assert_eq!(
+            Offset::from_minutes(minutes).map(Offset::minutes),
+            Some(minutes)
+        );
+    }
+    for minutes in [1_440, -1_440, i16::MAX, i16::MIN] {
+        assert_eq!(Offset::from_minutes(minutes), None, "{minutes}");
+    }
 }
 
 /// A platform with a zone of the system reads the local clock without a warning.
@@ -930,12 +945,46 @@ fn column_at_clock(now: Clock, formula: &str, count: u32) -> Result<Vec<f64>, Bo
 /// `NOW` reads the system clock in each call, so the calls of one calculation do not give one moment.
 #[test]
 fn each_call_of_now_reads_the_system_clock() -> Result<(), Box<dyn StdError>> {
-    for clock in [Clock::Utc, Clock::Local, Clock::Offset(3_600)] {
+    let hour = Clock::Offset(Offset::from_minutes(60).ok_or("an offset")?);
+    for clock in [Clock::Utc, Clock::Local, hour] {
         let calls = column_at_clock(clock, "NOW()", 5_000)?;
         let earliest = calls.iter().copied().fold(f64::INFINITY, f64::min);
         let latest = calls.iter().copied().fold(f64::NEG_INFINITY, f64::max);
         assert!(earliest < latest, "{clock:?}: every call gave {earliest}");
     }
+    Ok(())
+}
+
+/// The calls of `NOW` and `TODAY` inside one formula read the clock apart, as the oracle does (`oracle_clock`), and the
+/// comparison of two readings is the one of any two numbers, which takes them as equal when they differ by the last
+/// bits.
+#[test]
+fn two_calls_in_one_formula_are_two_readings_that_compare_equal() -> Result<(), Box<dyn StdError>> {
+    let value = |formula: &str, clock: Clock| -> Result<Value, Box<dyn StdError>> {
+        let mut workbook = Workbook::new();
+        let mut sheet = workbook.sheet_builder("S1");
+        put(&mut sheet, 0, 0, Value::Empty, Some(formula), true)?;
+        sheet.finish();
+        recalculate(
+            &mut workbook,
+            Options {
+                now: clock,
+                all: false,
+            },
+        )?;
+        value_of(&workbook, 0, 0)
+    };
+    assert_eq!(value("NOW()=NOW()", Clock::Utc)?, Value::Bool(true));
+    assert_eq!(value("TODAY()=TODAY()", Clock::Utc)?, Value::Bool(true));
+    let Value::Number(apart) = value("NOW()-NOW()", Clock::Utc)? else {
+        return Err("not a number".into());
+    };
+    // Under a second, which is 1.2e-5 of a day.
+    assert!(apart.abs() < 1.2e-5, "{apart}");
+    assert_eq!(
+        value("NOW()-NOW()", Clock::Fixed(46_000.5))?,
+        Value::Number(0.0)
+    );
     Ok(())
 }
 
@@ -986,13 +1035,6 @@ fn clock_is_read_only_by_now_and_today() -> Result<(), Box<dyn StdError>> {
             "{formula}"
         );
     }
-    Ok(())
-}
-
-#[test]
-fn clock_outside_dates_errors() -> Result<(), Box<dyn StdError>> {
-    let result = at_clock(DateSystem::Custom { zero: i64::MIN }, Clock::Utc, "NOW()")?;
-    assert!(matches!(result, Err(sheetrs_calc::Error::Clock)));
     Ok(())
 }
 

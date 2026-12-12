@@ -200,7 +200,7 @@ fn now_is_the_local_clock_unless_it_says_otherwise() -> TestResult {
     Ok(())
 }
 
-/// A compiled workbook keeps the `--now` it was compiled with as it was given: a clock is read again in each run, in the
+/// A compiled workbook keeps the `--now` it was compiled with unresolved: a clock is read again in each run, in the
 /// zone where it runs, and a timestamp or a serial date is the moment of every run. The `--now` of a run wins.
 #[test]
 fn a_compiled_workbook_keeps_the_now_it_was_compiled_with() -> TestResult {

@@ -4,7 +4,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use sheetrs_calc::Clock;
+use sheetrs_calc::{Clock, Offset};
 use sheetrs_core::DateSystem;
 
 use crate::Error;
@@ -18,8 +18,8 @@ pub enum Now {
     Local,
     /// The clock of the system in UTC.
     Utc,
-    /// The clock of the system at a fixed offset from UTC, in seconds east of it.
-    Offset(i32),
+    /// The clock of the system at a fixed offset from UTC.
+    Offset(Offset),
     /// The date and the time that the timestamp writes, in the date system of the workbook. The offset that
     /// the timestamp writes, if any, is not part of the moment.
     Timestamp(jiff::civil::DateTime),
@@ -37,7 +37,7 @@ impl Now {
         Ok(match self {
             Self::Local => Clock::Local,
             Self::Utc => Clock::Utc,
-            Self::Offset(seconds) => Clock::Offset(seconds),
+            Self::Offset(offset) => Clock::Offset(offset),
             Self::Serial(serial) => Clock::Fixed(serial),
             Self::Timestamp(civil) => Clock::Fixed(
                 serial_of(civil, date_system).ok_or_else(|| Error::Now(self.to_string()))?,
@@ -65,20 +65,20 @@ fn serial_of(civil: jiff::civil::DateTime, date_system: DateSystem) -> Option<f6
     )
 }
 
-/// The seconds east of UTC that `text` (`+05:30`, `-03:00`) writes.
-fn offset_of(text: &str) -> Option<i32> {
+/// The offset that `text` (`+05:30`, `-03:00`) writes.
+fn offset_of(text: &str) -> Option<Offset> {
     let bytes = text.as_bytes();
     let [sign @ (b'+' | b'-'), h1, h2, b':', m1, m2] = *bytes else {
         return None;
     };
-    let digit = |byte: u8| byte.is_ascii_digit().then(|| i32::from(byte - b'0'));
+    let digit = |byte: u8| byte.is_ascii_digit().then(|| i16::from(byte - b'0'));
     let hours = digit(h1)? * 10 + digit(h2)?;
     let minutes = digit(m1)? * 10 + digit(m2)?;
-    if hours > 23 || minutes > 59 {
+    if minutes > 59 {
         return None;
     }
-    let seconds = hours * 3_600 + minutes * 60;
-    Some(if sign == b'-' { -seconds } else { seconds })
+    let total = hours * 60 + minutes;
+    Offset::from_minutes(if sign == b'-' { -total } else { total })
 }
 
 impl FromStr for Now {
@@ -91,8 +91,8 @@ impl FromStr for Now {
             "utc" => return Ok(Self::Utc),
             _ => {}
         }
-        if let Some(seconds) = offset_of(text) {
-            return Ok(Self::Offset(seconds));
+        if let Some(offset) = offset_of(text) {
+            return Ok(Self::Offset(offset));
         }
         if let Ok(serial) = text.parse::<f64>() {
             return if serial.is_finite() {
@@ -119,17 +119,14 @@ impl fmt::Display for Now {
         match self {
             Self::Local => formatter.write_str("local"),
             Self::Utc => formatter.write_str("utc"),
-            Self::Offset(seconds) => {
-                let (sign, seconds) = if *seconds < 0 {
-                    ('-', -seconds)
-                } else {
-                    ('+', *seconds)
-                };
+            Self::Offset(offset) => {
+                let minutes = offset.minutes();
                 write!(
                     formatter,
-                    "{sign}{:02}:{:02}",
-                    seconds / 3_600,
-                    seconds / 60 % 60
+                    "{}{:02}:{:02}",
+                    if minutes < 0 { '-' } else { '+' },
+                    minutes.unsigned_abs() / 60,
+                    minutes.unsigned_abs() % 60
                 )
             }
             Self::Timestamp(civil) => write!(formatter, "{civil}"),

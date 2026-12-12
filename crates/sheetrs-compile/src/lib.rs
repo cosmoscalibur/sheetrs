@@ -33,8 +33,8 @@ pub use payload::{
 };
 pub use plan::detect;
 pub use run::{Program, RunOptions, read_book, reference_run, write_book};
-pub use sheetrs_calc::Clock;
 pub use sheetrs_calc::Report as Calculation;
+pub use sheetrs_calc::{Clock, Offset};
 pub use sheetrs_core::SecurityWarning;
 pub use target::Target;
 
@@ -49,7 +49,7 @@ pub struct Report {
     pub model_bytes: usize,
     /// The size of the dependencies before they are compressed.
     pub graph_bytes: usize,
-    /// Why the compiler kept more than the manifest asks.
+    /// Why the compiler kept more than the manifest asks, and what the calculation of the compilation warned of.
     pub warnings: Vec<String>,
     /// The macro warning of the workbook, when a formula that stays calls a macro; a workbook
     /// whose pruning leaves no such formula gives none.
@@ -79,11 +79,12 @@ pub fn compile(
 }
 
 /// Compiles `workbook`: it is calculated as `LibreOffice` calculates a workbook it opens, at the
-/// moment `now` gives (the one of the manifest, or the local clock, when it is `None`), and
-/// what is kept of it is that state, with the dependencies of its
-/// formulas. The manifest of the payload gives `now` as it was given, so that the compiled form
-/// reads the clock again in each run unless `now` is a timestamp or a serial date. With no `manifest` the inputs and outputs are detected. The workbook is pruned to
-/// the cells and the sheets that the outputs depend on. `book` is the original file, which the
+/// moment `now` gives (the one of the manifest, or the local clock, when it is `None`), and what is kept of it is
+/// that state, with the dependencies of its formulas.
+///
+/// The manifest of the payload keeps `now` unresolved, so that the compiled form reads the clock again in each run
+/// unless `now` is a timestamp or a serial date. With no `manifest` the inputs and outputs are detected. The
+/// workbook is pruned to the cells and the sheets that the outputs depend on. `book` is the original file, which the
 /// artifact carries when it is given.
 ///
 /// # Errors
@@ -112,7 +113,8 @@ pub fn compile_at(
     };
     let now = now.or_else(|| manifest.and_then(|declared| declared.now));
     let clock = now.unwrap_or(Now::Local).clock(workbook.date_system())?;
-    sheetrs_calc::recalculate(workbook, sheetrs_calc::Options { now: clock, all })?;
+    let calculation =
+        sheetrs_calc::recalculate(workbook, sheetrs_calc::Options { now: clock, all })?;
     let workbook: &Workbook = workbook;
     let mut manifest = match manifest {
         Some(manifest) => manifest.clone(),
@@ -151,6 +153,7 @@ pub fn compile_at(
         None
     };
     let mut warnings = kept.warnings;
+    warnings.extend(calculation.warnings);
     warnings.extend(error_cells_warning(workbook, kept.cells.as_ref()));
     let (model, counts) = encode(workbook, kept.cells.as_ref())?;
     let model_bytes = model.len();
