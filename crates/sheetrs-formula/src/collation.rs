@@ -203,6 +203,27 @@ fn compile(order: &'static Order) -> Compiled {
     }
 }
 
+/// The second level of the mark at `at` in an order that reads the second level from the end: the one of the
+/// character that the mark makes with the letter before it (`ź` for an acute after `ž`), so that it compares with the
+/// marks that the letters of its class are written with, which weigh with their letter. `None` when the mark makes
+/// no character with it.
+fn mark_in_class_of(compiled: &Compiled, characters: &[char], at: usize) -> Option<u32> {
+    let mark = characters[at];
+    if combining_class(mark) == 0 {
+        return None;
+    }
+    let mut letter = *characters[..at]
+        .iter()
+        .rev()
+        .find(|c| combining_class(**c) == 0)?;
+    while let Some((base, _)) = split(letter) {
+        letter = base;
+    }
+    let joined = join(letter, mark)?;
+    let weight = entry_of(&compiled.characters, joined)?;
+    (primary_of(&compiled.characters, letter) == Some(weight.primary)).then_some(weight.secondary)
+}
+
 /// The first level of a character that the entries list.
 fn primary_of(characters: &[Entry], c: char) -> Option<u32> {
     characters
@@ -431,6 +452,11 @@ fn push_split(c: char, out: &mut Vec<char>) {
     }
 }
 
+/// Whether the character is made of a letter and two marks or more (`ệ` is `e`, a dot below and a circumflex).
+fn has_two_marks(c: char) -> bool {
+    split(c).is_some_and(|(letter, _)| split(letter).is_some())
+}
+
 /// Joins to the character at `start` the marks that follow it and that `accept` takes, given the character, the
 /// mark and the greatest class of the marks that stay between them; a mark that a mark of its class or a higher one
 /// is between it and the character does not join. The marks that stay keep their order.
@@ -456,16 +482,41 @@ fn join_marks(out: &mut Vec<char>, start: usize, accept: &dyn Fn(char, char, u8)
     out.truncate(kept);
 }
 
-/// Writes the text with the marks that follow a character joined to it as the order reads them into `out`. An
-/// order that `reads_decomposed` takes the characters as their letters and marks in the order of the classes of the
-/// marks; any other leaves the marks as written, and a mark that makes a letter of its own with the character
-/// (`joins_letter`) is joined to it past the marks of a lower class between them.
-fn normalize_into(
-    characters: &[char],
-    reads_decomposed: bool,
-    joins_letter: &dyn Fn(char, char) -> bool,
-    out: &mut Vec<char>,
-) {
+/// How an order reads the marks of a letter.
+struct Reading<'a> {
+    /// The characters are taken as their letters and marks in the order of the classes of the marks.
+    decomposed: bool,
+    /// The pairs of marks in which the first counts at no level when the second follows it.
+    absorbed: &'a [(u16, u16)],
+    /// Whether a mark makes a letter of its own with a letter: one that has a first level that the letter has not.
+    joins_letter: &'a dyn Fn(char, char) -> bool,
+    /// Whether a character is a letter of its own made of a letter and a mark (`ê` in Vietnamese), which takes no
+    /// further mark into a character: the marks that follow it are weighed after it.
+    is_own_letter: &'a dyn Fn(char) -> bool,
+}
+
+/// Removes from the marks that follow the character at `start` those that the next mark absorbs.
+fn drop_absorbed(out: &mut Vec<char>, start: usize, absorbed: &[(u16, u16)]) {
+    let mut kept = start + 1;
+    for read in start + 1..out.len() {
+        let mark = out[read];
+        let is_absorbed = out.get(read + 1).is_some_and(|&next| {
+            absorbed.iter().any(|&(first, second)| {
+                u32::from(first) == u32::from(mark) && u32::from(second) == u32::from(next)
+            })
+        });
+        if !is_absorbed {
+            out[kept] = mark;
+            kept += 1;
+        }
+    }
+    out.truncate(kept);
+}
+
+/// Writes the text with the marks that follow a character joined to it as the order reads them into `out`: the
+/// marks that the order absorbs are left out, a mark that makes a letter of its own with the character is joined to
+/// it past the marks of a lower class between them, and the others are joined to it.
+fn normalize_into(characters: &[char], reading: &Reading<'_>, out: &mut Vec<char>) {
     out.clear();
     let mut at = 0;
     while at < characters.len() {
@@ -474,25 +525,28 @@ fn normalize_into(
             end += 1;
         }
         let start = out.len();
-        if reads_decomposed {
+        if reading.decomposed {
             characters[at..end].iter().for_each(|&c| push_split(c, out));
             out[start + 1..].sort_by_key(|&mark| combining_class(mark));
+        } else if end == at + 1 && !has_two_marks(characters[at]) {
+            out.push(characters[at]);
         } else {
-            // A character with marks after it is its letter and its mark, which a later mark may make a letter of
-            // its own with.
-            if end == at + 1 {
-                out.push(characters[at]);
-            } else {
-                push_split(characters[at], out);
-                out.extend_from_slice(&characters[at + 1..end]);
-            }
+            // A character with marks after it, or one made of a letter and two marks, is its letter and its marks,
+            // which a later mark, or the second one, may make a letter of its own with.
+            push_split(characters[at], out);
+            out.extend_from_slice(&characters[at + 1..end]);
         }
-        if reads_decomposed {
+        drop_absorbed(out, start, reading.absorbed);
+        if reading.decomposed {
             join_marks(out, start, &|_, _, _| true);
         } else {
             // The letters of their own first, so that a mark between does not take the joint of the letter.
-            join_marks(out, start, &|base, mark, _| joins_letter(base, mark));
-            join_marks(out, start, &|_, _, blocking| blocking == 0);
+            join_marks(out, start, &|base, mark, _| {
+                (reading.joins_letter)(base, mark)
+            });
+            join_marks(out, start, &|base, _, blocking| {
+                blocking == 0 && !(reading.is_own_letter)(base)
+            });
         }
         at = end;
     }
@@ -500,11 +554,19 @@ fn normalize_into(
 
 /// A character joined with the marks that follow it that make one character with it, how many characters that took,
 /// and whether the letter is the other case of the one that the character is written with (`i` and a dot above is
-/// `İ`, a character of `twinless`).
-fn composed_at(characters: &[char], at: usize, twinless: &[(char, bool)]) -> (char, usize, bool) {
+/// `İ`, a character of `twinless`). A letter of its own (`is_own_letter`) takes no mark.
+fn composed_at(
+    characters: &[char],
+    at: usize,
+    twinless: &[(char, bool)],
+    is_own_letter: &dyn Fn(char) -> bool,
+) -> (char, usize, bool) {
     let (mut c, mut used, mut other) = (characters[at], 1, false);
     // The marks are not ASCII.
-    while let Some(mark) = characters.get(at + used).filter(|mark| !mark.is_ascii()) {
+    while let Some(mark) = characters
+        .get(at + used)
+        .filter(|mark| !mark.is_ascii() && !is_own_letter(c))
+    {
         let Some((joined, flipped)) = join(c, *mark).map(|joined| (joined, false)).or_else(|| {
             let joined = join(other_case(c)?, *mark)?;
             twinless
@@ -521,35 +583,42 @@ fn composed_at(characters: &[char], at: usize, twinless: &[(char, bool)]) -> (ch
     (c, used, other)
 }
 
-/// The characters and the weights of the texts that are being compared, kept for the next comparison so that none
-/// allocates.
+/// The characters of a text in the stages of their reading: as written (`composed`, until the marks are joined), as
+/// the order reads the marks (`characters`) and with the marks joined to their letters (`composed`), and which of
+/// those are written with the other case of their letter (`twins`).
 #[derive(Default)]
 struct Scratch {
     characters: Vec<char>,
     composed: Vec<char>,
     twins: Vec<bool>,
+}
+
+/// The buffers of the texts that are being compared, kept for the next comparison so that none allocates.
+#[derive(Default)]
+struct Buffers {
+    scratch: Scratch,
     first: Vec<Weight>,
     second: Vec<Weight>,
 }
 
 thread_local! {
-    static SCRATCH: std::cell::RefCell<Scratch> = std::cell::RefCell::default();
+    static BUFFERS: std::cell::RefCell<Buffers> = std::cell::RefCell::default();
 }
 
 /// Writes the weights of a text into `out`: the letters that are written with the marks that make them one character
-/// are that character, and a run of letters that the order sorts as one letter is one weight. `characters` and
-/// `composed` are the buffers of the text, before and after the marks are joined, and `twins` tells which characters
-/// of `composed` are written with the other case of their letter.
+/// are that character, and a run of letters that the order sorts as one letter is one weight.
 fn weights_into(
     text: &str,
     order: &Order,
     compiled: &Compiled,
-    buffers: (&mut Vec<char>, &mut Vec<char>, &mut Vec<bool>),
+    scratch: &mut Scratch,
     out: &mut Vec<Weight>,
 ) {
-    let (characters, composed, twins) = buffers;
-    characters.clear();
-    // `composed` holds the text as written until the marks are joined.
+    let Scratch {
+        characters,
+        composed,
+        twins,
+    } = scratch;
     composed.clear();
     composed.extend(text.chars());
     let joins_letter = |letter: char, mark: char| {
@@ -557,17 +626,23 @@ fn weights_into(
             primary_of(&compiled.characters, joined) != primary_of(&compiled.characters, letter)
         })
     };
-    normalize_into(
-        composed,
-        order.marks == Marks::Decomposed,
-        &joins_letter,
-        characters,
-    );
+    let is_own_letter = |c: char| {
+        split(c).is_some_and(|(letter, _)| {
+            primary_of(&compiled.characters, c) != primary_of(&compiled.characters, letter)
+        })
+    };
+    let reading = Reading {
+        decomposed: order.marks == Marks::Decomposed,
+        absorbed: order.absorbed,
+        joins_letter: &joins_letter,
+        is_own_letter: &is_own_letter,
+    };
+    normalize_into(composed, &reading, characters);
     composed.clear();
-    let mut at = 0;
     twins.clear();
+    let mut at = 0;
     while at < characters.len() {
-        let (c, used, other) = composed_at(characters, at, &compiled.twinless);
+        let (c, used, other) = composed_at(characters, at, &compiled.twinless, &is_own_letter);
         composed.push(c);
         twins.push(other);
         at += used;
@@ -615,6 +690,18 @@ fn push_run(
                 tertiary: *tertiary,
             });
             at += letters.len();
+        } else if let Some(secondary) = order
+            .backward
+            .then(|| mark_in_class_of(compiled, characters, at))
+            .flatten()
+        {
+            out.push(Weight {
+                primary: 0,
+                minor: 0,
+                secondary,
+                tertiary: 0,
+            });
+            at += 1;
         } else {
             let c = characters[at];
             push_character(order, compiled, c, out);
@@ -655,17 +742,15 @@ pub(crate) fn compare(a: &str, b: &str, sensitive: bool) -> Ordering {
         return compare_ascii(a.as_bytes(), b.as_bytes(), sensitive);
     }
     let compiled = order.compiled.get_or_init(|| compile(order));
-    SCRATCH.with(|scratch| {
-        let mut scratch = scratch.borrow_mut();
-        let Scratch {
-            characters,
-            composed,
-            twins,
+    BUFFERS.with(|buffers| {
+        let mut buffers = buffers.borrow_mut();
+        let Buffers {
+            scratch,
             first,
             second,
-        } = &mut *scratch;
-        weights_into(a, order, compiled, (characters, composed, twins), first);
-        weights_into(b, order, compiled, (characters, composed, twins), second);
+        } = &mut *buffers;
+        weights_into(a, order, compiled, scratch, first);
+        weights_into(b, order, compiled, scratch, second);
         compare_weights(first, second, order.backward, sensitive)
     })
 }

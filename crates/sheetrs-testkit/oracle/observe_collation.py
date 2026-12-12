@@ -16,7 +16,9 @@ start, length, relation]` copies the items of the root from `start` (the first o
 before and the others with the relations they have in the root) and `["l", item, relation]` is an item of its own.
 The output also has the pairs of letter and mark that are one character (`compositions`), the combining class of the
 marks (`combining`) and, for each locale, whether it reads two marks written in the other order as the same text
-(`normalization`). The output is the input of `gen_collation_data.py`, which numbers the sequences.
+(`normalization`) and, among the marks that make one character with a letter, the pairs in which the first counts at
+no level when the second follows it (`absorbed`). The output is the input of `gen_collation_data.py`, which numbers
+the sequences.
 """
 
 import difflib
@@ -110,6 +112,20 @@ class Order:
         acute, of class 230, and a dot below, of class 220) are the same text."""
         x = self.low
         return self.ci(x + "\u0301\u0323", x + "\u0323\u0301") == 0
+
+    def absorbed(self, marks):
+        """The pairs of marks `[first, second]` in which the first counts at no level when the second follows it (in
+        Lithuanian the dot above before an acute, a grave or a tilde): a letter with both is the letter with the
+        second, and the first alone is not nothing."""
+        x = self.low
+        return [
+            [first, second]
+            for first in marks
+            for second in marks
+            if self.ci(x + first + second, x + second) == 0
+            and self.ci(x + first, x) != 0
+            and self.ci(x + first, x + second) != 0
+        ]
 
     def ignorable(self, c):
         """Whether the character has no first level: a letter after it is the same as without it."""
@@ -291,12 +307,13 @@ def combining(known):
 
 
 def compositions(known):
-    """The pairs of a character and a mark that are written as one character, with that character."""
+    """The pairs of a character and a mark that are written as one character, with that character: the one that the
+    pair composes to (`A` and a ring are `Å`, not the sign of the angstrom, whose decomposition is `Å`)."""
     found = {}
     for code in range(0x80, 0x10000):
         c = chr(code)
         parts = unicodedata.normalize("NFD", c)
-        if len(parts) < 2 or c not in known:
+        if len(parts) < 2 or c not in known or unicodedata.normalize("NFC", c) != c:
             continue
         prefix = unicodedata.normalize("NFC", parts[:-1])
         if len(prefix) == 1 and prefix in known and parts[-1] in known:
@@ -304,7 +321,7 @@ def compositions(known):
     return found
 
 
-def observe(context, tag, chars, root_order, root_expansions, written_as, root):
+def observe(context, tag, chars, root_order, root_expansions, written_as, root, marks):
     """What the order of a locale makes of the root order."""
     order = Order(context, tag)
     contractions = order.contractions(written_as)
@@ -331,6 +348,7 @@ def observe(context, tag, chars, root_order, root_expansions, written_as, root):
         },
         "backward": order.backward(),
         "normalization": order.normalizes(),
+        "absorbed": order.absorbed(marks),
     }
 
 
@@ -358,6 +376,8 @@ def main():
         }
         ignorable = {c: root_order.ignorable(c) for c in chars}
         singles = [c for c in chars if c not in root_expansions]
+        joined = compositions(set(chars))
+        marks = sorted({mark for _, mark in joined})
         root_sequence = marked(
             with_ideographs(root_order, root_order.sequence(singles, ignorable)), ignorable
         )
@@ -376,7 +396,7 @@ def main():
             "root": [[item, relation] for item, relation in root],
             "root_empty": root_empty,
             "expansions": {c: list(v) for c, v in sorted(root_expansions.items())},
-            "compositions": [[a, b, c] for (a, b), c in sorted(compositions(set(chars)).items())],
+            "compositions": [[a, b, c] for (a, b), c in sorted(joined.items())],
             "combining": combining(chars),
             "orders": [],
         }
@@ -384,7 +404,9 @@ def main():
         failed = []
         for tag in tags:
             try:
-                entry = observe(context, tag, chars, root_order, root_expansions, written_as, root)
+                entry = observe(
+                    context, tag, chars, root_order, root_expansions, written_as, root, marks
+                )
             except (AssertionError, StopIteration, ValueError) as error:
                 failed.append(f"{tag}: {error!r}")
                 continue

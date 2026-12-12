@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 use std::error::Error as StdError;
 use std::fs;
+use std::io::ErrorKind;
 
 use sheetrs_core::{Cell, CellPos, Locale, Overrides, Settings, Value, Workbook};
 use sheetrs_formula::{Context, Dialect, Site, evaluate, parse};
@@ -70,22 +71,22 @@ fn observed(set: &str, mode: &str) -> Result<HashMap<String, Vec<usize>>, Box<dy
     Ok(found)
 }
 
-/// The words that the engine does not rank as the oracle does in a locale and mode, from
-/// `collation_open_defects.tsv`, or `collation_marks_open_defects.tsv` for the set of the marks
-/// (`docs/specs/model/l10n.md`).
+/// The words that the engine does not rank as the oracle does in a locale and mode, from the file of the set
+/// (`collation_open_defects.tsv`; a set that has none, as `marks_`, has no file) (`docs/specs/model/l10n.md`).
 fn open_defects(set: &str, mode: &str, tag: &str) -> Result<Vec<String>, Box<dyn StdError>> {
-    Ok(
-        fs::read_to_string(format!("{DATA}/collation_{set}open_defects.tsv"))?
-            .lines()
-            .filter(|line| !line.is_empty() && !line.starts_with('#'))
-            .filter_map(|line| {
-                let mut fields = line.splitn(3, '\t');
-                let (listed_mode, listed_tag, word) =
-                    (fields.next()?, fields.next()?, fields.next()?);
-                (listed_mode == mode && listed_tag == tag).then(|| word.to_owned())
-            })
-            .collect(),
-    )
+    let listed = match fs::read_to_string(format!("{DATA}/collation_{set}open_defects.tsv")) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        other => other?,
+    };
+    Ok(listed
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .filter_map(|line| {
+            let mut fields = line.splitn(3, '\t');
+            let (listed_mode, listed_tag, word) = (fields.next()?, fields.next()?, fields.next()?);
+            (listed_mode == mode && listed_tag == tag).then(|| word.to_owned())
+        })
+        .collect())
 }
 
 /// The words that the oracle ranks differently from the engine, as `word: oracle rank, engine rank`, and the
@@ -179,14 +180,13 @@ fn texts_written_with_marks_apart_from_their_letters_order_as_the_oracle()
     Ok(())
 }
 
-/// `=`, `<>` and `<` of texts that differ in case, in the shape of a letter or in how it is written, in the
-/// locales of `case_equal_observations.tsv` (`observe_locales.py` with `case_equal_inputs.txt`).
-#[test]
-fn texts_that_differ_in_case_or_shape_are_equal_or_ordered_as_the_oracle_has_them()
--> Result<(), Box<dyn StdError>> {
+/// The calculations of `case_equal_inputs.txt` that compare with `operator`, in the locales of
+/// `case_equal_observations.tsv` (`observe_locales.py`), that the engine does not give as the oracle does.
+fn case_differences(operator: &str) -> Result<Vec<String>, Box<dyn StdError>> {
     let inputs = fs::read_to_string(format!("{DATA}/case_equal_inputs.txt"))?;
     let inputs: Vec<&str> = inputs.lines().collect();
     let observed = fs::read_to_string(format!("{DATA}/case_equal_observations.tsv"))?;
+    let comparison = format!("\"{operator}\"");
     let mut found = Vec::new();
     for line in observed.lines() {
         let mut fields = line.splitn(3, '\t');
@@ -195,6 +195,9 @@ fn texts_that_differ_in_case_or_shape_are_equal_or_ordered_as_the_oracle_has_the
             return Err("observation".into());
         };
         let input = inputs.get(row.parse::<usize>()?).ok_or("row")?;
+        if !input.contains(&comparison) {
+            continue;
+        }
         let expression = parse(
             input,
             Dialect::Ooxml,
@@ -222,11 +225,32 @@ fn texts_that_differ_in_case_or_shape_are_equal_or_ordered_as_the_oracle_has_the
             }
         }
     }
-    assert!(
-        found.is_empty(),
-        "{} differences\n{}",
-        found.len(),
-        found.join("\n")
-    );
+    Ok(found)
+}
+
+/// `=` of texts that differ in case, in the shape of a letter or in how it is written is true where the oracle says.
+#[test]
+fn texts_that_differ_in_case_or_shape_are_equal_as_the_oracle_has_them()
+-> Result<(), Box<dyn StdError>> {
+    let found = case_differences("=")?;
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+/// `<>` of texts that differ in case, in the shape of a letter or in how it is written is true where the oracle says.
+#[test]
+fn texts_that_differ_in_case_or_shape_are_unequal_as_the_oracle_has_them()
+-> Result<(), Box<dyn StdError>> {
+    let found = case_differences("<>")?;
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+/// `<` of texts that differ in case, in the shape of a letter or in how it is written is true where the oracle says.
+#[test]
+fn texts_that_differ_in_case_or_shape_are_ordered_as_the_oracle_has_them()
+-> Result<(), Box<dyn StdError>> {
+    let found = case_differences("<")?;
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
 }

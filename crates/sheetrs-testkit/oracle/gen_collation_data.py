@@ -377,6 +377,8 @@ def main():
         "    pub(crate) empty: &'static [u16],",
         "    /// The letters that are one letter of their own.",
         "    pub(crate) contractions: &'static [&'static str],",
+        "    /// The pairs of marks in which the first counts at no level when the second follows it.",
+        "    pub(crate) absorbed: &'static [(u16, u16)],",
         "    /// The characters that this locale sorts as others and the root does not.",
         "    pub(crate) expansions: &'static [Expansion],",
         "    /// Whether the second level is read from the end of the text.",
@@ -477,6 +479,12 @@ def main():
                 *expansion_entries(order["expansions"], pool),
                 "];",
             ]
+        if order["absorbed"]:
+            lines += [
+                f"static {name}_ABSORBED: [(u16, u16); {len(order['absorbed'])}] = [",
+                *[f"    (0x{ord(a):X}, 0x{ord(b):X})," for a, b in order["absorbed"]],
+                "];",
+            ]
         lines.append(
             "static {}_CONTRACTIONS: [&str; {}] = [{}];".format(
                 name, len(contractions), ", ".join(rust_str(c) for c in contractions)
@@ -503,6 +511,7 @@ def main():
             if order["own_empty"]
             else "        empty: ROOT_EMPTY,",
             f"        contractions: &{name}_CONTRACTIONS,",
+            f"        absorbed: &{name}_ABSORBED," if order["absorbed"] else "        absorbed: &[],",
             f"        expansions: &{name}_EXPANSIONS,"
             if order["expansions"]
             else "        expansions: &[],",
