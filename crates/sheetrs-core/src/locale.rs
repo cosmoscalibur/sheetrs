@@ -76,10 +76,12 @@ impl Default for Locale {
     }
 }
 
-/// The identifiers of a language alone that the oracle reads in a format (`[$-11]`, and the ones it writes for a
-/// language, as `[$-7C14]`), with the language, and the country when it has one, that it takes them for
-/// (`lcid_primary_observations.tsv`); it ignores every other one (`[$-1A]`, `[$-2E]`, `[$-7]`), and `[$-14]`, which
-/// it reads as `no-NO`, is the identifier of a locale of the table.
+/// What the oracle reads an identifier of a language alone as in a format (`[$-11]`), with the language, and the country
+/// when it has one (`lcid_primary_observations.tsv`): the reading of an identifier, so several can name one language.
+/// The identifiers above `3FF` that it writes for a language (`[$-7C14]` for `nb`) are here too, because it reads
+/// them back as that language, and are also in `LANGUAGE_ONLY_IDENTIFIERS`, the writing of a language. It ignores
+/// every other identifier (`[$-1A]`, `[$-2E]`, `[$-7]`), and `[$-14]`, which it reads as `no-NO`, is the identifier of
+/// a locale of the table.
 const LANGUAGE_IDENTIFIERS: &[(u32, &str, Option<&str>)] = &[
     (0x4, "zh", Some("CN")),
     (0x9, "en", None),
@@ -130,7 +132,7 @@ const LANGUAGE_IDENTIFIERS: &[(u32, &str, Option<&str>)] = &[
 ];
 
 /// The identifier that the oracle writes in a format for a language that has no country
-/// (`lcid_language_observations.tsv`); for the other languages it writes none.
+/// (`lcid_language_observations.tsv`), the writing of a language; for the other languages it writes none.
 const LANGUAGE_ONLY_IDENTIFIERS: &[(&str, u32)] = &[
     ("ab", 0x6B4),
     ("ar", 0x1),
