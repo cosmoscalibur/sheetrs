@@ -6,7 +6,7 @@ use std::io::{Cursor, Read, Write};
 
 use sheetrs_calc::{Clock, Options, recalculate};
 use sheetrs_compile::{
-    Book, BookFormat, Program, RunOptions, Values, compile, read_book, write_book,
+    Book, BookFormat, Now, Program, RunOptions, Values, compile, read_book, write_book,
 };
 use sheetrs_core::{Cell, CellPos, CellRef, Formula, Validation, ValidationKind, Value, Workbook};
 
@@ -32,7 +32,7 @@ fn unique_path(stem: &str, format: BookFormat) -> std::path::PathBuf {
 
 fn options() -> RunOptions {
     RunOptions {
-        now: Some(46_000.5),
+        now: Some(Now::Serial(46_000.5)),
         seed: Some(1),
         all: false,
     }

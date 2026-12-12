@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 
 use sheetrs_calc::{Clock, Options, recalculate};
 use sheetrs_compile::{
-    Book, BookFormat, Data, Manifest, Program, RunOptions, Scalar, Target, Values, compile, detect,
-    read_book, reference_run, write_book,
+    Book, BookFormat, Data, Manifest, Now, Program, RunOptions, Scalar, Target, Values, compile,
+    detect, read_book, reference_run, write_book,
 };
 use sheetrs_core::{
     Cell, CellPos, CellRef, Formula, LineAttrs, LineVisibility, NamedExpression, Value, Workbook,
@@ -186,7 +186,7 @@ fn scenario_inputs(scenario: &[(&str, &str, CellInput)]) -> Values {
 
 fn options() -> RunOptions {
     RunOptions {
-        now: Some(46_000.5),
+        now: Some(Now::Serial(46_000.5)),
         seed: Some(1),
         all: false,
     }

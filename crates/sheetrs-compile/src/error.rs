@@ -15,6 +15,11 @@ pub enum Error {
     /// The manifest is of a version this build does not read.
     #[error("the manifest is of version {0}, which is not read")]
     ManifestVersion(u32),
+    /// A moment of `now` is not `local`, `utc`, an offset from UTC, a timestamp or a serial date.
+    #[error(
+        "{0:?} is not a moment: use local, utc, an offset such as +05:30, a timestamp such as 2026-11-27T14:30:00 or a serial date"
+    )]
+    Now(String),
     /// Two entries of the manifest answer to the same name or reference.
     #[error("the manifest names {0:?} twice")]
     Duplicate(String),

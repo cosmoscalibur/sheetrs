@@ -72,10 +72,9 @@ target, so one failing test hides the ones after it in its file.
   Running an artifact needs `-W max-wasm-stack=268435456` besides the flags above (see
   [WebAssembly](docs/specs/compile/wasm.md)).
 - The browser target, `wasm32-unknown-unknown`, is only compiled (`cargo check`), since running it needs a JavaScript host.
-- The local clock does not exist on these targets, whatever `TZ` and the files of the host say: the engine does not link the zone
-  features of `jiff` there and a calculation that needs the local clock is an error (see
-  [WebAssembly](docs/specs/compile/wasm.md)). The UTC clock is the default everywhere. The tests of the local clock start a process
-  with `TZ` set, so they run on native targets only and need the zone database of the system (`tzdata`, which the image has).
+- The local clock reads UTC on these targets, whatever `TZ` and the files of the host say: the engine does not link the zone
+  features of `jiff` there and the calculation warns (see [WebAssembly](docs/specs/compile/wasm.md)). The tests of the local clock
+  start a process with `TZ` set, so they run on native targets only and need the zone database of the system (`tzdata`, which the image has).
 
 ### Windows
 

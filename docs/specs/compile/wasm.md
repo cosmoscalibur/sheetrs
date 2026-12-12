@@ -29,27 +29,23 @@ Wasmtime 51 with `TZ=Asia/Kolkata`, with and without `--dir /usr/share/zoneinfo 
 its zone features gave UTC in all of them), so the engine does not link the zone database there and the local clock does not exist. UTC is the clock of
 every platform, and the default.
 
-Asking for the local clock on WebAssembly is an error and never a quiet UTC: a calculation that has a formula to calculate with
-`Clock::Local` ends with `Error::LocalClock` ("WebAssembly has no local time zone: give the moment or use the UTC clock").
-The moment of a calculation is read once per pass, and only when the pass has formulas to calculate, and `Options::all` makes every formula
-due: a run with nothing pending (no volatile formula, no changed input) reads no clock and so gives no error, while one with
-`--all` and any formula does, whether or not a formula reads `NOW`, because the engine passes the moment to each formula as a
-number and cannot tell beforehand which ones read it. A host that needs the local time of its zone gives the moment with `--now`
-(or `RunOptions::now`), which reads no clock; it is also what makes a payload compiled on a native target with `--local` run on a
-WebAssembly runtime. A payload compiled with the UTC clock (the default) runs there as it runs everywhere. Compiling on
-WebAssembly with `--local` records the choice in the payload, and the calculation that the compilation does is one more calculation: without `--now` it is the error as soon as a formula is due.
-The runtime of `wasm32-unknown-unknown` has no system clock either, so a run without a moment that has a formula to calculate is
-the error `Error::Clock`.
+The local clock on WebAssembly reads UTC, and the `warnings` of the `Report` of the calculation (`sheetrs_calc::Report`, `Program::report`)
+carry one warning ("the platform has no local time zone: the local clock reads UTC") when `NOW` or `TODAY` read it; the command line
+writes it on the standard error as `warning: ...`. The clock is read in each call of `NOW` and `TODAY`, so a calculation that has
+neither reads no clock and warns of nothing. `utc`, an offset, a timestamp and a serial date give the same on every platform.
+`sheetrs compile --target` of a WebAssembly triple takes any `--now`, and the calculation of the compilation follows the same rule.
+The runtime of `wasm32-unknown-unknown` has no system clock either, so a call of `NOW` or `TODAY` that reads a clock there is the
+error `Error::Clock`; a timestamp or a serial date reads none.
 
-The CLI reads `--now` with `jiff` on every target, including WebAssembly, with its `std` feature only (the zone features, `tz-system` and
+The moment of `--now` is read with `jiff` on every target, including WebAssembly, with its `std` feature only (the zone features, `tz-system` and
 `tzdb-zoneinfo`, are enabled for the engine on native targets alone).
 
 ## Observations
 
 | Behaviour | Test |
 | --- | --- |
-| The local clock is an error on WebAssembly where a formula is calculated (stale, or every formula with `Options::all`), and reads nothing where none is. | `local_clock_is_an_error_on_webassembly` and `clock_is_read_only_where_a_formula_is_calculated` in `sheetrs-calc` (runs under `scripts/ci-local.sh`) |
-| A payload compiled with the local clock on a native target is an error under the WebAssembly runtime without `--now` and runs with it; one compiled with the UTC clock runs. | `wasm_runs_the_local_clock_only_with_a_moment` in `sheetrs-cli` (needs `wasmtime` and the target) |
+| The local clock reads UTC on WebAssembly and the report warns once, only when `NOW` or `TODAY` read it; the other clocks give no warning. | `local_clock_reads_utc_and_warns_on_webassembly` in `sheetrs-calc` (runs under `scripts/ci-local.sh`) |
+| Under the WebAssembly runtime, a payload with the local clock warns on the standard error and runs; the UTC clock, a given moment, and a workbook that reads no clock give no warning. | `wasm_reads_the_local_clock_as_utc_and_warns` in `sheetrs-cli` (needs `wasmtime` and the target) |
 | The artifact made of the WebAssembly runtime and the same module with a payload kept apart give, for three sets of inputs, the same bytes of output as the native runtime, for a workbook with numbers, texts, errors, a name, an array formula and volatile functions with the clock and the seed given. | `wasm_matches_native` in `sheetrs-cli` (needs `wasmtime` and the target) |
 | The tests of the compiler run compiled for `wasm32-wasip1`. | `scripts/ci-local.sh` |
 | The book that the WebAssembly runtime writes with `--output-book` out of the embedded file is, byte by byte, the one that the native runtime writes for the same inputs. | `wasm_writes_the_book_the_native_runtime_writes` in `sheetrs-cli` (needs `wasmtime` and the target) |

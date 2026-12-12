@@ -6,10 +6,10 @@ mod paths;
 use common::{TestResult, at, formula, num, text, workbook};
 use sheetrs_calc::{Clock, Options, recalculate};
 use sheetrs_compile::{
-    Data, Error, Manifest, Program, RunOptions, Scalar, SystemClock, Values, artifact, compile,
-    compile_at, decode, detect, encode, payload_of,
+    Data, Error, Manifest, Now, Program, RunOptions, Scalar, Values, artifact, compile, compile_at,
+    decode, detect, encode, payload_of,
 };
-use sheetrs_core::{CellPos, Settings, Value, ValueRef, Workbook};
+use sheetrs_core::{CellPos, DateSystem, Settings, Value, ValueRef, Workbook};
 
 fn model() -> Result<Workbook, Box<dyn std::error::Error>> {
     workbook(
@@ -49,7 +49,7 @@ fn model() -> Result<Workbook, Box<dyn std::error::Error>> {
 
 fn clock() -> RunOptions {
     RunOptions {
-        now: Some(45_000.5),
+        now: Some(Now::Serial(45_000.5)),
         seed: Some(1),
         all: false,
     }
@@ -172,95 +172,296 @@ fn manifest_json_roundtrip() -> TestResult {
     Ok(())
 }
 
+/// The moment of `text`, as the clock of a workbook of the date system.
+fn clock_of(text: &str, date_system: DateSystem) -> Result<Clock, Box<dyn std::error::Error>> {
+    Ok(text.parse::<Now>()?.clock(date_system)?)
+}
+
 #[test]
-fn manifest_clock_is_utc_unless_it_is_local() -> TestResult {
+fn now_reads_a_clock_an_offset_a_timestamp_or_a_serial() -> TestResult {
+    let system = DateSystem::Date1900;
+    assert_eq!("local".parse::<Now>()?, Now::Local);
+    assert_eq!("utc".parse::<Now>()?, Now::Utc);
+    assert_eq!("+05:30".parse::<Now>()?, Now::Offset(19_800));
+    assert_eq!("-03:00".parse::<Now>()?, Now::Offset(-10_800));
+    assert_eq!("+00:00".parse::<Now>()?, Now::Offset(0));
+    assert_eq!("46000.5".parse::<Now>()?, Now::Serial(46_000.5));
+    assert_eq!(clock_of("46000.5", system)?, Clock::Fixed(46_000.5));
+    // 1970-01-01 is the serial 25569 of the 1900 system.
+    assert_eq!(clock_of("1970-01-01", system)?, Clock::Fixed(25_569.0));
+    assert_eq!(clock_of("2026-11-27", system)?, Clock::Fixed(46_353.0));
     assert_eq!(
-        Manifest::from_json(br#"{"version": 2}"#)?.system_clock(),
-        SystemClock::Utc
+        clock_of("1970-01-01T12:00:00", system)?,
+        Clock::Fixed(25_569.5)
     );
-    let local = Manifest::from_json(br#"{"version": 2, "clock": "local"}"#)?;
-    assert_eq!(local.system_clock(), SystemClock::Local);
-    // No time zone or offset is a clock.
-    let zone = Manifest::from_json(br#"{"version": 2, "clock": "+01:00"}"#);
-    assert!(matches!(zone, Err(Error::Manifest(_))));
+    assert_eq!(
+        clock_of("1970-01-01 12:00", system)?,
+        Clock::Fixed(25_569.5)
+    );
     Ok(())
 }
 
-/// A payload states the clock it was compiled with, the default one included.
+/// The offset that a timestamp writes is not part of the moment: the date and the time that are written are the ones
+/// that count.
 #[test]
-fn payload_states_its_clock() -> TestResult {
-    for (clock, expected) in [
-        (None, SystemClock::Utc),
-        (Some(r#", "clock": "local""#), SystemClock::Local),
+fn a_timestamp_is_the_date_and_time_it_writes_whatever_its_offset() -> TestResult {
+    let system = DateSystem::Date1900;
+    let written = clock_of("1970-01-01T07:00:00", system)?;
+    assert_ne!(written, Clock::Fixed(25_569.5));
+    for with_offset in [
+        "1970-01-01T07:00:00-05:00",
+        "1970-01-01T07:00:00+09:00",
+        "1970-01-01T07:00:00Z",
+        "1970-01-01 07:00:00+01:00",
     ] {
-        let mut book = workbook(&[("S", vec![("A1", formula("1+1"))])], &[], &[])?;
-        let manifest = Manifest::from_json(
-            format!(
-                r#"{{"version": 2, "outputs": [{{"ref": "S!A1"}}]{}}}"#,
-                clock.unwrap_or_default()
-            )
-            .as_bytes(),
-        )?;
-        // The moment is given, so that no system clock is read: a local one does not exist on WebAssembly.
-        let compiled = compile_at(&mut book, Some(&manifest), None, Some(45_000.5))?;
-        let stated = Manifest::from_json(&compiled.payload.manifest)?;
-        assert_eq!(stated.clock, Some(expected));
+        assert_eq!(clock_of(with_offset, system)?, written, "{with_offset}");
     }
     Ok(())
 }
 
-/// The zone in which `compiled_workbook_runs_with_the_clock_it_was_compiled_with` runs, 14 hours ahead of UTC.
+/// A timestamp is a day of the date system of the workbook it is calculated in.
+#[test]
+fn a_timestamp_is_a_serial_of_the_date_system_of_the_workbook() -> TestResult {
+    let (system_1900, system_1904) = (DateSystem::Date1900, DateSystem::Date1904);
+    // The 1904 system counts from 1904-01-01, 1462 days after the zero of the 1900 system.
+    assert_eq!(
+        clock_of("1970-01-01T12:00", system_1904)?,
+        Clock::Fixed(24_107.5)
+    );
+    assert_eq!(
+        clock_of("1970-01-01T12:00", system_1900)?,
+        Clock::Fixed(25_569.5)
+    );
+    // A serial is the one the workbook has, in either system.
+    assert_eq!(clock_of("46000.5", system_1904)?, Clock::Fixed(46_000.5));
+    Ok(())
+}
+
+#[test]
+fn now_refuses_what_is_not_a_clock_an_offset_a_timestamp_or_a_serial() {
+    for bad in [
+        "",
+        "x",
+        "Local",
+        "UTC",
+        "NaN",
+        "inf",
+        "+5:30",
+        "+24:00",
+        "+05:60",
+        "05:30",
+        "2026-13-01",
+        "2026-11-27T25:00",
+        "UTC+1",
+    ] {
+        assert!(
+            matches!(bad.parse::<Now>(), Err(Error::Now(_))),
+            "{bad:?} is accepted"
+        );
+    }
+}
+
+/// The `now` of a manifest is written as it is read.
+#[test]
+fn manifest_now_is_kept_as_it_is_written() -> TestResult {
+    for written in [
+        r#""local""#,
+        r#""utc""#,
+        r#""+05:30""#,
+        r#""2026-11-27T14:30:00""#,
+        "46000.5",
+    ] {
+        let manifest =
+            Manifest::from_json(format!(r#"{{"version": 2, "now": {written}}}"#).as_bytes())?;
+        assert!(manifest.now.is_some(), "{written}");
+        let json = manifest.to_json()?;
+        assert_eq!(Manifest::from_json(json.as_bytes())?, manifest, "{written}");
+        let value: serde_json::Value = serde_json::from_str(&json)?;
+        assert_eq!(
+            value["now"],
+            serde_json::from_str::<serde_json::Value>(written)?
+        );
+    }
+    assert_eq!(Manifest::from_json(br#"{"version": 2}"#)?.now, None);
+    assert!(
+        !Manifest::from_json(br#"{"version": 2}"#)?
+            .to_json()?
+            .contains("now")
+    );
+    Ok(())
+}
+
+#[test]
+fn manifest_refuses_a_now_that_does_not_read_and_the_clock_key() {
+    for text in [
+        r#"{"version": 2, "now": "noon"}"#,
+        r#"{"version": 2, "now": "+25:00"}"#,
+        r#"{"version": 2, "now": true}"#,
+        r#"{"version": 2, "clock": "utc"}"#,
+    ] {
+        assert!(
+            matches!(
+                Manifest::from_json(text.as_bytes()),
+                Err(Error::Manifest(_))
+            ),
+            "{text}"
+        );
+    }
+}
+
+/// A workbook whose only formula is `formula`, compiled with the manifest that declares `now` (nothing when `None`).
+fn compiled_with(
+    formula_text: &str,
+    now: Option<&str>,
+    given: Option<Now>,
+) -> Result<sheetrs_compile::Payload, Box<dyn std::error::Error>> {
+    let mut book = workbook(&[("S", vec![("A1", formula(formula_text))])], &[], &[])?;
+    let declared = now.map_or_else(String::new, |now| format!(r#", "now": {now}"#));
+    let manifest = Manifest::from_json(
+        format!(r#"{{"version": 2, "outputs": [{{"ref": "S!A1"}}]{declared}}}"#).as_bytes(),
+    )?;
+    Ok(compile_at(&mut book, Some(&manifest), None, given)?.payload)
+}
+
+/// Nothing is resolved when compiling: the payload keeps `now` as it was given, and the one given to the compiler wins
+/// over the one of the manifest.
+#[test]
+fn payload_keeps_now_as_it_was_given() -> TestResult {
+    for (declared, expected) in [
+        (None, None),
+        (Some(r#""utc""#), Some(Now::Utc)),
+        (Some(r#""-03:00""#), Some(Now::Offset(-10_800))),
+        (Some("46000.5"), Some(Now::Serial(46_000.5))),
+    ] {
+        let payload = compiled_with("NOW()", declared, None)?;
+        assert_eq!(Manifest::from_json(&payload.manifest)?.now, expected);
+    }
+    let stamped = compiled_with(
+        "NOW()",
+        Some(r#""utc""#),
+        Some("2026-11-27T14:30:00".parse()?),
+    )?;
+    assert_eq!(
+        Manifest::from_json(&stamped.manifest)?.now,
+        Some("2026-11-27T14:30:00".parse()?)
+    );
+    Ok(())
+}
+
+/// The zone in which the runs of the compiled workbooks are made, 14 hours ahead of UTC with no daylight saving time.
 #[cfg(not(target_family = "wasm"))]
 const ZONE: &str = "Pacific/Kiritimati";
 
-/// A compiled workbook reads the clock that its manifest chose: the test runs again in a process whose zone is 14
-/// hours ahead of UTC, where `NOW` of the local clock is 14 hours after the one of UTC.
+/// Runs the test `name` again in a process whose time zone is `ZONE`, and says whether this process is that one: a test
+/// that depends on the zone goes on only in the process where it is.
 #[cfg(not(target_family = "wasm"))]
-#[test]
-fn compiled_workbook_runs_with_the_clock_it_was_compiled_with() -> TestResult {
-    if std::env::var_os("SHEETRS_ZONE_CHILD").is_none() {
-        let output = std::process::Command::new(std::env::current_exe()?)
-            .args([
-                "--exact",
-                "compiled_workbook_runs_with_the_clock_it_was_compiled_with",
-            ])
-            .env("TZ", ZONE)
-            .env("SHEETRS_ZONE_CHILD", "1")
-            .output()?;
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        // The process that ran no test (the name changed) exits with success too.
-        assert!(
-            output.status.success() && stdout.contains("1 passed"),
-            "{stdout}"
-        );
-        return Ok(());
+fn in_the_zone(name: &str) -> Result<bool, Box<dyn std::error::Error>> {
+    if std::env::var_os("SHEETRS_ZONE_CHILD").is_some() {
+        return Ok(true);
     }
-    let run = |clock: &str| -> Result<f64, Box<dyn std::error::Error>> {
-        let mut book = workbook(&[("S", vec![("A1", formula("NOW()"))])], &[], &[])?;
-        let manifest = Manifest::from_json(
-            format!(r#"{{"version": 2, "outputs": [{{"ref": "S!A1"}}], "clock": "{clock}"}}"#)
-                .as_bytes(),
-        )?;
-        let compiled = compile(&mut book, Some(&manifest), None)?;
-        let mut program = Program::load(&compiled.payload)?;
-        let values = program.run(&Values::default(), &RunOptions::default())?;
-        match scalar(&values, "S!A1") {
-            Some(Scalar::Number(serial)) => Ok(serial),
-            other => Err(format!("{other:?}").into()),
-        }
-    };
-    let utc = run("utc")?;
-    let local = run("local")?;
+    let output = std::process::Command::new(std::env::current_exe()?)
+        .args(["--exact", name])
+        .env("TZ", ZONE)
+        .env("SHEETRS_ZONE_CHILD", "1")
+        .output()?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    // The process that ran no test (the name changed) exits with success too.
     assert!(
-        (local - utc - 14.0 / 24.0).abs() < 1e-3,
-        "local {local}, UTC {utc}"
+        output.status.success() && stdout.contains("1 passed"),
+        "{stdout}"
     );
-    let now = std::time::SystemTime::now()
+    Ok(false)
+}
+
+/// The value of the only output of `payload`, run with `options`.
+fn run_value(
+    payload: &sheetrs_compile::Payload,
+    options: &RunOptions,
+) -> Result<f64, Box<dyn std::error::Error>> {
+    let mut program = Program::load(payload)?;
+    let values = program.run(&Values::default(), options)?;
+    match scalar(&values, "S!A1") {
+        Some(Scalar::Number(serial)) => Ok(serial),
+        other => Err(format!("{other:?}").into()),
+    }
+}
+
+/// The system time in UTC as a serial date of the 1900 system.
+#[cfg(not(target_family = "wasm"))]
+fn utc_now() -> Result<f64, Box<dyn std::error::Error>> {
+    Ok(std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
         .as_secs_f64()
         / 86_400.0
-        + 25_569.0;
-    assert!((utc - now).abs() < 1e-3, "UTC {utc}, system {now}");
+        + 25_569.0)
+}
+
+/// A compiled workbook behaves as it was compiled: with no `now` it reads the local clock in each run, a clock or an
+/// offset of the manifest is read in each run too, and a timestamp or a serial date fixes the moment.
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn compiled_workbook_reads_the_moment_it_was_compiled_with() -> TestResult {
+    if !in_the_zone("compiled_workbook_reads_the_moment_it_was_compiled_with")? {
+        return Ok(());
+    }
+    let hours = |serial: f64, ahead: f64| -> Result<bool, Box<dyn std::error::Error>> {
+        Ok((serial - utc_now()? - ahead / 24.0).abs() < 1e-3)
+    };
+    let run = |declared: Option<&str>| -> Result<f64, Box<dyn std::error::Error>> {
+        run_value(
+            &compiled_with("NOW()", declared, None)?,
+            &RunOptions::default(),
+        )
+    };
+    assert!(hours(run(None)?, 14.0)?, "no moment is the local clock");
+    assert!(hours(run(Some(r#""local""#))?, 14.0)?);
+    assert!(hours(run(Some(r#""utc""#))?, 0.0)?);
+    assert!(hours(run(Some(r#""+05:30""#))?, 5.5)?);
+    // A timestamp and a serial date fix the moment, whatever the zone and the offset that is written.
+    for declared in [r#""2026-11-27T14:30:00""#, r#""2026-11-27T14:30:00-05:00""#] {
+        let payload = compiled_with("NOW()", Some(declared), None)?;
+        let first = run_value(&payload, &RunOptions::default())?;
+        assert!(
+            (first - (46_353.0 + 14.5 / 24.0)).abs() < 1e-9,
+            "{declared}"
+        );
+        assert_eq!(run_value(&payload, &RunOptions::default())?, first);
+    }
+    assert_eq!(run(Some("46000.5"))?, 46_000.5);
+    // The moment that a run gives wins over the one of the manifest.
+    let payload = compiled_with("NOW()", Some("46000.5"), None)?;
+    for (given, ahead) in [
+        (Now::Utc, 0.0),
+        (Now::Local, 14.0),
+        (Now::Offset(-10_800), -3.0),
+    ] {
+        let options = RunOptions {
+            now: Some(given),
+            ..RunOptions::default()
+        };
+        assert!(hours(run_value(&payload, &options)?, ahead)?, "{given:?}");
+    }
+    Ok(())
+}
+
+/// A timestamp of the manifest is a day of the date system of the workbook that is compiled.
+#[test]
+fn compiled_workbook_of_the_1904_system_takes_a_timestamp_in_its_system() -> TestResult {
+    let mut book = workbook(&[("S", vec![("A1", formula("TODAY()"))])], &[], &[])?;
+    book.set_date_system(DateSystem::Date1904);
+    let manifest = Manifest::from_json(
+        br#"{"version": 2, "outputs": [{"ref": "S!A1"}], "now": "2023-03-15T12:00"}"#,
+    )?;
+    let payload = compile(&mut book, Some(&manifest), None)?.payload;
+    assert_eq!(
+        run_value(&payload, &RunOptions::default())?,
+        45_000.0 - 1_462.0
+    );
+    let later = RunOptions {
+        now: Some("2023-03-16".parse()?),
+        ..RunOptions::default()
+    };
+    assert_eq!(run_value(&payload, &later)?, 45_001.0 - 1_462.0);
     Ok(())
 }
 
@@ -889,7 +1090,7 @@ fn volatile_injected_clock_seed() -> TestResult {
         program.run(
             &Values::default(),
             &RunOptions {
-                now: Some(now),
+                now: Some(Now::Serial(now)),
                 seed: Some(seed),
                 all: false,
             },
@@ -1274,7 +1475,7 @@ fn macro_warning_follows_the_formulas_that_stay() -> TestResult {
     // A call to a macro in a cell that the outputs read: the warning is given when it is
     // compiled and when the artifact is loaded, and the modules travel with the form.
     let manifest = Manifest::from_json(
-        br#"{"version":2,"inputs":[{"ref":"In!A1"}],"outputs":[{"ref":"Out!A1"}]}"#,
+        br#"{"version": 2,"inputs":[{"ref":"In!A1"}],"outputs":[{"ref":"Out!A1"}]}"#,
     )?;
     let used = compile(
         &mut with_macros(three("MYMACRO(In!A1)")?),

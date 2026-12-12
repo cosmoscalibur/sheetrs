@@ -5,7 +5,7 @@ use std::error::Error as StdError;
 use std::io::{Cursor, Write as _};
 
 use sheetrs_calc::{Clock, Options, recalculate};
-use sheetrs_compile::{Manifest, Program, RunOptions, Values, compile, reference_run};
+use sheetrs_compile::{Manifest, Now, Program, RunOptions, Values, compile, reference_run};
 use sheetrs_core::{CellPos, CellRef, ValueRef, Workbook};
 use zip::CompressionMethod;
 use zip::write::{SimpleFileOptions, ZipWriter};
@@ -177,7 +177,7 @@ fn compiled_data_table_is_the_workbook_without_compiling() -> Result<(), Box<dyn
     assert!(view.get(CellPos { row: 1, col: 1 }).is_some());
     assert!(view.get(CellPos { row: 8, col: 0 }).is_none());
     let options = RunOptions {
-        now: Some(45_000.5),
+        now: Some(Now::Serial(45_000.5)),
         seed: Some(1),
         all: false,
     };

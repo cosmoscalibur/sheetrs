@@ -8,8 +8,12 @@ use crate::{Failure, RunArgs, execute, payload_in};
 
 const USAGE: &str =
     "usage: <program> [--input FILE|-] [--output FILE|-] [--output-book FILE.xlsx|.ods|.csv]
-       [--now SERIAL|TIMESTAMP] [--seed N] [--payload FILE] [--manifest] [--template]
-       [--report] [--all]";
+       [--now MOMENT] [--seed N] [--payload FILE] [--manifest] [--template]
+       [--report] [--all]
+
+MOMENT is what TODAY and NOW give: local, utc, an offset from UTC such as +05:30, a timestamp such as
+2026-11-27T14:30:00 (its offset, if any, is ignored) or a serial date. The one the workbook was compiled with is the
+default.";
 
 /// The files the program may be: its own path where the system gives it, the first argument
 /// where it does not (a WebAssembly module under WASI), and that argument's file name alone, which

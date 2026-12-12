@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, Target};
+use crate::{Error, Now, Target};
 
 /// The version of the manifest that this build writes and reads.
 pub const VERSION: u32 = 2;
@@ -34,31 +34,8 @@ pub struct Output {
     pub reference: String,
 }
 
-/// The clock of the system that `TODAY` and `NOW` read when no moment is given.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum SystemClock {
-    /// The time of the system where the calculation runs, in the time zone that system has. It is not available on
-    /// WebAssembly, which has no time zone to read: a calculation that needs the moment there is an error.
-    Local,
-    /// The time of the system in UTC, which every platform has.
-    #[default]
-    Utc,
-}
-
-impl SystemClock {
-    /// The clock of the calculation that this choice stands for.
-    #[must_use]
-    pub fn select_clock(self) -> sheetrs_calc::Clock {
-        match self {
-            Self::Local => sheetrs_calc::Clock::Local,
-            Self::Utc => sheetrs_calc::Clock::Utc,
-        }
-    }
-}
-
 /// What a compiled workbook takes and gives.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
     /// The version of the format of the manifest.
@@ -73,20 +50,14 @@ pub struct Manifest {
     /// not given. The compiled form keeps it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub locale: Option<String>,
-    /// The clock of the system that the workbook reads when no moment is given, both when it is
-    /// compiled and when the compiled form runs; UTC when it is not given. The compiled form
-    /// keeps the choice.
+    /// The moment that `TODAY` and `NOW` give, both when the workbook is compiled and when the compiled form runs
+    /// without a moment of its own; the local clock when it is not given. The compiled form keeps it as it is
+    /// written: a clock is read in each call, and only a timestamp or a serial date fixes a moment.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub clock: Option<SystemClock>,
+    pub now: Option<Now>,
 }
 
 impl Manifest {
-    /// The clock of the system that the manifest chooses.
-    #[must_use]
-    pub fn system_clock(&self) -> SystemClock {
-        self.clock.unwrap_or_default()
-    }
-
     /// Reads the manifest from its JSON text.
     ///
     /// # Errors

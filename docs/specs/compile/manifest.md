@@ -10,19 +10,21 @@ once a person has narrowed it. It is also the first part of the payload of an ar
   "inputs":  [{"name": "rate", "ref": "Data!B1"}],
   "outputs": [{"name": "total", "ref": "Calc!A1:A3"}],
   "locale": "es-CO",
-  "clock": "utc"
+  "now": "utc"
 }
 ```
 
 `locale` is optional (`en_US` without it): the locale in which the workbook is calculated when it is compiled, which the compiled
-form keeps; `sheetrs compile --locale` wins over it. The field is added without a new version of the manifest, so a reader of this version that precedes it refuses a manifest that has it.
+form keeps; `sheetrs compile --locale` wins over it.
 
-`clock` is optional (`"utc"` without it, and `"local"`): the clock of the system that `TODAY` and `NOW` read when the workbook is
-compiled and when the compiled form runs without a given moment. `"utc"` is UTC, which every platform has, and `"local"` is the time
-zone of the system where the calculation runs, which a WebAssembly runtime does not have (a calculation there that needs the clock
-is an error, see [WebAssembly](wasm.md)); a value that is neither, a time zone and an offset among them, is refused. `sheetrs compile
---local` wins over it. The compiled form keeps the choice as part of its manifest, written out even when the default was taken, so
-the program of an artifact has no option for it. The field is added without a new version of the manifest, as `locale` was.
+`now` is optional: the moment that `TODAY` and `NOW` give, both when the workbook is compiled and when the compiled form runs
+without a moment of its own (the local clock without it). It is `"local"` (the time zone of the system where the calculation
+runs), `"utc"`, an offset from UTC (`"+05:30"`), an ISO 8601 timestamp (`"2026-11-27T14:30:00"`; an offset that it writes is
+ignored, and the date and the time written are the moment, in the date system of the workbook) or a serial date (`46000.5`). A
+clock, with or without an offset, is read in each call of `NOW` and `TODAY`; a timestamp or a serial date gives the same moment in
+every call. `sheetrs compile --now` wins over it. The compiled form keeps `now` as it was given, with nothing resolved when
+compiling, so the program of an artifact reads the clock of the machine it runs on unless `now` fixes a moment; the `--now` of
+the program wins over it (see [Running](run.md)).
 
 `name` is optional (the reference names the entry then). An input takes any value, and the workbook is always pruned, so the
 manifest has no type and no pruning flag; a file of version 1 is refused by its version. A reference is `Sheet!A1` or `Sheet!A1:B2`; a sheet name with anything
@@ -33,10 +35,15 @@ but letters, digits and `_` (or one that starts with a digit) is written between
 | Behaviour | Test |
 | --- | --- |
 | The manifest reads back as it was written. | `manifest_json_roundtrip` in `sheetrs-compile` |
-| A field that is not part of the format (`prune`, `type` and `sheets` among them), a version other than 2, a reference that is not a cell or a range and a name used twice (as a name or as a reference) are refused; a file of version 1 is refused by its version. | `manifest_rejects_unknown` in `sheetrs-compile` |
+| A field that is not part of the format (`prune`, `type` and `sheets` among them), a version other than 2, a reference that is not a cell or a range and a name used twice (as a name or as a reference) are refused; a file of version 1 is refused by its version. | `manifest_rejects_what_it_does_not_define` in `sheetrs-compile` |
 | A reference prints as it was written, with the corners in order; `A1`, `S!`, `S!A:A` (a whole column or row), `'S!A1` and a cell outside the sheet are refused. | `reference_parse_display_roundtrip` and `reference_rejects_bad_text` in `sheetrs-compile` |
 | Without a declaration, every cell with a formula is an output and every constant that a formula reads, directly or through other formulas, is an input; labels and cells that no formula reads are not. | `detect_formulas_outputs_constants_inputs` in `sheetrs-compile` |
 | Neighbouring cells are one entry: the cells of a column with a formula are a range, and so are the columns that have the same rows. | `detect_formulas_outputs_constants_inputs` in `sheetrs-compile` |
 | A blank cell that a formula names by itself (`=B1+1` with `B1` empty) is an input; a blank cell inside a range is not. When a formula in the cone reads cells that its text does not name (`INDIRECT`, `OFFSET`), every constant of the workbook is an input. | `detect_blank_cells_and_unknown_reads` in `sheetrs-compile` |
-| `clock` is `local` or `utc`, UTC when it is absent, and a time zone or an offset is refused; a compiled workbook runs with the clock of its manifest, and its payload states the clock, the default one included. | `manifest_clock_is_utc_unless_it_is_local`, `payload_states_its_clock` and `compiled_workbook_runs_with_the_clock_it_was_compiled_with` in `sheetrs-compile` |
+| `now` reads `local`, `utc`, an offset (`+05:30`), a timestamp and a serial date, and refuses what is none of them. | `now_reads_a_clock_an_offset_a_timestamp_or_a_serial` and `now_refuses_what_is_not_a_clock_an_offset_a_timestamp_or_a_serial` in `sheetrs-compile` |
+| The offset that a timestamp writes is not part of the moment. | `a_timestamp_is_the_date_and_time_it_writes_whatever_its_offset` in `sheetrs-compile` |
+| A timestamp is a serial of the date system of the workbook (1900 or 1904); a serial is the one the workbook has. | `a_timestamp_is_a_serial_of_the_date_system_of_the_workbook` and `compiled_workbook_of_the_1904_system_takes_a_timestamp_in_its_system` in `sheetrs-compile` |
+| The `now` of a manifest is written as it is read, and a `now` that does not read, or the key `clock`, is refused. | `manifest_now_is_kept_as_it_is_written` and `manifest_refuses_a_now_that_does_not_read_and_the_clock_key` in `sheetrs-compile` |
+| The payload keeps `now` as it was given, and the one given to the compiler wins. | `payload_keeps_now_as_it_was_given` in `sheetrs-compile` |
+| A compiled workbook with no `now` reads the local clock in each run, `utc` and an offset are read in each run, a timestamp and a serial date fix the moment, and the moment of a run wins; the test runs in a zone of its own. | `compiled_workbook_reads_the_moment_it_was_compiled_with` in `sheetrs-compile` |
 | An input that holds a formula is refused when the workbook is compiled. | `bad_inputs_refused` in `sheetrs-compile` |

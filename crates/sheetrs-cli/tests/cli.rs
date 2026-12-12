@@ -78,7 +78,13 @@ fn compile_prunes_what_no_formula_reads() -> TestResult {
 
 /// A workbook whose only formula is `TODAY()`.
 fn today_book(path: &Path) -> TestResult {
+    today_book_of(path, sheetrs_core::DateSystem::Date1900)
+}
+
+/// A workbook of `date_system` whose only formula is `TODAY()`.
+fn today_book_of(path: &Path, date_system: sheetrs_core::DateSystem) -> TestResult {
     let mut workbook = Workbook::new();
+    workbook.set_date_system(date_system);
     let mut builder = workbook.sheet_builder("T");
     builder.set(
         CellPos { row: 0, col: 0 },
@@ -123,66 +129,183 @@ fn is_today(
     Ok(())
 }
 
+/// A timestamp given to `--now` is a day of the date system of the workbook: the same moment is 1462 days earlier in a
+/// workbook of the 1904 system, and a serial is the one that the workbook has.
 #[test]
-fn clock_is_utc_unless_local_is_asked() -> TestResult {
-    let dir = directory("clock")?;
+fn a_timestamp_of_now_is_a_serial_of_the_date_system_of_the_workbook() -> TestResult {
+    let dir = directory("now-1904")?;
+    let book = dir.join("today-1904.xlsx");
+    today_book_of(&book, sheetrs_core::DateSystem::Date1904)?;
+    let book_arg = book.to_str().expect("path");
+    for now in ["2023-03-15T12:00", "2023-03-15T23:00:00-05:00"] {
+        for extra in [vec![], vec!["--uncompiled"]] {
+            let mut arguments = vec!["run", book_arg, "--now", now];
+            arguments.extend(extra);
+            assert_eq!(run_today("XXX0", &arguments)?, 45_000.0 - 1462.0, "{now}");
+        }
+    }
+    assert_eq!(
+        run_today("XXX0", &["run", book_arg, "--now", "43538.5"])?,
+        43_538.0
+    );
+    // The compilation takes the moment in the same system.
+    let payload = dir.join("today-1904.payload");
+    let payload_arg = payload.to_str().expect("path");
+    ok(&sheetrs(&[
+        "compile",
+        book_arg,
+        "--payload-only",
+        "--now",
+        "2023-03-15T12:00",
+        "-o",
+        payload_arg,
+    ])?);
+    assert_eq!(run_today("XXX0", &["run", payload_arg])?, 45_000.0 - 1462.0);
+    assert_eq!(
+        run_today("XXX0", &["run", payload_arg, "--now", "2023-03-16"])?,
+        45_001.0 - 1462.0
+    );
+    Ok(())
+}
+
+/// With no `--now` the clock is the local one of the system that runs, with each of the forms of `--now` that are a
+/// clock, and a timestamp is the date and the time that it writes, whatever its offset and the zone of the system.
+#[test]
+fn now_is_the_local_clock_unless_it_says_otherwise() -> TestResult {
+    let dir = directory("now-forms")?;
     let book = dir.join("today.xlsx");
     today_book(&book)?;
     let book_arg = book.to_str().expect("path");
     let (east, west) = ("XXX-14", "XXX12");
-    // The default is UTC in any zone; `--local` follows the zone of the system that runs.
-    is_today(0, || run_today(east, &["run", book_arg]))?;
-    is_today(0, || run_today(east, &["run", book_arg, "--uncompiled"]))?;
-    is_today(840, || run_today(east, &["run", book_arg, "--local"]))?;
-    is_today(-720, || run_today(west, &["run", book_arg, "--local"]))?;
-    is_today(840, || {
-        run_today(east, &["run", book_arg, "--uncompiled", "--local"])
-    })?;
-    // `--now` fixes the moment and leaves the zone alone: no offset is UTC and an offset moves the moment to UTC.
-    for now in ["45000.5", "2023-03-15T12:00", "2023-03-15T07:00:00-05:00"] {
-        assert_eq!(
-            run_today(east, &["run", book_arg, "--local", "--now", now])?,
-            45_000.0,
-            "{now}"
-        );
+    for uncompiled in [vec![], vec!["--uncompiled"]] {
+        let run = |zone: &str, now: Option<&str>| {
+            let mut arguments = vec!["run", book_arg];
+            arguments.extend(&uncompiled);
+            if let Some(now) = now {
+                arguments.extend(["--now", now]);
+            }
+            run_today(zone, &arguments)
+        };
+        is_today(840, || run(east, None))?;
+        is_today(-720, || run(west, None))?;
+        is_today(840, || run(east, Some("local")))?;
+        is_today(0, || run(east, Some("utc")))?;
+        is_today(0, || run(west, Some("utc")))?;
+        is_today(330, || run(west, Some("+05:30")))?;
+        is_today(-180, || run(east, Some("-03:00")))?;
+        for now in ["45000.5", "2023-03-15T12:00", "2023-03-15T23:00:00-05:00"] {
+            assert_eq!(run(east, Some(now))?, 45_000.0, "{now}");
+        }
     }
-    // A compiled workbook has the clock that it was compiled with, which `--now` of the compilation does not change,
-    // and a local clock is the one of the system where it runs.
-    let (local, utc) = (dir.join("local.payload"), dir.join("utc.payload"));
-    for (payload, extra) in [
-        (&local, vec!["--local", "--now", "50000.5"]),
-        (&utc, vec![]),
-    ] {
-        let mut arguments = vec![
-            "compile",
-            book_arg,
-            "--payload-only",
-            "-o",
-            payload.to_str().expect("path"),
-        ];
-        arguments.extend(extra);
+    Ok(())
+}
+
+/// A compiled workbook keeps the `--now` it was compiled with as it was given: a clock is read again in each run, in the
+/// zone where it runs, and a timestamp or a serial date is the moment of every run. The `--now` of a run wins.
+#[test]
+fn a_compiled_workbook_keeps_the_now_it_was_compiled_with() -> TestResult {
+    let dir = directory("now-compiled")?;
+    let book = dir.join("today.xlsx");
+    today_book(&book)?;
+    let book_arg = book.to_str().expect("path");
+    let (east, west) = ("XXX-14", "XXX12");
+    let compile = |name: &str, now: Option<&str>| -> Result<String, Box<dyn std::error::Error>> {
+        let payload = dir.join(format!("{name}.payload"));
+        let payload_arg = payload.to_str().expect("path").to_owned();
+        let mut arguments = vec!["compile", book_arg, "--payload-only", "-o", &payload_arg];
+        if let Some(now) = now {
+            arguments.extend(["--now", now]);
+        }
         ok(&sheetrs_in(east, &arguments)?);
-    }
-    is_today(-720, || {
-        run_today(west, &["run", local.to_str().expect("path")])
-    })?;
-    is_today(0, || run_today(west, &["run", utc.to_str().expect("path")]))?;
+        Ok(payload_arg)
+    };
+    let local = compile("local", None)?;
+    let utc = compile("utc", Some("utc"))?;
+    let offset = compile("offset", Some("+05:30"))?;
+    let stamp = compile("stamp", Some("2023-03-15T23:00:00-05:00"))?;
+    let serial = compile("serial", Some("50000.5"))?;
+    is_today(-720, || run_today(west, &["run", &local]))?;
+    is_today(0, || run_today(west, &["run", &utc]))?;
+    is_today(330, || run_today(west, &["run", &offset]))?;
+    assert_eq!(run_today(west, &["run", &stamp])?, 45_000.0);
+    assert_eq!(run_today(west, &["run", &serial])?, 50_000.0);
+    is_today(-720, || run_today(west, &["run", &utc, "--now", "local"]))?;
+    is_today(0, || run_today(west, &["run", &local, "--now", "utc"]))?;
     assert_eq!(
-        run_today(
-            west,
-            &["run", utc.to_str().expect("path"), "--now", "50000.5"]
-        )?,
+        run_today(west, &["run", &utc, "--now", "50000.5"])?,
         50_000.0
     );
-    // What is chosen when compiling does not change when running, and a moment that does not read is refused.
+    // The payload states what was given, and nothing when nothing was.
+    let manifest = |payload: &str| ok(&sheetrs(&["run", payload, "--manifest"]).expect("runs"));
+    assert!(manifest(&utc).contains(r#""now": "utc""#));
+    assert!(manifest(&offset).contains(r#""now": "+05:30""#));
+    assert!(manifest(&stamp).contains(r#""now": "2023-03-15T23:00:00""#));
+    assert!(manifest(&serial).contains(r#""now": 50000.5"#));
+    assert!(!manifest(&local).contains("now"));
+    Ok(())
+}
+
+/// A compilation for WebAssembly takes any `--now`, the local clock included.
+#[test]
+fn compile_for_webassembly_takes_the_local_clock() -> TestResult {
+    let dir = directory("now-wasm-target")?;
+    let book = dir.join("today.xlsx");
+    today_book(&book)?;
+    let payload = dir.join("wasm.payload");
+    let base = [
+        "compile",
+        book.to_str().expect("path"),
+        "--payload-only",
+        "--target",
+        "wasm32-wasip1",
+        "-o",
+        payload.to_str().expect("path"),
+    ];
+    ok(&sheetrs(&base)?);
+    ok(&sheetrs(&[&base[..], &["--now", "local"]].concat())?);
+    Ok(())
+}
+
+/// `--local` is not an option, and a `--now` that is not a clock, an offset, a timestamp or a serial date is refused.
+#[test]
+fn an_option_that_does_not_exist_or_a_now_that_does_not_read_is_refused() -> TestResult {
+    let dir = directory("now-refused")?;
+    let book = dir.join("today.xlsx");
+    today_book(&book)?;
+    let book_arg = book.to_str().expect("path");
     for arguments in [
-        vec!["run", utc.to_str().expect("path"), "--local"],
-        vec!["run", local.to_str().expect("path"), "--local"],
+        vec!["run", book_arg, "--local"],
+        vec!["compile", book_arg, "--local", "-o", "unused"],
         vec!["run", book_arg, "--now", "x"],
-        vec!["compile", book_arg, "--now", "x"],
+        vec!["run", book_arg, "--now", "Local"],
+        vec!["run", book_arg, "--now", "+25:00"],
+        vec!["run", book_arg, "--now", "2023-13-45"],
+        vec!["compile", book_arg, "--now", "x", "-o", "unused"],
     ] {
         assert!(!sheetrs(&arguments)?.status.success(), "{arguments:?}");
     }
+    Ok(())
+}
+
+/// The help of the command names the forms of `--now`.
+#[test]
+fn help_names_the_forms_of_now() -> TestResult {
+    let help = ok(&sheetrs(&["--help"])?);
+    for word in [
+        "--now MOMENT",
+        "local",
+        "utc",
+        "+05:30",
+        "2026-11-27T14:30:00",
+        "serial",
+    ] {
+        assert!(help.contains(word), "{word}");
+    }
+    assert!(
+        !help
+            .split_whitespace()
+            .any(|word| word.trim_matches(['[', ']']) == "--local")
+    );
     Ok(())
 }
 

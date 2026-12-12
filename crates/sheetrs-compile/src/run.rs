@@ -7,14 +7,13 @@ use sheetrs_core::{Block, Cell, CellPos, Environment, Value, ValueRef, Workbook}
 use crate::data::{Data, Scalar, Values};
 use crate::manifest::{Input, Manifest, Output};
 use crate::payload::{Book, BookFormat, Payload, Section};
-use crate::{Error, Target, model};
+use crate::{Error, Now, Target, model};
 
 /// What a run reads from outside the workbook.
 #[derive(Debug, Clone, Default)]
 pub struct RunOptions {
-    /// The moment that `TODAY` and `NOW` give, as a serial date; the clock of the system that the
-    /// manifest chooses when it is not given.
-    pub now: Option<f64>,
+    /// The moment that `TODAY` and `NOW` give; the one of the manifest, or the local clock, when it is not given.
+    pub now: Option<Now>,
     /// The seed of `RAND`, `RANDBETWEEN` and `RANDARRAY`; the generator of the system when it
     /// is not given.
     pub seed: Option<u64>,
@@ -275,11 +274,17 @@ fn configure(workbook: &mut Workbook, options: &RunOptions) {
     });
 }
 
-/// The moment of a run: the one given, or the clock of the system that the manifest chooses.
-fn choose_clock(manifest: &Manifest, options: &RunOptions) -> Clock {
+/// The clock of a run: the moment given, or the one of the manifest, or the local clock.
+fn choose_clock(
+    manifest: &Manifest,
+    options: &RunOptions,
+    workbook: &Workbook,
+) -> Result<Clock, Error> {
     options
         .now
-        .map_or_else(|| manifest.system_clock().select_clock(), Clock::Fixed)
+        .or(manifest.now)
+        .unwrap_or(Now::Local)
+        .clock(workbook.date_system())
 }
 
 /// What a workbook that is read from its file does after the inputs are put in: the formulas that
@@ -298,10 +303,11 @@ fn calculate_pending(
             workbook.mark_formula_stale(sheet, pos)?;
         }
     }
+    let now = choose_clock(manifest, options, workbook)?;
     Ok(session.recalculate(
         workbook,
         Options {
-            now: choose_clock(manifest, options),
+            now,
             all: options.all,
         },
     )?)
@@ -419,7 +425,7 @@ impl Program {
     pub fn run(&mut self, inputs: &Values, options: &RunOptions) -> Result<Values, Error> {
         let changed = apply(&mut self.workbook, &self.inputs, inputs)?;
         configure(&mut self.workbook, options);
-        let now = choose_clock(&self.manifest, options);
+        let now = choose_clock(&self.manifest, options, &self.workbook)?;
         self.last = Some(if options.all {
             self.dependencies.recalculate_all(&mut self.workbook, now)?
         } else {

@@ -16,6 +16,7 @@ mod data;
 mod error;
 mod manifest;
 mod model;
+mod now;
 mod payload;
 mod plan;
 mod run;
@@ -23,8 +24,9 @@ mod target;
 
 pub use data::{Data, Document, Scalar, Values};
 pub use error::Error;
-pub use manifest::{Input, Manifest, Output, SystemClock, VERSION as MANIFEST_VERSION};
+pub use manifest::{Input, Manifest, Output, VERSION as MANIFEST_VERSION};
 pub use model::{Counts, VERSION as MODEL_VERSION, decode, encode};
+pub use now::Now;
 pub use payload::{
     Book, BookFormat, Payload, Section, VERSION as PAYLOAD_VERSION, WASM_SECTION, artifact, locate,
     payload_of, trailer,
@@ -63,7 +65,7 @@ pub struct Compiled {
     pub report: Report,
 }
 
-/// Compiles `workbook` as [`compile_at`] does, with the clock of the system that the manifest chooses.
+/// Compiles `workbook` as [`compile_at`] does, at the moment that the manifest gives.
 ///
 /// # Errors
 ///
@@ -77,9 +79,10 @@ pub fn compile(
 }
 
 /// Compiles `workbook`: it is calculated as `LibreOffice` calculates a workbook it opens, at the
-/// moment `now` gives (the clock of the system that the manifest chooses when it is `None`), and
+/// moment `now` gives (the one of the manifest, or the local clock, when it is `None`), and
 /// what is kept of it is that state, with the dependencies of its
-/// formulas. With no `manifest` the inputs and outputs are detected. The workbook is pruned to
+/// formulas. The manifest of the payload gives `now` as it was given, so that the compiled form
+/// reads the clock again in each run unless `now` is a timestamp or a serial date. With no `manifest` the inputs and outputs are detected. The workbook is pruned to
 /// the cells and the sheets that the outputs depend on. `book` is the original file, which the
 /// artifact carries when it is given.
 ///
@@ -92,16 +95,8 @@ pub fn compile_at(
     workbook: &mut Workbook,
     manifest: Option<&Manifest>,
     book: Option<Book>,
-    now: Option<f64>,
+    now: Option<Now>,
 ) -> Result<Compiled, Error> {
-    let now = now.map_or_else(
-        || {
-            manifest
-                .map_or_else(SystemClock::default, Manifest::system_clock)
-                .select_clock()
-        },
-        Clock::Fixed,
-    );
     // A locale changes every text and number a formula reads or shows, so the values that the
     // file cached are calculated again.
     let all = if let Some(tag) = manifest.and_then(|declared| declared.locale.as_deref()) {
@@ -115,14 +110,15 @@ pub fn compile_at(
     } else {
         false
     };
-    sheetrs_calc::recalculate(workbook, sheetrs_calc::Options { now, all })?;
+    let now = now.or_else(|| manifest.and_then(|declared| declared.now));
+    let clock = now.unwrap_or(Now::Local).clock(workbook.date_system())?;
+    sheetrs_calc::recalculate(workbook, sheetrs_calc::Options { now: clock, all })?;
     let workbook: &Workbook = workbook;
     let mut manifest = match manifest {
         Some(manifest) => manifest.clone(),
         None => detect(workbook)?,
     };
-    // The payload states the clock it runs with, so that it does not depend on a default.
-    manifest.clock = Some(manifest.system_clock());
+    manifest.now = now;
     manifest.check()?;
     for input in &manifest.inputs {
         let target = Target::parse(&input.reference)?;

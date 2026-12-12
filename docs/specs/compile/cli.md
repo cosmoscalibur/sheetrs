@@ -7,18 +7,18 @@ made of, and the artifact does what the runtime does with the payload that follo
 sheetrs lint <book> [--config FILE] [--format text|json|sarif] [--select RULES] [--ignore RULES]
              [--severity risk|weakness|observation] [--today DATE|SERIAL]
 sheetrs manifest <book> [-o manifest.json|-]
-sheetrs compile <book> -o <artifact> [--manifest m.json] [--embed-book] [--now SERIAL|TIMESTAMP] [--local] [--locale TAG]
+sheetrs compile <book> -o <artifact> [--manifest m.json] [--embed-book] [--now MOMENT] [--locale TAG]
                 [--target <triple>] [--runtime <path>] [--payload-only]
-sheetrs run <artifact|payload|book> [run options] [--local] [--locale TAG]     (--local and --locale: a book only)
+sheetrs run <artifact|payload|book> [run options] [--locale TAG]     (--locale: a book only)
 
-<artifact> [--input FILE|-] [--output FILE|-] [--output-book FILE.xlsx|.ods|.csv] [--now SERIAL|TIMESTAMP]
+<artifact> [--input FILE|-] [--output FILE|-] [--output-book FILE.xlsx|.ods|.csv] [--now MOMENT]
            [--seed N] [--manifest] [--template] [--uncompiled] [--report] [--all] [--payload FILE]
 ```
 
 - A book is an XLSX, ODS or CSV file, chosen by its extension.
 - `manifest` writes the manifest that the compiler detects. `compile` takes a manifest with `--manifest` and prunes to it;
-  without one it detects the inputs and outputs and prunes to those (see [pruning](pruning.md)). `--now` (a serial date or an ISO 8601 timestamp, UTC when it has no offset) is the moment at
-  which the workbook is calculated when it is compiled; the clock of the system (UTC, or local time with `--local`) when it is not given. `--embed-book` is the
+  without one it detects the inputs and outputs and prunes to those (see [pruning](pruning.md)). `--now` is the moment at
+  which the workbook is calculated when it is compiled, and the one the compiled form keeps (see below). `--embed-book` is the
   only way the artifact carries the original workbook; without it the artifact has none.
 - The runtime of the artifact is `--runtime`, else `$SHEETRS_RUNTIME_DIR/<triple>/sheetrs-runtime[.exe|.wasm]` for
   `--target <triple>`, else `sheetrs-runtime` next to `sheetrs`. A target without a runtime is an error that says how to
@@ -29,16 +29,15 @@ sheetrs run <artifact|payload|book> [run options] [--local] [--locale TAG]     (
   outputs) with the book embedded and runs that. `--uncompiled` runs a book as a runtime that opens it does, and not through the
   compiled form: the book is read, the inputs go in, what is pending is calculated and the outputs of the detected manifest are
   read. It is the reference that a compiled run is the same as, and only `sheetrs` has it: an artifact reads no book from a path.
-- The clock of the system, which `TODAY` and `NOW` read when no `--now` is given, is UTC or local time, and it belongs to the
-  compiler as the locale does: without an option it is UTC (`"clock": "utc"`) on every platform, and `--local` (or `"clock": "local"` in
-  the manifest; the option wins) chooses local time. The compiled form keeps the choice, so an artifact or a payload takes no clock
-  option, and `run` takes `--local` only for a book (compiled in memory, or `--uncompiled`). Local time is the time zone that the
-  system where the calculation runs has, as its configuration gives it (`TZ` and the zone database of the system, `/etc/localtime`,
-  the settings of Windows), at the instant of the reading (UTC where the system has no zone), so an artifact compiled with `--local`
-  gives the local time of each machine it runs on and one compiled without it gives UTC on all of them. A WebAssembly runtime has no
-  zone to read: a calculation that needs the local clock there is an error that asks for `--now` (see [WebAssembly](wasm.md)). No
-  option names a time zone or an offset. `--now` fixes the moment and does not change the zone: it wins over either choice for the
-  run that gets it, and a compiled form keeps the clock it was compiled with.
+- `--now MOMENT` is what `TODAY` and `NOW` give: `local` (the default), `utc`, an offset from UTC (`+05:30`, applied on UTC), an
+  ISO 8601 timestamp (`2026-11-27T14:30:00`) or a serial date. A clock is read in each call of `NOW` and `TODAY`; a timestamp or a
+  serial date gives that moment in every call. The offset that a timestamp writes is ignored: the date and the time written are the
+  moment, in the date system of the workbook (1900 or 1904). Local time is the time zone that the system where the calculation runs
+  has, as its configuration gives it (`TZ` and the zone database of the system, `/etc/localtime`, the settings of Windows), at the
+  instant of each reading. `compile --now` (or `now` in the manifest; the option wins) is kept by the compiled form as it was given,
+  so an artifact compiled with no `--now` gives the local time of each machine it runs on, and `--now` of `run` wins for the run that
+  gets it. A WebAssembly runtime has no zone to read: `local` reads UTC there and the calculation warns on the standard error (see
+  [WebAssembly](wasm.md)). No option names a time zone.
 - `--locale TAG` (`es-CO`, `es_CO.UTF-8`) is the locale of the calculation, and it belongs to the compiler: `compile` takes it (or
   the `locale` of its manifest; the option wins) and the compiled form is calculated again in it and keeps it, so an artifact or
   a payload takes no locale option, and `run` takes it only for a book (compiled in memory, or `--uncompiled`). Without it is
@@ -95,8 +94,12 @@ today = "2026-12-04"
 | `manifest` writes the detected manifest; `compile` makes an artifact that runs by itself, taking input from a file or from the standard input and writing to the standard output or a file; with the workbook embedded it writes a whole workbook; the manifest and the values of the inputs are printed by the artifact; `run` compiles a book in memory. | `manifest_compile_run_artifact` in `sheetrs-cli` |
 | An artifact compiled without the workbook refuses `--output-book` and says why. | same |
 | `compile` prunes with no flag, and `--prune` is refused. | `compile_prunes_no_prune_flag` in `sheetrs-cli` |
-| The clock is UTC in any zone of the system; `--local` (`run` of a book and `compile`) makes it the local time of the system where the calculation runs. `--now` fixes the moment, a serial date or a timestamp (UTC without an offset), and leaves the zone to the clock that is chosen. A compiled workbook keeps the clock it was compiled with, with or without `--now`, and its program refuses `--local`; a `--now` that does not read is refused. | `clock_is_utc_unless_local_is_asked` in `sheetrs-cli` |
-| A moment is a serial date of the 1900 system in UTC, and what is neither a finite serial nor a timestamp is refused. | `a_moment_is_a_serial_of_the_1900_system_in_utc` and `a_moment_that_is_not_a_serial_or_a_timestamp_is_refused` in `sheetrs-cli` |
+| With no `--now` the clock is the local one of the system that runs; `local`, `utc`, an offset and a timestamp or serial date as `--now` give what they say, a timestamp whatever its offset and zone, in `run` and in `run --uncompiled`. | `now_is_the_local_clock_unless_it_says_otherwise` in `sheetrs-cli` |
+| A timestamp is the serial of the date system of the workbook it is calculated in (1900 or 1904); a serial is taken as the workbook has it. | `a_timestamp_of_now_is_a_serial_of_the_date_system_of_the_workbook` in `sheetrs-cli` |
+| A compiled workbook keeps the `--now` of its compilation as it was given (a clock is read in each run, a timestamp or serial date fixes the moment), the payload states it, and the `--now` of a run wins. | `a_compiled_workbook_keeps_the_now_it_was_compiled_with` in `sheetrs-cli` |
+| A compilation for a WebAssembly triple takes any `--now`, the local clock included. | `compile_for_webassembly_takes_the_local_clock` in `sheetrs-cli` |
+| `--local` is not an option, and a `--now` that is none of the forms is refused. | `an_option_that_does_not_exist_or_a_now_that_does_not_read_is_refused` in `sheetrs-cli` |
+| The help names the forms of `--now`. | `help_names_the_forms_of_now` in `sheetrs-cli` |
 | `compile`, `run` of a book and the runtime of a payload print the macro warning on the standard error (`warning: Macros disabled: Macros are disabled due to the Macro Security settings.`) when a cell that stays after the pruning calls a macro; with no such cell nothing is printed. | `macro_warning_on_stderr_when_a_cell_uses_a_macro` in `sheetrs-cli` |
 | A payload file runs under the runtime with `--payload`. | `payload_file_runs_under_runtime` in `sheetrs-cli` |
 | A runtime with no payload, an unknown command and a missing book fail, with exit code 2 for the command. | `no_payload_bad_arguments_fail` in `sheetrs-cli` |

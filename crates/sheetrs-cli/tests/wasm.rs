@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use sheetrs_compile::{
-    Book, BookFormat, Document, Program, RunOptions, Values, compile, read_book, write_book,
+    Book, BookFormat, Document, Now, Program, RunOptions, Values, compile, read_book, write_book,
 };
 use sheetrs_core::{Cell, CellPos, CellRef, Formula, NamedExpression, Value, Workbook};
 
@@ -156,7 +156,7 @@ fn wasm_writes_the_book_the_native_runtime_writes() -> TestResult {
     let scenario = r#"{"Inputs!A1": 0.07, "Inputs!A3": 2500}"#;
     std::fs::write(directory.join("in.json"), scenario)?;
     let options = RunOptions {
-        now: Some(46_000.75),
+        now: Some(Now::Serial(46_000.75)),
         seed: Some(11),
         all: false,
     };
@@ -194,7 +194,7 @@ fn wasm_matches_native() -> TestResult {
         r#"{"Inputs!A2": 0, "Inputs!A4": 16, "Inputs!B1": "zeta", "Inputs!A5": -1.5}"#,
     ];
     let options = RunOptions {
-        now: Some(46_000.75),
+        now: Some(Now::Serial(46_000.75)),
         seed: Some(11),
         all: false,
     };
@@ -225,50 +225,66 @@ fn wasm_matches_native() -> TestResult {
     Ok(())
 }
 
-/// A workbook compiled on a native target with the local clock is an error on WebAssembly when its moment is
-/// not given, and runs when it is; one compiled with the UTC clock runs there as it is.
+/// The local clock reads UTC under WebAssembly, which has no time zone to read, and the runtime says so on the standard
+/// error when a formula reads the clock; a workbook that reads no clock, or the UTC clock, gives no warning.
 #[test]
 #[ignore = "needs wasmtime and the wasm32-wasip1 target"]
-fn wasm_runs_the_local_clock_only_with_a_moment() -> TestResult {
+fn wasm_reads_the_local_clock_as_utc_and_warns() -> TestResult {
     let wasm = runtime_module()?;
     let directory = Directory::new("wasm-clock")?;
-    for clock in ["local", "utc"] {
-        let mut workbook = Workbook::new();
-        let mut sheet = workbook.sheet_builder("S");
-        sheet.set(
-            at("A1")?,
-            &Cell {
-                value: Value::Number(0.0),
-                formula: Some(Formula::Text("NOW()".to_owned())),
-                stale: true,
-            },
-        )?;
-        sheet.finish();
-        let manifest = sheetrs_compile::Manifest::from_json(
-            format!(r#"{{"version": 2, "outputs": [{{"ref": "S!A1"}}], "clock": "{clock}"}}"#)
-                .as_bytes(),
-        )?;
-        let compiled = compile(&mut workbook, Some(&manifest), None)?;
-        std::fs::write(
-            directory.join(format!("{clock}.shrc")),
-            compiled.payload.to_bytes()?,
-        )?;
-        let attempt =
-            |now: Option<&str>| -> Result<std::process::Output, Box<dyn std::error::Error>> {
-                let mut command = host(&directory, &wasm)?;
-                command.args(["--payload", &format!("{clock}.shrc")]);
-                if let Some(now) = now {
-                    command.args(["--now", now]);
-                }
-                Ok(command.output()?)
-            };
-        let without = attempt(None)?;
-        assert_eq!(without.status.success(), clock == "utc", "{clock}");
-        if clock == "local" {
-            let message = String::from_utf8_lossy(&without.stderr);
-            assert!(message.contains("no local time zone"), "{message}");
+    let payload =
+        |name: &str, body: &str, now: &str| -> Result<String, Box<dyn std::error::Error>> {
+            let mut workbook = Workbook::new();
+            let mut sheet = workbook.sheet_builder("S");
+            sheet.set(
+                at("A1")?,
+                &Cell {
+                    value: Value::Number(0.0),
+                    formula: Some(Formula::Text(body.to_owned())),
+                    stale: true,
+                },
+            )?;
+            sheet.finish();
+            let manifest = sheetrs_compile::Manifest::from_json(
+                format!(r#"{{"version": 2, "outputs": [{{"ref": "S!A1"}}], "now": "{now}"}}"#)
+                    .as_bytes(),
+            )?;
+            let compiled = compile(&mut workbook, Some(&manifest), None)?;
+            let file = format!("{name}.shrc");
+            std::fs::write(directory.join(&file), compiled.payload.to_bytes()?)?;
+            Ok(file)
+        };
+    let attempt = |file: &str,
+                   now: Option<&str>|
+     -> Result<std::process::Output, Box<dyn std::error::Error>> {
+        let mut command = host(&directory, &wasm)?;
+        command.args(["--payload", file]);
+        if let Some(now) = now {
+            command.args(["--now", now]);
         }
-        assert!(attempt(Some("45000.5"))?.status.success(), "{clock}");
-    }
+        Ok(command.output()?)
+    };
+    let warns = |output: &std::process::Output| {
+        String::from_utf8_lossy(&output.stderr)
+            .contains("warning: the platform has no local time zone")
+    };
+    let local = payload("local", "NOW()", "local")?;
+    let output = attempt(&local, None)?;
+    assert!(output.status.success());
+    assert!(
+        warns(&output),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let utc = payload("utc", "NOW()", "utc")?;
+    let output = attempt(&utc, None)?;
+    assert!(output.status.success() && !warns(&output));
+    let output = attempt(&local, Some("utc"))?;
+    assert!(output.status.success() && !warns(&output));
+    let output = attempt(&local, Some("45000.5"))?;
+    assert!(output.status.success() && !warns(&output));
+    let reads_no_clock = payload("none", "1+1", "local")?;
+    let output = attempt(&reads_no_clock, None)?;
+    assert!(output.status.success() && !warns(&output));
     Ok(())
 }
