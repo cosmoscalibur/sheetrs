@@ -2,12 +2,13 @@
 //! words of `collation_words.txt` are ranked by a comparison in a formula, without regard to case and telling
 //! it, and each locale has the ranks that the oracle gave them (`observe_order.py`).
 
+use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::error::Error as StdError;
 use std::fs;
-use std::io::ErrorKind;
 
 use sheetrs_core::{Cell, CellPos, Locale, Overrides, Settings, Value, Workbook};
+use sheetrs_formula::ast::Expr;
 use sheetrs_formula::{Context, Dialect, Site, evaluate, parse};
 
 const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../sheetrs-testkit/data");
@@ -72,12 +73,9 @@ fn observed(set: &str, mode: &str) -> Result<HashMap<String, Vec<usize>>, Box<dy
 }
 
 /// The words that the engine does not rank as the oracle does in a locale and mode, from the file of the set
-/// (`collation_open_defects.tsv`; a set that has none, as `marks_`, has no file) (`docs/specs/model/l10n.md`).
+/// (`collation_open_defects.tsv`, `collation_marks_open_defects.tsv`) (`docs/specs/model/l10n.md`).
 fn open_defects(set: &str, mode: &str, tag: &str) -> Result<Vec<String>, Box<dyn StdError>> {
-    let listed = match fs::read_to_string(format!("{DATA}/collation_{set}open_defects.tsv")) {
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
-        other => other?,
-    };
+    let listed = fs::read_to_string(format!("{DATA}/collation_{set}open_defects.tsv"))?;
     Ok(listed
         .lines()
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
@@ -89,49 +87,49 @@ fn open_defects(set: &str, mode: &str, tag: &str) -> Result<Vec<String>, Box<dyn
         .collect())
 }
 
-/// The words that the oracle ranks differently from the engine, as `word: oracle rank, engine rank`, and the
-/// words listed as an open defect that it ranks as the oracle does.
-/// `less(i, j, site)` tells whether the word `i` is below the word `j`.
+/// The words whose rank differs between the oracle and the engine, as `word: oracle rank, engine rank`, and the words
+/// listed as an open defect that the engine ranks as the oracle does.
 fn differences(
     set: &str,
     mode: &str,
     tag: &str,
     words: &[String],
-    ranks: &[usize],
-    sensitive: bool,
-    less: &dyn Fn(usize, usize, &Site<'_>) -> bool,
+    oracle: &[usize],
+    engine: &[usize],
 ) -> Result<Vec<String>, Box<dyn StdError>> {
-    let book = book(words, tag, sensitive)?;
     let known = open_defects(set, mode, tag)?;
-    let site = Site {
-        workbook: &book,
-        sheet: 0,
-        cell: CellPos { row: 0, col: 5 },
-        now: 46_000.5,
-        resolver: None,
-    };
     let mut found = Vec::new();
     for (index, word) in words.iter().enumerate() {
-        let below = (0..words.len())
-            .filter(|other| less(*other, index, &site))
-            .count();
         let listed = known.contains(word);
-        if (ranks[index] != below) != listed {
+        if (oracle[index] != engine[index]) != listed {
             found.push(format!(
-                "{word:?}: oracle {}, engine {below}, listed as an open defect: {listed}",
-                ranks[index]
+                "{word:?}: oracle {}, engine {}, listed as an open defect: {listed}",
+                oracle[index], engine[index]
             ));
         }
     }
     Ok(found)
 }
 
-/// The ranks of the words of a set, in each locale and mode, that the engine does not give as the oracle does.
-fn set_differences(set: &str) -> Result<Vec<String>, Box<dyn StdError>> {
-    let words = words(set)?;
-    let less = (0..words.len())
+/// The site of the cell in row `row` and column `col`, where a formula reads the words by `ROW()` and `COLUMN()`.
+fn site_at(book: &Workbook, row: usize, col: usize) -> Site<'_> {
+    Site {
+        workbook: book,
+        sheet: 0,
+        cell: CellPos {
+            row: u32::try_from(row).unwrap_or(u32::MAX),
+            col: u32::try_from(col).unwrap_or(u32::MAX),
+        },
+        now: 46_000.5,
+        resolver: None,
+    }
+}
+
+/// The formulas `A1<A2`... that compare every two words of a set of `count` words, as `less[other][index]`.
+fn pair_formulas(count: usize) -> Result<Vec<Vec<Expr>>, Box<dyn StdError>> {
+    (0..count)
         .map(|other| {
-            (0..words.len())
+            (0..count)
                 .map(|index| {
                     parse(
                         &format!("A{}<A{}", other + 1, index + 1),
@@ -143,18 +141,95 @@ fn set_differences(set: &str) -> Result<Vec<String>, Box<dyn StdError>> {
                     )
                     .map_err(|_| "formula".into())
                 })
-                .collect::<Result<Vec<_>, Box<dyn StdError>>>()
+                .collect()
         })
-        .collect::<Result<Vec<_>, _>>()?;
-    let below = |other: usize, index: usize, site: &Site<'_>| {
-        matches!(evaluate(&less[other][index], site), Value::Bool(true))
+        .collect()
+}
+
+/// The rank that the engine gives each word, the number of words that are below it, by comparing every two of them
+/// with the formulas of `pair_formulas`: the words of the first set.
+fn counted_ranks(
+    less: &[Vec<Expr>],
+    words: &[String],
+    tag: &str,
+    sensitive: bool,
+) -> Result<Vec<usize>, Box<dyn StdError>> {
+    let book = book(words, tag, sensitive)?;
+    let site = site_at(&book, 0, 5);
+    Ok((0..words.len())
+        .map(|index| {
+            (0..words.len())
+                .filter(|other| matches!(evaluate(&less[*other][index], &site), Value::Bool(true)))
+                .count()
+        })
+        .collect())
+}
+
+/// The rank that the engine gives each word, the number of words that are below it, by sorting them with the
+/// comparison `<` of one formula that reads the words by their position: the sets of marks, which are too long to
+/// compare every two of their words.
+fn sorted_ranks(
+    words: &[String],
+    tag: &str,
+    sensitive: bool,
+) -> Result<Vec<usize>, Box<dyn StdError>> {
+    let book = book(words, tag, sensitive)?;
+    let count = words.len();
+    let formula = parse(
+        &format!("INDEX($A$1:$A${count},ROW())<INDEX($A$1:$A${count},COLUMN())"),
+        Dialect::Ooxml,
+        Context {
+            names: &[],
+            sheets: None,
+        },
+    )
+    .map_err(|_| "formula")?;
+    let less = |first: usize, second: usize| {
+        matches!(
+            evaluate(&formula, &site_at(&book, first, second)),
+            Value::Bool(true)
+        )
+    };
+    let mut order: Vec<usize> = (0..count).collect();
+    order.sort_by(|&first, &second| {
+        if less(first, second) {
+            Ordering::Less
+        } else if less(second, first) {
+            Ordering::Greater
+        } else {
+            Ordering::Equal
+        }
+    });
+    let mut ranks = vec![0; count];
+    let mut below = 0;
+    for (place, &index) in order.iter().enumerate() {
+        if place > 0 && less(order[place - 1], index) {
+            below = place;
+        }
+        ranks[index] = below;
+    }
+    Ok(ranks)
+}
+
+/// The ranks of the words of a set, in each locale and mode, that the engine does not give as the oracle does.
+fn set_differences(set: &str) -> Result<Vec<String>, Box<dyn StdError>> {
+    let words = words(set)?;
+    let less = if set.is_empty() {
+        pair_formulas(words.len())?
+    } else {
+        Vec::new()
     };
     let mut found = Vec::new();
     for (mode, sensitive) in [("ignore", false), ("keep", true)] {
         let observed = observed(set, mode)?;
         for tag in Locale::supported() {
-            let ranks = observed.get(&tag).ok_or("locale")?;
-            let differences = differences(set, mode, &tag, &words, ranks, sensitive, &below)?;
+            let oracle = observed.get(&tag).ok_or("locale")?;
+            let engine = if set.is_empty() {
+                counted_ranks(&less, &words, &tag, sensitive)?
+            } else {
+                sorted_ranks(&words, &tag, sensitive)?
+            };
+            let differences = differences(set, mode, &tag, &words, oracle, &engine)?;
             if !differences.is_empty() {
                 found.push(format!("{mode} {tag}\n{}", differences.join("\n")));
             }
@@ -176,6 +251,38 @@ fn every_locale_orders_texts_as_the_oracle() -> Result<(), Box<dyn StdError>> {
 fn texts_written_with_marks_apart_from_their_letters_order_as_the_oracle()
 -> Result<(), Box<dyn StdError>> {
     let found = set_differences("marks_")?;
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+/// A mark that Unicode defines as other marks (U+0341 is U+0301, U+0344 is U+0308 and U+0301) orders as the marks it is
+/// in every locale and mode after `z`, as the oracle orders it (`collation_marks_words.txt` has these texts for other
+/// letters, where some locales order U+0344 as a mark of its own).
+#[test]
+fn a_mark_that_is_other_marks_orders_as_those_marks() -> Result<(), Box<dyn StdError>> {
+    let pairs = [
+        ("e\u{300}", "e\u{340}"),
+        ("e\u{301}", "e\u{341}"),
+        ("z\u{301}", "z\u{341}"),
+        ("o\u{313}", "o\u{343}"),
+        ("z\u{308}\u{301}", "z\u{344}"),
+        ("e\u{323}\u{301}", "e\u{323}\u{341}"),
+    ];
+    let words: Vec<String> = pairs
+        .iter()
+        .flat_map(|(plain, other)| [(*plain).to_owned(), (*other).to_owned()])
+        .collect();
+    let mut found = Vec::new();
+    for sensitive in [false, true] {
+        for tag in Locale::supported() {
+            let ranks = sorted_ranks(&words, &tag, sensitive)?;
+            for (pair, texts) in ranks.chunks(2).zip(pairs) {
+                if pair[0] != pair[1] {
+                    found.push(format!("{tag} {texts:?} {sensitive}"));
+                }
+            }
+        }
+    }
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
 }
