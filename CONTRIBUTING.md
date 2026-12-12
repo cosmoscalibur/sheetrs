@@ -234,6 +234,7 @@ scripts/oracle-run.sh observe_order.py    <words> <output> <ignore|keep> <tag>..
 scripts/oracle-run.sh observe_lcid.py     <output>                                # the language identifiers of a format that the office reads
 scripts/oracle-run.sh observe_csv_read.py <inputs.json> <output.jsonl>              # how the text filter reads files (crates/sheetrs-testkit/data/csv_read_inputs.json)
 scripts/oracle-run.sh observe_xlsx_lexical.py <inputs.json> <output.jsonl>          # how the office reads the text of the cells of a worksheet (crates/sheetrs-testkit/data/xlsx_lexical_inputs.json)
+scripts/oracle-run.sh observe_clock.py   <output>                              # the instants that NOW and TODAY give inside one cell, on a created document and on XLSX and ODS loads
 scripts/oracle-run.sh observe_workbook.py <output>                              # the names of the sheets of a package, as the office gives them
 scripts/run.sh python3 crates/sheetrs-testkit/oracle/gen_locale_data.py crates/sheetrs-core/data/locales.json crates/sheetrs-core/src/locale_data.rs
 scripts/run.sh python3 crates/sheetrs-testkit/oracle/gen_collation_data.py <collation.json> crates/sheetrs-formula/src/collation_data.rs

@@ -34,10 +34,10 @@ sheetrs run <artifact|payload|book> [run options] [--locale TAG]     (--locale: 
   serial date gives that moment in every call. The offset that a timestamp writes is ignored: the date and the time written are the
   moment, in the date system of the workbook (1900 or 1904). Local time is the time zone that the system where the calculation runs
   has, as its configuration gives it (`TZ` and the zone database of the system, `/etc/localtime`, the settings of Windows), at the
-  instant of each reading. `compile --now` (or `now` in the manifest; the option wins) is kept by the compiled form as it was given,
+  instant of each reading. `compile --now` (or `now` in the manifest; the option wins) is kept by the compiled form unresolved (in the canonical spelling of [the manifest](manifest.md)),
   so an artifact compiled with no `--now` gives the local time of each machine it runs on, and `--now` of `run` wins for the run that
   gets it. A WebAssembly runtime has no zone to read: `local` reads UTC there and the calculation warns on the standard error (see
-  [WebAssembly](wasm.md)). No option names a time zone.
+  [WebAssembly](wasm.md)). Time zones are only the local one and fixed offsets.
 - `--locale TAG` (`es-CO`, `es_CO.UTF-8`) is the locale of the calculation, and it belongs to the compiler: `compile` takes it (or
   the `locale` of its manifest; the option wins) and the compiled form is calculated again in it and keeps it, so an artifact or
   a payload takes no locale option, and `run` takes it only for a book (compiled in memory, or `--uncompiled`). Without it is
@@ -96,7 +96,7 @@ today = "2026-12-04"
 | `compile` prunes with no flag, and `--prune` is refused. | `compile_prunes_no_prune_flag` in `sheetrs-cli` |
 | With no `--now` the clock is the local one of the system that runs; `local`, `utc`, an offset and a timestamp or serial date as `--now` give what they say, a timestamp whatever its offset and zone, in `run` and in `run --uncompiled`. | `now_is_the_local_clock_unless_it_says_otherwise` in `sheetrs-cli` |
 | A timestamp is the serial of the date system of the workbook it is calculated in (1900 or 1904); a serial is taken as the workbook has it. | `a_timestamp_of_now_is_a_serial_of_the_date_system_of_the_workbook` in `sheetrs-cli` |
-| A compiled workbook keeps the `--now` of its compilation as it was given (a clock is read in each run, a timestamp or serial date fixes the moment), the payload states it, and the `--now` of a run wins. | `a_compiled_workbook_keeps_the_now_it_was_compiled_with` in `sheetrs-cli` |
+| A compiled workbook keeps the `--now` of its compilation unresolved (a clock is read in each run, a timestamp or serial date fixes the moment), the payload states it, and the `--now` of a run wins. | `a_compiled_workbook_keeps_the_now_it_was_compiled_with` in `sheetrs-cli` |
 | A compilation for a WebAssembly triple takes any `--now`, the local clock included. | `compile_for_webassembly_takes_the_local_clock` in `sheetrs-cli` |
 | `--local` is not an option, and a `--now` that is none of the forms is refused. | `an_option_that_does_not_exist_or_a_now_that_does_not_read_is_refused` in `sheetrs-cli` |
 | The help names the forms of `--now`. | `help_names_the_forms_of_now` in `sheetrs-cli` |

@@ -32,14 +32,19 @@ results of the model.
 
 `TODAY` and `NOW` are the moment of `Options::now`, a `Clock`: `Fixed` is a serial date of the date
 system of the workbook that every call gives, `Utc` is the time of the system in UTC, `Offset` is the time of the system at a
-fixed offset from UTC and `Local` is the time of the system in the time zone that the system where the calculation runs has at that
-instant. The clocks of the system are read in each call of `NOW` and `TODAY`, as the oracle does for each cell, and converted to a
-serial date of the date system; a calculation with no call reads none. On WebAssembly, which has no zone to read (measured in
+fixed offset from UTC (an `Offset`, whole minutes under a day) and `Local` is the time of the system in the time zone that the
+system where the calculation runs has at that instant. The clocks of the system are read in each call of `NOW` and `TODAY`, as the
+oracle does, at a resolution of a microsecond, and converted to a serial date of the date system. The oracle reads the clock in each
+call, inside one cell as well: `NOW()-NOW()` is a few microseconds below zero, the two calls that a formula of some milliseconds
+separates are that far apart, and `NOW()=NOW()` and `TODAY()=TODAY()` are `TRUE` because the comparison of two numbers takes those
+that differ by the last bits as equal (measured by `observe_clock.py` on a created document and on XLSX and ODS loads and
+recalculations). On WebAssembly, which has no zone to read (measured in
 [WebAssembly](../compile/wasm.md)), `Local` reads UTC and `Report::warnings` says so. Tests: `utc_clock_is_the_system_time`,
 `offset_clock_is_the_system_time_in_utc_plus_the_offset`, `local_clock_is_the_system_time_in_the_zone_of_the_system`,
 `local_clock_gives_no_warning_where_the_system_has_a_zone`, `local_clock_reads_utc_and_warns_on_webassembly`,
-`each_call_of_now_reads_the_system_clock`, `every_call_gives_the_moment_that_is_given`, `clock_is_read_only_by_now_and_today` and
-`clock_outside_dates_errors` in `sheetrs-calc`.
+`each_call_of_now_reads_the_system_clock`, `two_calls_in_one_formula_are_two_readings_that_compare_equal`,
+`every_call_gives_the_moment_that_is_given`, `clock_is_read_only_by_now_and_today` and `offset_is_under_a_day` in `sheetrs-calc`, and
+`calls_of_now_read_the_clock_apart` (oracle).
 
 The oracle evaluates `NOW` and `TODAY` when each cell is read, which is minutes after the file is
 loaded, so a comparison always differs on the cells that depend on them, by the time between the
