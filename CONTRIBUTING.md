@@ -239,12 +239,15 @@ scripts/oracle-run.sh observe_clock.py   <output>                              #
 scripts/oracle-run.sh observe_workbook.py <output>                              # the names of the sheets of a package, as the office gives them
 scripts/run.sh python3 crates/sheetrs-testkit/oracle/gen_locale_data.py crates/sheetrs-core/data/locales.json crates/sheetrs-core/src/locale_data.rs
 scripts/run.sh python3 crates/sheetrs-testkit/oracle/gen_collation_data.py <collation.json> <ideographs.json> crates/sheetrs-formula/src/collation_data.rs
+scripts/run.sh python3 crates/sheetrs-testkit/oracle/gen_collation_marks_words.py <collation.json> crates/sheetrs-testkit/data/collation_marks_words.txt
 ```
 
 `locale_data.rs` and `collation_data.rs` are written by those two generators (`collation_data.rs` from the
 `collation.json` that `observe_collation.py` wrote, which is kept in the repository; `generated.rs` of
 `sheetrs-testkit` fails when either file is not what its generator writes); a locale is added by dumping it and
-running the first. `lcid_language_queries.txt` lists the languages that `observe_lcid_language.py` asks the office to
+running the first. `collation_marks_words.txt` is written by `gen_collation_marks_words.py` from the same `collation.json`;
+its observations are the ones that `observe_order.py` writes with it for each mode, in `collation_marks_ignore_observations.tsv` and
+`collation_marks_keep_observations.tsv`. `lcid_language_queries.txt` lists the languages that `observe_lcid_language.py` asks the office to
 write an identifier for: a language that is not in it has no observation, so a language is added to it, and the
 script is run again, before the table of locales or `LANGUAGE_ONLY_IDENTIFIERS` names it. The behaviour is in [settings](docs/specs/model/settings.md),
 [localization](docs/specs/model/l10n.md) and [volatile functions](docs/specs/formulas/volatile.md).
