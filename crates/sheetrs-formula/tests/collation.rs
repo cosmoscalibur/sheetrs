@@ -158,7 +158,8 @@ fn every_locale_orders_texts_as_the_oracle() -> Result<(), Box<dyn StdError>> {
 /// `=`, `<>` and `<` of texts that differ in case, in the shape of a letter or in how it is written, in the
 /// locales of `case_equal_observations.tsv` (`observe_locales.py` with `case_equal_inputs.txt`).
 #[test]
-fn equality_of_texts_is_the_oracle_s() -> Result<(), Box<dyn StdError>> {
+fn texts_that_differ_in_case_or_shape_are_equal_or_ordered_as_the_oracle_has_them()
+-> Result<(), Box<dyn StdError>> {
     let inputs = fs::read_to_string(format!("{DATA}/case_equal_inputs.txt"))?;
     let inputs: Vec<&str> = inputs.lines().collect();
     let observed = fs::read_to_string(format!("{DATA}/case_equal_observations.tsv"))?;
