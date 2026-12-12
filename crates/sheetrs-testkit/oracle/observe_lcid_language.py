@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Observes the language identifiers of a format (`[$-LCID]`) that stand for a language alone, in both directions.
 
-`observe_lcid_language.py <languages> <primary> <language>...`: with the system locale `en-US`,
+`observe_lcid_language.py <queries> <languages> <primary>`: with the system locale `en-US`,
 
-- a data style of an ODS that names a language and no country is loaded and stored as an XLSX, and `languages` has
-  `language<TAB>X` (hexadecimal) for each language whose format the office writes with `[$-X]`;
-- an XLSX with a currency format `[$X-ID]0.00` for every identifier ID of a language alone (1 to 3FF) is loaded and
-  stored as an ODS, and `primary` has `ID<TAB>language<TAB>country` for each identifier whose currency symbol the office
-  writes with a language other than the default `en-US` (the country is empty when it writes none).
+- a data style of an ODS that names a language and no country is loaded and stored as an XLSX for each language of
+  `queries` (one per line, `lcid_language_queries.txt`), and `languages` has `language<TAB>X` (hexadecimal) for each
+  of them whose format the office writes with `[$-X]`; the others are the languages for which it writes none;
+- an XLSX with a currency format `[$X-ID]0.00` for every identifier ID of a language alone (1 to 3FF) and for those
+  that `languages` has above 3FF is loaded and stored as an ODS, and `primary` has `ID<TAB>language<TAB>country` for
+  each identifier whose currency symbol the office writes with a language other than the default `en-US` (the
+  country is empty when it writes none).
 """
 
 import importlib.util
@@ -141,7 +143,8 @@ def ods_languages(path):
 
 
 def main():
-    languages_output, primary_output, *languages = sys.argv[1:]
+    queries, languages_output, primary_output = sys.argv[1:]
+    languages = Path(queries).read_text(encoding="utf-8").split()
     work = Path(tempfile.mkdtemp(prefix="lcid_language_", dir=config.WORK))
     office, pipe = locale_probe.start(work, "en-US")
     try:
@@ -152,12 +155,14 @@ def main():
         ods_of(work / "languages.ods", languages)
         convert(desktop, work / "languages.ods", work / "languages.xlsx", "Calc MS Excel 2007 XML")
         codes = xlsx_codes(work / "languages.xlsx")
+        written = []
         with open(languages_output, "w", encoding="utf-8") as out:
             for at, language in enumerate(languages):
                 found = re.match(r"\[\$-([0-9A-F]+)\]", codes.get(at + 1, ""))
                 if found:
                     out.write(f"{language}\t{found.group(1)}\n")
-        ids = list(range(1, 0x400))
+                    written.append(int(found.group(1), 16))
+        ids = list(range(1, 0x400)) + sorted(x for x in set(written) if x >= 0x400)
         xlsx_of(work / "primary.xlsx", ids)
         convert(desktop, work / "primary.xlsx", work / "primary.ods", "calc8")
         with open(primary_output, "w", encoding="utf-8") as out:

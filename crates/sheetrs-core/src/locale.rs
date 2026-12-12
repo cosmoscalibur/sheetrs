@@ -76,9 +76,10 @@ impl Default for Locale {
     }
 }
 
-/// The identifiers of a language alone that the oracle reads in a format (`[$-11]`), with the language, and the
-/// country when it has one, that it takes them for (`lcid_primary_observations.tsv`); it ignores every other one
-/// (`[$-1A]`, `[$-2E]`, `[$-7]`), and `[$-14]`, which it reads as `no-NO`, is the identifier of a locale of the table.
+/// The identifiers of a language alone that the oracle reads in a format (`[$-11]`, and the ones it writes for a
+/// language, as `[$-7C14]`), with the language, and the country when it has one, that it takes them for
+/// (`lcid_primary_observations.tsv`); it ignores every other one (`[$-1A]`, `[$-2E]`, `[$-7]`), and `[$-14]`, which
+/// it reads as `no-NO`, is the identifier of a locale of the table.
 const LANGUAGE_IDENTIFIERS: &[(u32, &str, Option<&str>)] = &[
     (0x4, "zh", Some("CN")),
     (0x9, "en", None),
@@ -106,24 +107,56 @@ const LANGUAGE_IDENTIFIERS: &[(u32, &str, Option<&str>)] = &[
     (0x61, "ne", None),
     (0xFF, "zxx", None),
     (0x245, "mai", None),
+    (0x460, "ks", None),
+    (0x611, "eo", None),
+    (0x612, "ia", None),
+    (0x697, "ie", None),
+    (0x6B4, "ab", None),
+    (0x6C1A, "sr", None),
+    (0x703B, "smn", None),
+    (0x743B, "sms", None),
+    (0x7804, "zh", None),
+    (0x7814, "nn", None),
+    (0x781A, "bs", None),
+    (0x783B, "sma", None),
+    (0x7850, "mn", None),
+    (0x7C14, "nb", None),
+    (0x7C28, "tg", None),
+    (0x7C2E, "dsb", None),
+    (0x7C3B, "smj", None),
+    (0x7C43, "uz", None),
+    (0x7C5D, "iu", None),
+    (0xF851, "dz", None),
 ];
 
 /// The identifier that the oracle writes in a format for a language that has no country
 /// (`lcid_language_observations.tsv`); for the other languages it writes none.
 const LANGUAGE_ONLY_IDENTIFIERS: &[(&str, u32)] = &[
+    ("ab", 0x6B4),
     ("ar", 0x1),
     ("bs", 0x781A),
     ("dsb", 0x7C2E),
     ("dz", 0xF851),
     ("en", 0x9),
+    ("eo", 0x611),
     ("eu", 0x42D),
+    ("ia", 0x612),
+    ("ie", 0x697),
+    ("iu", 0x7C5D),
+    ("ks", 0x460),
     ("la", 0x476),
+    ("mn", 0x7850),
     ("nb", 0x7C14),
     ("nn", 0x7814),
+    ("sma", 0x783B),
+    ("smj", 0x7C3B),
+    ("smn", 0x703B),
+    ("sms", 0x743B),
     ("sr", 0x6C1A),
     ("tg", 0x7C28),
     ("uz", 0x7C43),
     ("zh", 0x7804),
+    ("zxx", 0xFF),
 ];
 
 fn find(language: &str, country: &str) -> Option<&'static LocaleData> {

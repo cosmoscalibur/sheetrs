@@ -232,7 +232,7 @@ scripts/oracle-run.sh observe_collation.py <output.json> <root-tag> <tag>...    
 scripts/oracle-run.sh observe_ideographs.py <output.json> <tag>...                 # the order of the ideographs of each locale
 scripts/oracle-run.sh observe_order.py    <words> <output> <ignore|keep> <tag>...  # how a formula orders words, in each locale, without regard to case or telling it
 scripts/oracle-run.sh observe_lcid.py     <output>                                # the language identifiers of a format that the office reads
-scripts/oracle-run.sh observe_lcid_language.py <languages-out> <primary-out> <language>...  # the identifiers of a language alone, read and written, in XLSX and ODS
+scripts/oracle-run.sh observe_lcid_language.py <queries> <languages-out> <primary-out>  # the identifiers of a language alone, read and written, in XLSX and ODS (crates/sheetrs-testkit/data/lcid_language_queries.txt)
 scripts/oracle-run.sh observe_csv_read.py <inputs.json> <output.jsonl>              # how the text filter reads files (crates/sheetrs-testkit/data/csv_read_inputs.json)
 scripts/oracle-run.sh observe_xlsx_lexical.py <inputs.json> <output.jsonl>          # how the office reads the text of the cells of a worksheet (crates/sheetrs-testkit/data/xlsx_lexical_inputs.json)
 scripts/oracle-run.sh observe_clock.py   <output>                              # the instants that NOW and TODAY give inside one cell, on a created document and on XLSX and ODS loads
@@ -244,7 +244,9 @@ scripts/run.sh python3 crates/sheetrs-testkit/oracle/gen_collation_data.py <coll
 `locale_data.rs` and `collation_data.rs` are written by those two generators (`collation_data.rs` from the
 `collation.json` that `observe_collation.py` wrote, which is kept in the repository; `generated.rs` of
 `sheetrs-testkit` fails when either file is not what its generator writes); a locale is added by dumping it and
-running the first. The behaviour is in [settings](docs/specs/model/settings.md),
+running the first. `lcid_language_queries.txt` lists the languages that `observe_lcid_language.py` asks the office to
+write an identifier for: a language that is not in it has no observation, so a language is added to it, and the
+script is run again, before the table of locales or `LANGUAGE_ONLY_IDENTIFIERS` names it. The behaviour is in [settings](docs/specs/model/settings.md),
 [localization](docs/specs/model/l10n.md) and [volatile functions](docs/specs/formulas/volatile.md).
 
 ## GitHub CI
