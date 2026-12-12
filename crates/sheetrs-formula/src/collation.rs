@@ -218,7 +218,8 @@ fn place_tailored(order: &Order, characters: &mut [Entry]) {
             .filter(|&&(other, lower, _)| other == primary && lower < secondary)
             .count();
         if let Ok(at) = characters.binary_search_by_key(&c, |entry| entry.0) {
-            characters[at].2 = COMMON + 1 + u32::try_from(before).unwrap_or(0);
+            characters[at].2 =
+                COMMON + 1 + u32::try_from(before).expect("tailored holds few letters");
         }
     }
 }
@@ -638,7 +639,7 @@ struct Scratch {
     characters: Vec<char>,
 }
 
-/// The buffers of the texts that are being compared, kept for the next comparison so that none allocates.
+/// The buffers of the texts that are being compared, kept for the next comparison.
 #[derive(Default)]
 struct Buffers {
     scratch: Scratch,

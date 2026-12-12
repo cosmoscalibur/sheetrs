@@ -147,7 +147,7 @@ fn pair_formulas(count: usize) -> Result<Vec<Vec<Expr>>, Box<dyn StdError>> {
 }
 
 /// The rank that the engine gives each word, the number of words that are below it, by comparing every two of them
-/// with the formulas of `pair_formulas`: the words of the first set.
+/// with the formulas of `pair_formulas`: the words of `collation_words.txt`.
 fn counted_ranks(
     less: &[Vec<Expr>],
     words: &[String],
@@ -256,7 +256,7 @@ fn texts_written_with_marks_apart_from_their_letters_order_as_the_oracle()
 }
 
 /// A mark that Unicode defines as other marks (U+0341 is U+0301, U+0344 is U+0308 and U+0301) orders as the marks it is
-/// in every locale and mode after `z`, as the oracle orders it (`collation_marks_words.txt` has these texts for other
+/// after `z` in every locale and mode, as the oracle orders it (`collation_marks_words.txt` has these texts for other
 /// letters, where some locales order U+0344 as a mark of its own).
 #[test]
 fn a_mark_that_is_other_marks_orders_as_those_marks() -> Result<(), Box<dyn StdError>> {

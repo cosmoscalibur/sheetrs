@@ -188,7 +188,7 @@ class Order:
             )
 
         found = [[first, second] for first in marks for second in marks if at(x, first, second)]
-        own = {c for c in tailored}
+        own = set(tailored)
         latin = [m for m in marks if m < "\u0370"]
         for letter in letters:
             for first, second in itertools.product(latin, repeat=2):

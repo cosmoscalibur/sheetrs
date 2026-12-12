@@ -10,10 +10,11 @@ Japanese), a character with the letter and the mark that it is made of, and the 
 """
 
 import json
+from pathlib import Path
 import sys
 import unicodedata
 
-# The words that the first version of the set had, written by code point.
+# Words of the observations of the order of letters written with their marks apart, written by code point.
 LEGACY = [
     "d\u017e", "dz\u030c", "D\u017e", "Dz\u030c", "dz", "dza", "d\u017e\u0301", "lj", "lja", "nj", "\u017e",
     "z\u030c", "z", "za", "z\u017e", "e\u0301\u0323", "e\u0323\u0301", "\u1eb9\u0301", "\u1ec7",
@@ -38,7 +39,7 @@ def script(c):
 
 
 def main():
-    data = json.load(open(sys.argv[1], encoding="utf-8"))
+    data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
     words = list(LEGACY)
     for letter in LETTERS:
         marks = ONE if letter in ASCII else TWO
@@ -46,7 +47,7 @@ def main():
         words += [letter + chr(m) + chr(n) for m in TWO for n in TWO] if letter in ASCII else []
     for letter in "aeiouz":
         words += [letter + chr(m) for m in OTHER] + [letter + chr(m) + chr(0x323) for m in OTHER[:2]]
-    made = [(a, b, c) for a, b, c in data["compositions"]] + [(a, b, c) for c, a, b in data["canonical"] if b]
+    made = list(map(tuple, data["compositions"])) + [(a, b, c) for c, a, b in data["canonical"] if b]
     taken = {}
     for first, second, c in made:
         name = script(first)
