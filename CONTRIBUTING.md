@@ -232,12 +232,13 @@ scripts/oracle-run.sh observe_collation.py <output.json> <root-tag> <tag>...    
 scripts/oracle-run.sh observe_ideographs.py <output.json> <tag>...                 # the order of the ideographs of each locale
 scripts/oracle-run.sh observe_order.py    <words> <output> <ignore|keep> <tag>...  # how a formula orders words, in each locale, without regard to case or telling it
 scripts/oracle-run.sh observe_lcid.py     <output>                                # the language identifiers of a format that the office reads
+scripts/oracle-run.sh observe_lcid_language.py <languages-out> <primary-out> <language>...  # the identifiers of a language alone, read and written, in XLSX and ODS
 scripts/oracle-run.sh observe_csv_read.py <inputs.json> <output.jsonl>              # how the text filter reads files (crates/sheetrs-testkit/data/csv_read_inputs.json)
 scripts/oracle-run.sh observe_xlsx_lexical.py <inputs.json> <output.jsonl>          # how the office reads the text of the cells of a worksheet (crates/sheetrs-testkit/data/xlsx_lexical_inputs.json)
 scripts/oracle-run.sh observe_clock.py   <output>                              # the instants that NOW and TODAY give inside one cell, on a created document and on XLSX and ODS loads
 scripts/oracle-run.sh observe_workbook.py <output>                              # the names of the sheets of a package, as the office gives them
 scripts/run.sh python3 crates/sheetrs-testkit/oracle/gen_locale_data.py crates/sheetrs-core/data/locales.json crates/sheetrs-core/src/locale_data.rs
-scripts/run.sh python3 crates/sheetrs-testkit/oracle/gen_collation_data.py <collation.json> crates/sheetrs-formula/src/collation_data.rs
+scripts/run.sh python3 crates/sheetrs-testkit/oracle/gen_collation_data.py <collation.json> <ideographs.json> crates/sheetrs-formula/src/collation_data.rs
 ```
 
 `locale_data.rs` and `collation_data.rs` are written by those two generators (`collation_data.rs` from the

@@ -11033,6 +11033,104 @@
   ]
  },
  {
+  "tag": "no-NO",
+  "lcid": 20,
+  "standard_formats": {
+   "date_short": "DD.MM.YYYY",
+   "date_long": "DD.MM.YYYY",
+   "time": "TT:MM:SS",
+   "currency": "[$kr-14] # ##0,00;[RED]-[$kr-14] # ##0,00",
+   "number": "Standard"
+  },
+  "grouping": [
+   3
+  ],
+  "decimal": ",",
+  "group": " ",
+  "list": ";",
+  "date_separator": ".",
+  "time_separator": ":",
+  "time_100sec_separator": ",",
+  "am": "a.m.",
+  "pm": "p.m.",
+  "long_date_day_of_week_separator": " ",
+  "long_date_day_separator": ". ",
+  "long_date_month_separator": " ",
+  "long_date_year_separator": " ",
+  "measurement": "Metric",
+  "quotation_start": "’",
+  "quotation_end": "’",
+  "currency": {
+   "symbol": "kr",
+   "bank_symbol": "NOK",
+   "decimals": 2
+  },
+  "months_wide": [
+   "januar",
+   "februar",
+   "mars",
+   "april",
+   "mai",
+   "juni",
+   "juli",
+   "august",
+   "september",
+   "oktober",
+   "november",
+   "desember"
+  ],
+  "months_abbr": [
+   "jan.",
+   "feb.",
+   "mars",
+   "april",
+   "mai",
+   "juni",
+   "juli",
+   "aug.",
+   "sep.",
+   "okt.",
+   "nov.",
+   "des."
+  ],
+  "days_wide": [
+   "søndag",
+   "mandag",
+   "tirsdag",
+   "onsdag",
+   "torsdag",
+   "fredag",
+   "lørdag"
+  ],
+  "days_abbr": [
+   "sø.",
+   "ma.",
+   "ti.",
+   "on.",
+   "to.",
+   "fr.",
+   "lø."
+  ],
+  "days_order": [
+   "sun",
+   "mon",
+   "tue",
+   "wed",
+   "thu",
+   "fri",
+   "sat"
+  ],
+  "start_of_week": "mon",
+  "minimum_days_in_first_week": 4,
+  "date_acceptance_patterns": [
+   "D.M",
+   "D/M/Y",
+   "D/M",
+   "D/M Y",
+   "D.M.Y"
+  ]
+ },
+ {
   "tag": "ro-MD",
   "lcid": 2072,
   "standard_formats": {

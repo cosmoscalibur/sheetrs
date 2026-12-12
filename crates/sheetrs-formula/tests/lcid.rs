@@ -126,3 +126,83 @@ fn a_locale_has_only_identifiers_that_the_oracle_reads() -> Result<(), Box<dyn S
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
 }
+
+/// The lines of an observation file of tab-separated fields, as the fields of each.
+fn fields(file: &str) -> Result<Vec<Vec<String>>, Box<dyn StdError>> {
+    Ok(fs::read_to_string(format!("{DATA}/{file}"))?
+        .lines()
+        .map(|line| line.split('\t').map(str::to_owned).collect())
+        .collect())
+}
+
+/// An identifier of a language alone (`[$-14]`, `[$-1A]`, `[$-2E]`, `[$-51]`) is read as the language, and the
+/// country, that the oracle writes in an ODS for the format (`lcid_primary_observations.tsv`,
+/// `observe_lcid_language.py`), and as no language when the oracle writes none: `[$-14]` is `no-NO`, `[$-51]` is `bo`
+/// and `[$-1A]` and `[$-2E]` are ignored.
+#[test]
+fn an_identifier_of_a_language_alone_is_read_as_the_oracle_reads_it()
+-> Result<(), Box<dyn StdError>> {
+    let mut observed = BTreeMap::new();
+    for line in fields("lcid_primary_observations.tsv")? {
+        let [id, language, country] = line.as_slice() else {
+            return Err("observation".into());
+        };
+        observed.insert(
+            u32::from_str_radix(id, 16)?,
+            (language.clone(), country.clone()),
+        );
+    }
+    let mut found = Vec::new();
+    for id in 1..0x400 {
+        let read = Locale::from_lcid(id)
+            .map(|locale| (locale.language().to_owned(), locale.country().to_owned()))
+            .or_else(|| {
+                Locale::language_of_lcid(id).map(|(language, country)| {
+                    (language.to_owned(), country.unwrap_or_default().to_owned())
+                })
+            });
+        if read != observed.get(&id).cloned() {
+            found.push(format!(
+                "{id:X}: oracle {:?}, read as {read:?}",
+                observed.get(&id)
+            ));
+        }
+    }
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+/// A format with a language and no country is written with the identifier that the oracle writes for it
+/// (`lcid_language_observations.tsv`: `en` is `[$-9]`, `de` has none), for the languages of the table and the
+/// ones that the oracle was asked about.
+#[test]
+fn a_language_without_a_country_is_written_with_the_identifier_that_the_oracle_writes()
+-> Result<(), Box<dyn StdError>> {
+    let mut observed = BTreeMap::new();
+    for line in fields("lcid_language_observations.tsv")? {
+        let [language, id] = line.as_slice() else {
+            return Err("observation".into());
+        };
+        observed.insert(language.clone(), u32::from_str_radix(id, 16)?);
+    }
+    let mut languages: Vec<String> = Locale::supported()
+        .filter_map(|tag| Locale::from_tag(&tag).ok())
+        .map(|locale| locale.language().to_owned())
+        .collect();
+    languages.extend(observed.keys().cloned());
+    languages.sort();
+    languages.dedup();
+    let found: Vec<String> = languages
+        .iter()
+        .filter(|language| Locale::lcid_of(language, None) != observed.get(*language).copied())
+        .map(|language| {
+            format!(
+                "{language}: oracle {:?}, written {:?}",
+                observed.get(language),
+                Locale::lcid_of(language, None)
+            )
+        })
+        .collect();
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}

@@ -618,7 +618,7 @@ fn language_of(lcid: &str) -> Option<(&'static str, Option<&'static str>)> {
     let id = u32::from_str_radix(lcid, 16).ok()?;
     match Locale::from_lcid(id) {
         Some(locale) => Some((locale.language(), Some(locale.country()))),
-        None => Locale::language_of_lcid(id).map(|language| (language, None)),
+        None => Locale::language_of_lcid(id),
     }
 }
 
