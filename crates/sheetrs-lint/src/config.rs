@@ -1,5 +1,7 @@
 //! The parameters of the rules.
 
+use sheetrs_calc::Clock;
+
 /// The counts from which a rule reports a weakness and from which it reports a risk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Steps {
@@ -32,9 +34,9 @@ pub struct Config {
     pub pii_identity_headers: Vec<String>,
     /// The words (in lower case, without accents) that make a header name a column of personal data for `sheetrs/personal-data`.
     pub pii_personal_headers: Vec<String>,
-    /// The day of the check, as a serial number of the 1900 date system, for the checks that compare with it; without
-    /// it `perfectxl/old-spreadsheet` is not evaluated, because the date of a run is not part of a workbook.
-    pub today: Option<f64>,
+    /// The clock that gives the moment of the check to the rules that compare with it
+    /// (`perfectxl/old-spreadsheet`). A [`Clock::Fixed`] serial is in the 1900 date system, which the file properties use.
+    pub now: Clock,
     /// The most fixes that `excelint/inconsistent-reference` reports for a sheet; the paper bounds the cells that a reader
     /// is asked to inspect and a sheet of a million cells is still too many to read.
     pub excelint_most_fixes: usize,
@@ -90,7 +92,7 @@ impl Default for Config {
             ]
             .map(str::to_owned)
             .to_vec(),
-            today: None,
+            now: Clock::Local,
             excelint_most_fixes: 50,
             excelint_share: 0.05,
             max_sheet_refs: 3,

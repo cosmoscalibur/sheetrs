@@ -3,10 +3,12 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use sheetrs_compile::{Manifest, artifact, compile, compile_at, detect};
-use sheetrs_core::Workbook;
+use sheetrs_compile::{
+    Clock, LOCAL_CLOCK_WARNING, Manifest, Now, artifact, compile, compile_at, detect,
+};
+use sheetrs_core::{DateSystem, Workbook};
 use sheetrs_lint::output::{Format, write_json, write_sarif, write_text};
-use sheetrs_lint::{Linter, Settings, Severity, parse_today};
+use sheetrs_lint::{Linter, Settings, Severity};
 
 use crate::{Failure, RunArgs, execute, execute_uncompiled, payload_in, read_book_file};
 
@@ -18,9 +20,9 @@ const USAGE: &str = "usage:
               [--output-book FILE.xlsx|.ods|.csv] [--now MOMENT]
               [--seed N] [--manifest] [--template] [--uncompiled [--manifest-file FILE]] [--locale TAG] [--report] [--all]
   sheetrs lint <book> [--config FILE] [--format text|json|sarif] [--select RULES] [--ignore RULES]
-               [--severity risk|weakness|observation] [--today DATE|SERIAL]
+               [--severity risk|weakness|observation] [--now MOMENT]
 
-MOMENT is what TODAY and NOW give: local (the default), utc, an offset from UTC such as +05:30, a timestamp such as
+MOMENT is what TODAY and NOW give (and the moment that `lint` takes as the present): local (the default), utc, an offset from UTC such as +05:30, a timestamp such as
 2026-11-27T14:30:00 (its offset, if any, is ignored) or a serial date. A clock is read in each call; a timestamp or a
 serial date gives that moment in every call.";
 
@@ -267,13 +269,14 @@ struct LintRun {
     book: PathBuf,
     format: Format,
     settings: Settings,
+    now: Now,
 }
 
 /// Reads the arguments of `sheetrs lint` and the file of settings that they name, or the one of the current
 /// directory.
 fn read_lint_arguments(arguments: Vec<String>) -> Result<LintRun, Failure> {
     let (mut book, mut config, mut format) = (None, None, Format::Text);
-    let (mut select, mut ignore, mut severity, mut today) = (None, Vec::new(), None, None);
+    let (mut select, mut ignore, mut severity, mut now) = (None, Vec::new(), None, Now::Local);
     let list = |text: String| -> Vec<String> {
         text.split(',')
             .map(str::trim)
@@ -300,7 +303,7 @@ fn read_lint_arguments(arguments: Vec<String>) -> Result<LintRun, Failure> {
                         .ok_or("--severity is one of risk, weakness or observation")?,
                 );
             }
-            "--today" => today = Some(parse_today(&value(&name)?)?),
+            "--now" => now = value(&name)?.parse()?,
             _ if book.is_none() && !name.starts_with('-') => book = Some(PathBuf::from(name)),
             _ if !name.starts_with('-') => {
                 return Err(format!("{name}: lint takes one book\n{USAGE}").into());
@@ -328,13 +331,11 @@ fn read_lint_arguments(arguments: Vec<String>) -> Result<LintRun, Failure> {
     if let Some(severity) = severity {
         settings.severity = severity;
     }
-    if today.is_some() {
-        settings.config.today = today;
-    }
     Ok(LintRun {
         book,
         format,
         settings,
+        now,
     })
 }
 
@@ -345,8 +346,17 @@ fn lint_command(arguments: Vec<String>) -> ExitCode {
         let LintRun {
             book,
             format,
-            settings,
+            mut settings,
+            now,
         } = read_lint_arguments(arguments)?;
+        // The properties of a file give their dates in the 1900 system, so the moment is resolved in it, once.
+        let (moment, fell_to_utc) = now
+            .clock(DateSystem::Date1900)?
+            .serial(DateSystem::Date1900)?;
+        if fell_to_utc {
+            eprintln!("warning: {LOCAL_CLOCK_WARNING}");
+        }
+        settings.config.now = Clock::Fixed(moment);
         let mut linter = Linter::configured(&settings)?;
         let (workbook, _) = read_book_file(&book)?;
         let report = linter.lint(&workbook);
@@ -407,16 +417,29 @@ pub fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
+    use sheetrs_compile::Now;
+
     use super::read_lint_arguments;
 
     #[test]
-    fn the_day_of_the_command_line_reaches_the_parameters() {
-        let run = read_lint_arguments(
-            ["book.xlsx", "--today", "46360"]
-                .map(str::to_owned)
-                .to_vec(),
-        )
-        .expect("arguments");
-        assert_eq!(run.settings.config.today, Some(46_360.0));
+    fn the_moment_of_a_lint_is_the_local_clock_unless_now_gives_another() {
+        let arguments = |extra: &[&str]| {
+            read_lint_arguments(
+                ["book.xlsx"]
+                    .into_iter()
+                    .chain(extra.iter().copied())
+                    .map(str::to_owned)
+                    .collect(),
+            )
+            .expect("arguments")
+            .now
+        };
+        assert_eq!(arguments(&[]), Now::Local);
+        assert_eq!(arguments(&["--now", "utc"]), Now::Utc);
+        assert_eq!(arguments(&["--now", "46360.5"]), Now::Serial(46_360.5));
+        assert_eq!(
+            arguments(&["--now", "2026-12-04T10:00:00"]),
+            "2026-12-04T10:00:00".parse().expect("timestamp")
+        );
     }
 }

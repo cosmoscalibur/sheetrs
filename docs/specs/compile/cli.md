@@ -5,7 +5,7 @@ made of, and the artifact does what the runtime does with the payload that follo
 
 ```text
 sheetrs lint <book> [--config FILE] [--format text|json|sarif] [--select RULES] [--ignore RULES]
-             [--severity risk|weakness|observation] [--today DATE|SERIAL]
+             [--severity risk|weakness|observation] [--now MOMENT]
 sheetrs manifest <book> [-o manifest.json|-]
 sheetrs compile <book> -o <artifact> [--manifest m.json] [--embed-book] [--now MOMENT] [--locale TAG]
                 [--target <triple>] [--runtime <path>] [--payload-only]
@@ -55,11 +55,11 @@ arguments, the settings or the book cannot be read (the error goes to the standa
 - The settings are the file of `--config`, else `sheetrs-lint.toml` in the current directory, else the defaults (every rule,
   every severity); the format of the file is in [settings](../lint/settings.md). `--select` takes the place of the `select`
   and the `ignore` of the file (as in Ruff, a selection on the command line starts over), `--ignore` adds to the `ignore` of
-  the file or of `--select`, and `--severity` and `--today` take the place of `severity` and of the
-  parameter `today`. `--select` and `--ignore` can be repeated and take lists separated by commas of identifiers (`perfectxl/double-count`) and
+  the file or of `--select`, and `--severity` takes the place of `severity`. `--select` and `--ignore` can be repeated and take lists separated by commas of identifiers (`perfectxl/double-count`) and
   namespaces (`perfectxl`, `excelint`, `sheetrs`).
-- `--today` is a date (`2026-12-04`) or a serial number of the 1900 system; without it `perfectxl/old-spreadsheet` is not
-  evaluated.
+- `--now MOMENT` has the grammar of `--now` of `run` and is the present that `perfectxl/old-spreadsheet` measures the age of the
+  workbook to; a timestamp or a serial date (in the 1900 system, as the creation date of the file is) fixes it, and without it the present is
+  the local time. A WebAssembly build has no zone to read, so `local` reads UTC there and `lint` warns on the standard error.
 - `--format text` (the default) groups the findings by the workbook and then by sheet, and inside by rule, each with its
   severity, its cells and its message, and ends with the counts of each severity. `--format json` is a list of objects with
   `rule`, `severity`, `scope` (`workbook`, `sheet`, `cell` or `range`), `sheet`, `range` and `message`, in the order of the
@@ -72,7 +72,7 @@ sheetrs lint book.xlsx                                   # every rule, as text
 sheetrs lint book.ods --select perfectxl --severity risk # the risks of PerfectXL only
 sheetrs lint book.xlsx --ignore excelint,perfectxl/circular-reference --format json > findings.json
 sheetrs lint book.xlsx --config ci/lint.toml --format sarif > book.sarif
-sheetrs lint book.xlsx --today 2026-12-04 --select perfectxl/old-spreadsheet
+sheetrs lint book.xlsx --now 2026-12-04 --select perfectxl/old-spreadsheet
 ```
 
 ```toml
@@ -84,7 +84,6 @@ severity = "weakness"
 [parameters]
 max_sheets = 80
 nested_calls = { weakness = 6, risk = 9 }
-today = "2026-12-04"
 ```
 
 ## Observations
@@ -106,4 +105,5 @@ today = "2026-12-04"
 | With `LC_ALL`, `LC_NUMERIC` and `LANG` set to `es_CO.UTF-8`, `run` of a book (compiled in memory or `--uncompiled`) and an artifact calculate `1.5&""` as `1.5`; a book with `--locale es-CO` as `1,5`, and an artifact refuses the option; an ODS book that says `es-CO` also gives `1.5`; `compile --locale es-CO` fixes `1,5` in the artifact. | `the_locale_comes_from_the_option_and_never_from_the_book_or_the_environment` and `a_locale_given_to_compile_is_fixed_in_the_artifact` in `sheetrs-cli` |
 | `lint` prints the report as text, JSON or SARIF, with exit code 1 when it finds something and 0 when the selected rules and severities find nothing. | `the_report_is_text_json_or_sarif_and_the_exit_code_says_whether_something_was_found` in `sheetrs-cli` |
 | `lint` reads `sheetrs-lint.toml` from the current directory, or the file of `--config`, and `--select` takes the place of its selection and ignores; an ODS book is read as an XLSX one is. | `the_settings_come_from_the_current_directory_or_from_config_and_the_flags_win` in `sheetrs-cli` |
+| `lint --now` fixes the moment that the age of a workbook is measured to, with the grammar of `run --now`; without it the moment is the local time. | `the_age_of_a_workbook_is_measured_to_the_moment_of_now`, `the_moment_of_a_lint_is_the_local_clock_unless_now_gives_another` in `sheetrs-cli` |
 | A file of settings with an unknown key, a selector that names no rule, a format or severity that does not exist, a day that does not read, a second book, a missing book or a missing file of settings are errors of use, with exit code 2. | `what_cannot_be_read_is_an_error_of_use` in `sheetrs-cli` |

@@ -4,7 +4,6 @@
 use std::collections::HashSet;
 use std::fmt;
 
-use sheetrs_core::DateSystem;
 use toml_edit::{Document, Item, TableLike};
 
 use crate::{Config, RuleId, Severity, Steps, rules};
@@ -13,7 +12,7 @@ use crate::{Config, RuleId, Severity, Steps, rules};
 pub(crate) const NAMESPACES: [&str; 3] = ["perfectxl", "excelint", "sheetrs"];
 
 /// The keys of `[parameters]`, the fields of [`Config`].
-const PARAMETERS: [&str; 14] = [
+const PARAMETERS: [&str; 13] = [
     "max_sheets",
     "avoid_sheet_names",
     "max_if_nesting",
@@ -24,7 +23,6 @@ const PARAMETERS: [&str; 14] = [
     "max_text_length",
     "pii_identity_headers",
     "pii_personal_headers",
-    "today",
     "excelint_most_fixes",
     "excelint_share",
     "max_sheet_refs",
@@ -235,36 +233,6 @@ fn read_parameters(
                     .filter(|share| (0.0..=1.0).contains(share))
                     .ok_or_else(|| error(format!("{key} is a number from 0 to 1")))?;
             }
-            "today" => {
-                let date = item
-                    .as_datetime()
-                    .filter(|moment| moment.time.is_none() && moment.offset.is_none())
-                    .and_then(|moment| moment.date);
-                let today = match (item.as_str(), item.as_integer(), item.as_float()) {
-                    _ if date.is_some() => date
-                        .and_then(|date| {
-                            DateSystem::Date1900.serial_of_date(
-                                i64::from(date.year),
-                                u32::from(date.month),
-                                u32::from(date.day),
-                            )
-                        })
-                        .and_then(|serial| i32::try_from(serial).ok())
-                        .map(f64::from)
-                        .ok_or_else(String::new),
-                    (Some(text), _, _) => parse_today(text),
-                    (_, Some(number), _) => i32::try_from(number)
-                        .map(f64::from)
-                        .map_err(|_| String::new()),
-                    (_, _, Some(number)) => Ok(number),
-                    _ => Err(String::new()),
-                };
-                config.today = Some(today.map_err(|_| {
-                    error(format!(
-                        "{key} is a date such as \"2026-12-04\" or a serial number"
-                    ))
-                })?);
-            }
             _ => {
                 return Err(error(format!(
                     "{key} is not a parameter; the parameters are {}",
@@ -298,38 +266,6 @@ fn steps(item: &Item, key: &str, mut steps: Steps) -> Result<Steps, String> {
     Ok(steps)
 }
 
-/// The day of `text` as a serial number of the 1900 date system: a number, or a date written `YYYY-MM-DD`.
-///
-/// # Errors
-///
-/// A text that is neither, or a date that does not exist.
-pub fn parse_today(text: &str) -> Result<f64, String> {
-    let message = || format!("{text} is not a date such as 2026-12-04 or a serial number");
-    if let Ok(serial) = text.parse::<f64>() {
-        return serial.is_finite().then_some(serial).ok_or_else(message);
-    }
-    let mut parts = text.split('-');
-    let mut part = |digits: usize| -> Option<u32> {
-        parts
-            .next()
-            .filter(|part| part.len() == digits && part.bytes().all(|byte| byte.is_ascii_digit()))?
-            .parse()
-            .ok()
-    };
-    let (year, month, day) = (part(4), part(2), part(2));
-    if parts.next().is_some() {
-        return Err(message());
-    }
-    let serial = DateSystem::Date1900
-        .serial_of_date(
-            i64::from(year.ok_or_else(message)?),
-            month.ok_or_else(message)?,
-            day.ok_or_else(message)?,
-        )
-        .ok_or_else(message)?;
-    i32::try_from(serial).map(f64::from).map_err(|_| message())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -346,7 +282,6 @@ severity = "weakness"
 max_sheets = 60
 nested_calls = { risk = 9 }
 avoid_sheet_names = ["hoja"]
-today = 2026-12-04
 excelint_share = 1
 "#,
         )
@@ -361,7 +296,6 @@ excelint_share = 1
             }
         );
         assert_eq!(settings.config.avoid_sheet_names, ["hoja"]);
-        assert_eq!(settings.config.today, Some(46_360.0));
         assert!((settings.config.excelint_share - 1.0).abs() < f64::EPSILON);
         let selected = settings.selected().expect("selection");
         assert!(selected.contains("perfectxl/hidden-columns"));
@@ -427,12 +361,8 @@ excelint_share = 1
                 "line 2: excelint_share is a number from 0 to 1",
             ),
             (
-                "[parameters]\ntoday = 2026-12-04T10:00:00",
-                "line 2: today is a date",
-            ),
-            (
-                "[parameters]\ntoday = \"2026-02-30\"",
-                "line 2: today is a date",
+                "[parameters]\ntoday = 2026-12-04",
+                "line 2: today is not a parameter",
             ),
             (
                 "select = \"perfectxl\"",
@@ -442,22 +372,6 @@ excelint_share = 1
         ] {
             let error = Settings::from_toml(text).expect_err(text).to_string();
             assert!(error.starts_with(message), "{text}: {error}");
-        }
-    }
-
-    #[test]
-    fn a_day_is_a_serial_or_a_date() {
-        assert_eq!(parse_today("46360"), Ok(46_360.0));
-        assert_eq!(parse_today("1900-03-01"), Ok(61.0));
-        for text in [
-            "2026-13-01",
-            "2026-1-01",
-            "26-01-01",
-            "2026-01-01-01",
-            "inf",
-            "today",
-        ] {
-            assert!(parse_today(text).is_err(), "{text}");
         }
     }
 }

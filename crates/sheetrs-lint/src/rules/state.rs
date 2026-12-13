@@ -1,7 +1,7 @@
 //! The rules about how the workbook is set up to calculate, what the file says of itself, how many conditional formats
 //! a sheet has and how its formulas are protected.
 
-use sheetrs_core::{CalculationMode, CellPos, LinkUpdate, Workbook};
+use sheetrs_core::{CalculationMode, CellPos, DateSystem, LinkUpdate, Workbook};
 
 use crate::groups::report;
 use crate::{Config, Rule, RuleId, Scope, Severity, Violation};
@@ -80,7 +80,7 @@ impl Rule for CalculationSettings {
 
 /// The checks of `PerfectXL` about the file: `perfectxl/old-file-type` (`.xls` and `.xlt`, a weakness),
 /// `perfectxl/large-file-size` (a weakness from 10 MiB and a risk over 25 MiB) and `perfectxl/old-spreadsheet` (a weakness
-/// when it was created five years or more before `Config::today`, which is evaluated only when `today` is set).
+/// when it was created five years or more before the moment that `Config::now` gives).
 /// What the file properties do not say is not reported.
 pub struct FileProperties;
 
@@ -129,8 +129,9 @@ impl Rule for FileProperties {
             ),
             _ => {}
         }
-        if let (Some(created), Some(today)) = (file.created, config.today)
-            && today - created >= FIVE_YEARS_IN_DAYS
+        if let (Some(created), Ok((now, _))) =
+            (file.created, config.now.serial(DateSystem::Date1900))
+            && now - created >= FIVE_YEARS_IN_DAYS
         {
             book(
                 found,
@@ -236,6 +237,7 @@ mod tests {
 
     use super::*;
     use crate::Linter;
+    use sheetrs_calc::Clock;
 
     fn found(workbook: &Workbook, config: Config) -> Vec<(RuleId, Severity)> {
         Linter::new(config)
@@ -285,32 +287,64 @@ mod tests {
         assert!(!all.iter().any(|(id, _)| id.contains("iterative")));
     }
 
-    #[test]
-    fn the_file_is_graded_by_its_type_size_and_age() {
+    fn file_of(created: Option<f64>, size: u64, extension: &str) -> Workbook {
         let mut workbook = empty();
         workbook.set_file_properties(sheetrs_core::FileProperties {
-            created: Some(40_000.0),
-            size: Some(30 * MEBIBYTE),
-            extension: Some("XLS".to_owned()),
+            created,
+            size: Some(size),
+            extension: Some(extension.to_owned()),
         });
-        let all = found(&workbook, Config::default());
-        assert!(all.contains(&("perfectxl/old-file-type", Severity::Weakness)));
-        assert!(all.contains(&("perfectxl/large-file-size", Severity::Risk)));
-        assert!(!all.iter().any(|(id, _)| *id == "perfectxl/old-spreadsheet"));
-        let today = Config {
-            today: Some(40_000.0 + 6.0 * 365.25),
+        workbook
+    }
+
+    fn at(serial: f64) -> Config {
+        Config {
+            now: Clock::Fixed(serial),
             ..Config::default()
-        };
-        assert!(
-            found(&workbook, today).contains(&("perfectxl/old-spreadsheet", Severity::Weakness))
+        }
+    }
+
+    const OLD: (RuleId, Severity) = ("perfectxl/old-spreadsheet", Severity::Weakness);
+
+    #[test]
+    fn the_file_is_graded_by_its_type_and_size() {
+        let all = found(&file_of(None, 30 * MEBIBYTE, "XLS"), Config::default());
+        assert_eq!(
+            all,
+            [
+                ("perfectxl/old-file-type", Severity::Weakness),
+                ("perfectxl/large-file-size", Severity::Risk),
+            ]
         );
-        workbook.set_file_properties(sheetrs_core::FileProperties {
-            created: None,
-            size: Some(12 * MEBIBYTE),
-            extension: Some("xlsx".to_owned()),
-        });
-        let all = found(&workbook, Config::default());
+        let all = found(&file_of(None, 12 * MEBIBYTE, "xlsx"), Config::default());
         assert_eq!(all, [("perfectxl/large-file-size", Severity::Weakness)]);
+    }
+
+    #[test]
+    fn a_workbook_created_five_years_before_the_clock_is_old() {
+        let workbook = file_of(Some(40_000.0), MEBIBYTE, "xlsx");
+        assert_eq!(found(&workbook, at(40_000.0 + 6.0 * 365.25)), [OLD]);
+        assert_eq!(found(&workbook, at(40_000.0 + 4.0 * 365.25)), []);
+    }
+
+    #[test]
+    fn the_age_of_five_years_is_reached_on_the_day_that_completes_it() {
+        let workbook = file_of(Some(40_000.0), MEBIBYTE, "xlsx");
+        let completed = 40_000.0 + 5.0 * 365.25;
+        assert_eq!(found(&workbook, at(completed)), [OLD]);
+        assert_eq!(found(&workbook, at(completed - 1.0)), []);
+    }
+
+    #[test]
+    fn a_workbook_without_a_creation_date_is_not_old() {
+        let workbook = file_of(None, MEBIBYTE, "xlsx");
+        assert_eq!(found(&workbook, at(100_000.0)), []);
+    }
+
+    #[test]
+    fn the_local_clock_is_the_default_moment_of_the_age() {
+        let workbook = file_of(Some(40_000.0), MEBIBYTE, "xlsx");
+        assert_eq!(found(&workbook, Config::default()), [OLD]);
     }
 
     fn with_conditional_rules(rules: usize) -> Workbook {

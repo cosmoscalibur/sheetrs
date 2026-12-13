@@ -15,13 +15,13 @@ max_sheets = 80
 avoid_sheet_names = ["sheet", "copy", "hoja"]
 nested_calls = { weakness = 6, risk = 9 }        # a step that is not written keeps its default
 excelint_share = 0.1
-today = 2026-12-04                               # a TOML date, "2026-12-04" or a serial number of the 1900 system
 ```
 
 - A selector is the identifier of a rule or a namespace (`perfectxl`, `excelint`, `sheetrs`, with or without the `/`), which
   selects every rule of it. The rules that run are those that `select` names, less those that `ignore` names.
 - The keys of `[parameters]` are the fields of `Config`, with their types: whole numbers for the counts, lists of strings,
-  `{ weakness, risk }` for the steps (weakness at most risk), a number from 0 to 1 for `excelint_share`, and a TOML date without a time, a text `YYYY-MM-DD` or a serial number for `today`.
+  `{ weakness, risk }` for the steps (weakness at most risk), a number from 0 to 1 for `excelint_share`.
+  The moment that `perfectxl/old-spreadsheet` measures an age to is not a setting: it is the clock of the caller (`--now` of `sheetrs lint`), and a `today` key is a parameter that does not exist.
 - The check is strict: a key that is not a setting or a parameter, a value of another type or out of range, and a selector
   that names no rule are errors that give the line and what is expected. A file that is not TOML gives the error of the
   parser.
@@ -38,7 +38,6 @@ today = 2026-12-04                               # a TOML date, "2026-12-04" or 
 | --- | --- |
 | A file selects rules by identifier and by namespace, ignores some and sets the severity and the parameters; an empty file is the defaults. | `a_file_selects_rules_by_name_and_by_namespace_and_sets_parameters`, `an_empty_file_is_every_rule_with_the_defaults` in `sheetrs-lint` |
 | Unknown keys and parameters, values of the wrong type or out of range, selectors that name no rule and text that is not TOML are refused with their line. | `what_is_not_a_setting_is_refused_with_its_line` |
-| `today` is a serial number or a date `YYYY-MM-DD` that exists, written as text or as a TOML date. | `a_day_is_a_serial_or_a_date`, `a_file_selects_rules_by_name_and_by_namespace_and_sets_parameters` |
 | Each rule selected alone reports what it reports in a whole run, so the rules that read formulas say so; a rule that reports under an identifier that it does not declare fails a debug run. | `each_rule_selected_alone_reports_what_it_reports_in_a_whole_run` |
 | A rule that is not selected does not run, and the formulas are walked only when a rule that runs reads them. | `a_rule_that_is_not_selected_does_not_run_and_the_formulas_are_walked_only_for_a_rule_that_reads_them` |
 | An identifier left out of a rule that reports several, and a severity under the floor, are not reported. | `an_identifier_left_out_of_a_rule_and_a_severity_under_the_floor_are_not_reported` |

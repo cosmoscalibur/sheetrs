@@ -13,7 +13,7 @@ mod violation;
 
 pub use config::{Config, Steps};
 pub use formulas::{FormulaCell, visit_formulas};
-pub use settings::{Settings, SettingsError, parse_today};
+pub use settings::{Settings, SettingsError};
 pub use violation::{Report, RuleId, Scope, Severity, Violation};
 
 use std::collections::HashSet;

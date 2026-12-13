@@ -201,10 +201,7 @@ fn what_cannot_be_read_is_an_error_of_use() -> TestResult {
             &["lint", "book.xlsx", "--severity", "high"],
             "--severity is one of",
         ),
-        (
-            &["lint", "book.xlsx", "--today", "yesterday"],
-            "yesterday is not a date",
-        ),
+        (&["lint", "book.xlsx", "--now", "yesterday"], "yesterday"),
         (&["lint", "missing.xlsx"], "No such file"),
         (&["lint"], "usage"),
         (&["lint", "book.xlsx", "other.xlsx"], "lint takes one book"),
@@ -221,5 +218,53 @@ fn what_cannot_be_read_is_an_error_of_use() -> TestResult {
             stderr(&output)
         );
     }
+    Ok(())
+}
+
+/// Writes `workbook` as an XLSX whose core properties say it was created at `created`.
+fn book_created(path: &Path, created: &str) -> TestResult {
+    use std::io::Write;
+    use zip::write::{SimpleFileOptions, ZipWriter};
+    let mut plain = Vec::new();
+    sheetrs_xlsx::write(&workbook()?, std::io::Cursor::new(&mut plain))?;
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(plain))?;
+    let mut writer = ZipWriter::new(std::fs::File::create(path)?);
+    for index in 0..archive.len() {
+        writer.raw_copy_file(archive.by_index_raw(index)?)?;
+    }
+    writer.start_file("docProps/core.xml", SimpleFileOptions::default())?;
+    write!(
+        writer,
+        r#"<?xml version="1.0" encoding="UTF-8"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dcterms="http://purl.org/dc/terms/"><dcterms:created>{created}</dcterms:created></cp:coreProperties>"#
+    )?;
+    writer.finish()?;
+    Ok(())
+}
+
+#[test]
+fn the_age_of_a_workbook_is_measured_to_the_moment_of_now() -> TestResult {
+    let dir = directory("old-spreadsheet")?;
+    book_created(&dir.join("book.xlsx"), "2020-01-01T00:00:00Z")?;
+    let old = |now: &str| -> Result<bool, Box<dyn std::error::Error>> {
+        let output = sheetrs(
+            &dir,
+            &[
+                "lint",
+                "book.xlsx",
+                "--now",
+                now,
+                "--select",
+                "perfectxl/old-spreadsheet",
+                "--format",
+                "json",
+            ],
+        )?;
+        let findings: Json = serde_json::from_str(&stdout(&output))?;
+        Ok(!findings.as_array().ok_or("a list")?.is_empty())
+    };
+    assert!(old("2025-01-02")?);
+    assert!(!old("2024-12-30")?);
+    assert!(old("2030-06-15T12:00:00")?);
+    assert!(!old("2021-06-15T12:00:00")?);
     Ok(())
 }
