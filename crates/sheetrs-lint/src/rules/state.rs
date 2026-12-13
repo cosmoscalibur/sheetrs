@@ -328,11 +328,10 @@ mod tests {
     }
 
     #[test]
-    fn the_age_of_five_years_is_reached_on_the_day_that_completes_it() {
+    fn the_age_threshold_is_1826_25_days_inclusive() {
         let workbook = file_of(Some(40_000.0), MEBIBYTE, "xlsx");
-        let completed = 40_000.0 + 5.0 * 365.25;
-        assert_eq!(found(&workbook, at(completed)), [OLD]);
-        assert_eq!(found(&workbook, at(completed - 1.0)), []);
+        assert_eq!(found(&workbook, at(40_000.0 + 1826.25)), [OLD]);
+        assert_eq!(found(&workbook, at(40_000.0 + 1825.25)), []);
     }
 
     #[test]
