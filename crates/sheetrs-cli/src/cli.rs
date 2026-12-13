@@ -22,9 +22,9 @@ const USAGE: &str = "usage:
   sheetrs lint <book> [--config FILE] [--format text|json|sarif] [--select RULES] [--ignore RULES]
                [--severity risk|weakness|observation] [--now MOMENT]
 
-MOMENT is what TODAY and NOW give (and the moment that `lint` takes as the present): local (the default), utc, an offset from UTC such as +05:30, a timestamp such as
-2026-11-27T14:30:00 (its offset, if any, is ignored) or a serial date. A clock is read in each call; a timestamp or a
-serial date gives that moment in every call.";
+MOMENT is what TODAY and NOW give (and the moment that `lint` takes as the present): local (the default), utc, an
+offset from UTC such as +05:30, a timestamp such as 2026-11-27T14:30:00 (its offset, if any, is ignored) or a serial
+date. A clock is read in each call; a timestamp or a serial date gives that moment in every call.";
 
 /// The file of settings of the linter that `sheetrs lint` reads from the current directory when `--config` is not
 /// given.
