@@ -10,7 +10,7 @@ use sheetrs_core::{CellPos, ErrorKind, FormulaGrammar, Value, Workbook};
 pub use graph::{Cone, Report};
 
 /// The warning that a calculation gives when the local clock reads UTC because the platform has no time zone to read.
-pub(crate) const LOCAL_CLOCK_WARNING: &str =
+pub const LOCAL_CLOCK_WARNING: &str =
     "the platform has no local time zone: the local clock reads UTC";
 
 /// An offset from UTC, east of it, in whole minutes and under a day: the offsets that a clock at an offset can have.
@@ -51,10 +51,12 @@ pub enum Clock {
 impl Clock {
     /// The moment as a serial date of `date_system`, with microseconds as the finest part, and whether the local
     /// clock read UTC because the platform has no time zone.
-    pub(crate) fn serial(
-        self,
-        date_system: sheetrs_core::DateSystem,
-    ) -> Result<(f64, bool), Error> {
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Clock`] when the time of the system is before 1970 or its day is not a serial date of `date_system`,
+    /// or when the target has no system clock.
+    pub fn serial(self, date_system: sheetrs_core::DateSystem) -> Result<(f64, bool), Error> {
         if let Self::Fixed(serial) = self {
             return Ok((serial, false));
         }

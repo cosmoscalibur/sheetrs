@@ -34,7 +34,7 @@ pub use payload::{
 pub use plan::detect;
 pub use run::{Program, RunOptions, read_book, reference_run, write_book};
 pub use sheetrs_calc::Report as Calculation;
-pub use sheetrs_calc::{Clock, Offset};
+pub use sheetrs_calc::{Clock, LOCAL_CLOCK_WARNING, Offset};
 pub use sheetrs_core::SecurityWarning;
 pub use target::Target;
 
