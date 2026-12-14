@@ -7,7 +7,7 @@ use sheetrs_core::{
 };
 
 #[test]
-fn steps_text_wraps_sixteen_bits() {
+fn the_text_of_the_steps_wraps_at_sixteen_bits() {
     for (text, steps) in [
         ("100", 100),
         ("65535", 65_535),
@@ -33,7 +33,7 @@ fn steps_text_wraps_sixteen_bits() {
 }
 
 #[test]
-fn change_text_reads_number_prefix() {
+fn the_text_of_the_minimum_change_reads_its_numeric_prefix() {
     for (text, change) in [
         ("0.5", 0.5),
         (".5", 0.5),
@@ -62,7 +62,7 @@ fn change_text_reads_number_prefix() {
 }
 
 #[test]
-fn locale_without_region_default_region() -> Result<(), Box<dyn std::error::Error>> {
+fn a_locale_without_region_takes_the_default_region() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(Locale::from_tag("es")?.tag(), "es-ES");
     assert_eq!(Locale::from_tag("en")?.tag(), "en-US");
     assert_eq!(Locale::from_tag("es.UTF-8")?.tag(), "es-ES");
@@ -179,7 +179,8 @@ fn fingerprint_follows_the_settings_that_a_formula_reads() {
 }
 
 #[test]
-fn formula_room_checks_tables() -> Result<(), Box<dyn std::error::Error>> {
+fn the_room_for_formulas_is_refused_past_the_32_bit_tables()
+-> Result<(), Box<dyn std::error::Error>> {
     let mut workbook = sheetrs_core::Workbook::new();
     let mut builder = workbook.sheet_builder("S1");
     builder.set(

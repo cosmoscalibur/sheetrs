@@ -1627,7 +1627,7 @@ mod tests {
     }
 
     #[test]
-    fn structure_fingerprint_claims_only() {
+    fn the_structure_fingerprint_changes_only_with_what_it_claims() {
         let here = crate::CellPos { row: 4, col: 4 };
         let array = Some((
             crate::CellPos { row: 7, col: 7 },
@@ -1708,7 +1708,7 @@ mod tests {
     }
 
     #[test]
-    fn restore_keeps_identity_clone_new() {
+    fn a_restore_keeps_the_identity_and_a_clone_has_a_new_one() {
         let mut workbook = Workbook::new();
         let other = Workbook::new();
         assert_ne!(workbook.identity(), other.identity());
@@ -1720,7 +1720,7 @@ mod tests {
     }
 
     #[test]
-    fn case_insensitive_repeats_numbered() {
+    fn names_that_repeat_ignoring_case_are_numbered() {
         let mut workbook = Workbook::new();
         let mut define = |name: &str, scope| {
             workbook
@@ -1739,7 +1739,7 @@ mod tests {
     }
 
     #[test]
-    fn repeated_name_replace_option() {
+    fn a_repeated_name_replaces_the_first_when_asked() {
         let mut workbook = Workbook::new();
         for (name, expression) in [("Bb", "1"), ("bB", "2")] {
             workbook.define_name_replacing(NamedExpression {
@@ -1775,7 +1775,7 @@ mod tests {
     }
 
     #[test]
-    fn fingerprint_follows_cells_names() {
+    fn the_fingerprint_follows_the_cells_and_the_names() {
         let base = workbook_with(1.0, "N").fingerprint();
         assert_eq!(base, workbook_with(1.0, "N").fingerprint());
         assert_ne!(base, workbook_with(2.0, "N").fingerprint());
@@ -1783,7 +1783,7 @@ mod tests {
     }
 
     #[test]
-    fn fingerprint_separates_filtered_hidden() {
+    fn the_fingerprint_tells_a_filtered_row_from_a_hidden_one() {
         use crate::{LineAttrs, LineVisibility};
         let with_row = |visibility: LineVisibility| {
             let mut workbook = workbook_with(1.0, "N");

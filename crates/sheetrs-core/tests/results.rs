@@ -18,7 +18,8 @@ fn workbook() -> Result<Workbook, Box<dyn std::error::Error>> {
 }
 
 #[test]
-fn result_replaces_value_clears_stale() -> Result<(), Box<dyn std::error::Error>> {
+fn a_result_replaces_the_value_and_clears_the_stale_mark() -> Result<(), Box<dyn std::error::Error>>
+{
     let mut workbook = workbook()?;
     let pos = CellPos { row: 0, col: 0 };
     for (value, expected) in [
@@ -38,7 +39,7 @@ fn result_replaces_value_clears_stale() -> Result<(), Box<dyn std::error::Error>
 }
 
 #[test]
-fn missing_cell_place_untouched() -> Result<(), Box<dyn std::error::Error>> {
+fn a_result_for_a_place_without_a_cell_changes_nothing() -> Result<(), Box<dyn std::error::Error>> {
     let mut workbook = workbook()?;
     assert!(!workbook.set_result(0, CellPos { row: 5, col: 0 }, &Value::Number(1.0))?);
     assert!(!workbook.set_result(0, CellPos { row: 0, col: 3 }, &Value::Number(1.0))?);

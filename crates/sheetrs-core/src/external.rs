@@ -120,7 +120,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn numbers_between_brackets() {
+    fn the_numbers_of_external_links_are_read_between_brackets() {
         assert_eq!(
             external_numbers("SUM([1]S1!A1,[12]S!B2)+'[3]x'"),
             vec![1, 12]
@@ -137,7 +137,7 @@ mod tests {
     }
 
     #[test]
-    fn quoted_addresses_before_a_hash() {
+    fn external_addresses_are_read_quoted_before_a_hash() {
         assert_eq!(
             external_addresses("of:=['file:///a.ods'#$S.A1]+['file:///b''c.ods'#$S.A1]"),
             vec!["file:///a.ods".to_owned(), "file:///b'c.ods".to_owned()]

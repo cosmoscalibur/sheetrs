@@ -30,7 +30,7 @@ fn workbook() -> Result<Workbook, Box<dyn std::error::Error>> {
 }
 
 #[test]
-fn block_replaces_rectangle_only() -> TestResult {
+fn a_block_replaces_only_its_rectangle() -> TestResult {
     let mut workbook = workbook()?;
     let block = Block {
         cells: vec![(at(0, 1), number(20.0))],
@@ -59,7 +59,7 @@ fn block_replaces_rectangle_only() -> TestResult {
 }
 
 #[test]
-fn rectangle_covering_array_takes_whole() -> TestResult {
+fn a_rectangle_that_covers_an_array_takes_it_whole() -> TestResult {
     let mut workbook = workbook()?;
     let cell = Cell {
         value: Value::Number(0.0),
@@ -88,7 +88,7 @@ fn rectangle_covering_array_takes_whole() -> TestResult {
 }
 
 #[test]
-fn rectangle_cutting_array_changes_nothing() -> TestResult {
+fn a_rectangle_that_cuts_an_array_changes_nothing() -> TestResult {
     let mut workbook = workbook()?;
     let cell = Cell {
         value: Value::Number(0.0),
@@ -121,7 +121,7 @@ fn rectangle_cutting_array_changes_nothing() -> TestResult {
 }
 
 #[test]
-fn block_shared_formula_refused() -> TestResult {
+fn a_block_with_a_shared_formula_is_refused() -> TestResult {
     let mut workbook = workbook()?;
     let shared = Cell {
         value: Value::Empty,
@@ -176,7 +176,7 @@ fn a_filtered_column_is_kept_hidden() -> Result<(), sheetrs_core::EditError> {
 }
 
 #[test]
-fn macros_give_security_warning() {
+fn a_workbook_with_macros_gives_a_security_warning() {
     use sheetrs_core::{MacroKind, MacroModule, SecurityWarning};
     let mut workbook = Workbook::new();
     assert_eq!(workbook.security_warning(), None);

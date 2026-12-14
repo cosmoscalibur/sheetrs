@@ -2339,7 +2339,7 @@ mod tests {
 
     #[cfg(target_pointer_width = "64")]
     #[test]
-    fn capacity_beyond_32_bits_reported() {
+    fn a_capacity_beyond_32_bits_is_reported_as_a_limit_error() {
         let limit = usize::try_from(u32::MAX).expect("64-bit");
         assert_eq!(string_id(limit), Ok(u32::MAX));
         assert_eq!(string_id(limit + 1), Err(LimitError::Strings));

@@ -243,7 +243,7 @@ mod tests {
     }
 
     #[test]
-    fn characters_become_hundredths_mm() {
+    fn characters_convert_to_hundredths_of_a_millimetre() {
         for (characters, want) in READ {
             assert!(
                 (hundredths(Size::Characters(characters)) - f64::from(want)).abs() < 0.5,
@@ -253,13 +253,13 @@ mod tests {
     }
 
     #[test]
-    fn zero_characters_standard_width() {
+    fn a_width_of_zero_characters_is_the_standard_width() {
         assert_eq!(hundredths(Size::Characters(0.0)), 2258.0);
         assert_eq!(hundredths(Size::Characters(-0.0)), 2258.0);
     }
 
     #[test]
-    fn points_become_office_width() {
+    fn points_convert_to_the_width_in_characters_of_the_office() {
         for (width, want) in WRITTEN {
             let points = Size::Points(f64::from(width) * 72.0 / 2540.0);
             assert_eq!(points.in_characters(), want, "{width}");
@@ -267,7 +267,7 @@ mod tests {
     }
 
     #[test]
-    fn equal_sizes_hash_alike() {
+    fn sizes_that_are_equal_hash_alike() {
         assert_eq!(Size::Points(-0.0), Size::Points(0.0));
         assert_eq!(hashed(Size::Points(-0.0)), hashed(Size::Points(0.0)));
         assert_ne!(Size::Points(0.0), Size::Characters(0.0));
@@ -279,7 +279,7 @@ mod tests {
     }
 
     #[test]
-    fn signed_zeros_share_number() {
+    fn negative_and_positive_zero_sizes_share_a_line_id() {
         let line = |zero: f64| LineAttrs {
             size: Some(Size::Characters(zero)),
             ..LineAttrs::default()

@@ -722,7 +722,7 @@ mod tests {
     }
 
     #[test]
-    fn styled_cells_row_major() {
+    fn styled_cells_come_in_row_major_order() {
         let mut appearance = Appearance::default();
         for (row, col, style) in [(0, 1, 5), (1, 1, 5), (0, 0, 2), (1, 0, 3), (3, 0, 3)] {
             appearance.set_style(CellPos { row, col }, style);
@@ -920,7 +920,7 @@ mod tests {
     }
 
     #[test]
-    fn same_attributes_share_number() {
+    fn equal_attributes_share_one_line_id() {
         let mut appearance = Appearance::default();
         appearance.set_row(0, &tall(LineVisibility::Shown));
         appearance.set_row(1, &tall(LineVisibility::Shown));
