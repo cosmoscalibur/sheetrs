@@ -4,9 +4,11 @@
 
 use std::error::Error as StdError;
 use std::fs;
+use std::path::Path;
 
 use sheetrs_core::{CellPos, Locale, Overrides, Settings, Value, Workbook};
 use sheetrs_formula::{Context, Dialect, Site, evaluate, parse};
+use sheetrs_testkit::defects;
 
 mod cells;
 
@@ -18,10 +20,7 @@ const INPUTS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../sheetrs-testkit/data/locale_inputs.txt"
 );
-const OPEN_DEFECTS: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../sheetrs-testkit/data/locale_open_defects.tsv"
-);
+const DATA_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../sheetrs-testkit/data");
 
 fn observations(tag: &str) -> String {
     format!(
@@ -30,12 +29,11 @@ fn observations(tag: &str) -> String {
     )
 }
 
-/// The inputs of the table that are not calculated as the oracle does, by locale, with the stage
-/// that closes each; see `docs/specs/model/l10n.md`.
+/// The inputs of the table that are not calculated as the oracle does, by locale, from the files
+/// `locale_open_defects_*.tsv` (one for each cause); see `docs/specs/model/l10n.md`.
 fn open_defects(tag: &str) -> Result<Vec<String>, Box<dyn StdError>> {
-    Ok(fs::read_to_string(OPEN_DEFECTS)?
-        .lines()
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+    Ok(defects::rows(Path::new(DATA_DIR), "locale")?
+        .iter()
         .filter_map(|line| {
             let (tags, input) = line.split_once('\t')?;
             tags.split(',')
@@ -96,22 +94,22 @@ fn assert_calculates_as_the_oracle(tag: &str) -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn en_us_calculates() -> Result<(), Box<dyn StdError>> {
+fn en_us_calculates_the_table_as_the_oracle_does() -> Result<(), Box<dyn StdError>> {
     assert_calculates_as_the_oracle("en-US")
 }
 
 #[test]
-fn es_co_calculates() -> Result<(), Box<dyn StdError>> {
+fn es_co_calculates_the_table_as_the_oracle_does() -> Result<(), Box<dyn StdError>> {
     assert_calculates_as_the_oracle("es-CO")
 }
 
 #[test]
-fn es_mx_calculates() -> Result<(), Box<dyn StdError>> {
+fn es_mx_calculates_the_table_as_the_oracle_does() -> Result<(), Box<dyn StdError>> {
     assert_calculates_as_the_oracle("es-MX")
 }
 
 #[test]
-fn es_es_calculates() -> Result<(), Box<dyn StdError>> {
+fn es_es_calculates_the_table_as_the_oracle_does() -> Result<(), Box<dyn StdError>> {
     assert_calculates_as_the_oracle("es-ES")
 }
 
@@ -143,7 +141,8 @@ fn text_of(book: &Workbook, formula: &str) -> Result<String, Box<dyn StdError>> 
 /// that write and read numbers use: with no locale of the tables that has them, the oracle has no
 /// observation, so the cases are the ones of `en_US` and `es_CO` that they stand for.
 #[test]
-fn separators_set_apart_are_used() -> Result<(), Box<dyn StdError>> {
+fn separators_and_currency_set_apart_from_the_locale_are_used_by_number_functions()
+-> Result<(), Box<dyn StdError>> {
     let mut book = Workbook::new();
     book.sheet_builder("S1").finish();
     book.set_settings(Settings::xlsx_absent());

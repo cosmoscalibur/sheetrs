@@ -138,7 +138,7 @@ fn ods_formulas_are_read_and_written_in_both_grammars() -> Result<(), Box<dyn St
         };
         // Only the formulas that can be read were saved as formulas. The names of the functions that
         // the office does not know in XLSX and that ODS does (`multiple.operations`) are known when read from
-        // ODS, whatever the case: `ods_function_names_ignore_case`.
+        // ODS, whatever the case: `ods_function_names_are_read_whatever_their_case`.
         if parse(input, Dialect::Ooxml, context).is_err()
             || open_defects().iter().any(|(listed, _)| listed == input)
             || *input == "1 2"
@@ -181,7 +181,8 @@ fn ods_formulas_are_read_and_written_in_both_grammars() -> Result<(), Box<dyn St
 /// A run of sheets with an end that is not a sheet of the workbook is a name that is not found,
 /// and calculates what the oracle calculated for it, in XLSX and read back from ODS.
 #[test]
-fn runs_with_unknown_sheet_calculated() -> Result<(), Box<dyn StdError>> {
+fn a_run_of_sheets_with_an_unknown_end_calculates_as_the_oracle_does()
+-> Result<(), Box<dyn StdError>> {
     const RUNS: &[&str] = &[
         "rng:Sheet1!A1:B2",
         "N1:S1!A1",
@@ -243,7 +244,7 @@ fn runs_with_unknown_sheet_calculated() -> Result<(), Box<dyn StdError>> {
 /// function (`TABLE`, `STDEV.S`, `CONCAT`) is not found: the formulas are the ones of
 /// `observe_ods_function_case.py`, each with whether the oracle found the function.
 #[test]
-fn ods_function_names_ignore_case() -> Result<(), Box<dyn StdError>> {
+fn ods_function_names_are_read_whatever_their_case() -> Result<(), Box<dyn StdError>> {
     const CASES: &[(&str, bool)] = &[
         ("SUM(1)", true),
         ("sum(1)", true),
@@ -307,7 +308,7 @@ fn position(base: &str) -> Result<sheetrs_core::CellPos, Box<dyn StdError>> {
 }
 
 #[test]
-fn references_a1_r1c1_round_trip() -> Result<(), Box<dyn StdError>> {
+fn a1_and_r1c1_references_convert_into_each_other() -> Result<(), Box<dyn StdError>> {
     let table = fs::read_to_string(R1C1_TABLE)?;
     let mut differences = Vec::new();
     for line in table.lines() {
@@ -342,7 +343,7 @@ fn references_a1_r1c1_round_trip() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn sheet_references_r1c1_round_trip() -> Result<(), Box<dyn StdError>> {
+fn sheet_references_convert_between_a1_and_r1c1() -> Result<(), Box<dyn StdError>> {
     let base = position("D5")?;
     let context = Context::default();
     for a1 in ["'Hoja 2'!A1", "S1!$A$1:B2", "S1:S3!C4", "SUM(S1!A:A,1)"] {

@@ -38,7 +38,7 @@ that is not found (`multiple.operations`). The case of a function name does not 
 `stdev.s`, `concat` and `rank.eq`, is not found whatever its case, and `_xlfn.LOG10` is not found either);
 a name that is a function and a cell too (`LOG10`, `ATAN2`) is the function before a parenthesis and a cell or a name
 that is not found (`LOG10` → `LOG10`, `ATAN2` → `atan2`) otherwise. ODS reads the names of the functions whatever their
-case, with `COM.MICROSOFT.` too (`observe_ods_function_case.py`; `ods_function_names_ignore_case` in
+case, with `COM.MICROSOFT.` too (`observe_ods_function_case.py`; `ods_function_names_are_read_whatever_their_case` in
 `sheetrs-formula`), and `TABLE` is not a function of ODS.
 
 ## Defined names
@@ -61,12 +61,12 @@ oracle takes as the base): that is the open defect of the relative references of
 The same reference is read and written as `A1` text or as `R1C1` text relative to a base cell: `R[1]C[-1]`
 is the cell one row below and one column before the base, `R1C1` is absolute, and `RC` is the base
 itself; the arguments of a call are separated by `;`, as the oracle writes them. Whole rows and columns are `R2:R4` and `C1:C3`. The table is `r1c1_observations.tsv`
-(`references_a1_r1c1_round_trip` in `sheetrs-formula`).
+(`a1_and_r1c1_references_convert_into_each_other` in `sheetrs-formula`).
 
 A reference in R1C1 whose shift or number leaves the sheet is one name that is not found, saved in lower
 case and calculated as `#NAME?` (`R[-10]C` from `D5` is `r[-10]c`, `RC[-4]` is `rc[-4]`, `R0C1` is `r0c1`);
 the engine reads it that way when every axis is a shift or a number and no axis inside the sheet follows
-one outside (`sheet_references_r1c1_round_trip`, measured with `crates/sheetrs-testkit/oracle/r1c1.py`).
+one outside (`sheet_references_convert_between_a1_and_r1c1`, measured with `crates/sheetrs-testkit/oracle/r1c1.py`).
 
 A reference is resolved against a workbook by `resolve`: the sheets it names (or the sheet of the
 formula) become positions, and its ends are ordered whichever way they were written; whole rows and
@@ -93,7 +93,7 @@ not one of them, a defined name among them, is a name that is not found up to th
 written in lower case and calculated as `#NAME?`, and a `:` and a cell after it make a range from that name
 (`rng:S1!A1` → `rng:s1!a1`, `nosuch:S1!A1` → `nosuch:s1!a1`, `S1:nosuch!A1` → `s1:nosuch!a1`,
 `rng:Sheet1!A1:B2` → `rng:sheet1!a1:B2` → `of:=rng:sheet1!a1:[.B2]`): `formulas_written` and
-`runs_with_unknown_sheet_calculated` in `sheetrs-formula`.
+`a_run_of_sheets_with_an_unknown_end_calculates_as_the_oracle_does` in `sheetrs-formula`.
 
 A run of sheets with an end that is not a sheet, quoted or not, is one name that is not found up to the
 cell after the `!` (`'nosuch':S1!A1` → `'nosuch':s1!a1`, `S1:'no such'!A1` → `s1:'no such'!a1`). A column, a
@@ -101,7 +101,7 @@ row or `#REF!` after the `!` after an end that is not a sheet makes no run: the 
 found and what follows the colon is the reference of the last sheet (`nosuch:S1!A:A` → `nosuch:'S1'!A:A`,
 `'nosuch':S1!#REF!` → `'nosuch':#REF!`), calculated as `#NAME?`, and a last end that is not a sheet takes the
 rest as one name (`S1:nosuch!#REF!` → `S1:nosuch!#ref!`): `formulas_written` and
-`runs_with_unknown_sheet_calculated` in `sheetrs-formula`.
+`a_run_of_sheets_with_an_unknown_end_calculates_as_the_oracle_does` in `sheetrs-formula`.
 
 A formula whose text cannot be read is written in the other format token by token, as the oracle writes what
 it made of the text when it saved it (`unreadable_text` in `sheetrs-formula`): the cells and ranges in the

@@ -8,7 +8,7 @@ approved. A function row applies to a formula that is a call of that function at
 parentheses, a sign and the `INDEX` that picks one item of its result, whose arguments are data or arithmetic over
 data with no call in them (`^` the same, over its operands); `A1+B1+EXP(1)`, `EXP(EXP(1))`, `SUM(A1:B2)^2` and a
 text that only mentions a function (`"a^b"`) have no tolerance. The test of a row fails when its case differs by more
-or by fewer units than the row says, in `sheetrs-formula`, `sheetrs-calc` (`tables_calculate_reading_order`) and
+or by fewer units than the row says, in `sheetrs-formula`, `sheetrs-calc` (`table_formulas_that_read_each_other_calculate_as_the_oracle_does`) and
 `transcendental_bits_platform_independent`, so a tolerance or a cap is lowered when an improvement allows it.
 
 The functions of the library of mathematics of the platform (`powf`, `exp`, `ln`, `sin`, ...) are called through

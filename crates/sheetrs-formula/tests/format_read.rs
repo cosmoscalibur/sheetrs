@@ -5,18 +5,19 @@
 
 use std::error::Error as StdError;
 use std::fs;
+use std::path::Path;
 
 use sheetrs_core::{CellPos, Locale, Overrides, Settings, Value, Workbook};
 use sheetrs_formula::{Context, Dialect, Site, evaluate, parse};
+use sheetrs_testkit::defects;
 
 const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../sheetrs-testkit/data");
 
-/// The inputs that the engine does not calculate as the oracle does in a locale, from the table `file`; see
-/// `docs/specs/model/l10n.md`.
-fn open_defects_in(file: &str, tag: &str) -> Result<Vec<String>, Box<dyn StdError>> {
-    Ok(fs::read_to_string(format!("{DATA}/{file}"))?
-        .lines()
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+/// The inputs that the engine does not calculate as the oracle does in a locale, from the files `<set>_open_defects_*.tsv`
+/// (one for each cause); see `docs/specs/model/l10n.md`.
+fn open_defects_in(set: &str, tag: &str) -> Result<Vec<String>, Box<dyn StdError>> {
+    Ok(defects::rows(Path::new(DATA), set)?
+        .iter()
         .filter_map(|line| {
             let (tags, input) = line.split_once('\t')?;
             tags.split(',')
@@ -27,7 +28,7 @@ fn open_defects_in(file: &str, tag: &str) -> Result<Vec<String>, Box<dyn StdErro
 }
 
 fn open_defects(tag: &str) -> Result<Vec<String>, Box<dyn StdError>> {
-    open_defects_in("format_read_open_defects.tsv", tag)
+    open_defects_in("format_read", tag)
 }
 
 fn book(tag: &str) -> Result<Workbook, Box<dyn StdError>> {
@@ -106,7 +107,7 @@ fn spaces_and_escapes_are_read_as_the_oracle_reads_them() -> Result<(), Box<dyn 
             checked += 1;
             let value = calculate(&book(tag)?, input)?;
             let differs = !matches!(&value, Value::Text(text) if **text == *seen);
-            let listed = open_defects_in("format_spaces_open_defects.tsv", tag)?
+            let listed = open_defects_in("format_spaces", tag)?
                 .iter()
                 .any(|known| known == input);
             if differs != listed {
@@ -144,17 +145,17 @@ macro_rules! locales {
 }
 
 locales! {
-    en_us_reads_formats: "en-US",
-    es_co_reads_formats: "es-CO",
-    de_de_reads_formats: "de-DE",
-    fr_fr_reads_formats: "fr-FR",
-    ru_ru_reads_formats: "ru-RU",
-    de_ch_reads_formats: "de-CH",
-    pl_pl_reads_formats: "pl-PL",
-    sv_se_reads_formats: "sv-SE",
-    pt_pt_reads_formats: "pt-PT",
-    cs_cz_reads_formats: "cs-CZ",
-    it_it_reads_formats: "it-IT",
-    en_in_reads_formats: "en-IN",
-    fi_fi_reads_formats: "fi-FI",
+    en_us_reads_format_codes_as_the_oracle_does: "en-US",
+    es_co_reads_format_codes_as_the_oracle_does: "es-CO",
+    de_de_reads_format_codes_as_the_oracle_does: "de-DE",
+    fr_fr_reads_format_codes_as_the_oracle_does: "fr-FR",
+    ru_ru_reads_format_codes_as_the_oracle_does: "ru-RU",
+    de_ch_reads_format_codes_as_the_oracle_does: "de-CH",
+    pl_pl_reads_format_codes_as_the_oracle_does: "pl-PL",
+    sv_se_reads_format_codes_as_the_oracle_does: "sv-SE",
+    pt_pt_reads_format_codes_as_the_oracle_does: "pt-PT",
+    cs_cz_reads_format_codes_as_the_oracle_does: "cs-CZ",
+    it_it_reads_format_codes_as_the_oracle_does: "it-IT",
+    en_in_reads_format_codes_as_the_oracle_does: "en-IN",
+    fi_fi_reads_format_codes_as_the_oracle_does: "fi-FI",
 }

@@ -40,7 +40,8 @@ fn is(value: &Value, observed: &str, input: &str) -> bool {
 }
 
 #[test]
-fn tables_calculate_reading_order() -> Result<(), Box<dyn StdError>> {
+fn table_formulas_that_read_each_other_calculate_as_the_oracle_does()
+-> Result<(), Box<dyn StdError>> {
     let open_defects = open_defects();
     let mut checked = 0;
     // The open defects that are calculated as the oracle does.
