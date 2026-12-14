@@ -106,37 +106,37 @@ fn assert_all_as_the_office(wanted: impl Fn(&str) -> bool, at_least: usize) -> T
 }
 
 #[test]
-fn plain_numbers_text() -> TestResult {
+fn plain_numbers_and_texts_read_as_the_office_reads_them() -> TestResult {
     assert_all_as_the_office(|group| group == "fields", 100)
 }
 
 #[test]
-fn iso_dates() -> TestResult {
+fn iso_dates_read_as_the_office_reads_them() -> TestResult {
     assert_all_as_the_office(|group| group == "dates", 90)
 }
 
 #[test]
-fn quotes_line_breaks_rows() -> TestResult {
+fn quotes_and_line_breaks_in_texts_read_as_the_office_reads_them() -> TestResult {
     assert_all_as_the_office(|group| group == "texts", 60)
 }
 
 #[test]
-fn quoted_fields_text() -> TestResult {
+fn quoted_fields_read_as_texts_as_the_office_reads_them() -> TestResult {
     assert_all_as_the_office(|group| group == "quoted_text", 60)
 }
 
 #[test]
-fn trimmed_spaces() -> TestResult {
+fn spaces_around_fields_are_trimmed_as_the_office_trims_them() -> TestResult {
     assert_all_as_the_office(|group| group == "trimmed", 160)
 }
 
 #[test]
-fn formula_fields() -> TestResult {
+fn formula_fields_read_as_the_office_reads_them() -> TestResult {
     assert_all_as_the_office(|group| group == "formulas", 70)
 }
 
 #[test]
-fn separators_delimiters() -> TestResult {
+fn separators_and_delimiters_read_as_the_office_reads_them() -> TestResult {
     assert_all_as_the_office(
         |group| {
             [
@@ -155,7 +155,7 @@ fn separators_delimiters() -> TestResult {
 /// Separators and delimiters that the text of the files itself uses: the same character for both,
 /// a letter and a space.
 #[test]
-fn odd_separators_delimiters() -> TestResult {
+fn separators_and_delimiters_that_the_text_uses_read_as_the_office_reads_them() -> TestResult {
     assert_all_as_the_office(
         |group| {
             [
@@ -173,19 +173,19 @@ fn odd_separators_delimiters() -> TestResult {
 }
 
 #[test]
-fn special_numbers() -> TestResult {
+fn special_numbers_read_as_the_office_reads_them() -> TestResult {
     assert_all_as_the_office(|group| group == "special", 360)
 }
 
 #[test]
-fn special_numbers_off() -> TestResult {
+fn special_numbers_with_the_detection_off_read_as_the_office_reads_them() -> TestResult {
     assert_all_as_the_office(|group| group == "special_off", 360)
 }
 
 /// The same text in each character set that the filter reads, as the bytes of the set, and bytes
 /// that are not valid UTF-8.
 #[test]
-fn character_sets() -> TestResult {
+fn character_sets_read_as_the_office_reads_them() -> TestResult {
     assert_all_as_the_office(
         |group| group.starts_with("charset_") || group == "bytes",
         15,

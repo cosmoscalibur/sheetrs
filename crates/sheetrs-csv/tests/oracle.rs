@@ -89,7 +89,8 @@ fn field_files(fields: &[&str]) -> Vec<(String, Vec<u8>, &'static str)> {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn sheet_edge() -> Result<(), Box<dyn StdError>> {
+fn fields_past_the_edge_of_the_sheet_are_read_as_the_oracle_reads_them()
+-> Result<(), Box<dyn StdError>> {
     let wide: Vec<String> = (0..16_390).map(|number| number.to_string()).collect();
     let tall: Vec<String> = (0..1_048_580).map(|number| number.to_string()).collect();
     let files = vec![
@@ -285,7 +286,7 @@ fn formats() -> Vec<(&'static str, &'static str, WriteOptions)> {
 /// The text export writes what `LibreOffice` writes: byte for byte.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn exported_text() -> Result<(), Box<dyn StdError>> {
+fn the_text_export_is_the_one_the_oracle_writes() -> Result<(), Box<dyn StdError>> {
     let sheets: Vec<(&str, Vec<Exported>)> = vec![
         ("numbers", number_sheet(&spread_numbers())),
         ("texts", text_sheet()),
@@ -650,7 +651,7 @@ fn charset_options() -> Vec<(&'static str, &'static str, WriteOptions)> {
 /// `<stem>-<sheet>.<extension>`, and `-1` every sheet, a file each, named the same way.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn exported_options() -> Result<(), Box<dyn StdError>> {
+fn the_export_options_write_what_the_oracle_writes_with_them() -> Result<(), Box<dyn StdError>> {
     let cells = optioned_cells();
     let mut ops = Vec::new();
     for cell in &cells {
@@ -813,7 +814,7 @@ fn current_year() -> Result<i64, Box<dyn StdError>> {
 /// reads as the dates of the Julian calendar, without a year 0.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn dates_before_year_one() -> Result<(), Box<dyn StdError>> {
+fn dates_before_year_one_are_read_as_the_oracle_reads_them() -> Result<(), Box<dyn StdError>> {
     let fields: Vec<String> = (1..=1000)
         .flat_map(|year| [format!("-{year:04}-01-01"), format!("-{year:04}-02-29")])
         .collect();
@@ -920,7 +921,8 @@ const LOCALIZED: &[&str] = &[
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn special_numbers_by_language() -> Result<(), Box<dyn StdError>> {
+fn special_numbers_are_read_as_the_oracle_reads_them_in_every_language()
+-> Result<(), Box<dyn StdError>> {
     let mut failures = Vec::new();
     for (tag, code) in LANGUAGES {
         for detected in [SpecialNumbers::Text, SpecialNumbers::Detected] {
