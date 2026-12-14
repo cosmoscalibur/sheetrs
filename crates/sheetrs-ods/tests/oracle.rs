@@ -1729,50 +1729,53 @@ fn matrix_entries() -> Vec<Crafted> {
 /// Cell values of hand-written tables read as the oracle gives them.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn typed_cell_values() -> Result<(), Box<dyn StdError>> {
+fn typed_cell_values_are_read_as_the_oracle_reads_them() -> Result<(), Box<dyn StdError>> {
     let entries = [scalar_entries(), date_entries(), typing_entries()].concat();
     assert_reads_as_the_oracle("scalar", &entries)
 }
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn repeats_matrices_sheet_edge() -> Result<(), Box<dyn StdError>> {
+fn repeats_and_matrices_at_the_edge_of_the_sheet_are_read_as_the_oracle_reads_them()
+-> Result<(), Box<dyn StdError>> {
     assert_reads_as_the_oracle("edge", &edge_entries())
 }
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn malformed_documents() -> Result<(), Box<dyn StdError>> {
+fn malformed_documents_are_read_as_the_oracle_reads_them() -> Result<(), Box<dyn StdError>> {
     assert_reads_as_the_oracle("malformed", &malformed_entries())
 }
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn external_links() -> Result<(), Box<dyn StdError>> {
+fn external_links_are_read_as_the_oracle_reads_them() -> Result<(), Box<dyn StdError>> {
     assert_reads_as_the_oracle("external", &external_link_entries())
 }
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn basic_libraries() -> Result<(), Box<dyn StdError>> {
+fn basic_libraries_are_read_as_the_oracle_reads_them() -> Result<(), Box<dyn StdError>> {
     assert_reads_as_the_oracle("basic", &basic_library_entries())
 }
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn stale_text_functions() -> Result<(), Box<dyn StdError>> {
+fn functions_with_text_results_are_read_as_the_oracle_reads_them() -> Result<(), Box<dyn StdError>>
+{
     assert_reads_as_the_oracle("functions", &function_entries())
 }
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn hidden_tables() -> Result<(), Box<dyn StdError>> {
+fn hidden_tables_are_read_as_the_oracle_reads_them() -> Result<(), Box<dyn StdError>> {
     assert_reads_as_the_oracle("visibility", &visibility_entries())
 }
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn namespaces_resolve_uri() -> Result<(), Box<dyn StdError>> {
+fn renamed_namespace_prefixes_are_resolved_by_uri_as_the_oracle_resolves_them()
+-> Result<(), Box<dyn StdError>> {
     let entries: Vec<Crafted> = [string_entries(), formula_entries(), repeat_entries()]
         .concat()
         .into_iter()
@@ -1787,19 +1790,19 @@ fn namespaces_resolve_uri() -> Result<(), Box<dyn StdError>> {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn dates_follow_null_date() -> Result<(), Box<dyn StdError>> {
+fn dates_follow_the_null_date_as_the_oracle_reads_them() -> Result<(), Box<dyn StdError>> {
     assert_reads_as_the_oracle("date_system", &date_system_entries())
 }
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn string_cell_text() -> Result<(), Box<dyn StdError>> {
+fn string_cells_are_read_as_the_oracle_reads_them() -> Result<(), Box<dyn StdError>> {
     assert_reads_as_the_oracle("string", &string_entries())
 }
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn rows_columns_repeats() -> Result<(), Box<dyn StdError>> {
+fn rows_columns_and_repeats_are_read_as_the_oracle_reads_them() -> Result<(), Box<dyn StdError>> {
     let entries = [
         layout_entries(),
         ignored_structure_entries(),
@@ -1811,13 +1814,13 @@ fn rows_columns_repeats() -> Result<(), Box<dyn StdError>> {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn formula_cells() -> Result<(), Box<dyn StdError>> {
+fn formula_cells_are_read_as_the_oracle_reads_them() -> Result<(), Box<dyn StdError>> {
     assert_reads_as_the_oracle("formula", &formula_entries())
 }
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn matrix_formulas_fill_area() -> Result<(), Box<dyn StdError>> {
+fn matrix_formulas_fill_their_area_as_the_oracle_reads_them() -> Result<(), Box<dyn StdError>> {
     assert_reads_as_the_oracle("matrix", &matrix_entries())
 }
 
@@ -1825,7 +1828,8 @@ fn matrix_formulas_fill_area() -> Result<(), Box<dyn StdError>> {
 /// loads the document again.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn saved_basic_libraries() -> Result<(), Box<dyn StdError>> {
+fn the_basic_libraries_the_oracle_saves_are_the_ones_it_loads_again()
+-> Result<(), Box<dyn StdError>> {
     let path = format!("{DIR}/saved_basic.ods");
     let module = |library: &str, name: &str, source: &str| Op::AddBasicModule {
         library: library.to_owned(),
@@ -2009,7 +2013,7 @@ fn name_entries() -> Vec<Crafted> {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn defined_names_load() -> Result<(), Box<dyn StdError>> {
+fn defined_names_are_read_as_the_oracle_reads_them() -> Result<(), Box<dyn StdError>> {
     assert_reads_as_the_oracle("names", &name_entries())
 }
 
@@ -2124,7 +2128,8 @@ fn written_package(
 /// `LibreOffice` loads what the writer produces as the reader reads it.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn written_workbooks_load() -> Result<(), Box<dyn StdError>> {
+fn the_oracle_loads_the_workbooks_the_writer_writes_as_the_reader_reads_them()
+-> Result<(), Box<dyn StdError>> {
     let packages = vec![
         written_package("numbers", &number_workbook()?, "A1:A7")?,
         written_package("texts", &text_workbook()?, "A1:A13")?,
@@ -2143,7 +2148,7 @@ fn written_workbooks_load() -> Result<(), Box<dyn StdError>> {
 
 /// What the writer writes the reader reads back, cell by cell.
 #[test]
-fn written_workbooks_read_back() -> Result<(), Box<dyn StdError>> {
+fn the_reader_reads_back_the_workbooks_the_writer_writes() -> Result<(), Box<dyn StdError>> {
     for (name, workbook) in [
         ("numbers", number_workbook()?),
         ("texts", text_workbook()?),
@@ -2200,7 +2205,7 @@ fn stored_values(bytes: Vec<u8>) -> Result<Vec<String>, Box<dyn StdError>> {
 /// Numbers are stored as `LibreOffice` stores them in `office:value`.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn stored_numbers_match() -> Result<(), Box<dyn StdError>> {
+fn numbers_are_stored_as_the_oracle_stores_them() -> Result<(), Box<dyn StdError>> {
     let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
     let mut next = move || {
         state ^= state << 13;
@@ -2333,7 +2338,8 @@ fn named_workbook(
 /// Names, hidden tables and the date system are loaded from a written package as they are read.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn written_names_tables_dates_load() -> Result<(), Box<dyn StdError>> {
+fn the_oracle_loads_the_names_tables_and_date_system_of_a_written_package_as_they_are_read()
+-> Result<(), Box<dyn StdError>> {
     use sheetrs_core::{DateSystem, Visibility};
     let packages = vec![
         written_package(
@@ -2370,7 +2376,8 @@ fn written_names_tables_dates_load() -> Result<(), Box<dyn StdError>> {
 
 /// What the writer writes the reader reads back: names, tables and the date system.
 #[test]
-fn written_names_tables_dates_read_back() -> Result<(), Box<dyn StdError>> {
+fn the_reader_reads_back_the_names_tables_and_date_system_the_writer_writes()
+-> Result<(), Box<dyn StdError>> {
     use sheetrs_core::{DateSystem, Visibility};
     for system in [
         DateSystem::Date1900,
@@ -2426,7 +2433,8 @@ fn odd_text_workbook() -> Result<sheetrs_core::Workbook, Box<dyn StdError>> {
 /// does, and drops those characters as it does when it saves.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn written_matrices_odd_text_load() -> Result<(), Box<dyn StdError>> {
+fn the_oracle_loads_written_matrices_and_odd_texts_as_the_reader_reads_them()
+-> Result<(), Box<dyn StdError>> {
     let packages = vec![
         written_package("matrix", &matrix_workbook()?, "A1:B2")?,
         written_package("odd_text", &odd_text_workbook()?, "A1:A3")?,
@@ -2445,7 +2453,8 @@ fn written_matrices_odd_text_load() -> Result<(), Box<dyn StdError>> {
 /// A matrix is written as one formula that spans its area, and the characters that XML does not
 /// allow are left out.
 #[test]
-fn matrices_odd_text_write() -> Result<(), Box<dyn StdError>> {
+fn a_matrix_is_written_as_one_formula_and_the_characters_xml_refuses_are_left_out()
+-> Result<(), Box<dyn StdError>> {
     let mut bytes = std::io::Cursor::new(Vec::new());
     sheetrs_ods::write(&matrix_workbook()?, &mut bytes)?;
     let content = stored_content(bytes.into_inner())?;
@@ -2484,7 +2493,8 @@ fn stored_content(bytes: Vec<u8>) -> Result<String, Box<dyn StdError>> {
 
 /// The names of a workbook in the grammar of XLSX are written as ODS saves them.
 #[test]
-fn xlsx_grammar_names_translate() -> Result<(), Box<dyn StdError>> {
+fn names_in_the_xlsx_grammar_are_written_as_the_office_saves_them() -> Result<(), Box<dyn StdError>>
+{
     let mut workbook = sheetrs_core::Workbook::new();
     workbook.sheet_builder("S1").finish();
     for (name, expression) in [("Area", "S1!$A$1:$B$2"), ("Twice", "SUM(S1!$A$1)*2")] {
@@ -2651,7 +2661,7 @@ fn with_manifest_version(bytes: &[u8], version: &str) -> Result<Vec<u8>, Box<dyn
 /// A package the writer starts, with a formula in it, loads with the formula it was given.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn written_formulas_load() -> Result<(), Box<dyn StdError>> {
+fn a_written_package_loads_with_the_formula_it_was_given() -> Result<(), Box<dyn StdError>> {
     let mut workbook = open_formula_workbook();
     let mut first = workbook.sheet_builder("First");
     first.set(at(0, 0), &constant_cell(Value::Number(1.5)))?;
@@ -2683,7 +2693,8 @@ fn written_formulas_load() -> Result<(), Box<dyn StdError>> {
 /// model. `content.xml` states the version that the manifest declares, whichever it is.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn saved_packages_load_after_writing() -> Result<(), Box<dyn StdError>> {
+fn a_package_the_oracle_saved_loads_as_it_did_after_being_read_and_written()
+-> Result<(), Box<dyn StdError>> {
     let original = format!("{DIR}/rewrite_original.ods");
     saved_by_office(&original)?;
     let saved = std::fs::read(&original)?;

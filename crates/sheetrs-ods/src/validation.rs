@@ -722,7 +722,7 @@ mod tests {
     }
 
     #[test]
-    fn conditions_of_the_office() {
+    fn validation_conditions_are_read_as_the_office_writes_them() {
         let between = parsed("of:cell-content-is-whole-number() and cell-content-is-between(1,10)")
             .expect("known");
         assert_eq!(

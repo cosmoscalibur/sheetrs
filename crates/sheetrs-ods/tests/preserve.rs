@@ -117,7 +117,7 @@ fn written_version(manifest: &str) -> Result<String, Box<dyn StdError>> {
 }
 
 #[test]
-fn content_states_manifest_version() -> Result<(), Box<dyn StdError>> {
+fn content_states_the_version_that_the_manifest_declares() -> Result<(), Box<dyn StdError>> {
     for version in ["1.2", "1.3", "1.4"] {
         let manifest = format!(
             r#"<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="{version}"/>"#
@@ -128,7 +128,8 @@ fn content_states_manifest_version() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn content_states_writer_version_without_manifest() -> Result<(), Box<dyn StdError>> {
+fn content_states_the_version_of_the_writer_when_there_is_no_manifest()
+-> Result<(), Box<dyn StdError>> {
     assert_eq!(written_version("<manifest:manifest/>")?, "1.4");
     assert_eq!(written_version("not xml")?, "1.4");
     for version in ["", ".", "1", "1.", ".3", "1.x", "1.3.1"] {

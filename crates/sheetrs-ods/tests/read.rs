@@ -48,7 +48,7 @@ fn tables_keep_order_names_visibility() -> TestResult {
 }
 
 #[test]
-fn null_date_picks_date_system() -> TestResult {
+fn the_null_date_picks_the_date_system() -> TestResult {
     for (null, expected) in [
         ("1899-12-30", DateSystem::Date1900),
         ("1904-01-01", DateSystem::Date1904),
@@ -65,7 +65,7 @@ fn null_date_picks_date_system() -> TestResult {
 }
 
 #[test]
-fn formula_cell_keeps_attribute_text() -> TestResult {
+fn a_formula_cell_keeps_the_text_of_its_attribute() -> TestResult {
     let rows = r#"<table:table-row><table:table-cell table:style-name="ce1" table:formula="of:=SUM([.B1];2)" office:value-type="float" office:value="5"/></table:table-row>"#;
     let workbook = read(package_with(&content_xml(rows, "", ""), &[])?)?;
     let cell = workbook
@@ -83,7 +83,7 @@ fn formula_cell_keeps_attribute_text() -> TestResult {
 }
 
 #[test]
-fn uncompilable_formula_recalculated() -> TestResult {
+fn a_formula_that_cannot_be_compiled_is_calculated_again() -> TestResult {
     let read_cell = |formula: &str,
                      declarations: &str|
      -> Result<Option<(bool, bool)>, Box<dyn StdError>> {
@@ -116,7 +116,7 @@ fn uncompilable_formula_recalculated() -> TestResult {
 }
 
 #[test]
-fn only_cached_text_numbers_kept() -> TestResult {
+fn only_the_cached_results_of_texts_and_numbers_are_kept() -> TestResult {
     let is_stale = |style: &str, attributes: &str| -> Result<bool, Box<dyn StdError>> {
         let rows = format!(
             r#"<table:table-row><table:table-cell {style} table:formula="of:=1+1" {attributes}/></table:table-row>"#
@@ -172,7 +172,7 @@ fn only_cached_text_numbers_kept() -> TestResult {
 }
 
 #[test]
-fn repeated_rows_stop_last_row() -> TestResult {
+fn repeated_rows_stop_at_the_last_row() -> TestResult {
     let rows = r#"<table:table-row table:number-rows-repeated="2000000"><table:table-cell office:value-type="float" office:value="1"/></table:table-row>"#;
     let workbook = read(package_with(&content_xml(rows, "", ""), &[])?)?;
     assert_eq!(
@@ -183,7 +183,7 @@ fn repeated_rows_stop_last_row() -> TestResult {
 }
 
 #[test]
-fn contentless_package_reported() {
+fn a_package_without_content_is_reported() {
     let package = package_without_content().expect("a package");
     assert!(matches!(read(package), Err(Error::MissingPart(part)) if part == "content.xml"));
 }
@@ -257,7 +257,7 @@ fn truncated_document_refused() -> TestResult {
 }
 
 #[test]
-fn one_cell_blocked_spill_dynamic() -> TestResult {
+fn a_blocked_spill_of_one_cell_is_a_dynamic_array() -> TestResult {
     let content = document(
         "",
         r#"<table:table table:name="S"><table:table-row><table:table-cell table:formula="of:=[.B1:.B3]" table:number-matrix-columns-spanned="1" table:number-matrix-rows-spanned="1" office:value-type="string" office:string-value="" calcext:value-type="error"><text:p>#SPILL!</text:p></table:table-cell><table:table-cell table:formula="of:=[.B1:.B3]" table:number-matrix-columns-spanned="1" table:number-matrix-rows-spanned="1" office:value-type="float" office:value="1" calcext:value-type="float"><text:p>1</text:p></table:table-cell></table:table-row></table:table>"#,
@@ -269,7 +269,7 @@ fn one_cell_blocked_spill_dynamic() -> TestResult {
 }
 
 #[test]
-fn lines_keep_visibility_sizes() -> TestResult {
+fn lines_keep_their_visibility_and_sizes() -> TestResult {
     let styles = concat!(
         r#"<style:style style:name="co1" style:family="table-column"><style:table-column-properties style:column-width="2.5cm" style:use-optimal-column-width="false"/></style:style>"#,
         r#"<style:style style:name="co2" style:family="table-column"><style:table-column-properties style:column-width="2.258cm" style:use-optimal-column-width="true"/></style:style>"#,

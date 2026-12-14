@@ -965,7 +965,7 @@ mod tests {
     </doc>"##;
 
     #[test]
-    fn cell_styles_give_codes() {
+    fn cell_styles_give_the_format_codes_of_their_number_styles() {
         let found = styles(SHEET);
         assert_eq!(found.format_of("ce1").as_deref(), Some("#,##0.00"));
         assert_eq!(found.format_of("ce2").as_deref(), Some("0_);[RED](0)"));
@@ -973,7 +973,7 @@ mod tests {
     }
 
     #[test]
-    fn parent_gives_the_number_style() {
+    fn a_cell_style_takes_the_number_style_of_its_parent() {
         assert_eq!(styles(SHEET).format_of("ce3").as_deref(), Some("#,##0.00"));
         assert_eq!(styles(SHEET).format_of("ce5"), None);
         assert_eq!(styles(SHEET).format_of("missing"), None);

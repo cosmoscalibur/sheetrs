@@ -353,7 +353,7 @@ fn show_formula(formula: &str) -> String {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn lint_data_read_as_the_oracle() -> Result<(), Box<dyn StdError>> {
+fn lint_data_is_read_as_the_oracle_reads_it() -> Result<(), Box<dyn StdError>> {
     let directory = PathBuf::from(WORK).join("lint_data");
     std::fs::create_dir_all(&directory)?;
     let mut paths = Vec::new();
@@ -383,7 +383,8 @@ fn lint_data_read_as_the_oracle() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn settings_of_the_configuration() -> Result<(), Box<dyn StdError>> {
+fn the_calculation_and_link_settings_are_read_from_the_configuration()
+-> Result<(), Box<dyn StdError>> {
     for (name, calculation, links) in [
         ("manual", CalculationMode::Manual, LinkUpdate::OnRequest),
         ("automatic", CalculationMode::Automatic, LinkUpdate::Never),
@@ -409,7 +410,7 @@ fn settings_of_the_configuration() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn creation_date_of_the_metadata() -> Result<(), Box<dyn StdError>> {
+fn the_creation_date_is_read_from_the_metadata() -> Result<(), Box<dyn StdError>> {
     let created = 43_528.0 + 5.0 / 24.0 + 6.0 / 1440.0 + 7.0 / 86_400.0;
     let found = read("created")?.file_properties().created.ok_or("a date")?;
     assert!((found - created).abs() < 1e-9, "{found}");
@@ -432,7 +433,7 @@ fn size_is_the_length_of_the_stream() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn table_and_cell_protection() -> Result<(), Box<dyn StdError>> {
+fn table_and_cell_protection_are_read() -> Result<(), Box<dyn StdError>> {
     let workbook = read("objects")?;
     assert!(workbook.sheets().next().ok_or("a sheet")?.is_protected());
     assert!(
@@ -482,7 +483,7 @@ fn spanned_cells_are_merged_areas() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn conditional_formats_of_the_office() -> Result<(), Box<dyn StdError>> {
+fn conditional_formats_are_read_as_the_office_writes_them() -> Result<(), Box<dyn StdError>> {
     let workbook = read("objects")?;
     let sheet = workbook.sheets().next().ok_or("a sheet")?;
     let formats = sheet.conditional_formats();
@@ -569,7 +570,7 @@ fn conditional_styles_alone_are_conditional_formats() -> Result<(), Box<dyn StdE
 }
 
 #[test]
-fn table_without_settings_parts() -> Result<(), Box<dyn StdError>> {
+fn a_table_without_settings_parts_is_read() -> Result<(), Box<dyn StdError>> {
     let content = content_xml(
         r#"<table:table-row><table:table-cell office:value-type="float" office:value="1"/></table:table-row>"#,
         "",
@@ -584,7 +585,7 @@ fn table_without_settings_parts() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn code_of_basic_modules() -> Result<(), Box<dyn StdError>> {
+fn the_code_of_basic_modules_is_read() -> Result<(), Box<dyn StdError>> {
     let workbook = read("basic")?;
     assert_eq!(workbook.macro_modules().len(), 1);
     assert_eq!(
@@ -604,7 +605,7 @@ fn used_area_leaves_out_cells_with_only_a_style() -> Result<(), Box<dyn StdError
 }
 
 #[test]
-fn colors_of_the_cell_styles() -> Result<(), Box<dyn StdError>> {
+fn the_colors_of_the_cell_styles_are_read() -> Result<(), Box<dyn StdError>> {
     // The colors of the text and background of the cell of `ce{index}`.
     let colors = |workbook: &Workbook, index: u32| {
         let pos = at(0, index - 1);

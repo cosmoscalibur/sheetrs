@@ -201,7 +201,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn conditions_of_the_office() {
+    fn conditions_are_read_as_the_office_writes_them() {
         let cases = [
             ("between(1,10)", ConditionOperator::Between, "1", "10"),
             ("not-between(1,2)", ConditionOperator::NotBetween, "1", "2"),
@@ -246,7 +246,7 @@ mod tests {
     }
 
     #[test]
-    fn areas_with_quoted_sheets() {
+    fn areas_with_quoted_sheet_names_are_parsed() {
         let at = |row, col| CellPos { row, col };
         assert_eq!(
             parse_areas("'S 1'.A1:'S 1'.A5 'S 1'.C1"),

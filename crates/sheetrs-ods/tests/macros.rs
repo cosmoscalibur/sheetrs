@@ -33,7 +33,7 @@ End Sub
 }
 
 #[test]
-fn basic_code_gives_security_warning() -> Result<(), Box<dyn StdError>> {
+fn a_workbook_with_basic_code_gives_a_security_warning() -> Result<(), Box<dyn StdError>> {
     let content = content_xml("", "", "");
     let with = sheetrs_ods::read(package_with(&content, &basic("Standard", "Module1"))?)?;
     assert_eq!(with.macro_modules().len(), 1);

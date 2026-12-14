@@ -110,7 +110,8 @@ fn observations() -> Result<Vec<(String, String)>, Box<dyn StdError>> {
 }
 
 #[test]
-fn settings_read() -> Result<(), Box<dyn StdError>> {
+fn the_settings_of_the_document_are_read_as_the_oracle_reads_them() -> Result<(), Box<dyn StdError>>
+{
     let mut differences = Vec::new();
     for (fragment, expected) in observations()? {
         let workbook = read(package(&fragment)?)?;
@@ -124,7 +125,8 @@ fn settings_read() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn settings_written() -> Result<(), Box<dyn StdError>> {
+fn the_settings_of_the_document_survive_writing_and_reading_again() -> Result<(), Box<dyn StdError>>
+{
     for (fragment, expected) in observations()? {
         let workbook = read(package(&fragment)?)?;
         let mut bytes = Cursor::new(Vec::new());
@@ -229,7 +231,7 @@ fn with_styles(styles: &str) -> Result<sheetrs_core::Workbook, Box<dyn StdError>
 }
 
 #[test]
-fn default_font_gives_digit() -> Result<(), Box<dyn StdError>> {
+fn the_default_font_gives_the_digit_width() -> Result<(), Box<dyn StdError>> {
     let styles = |face: &str, size: &str| {
         format!(
             r#"<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"><office:font-face-decls><style:font-face style:name="F1" svg:font-family="&apos;{face}&apos;"/></office:font-face-decls><office:styles><style:default-style style:family="table-cell"><style:text-properties style:font-name="F1"{size}/></style:default-style></office:styles></office:document-styles>"#
