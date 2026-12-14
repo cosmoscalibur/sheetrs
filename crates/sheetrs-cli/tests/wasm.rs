@@ -177,7 +177,7 @@ fn wasm_writes_the_book_the_native_runtime_writes() -> TestResult {
 
 #[test]
 #[ignore = "needs wasmtime and the wasm32-wasip1 target"]
-fn wasm_matches_native() -> TestResult {
+fn the_wasm_runtime_gives_what_the_native_runtime_gives() -> TestResult {
     let wasm = runtime_module()?;
 
     let directory = Directory::new("wasm")?;

@@ -310,7 +310,7 @@ fn help_names_the_forms_of_now() -> TestResult {
 }
 
 #[test]
-fn manifest_compile_run_artifact() -> TestResult {
+fn a_manifest_and_a_compile_make_an_artifact_that_runs() -> TestResult {
     let dir = directory("flow")?;
     let (xlsx, manifest, program) = (
         dir.join("model.xlsx"),
@@ -456,7 +456,7 @@ fn payload_file_runs_under_runtime() -> TestResult {
 }
 
 #[test]
-fn no_payload_bad_arguments_fail() -> TestResult {
+fn a_runtime_without_payload_and_bad_arguments_fail() -> TestResult {
     let output = Command::new(env!("CARGO_BIN_EXE_sheetrs-runtime")).output()?;
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("no compiled workbook"));
