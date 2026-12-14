@@ -3,9 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use sheetrs_compile::{
-    Clock, LOCAL_CLOCK_WARNING, Manifest, Now, artifact, compile, compile_at, detect,
-};
+use sheetrs_compile::{Clock, Manifest, Now, artifact, compile, compile_at, detect};
 use sheetrs_core::{DateSystem, Workbook};
 use sheetrs_lint::output::{Format, write_json, write_sarif, write_text};
 use sheetrs_lint::{Linter, Settings, Severity};
@@ -350,12 +348,9 @@ fn lint_command(arguments: Vec<String>) -> ExitCode {
             now,
         } = read_lint_arguments(arguments)?;
         // The properties of a file give their dates in the 1900 system, so the moment is resolved in it, once.
-        let (moment, fell_to_utc) = now
+        let (moment, _) = now
             .clock(DateSystem::Date1900)?
             .serial(DateSystem::Date1900)?;
-        if fell_to_utc {
-            eprintln!("warning: {LOCAL_CLOCK_WARNING}");
-        }
         settings.config.now = Clock::Fixed(moment);
         let mut linter = Linter::configured(&settings)?;
         let (workbook, _) = read_book_file(&book)?;

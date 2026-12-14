@@ -59,7 +59,7 @@ arguments, the settings or the book cannot be read (the error goes to the standa
   namespaces (`perfectxl`, `excelint`, `sheetrs`).
 - `--now MOMENT` has the grammar of `--now` of `run` and is the present that `perfectxl/old-spreadsheet` measures the age of the
   workbook to; a timestamp or a serial date (in the 1900 system, as the creation date of the file is) fixes it, and without it the present is
-  the local time. A WebAssembly build has no zone to read, so `local` reads UTC there and `lint` warns on the standard error.
+  the local time.
 - `--format text` (the default) groups the findings by the workbook and then by sheet, and inside by rule, each with its
   severity, its cells and its message, and ends with the counts of each severity. `--format json` is a list of objects with
   `rule`, `severity`, `scope` (`workbook`, `sheet`, `cell` or `range`), `sheet`, `range` and `message`, in the order of the
