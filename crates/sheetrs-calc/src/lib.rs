@@ -10,7 +10,7 @@ use sheetrs_core::{CellPos, ErrorKind, FormulaGrammar, Value, Workbook};
 pub use graph::{Cone, Report};
 
 /// The warning that a calculation gives when the local clock reads UTC because the platform has no time zone to read.
-pub const LOCAL_CLOCK_WARNING: &str =
+pub(crate) const LOCAL_CLOCK_WARNING: &str =
     "the platform has no local time zone: the local clock reads UTC";
 
 /// An offset from UTC, east of it, in whole minutes and under a day: the offsets that a clock at an offset can have.
