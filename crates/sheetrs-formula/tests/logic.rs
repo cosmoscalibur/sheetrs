@@ -20,7 +20,8 @@ const SWITCH_OF_A_NUMBER_AMONG_TEXT_CASES: &[&str] = &["_xlfn.SWITCH(1.5,1,\"one
 const PARITY_OF_A_BARE_REF_ERROR: &[&str] = &["ISEVEN(#REF!)", "ISODD(#REF!)"];
 
 #[test]
-fn logical_information_functions_calculate() -> Result<(), Box<dyn StdError>> {
+fn logical_and_information_functions_give_the_values_of_the_oracle() -> Result<(), Box<dyn StdError>>
+{
     let found = common::differences(
         INPUTS,
         TABLE,

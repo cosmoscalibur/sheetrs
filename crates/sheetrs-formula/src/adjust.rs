@@ -564,7 +564,8 @@ mod tests {
     }
 
     #[test]
-    fn deletion_moves_later_errors_deleted() -> Result<(), crate::Error> {
+    fn a_deletion_moves_the_later_references_and_turns_the_deleted_ones_into_errors()
+    -> Result<(), crate::Error> {
         assert_eq!(after("A1+A2+A3+A4", Axis::Rows, 1, 2)?, "A1+#REF!+#REF!+A2");
         assert_eq!(after("$B$1+C1+D1", Axis::Columns, 1, 1)?, "#REF!+B1+C1");
         Ok(())
@@ -581,7 +582,7 @@ mod tests {
     }
 
     #[test]
-    fn deletion_keeps_other_sheet_reference() -> Result<(), crate::Error> {
+    fn a_deletion_leaves_the_references_to_other_sheets_as_they_are() -> Result<(), crate::Error> {
         assert_eq!(after("S2!A2+S1!A2", Axis::Rows, 1, 1)?, "'S2'!A2+#REF!");
         Ok(())
     }
@@ -688,7 +689,7 @@ mod tests {
     }
 
     #[test]
-    fn position_and_name_readers_found() -> Result<(), crate::Error> {
+    fn the_readers_of_their_own_position_and_of_names_are_found() -> Result<(), crate::Error> {
         let context = Context {
             names: &["Total"],
             sheets: None,
@@ -744,7 +745,7 @@ mod tests {
     }
 
     #[test]
-    fn range_grows_inner_insertion() -> Result<(), crate::Error> {
+    fn a_range_grows_with_an_insertion_inside_it() -> Result<(), crate::Error> {
         assert_eq!(
             after_insertion("SUM(A1:A5)", Axis::Rows, 2, 1)?,
             "SUM(A1:A6)"
@@ -773,7 +774,7 @@ mod tests {
     }
 
     #[test]
-    fn whole_lines_follow_own_axis() -> Result<(), crate::Error> {
+    fn whole_row_and_column_ranges_follow_the_axis_of_the_insertion() -> Result<(), crate::Error> {
         assert_eq!(
             after_insertion("SUM(A:A)+SUM(3:3)+SUM(2:4)", Axis::Rows, 1, 1)?,
             "SUM(A:A)+SUM(4:4)+SUM(3:5)"
@@ -786,7 +787,8 @@ mod tests {
     }
 
     #[test]
-    fn whole_axis_all_sheets_ranges_follow() -> Result<(), crate::Error> {
+    fn ranges_that_cover_a_whole_axis_become_whole_ranges_after_an_insertion()
+    -> Result<(), crate::Error> {
         assert_eq!(
             after_insertion("SUM(A1:A1048576)", Axis::Rows, 0, 1)?,
             "SUM(A:A)"
@@ -823,7 +825,8 @@ mod tests {
     }
 
     #[test]
-    fn pushed_out_errors_full_span_stays() -> Result<(), crate::Error> {
+    fn a_reference_pushed_out_of_the_sheet_is_an_error_and_a_range_to_the_edge_stays()
+    -> Result<(), crate::Error> {
         assert_eq!(after_insertion("A1048576", Axis::Rows, 0, 1)?, "#REF!");
         assert_eq!(
             after_insertion("SUM(A2:A1048576)", Axis::Rows, 0, 1)?,

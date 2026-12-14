@@ -21,7 +21,7 @@ const DISTRIBUTIONS_LAST_PLACES_DIFFER: &str = concat!(
 );
 
 #[test]
-fn distributions_functions_calculate() -> Result<(), Box<dyn StdError>> {
+fn distribution_functions_give_the_values_of_the_oracle() -> Result<(), Box<dyn StdError>> {
     let listed = [DISTRIBUTIONS_LAST_PLACES_DIFFER]
         .iter()
         .map(fs::read_to_string)

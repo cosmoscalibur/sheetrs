@@ -23,7 +23,8 @@ const GETTING_DATA_ERROR_LITERAL: &[&str] = &[
 ];
 
 #[test]
-fn reference_functions_calculate() -> Result<(), Box<dyn StdError>> {
+fn reference_and_workbook_functions_give_the_values_of_the_oracle() -> Result<(), Box<dyn StdError>>
+{
     let found = common::differences(INPUTS, TABLE, &[], &[], GETTING_DATA_ERROR_LITERAL, &[])?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())

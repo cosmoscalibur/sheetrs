@@ -113,7 +113,7 @@ mod tests {
     use crate::{Context, Dialect, parse, print};
 
     #[test]
-    fn visit_reaches_every_node_parts_after_node() -> Result<(), crate::Error> {
+    fn visit_reaches_every_node_with_its_parts_after_the_node() -> Result<(), crate::Error> {
         let expression = parse("SUM(A1,{1;2})+(B1)", Dialect::Ooxml, Context::default())?;
         let mut seen = Vec::new();
         visit(&expression, &mut |kind| {
@@ -144,7 +144,7 @@ mod tests {
     }
 
     #[test]
-    fn leaves_offered_error_stops_walk() -> Result<(), crate::Error> {
+    fn an_error_offered_by_the_leaves_stops_the_walk() -> Result<(), crate::Error> {
         let expression = parse(
             "SUM(A1:A3,Total)+{1,2}+B1",
             Dialect::Ooxml,

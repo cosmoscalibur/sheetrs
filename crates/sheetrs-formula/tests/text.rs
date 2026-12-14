@@ -22,7 +22,7 @@ const DATE_WITHOUT_YEAR_READ_FROM_A_TEXT: &[&str] = &["VALUE(\"1/2\")"];
 const TEXT_FORMAT_WITH_UNQUOTED_LETTERS: &[&str] = &["TEXT(0,\"0.00;-0.00;zero\")"];
 
 #[test]
-fn text_functions_calculate() -> Result<(), Box<dyn StdError>> {
+fn text_functions_give_the_values_of_the_oracle() -> Result<(), Box<dyn StdError>> {
     let found = common::differences(
         INPUTS,
         TABLE,

@@ -14,7 +14,7 @@ const TABLE: &str = concat!(
 );
 
 #[test]
-fn numbers_written_formatted() -> Result<(), Box<dyn StdError>> {
+fn text_and_dollar_write_numbers_as_the_oracle_writes_them() -> Result<(), Box<dyn StdError>> {
     let found = common::differences(INPUTS, TABLE, &[], &[], &[], &[])?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())

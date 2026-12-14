@@ -67,7 +67,8 @@ fn settings_of(properties: &str) -> Settings {
 }
 
 #[test]
-fn settings_calculate() -> Result<(), Box<dyn StdError>> {
+fn document_settings_change_the_results_as_they_change_those_of_the_oracle()
+-> Result<(), Box<dyn StdError>> {
     let inputs = fs::read_to_string(INPUTS)?;
     let inputs: Vec<&str> = inputs.lines().filter(|l| !l.trim().is_empty()).collect();
     let mut observed: HashMap<(String, usize), String> = HashMap::new();

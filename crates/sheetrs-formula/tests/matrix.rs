@@ -19,7 +19,7 @@ const MATRIX_REGRESSION_LAST_PLACES_DIFFER: &str = concat!(
 );
 
 #[test]
-fn matrix_functions_calculate() -> Result<(), Box<dyn StdError>> {
+fn matrix_functions_give_the_values_of_the_oracle() -> Result<(), Box<dyn StdError>> {
     // The inputs that differ: which of several equal bins of `FREQUENCY` gets the count, the last
     // places of `MINVERSE` of order three and of the regressions.
     let listed = [MATRIX_REGRESSION_LAST_PLACES_DIFFER]

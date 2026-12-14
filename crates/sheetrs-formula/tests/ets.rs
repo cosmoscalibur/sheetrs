@@ -19,7 +19,7 @@ const ETS_PARAMETER_OPTIMIZATION_DIFFERS: &str = concat!(
 );
 
 #[test]
-fn ets_functions_calculate() -> Result<(), Box<dyn StdError>> {
+fn forecast_ets_functions_give_the_values_of_the_oracle() -> Result<(), Box<dyn StdError>> {
     // The forecasts of series with no season, the multiplicative ones, the intervals and the statistics, which come from another optimization of the parameters.
     let listed = [ETS_PARAMETER_OPTIMIZATION_DIFFERS]
         .iter()

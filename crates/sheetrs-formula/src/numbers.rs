@@ -47,7 +47,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn decimals_truncate() {
+    fn decimals_are_truncated_toward_zero() {
         assert_eq!(whole(2.9), Some(2));
         assert_eq!(whole(-2.9), Some(-2));
         assert_eq!(whole(-0.5), Some(0));

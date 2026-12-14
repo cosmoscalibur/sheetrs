@@ -19,7 +19,7 @@ const TABLE: &str = concat!(
 const LET_BINDING_A_NAME_OF_AN_OUTER_LET: &[&str] = &["_xlfn.LET(x,A1,_xlfn.LET(x,2,x)+x)"];
 
 #[test]
-fn conditional_functions_calculate() -> Result<(), Box<dyn StdError>> {
+fn conditional_functions_give_the_values_of_the_oracle() -> Result<(), Box<dyn StdError>> {
     let found = common::differences(
         INPUTS,
         TABLE,

@@ -55,7 +55,7 @@ const NAMES_THAT_ARE_CELL_ADDRESSES_IN_ODS: &[&str] = &["N1+1", "N1&\"x\""];
 const BARE_REF_ERROR_IN_ODS: &[&str] = &["1 2", "#REF! A1", "A1 #REF!"];
 
 #[test]
-fn operators_calculate() -> Result<(), Box<dyn StdError>> {
+fn operators_give_the_values_of_the_oracle() -> Result<(), Box<dyn StdError>> {
     let in_ods = [
         NUMBERS_OF_MORE_THAN_15_DIGITS_IN_ODS,
         NAMES_THAT_ARE_CELL_ADDRESSES_IN_ODS,
@@ -75,7 +75,7 @@ fn operators_calculate() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn name_cycles_long_chains() -> Result<(), Box<dyn StdError>> {
+fn name_cycles_are_errors_and_long_chains_of_names_calculate() -> Result<(), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     workbook.sheet_builder("S1").finish();
     let define = |workbook: &mut Workbook, name: &str, expression: &str| {
@@ -127,7 +127,8 @@ fn name_cycles_long_chains() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn unknown_function_error_kinds() -> Result<(), Box<dyn StdError>> {
+fn the_error_of_an_unknown_function_depends_on_the_grammar_and_the_dialect()
+-> Result<(), Box<dyn StdError>> {
     let value = |grammar: FormulaGrammar, dialect: Dialect, text: &str| {
         let mut workbook = Workbook::new();
         workbook.sheet_builder("S1").finish();

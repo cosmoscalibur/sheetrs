@@ -87,7 +87,7 @@ mod tests {
     }
 
     #[test]
-    fn references_name_positions_any_spelling() {
+    fn a_reference_resolves_to_positions_whatever_its_spelling() {
         let sheets = ["S1", "Hoja 2", "S3"];
         let found = resolve(&reference("B3:A1"), &sheets, 1).expect("in the workbook");
         assert_eq!(found.sheets, (1, 1));
@@ -102,7 +102,7 @@ mod tests {
     }
 
     #[test]
-    fn sheet_name_beats_workbook_name() {
+    fn a_name_of_the_sheet_beats_a_name_of_the_workbook() {
         let defined = [("Total", None), ("TOTAL", Some(1)), ("Other", Some(2))];
         assert_eq!(find_name("total", 1, &defined), Some(1));
         assert_eq!(find_name("total", 0, &defined), Some(0));

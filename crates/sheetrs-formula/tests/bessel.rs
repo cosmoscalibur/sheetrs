@@ -19,7 +19,7 @@ const BESSEL_LAST_PLACES_DIFFER: &str = concat!(
 );
 
 #[test]
-fn bessel_calculate() -> Result<(), Box<dyn StdError>> {
+fn bessel_functions_give_the_values_of_the_oracle() -> Result<(), Box<dyn StdError>> {
     // The inputs where the last places differ from the oracle (its series and recurrences round
     // differently).
     let listed = [BESSEL_LAST_PLACES_DIFFER]

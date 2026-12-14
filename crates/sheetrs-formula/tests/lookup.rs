@@ -23,7 +23,7 @@ const POSITION_IN_A_LIST_OUT_OF_ORDER: &[&str] =
 const NAME_THAT_IS_A_CELL_ADDRESS: &[&str] = &["N1"];
 
 #[test]
-fn lookups_calculate() -> Result<(), Box<dyn StdError>> {
+fn reference_and_lookup_functions_give_the_values_of_the_oracle() -> Result<(), Box<dyn StdError>> {
     let found = common::differences(
         INPUTS,
         TABLE,

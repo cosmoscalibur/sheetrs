@@ -43,7 +43,8 @@ fn calculate(book: &Workbook, input: &str) -> Result<Value, Box<dyn StdError>> {
 }
 
 #[test]
-fn many_stars_long_text_bounded() -> Result<(), Box<dyn StdError>> {
+fn a_pattern_with_many_stars_over_a_long_text_is_matched_in_bounded_time()
+-> Result<(), Box<dyn StdError>> {
     let pattern = format!("{}b", "*a".repeat(40));
     let started = Instant::now();
     for text in ["a".repeat(20_000), "aß".repeat(10_000)] {
@@ -75,7 +76,7 @@ fn many_stars_long_text_bounded() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn many_stars_match_found() -> Result<(), Box<dyn StdError>> {
+fn a_pattern_with_many_stars_finds_its_match() -> Result<(), Box<dyn StdError>> {
     let book = workbook(&format!("{}b", "a".repeat(5_000)))?;
     let pattern = format!("{}b", "*a".repeat(40));
     assert_eq!(

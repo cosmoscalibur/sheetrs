@@ -44,7 +44,7 @@ fn number_of(text: &str) -> f64 {
 
 /// One cell over the cap is refused before any memory is taken, in each shape of the four functions.
 #[test]
-fn arrays_stop_at_cap() {
+fn an_array_one_cell_over_the_cap_is_refused_with_err_502() {
     let side = square() + 1;
     let over = CAP + 1;
     for text in [
@@ -63,7 +63,7 @@ fn arrays_stop_at_cap() {
 
 /// The cap itself is calculated, in each of the four functions (the peak is about 1.2 GiB).
 #[test]
-fn arrays_fill_cap() {
+fn an_array_of_the_size_of_the_cap_is_calculated() {
     let side = square();
     assert_eq!(
         number_of(&format!("SUM(_xlfn.SEQUENCE(1,{CAP}))")),

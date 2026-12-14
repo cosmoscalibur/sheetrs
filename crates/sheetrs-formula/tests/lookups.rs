@@ -18,7 +18,8 @@ const TABLE: &str = concat!(
 const EMPTY_ARRAY_ITEM_AS_ERROR_IN_ODS: &[&str] = &["LOOKUP(2,{})", "COLUMNS(LOOKUP(2,{}))"];
 
 #[test]
-fn lookups_calculate() -> Result<(), Box<dyn StdError>> {
+fn functions_that_look_a_value_up_in_a_list_give_the_values_of_the_oracle()
+-> Result<(), Box<dyn StdError>> {
     let found = common::differences(
         INPUTS,
         TABLE,

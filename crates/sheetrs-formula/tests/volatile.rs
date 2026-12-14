@@ -72,7 +72,8 @@ const BY_TYPE: &[&str] = &[
 ];
 
 #[test]
-fn replicate_types_ranges() -> Result<(), Box<dyn StdError>> {
+fn replicated_volatile_functions_give_the_type_and_the_range_of_the_oracle()
+-> Result<(), Box<dyn StdError>> {
     let book = book()?;
     let inputs = fs::read_to_string(INPUTS)?;
     let table = fs::read_to_string(TABLE)?;
@@ -111,7 +112,7 @@ fn replicate_types_ranges() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn injected_seed_repeats() -> Result<(), Box<dyn StdError>> {
+fn an_injected_seed_repeats_the_random_results() -> Result<(), Box<dyn StdError>> {
     let mut first = book()?;
     first.set_environment(Environment {
         seed: Some(42),
@@ -154,7 +155,7 @@ fn injected_seed_repeats() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn injected_system_values() -> Result<(), Box<dyn StdError>> {
+fn injected_system_values_are_what_the_system_functions_give() -> Result<(), Box<dyn StdError>> {
     let mut book = book()?;
     book.set_environment(Environment {
         system: Some("LINUX".to_owned()),

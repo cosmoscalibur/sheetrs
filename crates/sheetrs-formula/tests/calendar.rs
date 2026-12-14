@@ -21,7 +21,7 @@ const DATE_WITHOUT_YEAR_IS_OF_THE_CURRENT_YEAR: &[&str] = &["DATEVALUE(\"1/1\")"
 const TEXT_WITH_A_NEGATIVE_YEAR: &[&str] = &["\"-2023-01-15\"+0"];
 
 #[test]
-fn calendar_functions_calculate() -> Result<(), Box<dyn StdError>> {
+fn calendar_functions_give_the_values_of_the_oracle() -> Result<(), Box<dyn StdError>> {
     let found = common::differences(
         INPUTS,
         TABLE,

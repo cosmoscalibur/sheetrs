@@ -174,7 +174,8 @@ const CASES: &[(&str, u64, u64)] = &[
 ];
 
 #[test]
-fn transcendental_bits_platform_independent() -> Result<(), Box<dyn std::error::Error>> {
+fn transcendental_functions_give_the_same_bits_on_every_platform()
+-> Result<(), Box<dyn std::error::Error>> {
     let workbook = sheetrs_testkit::formulas::fixture(&[], DateSystem::Date1900, true)?;
     let mut differences = Vec::new();
     for &(input, engine, oracle) in CASES {

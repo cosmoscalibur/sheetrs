@@ -35,7 +35,8 @@ const SALVAGE_EQUAL_TO_COST: &str = concat!(
 );
 
 #[test]
-fn bonds_calculate() -> Result<(), Box<dyn StdError>> {
+fn security_and_depreciation_functions_give_the_values_of_the_oracle()
+-> Result<(), Box<dyn StdError>> {
     let listed = [
         YIELD_ITERATION_STOPS_ELSEWHERE,
         DURATION_SUMS_IN_ANOTHER_ORDER,

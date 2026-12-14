@@ -20,7 +20,8 @@ const DAYS360_OF_EXTREME_DATES: &[&str] =
     &["DAYS360(-2147483648,2147483647)", "DAYS360(2147483647,1)"];
 
 #[test]
-fn dates_references_calculate() -> Result<(), Box<dyn StdError>> {
+fn functions_of_numbers_dates_and_references_give_the_values_of_the_oracle()
+-> Result<(), Box<dyn StdError>> {
     let found = common::differences(
         INPUTS,
         TABLE,
@@ -43,7 +44,8 @@ const TABLE_1904: &str = concat!(
 );
 
 #[test]
-fn dates_1904_system_calculate() -> Result<(), Box<dyn StdError>> {
+fn date_functions_give_the_values_of_the_oracle_in_the_1904_system() -> Result<(), Box<dyn StdError>>
+{
     let found = common::differences_in(
         sheetrs_core::DateSystem::Date1904,
         INPUTS_1904,

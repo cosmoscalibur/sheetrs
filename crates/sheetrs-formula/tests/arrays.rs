@@ -14,7 +14,7 @@ const TABLE: &str = concat!(
 );
 
 #[test]
-fn array_functions_calculate() -> Result<(), Box<dyn StdError>> {
+fn array_functions_give_the_values_of_the_oracle() -> Result<(), Box<dyn StdError>> {
     let found = common::differences(INPUTS, TABLE, &[], &[], &[], &[])?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())

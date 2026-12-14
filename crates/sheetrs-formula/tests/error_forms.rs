@@ -37,7 +37,8 @@ const ODS_KEEPS_SPACE: &[&str] = &[
 ];
 
 #[test]
-fn error_forms_calculate() -> Result<(), Box<dyn StdError>> {
+fn the_errors_of_unknown_functions_unions_and_intersections_are_those_of_the_oracle()
+-> Result<(), Box<dyn StdError>> {
     let found = common::differences(INPUTS, TABLE, &[], &[], &[], ODS_KEEPS_SPACE)?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())

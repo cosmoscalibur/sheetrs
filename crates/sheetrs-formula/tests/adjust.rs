@@ -11,7 +11,8 @@ const TABLE: &str = concat!(
 );
 
 #[test]
-fn references_after_deletion() -> Result<(), Box<dyn StdError>> {
+fn references_after_a_deletion_are_written_as_the_oracle_writes_them()
+-> Result<(), Box<dyn StdError>> {
     let table = fs::read_to_string(TABLE)?;
     let sheets = ["S1", "S2"];
     let mut differences = Vec::new();

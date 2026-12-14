@@ -1866,7 +1866,7 @@ mod half_unit_tests {
     /// The three ways of reaching the unit: a power of ten of the table above 1, one below 1, and one past
     /// the table on each side.
     #[test]
-    fn half_unit_branches() {
+    fn half_unit_reaches_the_unit_through_each_part_of_the_table() {
         assert!(half_unit(15).to_bits() == 5.0_f64.to_bits(), "1E15");
         assert!(half_unit(20).to_bits() == 5e5_f64.to_bits(), "1E20");
         assert!(half_unit(10).to_bits() == 5e-5_f64.to_bits(), "1E10");

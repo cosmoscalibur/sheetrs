@@ -346,7 +346,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_named_cells_name_targets() {
+    fn the_cells_that_a_name_refers_to_are_read_through_the_name() {
         let names = [Defined {
             name: "Total".to_owned(),
             scope: None,
@@ -366,7 +366,7 @@ mod tests {
     }
 
     #[test]
-    fn reference_position_not_read() {
+    fn a_function_that_gives_only_a_position_does_not_read_the_cells() {
         let expression = read("ROW(A1:A3)+COLUMN(B2)+SUM(C1)+ROWS(D1:D2)");
         let found = precedents(&expression, &["S1"], 0, &[]);
         assert_eq!(found.len(), 1);
@@ -374,7 +374,7 @@ mod tests {
     }
 
     #[test]
-    fn position_through_group_and_name() {
+    fn a_position_function_over_a_group_or_a_name_does_not_read_the_cells() {
         let names = [Defined {
             name: "Total".to_owned(),
             scope: None,
@@ -394,7 +394,7 @@ mod tests {
     }
 
     #[test]
-    fn let_names_not_workbook_names() {
+    fn a_name_defined_by_let_is_not_a_name_of_the_workbook() {
         let names = [Defined {
             name: "x".to_owned(),
             scope: None,
@@ -411,7 +411,7 @@ mod tests {
     }
 
     #[test]
-    fn hidden_rows_dependency() {
+    fn a_formula_depends_on_hidden_rows_through_its_subtotals_and_names() {
         let defined = [Defined {
             name: "Visible".to_owned(),
             scope: None,
@@ -450,7 +450,7 @@ mod tests {
     }
 
     #[test]
-    fn filtered_rows_dependency() {
+    fn a_formula_depends_on_filtered_rows_through_its_subtotals_and_names() {
         let defined = [Defined {
             name: "Visible".to_owned(),
             scope: None,
@@ -490,7 +490,7 @@ mod tests {
     }
 
     #[test]
-    fn volatile_call_or_name() {
+    fn a_formula_is_volatile_through_its_calls_and_names() {
         let defined = [Defined {
             name: "Range".to_owned(),
             scope: None,

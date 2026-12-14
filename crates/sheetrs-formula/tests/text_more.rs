@@ -14,7 +14,8 @@ const TABLE: &str = concat!(
 );
 
 #[test]
-fn text_conversions_calculate() -> Result<(), Box<dyn StdError>> {
+fn functions_that_split_convert_and_encode_a_text_give_the_values_of_the_oracle()
+-> Result<(), Box<dyn StdError>> {
     let found = common::differences(INPUTS, TABLE, &[], &[], &[], &[])?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())

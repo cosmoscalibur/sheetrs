@@ -26,7 +26,8 @@ const SYSTEM_INFORMATION: &str = concat!(
 );
 
 #[test]
-fn workbook_functions_calculate() -> Result<(), Box<dyn StdError>> {
+fn workbook_euro_and_color_functions_give_the_values_of_the_oracle() -> Result<(), Box<dyn StdError>>
+{
     let listed = [FILE_LOCATION, SYSTEM_INFORMATION]
         .iter()
         .map(fs::read_to_string)

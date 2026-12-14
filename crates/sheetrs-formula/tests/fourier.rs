@@ -19,7 +19,7 @@ const FOURIER_NON_POWER_OF_TWO_DIFFERS: &str = concat!(
 );
 
 #[test]
-fn fourier_calculate() -> Result<(), Box<dyn StdError>> {
+fn fourier_gives_the_values_of_the_oracle() -> Result<(), Box<dyn StdError>> {
     // The transforms of a size that is not a power of two, which the oracle does by another route and whose last places differ, and the sign of a zero.
     let listed = [FOURIER_NON_POWER_OF_TWO_DIFFERS]
         .iter()

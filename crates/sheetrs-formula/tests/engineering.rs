@@ -24,7 +24,7 @@ const COMPLEX_RESULTS_LAST_DIGIT: &[&str] = &[
 ];
 
 #[test]
-fn engineering_functions_calculate() -> Result<(), Box<dyn StdError>> {
+fn engineering_functions_give_the_values_of_the_oracle() -> Result<(), Box<dyn StdError>> {
     let found = common::differences(INPUTS, TABLE, COMPLEX_RESULTS_LAST_DIGIT, &[], &[], &[])?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())

@@ -55,7 +55,7 @@ fn settings_of(properties: &str) -> Settings {
 }
 
 #[test]
-fn case_folding_calculate() -> Result<(), Box<dyn StdError>> {
+fn letters_that_differ_in_case_fold_as_the_oracle_folds_them() -> Result<(), Box<dyn StdError>> {
     let inputs = fs::read_to_string(INPUTS)?;
     let inputs: Vec<&str> = inputs.lines().filter(|l| !l.trim().is_empty()).collect();
     let mut observed: HashMap<(String, usize), String> = HashMap::new();

@@ -19,7 +19,7 @@ const OPTIONS_LAST_PLACES_DIFFER: &str = concat!(
 );
 
 #[test]
-fn options_calculate() -> Result<(), Box<dyn StdError>> {
+fn opt_prob_hit_gives_the_values_of_the_oracle() -> Result<(), Box<dyn StdError>> {
     // The last places of the series and the normal distribution.
     let listed = [OPTIONS_LAST_PLACES_DIFFER]
         .iter()

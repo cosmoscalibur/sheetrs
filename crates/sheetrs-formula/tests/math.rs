@@ -33,7 +33,7 @@ const MULTINOMIAL_OF_A_SUM_OF_171_OR_MORE: &[&str] = &[
 ];
 
 #[test]
-fn mathematical_functions_calculate() -> Result<(), Box<dyn StdError>> {
+fn mathematical_functions_give_the_values_of_the_oracle() -> Result<(), Box<dyn StdError>> {
     let found = common::differences(
         INPUTS,
         TABLE,
@@ -53,7 +53,7 @@ const NATIVE_TABLE: &str = concat!(
 );
 
 #[test]
-fn native_rounding_functions_calculate() -> Result<(), Box<dyn StdError>> {
+fn native_rounding_functions_give_the_values_of_the_oracle() -> Result<(), Box<dyn StdError>> {
     let table = fs::read_to_string(NATIVE_TABLE)?;
     let workbook = common::workbook(&[], DateSystem::Date1900)?;
     let mut differences = Vec::new();

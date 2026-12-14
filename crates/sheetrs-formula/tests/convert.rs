@@ -19,7 +19,7 @@ const TEMPERATURE_ROUNDINGS_DIFFER: &str = concat!(
 );
 
 #[test]
-fn convert_calculate() -> Result<(), Box<dyn StdError>> {
+fn convert_gives_the_values_of_the_oracle() -> Result<(), Box<dyn StdError>> {
     // Two temperatures that the oracle calculates through other roundings.
     let listed = [TEMPERATURE_ROUNDINGS_DIFFER]
         .iter()

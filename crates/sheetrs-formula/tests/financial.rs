@@ -22,7 +22,7 @@ const DECLINING_BALANCE_DIFFERS: &str = concat!(
 );
 
 #[test]
-fn financial_functions_calculate() -> Result<(), Box<dyn StdError>> {
+fn financial_functions_give_the_values_of_the_oracle() -> Result<(), Box<dyn StdError>> {
     let listed = [DECLINING_BALANCE_DIFFERS]
         .iter()
         .map(fs::read_to_string)

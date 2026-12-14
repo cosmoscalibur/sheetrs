@@ -33,7 +33,7 @@ fn differences(observations: &str) -> Vec<String> {
 }
 
 #[test]
-fn libreoffice_keeps_compiling_texts() {
+fn formula_texts_keep_or_lose_their_cached_result_as_the_office_decides() {
     let found = differences(OBSERVATIONS);
     assert!(found.is_empty(), "\n{}", found.join("\n"));
 }
@@ -48,7 +48,7 @@ fn undeclared_prefix_stays_text() {
 }
 
 #[test]
-fn prefix_shape_namespace() {
+fn the_prefix_of_a_text_is_read_as_the_name_of_a_namespace() {
     assert_eq!(grammar_prefix("of:=1"), Some("of"));
     assert_eq!(grammar_prefix("a.b-c_1:x"), Some("a.b-c_1"));
     assert_eq!(grammar_prefix("1a:x"), None);
@@ -58,7 +58,8 @@ fn prefix_shape_namespace() {
 }
 
 #[test]
-fn closing_bracket_errors() {
+fn a_closing_bracket_without_an_opening_one_loses_the_cached_result_in_the_calc_and_excel_grammars()
+{
     let calc = [("oooc", Grammar::Calc), ("msoxl", Grammar::Excel)];
     assert!(!keeps_cached_result("oooc:=]", &calc));
     assert!(!keeps_cached_result("msoxl:=1+]", &calc));
@@ -69,7 +70,7 @@ fn closing_bracket_errors() {
 }
 
 #[test]
-fn arities_match_catalog() {
+fn the_arities_of_the_functions_match_the_catalog() {
     // The fifth field of the catalog is the name in ODS, `-` for a function that has none.
     let catalog: Vec<(&str, usize)> = CATALOG
         .lines()
@@ -113,7 +114,7 @@ const TEXTS_PER_SEED: usize = 2_500;
 /// How many processes of the oracle share the texts: the container of the project has two CPUs and
 /// 4 GiB, which two processes of `LibreOffice` use without swapping.
 const PROCESSES: usize = 2;
-/// The random texts of the seeds of `random_texts_match_libreoffice` that `keeps_cached_result` gets
+/// The random texts of the seeds of `random_texts_keep_or_lose_their_cached_result_as_the_office_decides` that `keeps_cached_result` gets
 /// wrong, as the oracle observed them: the open defect of `docs/specs/io/ods/formulas.md`, forms of
 /// text whose rule is not modelled. A text that is calculated as the oracle fails the test until it
 /// leaves the list.
@@ -194,7 +195,7 @@ fn random_observations(work: &Path) -> Vec<String> {
 
 #[test]
 #[ignore = "needs LibreOffice"]
-fn random_texts_match_libreoffice() {
+fn random_texts_keep_or_lose_their_cached_result_as_the_office_decides() {
     let work = std::env::temp_dir().join(format!("sheetrs-loaded-{}", std::process::id()));
     std::fs::create_dir_all(&work).expect("the directory is made");
     let observations = random_observations(&work);

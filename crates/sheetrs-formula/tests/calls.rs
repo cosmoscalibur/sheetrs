@@ -14,7 +14,7 @@ const TABLE: &str = concat!(
 );
 
 #[test]
-fn functions_calculate() -> Result<(), Box<dyn StdError>> {
+fn functions_give_the_values_of_the_oracle() -> Result<(), Box<dyn StdError>> {
     // ODS keeps a number with 15 digits, and this input has more.
     let found = common::differences(
         INPUTS,

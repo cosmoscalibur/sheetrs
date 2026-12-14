@@ -225,7 +225,8 @@ fn aggregate_options_1_3_5_7_leave_out_hidden() -> Result<(), Box<dyn StdError>>
 }
 
 #[test]
-fn hidden_rows_errors_texts_unread() -> Result<(), Box<dyn StdError>> {
+fn hidden_rows_that_hold_errors_and_texts_are_left_out_without_reading_them()
+-> Result<(), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     sheet.set(CellPos { row: 0, col: 0 }, &number(1.0))?;

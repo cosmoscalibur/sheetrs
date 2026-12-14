@@ -29,7 +29,7 @@ const WILDCARD_PATTERN_OVER_NUMBERS: &[&str] =
 const MINIFS_OF_A_SINGLE_VALUE: &[&str] = &["_xlfn.MINIFS(5,A1:A3,\">1\")"];
 
 #[test]
-fn statistical_functions_calculate() -> Result<(), Box<dyn StdError>> {
+fn statistical_functions_give_the_values_of_the_oracle() -> Result<(), Box<dyn StdError>> {
     let listed = [TEST_STATISTICS_LAST_PLACES_DIFFER]
         .iter()
         .map(fs::read_to_string)

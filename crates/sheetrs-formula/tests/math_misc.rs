@@ -24,7 +24,8 @@ const PERCENTILE_TEXT_POSITION_DIFFERS: &str = concat!(
 const SERIESSUM_EMPTY_ITEM_AS_ERROR_IN_ODS: &[&str] = &["SERIESSUM(2,0,1,{})"];
 
 #[test]
-fn aggregates_and_series_calculate() -> Result<(), Box<dyn StdError>> {
+fn aggregates_series_and_random_functions_give_the_values_of_the_oracle()
+-> Result<(), Box<dyn StdError>> {
     // The text position of a percentile, which the oracle ignores.
     let listed = [PERCENTILE_TEXT_POSITION_DIFFERS]
         .iter()
