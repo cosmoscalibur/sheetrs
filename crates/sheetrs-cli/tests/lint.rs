@@ -202,8 +202,8 @@ fn what_cannot_be_read_is_an_error_of_use() -> TestResult {
             "--severity is one of",
         ),
         (
-            &["lint", "book.xlsx", "--now", "yesterday"],
-            "\"yesterday\" is not a moment: use local, utc, an offset such as +05:30, a timestamp such as 2026-11-27T14:30:00 or a serial date",
+            &["lint", "book.xlsx", "--now", "not-a-moment"],
+            "\"not-a-moment\" is not a moment: use local, utc, an offset such as +05:30, a timestamp such as 2026-11-27T14:30:00 or a serial date",
         ),
         (&["lint", "missing.xlsx"], "No such file"),
         (&["lint"], "usage"),
