@@ -4,6 +4,7 @@
 pub mod case;
 pub mod compare;
 pub mod crafted;
+pub mod defects;
 pub mod formulas;
 pub mod lint_data;
 pub mod oracle;

@@ -1,0 +1,7 @@
+# The inputs of `format_read_inputs.txt` that are not calculated as the oracle does, by locale; the cause is in `docs/specs/model/l10n.md`. A code that looks repeated is written with a space, a no-break space (U+00A0) or a narrow no-break space (U+202F).
+en-IN	TEXT(1234.5,"# ##0,00")
+en-IN	TEXT(0.5,"# ##0,00")
+en-IN	TEXT(1234.5,"# ##0,00")
+en-IN	TEXT(0.5,"# ##0,00")
+en-IN	TEXT(1234.5,"# ##0,00")
+en-IN	TEXT(0.5,"# ##0,00")

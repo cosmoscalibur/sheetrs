@@ -6,10 +6,12 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::error::Error as StdError;
 use std::fs;
+use std::path::Path;
 
 use sheetrs_core::{Cell, CellPos, Locale, Overrides, Settings, Value, Workbook};
 use sheetrs_formula::ast::Expr;
 use sheetrs_formula::{Context, Dialect, Site, evaluate, parse};
+use sheetrs_testkit::defects;
 
 const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../sheetrs-testkit/data");
 
@@ -73,12 +75,17 @@ fn observed(set: &str, mode: &str) -> Result<HashMap<String, Vec<usize>>, Box<dy
 }
 
 /// The words that the engine does not rank as the oracle does in a locale and mode, from the file of the set
-/// (`collation_open_defects.tsv`, `collation_marks_open_defects.tsv`) (`docs/specs/model/l10n.md`).
+/// (`collation_open_defects_*.tsv`, `collation_marks_open_defects_*.tsv`, one file for each cause)
+/// (`docs/specs/model/l10n.md`).
 fn open_defects(set: &str, mode: &str, tag: &str) -> Result<Vec<String>, Box<dyn StdError>> {
-    let listed = fs::read_to_string(format!("{DATA}/collation_{set}open_defects.tsv"))?;
+    let files = if set.is_empty() {
+        "collation"
+    } else {
+        "collation_marks"
+    };
+    let listed = defects::rows(Path::new(DATA), files)?;
     Ok(listed
-        .lines()
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .iter()
         .filter_map(|line| {
             let mut fields = line.splitn(3, '\t');
             let (listed_mode, listed_tag, word) = (fields.next()?, fields.next()?, fields.next()?);

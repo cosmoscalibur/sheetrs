@@ -5,9 +5,11 @@
 use std::collections::BTreeMap;
 use std::error::Error as StdError;
 use std::fs;
+use std::path::Path;
 
 use sheetrs_core::{CellPos, Locale, Settings, Value, Workbook};
 use sheetrs_formula::{Context, Dialect, Site, evaluate, parse};
+use sheetrs_testkit::defects;
 
 const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../sheetrs-testkit/data");
 
@@ -69,8 +71,8 @@ fn the_english_identifiers_are_read_as_the_oracle_reads_them() -> Result<(), Box
     let inputs = fs::read_to_string(format!("{DATA}/lcid_english_inputs.txt"))?;
     let inputs: Vec<&str> = inputs.lines().collect();
     // The codes that the engine does not write as the oracle does (`docs/specs/model/l10n.md`).
-    let known: Vec<String> = fs::read_to_string(format!("{DATA}/format_read_open_defects.tsv"))?
-        .lines()
+    let known: Vec<String> = defects::rows(Path::new(DATA), "format_read")?
+        .iter()
         .filter_map(|line| line.strip_prefix("en-US\t").map(str::to_owned))
         .collect();
     let mut found = Vec::new();

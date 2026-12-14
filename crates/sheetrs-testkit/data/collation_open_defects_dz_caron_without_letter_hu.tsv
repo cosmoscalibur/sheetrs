@@ -1,0 +1,8 @@
+# The words of `collation_words.txt` that the engine ranks differently from the oracle, by mode (without regard to case, `ignore`, or telling it, `keep`) and locale; the cause is in `docs/specs/model/l10n.md`.
+ignore	hu-HU	Ǆ
+ignore	hu-HU	ǆ
+ignore	hu-HU	ǅa
+keep	hu-HU	Ǆ
+keep	hu-HU	ǆ
+keep	hu-HU	ǅ
+keep	hu-HU	ǅa

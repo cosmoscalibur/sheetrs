@@ -1,0 +1,3 @@
+# The words of `collation_marks_words.txt` that the engine ranks differently from the oracle, by mode (without regard to case, `ignore`, or telling it, `keep`) and locale; the cause is in `docs/specs/model/l10n.md`.
+ignore	dz-BT	ཱྀ
+ignore	dz-BT	ཱྀ
