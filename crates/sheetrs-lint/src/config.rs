@@ -36,10 +36,9 @@ pub struct Config {
     pub pii_personal_headers: Vec<String>,
     /// The clock that gives the moment of the check to the rules that compare with it
     /// (`perfectxl/old-spreadsheet`). A [`Clock::Fixed`] serial is in the 1900 date system, which the file properties use.
-    /// The creation date of the file and this moment are compared as they are, with no adjustment of time zone.
     /// A rule that compares with the moment reports nothing when [`Clock::serial`] cannot read the clock (a target
     /// with no system clock, for one); a caller that needs the failure resolves the clock first and sets a
-    /// [`Clock::Fixed`], as `sheetrs lint` does. A [`Clock::Local`] on a platform with no time zone reads UTC.
+    /// [`Clock::Fixed`], as `sheetrs lint` does.
     pub now: Clock,
     /// The most fixes that `excelint/inconsistent-reference` reports for a sheet; the paper bounds the cells that a reader
     /// is asked to inspect and a sheet of a million cells is still too many to read.
