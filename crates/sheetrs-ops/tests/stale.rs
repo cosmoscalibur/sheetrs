@@ -1,5 +1,5 @@
 //! Which formulas an operation that moves or removes lines or sheets flags to be calculated again,
-//! and what a calculation then gives. The flags are those that `stale_after_structure_edits` (an
+//! and what a calculation then gives. The flags are those that `formulas_are_stale_after_structure_edits_as_in_the_oracle` (an
 //! oracle test) measures against `LibreOffice`.
 
 use std::io::Cursor;

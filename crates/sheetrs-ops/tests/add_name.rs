@@ -24,7 +24,7 @@ fn book() -> Workbook {
 }
 
 #[test]
-fn expression_stored_unvalidated() -> TestResult {
+fn an_expression_is_stored_without_validation() -> TestResult {
     for (index, expression) in ["SUM(", "1+", "#REF!", ""].into_iter().enumerate() {
         let mut workbook = book();
         let name = format!("expr_{index}");

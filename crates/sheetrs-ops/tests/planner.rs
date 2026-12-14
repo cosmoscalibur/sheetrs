@@ -377,7 +377,7 @@ proptest! {
     #![proptest_config(cases(300))]
 
     #[test]
-    fn short_plans_match_order(seed in any::<u64>(), operations in plan_of(4)) {
+    fn a_short_plan_gives_what_the_operations_in_order_give(seed in any::<u64>(), operations in plan_of(4)) {
         agreement(&workbook(seed).expect("a workbook"), &operations)?;
     }
 }
@@ -386,12 +386,12 @@ proptest! {
     #![proptest_config(cases(200))]
 
     #[test]
-    fn long_plans_match_order(seed in any::<u64>(), operations in plan_of(12)) {
+    fn a_long_plan_gives_what_the_operations_in_order_give(seed in any::<u64>(), operations in plan_of(12)) {
         agreement(&workbook(seed).expect("a workbook"), &operations)?;
     }
 
     #[test]
-    fn deletions_only_match_order(
+    fn a_plan_of_deletions_only_gives_what_the_operations_in_order_give(
         seed in any::<u64>(),
         operations in prop::collection::vec(
             prop_oneof![
@@ -531,7 +531,7 @@ fn runs_equal_deletes_one_by_one() -> TestResult {
 }
 
 #[test]
-fn runs_any_order_overlap_empty_delete_union() -> TestResult {
+fn runs_of_deletions_in_any_order_that_overlap_or_are_empty_give_their_union() -> TestResult {
     let base = fresh()?;
     let loose = [Operation::delete_row_runs(
         "S2",
@@ -635,7 +635,7 @@ fn calculations_fuse() -> TestResult {
 }
 
 #[test]
-fn selection_blocks_delete_moves() -> TestResult {
+fn a_selection_blocks_the_moving_of_deletions() -> TestResult {
     let base = fresh()?;
     let select = Operation::Clear {
         target: Refs::find(
@@ -835,7 +835,7 @@ fn calculations_kept_when_iterating() -> TestResult {
 }
 
 #[test]
-fn failure_names_written_operation() -> TestResult {
+fn a_failure_names_the_operation_in_the_order_it_was_written() -> TestResult {
     let mut base = fresh()?;
     let operations = [rows("S1", 3, 1), rows("S2", 3, 1), rows("Nope", 0, 1)];
     let failed = execute_in(&mut base, &operations, NOW, &Clipboard::new());

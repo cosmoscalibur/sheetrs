@@ -415,7 +415,7 @@ fn state_differences(expected: &Observed, reopened: &Observed) -> Vec<String> {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn hidden_lines_sizes_after_operations() -> TestResult {
+fn hidden_lines_and_sizes_after_operations_are_those_of_the_oracle() -> TestResult {
     let scenarios = scenarios();
     let mut cases: Vec<Case> = scenarios
         .iter()
@@ -613,7 +613,7 @@ fn sheet_states(observed: &Observed) -> Vec<(String, bool, Vec<u32>)> {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn package_added_copied_moved_sheets() -> TestResult {
+fn a_package_with_sheets_added_copied_and_moved_opens_as_in_the_oracle() -> TestResult {
     let steps = package_steps();
     // The input package is written by the first case, and the others start from the same sheets.
     oracle::run(&[package_of_three()])?.into_observed()?;
@@ -667,7 +667,7 @@ fn package_added_copied_moved_sheets() -> TestResult {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn saved_files_lines_sizes() -> TestResult {
+fn the_lines_and_sizes_of_saved_files_are_as_the_oracle_reads_them() -> TestResult {
     let mut ops = starting_ops();
     for edit in [
         Edit::HideRows("2:3"),
@@ -877,7 +877,7 @@ fn reference_cases(removals: &[Removal]) -> Vec<Case> {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn active_tab_after_add_delete() -> TestResult {
+fn the_active_tab_after_adding_and_deleting_sheets_is_the_one_of_the_oracle() -> TestResult {
     let removals = removals();
     oracle::run(&prepared_cases(&removals))?.into_observed()?;
     let references = oracle::run(&reference_cases(&removals))?.into_observed()?;
@@ -1175,7 +1175,7 @@ fn state_ops(deletion: &Deletion) -> Vec<Op> {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn shown_sheet_after_deletion() -> TestResult {
+fn the_shown_sheet_after_a_deletion_is_the_one_of_the_oracle() -> TestResult {
     let deletions = deletions();
     let prepared: Vec<Case> = deletions
         .iter()
@@ -1364,7 +1364,7 @@ fn reading_case(
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn package_deleted_sheet_opens() -> TestResult {
+fn a_package_with_a_deleted_sheet_opens_in_the_oracle() -> TestResult {
     let found = package_deletion_differences(Format::Xlsx)?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
@@ -1420,7 +1420,7 @@ fn formulas_and_names(workbook: &Workbook) -> Vec<String> {
 /// formulas and names are those that the model has after deleting the same sheet.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn ods_formulas_names_after_deletion() -> TestResult {
+fn ods_formulas_and_names_after_a_deletion_are_those_of_the_oracle() -> TestResult {
     let input = format!("{DIR}/deletion_in.ods");
     let mut ops = reading_names();
     ops.push(Op::SaveAs {

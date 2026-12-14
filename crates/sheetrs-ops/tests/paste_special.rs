@@ -491,17 +491,17 @@ fn check(case: &Case) -> TestResult {
 }
 
 #[test]
-fn everything_pastes_all() -> TestResult {
+fn pasting_everything_gives_what_the_oracle_gives() -> TestResult {
     check(&Case::new("all", probe()))
 }
 
 #[test]
-fn values_drop_formulas() -> TestResult {
+fn pasting_values_without_formulas_gives_what_the_oracle_gives() -> TestResult {
     check(&Case::new("values", probe()).what(PasteWhat::STRINGS | PasteWhat::NUMBERS))
 }
 
 #[test]
-fn values_formulas_both() -> TestResult {
+fn pasting_values_and_formulas_gives_what_the_oracle_gives() -> TestResult {
     check(
         &Case::new("values_formulas", probe())
             .what(PasteWhat::STRINGS | PasteWhat::NUMBERS | PasteWhat::FORMULAS),
@@ -509,32 +509,32 @@ fn values_formulas_both() -> TestResult {
 }
 
 #[test]
-fn formulas_only_keep_constants() -> TestResult {
+fn pasting_formulas_only_gives_what_the_oracle_gives() -> TestResult {
     check(&Case::new("formulas", probe()).what(PasteWhat::FORMULAS))
 }
 
 #[test]
-fn text_only() -> TestResult {
+fn pasting_texts_only_gives_what_the_oracle_gives() -> TestResult {
     check(&Case::new("text", probe()).what(PasteWhat::STRINGS))
 }
 
 #[test]
-fn numbers_only_empty_cells() -> TestResult {
+fn pasting_numbers_only_gives_what_the_oracle_gives() -> TestResult {
     check(&Case::new("numbers", probe()).what(PasteWhat::NUMBERS))
 }
 
 #[test]
-fn dates_alone_paste_nothing() -> TestResult {
+fn pasting_dates_alone_pastes_nothing_as_in_the_oracle() -> TestResult {
     check(&Case::new("dates", probe()).what(PasteWhat::NOTHING))
 }
 
 #[test]
-fn formats_only_keep_values() -> TestResult {
+fn pasting_formats_only_gives_what_the_oracle_gives() -> TestResult {
     check(&Case::new("formats", probe()).what(PasteWhat::FORMATS))
 }
 
 #[test]
-fn values_formats() -> TestResult {
+fn pasting_values_and_formats_gives_what_the_oracle_gives() -> TestResult {
     check(
         &Case::new("values_formats", probe())
             .what(PasteWhat::STRINGS | PasteWhat::NUMBERS | PasteWhat::FORMATS),
@@ -542,12 +542,12 @@ fn values_formats() -> TestResult {
 }
 
 #[test]
-fn skip_empty_keeps_cells() -> TestResult {
+fn skipping_empty_cells_keeps_the_cells_they_would_empty_as_in_the_oracle() -> TestResult {
     check(&Case::new("skip_empty", probe()).skip())
 }
 
 #[test]
-fn skip_empty_values() -> TestResult {
+fn skipping_empty_cells_while_pasting_values_gives_what_the_oracle_gives() -> TestResult {
     check(
         &Case::new("skip_values", probe())
             .what(PasteWhat::STRINGS | PasteWhat::NUMBERS)
@@ -561,7 +561,7 @@ fn values_formulas() -> PasteWhat {
 }
 
 #[test]
-fn add_numbers_wraps_formulas() -> TestResult {
+fn adding_to_numbers_and_formulas_gives_what_the_oracle_gives() -> TestResult {
     check(
         &Case::new("add", probe())
             .what(values_formulas())
@@ -570,7 +570,7 @@ fn add_numbers_wraps_formulas() -> TestResult {
 }
 
 #[test]
-fn subtract_numbers_wraps_formulas() -> TestResult {
+fn subtracting_from_numbers_and_formulas_gives_what_the_oracle_gives() -> TestResult {
     check(
         &Case::new("subtract", probe())
             .what(values_formulas())
@@ -579,7 +579,7 @@ fn subtract_numbers_wraps_formulas() -> TestResult {
 }
 
 #[test]
-fn multiply_numbers_wraps_formulas() -> TestResult {
+fn multiplying_numbers_and_formulas_gives_what_the_oracle_gives() -> TestResult {
     check(
         &Case::new("multiply", probe())
             .what(values_formulas())
@@ -588,7 +588,7 @@ fn multiply_numbers_wraps_formulas() -> TestResult {
 }
 
 #[test]
-fn divide_numbers_wraps_formulas() -> TestResult {
+fn dividing_numbers_and_formulas_gives_what_the_oracle_gives() -> TestResult {
     check(
         &Case::new("divide", probe())
             .what(values_formulas())
@@ -597,12 +597,12 @@ fn divide_numbers_wraps_formulas() -> TestResult {
 }
 
 #[test]
-fn add_everything() -> TestResult {
+fn adding_with_everything_pasted_gives_what_the_oracle_gives() -> TestResult {
     check(&Case::new("add_all", probe()).op(PasteOperation::Add))
 }
 
 #[test]
-fn add_ignores_skip_empty() -> TestResult {
+fn adding_with_skip_empty_gives_what_the_oracle_gives() -> TestResult {
     check(
         &Case::new("add_skip", probe())
             .what(values_formulas())
@@ -612,7 +612,7 @@ fn add_ignores_skip_empty() -> TestResult {
 }
 
 #[test]
-fn add_transposed() -> TestResult {
+fn adding_while_transposing_gives_what_the_oracle_gives() -> TestResult {
     check(
         &Case::new("add_transpose", probe())
             .what(values_formulas())
@@ -622,42 +622,42 @@ fn add_transposed() -> TestResult {
 }
 
 #[test]
-fn kinds_add() -> TestResult {
+fn adding_over_every_kind_of_cell_gives_what_the_oracle_gives() -> TestResult {
     check(&Case::new("kinds_add", kinds()).op(PasteOperation::Add))
 }
 
 #[test]
-fn kinds_subtract() -> TestResult {
+fn subtracting_over_every_kind_of_cell_gives_what_the_oracle_gives() -> TestResult {
     check(&Case::new("kinds_subtract", kinds()).op(PasteOperation::Subtract))
 }
 
 #[test]
-fn kinds_multiply() -> TestResult {
+fn multiplying_over_every_kind_of_cell_gives_what_the_oracle_gives() -> TestResult {
     check(&Case::new("kinds_multiply", kinds()).op(PasteOperation::Multiply))
 }
 
 #[test]
-fn kinds_divide() -> TestResult {
+fn dividing_over_every_kind_of_cell_gives_what_the_oracle_gives() -> TestResult {
     check(&Case::new("kinds_divide", kinds()).op(PasteOperation::Divide))
 }
 
 #[test]
-fn kinds_two_add() -> TestResult {
+fn adding_over_a_second_set_of_cell_kinds_gives_what_the_oracle_gives() -> TestResult {
     check(&Case::new("kinds2_add", kinds_two()).op(PasteOperation::Add))
 }
 
 #[test]
-fn kinds_two_subtract() -> TestResult {
+fn subtracting_over_a_second_set_of_cell_kinds_gives_what_the_oracle_gives() -> TestResult {
     check(&Case::new("kinds2_subtract", kinds_two()).op(PasteOperation::Subtract))
 }
 
 #[test]
-fn kinds_two_multiply() -> TestResult {
+fn multiplying_over_a_second_set_of_cell_kinds_gives_what_the_oracle_gives() -> TestResult {
     check(&Case::new("kinds2_multiply", kinds_two()).op(PasteOperation::Multiply))
 }
 
 #[test]
-fn kinds_two_divide() -> TestResult {
+fn dividing_over_a_second_set_of_cell_kinds_gives_what_the_oracle_gives() -> TestResult {
     check(&Case::new("kinds2_divide", kinds_two()).op(PasteOperation::Divide))
 }
 
@@ -665,7 +665,7 @@ fn kinds_two_divide() -> TestResult {
 const HUGE_READ: &[&str] = &["C6"];
 
 #[test]
-fn numbers_in_formulas_add() -> TestResult {
+fn adding_numbers_into_formulas_gives_what_the_oracle_gives() -> TestResult {
     check(
         &Case::new("kinds3_add", kinds_three(0.0))
             .op(PasteOperation::Add)
@@ -674,7 +674,7 @@ fn numbers_in_formulas_add() -> TestResult {
 }
 
 #[test]
-fn numbers_in_formulas_subtract() -> TestResult {
+fn subtracting_numbers_from_formulas_gives_what_the_oracle_gives() -> TestResult {
     check(
         &Case::new("kinds3_subtract", kinds_three(0.0))
             .op(PasteOperation::Subtract)
@@ -683,7 +683,7 @@ fn numbers_in_formulas_subtract() -> TestResult {
 }
 
 #[test]
-fn numbers_in_formulas_divide() -> TestResult {
+fn dividing_formulas_by_numbers_gives_what_the_oracle_gives() -> TestResult {
     check(
         &Case::new("kinds3_divide", kinds_three(0.0))
             .op(PasteOperation::Divide)
@@ -699,27 +699,27 @@ fn huge_number_in_formula_refused() -> TestResult {
 }
 
 #[test]
-fn plain_float_add() -> TestResult {
+fn adding_plain_floats_gives_what_the_oracle_gives() -> TestResult {
     check(&Case::new("near_add", near()).op(PasteOperation::Add))
 }
 
 #[test]
-fn plain_float_subtract() -> TestResult {
+fn subtracting_plain_floats_gives_what_the_oracle_gives() -> TestResult {
     check(&Case::new("near_subtract", near()).op(PasteOperation::Subtract))
 }
 
 #[test]
-fn plain_float_multiply() -> TestResult {
+fn multiplying_plain_floats_gives_what_the_oracle_gives() -> TestResult {
     check(&Case::new("near_multiply", near()).op(PasteOperation::Multiply))
 }
 
 #[test]
-fn plain_float_divide() -> TestResult {
+fn dividing_plain_floats_gives_what_the_oracle_gives() -> TestResult {
     check(&Case::new("near_divide", near()).op(PasteOperation::Divide))
 }
 
 #[test]
-fn operation_needs_all_kinds() -> TestResult {
+fn an_operation_is_refused_unless_every_kind_of_cell_is_pasted() -> TestResult {
     for what in [
         PasteWhat::NUMBERS,
         PasteWhat::STRINGS,
@@ -736,7 +736,7 @@ fn operation_needs_all_kinds() -> TestResult {
 }
 
 #[test]
-fn operation_refuses_boolean_and_error() -> TestResult {
+fn an_operation_over_a_boolean_or_an_error_is_refused() -> TestResult {
     let mut cells = kinds();
     cells.push(("C1", Value::Error(ErrorKind::Na), None));
     let case = Case::new("kinds_add", cells).op(PasteOperation::Add);
@@ -749,12 +749,12 @@ fn operation_refuses_boolean_and_error() -> TestResult {
 }
 
 #[test]
-fn transpose_all() -> TestResult {
+fn transposing_everything_gives_what_the_oracle_gives() -> TestResult {
     check(&Case::new("transpose", probe()).transposed())
 }
 
 #[test]
-fn transpose_values() -> TestResult {
+fn transposing_values_gives_what_the_oracle_gives() -> TestResult {
     check(
         &Case::new("transpose_values", probe())
             .what(PasteWhat::STRINGS | PasteWhat::NUMBERS)
@@ -763,12 +763,12 @@ fn transpose_values() -> TestResult {
 }
 
 #[test]
-fn transpose_formulas_exchange_distances() -> TestResult {
+fn transposing_formulas_exchanges_the_distances_they_read_at() -> TestResult {
     check(&Case::new("reads_transpose", reads()).transposed())
 }
 
 #[test]
-fn transpose_values_of_reads() -> TestResult {
+fn transposing_the_values_of_formulas_that_read_cells_gives_what_the_oracle_gives() -> TestResult {
     check(
         &Case::new("reads_transpose_values", reads())
             .what(PasteWhat::STRINGS | PasteWhat::NUMBERS)
@@ -777,22 +777,22 @@ fn transpose_values_of_reads() -> TestResult {
 }
 
 #[test]
-fn copy_keeps_reads() -> TestResult {
+fn copying_keeps_what_the_formulas_read() -> TestResult {
     check(&Case::new("reads_copy", reads()))
 }
 
 #[test]
-fn mixed_references_keep_axis() -> TestResult {
+fn mixed_references_keep_their_axis_when_transposed() -> TestResult {
     check(&Case::new("mixed_transpose", mixed()).transposed())
 }
 
 #[test]
-fn mixed_references_copy() -> TestResult {
+fn mixed_references_are_copied_as_the_oracle_copies_them() -> TestResult {
     check(&Case::new("mixed_copy", mixed()))
 }
 
 #[test]
-fn transpose_rectangle() -> TestResult {
+fn transposing_a_rectangle_gives_what_the_oracle_gives() -> TestResult {
     check(
         &Case::new("wide_transpose", wide())
             .copying((1, 2))
@@ -802,7 +802,7 @@ fn transpose_rectangle() -> TestResult {
 }
 
 #[test]
-fn transpose_rectangle_adds() -> TestResult {
+fn adding_while_transposing_a_rectangle_gives_what_the_oracle_gives() -> TestResult {
     check(
         &Case::new("wide_add_transpose", wide())
             .copying((1, 2))
@@ -840,7 +840,7 @@ fn shift_right_makes_room() -> TestResult {
 }
 
 #[test]
-fn shift_down_values_only() -> TestResult {
+fn shifting_down_pastes_only_the_values() -> TestResult {
     check(
         &Case::new("shift_down_values", wide())
             .what(PasteWhat::STRINGS | PasteWhat::NUMBERS)
@@ -849,7 +849,7 @@ fn shift_down_values_only() -> TestResult {
 }
 
 #[test]
-fn shift_right_formulas_only() -> TestResult {
+fn shifting_right_pastes_only_the_formulas() -> TestResult {
     check(
         &Case::new("shift_right_formulas", wide())
             .what(PasteWhat::FORMULAS)
@@ -858,7 +858,7 @@ fn shift_right_formulas_only() -> TestResult {
 }
 
 #[test]
-fn shift_down_skip_empty() -> TestResult {
+fn shifting_down_skips_the_empty_cells() -> TestResult {
     check(
         &Case::new("shift_down_skip", wide())
             .skip()
@@ -867,7 +867,7 @@ fn shift_down_skip_empty() -> TestResult {
 }
 
 #[test]
-fn shift_down_transposed() -> TestResult {
+fn shifting_down_while_transposing_gives_what_the_oracle_gives() -> TestResult {
     check(
         &Case::new("shift_down_transpose", wide())
             .transposed()

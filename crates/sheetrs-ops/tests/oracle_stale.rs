@@ -640,7 +640,7 @@ fn differences(
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn stale_after_structure_edits() -> TestResult {
+fn formulas_are_stale_after_structure_edits_as_in_the_oracle() -> TestResult {
     let scenarios = scenarios();
     let mut cases = Vec::new();
     for (number, scenario) in scenarios.iter().enumerate() {

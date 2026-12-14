@@ -336,7 +336,7 @@ mod tests {
     }
 
     #[test]
-    fn merged_cells_move_shrink_go() {
+    fn merged_cells_move_shrink_and_go_with_the_lines() {
         let text = r#"<mergeCells count="3"><mergeCell ref="A1:C1"/><mergeCell ref="B2:B3"/><mergeCell ref="D4:E4"/></mergeCells>"#;
         assert_eq!(
             rows(text, 1, 2),
@@ -349,7 +349,7 @@ mod tests {
     }
 
     #[test]
-    fn validations_hyperlinks_follow() {
+    fn validations_and_hyperlinks_follow_the_lines() {
         let text = r#"<dataValidations count="1"><dataValidation sqref="C2:C9" type="list"><formula1>$A$1:$A$3</formula1></dataValidation></dataValidations><hyperlinks><hyperlink ref="B2" display="x"/></hyperlinks>"#;
         let out = adjust(text, Edit::delete(0, Axis::Rows, 0, 1), &|formula| {
             formula.replace("$A$1:$A$3", "$A$1:$A$2")
@@ -367,7 +367,7 @@ mod tests {
     }
 
     #[test]
-    fn merge_grows_inside_moves_before() {
+    fn a_merge_grows_with_an_insertion_inside_it_and_moves_with_one_before_it() {
         let text = r#"<mergeCells count="2"><mergeCell ref="E10:F11"/><mergeCell ref="E14:F14"/></mergeCells>"#;
         assert_eq!(
             inserted(text, Axis::Rows, 10, 1),
@@ -388,7 +388,7 @@ mod tests {
     }
 
     #[test]
-    fn emptied_element_dropped() {
+    fn an_element_left_empty_is_dropped() {
         let text = r#"<hyperlinks><hyperlink ref="B2"/><hyperlink ref="C3"/></hyperlinks>"#;
         assert_eq!(
             rows(text, 1, 1),
@@ -397,7 +397,7 @@ mod tests {
     }
 
     #[test]
-    fn element_formulas_rewritten() {
+    fn the_formulas_of_an_element_are_rewritten() {
         let text = r"<x><formula>S1!A1&gt;0</formula><formula1>1</formula1><formula2/><other>S1</other></x>";
         let renamed = super::rewrite_formulas(text, &|formula| formula.replace("S1", "S2"));
         assert_eq!(

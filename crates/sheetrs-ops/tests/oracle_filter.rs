@@ -461,7 +461,7 @@ fn opened_differences(
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn saved_files_filtered_rows() -> TestResult {
+fn the_filtered_rows_of_saved_files_are_as_the_oracle_reads_them() -> TestResult {
     let scenarios: [&[Step]; 7] = [
         &[Step::Filter],
         &[Step::Filter, Step::Hide("8")],
@@ -498,7 +498,7 @@ fn saved_files_filtered_rows() -> TestResult {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn written_files_filtered_rows() -> TestResult {
+fn the_filtered_rows_of_written_files_are_as_the_oracle_reads_them() -> TestResult {
     let scenarios: [&[Step]; 3] = [
         &[Step::Filter],
         &[Step::Filter, Step::Hide("8"), Step::Hide("4:7")],

@@ -70,7 +70,7 @@ fn error_formula_becomes_empty_text() -> TestResult {
 }
 
 #[test]
-fn uncalculated_formula_not_value() -> TestResult {
+fn an_uncalculated_formula_is_not_a_value() -> TestResult {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -86,7 +86,7 @@ fn uncalculated_formula_not_value() -> TestResult {
 }
 
 #[test]
-fn missing_sheet_reported() {
+fn a_missing_sheet_is_reported() {
     let mut workbook = Workbook::new();
     let result = apply(&mut workbook, &Operation::delete_rows("Missing", 0, 1));
     assert!(matches!(result, Err(Error::NoSuchSheet(name)) if name == "Missing"));
@@ -1235,7 +1235,7 @@ fn find_visits_column_major_unless_row() -> TestResult {
 }
 
 #[test]
-fn find_reports_cell_once_scope_order() -> TestResult {
+fn find_reports_a_cell_once_in_the_order_of_the_scope() -> TestResult {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -1260,7 +1260,7 @@ fn find_reports_cell_once_scope_order() -> TestResult {
 }
 
 #[test]
-fn find_whole_cell_part_case() -> TestResult {
+fn find_matches_a_whole_cell_or_a_part_with_or_without_case() -> TestResult {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -1346,7 +1346,7 @@ fn name_ref(name: &str, scope: Option<&str>) -> sheetrs_ops::Reference {
 }
 
 #[test]
-fn find_visits_name_range() -> TestResult {
+fn find_visits_the_range_of_a_name() -> TestResult {
     let workbook = named_book(&[
         ("block", None, "S2!$A$1:$A$2"),
         ("block", Some(0), "S1!$B$1:$B$2"),
@@ -1431,7 +1431,7 @@ fn non_reference_name_refused() -> TestResult {
 }
 
 #[test]
-fn sheet_run_bare_reference_first_sheet() -> TestResult {
+fn a_run_of_sheets_takes_a_bare_reference_in_the_first_sheet() -> TestResult {
     let workbook = named_book(&[("run", None, "S1:S2!$A$1:$A$2"), ("bare", Some(1), "B2")])?;
     for (reference, expected) in [
         (name_ref("run", None), vec![(0, 0), (1, 0)]),
@@ -1486,7 +1486,7 @@ fn from_references(references: Vec<sheetrs_ops::Reference>) -> sheetrs_ops::Refs
 }
 
 #[test]
-fn selection_name_range_checked_first() -> TestResult {
+fn a_selection_checks_the_range_of_a_name_first() -> TestResult {
     let mut workbook = named_book(&[("block", None, "S1!$A$1:$A$2"), ("lost", None, "#REF!")])?;
     let clipboard = Clipboard::new();
     let before = workbook.fingerprint();
@@ -1537,7 +1537,7 @@ fn replacing_name_changes_range() -> TestResult {
 }
 
 #[test]
-fn find_covers_lines_swapped_corners() -> TestResult {
+fn find_covers_the_lines_between_swapped_corners() -> TestResult {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -2376,7 +2376,7 @@ fn unconvertible_selection_changes_nothing() -> TestResult {
 }
 
 #[test]
-fn calculate_versus_calculate_all() -> TestResult {
+fn calculate_and_calculate_all_differ_in_the_cells_they_calculate() -> TestResult {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -2716,7 +2716,7 @@ fn workbook_of_three() -> Result<Workbook, Box<dyn std::error::Error>> {
 }
 
 #[test]
-fn sheet_add_position_names_follow() -> TestResult {
+fn names_follow_a_sheet_added_at_a_position() -> TestResult {
     let mut workbook = workbook_of_three()?;
     workbook.define_name(sheetrs_core::NamedExpression {
         name: "n".to_owned(),
@@ -2752,7 +2752,7 @@ fn sheet_add_position_names_follow() -> TestResult {
 }
 
 #[test]
-fn sheet_move_names_follow() -> TestResult {
+fn names_follow_a_sheet_that_moves() -> TestResult {
     let mut workbook = workbook_of_three()?;
     for scope in [0, 1, 2] {
         workbook.define_name(sheetrs_core::NamedExpression {
@@ -2802,7 +2802,7 @@ fn hiding_sheets_keeps_last_shown() -> TestResult {
 }
 
 #[test]
-fn sheet_order_visibility_survive_xlsx() -> TestResult {
+fn the_order_and_visibility_of_sheets_survive_writing_xlsx() -> TestResult {
     let mut workbook = workbook_of_three()?;
     apply(
         &mut workbook,
@@ -3710,7 +3710,7 @@ fn workbooks_with_columns() -> Result<Vec<Workbook>, Box<dyn std::error::Error>>
 }
 
 #[test]
-fn columns_hide_show_any_workbook() -> TestResult {
+fn columns_are_hidden_and_shown_in_any_workbook() -> TestResult {
     for mut workbook in [memory()?, framed_workbook()?, through_ods(&memory()?)?] {
         assert_eq!(cols_of(&workbook), []);
         apply(&mut workbook, &columns_of(&[(1, 2), (5, 1)], true))?;
@@ -3722,7 +3722,7 @@ fn columns_hide_show_any_workbook() -> TestResult {
 }
 
 #[test]
-fn hidden_columns_round_trip() -> TestResult {
+fn hidden_columns_survive_writing_and_reading_again() -> TestResult {
     let mut workbook = framed_workbook()?;
     apply(&mut workbook, &columns_of(&[(1, 2), (5, 1)], true))?;
     for written in [through_xlsx(&workbook)?, through_ods(&workbook)?] {
@@ -4318,7 +4318,7 @@ fn cut_formula_other_sheet_keeps_reading() -> TestResult {
 }
 
 #[test]
-fn cut_onto_same_place_or_overlap() -> TestResult {
+fn a_cut_onto_its_own_place_or_over_itself_is_handled_as_the_office_handles_it() -> TestResult {
     let mut workbook = clip_book()?;
     let clipboard = Clipboard::new();
     run(
@@ -4374,7 +4374,7 @@ fn formula_keeps_reading_overwritten_cell() -> TestResult {
 }
 
 #[test]
-fn whole_lines_paste_first_cell() -> TestResult {
+fn a_paste_of_whole_lines_takes_its_first_cell() -> TestResult {
     let mut workbook = clip_book()?;
     let clipboard = Clipboard::new();
     let row: sheetrs_ops::Reference = sheetrs_ops::RowsRef {
@@ -5626,7 +5626,7 @@ fn renaming_name_rewrites_only_names() -> TestResult {
 }
 
 #[test]
-fn names_read_binding_names() -> TestResult {
+fn names_that_read_names_follow_the_binding_of_the_names() -> TestResult {
     let build = || -> Result<Workbook, Box<dyn std::error::Error>> {
         let mut workbook = book(&[("S1", &[]), ("S2", &[]), ("S3", &[])])?;
         named(&mut workbook, "L", None, "S1!$C$1");

@@ -3338,7 +3338,7 @@ fn paste_leaves_hidden_rows_unchanged() -> TestResult {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn sheet_ranges_arrays_copy_cut() -> TestResult {
+fn copying_and_cutting_ranges_of_sheets_and_arrays_gives_what_the_oracle_gives() -> TestResult {
     let sheets_cells = [
         ("A1", formula("=SUM($S1.A2:$S3.A2)")),
         ("B1", formula("=$S2.A1+$S3.A1")),
@@ -3916,7 +3916,7 @@ fn unmodelled_forms_refused() -> TestResult {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn styles_carried_other_document() -> TestResult {
+fn styles_are_carried_to_another_document_as_the_oracle_carries_them() -> TestResult {
     let source = Book::new(
         vec![sheet("S1", &[("A1", number(1.0)), ("B1", number(2.0))])],
         &[],
@@ -6173,7 +6173,7 @@ fn deleting_only_missing_sheet_refused() -> TestResult {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn indirect_deleted_sheet_ref() -> TestResult {
+fn indirect_to_a_deleted_sheet_gives_what_the_oracle_gives() -> TestResult {
     for deleted in ["S2", "S3"] {
         let case = Case {
             name: "delete_sheet_indirect".to_owned(),
