@@ -70,7 +70,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn formats_become_ids() {
+    fn formats_become_style_ids() {
         let formats: Vec<CellStyle> = ["General", "0.00", "yyyy\"x\"", "yyyy\"x\"", "0.0"]
             .into_iter()
             .map(CellStyle::with_format)

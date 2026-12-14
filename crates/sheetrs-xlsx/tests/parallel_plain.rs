@@ -149,7 +149,7 @@ fn assert_same(cases: Vec<Case>) -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn blocks_read_as_one_piece_names() -> Result<(), Box<dyn StdError>> {
+fn names_read_in_blocks_are_read_as_one_piece() -> Result<(), Box<dyn StdError>> {
     let plain = format!(r#"<worksheet xmlns="{MAIN}"><sheetData>"#);
     let prefixed_root = format!(r#"<worksheet xmlns="{MAIN}" xmlns:x="urn:other"><sheetData>"#);
     let every_500 = |n: u32| n.is_multiple_of(500);
@@ -182,7 +182,7 @@ fn blocks_read_as_one_piece_names() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn blocks_read_as_one_piece_errors() -> Result<(), Box<dyn StdError>> {
+fn errors_read_in_blocks_are_read_as_one_piece() -> Result<(), Box<dyn StdError>> {
     let plain = format!(r#"<worksheet xmlns="{MAIN}"><sheetData>"#);
     let in_first_block = |n: u32| n == 500;
     let after_first_block = |n: u32| n.is_multiple_of(5000) && n > 13_000;
@@ -222,7 +222,7 @@ fn blocks_read_as_one_piece_errors() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn blocks_read_as_one_piece_cut() -> Result<(), Box<dyn StdError>> {
+fn a_part_cut_in_blocks_is_read_as_one_piece() -> Result<(), Box<dyn StdError>> {
     let plain = format!(r#"<worksheet xmlns="{MAIN}"><sheetData>"#);
     let mut cases: Vec<Case> = Vec::new();
     // What the cut of the first block splits: a row that starts where the cut falls.
@@ -265,7 +265,7 @@ fn blocks_read_as_one_piece_cut() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn blocks_read_as_one_piece_data_end() -> Result<(), Box<dyn StdError>> {
+fn the_end_of_the_data_in_blocks_is_read_as_one_piece() -> Result<(), Box<dyn StdError>> {
     let plain = format!(r#"<worksheet xmlns="{MAIN}"><sheetData>"#);
     // `sheetData` ends and only rows follow, which are not inside it; and a second one starts.
     let early_end = format!(

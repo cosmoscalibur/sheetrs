@@ -241,7 +241,7 @@ fn at(row: u32, col: u32) -> CellPos {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn lint_data_read_as_the_oracle() -> Result<(), Box<dyn StdError>> {
+fn lint_data_is_read_as_the_oracle_reads_it() -> Result<(), Box<dyn StdError>> {
     let directory = PathBuf::from(WORK).join("lint_data");
     std::fs::create_dir_all(&directory)?;
     let mut paths = Vec::new();
@@ -271,7 +271,7 @@ fn lint_data_read_as_the_oracle() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn calculation_mode_of_calc_pr() -> Result<(), Box<dyn StdError>> {
+fn the_calculation_mode_is_read_from_calc_pr() -> Result<(), Box<dyn StdError>> {
     for (name, mode) in [
         ("calc_manual", CalculationMode::Manual),
         ("calc_MANUAL", CalculationMode::Manual),
@@ -286,7 +286,7 @@ fn calculation_mode_of_calc_pr() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn calculation_mode_written_back() -> Result<(), Box<dyn StdError>> {
+fn the_calculation_mode_is_written_back() -> Result<(), Box<dyn StdError>> {
     let mut workbook = read("calc_manual")?;
     let mut settings = workbook.settings().clone();
     settings.calculation = CalculationMode::AutomaticExceptTables;
@@ -316,7 +316,7 @@ fn calculation_mode_written_back() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn update_of_links_as_the_file_says() -> Result<(), Box<dyn StdError>> {
+fn the_update_of_links_is_read_as_the_file_says() -> Result<(), Box<dyn StdError>> {
     for (name, update) in [
         ("links_never", LinkUpdate::Never),
         ("links_always", LinkUpdate::Always),
@@ -330,7 +330,7 @@ fn update_of_links_as_the_file_says() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn creation_date_in_utc() -> Result<(), Box<dyn StdError>> {
+fn the_creation_date_is_read_in_utc() -> Result<(), Box<dyn StdError>> {
     // 2019-03-04 is the serial 43 528.
     let at_time = |hours: f64, minutes: f64, seconds: f64| {
         43_528.0 + hours / 24.0 + minutes / 1440.0 + seconds / 86_400.0
@@ -367,7 +367,7 @@ fn size_is_the_length_of_the_stream() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn sheet_and_cell_protection() -> Result<(), Box<dyn StdError>> {
+fn sheet_and_cell_protection_are_read() -> Result<(), Box<dyn StdError>> {
     for (name, protected) in [
         ("protect_0", true),
         ("protect_1", false),

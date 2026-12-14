@@ -98,14 +98,14 @@ fn sheets_keep_order_names_visibility_system() -> TestResult {
 }
 
 #[test]
-fn default_date_system_1900() -> TestResult {
+fn the_date_system_is_1900_by_default() -> TestResult {
     let workbook = single_sheet("", None)?;
     assert_eq!(workbook.date_system(), DateSystem::Date1900);
     Ok(())
 }
 
 #[test]
-fn cell_types() -> TestResult {
+fn cells_of_every_type_are_read() -> TestResult {
     let workbook = single_sheet(
         r#"<row r="1"><c r="A1"><v>1.5</v></c><c r="B1" t="s"><v>0</v></c><c r="C1" t="b"><v>1</v></c><c r="D1" t="e"><v>#DIV/0!</v></c><c r="E1" t="inlineStr"><is><t>inline</t></is></c></row><row r="2"><c r="A2" t="str"><f>"x"&amp;"y"</f><v>xy</v></c><c r="B2"><f>A1*2</f><v>3</v></c><c r="C2" s="3"/><c r="D2"><v>0.30000000000000004</v></c></row>"#,
         Some("<si><t>hello</t></si>"),
@@ -182,7 +182,7 @@ fn shared_strings_join_rich_skip_phonetic() -> TestResult {
 }
 
 #[test]
-fn shared_formulas_record_anchor() -> TestResult {
+fn a_shared_formula_records_its_anchor() -> TestResult {
     let workbook = single_sheet(
         r#"<row r="1"><c r="A1"><f t="shared" ref="A1:A2" si="0">B1+1</f><v>2</v></c></row><row r="2"><c r="A2"><f t="shared" si="0"/><v>3</v></c></row>"#,
         None,
@@ -819,7 +819,7 @@ fn children_of_foreign_element_ignored() -> TestResult {
 }
 
 #[test]
-fn strict_namespace_read() -> TestResult {
+fn the_strict_namespace_is_read() -> TestResult {
     // `LibreOffice` reads the namespaces of Strict Open XML as the ones of Transitional, in the
     // worksheet, in the workbook part and in the types of the relationships (`strict_observations.tsv`:
     // `strict_all`, `strict_sheet_only`, `strict_workbook_only`, `strict_types_transitional_parts`).
@@ -904,7 +904,7 @@ fn text_starting_with_equals_is_not_a_formula() -> TestResult {
 }
 
 #[test]
-fn names_by_number() -> TestResult {
+fn names_are_found_by_their_number() -> TestResult {
     // A formula of a cell that refers to a document no link names makes the office name the
     // document by the number; so does a quoted name of a sheet, and not a text.
     let workbook = single_sheet(

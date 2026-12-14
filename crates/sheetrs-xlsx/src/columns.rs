@@ -229,7 +229,7 @@ mod tests {
     use super::span;
 
     #[test]
-    fn element_found_whole_not_mistaken() {
+    fn an_element_is_found_whole_and_not_mistaken_for_another_that_starts_alike() {
         let head = r#"<sheetFormatPr/><colsX/><cols><col min="1" max="2"/></cols>"#;
         let (start, end) = span(head).expect("found");
         assert_eq!(&head[start..end], r#"<cols><col min="1" max="2"/></cols>"#);

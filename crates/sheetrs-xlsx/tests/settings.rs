@@ -121,7 +121,8 @@ fn workbook_with(fragment: &str) -> Result<Workbook, Box<dyn StdError>> {
 }
 
 #[test]
-fn settings_read() -> Result<(), Box<dyn StdError>> {
+fn the_settings_of_the_document_are_read_as_the_oracle_reads_them() -> Result<(), Box<dyn StdError>>
+{
     let mut differences = Vec::new();
     for (fragment, expected) in observations()? {
         let workbook = workbook_with(&fragment)?;
@@ -135,7 +136,8 @@ fn settings_read() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn settings_written() -> Result<(), Box<dyn StdError>> {
+fn the_settings_of_the_document_survive_writing_and_reading_again() -> Result<(), Box<dyn StdError>>
+{
     for (fragment, expected) in observations()? {
         let workbook = workbook_with(&fragment)?;
         let mut bytes = Cursor::new(Vec::new());

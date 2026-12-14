@@ -232,7 +232,7 @@ fn name_rows() -> Result<Vec<Row>, Box<dyn StdError>> {
 }
 
 #[test]
-fn xlsx_names_written_ods() -> Result<(), Box<dyn StdError>> {
+fn xlsx_names_are_written_to_ods_as_the_oracle_writes_them() -> Result<(), Box<dyn StdError>> {
     let rows = name_rows()?;
     let names: Vec<(String, String)> = rows
         .iter()

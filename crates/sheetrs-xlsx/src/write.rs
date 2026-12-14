@@ -986,7 +986,7 @@ mod tests {
     }
 
     #[test]
-    fn written_workbook_reads_back_same() -> Result<(), Box<dyn std::error::Error>> {
+    fn a_written_workbook_reads_back_the_same() -> Result<(), Box<dyn std::error::Error>> {
         let mut workbook = Workbook::new();
         let mut sheet = workbook.sheet_builder("Datos & más");
         sheet.set(pos(0, 0), &constant(Value::Number(0.1 + 0.2)))?;

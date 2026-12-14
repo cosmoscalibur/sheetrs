@@ -359,7 +359,7 @@ mod tests {
     const ROW: &str = r#"<row r="2"><c r="A2"><v>1</v></c></row>"#;
 
     #[test]
-    fn prefixed_or_declared_names_not_plain_after_first_block() {
+    fn names_with_a_prefix_or_a_declaration_after_the_first_block_are_not_plain() {
         for odd in [
             r#"<row r="2"><c r="A2"><v>1</v><x:ext><v>9</v></x:ext></c></row>"#,
             r#"<x:row r="2"><x:c r="A2"><x:v>1</x:v></x:c></x:row>"#,
@@ -389,7 +389,7 @@ mod tests {
     }
 
     #[test]
-    fn data_start_and_nesting_not_plain() {
+    fn a_data_start_and_a_nesting_make_a_block_not_plain() {
         assert!(!plain_block(format!("<sheetData>{ROW}").as_bytes(), 1));
         // Opened again in the same block that closes it.
         assert!(!plain_block(
@@ -411,7 +411,7 @@ mod tests {
     }
 
     #[test]
-    fn rows_without_their_place_not_addressed() {
+    fn rows_without_their_place_are_not_addressed() {
         for odd in [
             "<row>",
             r#"<row spans="1:2">"#,

@@ -9,7 +9,7 @@ const FOLDER: &str = "file:///home/cosmoscalibur/.cache/sheetrs-work/p2";
 /// What the office gave each target in `external_name_observations.tsv` is what the reader names it,
 /// for the folder that the office found the workbook in.
 #[test]
-fn document_names_are_the_observed_ones() -> Result<(), Box<dyn StdError>> {
+fn the_names_of_external_documents_are_the_observed_ones() -> Result<(), Box<dyn StdError>> {
     let text = fs::read_to_string(format!("{DATA}/external_name_observations.tsv"))?;
     let mut checked = 0;
     for line in text.lines().filter(|line| !line.starts_with('#')) {

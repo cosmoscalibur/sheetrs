@@ -124,7 +124,7 @@ mod tests {
     }
 
     #[test]
-    fn builtin_names_change_prefix_not_filter() -> Result<(), Error> {
+    fn builtin_names_change_their_prefix_and_not_their_filter() -> Result<(), Error> {
         let mut book = workbook();
         let unread = load_names(
             &mut book,
@@ -145,7 +145,7 @@ mod tests {
     }
 
     #[test]
-    fn name_sheet_reads_integer_prefix() -> Result<(), Error> {
+    fn the_sheet_of_a_name_is_the_integer_prefix_of_its_text() -> Result<(), Error> {
         let mut book = workbook();
         load_names(
             &mut book,
@@ -171,7 +171,7 @@ mod tests {
     }
 
     #[test]
-    fn expressions_lose_equal_sign_spaces() -> Result<(), Error> {
+    fn expressions_lose_the_equal_sign_and_the_spaces() -> Result<(), Error> {
         let mut book = workbook();
         load_names(&mut book, &[entry("A", None, "  =S1!$A$1 ")], &[])?;
         assert_eq!(book.names()[0].expression, "S1!$A$1");

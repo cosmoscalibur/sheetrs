@@ -429,7 +429,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_plain_foreign_references_external() {
+    fn only_plain_references_to_another_workbook_are_external() {
         assert!(is_external_reference("[1]S1!$A$1"));
         assert!(is_external_reference("[2]Sheet 1!A1:$B$2"));
         assert!(!is_external_reference("SUM([1]S1!$A$1,1)"));
@@ -443,7 +443,7 @@ mod compile_tests {
     use super::compiles;
 
     #[test]
-    fn plain_formulas_compile() {
+    fn plain_formulas_are_compiled() {
         for text in [
             "$CU$10",
             "CONCATENATE(CV2,CW2,CX2,CY2,CZ2)",
@@ -459,7 +459,7 @@ mod compile_tests {
     }
 
     #[test]
-    fn broken_formulas_do_not() {
+    fn broken_formulas_are_not_compiled() {
         for text in [
             "",
             "  ",

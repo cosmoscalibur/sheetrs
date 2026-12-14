@@ -439,7 +439,7 @@ mod tests {
     }
 
     #[test]
-    fn theme_colors_with_and_without_children() {
+    fn theme_colors_are_read_with_and_without_children() {
         let theme = r#"<a:theme xmlns:a="m"><a:themeElements><a:clrScheme name="T"><a:dk1><a:srgbClr val="1F497D"></a:srgbClr></a:dk1><a:lt1><a:sysClr val="window" lastClr="000000"><a:alpha val="1"/></a:sysClr></a:lt1><a:dk2><a:srgbClr val="44546A"/></a:dk2></a:clrScheme></a:themeElements></a:theme>"#;
         let colors = parse_theme(theme.as_bytes()).unwrap_or_default();
         assert_eq!(

@@ -1075,7 +1075,7 @@ fn leniency(expected: &CellValue, actual: Option<&Cell>, implied_values: bool) -
 /// Typed cell values of hand-written parts read as the oracle gives them.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn typed_cell_values() -> Result<(), Box<dyn StdError>> {
+fn typed_cell_values_are_read_as_the_oracle_reads_them() -> Result<(), Box<dyn StdError>> {
     assert_reads_as_the_oracle("value", &value_entries(), true)
 }
 
@@ -1089,14 +1089,16 @@ fn date_cells_follow_date_system_flag() -> Result<(), Box<dyn StdError>> {
 /// Addresses, rows and repeated cells resolve as the oracle resolves them.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn cell_addresses_rows_duplicates() -> Result<(), Box<dyn StdError>> {
+fn cell_addresses_rows_and_duplicates_are_read_as_the_oracle_reads_them()
+-> Result<(), Box<dyn StdError>> {
     assert_reads_as_the_oracle("layout", &layout_entries(), false)
 }
 
 /// Formula types and shared groups load as the oracle loads them.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn formula_types_shared_groups() -> Result<(), Box<dyn StdError>> {
+fn formula_types_and_shared_groups_are_read_as_the_oracle_reads_them()
+-> Result<(), Box<dyn StdError>> {
     assert_reads_as_the_oracle("shared_formula", &shared_formula_entries(), false)
 }
 
@@ -1540,7 +1542,7 @@ const FORMULA_CACHES: &[(&str, &str, Option<f64>, Option<bool>)] = &[
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn plain_number_cache_trusted() -> Result<(), Box<dyn StdError>> {
+fn a_plain_number_cache_is_trusted() -> Result<(), Box<dyn StdError>> {
     let mut cases = Vec::new();
     for (index, (name, cell, _, _)) in FORMULA_CACHES.iter().enumerate() {
         let rows = format!(
@@ -1623,7 +1625,8 @@ const REFERENCE_ERRORS: &[(&str, &str)] = &[
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn reference_error_alone_follows_sheet_error() -> Result<(), Box<dyn StdError>> {
+fn a_reference_error_alone_follows_the_error_of_a_sheet_reference() -> Result<(), Box<dyn StdError>>
+{
     let mut by_row: BTreeMap<u32, String> = BTreeMap::new();
     for (address, text) in REFERENCE_ERRORS {
         let row: u32 = address[1..].parse()?;
@@ -1799,7 +1802,8 @@ const CALCULATION_PROPERTIES: &[&str] = &[
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn full_calc_load() -> Result<(), Box<dyn StdError>> {
+fn the_calculation_properties_of_a_workbook_are_read_as_the_oracle_reads_them()
+-> Result<(), Box<dyn StdError>> {
     let rows = r#"<row r="1"><c r="A1"><f>1+1</f><v>7</v></c></row>"#;
     let mut cases = Vec::new();
     for (index, calculation) in CALCULATION_PROPERTIES.iter().enumerate() {
@@ -1920,7 +1924,7 @@ const SHEET_STATES: &[&str] = &[
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn sheet_visibility_states() -> Result<(), Box<dyn StdError>> {
+fn sheet_visibility_states_are_read_as_the_oracle_reads_them() -> Result<(), Box<dyn StdError>> {
     let mut packages = Vec::new();
     for state in SHEET_STATES {
         packages.push(Package {
@@ -2260,7 +2264,7 @@ fn broken_link_cases() -> Vec<(String, Vec<&'static str>, Vec<Link>)> {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn external_links() -> Result<(), Box<dyn StdError>> {
+fn external_links_are_read_as_the_oracle_reads_them() -> Result<(), Box<dyn StdError>> {
     let mut packages = Vec::new();
     for (name, references, links) in external_link_cases() {
         packages.push(Package {
@@ -2493,7 +2497,7 @@ fn constant(value: Value) -> Cell {
 /// `LibreOffice` loads what the writer produces as the reader does.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn written_workbooks_load() -> Result<(), Box<dyn StdError>> {
+fn the_oracle_loads_the_workbooks_the_writer_writes() -> Result<(), Box<dyn StdError>> {
     let at = |row, col| CellPos { row, col };
     let numbers = [
         0.1 + 0.2,
@@ -2562,7 +2566,7 @@ fn written_workbooks_load() -> Result<(), Box<dyn StdError>> {
 /// `LibreOffice` loads a package that was read and written back as it loads the original.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn written_back_package_loads() -> Result<(), Box<dyn StdError>> {
+fn the_oracle_loads_a_package_written_back() -> Result<(), Box<dyn StdError>> {
     let rows = r#"<row r="1" ht="30" customHeight="1"><c r="A1" s="0"><v>1.5</v></c><c r="B1" t="inlineStr"><is><t>texto &amp; más</t></is></c></row><row r="2" hidden="1"><c r="A2"><f>A1*2</f><v>3</v></c></row>"#;
     let original = single_sheet_package_with(rows, None, "")?;
     let workbook = sheetrs_xlsx::read(original)?;
@@ -2722,7 +2726,7 @@ fn names_package(definitions: &str) -> Result<Vec<u8>, Box<dyn StdError>> {
 /// or not, and under which name.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn defined_names_load() -> Result<(), Box<dyn StdError>> {
+fn defined_names_are_read_as_the_oracle_reads_them() -> Result<(), Box<dyn StdError>> {
     let mut packages = Vec::new();
     for (name, definitions) in NAME_CASES {
         packages.push(Package {
@@ -2761,7 +2765,7 @@ fn stored_values(bytes: Vec<u8>) -> Result<Vec<String>, Box<dyn StdError>> {
 /// Numbers are stored as `LibreOffice` stores them: the same 15 digits, the same exponent.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn stored_numbers_match() -> Result<(), Box<dyn StdError>> {
+fn numbers_are_stored_as_the_oracle_stores_them() -> Result<(), Box<dyn StdError>> {
     let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
     let mut next = move || {
         state ^= state << 13;
@@ -2927,7 +2931,7 @@ fn error_codes_written_as_libreoffice() -> Result<(), Box<dyn StdError>> {
 /// `LibreOffice` does not write the cell attributes `cm`, `vm` and `ph` of a cell it loaded.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn cell_metadata_not_saved() -> Result<(), Box<dyn StdError>> {
+fn cell_metadata_is_not_saved() -> Result<(), Box<dyn StdError>> {
     let rows = r#"<row r="1"><c r="A1" cm="1"><f t="array" ref="A1:A2">SEQUENCE(2)</f><v>1</v></c><c r="B1" vm="1"><v>5</v></c><c r="C1" ph="1" t="inlineStr"><is><t>x</t></is></c></row>"#;
     let input = format!("{CRAFTED_DIR}/metadata_in.xlsx");
     let output = format!("{CRAFTED_DIR}/metadata_out.xlsx");
@@ -3291,7 +3295,7 @@ fn malformed_variants() -> Vec<(&'static str, String)> {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn worksheet_part_variants() -> Result<(), Box<dyn StdError>> {
+fn worksheet_part_variants_are_read_as_the_oracle_reads_them() -> Result<(), Box<dyn StdError>> {
     let mut failures = Vec::new();
     for (name, part) in part_variants() {
         let package = common::package(&[

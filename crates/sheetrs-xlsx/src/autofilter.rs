@@ -378,7 +378,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rows_follow_filter_reference() {
+    fn rows_follow_the_reference_of_the_filter() {
         let rows = |tail: &str| covered_rows(tail.as_bytes(), "p").expect("well formed");
         assert_eq!(
             rows(r#"<autoFilter ref="A3:B10"><filterColumn colId="0"/></autoFilter></worksheet>"#),

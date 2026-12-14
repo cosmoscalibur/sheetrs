@@ -544,7 +544,7 @@ fn macro_package(project: &[u8]) -> Result<Cursor<Vec<u8>>, Box<dyn StdError>> {
 }
 
 #[test]
-fn modules_listed_project_name() -> Result<(), Box<dyn StdError>> {
+fn the_modules_of_the_project_are_listed_with_its_name() -> Result<(), Box<dyn StdError>> {
     let project = Spec::of("VBAProject", &["Module1", "Module2"]).build();
     let workbook = sheetrs_xlsx::read(macro_package(&project)?)?;
     let found: Vec<_> = workbook
@@ -567,7 +567,7 @@ fn modules_listed_project_name() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn code_of_the_modules() -> Result<(), Box<dyn StdError>> {
+fn the_code_of_the_modules_is_read() -> Result<(), Box<dyn StdError>> {
     let source = "Attribute VB_Name = \"Module1\"\r\nSub Run()\r\n    ' Acci\u{f3}n\r\nEnd Sub\r\n";
     for cache in [0, 700] {
         let project = Spec {
@@ -607,7 +607,7 @@ fn code_of_the_modules() -> Result<(), Box<dyn StdError>> {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn code_of_the_modules_as_the_oracle() -> Result<(), Box<dyn StdError>> {
+fn the_code_of_the_modules_is_read_as_the_oracle_reads_it() -> Result<(), Box<dyn StdError>> {
     let mut paths = Vec::new();
     let mut expected = Vec::new();
     for (name, project) in project_cases() {
@@ -645,7 +645,8 @@ fn code_of_the_modules_as_the_oracle() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn references_dir_sectors_keep_modules() -> Result<(), Box<dyn StdError>> {
+fn the_modules_are_found_past_references_and_many_directory_sectors()
+-> Result<(), Box<dyn StdError>> {
     let names: Vec<String> = (0..60).map(|number| format!("Module{number}")).collect();
     let modules: Vec<&str> = names.iter().map(String::as_str).collect();
     let project = Spec {
@@ -664,7 +665,7 @@ fn references_dir_sectors_keep_modules() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn no_vba_project_no_modules() -> Result<(), Box<dyn StdError>> {
+fn a_package_without_a_vba_project_has_no_modules() -> Result<(), Box<dyn StdError>> {
     let workbook = sheetrs_xlsx::read(single_sheet_package_with(
         r#"<row r="1"><c r="A1"><v>1</v></c></row>"#,
         None,
@@ -820,7 +821,7 @@ fn code_page_cases() -> Vec<(&'static str, Vec<u8>)> {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn vba_projects() -> Result<(), Box<dyn StdError>> {
+fn vba_projects_are_read_as_the_oracle_reads_them() -> Result<(), Box<dyn StdError>> {
     let cases = project_cases();
     let mut packages = Vec::new();
     for (name, project) in &cases {

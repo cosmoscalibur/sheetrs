@@ -165,7 +165,7 @@ fn sheet_copy_keeps_cells_row_attributes() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn names_active_tab_follow_sheet() -> Result<(), Box<dyn StdError>> {
+fn names_and_the_active_tab_follow_a_sheet() -> Result<(), Box<dyn StdError>> {
     let mut workbook = sheetrs_xlsx::read(two_sheets()?)?;
     workbook.move_sheet(1, 0)?;
     let parts = written(&workbook)?;
@@ -181,7 +181,7 @@ fn names_active_tab_follow_sheet() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn line_attributes_written_any_package() -> Result<(), Box<dyn StdError>> {
+fn line_attributes_are_written_to_any_package() -> Result<(), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("S1");
     builder.set(
@@ -545,7 +545,7 @@ fn with_font(font: &str) -> Result<Workbook, Box<dyn StdError>> {
 }
 
 #[test]
-fn default_font_gives_digit() -> Result<(), Box<dyn StdError>> {
+fn the_default_font_gives_the_digit_width() -> Result<(), Box<dyn StdError>> {
     for (font, digit) in [
         (r#"<font><sz val="12"/><name val="Arial"/></font>"#, 133.0),
         (r#"<font><name val="Calibri"/><sz val="14"/></font>"#, 142.0),
@@ -686,7 +686,7 @@ fn column_runs(cols: &str) -> Result<Runs, Box<dyn StdError>> {
 }
 
 #[test]
-fn columns_every_cols_max_clamped() -> Result<(), Box<dyn StdError>> {
+fn the_max_of_every_cols_element_is_clamped() -> Result<(), Box<dyn StdError>> {
     // As the oracle reads them (`columns_observations.tsv`): every `<cols>` of the part counts, and a
     // `max` past the last column stops at it; the first element keeps the columns where they overlap.
     let two = r#"<cols><col min="1" max="1" width="20" customWidth="1"/></cols><cols><col min="2" max="2" width="30" customWidth="1"/></cols>"#;

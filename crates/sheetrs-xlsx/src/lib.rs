@@ -736,7 +736,7 @@ mod tests {
     use super::{resolve_target, without_calc_chain};
 
     #[test]
-    fn dropped_chain_named_nowhere() {
+    fn a_dropped_calculation_chain_is_named_nowhere() {
         let types = br#"<Types><Override PartName="/xl/calcChain.xml" ContentType="x"/><Override PartName="/xl/styles.xml" ContentType="y"/></Types>"#;
         assert_eq!(
             String::from_utf8_lossy(&without_calc_chain(types)),
@@ -750,7 +750,7 @@ mod tests {
     }
 
     #[test]
-    fn targets_resolve_workbook_directory() {
+    fn targets_are_resolved_from_the_directory_of_the_workbook() {
         assert_eq!(
             resolve_target("worksheets/sheet1.xml"),
             "xl/worksheets/sheet1.xml"

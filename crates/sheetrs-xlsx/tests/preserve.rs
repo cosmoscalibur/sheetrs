@@ -193,7 +193,7 @@ fn written(
 }
 
 #[test]
-fn array_first_cell_only_formula() -> Result<(), Box<dyn StdError>> {
+fn an_array_keeps_its_formula_in_the_first_cell_only() -> Result<(), Box<dyn StdError>> {
     let sheet = format!(
         r#"<worksheet xmlns="{MAIN}"><sheetData><row r="1"><c r="A1"><f t="array" ref="A1:B2">1+1</f><v>2</v></c></row></sheetData></worksheet>"#
     );
@@ -209,7 +209,7 @@ fn array_first_cell_only_formula() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn cell_less_part_one_document() -> Result<(), Box<dyn StdError>> {
+fn a_part_without_cells_is_written_as_one_document() -> Result<(), Box<dyn StdError>> {
     let sheet = format!(r#"<worksheet xmlns="{MAIN}"><dimension ref="A1"/></worksheet>"#);
     let workbook = sheetrs_xlsx::read(small_package(&plain_workbook(), &sheet, &[])?)?;
     let parts = written(&workbook)?;
@@ -224,7 +224,7 @@ fn cell_less_part_one_document() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn ods_grammar_names_translate() -> Result<(), Box<dyn StdError>> {
+fn names_in_the_ods_grammar_are_translated() -> Result<(), Box<dyn StdError>> {
     let mut workbook = sheetrs_core::Workbook::new();
     workbook.set_formula_grammar(sheetrs_core::FormulaGrammar::OpenFormula);
     workbook.sheet_builder("S1").finish();

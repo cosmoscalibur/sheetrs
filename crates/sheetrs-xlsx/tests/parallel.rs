@@ -95,7 +95,7 @@ fn shared_group_spanning_blocks_whole() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn repeated_address_across_blocks_sequential() -> Result<(), Box<dyn StdError>> {
+fn a_repeated_address_across_blocks_is_read_sequentially() -> Result<(), Box<dyn StdError>> {
     let rows = format!(
         "{}{}",
         large_rows(80_000),
@@ -141,7 +141,7 @@ fn array_formula_across_blocks_matches_sequential() -> Result<(), Box<dyn StdErr
 }
 
 #[test]
-fn unaddressed_rows_sequential() -> Result<(), Box<dyn StdError>> {
+fn unaddressed_rows_are_read_sequentially() -> Result<(), Box<dyn StdError>> {
     let mut rows = String::new();
     for n in 1..=40_000 {
         write!(

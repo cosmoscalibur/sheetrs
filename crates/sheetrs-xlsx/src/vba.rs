@@ -449,14 +449,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn token_copies_earlier_bytes() {
+    fn a_token_copies_earlier_bytes() {
         // `abc` as literals, then a copy of six bytes from three back.
         let container = [0x01, 0x05, 0xB0, 0x08, b'a', b'b', b'c', 0x03, 0x20];
         assert_eq!(decompress(&container), Some(b"abcabcabc".to_vec()));
     }
 
     #[test]
-    fn uncompressed_chunk_copied() {
+    fn an_uncompressed_chunk_is_copied() {
         let container = [0x01, 0x02, 0x30, b'a', b'b', b'c'];
         assert_eq!(decompress(&container), Some(b"abc".to_vec()));
     }
