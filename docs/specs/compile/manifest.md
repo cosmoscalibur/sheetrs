@@ -37,12 +37,12 @@ but letters, digits and `_` (or one that starts with a digit) is written between
 
 | Behaviour | Test |
 | --- | --- |
-| The manifest reads back as it was written. | `manifest_json_roundtrip` in `sheetrs-compile` |
+| The manifest reads back as it was written. | `a_manifest_is_read_from_json_as_it_was_written` in `sheetrs-compile` |
 | A field that is not part of the format (`prune`, `type` and `sheets` among them), a version other than 2, a reference that is not a cell or a range and a name used twice (as a name or as a reference) are refused; a file of version 1 is refused by its version. | `manifest_rejects_what_it_does_not_define` in `sheetrs-compile` |
-| A reference prints as it was written, with the corners in order; `A1`, `S!`, `S!A:A` (a whole column or row), `'S!A1` and a cell outside the sheet are refused. | `reference_parse_display_roundtrip` and `reference_rejects_bad_text` in `sheetrs-compile` |
-| Without a declaration, every cell with a formula is an output and every constant that a formula reads, directly or through other formulas, is an input; labels and cells that no formula reads are not. | `detect_formulas_outputs_constants_inputs` in `sheetrs-compile` |
-| Neighbouring cells are one entry: the cells of a column with a formula are a range, and so are the columns that have the same rows. | `detect_formulas_outputs_constants_inputs` in `sheetrs-compile` |
-| A blank cell that a formula names by itself (`=B1+1` with `B1` empty) is an input; a blank cell inside a range is not. When a formula in the cone reads cells that its text does not name (`INDIRECT`, `OFFSET`), every constant of the workbook is an input. | `detect_blank_cells_and_unknown_reads` in `sheetrs-compile` |
+| A reference prints as it was written, with the corners in order; `A1`, `S!`, `S!A:A` (a whole column or row), `'S!A1` and a cell outside the sheet are refused. | `a_reference_is_displayed_as_it_was_parsed` and `a_text_that_is_not_a_sheet_and_an_area_is_refused_as_a_reference` in `sheetrs-compile` |
+| Without a declaration, every cell with a formula is an output and every constant that a formula reads, directly or through other formulas, is an input; labels and cells that no formula reads are not. | `detection_takes_formulas_as_outputs_and_constants_as_inputs` in `sheetrs-compile` |
+| Neighbouring cells are one entry: the cells of a column with a formula are a range, and so are the columns that have the same rows. | `detection_takes_formulas_as_outputs_and_constants_as_inputs` in `sheetrs-compile` |
+| A blank cell that a formula names by itself (`=B1+1` with `B1` empty) is an input; a blank cell inside a range is not. When a formula in the cone reads cells that its text does not name (`INDIRECT`, `OFFSET`), every constant of the workbook is an input. | `detection_takes_a_blank_cell_named_alone_as_input_and_every_constant_when_reads_are_unknown` in `sheetrs-compile` |
 | `now` reads `local`, `utc`, an offset (`+05:30`), a timestamp and a serial date, and refuses what is none of them. | `now_reads_a_clock_an_offset_a_timestamp_or_a_serial` and `now_refuses_what_is_not_a_clock_an_offset_a_timestamp_or_a_serial` in `sheetrs-compile` |
 | A manifest writes `now` back in its canonical spelling. | `manifest_now_is_written_in_its_canonical_spelling` in `sheetrs-compile` |
 | The offset that a timestamp writes is not part of the moment, and a `Z` may close a date alone. | `a_timestamp_may_end_in_z_with_or_without_a_time` in `sheetrs-compile` |
@@ -51,4 +51,4 @@ but letters, digits and `_` (or one that starts with a digit) is written between
 | The `now` of a manifest is written as it is read, and a `now` that does not read, or the key `clock`, is refused. | `manifest_now_is_kept_as_it_is_written` and `manifest_refuses_a_now_that_does_not_read_and_the_clock_key` in `sheetrs-compile` |
 | The payload keeps `now` unresolved, and the one given to the compiler wins. | `payload_keeps_the_now_it_was_given` in `sheetrs-compile` |
 | A compiled workbook with no `now` reads the local clock in each run, `utc` and an offset are read in each run, a timestamp and a serial date fix the moment, and the moment of a run wins; the test runs in a zone of its own. | `compiled_workbook_reads_the_moment_it_was_compiled_with` in `sheetrs-compile` |
-| An input that holds a formula is refused when the workbook is compiled. | `bad_inputs_refused` in `sheetrs-compile` |
+| An input that holds a formula is refused when the workbook is compiled. | `inputs_that_name_no_cell_or_have_the_wrong_shape_are_refused` in `sheetrs-compile` |

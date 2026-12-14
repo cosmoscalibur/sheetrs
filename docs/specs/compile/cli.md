@@ -90,7 +90,7 @@ nested_calls = { weakness = 6, risk = 9 }
 
 | Behaviour | Test |
 | --- | --- |
-| `manifest` writes the detected manifest; `compile` makes an artifact that runs by itself, taking input from a file or from the standard input and writing to the standard output or a file; with the workbook embedded it writes a whole workbook; the manifest and the values of the inputs are printed by the artifact; `run` compiles a book in memory. | `manifest_compile_run_artifact` in `sheetrs-cli` |
+| `manifest` writes the detected manifest; `compile` makes an artifact that runs by itself, taking input from a file or from the standard input and writing to the standard output or a file; with the workbook embedded it writes a whole workbook; the manifest and the values of the inputs are printed by the artifact; `run` compiles a book in memory. | `a_manifest_and_a_compile_make_an_artifact_that_runs` in `sheetrs-cli` |
 | An artifact compiled without the workbook refuses `--output-book` and says why. | same |
 | `compile` prunes with no flag, and `--prune` is refused. | `compile_prunes_no_prune_flag` in `sheetrs-cli` |
 | With no `--now` the clock is the local one of the system that runs; `local`, `utc`, an offset and a timestamp or serial date as `--now` give what they say, a timestamp whatever its offset and zone, in `run` and in `run --uncompiled`. | `now_is_the_local_clock_unless_it_says_otherwise` in `sheetrs-cli` |
@@ -101,7 +101,7 @@ nested_calls = { weakness = 6, risk = 9 }
 | The help names the forms of `--now`. | `help_names_the_forms_of_now` in `sheetrs-cli` |
 | `compile`, `run` of a book and the runtime of a payload print the macro warning on the standard error (`warning: Macros disabled: Macros are disabled due to the Macro Security settings.`) when a cell that stays after the pruning calls a macro; with no such cell nothing is printed. | `macro_warning_on_stderr_when_a_cell_uses_a_macro` in `sheetrs-cli` |
 | A payload file runs under the runtime with `--payload`. | `payload_file_runs_under_runtime` in `sheetrs-cli` |
-| A runtime with no payload, an unknown command and a missing book fail, with exit code 2 for the command. | `no_payload_bad_arguments_fail` in `sheetrs-cli` |
+| A runtime with no payload, an unknown command and a missing book fail, with exit code 2 for the command. | `a_runtime_without_payload_and_bad_arguments_fail` in `sheetrs-cli` |
 | With `LC_ALL`, `LC_NUMERIC` and `LANG` set to `es_CO.UTF-8`, `run` of a book (compiled in memory or `--uncompiled`) and an artifact calculate `1.5&""` as `1.5`; a book with `--locale es-CO` as `1,5`, and an artifact refuses the option; an ODS book that says `es-CO` also gives `1.5`; `compile --locale es-CO` fixes `1,5` in the artifact. | `the_locale_comes_from_the_option_and_never_from_the_book_or_the_environment` and `a_locale_given_to_compile_is_fixed_in_the_artifact` in `sheetrs-cli` |
 | `lint` prints the report as text, JSON or SARIF, with exit code 1 when it finds something and 0 when the selected rules and severities find nothing. | `the_report_is_text_json_or_sarif_and_the_exit_code_says_whether_something_was_found` in `sheetrs-cli` |
 | `lint` reads `sheetrs-lint.toml` from the current directory, or the file of `--config`, and `--select` takes the place of its selection and ignores; an ODS book is read as an XLSX one is. | `the_settings_come_from_the_current_directory_or_from_config_and_the_flags_win` in `sheetrs-cli` |

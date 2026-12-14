@@ -69,21 +69,21 @@ section named `sheetrs.payload` appended to the module, so that the artifact is 
 
 | Behaviour | Test |
 | --- | --- |
-| The cells, formulas (a shared group written out), values, names and array areas of a workbook read back from the compiled form as they were, and writing what was read gives the same bytes. | `model_roundtrip` in `sheetrs-compile` |
+| The cells, formulas (a shared group written out), values, names and array areas of a workbook read back from the compiled form as they were, and writing what was read gives the same bytes. | `a_model_is_decoded_as_it_was_encoded` in `sheetrs-compile` |
 | A number is stored in as many bytes as it needs, and a signed one as its zigzag. | `varint_zigzag_roundtrip` and `whole_numbers_exact` in `sheetrs-compile` |
-| The hidden state and the width, in points or in characters, of the columns that have either, the default width of the columns of each sheet, and the digits of the default font and of the font of the default cell style, come back from the compiled form. | `column_widths_and_digit_kept` in `sheetrs-compile` |
+| The hidden state and the width, in points or in characters, of the columns that have either, the default width of the columns of each sheet, and the digits of the default font and of the font of the default cell style, come back from the compiled form. | `column_widths_and_the_digit_width_survive_encoding` in `sheetrs-compile` |
 | Bytes that are cut short or of another version are an error; an array larger than the bytes that follow is refused before it is built. | `cut_corrupt` (compiled form and payload) in `sheetrs-compile` |
 | The payload reads back as it was written, with and without the workbook, and its sections shrink. | `roundtrip_deflates` and `roundtrip_no_book` in `sheetrs-compile` |
 | The payload is found at the end of the artifact, and a file without the mark carries none. | `artifact_payload_after_runtime` in `sheetrs-compile` |
 | A WebAssembly module with the payload is a module followed by a custom section, and the payload is found at its end. | `wasm_custom_section` in `sheetrs-compile` |
-| A program loaded from the payload of an artifact gives the outputs of the workbook it was compiled from. | `payload_artifact_roundtrip` in `sheetrs-compile` |
+| A program loaded from the payload of an artifact gives the outputs of the workbook it was compiled from. | `the_payload_of_an_artifact_runs_as_the_one_compiled` in `sheetrs-compile` |
 | The macro modules of the workbook travel with the compiled form, and the macro warning (`Compiled.report.security_warning` when compiling, `Program::security_warning` when loading) is given only when a formula that survived the pruning, or a defined name, calls a function that LibreOffice does not have, in a workbook that holds macro code. | `macro_warning_follows_the_formulas_that_stay` in `sheetrs-compile` |
 | The workbook that the artifact writes out of the embedded file keeps the number format of a cell. | `embedded_book_keeps_number_formats` in `sheetrs-compile` |
 | The workbook that the artifact writes out of the embedded file keeps the data validations of its sheets. | `embedded_book_keeps_data_validations` in `sheetrs-compile` |
 | The book that the artifact writes (`run_book`, then `write_book`) is, byte by byte, the book that the flow without compiling writes for the same inputs, with every formula calculated, in XLSX, ODS and delimited text. | `compiled_xlsx_book_is_the_uncompiled_book`, `compiled_ods_book_is_the_uncompiled_book` and `compiled_csv_book_is_the_uncompiled_book` in `sheetrs-compile` |
 | What the compiled form leaves out (styles, number formats, validations, notes and their drawing, the relationships of the sheet) is in the XLSX that the artifact writes, the parts of the package as the embedded file held them. | `xlsx_book_written_carries_what_the_compiled_form_leaves_out` in `sheetrs-compile` |
 | A workbook that calculates with precision as shown keeps the number format of each cell that holds a number, a formula or a cell of an array formula, so that the program loaded from its payload reads and stores the numbers as shown, as the workbook does, whether the inputs change or every formula is calculated. | `compiled_form_calculates_with_precision_as_shown_as_the_workbook_does` in `sheetrs-compile` |
-| The values of the cells of an array formula come back with it, and the cells are not waiting to be calculated. | `model_roundtrip` and `only_dependents_of_changed_inputs_calculated` in `sheetrs-compile` |
+| The values of the cells of an array formula come back with it, and the cells are not waiting to be calculated. | `a_model_is_decoded_as_it_was_encoded` and `only_the_dependents_of_the_changed_inputs_are_calculated` in `sheetrs-compile` |
 | The dependencies read back as the bytes they were written as; cut ones, ones that name more sheets than the workbook has and ones with bytes after the end are refused. | `changed_inputs_calculate_their_dependents` and `cut_dependencies_are_refused` in `sheetrs-calc` |
 
 ## Open defects

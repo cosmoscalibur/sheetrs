@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Writes the tables of the code pages of VBA projects that `sheetrs-xlsx` decodes, from the codecs of Python, which
 are built from the mapping tables that Unicode publishes (`Public/MAPPINGS/VENDORS`), with the single bytes that the
-oracle decodes otherwise (`OVERRIDES`, seen by `code_of_the_modules_as_the_oracle` of `sheetrs-xlsx`).
+oracle decodes otherwise (`OVERRIDES`, seen by `the_code_of_the_modules_is_read_as_the_oracle_reads_it` of `sheetrs-xlsx`).
 
 `gen_codepage_data.py <directory>` writes `cp<number>.bin` for each code page of `CODE_PAGES`: the codes above 0x7F
 that the code page defines, in order, each as two bytes of the code (a code of one byte is below 0x100) and two bytes

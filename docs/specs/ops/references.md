@@ -120,7 +120,7 @@ the planner reads what it names to fuse the operations.
 | `Paste` and `PasteSpecial` take exactly one reference, from whose first cell they start: any other number is `Error::NotOneReference`. `Copy` and `Cut` take several references, as [clipboard](clipboard.md) says. | `paste_takes_one_reference` in `sheetrs-ops` (`Paste` and `PasteSpecial`), and the tests of [clipboard](clipboard.md) |
 | In a plan, the error of an operation comes as `Error::Operation` with its place. | `an_error_in_a_plan_names_the_operation` in `sheetrs-ops` |
 | A part of a literal reference fuses with the lines it names, and a search is a boundary the planner does not cross. | `a_part_of_a_literal_fuses_with_the_lines_it_names` and `a_search_is_a_boundary_of_the_plan` in `sheetrs-ops` |
-| The planned run leaves what the run in order leaves, on random plans whose references come from literals, parts, extensions and searches. | `short_plans_match_order` and `long_plans_match_order` in `sheetrs-ops` |
+| The planned run leaves what the run in order leaves, on random plans whose references come from literals, parts, extensions and searches. | `a_short_plan_gives_what_the_operations_in_order_give` and `a_long_plan_gives_what_the_operations_in_order_give` in `sheetrs-ops` |
 
 ## Open defects
 
