@@ -90,7 +90,7 @@ fn number(value: f64) -> Scalar {
 }
 
 #[test]
-fn detect_formulas_outputs_constants_inputs() -> TestResult {
+fn detection_takes_formulas_as_outputs_and_constants_as_inputs() -> TestResult {
     let manifest = detect(&model()?)?;
     let outputs: Vec<&str> = manifest
         .outputs
@@ -121,7 +121,8 @@ fn detect_formulas_outputs_constants_inputs() -> TestResult {
 /// A blank cell that a formula names by itself is an input; a blank cell inside a range is not.
 /// When a formula reads cells that its text does not name, every constant is an input.
 #[test]
-fn detect_blank_cells_and_unknown_reads() -> TestResult {
+fn detection_takes_a_blank_cell_named_alone_as_input_and_every_constant_when_reads_are_unknown()
+-> TestResult {
     let book = workbook(
         &[(
             "S",
@@ -163,7 +164,7 @@ fn detect_blank_cells_and_unknown_reads() -> TestResult {
 }
 
 #[test]
-fn manifest_json_roundtrip() -> TestResult {
+fn a_manifest_is_read_from_json_as_it_was_written() -> TestResult {
     let manifest = detect(&model()?)?;
     assert_eq!(
         Manifest::from_json(manifest.to_json()?.as_bytes())?,
@@ -607,7 +608,7 @@ fn manifest_rejects_what_it_does_not_define() {
 }
 
 #[test]
-fn model_roundtrip() -> TestResult {
+fn a_model_is_decoded_as_it_was_encoded() -> TestResult {
     let original = model()?;
     let (bytes, counts) = encode(&original, None)?;
     assert_eq!(counts.cells, counts.kept);
@@ -638,7 +639,7 @@ fn model_roundtrip() -> TestResult {
 }
 
 #[test]
-fn run_matches_direct_calculation() -> TestResult {
+fn a_run_gives_what_the_direct_calculation_gives() -> TestResult {
     let mut original = model()?;
     let compiled = compile(&mut original, None, None)?;
     let mut program = Program::load(&compiled.payload)?;
@@ -714,7 +715,7 @@ fn run_matches_direct_calculation() -> TestResult {
 }
 
 #[test]
-fn declared_outputs_prune_unread() -> TestResult {
+fn declared_outputs_prune_what_no_output_reads() -> TestResult {
     let mut original = model()?;
     let manifest = Manifest::from_json(
         br#"{"version": 2, "inputs": [{"name": "rate", "ref": "Data!B1"},
@@ -754,7 +755,7 @@ fn declared_outputs_prune_unread() -> TestResult {
 }
 
 #[test]
-fn detected_prunes_presentation() -> TestResult {
+fn detected_outputs_prune_what_only_presents() -> TestResult {
     let compiled = compile(&mut model()?, None, None)?;
     assert!(compiled.report.counts.kept < compiled.report.counts.cells);
     let kept = sheetrs_compile::workbook_of(&compiled.payload)?;
@@ -783,7 +784,7 @@ fn three(formula_c: &str) -> Result<Workbook, Box<dyn std::error::Error>> {
 }
 
 #[test]
-fn middle_sheet_dropped() -> TestResult {
+fn a_middle_sheet_that_no_output_reads_is_dropped() -> TestResult {
     let compiled = compile(&mut three("In!A1*2")?, None, None)?;
     let kept = sheetrs_compile::workbook_of(&compiled.payload)?;
     let names: Vec<_> = kept.sheets().map(|view| view.name().to_owned()).collect();
@@ -798,7 +799,7 @@ fn middle_sheet_dropped() -> TestResult {
 }
 
 #[test]
-fn name_of_dropped_sheet_goes() -> TestResult {
+fn the_names_of_a_dropped_sheet_are_dropped_with_it() -> TestResult {
     let mut book = three("In!A1*Local")?;
     for (sheet, scope) in [("Out", 2), ("Mid", 1)] {
         book.define_name(sheetrs_core::NamedExpression {
@@ -828,7 +829,7 @@ fn name_of_dropped_sheet_goes() -> TestResult {
 }
 
 #[test]
-fn span_keeps_sheets() -> TestResult {
+fn a_range_of_sheets_keeps_the_sheets_between_its_ends() -> TestResult {
     let mut book = workbook(
         &[
             ("S1", vec![("A1", num(1.0))]),
@@ -852,7 +853,7 @@ fn span_keeps_sheets() -> TestResult {
 }
 
 #[test]
-fn sheets_count_keeps_all() -> TestResult {
+fn a_call_that_counts_the_sheets_keeps_all_of_them() -> TestResult {
     let mut book = workbook(
         &[
             ("S1", vec![("A1", formula("_xlfn.SHEETS()"))]),
@@ -1075,7 +1076,7 @@ fn counting_call_is_found_by_the_parser() -> TestResult {
 }
 
 #[test]
-fn sheet_position_kept() -> TestResult {
+fn a_call_that_gives_the_position_of_a_sheet_keeps_its_place() -> TestResult {
     let mut book = three("In!A1+_xlfn.SHEET(Out!A2)")?;
     let compiled = compile(&mut book, None, None)?;
     let kept = sheetrs_compile::workbook_of(&compiled.payload)?;
@@ -1095,7 +1096,7 @@ fn sheet_position_kept() -> TestResult {
 }
 
 #[test]
-fn array_formula_whole() -> TestResult {
+fn an_array_formula_is_kept_whole() -> TestResult {
     let manifest =
         Manifest::from_json(br#"{"version": 2, "outputs": [{"ref": "Calc!D2"}], "inputs": []}"#)?;
     let compiled = compile(&mut model()?, Some(&manifest), None)?;
@@ -1115,7 +1116,7 @@ fn array_formula_whole() -> TestResult {
 }
 
 #[test]
-fn indirect_stops_pruning() -> TestResult {
+fn a_formula_that_calls_indirect_stops_the_pruning() -> TestResult {
     let mut book = workbook(
         &[(
             "S",
@@ -1149,7 +1150,7 @@ fn indirect_stops_pruning() -> TestResult {
 }
 
 #[test]
-fn bad_inputs_refused() -> TestResult {
+fn inputs_that_name_no_cell_or_have_the_wrong_shape_are_refused() -> TestResult {
     let compiled = compile(&mut model()?, None, None)?;
     let mut program = Program::load(&compiled.payload)?;
     let give = |name: &str, data: Data| Values(vec![(name.to_owned(), data)]);
@@ -1174,7 +1175,7 @@ fn bad_inputs_refused() -> TestResult {
 }
 
 #[test]
-fn payload_artifact_roundtrip() -> TestResult {
+fn the_payload_of_an_artifact_runs_as_the_one_compiled() -> TestResult {
     let compiled = compile(&mut model()?, None, None)?;
     let bytes = compiled.payload.to_bytes()?;
     let file = artifact(b"\x7fELF-runtime", &bytes);
@@ -1186,7 +1187,7 @@ fn payload_artifact_roundtrip() -> TestResult {
 }
 
 #[test]
-fn volatile_injected_clock_seed() -> TestResult {
+fn volatile_functions_take_the_clock_and_the_seed_that_are_injected() -> TestResult {
     let mut book = workbook(
         &[(
             "S",
@@ -1225,7 +1226,7 @@ fn volatile_injected_clock_seed() -> TestResult {
 }
 
 #[test]
-fn json_inputs_drive_the_run() -> TestResult {
+fn inputs_in_json_set_the_values_of_a_run() -> TestResult {
     let compiled = compile(&mut model()?, None, None)?;
     let mut program = Program::load(&compiled.payload)?;
     let inputs = Values::from_json(br#"{"inputs": {"Data!B1": 2, "Data!A1:A3": [1, 2, 4]}}"#)?;
@@ -1251,7 +1252,7 @@ fn json_inputs_drive_the_run() -> TestResult {
 }
 
 #[test]
-fn hidden_rows_kept() -> TestResult {
+fn hidden_rows_are_kept_by_compilation() -> TestResult {
     use sheetrs_core::{LineAttrs, LineVisibility};
     let mut book = Workbook::new();
     let mut builder = book.sheet_builder("S");
@@ -1282,7 +1283,7 @@ fn xlsx_of(book: &Workbook) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
 }
 
 #[test]
-fn embedded_book_written_with_inputs() -> TestResult {
+fn an_embedded_book_is_written_with_the_inputs_given() -> TestResult {
     use sheetrs_compile::{Book, BookFormat, read_book, write_book};
     // The cached results that the file holds are the ones of the formulas calculated.
     let mut original = model()?;
@@ -1332,7 +1333,7 @@ fn embedded_book_written_with_inputs() -> TestResult {
 }
 
 #[test]
-fn no_embedded_no_book() -> TestResult {
+fn a_payload_without_an_embedded_book_refuses_to_write_one() -> TestResult {
     let compiled = compile(&mut model()?, None, None)?;
     let mut program = Program::load(&compiled.payload)?;
     assert!(matches!(
@@ -1343,7 +1344,7 @@ fn no_embedded_no_book() -> TestResult {
 }
 
 #[test]
-fn sub_range_of_input_is_an_input() -> TestResult {
+fn a_cell_or_a_stretch_of_an_input_range_is_an_input() -> TestResult {
     let compiled = compile(&mut model()?, None, None)?;
     let mut program = Program::load(&compiled.payload)?;
     let give = |name: &str, data: Data| Values(vec![(name.to_owned(), data)]);
@@ -1406,7 +1407,7 @@ fn calculated(program: &mut Program, inputs: &Values) -> Result<usize, Box<dyn s
 }
 
 #[test]
-fn only_dependents_of_changed_inputs_calculated() -> TestResult {
+fn only_the_dependents_of_the_changed_inputs_are_calculated() -> TestResult {
     let compiled = compile(&mut volatile_model()?, None, None)?;
     let mut program = Program::load(&compiled.payload)?;
     let give = |cell: &str, value: f64| Values(vec![(cell.to_owned(), Data::Cell(number(value)))]);
@@ -1430,7 +1431,7 @@ fn only_dependents_of_changed_inputs_calculated() -> TestResult {
 }
 
 #[test]
-fn compiled_run_is_the_runtime_flow() -> TestResult {
+fn a_compiled_run_gives_what_the_runtime_flow_gives() -> TestResult {
     use sheetrs_compile::{Book, BookFormat, read_book, reference_run};
     let mut original = volatile_model()?;
     recalculate(
@@ -1472,7 +1473,7 @@ fn compiled_run_is_the_runtime_flow() -> TestResult {
 }
 
 #[test]
-fn calculating_everything_compiled_is_the_runtime_flow() -> TestResult {
+fn a_compiled_run_that_calculates_everything_gives_what_the_runtime_flow_gives() -> TestResult {
     use sheetrs_compile::{Book, BookFormat, read_book, reference_run};
     let mut original = volatile_model()?;
     recalculate(
@@ -1519,7 +1520,7 @@ fn calculating_everything_compiled_is_the_runtime_flow() -> TestResult {
 }
 
 #[test]
-fn iteration_compiled_run_is_the_runtime_flow() -> TestResult {
+fn a_compiled_run_with_iteration_gives_what_the_runtime_flow_gives() -> TestResult {
     use sheetrs_compile::{Book, BookFormat, read_book, reference_run};
     use sheetrs_core::{Iteration, Settings};
     let mut original = workbook(

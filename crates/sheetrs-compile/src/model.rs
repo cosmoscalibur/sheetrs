@@ -1015,7 +1015,7 @@ mod tests {
     }
 
     #[test]
-    fn column_widths_and_digit_kept() -> Result<(), Error> {
+    fn column_widths_and_the_digit_width_survive_encoding() -> Result<(), Error> {
         let mut workbook = Workbook::new();
         workbook.set_default_font("Arial", 12.0);
         workbook.set_cell_style_digit_twips(111.0);

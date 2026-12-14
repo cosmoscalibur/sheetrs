@@ -185,7 +185,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn input_json_forms() {
+    fn input_json_reads_cells_ranges_and_tables_of_every_scalar() {
         let values = Values::from_json(
             br##"{"S!A1": 1.5, "S!A2": "x", "S!A3": true, "S!A4": null, "S!A5": {"error": "#N/A"},
                   "S!B1:B2": [1, 2], "S!C1:D2": [[1, 2], [3, 4]]}"##,
@@ -216,7 +216,7 @@ mod tests {
     }
 
     #[test]
-    fn input_json_rejects_bad_data() {
+    fn input_json_that_is_not_an_object_of_cells_is_refused() {
         for text in [
             "[]",
             "3",
@@ -229,7 +229,7 @@ mod tests {
     }
 
     #[test]
-    fn outputs_write_json() {
+    fn outputs_are_written_as_json() {
         let values = Values(vec![
             ("a".to_owned(), Data::Cell(Scalar::Number(0.5))),
             (

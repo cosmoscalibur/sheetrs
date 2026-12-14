@@ -165,7 +165,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reference_parse_display_roundtrip() {
+    fn a_reference_is_displayed_as_it_was_parsed() {
         for text in [
             "Data!A1",
             "Data!A1:B7",
@@ -183,7 +183,7 @@ mod tests {
     }
 
     #[test]
-    fn reference_rejects_bad_text() {
+    fn a_text_that_is_not_a_sheet_and_an_area_is_refused_as_a_reference() {
         for text in [
             "A1",
             "!A1",

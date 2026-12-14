@@ -128,7 +128,7 @@ mod tests {
     }
 
     #[test]
-    fn union_merge_wide() {
+    fn rectangles_added_to_a_set_are_merged_into_their_union() {
         let mut set = CellSet::new();
         set.add((0, 0), (0, 4), (1, 2));
         set.add((0, 0), (5, 9), (1, 1));
