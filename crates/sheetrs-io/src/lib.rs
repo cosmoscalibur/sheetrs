@@ -758,7 +758,7 @@ mod tests {
     }
 
     #[test]
-    fn ods_dates_fractions_no_year_zero() {
+    fn ods_dates_keep_the_fraction_of_a_second_and_have_no_year_zero() {
         let serial = |text| iso_date(text, DateSystem::Date1900, DateRules::ODS);
         assert_eq!(
             serial("2020-01-02T12:00:00.5"),
@@ -768,7 +768,7 @@ mod tests {
     }
 
     #[test]
-    fn system_1904_epoch() {
+    fn the_1904_system_counts_from_1_january_1904() {
         let serial = |text| iso_date(text, DateSystem::Date1904, DateRules::XLSX);
         assert_eq!(serial("1904-01-01"), Some(0.0));
         assert_eq!(serial("2020-01-02"), Some(42_370.0));
