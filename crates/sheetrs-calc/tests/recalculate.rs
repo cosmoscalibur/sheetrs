@@ -63,7 +63,8 @@ fn value_of(workbook: &Workbook, row: u32, col: u32) -> Result<Value, Box<dyn St
 }
 
 #[test]
-fn stale_volatile_readers_recalculate() -> Result<(), Box<dyn StdError>> {
+fn the_readers_of_a_stale_cell_and_of_a_volatile_one_are_calculated_again()
+-> Result<(), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     put(&mut sheet, 0, 0, Value::Number(1.0), None, false)?;
@@ -93,7 +94,8 @@ fn stale_volatile_readers_recalculate() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn flagged_readers_recalculate() -> Result<(), Box<dyn StdError>> {
+fn the_readers_of_a_flagged_cell_are_calculated_again_and_the_others_keep_their_values()
+-> Result<(), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     put(&mut sheet, 0, 0, Value::Number(1.0), None, false)?;
@@ -114,7 +116,7 @@ fn flagged_readers_recalculate() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn range_reads_after_formulas() -> Result<(), Box<dyn StdError>> {
+fn a_range_is_read_after_the_formulas_of_its_cells() -> Result<(), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     // `A1` reads the range under it, whose cells are calculated in the order of the rows.
@@ -129,7 +131,7 @@ fn range_reads_after_formulas() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn self_reading_circular() -> Result<(), Box<dyn StdError>> {
+fn formulas_that_read_each_other_give_err_522() -> Result<(), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     put(&mut sheet, 0, 0, Value::Empty, Some("B1+1"), true)?;
@@ -151,7 +153,7 @@ fn self_reading_circular() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn unread_text_keeps_value() -> Result<(), Box<dyn StdError>> {
+fn a_text_that_cannot_be_read_keeps_its_cached_value() -> Result<(), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     workbook.add_numbered_external_link(1, "ext.xlsx");
     let mut sheet = workbook.sheet_builder("S1");
@@ -171,7 +173,7 @@ fn unread_text_keeps_value() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn long_chain_calculates() -> Result<(), Box<dyn StdError>> {
+fn a_chain_of_a_hundred_thousand_formulas_calculates() -> Result<(), Box<dyn StdError>> {
     let rows: u32 = 100_000;
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
@@ -196,7 +198,8 @@ fn long_chain_calculates() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn untaken_self_branch_not_circular() -> Result<(), Box<dyn StdError>> {
+fn a_branch_that_reads_its_own_cell_and_is_not_taken_is_not_circular()
+-> Result<(), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     put(&mut sheet, 0, 0, Value::Empty, Some("IF(1,5,B1)"), true)?;
@@ -210,7 +213,8 @@ fn untaken_self_branch_not_circular() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn mutual_readers_recalculate_stale() -> Result<(), Box<dyn StdError>> {
+fn formulas_that_read_each_other_are_calculated_again_when_stale() -> Result<(), Box<dyn StdError>>
+{
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     put(
@@ -230,7 +234,8 @@ fn mutual_readers_recalculate_stale() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn loaded_stale_readers_keep_text_and_number() -> Result<(), Box<dyn StdError>> {
+fn the_readers_of_a_stale_cell_loaded_from_a_file_keep_their_text_and_number()
+-> Result<(), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     put(&mut sheet, 0, 0, Value::Number(1.0), None, false)?;
@@ -277,7 +282,7 @@ fn loaded_stale_readers_keep_text_and_number() -> Result<(), Box<dyn StdError>> 
 }
 
 #[test]
-fn loop_readers_recalculate() -> Result<(), Box<dyn StdError>> {
+fn the_readers_of_a_loop_are_calculated_again() -> Result<(), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     put(
@@ -297,7 +302,7 @@ fn loop_readers_recalculate() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn self_reading_volatile_reach_readers() -> Result<(), Box<dyn StdError>> {
+fn a_volatile_cell_that_reads_itself_reaches_its_readers() -> Result<(), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     // `A1` reads itself, `B1` reads it; `C1` is stale and reads `NOW()` in `D1`, `E1` reads `C1`.
@@ -317,7 +322,8 @@ fn self_reading_volatile_reach_readers() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn formula_reads_name_target() -> Result<(), Box<dyn StdError>> {
+fn a_formula_that_reads_a_name_is_calculated_after_the_cell_the_name_points_at()
+-> Result<(), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     workbook.define_name(sheetrs_core::NamedExpression {
         name: "Base".to_owned(),
@@ -335,7 +341,7 @@ fn formula_reads_name_target() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn sheet_range_reads_after_formulas() -> Result<(), Box<dyn StdError>> {
+fn a_range_of_sheets_is_read_after_the_formulas_of_its_cells() -> Result<(), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut first = workbook.sheet_builder("S1");
     put(
@@ -357,7 +363,7 @@ fn sheet_range_reads_after_formulas() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn array_formula_fills_each_cell() -> Result<(), Box<dyn StdError>> {
+fn an_array_formula_fills_each_cell_of_its_area() -> Result<(), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     for (row, number) in [1.0, 2.0, 3.0].into_iter().enumerate() {
@@ -392,7 +398,7 @@ fn array_formula_fills_each_cell() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn array_cell_formula_braces() -> Result<(), Box<dyn StdError>> {
+fn a_cell_of_an_array_formula_reads_its_formula_in_braces() -> Result<(), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     put(&mut sheet, 0, 0, Value::Number(1.0), None, false)?;
@@ -435,7 +441,7 @@ fn array_cell_formula_braces() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn blocked_spill_errors_only_dynamic() -> Result<(), Box<dyn StdError>> {
+fn a_blocked_spill_is_an_error_only_for_a_dynamic_array() -> Result<(), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     for (row, number) in [1.0, 2.0, 3.0].into_iter().enumerate() {
@@ -501,7 +507,7 @@ fn spill_past_the_last_row_or_column_errors() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn sums_carry_each_addition_error() -> Result<(), Box<dyn StdError>> {
+fn a_sum_carries_the_rounding_of_each_addition() -> Result<(), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     // Ten times 0.1 add up to 0.9999999999999999 when each addition rounds on its own.
@@ -542,7 +548,7 @@ fn sums_carry_each_addition_error() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn empty_array_cell_reads_zero() -> Result<(), Box<dyn StdError>> {
+fn an_empty_cell_of_an_array_reads_zero() -> Result<(), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     put(&mut sheet, 0, 0, Value::Text("x".into()), None, false)?;
@@ -559,7 +565,7 @@ fn empty_array_cell_reads_zero() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn concatenate_maps_arrays_cuts_ranges() -> Result<(), Box<dyn StdError>> {
+fn concatenate_maps_over_arrays_and_cuts_ranges() -> Result<(), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     put(&mut sheet, 0, 0, Value::Text("x".into()), None, false)?;
@@ -595,7 +601,8 @@ fn concatenate_maps_arrays_cuts_ranges() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn empty_result_reads_empty() -> Result<(), Box<dyn StdError>> {
+fn a_cell_read_as_empty_gives_empty_results_and_the_tests_that_tell_empty_from_text()
+-> Result<(), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     put(&mut sheet, 0, 1, Value::Empty, Some("A1"), true)?;
@@ -621,7 +628,8 @@ fn empty_result_reads_empty() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn lookup_stops_found_value() -> Result<(), Box<dyn StdError>> {
+fn a_lookup_that_finds_its_value_does_not_read_the_cells_after_it() -> Result<(), Box<dyn StdError>>
+{
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     // `A1` looks in the row `A2:C2` for a value that is found in `A2`, and `C2` reads `A1`.
@@ -657,7 +665,7 @@ fn lookup_stops_found_value() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn conditional_sum_reads_only_picked_cells() -> Result<(), Box<dyn StdError>> {
+fn a_conditional_sum_reads_only_the_cells_it_picks() -> Result<(), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     // `C1` sums the cells of `B1:B3` where `A1:A3` is 1, and `B3`, which is not picked, reads `C1`.
@@ -706,7 +714,7 @@ fn line_break_row(read: &str, length: f64, count: f64) -> [Value; 7] {
 }
 
 #[test]
-fn line_breaks_cell_lost_range_kept() -> Result<(), Box<dyn StdError>> {
+fn line_breaks_are_lost_in_a_cell_and_kept_in_a_range() -> Result<(), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     // By row: a line feed, a carriage return, two line feeds, a trailing and a leading line feed,
@@ -875,7 +883,7 @@ fn offset_clock_is_the_system_time_in_utc_plus_the_offset() -> Result<(), Box<dy
 
 /// An offset is under a day, east or west, which is what `+hh:mm` can write.
 #[test]
-fn offset_is_under_a_day() {
+fn an_offset_is_under_a_day() {
     for minutes in [0, 1, -1, 1_439, -1_439] {
         assert_eq!(
             Offset::from_minutes(minutes).map(Offset::minutes),
@@ -1008,7 +1016,7 @@ fn every_call_gives_the_moment_that_is_given() -> Result<(), Box<dyn StdError>> 
 /// Only `NOW` and `TODAY` read the clock: with the date system out of reach of it, a calculation of every formula that
 /// calls neither is fine, and one that calls either is the clock error.
 #[test]
-fn clock_is_read_only_by_now_and_today() -> Result<(), Box<dyn StdError>> {
+fn the_clock_is_read_only_by_now_and_today() -> Result<(), Box<dyn StdError>> {
     let out_of_reach =
         |formula: &str| -> Result<Result<f64, sheetrs_calc::Error>, Box<dyn StdError>> {
             let mut workbook = Workbook::new();
@@ -1039,7 +1047,7 @@ fn clock_is_read_only_by_now_and_today() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn subtotal_excludes_itself() -> Result<(), Box<dyn StdError>> {
+fn a_subtotal_does_not_read_the_subtotals_in_its_range() -> Result<(), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     put(&mut sheet, 0, 0, Value::Number(1.0), None, false)?;

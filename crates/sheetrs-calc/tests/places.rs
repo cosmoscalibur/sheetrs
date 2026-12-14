@@ -37,7 +37,7 @@ fn book() -> Result<Workbook, Box<dyn std::error::Error>> {
 }
 
 #[test]
-fn places_apart_from_reads() -> TestResult {
+fn a_reference_that_gives_its_place_is_a_place_of_the_cone_and_not_an_area() -> TestResult {
     let workbook = book()?;
     let dependencies = Dependencies::of(&workbook);
     let cone = dependencies.cone(&workbook, 0, at(0, 0), at(0, 0));
@@ -50,7 +50,7 @@ fn places_apart_from_reads() -> TestResult {
 }
 
 #[test]
-fn places_through_formulas() -> TestResult {
+fn the_places_of_the_cone_are_reached_through_formulas() -> TestResult {
     let workbook = book()?;
     let cone = Dependencies::of(&workbook).cone(&workbook, 0, at(2, 0), at(2, 0));
     assert_eq!(cone.areas, vec![one(0, 0)]);

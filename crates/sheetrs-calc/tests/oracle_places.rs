@@ -17,7 +17,7 @@ const DIR: &str = env!("CARGO_TARGET_TMPDIR");
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn position_readers_follow_changed_cell() -> TestResult {
+fn position_readers_calculate_as_the_oracle_after_a_cell_changes() -> TestResult {
     let formulas = [
         "ROW(A5)",
         "COLUMN(A5)",

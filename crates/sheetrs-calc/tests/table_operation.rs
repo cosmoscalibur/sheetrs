@@ -1,5 +1,5 @@
 //! `MULTIPLE.OPERATIONS` (`TABLE` in XLSX): the replacement of cells through chains and pairs of cells, and the
-//! errors of ranges and loops. `table_operation_follows_oracle` in `oracle_sums.rs` is the comparison with the oracle.
+//! errors of ranges and loops. `multiple_operations_give_the_values_of_the_oracle` in `oracle_sums.rs` is the comparison with the oracle.
 
 use std::error::Error as StdError;
 
@@ -79,7 +79,8 @@ fn replacements_reach_through_chains_and_pairs() -> Result<(), Box<dyn StdError>
 }
 
 #[test]
-fn ranges_arguments_and_loops_are_errors() -> Result<(), Box<dyn StdError>> {
+fn replacements_over_ranges_bad_arguments_and_loops_give_err_504() -> Result<(), Box<dyn StdError>>
+{
     let parameter = Value::Error(ErrorKind::Other("Err:504".into()));
     let values = calculate(
         &[("A1", 3.0), ("A2", 2.0), ("R1", 10.0)],

@@ -279,7 +279,7 @@ fn ulp(number: f64) -> f64 {
 /// where the others give the first.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn sum_error_order() -> TestResult {
+fn the_error_of_a_sum_over_cells_with_errors_is_the_one_of_the_oracle() -> TestResult {
     let mut data = BTreeMap::new();
     for (at, content) in [
         ("A1", Data::Formula("NA()")),
@@ -791,7 +791,7 @@ fn rounding_lookups_line_breaks_code_pages_and_unique_match_the_oracle() -> Test
 /// function takes as a range.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn ranges_nested_in_folds() -> TestResult {
+fn ranges_nested_in_folding_functions_stay_ranges_as_in_the_oracle() -> TestResult {
     let mut data = BTreeMap::new();
     let values = [
         [1.0, 4.0, 0.0, 7.0, 8.0],
@@ -868,7 +868,8 @@ fn ranges_nested_in_folds() -> TestResult {
 /// the errors of cells in each position.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn error_precedence_by_family() -> TestResult {
+fn the_error_of_two_error_arguments_is_the_one_of_the_oracle_in_every_family_of_functions()
+-> TestResult {
     let mut data = BTreeMap::new();
     // `#N/A`, `#DIV/0!`, `#NUM!`, `#VALUE!`, `#NAME?`, `#REF!` and the `Err:504` that a call with
     // arguments that do not fit gives.
@@ -942,12 +943,13 @@ fn error_precedence_by_family() -> TestResult {
     Ok(())
 }
 
-/// The same as [`error_precedence_by_family`] for the other functions of two or three scalar arguments.
+/// The same as [`the_error_of_two_error_arguments_is_the_one_of_the_oracle_in_every_family_of_functions`] for the other functions of two or three scalar arguments.
 /// Left out, because the oracle's order is not the one of a cell read last first and it is not known: `LOOKUP`,
 /// `CEILING`, `FLOOR` and a range between two cells that are errors (`SUM(A1:A2)`).
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn error_precedence_other_functions() -> TestResult {
+fn the_error_of_two_error_arguments_is_the_one_of_the_oracle_in_the_other_functions() -> TestResult
+{
     let mut data = BTreeMap::new();
     for (row, text) in [
         "NA()",
@@ -1055,7 +1057,7 @@ fn index_with_a_position_outside_the_range_gives_the_error_of_the_oracle() -> Te
     Ok(())
 }
 
-/// What a cell of the grid of `aggregate_order_random` holds, and the area that an argument covers.
+/// What a cell of the grid of `random_aggregates_give_the_error_and_the_bits_of_the_oracle` holds, and the area that an argument covers.
 mod random_grid {
     use proptest::prelude::*;
     use proptest::strategy::ValueTree;
@@ -1145,7 +1147,7 @@ mod random_grid {
 /// every aggregate that folds its arguments gives the error and the bits of the oracle.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn aggregate_order_random() -> TestResult {
+fn random_aggregates_give_the_error_and_the_bits_of_the_oracle() -> TestResult {
     let names = [
         "SUM", "AVERAGE", "MAX", "MIN", "PRODUCT", "SUMSQ", "COUNT", "MEDIAN",
     ];
@@ -1218,7 +1220,7 @@ fn sum_and_max_of_a_column_with_errors_give_the_error_of_the_oracle() -> TestRes
     Ok(())
 }
 
-/// The functions of two arguments of `argument_error_order`.
+/// The functions of two arguments of `the_error_of_a_function_of_two_or_three_arguments_is_the_one_of_the_oracle`.
 const TWO_ARGUMENTS: [&str; 22] = [
     "CEILING.XCL",
     "FLOOR.XCL",
@@ -1244,7 +1246,7 @@ const TWO_ARGUMENTS: [&str; 22] = [
     "INDEX",
 ];
 
-/// The functions of three arguments of `argument_error_order`.
+/// The functions of three arguments of `the_error_of_a_function_of_two_or_three_arguments_is_the_one_of_the_oracle`.
 const THREE_ARGUMENTS: [&str; 10] = [
     "SUBSTITUTE",
     "REPLACE",
@@ -1258,7 +1260,7 @@ const THREE_ARGUMENTS: [&str; 10] = [
     "HLOOKUP",
 ];
 
-/// The calls of `argument_error_order` that are open defects of `docs/specs/formulas/values.md`: the approximate
+/// The calls of `the_error_of_a_function_of_two_or_three_arguments_is_the_one_of_the_oracle` that are open defects of `docs/specs/formulas/values.md`: the approximate
 /// search over a vector whose items are errors.
 const APPROXIMATE_SEARCH_OVER_ERROR_ITEMS: [&str; 3] = [
     "VLOOKUP(A5,A1:B2,A5)",
@@ -1270,7 +1272,7 @@ const APPROXIMATE_SEARCH_OVER_ERROR_ITEMS: [&str; 3] = [
 /// empty cells, or ranges of them: the error is the one of the oracle.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn argument_error_order() -> TestResult {
+fn the_error_of_a_function_of_two_or_three_arguments_is_the_one_of_the_oracle() -> TestResult {
     let cells = [
         Data::Formula("NA()"),
         Data::Formula("1/0"),
@@ -1349,7 +1351,7 @@ fn argument_error_order() -> TestResult {
 /// of the oracle, for every pair of ranges of the same and of different sizes.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn vector_error_order() -> TestResult {
+fn the_error_of_a_function_over_two_vectors_is_the_one_of_the_oracle() -> TestResult {
     let cells = [
         Data::Formula("NA()"),
         Data::Formula("1/0"),
@@ -1424,7 +1426,7 @@ fn bit_distance(first: u64, second: u64) -> u64 {
 /// `functions/gauss.rs`) agrees to the bit on nearly all of them and to two units on all of them.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn gauss_follows_oracle() -> TestResult {
+fn gauss_agrees_with_the_oracle_over_random_arguments() -> TestResult {
     use proptest::prelude::*;
     use proptest::strategy::ValueTree;
     use proptest::test_runner::{Config, RngAlgorithm, TestRng, TestRunner};
@@ -1534,7 +1536,8 @@ const NORMSINV_PROBABILITIES_OF_UNKNOWN_CAUSE: &[(&str, u64)] = &[
 /// `erfc` multiplies two exponentials); calculated with glibc, the same formulas give the oracle's bits.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn normal_family_follows_oracle() -> TestResult {
+fn the_normal_distribution_functions_agree_with_the_oracle_to_two_units_of_the_last_place()
+-> TestResult {
     use proptest::prelude::*;
     use proptest::strategy::ValueTree;
     use proptest::test_runner::{Config, RngAlgorithm, TestRng, TestRunner};
@@ -1575,7 +1578,7 @@ fn normal_family_follows_oracle() -> TestResult {
     Ok(())
 }
 
-/// The cells that the calls of `table_operation_follows_oracle` read.
+/// The cells that the calls of `multiple_operations_give_the_values_of_the_oracle` read.
 fn table_data() -> BTreeMap<String, Data> {
     let mut data = BTreeMap::new();
     for (at, content) in [
@@ -1629,7 +1632,7 @@ fn table_data() -> BTreeMap<String, Data> {
     data
 }
 
-/// The calls of `table_operation_follows_oracle`.
+/// The calls of `multiple_operations_give_the_values_of_the_oracle`.
 const TABLE_CALLS: &[&str] = &[
     "B1,A1,R1",
     "D1,A1,R1",
@@ -1710,7 +1713,7 @@ const TABLE_CALLS: &[&str] = &[
 /// hold a replaced cell (`Err:504`).
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn table_operation_follows_oracle() -> TestResult {
+fn multiple_operations_give_the_values_of_the_oracle() -> TestResult {
     let formulas: Vec<(String, String)> = TABLE_CALLS
         .iter()
         .map(|call| {

@@ -2817,7 +2817,7 @@ mod tests {
     }
 
     #[test]
-    fn readers_match_one_by_one() {
+    fn the_readers_of_a_rectangle_are_those_of_its_cells_one_by_one() {
         let workbook = workbook();
         let graph = Graph::of(&workbook);
         for sheet in 0..2 {
@@ -2841,7 +2841,7 @@ mod tests {
     }
 
     #[test]
-    fn refresh_follows_values() {
+    fn the_refresh_of_the_graph_follows_the_cleared_and_stale_formulas() {
         let mut workbook = workbook();
         let mut graph = Graph::of(&workbook);
         assert!(graph.refresh(&workbook));

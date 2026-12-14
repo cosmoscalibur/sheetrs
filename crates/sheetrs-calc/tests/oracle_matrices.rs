@@ -190,7 +190,7 @@ fn measured(
 /// substitutions add the entry of the right side and the products with compensation, in that order.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn minverse_distance_by_order() -> TestResult {
+fn minverse_and_mdeterm_give_the_bits_of_the_oracle_at_every_order() -> TestResult {
     let found = measured(&ORDERS, |range, _| format!("MINVERSE({range})"), |n| (n, n))?;
     assert_eq!(
         found
@@ -220,7 +220,7 @@ fn minverse_distance_by_order() -> TestResult {
 /// of freedom.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn regression_distance_by_order() -> TestResult {
+fn linest_and_trend_give_the_bits_of_the_oracle_at_every_order() -> TestResult {
     let variables = |range: &str, n: usize| {
         let last = format!("{}{n}", letter(n - 3));
         let dependent = format!("{}1:{}{n}", letter(n - 2), letter(n - 2));
@@ -341,7 +341,8 @@ fn extent_differences(
 /// cell of the area is the oracle's, the `#N/A` of the cells that the result does not reach included.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn array_formula_extent() -> TestResult {
+fn an_array_formula_area_has_the_cells_of_the_oracle_whatever_the_shape_of_its_result() -> TestResult
+{
     // The formulas in the grammar of XLSX.
     let formulas = [
         "{1;2}",

@@ -59,7 +59,7 @@ fn address(pos: CellPos) -> String {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn circular_references_found_as_oracle() -> TestResult {
+fn circular_references_are_the_ones_the_oracle_finds() -> TestResult {
     let bytes = package(&Book {
         generator: Some("Microsoft Excel"),
         sheets: &[("S1", CELLS), ("S2", &[("A1", Content::Formula("S1!A4"))])],

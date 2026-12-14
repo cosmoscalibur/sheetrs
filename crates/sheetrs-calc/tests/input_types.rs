@@ -87,7 +87,7 @@ fn results(a1: Option<Cell>) -> Result<Vec<Value>, Box<dyn std::error::Error>> {
 }
 
 #[test]
-fn input_of_another_type() -> TestResult {
+fn an_input_of_each_type_gives_the_results_of_its_readers() -> TestResult {
     let (na, div) = (ErrorKind::Na, ErrorKind::DivZero);
     let cases = [
         // A number; `A2` is 5 as well, so `COUNT` is 2.

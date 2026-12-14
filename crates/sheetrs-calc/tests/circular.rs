@@ -60,7 +60,7 @@ fn assert_calculation_agrees(workbook: &mut Workbook) -> TestResult {
 }
 
 #[test]
-fn loops_found_with_their_formulas() -> TestResult {
+fn circular_references_are_found_with_the_formulas_of_each_loop() -> TestResult {
     let mut workbook = workbook_of(&[
         (0, 0, "B1+1"),
         (0, 1, "A1+1"),
@@ -83,7 +83,7 @@ fn loops_found_with_their_formulas() -> TestResult {
 }
 
 #[test]
-fn loops_across_sheets_names_and_arrays() -> TestResult {
+fn circular_references_are_found_across_sheets_names_and_arrays() -> TestResult {
     let mut workbook = Workbook::new();
     let mut first = workbook.sheet_builder("S1");
     fill(&mut first, &[(0, 0, "S2!A1*2"), (4, 0, "total+1")])?;
@@ -111,7 +111,8 @@ fn loops_across_sheets_names_and_arrays() -> TestResult {
 }
 
 #[test]
-fn places_and_untaken_branches() -> TestResult {
+fn a_branch_that_is_not_taken_is_a_circular_reference_and_a_reader_of_a_place_is_not() -> TestResult
+{
     // `ROW` and `COLUMNS` look at the place of their cells; the branch of `IF` that reads its own
     // cell is not taken when the formula is calculated, and is read all the same.
     let mut workbook = workbook_of(&[
@@ -129,7 +130,7 @@ fn places_and_untaken_branches() -> TestResult {
 }
 
 #[test]
-fn workbook_left_as_it_was() -> TestResult {
+fn finding_circular_references_leaves_the_workbook_as_it_was() -> TestResult {
     let workbook = workbook_of(&[(0, 0, "A1+1")])?;
     assert_eq!(
         find_circular_references(&workbook),
@@ -146,7 +147,7 @@ fn workbook_left_as_it_was() -> TestResult {
 }
 
 #[test]
-fn loops_found_with_iteration_on() -> TestResult {
+fn circular_references_are_found_with_iteration_on() -> TestResult {
     // With iteration on, the calculation gives the loop a number when it settles and `Err:523` when
     // it does not; the loop is a circular reference either way.
     let mut workbook = workbook_of(&[(0, 0, "B1/2+1"), (0, 1, "A1/2")])?;

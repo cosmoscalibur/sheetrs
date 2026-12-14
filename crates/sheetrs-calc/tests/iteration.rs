@@ -48,7 +48,7 @@ const LOOP_THAT_ENDED_AS_ERR_523_CALCULATED_AGAIN: &[&str] =
     &["self_halve_five@hard", "cap_1400@hard"];
 
 #[test]
-fn circular_formulas_iterate() -> Result<(), Box<dyn StdError>> {
+fn circular_formulas_iterate_to_the_values_of_the_oracle() -> Result<(), Box<dyn StdError>> {
     let mut observed: HashMap<(String, usize), String> = HashMap::new();
     let mut still_open: std::collections::HashSet<&str> = std::collections::HashSet::new();
     for line in fs::read_to_string(TABLE)?.lines() {
@@ -154,7 +154,8 @@ fn circular_formulas_iterate() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn most_steps_with_no_change_end() -> Result<(), Box<dyn StdError>> {
+fn the_largest_step_count_with_a_change_no_step_reaches_ends_as_err_523()
+-> Result<(), Box<dyn StdError>> {
     // The largest count and a minimum change that no step reaches: the loop runs its bounded
     // number of rounds and ends as `Err:523`.
     let mut book = Workbook::new();
