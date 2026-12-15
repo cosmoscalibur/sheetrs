@@ -63,7 +63,7 @@ impl Clock {
         let elapsed = since_epoch()?;
         let seconds = i64::try_from(elapsed.as_secs()).map_err(|_| Error::Clock)?;
         let (offset, fell_to_utc) = match self {
-            Self::Local => local_offset(seconds)?,
+            Self::Local => local_offset(seconds),
             Self::Offset(east) => (i64::from(east.minutes()) * 60, false),
             Self::Fixed(_) | Self::Utc => (0, false),
         };
@@ -85,17 +85,18 @@ impl Clock {
 /// The offset from UTC, in seconds, of the time zone of the system at the instant `seconds` after the Unix epoch, and
 /// whether it is UTC because the platform has no time zone.
 #[cfg(not(target_family = "wasm"))]
-fn local_offset(seconds: i64) -> Result<(i64, bool), Error> {
-    let instant = jiff::Timestamp::new(seconds, 0).map_err(|_| Error::Clock)?;
-    Ok((
-        i64::from(jiff::tz::TimeZone::system().to_offset(instant).seconds()),
-        false,
-    ))
+fn local_offset(seconds: i64) -> (i64, bool) {
+    jiff::Timestamp::new(seconds, 0).map_or((0, true), |instant| {
+        (
+            i64::from(jiff::tz::TimeZone::system().to_offset(instant).seconds()),
+            false,
+        )
+    })
 }
 
 #[cfg(target_family = "wasm")]
-fn local_offset(_seconds: i64) -> Result<(i64, bool), Error> {
-    Ok((0, true))
+fn local_offset(_seconds: i64) -> (i64, bool) {
+    (0, true)
 }
 
 /// The time since the Unix epoch that the system gives. A browser target has no system clock
