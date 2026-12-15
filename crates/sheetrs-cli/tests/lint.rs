@@ -51,11 +51,16 @@ fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
-#[test]
-fn the_report_is_text_json_or_sarif_and_the_exit_code_says_whether_something_was_found()
--> TestResult {
-    let dir = directory("formats")?;
+/// A directory that holds the workbook of [`workbook`] as `book.xlsx`.
+fn directory_with_the_book(name: &str) -> Result<Directory, Box<dyn std::error::Error>> {
+    let dir = directory(name)?;
     sheetrs_xlsx::write(&workbook()?, std::fs::File::create(dir.join("book.xlsx"))?)?;
+    Ok(dir)
+}
+
+#[test]
+fn the_text_report_lists_each_finding_under_its_sheet_and_rule_and_exits_with_one() -> TestResult {
+    let dir = directory_with_the_book("format_text")?;
     let text = sheetrs(&dir, &["lint", "book.xlsx"])?;
     assert_eq!(text.status.code(), Some(1), "{}", stderr(&text));
     let shown = stdout(&text);
@@ -63,6 +68,13 @@ fn the_report_is_text_json_or_sarif_and_the_exit_code_says_whether_something_was
     assert!(shown.contains(
         "  sheetrs/unreadable-formula\n    risk        B2  The formula =SUM(A20:A22 cannot be read; LibreOffice reads it as =SUM(A20:A22).\n"
     ), "{shown}");
+    Ok(())
+}
+
+#[test]
+fn the_json_report_gives_the_severity_scope_and_place_of_a_finding_and_exits_with_one() -> TestResult
+{
+    let dir = directory_with_the_book("format_json")?;
     let json = sheetrs(&dir, &["lint", "book.xlsx", "--format", "json"])?;
     assert_eq!(json.status.code(), Some(1));
     let findings: Json = serde_json::from_str(&stdout(&json))?;
@@ -76,6 +88,12 @@ fn the_report_is_text_json_or_sarif_and_the_exit_code_says_whether_something_was
     assert_eq!(volatile["scope"], "range");
     assert_eq!(volatile["sheet"], "Model");
     assert_eq!(volatile["range"], "B1");
+    Ok(())
+}
+
+#[test]
+fn the_sarif_report_names_the_file_and_exits_with_one() -> TestResult {
+    let dir = directory_with_the_book("format_sarif")?;
     let sarif = sheetrs(&dir, &["lint", "book.xlsx", "--format", "sarif"])?;
     assert_eq!(sarif.status.code(), Some(1));
     let log: Json = serde_json::from_str(&stdout(&sarif))?;
@@ -84,6 +102,12 @@ fn the_report_is_text_json_or_sarif_and_the_exit_code_says_whether_something_was
         log["runs"][0]["artifacts"][0]["location"]["uri"],
         "book.xlsx"
     );
+    Ok(())
+}
+
+#[test]
+fn a_selection_without_findings_exits_with_zero() -> TestResult {
+    let dir = directory_with_the_book("format_quiet")?;
     let quiet = sheetrs(
         &dir,
         &[
@@ -98,6 +122,12 @@ fn the_report_is_text_json_or_sarif_and_the_exit_code_says_whether_something_was
         stdout(&quiet),
         "0 findings: 0 risk, 0 weakness, 0 observation\n"
     );
+    Ok(())
+}
+
+#[test]
+fn the_selection_and_the_severity_narrow_the_findings() -> TestResult {
+    let dir = directory_with_the_book("format_narrow")?;
     let risks = sheetrs(
         &dir,
         &[
