@@ -604,38 +604,66 @@ fn used_area_leaves_out_cells_with_only_a_style() -> Result<(), Box<dyn StdError
     Ok(())
 }
 
+/// The colors of the text and background of the cell of `ce{index}`.
+fn cell_colors(workbook: &Workbook, index: u32) -> (Option<u32>, Option<u32>) {
+    let pos = at(0, index - 1);
+    (
+        workbook.font_color_of(0, pos).map(|color| color.0),
+        workbook.background_of(0, pos).map(|color| color.0),
+    )
+}
+
 #[test]
 fn the_colors_of_the_cell_styles_are_read() -> Result<(), Box<dyn StdError>> {
-    // The colors of the text and background of the cell of `ce{index}`.
-    let colors = |workbook: &Workbook, index: u32| {
-        let pos = at(0, index - 1);
-        (
-            workbook.font_color_of(0, pos).map(|color| color.0),
-            workbook.background_of(0, pos).map(|color| color.0),
-        )
-    };
     let workbook = read("colors")?;
-    assert_eq!(colors(&workbook, 1), (Some(0xFF_0000), None));
-    assert_eq!(colors(&workbook, 2), (None, Some(0x00_FF00)));
-    assert_eq!(colors(&workbook, 4), (Some(0x00_00FF), Some(0xFF_FF00)));
-    assert_eq!(colors(&workbook, 5), (Some(0x00_FF00), Some(0xFF_FF00)));
-    // The automatic color wins over a color, a transparent background over the parent's.
-    assert_eq!(colors(&workbook, 6), (None, None));
-    assert_eq!(colors(&workbook, 8), (Some(0x00_00FF), None));
-    assert_eq!(colors(&workbook, 9), (None, None));
-    assert_eq!(colors(&workbook, 14), (Some(0x00_00FF), Some(0xFF_FF00)));
-    // The style `Default` gives its colors to the styles that do not say theirs and to the cells
-    // without a style; the default style of cells gives none.
+    assert_eq!(cell_colors(&workbook, 1), (Some(0xFF_0000), None));
+    assert_eq!(cell_colors(&workbook, 2), (None, Some(0x00_FF00)));
+    assert_eq!(
+        cell_colors(&workbook, 4),
+        (Some(0x00_00FF), Some(0xFF_FF00))
+    );
+    assert_eq!(
+        cell_colors(&workbook, 5),
+        (Some(0x00_FF00), Some(0xFF_FF00))
+    );
+    Ok(())
+}
+
+#[test]
+fn the_automatic_color_wins_over_a_color_and_a_transparent_background_over_the_parents()
+-> Result<(), Box<dyn StdError>> {
+    let workbook = read("colors")?;
+    assert_eq!(cell_colors(&workbook, 6), (None, None));
+    assert_eq!(cell_colors(&workbook, 8), (Some(0x00_00FF), None));
+    assert_eq!(cell_colors(&workbook, 9), (None, None));
+    assert_eq!(
+        cell_colors(&workbook, 14),
+        (Some(0x00_00FF), Some(0xFF_FF00))
+    );
+    Ok(())
+}
+
+#[test]
+fn the_style_default_gives_its_colors_to_the_styles_that_do_not_say_theirs_and_to_cells_without_a_style()
+-> Result<(), Box<dyn StdError>> {
     let workbook = read("colors_of_default")?;
-    assert_eq!(colors(&workbook, 2), (Some(0x12_3456), Some(0x00_FF00)));
-    assert_eq!(colors(&workbook, 3), (Some(0x12_3456), None));
-    assert_eq!(colors(&workbook, 6), (None, Some(0x65_4321)));
+    assert_eq!(
+        cell_colors(&workbook, 2),
+        (Some(0x12_3456), Some(0x00_FF00))
+    );
+    assert_eq!(cell_colors(&workbook, 3), (Some(0x12_3456), None));
+    assert_eq!(cell_colors(&workbook, 6), (None, Some(0x65_4321)));
     assert_eq!(
         workbook.font_color_of(0, at(1, 0)).map(|color| color.0),
         Some(0x12_3456)
     );
+    Ok(())
+}
+
+#[test]
+fn the_default_style_of_cells_gives_no_colors() -> Result<(), Box<dyn StdError>> {
     let workbook = read("colors_of_default_style")?;
-    assert_eq!(colors(&workbook, 2), (None, Some(0x00_FF00)));
+    assert_eq!(cell_colors(&workbook, 2), (None, Some(0x00_FF00)));
     assert_eq!(workbook.background_of(0, at(1, 0)), None);
     Ok(())
 }

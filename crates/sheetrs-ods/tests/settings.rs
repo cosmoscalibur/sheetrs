@@ -230,34 +230,62 @@ fn with_styles(styles: &str) -> Result<sheetrs_core::Workbook, Box<dyn StdError>
     Ok(read(Cursor::new(writer.finish()?.into_inner()))?)
 }
 
+/// The styles of a document whose default style of cells has the face and the size attributes given.
+fn default_font_styles(face: &str, size: &str) -> String {
+    format!(
+        r#"<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"><office:font-face-decls><style:font-face style:name="F1" svg:font-family="&apos;{face}&apos;"/></office:font-face-decls><office:styles><style:default-style style:family="table-cell"><style:text-properties style:font-name="F1"{size}/></style:default-style></office:styles></office:document-styles>"#
+    )
+}
+
 #[test]
 fn the_default_font_gives_the_digit_width() -> Result<(), Box<dyn StdError>> {
-    let styles = |face: &str, size: &str| {
-        format!(
-            r#"<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"><office:font-face-decls><style:font-face style:name="F1" svg:font-family="&apos;{face}&apos;"/></office:font-face-decls><office:styles><style:default-style style:family="table-cell"><style:text-properties style:font-name="F1"{size}/></style:default-style></office:styles></office:document-styles>"#
-        )
-    };
     let read_digit = |face: &str, size: &str| -> Result<f64, Box<dyn StdError>> {
-        Ok(with_styles(&styles(face, size))?.digit_twips())
+        Ok(with_styles(&default_font_styles(face, size))?.digit_twips())
     };
     assert_eq!(read_digit("Arial", r#" fo:font-size="12pt""#)?, 133.0);
-    // Without a size the default style is 10 points.
-    assert_eq!(read_digit("Calibri", "")?, 101.0);
     assert_eq!(read_digit("DejaVu Sans", r#" fo:font-size="10pt""#)?, 127.0);
-    // A unit that is not a length of print leaves the digit of Arial 10, and says why.
-    let odd = with_styles(&styles("Arial", r#" fo:font-size="150%""#))?;
+    Ok(())
+}
+
+#[test]
+fn a_default_style_without_a_size_is_10_points() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(
+        with_styles(&default_font_styles("Calibri", ""))?.digit_twips(),
+        101.0
+    );
+    Ok(())
+}
+
+#[test]
+fn a_unit_that_is_not_a_length_of_print_leaves_the_digit_of_arial_10_and_says_why()
+-> Result<(), Box<dyn StdError>> {
+    let odd = with_styles(&default_font_styles("Arial", r#" fo:font-size="150%""#))?;
     assert_eq!(odd.digit_twips(), 111.0);
     assert!(odd.default_font_issue().is_some());
-    // A size that was not measured is not extrapolated.
-    let large = with_styles(&styles("Arial", r#" fo:font-size="1000pt""#))?;
+    Ok(())
+}
+
+#[test]
+fn a_size_that_was_not_measured_is_not_extrapolated() -> Result<(), Box<dyn StdError>> {
+    let large = with_styles(&default_font_styles("Arial", r#" fo:font-size="1000pt""#))?;
     assert_eq!(large.digit_twips(), 111.0);
     assert!(large.default_font_issue().is_some());
-    // The family can be the attribute of the style, with no face, as the oracle measured.
+    Ok(())
+}
+
+#[test]
+fn the_family_can_be_the_attribute_of_the_style_with_no_face() -> Result<(), Box<dyn StdError>> {
     let attribute = with_styles(
-        &styles("Arial", r#" fo:font-size="12pt""#)
+        &default_font_styles("Arial", r#" fo:font-size="12pt""#)
             .replace(r#"style:font-name="F1""#, r#"fo:font-family="Arial""#),
     )?;
     assert_eq!(attribute.digit_twips(), 133.0);
+    Ok(())
+}
+
+#[test]
+fn a_document_without_styles_has_the_digit_of_arial_10_and_no_issue()
+-> Result<(), Box<dyn StdError>> {
     assert_eq!(read(package("")?)?.digit_twips(), 111.0);
     assert_eq!(read(package("")?)?.default_font_issue(), None);
     Ok(())

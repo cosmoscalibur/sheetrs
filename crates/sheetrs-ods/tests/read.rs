@@ -82,74 +82,103 @@ fn a_formula_cell_keeps_the_text_of_its_attribute() -> TestResult {
     Ok(())
 }
 
+/// Whether the cell of a formula in a file is there and, when it is, has a formula and has to be calculated again.
+fn read_formula_cell(
+    formula: &str,
+    declarations: &str,
+) -> Result<Option<(bool, bool)>, Box<dyn StdError>> {
+    let rows = format!(
+        r#"<table:table-row><table:table-cell table:style-name="ce1" table:formula="{formula}" office:value-type="float" office:value="5"/></table:table-row>"#
+    );
+    let workbook = read(package_with(&content_xml(&rows, "", declarations), &[])?)?;
+    Ok(workbook
+        .sheet("S1")
+        .and_then(|sheet| sheet.get(at(0, 0)))
+        .map(|cell| (cell.formula.is_some(), cell.stale)))
+}
+
+const GRAMMARS: &str =
+    r#"xmlns:oooc="http://openoffice.org/2004/calc" xmlns:bar="urn:example:other""#;
+
 #[test]
-fn a_formula_that_cannot_be_compiled_is_calculated_again() -> TestResult {
-    let read_cell = |formula: &str,
-                     declarations: &str|
-     -> Result<Option<(bool, bool)>, Box<dyn StdError>> {
-        let rows = format!(
-            r#"<table:table-row><table:table-cell table:style-name="ce1" table:formula="{formula}" office:value-type="float" office:value="5"/></table:table-row>"#
-        );
-        let workbook = read(package_with(&content_xml(&rows, "", declarations), &[])?)?;
-        Ok(workbook
-            .sheet("S1")
-            .and_then(|sheet| sheet.get(at(0, 0)))
-            .map(|cell| (cell.formula.is_some(), cell.stale)))
-    };
-    let grammars = r#"xmlns:oooc="http://openoffice.org/2004/calc" xmlns:bar="urn:example:other""#;
-    assert_eq!(read_cell("of:=1+1", "")?, Some((true, false)));
-    assert_eq!(read_cell("of:=1+", "")?, Some((true, true)));
-    assert_eq!(read_cell("of:=SIN()", "")?, Some((true, true)));
-    assert_eq!(read_cell("of:=SUM(1;2", "")?, Some((true, false)));
-    // A prefix is a grammar when the document declares it for one, by its namespace.
-    assert_eq!(read_cell("oooc:=1+1", "")?, Some((true, true)));
-    assert_eq!(read_cell("oooc:=1+1", grammars)?, Some((true, false)));
-    assert_eq!(read_cell("bar:=1+1", grammars)?, Some((true, true)));
-    // A `]` that closes no bracket is an operand in OpenFormula and an error in the grammar of
-    // `LibreOffice`.
-    assert_eq!(read_cell("of:=]", "")?, Some((true, false)));
-    assert_eq!(read_cell("oooc:=]", grammars)?, Some((true, true)));
-    // The prefix of a grammar alone leaves the cell empty.
-    assert_eq!(read_cell("of:", "")?, None);
-    assert_eq!(read_cell("oooc:", grammars)?, None);
+fn an_open_formula_that_compiles_keeps_its_result() -> TestResult {
+    assert_eq!(read_formula_cell("of:=1+1", "")?, Some((true, false)));
+    assert_eq!(read_formula_cell("of:=SUM(1;2", "")?, Some((true, false)));
     Ok(())
 }
 
 #[test]
-fn only_the_cached_results_of_texts_and_numbers_are_kept() -> TestResult {
-    let is_stale = |style: &str, attributes: &str| -> Result<bool, Box<dyn StdError>> {
-        let rows = format!(
-            r#"<table:table-row><table:table-cell {style} table:formula="of:=1+1" {attributes}/></table:table-row>"#
+fn an_open_formula_that_cannot_be_compiled_is_calculated_again() -> TestResult {
+    assert_eq!(read_formula_cell("of:=1+", "")?, Some((true, true)));
+    assert_eq!(read_formula_cell("of:=SIN()", "")?, Some((true, true)));
+    Ok(())
+}
+
+#[test]
+fn a_prefix_is_a_grammar_when_the_document_declares_it_for_one_by_its_namespace() -> TestResult {
+    assert_eq!(read_formula_cell("oooc:=1+1", "")?, Some((true, true)));
+    assert_eq!(
+        read_formula_cell("oooc:=1+1", GRAMMARS)?,
+        Some((true, false))
+    );
+    assert_eq!(read_formula_cell("bar:=1+1", GRAMMARS)?, Some((true, true)));
+    Ok(())
+}
+
+#[test]
+fn a_closing_bracket_that_closes_none_is_an_operand_in_open_formula_and_an_error_in_the_office()
+-> TestResult {
+    assert_eq!(read_formula_cell("of:=]", "")?, Some((true, false)));
+    assert_eq!(read_formula_cell("oooc:=]", GRAMMARS)?, Some((true, true)));
+    Ok(())
+}
+
+#[test]
+fn the_prefix_of_a_grammar_alone_leaves_the_cell_empty() -> TestResult {
+    assert_eq!(read_formula_cell("of:", "")?, None);
+    assert_eq!(read_formula_cell("oooc:", GRAMMARS)?, None);
+    Ok(())
+}
+
+/// Whether the formula `1+1`, with the style and the attributes given, is read as one to calculate again.
+fn is_stale(style: &str, attributes: &str) -> Result<bool, Box<dyn StdError>> {
+    let rows = format!(
+        r#"<table:table-row><table:table-cell {style} table:formula="of:=1+1" {attributes}/></table:table-row>"#
+    );
+    let workbook = read(package_with(&content_xml(&rows, "", ""), &[])?)?;
+    Ok(workbook
+        .sheet("S1")
+        .and_then(|sheet| sheet.get(at(0, 0)))
+        .ok_or("cell")?
+        .stale)
+}
+
+const STYLED: &str = r#"table:style-name="ce1""#;
+
+#[test]
+fn the_cached_number_of_a_cell_with_a_style_is_kept() -> TestResult {
+    for kind in ["float", "percentage", "currency"] {
+        assert!(
+            !is_stale(
+                STYLED,
+                &format!(r#"office:value-type="{kind}" office:value="2""#)
+            )?,
+            "{kind}"
         );
-        let workbook = read(package_with(&content_xml(&rows, "", ""), &[])?)?;
-        Ok(workbook
-            .sheet("S1")
-            .and_then(|sheet| sheet.get(at(0, 0)))
-            .ok_or("cell")?
-            .stale)
-    };
-    let styled = r#"table:style-name="ce1""#;
-    assert!(!is_stale(
-        styled,
-        r#"office:value-type="float" office:value="2""#
-    )?);
-    assert!(!is_stale(
-        styled,
-        r#"office:value-type="percentage" office:value="2""#
-    )?);
-    assert!(!is_stale(
-        styled,
-        r#"office:value-type="currency" office:value="2""#
-    )?);
-    // A text is kept with or without a style of the cell; a number only with one.
-    assert!(!is_stale(
-        "",
-        r#"office:value-type="string" office:string-value="a""#
-    )?);
-    assert!(!is_stale(
-        styled,
-        r#"office:value-type="string" office:string-value="a""#
-    )?);
+    }
+    Ok(())
+}
+
+#[test]
+fn the_cached_text_is_kept_with_or_without_a_style() -> TestResult {
+    let text = r#"office:value-type="string" office:string-value="a""#;
+    assert!(!is_stale("", text)?);
+    assert!(!is_stale(STYLED, text)?);
+    Ok(())
+}
+
+#[test]
+fn the_cached_number_of_a_cell_without_a_style_is_calculated_again() -> TestResult {
     assert!(is_stale(
         "",
         r#"office:value-type="float" office:value="2""#
@@ -158,16 +187,21 @@ fn only_the_cached_results_of_texts_and_numbers_are_kept() -> TestResult {
         "",
         r#"office:value-type="percentage" office:value="2""#
     )?);
+    Ok(())
+}
+
+#[test]
+fn the_cached_boolean_or_date_or_an_absent_result_is_calculated_again() -> TestResult {
     assert!(is_stale(
-        styled,
+        STYLED,
         r#"office:value-type="boolean" office:boolean-value="true""#
     )?);
     assert!(is_stale(
-        styled,
+        STYLED,
         r#"office:value-type="date" office:date-value="2020-01-01""#
     )?);
-    assert!(is_stale(styled, r#"office:value-type="float""#)?);
-    assert!(is_stale(styled, "")?);
+    assert!(is_stale(STYLED, r#"office:value-type="float""#)?);
+    assert!(is_stale(STYLED, "")?);
     Ok(())
 }
 
