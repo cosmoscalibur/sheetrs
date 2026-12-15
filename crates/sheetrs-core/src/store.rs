@@ -2333,20 +2333,30 @@ impl<'a> Iterator for RowMajor<'a> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_pointer_width = "64"))]
 mod tests {
     use super::*;
 
-    #[cfg(target_pointer_width = "64")]
+    fn limit() -> usize {
+        usize::try_from(u32::MAX).expect("64-bit")
+    }
+
     #[test]
-    fn a_capacity_beyond_32_bits_is_reported_as_a_limit_error() {
-        let limit = usize::try_from(u32::MAX).expect("64-bit");
-        assert_eq!(string_id(limit), Ok(u32::MAX));
-        assert_eq!(string_id(limit + 1), Err(LimitError::Strings));
-        assert_eq!(formula_end(limit - 1, 1), Ok(u32::MAX));
-        assert_eq!(formula_end(limit, 1), Err(LimitError::FormulaText));
+    fn a_string_capacity_beyond_32_bits_is_reported_as_a_limit_error() {
+        assert_eq!(string_id(limit()), Ok(u32::MAX));
+        assert_eq!(string_id(limit() + 1), Err(LimitError::Strings));
+    }
+
+    #[test]
+    fn a_formula_text_capacity_beyond_32_bits_is_reported_as_a_limit_error() {
+        assert_eq!(formula_end(limit() - 1, 1), Ok(u32::MAX));
+        assert_eq!(formula_end(limit(), 1), Err(LimitError::FormulaText));
         assert_eq!(formula_end(usize::MAX, 1), Err(LimitError::FormulaText));
-        assert_eq!(formula_slot(limit - 1), Ok(u32::MAX));
-        assert_eq!(formula_slot(limit), Err(LimitError::Formulas));
+    }
+
+    #[test]
+    fn a_formula_capacity_beyond_32_bits_is_reported_as_a_limit_error() {
+        assert_eq!(formula_slot(limit() - 1), Ok(u32::MAX));
+        assert_eq!(formula_slot(limit()), Err(LimitError::Formulas));
     }
 }
