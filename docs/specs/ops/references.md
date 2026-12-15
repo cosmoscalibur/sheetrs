@@ -116,7 +116,7 @@ the planner reads what it names to fuse the operations.
 | `Clear` and `ToValues` act on every reference, searches included. | `clear_and_to_values_act_on_every_reference` in `sheetrs-ops` |
 | An expression that gives nothing changes nothing. | `an_expression_that_gives_nothing_changes_nothing` in `sheetrs-ops` |
 | The kinds an operation does not take are `Error::UnsupportedReference` and the workbook does not change, whatever came before them. | `the_kind_of_a_reference_decides_what_an_operation_takes` in `sheetrs-ops` |
-| A sheet that is not there changes nothing; a sheet is found without regard to case in the operations on sheets. | `an_unknown_sheet_changes_nothing` and `sheet_lookup_ignores_case` in `sheetrs-ops` |
+| A sheet that is not there changes nothing; a sheet is found without regard to case in the operations on sheets. | `an_unknown_sheet_changes_nothing` and `deleting_a_missing_sheet_is_reported_and_changes_nothing`, `a_sheet_is_deleted_by_its_name_whatever_its_case`, `the_last_sheet_is_not_deleted` in `sheetrs-ops` |
 | `Paste` and `PasteSpecial` take exactly one reference, from whose first cell they start: any other number is `Error::NotOneReference`. `Copy` and `Cut` take several references, as [clipboard](clipboard.md) says. | `paste_takes_one_reference` in `sheetrs-ops` (`Paste` and `PasteSpecial`), and the tests of [clipboard](clipboard.md) |
 | In a plan, the error of an operation comes as `Error::Operation` with its place. | `an_error_in_a_plan_names_the_operation` in `sheetrs-ops` |
 | A part of a literal reference fuses with the lines it names, and a search is a boundary the planner does not cross. | `a_part_of_a_literal_fuses_with_the_lines_it_names` and `a_search_is_a_boundary_of_the_plan` in `sheetrs-ops` |

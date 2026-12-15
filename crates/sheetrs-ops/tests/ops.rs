@@ -249,8 +249,9 @@ fn array_formula_edits_are_refused_as_the_office_refuses_them() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn sheet_and_sheets_of_a_copy_give_its_place_and_the_count() -> TestResult {
+/// A workbook whose sheet `S1` holds `SHEET()` in `A1` and `SHEETS()` in `A2`, copied to `Copy` right after it, and
+/// calculated.
+fn workbook_reading_sheet_and_sheets() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -261,17 +262,47 @@ fn sheet_and_sheets_of_a_copy_give_its_place_and_the_count() -> TestResult {
     )?;
     apply(&mut workbook, &duplicate("S1", Some("Copy"), 1))?;
     recalculated(&mut workbook, true)?;
-    let value = |sheet: &str, row: u32| {
-        workbook.sheet(sheet).and_then(|view| {
-            view.get(CellPos { row, col: 0 })
-                .map(|cell| cell.to_cell().value)
-        })
-    };
-    assert_eq!(value("S1", 0), Some(Value::Number(1.0)));
-    assert_eq!(value("Copy", 0), Some(Value::Number(2.0)));
-    assert_eq!(value("S1", 1), Some(Value::Number(2.0)));
-    assert_eq!(value("Copy", 1), Some(Value::Number(2.0)));
-    // A sheet that moves, and one that is added, change the place and the count they give.
+    Ok(workbook)
+}
+
+fn value_in_first_column(workbook: &Workbook, sheet: &str, row: u32) -> Option<Value> {
+    workbook.sheet(sheet).and_then(|view| {
+        view.get(CellPos { row, col: 0 })
+            .map(|cell| cell.to_cell().value)
+    })
+}
+
+#[test]
+fn sheet_of_a_copy_gives_the_place_of_each_sheet() -> TestResult {
+    let workbook = workbook_reading_sheet_and_sheets()?;
+    assert_eq!(
+        value_in_first_column(&workbook, "S1", 0),
+        Some(Value::Number(1.0))
+    );
+    assert_eq!(
+        value_in_first_column(&workbook, "Copy", 0),
+        Some(Value::Number(2.0))
+    );
+    Ok(())
+}
+
+#[test]
+fn sheets_of_a_copy_gives_the_count_in_each_sheet() -> TestResult {
+    let workbook = workbook_reading_sheet_and_sheets()?;
+    assert_eq!(
+        value_in_first_column(&workbook, "S1", 1),
+        Some(Value::Number(2.0))
+    );
+    assert_eq!(
+        value_in_first_column(&workbook, "Copy", 1),
+        Some(Value::Number(2.0))
+    );
+    Ok(())
+}
+
+#[test]
+fn sheet_follows_a_sheet_that_moves_and_one_that_is_added() -> TestResult {
+    let mut workbook = workbook_reading_sheet_and_sheets()?;
     apply(
         &mut workbook,
         &Operation::MoveSheet {
@@ -287,30 +318,57 @@ fn sheet_and_sheets_of_a_copy_give_its_place_and_the_count() -> TestResult {
         },
     )?;
     recalculated(&mut workbook, true)?;
-    let value = |sheet: &str, row: u32| {
-        workbook.sheet(sheet).and_then(|view| {
-            view.get(CellPos { row, col: 0 })
-                .map(|cell| cell.to_cell().value)
-        })
-    };
-    assert_eq!(value("Copy", 0), Some(Value::Number(1.0)));
-    assert_eq!(value("S1", 0), Some(Value::Number(2.0)));
-    assert_eq!(value("S1", 1), Some(Value::Number(3.0)));
+    assert_eq!(
+        value_in_first_column(&workbook, "Copy", 0),
+        Some(Value::Number(1.0))
+    );
+    assert_eq!(
+        value_in_first_column(&workbook, "S1", 0),
+        Some(Value::Number(2.0))
+    );
     Ok(())
 }
 
 #[test]
-fn an_array_that_is_deleted_whole_goes_and_one_below_moves_up() -> TestResult {
+fn sheets_follows_a_sheet_that_is_added() -> TestResult {
+    let mut workbook = workbook_reading_sheet_and_sheets()?;
+    apply(
+        &mut workbook,
+        &Operation::AddSheet {
+            name: "Third".to_owned(),
+            position: 2,
+        },
+    )?;
+    recalculated(&mut workbook, true)?;
+    assert_eq!(
+        value_in_first_column(&workbook, "S1", 1),
+        Some(Value::Number(3.0))
+    );
+    Ok(())
+}
+
+#[test]
+fn an_array_whose_rows_are_all_deleted_goes() -> TestResult {
     let mut workbook = make_workbook_with_lone_array((0, 0), (2, 0))?;
     apply(&mut workbook, &Operation::delete_rows("S1", 0, 3))?;
     assert_eq!(array_rows(&workbook)?, Vec::<(u32, u32)>::new());
     assert_eq!(workbook.sheet("S1").ok_or("no sheet")?.len(), 0);
-    let mut workbook = make_workbook_with_lone_array((4, 0), (6, 0))?;
-    apply(&mut workbook, &Operation::delete_rows("S1", 1, 2))?;
-    assert_eq!(array_rows(&workbook)?, vec![(2, 4)]);
+    Ok(())
+}
+
+#[test]
+fn an_array_whose_columns_are_all_deleted_goes() -> TestResult {
     let mut workbook = make_workbook_with_lone_array((0, 3), (1, 4))?;
     apply(&mut workbook, &Operation::delete_columns("S1", 3, 2))?;
     assert_eq!(array_rows(&workbook)?, Vec::<(u32, u32)>::new());
+    Ok(())
+}
+
+#[test]
+fn an_array_below_deleted_rows_moves_up() -> TestResult {
+    let mut workbook = make_workbook_with_lone_array((4, 0), (6, 0))?;
+    apply(&mut workbook, &Operation::delete_rows("S1", 1, 2))?;
+    assert_eq!(array_rows(&workbook)?, vec![(2, 4)]);
     Ok(())
 }
 
@@ -482,14 +540,13 @@ fn a_cut_stays_a_cut_when_a_repeat_of_its_paste_fails() -> TestResult {
 }
 
 #[test]
-fn a_copy_repeats_into_another_sheet_and_a_cut_repoints_the_readers() -> TestResult {
+fn a_copy_repeats_into_another_sheet() -> TestResult {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
         &[
             (0, 0, Value::Number(1.0), None, false),
             (0, 1, Value::Number(2.0), None, false),
-            (3, 0, Value::Number(2.0), Some("A1+1"), false),
         ],
     )?;
     workbook.add_sheet("S2", 1);
@@ -505,7 +562,21 @@ fn a_copy_repeats_into_another_sheet_and_a_cut_repoints_the_readers() -> TestRes
     for (col, value) in [(0, 1.0), (1, 2.0), (2, 1.0), (3, 2.0), (4, 1.0)] {
         assert_eq!(held(&workbook, "S2", 0, col).0, Value::Number(value));
     }
-    // The formula that reads the cut cells follows them to the first place only.
+    Ok(())
+}
+
+#[test]
+fn a_formula_that_reads_cut_cells_follows_them_to_the_first_place_of_a_repeat() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(
+        &mut workbook,
+        &[
+            (0, 0, Value::Number(1.0), None, false),
+            (0, 1, Value::Number(2.0), None, false),
+            (3, 0, Value::Number(2.0), Some("A1+1"), false),
+        ],
+    )?;
+    let clipboard = Clipboard::new();
     run(
         &mut workbook,
         &clipboard,
@@ -544,8 +615,8 @@ fn a_paste_of_part_of_an_array_over_a_larger_range_is_refused_and_changes_nothin
     Ok(())
 }
 
-#[test]
-fn whole_rows_repeat_over_rows_and_are_refused_over_several_columns() -> TestResult {
+/// Two whole rows (`A1:XFD2`-like) on the clipboard.
+fn clipboard_with_two_whole_rows() -> Result<(Workbook, Clipboard), Box<dyn std::error::Error>> {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -556,16 +627,28 @@ fn whole_rows_repeat_over_rows_and_are_refused_over_several_columns() -> TestRes
     )?;
     let clipboard = Clipboard::new();
     let rows = rect("S1", (0, 0), (1, sheetrs_core::MAX_COLS - 1));
+    run(&mut workbook, &clipboard, &[copy(rows)])?;
+    Ok((workbook, clipboard))
+}
+
+#[test]
+fn whole_rows_repeat_over_rows_and_the_last_repeat_is_cut_after_its_first_row() -> TestResult {
+    let (mut workbook, clipboard) = clipboard_with_two_whole_rows()?;
     run(
         &mut workbook,
         &clipboard,
-        &[copy(rows), paste(rect("S1", (4, 0), (8, 0)))],
+        &[paste(rect("S1", (4, 0), (8, 0)))],
     )?;
-    // The two rows repeat, and the last repeat is cut after its first row.
     for (row, value) in [(4, 1.0), (5, 2.0), (6, 1.0), (7, 2.0), (8, 1.0)] {
         assert_eq!(held(&workbook, "S1", row, 0).0, Value::Number(value));
     }
     assert_eq!(held(&workbook, "S1", 9, 0).0, Value::Empty);
+    Ok(())
+}
+
+#[test]
+fn whole_rows_are_refused_over_several_columns() -> TestResult {
+    let (mut workbook, clipboard) = clipboard_with_two_whole_rows()?;
     let result = run(
         &mut workbook,
         &clipboard,
@@ -643,10 +726,38 @@ fn a_name_deleted_after_a_copy_is_read_as_an_error_by_the_paste() -> TestResult 
         clip_formula(&workbook, "S1", 4, 1).as_deref(),
         Some("SUM(#NAME?)+scoped")
     );
-    // The formula of the sheet keeps the name it read.
+    Ok(())
+}
+
+#[test]
+fn a_name_deleted_after_a_copy_stays_in_the_formula_that_was_copied() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(
+        &mut workbook,
+        &[(0, 1, Value::Number(1.0), Some("SUM(gone)"), false)],
+    )?;
+    workbook.define_name_replacing(sheetrs_core::NamedExpression {
+        name: "gone".to_owned(),
+        scope: None,
+        expression: "S1!$A$1".to_owned(),
+        hidden: false,
+    });
+    let clipboard = Clipboard::new();
+    run(
+        &mut workbook,
+        &clipboard,
+        &[
+            copy(rect("S1", (0, 1), (0, 1))),
+            Operation::delete_name(sheetrs_ops::NameRef {
+                name: "gone".to_owned(),
+                sheet: None,
+            }),
+            paste(rect("S1", (4, 1), (4, 1))),
+        ],
+    )?;
     assert_eq!(
         clip_formula(&workbook, "S1", 0, 1).as_deref(),
-        Some("SUM(gone)+scoped")
+        Some("SUM(gone)")
     );
     Ok(())
 }
@@ -1146,9 +1257,8 @@ fn positions(found: &[sheetrs_ops::CellsRef]) -> Vec<(u32, u32)> {
         .collect()
 }
 
-#[test]
-fn find_reads_patterns_and_skips_filtered_rows() -> TestResult {
-    use sheetrs_ops::Syntax::{Regex, Text, Wildcards};
+/// `A1:A4` with the texts `abc`, `a*c`, `Straße` and `aXc`.
+fn workbook_of_texts_to_search() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -1159,35 +1269,101 @@ fn find_reads_patterns_and_skips_filtered_rows() -> TestResult {
             (3, 0, text("aXc"), None, false),
         ],
     )?;
-    let found = |workbook: &Workbook, query: &str, syntax, filtered_rows| {
-        let query = sheetrs_ops::Search {
-            syntax,
-            filtered_rows,
-            case_sensitive: false,
-            matching: sheetrs_ops::Matching::Contains,
-            ..search(query, false)
-        };
-        sheetrs_ops::find(workbook, &[sheet_ref()], &query).map(|cells| positions(&cells))
+    Ok(workbook)
+}
+
+/// The cells of the sheet that contain `query` read with `syntax`, ignoring case.
+fn found_by_syntax(
+    workbook: &Workbook,
+    query: &str,
+    syntax: sheetrs_ops::Syntax,
+    filtered_rows: bool,
+) -> Result<Vec<(u32, u32)>, Error> {
+    let query = sheetrs_ops::Search {
+        syntax,
+        filtered_rows,
+        case_sensitive: false,
+        matching: sheetrs_ops::Matching::Contains,
+        ..search(query, false)
     };
+    sheetrs_ops::find(workbook, &[sheet_ref()], &query).map(|cells| positions(&cells))
+}
+
+#[test]
+fn find_reads_a_regex_pattern() -> TestResult {
+    let workbook = workbook_of_texts_to_search()?;
     assert_eq!(
-        found(&workbook, "a.c", Regex, false)?,
+        found_by_syntax(&workbook, "a.c", sheetrs_ops::Syntax::Regex, false)?,
         [(0, 0), (1, 0), (3, 0)]
     );
-    assert_eq!(found(&workbook, "a\\*c", Wildcards, false)?, [(1, 0)]);
+    Ok(())
+}
+
+#[test]
+fn find_reads_a_wildcard_pattern_with_an_escaped_star() -> TestResult {
+    let workbook = workbook_of_texts_to_search()?;
     assert_eq!(
-        found(&workbook, "a?c", Wildcards, false)?,
+        found_by_syntax(&workbook, "a\\*c", sheetrs_ops::Syntax::Wildcards, false)?,
+        [(1, 0)]
+    );
+    Ok(())
+}
+
+#[test]
+fn find_reads_a_question_mark_as_any_one_character() -> TestResult {
+    let workbook = workbook_of_texts_to_search()?;
+    assert_eq!(
+        found_by_syntax(&workbook, "a?c", sheetrs_ops::Syntax::Wildcards, false)?,
         [(0, 0), (1, 0), (3, 0)]
     );
-    assert_eq!(found(&workbook, "SS", Text, false)?, [(2, 0)]);
-    assert_eq!(found(&workbook, "[", Regex, false)?, []);
+    Ok(())
+}
+
+#[test]
+fn find_folds_the_sharp_s_of_a_text_search() -> TestResult {
+    let workbook = workbook_of_texts_to_search()?;
+    assert_eq!(
+        found_by_syntax(&workbook, "SS", sheetrs_ops::Syntax::Text, false)?,
+        [(2, 0)]
+    );
+    Ok(())
+}
+
+#[test]
+fn find_with_a_regex_that_does_not_compile_finds_nothing() -> TestResult {
+    let workbook = workbook_of_texts_to_search()?;
+    assert_eq!(
+        found_by_syntax(&workbook, "[", sheetrs_ops::Syntax::Regex, false)?,
+        []
+    );
+    Ok(())
+}
+
+#[test]
+fn find_skips_filtered_rows() -> TestResult {
+    let mut workbook = workbook_of_texts_to_search()?;
     let filtered = LineAttrs {
         visibility: LineVisibility::Filtered,
         ..LineAttrs::default()
     };
     workbook.replace_row_attrs(0, 1, 1, &filtered)?;
-    assert_eq!(found(&workbook, "a?c", Wildcards, false)?, [(0, 0), (3, 0)]);
     assert_eq!(
-        found(&workbook, "a?c", Wildcards, true)?,
+        found_by_syntax(&workbook, "a?c", sheetrs_ops::Syntax::Wildcards, false)?,
+        [(0, 0), (3, 0)]
+    );
+    Ok(())
+}
+
+#[test]
+fn find_includes_filtered_rows_when_asked() -> TestResult {
+    let mut workbook = workbook_of_texts_to_search()?;
+    let filtered = LineAttrs {
+        visibility: LineVisibility::Filtered,
+        ..LineAttrs::default()
+    };
+    workbook.replace_row_attrs(0, 1, 1, &filtered)?;
+    assert_eq!(
+        found_by_syntax(&workbook, "a?c", sheetrs_ops::Syntax::Wildcards, true)?,
         [(0, 0), (1, 0), (3, 0)]
     );
     Ok(())
@@ -1259,8 +1435,8 @@ fn find_reports_a_cell_once_in_the_order_of_the_scope() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn find_matches_a_whole_cell_or_a_part_with_or_without_case() -> TestResult {
+/// `A1:A3` with `Total`, `total sales` and the number 1.
+fn workbook_of_totals() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -1270,16 +1446,37 @@ fn find_matches_a_whole_cell_or_a_part_with_or_without_case() -> TestResult {
             (2, 0, Value::Number(1.0), None, false),
         ],
     )?;
-    let mut query = search("total", false);
+    Ok(workbook)
+}
+
+#[test]
+fn find_matches_the_case_of_a_whole_cell_when_asked() -> TestResult {
+    let workbook = workbook_of_totals()?;
+    let query = search("total", false);
     assert_eq!(
         positions(&sheetrs_ops::find(&workbook, &[sheet_ref()], &query)?),
         []
     );
+    Ok(())
+}
+
+#[test]
+fn find_matches_a_whole_cell_without_case() -> TestResult {
+    let workbook = workbook_of_totals()?;
+    let mut query = search("total", false);
     query.case_sensitive = false;
     assert_eq!(
         positions(&sheetrs_ops::find(&workbook, &[sheet_ref()], &query)?),
         [(0, 0)]
     );
+    Ok(())
+}
+
+#[test]
+fn find_matches_a_part_of_a_cell_without_case() -> TestResult {
+    let workbook = workbook_of_totals()?;
+    let mut query = search("total", false);
+    query.case_sensitive = false;
     query.matching = sheetrs_ops::Matching::Contains;
     assert_eq!(
         positions(&sheetrs_ops::find(&workbook, &[sheet_ref()], &query)?),
@@ -1289,12 +1486,17 @@ fn find_matches_a_whole_cell_or_a_part_with_or_without_case() -> TestResult {
 }
 
 #[test]
-fn find_missing_target_errors() {
+fn find_in_a_missing_sheet_errors() {
     let workbook = Workbook::new();
     assert!(matches!(
         sheetrs_ops::find(&workbook, &[sheet_ref()], &search("x", false)),
         Err(Error::NoSuchSheet(_))
     ));
+}
+
+#[test]
+fn find_in_a_missing_name_errors() {
+    let workbook = Workbook::new();
     let name = sheetrs_ops::NameRef {
         name: "n".to_owned(),
         sheet: None,
@@ -1345,41 +1547,61 @@ fn name_ref(name: &str, scope: Option<&str>) -> sheetrs_ops::Reference {
     .into()
 }
 
-#[test]
-fn find_visits_the_range_of_a_name() -> TestResult {
-    let workbook = named_book(&[
+/// A name of the workbook that points at `S2!A1:A2` and one of the sheet `S1`, with the same name, that points at
+/// `S1!B1:B2`.
+fn book_with_a_name_in_two_scopes() -> Result<Workbook, Box<dyn std::error::Error>> {
+    named_book(&[
         ("block", None, "S2!$A$1:$A$2"),
         ("block", Some(0), "S1!$B$1:$B$2"),
-    ])?;
-    let found = |reference: &sheetrs_ops::Reference, scope: Option<&[sheetrs_ops::Reference]>| {
-        sheetrs_ops::find(
-            &workbook,
-            scope.unwrap_or(std::slice::from_ref(reference)),
-            &search("x", false),
-        )
-    };
-    // The name of the workbook points at another sheet; the one of the sheet is not the same name.
-    assert_eq!(
-        positions(&found(&name_ref("BLOCK", None), None)?),
-        [(0, 0), (1, 0)]
-    );
-    assert_eq!(
-        positions(&found(&name_ref("block", Some("S1")), None)?),
-        [(0, 1), (1, 1)]
-    );
+    ])
+}
+
+#[test]
+fn find_visits_the_range_of_a_name_of_the_workbook() -> TestResult {
+    let workbook = book_with_a_name_in_two_scopes()?;
+    let reference = name_ref("BLOCK", None);
+    let found = sheetrs_ops::find(
+        &workbook,
+        std::slice::from_ref(&reference),
+        &search("x", false),
+    )?;
+    assert_eq!(positions(&found), [(0, 0), (1, 0)]);
+    Ok(())
+}
+
+#[test]
+fn find_visits_the_range_of_a_name_of_a_sheet_and_not_the_one_of_the_workbook() -> TestResult {
+    let workbook = book_with_a_name_in_two_scopes()?;
+    let reference = name_ref("block", Some("S1"));
+    let found = sheetrs_ops::find(
+        &workbook,
+        std::slice::from_ref(&reference),
+        &search("x", false),
+    )?;
+    assert_eq!(positions(&found), [(0, 1), (1, 1)]);
+    Ok(())
+}
+
+#[test]
+fn find_keeps_the_order_of_a_scope_that_has_a_name_and_a_cell() -> TestResult {
+    let workbook = book_with_a_name_in_two_scopes()?;
     let scope = [name_ref("block", None), cell_at("S1", 0, 0)];
-    let cells = found(&sheet_ref(), Some(&scope))?;
+    let cells = sheetrs_ops::find(&workbook, &scope, &search("x", false))?;
     assert_eq!(cells[0].sheet, "S2");
     assert_eq!(positions(&cells), [(0, 0), (1, 0), (0, 0)]);
     Ok(())
 }
 
-#[test]
-fn name_lookup_own_scope_only() -> TestResult {
-    let workbook = named_book(&[
+fn book_with_one_name_per_scope() -> Result<Workbook, Box<dyn std::error::Error>> {
+    named_book(&[
         ("only_global", None, "S1!$A$1"),
         ("only_sheet", Some(0), "S1!$A$1"),
-    ])?;
+    ])
+}
+
+#[test]
+fn name_lookup_own_scope_only() -> TestResult {
+    let workbook = book_with_one_name_per_scope()?;
     for reference in [
         name_ref("only_global", Some("S1")),
         name_ref("only_sheet", None),
@@ -1390,6 +1612,12 @@ fn name_lookup_own_scope_only() -> TestResult {
             Err(Error::NoSuchName(_))
         ));
     }
+    Ok(())
+}
+
+#[test]
+fn a_name_of_a_missing_sheet_is_a_missing_sheet() -> TestResult {
+    let workbook = book_with_one_name_per_scope()?;
     assert!(matches!(
         sheetrs_ops::find(
             &workbook,
@@ -1486,7 +1714,7 @@ fn from_references(references: Vec<sheetrs_ops::Reference>) -> sheetrs_ops::Refs
 }
 
 #[test]
-fn a_selection_checks_the_range_of_a_name_first() -> TestResult {
+fn a_selection_with_a_name_that_is_not_a_range_is_refused_before_clearing() -> TestResult {
     let mut workbook = named_book(&[("block", None, "S1!$A$1:$A$2"), ("lost", None, "#REF!")])?;
     let clipboard = Clipboard::new();
     let before = workbook.fingerprint();
@@ -1500,6 +1728,13 @@ fn a_selection_checks_the_range_of_a_name_first() -> TestResult {
     );
     assert!(matches!(refused, Err(Error::NotARange(_))));
     assert_eq!(workbook.fingerprint(), before);
+    Ok(())
+}
+
+#[test]
+fn a_selection_clears_the_range_of_a_name() -> TestResult {
+    let mut workbook = named_book(&[("block", None, "S1!$A$1:$A$2"), ("lost", None, "#REF!")])?;
+    let clipboard = Clipboard::new();
     sheetrs_ops::apply_in(
         &mut workbook,
         &clear_of(vec![from_references(vec![name_ref("block", None)])]),
@@ -1536,8 +1771,8 @@ fn replacing_name_changes_range() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn find_covers_the_lines_between_swapped_corners() -> TestResult {
+/// `x` in `A1`, `D1` and `D5`.
+fn workbook_of_three_scattered_texts() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -1547,40 +1782,90 @@ fn find_covers_the_lines_between_swapped_corners() -> TestResult {
             (4, 3, text("x"), None, false),
         ],
     )?;
-    let columns = |first, count| -> sheetrs_ops::Reference {
-        sheetrs_ops::ColumnsRef {
-            sheet: "S1".to_owned(),
-            first,
-            count,
-        }
-        .into()
-    };
+    Ok(workbook)
+}
+
+fn find_positions(
+    workbook: &Workbook,
+    target: sheetrs_ops::Reference,
+    query: &sheetrs_ops::Search,
+) -> Result<Vec<(u32, u32)>, Error> {
+    sheetrs_ops::find(workbook, &[target], query).map(|cells| positions(&cells))
+}
+
+#[test]
+fn find_covers_the_cells_of_a_column() -> TestResult {
+    let workbook = workbook_of_three_scattered_texts()?;
+    let column = sheetrs_ops::ColumnsRef {
+        sheet: "S1".to_owned(),
+        first: 3,
+        count: 1,
+    }
+    .into();
+    assert_eq!(
+        find_positions(&workbook, column, &search("x", false))?,
+        [(0, 3), (4, 3)]
+    );
+    Ok(())
+}
+
+#[test]
+fn find_covers_nothing_in_a_run_of_no_columns() -> TestResult {
+    let workbook = workbook_of_three_scattered_texts()?;
+    let none = sheetrs_ops::ColumnsRef {
+        sheet: "S1".to_owned(),
+        first: 3,
+        count: 0,
+    }
+    .into();
+    assert_eq!(find_positions(&workbook, none, &search("x", false))?, []);
+    Ok(())
+}
+
+#[test]
+fn find_covers_the_cells_of_a_row() -> TestResult {
+    let workbook = workbook_of_three_scattered_texts()?;
     let rows = sheetrs_ops::RowsRef {
         sheet: "S1".to_owned(),
         first: 4,
         count: 1,
     }
     .into();
-    let query = search("x", false);
-    let found = |target, query: &sheetrs_ops::Search| {
-        sheetrs_ops::find(&workbook, &[target], query).map(|cells| positions(&cells))
-    };
-    assert_eq!(found(columns(3, 1), &query)?, [(0, 3), (4, 3)]);
-    assert_eq!(found(columns(3, 0), &query)?, []);
-    assert_eq!(found(rows, &query)?, [(4, 3)]);
+    assert_eq!(
+        find_positions(&workbook, rows, &search("x", false))?,
+        [(4, 3)]
+    );
+    Ok(())
+}
+
+#[test]
+fn find_covers_the_lines_between_swapped_corners() -> TestResult {
+    let workbook = workbook_of_three_scattered_texts()?;
     let swapped = sheetrs_ops::CellsRef {
         sheet: "S1".to_owned(),
         first: CellPos { row: 4, col: 3 },
         last: CellPos { row: 0, col: 0 },
     }
     .into();
-    assert_eq!(found(swapped, &query)?, [(0, 0), (0, 3), (4, 3)]);
-    assert_eq!(found(sheet_ref(), &search("", false))?, []);
+    assert_eq!(
+        find_positions(&workbook, swapped, &search("x", false))?,
+        [(0, 0), (0, 3), (4, 3)]
+    );
     Ok(())
 }
 
 #[test]
-fn clearing_range_keeps_style() -> TestResult {
+fn find_with_an_empty_text_finds_nothing() -> TestResult {
+    let workbook = workbook_of_three_scattered_texts()?;
+    assert_eq!(
+        find_positions(&workbook, sheet_ref(), &search("", false))?,
+        []
+    );
+    Ok(())
+}
+
+/// `A1:A3`, `B1` and `C1` with the style 5, where `A3` and `B1` are formulas that read `A1`, with `A1:A3` cleared.
+fn workbook_with_a_cleared_range() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("S1");
     for (row, col, value, formula) in [
@@ -1613,20 +1898,44 @@ fn clearing_range_keeps_style() -> TestResult {
             .into(),
         },
     )?;
+    Ok(workbook)
+}
+
+#[test]
+fn clearing_a_range_empties_its_values_and_formulas() -> TestResult {
+    let workbook = workbook_with_a_cleared_range()?;
     for row in 0..3 {
         let emptied = cell(&workbook, row, 0).ok_or("the cell is gone")?;
         assert_eq!(emptied.value, Value::Empty);
         assert_eq!(emptied.formula, None);
     }
+    Ok(())
+}
+
+#[test]
+fn clearing_a_range_calculates_again_the_formula_that_read_it() -> TestResult {
+    let workbook = workbook_with_a_cleared_range()?;
     let reader = cell(&workbook, 0, 1).ok_or("the cell is gone")?;
-    assert!(reader.stale, "the formula that read A1 is calculated again");
+    assert!(reader.stale);
+    Ok(())
+}
+
+#[test]
+fn clearing_a_range_keeps_the_style_of_its_cells() -> TestResult {
+    let workbook = workbook_with_a_cleared_range()?;
     let styled = workbook
         .sheet("S1")
         .ok_or("no sheet")?
         .styled_cells()
         .filter(|(_, style)| *style == 5)
         .count();
-    assert_eq!(styled, 5, "the emptied cells keep their style");
+    assert_eq!(styled, 5);
+    Ok(())
+}
+
+#[test]
+fn clearing_a_range_leaves_the_cells_outside_it() -> TestResult {
+    let workbook = workbook_with_a_cleared_range()?;
     assert_eq!(
         cell(&workbook, 0, 2).ok_or("the cell is gone")?.value,
         Value::Number(7.0)
@@ -1635,19 +1944,26 @@ fn clearing_range_keeps_style() -> TestResult {
 }
 
 #[test]
-fn clearing_missing_sheet_reported() -> TestResult {
+fn clearing_a_missing_sheet_is_reported() -> TestResult {
     let mut workbook = Workbook::new();
     put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
-    let clear = |sheet: &str| Operation::Clear {
+    let clear = Operation::Clear {
         target: sheetrs_ops::SheetRef {
-            sheet: sheet.to_owned(),
+            sheet: "Other".to_owned(),
         }
         .into(),
     };
     assert!(matches!(
-        apply(&mut workbook, &clear("Other")),
+        apply(&mut workbook, &clear),
         Err(Error::NoSuchSheet(_))
     ));
+    Ok(())
+}
+
+#[test]
+fn clearing_cells_of_a_missing_sheet_is_reported() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
     let cells = clear_cells(
         "Other",
         CellPos { row: 0, col: 0 },
@@ -1697,21 +2013,25 @@ fn clearing_marks_other_sheets_stale() -> TestResult {
     Ok(())
 }
 
+/// An array formula over `A1:A3`.
+fn workbook_with_an_array_of_three_rows() -> Result<Workbook, Box<dyn std::error::Error>> {
+    make_workbook_with_lone_array((0, 0), (2, 0))
+}
+
 #[test]
-fn clearing_array_needs_whole_array() -> TestResult {
-    let mut workbook = Workbook::new();
-    let mut builder = workbook.sheet_builder("S1");
-    builder.fill_array(
-        CellPos { row: 0, col: 0 },
-        CellPos { row: 2, col: 0 },
-        "ROW(1:3)",
-    )?;
-    builder.finish();
+fn clearing_part_of_an_array_is_refused() -> TestResult {
+    let mut workbook = workbook_with_an_array_of_three_rows()?;
     let cut = apply(
         &mut workbook,
         &clear_cells("S1", CellPos { row: 0, col: 0 }, CellPos { row: 1, col: 0 }),
     );
     assert!(matches!(cut, Err(Error::ArrayFormula)));
+    Ok(())
+}
+
+#[test]
+fn clearing_a_whole_array_removes_it() -> TestResult {
+    let mut workbook = workbook_with_an_array_of_three_rows()?;
     apply(
         &mut workbook,
         &clear_cells("S1", CellPos { row: 0, col: 0 }, CellPos { row: 2, col: 0 }),
@@ -1721,23 +2041,19 @@ fn clearing_array_needs_whole_array() -> TestResult {
     Ok(())
 }
 
+fn clear_lines(reference: sheetrs_ops::Reference) -> Operation {
+    Operation::Clear {
+        target: reference.into(),
+    }
+}
+
 #[test]
-fn clearing_lines_keeps_rest_readable() -> TestResult {
+fn clearing_a_row_empties_its_cells() -> TestResult {
     let mut workbook = Workbook::new();
-    put(
-        &mut workbook,
-        &[
-            (0, 0, text("x"), None, false),
-            (3, 2, text("y"), None, false),
-        ],
-    )?;
-    shared_sheet(&mut workbook)?;
-    let lines = |target: sheetrs_ops::Reference| Operation::Clear {
-        target: (target).into(),
-    };
+    put(&mut workbook, &[(0, 0, text("x"), None, false)])?;
     apply(
         &mut workbook,
-        &lines(
+        &clear_lines(
             sheetrs_ops::RowsRef {
                 sheet: "S1".to_owned(),
                 first: 0,
@@ -1746,9 +2062,17 @@ fn clearing_lines_keeps_rest_readable() -> TestResult {
             .into(),
         ),
     )?;
+    assert_eq!(cell(&workbook, 0, 0).ok_or("gone")?.value, Value::Empty);
+    Ok(())
+}
+
+#[test]
+fn clearing_a_column_empties_its_cells() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(&mut workbook, &[(3, 2, text("y"), None, false)])?;
     apply(
         &mut workbook,
-        &lines(
+        &clear_lines(
             sheetrs_ops::ColumnsRef {
                 sheet: "S1".to_owned(),
                 first: 2,
@@ -1757,8 +2081,15 @@ fn clearing_lines_keeps_rest_readable() -> TestResult {
             .into(),
         ),
     )?;
-    assert_eq!(cell(&workbook, 0, 0).ok_or("gone")?.value, Value::Empty);
     assert_eq!(cell(&workbook, 3, 2).ok_or("gone")?.value, Value::Empty);
+    Ok(())
+}
+
+#[test]
+fn clearing_the_anchor_of_a_shared_formula_keeps_the_others_readable() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(&mut workbook, &[(0, 0, text("x"), None, false)])?;
+    shared_sheet(&mut workbook)?;
     apply(
         &mut workbook,
         &clear_cells("S2", CellPos { row: 0, col: 1 }, CellPos { row: 0, col: 1 }),
@@ -1779,8 +2110,8 @@ fn name_of(name: &str, scope: Option<usize>) -> sheetrs_core::NamedExpression {
     }
 }
 
-#[test]
-fn deleting_name_marks_formulas() -> TestResult {
+/// `B1` reads the name `G` and `C1` reads `A1`, with `G` defined for the workbook and for the sheet `S1`.
+fn workbook_with_a_name_in_two_scopes() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -1791,24 +2122,40 @@ fn deleting_name_marks_formulas() -> TestResult {
     )?;
     workbook.define_name(name_of("G", None));
     workbook.define_name(name_of("G", Some(0)));
-    let target = |sheet: Option<&str>| {
-        Operation::delete_name(sheetrs_ops::NameRef {
-            name: "g".to_owned(),
-            sheet: sheet.map(str::to_owned),
-        })
-    };
-    apply(&mut workbook, &target(Some("S1")))?;
+    Ok(workbook)
+}
+
+fn delete_g(sheet: Option<&str>) -> Operation {
+    Operation::delete_name(sheetrs_ops::NameRef {
+        name: "g".to_owned(),
+        sheet: sheet.map(str::to_owned),
+    })
+}
+
+#[test]
+fn deleting_a_name_of_a_sheet_keeps_the_one_of_the_workbook() -> TestResult {
+    let mut workbook = workbook_with_a_name_in_two_scopes()?;
+    apply(&mut workbook, &delete_g(Some("S1")))?;
     assert_eq!(workbook.names().len(), 1);
     assert_eq!(workbook.names()[0].scope, None);
-    assert!(cell(&workbook, 0, 1).ok_or("gone")?.stale);
-    assert!(!cell(&workbook, 0, 2).ok_or("gone")?.stale);
-    apply(&mut workbook, &target(None))?;
-    assert_eq!(workbook.names().len(), 0);
-    workbook.define_name(name_of("G", None));
-    workbook.define_name(name_of("G", Some(0)));
-    apply(&mut workbook, &target(None))?;
+    Ok(())
+}
+
+#[test]
+fn deleting_a_name_of_the_workbook_keeps_the_one_of_a_sheet() -> TestResult {
+    let mut workbook = workbook_with_a_name_in_two_scopes()?;
+    apply(&mut workbook, &delete_g(None))?;
     assert_eq!(workbook.names().len(), 1);
     assert_eq!(workbook.names()[0].scope, Some(0));
+    Ok(())
+}
+
+#[test]
+fn deleting_a_name_calculates_again_only_the_formulas_that_read_it() -> TestResult {
+    let mut workbook = workbook_with_a_name_in_two_scopes()?;
+    apply(&mut workbook, &delete_g(Some("S1")))?;
+    assert!(cell(&workbook, 0, 1).ok_or("gone")?.stale);
+    assert!(!cell(&workbook, 0, 2).ok_or("gone")?.stale);
     Ok(())
 }
 
@@ -1847,31 +2194,44 @@ fn deleting_a_name_writes_it_in_lower_case_in_the_formulas_that_used_it() -> Tes
     Ok(())
 }
 
-#[test]
-fn deleting_missing_name_reported() {
+fn workbook_with_a_reader_of_a_name() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = Workbook::new();
-    let _ = put(
+    put(
         &mut workbook,
         &[(0, 1, Value::Number(2.0), Some("G+1"), false)],
-    );
-    let delete = |sheet: Option<&str>| {
-        Operation::delete_name(sheetrs_ops::NameRef {
-            name: "g".to_owned(),
-            sheet: sheet.map(str::to_owned),
-        })
-    };
+    )?;
+    Ok(workbook)
+}
+
+#[test]
+fn deleting_a_missing_name_is_reported() -> TestResult {
+    let mut workbook = workbook_with_a_reader_of_a_name()?;
     assert!(matches!(
-        apply(&mut workbook, &delete(None)),
+        apply(&mut workbook, &delete_g(None)),
         Err(Error::NoSuchName(_))
     ));
+    Ok(())
+}
+
+#[test]
+fn deleting_a_name_of_a_missing_sheet_is_reported() -> TestResult {
+    let mut workbook = workbook_with_a_reader_of_a_name()?;
     assert!(matches!(
-        apply(&mut workbook, &delete(Some("Other"))),
+        apply(&mut workbook, &delete_g(Some("Other"))),
         Err(Error::NoSuchSheet(_))
     ));
-    assert!(
-        !cell(&workbook, 0, 1).is_some_and(|reader| reader.stale),
-        "a refused deletion changes nothing"
-    );
+    Ok(())
+}
+
+#[test]
+fn a_refused_name_deletion_changes_nothing() -> TestResult {
+    let mut workbook = workbook_with_a_reader_of_a_name()?;
+    let before = workbook.fingerprint();
+    let _ = apply(&mut workbook, &delete_g(None));
+    let _ = apply(&mut workbook, &delete_g(Some("Other")));
+    assert_eq!(workbook.fingerprint(), before);
+    assert!(!cell(&workbook, 0, 1).is_some_and(|reader| reader.stale));
+    Ok(())
 }
 
 fn add_name(name: &str, sheet: Option<&str>) -> Operation {
@@ -1884,8 +2244,8 @@ fn add_name(name: &str, sheet: Option<&str>) -> Operation {
     }
 }
 
-#[test]
-fn adding_name_marks_formulas() -> TestResult {
+fn workbook_with_a_reader_of_a_name_and_one_of_a_cell()
+-> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -1894,26 +2254,58 @@ fn adding_name_marks_formulas() -> TestResult {
             (0, 2, Value::Number(2.0), Some("A1+1"), false),
         ],
     )?;
+    Ok(workbook)
+}
+
+#[test]
+fn adding_a_name_stores_its_expression() -> TestResult {
+    let mut workbook = workbook_with_a_reader_of_a_name_and_one_of_a_cell()?;
     apply(&mut workbook, &add_name("G", None))?;
     assert_eq!(workbook.names().len(), 1);
     assert_eq!(workbook.names()[0].expression, "S1!$A$1");
+    Ok(())
+}
+
+#[test]
+fn adding_a_name_calculates_again_only_the_formulas_that_read_it() -> TestResult {
+    let mut workbook = workbook_with_a_reader_of_a_name_and_one_of_a_cell()?;
+    apply(&mut workbook, &add_name("G", None))?;
     assert!(cell(&workbook, 0, 1).ok_or("gone")?.stale);
     assert!(!cell(&workbook, 0, 2).ok_or("gone")?.stale);
-    // The same name in the scope of a sheet is another name.
+    Ok(())
+}
+
+#[test]
+fn the_same_name_in_the_scope_of_a_sheet_is_another_name() -> TestResult {
+    let mut workbook = workbook_with_a_reader_of_a_name_and_one_of_a_cell()?;
+    apply(&mut workbook, &add_name("G", None))?;
     apply(&mut workbook, &add_name("g", Some("S1")))?;
     assert_eq!(workbook.names().len(), 2);
     Ok(())
 }
 
-#[test]
-fn existing_invalid_name_refused() -> TestResult {
+fn workbook_with_the_name_total() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = Workbook::new();
     put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
     apply(&mut workbook, &add_name("Total", None))?;
+    Ok(workbook)
+}
+
+#[test]
+fn a_name_that_exists_is_refused_and_the_names_stay() -> TestResult {
+    let mut workbook = workbook_with_the_name_total()?;
+    let before = workbook.names().to_vec();
     assert!(matches!(
         apply(&mut workbook, &add_name("TOTAL", None)),
         Err(Error::NameExists(_))
     ));
+    assert_eq!(workbook.names(), before);
+    Ok(())
+}
+
+#[test]
+fn an_invalid_name_is_refused_and_the_names_stay() -> TestResult {
+    let mut workbook = workbook_with_the_name_total()?;
     let before = workbook.names().to_vec();
     for invalid in ["", "a b", "A1"] {
         assert!(
@@ -1924,16 +2316,20 @@ fn existing_invalid_name_refused() -> TestResult {
             "{invalid:?}"
         );
     }
+    assert_eq!(workbook.names(), before);
+    assert!(!cell(&workbook, 0, 0).ok_or("gone")?.stale);
+    Ok(())
+}
+
+#[test]
+fn a_name_of_a_missing_sheet_is_refused_and_the_names_stay() -> TestResult {
+    let mut workbook = workbook_with_the_name_total()?;
+    let before = workbook.names().to_vec();
     assert!(matches!(
         apply(&mut workbook, &add_name("n", Some("Other"))),
         Err(Error::NoSuchSheet(_))
     ));
-    assert_eq!(
-        workbook.names(),
-        before,
-        "every refusal leaves the names as they were"
-    );
-    assert!(!cell(&workbook, 0, 0).ok_or("gone")?.stale);
+    assert_eq!(workbook.names(), before);
     Ok(())
 }
 
@@ -2064,7 +2460,7 @@ fn replace_in(
 }
 
 #[test]
-fn replacing_whole_cell_or_every_occurrence() -> TestResult {
+fn replacing_a_part_replaces_every_occurrence_in_every_cell() -> TestResult {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -2081,12 +2477,23 @@ fn replacing_whole_cell_or_every_occurrence() -> TestResult {
     assert_eq!(count, 2);
     assert_eq!(cell(&workbook, 0, 0).ok_or("gone")?.value, text("x x"));
     assert_eq!(cell(&workbook, 2, 0).ok_or("gone")?.value, text("other"));
-    query.matching = sheetrs_ops::Matching::Whole;
-    query.text = "x".to_owned();
-    assert_eq!(
-        replace(&mut workbook, &query, "y", sheetrs_ops::SearchIn::Values)?,
-        1
-    );
+    Ok(())
+}
+
+#[test]
+fn replacing_a_whole_cell_leaves_the_cells_that_only_contain_the_text() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(
+        &mut workbook,
+        &[
+            (0, 0, text("x x"), None, false),
+            (1, 0, text("x"), None, false),
+        ],
+    )?;
+    let mut query = search("x", false);
+    query.case_sensitive = false;
+    let count = replace(&mut workbook, &query, "y", sheetrs_ops::SearchIn::Values)?;
+    assert_eq!(count, 1);
     assert_eq!(cell(&workbook, 1, 0).ok_or("gone")?.value, text("y"));
     assert_eq!(cell(&workbook, 0, 0).ok_or("gone")?.value, text("x x"));
     Ok(())
@@ -2130,8 +2537,7 @@ fn replacing_reads_result_typed() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn replacing_formulas_keeps_formulas() -> TestResult {
+fn workbook_with_two_formulas_of_texts() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -2140,33 +2546,62 @@ fn replacing_formulas_keeps_formulas() -> TestResult {
             (1, 0, text("foobar"), Some("\"foo\"&\"bar\""), false),
         ],
     )?;
+    Ok(workbook)
+}
+
+fn contains_foo() -> sheetrs_ops::Search {
     let mut query = search("foo", false);
     query.matching = sheetrs_ops::Matching::Contains;
+    query
+}
+
+#[test]
+fn replacing_in_the_values_of_a_formula_makes_it_a_value() -> TestResult {
+    let mut workbook = workbook_with_two_formulas_of_texts()?;
     replace_in(
         &mut workbook,
         &[cell_at("S1", 1, 0)],
-        &query,
+        &contains_foo(),
         "zap",
         sheetrs_ops::SearchIn::Values,
     )?;
     let second = cell(&workbook, 1, 0).ok_or("gone")?;
     assert_eq!(second.formula, None);
     assert_eq!(second.value, text("zapbar"));
-    let scope: Vec<sheetrs_ops::Reference> = vec![cell_at("S1", 0, 0), cell_at("S1", 0, 0)];
-    let count = replace_in(
+    Ok(())
+}
+
+#[test]
+fn replacing_in_the_formulas_keeps_a_formula_to_calculate_again() -> TestResult {
+    let mut workbook = workbook_with_two_formulas_of_texts()?;
+    replace_in(
         &mut workbook,
-        &scope,
-        &query,
+        &[cell_at("S1", 0, 0)],
+        &contains_foo(),
         "zap",
         sheetrs_ops::SearchIn::Formulas,
     )?;
-    assert_eq!(count, 1, "a cell covered twice changes once");
     let first = cell(&workbook, 0, 0).ok_or("gone")?;
     assert_eq!(
         first.formula,
         Some(Formula::Text("\"zap\"&\"bar\"".to_owned()))
     );
     assert!(first.stale);
+    Ok(())
+}
+
+#[test]
+fn a_cell_covered_twice_is_replaced_once() -> TestResult {
+    let mut workbook = workbook_with_two_formulas_of_texts()?;
+    let scope: Vec<sheetrs_ops::Reference> = vec![cell_at("S1", 0, 0), cell_at("S1", 0, 0)];
+    let count = replace_in(
+        &mut workbook,
+        &scope,
+        &contains_foo(),
+        "zap",
+        sheetrs_ops::SearchIn::Formulas,
+    )?;
+    assert_eq!(count, 1);
     Ok(())
 }
 
@@ -2186,6 +2621,12 @@ fn replacing_skips_array_formula_cells() -> TestResult {
         replace(&mut workbook, &query, "9", sheetrs_ops::SearchIn::Formulas)?,
         0
     );
+    Ok(())
+}
+
+#[test]
+fn replacing_in_a_missing_name_errors() -> TestResult {
+    let mut workbook = Workbook::new();
     let name = sheetrs_ops::NameRef {
         name: "n".to_owned(),
         sheet: None,
@@ -2194,7 +2635,7 @@ fn replacing_skips_array_formula_cells() -> TestResult {
     let result = replace_in(
         &mut workbook,
         &[name],
-        &query,
+        &search("1", false),
         "9",
         sheetrs_ops::SearchIn::Values,
     );
@@ -2258,15 +2699,9 @@ fn replacing_values_unshares_formula() -> TestResult {
 }
 
 #[test]
-fn failed_replacement_changes_nothing() -> TestResult {
+fn a_replacement_over_a_missing_sheet_errors_and_changes_nothing() -> TestResult {
     let mut workbook = Workbook::new();
-    put(
-        &mut workbook,
-        &[
-            (0, 0, text("foo"), None, false),
-            (1, 0, Value::Number(0.0), Some("1+2"), true),
-        ],
-    )?;
+    put(&mut workbook, &[(0, 0, text("foo"), None, false)])?;
     let scope = [cell_at("S1", 0, 0), cell_at("Other", 0, 0)];
     let result = replace_in(
         &mut workbook,
@@ -2277,7 +2712,16 @@ fn failed_replacement_changes_nothing() -> TestResult {
     );
     assert!(matches!(result, Err(Error::NoSuchSheet(_))));
     assert_eq!(cell(&workbook, 0, 0).ok_or("gone")?.value, text("foo"));
-    // A formula that is not calculated has no result to look at.
+    Ok(())
+}
+
+#[test]
+fn a_formula_that_is_not_calculated_has_no_result_to_replace() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(
+        &mut workbook,
+        &[(1, 0, Value::Number(0.0), Some("1+2"), true)],
+    )?;
     let mut query = search("0", false);
     query.matching = sheetrs_ops::Matching::Whole;
     let result = replace_in(
@@ -2291,8 +2735,7 @@ fn failed_replacement_changes_nothing() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn replacing_ods_formula_keeps_prefix() -> TestResult {
+fn workbook_with_two_prefixed_formulas() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = Workbook::new();
     workbook.set_formula_grammar(sheetrs_core::FormulaGrammar::OpenFormula);
     put(
@@ -2302,19 +2745,40 @@ fn replacing_ods_formula_keeps_prefix() -> TestResult {
             (1, 0, Value::Number(2.0), Some("msoxl:=1+1"), false),
         ],
     )?;
+    Ok(workbook)
+}
+
+#[test]
+fn replacing_in_the_formulas_does_not_search_the_prefix() -> TestResult {
+    let mut workbook = workbook_with_two_prefixed_formulas()?;
     let mut query = search("of", false);
     query.matching = sheetrs_ops::Matching::Contains;
     assert_eq!(
         replace(&mut workbook, &query, "x", sheetrs_ops::SearchIn::Formulas)?,
         0
     );
-    query.text = "1".to_owned();
+    Ok(())
+}
+
+#[test]
+fn replacing_ods_formula_keeps_prefix() -> TestResult {
+    let mut workbook = workbook_with_two_prefixed_formulas()?;
+    let mut query = search("1", false);
+    query.matching = sheetrs_ops::Matching::Contains;
     replace(&mut workbook, &query, "3", sheetrs_ops::SearchIn::Formulas)?;
     assert_eq!(
         formula_text(&workbook, "S1", 0, 0).as_deref(),
         Some("of:=3+3")
     );
-    // A formula written with another prefix is searched and written as it is.
+    Ok(())
+}
+
+#[test]
+fn a_formula_with_another_prefix_is_searched_and_written_as_it_is() -> TestResult {
+    let mut workbook = workbook_with_two_prefixed_formulas()?;
+    let mut query = search("1", false);
+    query.matching = sheetrs_ops::Matching::Contains;
+    replace(&mut workbook, &query, "3", sheetrs_ops::SearchIn::Formulas)?;
     assert_eq!(
         formula_text(&workbook, "S1", 1, 0).as_deref(),
         Some("msoxl:=3+3")
@@ -2325,13 +2789,7 @@ fn replacing_ods_formula_keeps_prefix() -> TestResult {
 #[test]
 fn letters_that_fold_to_several_are_replaced_once() -> TestResult {
     let mut workbook = Workbook::new();
-    put(
-        &mut workbook,
-        &[
-            (0, 0, text("Straße"), None, false),
-            (1, 0, text("a\nc"), None, false),
-        ],
-    )?;
+    put(&mut workbook, &[(0, 0, text("Straße"), None, false)])?;
     let query = sheetrs_ops::Search {
         case_sensitive: false,
         matching: sheetrs_ops::Matching::Contains,
@@ -2341,13 +2799,19 @@ fn letters_that_fold_to_several_are_replaced_once() -> TestResult {
     assert_eq!(positions(&found), [(0, 0)]);
     replace(&mut workbook, &query, "x", sheetrs_ops::SearchIn::Values)?;
     assert_eq!(cell(&workbook, 0, 0).ok_or("gone")?.value, text("xtraxe"));
-    // A wildcard `*` crosses a line break, as in the oracle.
+    Ok(())
+}
+
+#[test]
+fn a_wildcard_star_crosses_a_line_break() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(&mut workbook, &[(0, 0, text("a\nc"), None, false)])?;
     let query = sheetrs_ops::Search {
         syntax: sheetrs_ops::Syntax::Wildcards,
         ..search("a*c", false)
     };
     replace(&mut workbook, &query, "Q", sheetrs_ops::SearchIn::Values)?;
-    assert_eq!(cell(&workbook, 1, 0).ok_or("gone")?.value, text("Q"));
+    assert_eq!(cell(&workbook, 0, 0).ok_or("gone")?.value, text("Q"));
     Ok(())
 }
 
@@ -2375,8 +2839,9 @@ fn unconvertible_selection_changes_nothing() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn calculate_and_calculate_all_differ_in_the_cells_they_calculate() -> TestResult {
+/// `A1` and `A2` hold formulas that are `1+2` and `2+2`, with a stale cache in the first and a cache of `0` in both.
+fn workbook_with_a_stale_formula_and_one_that_is_not()
+-> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -2385,17 +2850,37 @@ fn calculate_and_calculate_all_differ_in_the_cells_they_calculate() -> TestResul
             (1, 0, Value::Number(0.0), Some("2+2"), false),
         ],
     )?;
+    Ok(workbook)
+}
+
+#[test]
+fn calculate_calculates_the_stale_formulas() -> TestResult {
+    let mut workbook = workbook_with_a_stale_formula_and_one_that_is_not()?;
     let now = sheetrs_calc::Clock::Fixed(45_000.0);
     apply(&mut workbook, &Operation::Calculate { now })?;
     assert_eq!(
         cell(&workbook, 0, 0).ok_or("gone")?.value,
         Value::Number(3.0)
     );
+    Ok(())
+}
+
+#[test]
+fn calculate_leaves_a_cache_that_is_not_stale() -> TestResult {
+    let mut workbook = workbook_with_a_stale_formula_and_one_that_is_not()?;
+    let now = sheetrs_calc::Clock::Fixed(45_000.0);
+    apply(&mut workbook, &Operation::Calculate { now })?;
     assert_eq!(
         cell(&workbook, 1, 0).ok_or("gone")?.value,
-        Value::Number(0.0),
-        "a cache that is not stale is not calculated again"
+        Value::Number(0.0)
     );
+    Ok(())
+}
+
+#[test]
+fn calculate_all_calculates_a_cache_that_is_not_stale() -> TestResult {
+    let mut workbook = workbook_with_a_stale_formula_and_one_that_is_not()?;
+    let now = sheetrs_calc::Clock::Fixed(45_000.0);
     apply(&mut workbook, &Operation::CalculateAll { now })?;
     assert_eq!(
         cell(&workbook, 1, 0).ok_or("gone")?.value,
@@ -2511,14 +2996,19 @@ fn recalculated(workbook: &mut Workbook, all: bool) -> TestResult {
 }
 
 #[test]
-fn hiding_rows_marks_only_the_formulas_that_read_them() -> TestResult {
+fn hiding_and_showing_rows_that_the_subtotals_do_not_read_marks_nothing() -> TestResult {
     let mut workbook = workbook_of_subtotals()?;
-    // The subtotals read `A1:A5`: rows far below do not reach them, so nothing is marked.
     apply(&mut workbook, &Operation::hide_rows("S1", &[(100, 3)]))?;
     assert_eq!(stale_in_column_c(&workbook)?, Vec::<u32>::new());
     apply(&mut workbook, &Operation::show_rows("S1", &[(100, 3)]))?;
     assert_eq!(stale_in_column_c(&workbook)?, Vec::<u32>::new());
-    // One of the rows that they read marks the formulas that leave out hidden rows and the ones that read them.
+    Ok(())
+}
+
+#[test]
+fn hiding_a_row_that_the_subtotals_read_marks_the_formulas_that_leave_out_hidden_rows_and_their_readers()
+-> TestResult {
+    let mut workbook = workbook_of_subtotals()?;
     apply(&mut workbook, &Operation::hide_rows("S1", &[(4, 1)]))?;
     assert_eq!(stale_in_column_c(&workbook)?, [0, 2, 5, 6, 7, 9]);
     Ok(())
@@ -2563,27 +3053,45 @@ fn hiding_rows_marks_the_subtotals_that_can_read_them() -> TestResult {
     Ok(())
 }
 
+fn hide_or_show_rows(hide: bool, runs: &[(u32, u32)]) -> Operation {
+    let (sheet, runs) = ("S1".to_owned(), runs.to_vec());
+    if hide {
+        Operation::hide_rows(&sheet, &runs)
+    } else {
+        Operation::show_rows(&sheet, &runs)
+    }
+}
+
+/// Which cells of column `C` hold what `workbook_of_subtotals` gave them: those that leave out hidden rows are `C1`,
+/// `C3` and `C10`, and the ones that read them are `C6`, `C7` and `C8`.
+const MARKED_BY_HIDING_ROWS: [u32; 6] = [0, 2, 5, 6, 7, 9];
+
 #[test]
-fn hiding_rows_marks_only_dependent_formulas() -> TestResult {
+fn hiding_rows_marks_the_formulas_that_leave_out_hidden_rows_and_their_readers() -> TestResult {
     let mut workbook = workbook_of_subtotals()?;
     assert_eq!(stale_in_column_c(&workbook)?, Vec::<u32>::new());
-    let rows = |hide: bool, runs: &[(u32, u32)]| {
-        let (sheet, runs) = ("S1".to_owned(), runs.to_vec());
-        if hide {
-            Operation::hide_rows(&sheet, &runs)
-        } else {
-            Operation::show_rows(&sheet, &runs)
-        }
-    };
-    // `C1`, `C3` and `C10` leave out hidden rows, `C6` and `C7` read `C1`, and `C8` reads it too.
-    let marked = [0, 2, 5, 6, 7, 9];
-    apply(&mut workbook, &rows(true, &[(1, 2)]))?;
-    assert_eq!(stale_in_column_c(&workbook)?, marked);
-    // A calculation of the stale formulas gives what a calculation of all of them gives.
+    apply(&mut workbook, &hide_or_show_rows(true, &[(1, 2)]))?;
+    assert_eq!(stale_in_column_c(&workbook)?, MARKED_BY_HIDING_ROWS);
+    Ok(())
+}
+
+#[test]
+fn a_calculation_of_the_stale_formulas_after_hiding_rows_gives_what_a_calculation_of_all_gives()
+-> TestResult {
+    let mut workbook = workbook_of_subtotals()?;
+    apply(&mut workbook, &hide_or_show_rows(true, &[(1, 2)]))?;
     let mut all = workbook.clone();
     recalculated(&mut workbook, false)?;
     recalculated(&mut all, true)?;
     assert_eq!(values_of_column_c(&workbook), values_of_column_c(&all));
+    Ok(())
+}
+
+#[test]
+fn hiding_rows_leaves_out_their_values_in_the_subtotals() -> TestResult {
+    let mut workbook = workbook_of_subtotals()?;
+    apply(&mut workbook, &hide_or_show_rows(true, &[(1, 2)]))?;
+    recalculated(&mut workbook, false)?;
     assert_eq!(
         cell(&workbook, 0, 2).map(|cell| cell.value),
         Some(Value::Number(1.0 + 8.0 + 16.0))
@@ -2592,18 +3100,47 @@ fn hiding_rows_marks_only_dependent_formulas() -> TestResult {
         cell(&workbook, 5, 2).map(|cell| cell.value),
         Some(Value::Number(26.0))
     );
-    // Showing marks them again; hiding rows that are hidden, or showing rows that are not, marks
-    // none, and neither does a sheet without such a formula.
-    let mut calculated = workbook.clone();
-    apply(&mut calculated, &rows(true, &[(1, 2)]))?;
-    apply(&mut calculated, &rows(false, &[(8, 3)]))?;
-    assert_eq!(stale_in_column_c(&calculated)?, Vec::<u32>::new());
-    apply(&mut workbook, &rows(false, &[(2, 1)]))?;
-    assert_eq!(stale_in_column_c(&workbook)?, marked);
+    Ok(())
+}
+
+#[test]
+fn hiding_rows_that_are_hidden_or_showing_rows_that_are_not_marks_nothing() -> TestResult {
+    let mut workbook = workbook_of_subtotals()?;
+    apply(&mut workbook, &hide_or_show_rows(true, &[(1, 2)]))?;
+    recalculated(&mut workbook, false)?;
+    apply(&mut workbook, &hide_or_show_rows(true, &[(1, 2)]))?;
+    apply(&mut workbook, &hide_or_show_rows(false, &[(8, 3)]))?;
+    assert_eq!(stale_in_column_c(&workbook)?, Vec::<u32>::new());
+    Ok(())
+}
+
+#[test]
+fn showing_a_hidden_row_marks_the_formulas_that_leave_out_hidden_rows_and_their_readers()
+-> TestResult {
+    let mut workbook = workbook_of_subtotals()?;
+    apply(&mut workbook, &hide_or_show_rows(true, &[(1, 2)]))?;
+    recalculated(&mut workbook, false)?;
+    apply(&mut workbook, &hide_or_show_rows(false, &[(2, 1)]))?;
+    assert_eq!(stale_in_column_c(&workbook)?, MARKED_BY_HIDING_ROWS);
+    Ok(())
+}
+
+#[test]
+fn a_calculation_of_the_stale_formulas_after_showing_a_row_gives_what_a_calculation_of_all_gives()
+-> TestResult {
+    let mut workbook = workbook_of_subtotals()?;
+    apply(&mut workbook, &hide_or_show_rows(true, &[(1, 2)]))?;
+    recalculated(&mut workbook, false)?;
+    apply(&mut workbook, &hide_or_show_rows(false, &[(2, 1)]))?;
     let mut all = workbook.clone();
     recalculated(&mut workbook, false)?;
     recalculated(&mut all, true)?;
     assert_eq!(values_of_column_c(&workbook), values_of_column_c(&all));
+    Ok(())
+}
+
+#[test]
+fn hiding_rows_marks_nothing_in_a_sheet_without_formulas_that_leave_them_out() -> TestResult {
     let mut plain = Workbook::new();
     put(
         &mut plain,
@@ -2613,7 +3150,7 @@ fn hiding_rows_marks_only_dependent_formulas() -> TestResult {
             (1, 2, Value::Number(1.0), Some("SUBTOTAL(9,A1:A5)"), false),
         ],
     )?;
-    apply(&mut plain, &rows(true, &[(1, 2)]))?;
+    apply(&mut plain, &hide_or_show_rows(true, &[(1, 2)]))?;
     assert_eq!(stale_in_column_c(&plain)?, Vec::<u32>::new());
     Ok(())
 }
@@ -2626,40 +3163,65 @@ fn filtered_line() -> LineAttrs {
     }
 }
 
-#[test]
-fn showing_filtered_row_marks_dependents() -> TestResult {
+/// The subtotal workbook with its rows 2 and 3 filtered, and calculated.
+fn workbook_of_subtotals_with_filtered_rows() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = workbook_of_subtotals()?;
     workbook.replace_row_attrs(0, 1, 2, &filtered_line())?;
     recalculated(&mut workbook, true)?;
+    Ok(workbook)
+}
+
+#[test]
+fn hiding_a_filtered_row_by_hand_leaves_it_filtered_and_marks_nothing() -> TestResult {
+    let mut workbook = workbook_of_subtotals_with_filtered_rows()?;
     assert_eq!(stale_in_column_c(&workbook)?, Vec::<u32>::new());
-    let rows = |hide: bool, runs: &[(u32, u32)]| {
-        let (sheet, runs) = ("S1".to_owned(), runs.to_vec());
-        if hide {
-            Operation::hide_rows(&sheet, &runs)
-        } else {
-            Operation::show_rows(&sheet, &runs)
-        }
-    };
-    // Hiding a filtered row by hand leaves it filtered: nothing changes and nothing is marked.
-    apply(&mut workbook, &rows(true, &[(1, 1)]))?;
+    apply(&mut workbook, &hide_or_show_rows(true, &[(1, 1)]))?;
     assert_eq!(stale_in_column_c(&workbook)?, Vec::<u32>::new());
     assert_eq!(row_visibility(&workbook, 1), Some(LineVisibility::Filtered));
-    // Hiding a shown row by hand marks the formulas that leave out hidden rows, but not the
-    // `SUBTOTAL` that leaves out only the filtered ones.
-    apply(&mut workbook, &rows(true, &[(4, 1)]))?;
-    assert_eq!(stale_in_column_c(&workbook)?, [0, 2, 5, 6, 7, 9]);
+    Ok(())
+}
+
+#[test]
+fn hiding_a_shown_row_by_hand_marks_the_formulas_that_leave_out_hidden_rows_and_not_the_filtered_subtotal()
+-> TestResult {
+    let mut workbook = workbook_of_subtotals_with_filtered_rows()?;
+    apply(&mut workbook, &hide_or_show_rows(true, &[(4, 1)]))?;
+    assert_eq!(stale_in_column_c(&workbook)?, MARKED_BY_HIDING_ROWS);
+    Ok(())
+}
+
+#[test]
+fn showing_a_filtered_row_marks_every_formula_that_leaves_out_filtered_rows() -> TestResult {
+    let mut workbook = workbook_of_subtotals_with_filtered_rows()?;
+    apply(&mut workbook, &hide_or_show_rows(true, &[(4, 1)]))?;
     recalculated(&mut workbook, false)?;
-    // Showing a filtered row marks every formula that leaves out filtered rows, `C2` included,
-    // and showing a row hidden by hand marks the ones that leave out hidden rows.
-    apply(&mut workbook, &rows(false, &[(1, 1)]))?;
+    apply(&mut workbook, &hide_or_show_rows(false, &[(1, 1)]))?;
     assert_eq!(row_visibility(&workbook, 1), None);
     assert_eq!(stale_in_column_c(&workbook)?, [0, 1, 2, 5, 6, 7, 9]);
+    Ok(())
+}
+
+#[test]
+fn a_calculation_of_the_stale_formulas_after_showing_a_filtered_row_gives_what_a_calculation_of_all_gives()
+-> TestResult {
+    let mut workbook = workbook_of_subtotals_with_filtered_rows()?;
+    apply(&mut workbook, &hide_or_show_rows(true, &[(4, 1)]))?;
+    recalculated(&mut workbook, false)?;
+    apply(&mut workbook, &hide_or_show_rows(false, &[(1, 1)]))?;
     let mut all = workbook.clone();
     recalculated(&mut workbook, false)?;
     recalculated(&mut all, true)?;
     assert_eq!(values_of_column_c(&workbook), values_of_column_c(&all));
-    apply(&mut workbook, &rows(false, &[(4, 1)]))?;
-    assert_eq!(stale_in_column_c(&workbook)?, [0, 2, 5, 6, 7, 9]);
+    Ok(())
+}
+
+#[test]
+fn showing_a_row_hidden_by_hand_marks_the_formulas_that_leave_out_hidden_rows() -> TestResult {
+    let mut workbook = workbook_of_subtotals_with_filtered_rows()?;
+    apply(&mut workbook, &hide_or_show_rows(true, &[(4, 1)]))?;
+    recalculated(&mut workbook, false)?;
+    apply(&mut workbook, &hide_or_show_rows(false, &[(4, 1)]))?;
+    assert_eq!(stale_in_column_c(&workbook)?, MARKED_BY_HIDING_ROWS);
     Ok(())
 }
 
@@ -2715,6 +3277,13 @@ fn workbook_of_three() -> Result<Workbook, Box<dyn std::error::Error>> {
     Ok(workbook)
 }
 
+fn add_sheet(name: &str, position: usize) -> Operation {
+    Operation::AddSheet {
+        name: name.to_owned(),
+        position,
+    }
+}
+
 #[test]
 fn names_follow_a_sheet_added_at_a_position() -> TestResult {
     let mut workbook = workbook_of_three()?;
@@ -2724,35 +3293,44 @@ fn names_follow_a_sheet_added_at_a_position() -> TestResult {
         expression: "B!$A$1".to_owned(),
         hidden: false,
     });
-    let add = |name: &str, position: usize| Operation::AddSheet {
-        name: name.to_owned(),
-        position,
-    };
-    apply(&mut workbook, &add("X", 1))?;
-    apply(&mut workbook, &add("Y", 99))?;
+    apply(&mut workbook, &add_sheet("X", 1))?;
+    apply(&mut workbook, &add_sheet("Y", 99))?;
     assert_eq!(sheet_names(&workbook), ["A", "X", "B", "C", "Y"]);
     assert_eq!(workbook.names()[0].scope, Some(2), "the name stays with B");
-    for (name, refused) in [
-        ("x", "exists"),
-        ("", "invalid"),
-        ("a/b", "invalid"),
-        ("'q", "invalid"),
-        ("q'", "invalid"),
-        ("a]b", "invalid"),
-    ] {
-        let result = apply(&mut workbook, &add(name, 0));
-        match refused {
-            "exists" => assert!(matches!(result, Err(Error::SheetExists(_)))),
-            _ => assert!(matches!(result, Err(Error::InvalidSheetName { .. }))),
-        }
-    }
-    apply(&mut workbook, &add("it's", 0))?;
-    assert_eq!(sheet_names(&workbook).len(), 6);
     Ok(())
 }
 
 #[test]
-fn names_follow_a_sheet_that_moves() -> TestResult {
+fn a_sheet_name_that_exists_is_refused_whatever_its_case() -> TestResult {
+    let mut workbook = workbook_of_three()?;
+    apply(&mut workbook, &add_sheet("X", 1))?;
+    let result = apply(&mut workbook, &add_sheet("x", 0));
+    assert!(matches!(result, Err(Error::SheetExists(_))));
+    Ok(())
+}
+
+#[test]
+fn a_sheet_name_with_a_character_the_office_refuses_is_invalid() -> TestResult {
+    let mut workbook = workbook_of_three()?;
+    for name in ["", "a/b", "'q", "q'", "a]b"] {
+        let result = apply(&mut workbook, &add_sheet(name, 0));
+        assert!(
+            matches!(result, Err(Error::InvalidSheetName { .. })),
+            "{name:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_sheet_name_may_have_an_apostrophe_inside() -> TestResult {
+    let mut workbook = workbook_of_three()?;
+    apply(&mut workbook, &add_sheet("it's", 0))?;
+    assert_eq!(sheet_names(&workbook).len(), 4);
+    Ok(())
+}
+
+fn workbook_of_three_with_a_name_in_each() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = workbook_of_three()?;
     for scope in [0, 1, 2] {
         workbook.define_name(sheetrs_core::NamedExpression {
@@ -2762,37 +3340,65 @@ fn names_follow_a_sheet_that_moves() -> TestResult {
             hidden: false,
         });
     }
-    let move_to = |sheet: &str, position: usize| Operation::MoveSheet {
+    Ok(workbook)
+}
+
+fn move_sheet_to(sheet: &str, position: usize) -> Operation {
+    Operation::MoveSheet {
         sheet: sheet.to_owned(),
         position,
-    };
-    apply(&mut workbook, &move_to("A", 99))?;
+    }
+}
+
+#[test]
+fn names_follow_a_sheet_that_moves_to_the_end() -> TestResult {
+    let mut workbook = workbook_of_three_with_a_name_in_each()?;
+    apply(&mut workbook, &move_sheet_to("A", 99))?;
     assert_eq!(sheet_names(&workbook), ["B", "C", "A"]);
     let scopes: Vec<_> = workbook.names().iter().map(|name| name.scope).collect();
     assert_eq!(scopes, [Some(2), Some(0), Some(1)]);
-    apply(&mut workbook, &move_to("A", 0))?;
+    Ok(())
+}
+
+#[test]
+fn names_follow_a_sheet_that_moves_back_to_the_start() -> TestResult {
+    let mut workbook = workbook_of_three_with_a_name_in_each()?;
+    apply(&mut workbook, &move_sheet_to("A", 99))?;
+    apply(&mut workbook, &move_sheet_to("A", 0))?;
     assert_eq!(sheet_names(&workbook), ["A", "B", "C"]);
     let scopes: Vec<_> = workbook.names().iter().map(|name| name.scope).collect();
     assert_eq!(scopes, [Some(0), Some(1), Some(2)]);
+    Ok(())
+}
+
+#[test]
+fn moving_a_missing_sheet_is_reported() -> TestResult {
+    let mut workbook = workbook_of_three()?;
     assert!(matches!(
-        apply(&mut workbook, &move_to("Missing", 0)),
+        apply(&mut workbook, &move_sheet_to("Missing", 0)),
         Err(Error::NoSuchSheet(_))
     ));
     Ok(())
 }
 
 #[test]
-fn hiding_sheets_keeps_last_shown() -> TestResult {
+fn hiding_every_sheet_keeps_the_last_shown() -> TestResult {
     let mut workbook = workbook_of_three()?;
-    let hide = |sheet: &str| Operation::hide_sheet(sheet);
     for name in ["A", "B", "C"] {
-        apply(&mut workbook, &hide(name))?;
+        apply(&mut workbook, &Operation::hide_sheet(name))?;
     }
     let shown: Vec<bool> = workbook
         .sheets()
         .map(|view| view.visibility() == sheetrs_core::Visibility::Visible)
         .collect();
     assert_eq!(shown, [false, false, true]);
+    Ok(())
+}
+
+#[test]
+fn a_hidden_sheet_is_shown() -> TestResult {
+    let mut workbook = workbook_of_three()?;
+    apply(&mut workbook, &Operation::hide_sheet("A"))?;
     apply(&mut workbook, &Operation::show_sheet("A"))?;
     assert_eq!(
         workbook.sheet("A").ok_or("no sheet")?.visibility(),
@@ -2801,29 +3407,30 @@ fn hiding_sheets_keeps_last_shown() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn the_order_and_visibility_of_sheets_survive_writing_xlsx() -> TestResult {
+/// A workbook of three sheets, with `A` moved to the end, `X` added at the second place and `B` hidden, as it reads
+/// after being written in XLSX.
+fn workbook_of_moved_added_and_hidden_sheets_written_and_read()
+-> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = workbook_of_three()?;
-    apply(
-        &mut workbook,
-        &Operation::MoveSheet {
-            sheet: "A".to_owned(),
-            position: 2,
-        },
-    )?;
-    apply(
-        &mut workbook,
-        &Operation::AddSheet {
-            name: "X".to_owned(),
-            position: 1,
-        },
-    )?;
+    apply(&mut workbook, &move_sheet_to("A", 2))?;
+    apply(&mut workbook, &add_sheet("X", 1))?;
     apply(&mut workbook, &Operation::hide_sheet("B"))?;
     let mut bytes = std::io::Cursor::new(Vec::new());
     sheetrs_xlsx::write(&workbook, &mut bytes)?;
     bytes.set_position(0);
-    let read = sheetrs_xlsx::read(bytes)?;
+    Ok(sheetrs_xlsx::read(bytes)?)
+}
+
+#[test]
+fn the_order_of_sheets_survives_writing_xlsx() -> TestResult {
+    let read = workbook_of_moved_added_and_hidden_sheets_written_and_read()?;
     assert_eq!(sheet_names(&read), ["B", "X", "C", "A"]);
+    Ok(())
+}
+
+#[test]
+fn the_visibility_of_sheets_survives_writing_xlsx() -> TestResult {
+    let read = workbook_of_moved_added_and_hidden_sheets_written_and_read()?;
     let shown: Vec<bool> = read
         .sheets()
         .map(|view| view.visibility() == sheetrs_core::Visibility::Visible)
@@ -2872,8 +3479,9 @@ fn formula_in(workbook: &Workbook, row: u32, col: u32) -> Option<String> {
     formula_text(workbook, "S1", row, col)
 }
 
-#[test]
-fn inserting_rows_moves_cells_formulas() -> TestResult {
+/// `A1:A3` with numbers and, in column `B`, formulas that read them in the ways a row insertion treats differently,
+/// with two rows inserted before the third.
+fn workbook_with_two_rows_inserted() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -2890,6 +3498,12 @@ fn inserting_rows_moves_cells_formulas() -> TestResult {
         ],
     )?;
     apply(&mut workbook, &add_rows(2, 2))?;
+    Ok(workbook)
+}
+
+#[test]
+fn inserting_rows_moves_the_cells_below() -> TestResult {
+    let workbook = workbook_with_two_rows_inserted()?;
     assert_eq!(
         cell(&workbook, 1, 0).ok_or("no cell")?.value,
         Value::Number(2.0)
@@ -2900,18 +3514,36 @@ fn inserting_rows_moves_cells_formulas() -> TestResult {
         cell(&workbook, 4, 0).ok_or("no cell")?.value,
         Value::Number(3.0)
     );
-    assert_eq!(formula_in(&workbook, 0, 1).as_deref(), Some("SUM(A1:A5)"));
-    assert_eq!(formula_in(&workbook, 1, 1).as_deref(), Some("A5"));
     assert!(cell(&workbook, 2, 1).is_none());
-    assert_eq!(formula_in(&workbook, 4, 1).as_deref(), Some("$A$5"));
-    assert_eq!(formula_in(&workbook, 5, 1).as_deref(), Some("SUM(A:A)"));
-    assert_eq!(formula_in(&workbook, 6, 1).as_deref(), Some("SUM(5:5)"));
-    assert_eq!(formula_in(&workbook, 7, 1).as_deref(), Some("SUM(A1:A2)"));
     Ok(())
 }
 
 #[test]
-fn inserting_columns_moves_cells_formulas() -> TestResult {
+fn inserting_rows_inside_a_range_grows_it() -> TestResult {
+    let workbook = workbook_with_two_rows_inserted()?;
+    assert_eq!(formula_in(&workbook, 0, 1).as_deref(), Some("SUM(A1:A5)"));
+    Ok(())
+}
+
+#[test]
+fn inserting_rows_moves_the_references_to_cells_and_rows_below() -> TestResult {
+    let workbook = workbook_with_two_rows_inserted()?;
+    assert_eq!(formula_in(&workbook, 1, 1).as_deref(), Some("A5"));
+    assert_eq!(formula_in(&workbook, 4, 1).as_deref(), Some("$A$5"));
+    assert_eq!(formula_in(&workbook, 6, 1).as_deref(), Some("SUM(5:5)"));
+    Ok(())
+}
+
+#[test]
+fn inserting_rows_leaves_the_references_that_they_do_not_reach() -> TestResult {
+    let workbook = workbook_with_two_rows_inserted()?;
+    assert_eq!(formula_in(&workbook, 5, 1).as_deref(), Some("SUM(A:A)"));
+    assert_eq!(formula_in(&workbook, 7, 1).as_deref(), Some("SUM(A1:A2)"));
+    Ok(())
+}
+
+/// `A1:C1` with numbers and formulas under them, with a column inserted before the second.
+fn workbook_with_a_column_inserted() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -2926,6 +3558,12 @@ fn inserting_columns_moves_cells_formulas() -> TestResult {
         ],
     )?;
     apply(&mut workbook, &add_columns(1, 1))?;
+    Ok(workbook)
+}
+
+#[test]
+fn inserting_columns_moves_the_cells_after() -> TestResult {
+    let workbook = workbook_with_a_column_inserted()?;
     assert_eq!(
         cell(&workbook, 0, 0).ok_or("no cell")?.value,
         Value::Number(1.0)
@@ -2939,9 +3577,27 @@ fn inserting_columns_moves_cells_formulas() -> TestResult {
         cell(&workbook, 0, 3).ok_or("no cell")?.value,
         Value::Number(3.0)
     );
+    Ok(())
+}
+
+#[test]
+fn inserting_columns_inside_a_range_grows_it() -> TestResult {
+    let workbook = workbook_with_a_column_inserted()?;
     assert_eq!(formula_in(&workbook, 1, 0).as_deref(), Some("SUM(A1:D1)"));
-    assert_eq!(formula_in(&workbook, 1, 2).as_deref(), Some("C1"));
     assert_eq!(formula_in(&workbook, 1, 3).as_deref(), Some("SUM(A:D)"));
+    Ok(())
+}
+
+#[test]
+fn inserting_columns_moves_the_reference_to_a_cell_after() -> TestResult {
+    let workbook = workbook_with_a_column_inserted()?;
+    assert_eq!(formula_in(&workbook, 1, 2).as_deref(), Some("C1"));
+    Ok(())
+}
+
+#[test]
+fn inserting_columns_leaves_the_references_that_they_do_not_reach() -> TestResult {
+    let workbook = workbook_with_a_column_inserted()?;
     assert_eq!(
         formula_in(&workbook, 1, 4).as_deref(),
         Some("SUM(A1:A1)+SUM(1:1)")
@@ -2994,8 +3650,10 @@ fn unrelated_local_range_not_recalculated() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn insertion_rewrites_other_sheets_names() -> TestResult {
+/// `S2` holds formulas that read `S1` in `A1:A4`, and a name of the workbook reads `S1!A2:A4`; one row is inserted in
+/// `S1` before its third.
+fn workbook_with_a_row_inserted_in_a_sheet_that_others_read()
+-> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = Workbook::new();
     put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
     let mut builder = workbook.sheet_builder("S2");
@@ -3022,6 +3680,12 @@ fn insertion_rewrites_other_sheets_names() -> TestResult {
         hidden: false,
     });
     apply(&mut workbook, &add_rows(2, 1))?;
+    Ok(workbook)
+}
+
+#[test]
+fn an_insertion_rewrites_the_references_to_its_sheet_from_other_sheets() -> TestResult {
+    let workbook = workbook_with_a_row_inserted_in_a_sheet_that_others_read()?;
     assert_eq!(
         formula_text(&workbook, "S2", 0, 0).as_deref(),
         Some("SUM('S1'!A1:A6)")
@@ -3030,18 +3694,35 @@ fn insertion_rewrites_other_sheets_names() -> TestResult {
         formula_text(&workbook, "S2", 1, 0).as_deref(),
         Some("'S1'!A4")
     );
+    Ok(())
+}
+
+#[test]
+fn an_insertion_leaves_a_whole_column_of_its_sheet_and_the_references_to_another() -> TestResult {
+    let workbook = workbook_with_a_row_inserted_in_a_sheet_that_others_read()?;
     assert_eq!(
         formula_text(&workbook, "S2", 2, 0).as_deref(),
         Some("SUM(S1!A:A)")
     );
     assert_eq!(formula_text(&workbook, "S2", 3, 0).as_deref(), Some("A3"));
+    Ok(())
+}
+
+#[test]
+fn an_insertion_calculates_again_a_formula_that_reads_a_whole_line_of_its_sheet() -> TestResult {
+    let workbook = workbook_with_a_row_inserted_in_a_sheet_that_others_read()?;
     assert!(
         workbook
             .sheet("S2")
             .and_then(|view| view.get(CellPos { row: 2, col: 0 }))
-            .is_some_and(|view| view.to_cell().stale),
-        "a formula that reads a whole line of the sheet is calculated again"
+            .is_some_and(|view| view.to_cell().stale)
     );
+    Ok(())
+}
+
+#[test]
+fn an_insertion_rewrites_the_names_that_read_its_sheet() -> TestResult {
+    let workbook = workbook_with_a_row_inserted_in_a_sheet_that_others_read()?;
     assert_eq!(workbook.names().len(), 1);
     assert_eq!(workbook.names()[0].expression, "'S1'!$A$2:$A$5");
     Ok(())
@@ -3066,8 +3747,8 @@ fn insertion_flags_growing_ranges_only() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn oversized_insertion_refused() -> TestResult {
+/// Numbers in `A1`, in the last row and in the last column, and the formula `A1` in `B2`.
+fn workbook_with_cells_at_the_edges() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = Workbook::new();
     put(
         &mut workbook,
@@ -3078,28 +3759,61 @@ fn oversized_insertion_refused() -> TestResult {
             (1, 1, Value::Number(1.0), Some("A1"), false),
         ],
     )?;
-    for (operation, label) in [
-        (add_rows(1, 0), "no rows"),
-        (add_rows(1, 1), "a cell in the last row"),
-        (add_rows(1_048_576, 1), "past the last row"),
-        (add_rows(u32::MAX, 2), "a span that overflows"),
-        (add_columns(1, 1), "a cell in the last column"),
-        (add_columns(16_384, 1), "past the last column"),
-        (add_columns(0, 0), "no columns"),
+    Ok(workbook)
+}
+
+#[test]
+fn an_insertion_of_no_lines_is_refused() -> TestResult {
+    let mut workbook = workbook_with_cells_at_the_edges()?;
+    for operation in [add_rows(1, 0), add_columns(0, 0)] {
+        let result = apply(&mut workbook, &operation);
+        assert!(matches!(result, Err(Error::EmptyInsertion)), "{result:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn an_insertion_that_pushes_a_cell_out_of_the_sheet_is_refused() -> TestResult {
+    let mut workbook = workbook_with_cells_at_the_edges()?;
+    for operation in [add_rows(1, 1), add_columns(1, 1)] {
+        let result = apply(&mut workbook, &operation);
+        assert!(
+            matches!(result, Err(Error::InsertionPushesCellsOut)),
+            "{result:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn an_insertion_past_the_edge_of_the_sheet_is_refused() -> TestResult {
+    let mut workbook = workbook_with_cells_at_the_edges()?;
+    for operation in [
+        add_rows(1_048_576, 1),
+        add_rows(u32::MAX, 2),
+        add_columns(16_384, 1),
     ] {
         let result = apply(&mut workbook, &operation);
-        let expected = match label {
-            "no rows" | "no columns" => matches!(result, Err(Error::EmptyInsertion)),
-            "a cell in the last row" | "a cell in the last column" => {
-                matches!(result, Err(Error::InsertionPushesCellsOut))
-            }
-            _ => matches!(result, Err(Error::SpanBeyondSheet)),
-        };
-        assert!(expected, "{label}: {result:?}");
+        assert!(matches!(result, Err(Error::SpanBeyondSheet)), "{result:?}");
     }
+    Ok(())
+}
+
+#[test]
+fn a_refused_insertion_changes_nothing() -> TestResult {
+    let mut workbook = workbook_with_cells_at_the_edges()?;
+    let before = workbook.fingerprint();
+    for operation in [add_rows(1, 1), add_rows(1_048_576, 1), add_columns(1, 1)] {
+        let _ = apply(&mut workbook, &operation);
+    }
+    assert_eq!(workbook.fingerprint(), before);
     assert!(cell(&workbook, 2, 0).is_none());
     assert_eq!(formula_in(&workbook, 1, 1).as_deref(), Some("A1"));
-    // With nothing in the last row an insertion at it keeps the rest.
+    Ok(())
+}
+
+#[test]
+fn an_insertion_at_the_last_row_keeps_the_rest_when_nothing_is_in_it() -> TestResult {
     let mut other = Workbook::new();
     put(
         &mut other,
@@ -3160,8 +3874,10 @@ fn insertion_writes_out_shared_formulas() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn insertion_keeps_attributes_new_rows_take_above() -> TestResult {
+/// Rows `1` to `3` with a number each: the second 30 points high with the style 5, the third hidden with the style 6,
+/// and a row inserted before the third.
+fn workbook_with_a_row_inserted_between_attributes() -> Result<Workbook, Box<dyn std::error::Error>>
+{
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("S1");
     for row in 0..4 {
@@ -3180,6 +3896,12 @@ fn insertion_keeps_attributes_new_rows_take_above() -> TestResult {
     builder.set_cell_style(CellPos { row: 2, col: 0 }, 6);
     builder.finish();
     apply(&mut workbook, &add_rows(2, 1))?;
+    Ok(workbook)
+}
+
+#[test]
+fn an_inserted_row_takes_the_attributes_of_the_row_above() -> TestResult {
+    let workbook = workbook_with_a_row_inserted_between_attributes()?;
     let view = workbook.sheet("S1").ok_or("no sheet")?;
     let rows: Vec<_> = view
         .row_attrs()
@@ -3193,6 +3915,13 @@ fn insertion_keeps_attributes_new_rows_take_above() -> TestResult {
             (3, 3, line(true, None)),
         ]
     );
+    Ok(())
+}
+
+#[test]
+fn an_inserted_row_takes_the_cell_styles_of_the_row_above() -> TestResult {
+    let workbook = workbook_with_a_row_inserted_between_attributes()?;
+    let view = workbook.sheet("S1").ok_or("no sheet")?;
     let styles: Vec<_> = view
         .styled_cells()
         .map(|(pos, style)| (pos.row, style))
@@ -3208,8 +3937,8 @@ fn insertion_missing_sheet_reported() {
     assert!(matches!(result, Err(Error::NoSuchSheet(name)) if name == "Missing"));
 }
 
-#[test]
-fn insertion_first_row_takes_nothing() -> TestResult {
+/// `A1` with a number, the style 5 and a row of 30 points, and two rows inserted before the first.
+fn workbook_with_rows_inserted_before_the_first() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("S1");
     builder.set(
@@ -3224,17 +3953,36 @@ fn insertion_first_row_takes_nothing() -> TestResult {
     builder.set_cell_style(CellPos { row: 0, col: 0 }, 5);
     builder.finish();
     apply(&mut workbook, &add_rows(0, 2))?;
+    Ok(workbook)
+}
+
+#[test]
+fn rows_inserted_before_the_first_take_no_row_attributes() -> TestResult {
+    let workbook = workbook_with_rows_inserted_before_the_first()?;
     let view = workbook.sheet("S1").ok_or("no sheet")?;
     let rows: Vec<_> = view
         .row_attrs()
         .map(|(first, last, attrs)| (first, last, attrs.clone()))
         .collect();
     assert_eq!(rows, vec![(2, 2, line(false, Some(30.0)))]);
+    Ok(())
+}
+
+#[test]
+fn rows_inserted_before_the_first_take_no_cell_style() -> TestResult {
+    let workbook = workbook_with_rows_inserted_before_the_first()?;
+    let view = workbook.sheet("S1").ok_or("no sheet")?;
     let styles: Vec<_> = view
         .styled_cells()
         .map(|(pos, style)| (pos.row, style))
         .collect();
     assert_eq!(styles, vec![(2, 5)]);
+    Ok(())
+}
+
+#[test]
+fn rows_inserted_before_the_first_move_its_cell() -> TestResult {
+    let workbook = workbook_with_rows_inserted_before_the_first()?;
     assert_eq!(
         cell(&workbook, 2, 0).ok_or("no cell")?.value,
         Value::Number(1.0)
@@ -3242,8 +3990,8 @@ fn insertion_first_row_takes_nothing() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn inserted_columns_take_left_style() -> TestResult {
+/// Numbers in `A1:C1`, styles 4, 5 and 6 on them and the style 5 on `B3`, and two columns inserted before the third.
+fn workbook_with_columns_inserted_between_styles() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("S1");
     for col in 0..3 {
@@ -3262,6 +4010,12 @@ fn inserted_columns_take_left_style() -> TestResult {
     builder.set_cell_style(CellPos { row: 0, col: 2 }, 6);
     builder.finish();
     apply(&mut workbook, &add_columns(2, 2))?;
+    Ok(workbook)
+}
+
+#[test]
+fn inserted_columns_take_left_style() -> TestResult {
+    let workbook = workbook_with_columns_inserted_between_styles()?;
     let view = workbook.sheet("S1").ok_or("no sheet")?;
     let mut styles: Vec<_> = view
         .styled_cells()
@@ -3281,6 +4035,12 @@ fn inserted_columns_take_left_style() -> TestResult {
             (2, 3, 5)
         ]
     );
+    Ok(())
+}
+
+#[test]
+fn inserted_columns_leave_no_cell_and_move_the_cells_after() -> TestResult {
+    let workbook = workbook_with_columns_inserted_between_styles()?;
     assert_eq!(
         cell(&workbook, 0, 4).ok_or("no cell")?.value,
         Value::Number(2.0)
@@ -3289,8 +4049,9 @@ fn inserted_columns_take_left_style() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn attributes_off_sheet_dropped() -> TestResult {
+/// A sheet with a number in `A1`, a hidden last row and last column, and styles beyond `A1` in the last row and the
+/// last column.
+fn workbook_with_attributes_at_the_edges() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("S1");
     builder.set(
@@ -3318,11 +4079,33 @@ fn attributes_off_sheet_dropped() -> TestResult {
         3,
     );
     builder.finish();
+    Ok(workbook)
+}
+
+#[test]
+fn the_attributes_of_a_row_pushed_off_the_sheet_are_dropped() -> TestResult {
+    let mut workbook = workbook_with_attributes_at_the_edges()?;
+    apply(&mut workbook, &add_rows(3, 1))?;
+    let view = workbook.sheet("S1").ok_or("no sheet")?;
+    assert_eq!(view.row_attrs().count(), 0);
+    Ok(())
+}
+
+#[test]
+fn the_attributes_of_a_column_pushed_off_the_sheet_are_dropped() -> TestResult {
+    let mut workbook = workbook_with_attributes_at_the_edges()?;
+    apply(&mut workbook, &add_columns(1, 1))?;
+    let view = workbook.sheet("S1").ok_or("no sheet")?;
+    assert_eq!(view.column_attrs().count(), 0);
+    Ok(())
+}
+
+#[test]
+fn the_styles_of_cells_pushed_off_the_sheet_are_dropped() -> TestResult {
+    let mut workbook = workbook_with_attributes_at_the_edges()?;
     apply(&mut workbook, &add_rows(3, 1))?;
     apply(&mut workbook, &add_columns(1, 1))?;
     let view = workbook.sheet("S1").ok_or("no sheet")?;
-    assert_eq!(view.row_attrs().count(), 0);
-    assert_eq!(view.column_attrs().count(), 0);
     assert_eq!(view.styled_cells().count(), 0);
     Ok(())
 }
@@ -3344,8 +4127,9 @@ fn named(workbook: &mut Workbook, name: &str, scope: Option<usize>, expression: 
     });
 }
 
-#[test]
-fn a_copy_keeps_the_arrays_the_merged_areas_and_the_conditional_formats() -> TestResult {
+/// A sheet `A` with an array formula over `A2:A4`, a merged area over `B5:C6` and a conditional format, copied to `X`.
+fn workbook_with_a_copy_of_a_sheet_with_arrays_and_areas()
+-> Result<Workbook, Box<dyn std::error::Error>> {
     use sheetrs_core::{ConditionOperator, ConditionalEntry, ConditionalFormat};
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("A");
@@ -3365,6 +4149,12 @@ fn a_copy_keeps_the_arrays_the_merged_areas_and_the_conditional_formats() -> Tes
     });
     builder.finish();
     apply(&mut workbook, &duplicate("A", Some("X"), 1))?;
+    Ok(workbook)
+}
+
+#[test]
+fn a_copy_keeps_the_arrays() -> TestResult {
+    let workbook = workbook_with_a_copy_of_a_sheet_with_arrays_and_areas()?;
     let original = workbook.sheet("A").ok_or("no sheet")?;
     let copy = workbook.sheet("X").ok_or("no copy")?;
     assert_eq!(
@@ -3372,13 +4162,33 @@ fn a_copy_keeps_the_arrays_the_merged_areas_and_the_conditional_formats() -> Tes
         [(CellPos { row: 1, col: 0 }, CellPos { row: 3, col: 0 })]
     );
     assert_eq!(copy.array_areas(), original.array_areas());
+    Ok(())
+}
+
+#[test]
+fn a_copy_keeps_the_merged_areas() -> TestResult {
+    let workbook = workbook_with_a_copy_of_a_sheet_with_arrays_and_areas()?;
+    let copy = workbook.sheet("X").ok_or("no copy")?;
     assert_eq!(
         copy.merged_areas(),
         [(CellPos { row: 4, col: 1 }, CellPos { row: 5, col: 2 })]
     );
+    Ok(())
+}
+
+#[test]
+fn a_copy_keeps_the_conditional_formats() -> TestResult {
+    let workbook = workbook_with_a_copy_of_a_sheet_with_arrays_and_areas()?;
+    let original = workbook.sheet("A").ok_or("no sheet")?;
+    let copy = workbook.sheet("X").ok_or("no copy")?;
     assert_eq!(copy.conditional_formats(), original.conditional_formats());
     assert_eq!(copy.conditional_formats().len(), 1);
-    // The arrays of the copy move with the copy alone.
+    Ok(())
+}
+
+#[test]
+fn the_arrays_of_a_copy_move_with_the_copy_alone() -> TestResult {
+    let mut workbook = workbook_with_a_copy_of_a_sheet_with_arrays_and_areas()?;
     apply(&mut workbook, &Operation::add_rows("X", 0, 2))?;
     let copy = workbook.sheet("X").ok_or("no copy")?;
     let original = workbook.sheet("A").ok_or("no sheet")?;
@@ -3393,8 +4203,10 @@ fn a_copy_keeps_the_arrays_the_merged_areas_and_the_conditional_formats() -> Tes
     Ok(())
 }
 
-#[test]
-fn sheet_copy_keeps_cells_formulas_rows() -> TestResult {
+/// A very hidden sheet `A` with attributes, styles and a formula, and a sheet `S2` with a shared formula, copied to `X`
+/// and `Y`.
+fn workbook_with_copies_of_a_sheet_and_of_a_shared_formula()
+-> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("A");
     builder.set_row_attrs(1, &line(true, Some(30.0)));
@@ -3423,32 +4235,75 @@ fn sheet_copy_keeps_cells_formulas_rows() -> TestResult {
     shared_sheet(&mut workbook)?;
     apply(&mut workbook, &duplicate("A", Some("X"), 1))?;
     apply(&mut workbook, &duplicate("S2", Some("Y"), 99))?;
-    assert_eq!(sheet_names(&workbook), ["A", "X", "S2", "Y"]);
+    Ok(workbook)
+}
 
-    let copy = workbook.sheet("X").ok_or("no copy")?;
-    assert_eq!(copy.visibility(), sheetrs_core::Visibility::Visible);
+#[test]
+fn copies_are_placed_at_their_position() -> TestResult {
+    let workbook = workbook_with_copies_of_a_sheet_and_of_a_shared_formula()?;
+    assert_eq!(sheet_names(&workbook), ["A", "X", "S2", "Y"]);
+    Ok(())
+}
+
+#[test]
+fn the_copy_of_a_very_hidden_sheet_is_visible_and_the_original_stays_hidden() -> TestResult {
+    let workbook = workbook_with_copies_of_a_sheet_and_of_a_shared_formula()?;
+    assert_eq!(
+        workbook.sheet("X").ok_or("no copy")?.visibility(),
+        sheetrs_core::Visibility::Visible
+    );
     assert_eq!(
         workbook.sheet("A").ok_or("no sheet")?.visibility(),
         sheetrs_core::Visibility::VeryHidden
     );
+    Ok(())
+}
+
+#[test]
+fn a_copy_keeps_the_text_of_its_formulas() -> TestResult {
+    let workbook = workbook_with_copies_of_a_sheet_and_of_a_shared_formula()?;
     assert_eq!(
         formula_text(&workbook, "X", 0, 1).as_deref(),
         Some("SUM(A1:A2)+A!A1"),
-        "the formula keeps its text, so the reference by name is still to the original"
+        "the reference by name is still to the original"
     );
-    assert_eq!(copy.opaque(), None);
+    Ok(())
+}
+
+#[test]
+fn a_copy_has_no_opaque_parts() -> TestResult {
+    let workbook = workbook_with_copies_of_a_sheet_and_of_a_shared_formula()?;
+    assert_eq!(workbook.sheet("X").ok_or("no copy")?.opaque(), None);
+    Ok(())
+}
+
+#[test]
+fn a_copy_keeps_the_attributes_of_its_rows_and_columns() -> TestResult {
+    let workbook = workbook_with_copies_of_a_sheet_and_of_a_shared_formula()?;
+    let copy = workbook.sheet("X").ok_or("no copy")?;
     let rows: Vec<_> = copy.row_attrs().collect();
     assert_eq!(rows, [(1, 1, &line(true, Some(30.0)))]);
     let columns: Vec<_> = copy.column_attrs().collect();
     assert_eq!(columns, [(2, 3, &line(false, Some(12.0)))]);
+    Ok(())
+}
+
+#[test]
+fn a_copy_keeps_the_styles_of_its_cells() -> TestResult {
+    let workbook = workbook_with_copies_of_a_sheet_and_of_a_shared_formula()?;
+    let copy = workbook.sheet("X").ok_or("no copy")?;
     assert_eq!(
         copy.styled_cells()
             .map(|(_, style)| style)
             .collect::<Vec<_>>(),
         [7]
     );
+    Ok(())
+}
 
-    // The shared formula of the copy reads as the one of the sheet.
+#[test]
+fn the_shared_formula_of_a_copy_reads_as_the_one_of_the_sheet() -> TestResult {
+    let workbook = workbook_with_copies_of_a_sheet_and_of_a_shared_formula()?;
     let shared = workbook.sheet("Y").ok_or("no copy")?;
     assert_eq!(shared.shared_anchor(0), Some(CellPos { row: 0, col: 1 }));
     assert!(matches!(
@@ -3580,31 +4435,60 @@ fn unnamed_copy_takes_first_free_number() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn failed_copy_changes_nothing() -> TestResult {
+fn workbook_of_three_with_a_name_in_b() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = workbook_of_three()?;
     named(&mut workbook, "n", Some(1), "B!$A$1");
+    Ok(workbook)
+}
+
+#[test]
+fn a_copy_named_as_a_sheet_that_exists_is_refused() -> TestResult {
+    let mut workbook = workbook_of_three_with_a_name_in_b()?;
+    for name in ["c", "B"] {
+        let result = apply(&mut workbook, &duplicate("B", Some(name), 0));
+        assert!(matches!(result, Err(Error::SheetExists(_))), "{name}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_copy_with_an_invalid_name_is_refused() -> TestResult {
+    let mut workbook = workbook_of_three_with_a_name_in_b()?;
+    for name in ["", "a/b", "'q", "q'", "a]b"] {
+        let result = apply(&mut workbook, &duplicate("B", Some(name), 0));
+        assert!(
+            matches!(result, Err(Error::InvalidSheetName { .. })),
+            "{name:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_copy_of_a_missing_sheet_is_refused() -> TestResult {
+    let mut workbook = workbook_of_three_with_a_name_in_b()?;
+    for name in [Some("Z"), None] {
+        let result = apply(&mut workbook, &duplicate("Missing", name, 0));
+        assert!(matches!(result, Err(Error::NoSuchSheet(_))));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_refused_copy_changes_nothing() -> TestResult {
+    let mut workbook = workbook_of_three_with_a_name_in_b()?;
     let before = workbook.fingerprint();
-    for (sheet, name) in [
-        ("B", Some("c")),
-        ("B", Some("B")),
-        ("B", Some("")),
-        ("B", Some("a/b")),
-        ("B", Some("'q")),
-        ("B", Some("q'")),
-        ("B", Some("a]b")),
-        ("Missing", Some("Z")),
-        ("Missing", None),
-    ] {
-        let result = apply(&mut workbook, &duplicate(sheet, name, 0));
-        match (sheet, name) {
-            ("Missing", _) => assert!(matches!(result, Err(Error::NoSuchSheet(_)))),
-            (_, Some("c" | "B")) => assert!(matches!(result, Err(Error::SheetExists(_)))),
-            _ => assert!(matches!(result, Err(Error::InvalidSheetName { .. }))),
-        }
+    for (sheet, name) in [("B", Some("c")), ("B", Some("a/b")), ("Missing", None)] {
+        let _ = apply(&mut workbook, &duplicate(sheet, name, 0));
     }
     assert_eq!(sheet_names(&workbook), ["A", "B", "C"]);
     assert_eq!(workbook.fingerprint(), before);
+    Ok(())
+}
+
+#[test]
+fn a_copy_may_have_an_apostrophe_inside_its_name() -> TestResult {
+    let mut workbook = workbook_of_three_with_a_name_in_b()?;
     apply(&mut workbook, &duplicate("B", Some("it's"), 0))?;
     assert_eq!(sheet_names(&workbook).len(), 4);
     Ok(())
@@ -3769,19 +4653,41 @@ fn showing_visible_columns_changes_nothing() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn hidden_columns_follow_insertions_deletions() -> TestResult {
+/// The columns `B:C` hidden in a workbook framed by XLSX.
+fn workbook_with_hidden_columns() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = framed_workbook()?;
     apply(&mut workbook, &columns_of(&[(1, 2)], true))?;
-    let add = |first, count| Operation::add_columns("S1", first, count);
-    let delete = |first, count| Operation::delete_columns("S1", first, count);
-    apply(&mut workbook, &add(2, 1))?;
+    Ok(workbook)
+}
+
+#[test]
+fn hidden_columns_grow_with_an_insertion_inside_them() -> TestResult {
+    let mut workbook = workbook_with_hidden_columns()?;
+    apply(&mut workbook, &Operation::add_columns("S1", 2, 1))?;
     assert_eq!(cols_of(&workbook), [(1, 3, true, None)]);
-    apply(&mut workbook, &add(4, 1))?;
-    assert_eq!(cols_of(&workbook), [(1, 3, true, None)]);
-    apply(&mut workbook, &delete(0, 1))?;
-    assert_eq!(cols_of(&workbook), [(0, 2, true, None)]);
-    apply(&mut workbook, &delete(0, 3))?;
+    Ok(())
+}
+
+#[test]
+fn hidden_columns_stay_with_an_insertion_after_them() -> TestResult {
+    let mut workbook = workbook_with_hidden_columns()?;
+    apply(&mut workbook, &Operation::add_columns("S1", 3, 1))?;
+    assert_eq!(cols_of(&workbook), [(1, 2, true, None)]);
+    Ok(())
+}
+
+#[test]
+fn hidden_columns_move_with_a_deletion_before_them() -> TestResult {
+    let mut workbook = workbook_with_hidden_columns()?;
+    apply(&mut workbook, &Operation::delete_columns("S1", 0, 1))?;
+    assert_eq!(cols_of(&workbook), [(0, 1, true, None)]);
+    Ok(())
+}
+
+#[test]
+fn hidden_columns_go_with_a_deletion_that_covers_them() -> TestResult {
+    let mut workbook = workbook_with_hidden_columns()?;
+    apply(&mut workbook, &Operation::delete_columns("S1", 0, 3))?;
     assert_eq!(cols_of(&workbook), []);
     Ok(())
 }
@@ -3806,7 +4712,7 @@ fn hiding_keeps_widths_showing_rejoins() -> TestResult {
 }
 
 #[test]
-fn outside_sheet_columns_refused() -> TestResult {
+fn columns_beyond_the_sheet_are_refused_and_change_nothing() -> TestResult {
     let mut workbook = framed_workbook()?;
     apply(&mut workbook, &columns_of(&[(1, 1)], true))?;
     let before = cols_of(&workbook);
@@ -3815,8 +4721,20 @@ fn outside_sheet_columns_refused() -> TestResult {
         Err(Error::SpanBeyondSheet)
     ));
     assert_eq!(cols_of(&workbook), before);
+    Ok(())
+}
+
+#[test]
+fn the_last_column_of_the_sheet_is_hidden() -> TestResult {
+    let mut workbook = framed_workbook()?;
     apply(&mut workbook, &columns_of(&[(16_383, 1)], true))?;
     assert!(cols_of(&workbook).contains(&(16_383, 16_383, true, None)));
+    Ok(())
+}
+
+#[test]
+fn showing_columns_of_a_missing_sheet_is_reported() -> TestResult {
+    let mut workbook = framed_workbook()?;
     assert!(matches!(
         apply(&mut workbook, &Operation::show_columns("X", &[(0, 1)])),
         Err(Error::NoSuchSheet(_))
@@ -3872,8 +4790,8 @@ fn width_through_ods_keeps_hundredths() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn hiding_lines_changes_ods_output() -> TestResult {
+/// A workbook read from ODS with column `B` and rows `3:4` hidden, written and read again.
+fn workbook_with_lines_hidden_through_ods() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = through_ods(&{
         let mut book = Workbook::new();
         put(&mut book, &[(0, 0, Value::Number(1.0), None, false)])?;
@@ -3881,8 +4799,19 @@ fn hiding_lines_changes_ods_output() -> TestResult {
     })?;
     apply(&mut workbook, &columns_of(&[(1, 1)], true))?;
     apply(&mut workbook, &Operation::hide_rows("S1", &[(2, 2)]))?;
-    let written = through_ods(&workbook)?;
+    through_ods(&workbook)
+}
+
+#[test]
+fn hidden_columns_are_written_in_ods() -> TestResult {
+    let written = workbook_with_lines_hidden_through_ods()?;
     assert_eq!(cols_of(&written), [(1, 1, true, None)]);
+    Ok(())
+}
+
+#[test]
+fn hidden_rows_are_written_in_ods() -> TestResult {
+    let written = workbook_with_lines_hidden_through_ods()?;
     let rows: Vec<_> = written
         .sheet("S1")
         .ok_or("no sheet")?
@@ -3904,17 +4833,41 @@ fn visibilities_of_s1(workbook: &Workbook) -> Result<Vec<(u32, u32, LineVisibili
 
 type TestError = Box<dyn std::error::Error>;
 
-#[test]
-fn filtered_rows_write_filtered_hidden() -> TestResult {
-    use LineVisibility::{Filtered, Hidden};
+/// Rows `2:3` filtered and the row `3` hidden by hand, as the rows of the sheet `S1` hold them.
+fn workbook_with_filtered_and_hidden_rows() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = Workbook::new();
     put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
     workbook.replace_row_attrs(0, 1, 2, &filtered_line())?;
     apply(&mut workbook, &Operation::hide_rows("S1", &[(2, 2)]))?;
-    // The hiding leaves the filtered row 3 as it was and hides the row 4 by hand.
-    let expected = [(1, 2, Filtered), (3, 3, Hidden)];
-    assert_eq!(visibilities_of_s1(&workbook)?, expected);
-    assert_eq!(visibilities_of_s1(&through_ods(&workbook)?)?, expected);
+    Ok(workbook)
+}
+
+#[test]
+fn hiding_leaves_a_filtered_row_as_it_was_and_hides_the_others_by_hand() -> TestResult {
+    use LineVisibility::{Filtered, Hidden};
+    let workbook = workbook_with_filtered_and_hidden_rows()?;
+    assert_eq!(
+        visibilities_of_s1(&workbook)?,
+        [(1, 2, Filtered), (3, 3, Hidden)]
+    );
+    Ok(())
+}
+
+#[test]
+fn filtered_rows_are_written_as_filtered_and_hidden_in_ods() -> TestResult {
+    use LineVisibility::{Filtered, Hidden};
+    let workbook = workbook_with_filtered_and_hidden_rows()?;
+    assert_eq!(
+        visibilities_of_s1(&through_ods(&workbook)?)?,
+        [(1, 2, Filtered), (3, 3, Hidden)]
+    );
+    Ok(())
+}
+
+#[test]
+fn filtered_rows_are_written_as_hidden_in_xlsx() -> TestResult {
+    use LineVisibility::Hidden;
+    let workbook = workbook_with_filtered_and_hidden_rows()?;
     assert_eq!(
         visibilities_of_s1(&through_xlsx(&workbook)?)?,
         [(1, 3, Hidden)]
@@ -4055,8 +5008,8 @@ fn name_expression(workbook: &Workbook, name: &str) -> Option<String> {
         .map(|found| found.expression.clone())
 }
 
-#[test]
-fn copy_formulas_read_new_place() -> TestResult {
+/// The workbook of `clip_book` with `A1:C2` of `S1` copied to `A6`.
+fn clip_book_with_a_copy_pasted() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = clip_book()?;
     let clipboard = Clipboard::new();
     run(
@@ -4064,6 +5017,12 @@ fn copy_formulas_read_new_place() -> TestResult {
         &clipboard,
         &[copy(rect("S1", (0, 0), (1, 2))), paste(cell_at("S1", 5, 0))],
     )?;
+    Ok(workbook)
+}
+
+#[test]
+fn a_pasted_copy_reads_from_its_new_place() -> TestResult {
+    let workbook = clip_book_with_a_copy_pasted()?;
     assert_eq!(held(&workbook, "S1", 5, 0), (Value::Number(1.0), None));
     assert_eq!(
         clip_formula(&workbook, "S1", 6, 0).as_deref(),
@@ -4077,7 +5036,12 @@ fn copy_formulas_read_new_place() -> TestResult {
         clip_formula(&workbook, "S1", 6, 2).as_deref(),
         Some("'S2'!A6+1")
     );
-    // The source stays as it was, and so does what reads it.
+    Ok(())
+}
+
+#[test]
+fn a_copy_leaves_the_source_and_what_reads_it_as_they_were() -> TestResult {
+    let workbook = clip_book_with_a_copy_pasted()?;
     assert_eq!(
         clip_formula(&workbook, "S1", 1, 0).as_deref(),
         Some("A1+B1")
@@ -4086,7 +5050,19 @@ fn copy_formulas_read_new_place() -> TestResult {
         clip_formula(&workbook, "S1", 1, 4).as_deref(),
         Some("SUM(A1:B2)")
     );
+    Ok(())
+}
+
+#[test]
+fn a_pasted_copy_takes_the_styles_of_its_cells() -> TestResult {
+    let workbook = clip_book_with_a_copy_pasted()?;
     assert_eq!(styled(&workbook, "S1"), vec![(0, 0, 7), (5, 0, 7)]);
+    Ok(())
+}
+
+#[test]
+fn a_pasted_copy_takes_the_rich_text_of_its_cells() -> TestResult {
+    let workbook = clip_book_with_a_copy_pasted()?;
     assert_eq!(
         workbook
             .sheet("S1")
@@ -4136,12 +5112,11 @@ fn reference_leaving_sheet_errors() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn paste_replaces_cells_styles() -> TestResult {
+/// `A1:A2` of `S1` copied to `A7`, then the empty cells `F6:G6` copied over `A1:B1`, which hold a value, a style and a
+/// formatted text.
+fn clip_book_with_empty_cells_pasted_over_cells() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = clip_book()?;
     let clipboard = Clipboard::new();
-    // Copy A2:A1 over A7:A8, then an area of empty cells over A1:B1, which hold a value, a style
-    // and a formatted text.
     run(
         &mut workbook,
         &clipboard,
@@ -4152,13 +5127,27 @@ fn paste_replaces_cells_styles() -> TestResult {
             paste(cell_at("S1", 0, 0)),
         ],
     )?;
-    assert_eq!(
-        clip_formula(&workbook, "S1", 7, 0).as_deref(),
-        Some("A7+B7")
-    );
+    Ok(workbook)
+}
+
+#[test]
+fn a_paste_replaces_the_cells_it_covers_with_the_empty_cells_that_it_holds() -> TestResult {
+    let workbook = clip_book_with_empty_cells_pasted_over_cells()?;
     assert_eq!(held(&workbook, "S1", 0, 0), (Value::Empty, None));
     assert_eq!(held(&workbook, "S1", 0, 1), (Value::Empty, None));
+    Ok(())
+}
+
+#[test]
+fn a_paste_of_empty_cells_removes_the_styles_of_the_cells_it_covers() -> TestResult {
+    let workbook = clip_book_with_empty_cells_pasted_over_cells()?;
     assert_eq!(styled(&workbook, "S1"), vec![(6, 0, 7)]);
+    Ok(())
+}
+
+#[test]
+fn a_paste_of_empty_cells_removes_the_rich_text_of_the_cells_it_covers() -> TestResult {
+    let workbook = clip_book_with_empty_cells_pasted_over_cells()?;
     assert!(
         workbook
             .sheet("S1")
@@ -4169,7 +5158,16 @@ fn paste_replaces_cells_styles() -> TestResult {
 }
 
 #[test]
-fn cut_empties_cells_readers_follow_paste() -> TestResult {
+fn a_copy_pasted_before_empty_cells_keeps_its_formulas() -> TestResult {
+    let workbook = clip_book_with_empty_cells_pasted_over_cells()?;
+    assert_eq!(
+        clip_formula(&workbook, "S1", 7, 0).as_deref(),
+        Some("A7+B7")
+    );
+    Ok(())
+}
+
+fn clip_book_with_a_cut() -> Result<(Workbook, Clipboard), Box<dyn std::error::Error>> {
     let mut workbook = clip_book()?;
     let clipboard = Clipboard::new();
     run(
@@ -4177,21 +5175,56 @@ fn cut_empties_cells_readers_follow_paste() -> TestResult {
         &clipboard,
         &[cut(rect("S1", (0, 0), (1, 2)))],
     )?;
+    Ok((workbook, clipboard))
+}
+
+/// The workbook of `clip_book` with `A1:C2` of `S1` cut and pasted at `A6`.
+fn clip_book_with_a_cut_pasted() -> Result<Workbook, Box<dyn std::error::Error>> {
+    let (mut workbook, clipboard) = clip_book_with_a_cut()?;
+    run(&mut workbook, &clipboard, &[paste(cell_at("S1", 5, 0))])?;
+    Ok(workbook)
+}
+
+#[test]
+fn a_cut_empties_the_values_of_its_cells() -> TestResult {
+    let (workbook, _) = clip_book_with_a_cut()?;
     assert_eq!(held(&workbook, "S1", 0, 0), (Value::Empty, None));
     assert_eq!(held(&workbook, "S1", 1, 0), (Value::Empty, None));
+    Ok(())
+}
+
+#[test]
+fn a_cut_removes_the_styles_of_its_cells() -> TestResult {
+    let (workbook, _) = clip_book_with_a_cut()?;
     assert_eq!(styled(&workbook, "S1"), Vec::new());
+    Ok(())
+}
+
+#[test]
+fn a_cut_removes_the_rich_text_of_its_cells() -> TestResult {
+    let (workbook, _) = clip_book_with_a_cut()?;
     assert!(
         workbook
             .sheet("S1")
             .and_then(|view| view.rich_text(CellPos { row: 0, col: 1 }))
             .is_none()
     );
+    Ok(())
+}
+
+#[test]
+fn what_reads_the_cells_of_a_cut_is_left_alone_until_the_paste() -> TestResult {
+    let (workbook, _) = clip_book_with_a_cut()?;
     assert_eq!(
         clip_formula(&workbook, "S1", 0, 4).as_deref(),
         Some("A1+B1")
     );
-    run(&mut workbook, &clipboard, &[paste(cell_at("S1", 5, 0))])?;
-    // What reads the cells follows them; what reads some of them or other cells does not.
+    Ok(())
+}
+
+#[test]
+fn what_reads_all_the_cells_of_a_cut_follows_them_to_the_paste() -> TestResult {
+    let workbook = clip_book_with_a_cut_pasted()?;
     assert_eq!(
         clip_formula(&workbook, "S1", 0, 4).as_deref(),
         Some("A6+B6")
@@ -4200,20 +5233,31 @@ fn cut_empties_cells_readers_follow_paste() -> TestResult {
         clip_formula(&workbook, "S1", 1, 4).as_deref(),
         Some("SUM(A6:B7)")
     );
-    assert_eq!(
-        clip_formula(&workbook, "S1", 2, 4).as_deref(),
-        Some("SUM(A1:A9)")
-    );
     assert_eq!(clip_formula(&workbook, "S1", 3, 4).as_deref(), Some("C7"));
-    assert_eq!(
-        clip_formula(&workbook, "S1", 4, 4).as_deref(),
-        Some("S2!A1+5")
-    );
     assert_eq!(
         clip_formula(&workbook, "S2", 0, 1).as_deref(),
         Some("'S1'!A6+'S1'!C7")
     );
-    // The cells that moved read the cells that moved and keep the references outside.
+    Ok(())
+}
+
+#[test]
+fn what_reads_some_of_the_cells_of_a_cut_or_other_cells_does_not_follow() -> TestResult {
+    let workbook = clip_book_with_a_cut_pasted()?;
+    assert_eq!(
+        clip_formula(&workbook, "S1", 2, 4).as_deref(),
+        Some("SUM(A1:A9)")
+    );
+    assert_eq!(
+        clip_formula(&workbook, "S1", 4, 4).as_deref(),
+        Some("S2!A1+5")
+    );
+    Ok(())
+}
+
+#[test]
+fn the_cells_of_a_cut_read_the_cells_that_moved_and_keep_the_references_outside() -> TestResult {
+    let workbook = clip_book_with_a_cut_pasted()?;
     assert_eq!(
         clip_formula(&workbook, "S1", 6, 0).as_deref(),
         Some("A6+B6")
@@ -4226,11 +5270,29 @@ fn cut_empties_cells_readers_follow_paste() -> TestResult {
         clip_formula(&workbook, "S1", 6, 2).as_deref(),
         Some("'S2'!A1+1")
     );
+    Ok(())
+}
+
+#[test]
+fn the_styles_of_a_cut_move_to_the_paste() -> TestResult {
+    let workbook = clip_book_with_a_cut_pasted()?;
     assert_eq!(styled(&workbook, "S1"), vec![(5, 0, 7)]);
+    Ok(())
+}
+
+#[test]
+fn a_name_that_reads_all_the_cells_of_a_cut_follows_them() -> TestResult {
+    let workbook = clip_book_with_a_cut_pasted()?;
     assert_eq!(
         name_expression(&workbook, "block").as_deref(),
         Some("'S1'!$A$6:$B$7")
     );
+    Ok(())
+}
+
+#[test]
+fn a_name_that_reads_some_of_the_cells_of_a_cut_stays() -> TestResult {
+    let workbook = clip_book_with_a_cut_pasted()?;
     assert_eq!(
         name_expression(&workbook, "part").as_deref(),
         Some("S1!$A$1:$D$1")
@@ -4238,8 +5300,7 @@ fn cut_empties_cells_readers_follow_paste() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn second_cut_paste_copies() -> TestResult {
+fn clip_book_with_a_cut_pasted_twice() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = clip_book()?;
     let clipboard = Clipboard::new();
     run(
@@ -4251,6 +5312,12 @@ fn second_cut_paste_copies() -> TestResult {
             paste(cell_at("S1", 11, 0)),
         ],
     )?;
+    Ok(workbook)
+}
+
+#[test]
+fn second_cut_paste_copies() -> TestResult {
+    let workbook = clip_book_with_a_cut_pasted_twice()?;
     assert_eq!(
         clip_formula(&workbook, "S1", 12, 0).as_deref(),
         Some("A12+B12")
@@ -4260,7 +5327,12 @@ fn second_cut_paste_copies() -> TestResult {
         Some("$A$1+B12")
     );
     assert_eq!(held(&workbook, "S1", 11, 0), (Value::Number(1.0), None));
-    // What reads the cells followed them once, at the first paste.
+    Ok(())
+}
+
+#[test]
+fn what_reads_a_cut_follows_it_at_the_first_paste_only() -> TestResult {
+    let workbook = clip_book_with_a_cut_pasted_twice()?;
     assert_eq!(
         clip_formula(&workbook, "S1", 0, 4).as_deref(),
         Some("A6+B6")
@@ -4270,13 +5342,7 @@ fn second_cut_paste_copies() -> TestResult {
 
 #[test]
 fn cut_other_sheet_names_sheet() -> TestResult {
-    let mut workbook = clip_book()?;
-    let clipboard = Clipboard::new();
-    run(
-        &mut workbook,
-        &clipboard,
-        &[cut(rect("S1", (0, 0), (1, 2))), paste(cell_at("S2", 4, 1))],
-    )?;
+    let workbook = clip_book_with_a_cut_pasted_in_the_other_sheet()?;
     assert_eq!(
         clip_formula(&workbook, "S1", 0, 4).as_deref(),
         Some("'S2'!B5+'S2'!C5")
@@ -4285,6 +5351,12 @@ fn cut_other_sheet_names_sheet() -> TestResult {
         clip_formula(&workbook, "S1", 1, 4).as_deref(),
         Some("SUM('S2'!B5:C6)")
     );
+    Ok(())
+}
+
+#[test]
+fn the_cells_of_a_cut_pasted_in_another_sheet_read_from_there() -> TestResult {
+    let workbook = clip_book_with_a_cut_pasted_in_the_other_sheet()?;
     assert_eq!(
         clip_formula(&workbook, "S2", 5, 1).as_deref(),
         Some("B5+C5")
@@ -4297,8 +5369,26 @@ fn cut_other_sheet_names_sheet() -> TestResult {
         clip_formula(&workbook, "S2", 5, 3).as_deref(),
         Some("'S2'!A1+1")
     );
+    Ok(())
+}
+
+#[test]
+fn the_styles_of_a_cut_pasted_in_another_sheet_go_with_it() -> TestResult {
+    let workbook = clip_book_with_a_cut_pasted_in_the_other_sheet()?;
     assert_eq!(styled(&workbook, "S2"), vec![(4, 1, 7)]);
     Ok(())
+}
+
+fn clip_book_with_a_cut_pasted_in_the_other_sheet() -> Result<Workbook, Box<dyn std::error::Error>>
+{
+    let mut workbook = clip_book()?;
+    let clipboard = Clipboard::new();
+    run(
+        &mut workbook,
+        &clipboard,
+        &[cut(rect("S1", (0, 0), (1, 2))), paste(cell_at("S2", 4, 1))],
+    )?;
+    Ok(workbook)
 }
 
 #[test]
@@ -4318,7 +5408,7 @@ fn cut_formula_other_sheet_keeps_reading() -> TestResult {
 }
 
 #[test]
-fn a_cut_onto_its_own_place_or_over_itself_is_handled_as_the_office_handles_it() -> TestResult {
+fn a_cut_onto_its_own_place_leaves_the_cells_and_their_readers() -> TestResult {
     let mut workbook = clip_book()?;
     let clipboard = Clipboard::new();
     run(
@@ -4334,6 +5424,13 @@ fn a_cut_onto_its_own_place_or_over_itself_is_handled_as_the_office_handles_it()
         clip_formula(&workbook, "S1", 0, 4).as_deref(),
         Some("A1+B1")
     );
+    Ok(())
+}
+
+#[test]
+fn a_cut_over_itself_moves_the_cells_and_their_readers() -> TestResult {
+    let mut workbook = clip_book()?;
+    let clipboard = Clipboard::new();
     run(
         &mut workbook,
         &clipboard,
@@ -4352,8 +5449,8 @@ fn a_cut_onto_its_own_place_or_over_itself_is_handled_as_the_office_handles_it()
     Ok(())
 }
 
-#[test]
-fn formula_keeps_reading_overwritten_cell() -> TestResult {
+/// `A1` of `clip_book` cut and pasted over `B1`.
+fn clip_book_with_a_cell_cut_over_its_neighbour() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = clip_book()?;
     let clipboard = Clipboard::new();
     run(
@@ -4361,11 +5458,29 @@ fn formula_keeps_reading_overwritten_cell() -> TestResult {
         &clipboard,
         &[cut(cell_at("S1", 0, 0)), paste(cell_at("S1", 0, 1))],
     )?;
+    Ok(workbook)
+}
+
+#[test]
+fn a_cut_over_a_cell_replaces_its_value() -> TestResult {
+    let workbook = clip_book_with_a_cell_cut_over_its_neighbour()?;
     assert_eq!(held(&workbook, "S1", 0, 1), (Value::Number(1.0), None));
+    Ok(())
+}
+
+#[test]
+fn a_formula_that_reads_a_cut_cell_and_an_overwritten_one_follows_the_cut_cell() -> TestResult {
+    let workbook = clip_book_with_a_cell_cut_over_its_neighbour()?;
     assert_eq!(
         clip_formula(&workbook, "S1", 1, 0).as_deref(),
         Some("B1+B1")
     );
+    Ok(())
+}
+
+#[test]
+fn a_range_that_reads_a_cut_cell_and_others_stays() -> TestResult {
+    let workbook = clip_book_with_a_cell_cut_over_its_neighbour()?;
     assert_eq!(
         clip_formula(&workbook, "S1", 1, 4).as_deref(),
         Some("SUM(A1:B2)")
@@ -4373,43 +5488,72 @@ fn formula_keeps_reading_overwritten_cell() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn a_paste_of_whole_lines_takes_its_first_cell() -> TestResult {
-    let mut workbook = clip_book()?;
-    let clipboard = Clipboard::new();
-    let row: sheetrs_ops::Reference = sheetrs_ops::RowsRef {
+fn whole_row() -> sheetrs_ops::Reference {
+    sheetrs_ops::RowsRef {
         sheet: "S1".to_owned(),
         first: 0,
         count: 1,
     }
-    .into();
+    .into()
+}
+
+fn whole_column() -> sheetrs_ops::Reference {
+    sheetrs_ops::ColumnsRef {
+        sheet: "S1".to_owned(),
+        first: 0,
+        count: 1,
+    }
+    .into()
+}
+
+#[test]
+fn a_paste_of_a_whole_row_takes_its_first_cell() -> TestResult {
+    let mut workbook = clip_book()?;
+    let clipboard = Clipboard::new();
     run(
         &mut workbook,
         &clipboard,
-        &[copy(row), paste(cell_at("S1", 9, 0))],
+        &[copy(whole_row()), paste(cell_at("S1", 9, 0))],
     )?;
     assert_eq!(
         clip_formula(&workbook, "S1", 9, 4).as_deref(),
         Some("A10+B10")
     );
+    Ok(())
+}
+
+#[test]
+fn a_paste_of_a_whole_row_away_from_the_first_column_is_refused() -> TestResult {
+    let mut workbook = clip_book()?;
+    let clipboard = Clipboard::new();
+    run(&mut workbook, &clipboard, &[copy(whole_row())])?;
     let refused = run(&mut workbook, &clipboard, &[paste(cell_at("S1", 12, 1))]);
     assert!(matches!(refused, Err(Error::PasteOutOfRange)));
     assert_eq!(held(&workbook, "S1", 12, 1), (Value::Empty, None));
-    let column: sheetrs_ops::Reference = sheetrs_ops::ColumnsRef {
-        sheet: "S1".to_owned(),
-        first: 0,
-        count: 1,
-    }
-    .into();
+    Ok(())
+}
+
+#[test]
+fn a_paste_of_a_whole_column_takes_its_first_cell() -> TestResult {
+    let mut workbook = clip_book()?;
+    let clipboard = Clipboard::new();
     run(
         &mut workbook,
         &clipboard,
-        &[copy(column), paste(cell_at("S1", 0, 9))],
+        &[copy(whole_column()), paste(cell_at("S1", 0, 9))],
     )?;
     assert_eq!(
         clip_formula(&workbook, "S1", 1, 9).as_deref(),
         Some("J1+K1")
     );
+    Ok(())
+}
+
+#[test]
+fn a_paste_of_a_whole_column_away_from_the_first_row_is_refused() -> TestResult {
+    let mut workbook = clip_book()?;
+    let clipboard = Clipboard::new();
+    run(&mut workbook, &clipboard, &[copy(whole_column())])?;
     let refused = run(&mut workbook, &clipboard, &[paste(cell_at("S1", 1, 12))]);
     assert!(matches!(refused, Err(Error::PasteOutOfRange)));
     Ok(())
@@ -4444,21 +5588,23 @@ fn empty_clipboard_pastes_nothing() -> TestResult {
     assert!(clipboard.is_empty());
     run(&mut workbook, &clipboard, &[paste(cell_at("S1", 9, 9))])?;
     assert_eq!(held(&workbook, "S1", 9, 9), (Value::Empty, None));
+    Ok(())
+}
+
+#[test]
+fn a_copy_fills_the_clipboard() -> TestResult {
+    let mut workbook = clip_book()?;
+    let clipboard = Clipboard::new();
     run(&mut workbook, &clipboard, &[copy(cell_at("S1", 0, 0))])?;
     assert!(!clipboard.is_empty());
     Ok(())
 }
 
 #[test]
-fn missing_target_refused_clipboard_kept() -> TestResult {
+fn a_copy_cut_or_paste_of_a_missing_sheet_is_refused_and_changes_nothing() -> TestResult {
     let mut workbook = clip_book()?;
     let clipboard = Clipboard::new();
     run(&mut workbook, &clipboard, &[copy(cell_at("S1", 0, 0))])?;
-    let name: sheetrs_ops::Reference = sheetrs_ops::NameRef {
-        name: "block".to_owned(),
-        sheet: None,
-    }
-    .into();
     for operation in [
         copy(cell_at("Nope", 0, 0)),
         cut(cell_at("Nope", 0, 0)),
@@ -4472,6 +5618,18 @@ fn missing_target_refused_clipboard_kept() -> TestResult {
             "{refused:?}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn a_cut_of_a_name_is_refused_and_changes_nothing() -> TestResult {
+    let mut workbook = clip_book()?;
+    let clipboard = Clipboard::new();
+    let name: sheetrs_ops::Reference = sheetrs_ops::NameRef {
+        name: "block".to_owned(),
+        sheet: None,
+    }
+    .into();
     let before = workbook.fingerprint();
     let refused = run(&mut workbook, &clipboard, &[cut(name)]);
     assert_eq!(workbook.fingerprint(), before);
@@ -4482,6 +5640,15 @@ fn missing_target_refused_clipboard_kept() -> TestResult {
         ),
         "{refused:?}"
     );
+    Ok(())
+}
+
+#[test]
+fn a_refused_operation_keeps_the_clipboard() -> TestResult {
+    let mut workbook = clip_book()?;
+    let clipboard = Clipboard::new();
+    run(&mut workbook, &clipboard, &[copy(cell_at("S1", 0, 0))])?;
+    let _ = run(&mut workbook, &clipboard, &[cut(cell_at("Nope", 0, 0))]);
     run(&mut workbook, &clipboard, &[paste(cell_at("S1", 9, 9))])?;
     assert_eq!(held(&workbook, "S1", 9, 9).0, Value::Number(1.0));
     Ok(())
@@ -4522,7 +5689,7 @@ fn areas(workbook: &Workbook) -> Vec<((u32, u32), (u32, u32))> {
 }
 
 #[test]
-fn array_copy_cut_take_whole_area() -> TestResult {
+fn a_copy_of_an_array_pastes_the_whole_array() -> TestResult {
     let mut workbook = array_with_source_values()?;
     let clipboard = Clipboard::new();
     run(
@@ -4535,41 +5702,67 @@ fn array_copy_cut_take_whole_area() -> TestResult {
         clip_formula(&workbook, "S1", 0, 3).as_deref(),
         Some("D5:D6*2")
     );
+    Ok(())
+}
+
+#[test]
+fn a_cut_of_an_array_pastes_the_whole_array() -> TestResult {
+    let mut workbook = array_with_source_values()?;
+    let clipboard = Clipboard::new();
     run(
         &mut workbook,
         &clipboard,
         &[cut(rect("S1", (0, 0), (1, 1))), paste(cell_at("S1", 3, 0))],
     )?;
-    assert_eq!(areas(&workbook), vec![((0, 3), (1, 4)), ((3, 0), (4, 1))]);
+    assert_eq!(areas(&workbook), vec![((3, 0), (4, 1))]);
     assert_eq!(
         clip_formula(&workbook, "S1", 3, 0).as_deref(),
         Some("A5:A6*2")
     );
-    // A copy takes the whole of an array whose first cell it holds, and leaves out the cells of
-    // an array that it cuts; a cut that cuts an array is refused.
+    Ok(())
+}
+
+#[test]
+fn a_copy_of_the_first_cell_of_an_array_takes_the_whole_array() -> TestResult {
+    let mut workbook = array_with_source_values()?;
+    let clipboard = Clipboard::new();
     run(
         &mut workbook,
         &clipboard,
-        &[copy(rect("S1", (0, 3), (0, 3))), paste(cell_at("S1", 8, 0))],
+        &[copy(rect("S1", (0, 0), (0, 0))), paste(cell_at("S1", 8, 0))],
     )?;
     assert_eq!(areas(&workbook).last().copied(), Some(((8, 0), (9, 1))));
+    Ok(())
+}
+
+#[test]
+fn a_copy_leaves_out_the_cells_of_an_array_whose_first_cell_it_does_not_hold() -> TestResult {
+    let mut workbook = array_with_source_values()?;
+    let clipboard = Clipboard::new();
     run(
         &mut workbook,
         &clipboard,
         &[
-            copy(rect("S1", (1, 3), (1, 4))),
+            copy(rect("S1", (1, 0), (1, 1))),
             paste(cell_at("S1", 12, 0)),
         ],
     )?;
-    assert_eq!(areas(&workbook).len(), 3);
+    assert_eq!(areas(&workbook).len(), 1);
     assert_eq!(held(&workbook, "S1", 12, 0), (Value::Empty, None));
+    Ok(())
+}
+
+#[test]
+fn a_cut_of_part_of_an_array_is_refused() -> TestResult {
+    let mut workbook = array_with_source_values()?;
+    let clipboard = Clipboard::new();
     let refused = run(
         &mut workbook,
         &clipboard,
-        &[cut(rect("S1", (0, 3), (0, 3)))],
+        &[cut(rect("S1", (0, 0), (0, 0)))],
     );
     assert!(matches!(refused, Err(Error::ArrayFormula)));
-    assert_eq!(areas(&workbook).len(), 3);
+    assert_eq!(areas(&workbook).len(), 1);
     Ok(())
 }
 
@@ -4590,6 +5783,13 @@ fn paste_over_array_part_refused() -> TestResult {
         clip_formula(&workbook, "S1", 0, 1).as_deref(),
         Some("A5:A6*2")
     );
+    Ok(())
+}
+
+#[test]
+fn a_paste_over_a_whole_array_replaces_it() -> TestResult {
+    let mut workbook = array_with_source_values()?;
+    let clipboard = Clipboard::new();
     run(
         &mut workbook,
         &clipboard,
@@ -4601,7 +5801,7 @@ fn paste_over_array_part_refused() -> TestResult {
 }
 
 #[test]
-fn shared_formulas_copy_cut_expanded() -> TestResult {
+fn a_copy_of_a_member_of_a_shared_formula_pastes_its_expanded_formula() -> TestResult {
     let mut workbook = Workbook::new();
     put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
     shared_sheet(&mut workbook)?;
@@ -4618,6 +5818,15 @@ fn shared_formulas_copy_cut_expanded() -> TestResult {
         clip_formula(&workbook, "S2", 30, 3).as_deref(),
         Some("SUM('S1'!C31:C35)")
     );
+    Ok(())
+}
+
+#[test]
+fn a_cut_of_the_anchor_of_a_shared_formula_expands_the_group() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
+    shared_sheet(&mut workbook)?;
+    let clipboard = Clipboard::new();
     run(
         &mut workbook,
         &clipboard,
@@ -4692,13 +5901,19 @@ fn global_clipboard_handles_share_contents() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn copy_into_another_workbook_rereads_references() -> TestResult {
+/// The workbook of `clip_book` with `A1:B2` of `S1` copied into a workbook that holds 500 in its `A1`.
+fn copy_pasted_into_another_workbook() -> Result<(Workbook, Workbook), Box<dyn std::error::Error>> {
     let mut source = clip_book()?;
     let mut other = one_sheet(&[(0, 0, Value::Number(500.0), None)])?;
     let clipboard = Clipboard::new();
     run(&mut source, &clipboard, &[copy(rect("S1", (0, 0), (1, 1)))])?;
     run(&mut other, &clipboard, &[paste(cell_at("S1", 9, 0))])?;
+    Ok((source, other))
+}
+
+#[test]
+fn a_copy_pasted_into_another_workbook_rereads_its_references() -> TestResult {
+    let (_, other) = copy_pasted_into_another_workbook()?;
     assert_eq!(held(&other, "S1", 9, 0), (Value::Number(1.0), None));
     assert_eq!(
         clip_formula(&other, "S1", 10, 0).as_deref(),
@@ -4709,17 +5924,39 @@ fn copy_into_another_workbook_rereads_references() -> TestResult {
         clip_formula(&other, "S1", 10, 1).as_deref(),
         Some("$A$10+B10")
     );
-    // The formatted text goes along; the style does not, as the other workbook does not number
-    // its styles as the source does.
+    Ok(())
+}
+
+#[test]
+fn a_copy_pasted_into_another_workbook_takes_the_formatted_text() -> TestResult {
+    let (_, other) = copy_pasted_into_another_workbook()?;
     assert_eq!(
         other
             .sheet("S1")
             .and_then(|view| view.rich_text(CellPos { row: 9, col: 1 })),
         Some(("2", "<r>2</r>"))
     );
+    Ok(())
+}
+
+#[test]
+fn a_copy_pasted_into_another_workbook_leaves_the_style_behind() -> TestResult {
+    // The other workbook does not number its styles as the source does.
+    let (_, other) = copy_pasted_into_another_workbook()?;
     assert_eq!(styled(&other, "S1"), Vec::<(u32, u32, u32)>::new());
+    Ok(())
+}
+
+#[test]
+fn a_copy_pasted_into_another_workbook_leaves_its_other_cells() -> TestResult {
+    let (_, other) = copy_pasted_into_another_workbook()?;
     assert_eq!(held(&other, "S1", 0, 0).0, Value::Number(500.0));
-    // The source is as it was.
+    Ok(())
+}
+
+#[test]
+fn a_copy_pasted_into_another_workbook_leaves_the_source_as_it_was() -> TestResult {
+    let (source, _) = copy_pasted_into_another_workbook()?;
     assert_eq!(styled(&source, "S1"), vec![(0, 0, 7)]);
     assert_eq!(
         clip_formula(&source, "S1", 1, 1).as_deref(),
@@ -4751,27 +5988,43 @@ fn block_sheet_name_becomes_paste_sheet() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn cut_into_another_workbook_leaves_source() -> TestResult {
+/// `A1:B2` of the `clip_book` cut and pasted into an empty workbook.
+fn cut_pasted_into_another_workbook()
+-> Result<(Workbook, Workbook, Clipboard), Box<dyn std::error::Error>> {
     let mut source = clip_book()?;
     let mut other = one_sheet(&[])?;
     let clipboard = Clipboard::new();
     run(&mut source, &clipboard, &[cut(rect("S1", (0, 0), (1, 1)))])?;
     run(&mut other, &clipboard, &[paste(cell_at("S1", 9, 0))])?;
+    Ok((source, other, clipboard))
+}
+
+#[test]
+fn a_cut_pasted_into_another_workbook_rereads_its_references() -> TestResult {
+    let (_, other, _) = cut_pasted_into_another_workbook()?;
     assert_eq!(held(&other, "S1", 9, 1), (Value::Number(2.0), None));
     assert_eq!(
         clip_formula(&other, "S1", 10, 1).as_deref(),
         Some("$A$10+B10")
     );
-    // The cells of the source are empty and what read them still reads them.
+    Ok(())
+}
+
+#[test]
+fn a_cut_pasted_into_another_workbook_empties_the_source_and_leaves_what_reads_it() -> TestResult {
+    let (source, _, _) = cut_pasted_into_another_workbook()?;
     assert_eq!(held(&source, "S1", 0, 0), (Value::Empty, None));
     assert_eq!(clip_formula(&source, "S1", 0, 4).as_deref(), Some("A1+B1"));
     assert_eq!(
         clip_formula(&source, "S1", 1, 4).as_deref(),
         Some("SUM(A1:B2)")
     );
-    // The first paste used the cut: a paste into the source is a copy of the cells as they were
-    // cut, and nothing that read them follows.
+    Ok(())
+}
+
+#[test]
+fn a_paste_into_the_source_after_a_cut_pasted_elsewhere_is_a_copy() -> TestResult {
+    let (mut source, _, clipboard) = cut_pasted_into_another_workbook()?;
     run(&mut source, &clipboard, &[paste(cell_at("S1", 19, 0))])?;
     assert_eq!(
         clip_formula(&source, "S1", 20, 1).as_deref(),
@@ -4802,23 +6055,39 @@ fn source_edit_after_copy_keeps_paste() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn another_workbook_refuses_sheet_or_name_reads() -> TestResult {
+/// A cut of `A1:C2` of `clip_book`, which reads `S2` from a cell of the block, and a workbook that is not the source.
+fn cut_that_reads_another_sheet()
+-> Result<(Workbook, Workbook, Clipboard), Box<dyn std::error::Error>> {
     let mut source = clip_book()?;
-    let mut other = one_sheet(&[(0, 0, Value::Number(500.0), None)])?;
+    let other = one_sheet(&[(0, 0, Value::Number(500.0), None)])?;
     let clipboard = Clipboard::new();
-    // `S2!A1+1` is in the block and names a sheet that is not the one of the block.
     run(&mut source, &clipboard, &[cut(rect("S1", (0, 0), (1, 2)))])?;
+    Ok((source, other, clipboard))
+}
+
+#[test]
+fn a_block_that_reads_another_sheet_is_refused_in_another_workbook_and_changes_nothing()
+-> TestResult {
+    let (_, mut other, clipboard) = cut_that_reads_another_sheet()?;
     let refused = run(&mut other, &clipboard, &[paste(cell_at("S1", 9, 0))]);
     assert!(matches!(refused, Err(Error::ExternalReference)));
     assert_eq!(held(&other, "S1", 9, 0), (Value::Empty, None));
     assert_eq!(held(&other, "S1", 0, 0), (Value::Number(500.0), None));
-    // The cut is still pending: the paste in the workbook it came from follows.
+    Ok(())
+}
+
+#[test]
+fn a_refused_paste_in_another_workbook_keeps_the_cut_for_the_workbook_it_came_from() -> TestResult {
+    let (mut source, mut other, clipboard) = cut_that_reads_another_sheet()?;
+    let _ = run(&mut other, &clipboard, &[paste(cell_at("S1", 9, 0))]);
     assert!(!clipboard.is_empty());
     run(&mut source, &clipboard, &[paste(cell_at("S1", 5, 0))])?;
     assert_eq!(clip_formula(&source, "S1", 0, 4).as_deref(), Some("A6+B6"));
+    Ok(())
+}
 
-    // A name that the other workbook defines is kept, one it lacks is refused.
+/// A copy of `B1` of a workbook that defines `total`, which `B1` reads.
+fn copy_that_reads_a_name() -> Result<Clipboard, Box<dyn std::error::Error>> {
     let mut named = one_sheet(&[
         (0, 0, Value::Number(1.0), None),
         (0, 1, Value::Number(3.0), Some("total+1")),
@@ -4826,10 +6095,22 @@ fn another_workbook_refuses_sheet_or_name_reads() -> TestResult {
     define(&mut named, "total", "S1!$A$1");
     let with_name = Clipboard::new();
     run(&mut named, &with_name, &[copy(rect("S1", (0, 1), (0, 1)))])?;
+    Ok(with_name)
+}
+
+#[test]
+fn a_name_that_the_other_workbook_defines_is_kept() -> TestResult {
+    let with_name = copy_that_reads_a_name()?;
     let mut has = one_sheet(&[])?;
     define(&mut has, "total", "S1!$A$9");
     run(&mut has, &with_name, &[paste(cell_at("S1", 2, 0))])?;
     assert_eq!(clip_formula(&has, "S1", 2, 0).as_deref(), Some("total+1"));
+    Ok(())
+}
+
+#[test]
+fn a_name_that_the_other_workbook_lacks_is_refused() -> TestResult {
+    let with_name = copy_that_reads_a_name()?;
     let mut lacks = one_sheet(&[])?;
     let refused = run(&mut lacks, &with_name, &[paste(cell_at("S1", 2, 0))]);
     assert!(matches!(refused, Err(Error::ExternalReference)));
@@ -4878,45 +6159,59 @@ fn two_workbooks_share_clipboard() -> TestResult {
     Ok(())
 }
 
+/// A cut of `A1:B2` of `clip_book`, then `S1` moved to the second place, and the readers of the cut before the paste.
+fn cut_before_a_sheet_move()
+-> Result<(Workbook, Clipboard, Vec<Option<String>>), Box<dyn std::error::Error>> {
+    let mut workbook = clip_book()?;
+    let clipboard = Clipboard::new();
+    run(
+        &mut workbook,
+        &clipboard,
+        &[
+            cut(rect("S1", (0, 0), (1, 1))),
+            Operation::MoveSheet {
+                sheet: "S1".to_owned(),
+                position: 1,
+            },
+        ],
+    )?;
+    let readers = (0..6)
+        .map(|row| clip_formula(&workbook, "S1", row, 4))
+        .collect();
+    Ok((workbook, clipboard, readers))
+}
+
 #[test]
-fn cut_after_a_sheet_move_arrives_intact() -> TestResult {
-    {
-        let change = Operation::MoveSheet {
-            sheet: "S1".to_owned(),
-            position: 1,
-        };
-        let mut workbook = clip_book()?;
-        let clipboard = Clipboard::new();
-        run(
-            &mut workbook,
-            &clipboard,
-            &[cut(rect("S1", (0, 0), (1, 1)))],
-        )?;
-        run(&mut workbook, &clipboard, &[change])?;
-        let before: Vec<_> = (0..6)
-            .map(|row| clip_formula(&workbook, "S1", row, 4))
-            .collect();
-        run(&mut workbook, &clipboard, &[paste(cell_at("S1", 10, 0))])?;
-        let after: Vec<_> = (0..6)
-            .map(|row| clip_formula(&workbook, "S1", row, 4))
-            .collect();
-        assert_eq!(before, after);
-        assert_eq!(held(&workbook, "S1", 10, 1), (Value::Number(2.0), None));
-        assert_eq!(
-            clip_formula(&workbook, "S1", 11, 0).as_deref(),
-            Some("A11+B11")
-        );
-        assert_eq!(
-            clip_formula(&workbook, "S1", 11, 1).as_deref(),
-            Some("$A$11+B11")
-        );
-    }
+fn a_cut_pasted_after_a_sheet_move_arrives_intact() -> TestResult {
+    let (mut workbook, clipboard, _) = cut_before_a_sheet_move()?;
+    run(&mut workbook, &clipboard, &[paste(cell_at("S1", 10, 0))])?;
+    assert_eq!(held(&workbook, "S1", 10, 1), (Value::Number(2.0), None));
+    assert_eq!(
+        clip_formula(&workbook, "S1", 11, 0).as_deref(),
+        Some("A11+B11")
+    );
+    assert_eq!(
+        clip_formula(&workbook, "S1", 11, 1).as_deref(),
+        Some("$A$11+B11")
+    );
     Ok(())
 }
 
 #[test]
-fn cut_after_change_keeps_outside_reads_styles() -> TestResult {
-    // A1:C2 holds a style, a formatted text and a formula that reads another sheet.
+fn a_cut_pasted_after_a_sheet_move_leaves_what_reads_it() -> TestResult {
+    let (mut workbook, clipboard, before) = cut_before_a_sheet_move()?;
+    run(&mut workbook, &clipboard, &[paste(cell_at("S1", 10, 0))])?;
+    let after: Vec<_> = (0..6)
+        .map(|row| clip_formula(&workbook, "S1", row, 4))
+        .collect();
+    assert_eq!(before, after);
+    Ok(())
+}
+
+/// `A1:C2` of `clip_book` (a style, a formatted text and a formula that reads another sheet) cut, a row inserted, and
+/// the cut pasted in `S2`.
+fn cut_pasted_in_another_sheet_after_an_insertion() -> Result<Workbook, Box<dyn std::error::Error>>
+{
     let mut workbook = clip_book()?;
     let clipboard = Clipboard::new();
     run(
@@ -4928,11 +6223,29 @@ fn cut_after_change_keeps_outside_reads_styles() -> TestResult {
             paste(cell_at("S2", 10, 0)),
         ],
     )?;
+    Ok(workbook)
+}
+
+#[test]
+fn a_cut_keeps_the_sheet_that_a_formula_reads_after_an_insertion() -> TestResult {
+    let workbook = cut_pasted_in_another_sheet_after_an_insertion()?;
     assert_eq!(
         clip_formula(&workbook, "S2", 11, 2).as_deref(),
         Some("'S2'!A1+1")
     );
+    Ok(())
+}
+
+#[test]
+fn a_cut_keeps_its_styles_after_an_insertion() -> TestResult {
+    let workbook = cut_pasted_in_another_sheet_after_an_insertion()?;
     assert_eq!(styled(&workbook, "S2"), vec![(10, 0, 7)]);
+    Ok(())
+}
+
+#[test]
+fn a_cut_keeps_its_formatted_text_after_an_insertion() -> TestResult {
+    let workbook = cut_pasted_in_another_sheet_after_an_insertion()?;
     assert_eq!(
         workbook
             .sheet("S2")
@@ -4953,18 +6266,38 @@ fn cut_keeps_reading_outside_after_change() -> TestResult {
             cut(cell_at("S1", 0, 4)),
             Operation::add_rows("S1", 0, 1),
             paste(cell_at("S1", 10, 6)),
-            paste(cell_at("S2", 10, 6)),
         ],
     )?;
     assert_eq!(
         clip_formula(&workbook, "S1", 10, 6).as_deref(),
         Some("A1+B1")
     );
-    // A second paste is a copy; the first one, in another sheet, would name the sheet.
+    Ok(())
+}
+
+#[test]
+fn a_second_paste_of_a_cut_after_an_insertion_is_a_copy() -> TestResult {
+    let mut workbook = clip_book()?;
+    let clipboard = Clipboard::new();
+    run(
+        &mut workbook,
+        &clipboard,
+        &[
+            cut(cell_at("S1", 0, 4)),
+            Operation::add_rows("S1", 0, 1),
+            paste(cell_at("S1", 10, 6)),
+            paste(cell_at("S2", 10, 6)),
+        ],
+    )?;
     assert_eq!(
         clip_formula(&workbook, "S2", 10, 6).as_deref(),
         Some("C11+D11")
     );
+    Ok(())
+}
+
+#[test]
+fn a_cut_pasted_in_another_sheet_after_an_insertion_names_the_sheet() -> TestResult {
     let mut workbook = clip_book()?;
     let clipboard = Clipboard::new();
     run(
@@ -4983,9 +6316,37 @@ fn cut_keeps_reading_outside_after_change() -> TestResult {
     Ok(())
 }
 
+/// A plan that cuts `A1:B2` of `clip_book`, runs `between` and pastes at `A11`.
+fn plan_with_a_cut_and_a_paste_around(
+    between: Operation,
+) -> Result<Workbook, Box<dyn std::error::Error>> {
+    let mut workbook = clip_book()?;
+    sheetrs_ops::execute_with(
+        &mut workbook,
+        &[
+            cut(rect("S1", (0, 0), (1, 1))),
+            between,
+            paste(cell_at("S1", 10, 0)),
+        ],
+        sheetrs_calc::Clock::Fixed(45_000.0),
+        &Clipboard::new(),
+    )?;
+    Ok(workbook)
+}
+
 #[test]
-fn plan_cut_follows_after_calculation_or_find() -> TestResult {
+fn plan_cut_follows_after_calculation() -> TestResult {
     let now = sheetrs_calc::Clock::Fixed(45_000.0);
+    let workbook = plan_with_a_cut_and_a_paste_around(Operation::Calculate { now })?;
+    assert_eq!(
+        clip_formula(&workbook, "S1", 0, 4).as_deref(),
+        Some("A11+B11")
+    );
+    Ok(())
+}
+
+#[test]
+fn plan_cut_follows_after_find() -> TestResult {
     let find = clear_of(vec![sheetrs_ops::Refs::find(
         rect("S1", (0, 0), (9, 9)),
         sheetrs_ops::Search {
@@ -4998,29 +6359,17 @@ fn plan_cut_follows_after_calculation_or_find() -> TestResult {
             filtered_rows: false,
         },
     )]);
-    for between in [Operation::Calculate { now }, find] {
-        let mut workbook = clip_book()?;
-        sheetrs_ops::execute_with(
-            &mut workbook,
-            &[
-                cut(rect("S1", (0, 0), (1, 1))),
-                between,
-                paste(cell_at("S1", 10, 0)),
-            ],
-            now,
-            &Clipboard::new(),
-        )?;
-        assert_eq!(
-            clip_formula(&workbook, "S1", 0, 4).as_deref(),
-            Some("A11+B11")
-        );
-    }
+    let workbook = plan_with_a_cut_and_a_paste_around(find)?;
+    assert_eq!(
+        clip_formula(&workbook, "S1", 0, 4).as_deref(),
+        Some("A11+B11")
+    );
     Ok(())
 }
 
 #[test]
-fn only_formula_changes_stop_cut_follow() -> TestResult {
-    // Values written or emptied in cells without a formula do not stop it.
+fn values_written_or_emptied_in_cells_without_a_formula_do_not_stop_a_cut_from_being_followed()
+-> TestResult {
     let mut workbook = clip_book()?;
     let clipboard = Clipboard::new();
     run(
@@ -5043,7 +6392,11 @@ fn only_formula_changes_stop_cut_follow() -> TestResult {
         clip_formula(&workbook, "S1", 0, 4).as_deref(),
         Some("A11+B11")
     );
-    // A formula that becomes a value does.
+    Ok(())
+}
+
+#[test]
+fn a_formula_that_becomes_a_value_stops_a_cut_from_being_followed() -> TestResult {
     let mut workbook = clip_book()?;
     let clipboard = Clipboard::new();
     run(
@@ -5188,8 +6541,8 @@ fn cell_in(
         .ok_or("no cell")?)
 }
 
-#[test]
-fn renaming_sheet_rewrites_references() -> TestResult {
+/// `S2` and `S3` read `S1` in several ways, and three names read it too.
+fn workbook_of_readers_of_a_sheet_to_rename() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = book(&[
         ("S1", &[(0, 0, Value::Number(1.0), None, false)]),
         (
@@ -5211,45 +6564,94 @@ fn renaming_sheet_rewrites_references() -> TestResult {
     named(&mut workbook, "G", None, "S1!$A$1:$A$3");
     named(&mut workbook, "L", Some(0), "S1!$B$1");
     named(&mut workbook, "M", Some(1), "S1!$C$1+S3!$A$1");
+    Ok(workbook)
+}
+
+#[test]
+fn renaming_a_sheet_changes_its_name_in_place() -> TestResult {
+    let mut workbook = workbook_of_readers_of_a_sheet_to_rename()?;
     apply(&mut workbook, &rename_sheet("S1", "My Sheet"))?;
     assert_eq!(sheet_names(&workbook), ["My Sheet", "S2", "S3"]);
+    Ok(())
+}
+
+#[test]
+fn renaming_a_sheet_rewrites_the_references_to_it() -> TestResult {
+    let mut workbook = workbook_of_readers_of_a_sheet_to_rename()?;
+    apply(&mut workbook, &rename_sheet("S1", "My Sheet"))?;
     let read = |sheet: &str, col: u32| formula_text(&workbook, sheet, 0, col);
     assert_eq!(read("S2", 0).as_deref(), Some("'My Sheet'!A1+1"));
     assert_eq!(read("S2", 1).as_deref(), Some("SUM('My Sheet'!A1:B3)"));
     assert_eq!(read("S2", 2).as_deref(), Some("SUM('My Sheet:S3'!A1)"));
     assert_eq!(read("S2", 3).as_deref(), Some("'My Sheet'!A1"));
-    assert_eq!(
-        read("S2", 4).as_deref(),
-        Some("INDIRECT(\"S1!A1\")"),
-        "the text of INDIRECT is not a reference"
-    );
     assert_eq!(read("S2", 5).as_deref(), Some("'S3'!A1+'My Sheet'!A1"));
     assert_eq!(read("S3", 0).as_deref(), Some("'S2'!A1*'My Sheet'!A1"));
+    Ok(())
+}
+
+#[test]
+fn renaming_a_sheet_leaves_the_text_of_indirect() -> TestResult {
+    let mut workbook = workbook_of_readers_of_a_sheet_to_rename()?;
+    apply(&mut workbook, &rename_sheet("S1", "My Sheet"))?;
+    assert_eq!(
+        formula_text(&workbook, "S2", 0, 4).as_deref(),
+        Some("INDIRECT(\"S1!A1\")")
+    );
+    Ok(())
+}
+
+#[test]
+fn renaming_a_sheet_rewrites_the_names_that_read_it() -> TestResult {
+    let mut workbook = workbook_of_readers_of_a_sheet_to_rename()?;
+    apply(&mut workbook, &rename_sheet("S1", "My Sheet"))?;
     assert_eq!(
         expression_of(&workbook, "G", None).as_deref(),
         Some("'My Sheet'!$A$1:$A$3")
     );
     assert_eq!(
-        expression_of(&workbook, "L", Some(0)).as_deref(),
-        Some("'My Sheet'!$B$1"),
-        "the name keeps its sheet"
-    );
-    assert_eq!(
         expression_of(&workbook, "M", Some(1)).as_deref(),
         Some("'My Sheet'!$C$1+'S3'!$A$1")
     );
-    // A name with an apostrophe is quoted by doubling it, and a name that needs no quotes has none.
-    apply(&mut workbook, &rename_sheet("My Sheet", "O'Brien"))?;
+    Ok(())
+}
+
+#[test]
+fn a_name_of_a_renamed_sheet_keeps_its_sheet() -> TestResult {
+    let mut workbook = workbook_of_readers_of_a_sheet_to_rename()?;
+    apply(&mut workbook, &rename_sheet("S1", "My Sheet"))?;
+    assert_eq!(
+        expression_of(&workbook, "L", Some(0)).as_deref(),
+        Some("'My Sheet'!$B$1")
+    );
+    Ok(())
+}
+
+#[test]
+fn an_apostrophe_in_a_sheet_name_is_quoted_by_doubling_it() -> TestResult {
+    let mut workbook = workbook_of_readers_of_a_sheet_to_rename()?;
+    apply(&mut workbook, &rename_sheet("S1", "O'Brien"))?;
     assert_eq!(
         formula_text(&workbook, "S2", 0, 0).as_deref(),
         Some("'O''Brien'!A1+1")
     );
+    Ok(())
+}
+
+#[test]
+fn a_range_of_sheets_quotes_an_apostrophe_too() -> TestResult {
+    let mut workbook = workbook_of_readers_of_a_sheet_to_rename()?;
+    apply(&mut workbook, &rename_sheet("S1", "O'Brien"))?;
     assert_eq!(
         formula_text(&workbook, "S2", 0, 2).as_deref(),
-        Some("SUM('O''Brien:S3'!A1)"),
-        "a range of sheets quotes the apostrophe too"
+        Some("SUM('O''Brien:S3'!A1)")
     );
-    apply(&mut workbook, &rename_sheet("O'Brien", "Plain"))?;
+    Ok(())
+}
+
+#[test]
+fn a_sheet_name_that_needs_no_quotes_has_none() -> TestResult {
+    let mut workbook = workbook_of_readers_of_a_sheet_to_rename()?;
+    apply(&mut workbook, &rename_sheet("S1", "Plain"))?;
     assert_eq!(
         formula_text(&workbook, "S2", 0, 0).as_deref(),
         Some("Plain!A1+1")
@@ -5257,9 +6659,8 @@ fn renaming_sheet_rewrites_references() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn renaming_sheet_keeps_marks() -> TestResult {
-    let mut workbook = book(&[
+fn workbook_with_stale_and_calculated_readers() -> Result<Workbook, Box<dyn std::error::Error>> {
+    book(&[
         ("S1", &[(0, 0, Value::Number(1.0), None, false)]),
         (
             "S2",
@@ -5269,16 +6670,24 @@ fn renaming_sheet_keeps_marks() -> TestResult {
                 (0, 2, Value::Number(7.0), Some("1+1"), false),
             ],
         ),
-    ])?;
+    ])
+}
+
+#[test]
+fn renaming_a_sheet_keeps_the_marks_of_the_formulas() -> TestResult {
+    let mut workbook = workbook_with_stale_and_calculated_readers()?;
     apply(&mut workbook, &rename_sheet("S1", "R"))?;
     assert_eq!(stale_of(&workbook, "S2", 0, 0), Some(false));
     assert_eq!(stale_of(&workbook, "S2", 0, 1), Some(true));
     assert_eq!(stale_of(&workbook, "S2", 0, 2), Some(false));
-    assert_eq!(
-        cell_in(&workbook, "S2", 0, 0)?.value,
-        Value::Number(9.0),
-        "the cached result stays"
-    );
+    Ok(())
+}
+
+#[test]
+fn renaming_a_sheet_keeps_the_cached_results() -> TestResult {
+    let mut workbook = workbook_with_stale_and_calculated_readers()?;
+    apply(&mut workbook, &rename_sheet("S1", "R"))?;
+    assert_eq!(cell_in(&workbook, "S2", 0, 0)?.value, Value::Number(9.0));
     Ok(())
 }
 
@@ -5377,49 +6786,82 @@ fn a_defined_name_is_found_as_the_office_finds_it() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn unrenamable_sheet_refused_untouched() -> TestResult {
-    let mut workbook = book(&[
+fn workbook_of_two_sheets_one_reading_the_other() -> Result<Workbook, Box<dyn std::error::Error>> {
+    book(&[
         ("S1", &[(0, 0, Value::Number(1.0), None, false)]),
         ("S2", &[(0, 0, Value::Number(2.0), Some("S1!A1"), false)]),
-    ])?;
-    let before = workbook.fingerprint();
-    for (sheet, name) in [
-        ("S1", "s2"),
-        ("S1", "S2"),
-        ("S1", ""),
-        ("S1", "a/b"),
-        ("S1", "a[b"),
-        ("S1", "a]b"),
-        ("S1", "a:b"),
-        ("S1", "a?b"),
-        ("S1", "a*b"),
-        ("S1", "a\\b"),
-        ("S1", "'q"),
-        ("S1", "q'"),
-        ("Missing", "Z"),
+    ])
+}
+
+#[test]
+fn a_sheet_renamed_as_one_that_exists_is_refused() -> TestResult {
+    let mut workbook = workbook_of_two_sheets_one_reading_the_other()?;
+    for name in ["s2", "S2"] {
+        let result = apply(&mut workbook, &rename_sheet("S1", name));
+        assert!(matches!(result, Err(Error::SheetExists(_))), "{name:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_sheet_renamed_with_an_invalid_name_is_refused() -> TestResult {
+    let mut workbook = workbook_of_two_sheets_one_reading_the_other()?;
+    for name in [
+        "", "a/b", "a[b", "a]b", "a:b", "a?b", "a*b", "a\\b", "'q", "q'",
     ] {
-        let result = apply(&mut workbook, &rename_sheet(sheet, name));
-        match (sheet, name) {
-            ("Missing", _) => assert!(matches!(result, Err(Error::NoSuchSheet(_)))),
-            (_, "s2" | "S2") => assert!(matches!(result, Err(Error::SheetExists(_)))),
-            _ => assert!(
-                matches!(result, Err(Error::InvalidSheetName { .. })),
-                "{name:?}"
-            ),
-        }
+        let result = apply(&mut workbook, &rename_sheet("S1", name));
+        assert!(
+            matches!(result, Err(Error::InvalidSheetName { .. })),
+            "{name:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_missing_sheet_cannot_be_renamed() -> TestResult {
+    let mut workbook = workbook_of_two_sheets_one_reading_the_other()?;
+    let result = apply(&mut workbook, &rename_sheet("Missing", "Z"));
+    assert!(matches!(result, Err(Error::NoSuchSheet(_))));
+    Ok(())
+}
+
+#[test]
+fn a_refused_sheet_rename_changes_nothing() -> TestResult {
+    let mut workbook = workbook_of_two_sheets_one_reading_the_other()?;
+    let before = workbook.fingerprint();
+    for (sheet, name) in [("S1", "s2"), ("S1", "a/b"), ("S1", ""), ("Missing", "Z")] {
+        let _ = apply(&mut workbook, &rename_sheet(sheet, name));
     }
     assert_eq!(workbook.fingerprint(), before);
-    // The same name, and a name that differs from its own only in case, are accepted.
+    Ok(())
+}
+
+#[test]
+fn a_sheet_renamed_as_itself_changes_nothing() -> TestResult {
+    let mut workbook = workbook_of_two_sheets_one_reading_the_other()?;
+    let before = workbook.fingerprint();
     apply(&mut workbook, &rename_sheet("S1", "S1"))?;
     assert_eq!(workbook.fingerprint(), before);
+    Ok(())
+}
+
+#[test]
+fn a_sheet_renamed_with_a_change_of_case_is_renamed() -> TestResult {
+    let mut workbook = workbook_of_two_sheets_one_reading_the_other()?;
     apply(&mut workbook, &rename_sheet("S1", "s1"))?;
     assert_eq!(sheet_names(&workbook), ["s1", "S2"]);
     assert_eq!(
         formula_text(&workbook, "S2", 0, 0).as_deref(),
         Some("'s1'!A1")
     );
-    apply(&mut workbook, &rename_sheet("s1", "O'Brien"))?;
+    Ok(())
+}
+
+#[test]
+fn a_sheet_may_be_renamed_with_an_apostrophe_inside_or_forty_characters() -> TestResult {
+    let mut workbook = workbook_of_two_sheets_one_reading_the_other()?;
+    apply(&mut workbook, &rename_sheet("S1", "O'Brien"))?;
     apply(&mut workbook, &rename_sheet("O'Brien", &"x".repeat(40)))?;
     Ok(())
 }
@@ -5441,8 +6883,9 @@ fn renaming_sheet_writes_out_shared() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn renaming_sheet_rewrites_package_xml() -> TestResult {
+/// `S2` reads `S1` from the XML that the model keeps whole: a conditional format, a validation, a hyperlink, and a name of
+/// the package; then `S1` is renamed `New 1`.
+fn workbook_with_a_renamed_sheet_in_package_xml() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = book(&[
         ("S1", &[(0, 0, Value::Number(1.0), None, false)]),
         ("S2", &[(0, 0, Value::Number(1.0), Some("S1!A1"), false)]),
@@ -5460,20 +6903,50 @@ fn renaming_sheet_rewrites_package_xml() -> TestResult {
     );
     workbook.set_opaque(package);
     apply(&mut workbook, &rename_sheet("S1", "New 1"))?;
-    let tail = workbook
+    Ok(workbook)
+}
+
+fn tail_of_s2(workbook: &Workbook) -> Result<String, Box<dyn std::error::Error>> {
+    Ok(workbook
         .sheet("S2")
         .and_then(|view| view.opaque())
         .map(|opaque| String::from_utf8_lossy(&opaque.frame.tail).into_owned())
-        .ok_or("no part")?;
+        .ok_or("no part")?)
+}
+
+#[test]
+fn renaming_a_sheet_rewrites_the_conditional_formats_of_the_package() -> TestResult {
+    let workbook = workbook_with_a_renamed_sheet_in_package_xml()?;
+    let tail = tail_of_s2(&workbook)?;
     assert!(
         tail.contains("<formula>'New 1'!$A$1&gt;0</formula>"),
         "{tail}"
     );
+    Ok(())
+}
+
+#[test]
+fn renaming_a_sheet_rewrites_the_validations_of_the_package() -> TestResult {
+    let workbook = workbook_with_a_renamed_sheet_in_package_xml()?;
+    let tail = tail_of_s2(&workbook)?;
     assert!(tail.contains("<formula1>'New 1'!$A$1:$A$3</formula1>"));
+    Ok(())
+}
+
+#[test]
+fn renaming_a_sheet_leaves_the_location_of_a_hyperlink() -> TestResult {
+    let workbook = workbook_with_a_renamed_sheet_in_package_xml()?;
+    let tail = tail_of_s2(&workbook)?;
     assert!(
         tail.contains(r#"location="S1!A1""#),
         "the location of a hyperlink is text that is not rewritten"
     );
+    Ok(())
+}
+
+#[test]
+fn renaming_a_sheet_rewrites_the_names_of_the_package() -> TestResult {
+    let workbook = workbook_with_a_renamed_sheet_in_package_xml()?;
     let kept = &workbook.opaque().ok_or("no package")?.defined_names;
     assert_eq!(
         kept,
@@ -5481,7 +6954,12 @@ fn renaming_sheet_rewrites_package_xml() -> TestResult {
             r#"<definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">'New 1'!$A$1:$B$3</definedName>"#
         ]
     );
-    // Written and read again, the sheet has its new name in the list of sheets and in the cells.
+    Ok(())
+}
+
+#[test]
+fn a_renamed_sheet_has_its_new_name_in_the_written_list_of_sheets_and_in_the_cells() -> TestResult {
+    let workbook = workbook_with_a_renamed_sheet_in_package_xml()?;
     let read = through_xlsx(&workbook)?;
     assert_eq!(sheet_names(&read), ["New 1", "S2"]);
     assert_eq!(
@@ -5491,8 +6969,10 @@ fn renaming_sheet_rewrites_package_xml() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn cut_moves_the_references_of_the_package_xml() -> TestResult {
+/// `clip_book` through XLSX with a conditional format and a validation that read `S1!A1:B2` in both sheets, and
+/// `A1:B2` of `S1` cut and pasted at `A11`.
+fn workbook_with_a_cut_that_the_package_xml_reads() -> Result<Workbook, Box<dyn std::error::Error>>
+{
     let mut workbook = through_xlsx(&clip_book()?)?;
     for sheet in [0, 1] {
         workbook.edit_sheet_opaque(sheet, |opaque| {
@@ -5507,14 +6987,21 @@ fn cut_moves_the_references_of_the_package_xml() -> TestResult {
         &clipboard,
         &[cut(rect("S1", (0, 0), (1, 1))), paste(cell_at("S1", 10, 0))],
     )?;
-    let tail = |sheet: &str| {
-        workbook
-            .sheet(sheet)
-            .and_then(|view| view.opaque())
-            .map(|opaque| String::from_utf8_lossy(&opaque.frame.tail).into_owned())
-            .ok_or("no part")
-    };
-    let first = tail("S1")?;
+    Ok(workbook)
+}
+
+fn opaque_tail(workbook: &Workbook, sheet: &str) -> Result<String, Box<dyn std::error::Error>> {
+    Ok(workbook
+        .sheet(sheet)
+        .and_then(|view| view.opaque())
+        .map(|opaque| String::from_utf8_lossy(&opaque.frame.tail).into_owned())
+        .ok_or("no part")?)
+}
+
+#[test]
+fn a_cut_moves_the_references_of_the_package_xml_of_its_sheet() -> TestResult {
+    let workbook = workbook_with_a_cut_that_the_package_xml_reads()?;
+    let first = opaque_tail(&workbook, "S1")?;
     assert!(
         first.contains("<formula>'S1'!$A$11&gt;B12</formula>"),
         "{first}"
@@ -5523,7 +7010,13 @@ fn cut_moves_the_references_of_the_package_xml() -> TestResult {
         first.contains("<formula1>'S1'!$A$11:$B$12</formula1>"),
         "{first}"
     );
-    let second = tail("S2")?;
+    Ok(())
+}
+
+#[test]
+fn a_cut_moves_the_references_of_the_package_xml_of_another_sheet() -> TestResult {
+    let workbook = workbook_with_a_cut_that_the_package_xml_reads()?;
+    let second = opaque_tail(&workbook, "S2")?;
     assert!(
         second.contains("<formula>'S1'!$A$11&gt;B2</formula>"),
         "a reference without sheet in another sheet reads that sheet: {second}"
@@ -5535,8 +7028,9 @@ fn cut_moves_the_references_of_the_package_xml() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn cut_follows_after_sheet_rename() -> TestResult {
+/// `A1:B2` of `S1` in `clip_book` cut, both sheets renamed and the cut pasted at `A11` of the renamed `S1`.
+fn clip_book_with_a_cut_pasted_after_the_sheets_are_renamed()
+-> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = clip_book()?;
     let clipboard = Clipboard::new();
     run(
@@ -5549,16 +7043,31 @@ fn cut_follows_after_sheet_rename() -> TestResult {
             paste(cell_at("R1", 10, 0)),
         ],
     )?;
+    Ok(workbook)
+}
+
+#[test]
+fn the_formulas_that_read_a_cut_follow_it_after_the_sheets_are_renamed() -> TestResult {
+    let workbook = clip_book_with_a_cut_pasted_after_the_sheets_are_renamed()?;
     assert_eq!(
         clip_formula(&workbook, "R1", 0, 4).as_deref(),
-        Some("A11+B11"),
-        "the formulas that read the cells follow them"
+        Some("A11+B11")
     );
+    Ok(())
+}
+
+#[test]
+fn a_formula_of_another_sheet_follows_a_cut_and_names_the_renamed_sheet() -> TestResult {
+    let workbook = clip_book_with_a_cut_pasted_after_the_sheets_are_renamed()?;
     assert_eq!(
         clip_formula(&workbook, "R2", 0, 1).as_deref(),
-        Some("'R1'!A11+'R1'!C2"),
-        "a formula of another sheet follows the cells and names the renamed sheet"
+        Some("'R1'!A11+'R1'!C2")
     );
+    Ok(())
+}
+
+#[test]
+fn a_copy_that_read_a_sheet_reads_it_by_the_name_it_has_when_it_is_pasted() -> TestResult {
     let mut workbook = clip_book()?;
     let clipboard = Clipboard::new();
     run(
@@ -5572,14 +7081,14 @@ fn cut_follows_after_sheet_rename() -> TestResult {
     )?;
     assert_eq!(
         clip_formula(&workbook, "S1", 6, 6).as_deref(),
-        Some("'R2'!E6+1"),
-        "a copy that read S2 reads it by the name it has now"
+        Some("'R2'!E6+1")
     );
     Ok(())
 }
 
-#[test]
-fn renaming_name_rewrites_only_names() -> TestResult {
+/// `S1` and `S2` with formulas that read the name `G`, a name `GN` that reads `G`, and formulas that read no name; the
+/// name `g` is renamed `H`.
+fn workbook_with_a_renamed_name() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = book(&[
         (
             "S1",
@@ -5596,67 +7105,123 @@ fn renaming_name_rewrites_only_names() -> TestResult {
     named(&mut workbook, "G", None, "S1!$A$1");
     named(&mut workbook, "GN", None, "G+1");
     apply(&mut workbook, &rename_name("g", None, "H"))?;
-    assert_eq!(workbook.names()[0].name, "H", "the name keeps its place");
-    assert_eq!(workbook.names()[1].expression, "H+1");
-    assert_eq!(formula_text(&workbook, "S1", 0, 1).as_deref(), Some("G"));
-    assert_eq!(formula_text(&workbook, "S2", 0, 0).as_deref(), Some("g+1"));
-    // The formulas that read a defined name are calculated again, and the others are not.
-    assert_eq!(stale_of(&workbook, "S1", 0, 1), Some(true));
-    assert_eq!(stale_of(&workbook, "S1", 0, 2), Some(true));
-    assert_eq!(stale_of(&workbook, "S2", 0, 0), Some(true));
-    assert_eq!(stale_of(&workbook, "S1", 0, 3), Some(false));
-    assert_eq!(stale_of(&workbook, "S1", 0, 4), Some(false));
-    let options = sheetrs_calc::Options {
-        now: sheetrs_calc::Clock::Fixed(45_000.0),
-        all: false,
-    };
-    sheetrs_calc::recalculate(&mut workbook, options)?;
-    assert_eq!(
-        cell_in(&workbook, "S1", 0, 1)?.value,
-        Value::Error(ErrorKind::Name),
-        "a formula that read the old name reads a name that is not defined"
-    );
-    assert_eq!(cell_in(&workbook, "S1", 0, 2)?.value, Value::Number(4.0));
-    // The name that the formulas used, defined again, is read by them again.
-    named(&mut workbook, "G", None, "S1!$A$1+10");
-    workbook.mark_formulas_stale();
-    sheetrs_calc::recalculate(&mut workbook, options)?;
-    assert_eq!(cell_in(&workbook, "S1", 0, 1)?.value, Value::Number(11.0));
+    Ok(workbook)
+}
+
+#[test]
+fn a_renamed_name_keeps_its_place() -> TestResult {
+    let workbook = workbook_with_a_renamed_name()?;
+    assert_eq!(workbook.names()[0].name, "H");
     Ok(())
 }
 
 #[test]
-fn names_that_read_names_follow_the_binding_of_the_names() -> TestResult {
-    let build = || -> Result<Workbook, Box<dyn std::error::Error>> {
-        let mut workbook = book(&[("S1", &[]), ("S2", &[]), ("S3", &[])])?;
-        named(&mut workbook, "L", None, "S1!$C$1");
-        named(&mut workbook, "L", Some(0), "S1!$B$1");
-        named(&mut workbook, "LLX", Some(0), "L*2");
-        named(&mut workbook, "LG", None, "L*3");
-        named(&mut workbook, "LTX", Some(1), "L*4");
-        named(&mut workbook, "LH", Some(2), "L*5");
-        Ok(workbook)
-    };
-    let all = |workbook: &Workbook| {
-        ["LLX", "LG", "LTX", "LH"].map(|name| {
-            workbook
-                .names()
-                .iter()
-                .find(|found| found.name == name)
-                .map(|found| found.expression.clone())
-                .unwrap_or_default()
-        })
-    };
-    let mut workbook = build()?;
+fn renaming_a_name_rewrites_the_names_that_read_it() -> TestResult {
+    let workbook = workbook_with_a_renamed_name()?;
+    assert_eq!(workbook.names()[1].expression, "H+1");
+    Ok(())
+}
+
+#[test]
+fn renaming_a_name_leaves_the_text_of_the_formulas_of_the_cells() -> TestResult {
+    let workbook = workbook_with_a_renamed_name()?;
+    assert_eq!(formula_text(&workbook, "S1", 0, 1).as_deref(), Some("G"));
+    assert_eq!(formula_text(&workbook, "S2", 0, 0).as_deref(), Some("g+1"));
+    Ok(())
+}
+
+#[test]
+fn renaming_a_name_calculates_again_the_formulas_that_read_a_defined_name() -> TestResult {
+    let workbook = workbook_with_a_renamed_name()?;
+    assert_eq!(stale_of(&workbook, "S1", 0, 1), Some(true));
+    assert_eq!(stale_of(&workbook, "S1", 0, 2), Some(true));
+    assert_eq!(stale_of(&workbook, "S2", 0, 0), Some(true));
+    Ok(())
+}
+
+#[test]
+fn renaming_a_name_leaves_the_formulas_that_read_no_name() -> TestResult {
+    let workbook = workbook_with_a_renamed_name()?;
+    assert_eq!(stale_of(&workbook, "S1", 0, 3), Some(false));
+    assert_eq!(stale_of(&workbook, "S1", 0, 4), Some(false));
+    Ok(())
+}
+
+const CALCULATE_STALE: sheetrs_calc::Options = sheetrs_calc::Options {
+    now: sheetrs_calc::Clock::Fixed(45_000.0),
+    all: false,
+};
+
+#[test]
+fn a_formula_that_read_the_old_name_reads_a_name_that_is_not_defined() -> TestResult {
+    let mut workbook = workbook_with_a_renamed_name()?;
+    sheetrs_calc::recalculate(&mut workbook, CALCULATE_STALE)?;
+    assert_eq!(
+        cell_in(&workbook, "S1", 0, 1)?.value,
+        Value::Error(ErrorKind::Name)
+    );
+    assert_eq!(cell_in(&workbook, "S1", 0, 2)?.value, Value::Number(4.0));
+    Ok(())
+}
+
+#[test]
+fn a_name_that_the_formulas_used_is_read_again_when_it_is_defined_again() -> TestResult {
+    let mut workbook = workbook_with_a_renamed_name()?;
+    sheetrs_calc::recalculate(&mut workbook, CALCULATE_STALE)?;
+    named(&mut workbook, "G", None, "S1!$A$1+10");
+    workbook.mark_formulas_stale();
+    sheetrs_calc::recalculate(&mut workbook, CALCULATE_STALE)?;
+    assert_eq!(cell_in(&workbook, "S1", 0, 1)?.value, Value::Number(11.0));
+    Ok(())
+}
+
+/// Names `L` of the workbook and of `S1`, and the names `LLX`, `LG`, `LTX` and `LH` that read `L` from `S1`, the
+/// workbook, `S2` and `S3`.
+fn workbook_of_names_that_read_names() -> Result<Workbook, Box<dyn std::error::Error>> {
+    let mut workbook = book(&[("S1", &[]), ("S2", &[]), ("S3", &[])])?;
+    named(&mut workbook, "L", None, "S1!$C$1");
+    named(&mut workbook, "L", Some(0), "S1!$B$1");
+    named(&mut workbook, "LLX", Some(0), "L*2");
+    named(&mut workbook, "LG", None, "L*3");
+    named(&mut workbook, "LTX", Some(1), "L*4");
+    named(&mut workbook, "LH", Some(2), "L*5");
+    Ok(workbook)
+}
+
+fn expressions_of_the_readers_of_l(workbook: &Workbook) -> [String; 4] {
+    ["LLX", "LG", "LTX", "LH"].map(|name| {
+        workbook
+            .names()
+            .iter()
+            .find(|found| found.name == name)
+            .map(|found| found.expression.clone())
+            .unwrap_or_default()
+    })
+}
+
+#[test]
+fn renaming_a_name_of_a_sheet_rewrites_the_names_that_it_binds() -> TestResult {
+    let mut workbook = workbook_of_names_that_read_names()?;
     apply(&mut workbook, &rename_name("L", Some("S1"), "K"))?;
-    assert_eq!(all(&workbook), ["K*2", "K*3", "L*4", "L*5"]);
+    assert_eq!(
+        expressions_of_the_readers_of_l(&workbook),
+        ["K*2", "K*3", "L*4", "L*5"]
+    );
     assert_eq!(
         expression_of(&workbook, "K", Some(0)).as_deref(),
         Some("S1!$B$1")
     );
-    let mut workbook = build()?;
+    Ok(())
+}
+
+#[test]
+fn renaming_a_name_of_the_workbook_rewrites_the_names_that_it_binds() -> TestResult {
+    let mut workbook = workbook_of_names_that_read_names()?;
     apply(&mut workbook, &rename_name("L", None, "K"))?;
-    assert_eq!(all(&workbook), ["L*2", "L*3", "K*4", "K*5"]);
+    assert_eq!(
+        expressions_of_the_readers_of_l(&workbook),
+        ["L*2", "L*3", "K*4", "K*5"]
+    );
     assert_eq!(
         expression_of(&workbook, "K", None).as_deref(),
         Some("S1!$C$1")
@@ -5664,8 +7229,8 @@ fn names_that_read_names_follow_the_binding_of_the_names() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn unrenamable_name_refused_untouched() -> TestResult {
+/// `S1` that reads `G`, an empty `S2`, the names `G` and `N` of the workbook and `N` of `S2`.
+fn workbook_of_names_to_rename() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = book(&[
         ("S1", &[(0, 0, Value::Number(1.0), Some("G"), false)]),
         ("S2", &[]),
@@ -5673,36 +7238,82 @@ fn unrenamable_name_refused_untouched() -> TestResult {
     named(&mut workbook, "G", None, "S1!$A$1");
     named(&mut workbook, "N", None, "S1!$A$2");
     named(&mut workbook, "N", Some(1), "S1!$A$3");
+    Ok(workbook)
+}
+
+#[test]
+fn a_name_renamed_as_one_that_exists_is_refused() -> TestResult {
+    let mut workbook = workbook_of_names_to_rename()?;
+    for new_name in ["n", "N"] {
+        let result = apply(&mut workbook, &rename_name("G", None, new_name));
+        assert!(matches!(result, Err(Error::NameExists(_))), "{new_name:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_name_renamed_with_an_invalid_name_is_refused() -> TestResult {
+    let mut workbook = workbook_of_names_to_rename()?;
+    for new_name in ["", "1x", "A1", "R1C1", "a b", "a-b"] {
+        let result = apply(&mut workbook, &rename_name("G", None, new_name));
+        assert!(
+            matches!(result, Err(Error::InvalidName { .. })),
+            "{new_name:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_name_that_is_not_defined_in_its_scope_cannot_be_renamed() -> TestResult {
+    let mut workbook = workbook_of_names_to_rename()?;
+    for (name, sheet) in [("Missing", None), ("G", Some("S2"))] {
+        let result = apply(&mut workbook, &rename_name(name, sheet, "X"));
+        assert!(matches!(result, Err(Error::NoSuchName(_))), "{name}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_name_of_a_missing_sheet_cannot_be_renamed() -> TestResult {
+    let mut workbook = workbook_of_names_to_rename()?;
+    let result = apply(&mut workbook, &rename_name("G", Some("S9"), "X"));
+    assert!(matches!(result, Err(Error::NoSuchSheet(_))));
+    Ok(())
+}
+
+#[test]
+fn a_refused_name_rename_changes_nothing() -> TestResult {
+    let mut workbook = workbook_of_names_to_rename()?;
     let before = workbook.fingerprint();
     for (name, sheet, new_name) in [
         ("G", None, "n"),
-        ("G", None, "N"),
-        ("G", None, ""),
-        ("G", None, "1x"),
-        ("G", None, "A1"),
-        ("G", None, "R1C1"),
         ("G", None, "a b"),
-        ("G", None, "a-b"),
         ("Missing", None, "X"),
-        ("G", Some("S2"), "X"),
         ("G", Some("S9"), "X"),
     ] {
-        let result = apply(&mut workbook, &rename_name(name, sheet, new_name));
-        match (name, sheet, new_name) {
-            (_, Some("S9"), _) => assert!(matches!(result, Err(Error::NoSuchSheet(_)))),
-            ("Missing", _, _) | (_, Some(_), _) => {
-                assert!(matches!(result, Err(Error::NoSuchName(_))));
-            }
-            (_, _, "n" | "N") => assert!(matches!(result, Err(Error::NameExists(_)))),
-            _ => assert!(
-                matches!(result, Err(Error::InvalidName { .. })),
-                "{new_name:?}"
-            ),
-        }
+        let _ = apply(&mut workbook, &rename_name(name, sheet, new_name));
     }
     assert_eq!(workbook.fingerprint(), before);
-    // The name of another scope is not a duplicate, and a change of case is a rename.
+    Ok(())
+}
+
+#[test]
+fn a_name_of_another_scope_is_not_a_duplicate() -> TestResult {
+    let mut workbook = workbook_of_names_to_rename()?;
     apply(&mut workbook, &rename_name("N", Some("S2"), "G"))?;
+    assert!(
+        workbook
+            .names()
+            .iter()
+            .any(|name| name.name == "G" && name.scope == Some(1))
+    );
+    Ok(())
+}
+
+#[test]
+fn a_change_of_case_is_a_rename() -> TestResult {
+    let mut workbook = workbook_of_names_to_rename()?;
     apply(&mut workbook, &rename_name("G", None, "g"))?;
     assert_eq!(
         workbook
@@ -5710,7 +7321,7 @@ fn unrenamable_name_refused_untouched() -> TestResult {
             .iter()
             .map(|name| (name.name.as_str(), name.scope))
             .collect::<Vec<_>>(),
-        [("g", None), ("N", None), ("G", Some(1))]
+        [("g", None), ("N", None), ("N", Some(1))]
     );
     Ok(())
 }
@@ -5737,8 +7348,8 @@ fn plan_recalculates_after_name_rename() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn xml_escaped_sheet_name_rewritten() -> TestResult {
+/// A sheet named `R&<D>` that `S2` reads, with the name escaped in the XML that the model keeps whole, renamed `New`.
+fn workbook_with_an_escaped_sheet_name_renamed() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = book(&[
         ("R&<D>", &[(0, 0, Value::Number(1.0), None, false)]),
         (
@@ -5759,18 +7370,32 @@ fn xml_escaped_sheet_name_rewritten() -> TestResult {
     );
     workbook.set_opaque(package);
     apply(&mut workbook, &rename_sheet("R&<D>", "New"))?;
-    let tail = workbook
-        .sheet("S2")
-        .and_then(|view| view.opaque())
-        .map(|opaque| String::from_utf8_lossy(&opaque.frame.tail).into_owned())
-        .ok_or("no part")?;
+    Ok(workbook)
+}
+
+#[test]
+fn an_escaped_sheet_name_is_rewritten_in_the_conditional_formats_of_the_package() -> TestResult {
+    let workbook = workbook_with_an_escaped_sheet_name_renamed()?;
+    let tail = opaque_tail(&workbook, "S2")?;
     assert!(tail.contains("<formula>New!$A$1&gt;0</formula>"), "{tail}");
+    Ok(())
+}
+
+#[test]
+fn an_escaped_sheet_name_is_rewritten_in_the_names_of_the_package() -> TestResult {
+    let workbook = workbook_with_an_escaped_sheet_name_renamed()?;
     assert_eq!(
         workbook.opaque().ok_or("no package")?.defined_names,
         [
             r#"<definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">New!$A$1:$B$3</definedName>"#
         ]
     );
+    Ok(())
+}
+
+#[test]
+fn an_escaped_sheet_name_is_rewritten_in_the_formulas_of_the_cells() -> TestResult {
+    let workbook = workbook_with_an_escaped_sheet_name_renamed()?;
     assert_eq!(
         formula_text(&workbook, "S2", 0, 0).as_deref(),
         Some("New!A1")
@@ -5875,7 +7500,12 @@ fn sheet_operations_refuse_missing_sheet() -> TestResult {
             "{operation:?}"
         );
     }
-    // The oracle leaves the only sheet that is shown as it is, without an error.
+    Ok(())
+}
+
+#[test]
+fn hiding_the_only_shown_sheet_leaves_it_shown_without_an_error() -> TestResult {
+    let mut workbook = book_with_a_name()?;
     apply(&mut workbook, &Operation::hide_sheet("S1"))?;
     assert_eq!(
         workbook.sheet("S1").ok_or("no sheet")?.visibility(),
@@ -5904,14 +7534,17 @@ fn oversized_span_hiding_refused() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn invalid_or_taken_sheet_name_gives_cause() -> TestResult {
-    use sheetrs_ops::SheetNameFault;
-    let mut workbook = book_with_a_name()?;
-    let add_sheet = |name: &str| Operation::AddSheet {
+fn add_sheet_at_first_place(name: &str) -> Operation {
+    Operation::AddSheet {
         name: name.to_owned(),
         position: 0,
-    };
+    }
+}
+
+#[test]
+fn an_invalid_sheet_name_gives_its_fault() -> TestResult {
+    use sheetrs_ops::SheetNameFault;
+    let mut workbook = book_with_a_name()?;
     for (new_name, fault) in [
         ("", SheetNameFault::Empty),
         ("'x", SheetNameFault::EdgeApostrophe),
@@ -5919,16 +7552,29 @@ fn invalid_or_taken_sheet_name_gives_cause() -> TestResult {
         ("a/b", SheetNameFault::Character('/')),
         ("a]b", SheetNameFault::Character(']')),
     ] {
-        let result = refused(&add_sheet(new_name), &mut workbook);
+        let result = refused(&add_sheet_at_first_place(new_name), &mut workbook);
         assert!(
             matches!(result, Err(Error::InvalidSheetName { fault: found, .. }) if found == fault),
             "{new_name:?}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn a_taken_sheet_name_is_refused_whatever_its_case() -> TestResult {
+    let mut workbook = book_with_a_name()?;
     assert!(matches!(
-        refused(&add_sheet("s1"), &mut workbook),
+        refused(&add_sheet_at_first_place("s1"), &mut workbook),
         Err(Error::SheetExists(_))
     ));
+    Ok(())
+}
+
+#[test]
+fn a_copy_with_an_invalid_name_gives_its_fault() -> TestResult {
+    use sheetrs_ops::SheetNameFault;
+    let mut workbook = book_with_a_name()?;
     let duplicate = Operation::DuplicateSheet {
         sheet: "S1".to_owned(),
         name: Some("a:b".to_owned()),
@@ -5944,17 +7590,20 @@ fn invalid_or_taken_sheet_name_gives_cause() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn invalid_taken_name_gives_cause() -> TestResult {
-    use sheetrs_ops::NameFault;
-    let mut workbook = book_with_a_name()?;
-    let add_name = |name: &str| Operation::AddName {
+fn add_name_with_a_value_of_one(name: &str) -> Operation {
+    Operation::AddName {
         target: sheetrs_ops::NameRef {
             name: name.to_owned(),
             sheet: None,
         },
         expression: "1".to_owned(),
-    };
+    }
+}
+
+#[test]
+fn an_invalid_name_gives_its_fault() -> TestResult {
+    use sheetrs_ops::NameFault;
+    let mut workbook = book_with_a_name()?;
     for (new_name, fault) in [
         ("", NameFault::Empty),
         ("1x", NameFault::Start('1')),
@@ -5964,14 +7613,20 @@ fn invalid_taken_name_gives_cause() -> TestResult {
         ("R1C1", NameFault::ReadsAsReference),
         ("r", NameFault::ReadsAsReference),
     ] {
-        let result = refused(&add_name(new_name), &mut workbook);
+        let result = refused(&add_name_with_a_value_of_one(new_name), &mut workbook);
         assert!(
             matches!(result, Err(Error::InvalidName { fault: found, .. }) if found == fault),
             "{new_name:?}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn a_taken_name_is_refused_whatever_its_case() -> TestResult {
+    let mut workbook = book_with_a_name()?;
     assert!(matches!(
-        refused(&add_name("TAKEN"), &mut workbook),
+        refused(&add_name_with_a_value_of_one("TAKEN"), &mut workbook),
         Err(Error::NameExists(_))
     ));
     Ok(())
@@ -6011,12 +7666,35 @@ fn sheets_that_read_each_other() -> Result<Workbook, Box<dyn std::error::Error>>
 }
 
 #[test]
-fn deleting_sheet_reads_ref_trims_runs() -> TestResult {
+fn deleting_a_sheet_removes_it_from_the_list() -> TestResult {
     let mut workbook = sheets_that_read_each_other()?;
     apply(&mut workbook, &delete_sheet("B"))?;
     assert_eq!(sheet_names(&workbook), ["A", "C", "D"]);
+    Ok(())
+}
+
+#[test]
+fn deleting_a_sheet_makes_the_references_to_it_errors() -> TestResult {
+    let mut workbook = sheets_that_read_each_other()?;
+    apply(&mut workbook, &delete_sheet("B"))?;
     let read = |col: u32| formula_text(&workbook, "A", 0, col);
     assert_eq!(read(0).as_deref(), Some("#REF!+C!A1"));
+    assert_eq!(read(4).as_deref(), Some("SUM(#REF!)"));
+    assert_eq!(read(5).as_deref(), Some("SUM(#REF!,D!A1)"));
+    assert_eq!(
+        read(7).as_deref(),
+        Some("#REF!"),
+        "found without regard to case"
+    );
+    assert_eq!(formula_text(&workbook, "C", 0, 0).as_deref(), Some("#REF!"));
+    Ok(())
+}
+
+#[test]
+fn deleting_a_sheet_trims_the_runs_of_sheets_that_it_ends_or_starts() -> TestResult {
+    let mut workbook = sheets_that_read_each_other()?;
+    apply(&mut workbook, &delete_sheet("B"))?;
+    let read = |col: u32| formula_text(&workbook, "A", 0, col);
     assert_eq!(
         read(1).as_deref(),
         Some("SUM(A:D!A1)"),
@@ -6032,38 +7710,52 @@ fn deleting_sheet_reads_ref_trims_runs() -> TestResult {
         Some("SUM(A!A1)"),
         "B was its last sheet"
     );
-    assert_eq!(read(4).as_deref(), Some("SUM(#REF!)"));
-    assert_eq!(read(5).as_deref(), Some("SUM(#REF!,D!A1)"));
-    assert_eq!(
-        read(6).as_deref(),
-        Some("INDIRECT(\"B!A1\")"),
-        "the text of INDIRECT is not a reference"
-    );
-    assert_eq!(
-        read(7).as_deref(),
-        Some("#REF!"),
-        "found without regard to case"
-    );
     assert_eq!(
         read(8).as_deref(),
         Some("SUM(D:A!A1)"),
         "a run that is written backwards"
     );
-    assert_eq!(formula_text(&workbook, "C", 0, 0).as_deref(), Some("#REF!"));
+    Ok(())
+}
+
+#[test]
+fn deleting_a_sheet_leaves_the_text_of_indirect() -> TestResult {
+    let mut workbook = sheets_that_read_each_other()?;
+    apply(&mut workbook, &delete_sheet("B"))?;
+    assert_eq!(
+        formula_text(&workbook, "A", 0, 6).as_deref(),
+        Some("INDIRECT(\"B!A1\")")
+    );
+    Ok(())
+}
+
+#[test]
+fn deleting_a_sheet_rewrites_the_names_that_read_it() -> TestResult {
+    let mut workbook = sheets_that_read_each_other()?;
+    apply(&mut workbook, &delete_sheet("B"))?;
     let expression = |name: &str, scope: Option<usize>| expression_of(&workbook, name, scope);
     assert_eq!(expression("Global", None).as_deref(), Some("#REF!"));
     assert_eq!(expression("Span", None).as_deref(), Some("C!$A$1"));
-    assert_eq!(
-        expression("OfB", Some(1)),
-        None,
-        "the names of the sheet go with it"
-    );
-    assert_eq!(
-        expression("OfC", Some(1)).as_deref(),
-        Some("#REF!+C!$A$1"),
-        "the name of C is scoped to the index C has now"
-    );
     assert_eq!(expression("Untouched", None).as_deref(), Some("C!$A$1"));
+    Ok(())
+}
+
+#[test]
+fn the_names_of_a_deleted_sheet_go_with_it() -> TestResult {
+    let mut workbook = sheets_that_read_each_other()?;
+    apply(&mut workbook, &delete_sheet("B"))?;
+    assert_eq!(expression_of(&workbook, "OfB", Some(1)), None);
+    Ok(())
+}
+
+#[test]
+fn the_name_of_a_sheet_after_the_deleted_one_is_scoped_to_the_index_it_has_now() -> TestResult {
+    let mut workbook = sheets_that_read_each_other()?;
+    apply(&mut workbook, &delete_sheet("B"))?;
+    assert_eq!(
+        expression_of(&workbook, "OfC", Some(1)).as_deref(),
+        Some("#REF!+C!$A$1")
+    );
     Ok(())
 }
 
@@ -6083,35 +7775,40 @@ fn deleting_run_end_sheet() -> TestResult {
 }
 
 #[test]
-fn sheet_lookup_ignores_case() -> TestResult {
-    let mut workbook = book(&[
-        ("S1", &[(0, 0, Value::Number(1.0), None, false)]),
-        ("S2", &[(0, 0, Value::Number(2.0), Some("S1!A1"), false)]),
-    ])?;
+fn deleting_a_missing_sheet_is_reported_and_changes_nothing() -> TestResult {
+    let mut workbook = workbook_of_two_sheets_one_reading_the_other()?;
     let before = workbook.fingerprint();
     assert!(matches!(
         apply(&mut workbook, &delete_sheet("Missing")),
         Err(Error::NoSuchSheet(name)) if name == "Missing"
     ));
     assert_eq!(workbook.fingerprint(), before);
+    Ok(())
+}
+
+#[test]
+fn a_sheet_is_deleted_by_its_name_whatever_its_case() -> TestResult {
+    let mut workbook = workbook_of_two_sheets_one_reading_the_other()?;
     apply(&mut workbook, &delete_sheet("s1"))?;
     assert_eq!(sheet_names(&workbook), ["S2"]);
+    Ok(())
+}
+
+#[test]
+fn the_last_sheet_is_not_deleted() -> TestResult {
+    let mut workbook = workbook_of_two_sheets_one_reading_the_other()?;
+    apply(&mut workbook, &delete_sheet("s1"))?;
     let alone = workbook.fingerprint();
     assert!(matches!(
         apply(&mut workbook, &delete_sheet("S2")),
         Err(Error::LastSheet)
     ));
-    assert!(matches!(
-        apply(&mut workbook, &delete_sheet("Missing")),
-        Err(Error::NoSuchSheet(_))
-    ));
     assert_eq!(workbook.fingerprint(), alone);
     Ok(())
 }
 
-#[test]
-fn deleting_sheet_marks_formulas_stale() -> TestResult {
-    let mut workbook = book(&[
+fn workbook_of_three_sheets_with_readers() -> Result<Workbook, Box<dyn std::error::Error>> {
+    book(&[
         ("S1", &[(0, 0, Value::Number(1.0), None, false)]),
         (
             "S2",
@@ -6121,10 +7818,21 @@ fn deleting_sheet_marks_formulas_stale() -> TestResult {
             ],
         ),
         ("S3", &[(0, 0, Value::Number(5.0), None, false)]),
-    ])?;
+    ])
+}
+
+#[test]
+fn deleting_a_sheet_marks_every_formula_stale() -> TestResult {
+    let mut workbook = workbook_of_three_sheets_with_readers()?;
     apply(&mut workbook, &delete_sheet("S3"))?;
     assert_eq!(stale_of(&workbook, "S2", 0, 0), Some(true));
     assert_eq!(stale_of(&workbook, "S2", 0, 1), Some(true));
+    Ok(())
+}
+
+#[test]
+fn a_formula_that_read_a_deleted_sheet_is_an_error_when_calculated() -> TestResult {
+    let mut workbook = workbook_of_three_sheets_with_readers()?;
     sheetrs_ops::execute_with(
         &mut workbook,
         &[delete_sheet("S1")],
@@ -6135,6 +7843,18 @@ fn deleting_sheet_marks_formulas_stale() -> TestResult {
         cell_in(&workbook, "S2", 0, 0)?.value,
         Value::Error(ErrorKind::Ref)
     );
+    Ok(())
+}
+
+#[test]
+fn a_formula_that_read_no_deleted_sheet_is_calculated_again_after_a_deletion() -> TestResult {
+    let mut workbook = workbook_of_three_sheets_with_readers()?;
+    sheetrs_ops::execute_with(
+        &mut workbook,
+        &[delete_sheet("S1")],
+        sheetrs_calc::Clock::Fixed(45_000.0),
+        &Clipboard::new(),
+    )?;
     assert_eq!(cell_in(&workbook, "S2", 0, 1)?.value, Value::Number(2.0));
     Ok(())
 }
@@ -6201,8 +7921,9 @@ fn failed_deletion_after_sheet_gone_intact() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn deleted_sheet_loses_part() -> TestResult {
+/// `sheets_that_read_each_other` through XLSX with a conditional format of `C` that reads `B` and a name of the package
+/// for `B` and one for `C`, and `B` deleted.
+fn workbook_with_a_deleted_sheet_in_package_xml() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = through_xlsx(&sheets_that_read_each_other()?)?;
     workbook.edit_sheet_opaque(2, |opaque| {
         opaque.frame.tail.extend_from_slice(
@@ -6220,22 +7941,47 @@ fn deleted_sheet_loses_part() -> TestResult {
     );
     workbook.set_opaque(package);
     apply(&mut workbook, &delete_sheet("B"))?;
+    Ok(workbook)
+}
+
+#[test]
+fn a_deleted_sheet_is_an_error_in_the_conditional_formats_of_the_package() -> TestResult {
+    let workbook = workbook_with_a_deleted_sheet_in_package_xml()?;
     let tail = workbook
         .sheet("C")
         .and_then(|view| view.opaque())
         .map(|opaque| String::from_utf8_lossy(&opaque.frame.tail).into_owned())
         .ok_or("no part")?;
     assert!(tail.contains("<formula>#REF!&gt;0</formula>"), "{tail}");
+    Ok(())
+}
+
+#[test]
+fn the_names_of_the_package_follow_their_sheet_and_the_one_of_a_deleted_sheet_goes() -> TestResult {
+    let workbook = workbook_with_a_deleted_sheet_in_package_xml()?;
     let read = through_xlsx(&workbook)?;
     assert_eq!(
         read.opaque().ok_or("no package")?.defined_names,
         [
             r#"<definedName name="_xlnm._FilterDatabase" localSheetId="1" hidden="1">C!$A$1:$B$3</definedName>"#
-        ],
-        "the name of C follows C and the one of B goes"
+        ]
     );
+    Ok(())
+}
+
+#[test]
+fn the_list_of_sheets_after_a_deletion_is_written_without_the_deleted_one() -> TestResult {
+    let workbook = workbook_with_a_deleted_sheet_in_package_xml()?;
+    let read = through_xlsx(&workbook)?;
     assert_eq!(sheet_names(&read), ["A", "C", "D"]);
+    Ok(())
+}
+
+#[test]
+fn a_reference_error_that_the_file_holds_alone_is_read_as_a_name_that_is_not_found() -> TestResult {
     // `LibreOffice` reads the `#REF!` that the file holds alone as a name that is not found.
+    let workbook = workbook_with_a_deleted_sheet_in_package_xml()?;
+    let read = through_xlsx(&workbook)?;
     assert_eq!(
         formula_text(&read, "A", 0, 0).as_deref(),
         Some("#ref!+C!A1")
