@@ -3841,47 +3841,56 @@ fn formula_in(observed: &Observed, address: &str) -> Option<String> {
     formula_of(read.cells.get(row)?.get(col)?).cloned()
 }
 
-#[test]
-#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn unmodelled_forms_refused() -> TestResult {
-    let total = ("Total", "$S1.$A$1");
+/// Two books for a paste in another document: the source reads from `cells` and the other has
+/// nothing where the block lands.
+fn books_for_another_document(
+    cells: &[(&str, CellInput)],
+    names: &[(&'static str, &'static str)],
+) -> (Book, Book) {
     let reads = [("S1", "A1:E14")];
-    let book = |cells: &[(&str, CellInput)], names: &[(&'static str, &'static str)]| {
+    (
         Book::new(
             vec![sheet("S1", cells), sheet("S2", &[("A1", number(10.0))])],
             names,
             &reads,
-        )
-    };
-    let empty_other = |names: &[(&'static str, &'static str)]| {
+        ),
         Book::new(
             vec![sheet("S1", &[]), sheet("S2", &[("A10", number(55.0))])],
-            names,
+            &[],
             &reads,
-        )
-    };
-    let step = |range: &str| -> Result<Vec<(u32, Clip)>, Box<dyn std::error::Error>> {
-        Ok(vec![
-            (0, copy_step("S1", range)?),
-            (
-                1,
-                Clip {
-                    refused: true,
-                    ..paste_step("S1", "A10")?
-                },
-            ),
-        ])
-    };
+        ),
+    )
+}
+
+fn copy_and_paste_refused_by_the_office(
+    range: &str,
+) -> Result<Vec<(u32, Clip)>, Box<dyn std::error::Error>> {
+    Ok(vec![
+        (0, copy_step("S1", range)?),
+        (
+            1,
+            Clip {
+                refused: true,
+                ..paste_step("S1", "A10")?
+            },
+        ),
+    ])
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_reference_to_another_sheet_is_a_reference_to_a_document_without_a_name() -> TestResult {
     // A reference that names another sheet, or its own sheet outside the block, is written as a
     // reference to a document that has no name, whatever sheets the other document has.
+    let (source, other) = books_for_another_document(
+        &[("A1", formula("=$S2.A1")), ("B1", formula("=$S1.A5"))],
+        &[],
+    );
     let other_sheet = observed_other(Pair::new(
         "a_formula_that_reads_another_sheet",
-        book(
-            &[("A1", formula("=$S2.A1")), ("B1", formula("=$S1.A5"))],
-            &[],
-        ),
-        empty_other(&[]),
-        step("A1:B1")?,
+        source,
+        other,
+        copy_and_paste_refused_by_the_office("A1:B1")?,
     ))?;
     assert_eq!(
         formula_in(&other_sheet, "A10").as_deref(),
@@ -3891,16 +3900,21 @@ fn unmodelled_forms_refused() -> TestResult {
         formula_in(&other_sheet, "B10").as_deref(),
         Some("=''#$'S1'.A14")
     );
-    // A name that the other document lacks is made there, over the cells of the block when it
-    // reads them.
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_name_that_the_other_document_lacks_is_made_there_over_the_cells_of_the_block() -> TestResult {
+    let (source, other) = books_for_another_document(
+        &[("A1", number(1.0)), ("B1", formula("=Total+1"))],
+        &[("Total", "$S1.$A$1")],
+    );
     let missing = observed_other(Pair::new(
         "a_name_that_the_other_document_lacks",
-        book(
-            &[("A1", number(1.0)), ("B1", formula("=Total+1"))],
-            &[total],
-        ),
-        empty_other(&[]),
-        step("A1:B1")?,
+        source,
+        other,
+        copy_and_paste_refused_by_the_office("A1:B1")?,
     ))?;
     assert_eq!(formula_in(&missing, "B10").as_deref(), Some("=Total+1"));
     assert_eq!(
@@ -4234,10 +4248,26 @@ fn renaming_sheet_recalculates_nothing() -> TestResult {
     Ok(())
 }
 
+fn three_empty_sheets() -> Vec<SheetSpec> {
+    vec![sheet("S1", &[]), sheet("S2", &[]), sheet("S3", &[])]
+}
+
+fn model_of_three_empty_sheets() -> Result<Workbook, Box<dyn std::error::Error>> {
+    workbook_of(
+        &Case {
+            name: String::new(),
+            sheets: three_empty_sheets(),
+            ops: Vec::new(),
+            reads: Vec::new(),
+        },
+        &[],
+    )
+}
+
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn unrenamable_sheet_refused() -> TestResult {
-    let sheets = || vec![sheet("S1", &[]), sheet("S2", &[]), sheet("S3", &[])];
+fn a_sheet_rename_that_the_oracle_leaves_alone_is_refused_by_the_model_and_changes_nothing()
+-> TestResult {
     let attempts = [
         "", "s2", "a/b", "a[b", "a]b", "a:b", "a?b", "a*b", "a\\b", "'q", "q'",
     ];
@@ -4245,7 +4275,7 @@ fn unrenamable_sheet_refused() -> TestResult {
         .iter()
         .map(|name| Case {
             name: format!("refused {name:?}"),
-            sheets: sheets(),
+            sheets: three_empty_sheets(),
             ops: vec![rename_sheet_op("S1", name)],
             reads: Vec::new(),
         })
@@ -4258,15 +4288,7 @@ fn unrenamable_sheet_refused() -> TestResult {
             .map(|state| state.name.as_str())
             .collect();
         assert_eq!(kept, ["S1", "S2", "S3"], "{name:?}");
-        let mut workbook = workbook_of(
-            &Case {
-                name: String::new(),
-                sheets: sheets(),
-                ops: Vec::new(),
-                reads: Vec::new(),
-            },
-            &[],
-        )?;
+        let mut workbook = model_of_three_empty_sheets()?;
         let before = workbook.fingerprint();
         let result = apply(&mut workbook, &rename_sheet_operation("S1", name));
         if *name == "s2" {
@@ -4282,50 +4304,44 @@ fn unrenamable_sheet_refused() -> TestResult {
         }
         assert_eq!(workbook.fingerprint(), before, "{name:?}");
     }
-    // A sheet that is not there is an error in both, and a name that differs from the sheet's own
-    // in case, or an apostrophe inside, is accepted by both.
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn renaming_a_sheet_that_is_not_there_is_an_error_in_the_oracle() -> TestResult {
     let missing = Case {
         name: "missing".to_owned(),
-        sheets: sheets(),
+        sheets: three_empty_sheets(),
         ops: vec![rename_sheet_op("Nope", "x")],
         reads: Vec::new(),
     };
     assert!(oracle::run(&[missing])?.into_observed().is_err());
-    let accepted: Vec<Case> = [
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_sheet_rename_that_the_oracle_accepts_is_accepted_by_the_model() -> TestResult {
+    let accepted = [
         "s1",
         "O'Brien",
         " x ",
         "a#b",
         "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
-    ]
-    .iter()
-    .map(|name| Case {
-        name: format!("accepted {name:?}"),
-        sheets: sheets(),
-        ops: vec![rename_sheet_op("S1", name)],
-        reads: Vec::new(),
-    })
-    .collect();
-    for (name, case) in [
-        "s1",
-        "O'Brien",
-        " x ",
-        "a#b",
-        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
-    ]
-    .iter()
-    .zip(oracle::run(&accepted)?.into_observed()?)
-    {
+    ];
+    let cases: Vec<Case> = accepted
+        .iter()
+        .map(|name| Case {
+            name: format!("accepted {name:?}"),
+            sheets: three_empty_sheets(),
+            ops: vec![rename_sheet_op("S1", name)],
+            reads: Vec::new(),
+        })
+        .collect();
+    for (name, case) in accepted.iter().zip(oracle::run(&cases)?.into_observed()?) {
         assert_eq!(case.sheets[0].name, *name);
-        let mut workbook = workbook_of(
-            &Case {
-                name: String::new(),
-                sheets: sheets(),
-                ops: Vec::new(),
-                reads: Vec::new(),
-            },
-            &[],
-        )?;
+        let mut workbook = model_of_three_empty_sheets()?;
         apply(&mut workbook, &rename_sheet_operation("S1", name))?;
         assert_eq!(sheet_names_of(&workbook)[0], *name);
     }
@@ -4434,31 +4450,39 @@ fn names_reading_name_renamed() -> TestResult {
     Ok(())
 }
 
-#[test]
-#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn unchecked_name_rename_refused() -> TestResult {
-    let sheets = || vec![sheet("S1", &[("A1", CellInput::Number(1.0))])];
-    let setup = || {
-        vec![
-            add_name("G", "$S1.$A$1", None),
-            add_name("N", "$S1.$A$1+1", None),
-        ]
-    };
-    // The oracle accepts a name that is already there, which replaces it, and names that
-    // `AddName` refuses, and it raises for a name that is not there.
-    let mut cases = Vec::new();
-    for new_name in ["N", "n", "1x", "a b", "A1", ""] {
-        let mut ops = setup();
-        ops.push(rename_name_op("G", None, new_name));
-        cases.push(Case {
-            name: format!("accepted {new_name:?}"),
-            sheets: sheets(),
-            ops,
-            reads: Vec::new(),
-        });
-    }
+fn one_sheet_with_a_number() -> Vec<SheetSpec> {
+    vec![sheet("S1", &[("A1", CellInput::Number(1.0))])]
+}
+
+/// The operations that define the names `G` and `N`.
+fn define_g_and_n() -> Vec<Op> {
+    vec![
+        add_name("G", "$S1.$A$1", None),
+        add_name("N", "$S1.$A$1+1", None),
+    ]
+}
+
+/// The oracle renames `G` to each of `new_names`, which the model refuses with `refusal` and keeps both names.
+fn name_renames_that_the_oracle_accepts(
+    new_names: &[&str],
+    replaces_the_name_there: bool,
+    refusal: fn(&Error) -> bool,
+) -> TestResult {
+    let cases: Vec<Case> = new_names
+        .iter()
+        .map(|new_name| {
+            let mut ops = define_g_and_n();
+            ops.push(rename_name_op("G", None, new_name));
+            Case {
+                name: format!("accepted {new_name:?}"),
+                sheets: one_sheet_with_a_number(),
+                ops,
+                reads: Vec::new(),
+            }
+        })
+        .collect();
     let observed = oracle::run(&cases)?.into_observed()?;
-    for (new_name, case) in ["N", "n", "1x", "a b", "A1", ""].iter().zip(&observed) {
+    for (new_name, case) in new_names.iter().zip(&observed) {
         let names: Vec<&str> = case
             .named_ranges
             .iter()
@@ -4466,14 +4490,13 @@ fn unchecked_name_rename_refused() -> TestResult {
             .collect();
         assert!(names.contains(new_name), "{new_name:?}: {names:?}");
         assert!(!names.contains(&"G"), "{new_name:?}");
-        if matches!(*new_name, "N" | "n") {
+        if replaces_the_name_there {
             assert_eq!(names.len(), 1, "the name that was there is replaced");
         }
-        // The model refuses and keeps both names.
         let mut workbook = workbook_of(
             &Case {
                 name: String::new(),
-                sheets: sheets(),
+                sheets: one_sheet_with_a_number(),
                 ops: Vec::new(),
                 reads: Vec::new(),
             },
@@ -4482,24 +4505,41 @@ fn unchecked_name_rename_refused() -> TestResult {
         define(&mut workbook, "G", None, "S1!$A$1");
         define(&mut workbook, "N", None, "S1!$A$1+1");
         let result = apply(&mut workbook, &rename_name_operation("G", None, new_name));
-        if matches!(*new_name, "N" | "n") {
-            assert!(
-                matches!(result, Err(Error::NameExists(_))),
-                "{new_name:?}: {result:?}"
-            );
-        } else {
-            assert!(
-                matches!(result, Err(Error::InvalidName { .. })),
-                "{new_name:?}: {result:?}"
-            );
-        }
+        assert!(
+            matches!(&result, Err(error) if refusal(error)),
+            "{new_name:?}: {result:?}"
+        );
         assert_eq!(workbook.names().len(), 2);
     }
-    let mut ops = setup();
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_name_renamed_as_one_that_is_there_replaces_it_in_the_oracle_and_is_refused_by_the_model()
+-> TestResult {
+    name_renames_that_the_oracle_accepts(&["N", "n"], true, |error| {
+        matches!(error, Error::NameExists(_))
+    })
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_name_renamed_as_one_that_add_name_refuses_is_accepted_by_the_oracle_and_refused_by_the_model()
+-> TestResult {
+    name_renames_that_the_oracle_accepts(&["1x", "a b", "A1", ""], false, |error| {
+        matches!(error, Error::InvalidName { .. })
+    })
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn renaming_a_name_that_is_not_there_is_an_error_in_the_oracle() -> TestResult {
+    let mut ops = define_g_and_n();
     ops.push(rename_name_op("Nope", None, "X"));
     let missing = Case {
         name: "missing".to_owned(),
-        sheets: sheets(),
+        sheets: one_sheet_with_a_number(),
         ops,
         reads: Vec::new(),
     };
@@ -6123,10 +6163,12 @@ fn deleting_sheet_reads_ref_drops_names() -> TestResult {
     Ok(())
 }
 
-#[test]
-#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn deleting_only_missing_sheet_refused() -> TestResult {
-    let case = |sheets: &[&str], delete: &str| Case {
+/// The error of the oracle when it deletes `delete` from a workbook of `sheets`, if it has one.
+fn deletion_error_of_the_oracle(
+    sheets: &[&str],
+    delete: &str,
+) -> Result<Option<String>, Box<dyn std::error::Error>> {
+    let case = Case {
         name: "delete_sheet".to_owned(),
         sheets: sheets.iter().map(|name| sheet(name, &[])).collect(),
         ops: vec![Op::DeleteSheet {
@@ -6134,38 +6176,59 @@ fn deleting_only_missing_sheet_refused() -> TestResult {
         }],
         reads: vec![],
     };
-    let report = oracle::run(&[
-        case(&["S1"], "S1"),
-        case(&["S1", "S2"], "Missing"),
-        case(&["S1", "S2"], "s2"),
-    ])?;
-    let mut outcomes = report.results.iter();
-    let failure = |outcome: Option<&sheetrs_testkit::oracle::Outcome>| match outcome {
-        Some(sheetrs_testkit::oracle::Outcome::Failed { error, .. }) => Some(error.clone()),
+    Ok(match oracle::run(&[case])?.results.into_iter().next() {
+        Some(oracle::Outcome::Failed { error, .. }) => Some(error),
         _ => None,
-    };
+    })
+}
+
+fn model_of_empty_sheets(sheets: &[&str]) -> Result<Workbook, Box<dyn std::error::Error>> {
+    workbook_of(
+        &Case {
+            name: String::new(),
+            sheets: sheets.iter().map(|name| sheet(name, &[])).collect(),
+            ops: Vec::new(),
+            reads: Vec::new(),
+        },
+        &[],
+    )
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn the_only_sheet_is_not_deleted() -> TestResult {
     assert!(
-        failure(outcomes.next()).is_some_and(|error| error.contains("RuntimeException")),
-        "the only sheet"
+        deletion_error_of_the_oracle(&["S1"], "S1")?
+            .is_some_and(|error| error.contains("RuntimeException"))
     );
-    assert!(
-        failure(outcomes.next()).is_some_and(|error| error.contains("NoSuchElementException")),
-        "a sheet that is not there"
-    );
-    assert!(
-        failure(outcomes.next()).is_none(),
-        "the name of a sheet is found without regard to case"
-    );
-    let mut alone = workbook_of(&case(&["S1"], "S1"), &[])?;
+    let mut alone = model_of_empty_sheets(&["S1"])?;
     assert!(matches!(
         apply(&mut alone, &Operation::delete_sheet("S1")),
         Err(Error::LastSheet)
     ));
-    let mut two = workbook_of(&case(&["S1", "S2"], "S2"), &[])?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn deleting_a_sheet_that_is_not_there_is_an_error() -> TestResult {
+    assert!(
+        deletion_error_of_the_oracle(&["S1", "S2"], "Missing")?
+            .is_some_and(|error| error.contains("NoSuchElementException"))
+    );
+    let mut two = model_of_empty_sheets(&["S1", "S2"])?;
     assert!(matches!(
         apply(&mut two, &Operation::delete_sheet("Missing")),
         Err(Error::NoSuchSheet(_))
     ));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn the_name_of_a_sheet_to_delete_is_found_without_regard_to_case() -> TestResult {
+    assert!(deletion_error_of_the_oracle(&["S1", "S2"], "s2")?.is_none());
+    let mut two = model_of_empty_sheets(&["S1", "S2"])?;
     apply(&mut two, &Operation::delete_sheet("s2"))?;
     assert_eq!(sheet_names_of(&two), ["S1"]);
     Ok(())
