@@ -50,8 +50,9 @@ fn calculate(
         .collect()
 }
 
-#[test]
-fn replacements_reach_through_chains_and_pairs() -> Result<(), Box<dyn StdError>> {
+/// The values of the calls of `TABLE` over the replacements of a chain of cells and of pairs of cells:
+/// `C1`, `C2`, `C3`, `D3` and `E3`.
+fn replacements() -> Result<Vec<Value>, Box<dyn StdError>> {
     let values = calculate(
         &[
             ("A1", 3.0),
@@ -73,15 +74,42 @@ fn replacements_reach_through_chains_and_pairs() -> Result<(), Box<dyn StdError>
             ("E3", "TABLE(B3,A3,R3)"),
         ],
     )?;
-    let numbers: Vec<Value> = [20.0, 33.0, 75.0, 25.0, 25.0].map(Value::Number).into();
-    assert_eq!(values[4..], numbers[..]);
+    Ok(values[4..].to_vec())
+}
+
+#[test]
+fn a_replacement_gives_the_formula_the_value_of_the_cell_that_replaces()
+-> Result<(), Box<dyn StdError>> {
+    assert_eq!(replacements()?[0], Value::Number(20.0));
     Ok(())
 }
 
 #[test]
-fn replacements_over_ranges_bad_arguments_and_loops_give_err_504() -> Result<(), Box<dyn StdError>>
-{
-    let parameter = Value::Error(ErrorKind::Other("Err:504".into()));
+fn a_replacement_reaches_the_formula_through_a_chain_of_cells() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(replacements()?[1], Value::Number(33.0));
+    Ok(())
+}
+
+#[test]
+fn two_pairs_replace_two_cells() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(replacements()?[2], Value::Number(75.0));
+    Ok(())
+}
+
+#[test]
+fn a_cell_that_two_pairs_replace_takes_the_first_replacement() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(replacements()?[3], Value::Number(25.0));
+    Ok(())
+}
+
+#[test]
+fn a_call_with_one_pair_replaces_the_cell_of_the_pair() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(replacements()?[4], Value::Number(25.0));
+    Ok(())
+}
+
+/// The values of the calls of `TABLE` that are errors, `C1` to `C5`.
+fn failing_calls() -> Result<Vec<Value>, Box<dyn StdError>> {
     let values = calculate(
         &[("A1", 3.0), ("A2", 2.0), ("R1", 10.0)],
         &[
@@ -95,12 +123,43 @@ fn replacements_over_ranges_bad_arguments_and_loops_give_err_504() -> Result<(),
             ("C5", "TABLE(B1,A1,B1)"),
         ],
     )?;
-    assert_eq!(values[3], parameter);
-    // A range that holds the cell that is replaced, and any range that holds the first cell of the sheet (a call of
-    // one pair keeps it as its second cell to replace).
-    assert_eq!(values[4], parameter);
-    assert_eq!(values[5], parameter);
-    assert_eq!(values[6], parameter);
-    assert_eq!(values[7], Value::Error(ErrorKind::Other("Err:522".into())));
+    Ok(values[3..].to_vec())
+}
+
+fn parameter_error() -> Value {
+    Value::Error(ErrorKind::Other("Err:504".into()))
+}
+
+#[test]
+fn a_pair_without_its_replacement_is_err_504() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(failing_calls()?[0], parameter_error());
+    Ok(())
+}
+
+#[test]
+fn a_range_that_holds_the_cell_that_is_replaced_is_err_504() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(failing_calls()?[1], parameter_error());
+    Ok(())
+}
+
+/// Any range that holds the first cell of the sheet: a call of one pair keeps it as its second cell to replace.
+#[test]
+fn a_range_that_holds_the_first_cell_of_the_sheet_is_err_504() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(failing_calls()?[2], parameter_error());
+    Ok(())
+}
+
+#[test]
+fn a_replacement_that_is_not_a_cell_is_err_504() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(failing_calls()?[3], parameter_error());
+    Ok(())
+}
+
+#[test]
+fn a_replacement_by_the_formula_cell_is_a_loop_err_522() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(
+        failing_calls()?[4],
+        Value::Error(ErrorKind::Other("Err:522".into()))
+    );
     Ok(())
 }
