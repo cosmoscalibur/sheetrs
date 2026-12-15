@@ -112,25 +112,41 @@ fn number(book: &Workbook, row: u32, col: u32) -> Option<f64> {
     }
 }
 
-#[test]
-fn areas_that_cover_the_same_rows_go_side_by_side_as_values() -> TestResult {
+/// The workbook after the areas of columns A and C are copied, the second given first, and pasted at A12.
+fn areas_of_the_same_rows_pasted() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut book = workbook()?;
     let clipboard = Clipboard::new();
     // The second area is given first: the areas keep the order of the sheet.
     let operation = copy(vec![area("S1", (0, 2), (2, 2)), area("S1", (0, 0), (2, 0))]);
     apply_in(&mut book, &operation, &clipboard)?;
     apply_in(&mut book, &paste_at("S1", 11, 0), &clipboard)?;
+    Ok(book)
+}
+
+#[test]
+fn areas_that_cover_the_same_rows_go_side_by_side_as_values() -> TestResult {
+    let book = areas_of_the_same_rows_pasted()?;
     assert_eq!(number(&book, 11, 0), Some(1.0));
     assert_eq!(number(&book, 13, 0), Some(21.0));
-    // The formula of C1 is its value, and the error stays an error.
+    assert_eq!(number(&book, 13, 1), Some(23.0));
+    Ok(())
+}
+
+#[test]
+fn the_formula_of_an_area_is_pasted_as_its_value_and_the_error_stays_an_error() -> TestResult {
+    let book = areas_of_the_same_rows_pasted()?;
     let formula = held(&book, "S1", 11, 1).ok_or("no cell")?;
     assert_eq!(formula.value, Value::Number(11.0));
     assert_eq!(formula.formula, None);
     let error = held(&book, "S1", 12, 1).ok_or("no cell")?;
     assert_eq!(error.value, Value::Error(ErrorKind::DivZero));
     assert_eq!(error.formula, None);
-    assert_eq!(number(&book, 13, 1), Some(23.0));
-    // The styles of the cells go with them, to the place of each cell in the block.
+    Ok(())
+}
+
+#[test]
+fn the_styles_of_the_cells_of_areas_go_to_the_place_of_each_cell_in_the_block() -> TestResult {
+    let book = areas_of_the_same_rows_pasted()?;
     let view = book.sheet("S1").ok_or("no sheet")?;
     assert_eq!(view.style_at(pos(11, 0)), Some(7));
     assert_eq!(view.style_at(pos(12, 1)), Some(9));

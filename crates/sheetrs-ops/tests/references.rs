@@ -196,13 +196,21 @@ fn an_expression_gives_its_references_in_order() -> TestResult {
 }
 
 #[test]
-fn only_a_search_or_a_name_needs_the_workbook() {
+fn a_literal_reference_needs_nothing_of_the_workbook() {
     let literal = Refs::select(Part::Columns, cells("S1", (0, 1), (0, 2)));
     assert_eq!(literal.literal(), Some(vec![columns("S1", 1, 2)]));
     assert!(!literal.finds());
+}
+
+#[test]
+fn a_search_needs_the_workbook() {
     let searched = Refs::select(Part::Rows, Refs::find(sheet("S1"), search()));
     assert_eq!(searched.literal(), None);
     assert!(searched.finds());
+}
+
+#[test]
+fn a_name_needs_the_workbook_without_being_a_search() {
     let named: Refs = NameRef {
         name: "n".to_owned(),
         sheet: None,
@@ -590,32 +598,54 @@ fn offset_refuses_what_cannot_move() -> TestResult {
     Ok(())
 }
 
+/// The cell that holds `x` first is B2: one column to its right is C2, and its row moved down by
+/// one is the row of C3.
+fn offset_of_a_search() -> Refs {
+    Refs::offset(1, 1, Refs::find(cells("S1", (0, 0), (8, 3)), search()))
+}
+
 #[test]
 fn offset_follows_a_search_in_an_expression() -> TestResult {
-    let mut book = workbook()?;
-    // The cell that holds `x` first is B2: one column to its right is C2, and its row moved
-    // down by one is the row of C3.
-    let expression = Refs::offset(1, 1, Refs::find(cells("S1", (0, 0), (8, 3)), search()));
+    let book = workbook()?;
+    let expression = offset_of_a_search();
     assert!(expression.finds());
     assert_eq!(expression.literal(), None);
     assert_eq!(
         expression.resolve(&book)?,
         [cells("S1", (2, 2), (2, 2)), cells("S1", (3, 3), (3, 3))]
     );
-    // A literal needs nothing of the workbook, and an offset that leaves the sheet is an error
-    // only when it runs.
+    Ok(())
+}
+
+#[test]
+fn the_search_moved_by_an_offset_is_where_an_operation_acts() -> TestResult {
+    let mut book = workbook()?;
+    run(
+        &mut book,
+        &Operation::Clear {
+            target: offset_of_a_search(),
+        },
+    )?;
+    assert_eq!(value(&book, 2, 2), Some(Value::Empty));
+    assert_eq!(value(&book, 3, 3), Some(Value::Empty));
+    Ok(())
+}
+
+#[test]
+fn an_offset_of_a_literal_needs_nothing_of_the_workbook() {
     let literal = Refs::offset(1, 0, cells("S1", (0, 0), (0, 0)));
     assert_eq!(literal.literal(), Some(vec![cells("S1", (1, 0), (1, 0))]));
+}
+
+#[test]
+fn an_offset_that_leaves_the_sheet_is_an_error_only_when_it_runs() -> TestResult {
+    let mut book = workbook()?;
     let outside = Refs::offset(-1, 0, cells("S1", (0, 0), (0, 0)));
     assert_eq!(outside.literal(), None);
     assert!(matches!(
         run(&mut book, &Operation::Clear { target: outside }),
         Err(Error::OffsetOutOfRange)
     ));
-    // The search moved is where an operation acts.
-    run(&mut book, &Operation::Clear { target: expression })?;
-    assert_eq!(value(&book, 2, 2), Some(Value::Empty));
-    assert_eq!(value(&book, 3, 3), Some(Value::Empty));
     Ok(())
 }
 

@@ -164,19 +164,22 @@ fn later_cell_replaces_earlier() {
     );
 }
 
-#[test]
-fn absorbing_foreign_sheet_translates_texts() {
-    let text = |value: &str, formula: Option<Formula>, stale: bool| Cell {
+fn foreign_text(value: &str, formula: Option<Formula>, stale: bool) -> Cell {
+    Cell {
         value: Value::Text(value.into()),
         formula,
         stale,
-    };
+    }
+}
+
+/// The sheet `S1` of a workbook that absorbs the sheet `P` of another one, with the other workbook.
+fn sheet_that_absorbed_another() -> (Workbook, Workbook) {
     let mut other = Workbook::new();
     let mut builder = other.sheet_builder("P");
     builder
         .set(
             CellPos { row: 0, col: 0 },
-            &text("b", Some(Formula::Text("A1+1".to_owned())), true),
+            &foreign_text("b", Some(Formula::Text("A1+1".to_owned())), true),
         )
         .expect("within limits");
     builder
@@ -190,7 +193,7 @@ fn absorbing_foreign_sheet_translates_texts() {
         )
         .expect("within limits");
     builder
-        .set(CellPos { row: 2, col: 0 }, &text("a", None, false))
+        .set(CellPos { row: 2, col: 0 }, &foreign_text("a", None, false))
         .expect("within limits");
     builder.set_shared_anchor(7, CellPos { row: 1, col: 0 });
     builder.finish();
@@ -200,42 +203,61 @@ fn absorbing_foreign_sheet_translates_texts() {
     builder
         .set(
             CellPos { row: 0, col: 1 },
-            &text("a", Some(Formula::Text("X".to_owned())), false),
+            &foreign_text("a", Some(Formula::Text("X".to_owned())), false),
         )
         .expect("within limits");
     builder
-        .set(CellPos { row: 3, col: 0 }, &text("old", None, false))
+        .set(
+            CellPos { row: 3, col: 0 },
+            &foreign_text("old", None, false),
+        )
         .expect("within limits");
     builder
         .absorb(&other.sheet("P").expect("the sheet was added"))
         .expect("within limits");
     builder.finish();
+    (main, other)
+}
 
+#[test]
+fn absorbing_a_foreign_sheet_translates_its_cells_and_texts() {
+    let (main, other) = sheet_that_absorbed_another();
     let sheet = main.sheet("S1").expect("the sheet was added");
-    let at = |row, col| {
-        sheet
-            .get(CellPos { row, col })
-            .map(|view| shown(&view.to_cell()))
-    };
-    let expected = |sheet: &str, row, col| {
-        other
-            .sheet(sheet)
-            .and_then(|view| view.get(CellPos { row, col }))
-            .map(|view| shown(&view.to_cell()))
-    };
-    assert_eq!(at(0, 0), expected("P", 0, 0));
-    assert_eq!(at(1, 0), expected("P", 1, 0));
-    assert_eq!(at(2, 0), expected("P", 2, 0));
+    for row in 0..3 {
+        let at = CellPos { row, col: 0 };
+        assert_eq!(
+            sheet.get(at).map(|view| shown(&view.to_cell())),
+            other
+                .sheet("P")
+                .and_then(|view| view.get(at))
+                .map(|view| shown(&view.to_cell())),
+            "row {row}"
+        );
+    }
+}
+
+#[test]
+fn absorbing_a_foreign_sheet_keeps_the_cells_that_were_there() {
+    let (main, _) = sheet_that_absorbed_another();
+    let sheet = main.sheet("S1").expect("the sheet was added");
     assert_eq!(
-        at(0, 1),
-        Some(shown(&text(
+        sheet
+            .get(CellPos { row: 0, col: 1 })
+            .map(|view| shown(&view.to_cell())),
+        Some(shown(&foreign_text(
             "a",
             Some(Formula::Text("X".to_owned())),
             false
         )))
     );
-    assert_eq!(sheet.shared_anchor(7), Some(CellPos { row: 1, col: 0 }));
     assert_eq!(sheet.len(), 5);
+}
+
+#[test]
+fn absorbing_a_foreign_sheet_takes_its_shared_anchors() {
+    let (main, _) = sheet_that_absorbed_another();
+    let sheet = main.sheet("S1").expect("the sheet was added");
+    assert_eq!(sheet.shared_anchor(7), Some(CellPos { row: 1, col: 0 }));
 }
 
 #[test]

@@ -103,7 +103,7 @@ the planner reads what it names to fuse the operations.
 | A defined name is the range it points at. | `a_defined_name_is_the_range_it_points_at` in `sheetrs-ops` |
 | `find` gives references to cells. | `find_gives_references_to_cells` in `sheetrs-ops` |
 | An expression gives its references in order. | `an_expression_gives_its_references_in_order` in `sheetrs-ops` |
-| Only a search or a defined name needs the workbook to say what an expression gives. | `only_a_search_or_a_name_needs_the_workbook` in `sheetrs-ops` |
+| Only a search or a defined name needs the workbook to say what an expression gives. | `a_literal_reference_needs_nothing_of_the_workbook`, `a_search_needs_the_workbook`, `a_name_needs_the_workbook_without_being_a_search` in `sheetrs-ops` |
 | `Delete` takes the lines of a search, and several references of a sheet delete as one operation. | `delete_takes_the_lines_of_a_search` and `several_references_of_a_sheet_delete_as_one` in `sheetrs-ops` |
 | `Hide`, `Show` and `Insert` take the kinds of the table. | `hide_and_show_take_rows_columns_and_sheets` and `insert_takes_the_lines_it_covers` in `sheetrs-ops` |
 | `Delete` takes a defined name and leaves the cells it pointed at. | `delete_takes_a_defined_name` in `sheetrs-ops` |
