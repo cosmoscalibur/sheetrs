@@ -86,6 +86,11 @@ pub fn differences_in(
         .lines()
         .map(|line| line.rsplit('\t').next().unwrap_or_default())
         .collect();
+    assert_eq!(
+        inputs.len(),
+        observations.len(),
+        "every input has one observation, and every observation one input"
+    );
     let pairs: Vec<(&str, &str)> = inputs
         .iter()
         .copied()
