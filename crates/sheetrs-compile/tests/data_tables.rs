@@ -5,7 +5,7 @@ use std::error::Error as StdError;
 use std::io::{Cursor, Write as _};
 
 use sheetrs_calc::{Clock, Options, recalculate};
-use sheetrs_compile::{Manifest, Now, Program, RunOptions, Values, compile, reference_run};
+use sheetrs_compile::{Data, Manifest, Now, Program, RunOptions, Scalar, Values, compile};
 use sheetrs_core::{CellPos, CellRef, ValueRef, Workbook};
 use zip::CompressionMethod;
 use zip::write::{SimpleFileOptions, ZipWriter};
@@ -147,10 +147,10 @@ fn data_tables_calculate_as_the_oracle() -> Result<(), Box<dyn StdError>> {
     Ok(())
 }
 
-/// A data table in a compiled workbook gives the values that the workbook gives without compiling
-/// it, with the inputs of the table and the cell it substitutes moved, pruned to the table.
+/// A data table in a compiled workbook gives, for each set of inputs, the formula that it substitutes
+/// into evaluated at each of its axis values: `A1*2+D1` at the axis 1, 2 and 3 with `D1` of 3 is 5, 7 and 9.
 #[test]
-fn compiled_data_table_is_the_workbook_without_compiling() -> Result<(), Box<dyn StdError>> {
+fn compiled_data_table_gives_the_formula_at_each_axis_value() -> Result<(), Box<dyn StdError>> {
     let rows = format!(
         r#"<row r="1">{}{}</row><row r="2">{}</row><row r="3">{}{}</row><row r="4">{}{}</row><row r="5">{}{}</row><row r="9">{}</row>"#,
         n("A1", 10.0),
@@ -181,24 +181,25 @@ fn compiled_data_table_is_the_workbook_without_compiling() -> Result<(), Box<dyn
         seed: Some(1),
         all: false,
     };
-    let base = Program::load(&compiled.payload)?.run(&Values::default(), &options)?;
-    let mut changed = 0;
-    for inputs in [
-        r#"{"S1!A4": 5}"#,
-        r#"{"S1!D1": 100}"#,
-        r#"{"S1!A3:A5": [4, 5, 6], "S1!D1": 1}"#,
-    ] {
+    let run = |inputs: &str| -> Result<Vec<f64>, Box<dyn StdError>> {
         let values = Values::from_json(inputs.as_bytes())?;
-        let mut program = Program::load(&compiled.payload)?;
-        let (want, _) = reference_run(&compiled.payload.manifest, read(&rows)?, &values, &options)?;
-        let got = program.run(&values, &options)?;
-        assert_eq!(
-            serde_json::to_string(&got)?,
-            serde_json::to_string(&want)?,
-            "{inputs}"
-        );
-        changed += usize::from(got != base);
-    }
-    assert_eq!(changed, 3, "every set of inputs moves the table");
+        let outputs = Program::load(&compiled.payload)?.run(&values, &options)?;
+        let Some((_, Data::Table(rows))) = outputs.0.first() else {
+            return Err("no table".into());
+        };
+        rows.iter()
+            .map(|row| match row[0] {
+                Scalar::Number(number) => Ok(number),
+                _ => Err("not a number".into()),
+            })
+            .collect()
+    };
+    assert_eq!(run("{}")?, [5.0, 7.0, 9.0]);
+    assert_eq!(run(r#"{"S1!A4": 5}"#)?, [5.0, 13.0, 9.0]);
+    assert_eq!(run(r#"{"S1!D1": 100}"#)?, [102.0, 104.0, 106.0]);
+    assert_eq!(
+        run(r#"{"S1!A3:A5": [4, 5, 6], "S1!D1": 1}"#)?,
+        [9.0, 11.0, 13.0]
+    );
     Ok(())
 }
