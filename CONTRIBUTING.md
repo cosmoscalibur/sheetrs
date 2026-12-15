@@ -177,9 +177,10 @@ tests in `tests/`, oracle tests). A test is removed or rewritten when it is:
 A list of inputs held out of a comparison with the oracle (the lists of the table tests, the inputs that are not read again in ODS, the open
 calls and steps of the oracle tests) is a list of open defects, with an entry for each input and not for a prefix: a test fails when an entry
 of it is calculated as the oracle does (within the tolerance of `numeric_tolerances.tsv`), so that the list leaves only what still differs.
-Each list is a constant or a data file named by the behavior that differs (`bessel_last_places.txt`,
-`SHEET_RUN_FOLLOWED_BY_A_COLUMN_OR_ROW_IN_ODS`), one for each cause, and the cause is documented in the open defects of `docs/specs`; a
-name such as `known`, `open` or `held out` says nothing about the behavior and a list that groups several causes is split.
+Each list is a data file `<set>_open_defects_<cause>.tsv` of `crates/sheetrs-testkit/data` (`bessel_open_defects_last_places.tsv`,
+`formula_open_defects_sheet_run_followed_by_a_column_or_row.tsv`) read with `sheetrs_testkit::defects::rows`: one file for each cause,
+named by the behavior that differs (a name such as `known`, `open` or `held out` says nothing about it), with the cause in its first
+line, and the cause is documented in the open defects of `docs/specs`. A line that starts with `# ` is a comment, so a row that starts with it is written with a backslash before the `#`.
 
 A case that the oracle data already covers needs no test of its own. A valuable test that is badly stated is rewritten, and a
 behavior left without a test by a removal gets a functional one.

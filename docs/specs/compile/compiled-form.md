@@ -84,7 +84,7 @@ section named `sheetrs.payload` appended to the module, so that the artifact is 
 | What the compiled form leaves out (styles, number formats, validations, notes and their drawing, the relationships of the sheet) is in the XLSX that the artifact writes, the parts of the package as the embedded file held them. | `xlsx_book_written_carries_what_the_compiled_form_leaves_out` in `sheetrs-compile` |
 | A workbook that calculates with precision as shown keeps the number format of each cell that holds a number, a formula or a cell of an array formula, so that the program loaded from its payload reads and stores the numbers as shown, as the workbook does, whether the inputs change or every formula is calculated. | `compiled_form_calculates_with_precision_as_shown_as_the_workbook_does` in `sheetrs-compile` |
 | The values of the cells of an array formula come back with it, and the cells are not waiting to be calculated. | `a_model_is_decoded_as_it_was_encoded` and `only_the_dependents_of_the_changed_inputs_are_calculated` in `sheetrs-compile` |
-| The dependencies read back as the bytes they were written as; cut ones, ones that name more sheets than the workbook has and ones with bytes after the end are refused. | `changed_inputs_calculate_their_dependents` and `cut_dependencies_are_refused` in `sheetrs-calc` |
+| The dependencies read back as the bytes they were written as; cut ones, ones that name more sheets than the workbook has and ones with bytes after the end are refused. | `a_changed_input_calculates_its_dependents_and_what_is_always_due` and `dependencies_that_name_more_sheets_than_the_workbook_has_are_refused`, `bytes_after_the_end_of_the_dependencies_are_refused` and `dependencies_cut_short_are_refused` in `sheetrs-calc` |
 
 ## Open defects
 
