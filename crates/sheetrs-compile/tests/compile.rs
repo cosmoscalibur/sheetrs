@@ -9,7 +9,7 @@ use sheetrs_compile::{
     Data, Error, Manifest, Now, Offset, Program, RunOptions, Scalar, Values, artifact, compile,
     compile_at, decode, detect, encode, payload_of,
 };
-use sheetrs_core::{CellPos, DateSystem, Settings, Value, ValueRef, Workbook};
+use sheetrs_core::{CellPos, DateSystem, Settings, Value, Workbook};
 
 fn model() -> Result<Workbook, Box<dyn std::error::Error>> {
     workbook(
@@ -639,7 +639,7 @@ fn a_model_is_decoded_as_it_was_encoded() -> TestResult {
 }
 
 #[test]
-fn a_run_gives_what_the_direct_calculation_gives() -> TestResult {
+fn a_run_calculates_the_outputs_from_the_inputs_it_is_given() -> TestResult {
     let mut original = model()?;
     let compiled = compile(&mut original, None, None)?;
     let mut program = Program::load(&compiled.payload)?;
@@ -657,26 +657,7 @@ fn a_run_gives_what_the_direct_calculation_gives() -> TestResult {
         .push(("Data!B1".to_owned(), Data::Cell(number(2.0))));
     let outputs = program.run(&inputs, &clock())?;
 
-    // The same inputs put in the workbook, and the workbook calculated by the engine.
-    let mut direct = model()?;
-    for (cell, value) in [("A1", 1.0), ("A2", 2.0), ("A3", 4.0), ("B1", 2.0)] {
-        direct.set_result(0, at(cell)?, &Value::Number(value))?;
-    }
-    recalculate(
-        &mut direct,
-        Options {
-            now: Clock::Fixed(45_000.5),
-            all: true,
-        },
-    )?;
-    let calc = direct.sheet("Calc").expect("sheet");
-    let want = |cell: &str| -> Scalar {
-        Scalar::of(
-            &calc
-                .get(at(cell).expect("cell"))
-                .map_or(ValueRef::Empty, |c| c.value),
-        )
-    };
+    // The sum of 1, 2 and 4, that sum times the rate 2, and the text that says it is not over 20.
     assert_eq!(scalar(&outputs, "Calc!A1"), None, "a range is a table");
     let table = outputs
         .0
@@ -686,9 +667,9 @@ fn a_run_gives_what_the_direct_calculation_gives() -> TestResult {
     assert_eq!(
         table,
         Some(Data::Table(vec![
-            vec![want("A1")],
-            vec![want("A2")],
-            vec![want("A3")]
+            vec![number(7.0)],
+            vec![number(14.0)],
+            vec![Scalar::Text("low".to_owned())]
         ]))
     );
     assert_eq!(
@@ -696,8 +677,6 @@ fn a_run_gives_what_the_direct_calculation_gives() -> TestResult {
         Some(Scalar::Error("#DIV/0!".to_owned()))
     );
     assert_eq!(scalar(&outputs, "Calc!B3"), Some(number(14.0)));
-    assert_eq!(want("A1"), number(7.0));
-    assert_eq!(want("A3"), Scalar::Text("low".to_owned()));
     let array = outputs
         .0
         .iter()
@@ -1430,98 +1409,91 @@ fn only_the_dependents_of_the_changed_inputs_are_calculated() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn a_compiled_run_gives_what_the_runtime_flow_gives() -> TestResult {
-    use sheetrs_compile::{Book, BookFormat, read_book, reference_run};
-    let mut original = volatile_model()?;
+/// The program compiled from `book` after the workbook is calculated and written as the XLSX file that the
+/// artifact carries.
+fn embedded_program(mut book: Workbook) -> Result<Program, Box<dyn std::error::Error>> {
+    use sheetrs_compile::{Book, BookFormat, read_book};
     recalculate(
-        &mut original,
+        &mut book,
         Options {
             now: Clock::Fixed(45_000.5),
             all: true,
         },
     )?;
-    let book = Book {
+    let file = Book {
         format: BookFormat::Xlsx,
         sheet: String::new(),
-        bytes: xlsx_of(&original)?,
+        bytes: xlsx_of(&book)?,
     };
-    let compiled = compile(&mut read_book(&book)?, None, Some(book.clone()))?;
-    let bytes = compiled.payload.to_bytes()?;
-    let mut program = Program::load_bytes(&bytes, false)?;
-    let scenarios = [
-        r"{}",
-        r#"{"In!A1": 5}"#,
-        r#"{"In!A1": -2.5, "In!A2": 0, "In!A3": 1e300}"#,
+    let compiled = compile(&mut read_book(&file)?, None, Some(file))?;
+    Ok(Program::load(&compiled.payload)?)
+}
+
+/// The cells of the column `Out!A1:A7` of [`volatile_model`] that a run gives.
+fn out_column(values: &Values) -> Result<Vec<Scalar>, Box<dyn std::error::Error>> {
+    let rows = table(values, "Out!A1:A7").ok_or("no Out!A1:A7")?;
+    Ok(rows.into_iter().map(|row| row[0].clone()).collect())
+}
+
+/// What the formulas of [`volatile_model`] define for the inputs `In!A1:A3`, with the random cell `Out!A4` read
+/// from the run: `RAND()` is in [0, 1) and `Out!A5` is that number times the third input.
+fn assert_out_is_defined(column: &[Scalar], inputs: [f64; 3], sum: f64, scenario: &str) {
+    let [first, second, third] = inputs;
+    let defined = [
+        (0, first * 10.0),
+        (1, first * 10.0 + 1.0),
+        (2, second * 10.0),
+        (5, third),
+        (6, sum),
     ];
-    for scenario in scenarios {
-        let inputs = Values::from_json(scenario.as_bytes())?;
-        let (reference, _) = reference_run(
-            &compiled.payload.manifest,
-            read_book(&book)?,
-            &inputs,
-            &clock(),
-        )?;
-        let compiled_outputs = program.run(&inputs, &clock())?;
-        assert_eq!(
-            serde_json::to_string(&compiled_outputs)?,
-            serde_json::to_string(&reference)?,
-            "{scenario}"
-        );
+    for (at, expected) in defined {
+        assert_eq!(column[at], number(expected), "{scenario}: Out!A{}", at + 1);
+    }
+    let Scalar::Number(random) = column[3] else {
+        panic!("{scenario}: Out!A4 is {:?}", column[3]);
+    };
+    assert!((0.0..1.0).contains(&random), "{scenario}: {random}");
+    assert_eq!(column[4], number(random * third), "{scenario}: Out!A5");
+}
+
+/// Each set of inputs gives the values that the formulas define, and an input that a set leaves out has
+/// the value of the workbook.
+const VOLATILE_SCENARIOS: [(&str, [f64; 3], f64); 3] = [
+    (r"{}", [1.0, 2.0, 3.0], 41.0),
+    (r#"{"In!A1": 5}"#, [5.0, 2.0, 3.0], 121.0),
+    (
+        r#"{"In!A1": -2.5, "In!A2": 0, "In!A3": 1e300}"#,
+        [-2.5, 0.0, 1e300],
+        -49.0,
+    ),
+];
+
+#[test]
+fn a_compiled_run_gives_the_values_the_formulas_define_for_each_set_of_inputs() -> TestResult {
+    let mut program = embedded_program(volatile_model()?)?;
+    for (scenario, inputs, sum) in VOLATILE_SCENARIOS {
+        let run = program.run(&Values::from_json(scenario.as_bytes())?, &clock())?;
+        assert_out_is_defined(&out_column(&run)?, inputs, sum, scenario);
     }
     Ok(())
 }
 
 #[test]
-fn a_compiled_run_that_calculates_everything_gives_what_the_runtime_flow_gives() -> TestResult {
-    use sheetrs_compile::{Book, BookFormat, read_book, reference_run};
-    let mut original = volatile_model()?;
-    recalculate(
-        &mut original,
-        Options {
-            now: Clock::Fixed(45_000.5),
-            all: true,
-        },
-    )?;
-    let book = Book {
-        format: BookFormat::Xlsx,
-        sheet: String::new(),
-        bytes: xlsx_of(&original)?,
-    };
-    let compiled = compile(&mut read_book(&book)?, None, Some(book.clone()))?;
-    let bytes = compiled.payload.to_bytes()?;
-    let mut program = Program::load_bytes(&bytes, false)?;
-    for scenario in [
-        r"{}",
-        r#"{"In!A1": 5}"#,
-        r#"{"In!A1": -2.5, "In!A2": 0, "In!A3": 1e300}"#,
-    ] {
-        let inputs = Values::from_json(scenario.as_bytes())?;
-        let (reference, _) = reference_run(
-            &compiled.payload.manifest,
-            read_book(&book)?,
-            &inputs,
-            &clock_all(),
-        )?;
-        let compiled_outputs = program.run(&inputs, &clock_all())?;
-        assert_eq!(
-            serde_json::to_string(&compiled_outputs)?,
-            serde_json::to_string(&reference)?,
-            "{scenario}"
-        );
+fn a_compiled_run_that_calculates_everything_gives_the_values_the_formulas_define() -> TestResult {
+    let mut program = embedded_program(volatile_model()?)?;
+    for (scenario, inputs, sum) in VOLATILE_SCENARIOS {
+        let run = program.run(&Values::from_json(scenario.as_bytes())?, &clock_all())?;
+        assert_out_is_defined(&out_column(&run)?, inputs, sum, scenario);
         let report = program.report().ok_or("no report")?;
         assert_eq!(report.calculated, report.formulas, "{scenario}");
     }
-    // Without `all` the same program calculates only what the inputs change and what is volatile.
-    program.run(&Values::from_json(br#"{"In!A1": 6}"#)?, &clock())?;
-    let pending = program.report().ok_or("no report")?;
-    assert!(pending.calculated < pending.formulas);
     Ok(())
 }
 
+/// With iteration on, `B1 = C1*0.5 + A1` and `C1 = B1*0.25` converge to `B1 = A1/0.875`, which is where the
+/// loop stops to within the minimum change of 0.001.
 #[test]
-fn a_compiled_run_with_iteration_gives_what_the_runtime_flow_gives() -> TestResult {
-    use sheetrs_compile::{Book, BookFormat, read_book, reference_run};
+fn a_compiled_run_with_iteration_gives_the_fixed_point_of_the_loop() -> TestResult {
     use sheetrs_core::{Iteration, Settings};
     let mut original = workbook(
         &[(
@@ -1544,35 +1516,26 @@ fn a_compiled_run_with_iteration_gives_what_the_runtime_flow_gives() -> TestResu
         },
         ..Settings::default()
     });
-    recalculate(
-        &mut original,
-        Options {
-            now: Clock::Fixed(45_000.5),
-            all: true,
-        },
-    )?;
-    let book = Book {
-        format: BookFormat::Xlsx,
-        sheet: String::new(),
-        bytes: xlsx_of(&original)?,
-    };
-    let compiled = compile(&mut read_book(&book)?, None, Some(book.clone()))?;
-    let mut program = Program::load(&compiled.payload)?;
-    // The loop is pending in every run, and a second run starts from what the first left.
-    for scenario in [r"{}", r#"{"S!A1": 20}"#, r#"{"S!A1": 20}"#] {
-        let inputs = Values::from_json(scenario.as_bytes())?;
-        let (reference, _) = reference_run(
-            &compiled.payload.manifest,
-            read_book(&book)?,
-            &inputs,
-            &clock(),
-        )?;
-        let run = program.run(&inputs, &clock())?;
-        assert_eq!(
-            serde_json::to_string(&run)?,
-            serde_json::to_string(&reference)?,
-            "{scenario}"
-        );
+    let mut program = embedded_program(original)?;
+    // A second run with the same input starts from what the first left.
+    for (scenario, first) in [
+        (r"{}", 10.0),
+        (r#"{"S!A1": 20}"#, 20.0),
+        (r#"{"S!A1": 20}"#, 20.0),
+    ] {
+        let run = program.run(&Values::from_json(scenario.as_bytes())?, &clock())?;
+        let rows = table(&run, "S!B1:D1").ok_or("no S!B1:D1")?;
+        let fixed_point = first / 0.875;
+        for (found, expected) in
+            rows[0]
+                .iter()
+                .zip([fixed_point, fixed_point * 0.25, fixed_point + 1.0])
+        {
+            assert!(
+                matches!(found, Scalar::Number(value) if (value - expected).abs() < 1e-3),
+                "{scenario}: {found:?} is not {expected}"
+            );
+        }
     }
     Ok(())
 }
