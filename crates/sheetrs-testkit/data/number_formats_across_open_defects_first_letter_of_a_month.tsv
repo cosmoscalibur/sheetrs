@@ -1,0 +1,2 @@
+# The format of the first letter of a month, which has no element in ODS; the cause is in `docs/specs/io/ods/styles.md`.
+MMMMM

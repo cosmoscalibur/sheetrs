@@ -11,30 +11,11 @@ use std::process::Command;
 
 const DIR: &str = env!("CARGO_TARGET_TMPDIR");
 const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../sheetrs-testkit/data");
-/// The first letter of a month has no element in ODS.
-const FIRST_LETTER_OF_A_MONTH: &[&str] = &["MMMMM"];
-/// The short am/pm has no element in ODS.
-const SHORT_AM_PM: &[&str] = &["A/P"];
-/// The year of an era has no element in ODS.
-const YEAR_OF_AN_ERA: &[&str] = &["E", "EE", "GE.M.D"];
-/// The office keeps the language of the digits in XLSX only.
-const LANGUAGE_OF_THE_DIGITS: &[&str] = &["[DBNum1]0"];
-/// The colors of the palette have no name in the reader.
-const PALETTE_COLOR_WITHOUT_A_NAME: &[&str] = &["[COLOR3]0"];
-/// The long date of the system is the pattern of the language, not the elements.
-const LONG_DATE_OF_THE_SYSTEM: &[&str] = &["[$-F800]DDDD, MMMM DD, YYYY"];
 
-/// The formats that the office writes in a document but ODS cannot say, or says another way.
-fn formats_that_odf_cannot_say() -> Vec<&'static str> {
-    [
-        FIRST_LETTER_OF_A_MONTH,
-        SHORT_AM_PM,
-        YEAR_OF_AN_ERA,
-        LANGUAGE_OF_THE_DIGITS,
-        PALETTE_COLOR_WITHOUT_A_NAME,
-        LONG_DATE_OF_THE_SYSTEM,
-    ]
-    .concat()
+/// The formats that the office writes in a document but ODS cannot say, or says another way, from the files
+/// `number_formats_across_open_defects_*.tsv` (one for each cause); see `docs/specs/io/ods/styles.md`.
+fn formats_that_odf_cannot_say() -> Result<Vec<String>, Box<dyn StdError>> {
+    sheetrs_testkit::defects::rows(Path::new(DATA), "number_formats_across")
 }
 
 const ORACLE_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../sheetrs-testkit/oracle");
@@ -293,7 +274,7 @@ fn formats_survive_both_formats() -> Result<(), Box<dyn StdError>> {
         );
     }
     // A format of the list that shows no difference leaves it.
-    let listed = formats_that_odf_cannot_say();
+    let listed = formats_that_odf_cannot_say()?;
     for code in &listed {
         let marker = format!("Some({code:?})");
         if !differences.iter().any(|line| line.contains(&marker)) {

@@ -649,6 +649,7 @@ dependencies = [
  "sheetrs-formula",
  "sheetrs-io",
  "sheetrs-ods",
+ "sheetrs-testkit",
  "sheetrs-xlsx",
  "thiserror",
  "zip",

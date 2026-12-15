@@ -23,6 +23,7 @@ thiserror.workspace = true
 
 [dev-dependencies]
 sheetrs-io.workspace = true
+sheetrs-testkit.workspace = true
 zip.workspace = true
 
 [lints]
