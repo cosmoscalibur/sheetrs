@@ -15,7 +15,7 @@ const TABLE: &str = concat!(
 
 #[test]
 fn database_functions_give_the_values_of_the_oracle() -> Result<(), Box<dyn StdError>> {
-    let found = common::differences(INPUTS, TABLE, &[], &[], &[], &[])?;
+    let found = common::differences(INPUTS, TABLE, "database")?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
 }

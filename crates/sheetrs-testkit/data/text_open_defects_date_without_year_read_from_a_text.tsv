@@ -1,0 +1,2 @@
+# The inputs of `text_inputs.txt` that read a date written without a year from a text, which is of the year in which the oracle runs; the cause is in `docs/specs/formulas/values.md`.
+VALUE("1/2")

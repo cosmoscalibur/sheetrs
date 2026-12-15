@@ -17,31 +17,9 @@ const TABLE: &str = concat!(
     "/../sheetrs-testkit/data/math_observations.tsv"
 );
 
-/// The inputs this stage does not calculate as the oracle does, with the cause of each;
-/// see `docs/specs/formulas/values.md`.
-/// A multinomial whose sum is 171 or more, and the limit above which the oracle refuses one.
-const MULTINOMIAL_OF_A_SUM_OF_171_OR_MORE: &[&str] = &[
-    "MULTINOMIAL(1E10)",
-    "MULTINOMIAL(1E300)",
-    "MULTINOMIAL(1,171)",
-    "MULTINOMIAL(1,172)",
-    "MULTINOMIAL(1,200)",
-    "MULTINOMIAL(1,500)",
-    "MULTINOMIAL(1,1000)",
-    "MULTINOMIAL(1,1E5)",
-    "MULTINOMIAL(1,1E6)",
-];
-
 #[test]
 fn mathematical_functions_give_the_values_of_the_oracle() -> Result<(), Box<dyn StdError>> {
-    let found = common::differences(
-        INPUTS,
-        TABLE,
-        MULTINOMIAL_OF_A_SUM_OF_171_OR_MORE,
-        &[],
-        &[],
-        &[],
-    )?;
+    let found = common::differences(INPUTS, TABLE, "math")?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
 }

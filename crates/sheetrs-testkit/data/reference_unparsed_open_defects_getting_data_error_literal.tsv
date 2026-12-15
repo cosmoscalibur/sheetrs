@@ -1,0 +1,3 @@
+# The inputs of `reference_inputs.txt` that the parser does not read, which hold the error `#GETTING_DATA`; the cause is in `docs/specs/formulas/values.md`.
+ERROR.TYPE(#GETTING_DATA)
+_xlfn.ORG.OPENOFFICE.ERRORTYPE(#GETTING_DATA)

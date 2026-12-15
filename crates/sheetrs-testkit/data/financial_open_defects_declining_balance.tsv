@@ -1,0 +1,3 @@
+# The inputs of `financial_inputs.txt` with `DB` calls whose result differs from the oracle's; the cause is in `docs/specs/formulas/values.md`.
+DB(1000,100,1200,5)
+DB(1000,100,1200,1200)

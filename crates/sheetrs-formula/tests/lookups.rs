@@ -13,21 +13,10 @@ const TABLE: &str = concat!(
     "/../sheetrs-testkit/data/lookups_observations.tsv"
 );
 
-/// The inputs whose text in ODS is not read again as the same: the office writes the empty item of `{}` as
-/// `#N/A`, which is an error item when it is read.
-const EMPTY_ARRAY_ITEM_AS_ERROR_IN_ODS: &[&str] = &["LOOKUP(2,{})", "COLUMNS(LOOKUP(2,{}))"];
-
 #[test]
 fn functions_that_look_a_value_up_in_a_list_give_the_values_of_the_oracle()
 -> Result<(), Box<dyn StdError>> {
-    let found = common::differences(
-        INPUTS,
-        TABLE,
-        &[],
-        &[],
-        &[],
-        EMPTY_ARRAY_ITEM_AS_ERROR_IN_ODS,
-    )?;
+    let found = common::differences(INPUTS, TABLE, "lookups")?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
 }

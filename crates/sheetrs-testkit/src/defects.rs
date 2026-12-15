@@ -5,8 +5,9 @@ use std::error::Error as StdError;
 use std::fs;
 use std::path::Path;
 
-/// The rows of the files of `data` named `<set>_open_defects_*.tsv`, with the comment lines left out,
-/// in the order of the file names.
+/// The rows of the files of `data` named `<set>_open_defects_*.tsv`, with the comment lines left out
+/// (a `#` followed by a space, so that a row can be a formula that starts with `#REF!`), in the order of
+/// the file names.
 ///
 /// # Errors
 ///
@@ -30,7 +31,7 @@ pub fn rows(data: &Path, set: &str) -> Result<Vec<String>, Box<dyn StdError>> {
         rows.extend(
             fs::read_to_string(file)?
                 .lines()
-                .filter(|line| !line.is_empty() && !line.starts_with('#'))
+                .filter(|line| !line.is_empty() && line != &"#" && !line.starts_with("# "))
                 .map(str::to_owned),
         );
     }

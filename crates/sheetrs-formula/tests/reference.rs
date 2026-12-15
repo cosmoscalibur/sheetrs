@@ -16,16 +16,10 @@ const TABLE: &str = concat!(
     "/../sheetrs-testkit/data/reference_observations.tsv"
 );
 
-/// The inputs that the parser does not read: the error `#GETTING_DATA`.
-const GETTING_DATA_ERROR_LITERAL: &[&str] = &[
-    "ERROR.TYPE(#GETTING_DATA)",
-    "_xlfn.ORG.OPENOFFICE.ERRORTYPE(#GETTING_DATA)",
-];
-
 #[test]
 fn reference_and_workbook_functions_give_the_values_of_the_oracle() -> Result<(), Box<dyn StdError>>
 {
-    let found = common::differences(INPUTS, TABLE, &[], &[], GETTING_DATA_ERROR_LITERAL, &[])?;
+    let found = common::differences(INPUTS, TABLE, "reference")?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
 }

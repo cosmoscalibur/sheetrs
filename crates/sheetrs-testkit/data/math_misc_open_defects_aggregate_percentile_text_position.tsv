@@ -1,0 +1,3 @@
+# The inputs of `math_misc_inputs.txt` with `AGGREGATE` of `PERCENTILE` and `QUARTILE` with a text as the position and the option 6; the cause is in `docs/specs/formulas/values.md`.
+_xlfn.AGGREGATE(16,6,{1,5,3,9,2},"a")
+_xlfn.AGGREGATE(17,6,{1,5,3,9,2},"a")

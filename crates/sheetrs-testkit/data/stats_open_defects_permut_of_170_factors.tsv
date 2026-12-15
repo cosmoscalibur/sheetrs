@@ -1,0 +1,2 @@
+# The inputs of `stats_inputs.txt` with a product of 170 factors, which the oracle gives two units of the last place from the exact one; the cause is in `docs/specs/formulas/values.md`.
+PERMUT(170,170)

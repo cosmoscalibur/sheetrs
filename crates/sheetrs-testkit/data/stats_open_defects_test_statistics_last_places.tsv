@@ -1,3 +1,4 @@
+# The inputs of `stats_inputs.txt` with statistical tests whose result differs from the oracle's in the last places; the cause is in `docs/specs/formulas/values.md`.
 _xlfn.F.TEST({1,2,3,4,5},{2,4,5,4,5})
 FTEST({1,2,3,4,5},{2,4,5,4,5})
 _xlfn.F.TEST({1,2,3,4,5},{1,2,3,4,5})

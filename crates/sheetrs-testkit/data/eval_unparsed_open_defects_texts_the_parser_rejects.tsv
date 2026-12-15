@@ -1,0 +1,22 @@
+# The inputs of `eval_inputs.txt` that the parser does not read, which the oracle gives an error of its own (`Err:5xx`); the cause is in `docs/specs/formulas/values.md`.
+1+
+1+*2
+(1
+)
+1,2
+"a
+*1
+SUM(1,*2)
+(*1)
+:A1
+A1::B1
+1<>*2
+<1
+*1+
+(1+)
+SUM(1+)
+SUM(1+,2)
+1^*2
+/1
+(1+-)
+(-)

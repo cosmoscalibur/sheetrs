@@ -1,0 +1,5 @@
+# The inputs of `engineering_inputs.txt` whose complex result differs from the oracle's in the last of its 15 digits; the cause is in `docs/specs/formulas/values.md`.
+IMCOT("1E2+3i")
+IMCOT("-2-3i")
+IMSQRT("i")
+IMSQRT("-i")

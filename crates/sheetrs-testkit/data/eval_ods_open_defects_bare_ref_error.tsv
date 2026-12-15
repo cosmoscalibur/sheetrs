@@ -1,0 +1,4 @@
+# The inputs of `eval_inputs.txt` with a `#REF!` alone, which the oracle reads from ODS as the error and the engine as the text that was written; the cause is in `docs/specs/formulas/text.md`.
+1 2
+#REF! A1
+A1 #REF!

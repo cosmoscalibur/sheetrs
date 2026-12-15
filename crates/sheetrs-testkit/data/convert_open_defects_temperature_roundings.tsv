@@ -1,0 +1,3 @@
+# The inputs of `convert_inputs.txt` with conversions of temperature that the oracle rounds otherwise; the cause is in `docs/numeric-exceptions.md`.
+CONVERT(0,"C","F")
+CONVERT(-40,"C","F")

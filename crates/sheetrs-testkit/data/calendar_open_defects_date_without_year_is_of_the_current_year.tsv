@@ -1,0 +1,2 @@
+# The inputs of `calendar_inputs.txt` that read a date written without a year, which is of the year in which the oracle runs; the cause is in `docs/specs/formulas/values.md`.
+DATEVALUE("1/1")

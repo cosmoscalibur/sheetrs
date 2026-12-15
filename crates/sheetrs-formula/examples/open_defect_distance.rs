@@ -1,53 +1,42 @@
-//! How far the inputs of the open defects of the formula tables (`bessel_last_places.txt` and the other
-//! files listed in `FAMILIES`) are from what the oracle observed: `open_defect_distance` prints, for each
+//! How far the inputs of the open defects of the formula tables (`bessel_open_defects_last_places.tsv` and the other
+//! files of the sets listed in `FAMILIES`) are from what the oracle observed: `open_defect_distance` prints, for each
 //! family, how many are the same, within 1 unit of the last place, within 25, farther, or another kind of
 //! value; `open_defect_distance same` lists the ones that are the same.
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::path::Path;
 
 use sheetrs_core::{CellPos, DateSystem, Value};
 use sheetrs_formula::{Context, Dialect, Site, evaluate, parse};
+use sheetrs_testkit::defects;
 use sheetrs_testkit::tolerance::ulps;
 
 const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../sheetrs-testkit/data");
 
-/// A family: the prefix of its inputs and its observations, and the files of its open defects.
-const FAMILIES: &[(&str, &[&str])] = &[
-    ("bessel", &["bessel_last_places"]),
-    (
-        "bonds",
-        &[
-            "bonds_yield_iteration",
-            "bonds_duration_sum_order",
-            "bonds_treasury_bill_window",
-            "bonds_salvage_equal_to_cost",
-        ],
-    ),
-    ("convert", &["convert_temperature_roundings"]),
-    ("distributions", &["distributions_last_places"]),
-    ("ets", &["ets_parameter_optimization"]),
-    ("financial", &["financial_declining_balance"]),
-    ("fourier", &["fourier_non_power_of_two"]),
-    ("math_misc", &["aggregate_percentile_text_position"]),
-    ("matrix", &["matrix_regression_last_places"]),
-    ("options", &["options_last_places"]),
-    ("stats", &["stats_tests_last_places"]),
-    (
-        "workbook",
-        &["workbook_file_location", "workbook_system_information"],
-    ),
+/// The families whose open defects are measured: the prefix of their inputs and observations, which is also the
+/// set of their files `<prefix>_open_defects_*.tsv`.
+const FAMILIES: &[&str] = &[
+    "bessel",
+    "bonds",
+    "convert",
+    "distributions",
+    "ets",
+    "financial",
+    "fourier",
+    "math_misc",
+    "matrix",
+    "options",
+    "stats",
+    "workbook",
 ];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    for (prefix, files) in FAMILIES {
+    for prefix in FAMILIES {
         let name = prefix;
         let inputs = fs::read_to_string(format!("{DATA}/{prefix}_inputs.txt"))?;
         let table = fs::read_to_string(format!("{DATA}/{prefix}_observations.tsv"))?;
-        let mut known = String::new();
-        for file in *files {
-            known.push_str(&fs::read_to_string(format!("{DATA}/{file}.txt"))?);
-        }
+        let known = defects::rows(Path::new(DATA), prefix)?.join("\n");
         let inputs: Vec<&str> = inputs.lines().filter(|l| !l.trim().is_empty()).collect();
         let observed: Vec<&str> = table
             .lines()

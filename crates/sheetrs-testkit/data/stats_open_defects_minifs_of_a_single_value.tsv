@@ -1,0 +1,2 @@
+# The inputs of `stats_inputs.txt` with `MINIFS` of a single value for the range of values; the cause is in `docs/specs/formulas/values.md`.
+_xlfn.MINIFS(5,A1:A3,">1")

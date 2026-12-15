@@ -1,0 +1,3 @@
+# The inputs of `eval_inputs.txt` that read the name `N1`, which is a cell address: ODS writes it with `_` and the formula is not read again as the same; the cause is in `docs/specs/formulas/text.md`.
+N1+1
+N1&"x"

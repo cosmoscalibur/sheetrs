@@ -1,0 +1,3 @@
+# The inputs of `eval_inputs.txt` with a number of more than 15 digits, which the text of ODS cannot keep and so is not read again as the same; the cause is in `docs/specs/formulas/text.md`.
+123456789.123456789-123456789
+9007199254740993&""

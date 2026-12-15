@@ -1,3 +1,4 @@
+# The inputs of `fourier_inputs.txt` with transforms of a number of values that is not a power of two; the cause is in `docs/specs/formulas/values.md`.
 INDEX(_xlfn.ORG.LIBREOFFICE.FOURIER({1;2;3},1),1,2)
 INDEX(_xlfn.ORG.LIBREOFFICE.FOURIER({1;2;3},1),2,1)
 INDEX(_xlfn.ORG.LIBREOFFICE.FOURIER({1;2;3},1),2,2)

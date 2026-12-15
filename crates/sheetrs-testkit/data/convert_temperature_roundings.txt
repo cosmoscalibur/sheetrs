@@ -1,2 +1,0 @@
-CONVERT(0,"C","F")
-CONVERT(-40,"C","F")

@@ -1,0 +1,2 @@
+# The inputs of `call_inputs.txt` with a number of more than 15 digits, which the text of ODS cannot keep and so is not read again as the same; the cause is in `docs/specs/formulas/text.md`.
+ROUND(502458821290627.3,2)

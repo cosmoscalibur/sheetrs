@@ -1,0 +1,10 @@
+# The inputs of `math_inputs.txt` with `MULTINOMIAL` of a sum of 171 or more, and the limit above which the oracle refuses one; the cause is in `docs/specs/formulas/values.md`.
+MULTINOMIAL(1E10)
+MULTINOMIAL(1E300)
+MULTINOMIAL(1,171)
+MULTINOMIAL(1,172)
+MULTINOMIAL(1,200)
+MULTINOMIAL(1,500)
+MULTINOMIAL(1,1000)
+MULTINOMIAL(1,1E5)
+MULTINOMIAL(1,1E6)

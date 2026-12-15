@@ -15,7 +15,7 @@ const TABLE: &str = concat!(
 
 #[test]
 fn text_functions_of_the_catalog_give_the_values_of_the_oracle() -> Result<(), Box<dyn StdError>> {
-    let found = common::differences(INPUTS, TABLE, &[], &[], &[], &[])?;
+    let found = common::differences(INPUTS, TABLE, "text_catalog")?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
 }

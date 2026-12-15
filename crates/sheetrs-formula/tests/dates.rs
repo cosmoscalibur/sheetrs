@@ -13,23 +13,10 @@ const TABLE: &str = concat!(
     "/../sheetrs-testkit/data/date_observations.tsv"
 );
 
-/// The inputs this stage does not calculate as the oracle does, with the cause of each;
-/// see `docs/specs/formulas/values.md`.
-/// The oracle counts the days of the extreme dates in 32 bits, and wraps them.
-const DAYS360_OF_EXTREME_DATES: &[&str] =
-    &["DAYS360(-2147483648,2147483647)", "DAYS360(2147483647,1)"];
-
 #[test]
 fn functions_of_numbers_dates_and_references_give_the_values_of_the_oracle()
 -> Result<(), Box<dyn StdError>> {
-    let found = common::differences(
-        INPUTS,
-        TABLE,
-        DAYS360_OF_EXTREME_DATES,
-        &[],
-        &[],
-        &["LN(2.718281828459045)"],
-    )?;
+    let found = common::differences(INPUTS, TABLE, "date")?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
 }
@@ -50,10 +37,7 @@ fn date_functions_give_the_values_of_the_oracle_in_the_1904_system() -> Result<(
         sheetrs_core::DateSystem::Date1904,
         INPUTS_1904,
         TABLE_1904,
-        &[],
-        &[],
-        &[],
-        &[],
+        "date1904",
     )?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())

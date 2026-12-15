@@ -1,3 +1,4 @@
+# The inputs of `bonds_inputs.txt` with treasury bills with odd limits, which leave a window of days in error in the oracle; the cause is in `docs/specs/formulas/values.md`.
 TBILLEQ(43831+365,44226,0.05)
 TBILLEQ(43831+365,44560,0.05)
 TBILLEQ(43831+365,44561,0.05)

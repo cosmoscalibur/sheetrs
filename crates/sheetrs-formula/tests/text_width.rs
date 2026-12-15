@@ -16,7 +16,7 @@ const TABLE: &str = concat!(
 #[test]
 fn byte_count_and_width_conversion_functions_give_the_values_of_the_oracle()
 -> Result<(), Box<dyn StdError>> {
-    let found = common::differences(INPUTS, TABLE, &[], &[], &[], &[])?;
+    let found = common::differences(INPUTS, TABLE, "text_width")?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
 }

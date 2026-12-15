@@ -1,3 +1,4 @@
+# The inputs of `bonds_inputs.txt` with yields whose iteration stops elsewhere than the oracle's; the cause is in `docs/specs/formulas/values.md`.
 YIELD(43831,44562,0.05,98,100,1,0)
 YIELD(43831,44562,0.05,98,100,1,1)
 YIELD(43831,44562,0.05,98,100,1,2)

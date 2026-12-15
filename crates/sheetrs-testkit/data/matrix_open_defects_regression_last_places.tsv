@@ -1,3 +1,4 @@
+# The inputs of `matrix_inputs.txt` with regressions whose result differs from the oracle's in the last places or in the order of ties; the cause is in `docs/specs/formulas/values.md`.
 INDEX(FREQUENCY({1,2,2,3},{2,2,3}),1,1)
 INDEX(FREQUENCY({1,2,2,3},{2,2,3}),2,1)
 INDEX(FREQUENCY({1,2,2,3,3,4},{1,1,2}),1,1)

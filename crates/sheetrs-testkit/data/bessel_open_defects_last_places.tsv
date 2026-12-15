@@ -1,3 +1,4 @@
+# The inputs of `bessel_inputs.txt` with Bessel functions whose result differs from the oracle's in the last places; the cause is in `docs/specs/formulas/values.md`.
 BESSELI(0.1,20)
 BESSELI(0.1,50)
 BESSELI(0.5,50)

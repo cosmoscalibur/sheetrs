@@ -1,0 +1,8 @@
+# The inputs of `unordered_lookups_inputs.txt` with `LOOKUP` over an inline array with equal items, which stops elsewhere than the oracle; the cause is in `docs/specs/formulas/values.md`.
+LOOKUP(4,{4,4,2,4,1,4,2,1})
+LOOKUP(3,{3,2,4,2,3,1,4})
+LOOKUP(3,{3,1,3,3,2,2,2,4})
+LOOKUP(4,{1,2,4,3,4,2})
+LOOKUP(4,{4,4,4,1,2})
+LOOKUP(2,{2,4,2,2,1,3,2,2})
+LOOKUP(3,{4,3,2,3,2,2,4,1})

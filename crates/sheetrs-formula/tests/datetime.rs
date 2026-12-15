@@ -13,13 +13,9 @@ const TABLE: &str = concat!(
     "/../sheetrs-testkit/data/datetime_observations.tsv"
 );
 
-/// The inputs this stage does not calculate as the oracle does, with the cause of each;
-/// see `docs/specs/formulas/values.md`.
-const KNOWN: &[&str] = &[];
-
 #[test]
 fn date_and_time_functions_give_the_values_of_the_oracle() -> Result<(), Box<dyn StdError>> {
-    let found = common::differences(INPUTS, TABLE, KNOWN, &[], &[], &[])?;
+    let found = common::differences(INPUTS, TABLE, "datetime")?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
 }

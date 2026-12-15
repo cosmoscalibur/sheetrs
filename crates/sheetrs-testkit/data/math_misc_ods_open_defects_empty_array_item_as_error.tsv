@@ -1,0 +1,2 @@
+# The inputs of `math_misc_inputs.txt` with the empty item of `{}`, which the office writes in ODS as `#N/A` and is an error item when it is read, so they are not read again as the same; the cause is in `docs/specs/formulas/text.md`.
+SERIESSUM(2,0,1,{})

@@ -15,15 +15,7 @@ const TABLE: &str = concat!(
 
 #[test]
 fn functions_give_the_values_of_the_oracle() -> Result<(), Box<dyn StdError>> {
-    // ODS keeps a number with 15 digits, and this input has more.
-    let found = common::differences(
-        INPUTS,
-        TABLE,
-        &[],
-        &[],
-        &[],
-        &["ROUND(502458821290627.3,2)"],
-    )?;
+    let found = common::differences(INPUTS, TABLE, "calls")?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
 }

@@ -1,0 +1,18 @@
+# The inputs of `error_forms_inputs.txt` with an intersection that has a number or an error written as an operand, which ODS keeps as text with a space where its own intersection is `!`, so they are not read again from ODS; the cause is in `docs/specs/formulas/text.md`.
+ISERROR(#N/A A1)
+ISERROR(A1 #N/A)
+SUM(A1:B2 #N/A)
+SUM(#N/A A1:B2)
+(#N/A A1)
+(A1 #N/A)
+#N/A A1
+A1 #N/A
+SUM(A1:B2 1)
+SUM(1 A1:B2)
+IFERROR(A1:B2 #N/A,3)
+IFERROR(SUM(A1:B2 #N/A),3)
+ISNA(A1:B2 #N/A)
+SUM(A1:B2 #NAME?)
+SUM(A1:B2 #DIV/0!)
+SUM(A1:B2 #REF!)
+COUNT(A1:B2 #N/A)
