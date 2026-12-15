@@ -1,0 +1,8 @@
+# The calls of `ERF` that differ from the oracle in the last place, with the units that each differs; the cause is in `docs/numeric-exceptions.md`.
+ERF(0.3900338343117765)	1
+ERF(0.9287453917912883)	1
+ERF(1.0670340248770849)	1
+ERF(-1.1406554946315195)	1
+ERF(-0.6810305118299971)	1
+ERF(1.0679250263983437)	1
+ERF(0.9459201051287377)	1

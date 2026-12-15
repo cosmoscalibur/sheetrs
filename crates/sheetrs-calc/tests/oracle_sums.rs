@@ -2,6 +2,7 @@
 //! cancel and where an argument is an error.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use sheetrs_calc::{Clock, Options, recalculate};
 use sheetrs_core::{Cell, CellPos, Formula, Value, Workbook};
@@ -14,6 +15,25 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 /// The formulas go in column `K`, from the first row.
 const FORMULA_COLUMN: u32 = 10;
+
+const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../sheetrs-testkit/data");
+
+/// The calls that differ from the oracle, from the files `<set>_open_defects_*.tsv` (one for each cause).
+fn open_calls(set: &str) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    sheetrs_testkit::defects::rows(Path::new(DATA), set)
+}
+
+/// The calls of `open_calls` with the units of the last place by which each differs, one row each: the call, a
+/// tab and the units.
+fn open_calls_with_units(set: &str) -> Result<Vec<(String, u64)>, Box<dyn std::error::Error>> {
+    open_calls(set)?
+        .into_iter()
+        .map(|row| {
+            let (call, units) = row.split_once('\t').ok_or("a call and its units")?;
+            Ok((call.to_owned(), units.parse()?))
+        })
+        .collect()
+}
 
 /// A cell with data: a number, or a formula in a grammar that XLSX and the oracle share.
 #[derive(Clone, Debug)]
@@ -471,14 +491,25 @@ fn texts_read_as_numbers_match_the_oracle() -> TestResult {
     Ok(())
 }
 
-/// The items of an array written in a formula are constants and its rows have the same length; a
-/// function that does not exist, called with arguments in what an error trap looks at, makes the
-/// formula a missing operator; `AND` and `OR` refuse a text in an array written in the call, which
-/// `NOT` takes as true.
+/// The calls of `texts` over `A1` holding 1, `B1` a text and `B2` holding 1 give what the oracle gives.
+fn match_the_oracle_over_a_text_and_numbers(texts: &[&str]) -> TestResult {
+    let mut data = BTreeMap::new();
+    data.insert("A1".to_owned(), Data::Number(1.0));
+    data.insert("B1".to_owned(), Data::Text("a"));
+    data.insert("B2".to_owned(), Data::Number(1.0));
+    let formulas: Vec<(String, String)> = texts
+        .iter()
+        .map(|text| (format!("={}", to_oracle(text)), (*text).to_owned()))
+        .collect();
+    assert_none(&differences(&data, &formulas)?);
+    Ok(())
+}
+
+/// The items of an array written in a formula are constants and its rows have the same length.
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn inline_arrays_and_error_traps_match_the_oracle() -> TestResult {
-    let texts = [
+fn the_items_of_an_array_written_in_a_formula_are_constants_as_in_the_oracle() -> TestResult {
+    match_the_oracle_over_a_text_and_numbers(&[
         "SUM({1+1})",
         "SUM({A1})",
         "SUM({SUM(1)})",
@@ -495,6 +526,16 @@ fn inline_arrays_and_error_traps_match_the_oracle() -> TestResult {
         "ROWS({1+1;2})",
         "SUM({#N/A})",
         "SUM({1,-2;3,4})",
+    ])
+}
+
+/// A function that does not exist, called with arguments in what an error trap looks at, makes the
+/// formula a missing operator.
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_function_that_does_not_exist_in_what_an_error_trap_looks_at_is_as_in_the_oracle() -> TestResult
+{
+    match_the_oracle_over_a_text_and_numbers(&[
         "IFERROR(NOSUCH(1),3)",
         "IFERROR(1+NOSUCH(1),3)",
         "IFERROR(SUM(NOSUCH(1)),3)",
@@ -506,6 +547,14 @@ fn inline_arrays_and_error_traps_match_the_oracle() -> TestResult {
         "SUM(NOSUCH(1))",
         "IF(TRUE,NOSUCH(1),2)",
         "IFERROR(NOSUCH(),3)",
+    ])
+}
+
+/// `AND` and `OR` refuse a text in an array written in the call, which `NOT` takes as true.
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn and_or_and_not_take_the_text_of_an_array_as_the_oracle_does() -> TestResult {
+    match_the_oracle_over_a_text_and_numbers(&[
         "AND({\"a\",1})",
         "AND({1,\"a\"})",
         "OR({\"a\",0})",
@@ -518,17 +567,7 @@ fn inline_arrays_and_error_traps_match_the_oracle() -> TestResult {
         "NOT({\"1\"})",
         "NOT({\"0\"})",
         "AND(B1:B2)",
-    ];
-    let mut data = BTreeMap::new();
-    data.insert("A1".to_owned(), Data::Number(1.0));
-    data.insert("B1".to_owned(), Data::Text("a"));
-    data.insert("B2".to_owned(), Data::Number(1.0));
-    let formulas: Vec<(String, String)> = texts
-        .iter()
-        .map(|text| (format!("={}", to_oracle(text)), (*text).to_owned()))
-        .collect();
-    assert_none(&differences(&data, &formulas)?);
-    Ok(())
+    ])
 }
 
 /// The statistics that fold their arguments, called with an array written in them.
@@ -620,30 +659,16 @@ fn near_powers_of_ten() -> Vec<String> {
     texts
 }
 
-/// The calls of `under_whole_numbers` that are open defects of `docs/specs/formulas/values.md`.
-const ROUNDDOWN_AND_TRUNC_JUST_UNDER_A_WHOLE_NUMBER: [&str; 10] = [
-    "ROUNDDOWN(0.9999999999999993,0)",
-    "TRUNC(0.9999999999999993,0)",
-    "ROUNDDOWN(1.9999999999999947,0)",
-    "TRUNC(1.9999999999999947,0)",
-    "ROUNDDOWN(999.9999999999994,0)",
-    "TRUNC(999.9999999999994,0)",
-    "ROUNDDOWN(99999.9999999999,0)",
-    "TRUNC(99999.9999999999,0)",
-    "ROUNDDOWN(999.999999999999,2)",
-    "TRUNC(999.999999999999,2)",
-];
-
 /// The lines of `differences` that are not the open calls of `open` (the ones that start with them),
 /// and a line for each open call that is calculated as the oracle, which leaves its list.
-fn without_open(lines: &[String], open: &[&str]) -> Vec<String> {
+fn without_open(lines: &[String], open: &[String]) -> Vec<String> {
     let mut found: Vec<String> = lines
         .iter()
-        .filter(|line| !open.iter().any(|call| line.starts_with(*call)))
+        .filter(|line| !open.iter().any(|call| line.starts_with(call.as_str())))
         .cloned()
         .collect();
     for call in open {
-        if !lines.iter().any(|line| line.starts_with(call)) {
+        if !lines.iter().any(|line| line.starts_with(call.as_str())) {
             found.push(format!(
                 "{call} is listed as open and is calculated as the oracle"
             ));
@@ -680,60 +705,148 @@ fn under_whole_numbers() -> Vec<String> {
     texts
 }
 
-/// Rounding of numbers of 15 digits or more, a header of another kind that an approximate lookup
-/// skips, texts with line breaks, the code pages of `CHAR`, and the numbers `UNIQUE` tells apart.
+/// The calls of `texts` over `A1:A3` holding 1, 2 and 3 give what the oracle gives, but for the calls of
+/// `open` (the ones that start with them), which still differ.
+fn match_the_oracle(texts: &[&str], open: &[String]) -> TestResult {
+    let mut data = BTreeMap::new();
+    for (row, value) in [1.0, 2.0, 3.0].into_iter().enumerate() {
+        data.insert(format!("A{}", row + 1), Data::Number(value));
+    }
+    let formulas: Vec<(String, String)> = texts
+        .iter()
+        .map(|text| (format!("={}", to_oracle(text)), (*text).to_owned()))
+        .collect();
+    assert_none(&without_open(&differences(&data, &formulas)?, open));
+    Ok(())
+}
+
+/// [`match_the_oracle`] over calls that are built as a list of texts.
+fn match_the_oracle_owned(texts: &[String], open: &[String]) -> TestResult {
+    let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+    match_the_oracle(&texts, open)
+}
+
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn rounding_lookups_line_breaks_code_pages_and_unique_match_the_oracle() -> TestResult {
-    let nl = "\"a\"&CHAR(10)&\"b\"";
-    let mut texts: Vec<String> = [
-        "ROUND(2^53+2,-1)",
-        "ROUNDUP(9007199254740994,-1)",
-        "ROUNDDOWN(9007199254740994,-1)",
-        "ROUND(1E15+4,-1)",
-        "ROUND(1E16+4,-1)",
-        "ROUND(5E15+5,-1)",
-        "ROUND(1234567890123455,-1)",
-        "ROUND(123456789012345.5,0)",
-        "ROUND(2.675,2)",
-        "ROUND(1.005,2)",
-        "ROUNDUP(5,-308)",
-        "MOD(2^53,3)",
-        "MOD(1E20,7)",
-        "MOD(1E15+1,2)",
-        "MOD(1E17+4,3)",
-        "MOD(1E22,10)",
-        "MATCH(2,{\"h\",5,3,1},-1)",
-        "MATCH(4,{\"h\",1,3,5},1)",
-        "MATCH(4,{1,3,5,\"h\"},1)",
-        "LOOKUP(2,{\"h\",1,3})",
-        "LOOKUP(4,{\"h\",1,3,5})",
-        "VLOOKUP(2,{\"h\",\"a\";1,\"b\";3,\"c\"},2,TRUE)",
-        "CODE(CHAR(128))",
-        "CODE(CHAR(200))",
-        "_xlfn.UNICODE(CHAR(255))",
-        "LEN(CHAR(150))",
-        "ROWS(_xlfn.UNIQUE({0;FALSE;\"\";0}))",
-        "ROWS(_xlfn.UNIQUE({1;1.0000000000000002;1.000000000000004;1.00000000000001}))",
-        "ROWS(_xlfn.UNIQUE({\"a\";\"A\";\"a\"}))",
-        "ROWS(_xlfn.UNIQUE(IF(A1:A3>1,A1:A3,\"\")))",
-        "0.1+0.2-0.3",
-        "1-0.9-0.1",
-        "0.57*100-57",
-        "4.35*100-435",
-        "1.005*1000-1005",
-        "3*0.1-0.3",
-        "1E15+0.3-1E15",
-        "0.1+0.2-0.3=0",
-        "YEAR(-700000)",
-        "MONTH(-700000)",
-        "PROPER(\"ǆa ßa İa\")",
-        "SEARCH(\"ǅ\",\"aǆb\")",
-        "SEARCH(\"i\",\"aİb\")",
-    ]
-    .into_iter()
-    .map(str::to_owned)
-    .collect();
+fn rounding_of_whole_numbers_of_15_digits_or_more_matches_the_oracle() -> TestResult {
+    match_the_oracle(
+        &[
+            "ROUND(2^53+2,-1)",
+            "ROUNDUP(9007199254740994,-1)",
+            "ROUNDDOWN(9007199254740994,-1)",
+            "ROUND(1E15+4,-1)",
+            "ROUND(1E16+4,-1)",
+            "ROUND(5E15+5,-1)",
+            "ROUND(1234567890123455,-1)",
+            "ROUND(123456789012345.5,0)",
+            "ROUND(2.675,2)",
+            "ROUND(1.005,2)",
+            "ROUNDUP(5,-308)",
+        ],
+        &[],
+    )
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn mod_of_large_numbers_matches_the_oracle() -> TestResult {
+    match_the_oracle(
+        &[
+            "MOD(2^53,3)",
+            "MOD(1E20,7)",
+            "MOD(1E15+1,2)",
+            "MOD(1E17+4,3)",
+            "MOD(1E22,10)",
+        ],
+        &[],
+    )
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn an_approximate_lookup_skips_a_header_of_another_kind_as_the_oracle_does() -> TestResult {
+    match_the_oracle(
+        &[
+            "MATCH(2,{\"h\",5,3,1},-1)",
+            "MATCH(4,{\"h\",1,3,5},1)",
+            "MATCH(4,{1,3,5,\"h\"},1)",
+            "LOOKUP(2,{\"h\",1,3})",
+            "LOOKUP(4,{\"h\",1,3,5})",
+            "VLOOKUP(2,{\"h\",\"a\";1,\"b\";3,\"c\"},2,TRUE)",
+        ],
+        &[],
+    )
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn the_code_pages_of_char_match_the_oracle() -> TestResult {
+    match_the_oracle(
+        &[
+            "CODE(CHAR(128))",
+            "CODE(CHAR(200))",
+            "_xlfn.UNICODE(CHAR(255))",
+            "LEN(CHAR(150))",
+        ],
+        &[],
+    )
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn unique_tells_the_numbers_apart_as_the_oracle_does() -> TestResult {
+    match_the_oracle(
+        &[
+            "ROWS(_xlfn.UNIQUE({0;FALSE;\"\";0}))",
+            "ROWS(_xlfn.UNIQUE({1;1.0000000000000002;1.000000000000004;1.00000000000001}))",
+            "ROWS(_xlfn.UNIQUE({\"a\";\"A\";\"a\"}))",
+            "ROWS(_xlfn.UNIQUE(IF(A1:A3>1,A1:A3,\"\")))",
+        ],
+        &[],
+    )
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn sums_that_cancel_give_the_bits_of_the_oracle() -> TestResult {
+    match_the_oracle(
+        &[
+            "0.1+0.2-0.3",
+            "1-0.9-0.1",
+            "0.57*100-57",
+            "4.35*100-435",
+            "1.005*1000-1005",
+            "3*0.1-0.3",
+            "1E15+0.3-1E15",
+            "0.1+0.2-0.3=0",
+        ],
+        &[],
+    )
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn the_year_and_the_month_of_a_serial_far_before_the_year_one_match_the_oracle() -> TestResult {
+    match_the_oracle(&["YEAR(-700000)", "MONTH(-700000)"], &[])
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn the_case_of_letters_with_their_own_mapping_matches_the_oracle() -> TestResult {
+    match_the_oracle(
+        &[
+            "PROPER(\"ǆa ßa İa\")",
+            "SEARCH(\"ǅ\",\"aǆb\")",
+            "SEARCH(\"i\",\"aİb\")",
+        ],
+        &[],
+    )
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn week_numbers_match_the_oracle() -> TestResult {
+    let mut texts: Vec<String> = Vec::new();
     for date in [
         43830, 43831, 43832, 43833, 43834, 43835, 43836, 44196, 44197, 44198, 44199, 44200, 44201,
         44202, 44203, 44562, 44563, 44564, 44565, 44566, 44567, 44568, 45291, 45292, 45293, 45296,
@@ -743,17 +856,29 @@ fn rounding_lookups_line_breaks_code_pages_and_unique_match_the_oracle() -> Test
         }
         texts.push(format!("_xlfn.ISOWEEKNUM({date})"));
     }
-    texts.extend(
-        [
+    match_the_oracle_owned(&texts, &[])
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn gcd_and_lcm_match_the_oracle() -> TestResult {
+    match_the_oracle(
+        &[
             "GCD(12,18)",
             "GCD(0,0)",
             "GCD(1.9,3)",
             "GCD(-1,2)",
             "LCM(4,6)",
-        ]
-        .map(str::to_owned),
-    );
-    for text in [
+        ],
+        &[],
+    )
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_text_with_a_line_break_matches_the_oracle() -> TestResult {
+    let nl = "\"a\"&CHAR(10)&\"b\"";
+    let texts = [
         format!("LEN({nl})"),
         format!("EXACT({nl},{nl})"),
         format!("EXACT({nl},\"a b\")"),
@@ -764,26 +889,27 @@ fn rounding_lookups_line_breaks_code_pages_and_unique_match_the_oracle() -> Test
         format!("LEN(TRIM({nl}))"),
         format!("LEN(CLEAN({nl}))"),
         format!("CODE(MID({nl},2,1))"),
-    ] {
-        texts.push(text);
-    }
-    texts.extend(folded_statistics());
-    texts.extend(near_powers_of_ten());
-    texts.extend(under_whole_numbers());
-    let mut data = BTreeMap::new();
-    for (row, value) in [1.0, 2.0, 3.0].into_iter().enumerate() {
-        data.insert(format!("A{}", row + 1), Data::Number(value));
-    }
-    let formulas: Vec<(String, String)> = texts
-        .into_iter()
-        .map(|text| (format!("={}", to_oracle(&text)), text))
-        .collect();
-    let found = without_open(
-        &differences(&data, &formulas)?,
-        &ROUNDDOWN_AND_TRUNC_JUST_UNDER_A_WHOLE_NUMBER,
-    );
-    assert_none(&found);
-    Ok(())
+    ];
+    match_the_oracle_owned(&texts, &[])
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn the_functions_that_fold_an_array_calculate_it_item_by_item_as_the_oracle_does() -> TestResult {
+    match_the_oracle_owned(&folded_statistics(), &[])
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn rounding_just_under_a_power_of_ten_matches_the_oracle() -> TestResult {
+    match_the_oracle_owned(&near_powers_of_ten(), &[])
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn rounddown_and_trunc_just_under_a_whole_number_match_the_oracle_but_for_the_open_defects()
+-> TestResult {
+    match_the_oracle_owned(&under_whole_numbers(), &open_calls("oracle_rounding")?)
 }
 
 /// Functions that take ranges (or give arrays) inside the functions that fold their arguments: the
@@ -1260,14 +1386,6 @@ const THREE_ARGUMENTS: [&str; 10] = [
     "HLOOKUP",
 ];
 
-/// The calls of `the_error_of_a_function_of_two_or_three_arguments_is_the_one_of_the_oracle` that are open defects of `docs/specs/formulas/values.md`: the approximate
-/// search over a vector whose items are errors.
-const APPROXIMATE_SEARCH_OVER_ERROR_ITEMS: [&str; 3] = [
-    "VLOOKUP(A5,A1:B2,A5)",
-    "HLOOKUP(A5,A1:A8,A5)",
-    "HLOOKUP(A5,A1:B2,A5)",
-];
-
 /// Functions of two and three arguments whose arguments are cells with errors, numbers, text and
 /// empty cells, or ranges of them: the error is the one of the oracle.
 #[test]
@@ -1342,7 +1460,7 @@ fn the_error_of_a_function_of_two_or_three_arguments_is_the_one_of_the_oracle() 
     for chunk in formulas.chunks(3000) {
         lines.extend(differences(&data, chunk)?);
     }
-    let found = without_open(&lines, &APPROXIMATE_SEARCH_OVER_ERROR_ITEMS);
+    let found = without_open(&lines, &open_calls("oracle_error_of_a_function")?);
     assert_none(&found);
     Ok(())
 }
@@ -1458,7 +1576,7 @@ fn gauss_agrees_with_the_oracle_over_random_arguments() -> TestResult {
 /// which differ by exactly those units. A result that is not a number in both is always further.
 fn beyond_tolerance(
     formulas: &[(String, String)],
-    listed: &[(&str, u64)],
+    listed: &[(String, u64)],
 ) -> Result<Vec<String>, Box<dyn std::error::Error>> {
     let mut found = Vec::new();
     let mut seen = Vec::new();
@@ -1472,8 +1590,8 @@ fn beyond_tolerance(
         });
         match split {
             Some((text, units)) => {
-                if let Some(entry) = listed.iter().find(|(entry, _)| *entry == text) {
-                    seen.push(*entry);
+                if let Some(entry) = listed.iter().find(|(entry, _)| entry == text) {
+                    seen.push(entry);
                     if units != entry.1 {
                         found.push(format!("{line}: listed with {} units", entry.1));
                     }
@@ -1485,50 +1603,12 @@ fn beyond_tolerance(
         }
     }
     for entry in listed {
-        if !seen.contains(entry) {
+        if !seen.contains(&entry) {
             found.push(format!("{} is listed and is not a difference", entry.0));
         }
     }
     Ok(found)
 }
-
-/// Calls of `ERF` that differ from the oracle in the last place.
-const ERF_LAST_PLACE_OF_THE_LIBRARY: &[(&str, u64)] = &[
-    ("ERF(0.3900338343117765)", 1),
-    ("ERF(0.9287453917912883)", 1),
-    ("ERF(1.0670340248770849)", 1),
-    ("ERF(-1.1406554946315195)", 1),
-    ("ERF(-0.6810305118299971)", 1),
-    ("ERF(1.0679250263983437)", 1),
-    ("ERF(0.9459201051287377)", 1),
-];
-
-/// Calls of `NORMSDIST` that differ from the oracle in the last places.
-const NORMSDIST_LAST_PLACES_OF_THE_TAIL: &[(&str, u64)] = &[
-    ("NORMSDIST(-1.62425476387154)", 2),
-    ("NORMSDIST(-1.6412914402855452)", 2),
-    ("NORMSDIST(-7.728883032881852)", 2),
-    ("NORMSDIST(-7.429033209184403)", 2),
-    ("NORMSDIST(-4.771267849490559)", 2),
-    ("NORMSDIST(-4.069227111560349)", 2),
-    ("NORMSDIST(-1.9069949856009536)", 2),
-    ("NORMSDIST(-3.3066469824476887)", 2),
-    ("NORMSDIST(-1.7392495657126208)", 2),
-    ("NORMSDIST(-3.332819411422242)", 2),
-    ("NORMSDIST(-4.346037278368515)", 2),
-];
-
-/// Calls of `ERFC` that differ from the oracle in the last places.
-const ERFC_LAST_PLACES_OF_THE_TAIL: &[(&str, u64)] = &[
-    ("ERFC(5.825163151802484)", 2),
-    ("ERFC(1.328775832870585)", 2),
-];
-
-/// Probabilities of `NORMSINV` that differ from the oracle in the last place, whose cause is not found.
-const NORMSINV_PROBABILITIES_OF_UNKNOWN_CAUSE: &[(&str, u64)] = &[
-    ("NORMSINV(0.9577424281755329)", 2),
-    ("NORMSINV(0.045860640823976694)", 1),
-];
 
 /// The error function, the normal distribution function and the quantile of the normal distribution over random
 /// arguments: the engine is at most two units of the last place from the oracle, which calls the library of
@@ -1567,13 +1647,7 @@ fn the_normal_distribution_functions_agree_with_the_oracle_to_two_units_of_the_l
     }
     assert_none(&beyond_tolerance(
         &formulas,
-        &[
-            ERF_LAST_PLACE_OF_THE_LIBRARY,
-            NORMSDIST_LAST_PLACES_OF_THE_TAIL,
-            ERFC_LAST_PLACES_OF_THE_TAIL,
-            NORMSINV_PROBABILITIES_OF_UNKNOWN_CAUSE,
-        ]
-        .concat(),
+        &open_calls_with_units("oracle_normal")?,
     )?);
     Ok(())
 }

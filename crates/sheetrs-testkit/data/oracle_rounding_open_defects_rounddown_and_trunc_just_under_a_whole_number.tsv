@@ -1,0 +1,11 @@
+# The calls of `rounding_lookups_line_breaks_code_pages_and_unique_match_the_oracle` that cut a number just under a whole number to the whole number below where the oracle gives the whole number; the cause is in `docs/specs/formulas/values.md`.
+ROUNDDOWN(0.9999999999999993,0)
+TRUNC(0.9999999999999993,0)
+ROUNDDOWN(1.9999999999999947,0)
+TRUNC(1.9999999999999947,0)
+ROUNDDOWN(999.9999999999994,0)
+TRUNC(999.9999999999994,0)
+ROUNDDOWN(99999.9999999999,0)
+TRUNC(99999.9999999999,0)
+ROUNDDOWN(999.999999999999,2)
+TRUNC(999.999999999999,2)

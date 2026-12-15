@@ -1,0 +1,4 @@
+# The calls of `the_error_of_a_function_of_two_or_three_arguments_is_the_one_of_the_oracle` that search approximately over a vector whose items are errors, where the oracle gives `#N/A`; the cause is in `docs/specs/formulas/values.md`.
+VLOOKUP(A5,A1:B2,A5)
+HLOOKUP(A5,A1:A8,A5)
+HLOOKUP(A5,A1:B2,A5)

@@ -1,0 +1,3 @@
+# The probabilities of `NORMSINV` that differ from the oracle in the last place, with the units that each differs; the cause is not found; the cause is in `docs/numeric-exceptions.md`.
+NORMSINV(0.9577424281755329)	2
+NORMSINV(0.045860640823976694)	1
