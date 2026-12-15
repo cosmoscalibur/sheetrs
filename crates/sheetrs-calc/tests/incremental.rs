@@ -61,15 +61,26 @@ fn options() -> Options {
     }
 }
 
-#[test]
-fn changed_inputs_calculate_their_dependents() -> TestResult {
+/// The workbook of [`book`] calculated, its dependencies, and the bytes that hold them.
+fn calculated_book() -> Result<(Workbook, Dependencies, Vec<u8>), Box<dyn std::error::Error>> {
     let mut workbook = book()?;
     recalculate(&mut workbook, options())?;
     let frozen = Dependencies::of(&workbook).to_bytes();
     let dependencies = Dependencies::from_bytes(&frozen, 2).ok_or("reads back")?;
-    assert_eq!(dependencies.to_bytes(), frozen);
+    Ok((workbook, dependencies, frozen))
+}
 
-    // A2 feeds B2, B3 (a chain), C1 and S2!A1 through B3; the volatile D1 and E1 and the loop are always due.
+#[test]
+fn dependencies_read_back_from_their_bytes_as_they_were_written() -> TestResult {
+    let (_, dependencies, frozen) = calculated_book()?;
+    assert_eq!(dependencies.to_bytes(), frozen);
+    Ok(())
+}
+
+/// `A2` feeds `B2`, `B3` (a chain), `C1` and `S2!A1` through `B3`; the volatile `D1` and `E1` and the loop are always due.
+#[test]
+fn a_changed_input_calculates_its_dependents_and_what_is_always_due() -> TestResult {
+    let (workbook, dependencies, _) = calculated_book()?;
     let mut changed = workbook.clone();
     changed.set_result(0, at(1, 0), &Value::Number(40.0))?;
     let report = dependencies.recalculate_changed(
@@ -79,8 +90,20 @@ fn changed_inputs_calculate_their_dependents() -> TestResult {
     )?;
     // B2, B3, C1, S2!A1, plus D1, E1 and the two of the loop.
     assert_eq!(report.calculated, 8);
+    Ok(())
+}
 
-    // The same change, calculated from nothing, gives the same cells.
+#[test]
+fn a_change_calculated_from_the_dependencies_gives_the_cells_of_a_calculation_from_nothing()
+-> TestResult {
+    let (workbook, dependencies, _) = calculated_book()?;
+    let mut changed = workbook.clone();
+    changed.set_result(0, at(1, 0), &Value::Number(40.0))?;
+    dependencies.recalculate_changed(
+        &mut changed,
+        &[(0, at(1, 0), at(1, 0))],
+        Clock::Fixed(45_000.5),
+    )?;
     let mut full = workbook.clone();
     full.set_result(0, at(1, 0), &Value::Number(40.0))?;
     recalculate(
@@ -96,8 +119,12 @@ fn changed_inputs_calculate_their_dependents() -> TestResult {
             assert_eq!(a, b, "{sheet} {pos:?}");
         }
     }
+    Ok(())
+}
 
-    // A change nothing reads calculates only what is always due; no change, the same.
+#[test]
+fn no_change_calculates_only_what_is_always_due() -> TestResult {
+    let (workbook, dependencies, _) = calculated_book()?;
     let mut quiet = workbook.clone();
     let none = dependencies.recalculate_changed(&mut quiet, &[], Clock::Fixed(45_000.5))?;
     assert_eq!(none.calculated, 4);
@@ -105,16 +132,24 @@ fn changed_inputs_calculate_their_dependents() -> TestResult {
 }
 
 #[test]
-fn cut_dependencies_are_refused() -> TestResult {
-    let mut workbook = book()?;
-    recalculate(&mut workbook, options())?;
-    let frozen = Dependencies::of(&workbook).to_bytes();
-    // Fewer sheets than the dependencies name, and a place that is not in the sheet, are refused.
+fn dependencies_that_name_more_sheets_than_the_workbook_has_are_refused() -> TestResult {
+    let (_, _, frozen) = calculated_book()?;
     assert!(Dependencies::from_bytes(&frozen, 1).is_none());
-    // Bytes after the end are refused.
+    Ok(())
+}
+
+#[test]
+fn bytes_after_the_end_of_the_dependencies_are_refused() -> TestResult {
+    let (_, _, frozen) = calculated_book()?;
     let mut crafted = frozen.clone();
     crafted.extend_from_slice(&[0xff; 12]);
     assert!(Dependencies::from_bytes(&crafted, 2).is_none());
+    Ok(())
+}
+
+#[test]
+fn dependencies_cut_short_are_refused() -> TestResult {
+    let (_, _, frozen) = calculated_book()?;
     for length in [0, 1, frozen.len() / 2, frozen.len() - 1] {
         assert!(
             Dependencies::from_bytes(&frozen[..length], 2).is_none(),
