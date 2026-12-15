@@ -986,14 +986,20 @@ fn local_clock_gives_no_warning_where_the_system_has_a_zone() -> Result<(), Box<
     Ok(())
 }
 
-/// A WebAssembly target has no zone of the system: the local clock reads UTC and the report of the calculation says so,
-/// once, when `NOW` or `TODAY` read it, and a calculation that reads no clock says nothing.
+/// A WebAssembly target has no zone of the system: the local clock reads UTC.
 #[cfg(target_family = "wasm")]
 #[test]
-fn local_clock_reads_utc_and_warns_on_webassembly() -> Result<(), Box<dyn StdError>> {
+fn local_clock_reads_utc_on_webassembly() -> Result<(), Box<dyn StdError>> {
     let local = at_clock(DateSystem::Date1900, Clock::Local, "NOW()")??;
     let utc = at_clock(DateSystem::Date1900, Clock::Utc, "NOW()")??;
     assert!((local - utc).abs() < 1e-3, "local {local}, UTC {utc}");
+    Ok(())
+}
+
+/// The report of the calculation says once, when `NOW` or `TODAY` read the local clock, that it read UTC.
+#[cfg(target_family = "wasm")]
+#[test]
+fn local_clock_warns_once_on_webassembly() -> Result<(), Box<dyn StdError>> {
     let report = report_at_clock(Clock::Local, "NOW()+TODAY()")?;
     assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
     assert!(
@@ -1001,8 +1007,25 @@ fn local_clock_reads_utc_and_warns_on_webassembly() -> Result<(), Box<dyn StdErr
         "{:?}",
         report.warnings
     );
-    assert!(report_at_clock(Clock::Local, "1+1")?.warnings.is_empty());
-    assert!(report_at_clock(Clock::Utc, "NOW()")?.warnings.is_empty());
+    Ok(())
+}
+
+/// A calculation that reads no clock says nothing about the local clock.
+#[cfg(target_family = "wasm")]
+#[test]
+fn a_calculation_that_reads_no_clock_does_not_warn_on_webassembly() -> Result<(), Box<dyn StdError>>
+{
+    let report = report_at_clock(Clock::Local, "1+1")?;
+    assert_eq!(report.warnings, Vec::<String>::new());
+    Ok(())
+}
+
+/// The UTC clock needs no zone, so it does not warn.
+#[cfg(target_family = "wasm")]
+#[test]
+fn utc_clock_does_not_warn_on_webassembly() -> Result<(), Box<dyn StdError>> {
+    let report = report_at_clock(Clock::Utc, "NOW()")?;
+    assert_eq!(report.warnings, Vec::<String>::new());
     Ok(())
 }
 
