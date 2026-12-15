@@ -2,55 +2,27 @@
 
 use std::error::Error as StdError;
 use std::fs;
+use std::path::Path;
 
 use sheetrs_formula::{Context, Dialect, parse, print};
 
+const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../sheetrs-testkit/data");
 const TABLE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../sheetrs-testkit/data/formula_observations.tsv"
 );
 
-/// A text that is not a formula, which the oracle saves in ODS as a value and not as `of:=` text, and a
-/// parenthesis left open, which the oracle closes and the engine leaves as it is (an incomplete formula
-/// is not repaired).
-const TEXT_THAT_IS_NOT_A_FORMULA: &[(&str, &str)] = &[
-    ("(1", "xlsx"),
-    ("(1", "ods"),
-    ("SUM(1;2)", "ods"),
-    ("A1:", "ods"),
-];
-/// The second sheet of a run of sheets followed by a range is written by the oracle in ODS without the `$`
-/// that the first one has.
-const SHEET_RUN_FOLLOWED_BY_A_RANGE_IN_ODS: &[(&str, &str)] = &[
-    ("SUM(S1:'Hoja 2'!A1:A1)", "ods"),
-    ("S1:'Hoja 2'!A1:B2", "ods"),
-    ("Sheet1:Hoja1!A1:B2", "ods"),
-];
-/// A run of sheets that are all sheets, followed by a column or a row, which the oracle reads as the
-/// range from the first end to the reference of the last sheet.
-const SHEET_RUN_FOLLOWED_BY_A_COLUMN_OR_ROW: &[(&str, &str)] = &[
-    ("S1:'Hoja 2'!A:A", "xlsx"),
-    ("S1:'Hoja 2'!A:A", "ods"),
-    ("Sheet1:Hoja1!A:A", "xlsx"),
-    ("Sheet1:Hoja1!A:A", "ods"),
-    ("Sheet1:Hoja1!1:1", "xlsx"),
-    ("Sheet1:Hoja1!1:1", "ods"),
-    ("SUM(Sheet1:Hoja1!A:A)", "xlsx"),
-    ("SUM(Sheet1:Hoja1!A:A)", "ods"),
-    ("Sheet1:Hoja1!#REF!", "xlsx"),
-    ("Sheet1:Hoja1!#REF!", "ods"),
-    ("Sheet1:Hoja1!A:B", "xlsx"),
-    ("Sheet1:Hoja1!A:B", "ods"),
-];
-
-/// Every open defect of the writing of formulas, as (input, grammar).
-fn open_defects() -> Vec<(&'static str, &'static str)> {
-    [
-        TEXT_THAT_IS_NOT_A_FORMULA,
-        SHEET_RUN_FOLLOWED_BY_A_RANGE_IN_ODS,
-        SHEET_RUN_FOLLOWED_BY_A_COLUMN_OR_ROW,
-    ]
-    .concat()
+/// The open defects of the writing of formulas, as (input, grammar), from the files
+/// `formula_open_defects_*.tsv` (one for each cause); see `docs/specs/formulas/text.md`.
+fn open_defects() -> Result<Vec<(String, String)>, Box<dyn StdError>> {
+    sheetrs_testkit::defects::rows(Path::new(DATA), "formula")?
+        .into_iter()
+        .map(|row| {
+            row.split_once('\t')
+                .map(|(input, grammar)| (input.to_owned(), grammar.to_owned()))
+                .ok_or_else(|| format!("not a row: {row:?}").into())
+        })
+        .collect()
 }
 
 /// The names the workbook of the observations defines.
@@ -72,7 +44,7 @@ fn formulas_are_written_as_the_oracle_writes_them() -> Result<(), Box<dyn StdErr
         names: NAMES,
         sheets: Some(&sheets),
     };
-    let open_defects = open_defects();
+    let open_defects = open_defects()?;
     let mut differences = Vec::new();
     let mut still_differ: Vec<(&str, &str)> = Vec::new();
     for line in table.lines() {
@@ -90,7 +62,11 @@ fn formulas_are_written_as_the_oracle_writes_them() -> Result<(), Box<dyn StdErr
             // A formula that cannot be read is saved as it was written.
             Err(_) => ((*input).to_owned(), format!("of:={input}")),
         };
-        let known = |dialect: &str| open_defects.contains(&(*input, dialect));
+        let known = |dialect: &str| {
+            open_defects
+                .iter()
+                .any(|(listed, grammar)| listed == input && grammar == dialect)
+        };
         if written_xlsx != *xlsx {
             if known("xlsx") {
                 still_differ.push((input, "xlsx"));
@@ -112,7 +88,7 @@ fn formulas_are_written_as_the_oracle_writes_them() -> Result<(), Box<dyn StdErr
     }
     // An open defect that is written as the oracle saved it leaves the list.
     for (input, dialect) in &open_defects {
-        if !still_differ.contains(&(*input, *dialect)) {
+        if !still_differ.contains(&(input.as_str(), dialect.as_str())) {
             differences.push(format!(
                 "{input:?} in {dialect} is listed as an open defect and is written as the oracle"
             ));
@@ -124,6 +100,7 @@ fn formulas_are_written_as_the_oracle_writes_them() -> Result<(), Box<dyn StdErr
 
 #[test]
 fn ods_formulas_are_read_and_written_in_both_grammars() -> Result<(), Box<dyn StdError>> {
+    let open_defects = open_defects()?;
     let table = fs::read_to_string(TABLE)?;
     let sheets = sheets();
     let context = Context {
@@ -140,7 +117,7 @@ fn ods_formulas_are_read_and_written_in_both_grammars() -> Result<(), Box<dyn St
         // the office does not know in XLSX and that ODS does (`multiple.operations`) are known when read from
         // ODS, whatever the case: `ods_function_names_are_read_whatever_their_case`.
         if parse(input, Dialect::Ooxml, context).is_err()
-            || open_defects().iter().any(|(listed, _)| listed == input)
+            || open_defects.iter().any(|(listed, _)| listed == input)
             || *input == "1 2"
             || ["MULTIPLE.OPERATIONS(", "COM.MICROSOFT.CONCAT("]
                 .iter()
@@ -357,7 +334,14 @@ fn sheet_references_convert_between_a1_and_r1c1() -> Result<(), Box<dyn StdError
             "{written}"
         );
     }
-    // A shift that leaves the sheet is a name that is not found, as the oracle reads it.
+    Ok(())
+}
+
+#[test]
+fn a_r1c1_shift_that_leaves_the_sheet_is_a_name_that_is_not_found() -> Result<(), Box<dyn StdError>>
+{
+    let base = position("D5")?;
+    let context = Context::default();
     for (r1c1, a1) in [
         ("R[-10]C", "r[-10]c"),
         ("R[-5]C", "r[-5]c"),

@@ -1,0 +1,13 @@
+# The inputs of `formula_observations.tsv` (input and grammar) with a run of sheets that are all sheets followed by a column, a row or `#REF!`, which the oracle reads as the range from the first end to the reference of the last sheet; the cause is in `docs/specs/formulas/text.md`.
+S1:'Hoja 2'!A:A	xlsx
+S1:'Hoja 2'!A:A	ods
+Sheet1:Hoja1!A:A	xlsx
+Sheet1:Hoja1!A:A	ods
+Sheet1:Hoja1!1:1	xlsx
+Sheet1:Hoja1!1:1	ods
+SUM(Sheet1:Hoja1!A:A)	xlsx
+SUM(Sheet1:Hoja1!A:A)	ods
+Sheet1:Hoja1!#REF!	xlsx
+Sheet1:Hoja1!#REF!	ods
+Sheet1:Hoja1!A:B	xlsx
+Sheet1:Hoja1!A:B	ods

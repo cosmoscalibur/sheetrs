@@ -1,0 +1,5 @@
+# The inputs of `formula_observations.tsv` (input and grammar) that the oracle saves in ODS as a value and not as `of:=` text, and the parenthesis left open that it closes; the cause is in `docs/specs/formulas/text.md`.
+(1	xlsx
+(1	ods
+SUM(1;2)	ods
+A1:	ods

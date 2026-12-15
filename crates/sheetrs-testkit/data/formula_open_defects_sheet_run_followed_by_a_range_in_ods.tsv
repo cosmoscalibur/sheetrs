@@ -1,0 +1,4 @@
+# The inputs of `formula_observations.tsv` (input and grammar) with a run of sheets followed by a range, whose second sheet the oracle writes in ODS without the `$` that the first one has; the cause is in `docs/specs/formulas/text.md`.
+SUM(S1:'Hoja 2'!A1:A1)	ods
+S1:'Hoja 2'!A1:B2	ods
+Sheet1:Hoja1!A1:B2	ods
