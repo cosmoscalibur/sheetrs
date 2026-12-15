@@ -5,10 +5,12 @@
 use std::collections::HashMap;
 use std::error::Error as StdError;
 use std::fs;
+use std::path::Path;
 
 use sheetrs_calc::{Clock, Options, recalculate};
 use sheetrs_core::{Cell, CellPos, Formula, Iteration, Settings, Value, ValueRef, Workbook};
 
+const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../sheetrs-testkit/data");
 const CASES: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../sheetrs-testkit/data/iteration_cases.tsv"
@@ -42,13 +44,15 @@ fn same(calculated: &str, observed: &str) -> bool {
     calculated == observed
 }
 
-/// The calculations of everything after a loop that ended as `Err:523`: the oracle goes on from the number
-/// of the last step, which the cell no longer holds (see the open defects of `model/settings.md`).
-const LOOP_THAT_ENDED_AS_ERR_523_CALCULATED_AGAIN: &[&str] =
-    &["self_halve_five@hard", "cap_1400@hard"];
+/// The calculations of everything after a loop that ended as `Err:523`, as the name of the case and `@hard`, from the files
+/// `iteration_open_defects_*.tsv` (one for each cause); see `docs/specs/model/settings.md`.
+fn open_defects() -> Result<Vec<String>, Box<dyn StdError>> {
+    sheetrs_testkit::defects::rows(Path::new(DATA), "iteration")
+}
 
 #[test]
 fn circular_formulas_iterate_to_the_values_of_the_oracle() -> Result<(), Box<dyn StdError>> {
+    let open_defects = open_defects()?;
     let mut observed: HashMap<(String, usize), String> = HashMap::new();
     let mut still_open: std::collections::HashSet<&str> = std::collections::HashSet::new();
     for line in fs::read_to_string(TABLE)?.lines() {
@@ -127,12 +131,9 @@ fn circular_formulas_iterate_to_the_values_of_the_oracle() -> Result<(), Box<dyn
                 let key = format!("{name}{suffix}");
                 let seen = observed.get(&(key.clone(), row)).ok_or("missing")?;
                 let alike = same(&calculated, seen);
-                if let Some(open) = LOOP_THAT_ENDED_AS_ERR_523_CALCULATED_AGAIN
-                    .iter()
-                    .find(|open| **open == key)
-                {
+                if let Some(open) = open_defects.iter().find(|open| **open == key) {
                     if !alike {
-                        still_open.insert(*open);
+                        still_open.insert(open.as_str());
                     }
                 } else if !alike {
                     found.push(format!(
@@ -143,9 +144,9 @@ fn circular_formulas_iterate_to_the_values_of_the_oracle() -> Result<(), Box<dyn
             }
         }
     }
-    for open in LOOP_THAT_ENDED_AS_ERR_523_CALCULATED_AGAIN {
+    for open in &open_defects {
         assert!(
-            still_open.contains(open),
+            still_open.contains(open.as_str()),
             "{open} no longer differs: close its defect"
         );
     }
