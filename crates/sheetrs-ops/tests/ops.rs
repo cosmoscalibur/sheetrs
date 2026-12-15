@@ -2625,7 +2625,7 @@ fn replacing_skips_array_formula_cells() -> TestResult {
 }
 
 #[test]
-fn replacing_in_a_missing_name_errors() -> TestResult {
+fn replacing_in_a_missing_name_errors() {
     let mut workbook = Workbook::new();
     let name = sheetrs_ops::NameRef {
         name: "n".to_owned(),
@@ -2640,7 +2640,6 @@ fn replacing_in_a_missing_name_errors() -> TestResult {
         sheetrs_ops::SearchIn::Values,
     );
     assert!(matches!(result, Err(Error::NoSuchName(_))));
-    Ok(())
 }
 
 #[test]
@@ -6159,9 +6158,11 @@ fn two_workbooks_share_clipboard() -> TestResult {
     Ok(())
 }
 
+/// The workbook, the clipboard and the readers of a cut that is followed by a move of a sheet.
+type CutBeforeAMove = (Workbook, Clipboard, Vec<Option<String>>);
+
 /// A cut of `A1:B2` of `clip_book`, then `S1` moved to the second place, and the readers of the cut before the paste.
-fn cut_before_a_sheet_move()
--> Result<(Workbook, Clipboard, Vec<Option<String>>), Box<dyn std::error::Error>> {
+fn cut_before_a_sheet_move() -> Result<CutBeforeAMove, Box<dyn std::error::Error>> {
     let mut workbook = clip_book()?;
     let clipboard = Clipboard::new();
     run(

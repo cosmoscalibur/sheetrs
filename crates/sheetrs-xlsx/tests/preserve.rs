@@ -53,9 +53,10 @@ fn entries(bytes: Vec<u8>) -> Result<BTreeMap<String, String>, Box<dyn StdError>
     Ok(found)
 }
 
+type Parts = BTreeMap<String, String>;
+
 /// The parts of the package of `archive` as they are written after reading it, and as they were.
-fn written_and_original()
--> Result<(BTreeMap<String, String>, BTreeMap<String, String>), Box<dyn StdError>> {
+fn written_and_original() -> Result<(Parts, Parts), Box<dyn StdError>> {
     let workbook = sheetrs_xlsx::read(archive()?)?;
     let mut written = Cursor::new(Vec::new());
     sheetrs_xlsx::write(&workbook, &mut written)?;
