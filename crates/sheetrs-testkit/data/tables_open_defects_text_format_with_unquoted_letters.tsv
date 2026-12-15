@@ -1,0 +1,2 @@
+# The formulas of the tables of the oracle with a format of `TEXT` that has letters that are not quoted, which the localization writes; the cause is in `docs/specs/formulas/values.md`.
+TEXT(0,"0.00;-0.00;zero")

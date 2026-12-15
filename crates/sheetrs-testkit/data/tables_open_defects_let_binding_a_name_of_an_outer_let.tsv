@@ -1,0 +1,2 @@
+# The formulas of the tables of the oracle with a `LET` that binds a name that an outer `LET` binds; the cause is in `docs/specs/formulas/values.md`.
+_xlfn.LET(x,A1,_xlfn.LET(x,2,x)+x)
