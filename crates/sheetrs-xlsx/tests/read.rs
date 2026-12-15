@@ -104,18 +104,31 @@ fn the_date_system_is_1900_by_default() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn cells_of_every_type_are_read() -> TestResult {
-    let workbook = single_sheet(
+/// The workbook of one sheet with a cell of each type, and the shared string `hello`.
+fn cells_of_every_type() -> Result<Workbook, Box<dyn StdError>> {
+    single_sheet(
         r#"<row r="1"><c r="A1"><v>1.5</v></c><c r="B1" t="s"><v>0</v></c><c r="C1" t="b"><v>1</v></c><c r="D1" t="e"><v>#DIV/0!</v></c><c r="E1" t="inlineStr"><is><t>inline</t></is></c></row><row r="2"><c r="A2" t="str"><f>"x"&amp;"y"</f><v>xy</v></c><c r="B2"><f>A1*2</f><v>3</v></c><c r="C2" s="3"/><c r="D2"><v>0.30000000000000004</v></c></row>"#,
         Some("<si><t>hello</t></si>"),
-    )?;
+    )
+}
+
+#[test]
+fn a_number_a_shared_string_and_an_inline_string_are_read() -> TestResult {
+    let workbook = cells_of_every_type()?;
     let sheet = sheet_of(&workbook)?;
     assert_eq!(
         cell_at(&sheet, at(0, 0)),
         Some(constant(Value::Number(1.5)))
     );
     assert_eq!(cell_at(&sheet, at(0, 1)), Some(constant(text("hello"))));
+    assert_eq!(cell_at(&sheet, at(0, 4)), Some(constant(text("inline"))));
+    Ok(())
+}
+
+#[test]
+fn a_boolean_and_an_error_are_read_with_the_formula_that_gives_them() -> TestResult {
+    let workbook = cells_of_every_type()?;
+    let sheet = sheet_of(&workbook)?;
     assert_eq!(
         cell_at(&sheet, at(0, 2)),
         Some(implied(Value::Bool(true), "TRUE()"))
@@ -124,7 +137,13 @@ fn cells_of_every_type_are_read() -> TestResult {
         cell_at(&sheet, at(0, 3)),
         Some(implied(Value::Error(ErrorKind::DivZero), "#DIV/0!"))
     );
-    assert_eq!(cell_at(&sheet, at(0, 4)), Some(constant(text("inline"))));
+    Ok(())
+}
+
+#[test]
+fn a_formula_is_read_with_its_cached_result() -> TestResult {
+    let workbook = cells_of_every_type()?;
+    let sheet = sheet_of(&workbook)?;
     assert_eq!(
         cell_at(&sheet, at(1, 0)),
         Some(Cell {
@@ -141,11 +160,21 @@ fn cells_of_every_type_are_read() -> TestResult {
             stale: false,
         })
     );
-    assert_eq!(
-        cell_at(&sheet, at(1, 2)),
-        None,
-        "a style-only cell holds nothing"
-    );
+    Ok(())
+}
+
+#[test]
+fn a_cell_with_only_a_style_holds_nothing() -> TestResult {
+    let workbook = cells_of_every_type()?;
+    let sheet = sheet_of(&workbook)?;
+    assert_eq!(cell_at(&sheet, at(1, 2)), None);
+    Ok(())
+}
+
+#[test]
+fn a_number_is_read_to_the_last_bit() -> TestResult {
+    let workbook = cells_of_every_type()?;
+    let sheet = sheet_of(&workbook)?;
     let Some(Cell {
         value: Value::Number(sum),
         ..

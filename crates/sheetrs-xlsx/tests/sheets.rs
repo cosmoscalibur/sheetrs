@@ -100,11 +100,18 @@ fn written(workbook: &Workbook) -> Result<BTreeMap<String, String>, Box<dyn StdE
     entries(bytes.into_inner())
 }
 
-#[test]
-fn added_sheet_gets_part_relationships() -> Result<(), Box<dyn StdError>> {
+/// The workbook of `two_sheets` with the sheet `N` added in the second place, written.
+fn two_sheets_with_an_added_one() -> Result<(Workbook, BTreeMap<String, String>), Box<dyn StdError>>
+{
     let mut workbook = sheetrs_xlsx::read(two_sheets()?)?;
     workbook.add_sheet("N", 1);
     let parts = written(&workbook)?;
+    Ok((workbook, parts))
+}
+
+#[test]
+fn an_added_sheet_is_listed_in_its_place_with_a_new_sheet_id() -> Result<(), Box<dyn StdError>> {
+    let (_, parts) = two_sheets_with_an_added_one()?;
     let book = &parts["xl/workbook.xml"];
     assert!(
         book.contains(
@@ -112,8 +119,14 @@ fn added_sheet_gets_part_relationships() -> Result<(), Box<dyn StdError>> {
         ),
         "{book}"
     );
-    // The sheets are numbered by their place, as the oracle saves them: `N` is the second and `S2`
-    // moves to the third part.
+    Ok(())
+}
+
+#[test]
+fn the_sheets_are_numbered_by_their_place_as_the_oracle_saves_them() -> Result<(), Box<dyn StdError>>
+{
+    // `N` is the second and `S2` moves to the third part.
+    let (_, parts) = two_sheets_with_an_added_one()?;
     let rels = &parts["xl/_rels/workbook.xml.rels"];
     assert!(
         rels.contains(r#"Id="rId2" Type="x/worksheet" Target="worksheets/sheet3.xml""#),
@@ -130,14 +143,25 @@ fn added_sheet_gets_part_relationships() -> Result<(), Box<dyn StdError>> {
     assert!(types.contains(
         r#"<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>"#
     ));
+    Ok(())
+}
+
+#[test]
+fn an_added_sheet_has_no_values_and_the_sheet_that_moves_keeps_its_parts()
+-> Result<(), Box<dyn StdError>> {
+    let (_, parts) = two_sheets_with_an_added_one()?;
     assert_eq!(parts["xl/worksheets/sheet2.xml"].matches("<v>").count(), 0);
     assert!(parts["xl/worksheets/sheet3.xml"].contains("<v>2</v>"));
     assert!(parts["xl/worksheets/_rels/sheet1.xml.rels"].contains("../x.xml"));
-    let again = sheetrs_xlsx::read(Cursor::new({
-        let mut bytes = Cursor::new(Vec::new());
-        sheetrs_xlsx::write(&workbook, &mut bytes)?;
-        bytes.into_inner()
-    }))?;
+    Ok(())
+}
+
+#[test]
+fn an_added_sheet_is_read_back_in_its_place() -> Result<(), Box<dyn StdError>> {
+    let (workbook, _) = two_sheets_with_an_added_one()?;
+    let mut bytes = Cursor::new(Vec::new());
+    sheetrs_xlsx::write(&workbook, &mut bytes)?;
+    let again = sheetrs_xlsx::read(Cursor::new(bytes.into_inner()))?;
     let names: Vec<_> = again.sheets().map(|view| view.name().to_owned()).collect();
     assert_eq!(names, ["S1", "N", "S2"]);
     Ok(())
@@ -394,33 +418,62 @@ fn hand_hidden_rows_without_automatic_filter() -> Result<(), Box<dyn StdError>> 
     Ok(())
 }
 
-#[test]
-fn sheets_numbered_by_place() -> Result<(), Box<dyn StdError>> {
+/// The workbook of `two_sheets` without its first sheet and with the sheet `N` added in the second place, written.
+fn two_sheets_without_the_first_and_with_an_added_one()
+-> Result<(Workbook, BTreeMap<String, String>), Box<dyn StdError>> {
     let mut workbook = sheetrs_xlsx::read(two_sheets()?)?;
     workbook.remove_sheet(0)?;
     workbook.add_sheet("N", 1);
     let parts = written(&workbook)?;
-    // `S2` takes the first part and `N` the second, whichever the package had.
+    Ok((workbook, parts))
+}
+
+#[test]
+fn the_sheets_take_the_parts_by_their_place_whichever_the_package_had()
+-> Result<(), Box<dyn StdError>> {
+    // `S2` takes the first part and `N` the second.
+    let (_, parts) = two_sheets_without_the_first_and_with_an_added_one()?;
     assert!(parts["xl/worksheets/sheet1.xml"].contains("<v>2</v>"));
     assert!(parts.contains_key("xl/worksheets/sheet2.xml"));
     assert!(!parts.contains_key("xl/worksheets/sheet3.xml"));
-    // The relationships of the sheet that is gone go with it.
+    Ok(())
+}
+
+#[test]
+fn the_relationships_of_a_sheet_that_is_gone_go_with_it() -> Result<(), Box<dyn StdError>> {
+    let (_, parts) = two_sheets_without_the_first_and_with_an_added_one()?;
     assert!(!parts.contains_key("xl/worksheets/_rels/sheet1.xml.rels"));
+    Ok(())
+}
+
+#[test]
+fn the_content_types_list_one_part_for_each_sheet() -> Result<(), Box<dyn StdError>> {
+    let (_, parts) = two_sheets_without_the_first_and_with_an_added_one()?;
     let types = &parts["[Content_Types].xml"];
     assert_eq!(types.matches("sheet1.xml").count(), 1, "{types}");
     assert_eq!(types.matches("sheet2.xml").count(), 1, "{types}");
     assert_eq!(types.matches("sheet3.xml").count(), 0, "{types}");
+    Ok(())
+}
+
+#[test]
+fn the_workbook_relationships_point_at_the_parts_by_place() -> Result<(), Box<dyn StdError>> {
+    let (_, parts) = two_sheets_without_the_first_and_with_an_added_one()?;
     let rels = &parts["xl/_rels/workbook.xml.rels"];
     assert!(
         rels.contains(r#"Id="rId2" Type="x/worksheet" Target="worksheets/sheet1.xml""#),
         "{rels}"
     );
     assert!(!rels.contains("sheet3.xml"), "{rels}");
-    let again = sheetrs_xlsx::read(Cursor::new({
-        let mut bytes = Cursor::new(Vec::new());
-        sheetrs_xlsx::write(&workbook, &mut bytes)?;
-        bytes.into_inner()
-    }))?;
+    Ok(())
+}
+
+#[test]
+fn the_sheets_that_remain_are_read_back_in_their_place() -> Result<(), Box<dyn StdError>> {
+    let (workbook, _) = two_sheets_without_the_first_and_with_an_added_one()?;
+    let mut bytes = Cursor::new(Vec::new());
+    sheetrs_xlsx::write(&workbook, &mut bytes)?;
+    let again = sheetrs_xlsx::read(Cursor::new(bytes.into_inner()))?;
     let names: Vec<_> = again.sheets().map(|view| view.name().to_owned()).collect();
     assert_eq!(names, ["S2", "N"]);
     Ok(())

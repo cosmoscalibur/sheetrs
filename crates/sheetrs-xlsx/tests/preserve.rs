@@ -53,13 +53,21 @@ fn entries(bytes: Vec<u8>) -> Result<BTreeMap<String, String>, Box<dyn StdError>
     Ok(found)
 }
 
-#[test]
-fn unmodelled_parts_written_back() -> Result<(), Box<dyn StdError>> {
+/// The parts of the package of `archive` as they are written after reading it, and as they were.
+fn written_and_original()
+-> Result<(BTreeMap<String, String>, BTreeMap<String, String>), Box<dyn StdError>> {
     let workbook = sheetrs_xlsx::read(archive()?)?;
     let mut written = Cursor::new(Vec::new());
     sheetrs_xlsx::write(&workbook, &mut written)?;
-    let parts = entries(written.into_inner())?;
-    let original = entries(archive()?.into_inner())?;
+    Ok((
+        entries(written.into_inner())?,
+        entries(archive()?.into_inner())?,
+    ))
+}
+
+#[test]
+fn unmodelled_parts_are_written_back_as_they_were() -> Result<(), Box<dyn StdError>> {
+    let (parts, original) = written_and_original()?;
     for name in [
         "[Content_Types].xml",
         "_rels/.rels",
@@ -69,10 +77,24 @@ fn unmodelled_parts_written_back() -> Result<(), Box<dyn StdError>> {
     ] {
         assert_eq!(parts.get(name), original.get(name), "{name}");
     }
+    Ok(())
+}
+
+#[test]
+fn the_workbook_part_keeps_its_names_its_sheet_ids_and_its_calculation_properties()
+-> Result<(), Box<dyn StdError>> {
+    let (parts, _) = written_and_original()?;
     let workbook_part = parts.get("xl/workbook.xml").ok_or("workbook part")?;
     assert!(workbook_part.contains(r#"<definedName name="N">S1!$A$1</definedName>"#));
     assert!(workbook_part.contains(r#"<sheet name="S1" sheetId="7" r:id="rId1"/>"#));
     assert!(workbook_part.contains(r#"<calcPr calcId="1"/>"#));
+    Ok(())
+}
+
+#[test]
+fn the_sheet_part_keeps_what_surrounds_the_cells_and_gives_the_width_in_digits_of_the_default_font()
+-> Result<(), Box<dyn StdError>> {
+    let (parts, _) = written_and_original()?;
     let sheet = parts.get("xl/worksheets/sheet1.xml").ok_or("sheet part")?;
     // The package names no styles part, so the 20 digits of the column count with the digit of 2 millimeters,
     // and the writer gives that width in digits of the default font.
@@ -84,6 +106,13 @@ fn unmodelled_parts_written_back() -> Result<(), Box<dyn StdError>> {
         )
     );
     assert!(sheet.ends_with(TAIL));
+    Ok(())
+}
+
+#[test]
+fn the_sheet_part_keeps_the_rows_and_the_styles_of_the_cells() -> Result<(), Box<dyn StdError>> {
+    let (parts, _) = written_and_original()?;
+    let sheet = parts.get("xl/worksheets/sheet1.xml").ok_or("sheet part")?;
     assert!(sheet.contains(r#"<row r="1" ht="30" customHeight="1" x14ac:dyDescent="0.25">"#));
     assert!(sheet.contains(r#"<row r="2" hidden="1"></row>"#));
     assert!(sheet.contains(r#"<c r="A1" s="3" t="s"><v>0</v></c><c r="B1" s="4"><v>2</v></c>"#));
