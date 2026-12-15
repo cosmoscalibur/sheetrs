@@ -469,55 +469,96 @@ fn colors_read_as_the_oracle() -> Result<(), Box<dyn StdError>> {
     Ok(())
 }
 
+/// The color of the text of the font at `font` of `font_colors`, in the workbook of the case `theme`.
+fn theme_font(workbook: &Workbook, font: usize) -> Option<u32> {
+    colors(workbook, font).0
+}
+
 #[test]
-fn font_colors_follow_the_theme_the_tint_and_the_palette() -> Result<(), Box<dyn StdError>> {
+fn the_font_of_the_default_style_has_no_color() -> Result<(), Box<dyn StdError>> {
     let workbook = read("theme")?;
-    // The cell of the font at `font` of `font_colors`.
-    let font = |font: usize| colors(&workbook, font).0;
-    // The first font is the one of the default style, whose color is automatic.
-    assert_eq!(font(0), None);
-    assert_eq!(font(1), Some(0xFF_0000));
-    // The alpha of `rgb` is not read, and six digits are a color too.
-    assert_eq!(font(2), Some(0xFF_0000));
-    assert_eq!(font(3), Some(0xFF_0000));
-    assert_eq!(font(5), None);
-    assert_eq!(font(6), None);
-    assert_eq!(font(7), Some(0x8F_AADC));
-    assert_eq!(font(9), Some(0x7F_7F7F));
-    // `theme` wins over `rgb`, `rgb` over `indexed`, any of them over `auto`.
-    assert_eq!(font(20), Some(0x44_72C4));
-    assert_eq!(font(21), Some(0x00_FF00));
-    assert_eq!(font(23), Some(0x00_FF00));
-    let first_theme = font_index(r#"<color theme="0"/>"#);
-    // The first two entries of a theme are its light and dark colors, the system ones the office has.
-    assert_eq!(font(first_theme), Some(0xFF_FFFF));
-    assert_eq!(font(first_theme + 1), Some(0x00_0000));
-    assert_eq!(font(first_theme + 2), Some(0xE7_E6E6));
-    assert_eq!(font(first_theme + 3), Some(0x44_546A));
-    assert_eq!(font(first_theme + 12), None);
-    let first_indexed = font_index(r#"<color indexed="0"/>"#);
-    assert_eq!(font(first_indexed + 10), Some(0xFF_0000));
-    assert_eq!(font(first_indexed + 63), Some(0x33_3333));
-    assert_eq!(font(first_indexed + 64), Some(0x00_0000));
-    assert_eq!(font(first_indexed + 66), None);
-    assert_eq!(font(first_indexed + 80), Some(0xFF_FFE1));
+    assert_eq!(theme_font(&workbook, 0), None);
     Ok(())
 }
 
 #[test]
-fn colors_without_a_theme_or_with_a_palette_are_unknown() -> Result<(), Box<dyn StdError>> {
-    let fonts = font_colors().len();
+fn a_font_color_reads_its_rgb_without_its_alpha() -> Result<(), Box<dyn StdError>> {
+    let workbook = read("theme")?;
+    assert_eq!(theme_font(&workbook, 1), Some(0xFF_0000));
+    assert_eq!(theme_font(&workbook, 2), Some(0xFF_0000));
+    assert_eq!(theme_font(&workbook, 3), Some(0xFF_0000));
+    Ok(())
+}
+
+#[test]
+fn a_font_color_reads_its_theme_with_its_tint() -> Result<(), Box<dyn StdError>> {
+    let workbook = read("theme")?;
+    assert_eq!(theme_font(&workbook, 5), None);
+    assert_eq!(theme_font(&workbook, 6), None);
+    assert_eq!(theme_font(&workbook, 7), Some(0x8F_AADC));
+    assert_eq!(theme_font(&workbook, 9), Some(0x7F_7F7F));
+    Ok(())
+}
+
+#[test]
+fn a_font_color_takes_theme_over_rgb_and_rgb_over_indexed_and_any_over_auto()
+-> Result<(), Box<dyn StdError>> {
+    let workbook = read("theme")?;
+    assert_eq!(theme_font(&workbook, 20), Some(0x44_72C4));
+    assert_eq!(theme_font(&workbook, 21), Some(0x00_FF00));
+    assert_eq!(theme_font(&workbook, 23), Some(0x00_FF00));
+    Ok(())
+}
+
+#[test]
+fn the_first_two_colors_of_a_theme_are_the_light_and_dark_system_ones()
+-> Result<(), Box<dyn StdError>> {
+    let workbook = read("theme")?;
     let first_theme = font_index(r#"<color theme="0"/>"#);
+    assert_eq!(theme_font(&workbook, first_theme), Some(0xFF_FFFF));
+    assert_eq!(theme_font(&workbook, first_theme + 1), Some(0x00_0000));
+    assert_eq!(theme_font(&workbook, first_theme + 2), Some(0xE7_E6E6));
+    assert_eq!(theme_font(&workbook, first_theme + 3), Some(0x44_546A));
+    assert_eq!(theme_font(&workbook, first_theme + 12), None);
+    Ok(())
+}
+
+#[test]
+fn an_indexed_font_color_reads_the_palette_of_the_office() -> Result<(), Box<dyn StdError>> {
+    let workbook = read("theme")?;
     let first_indexed = font_index(r#"<color indexed="0"/>"#);
+    assert_eq!(theme_font(&workbook, first_indexed + 10), Some(0xFF_0000));
+    assert_eq!(theme_font(&workbook, first_indexed + 63), Some(0x33_3333));
+    assert_eq!(theme_font(&workbook, first_indexed + 64), Some(0x00_0000));
+    assert_eq!(theme_font(&workbook, first_indexed + 66), None);
+    assert_eq!(theme_font(&workbook, first_indexed + 80), Some(0xFF_FFE1));
+    Ok(())
+}
+
+#[test]
+fn a_theme_color_without_a_theme_is_unknown() -> Result<(), Box<dyn StdError>> {
+    let first_theme = font_index(r#"<color theme="0"/>"#);
     let workbook = read("no_theme")?;
     assert_eq!(colors(&workbook, first_theme + 4).0, None);
-    // A fill of a color that is not known is white.
+    Ok(())
+}
+
+#[test]
+fn a_fill_of_a_color_that_is_not_known_is_white() -> Result<(), Box<dyn StdError>> {
+    let fonts = font_colors().len();
+    let workbook = read("no_theme")?;
     let solid_theme = fonts - 1
         + fills()
             .iter()
             .position(|fill| fill.contains("tint=\"0.5999"))
             .expect("a fill with that tint");
     assert_eq!(colors(&workbook, solid_theme).1, Some(0xFF_FFFF));
+    Ok(())
+}
+
+#[test]
+fn a_palette_of_the_file_replaces_the_indexed_colors_it_defines() -> Result<(), Box<dyn StdError>> {
+    let first_indexed = font_index(r#"<color indexed="0"/>"#);
     let workbook = read("palette")?;
     assert_eq!(colors(&workbook, first_indexed + 10).0, None);
     assert_eq!(colors(&workbook, first_indexed + 64).0, Some(0x00_0000));
@@ -558,20 +599,34 @@ fn patterns_mix_their_colors() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn fonts_and_fills_count_against_their_base() -> Result<(), Box<dyn StdError>> {
+fn the_font_and_fill_of_the_default_style_give_no_color_even_red_and_yellow()
+-> Result<(), Box<dyn StdError>> {
     let workbook = read("bases")?;
-    let red = Some(0xFF_0000);
-    // The font and fill of the default style give no color, even red and yellow.
     assert_eq!(colors(&workbook, 0), (None, None));
-    assert_eq!(colors(&workbook, 1).0, red);
+    assert_eq!(colors(&workbook, 1).0, Some(0xFF_0000));
     assert_eq!(colors(&workbook, 2).0, Some(0x00_00FF));
-    // The first font, when it is not the one of the base, is red.
-    assert_eq!(colors(&workbook, 3).0, red);
+    Ok(())
+}
+
+#[test]
+fn the_first_font_that_is_not_the_one_of_the_base_is_red() -> Result<(), Box<dyn StdError>> {
+    let workbook = read("bases")?;
+    assert_eq!(colors(&workbook, 3).0, Some(0xFF_0000));
     assert_eq!(colors(&workbook, 4).0, Some(0x00_0000));
-    // The first fill, when it is not the one of the base, is yellow.
+    Ok(())
+}
+
+#[test]
+fn the_first_fill_that_is_not_the_one_of_the_base_is_yellow() -> Result<(), Box<dyn StdError>> {
+    let workbook = read("bases")?;
     assert_eq!(colors(&workbook, 5).1, Some(0xFF_FF00));
     assert_eq!(colors(&workbook, 6).1, Some(0x00_FF00));
-    // A cell without `s` has no color, whatever the first `xf` says.
+    Ok(())
+}
+
+#[test]
+fn a_cell_without_a_style_has_no_color_whatever_the_first_xf_says() -> Result<(), Box<dyn StdError>>
+{
     let workbook = read("first_xf_colored")?;
     assert_eq!(colors(&workbook, 0), (Some(0x00_00FF), Some(0x00_FF00)));
     let unstyled = CellPos { row: 29, col: 11 };
