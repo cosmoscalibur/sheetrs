@@ -89,76 +89,84 @@ fn number(value: f64) -> Scalar {
     Scalar::Number(value)
 }
 
-#[test]
-fn detection_takes_formulas_as_outputs_and_constants_as_inputs() -> TestResult {
+/// The references of the outputs and of the inputs that the detection finds in the workbook of [`model`].
+fn detected_references() -> Result<(Vec<String>, Vec<String>), Box<dyn std::error::Error>> {
     let manifest = detect(&model()?)?;
-    let outputs: Vec<&str> = manifest
-        .outputs
-        .iter()
-        .map(|o| o.reference.as_str())
-        .collect();
-    assert!(outputs.contains(&"Calc!A1:A3"), "{outputs:?}");
-    assert!(outputs.contains(&"Calc!B1"), "{outputs:?}");
-    assert!(outputs.contains(&"Calc!B3"), "{outputs:?}");
-    assert!(outputs.contains(&"Calc!D1:D3"), "{outputs:?}");
-    let inputs: Vec<&str> = manifest
-        .inputs
-        .iter()
-        .map(|i| i.reference.as_str())
-        .collect();
-    // The numbers that formulas read are inputs; labels and the cells nothing reads are not.
-    assert!(inputs.contains(&"Data!A1:A3"), "{inputs:?}");
-    assert!(inputs.contains(&"Data!B1"), "{inputs:?}");
-    assert!(inputs.contains(&"Calc!B2"), "{inputs:?}");
+    Ok((
+        manifest.outputs.into_iter().map(|o| o.reference).collect(),
+        manifest.inputs.into_iter().map(|i| i.reference).collect(),
+    ))
+}
+
+#[test]
+fn detection_takes_formulas_as_outputs() -> TestResult {
+    let (outputs, _) = detected_references()?;
+    for reference in ["Calc!A1:A3", "Calc!B1", "Calc!B3", "Calc!D1:D3"] {
+        assert!(
+            outputs.iter().any(|o| o == reference),
+            "{reference} {outputs:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn detection_takes_the_constants_that_formulas_read_as_inputs() -> TestResult {
+    let (_, inputs) = detected_references()?;
+    for reference in ["Data!A1:A3", "Data!B1", "Calc!B2"] {
+        assert!(
+            inputs.iter().any(|i| i == reference),
+            "{reference} {inputs:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn detection_leaves_out_the_labels_and_the_cells_nothing_reads() -> TestResult {
+    let (_, inputs) = detected_references()?;
     assert!(
         !inputs
             .iter()
-            .any(|i| i.contains("C1") || i.contains("D5") || i.starts_with("Notes"))
+            .any(|i| i.contains("C1") || i.contains("D5") || i.starts_with("Notes")),
+        "{inputs:?}"
     );
     Ok(())
 }
 
+/// The references of the inputs that the detection finds in a sheet `S` with the cells `cells`.
+fn inputs_of(
+    cells: Vec<(&str, sheetrs_core::Cell)>,
+) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let book = workbook(&[("S", cells)], &[], &[])?;
+    Ok(detect(&book)?
+        .inputs
+        .into_iter()
+        .map(|input| input.reference)
+        .collect())
+}
+
 /// A blank cell that a formula names by itself is an input; a blank cell inside a range is not.
+#[test]
+fn detection_takes_a_blank_cell_named_alone_as_input() -> TestResult {
+    let inputs = inputs_of(vec![
+        ("A1", formula("B1+SUM(C1:C3)")),
+        ("C1", num(1.0)),
+        ("C3", num(3.0)),
+        ("E1", text("label")),
+    ])?;
+    assert_eq!(inputs, ["S!B1:C1", "S!C3"]);
+    Ok(())
+}
+
 /// When a formula reads cells that its text does not name, every constant is an input.
 #[test]
-fn detection_takes_a_blank_cell_named_alone_as_input_and_every_constant_when_reads_are_unknown()
--> TestResult {
-    let book = workbook(
-        &[(
-            "S",
-            vec![
-                ("A1", formula("B1+SUM(C1:C3)")),
-                ("C1", num(1.0)),
-                ("C3", num(3.0)),
-                ("E1", text("label")),
-            ],
-        )],
-        &[],
-        &[],
-    )?;
-    let inputs: Vec<String> = detect(&book)?
-        .inputs
-        .into_iter()
-        .map(|input| input.reference)
-        .collect();
-    assert_eq!(inputs, ["S!B1:C1", "S!C3"]);
-    let book = workbook(
-        &[(
-            "S",
-            vec![
-                ("A1", formula("INDIRECT(\"C\"&2)")),
-                ("C2", num(2.0)),
-                ("E1", text("label")),
-            ],
-        )],
-        &[],
-        &[],
-    )?;
-    let inputs: Vec<String> = detect(&book)?
-        .inputs
-        .into_iter()
-        .map(|input| input.reference)
-        .collect();
+fn detection_takes_every_constant_as_input_when_the_reads_are_unknown() -> TestResult {
+    let inputs = inputs_of(vec![
+        ("A1", formula("INDIRECT(\"C\"&2)")),
+        ("C2", num(2.0)),
+        ("E1", text("label")),
+    ])?;
     assert_eq!(inputs, ["S!C2", "S!E1"]);
     Ok(())
 }
@@ -184,8 +192,7 @@ fn clock_of(text: &str, date_system: DateSystem) -> Result<Clock, Box<dyn std::e
 }
 
 #[test]
-fn now_reads_a_clock_an_offset_a_timestamp_or_a_serial() -> TestResult {
-    let system = DateSystem::Date1900;
+fn now_reads_a_clock_and_an_offset() -> TestResult {
     assert_eq!("local".parse::<Now>()?, Now::Local);
     assert_eq!("utc".parse::<Now>()?, Now::Utc);
     assert_eq!("+05:30".parse::<Now>()?, offset(330));
@@ -193,8 +200,22 @@ fn now_reads_a_clock_an_offset_a_timestamp_or_a_serial() -> TestResult {
     assert_eq!("+00:00".parse::<Now>()?, offset(0));
     assert_eq!("-00:00".parse::<Now>()?, offset(0));
     assert_eq!("+23:59".parse::<Now>()?, offset(1_439));
+    Ok(())
+}
+
+#[test]
+fn now_reads_a_serial() -> TestResult {
     assert_eq!("46000.5".parse::<Now>()?, Now::Serial(46_000.5));
-    assert_eq!(clock_of("46000.5", system)?, Clock::Fixed(46_000.5));
+    assert_eq!(
+        clock_of("46000.5", DateSystem::Date1900)?,
+        Clock::Fixed(46_000.5)
+    );
+    Ok(())
+}
+
+#[test]
+fn now_reads_a_timestamp() -> TestResult {
+    let system = DateSystem::Date1900;
     // 1970-01-01 is the serial 25569 of the 1900 system.
     assert_eq!(clock_of("1970-01-01", system)?, Clock::Fixed(25_569.0));
     assert_eq!(clock_of("2026-11-27", system)?, Clock::Fixed(46_353.0));
