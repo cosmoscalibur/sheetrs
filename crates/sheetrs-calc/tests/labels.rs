@@ -2,12 +2,13 @@
 //! reads it in a document of ODS: each case of `labels_cases.tsv` is a sheet and the value that the oracle shows
 //! in `labels_observations.tsv` for the cells it reads, with the setting of the document that finds the labels
 //! on and off. The edits of the cases (`edit:` lines) are made after each case is calculated; the steps of
-//! `LABEL_CELLS_THE_ORACLE_ANSWERS_WITH_THE_HELD_VALUE` are the open defect of `model/settings.md` (the oracle keeps the value of a formula that reads a
+//! `labels_open_defects_*.tsv` are the open defect of `model/settings.md` (the oracle keeps the value of a formula that reads a
 //! label after a calculation of everything), and the test fails when one of them stops differing.
 
 use std::collections::HashMap;
 use std::error::Error as StdError;
 use std::fs;
+use std::path::Path;
 
 use sheetrs_calc::{Clock, Dependencies, Options, recalculate};
 use sheetrs_core::{
@@ -18,6 +19,7 @@ type TestResult = Result<(), Box<dyn StdError>>;
 
 const NOW: Clock = Clock::Fixed(46_000.5);
 
+const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../sheetrs-testkit/data");
 const CASES: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../sheetrs-testkit/data/labels_cases.tsv"
@@ -54,12 +56,18 @@ fn shown(workbook: &Workbook, sheet: &str, pos: CellPos) -> String {
 }
 
 /// The cells, by step of the edits, that the oracle answers with the value it held and the engine calculates again
-/// from the name (see the open defects of `model/settings.md`).
-const LABEL_CELLS_THE_ORACLE_ANSWERS_WITH_THE_HELD_VALUE: &[(&str, &str)] = &[
-    ("label_below_text", "D2"),
-    ("label_retyped_hard", "D2"),
-    ("label_cleared_hard", "D2"),
-];
+/// from the name, as (step, cell), from the files `labels_open_defects_*.tsv` (one for each cause); see
+/// `docs/specs/model/settings.md`.
+fn open_defects() -> Result<Vec<(String, String)>, Box<dyn StdError>> {
+    sheetrs_testkit::defects::rows(Path::new(DATA), "labels")?
+        .into_iter()
+        .map(|row| {
+            row.split_once('\t')
+                .map(|(step, cell)| (step.to_owned(), cell.to_owned()))
+                .ok_or_else(|| format!("not a row: {row:?}").into())
+        })
+        .collect()
+}
 
 /// The edits of `cases` that are for the case `name`: the step, the cell, what it is given and the cells that are read.
 fn edits_of<'a>(cases: &'a str, name: &str) -> Vec<(&'a str, &'a str, &'a str, bool)> {
@@ -178,6 +186,7 @@ fn labels_are_names_as_the_oracle_reads_them() -> TestResult {
             fields[2].to_owned(),
         );
     }
+    let open_defects = open_defects()?;
     let mut differences = Vec::new();
     let mut open = Vec::new();
     let all_cases = fs::read_to_string(CASES)?;
@@ -193,9 +202,9 @@ fn labels_are_names_as_the_oracle_reads_them() -> TestResult {
                 let theirs = observed
                     .get(&(step.to_owned(), address.to_owned()))
                     .ok_or("not observed")?;
-                let listed = LABEL_CELLS_THE_ORACLE_ANSWERS_WITH_THE_HELD_VALUE
+                let listed = open_defects
                     .iter()
-                    .find(|(open_step, open_cell)| *open_step == step && *open_cell == address);
+                    .find(|(open_step, open_cell)| open_step == step && open_cell == address);
                 if *theirs == ours {
                     if let Some(listed) = listed {
                         differences.push(format!(
@@ -205,7 +214,7 @@ fn labels_are_names_as_the_oracle_reads_them() -> TestResult {
                     continue;
                 }
                 if let Some(listed) = listed {
-                    open.push(*listed);
+                    open.push(listed);
                 } else {
                     differences.push(format!(
                         "{step} {address}: oracle {theirs:?}, calculated {ours:?}"
@@ -222,9 +231,9 @@ fn labels_are_names_as_the_oracle_reads_them() -> TestResult {
         }
     }
     assert!(differences.is_empty(), "\n{}", differences.join("\n"));
-    for listed in LABEL_CELLS_THE_ORACLE_ANSWERS_WITH_THE_HELD_VALUE {
+    for listed in &open_defects {
         assert!(
-            open.contains(listed),
+            open.contains(&listed),
             "{listed:?} is not in the cases: remove it"
         );
     }

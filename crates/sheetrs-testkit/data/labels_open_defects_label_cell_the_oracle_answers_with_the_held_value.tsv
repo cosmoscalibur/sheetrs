@@ -1,0 +1,4 @@
+# The cells (step of `labels_cases.tsv` and cell) that read a label after an edit, where the oracle keeps the value of a formula that reads a label after a calculation of everything and the engine calculates it again from the name; the cause is in `docs/specs/model/settings.md`.
+label_below_text	D2
+label_retyped_hard	D2
+label_cleared_hard	D2
