@@ -83,16 +83,24 @@ fn circular_references_are_found_with_the_formulas_of_each_loop() -> TestResult 
 }
 
 #[test]
-fn circular_references_are_found_across_sheets_names_and_arrays() -> TestResult {
+fn circular_references_are_found_across_sheets() -> TestResult {
     let mut workbook = Workbook::new();
     let mut first = workbook.sheet_builder("S1");
-    fill(&mut first, &[(0, 0, "S2!A1*2"), (4, 0, "total+1")])?;
-    first.fill_array(at(0, 2), at(2, 2), "B1:B3+D2")?;
-    fill(&mut first, &[(1, 3, "SUM(C1:C3)"), (0, 4, "LET(x,E2,x)")])?;
+    fill(&mut first, &[(0, 0, "S2!A1*2")])?;
     first.finish();
     let mut second = workbook.sheet_builder("S2");
     fill(&mut second, &[(0, 0, "SUM(S1:S2!A1:A2)")])?;
     second.finish();
+    assert_eq!(
+        find_circular_references(&workbook),
+        vec![vec![(0, at(0, 0)), (1, at(0, 0))]]
+    );
+    assert_calculation_agrees(&mut workbook)
+}
+
+#[test]
+fn circular_references_are_found_through_names() -> TestResult {
+    let mut workbook = workbook_of(&[(4, 0, "total+1")])?;
     workbook.define_name(NamedExpression {
         name: "total".to_owned(),
         scope: None,
@@ -101,28 +109,70 @@ fn circular_references_are_found_across_sheets_names_and_arrays() -> TestResult 
     });
     assert_eq!(
         find_circular_references(&workbook),
-        vec![
-            vec![(0, at(0, 0)), (1, at(0, 0))],
-            vec![(0, at(0, 2)), (0, at(1, 3))],
-            vec![(0, at(4, 0))],
-        ]
+        vec![vec![(0, at(4, 0))]]
     );
     assert_calculation_agrees(&mut workbook)
 }
 
 #[test]
-fn a_branch_that_is_not_taken_is_a_circular_reference_and_a_reader_of_a_place_is_not() -> TestResult
+fn circular_references_are_found_through_arrays() -> TestResult {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    sheet.fill_array(at(0, 2), at(2, 2), "B1:B3+D2")?;
+    fill(&mut sheet, &[(1, 3, "SUM(C1:C3)")])?;
+    sheet.finish();
+    assert_eq!(
+        find_circular_references(&workbook),
+        vec![vec![(0, at(0, 2)), (0, at(1, 3))]]
+    );
+    assert_calculation_agrees(&mut workbook)
+}
+
+#[test]
+fn a_variable_of_let_is_not_a_circular_reference() -> TestResult {
+    let mut workbook = workbook_of(&[(0, 4, "LET(x,E2,x)")])?;
+    assert_eq!(
+        find_circular_references(&workbook),
+        Vec::<Vec<(usize, CellPos)>>::new()
+    );
+    assert_calculation_agrees(&mut workbook)
+}
+
+#[test]
+fn a_reader_of_a_place_is_not_a_circular_reference() -> TestResult {
+    // `ROW` and `COLUMNS` look at the place of their cells and not at their values.
+    let mut workbook = workbook_of(&[(0, 0, "ROW(A1)+COLUMNS(A1:A2)")])?;
+    assert_eq!(
+        find_circular_references(&workbook),
+        Vec::<Vec<(usize, CellPos)>>::new()
+    );
+    let report = recalculate(&mut workbook, ALL)?;
+    assert_eq!(report.circular_at, []);
+    Ok(())
+}
+
+#[test]
+fn a_branch_that_is_not_taken_is_a_circular_reference_and_not_a_circular_calculation() -> TestResult
 {
-    // `ROW` and `COLUMNS` look at the place of their cells; the branch of `IF` that reads its own
-    // cell is not taken when the formula is calculated, and is read all the same.
-    let mut workbook = workbook_of(&[
-        (0, 0, "ROW(A1)+COLUMNS(A1:A2)"),
-        (0, 1, "IF(1,5,B1)"),
-        (0, 2, "INDIRECT(\"C1\")"),
-    ])?;
+    // The branch of `IF` that reads its own cell is not taken when the formula is calculated, and is
+    // read all the same.
+    let mut workbook = workbook_of(&[(0, 1, "IF(1,5,B1)")])?;
     assert_eq!(
         find_circular_references(&workbook),
         vec![vec![(0, at(0, 1))]]
+    );
+    let report = recalculate(&mut workbook, ALL)?;
+    assert_eq!(report.circular_at, []);
+    Ok(())
+}
+
+#[test]
+fn a_cell_that_indirect_reads_is_a_circular_calculation_and_not_a_circular_reference() -> TestResult
+{
+    let mut workbook = workbook_of(&[(0, 2, "INDIRECT(\"C1\")")])?;
+    assert_eq!(
+        find_circular_references(&workbook),
+        Vec::<Vec<(usize, CellPos)>>::new()
     );
     let report = recalculate(&mut workbook, ALL)?;
     assert_eq!(report.circular_at, vec![(0, at(0, 2))]);
