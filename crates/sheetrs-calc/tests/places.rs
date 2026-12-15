@@ -80,8 +80,9 @@ fn number_at(workbook: &Workbook, pos: CellPos) -> Result<Value, Box<dyn std::er
 /// reader is: the office tells those formulas, and `ISFORMULA` gives another result when the cell
 /// goes from a value to a formula. `readers_of` and `Dependencies::recalculate_changed` follow the
 /// same rule.
-#[test]
-fn changed_cell_calculates_position_readers() -> TestResult {
+/// The workbook where `A5` changed, with the formulas that read its place and one that does not read it, calculated
+/// from the dependencies.
+fn after_a_change_of_a5() -> Result<(Workbook, sheetrs_calc::Report), Box<dyn std::error::Error>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     sheet.set(at(4, 0), &cached("1"))?;
@@ -96,10 +97,22 @@ fn changed_cell_calculates_position_readers() -> TestResult {
         &[(0, at(4, 0), at(4, 0))],
         sheetrs_calc::Clock::Fixed(45_000.0),
     )?;
+    Ok((workbook, report))
+}
+
+#[test]
+fn changed_cell_calculates_position_readers() -> TestResult {
+    let (workbook, report) = after_a_change_of_a5()?;
     assert_eq!(report.calculated, 3);
     assert_eq!(number_at(&workbook, at(0, 1))?, Value::Number(5.0));
     assert_eq!(number_at(&workbook, at(1, 1))?, Value::Bool(true));
     assert_eq!(number_at(&workbook, at(2, 1))?, Value::Number(3.0));
+    Ok(())
+}
+
+#[test]
+fn changed_cell_keeps_the_formulas_that_do_not_read_it() -> TestResult {
+    let (workbook, _) = after_a_change_of_a5()?;
     assert_eq!(number_at(&workbook, at(3, 1))?, Value::Number(CACHED));
     Ok(())
 }
