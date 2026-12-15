@@ -5,6 +5,7 @@
 //! The setting is one value of the process, so everything that depends on it is one test.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use sheetrs_calc::{Clock, Options, recalculate};
 use sheetrs_core::{Cell, CellPos, Formula, Value, Workbook};
@@ -12,6 +13,7 @@ use sheetrs_formula::{StringConversion, TextConversion, set_text_conversion};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
+const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../sheetrs-testkit/data");
 const TABLE: &str = include_str!("../../sheetrs-testkit/data/conversion_observations.tsv");
 
 fn unescaped(text: &str) -> String {
@@ -40,11 +42,23 @@ fn escaped(text: &str) -> String {
     text.replace('\\', "\\\\").replace('\t', "\\t")
 }
 
-/// The cell that differs from the oracle by one unit of the last place: the oracle
-/// adds `1` to the time `25:00` read under the setting that converts only what is not ambiguous
-/// and gets the number before the one that `A1*1` gets for the same text; the cause is not found.
-const TIME_25_00_PLUS_ONE_UNDER_UNAMBIGUOUS_CONVERSION: &[(u8, &str, &str)] =
-    &[(2, "25:00", "A1+1")];
+/// A cell of the table of one setting: the mode, the text and the formula.
+type OpenCell = (u8, String, String);
+
+/// The cells that differ from the oracle by one unit of the last place, from the files
+/// `conversion_open_defects_*.tsv` (one for each cause); see `docs/specs/model/settings.md`.
+fn open_defects() -> Result<Vec<OpenCell>, Box<dyn std::error::Error>> {
+    sheetrs_testkit::defects::rows(Path::new(DATA), "conversion")?
+        .into_iter()
+        .map(|row| {
+            let fields: Vec<&str> = row.split('\t').collect();
+            let [mode, text, formula] = fields[..] else {
+                return Err(format!("not a row: {row:?}").into());
+            };
+            Ok((mode.parse()?, text.to_owned(), formula.to_owned()))
+        })
+        .collect()
+}
 
 /// The lines of the table of one setting, as (text, formula, result).
 type Group = Vec<(String, String, String)>;
@@ -66,6 +80,7 @@ fn settings() -> BTreeMap<(u8, bool), Group> {
 
 #[test]
 fn text_conversion_follows_the_setting() -> TestResult {
+    let open_defects = open_defects()?;
     let mut found = Vec::new();
     for ((mode, empty_as_zero), group) in settings() {
         set_text_conversion(TextConversion {
@@ -130,8 +145,11 @@ fn text_conversion_follows_the_setting() -> TestResult {
                     |cell| escaped(&shown(&cell.to_cell().value)),
                 );
                 let theirs = &group[line].2;
-                if TIME_25_00_PLUS_ONE_UNDER_UNAMBIGUOUS_CONVERSION
-                    .contains(&(mode, text, expression))
+                if open_defects
+                    .iter()
+                    .any(|(open_mode, open_text, open_formula)| {
+                        *open_mode == mode && open_text == text && open_formula == expression
+                    })
                 {
                     // One unit of the last place away, in the one direction that was measured.
                     let bits = |shown: &str| u64::from_str_radix(&shown[2..], 16).ok();

@@ -1,0 +1,2 @@
+# The cells of `conversion_observations.tsv` (mode, text and formula) where the oracle adds 1 to the time `25:00` read under the setting that converts only what is not ambiguous and gets the number before the one that `A1*1` gets for the same text, one unit of the last place away; the cause is not found and is in `docs/specs/model/settings.md`.
+2	25:00	A1+1
