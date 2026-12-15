@@ -41,7 +41,7 @@ that differ by the last bits as equal (measured by `observe_clock.py` on a creat
 recalculations). On WebAssembly, which has no zone to read (measured in
 [WebAssembly](../compile/wasm.md)), `Local` reads UTC and `Report::warnings` says so. Tests: `utc_clock_is_the_system_time`,
 `offset_clock_is_the_system_time_in_utc_plus_the_offset`, `local_clock_is_the_system_time_in_the_zone_of_the_system`,
-`local_clock_gives_no_warning_where_the_system_has_a_zone`, `local_clock_reads_utc_and_warns_on_webassembly`,
+`local_clock_gives_no_warning_where_the_system_has_a_zone`, `local_clock_reads_utc_on_webassembly`, `local_clock_warns_once_on_webassembly`,
 `each_call_of_now_reads_the_system_clock`, `two_calls_in_one_formula_compare_equal`, `two_calls_of_now_in_one_formula_are_two_readings_under_a_second_apart`, `two_calls_of_now_at_a_given_moment_are_the_same_moment`,
 `every_call_of_now_gives_the_moment_that_is_given`, `every_call_of_today_gives_the_day_of_the_moment_that_is_given`, `a_formula_that_calls_neither_now_nor_today_does_not_read_the_clock`, `a_formula_that_calls_now_or_today_reads_the_clock` and `an_offset_is_under_a_day` in `sheetrs-calc`, and
 `calls_of_now_read_the_clock_apart` (oracle).

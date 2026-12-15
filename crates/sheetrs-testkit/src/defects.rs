@@ -6,7 +6,7 @@ use std::fs;
 use std::path::Path;
 
 /// The rows of the files of `data` named `<set>_open_defects_*.tsv`, with the comment lines left out
-/// (a `#` followed by a space, so that a row can be a formula that starts with `#REF!`), in the order of
+/// (a `#` alone or followed by a space, so that a row can be a formula that starts with `#REF!`), in the order of
 /// the file names. A row that starts with `# ` is written with a backslash before the `#`, which is not part of it.
 ///
 /// # Errors

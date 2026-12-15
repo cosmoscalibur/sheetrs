@@ -180,7 +180,7 @@ of it is calculated as the oracle does (within the tolerance of `numeric_toleran
 Each list is a data file `<set>_open_defects_<cause>.tsv` of `crates/sheetrs-testkit/data` (`bessel_open_defects_last_places.tsv`,
 `formula_open_defects_sheet_run_followed_by_a_column_or_row.tsv`) read with `sheetrs_testkit::defects::rows`: one file for each cause,
 named by the behavior that differs (a name such as `known`, `open` or `held out` says nothing about it), with the cause in its first
-line, and the cause is documented in the open defects of `docs/specs`. A line that starts with `# ` is a comment, so a row that starts with it is written with a backslash before the `#`.
+line, and the cause is documented in the open defects of `docs/specs`. A line that is `#` alone or starts with `# ` is a comment, so a row that starts with it is written with a backslash before the `#`.
 
 A case that the oracle data already covers needs no test of its own. A valuable test that is badly stated is rewritten, and a
 behavior left without a test by a removal gets a functional one.

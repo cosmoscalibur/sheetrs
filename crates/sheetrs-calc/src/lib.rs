@@ -83,7 +83,7 @@ impl Clock {
 }
 
 /// The offset from UTC, in seconds, of the time zone of the system at the instant `seconds` after the Unix epoch, and
-/// whether it is UTC because the platform has no time zone.
+/// whether it is UTC because the platform has no time zone, or the instant is outside the range that `jiff` represents.
 #[cfg(not(target_family = "wasm"))]
 fn local_offset(seconds: i64) -> (i64, bool) {
     jiff::Timestamp::new(seconds, 0).map_or((0, true), |instant| {

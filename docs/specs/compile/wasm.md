@@ -42,7 +42,7 @@ The moment of `--now` is read with `jiff` on every target, including WebAssembly
 
 | Behaviour | Test |
 | --- | --- |
-| The local clock reads UTC on WebAssembly and the report warns once, only when `NOW` or `TODAY` read it; the other clocks give no warning. | `local_clock_reads_utc_and_warns_on_webassembly` in `sheetrs-calc` (runs under `scripts/ci-local.sh`) |
+| The local clock reads UTC on WebAssembly and the report warns once, only when `NOW` or `TODAY` read it; the other clocks give no warning. | `local_clock_reads_utc_on_webassembly` and `local_clock_warns_once_on_webassembly` in `sheetrs-calc` (runs under `scripts/ci-local.sh`) |
 | Under the WebAssembly runtime, a payload with the local clock warns on the standard error and runs; the UTC clock, a given moment, and a workbook that reads no clock give no warning. | `wasm_reads_the_local_clock_as_utc_and_warns` in `sheetrs-cli` (needs `wasmtime` and the target) |
 | The artifact made of the WebAssembly runtime and the same module with a payload kept apart give, for three sets of inputs, the same bytes of output as the native runtime, for a workbook with numbers, texts, errors, a name, an array formula and volatile functions with the clock and the seed given. | `the_wasm_runtime_gives_what_the_native_runtime_gives` in `sheetrs-cli` (needs `wasmtime` and the target) |
 | The compilation of a workbook that calls `NOW` with the local clock carries the warning in its report on WebAssembly, and gives none where the system has a zone. | `compilation_carries_the_warnings_of_its_calculation` in `sheetrs-compile` (runs under `scripts/ci-local.sh`) |

@@ -787,7 +787,7 @@ fn workbook_part_unknown_entity_refused() -> TestResult {
 #[test]
 fn malformed_part_keeps_cells_before() -> TestResult {
     // `LibreOffice` reads up to the first thing that is not well-formed XML and keeps the cells
-    // that were complete before it (`worksheet_part_variants` measures it).
+    // that were complete before it (`worksheet_part_variants_are_read_as_the_oracle_reads_them` measures it).
     let main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
     let first = r#"<row r="1"><c r="A1"><v>1</v></c></row>"#;
     for (name, bad) in [
@@ -829,7 +829,7 @@ fn malformed_part_keeps_cells_before() -> TestResult {
 
 #[test]
 fn children_of_foreign_element_ignored() -> TestResult {
-    // As the oracle reads them (`worksheet_part_variants`): an element of another namespace is not
+    // As the oracle reads them (`worksheet_part_variants_are_read_as_the_oracle_reads_them`): an element of another namespace is not
     // read, nor is anything inside it, whichever namespace the inside has.
     let main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
     let part = format!(
