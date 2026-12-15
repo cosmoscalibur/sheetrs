@@ -143,7 +143,11 @@ fn assert_same(cases: Vec<Case>) -> Result<(), Box<dyn StdError>> {
         let (single, blocks, in_blocks) =
             same(&part_package(&root, &format!("{inner}</sheetData>"))?);
         assert_eq!(single, blocks, "{name}");
-        assert_eq!(in_blocks, usize::from(name == "plain"), "{name}");
+        assert_eq!(
+            in_blocks,
+            usize::from(name == "plain" && !cfg!(target_family = "wasm")),
+            "{name}"
+        );
     }
     Ok(())
 }

@@ -9,6 +9,10 @@ use sheetrs_xlsx::{read, read_parallel, worksheets_read_in_blocks};
 mod common;
 use common::single_sheet_package_with;
 
+/// How many worksheets are read in blocks when their blocks can be: a WASM target has no threads, so it reads each
+/// worksheet in one piece.
+const READ_IN_BLOCKS: usize = if cfg!(target_family = "wasm") { 0 } else { 1 };
+
 /// Serializes the reads in blocks of the tests of this file, which count them in the same process.
 static COUNTING: Mutex<()> = Mutex::new(());
 
@@ -42,7 +46,7 @@ fn parallel_reader_matches_sequential() -> Result<(), Box<dyn StdError>> {
     for workers in [2, 3, 8] {
         let (parallel, in_blocks) = read_counted(&package, workers)?;
         assert_eq!(
-            in_blocks, 1,
+            in_blocks, READ_IN_BLOCKS,
             "a plain worksheet is read in blocks, {workers} workers"
         );
 
@@ -82,7 +86,7 @@ fn shared_group_spanning_blocks_whole() -> Result<(), Box<dyn StdError>> {
         for workers in [2, 8] {
             let (parallel, in_blocks) = read_counted(&package, workers)?;
             assert_eq!(
-                in_blocks, 1,
+                in_blocks, READ_IN_BLOCKS,
                 "a shared group that spans blocks is read in blocks, {workers} workers"
             );
 
@@ -127,7 +131,7 @@ fn array_formula_across_blocks_matches_sequential() -> Result<(), Box<dyn StdErr
     for workers in [2, 8] {
         let (parallel, in_blocks) = read_counted(&package, workers)?;
         assert_eq!(
-            in_blocks, 1,
+            in_blocks, READ_IN_BLOCKS,
             "an array formula that spans blocks is read in blocks, {workers} workers"
         );
 
