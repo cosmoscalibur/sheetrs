@@ -51,11 +51,11 @@ calls glibc, gives the oracle's bits for the first three):
   `NORM.DIST` are `0.5*erfc(-x*0.7071067811865476)`; the engine calls `erf` and `erfc` of `libm` (`fmath`), whose result
   is the oracle's within one unit for `ERF`, and within two for `ERFC` and `NORMSDIST`, which multiply two exponentials in the
   tail. Of the 600 arguments of `the_normal_distribution_functions_agree_with_the_oracle_to_two_units_of_the_last_place`, the calls that differ are listed with their
-  units (7 of `ERF` at 1, 2 of `ERFC` and 11 of `NORMSDIST` at 2), and the test fails when one is calculated as the oracle.
+  units in `oracle_normal_open_defects_erf_last_place_of_the_library.tsv`, `oracle_normal_open_defects_erfc_last_places_of_the_tail.tsv` and `oracle_normal_open_defects_normsdist_last_places_of_the_tail.tsv`, and the test fails when one is calculated as the oracle.
 - `NORMSINV`, `NORMINV` and the functions that rest on the quantile give the oracle's bits with the rational
   approximations of the algorithm AS 241 (Wichura, 1988, `PPND16`), published, without a refinement step
   (`functions/normal_inverse.rs`), except two of the 600 probabilities of `the_normal_distribution_functions_agree_with_the_oracle_to_two_units_of_the_last_place` (one unit away, and
-  two), whose cause is not found; a probability of 0 or 1 is `#VALUE!` and one outside 0 to 1 is `Err:502`.
+  two, listed in `oracle_normal_open_defects_normsinv_probabilities_of_unknown_cause.tsv`), whose cause is not found; a probability of 0 or 1 is `#VALUE!` and one outside 0 to 1 is `Err:502`.
 - `GAUSS` is not the distribution function minus a half: the oracle evaluates a series of its own for each stretch of the
   argument, and the series are cut short, so between 0.5 and 1 it differs from the exact value by up to millions of
   units of the last place. From the measures (`functions/gauss.rs`): up to 1 a series in `x` squared with the coefficients
@@ -89,7 +89,7 @@ The rows were recalculated with the functions of Rust's standard library (glibc)
 `GAUSS` algorithms changed. A row that glibc leaves at one unit or none is of the library: an approved exception when its cap is
 under 25 and an open defect with the reason `libm over the ceiling` otherwise; a row of the distributions that glibc leaves at
 under 25 units and not over its cap is an exception of that family, with the units glibc leaves; the others are open defects
-with the reason `not libm`. The 336 inputs of `distributions_last_places.txt` and `stats_tests_last_places.txt` that still differ: 83 are an error
+with the reason `not libm`. The 336 inputs of `distributions_open_defects_last_places.tsv` and `stats_open_defects_test_statistics_last_places.tsv` that still differ: 83 are an error
 of another kind, 2 give the oracle's bits with glibc and 238 differ with glibc too (the incomplete beta function and the
 quantiles that search over it), so they are not of the library.
 

@@ -1,4 +1,4 @@
-# The calls of `rounding_lookups_line_breaks_code_pages_and_unique_match_the_oracle` that cut a number just under a whole number to the whole number below where the oracle gives the whole number; the cause is in `docs/specs/formulas/values.md`.
+# The calls of `rounddown_and_trunc_just_under_a_whole_number_match_the_oracle_but_for_the_open_defects` that cut a number just under a whole number to the whole number below where the oracle gives the whole number; the cause is in `docs/specs/formulas/values.md`.
 ROUNDDOWN(0.9999999999999993,0)
 TRUNC(0.9999999999999993,0)
 ROUNDDOWN(1.9999999999999947,0)

@@ -46,7 +46,7 @@ fn escaped(text: &str) -> String {
 type OpenCell = (u8, String, String);
 
 /// The cells that differ from the oracle by one unit of the last place, from the files
-/// `conversion_open_defects_*.tsv` (one for each cause); see `docs/specs/model/settings.md`.
+/// `conversion_open_defects_*.tsv` (one for each cause); see `docs/specs/formulas/values.md`.
 fn open_defects() -> Result<Vec<OpenCell>, Box<dyn std::error::Error>> {
     sheetrs_testkit::defects::rows(Path::new(DATA), "conversion")?
         .into_iter()

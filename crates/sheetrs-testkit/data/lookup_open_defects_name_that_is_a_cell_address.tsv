@@ -1,2 +1,2 @@
-# The inputs of `lookup_inputs.txt` that read the name `N1`, which is a cell address; the cause is in `docs/specs/formulas/values.md`.
+# The inputs of `lookup_inputs.txt` that read the name `N1`, which is a cell address: ODS writes it with `_` and the formula is not read again as the same; the cause is in `docs/specs/formulas/text.md`.
 N1
