@@ -63,32 +63,55 @@ fn value_of(workbook: &Workbook, row: u32, col: u32) -> Result<Value, Box<dyn St
 }
 
 #[test]
-fn the_readers_of_a_stale_cell_and_of_a_volatile_one_are_calculated_again()
--> Result<(), Box<dyn StdError>> {
+fn the_readers_of_a_stale_cell_are_calculated_again() -> Result<(), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     put(&mut sheet, 0, 0, Value::Number(1.0), None, false)?;
     // `B1` is stale and `C1`, which reads it, keeps the value it holds.
     put_loaded(&mut sheet, 0, 1, -1.0, "A1+1")?;
     put(&mut sheet, 0, 2, Value::Number(-2.0), Some("B1*2"), false)?;
+    sheet.finish();
+    let report = recalculate(&mut workbook, OPTIONS)?;
+    assert_eq!(value_of(&workbook, 0, 1)?, Value::Number(2.0));
+    assert_eq!(value_of(&workbook, 0, 2)?, Value::Number(-2.0));
+    assert_eq!(
+        (report.formulas, report.stale, report.calculated),
+        (2, 1, 1)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_formula_that_reads_only_constants_keeps_its_value() -> Result<(), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    put(&mut sheet, 0, 0, Value::Number(1.0), None, false)?;
     // `D1` reads only the constant, and is trusted.
     put(&mut sheet, 0, 3, Value::Number(-4.0), Some("A1+10"), false)?;
-    // `E1` is volatile and the formulas that read it, directly or through others, are calculated
-    // in turn, in the reverse order of the columns.
+    sheet.finish();
+    let report = recalculate(&mut workbook, OPTIONS)?;
+    assert_eq!(value_of(&workbook, 0, 3)?, Value::Number(-4.0));
+    assert_eq!(report.calculated, 0);
+    Ok(())
+}
+
+/// `E1` is volatile and the formulas that read it, directly or through others, are calculated in turn, in the
+/// reverse order of the columns.
+#[test]
+fn the_readers_of_a_volatile_cell_are_calculated_again() -> Result<(), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
     put(&mut sheet, 0, 4, Value::Number(-5.0), Some("NOW()"), false)?;
     put(&mut sheet, 0, 5, Value::Number(-6.0), Some("E1+1"), false)?;
     put(&mut sheet, 0, 6, Value::Number(-7.0), Some("F1+100"), false)?;
     sheet.finish();
     let report = recalculate(&mut workbook, OPTIONS)?;
-    assert_eq!(value_of(&workbook, 0, 1)?, Value::Number(2.0));
-    assert_eq!(value_of(&workbook, 0, 2)?, Value::Number(-2.0));
-    assert_eq!(value_of(&workbook, 0, 3)?, Value::Number(-4.0));
     assert_eq!(value_of(&workbook, 0, 4)?, Value::Number(46_000.5));
     assert_eq!(value_of(&workbook, 0, 5)?, Value::Number(46_001.5));
     assert_eq!(value_of(&workbook, 0, 6)?, Value::Number(46_101.5));
     assert_eq!(
         (report.formulas, report.stale, report.calculated),
-        (6, 1, 4)
+        (3, 0, 3)
     );
     Ok(())
 }
@@ -476,33 +499,58 @@ fn a_blocked_spill_is_an_error_only_for_a_dynamic_array() -> Result<(), Box<dyn 
     Ok(())
 }
 
-#[test]
-fn spill_past_the_last_row_or_column_errors() -> Result<(), Box<dyn StdError>> {
+/// The values of the dynamic arrays `ROW(A1:A3)` anchored at `rows` and `COLUMN(A1:C1)` anchored at `columns`, as
+/// (row, column) of their anchors.
+fn spills(rows: &[(u32, u32)], columns: &[(u32, u32)]) -> Result<Vec<Value>, Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
-    for (row, column) in [
-        (1_048_573_u32, 0_u32),
-        (1_048_574, 2),
-        (2, 16_381),
-        (0, 16_383),
-    ] {
-        let anchor = CellPos { row, col: column };
-        let (formula, last) = if column == 16_381 || column == 16_383 {
-            ("COLUMN(A1:C1)", anchor)
-        } else {
-            ("ROW(A1:A3)", anchor)
+    for (anchor, formula) in rows
+        .iter()
+        .map(|at| (at, "ROW(A1:A3)"))
+        .chain(columns.iter().map(|at| (at, "COLUMN(A1:C1)")))
+    {
+        let anchor = CellPos {
+            row: anchor.0,
+            col: anchor.1,
         };
-        sheet.fill_array(anchor, last, formula)?;
+        sheet.fill_array(anchor, anchor, formula)?;
         sheet.mark_dynamic_array(anchor);
     }
     sheet.finish();
     recalculate(&mut workbook, OPTIONS)?;
-    let spill = Value::Error(ErrorKind::Other("#SPILL!".into()));
-    // The first fits in the last three rows and the third in the last three columns; the others pass.
-    assert_eq!(value_of(&workbook, 1_048_573, 0)?, Value::Number(1.0));
-    assert_eq!(value_of(&workbook, 1_048_574, 2)?, spill);
-    assert_eq!(value_of(&workbook, 2, 16_381)?, Value::Number(1.0));
-    assert_eq!(value_of(&workbook, 0, 16_383)?, spill);
+    rows.iter()
+        .chain(columns)
+        .map(|at| value_of(&workbook, at.0, at.1))
+        .collect()
+}
+
+#[test]
+fn a_spill_that_fits_in_the_last_rows_is_calculated() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(spills(&[(1_048_573, 0)], &[])?, [Value::Number(1.0)]);
+    Ok(())
+}
+
+#[test]
+fn a_spill_past_the_last_row_is_an_error() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(
+        spills(&[(1_048_574, 2)], &[])?,
+        [Value::Error(ErrorKind::Other("#SPILL!".into()))]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_spill_that_fits_in_the_last_columns_is_calculated() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(spills(&[], &[(2, 16_381)])?, [Value::Number(1.0)]);
+    Ok(())
+}
+
+#[test]
+fn a_spill_past_the_last_column_is_an_error() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(
+        spills(&[], &[(0, 16_383)])?,
+        [Value::Error(ErrorKind::Other("#SPILL!".into()))]
+    );
     Ok(())
 }
 
@@ -565,7 +613,8 @@ fn an_empty_cell_of_an_array_reads_zero() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn concatenate_maps_over_arrays_and_cuts_ranges() -> Result<(), Box<dyn StdError>> {
+fn concatenate_cuts_a_range_outside_an_array_to_the_cell_of_the_row_of_the_formula()
+-> Result<(), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     put(&mut sheet, 0, 0, Value::Text("x".into()), None, false)?;
@@ -578,6 +627,18 @@ fn concatenate_maps_over_arrays_and_cuts_ranges() -> Result<(), Box<dyn StdError
         Some("CONCATENATE(A1:A3)"),
         true,
     )?;
+    sheet.finish();
+    recalculate(&mut workbook, OPTIONS)?;
+    assert_eq!(value_of(&workbook, 0, 2)?, Value::Text("x".into()));
+    Ok(())
+}
+
+#[test]
+fn concatenate_maps_over_a_range_where_an_array_is_calculated() -> Result<(), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    put(&mut sheet, 0, 0, Value::Text("x".into()), None, false)?;
+    put(&mut sheet, 2, 0, Value::Text("y".into()), None, false)?;
     sheet.fill_array(
         CellPos { row: 0, col: 4 },
         CellPos { row: 0, col: 4 },
@@ -593,37 +654,58 @@ fn concatenate_maps_over_arrays_and_cuts_ranges() -> Result<(), Box<dyn StdError
     )?;
     sheet.finish();
     recalculate(&mut workbook, OPTIONS)?;
-    // Outside an array a range is cut to the cell of the row of the formula.
-    assert_eq!(value_of(&workbook, 0, 2)?, Value::Text("x".into()));
     assert_eq!(value_of(&workbook, 0, 4)?, Value::Bool(true));
     assert_eq!(value_of(&workbook, 0, 6)?, Value::Number(2.0));
     Ok(())
 }
 
-#[test]
-fn a_cell_read_as_empty_gives_empty_results_and_the_tests_that_tell_empty_from_text()
--> Result<(), Box<dyn StdError>> {
+/// A workbook where `B1` reads the empty `A1`, and the formulas in `formulas` read `B1`, from column `C`.
+fn after_reading_an_empty_cell(formulas: &[String]) -> Result<Workbook, Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     put(&mut sheet, 0, 1, Value::Empty, Some("A1"), true)?;
-    put(&mut sheet, 0, 2, Value::Empty, Some("B1<>\"\""), true)?;
-    put(&mut sheet, 0, 3, Value::Empty, Some("ISNUMBER(B1)"), true)?;
-    put(&mut sheet, 0, 4, Value::Empty, Some("B1&\"x\""), true)?;
-    put(&mut sheet, 0, 5, Value::Empty, Some("LEN(B1)"), true)?;
-    for (column, criterion) in [(6, "=0"), (7, "<1"), (8, "<>0"), (9, "")] {
-        let formula = format!("COUNTIF(B1,\"{criterion}\")");
-        put(&mut sheet, 0, column, Value::Empty, Some(&formula), true)?;
+    for (column, formula) in (2..).zip(formulas) {
+        put(&mut sheet, 0, column, Value::Empty, Some(formula), true)?;
     }
     sheet.finish();
     recalculate(&mut workbook, OPTIONS)?;
+    Ok(workbook)
+}
+
+#[test]
+fn a_cell_that_reads_an_empty_cell_is_zero() -> Result<(), Box<dyn StdError>> {
+    let workbook = after_reading_an_empty_cell(&[])?;
+    assert_eq!(value_of(&workbook, 0, 1)?, Value::Number(0.0));
+    Ok(())
+}
+
+#[test]
+fn the_tests_that_tell_empty_from_text_take_what_an_empty_cell_gave_as_a_value()
+-> Result<(), Box<dyn StdError>> {
+    let workbook = after_reading_an_empty_cell(&[
+        "B1<>\"\"".to_owned(),
+        "ISNUMBER(B1)".to_owned(),
+        "B1&\"x\"".to_owned(),
+        "LEN(B1)".to_owned(),
+    ])?;
     assert_eq!(value_of(&workbook, 0, 2)?, Value::Bool(false));
     assert_eq!(value_of(&workbook, 0, 3)?, Value::Bool(false));
     assert_eq!(value_of(&workbook, 0, 4)?, Value::Text("0x".into()));
     assert_eq!(value_of(&workbook, 0, 5)?, Value::Number(1.0));
-    for (column, counted) in [(6, 1.0), (7, 1.0), (8, 0.0), (9, 0.0)] {
+    Ok(())
+}
+
+#[test]
+fn a_criterion_of_countif_takes_what_an_empty_cell_gave_as_a_value() -> Result<(), Box<dyn StdError>>
+{
+    let formulas: Vec<String> = ["=0", "<1", "<>0", ""]
+        .iter()
+        .map(|criterion| format!("COUNTIF(B1,\"{criterion}\")"))
+        .collect();
+    let workbook = after_reading_an_empty_cell(&formulas)?;
+    for (column, counted) in [(2, 1.0), (3, 1.0), (4, 0.0), (5, 0.0)] {
         assert_eq!(value_of(&workbook, 0, column)?, Value::Number(counted));
     }
-    assert_eq!(value_of(&workbook, 0, 1)?, Value::Number(0.0));
     Ok(())
 }
 
@@ -966,80 +1048,120 @@ fn each_call_of_now_reads_the_system_clock() -> Result<(), Box<dyn StdError>> {
 /// The calls of `NOW` and `TODAY` inside one formula read the clock apart, as the oracle does (`oracle_clock`), and the
 /// comparison of two readings is the one of any two numbers, which takes them as equal when they differ by the last
 /// bits.
+/// The value of the only formula of a workbook, `formula`, calculated with the clock `clock`.
+fn value_at_clock(formula: &str, clock: Clock) -> Result<Value, Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    put(&mut sheet, 0, 0, Value::Empty, Some(formula), true)?;
+    sheet.finish();
+    recalculate(
+        &mut workbook,
+        Options {
+            now: clock,
+            all: false,
+        },
+    )?;
+    value_of(&workbook, 0, 0)
+}
+
 #[test]
-fn two_calls_in_one_formula_are_two_readings_that_compare_equal() -> Result<(), Box<dyn StdError>> {
-    let value = |formula: &str, clock: Clock| -> Result<Value, Box<dyn StdError>> {
-        let mut workbook = Workbook::new();
-        let mut sheet = workbook.sheet_builder("S1");
-        put(&mut sheet, 0, 0, Value::Empty, Some(formula), true)?;
-        sheet.finish();
-        recalculate(
-            &mut workbook,
-            Options {
-                now: clock,
-                all: false,
-            },
-        )?;
-        value_of(&workbook, 0, 0)
-    };
-    assert_eq!(value("NOW()=NOW()", Clock::Utc)?, Value::Bool(true));
-    assert_eq!(value("TODAY()=TODAY()", Clock::Utc)?, Value::Bool(true));
-    let Value::Number(apart) = value("NOW()-NOW()", Clock::Utc)? else {
+fn two_calls_in_one_formula_compare_equal() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(
+        value_at_clock("NOW()=NOW()", Clock::Utc)?,
+        Value::Bool(true)
+    );
+    assert_eq!(
+        value_at_clock("TODAY()=TODAY()", Clock::Utc)?,
+        Value::Bool(true)
+    );
+    Ok(())
+}
+
+#[test]
+fn two_calls_of_now_in_one_formula_are_two_readings_under_a_second_apart()
+-> Result<(), Box<dyn StdError>> {
+    let Value::Number(apart) = value_at_clock("NOW()-NOW()", Clock::Utc)? else {
         return Err("not a number".into());
     };
     // Under a second, which is 1.2e-5 of a day.
     assert!(apart.abs() < 1.2e-5, "{apart}");
+    Ok(())
+}
+
+#[test]
+fn two_calls_of_now_at_a_given_moment_are_the_same_moment() -> Result<(), Box<dyn StdError>> {
     assert_eq!(
-        value("NOW()-NOW()", Clock::Fixed(46_000.5))?,
+        value_at_clock("NOW()-NOW()", Clock::Fixed(46_000.5))?,
         Value::Number(0.0)
     );
     Ok(())
 }
 
-/// A moment that is given is the value of every call of `NOW`, and its day the value of every call of `TODAY`.
+/// A moment that is given is the value of every call of `NOW`.
 #[test]
-fn every_call_gives_the_moment_that_is_given() -> Result<(), Box<dyn StdError>> {
-    let moment = Clock::Fixed(46_000.75);
+fn every_call_of_now_gives_the_moment_that_is_given() -> Result<(), Box<dyn StdError>> {
     assert!(
-        column_at_clock(moment, "NOW()", 2_000)?
+        column_at_clock(Clock::Fixed(46_000.75), "NOW()", 2_000)?
             .iter()
             .all(|serial| serial.to_bits() == 46_000.75_f64.to_bits())
     );
+    Ok(())
+}
+
+/// The day of a moment that is given is the value of every call of `TODAY`.
+#[test]
+fn every_call_of_today_gives_the_day_of_the_moment_that_is_given() -> Result<(), Box<dyn StdError>>
+{
     assert!(
-        column_at_clock(moment, "TODAY()", 2_000)?
+        column_at_clock(Clock::Fixed(46_000.75), "TODAY()", 2_000)?
             .iter()
             .all(|serial| serial.to_bits() == 46_000.0_f64.to_bits())
     );
     Ok(())
 }
 
-/// Only `NOW` and `TODAY` read the clock: with the date system out of reach of it, a calculation of every formula that
-/// calls neither is fine, and one that calls either is the clock error.
+/// The value of the only formula of a workbook whose date system is out of reach of the clock, or the error that
+/// the calculation gave.
+fn out_of_reach_of_the_clock(
+    formula: &str,
+) -> Result<Result<f64, sheetrs_calc::Error>, Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    workbook.set_date_system(DateSystem::Custom { zero: i64::MIN });
+    let mut sheet = workbook.sheet_builder("S1");
+    put(&mut sheet, 0, 0, Value::Number(2.0), Some(formula), false)?;
+    sheet.finish();
+    let all = Options {
+        now: Clock::Utc,
+        all: true,
+    };
+    if let Err(error) = recalculate(&mut workbook, all) {
+        return Ok(Err(error));
+    }
+    match value_of(&workbook, 0, 0)? {
+        Value::Number(number) => Ok(Ok(number)),
+        other => Err(format!("{other:?}").into()),
+    }
+}
+
+/// With the date system out of reach of the clock, a calculation of a formula that calls neither `NOW` nor `TODAY` is
+/// fine.
 #[test]
-fn the_clock_is_read_only_by_now_and_today() -> Result<(), Box<dyn StdError>> {
-    let out_of_reach =
-        |formula: &str| -> Result<Result<f64, sheetrs_calc::Error>, Box<dyn StdError>> {
-            let mut workbook = Workbook::new();
-            workbook.set_date_system(DateSystem::Custom { zero: i64::MIN });
-            let mut sheet = workbook.sheet_builder("S1");
-            put(&mut sheet, 0, 0, Value::Number(2.0), Some(formula), false)?;
-            sheet.finish();
-            let all = Options {
-                now: Clock::Utc,
-                all: true,
-            };
-            if let Err(error) = recalculate(&mut workbook, all) {
-                return Ok(Err(error));
-            }
-            match value_of(&workbook, 0, 0)? {
-                Value::Number(number) => Ok(Ok(number)),
-                other => Err(format!("{other:?}").into()),
-            }
-        };
-    assert_eq!(out_of_reach("1+1")?.ok(), Some(2.0));
+fn a_formula_that_calls_neither_now_nor_today_does_not_read_the_clock()
+-> Result<(), Box<dyn StdError>> {
+    assert_eq!(out_of_reach_of_the_clock("1+1")?.ok(), Some(2.0));
+    Ok(())
+}
+
+/// With the date system out of reach of the clock, a calculation of a formula that calls either `NOW` or `TODAY` is the
+/// clock error.
+#[test]
+fn a_formula_that_calls_now_or_today_reads_the_clock() -> Result<(), Box<dyn StdError>> {
     for formula in ["NOW()", "TODAY()", "1+TODAY()", "IF(FALSE,1,NOW())"] {
         assert!(
-            matches!(out_of_reach(formula)?, Err(sheetrs_calc::Error::Clock)),
+            matches!(
+                out_of_reach_of_the_clock(formula)?,
+                Err(sheetrs_calc::Error::Clock)
+            ),
             "{formula}"
         );
     }
