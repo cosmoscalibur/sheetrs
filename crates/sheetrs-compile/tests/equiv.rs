@@ -592,15 +592,32 @@ fn sheets_names_and_hidden_rows() -> Spec {
     }
 }
 
-/// The rows of an output that the compiled workbook gives for the inputs it was made with.
-fn output_rows(spec: &Spec, key: &str) -> Result<Vec<Vec<Scalar>>, Box<dyn std::error::Error>> {
-    let compiled = compile(&mut spec.workbook()?, None, None)?;
+/// The first column of an output that the compiled workbook gives for the inputs it was made with.
+fn output_column(
+    spec: &Spec,
+    key: &str,
+    source: Source,
+    label: &str,
+) -> Result<Vec<Scalar>, Box<dyn std::error::Error>> {
+    let (mut workbook, embedded) = match source {
+        Source::Built => (spec.workbook()?, None),
+        Source::Saved(format) => {
+            let file = save(spec, label, format)?;
+            (read_book(&file)?, Some(file))
+        }
+    };
+    let compiled = compile(&mut workbook, None, embedded)?;
     let values = Program::load(&compiled.payload)?.run(&Values::default(), &options())?;
     values
         .0
         .iter()
         .find(|(name, _)| name == key)
-        .map(|(_, data)| rows_of_data(data))
+        .map(|(_, data)| {
+            rows_of_data(data)
+                .into_iter()
+                .map(|row| row[0].clone())
+                .collect()
+        })
         .ok_or_else(|| {
             format!(
                 "{key} is not an output of {:?}",
@@ -610,27 +627,192 @@ fn output_rows(spec: &Spec, key: &str) -> Result<Vec<Vec<Scalar>>, Box<dyn std::
         })
 }
 
+fn number(value: f64) -> Scalar {
+    Scalar::Number(value)
+}
+
+fn string(value: &str) -> Scalar {
+    Scalar::Text(value.to_owned())
+}
+
+fn error(code: &str) -> Scalar {
+    Scalar::Error(code.to_owned())
+}
+
+/// Whether `found` is `expected` to the 9th decimal.
+fn close(found: &Scalar, expected: f64) -> bool {
+    matches!(found, Scalar::Number(number) if (number - expected).abs() < 1e-9)
+}
+
 /// Equivalence with the workbook does not tell a result that both get wrong: the lookups give the
 /// values that their formulas define.
-#[test]
-fn compiled_lookups_give_the_defined_values() -> TestResult {
-    let rows = output_rows(&lookups(), "Out!A1:A10")?;
-    let column: Vec<Scalar> = rows.into_iter().map(|row| row[0].clone()).collect();
+fn assert_lookups_are_defined(column: &[Scalar]) {
     assert_eq!(
         column,
         [
-            Scalar::Number(30.0),
-            Scalar::Number(2.0),
-            Scalar::Number(2.5),
-            Scalar::Number(120.0),
-            Scalar::Number(3.0),
-            Scalar::Number(550.0),
-            Scalar::Error("#N/A".to_owned()),
-            Scalar::Text("none".to_owned()),
+            number(30.0),
+            number(2.0),
+            number(2.5),
+            number(120.0),
+            number(3.0),
+            number(550.0),
+            error("#N/A"),
+            string("none"),
             Scalar::Bool(true),
-            Scalar::Text("30-beta".to_owned()),
+            string("30-beta"),
         ]
     );
+}
+
+/// The texts and the dates of the workbook give the values that their formulas define: 29 February
+/// 2024 is the serial 45351 of the date system of 1899-12-30 and a Thursday.
+fn assert_texts_and_dates_are_defined(column: &[Scalar]) {
+    assert_eq!(
+        column,
+        [
+            string("Hello World"),
+            string("Hel"),
+            number(10.0),
+            string("WORLD"),
+            number(45_351.0),
+            number(2024.0),
+            number(45_380.0),
+            string("1234.57"),
+            string("2024-02-29"),
+            number(1234.57),
+            number(5.0),
+            number(14.0),
+            error("#VALUE!"),
+        ]
+    );
+}
+
+#[test]
+fn compiled_lookups_give_the_defined_values() -> TestResult {
+    assert_lookups_are_defined(&output_column(&lookups(), "Out!A1:A10", Source::Built, "")?);
+    Ok(())
+}
+
+#[test]
+fn compiled_lookups_of_an_xlsx_file_give_the_defined_values() -> TestResult {
+    assert_lookups_are_defined(&output_column(
+        &lookups(),
+        "Out!A1:A10",
+        Source::Saved(BookFormat::Xlsx),
+        "defined_lookups",
+    )?);
+    Ok(())
+}
+
+#[test]
+fn compiled_lookups_of_an_ods_file_give_the_defined_values() -> TestResult {
+    assert_lookups_are_defined(&output_column(
+        &lookups(),
+        "Out!A1:A10",
+        Source::Saved(BookFormat::Ods),
+        "defined_lookups",
+    )?);
+    Ok(())
+}
+
+#[test]
+fn compiled_texts_and_dates_give_the_defined_values() -> TestResult {
+    assert_texts_and_dates_are_defined(&output_column(
+        &text_and_dates(),
+        "Out!A1:A13",
+        Source::Built,
+        "",
+    )?);
+    Ok(())
+}
+
+#[test]
+fn compiled_texts_and_dates_of_an_xlsx_file_give_the_defined_values() -> TestResult {
+    assert_texts_and_dates_are_defined(&output_column(
+        &text_and_dates(),
+        "Out!A1:A13",
+        Source::Saved(BookFormat::Xlsx),
+        "defined_dates",
+    )?);
+    Ok(())
+}
+
+#[test]
+fn compiled_texts_and_dates_of_an_ods_file_give_the_defined_values() -> TestResult {
+    assert_texts_and_dates_are_defined(&output_column(
+        &text_and_dates(),
+        "Out!A1:A13",
+        Source::Saved(BookFormat::Ods),
+        "defined_dates",
+    )?);
+    Ok(())
+}
+
+/// The mathematical functions give the values of their definitions, and the array formula of the
+/// workbook sums to the double of the inputs it reads.
+#[test]
+fn compiled_math_gives_the_defined_values() -> TestResult {
+    let column = output_column(&math_and_arrays(), "Out!A1:A13", Source::Built, "")?;
+    assert_eq!(column[0], number(8.0));
+    assert_eq!(column[1], error("Err:502"));
+    assert_eq!(column[2], number(2.0));
+    let defined = [
+        (3, 1.648_721_270_700_128_2),
+        (4, std::f64::consts::LN_2),
+        (5, 0.479_425_538_604_203),
+        (6, 0.982_793_723_247_329),
+        (8, std::f64::consts::SQRT_2),
+        (9, 0.375),
+        (10, 3.092_329_219_213_245),
+    ];
+    for (at, expected) in defined {
+        assert!(close(&column[at], expected), "{at}: {:?}", column[at]);
+    }
+    assert_eq!(column[7], number(2.0));
+    assert_eq!(column[11], number(7.0));
+    assert_eq!(column[12], number(2.0));
+    Ok(())
+}
+
+/// A hidden row is out of `SUBTOTAL(109)` and in `SUBTOTAL(9)`, and the chain of sheets calculates
+/// from there: 1 + 8 + 16 + 32 without the rows 2 and 3, and the sum of all six.
+#[test]
+fn compiled_chain_gives_the_defined_values() -> TestResult {
+    let book = sheets_names_and_hidden_rows();
+    assert_eq!(
+        output_column(&book, "S2!B1:B3", Source::Built, "")?,
+        [number(57.0), number(63.0), number(171.0)]
+    );
+    assert_eq!(
+        output_column(&book, "S3!A1:A2", Source::Built, "")?,
+        [number(234.0), number(78.0)]
+    );
+    Ok(())
+}
+
+/// The cells that a formula only probes give what the probe defines.
+#[test]
+fn compiled_probes_give_the_defined_values() -> TestResult {
+    let (book, manifest) = probes()?;
+    let mut workbook = book.workbook()?;
+    let compiled = compile(&mut workbook, Some(&manifest), None)?;
+    let values = Program::load(&compiled.payload)?.run(&Values::default(), &options())?;
+    let column: Vec<Scalar> = values
+        .0
+        .iter()
+        .flat_map(|(_, data)| rows_of_data(data))
+        .map(|row| row[0].clone())
+        .collect();
+    assert_eq!(column[0], number(5.0));
+    assert_eq!(column[1], Scalar::Bool(true));
+    assert_eq!(column[2], Scalar::Bool(false));
+    assert_eq!(column[3], number(10.0));
+    assert!(
+        matches!(&column[4], Scalar::Text(text) if text.starts_with('=') && text.ends_with("A1+1")),
+        "{:?}",
+        column[4]
+    );
+    assert_eq!(column[5], number(15.0));
     Ok(())
 }
 
@@ -638,9 +820,7 @@ fn compiled_lookups_give_the_defined_values() -> TestResult {
 /// value of their definitions (to the 9th decimal, the same on every platform).
 #[test]
 fn compiled_finance_gives_the_defined_values() -> TestResult {
-    let rows = output_rows(&finance(), "Calc!B1:B9")?;
-    let column: Vec<Scalar> = rows.into_iter().map(|row| row[0].clone()).collect();
-    let close = |scalar: &Scalar, expected: f64| matches!(scalar, Scalar::Number(found) if (found - expected).abs() < 1e-9);
+    let column = output_column(&finance(), "Calc!B1:B9", Source::Built, "")?;
     // 1000 over 120 months at 5 % a year, 1000 compounded 10 years with 100 paid in each year, the
     // net present value of 100 to 500 at 5 %, the sum of them times 5 %, and the same value rounded.
     assert!(close(&column[0], 10.606_551_523_907_555), "{:?}", column[0]);
@@ -650,11 +830,11 @@ fn compiled_finance_gives_the_defined_values() -> TestResult {
         "{:?}",
         column[2]
     );
-    assert_eq!(column[3], Scalar::Number(75.0));
-    assert_eq!(column[4], Scalar::Text("rich".to_owned()));
-    assert_eq!(column[5], Scalar::Error("#DIV/0!".to_owned()));
-    assert_eq!(column[6], Scalar::Number(-1.0));
-    assert_eq!(column[7], Scalar::Number(1_256.64));
+    assert_eq!(column[3], number(75.0));
+    assert_eq!(column[4], string("rich"));
+    assert_eq!(column[5], error("#DIV/0!"));
+    assert_eq!(column[6], number(-1.0));
+    assert_eq!(column[7], number(1_256.64));
     assert!(close(&column[8], 1_331.64), "{:?}", column[8]);
     Ok(())
 }
