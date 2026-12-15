@@ -1,0 +1,4 @@
+# The formats of `precision_cases.tsv` whose cells give the cells of the general format that read them the format of their kind, so that the oracle rounds what those calculate; the columns of the formulas of the general format that read them differ for each of these formats; the cause is in `docs/specs/model/settings.md`.
+$#,##0.00
+[$€-407] #,##0.00
+\# ??/??

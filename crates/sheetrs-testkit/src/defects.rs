@@ -7,7 +7,7 @@ use std::path::Path;
 
 /// The rows of the files of `data` named `<set>_open_defects_*.tsv`, with the comment lines left out
 /// (a `#` followed by a space, so that a row can be a formula that starts with `#REF!`), in the order of
-/// the file names.
+/// the file names. A row that starts with `# ` is written with a backslash before the `#`, which is not part of it.
 ///
 /// # Errors
 ///
@@ -32,7 +32,12 @@ pub fn rows(data: &Path, set: &str) -> Result<Vec<String>, Box<dyn StdError>> {
             fs::read_to_string(file)?
                 .lines()
                 .filter(|line| !line.is_empty() && line != &"#" && !line.starts_with("# "))
-                .map(str::to_owned),
+                .map(|line| {
+                    line.strip_prefix('\\')
+                        .filter(|rest| rest.starts_with('#'))
+                        .unwrap_or(line)
+                        .to_owned()
+                }),
         );
     }
     Ok(rows)

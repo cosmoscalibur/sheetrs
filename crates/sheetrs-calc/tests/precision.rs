@@ -6,12 +6,14 @@
 
 use std::error::Error as StdError;
 use std::fs;
+use std::path::Path;
 
 use sheetrs_calc::{Clock, Options, recalculate};
 use sheetrs_core::{Cell, CellPos, Formula, Settings, Value, ValueRef, Workbook};
 
 type TestResult = Result<(), Box<dyn StdError>>;
 
+const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../sheetrs-testkit/data");
 const CASES: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../sheetrs-testkit/data/precision_cases.tsv"
@@ -29,15 +31,15 @@ fn formula(text: String) -> Cell {
     }
 }
 
-/// The formats whose cells give the cells of the general format that read them the format of their kind, so
-/// that the oracle rounds what those calculate (see the open defects of `model/settings.md`); the columns of the
-/// formulas of the general format that read them differ for each of these formats, and the test fails when one stops
-/// differing.
-const FORMATS_THAT_THE_READERS_OF_A_CELL_INHERIT: &[&str] =
-    &["$#,##0.00", "[$€-407] #,##0.00", "# ??/??"];
+/// The formats whose cells give the cells of the general format that read them the format of their kind, from the files
+/// `precision_open_defects_*.tsv` (one for each cause); see `docs/specs/model/settings.md`.
+fn open_defects() -> Result<Vec<String>, Box<dyn StdError>> {
+    sheetrs_testkit::defects::rows(Path::new(DATA), "precision")
+}
 
 #[test]
 fn numbers_are_read_and_stored_as_shown() -> TestResult {
+    let open_defects = open_defects()?;
     let cases = fs::read_to_string(CASES)?;
     let mut workbook = Workbook::new();
     workbook.set_settings(Settings {
@@ -113,7 +115,7 @@ fn numbers_are_read_and_stored_as_shown() -> TestResult {
                 }
             };
             if ours.to_bits() != observed.parse::<f64>()?.to_bits() {
-                if col >= 2 && FORMATS_THAT_THE_READERS_OF_A_CELL_INHERIT.contains(&code) {
+                if col >= 2 && open_defects.iter().any(|open| open == code) {
                     open.insert(code);
                     continue;
                 }
@@ -123,9 +125,9 @@ fn numbers_are_read_and_stored_as_shown() -> TestResult {
             }
         }
     }
-    for code in FORMATS_THAT_THE_READERS_OF_A_CELL_INHERIT {
+    for code in &open_defects {
         assert!(
-            open.contains(code),
+            open.contains(code.as_str()),
             "{code} no longer differs: close its defect"
         );
     }
