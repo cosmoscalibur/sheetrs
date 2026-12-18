@@ -815,9 +815,9 @@ fn math_column() -> Result<Vec<Scalar>, Box<dyn std::error::Error>> {
 #[test]
 fn compiled_math_gives_the_defined_values() -> TestResult {
     let column = math_column()?;
-    assert_eq!(column[0], number(8.0));
-    assert_eq!(column[1], error("Err:502"));
-    assert_eq!(column[2], number(2.0));
+    assert_eq!(column[0], number(8.0), "row 0");
+    assert_eq!(column[1], error("Err:502"), "row 1");
+    assert_eq!(column[2], number(2.0), "row 2");
     let defined = [
         (3, 1.648_721_270_700_128_2),
         (4, std::f64::consts::LN_2),
@@ -830,8 +830,8 @@ fn compiled_math_gives_the_defined_values() -> TestResult {
     for (at, expected) in defined {
         assert!(close(&column[at], expected), "{at}: {:?}", column[at]);
     }
-    assert_eq!(column[7], number(2.0));
-    assert_eq!(column[11], number(7.0));
+    assert_eq!(column[7], number(2.0), "row 7");
+    assert_eq!(column[11], number(7.0), "row 11");
     Ok(())
 }
 
@@ -858,16 +858,31 @@ fn compiled_subtotal_leaves_out_a_row_hidden_by_hand_only_with_109() -> TestResu
     Ok(())
 }
 
-/// The chain of sheets and a name calculates from the subtotals.
+/// The chain of sheets and a name calculates from the subtotals: the last cell of the second sheet.
 #[test]
-fn compiled_chain_gives_the_defined_values() -> TestResult {
-    let book = sheets_names_and_hidden_rows();
+fn compiled_chain_gives_the_defined_value_of_the_second_sheet() -> TestResult {
     assert_eq!(
-        output_column(&book, "S2!B1:B3", Source::Built, "")?[2],
+        output_column(
+            &sheets_names_and_hidden_rows(),
+            "S2!B1:B3",
+            Source::Built,
+            ""
+        )?[2],
         number(171.0)
     );
+    Ok(())
+}
+
+/// The chain of sheets and a name calculates from the subtotals: the third sheet.
+#[test]
+fn compiled_chain_gives_the_defined_values_of_the_third_sheet() -> TestResult {
     assert_eq!(
-        output_column(&book, "S3!A1:A2", Source::Built, "")?,
+        output_column(
+            &sheets_names_and_hidden_rows(),
+            "S3!A1:A2",
+            Source::Built,
+            ""
+        )?,
         [number(234.0), number(78.0)]
     );
     Ok(())

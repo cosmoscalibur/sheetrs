@@ -139,13 +139,18 @@ mod tests {
     }
 
     #[test]
-    fn rectangles_added_to_a_set_are_merged_into_their_union() {
+    fn rectangles_added_to_a_set_hold_each_cell_of_their_union() {
         let set = merged();
         assert!(set.contains(0, at(7, 1)));
-        assert!(!set.contains(0, at(7, 2)));
         assert!(set.contains(0, at(3, 2)));
-        assert!(!set.contains(0, at(10, 1)));
         assert!(set.contains(1, at(0, 150)));
+    }
+
+    #[test]
+    fn rectangles_added_to_a_set_hold_no_cell_outside_their_union() {
+        let set = merged();
+        assert!(!set.contains(0, at(7, 2)));
+        assert!(!set.contains(0, at(10, 1)));
         assert!(!set.contains(1, at(1, 150)));
     }
 
@@ -153,8 +158,12 @@ mod tests {
     fn a_range_touches_a_set_that_has_a_cell_in_it() {
         let set = merged();
         assert!(set.touches(0, at(8, 0), at(20, 1)));
-        assert!(!set.touches(0, at(8, 2), at(20, 3)));
         assert!(set.touches(1, at(0, 100), at(5, 300)));
+    }
+
+    #[test]
+    fn a_range_does_not_touch_a_set_that_has_no_cell_in_it() {
+        assert!(!merged().touches(0, at(8, 2), at(20, 3)));
     }
 
     #[test]

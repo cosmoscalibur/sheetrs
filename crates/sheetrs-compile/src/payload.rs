@@ -431,8 +431,13 @@ mod tests {
     fn the_payload_of_an_artifact_is_found_after_the_runtime() {
         let payload = sample().to_bytes().expect("encodes");
         let file = artifact(b"\x7fELFcode", &payload);
-        assert!(file.starts_with(b"\x7fELFcode"));
         assert_eq!(payload_of(&file), Some(payload.as_slice()));
+    }
+
+    #[test]
+    fn an_artifact_starts_with_the_runtime() {
+        let payload = sample().to_bytes().expect("encodes");
+        assert!(artifact(b"\x7fELFcode", &payload).starts_with(b"\x7fELFcode"));
     }
 
     #[test]
@@ -445,9 +450,20 @@ mod tests {
         let payload = sample().to_bytes().expect("encodes");
         let module = b"\0asm\x01\0\0\0";
         let file = artifact(module, &payload);
-        assert!(file.starts_with(module));
-        // The first byte after the module is the id of a custom section.
-        assert_eq!(file[module.len()], 0);
         assert_eq!(payload_of(&file), Some(payload.as_slice()));
+    }
+
+    #[test]
+    fn a_wasm_artifact_starts_with_the_module() {
+        let payload = sample().to_bytes().expect("encodes");
+        let module = b"\0asm\x01\0\0\0";
+        assert!(artifact(module, &payload).starts_with(module));
+    }
+
+    #[test]
+    fn the_first_byte_after_the_wasm_module_is_the_id_of_a_custom_section() {
+        let payload = sample().to_bytes().expect("encodes");
+        let module = b"\0asm\x01\0\0\0";
+        assert_eq!(artifact(module, &payload)[module.len()], 0);
     }
 }

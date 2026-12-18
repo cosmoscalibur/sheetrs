@@ -409,25 +409,47 @@ fn now_refuses_what_is_not_a_clock_an_offset_a_timestamp_or_a_serial() {
     }
 }
 
-/// The `now` of a manifest is written back by its value, as it is read.
+/// The spellings of `now` that a manifest writes back unchanged.
+const NOW_SPELLINGS: [&str; 5] = [
+    r#""local""#,
+    r#""utc""#,
+    r#""+05:30""#,
+    r#""2026-11-27T14:30:00""#,
+    "46000.5",
+];
+
 #[test]
-fn manifest_now_is_written_back_by_its_value() -> TestResult {
-    for written in [
-        r#""local""#,
-        r#""utc""#,
-        r#""+05:30""#,
-        r#""2026-11-27T14:30:00""#,
-        "46000.5",
-    ] {
+fn manifest_now_is_read_from_its_value() -> TestResult {
+    for written in NOW_SPELLINGS {
         let manifest =
             Manifest::from_json(format!(r#"{{"version": 2, "now": {written}}}"#).as_bytes())?;
         assert!(manifest.now.is_some(), "{written}");
+    }
+    Ok(())
+}
+
+/// What a manifest writes is read back as the same manifest.
+#[test]
+fn manifest_now_is_read_back_as_the_same_manifest() -> TestResult {
+    for written in NOW_SPELLINGS {
+        let manifest =
+            Manifest::from_json(format!(r#"{{"version": 2, "now": {written}}}"#).as_bytes())?;
         let json = manifest.to_json()?;
         assert_eq!(Manifest::from_json(json.as_bytes())?, manifest, "{written}");
-        let value: serde_json::Value = serde_json::from_str(&json)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn manifest_now_is_written_with_the_value_it_was_read_from() -> TestResult {
+    for written in NOW_SPELLINGS {
+        let manifest =
+            Manifest::from_json(format!(r#"{{"version": 2, "now": {written}}}"#).as_bytes())?;
+        let value: serde_json::Value = serde_json::from_str(&manifest.to_json()?)?;
         assert_eq!(
             value["now"],
-            serde_json::from_str::<serde_json::Value>(written)?
+            serde_json::from_str::<serde_json::Value>(written)?,
+            "{written}"
         );
     }
     Ok(())
@@ -659,7 +681,25 @@ fn a_compiled_timestamp_fixes_the_moment_whatever_the_zone_and_the_offset() -> T
             (first - (46_353.0 + 14.5 / 24.0)).abs() < 1e-9,
             "{declared}"
         );
-        assert_eq!(run_value(&payload, &RunOptions::default())?, first);
+    }
+    Ok(())
+}
+
+/// The moment that a timestamp fixes is the same in each run.
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn a_compiled_timestamp_gives_the_same_moment_in_each_run() -> TestResult {
+    if !in_the_zone("a_compiled_timestamp_gives_the_same_moment_in_each_run")? {
+        return Ok(());
+    }
+    for declared in [r#""2026-11-27T14:30:00""#, r#""2026-11-27T14:30:00-05:00""#] {
+        let payload = compiled_with("NOW()", Some(declared), None)?;
+        let first = run_value(&payload, &RunOptions::default())?;
+        assert_eq!(
+            run_value(&payload, &RunOptions::default())?,
+            first,
+            "{declared}"
+        );
     }
     Ok(())
 }
@@ -801,22 +841,43 @@ fn a_model_is_decoded_with_its_sheets() -> TestResult {
 }
 
 #[test]
-fn a_model_is_decoded_with_its_cells() -> TestResult {
+fn a_model_is_decoded_with_the_places_of_its_cells() -> TestResult {
+    let (original, decoded, _, _) = round_trip()?;
+    for (a, b) in original.sheets().zip(decoded.sheets()) {
+        let mut left: Vec<_> = a.cells_by_column().map(|(pos, _)| pos).collect();
+        let mut right: Vec<_> = b.cells_by_column().map(|(pos, _)| pos).collect();
+        left.sort_by_key(|pos| (pos.col, pos.row));
+        right.sort_by_key(|pos| (pos.col, pos.row));
+        assert_eq!(left, right, "{}", a.name());
+    }
+    Ok(())
+}
+
+#[test]
+fn a_model_is_decoded_with_the_values_of_its_cells() -> TestResult {
     let (original, decoded, _, _) = round_trip()?;
     for (a, b) in original.sheets().zip(decoded.sheets()) {
         let mut left: Vec<_> = a.cells_by_column().collect();
         let mut right: Vec<_> = b.cells_by_column().collect();
         left.sort_by_key(|(pos, _)| (pos.col, pos.row));
         right.sort_by_key(|(pos, _)| (pos.col, pos.row));
-        assert_eq!(left.len(), right.len(), "{}", a.name());
-        for ((p, x), (q, y)) in left.iter().zip(&right) {
-            assert_eq!(p, q);
-            assert_eq!(
-                (&x.value, x.formula),
-                (&y.value, y.formula),
-                "{} {p:?}",
-                a.name()
-            );
+        for ((p, x), (_, y)) in left.iter().zip(&right) {
+            assert_eq!(x.value, y.value, "{} {p:?}", a.name());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_model_is_decoded_with_the_formulas_of_its_cells() -> TestResult {
+    let (original, decoded, _, _) = round_trip()?;
+    for (a, b) in original.sheets().zip(decoded.sheets()) {
+        let mut left: Vec<_> = a.cells_by_column().collect();
+        let mut right: Vec<_> = b.cells_by_column().collect();
+        left.sort_by_key(|(pos, _)| (pos.col, pos.row));
+        right.sort_by_key(|(pos, _)| (pos.col, pos.row));
+        for ((p, x), (_, y)) in left.iter().zip(&right) {
+            assert_eq!(x.formula, y.formula, "{} {p:?}", a.name());
         }
     }
     Ok(())
@@ -868,9 +929,14 @@ fn run_of_the_model() -> Result<Values, Box<dyn std::error::Error>> {
 
 /// The sum of 1, 2 and 4, that sum times the rate 2, and the text that says it is not over 20: a range is a table.
 #[test]
+fn a_run_gives_no_scalar_for_a_range_output() -> TestResult {
+    assert_eq!(scalar(&run_of_the_model()?, "Calc!A1"), None);
+    Ok(())
+}
+
+#[test]
 fn a_run_gives_a_range_output_as_a_table() -> TestResult {
     let outputs = run_of_the_model()?;
-    assert_eq!(scalar(&outputs, "Calc!A1"), None, "a range is a table");
     assert_eq!(
         table(&outputs, "Calc!A1:A3"),
         Some(vec![
@@ -922,29 +988,51 @@ fn declared_compilation() -> Result<sheetrs_compile::Compiled, Box<dyn std::erro
     Ok(compile(&mut original, Some(&manifest), None)?)
 }
 
+/// Whether `kept` holds `cell` of `sheet`.
+fn holds(kept: &Workbook, sheet: &str, cell: &str) -> bool {
+    kept.sheet(sheet)
+        .and_then(|view| view.get(at(cell).expect("cell")))
+        .is_some()
+}
+
 #[test]
-fn declared_outputs_keep_the_output_what_it_reads_and_the_declared_inputs() -> TestResult {
+fn declared_outputs_keep_the_output_and_what_it_reads() -> TestResult {
     let kept = sheetrs_compile::workbook_of(&declared_compilation()?.payload)?;
-    let has = |sheet: &str, cell: &str| {
-        kept.sheet(sheet)
-            .and_then(|view| view.get(at(cell).expect("cell")))
-            .is_some()
-    };
-    assert!(has("Calc", "A2") && has("Calc", "A1") && has("Data", "A3") && has("Data", "B1"));
+    for (sheet, cell) in [("Calc", "A2"), ("Calc", "A1"), ("Data", "A3")] {
+        assert!(holds(&kept, sheet, cell), "{sheet}!{cell}");
+    }
     Ok(())
 }
 
 #[test]
-fn declared_outputs_prune_the_presentation_and_the_other_formulas() -> TestResult {
+fn declared_outputs_keep_the_declared_inputs() -> TestResult {
+    let kept = sheetrs_compile::workbook_of(&declared_compilation()?.payload)?;
+    assert!(holds(&kept, "Data", "B1"));
+    Ok(())
+}
+
+#[test]
+fn declared_outputs_prune_the_presentation() -> TestResult {
+    let kept = sheetrs_compile::workbook_of(&declared_compilation()?.payload)?;
+    for (sheet, cell) in [("Data", "C1"), ("Data", "D5")] {
+        assert!(!holds(&kept, sheet, cell), "{sheet}!{cell}");
+    }
+    Ok(())
+}
+
+#[test]
+fn declared_outputs_prune_the_other_formulas() -> TestResult {
+    let kept = sheetrs_compile::workbook_of(&declared_compilation()?.payload)?;
+    for (sheet, cell) in [("Calc", "B3"), ("Calc", "D1")] {
+        assert!(!holds(&kept, sheet, cell), "{sheet}!{cell}");
+    }
+    Ok(())
+}
+
+#[test]
+fn declared_outputs_report_fewer_cells_kept_than_the_workbook_has() -> TestResult {
     let compiled = declared_compilation()?;
     assert!(compiled.report.counts.kept < compiled.report.counts.cells);
-    let kept = sheetrs_compile::workbook_of(&compiled.payload)?;
-    let has = |sheet: &str, cell: &str| {
-        kept.sheet(sheet)
-            .and_then(|view| view.get(at(cell).expect("cell")))
-            .is_some()
-    };
-    assert!(!has("Data", "C1") && !has("Data", "D5") && !has("Calc", "B3") && !has("Calc", "D1"));
     Ok(())
 }
 
@@ -952,6 +1040,12 @@ fn declared_outputs_prune_the_presentation_and_the_other_formulas() -> TestResul
 fn declared_outputs_drop_the_sheet_nothing_reads() -> TestResult {
     let kept = sheetrs_compile::workbook_of(&declared_compilation()?.payload)?;
     assert!(kept.sheet("Notes").is_none());
+    Ok(())
+}
+
+#[test]
+fn declared_outputs_keep_the_sheets_that_something_reads() -> TestResult {
+    let kept = sheetrs_compile::workbook_of(&declared_compilation()?.payload)?;
     assert_eq!(kept.sheets().count(), 2);
     Ok(())
 }
@@ -1005,10 +1099,16 @@ fn detected_outputs_keep_what_they_read() -> TestResult {
 
 #[test]
 fn detected_outputs_prune_what_only_presents() -> TestResult {
+    for (sheet, cell) in [("Data", "C1"), ("Data", "D5")] {
+        assert!(!detected_compilation_keeps(sheet, cell)?, "{sheet}!{cell}");
+    }
+    Ok(())
+}
+
+#[test]
+fn detected_outputs_report_fewer_cells_kept_than_the_workbook_has() -> TestResult {
     let compiled = compile(&mut model()?, None, None)?;
     assert!(compiled.report.counts.kept < compiled.report.counts.cells);
-    assert!(!detected_compilation_keeps("Data", "C1")?);
-    assert!(!detected_compilation_keeps("Data", "D5")?);
     Ok(())
 }
 
@@ -1078,6 +1178,12 @@ fn compiled_with_local_names() -> Result<sheetrs_compile::Compiled, Box<dyn std:
 fn the_names_of_a_dropped_sheet_are_dropped_with_it() -> TestResult {
     let kept = sheetrs_compile::workbook_of(&compiled_with_local_names()?.payload)?;
     assert_eq!(kept.names().len(), 1);
+    Ok(())
+}
+
+#[test]
+fn the_name_of_a_kept_sheet_follows_it_to_its_new_place() -> TestResult {
+    let kept = sheetrs_compile::workbook_of(&compiled_with_local_names()?.payload)?;
     assert_eq!(kept.names()[0].scope, Some(1));
     Ok(())
 }
@@ -1286,29 +1392,45 @@ fn a_formula_probe_gives_the_result_that_the_probe_defines() -> TestResult {
     Ok(())
 }
 
+/// The calls that name a sheet only for the place of its cells, and what each adds to `Data!A1`.
+const PLACE_CALLS: [(&str, f64); 4] = [
+    ("ROWS(Aux!A1:A10)", 110.0),
+    ("COLUMNS(Aux!A1:C1)", 103.0),
+    ("ROW(Aux!A4)", 104.0),
+    ("COLUMN(Aux!D1)", 104.0),
+];
+
+/// The compilation of a workbook whose `Out!A1` is `call` plus `Data!A1`, with `Aux` named only by `call`.
+fn compiled_with_a_place_call(
+    call: &str,
+) -> Result<sheetrs_compile::Compiled, Box<dyn std::error::Error>> {
+    let mut book = workbook(
+        &[
+            ("Out", vec![("A1", formula(&format!("{call}+Data!A1")))]),
+            ("Data", vec![("A1", num(100.0))]),
+            ("Aux", vec![("A1", text("x"))]),
+        ],
+        &[],
+        &[],
+    )?;
+    Ok(compile(&mut book, None, None)?)
+}
+
 /// A sheet that a formula names only for the place of its cells is not read, and stays: it is
 /// after the last sheet that a value is read from.
 #[test]
 fn sheet_named_only_for_its_place_stays() -> TestResult {
-    for (call, want) in [
-        ("ROWS(Aux!A1:A10)", 110.0),
-        ("COLUMNS(Aux!A1:C1)", 103.0),
-        ("ROW(Aux!A4)", 104.0),
-        ("COLUMN(Aux!D1)", 104.0),
-    ] {
-        let mut book = workbook(
-            &[
-                ("Out", vec![("A1", formula(&format!("{call}+Data!A1")))]),
-                ("Data", vec![("A1", num(100.0))]),
-                ("Aux", vec![("A1", text("x"))]),
-            ],
-            &[],
-            &[],
-        )?;
-        let compiled = compile(&mut book, None, None)?;
-        let kept = sheetrs_compile::workbook_of(&compiled.payload)?;
+    for (call, _) in PLACE_CALLS {
+        let kept = sheetrs_compile::workbook_of(&compiled_with_a_place_call(call)?.payload)?;
         assert_eq!(kept.sheets().count(), 3, "{call}");
-        let mut program = Program::load(&compiled.payload)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn sheet_named_only_for_its_place_gives_the_value_it_defines() -> TestResult {
+    for (call, want) in PLACE_CALLS {
+        let mut program = Program::load(&compiled_with_a_place_call(call)?.payload)?;
         assert_eq!(
             scalar(&program.run(&Values::default(), &clock())?, "Out!A1"),
             Some(number(want)),
@@ -1436,18 +1558,23 @@ fn counting_call_found_by_the_parser_gives_the_value_it_defines() -> TestResult 
     Ok(())
 }
 
-/// `Mid` stays, emptied of what nothing reads, so that `Out` is still the third sheet.
+/// `Mid` stays, so that `Out` is still the third sheet.
 #[test]
 fn a_call_that_gives_the_position_of_a_sheet_keeps_its_place() -> TestResult {
     let mut book = three("In!A1+_xlfn.SHEET(Out!A2)")?;
     let compiled = compile(&mut book, None, None)?;
     let kept = sheetrs_compile::workbook_of(&compiled.payload)?;
     assert_eq!(kept.sheets().count(), 3);
-    assert!(
-        kept.sheet("Mid")
-            .and_then(|view| view.get(at("A1").expect("cell")))
-            .is_none()
-    );
+    Ok(())
+}
+
+/// `Mid` stays emptied of what nothing reads.
+#[test]
+fn a_call_that_gives_the_position_of_a_sheet_empties_the_sheet_that_nothing_reads() -> TestResult {
+    let mut book = three("In!A1+_xlfn.SHEET(Out!A2)")?;
+    let compiled = compile(&mut book, None, None)?;
+    let kept = sheetrs_compile::workbook_of(&compiled.payload)?;
+    assert!(!holds(&kept, "Mid", "A1"));
     Ok(())
 }
 
@@ -1475,7 +1602,15 @@ fn an_array_formula_is_kept_whole() -> TestResult {
     let kept = sheetrs_compile::workbook_of(&compiled_array_cell()?.payload)?;
     let view = kept.sheet("Calc").expect("sheet");
     assert_eq!(view.array_areas().len(), 1);
-    assert!(view.get(at("D1")?).is_some() && view.get(at("D3")?).is_some());
+    Ok(())
+}
+
+#[test]
+fn an_array_formula_keeps_the_cells_it_covers() -> TestResult {
+    let kept = sheetrs_compile::workbook_of(&compiled_array_cell()?.payload)?;
+    for cell in ["D1", "D3"] {
+        assert!(holds(&kept, "Calc", cell), "{cell}");
+    }
     Ok(())
 }
 
@@ -1521,12 +1656,13 @@ fn compiled_with_indirect() -> Result<sheetrs_compile::Compiled, Box<dyn std::er
 fn a_formula_that_calls_indirect_stops_the_pruning() -> TestResult {
     let compiled = compiled_with_indirect()?;
     assert_eq!(compiled.report.counts.kept, compiled.report.counts.cells);
-    let kept = sheetrs_compile::workbook_of(&compiled.payload)?;
-    assert!(
-        kept.sheet("S")
-            .and_then(|v| v.get(at("C9").expect("cell")))
-            .is_some()
-    );
+    Ok(())
+}
+
+#[test]
+fn a_formula_that_calls_indirect_keeps_the_cell_that_nothing_reads() -> TestResult {
+    let kept = sheetrs_compile::workbook_of(&compiled_with_indirect()?.payload)?;
+    assert!(holds(&kept, "S", "C9"));
     Ok(())
 }
 
@@ -1753,9 +1889,9 @@ fn an_embedded_book_is_written_with_the_inputs_given() -> TestResult {
     std::fs::remove_dir_all(&directory)?;
     let calc = back.sheet("Calc").expect("sheet");
     let value = |cell: &str| calc.get(at(cell).expect("cell")).map(|c| c.to_cell().value);
-    assert_eq!(value("A1"), Some(Value::Number(7.0)));
-    assert_eq!(value("A2"), Some(Value::Number(14.0)));
-    assert_eq!(value("B3"), Some(Value::Number(14.0)));
+    for (cell, want) in [("A1", 7.0), ("A2", 14.0), ("B3", 14.0)] {
+        assert_eq!(value(cell), Some(Value::Number(want)), "{cell}");
+    }
     Ok(())
 }
 
@@ -1777,15 +1913,32 @@ fn an_embedded_book_written_as_csv_has_a_file_for_each_sheet() -> TestResult {
     std::fs::create_dir_all(&directory)?;
     let csv = directory.join("embedded_out.csv");
     write_book(&whole, BookFormat::Csv, &csv)?;
-    assert!(std::fs::read_to_string(directory.join("embedded_out-Calc.csv"))?.contains("7,"));
     for view in whole.sheets() {
         assert!(
             directory
                 .join(format!("embedded_out-{}.csv", view.name()))
-                .exists()
+                .exists(),
+            "{}",
+            view.name()
         );
     }
     std::fs::remove_dir_all(&directory)?;
+    Ok(())
+}
+
+/// The file of a sheet holds the values that the run gave.
+#[test]
+fn an_embedded_book_written_as_csv_has_the_values_of_the_run_in_the_file_of_its_sheet() -> TestResult
+{
+    use sheetrs_compile::{BookFormat, write_book};
+    let (whole, _, _) = embedded_whole()?;
+    let directory = paths::unique_path("embedded_out_csv_values", "d");
+    std::fs::create_dir_all(&directory)?;
+    let csv = directory.join("embedded_out.csv");
+    write_book(&whole, BookFormat::Csv, &csv)?;
+    let calc = std::fs::read_to_string(directory.join("embedded_out-Calc.csv"))?;
+    std::fs::remove_dir_all(&directory)?;
+    assert!(calc.contains("7,"), "{calc}");
     Ok(())
 }
 
@@ -2147,6 +2300,12 @@ fn the_macro_warning_is_given_when_the_artifact_is_loaded() -> TestResult {
 fn no_macro_warning_is_given_when_the_cell_that_calls_it_is_pruned() -> TestResult {
     let pruned = compiled_with_a_macro_pruned()?;
     assert_eq!(pruned.report.security_warning, None);
+    Ok(())
+}
+
+#[test]
+fn no_macro_warning_is_given_when_the_artifact_of_a_pruned_call_is_loaded() -> TestResult {
+    let pruned = compiled_with_a_macro_pruned()?;
     let program = sheetrs_compile::load(&pruned.payload.to_bytes()?)?;
     assert_eq!(program.security_warning(), None);
     Ok(())
@@ -2305,13 +2464,20 @@ fn an_unreadable_formula_does_not_stop_the_pruning() -> TestResult {
             .any(|warning| warning.contains("every cell is kept")),
         "{warnings:?}"
     );
-    let kept = sheetrs_compile::workbook_of(&compiled.payload)?;
+    Ok(())
+}
+
+#[test]
+fn an_unreadable_formula_leaves_the_sheet_that_nothing_reads_dropped() -> TestResult {
+    let kept = sheetrs_compile::workbook_of(&compiled_unreadable()?.payload)?;
     assert!(kept.sheet("T").is_none());
-    assert!(
-        kept.sheet("S")
-            .and_then(|view| view.get(at("D5").expect("cell")))
-            .is_none()
-    );
+    Ok(())
+}
+
+#[test]
+fn an_unreadable_formula_leaves_the_cell_that_nothing_reads_dropped() -> TestResult {
+    let kept = sheetrs_compile::workbook_of(&compiled_unreadable()?.payload)?;
+    assert!(!holds(&kept, "S", "D5"));
     Ok(())
 }
 

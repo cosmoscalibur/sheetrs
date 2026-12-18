@@ -200,12 +200,20 @@ fn written_with_the_file() -> Result<(Book, Vec<u8>), Box<dyn std::error::Error>
     Ok((book, out))
 }
 
-/// The compiled form holds no validations or parts of the package.
+/// The compiled form holds no validations.
 #[test]
-fn the_compiled_form_holds_no_validations_or_parts_of_the_package() -> TestResult {
+fn the_compiled_form_holds_no_validations() -> TestResult {
     let (_, compiled) = compiled_with_the_file()?;
     let pruned = sheetrs_compile::workbook_of(&compiled.payload)?;
     assert_eq!(pruned.sheet("S").expect("sheet").validations(), []);
+    Ok(())
+}
+
+/// The compiled form holds no parts of the package.
+#[test]
+fn the_compiled_form_holds_no_parts_of_the_package() -> TestResult {
+    let (_, compiled) = compiled_with_the_file()?;
+    let pruned = sheetrs_compile::workbook_of(&compiled.payload)?;
     assert!(
         pruned
             .opaque()
@@ -214,22 +222,33 @@ fn the_compiled_form_holds_no_validations_or_parts_of_the_package() -> TestResul
     Ok(())
 }
 
-/// The parts of the package that no calculation reads, and the styles, are in the book that the artifact writes as the
-/// file held them.
+/// The parts of the package that no calculation reads, and the styles.
+const CARRIED_PARTS: [&str; 4] = [
+    "xl/comments1.xml",
+    "xl/drawings/vmlDrawing1.vml",
+    "xl/worksheets/_rels/sheet1.xml.rels",
+    "xl/styles.xml",
+];
+
+/// The parts of the package that no calculation reads, and the styles, are in the book that the artifact writes.
+#[test]
+fn xlsx_book_written_carries_the_parts_of_the_package() -> TestResult {
+    let (_, out) = written_with_the_file()?;
+    for name in CARRIED_PARTS {
+        assert!(part(&out, name)?.is_some(), "{name} is missing");
+    }
+    Ok(())
+}
+
+/// The parts that the book written carries are the ones the file held.
 #[test]
 fn xlsx_book_written_carries_the_parts_of_the_package_as_the_file_held_them() -> TestResult {
     let (book, out) = written_with_the_file()?;
-    for name in [
-        "xl/comments1.xml",
-        "xl/drawings/vmlDrawing1.vml",
-        "xl/worksheets/_rels/sheet1.xml.rels",
-        "xl/styles.xml",
-    ] {
+    for name in CARRIED_PARTS {
         assert!(
             part(&out, name)? == part(&book.bytes, name)?,
             "{name} differs"
         );
-        assert!(part(&out, name)?.is_some(), "{name} is missing");
     }
     Ok(())
 }
