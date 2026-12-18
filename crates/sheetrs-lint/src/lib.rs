@@ -175,18 +175,31 @@ mod tests {
     }
 
     #[test]
-    fn a_rule_that_is_not_selected_does_not_run_and_the_formulas_are_walked_only_for_a_rule_that_reads_them()
-     {
+    fn only_the_selected_rules_run() {
         let book_rules =
             configured(r#"select = ["perfectxl/date-1904-system-enabled", "sheetrs/many-sheets"]"#);
         assert_eq!(
             book_rules.rule_ids(),
             ["sheetrs/many-sheets", "perfectxl/date-1904-system-enabled"]
         );
-        assert!(!book_rules.reads_formulas());
         let formula_rule = configured(r#"select = ["sheetrs/nested-if"]"#);
-        assert!(formula_rule.reads_formulas());
         assert_eq!(formula_rule.rule_ids(), ["sheetrs/nested-if"]);
+    }
+
+    #[test]
+    fn the_formulas_are_not_walked_for_rules_that_do_not_read_them() {
+        let book_rules =
+            configured(r#"select = ["perfectxl/date-1904-system-enabled", "sheetrs/many-sheets"]"#);
+        assert!(!book_rules.reads_formulas());
+    }
+
+    #[test]
+    fn the_formulas_are_walked_for_a_rule_that_reads_them() {
+        assert!(configured(r#"select = ["sheetrs/nested-if"]"#).reads_formulas());
+    }
+
+    #[test]
+    fn a_linter_without_a_selection_runs_every_rule() {
         assert_eq!(Linter::default().rule_ids(), rules::ids());
     }
 
