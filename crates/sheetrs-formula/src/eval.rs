@@ -1866,11 +1866,27 @@ mod half_unit_tests {
     /// The three ways of reaching the unit: a power of ten of the table above 1, one below 1, and one past
     /// the table on each side.
     #[test]
-    fn half_unit_reaches_the_unit_through_each_part_of_the_table() {
+    fn half_unit_of_the_exponent_15_is_5() {
         assert!(half_unit(15).to_bits() == 5.0_f64.to_bits(), "1E15");
+    }
+
+    #[test]
+    fn half_unit_of_the_exponent_20_is_5e5() {
         assert!(half_unit(20).to_bits() == 5e5_f64.to_bits(), "1E20");
+    }
+
+    #[test]
+    fn half_unit_of_the_exponent_10_is_5e_5() {
         assert!(half_unit(10).to_bits() == 5e-5_f64.to_bits(), "1E10");
+    }
+
+    #[test]
+    fn half_unit_of_a_negative_exponent_is_close_to_its_value() {
         assert!(close(half_unit(-20), 5e-35), "1E-20");
+    }
+
+    #[test]
+    fn half_unit_of_an_exponent_beyond_the_table_is_close_to_its_value() {
         assert!(close(half_unit(40), 5e25), "1E40");
     }
 }
