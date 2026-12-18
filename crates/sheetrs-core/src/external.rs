@@ -154,10 +154,18 @@ mod tests {
             external_addresses("of:=['file:///a.ods'#$S.A1]+['file:///b''c.ods'#$S.A1]"),
             vec!["file:///a.ods".to_owned(), "file:///b'c.ods".to_owned()]
         );
+    }
+
+    #[test]
+    fn a_hash_inside_a_text_does_not_give_an_external_address() {
         assert_eq!(
             external_addresses(r#"of:="'x'#"&['S'.A1]"#),
             Vec::<String>::new()
         );
+    }
+
+    #[test]
+    fn a_quoted_name_without_a_hash_does_not_give_an_external_address() {
         assert_eq!(
             external_addresses("of:=['My Sheet'.A1]"),
             Vec::<String>::new()

@@ -737,18 +737,31 @@ mod tests {
         );
     }
 
-    #[test]
-    fn gap_cuts_spanning_run() {
+    /// Runs of the values 1 over 0..=1 and 2 over 2..=5 with a gap of two places inserted at 3.
+    fn runs_with_a_gap() -> Runs {
         let mut runs = Runs::default();
         runs.set(0, 1, 1);
         runs.set(2, 5, 2);
         runs.insert(3, 2, 100);
+        runs
+    }
+
+    #[test]
+    fn gap_cuts_spanning_run() {
         assert_eq!(
-            runs.iter().collect::<Vec<_>>(),
+            runs_with_a_gap().iter().collect::<Vec<_>>(),
             vec![(0, 1, 1), (2, 2, 2), (5, 7, 2)]
         );
-        assert_eq!(runs.get(3), None);
-        assert_eq!(runs.get(6), Some(2));
+    }
+
+    #[test]
+    fn a_gap_cutting_a_run_holds_no_value() {
+        assert_eq!(runs_with_a_gap().get(3), None);
+    }
+
+    #[test]
+    fn a_run_cut_by_a_gap_keeps_its_value_after_it() {
+        assert_eq!(runs_with_a_gap().get(6), Some(2));
     }
 
     fn tall(visibility: LineVisibility) -> LineAttrs {
@@ -776,18 +789,24 @@ mod tests {
     }
 
     #[test]
-    fn inserted_rows_take_style_above_visibility_below() {
+    fn inserted_rows_take_the_style_of_the_row_above() {
         let mut appearance = Appearance::default();
         appearance.set_style(CellPos { row: 0, col: 0 }, 7);
         appearance.set_style(CellPos { row: 1, col: 0 }, 8);
-        appearance.set_row(0, &tall(LineVisibility::Hidden));
-        appearance.set_row(1, &hidden());
         appearance.insert_rows(1, 2);
         let styles: Vec<_> = appearance
             .styled_cells()
             .map(|(pos, id)| (pos.row, id))
             .collect();
         assert_eq!(styles, vec![(0, 7), (1, 7), (2, 7), (3, 8)]);
+    }
+
+    #[test]
+    fn inserted_rows_take_the_attributes_of_the_row_above_and_the_visibility_of_the_row_below() {
+        let mut appearance = Appearance::default();
+        appearance.set_row(0, &tall(LineVisibility::Hidden));
+        appearance.set_row(1, &hidden());
+        appearance.insert_rows(1, 2);
         let rows: Vec<_> = appearance
             .runs(&appearance.rows)
             .map(|(first, last, attrs)| (first, last, attrs.clone()))
@@ -819,14 +838,15 @@ mod tests {
         );
     }
 
+    fn rows_of(appearance: &Appearance) -> Vec<(u32, u32, LineVisibility)> {
+        appearance
+            .runs(&appearance.rows)
+            .map(|(first, last, attrs)| (first, last, attrs.visibility))
+            .collect()
+    }
+
     #[test]
     fn inner_hidden_stretch_filtered() {
-        let rows_of = |appearance: &Appearance| -> Vec<(u32, u32, LineVisibility)> {
-            appearance
-                .runs(&appearance.rows)
-                .map(|(first, last, attrs)| (first, last, attrs.visibility))
-                .collect()
-        };
         let taller = LineAttrs {
             size: Some(Size::Points(30.0)),
             ..hidden()
@@ -847,6 +867,10 @@ mod tests {
                 (11, 11, LineVisibility::Filtered),
             ]
         );
+    }
+
+    #[test]
+    fn a_hidden_stretch_that_reaches_past_the_end_of_the_range_stays_hidden() {
         let mut appearance = Appearance::default();
         appearance.set_rows(1, 5, &hidden());
         appearance.filter_hidden_rows(3, 9);
@@ -867,6 +891,14 @@ mod tests {
             columns,
             vec![(1, 3, tall(LineVisibility::Hidden)), (5, 5, hidden())]
         );
+    }
+
+    #[test]
+    fn inserted_columns_between_attributes_take_none() {
+        let mut appearance = Appearance::default();
+        appearance.set_columns(1, 2, &tall(LineVisibility::Hidden));
+        appearance.set_columns(4, 4, &hidden());
+        appearance.insert_columns(2, 1);
         appearance.insert_columns(4, 1);
         assert_eq!(appearance.column_attrs(4), None);
     }
@@ -967,6 +999,14 @@ mod tests {
         appearance.set_row(1, &tall(LineVisibility::Shown));
         appearance.set_row(2, &hidden());
         assert_eq!(appearance.lines.len(), 2);
+    }
+
+    #[test]
+    fn rows_with_equal_attributes_join_one_run() {
+        let mut appearance = Appearance::default();
+        appearance.set_row(0, &tall(LineVisibility::Shown));
+        appearance.set_row(1, &tall(LineVisibility::Shown));
+        appearance.set_row(2, &hidden());
         assert_eq!(appearance.rows.iter().count(), 2);
     }
 }

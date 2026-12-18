@@ -1626,49 +1626,102 @@ mod tests {
         workbook
     }
 
+    const HERE: crate::CellPos = crate::CellPos { row: 4, col: 4 };
+    const ARRAY: Option<(crate::CellPos, crate::CellPos)> = Some((
+        crate::CellPos { row: 7, col: 7 },
+        crate::CellPos { row: 8, col: 7 },
+    ));
+
+    /// The workbook of the sheets `S1` and `S2`, the formula `A1` at [`HERE`], the array
+    /// [`ARRAY`] and the name `N`.
+    fn base_structure() -> Workbook {
+        structured(&["S1", "S2"], "A1", HERE, ARRAY, None, "N")
+    }
+
     #[test]
-    fn the_structure_fingerprint_changes_only_with_what_it_claims() {
-        let here = crate::CellPos { row: 4, col: 4 };
-        let array = Some((
+    fn the_structure_fingerprint_is_the_same_for_the_same_structure() {
+        assert_eq!(
+            base_structure().structure_fingerprint(),
+            base_structure().structure_fingerprint()
+        );
+    }
+
+    #[test]
+    fn the_structure_fingerprint_changes_with_the_order_of_the_sheets() {
+        let other = structured(&["S2", "S1"], "A1", HERE, ARRAY, None, "N");
+        assert_ne!(
+            base_structure().structure_fingerprint(),
+            other.structure_fingerprint()
+        );
+    }
+
+    #[test]
+    fn the_structure_fingerprint_changes_with_the_name_of_a_sheet() {
+        let other = structured(&["S1", "Other"], "A1", HERE, ARRAY, None, "N");
+        assert_ne!(
+            base_structure().structure_fingerprint(),
+            other.structure_fingerprint()
+        );
+    }
+
+    #[test]
+    fn the_structure_fingerprint_changes_with_the_text_of_a_formula() {
+        let other = structured(&["S1", "S2"], "A2", HERE, ARRAY, None, "N");
+        assert_ne!(
+            base_structure().structure_fingerprint(),
+            other.structure_fingerprint()
+        );
+    }
+
+    #[test]
+    fn the_structure_fingerprint_changes_with_the_place_of_a_formula() {
+        let moved = crate::CellPos { row: 5, col: 4 };
+        let other = structured(&["S1", "S2"], "A1", moved, ARRAY, None, "N");
+        assert_ne!(
+            base_structure().structure_fingerprint(),
+            other.structure_fingerprint()
+        );
+    }
+
+    #[test]
+    fn the_structure_fingerprint_changes_with_the_extent_of_an_array() {
+        let longer = Some((
             crate::CellPos { row: 7, col: 7 },
-            crate::CellPos { row: 8, col: 7 },
+            crate::CellPos { row: 9, col: 7 },
         ));
-        let base = structured(&["S1", "S2"], "A1", here, array, None, "N");
-        let print = base.structure_fingerprint();
-        let same = structured(&["S1", "S2"], "A1", here, array, None, "N");
-        assert_eq!(print, same.structure_fingerprint());
-        let changed = [
-            structured(&["S2", "S1"], "A1", here, array, None, "N"),
-            structured(&["S1", "Other"], "A1", here, array, None, "N"),
-            structured(&["S1", "S2"], "A2", here, array, None, "N"),
-            structured(
-                &["S1", "S2"],
-                "A1",
-                crate::CellPos { row: 5, col: 4 },
-                array,
-                None,
-                "N",
-            ),
-            structured(
-                &["S1", "S2"],
-                "A1",
-                here,
-                Some((
-                    crate::CellPos { row: 7, col: 7 },
-                    crate::CellPos { row: 9, col: 7 },
-                )),
-                None,
-                "N",
-            ),
-            structured(&["S1", "S2"], "A1", here, None, None, "N"),
-            structured(&["S1", "S2"], "A1", here, array, None, "M"),
-        ];
-        for other in changed {
-            assert_ne!(print, other.structure_fingerprint());
-        }
-        // A value at a cell with no formula does not change it.
-        let valued = structured(&["S1", "S2"], "A1", here, array, Some(9.0), "N");
-        assert_eq!(print, valued.structure_fingerprint());
+        let other = structured(&["S1", "S2"], "A1", HERE, longer, None, "N");
+        assert_ne!(
+            base_structure().structure_fingerprint(),
+            other.structure_fingerprint()
+        );
+    }
+
+    #[test]
+    fn the_structure_fingerprint_changes_without_an_array() {
+        let other = structured(&["S1", "S2"], "A1", HERE, None, None, "N");
+        assert_ne!(
+            base_structure().structure_fingerprint(),
+            other.structure_fingerprint()
+        );
+    }
+
+    #[test]
+    fn the_structure_fingerprint_changes_with_the_name_of_the_workbook() {
+        let other = structured(&["S1", "S2"], "A1", HERE, ARRAY, None, "M");
+        assert_ne!(
+            base_structure().structure_fingerprint(),
+            other.structure_fingerprint()
+        );
+    }
+
+    /// A value at a cell with no formula does not change it.
+    #[test]
+    fn the_structure_fingerprint_does_not_change_with_a_value_at_a_cell_with_no_formula() {
+        let valued = structured(&["S1", "S2"], "A1", HERE, ARRAY, Some(9.0), "N");
+        assert_eq!(
+            base_structure().structure_fingerprint(),
+            valued.structure_fingerprint()
+        );
     }
 
     fn four_sheets() -> Workbook {
@@ -1751,34 +1804,60 @@ mod tests {
     }
 
     #[test]
-    fn a_restore_keeps_the_identity_and_a_clone_has_a_new_one() {
+    fn two_workbooks_have_each_its_own_identity() {
+        assert_ne!(Workbook::new().identity(), Workbook::new().identity());
+    }
+
+    #[test]
+    fn a_clone_has_a_new_identity() {
+        let workbook = Workbook::new();
+        assert_ne!(workbook.identity(), workbook.clone().identity());
+    }
+
+    #[test]
+    fn restoring_a_clone_keeps_the_identity() {
         let mut workbook = Workbook::new();
-        let other = Workbook::new();
-        assert_ne!(workbook.identity(), other.identity());
         let copy = workbook.clone();
-        assert_ne!(workbook.identity(), copy.identity());
         let identity = workbook.identity();
         workbook.restore(copy);
         assert_eq!(workbook.identity(), identity);
     }
 
     #[test]
-    fn names_that_repeat_ignoring_case_are_numbered() {
+    fn a_name_that_repeats_ignoring_case_is_numbered() {
         let mut workbook = Workbook::new();
-        let mut define = |name: &str, scope| {
-            workbook
-                .define_name(NamedExpression {
-                    name: name.to_owned(),
-                    scope,
-                    expression: "1".to_owned(),
-                    hidden: false,
-                })
-                .to_owned()
-        };
+        let mut define = |name: &str, scope| define_in(&mut workbook, name, scope);
         assert_eq!(define("Bb", None), "Bb");
         assert_eq!(define("bB", None), "bB_0");
+    }
+
+    #[test]
+    fn each_repeat_of_a_name_ignoring_case_takes_the_next_number() {
+        let mut workbook = Workbook::new();
+        let mut define = |name: &str, scope| define_in(&mut workbook, name, scope);
+        define("Bb", None);
+        define("bB", None);
         assert_eq!(define("BB", None), "BB_1");
+    }
+
+    #[test]
+    fn a_name_of_another_scope_is_not_numbered() {
+        let mut workbook = Workbook::new();
+        let mut define = |name: &str, scope| define_in(&mut workbook, name, scope);
+        define("Bb", None);
         assert_eq!(define("Bb", Some(0)), "Bb");
+    }
+
+    /// The name `name` of `scope` defined in `workbook` as the constant 1, as it is written.
+    fn define_in(workbook: &mut Workbook, name: &str, scope: Option<usize>) -> String {
+        workbook
+            .define_name(NamedExpression {
+                name: name.to_owned(),
+                scope,
+                expression: "1".to_owned(),
+                hidden: false,
+            })
+            .to_owned()
     }
 
     #[test]
@@ -1793,6 +1872,19 @@ mod tests {
             });
         }
         assert_eq!(workbook.names().len(), 1);
+    }
+
+    #[test]
+    fn a_repeated_name_keeps_its_latest_spelling_when_it_replaces_the_first() {
+        let mut workbook = Workbook::new();
+        for (name, expression) in [("Bb", "1"), ("bB", "2")] {
+            workbook.define_name_replacing(NamedExpression {
+                name: name.to_owned(),
+                scope: None,
+                expression: expression.to_owned(),
+                hidden: false,
+            });
+        }
         assert_eq!(workbook.names()[0].name, "bB");
     }
 
@@ -1818,11 +1910,27 @@ mod tests {
     }
 
     #[test]
-    fn the_fingerprint_follows_the_cells_and_the_names() {
-        let base = workbook_with(1.0, "N").fingerprint();
-        assert_eq!(base, workbook_with(1.0, "N").fingerprint());
-        assert_ne!(base, workbook_with(2.0, "N").fingerprint());
-        assert_ne!(base, workbook_with(1.0, "M").fingerprint());
+    fn the_fingerprint_is_the_same_for_the_same_cells_and_names() {
+        assert_eq!(
+            workbook_with(1.0, "N").fingerprint(),
+            workbook_with(1.0, "N").fingerprint()
+        );
+    }
+
+    #[test]
+    fn the_fingerprint_follows_the_cells() {
+        assert_ne!(
+            workbook_with(1.0, "N").fingerprint(),
+            workbook_with(2.0, "N").fingerprint()
+        );
+    }
+
+    #[test]
+    fn the_fingerprint_follows_the_names() {
+        assert_ne!(
+            workbook_with(1.0, "N").fingerprint(),
+            workbook_with(1.0, "M").fingerprint()
+        );
     }
 
     fn workbook_with_rows_as(visibility: crate::LineVisibility) -> Workbook {
@@ -1908,12 +2016,20 @@ mod tests {
     }
 
     #[test]
-    fn an_error_text_outside_the_known_kinds_is_kept_as_other() {
+    fn an_error_text_of_a_known_kind_is_that_kind() {
         assert_eq!(ErrorKind::from_text("#REF!"), ErrorKind::Ref);
+    }
+
+    #[test]
+    fn an_error_text_outside_the_known_kinds_is_kept_as_other() {
         assert_eq!(
             ErrorKind::from_text("#SPILL!"),
             ErrorKind::Other("#SPILL!".into())
         );
+    }
+
+    #[test]
+    fn an_error_of_the_other_kind_gives_back_its_text() {
         assert_eq!(ErrorKind::Other("#SPILL!".into()).as_text(), "#SPILL!");
     }
 }

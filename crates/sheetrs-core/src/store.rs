@@ -2342,21 +2342,37 @@ mod tests {
     }
 
     #[test]
-    fn a_string_capacity_beyond_32_bits_is_reported_as_a_limit_error() {
+    fn a_string_capacity_up_to_32_bits_is_accepted() {
         assert_eq!(string_id(limit()), Ok(u32::MAX));
+    }
+
+    #[test]
+    fn a_string_capacity_beyond_32_bits_is_reported_as_a_limit_error() {
         assert_eq!(string_id(limit() + 1), Err(LimitError::Strings));
     }
 
     #[test]
-    fn a_formula_text_capacity_beyond_32_bits_is_reported_as_a_limit_error() {
+    fn a_formula_text_capacity_up_to_32_bits_is_accepted() {
         assert_eq!(formula_end(limit() - 1, 1), Ok(u32::MAX));
+    }
+
+    #[test]
+    fn a_formula_text_capacity_beyond_32_bits_is_reported_as_a_limit_error() {
         assert_eq!(formula_end(limit(), 1), Err(LimitError::FormulaText));
+    }
+
+    #[test]
+    fn a_formula_text_end_that_overflows_is_reported_as_a_limit_error() {
         assert_eq!(formula_end(usize::MAX, 1), Err(LimitError::FormulaText));
     }
 
     #[test]
-    fn a_formula_capacity_beyond_32_bits_is_reported_as_a_limit_error() {
+    fn a_formula_capacity_up_to_32_bits_is_accepted() {
         assert_eq!(formula_slot(limit() - 1), Ok(u32::MAX));
+    }
+
+    #[test]
+    fn a_formula_capacity_beyond_32_bits_is_reported_as_a_limit_error() {
         assert_eq!(formula_slot(limit()), Err(LimitError::Formulas));
     }
 }

@@ -157,11 +157,21 @@ fn later_cell_replaces_earlier() {
     builder.set(pos, &number(2.0)).expect("within limits");
     builder.finish();
     let sheet = workbook.sheet("S1").expect("the sheet was added");
-    assert_eq!(sheet.len(), 1);
     assert_eq!(
         sheet.get(pos).map(|view| view.to_cell().value),
         Some(Value::Number(2.0))
     );
+}
+
+#[test]
+fn a_later_cell_at_a_place_does_not_add_a_cell() {
+    let mut workbook = Workbook::new();
+    let mut builder = workbook.sheet_builder("S1");
+    let pos = CellPos { row: 3, col: 2 };
+    builder.set(pos, &number(1.0)).expect("within limits");
+    builder.set(pos, &number(2.0)).expect("within limits");
+    builder.finish();
+    assert_eq!(workbook.sheet("S1").expect("the sheet was added").len(), 1);
 }
 
 fn foreign_text(value: &str, formula: Option<Formula>, stale: bool) -> Cell {
@@ -250,6 +260,12 @@ fn absorbing_a_foreign_sheet_keeps_the_cells_that_were_there() {
             false
         )))
     );
+}
+
+#[test]
+fn absorbing_a_foreign_sheet_adds_its_cells_to_the_ones_that_were_there() {
+    let (main, _) = sheet_that_absorbed_another();
+    let sheet = main.sheet("S1").expect("the sheet was added");
     assert_eq!(sheet.len(), 5);
 }
 
@@ -600,15 +616,24 @@ fn absorbing_taken_address_reported() {
 fn formula_survives_formulaless_cell() {
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("S1");
-    load(&mut builder, at(5, 0), &constant(1.0), None);
     load(&mut builder, at(2, 0), &plain_formula("1+1"), None);
     load(&mut builder, at(2, 0), &constant(2.0), None);
-    load(&mut builder, at(5, 0), &plain_formula("2+2"), None);
     builder.finish_loaded();
     let sheet = workbook.sheet("S1").expect("the sheet was added");
     let formula_at = |row| sheet.get(at(row, 0)).map(|view| view.to_cell().formula);
     assert_eq!(formula_at(2), Some(Some(Formula::Text("1+1".to_owned()))));
-    assert_eq!(formula_at(5), Some(Some(Formula::Text("2+2".to_owned()))));
+}
+
+#[test]
+fn a_formula_after_a_cell_without_one_is_held() {
+    let mut workbook = Workbook::new();
+    let mut builder = workbook.sheet_builder("S1");
+    load(&mut builder, at(5, 0), &constant(1.0), None);
+    load(&mut builder, at(5, 0), &plain_formula("2+2"), None);
+    builder.finish_loaded();
+    let sheet = workbook.sheet("S1").expect("the sheet was added");
+    let formula = sheet.get(at(5, 0)).map(|view| view.to_cell().formula);
+    assert_eq!(formula, Some(Some(Formula::Text("2+2".to_owned()))));
 }
 
 /// A sheet where group 0 is anchored validly at column 1, and `steps` are loaded at row 0 of
@@ -819,6 +844,17 @@ fn array_fill_over_cap_refused() {
     let mut builder = workbook.sheet_builder("S1");
     let refused = builder.fill_array(pos(0, 0), pos(1_048_575, 16_383), "1");
     assert_eq!(refused, Err(LimitError::ArrayCells));
+}
+
+#[test]
+fn array_fill_over_cap_writes_no_cell() {
+    let mut workbook = Workbook::new();
+    let mut builder = workbook.sheet_builder("S1");
+    assert!(
+        builder
+            .fill_array(pos(0, 0), pos(1_048_575, 16_383), "1")
+            .is_err()
+    );
     builder.finish();
     assert_eq!(workbook.sheet("S1").unwrap().len(), 0);
 }
@@ -845,7 +881,28 @@ fn block_in_shared_sheet_free_cell() {
         sheet.get(at(9, 9)).map(|c| c.to_cell().value),
         Some(Value::Number(5.0))
     );
-    assert!(sheet.has_shared_groups());
+}
+
+#[test]
+fn block_in_shared_sheet_free_cell_keeps_the_groups() {
+    let mut workbook = grouped_sheet();
+    let cell = Cell {
+        value: Value::Number(5.0),
+        formula: None,
+        stale: false,
+    };
+    workbook
+        .write_block(
+            0,
+            at(9, 9),
+            at(9, 9),
+            &Block {
+                cells: vec![(at(9, 9), cell)],
+                ..Block::default()
+            },
+        )
+        .expect("free cell");
+    assert!(workbook.sheet("S1").expect("sheet").has_shared_groups());
 }
 
 fn number_block(row: u32, col: u32) -> Block {
@@ -916,7 +973,12 @@ fn block_over_anchor_needs_dependents_written_out() {
         workbook.write_block(0, at(0, 0), at(0, 0), &number_block(0, 0)),
         Err(sheetrs_core::EditError::SharedFormulas)
     );
-    // A rectangle that holds the anchor and every dependent needs nothing.
+}
+
+/// A rectangle that holds the anchor and every dependent needs nothing.
+#[test]
+fn block_over_anchor_and_every_dependent_replaces_the_group() {
+    let mut workbook = grouped_sheet();
     workbook
         .write_block(0, at(0, 0), at(1, 0), &number_block(0, 0))
         .expect("whole group replaced");
@@ -992,13 +1054,22 @@ fn a_refused_block_leaves_the_dependents_as_they_were() {
 }
 
 #[test]
-fn unshare_gives_own_text() {
+fn unshare_leaves_no_shared_group() {
     let mut workbook = grouped_sheet();
     workbook
         .unshare_formulas(0, |_, pos, _| Some(format!("R{}", pos.row)))
         .expect("unshared");
     let sheet = workbook.sheet("S1").expect("sheet");
     assert!(!sheet.has_shared_groups());
+}
+
+#[test]
+fn unshare_gives_own_text_to_the_dependent() {
+    let mut workbook = grouped_sheet();
+    workbook
+        .unshare_formulas(0, |_, pos, _| Some(format!("R{}", pos.row)))
+        .expect("unshared");
+    let sheet = workbook.sheet("S1").expect("sheet");
     let text = sheet.get(at(1, 0)).and_then(|c| match c.formula {
         Some(FormulaRef::Text(text)) => Some(text.to_owned()),
         _ => None,

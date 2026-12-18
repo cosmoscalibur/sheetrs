@@ -158,8 +158,12 @@ mod tests {
         assert_eq!(serial(-4, 1, 1), Some(-695_419));
         assert_eq!(serial(-375, 1, 1), Some(-830_925));
         assert_eq!(serial(-1, 2, 29), Some(-694_265));
-        assert_eq!(serial(-4, 2, 29), None);
         assert_eq!(serial(-32768, 1, 1), Some(-12_662_224));
+    }
+
+    #[test]
+    fn an_office_date_that_the_year_does_not_have_has_no_serial() {
+        assert_eq!(DateSystem::Date1900.serial_of_office_date(-4, 2, 29), None);
     }
 
     #[test]

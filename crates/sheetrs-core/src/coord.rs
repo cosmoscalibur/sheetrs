@@ -252,17 +252,21 @@ mod tests {
     }
 
     #[test]
-    fn a1_parses_an_absolute_column_and_a_relative_row() -> Result<(), RefError> {
-        let mixed = CellRef::from_a1("$B2")?;
+    fn a1_parses_an_absolute_column() -> Result<(), RefError> {
         assert_eq!(
-            mixed.col,
+            CellRef::from_a1("$B2")?.col,
             AxisRef {
                 index: 1,
                 absolute: true
             }
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a1_parses_a_relative_row() -> Result<(), RefError> {
         assert_eq!(
-            mixed.row,
+            CellRef::from_a1("$B2")?.row,
             AxisRef {
                 index: 1,
                 absolute: false
@@ -274,7 +278,8 @@ mod tests {
     #[test]
     fn a1_parses_an_absolute_cell() -> Result<(), RefError> {
         let both = CellRef::from_a1("$B$2")?;
-        assert!(both.col.absolute && both.row.absolute);
+        assert!(both.col.absolute);
+        assert!(both.row.absolute);
         Ok(())
     }
 
@@ -291,7 +296,12 @@ mod tests {
             (last.row.index, last.col.index),
             (MAX_ROWS - 1, MAX_COLS - 1)
         );
-        assert_eq!(last.to_a1(), "XFD1048576");
+        Ok(())
+    }
+
+    #[test]
+    fn a1_prints_sheet_corners() -> Result<(), RefError> {
+        assert_eq!(CellRef::from_a1("XFD1048576")?.to_a1(), "XFD1048576");
         Ok(())
     }
 
@@ -364,6 +374,12 @@ mod tests {
             (last.row.index, last.col.index),
             (MAX_ROWS - 1, MAX_COLS - 1)
         );
+        Ok(())
+    }
+
+    #[test]
+    fn r1c1_rejects_offsets_past_the_edge() {
+        let base = CellPos { row: 0, col: 0 };
         for text in ["R[1048576]C", "RC[16384]"] {
             assert!(
                 matches!(
@@ -373,7 +389,6 @@ mod tests {
                 "{text}"
             );
         }
-        Ok(())
     }
 
     #[test]
@@ -395,7 +410,7 @@ mod tests {
     }
 
     #[test]
-    fn r1c1_overflow_errors() {
+    fn r1c1_numbers_that_overflow_are_out_of_bounds() {
         let base = CellPos { row: 0, col: 0 };
         for text in [
             "R[99999999999999999999]C",
@@ -410,6 +425,11 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    #[test]
+    fn r1c1_offsets_with_a_misplaced_sign_or_without_digits_are_syntax_errors() {
+        let base = CellPos { row: 0, col: 0 };
         for text in ["R[+1]C", "R[]C", "R[-]C", "R[1 ]C"] {
             assert!(
                 matches!(CellRef::from_r1c1(text, base), Err(RefError::Syntax(_))),
@@ -437,7 +457,7 @@ mod tests {
     }
 
     #[test]
-    fn r1c1_rejects_outside_malformed() {
+    fn r1c1_rejects_cells_outside_the_sheet() {
         let base = CellPos { row: 0, col: 0 };
         for text in ["R[-1]C", "RC[-1]", "R0C1", "R1048577C1", "R1C16385"] {
             assert!(
@@ -448,6 +468,11 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    #[test]
+    fn r1c1_rejects_malformed_text() {
+        let base = CellPos { row: 0, col: 0 };
         for text in ["", "X", "R1", "RC1X", "R[a]C", "R[1C"] {
             assert!(
                 matches!(CellRef::from_r1c1(text, base), Err(RefError::Syntax(_))),
