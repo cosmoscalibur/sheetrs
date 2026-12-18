@@ -18,23 +18,71 @@ fn workbook() -> Result<Workbook, Box<dyn std::error::Error>> {
 }
 
 #[test]
-fn a_result_replaces_the_value_and_clears_the_stale_mark() -> Result<(), Box<dyn std::error::Error>>
-{
+fn a_text_result_replaces_the_value() -> Result<(), Box<dyn std::error::Error>> {
     let mut workbook = workbook()?;
     let pos = CellPos { row: 0, col: 0 };
-    for (value, expected) in [
-        (Value::Text("hello".into()), ValueRef::Text("hello")),
-        (Value::Bool(true), ValueRef::Bool(true)),
-        (Value::Error(ErrorKind::Na), ValueRef::Error(ErrorKind::Na)),
-        (Value::Number(2.5), ValueRef::Number(2.5)),
-    ] {
-        assert!(workbook.set_result(0, pos, &value)?);
-        let sheet = workbook.sheets().next().ok_or("no sheet")?;
-        let cell = sheet.get(pos).ok_or("no cell")?;
-        assert_eq!(cell.value, expected);
-        assert!(!cell.stale);
-        assert!(cell.formula.is_some());
-    }
+    assert!(workbook.set_result(0, pos, &Value::Text("hello".into()))?);
+    let sheet = workbook.sheets().next().ok_or("no sheet")?;
+    assert_eq!(
+        sheet.get(pos).ok_or("no cell")?.value,
+        ValueRef::Text("hello")
+    );
+    Ok(())
+}
+
+#[test]
+fn a_boolean_result_replaces_the_value() -> Result<(), Box<dyn std::error::Error>> {
+    let mut workbook = workbook()?;
+    let pos = CellPos { row: 0, col: 0 };
+    assert!(workbook.set_result(0, pos, &Value::Bool(true))?);
+    let sheet = workbook.sheets().next().ok_or("no sheet")?;
+    assert_eq!(sheet.get(pos).ok_or("no cell")?.value, ValueRef::Bool(true));
+    Ok(())
+}
+
+#[test]
+fn an_error_result_replaces_the_value() -> Result<(), Box<dyn std::error::Error>> {
+    let mut workbook = workbook()?;
+    let pos = CellPos { row: 0, col: 0 };
+    assert!(workbook.set_result(0, pos, &Value::Error(ErrorKind::Na))?);
+    let sheet = workbook.sheets().next().ok_or("no sheet")?;
+    assert_eq!(
+        sheet.get(pos).ok_or("no cell")?.value,
+        ValueRef::Error(ErrorKind::Na)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_number_result_replaces_the_value() -> Result<(), Box<dyn std::error::Error>> {
+    let mut workbook = workbook()?;
+    let pos = CellPos { row: 0, col: 0 };
+    assert!(workbook.set_result(0, pos, &Value::Number(2.5))?);
+    let sheet = workbook.sheets().next().ok_or("no sheet")?;
+    assert_eq!(
+        sheet.get(pos).ok_or("no cell")?.value,
+        ValueRef::Number(2.5)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_result_clears_the_stale_mark() -> Result<(), Box<dyn std::error::Error>> {
+    let mut workbook = workbook()?;
+    let pos = CellPos { row: 0, col: 0 };
+    assert!(workbook.set_result(0, pos, &Value::Number(2.5))?);
+    let sheet = workbook.sheets().next().ok_or("no sheet")?;
+    assert!(!sheet.get(pos).ok_or("no cell")?.stale);
+    Ok(())
+}
+
+#[test]
+fn a_result_keeps_the_formula() -> Result<(), Box<dyn std::error::Error>> {
+    let mut workbook = workbook()?;
+    let pos = CellPos { row: 0, col: 0 };
+    assert!(workbook.set_result(0, pos, &Value::Number(2.5))?);
+    let sheet = workbook.sheets().next().ok_or("no sheet")?;
+    assert!(sheet.get(pos).ok_or("no cell")?.formula.is_some());
     Ok(())
 }
 

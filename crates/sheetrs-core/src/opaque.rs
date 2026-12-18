@@ -871,27 +871,68 @@ mod tests {
         assert_eq!(appearance.column_attrs(4), None);
     }
 
-    #[test]
-    fn inserted_columns_take_widths_of_their_places() {
-        let width = |points: f64| LineAttrs {
+    fn width(points: f64) -> LineAttrs {
+        LineAttrs {
             size: Some(Size::Points(points)),
             custom: true,
             ..LineAttrs::default()
-        };
+        }
+    }
+
+    fn hidden_width(points: f64) -> LineAttrs {
+        LineAttrs {
+            visibility: LineVisibility::Hidden,
+            ..width(points)
+        }
+    }
+
+    fn appearance_after_inserting_columns() -> Appearance {
         let mut appearance = Appearance::default();
         appearance.set_columns(3, 3, &hidden());
         appearance.set_columns(4, 4, &width(20.0));
         appearance.set_columns(5, 5, &width(30.0));
         appearance.insert_columns(3, 3);
-        let hidden_width = |points: f64| LineAttrs {
-            visibility: LineVisibility::Hidden,
-            ..width(points)
-        };
-        assert_eq!(appearance.column_attrs(3), Some(&hidden()));
-        assert_eq!(appearance.column_attrs(4), Some(&hidden_width(20.0)));
-        assert_eq!(appearance.column_attrs(5), Some(&hidden_width(30.0)));
-        assert_eq!(appearance.column_attrs(6), Some(&hidden()));
-        assert_eq!(appearance.column_attrs(7), Some(&width(20.0)));
+        appearance
+    }
+
+    #[test]
+    fn the_first_inserted_column_takes_the_attributes_of_its_place() {
+        assert_eq!(
+            appearance_after_inserting_columns().column_attrs(3),
+            Some(&hidden())
+        );
+    }
+
+    #[test]
+    fn the_second_inserted_column_takes_the_width_of_its_place() {
+        assert_eq!(
+            appearance_after_inserting_columns().column_attrs(4),
+            Some(&hidden_width(20.0))
+        );
+    }
+
+    #[test]
+    fn the_third_inserted_column_takes_the_width_of_its_place() {
+        assert_eq!(
+            appearance_after_inserting_columns().column_attrs(5),
+            Some(&hidden_width(30.0))
+        );
+    }
+
+    #[test]
+    fn the_column_that_moved_keeps_its_hidden_attributes() {
+        assert_eq!(
+            appearance_after_inserting_columns().column_attrs(6),
+            Some(&hidden())
+        );
+    }
+
+    #[test]
+    fn the_column_that_moved_keeps_its_width() {
+        assert_eq!(
+            appearance_after_inserting_columns().column_attrs(7),
+            Some(&width(20.0))
+        );
     }
 
     #[test]

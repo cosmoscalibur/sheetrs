@@ -171,16 +171,31 @@ mod tests {
     }
 
     #[test]
-    fn missing_dates_have_no_serial() {
+    fn a_day_that_the_month_does_not_have_has_no_serial() {
         let serial = |y, m, d| DateSystem::Date1900.serial_of_date(y, m, d);
         assert_eq!(serial(2019, 2, 29), None);
         assert_eq!(serial(1900, 2, 29), None);
         assert_eq!(serial(2020, 2, 30), None);
+    }
+
+    #[test]
+    fn a_month_or_a_day_out_of_range_has_no_serial() {
+        let serial = |y, m, d| DateSystem::Date1900.serial_of_date(y, m, d);
         assert_eq!(serial(2020, 13, 1), None);
         assert_eq!(serial(2020, 0, 10), None);
         assert_eq!(serial(2020, 1, 0), None);
+    }
+
+    #[test]
+    fn a_year_out_of_range_has_no_serial() {
+        let serial = |y, m, d| DateSystem::Date1900.serial_of_date(y, m, d);
         assert_eq!(serial(i64::MAX, 1, 1), None);
         assert_eq!(serial(i64::MIN, 3, 1), None);
+    }
+
+    #[test]
+    fn the_29_of_february_of_a_leap_year_has_a_serial() {
+        let serial = |y, m, d| DateSystem::Date1900.serial_of_date(y, m, d);
         assert!(serial(2020, 2, 29).is_some());
         assert!(serial(2000, 2, 29).is_some());
     }

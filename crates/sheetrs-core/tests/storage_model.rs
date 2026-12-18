@@ -419,13 +419,31 @@ fn grouped_sheet() -> Workbook {
 }
 
 #[test]
-fn group_without_valid_anchor_loses_cells() {
+fn a_group_without_a_valid_anchor_keeps_the_cells_that_stand() {
     let workbook = grouped_sheet();
     let sheet = workbook.sheet("S1").expect("the sheet was added");
     let kept: Vec<CellPos> = sheet.cells().map(|(pos, _)| pos).collect();
     assert_eq!(kept, vec![at(0, 0), at(1, 0)]);
+}
+
+#[test]
+fn a_group_without_a_valid_anchor_counts_only_the_cells_that_stand() {
+    let workbook = grouped_sheet();
+    let sheet = workbook.sheet("S1").expect("the sheet was added");
     assert_eq!(sheet.len(), 2);
+}
+
+#[test]
+fn a_group_with_an_anchor_keeps_it() {
+    let workbook = grouped_sheet();
+    let sheet = workbook.sheet("S1").expect("the sheet was added");
     assert_eq!(sheet.shared_anchor(0), Some(at(0, 0)));
+}
+
+#[test]
+fn a_group_without_a_valid_anchor_has_none() {
+    let workbook = grouped_sheet();
+    let sheet = workbook.sheet("S1").expect("the sheet was added");
     assert_eq!(sheet.shared_anchor(1), None);
 }
 
@@ -832,29 +850,67 @@ fn block_over_anchor_needs_dependents_written_out() {
     assert_eq!(sheet.shared_anchor(0), None);
 }
 
-#[test]
-fn block_over_anchor_resolves_dependents() {
+fn grouped_sheet_with_the_anchor_replaced() -> sheetrs_core::Workbook {
     let mut workbook = grouped_sheet();
     workbook
         .write_block_resolving(0, at(0, 0), at(0, 0), &number_block(0, 0), |_, pos, _| {
             Some(format!("R{}", pos.row))
         })
         .expect("anchor replaced");
+    workbook
+}
+
+#[test]
+fn a_block_over_an_anchor_writes_its_value() {
+    let workbook = grouped_sheet_with_the_anchor_replaced();
     let sheet = workbook.sheet("S1").expect("sheet");
     assert_eq!(
         sheet.get(at(0, 0)).map(|c| c.to_cell().value),
         Some(Value::Number(5.0))
     );
+}
+
+#[test]
+fn a_block_over_an_anchor_removes_its_formula() {
+    let workbook = grouped_sheet_with_the_anchor_replaced();
     assert_eq!(formula_text(&workbook, at(0, 0)), None);
+}
+
+#[test]
+fn a_block_over_an_anchor_gives_its_dependents_the_formula_that_the_resolver_returns() {
+    let workbook = grouped_sheet_with_the_anchor_replaced();
     assert_eq!(formula_text(&workbook, at(1, 0)).as_deref(), Some("R1"));
+}
+
+#[test]
+fn a_block_over_an_anchor_leaves_the_group_without_an_anchor() {
+    let workbook = grouped_sheet_with_the_anchor_replaced();
+    let sheet = workbook.sheet("S1").expect("sheet");
     assert_eq!(sheet.shared_anchor(0), None);
-    // A resolver that gives nothing leaves the workbook as it was.
+}
+
+#[test]
+fn a_resolver_that_gives_nothing_refuses_the_block() {
     let mut refused = grouped_sheet();
     assert_eq!(
         refused.write_block_resolving(0, at(0, 0), at(0, 0), &number_block(0, 0), |_, _, _| None),
         Err(sheetrs_core::EditError::SharedFormulas)
     );
+}
+
+#[test]
+fn a_refused_block_leaves_the_anchor_as_it_was() {
+    let mut refused = grouped_sheet();
+    let _ =
+        refused.write_block_resolving(0, at(0, 0), at(0, 0), &number_block(0, 0), |_, _, _| None);
     assert_eq!(formula_text(&refused, at(0, 0)).as_deref(), Some("1+1"));
+}
+
+#[test]
+fn a_refused_block_leaves_the_dependents_as_they_were() {
+    let mut refused = grouped_sheet();
+    let _ =
+        refused.write_block_resolving(0, at(0, 0), at(0, 0), &number_block(0, 0), |_, _, _| None);
     assert_eq!(
         formula_text(&refused, at(1, 0)).as_deref(),
         Some("shared 0")

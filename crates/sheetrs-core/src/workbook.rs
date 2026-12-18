@@ -1671,26 +1671,69 @@ mod tests {
         assert_eq!(print, valued.structure_fingerprint());
     }
 
-    #[test]
-    fn active_sheet_follows_its_sheet_and_moves_on_when_hidden_or_removed() {
+    fn four_sheets() -> Workbook {
         let mut workbook = Workbook::new();
         for name in ["A", "B", "C", "D"] {
             workbook.sheet_builder(name).finish();
         }
-        let active_name = |workbook: &Workbook| {
-            workbook
-                .sheets()
-                .nth(workbook.active_sheet())
-                .map(|view| view.name().to_owned())
-        };
+        workbook
+    }
+
+    fn active_name(workbook: &Workbook) -> Option<String> {
+        workbook
+            .sheets()
+            .nth(workbook.active_sheet())
+            .map(|view| view.name().to_owned())
+    }
+
+    /// `B` is active and `N` is added before it.
+    fn after_adding_before_the_active_sheet() -> Workbook {
+        let mut workbook = four_sheets();
         assert_eq!(workbook.set_active_sheet(1), Ok(()));
         workbook.add_sheet("N", 0);
-        assert_eq!(active_name(&workbook).as_deref(), Some("B"));
+        workbook
+    }
+
+    fn after_moving_another_sheet() -> Workbook {
+        let mut workbook = after_adding_before_the_active_sheet();
         assert_eq!(workbook.move_sheet(2, 4), Ok(()));
-        assert_eq!(active_name(&workbook).as_deref(), Some("B"));
+        workbook
+    }
+
+    fn after_removing_a_sheet_after_the_active_one() -> Workbook {
+        let mut workbook = after_moving_another_sheet();
         workbook.add_sheet("M", 4);
         assert_eq!(workbook.remove_sheet(5), Ok(()));
-        assert_eq!(active_name(&workbook).as_deref(), Some("M"));
+        workbook
+    }
+
+    #[test]
+    fn the_active_sheet_follows_its_sheet_when_one_is_added_before_it() {
+        assert_eq!(
+            active_name(&after_adding_before_the_active_sheet()).as_deref(),
+            Some("B")
+        );
+    }
+
+    #[test]
+    fn the_active_sheet_follows_its_sheet_when_another_one_moves() {
+        assert_eq!(
+            active_name(&after_moving_another_sheet()).as_deref(),
+            Some("B")
+        );
+    }
+
+    #[test]
+    fn the_active_sheet_moves_on_when_it_is_removed() {
+        assert_eq!(
+            active_name(&after_removing_a_sheet_after_the_active_one()).as_deref(),
+            Some("M")
+        );
+    }
+
+    #[test]
+    fn the_active_sheet_moves_on_when_it_and_the_ones_after_it_are_hidden() {
+        let mut workbook = after_removing_a_sheet_after_the_active_one();
         assert_eq!(workbook.set_sheet_visibility(3, Visibility::Hidden), Ok(()));
         assert_eq!(workbook.set_sheet_visibility(4, Visibility::Hidden), Ok(()));
         assert_eq!(active_name(&workbook).as_deref(), Some("C"));
@@ -1782,45 +1825,85 @@ mod tests {
         assert_ne!(base, workbook_with(1.0, "M").fingerprint());
     }
 
+    fn workbook_with_rows_as(visibility: crate::LineVisibility) -> Workbook {
+        use crate::LineAttrs;
+        let mut workbook = workbook_with(1.0, "N");
+        workbook
+            .replace_row_attrs(
+                0,
+                2,
+                3,
+                &LineAttrs {
+                    visibility,
+                    ..LineAttrs::default()
+                },
+            )
+            .expect("the rows are in the sheet");
+        workbook
+    }
+
+    #[test]
+    fn the_fingerprint_tells_a_hidden_row_from_a_shown_one() {
+        use crate::LineVisibility::{Hidden, Shown};
+        assert_ne!(
+            workbook_with_rows_as(Shown).fingerprint(),
+            workbook_with_rows_as(Hidden).fingerprint()
+        );
+    }
+
+    #[test]
+    fn the_fingerprint_tells_a_filtered_row_from_a_shown_one() {
+        use crate::LineVisibility::{Filtered, Shown};
+        assert_ne!(
+            workbook_with_rows_as(Shown).fingerprint(),
+            workbook_with_rows_as(Filtered).fingerprint()
+        );
+    }
+
     #[test]
     fn the_fingerprint_tells_a_filtered_row_from_a_hidden_one() {
-        use crate::{LineAttrs, LineVisibility};
-        let with_row = |visibility: LineVisibility| {
-            let mut workbook = workbook_with(1.0, "N");
-            workbook
-                .replace_row_attrs(
-                    0,
-                    2,
-                    3,
-                    &LineAttrs {
-                        visibility,
-                        ..LineAttrs::default()
-                    },
-                )
-                .expect("the rows are in the sheet");
-            workbook
-        };
-        let [shown, hidden, filtered] = [
-            LineVisibility::Shown,
-            LineVisibility::Hidden,
-            LineVisibility::Filtered,
-        ]
-        .map(with_row);
-        assert_ne!(shown.fingerprint(), hidden.fingerprint());
-        assert_ne!(shown.fingerprint(), filtered.fingerprint());
-        assert_ne!(hidden.fingerprint(), filtered.fingerprint());
-        assert_eq!(
-            shown.structure_fingerprint(),
-            hidden.structure_fingerprint()
+        use crate::LineVisibility::{Filtered, Hidden};
+        assert_ne!(
+            workbook_with_rows_as(Hidden).fingerprint(),
+            workbook_with_rows_as(Filtered).fingerprint()
         );
+    }
+
+    #[test]
+    fn the_structure_fingerprint_does_not_tell_a_hidden_row_from_a_shown_one() {
+        use crate::LineVisibility::{Hidden, Shown};
         assert_eq!(
-            shown.structure_fingerprint(),
-            filtered.structure_fingerprint()
+            workbook_with_rows_as(Shown).structure_fingerprint(),
+            workbook_with_rows_as(Hidden).structure_fingerprint()
         );
-        let mut restored = shown.clone();
+    }
+
+    #[test]
+    fn the_structure_fingerprint_does_not_tell_a_filtered_row_from_a_shown_one() {
+        use crate::LineVisibility::{Filtered, Shown};
+        assert_eq!(
+            workbook_with_rows_as(Shown).structure_fingerprint(),
+            workbook_with_rows_as(Filtered).structure_fingerprint()
+        );
+    }
+
+    #[test]
+    fn a_restored_workbook_has_the_fingerprint_of_the_one_it_restores() {
+        use crate::LineVisibility::{Filtered, Shown};
+        let mut restored = workbook_with_rows_as(Shown);
+        restored.restore(workbook_with_rows_as(Filtered));
+        assert_eq!(
+            restored.fingerprint(),
+            workbook_with_rows_as(Filtered).fingerprint()
+        );
+    }
+
+    #[test]
+    fn a_restored_workbook_keeps_its_identity() {
+        use crate::LineVisibility::{Filtered, Shown};
+        let mut restored = workbook_with_rows_as(Shown);
         let identity = restored.identity();
-        restored.restore(filtered.clone());
-        assert_eq!(restored.fingerprint(), filtered.fingerprint());
+        restored.restore(workbook_with_rows_as(Filtered));
         assert_eq!(restored.identity(), identity);
     }
 
