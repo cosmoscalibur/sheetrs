@@ -143,16 +143,20 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn an_error_offered_by_the_leaves_stops_the_walk() -> Result<(), crate::Error> {
-        let expression = parse(
+    fn formula() -> Result<crate::ast::Expr, crate::Error> {
+        parse(
             "SUM(A1:A3,Total)+{1,2}+B1",
             Dialect::Ooxml,
             Context {
                 names: &["Total"],
                 sheets: None,
             },
-        )?;
+        )
+    }
+
+    #[test]
+    fn the_walk_offers_each_leaf_in_the_order_of_the_formula() -> Result<(), crate::Error> {
+        let expression = formula()?;
         let mut seen = Vec::new();
         let same: Result<_, ()> = map_leaves(&expression, &mut |leaf| {
             seen.push(matches!(leaf, Kind::Name { .. }));
@@ -160,12 +164,22 @@ mod tests {
         });
         assert_eq!(same, Ok(expression.clone()));
         assert_eq!(seen, [false, true, false]);
-        let failed: Result<_, &str> = map_leaves(&expression, &mut |leaf| match leaf {
+        Ok(())
+    }
+
+    #[test]
+    fn an_error_offered_by_the_leaves_stops_the_walk() -> Result<(), crate::Error> {
+        let failed: Result<_, &str> = map_leaves(&formula()?, &mut |leaf| match leaf {
             Kind::Name { .. } => Err("a name"),
             _ => Ok(None),
         });
         assert_eq!(failed, Err("a name"));
-        let replaced: Result<_, ()> = map_leaves(&expression, &mut |leaf| {
+        Ok(())
+    }
+
+    #[test]
+    fn a_leaf_offered_back_replaces_the_one_in_the_formula() -> Result<(), crate::Error> {
+        let replaced: Result<_, ()> = map_leaves(&formula()?, &mut |leaf| {
             Ok(matches!(leaf, Kind::Name { .. }).then_some(Kind::Number(7.0)))
         });
         assert_eq!(
