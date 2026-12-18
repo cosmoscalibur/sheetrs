@@ -2841,14 +2841,20 @@ mod tests {
     }
 
     #[test]
-    fn the_refresh_of_the_graph_follows_the_cleared_and_stale_formulas() {
-        let mut workbook = workbook();
+    fn a_refresh_of_a_graph_that_has_not_changed_keeps_every_formula() {
+        let workbook = workbook();
         let mut graph = Graph::of(&workbook);
         assert!(graph.refresh(&workbook));
         assert_eq!(
             graph.entries.iter().filter(|entry| entry.live()).count(),
             11
         );
+    }
+
+    /// The workbook with the formula of B1 cleared and the one of B9 stale, and the graph refreshed to it.
+    fn refreshed_after_a_clearing_and_a_stale_mark() -> (Graph, Graph) {
+        let mut workbook = workbook();
+        let mut graph = Graph::of(&workbook);
         workbook
             .clear_formula(0, CellPos { row: 0, col: 1 })
             .expect("a formula");
@@ -2856,15 +2862,30 @@ mod tests {
             .mark_formula_stale(0, CellPos { row: 8, col: 1 })
             .expect("a formula");
         assert!(graph.refresh(&workbook));
+        (graph, Graph::of(&workbook))
+    }
+
+    #[test]
+    fn a_refresh_drops_the_formula_that_was_cleared() {
+        let (graph, _) = refreshed_after_a_clearing_and_a_stale_mark();
         assert_eq!(
             graph.entries.iter().filter(|entry| entry.live()).count(),
             10
         );
-        let fresh = Graph::of(&workbook);
+    }
+
+    #[test]
+    fn a_refresh_makes_due_the_formulas_that_a_new_graph_makes_due() {
+        let (graph, fresh) = refreshed_after_a_clearing_and_a_stale_mark();
         assert_eq!(
             graph.due().iter().filter(|due| **due).count(),
             fresh.due().iter().filter(|due| **due).count()
         );
+    }
+
+    #[test]
+    fn a_refresh_finds_the_readers_that_a_new_graph_finds() {
+        let (graph, fresh) = refreshed_after_a_clearing_and_a_stale_mark();
         for (rows, columns) in [((0, 0), (0, 0)), ((0, 2), (0, 0)), ((0, 9), (0, 2))] {
             let mut kept = graph.readers_of(0, rows, columns);
             kept.sort_unstable();
@@ -3027,10 +3048,14 @@ mod tests {
 
     #[test]
     fn the_walk_over_rectangles_finds_what_the_walk_over_formulas_finds() {
-        let mut graph = Graph::of(&crowded());
+        let graph = Graph::of(&crowded());
         assert_eq!(graph.due(), graph.due_by_formulas());
-        // Flagged formulas, and formulas whose cell no longer holds one, reach their readers or not
-        // as before.
+    }
+
+    /// Flagged formulas, and formulas whose cell no longer holds one, reach their readers or not as before.
+    #[test]
+    fn the_walks_agree_for_flagged_formulas_and_for_cells_that_no_longer_hold_one() {
+        let mut graph = Graph::of(&crowded());
         for id in (0..graph.entries.len()).step_by(37) {
             graph.entries[id].flagged = true;
         }
@@ -3044,13 +3069,21 @@ mod tests {
 
     // A target without threads cannot start the second one.
     #[cfg(not(target_family = "wasm"))]
-    #[test]
-    fn the_threads_that_read_the_formulas_do_not_change_the_graph() {
+    // A target without threads cannot start the second one.
+    #[cfg(not(target_family = "wasm"))]
+    fn graphs_of_one_and_of_two_threads() -> (Graph, Graph) {
         let workbook = crowded();
-        let (one, two) = (
+        (
             Graph::build(&workbook, Some(1)),
             Graph::build(&workbook, Some(2)),
-        );
+        )
+    }
+
+    // A target without threads cannot start the second one.
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn the_threads_that_read_the_formulas_do_not_change_the_entries() {
+        let (one, two) = graphs_of_one_and_of_two_threads();
         let shape = |graph: &Graph| {
             graph
                 .entries
@@ -3068,11 +3101,32 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(shape(&one), shape(&two));
+    }
+
+    // A target without threads cannot start the second one.
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn the_threads_that_read_the_formulas_do_not_change_the_areas() {
+        let (one, two) = graphs_of_one_and_of_two_threads();
         assert_eq!(one.areas, two.areas);
         assert_eq!(one.area_ids, two.area_ids);
         assert_eq!(one.index, two.index);
+    }
+
+    // A target without threads cannot start the second one.
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn the_threads_that_read_the_formulas_do_not_change_the_places_or_the_unreadable_texts() {
+        let (one, two) = graphs_of_one_and_of_two_threads();
         assert_eq!(one.places, two.places);
         assert_eq!(one.unreadable, two.unreadable);
+    }
+
+    // A target without threads cannot start the second one.
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn the_threads_that_read_the_formulas_do_not_change_the_formulas_that_are_due() {
+        let (one, two) = graphs_of_one_and_of_two_threads();
         assert_eq!(one.due(), two.due());
     }
 }
