@@ -345,22 +345,36 @@ mod tests {
         parse(text, Dialect::Ooxml, Context::default()).expect("a formula")
     }
 
+    /// The name `Total`, which refers to `S2!$B$1:$B$3`, and the context that reads it.
+    fn total() -> ([Defined; 1], Context<'static>) {
+        (
+            [Defined {
+                name: "Total".to_owned(),
+                scope: None,
+                expression: read("S2!$B$1:$B$3"),
+            }],
+            Context {
+                names: &["Total"],
+                sheets: None,
+            },
+        )
+    }
+
+    #[test]
+    fn the_cells_of_a_range_are_read_in_the_order_they_are_written() {
+        let (names, context) = total();
+        let expression = parse("SUM(A1:A2)+Total", Dialect::Ooxml, context).expect("a formula");
+        let found = precedents(&expression, &["S1", "S2"], 0, &names);
+        assert_eq!(found[0].sheets, (0, 0));
+        assert_eq!(found[0].rows, (0, 1));
+    }
+
     #[test]
     fn the_cells_that_a_name_refers_to_are_read_through_the_name() {
-        let names = [Defined {
-            name: "Total".to_owned(),
-            scope: None,
-            expression: read("S2!$B$1:$B$3"),
-        }];
-        let context = Context {
-            names: &["Total"],
-            sheets: None,
-        };
+        let (names, context) = total();
         let expression = parse("SUM(A1:A2)+Total", Dialect::Ooxml, context).expect("a formula");
         let found = precedents(&expression, &["S1", "S2"], 0, &names);
         assert_eq!(found.len(), 2);
-        assert_eq!(found[0].sheets, (0, 0));
-        assert_eq!(found[0].rows, (0, 1));
         assert_eq!(found[1].sheets, (1, 1));
         assert_eq!(found[1].columns, (1, 1));
     }
@@ -374,21 +388,21 @@ mod tests {
     }
 
     #[test]
-    fn a_position_function_over_a_group_or_a_name_does_not_read_the_cells() {
-        let names = [Defined {
-            name: "Total".to_owned(),
-            scope: None,
-            expression: read("S2!$B$1:$B$3"),
-        }];
-        let context = Context {
-            names: &["Total"],
-            sheets: None,
-        };
+    fn a_position_function_over_a_group_or_a_name_reads_only_the_cells_of_the_others() {
+        let (names, context) = total();
         let text = "ROW((A1:A3))+ROWS(Total)+COLUMN(((B2)))+SUM(C1)";
         let expression = parse(text, Dialect::Ooxml, context).expect("a formula");
         let found = reads(&expression, &["S1", "S2"], 0, &names);
         assert_eq!(found.areas.len(), 1);
         assert_eq!(found.areas[0].columns, (2, 2));
+    }
+
+    #[test]
+    fn a_position_function_over_a_group_or_a_name_reads_the_place_of_each() {
+        let (names, context) = total();
+        let text = "ROW((A1:A3))+ROWS(Total)+COLUMN(((B2)))+SUM(C1)";
+        let expression = parse(text, Dialect::Ooxml, context).expect("a formula");
+        let found = reads(&expression, &["S1", "S2"], 0, &names);
         assert_eq!(found.places.len(), 3);
         assert_eq!(found.places[1].sheets, (1, 1));
     }
