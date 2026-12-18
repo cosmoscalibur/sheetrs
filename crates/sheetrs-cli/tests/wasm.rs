@@ -175,12 +175,12 @@ fn wasm_writes_the_book_the_native_runtime_writes() -> TestResult {
     Ok(())
 }
 
-#[test]
-#[ignore = "needs wasmtime and the wasm32-wasip1 target"]
-fn the_wasm_runtime_gives_what_the_native_runtime_gives() -> TestResult {
+/// Each scenario of inputs gives under WebAssembly the outputs that the native runtime gives: from an artifact when
+/// `artifact_module`, and from the module of the runtime that reads the payload otherwise.
+fn scenarios_match_native(directory_name: &str, artifact_module: bool) -> TestResult {
     let wasm = runtime_module()?;
 
-    let directory = Directory::new("wasm")?;
+    let directory = Directory::new(directory_name)?;
     let compiled = compile(&mut synthetic()?, None, None)?;
     let payload = directory.join("synthetic.shrc");
     std::fs::write(&payload, compiled.payload.to_bytes()?)?;
@@ -198,6 +198,7 @@ fn the_wasm_runtime_gives_what_the_native_runtime_gives() -> TestResult {
         seed: Some(11),
         all: false,
     };
+    let module = if artifact_module { &artifact } else { &wasm };
     for (index, scenario) in scenarios.iter().enumerate() {
         let input = directory.join(format!("in{index}.json"));
         std::fs::write(&input, scenario)?;
@@ -205,86 +206,150 @@ fn the_wasm_runtime_gives_what_the_native_runtime_gives() -> TestResult {
         let outputs = program.run(&Values::from_json(scenario.as_bytes())?, &options)?;
         let mut expected = serde_json::to_vec(&Document(&outputs))?;
         expected.push(b'\n');
-        for module in [&artifact, &wasm] {
-            let mut command = host(&directory, module)?;
-            command.args(["--now", "46000.75", "--seed", "11"]);
-            command.args(["--input", &format!("in{index}.json")]);
-            command.args(["--output", &format!("out{index}.json")]);
-            if module == &wasm {
-                command.args(["--payload", "synthetic.shrc"]);
-            }
-            run(&mut command)?;
-            assert_eq!(
-                std::fs::read(directory.join(format!("out{index}.json")))?,
-                expected,
-                "scenario {index} under {}",
-                module.display()
-            );
+        let mut command = host(&directory, module)?;
+        command.args(["--now", "46000.75", "--seed", "11"]);
+        command.args(["--input", &format!("in{index}.json")]);
+        command.args(["--output", &format!("out{index}.json")]);
+        if !artifact_module {
+            command.args(["--payload", "synthetic.shrc"]);
         }
+        run(&mut command)?;
+        assert_eq!(
+            std::fs::read(directory.join(format!("out{index}.json")))?,
+            expected,
+            "scenario {index} under {}",
+            module.display()
+        );
     }
     Ok(())
 }
 
-/// The local clock reads UTC under WebAssembly, which has no time zone to read, and the runtime says so on the standard
-/// error when a formula reads the clock; a workbook that reads no clock, or the UTC clock, gives no warning.
 #[test]
 #[ignore = "needs wasmtime and the wasm32-wasip1 target"]
-fn wasm_reads_the_local_clock_as_utc_and_warns() -> TestResult {
-    let wasm = runtime_module()?;
-    let directory = Directory::new("wasm-clock")?;
-    let payload =
-        |name: &str, body: &str, now: &str| -> Result<String, Box<dyn std::error::Error>> {
-            let mut workbook = Workbook::new();
-            let mut sheet = workbook.sheet_builder("S");
-            sheet.set(
-                at("A1")?,
-                &Cell {
-                    value: Value::Number(0.0),
-                    formula: Some(Formula::Text(body.to_owned())),
-                    stale: true,
-                },
-            )?;
-            sheet.finish();
-            let manifest = sheetrs_compile::Manifest::from_json(
-                format!(r#"{{"version": 2, "outputs": [{{"ref": "S!A1"}}], "now": "{now}"}}"#)
-                    .as_bytes(),
-            )?;
-            let compiled = compile(&mut workbook, Some(&manifest), None)?;
-            let file = format!("{name}.shrc");
-            std::fs::write(directory.join(&file), compiled.payload.to_bytes()?)?;
-            Ok(file)
-        };
-    let attempt = |file: &str,
-                   now: Option<&str>|
-     -> Result<std::process::Output, Box<dyn std::error::Error>> {
-        let mut command = host(&directory, &wasm)?;
+fn a_wasm_artifact_gives_the_outputs_the_native_runtime_gives() -> TestResult {
+    scenarios_match_native("wasm-artifact", true)
+}
+
+#[test]
+#[ignore = "needs wasmtime and the wasm32-wasip1 target"]
+fn the_wasm_runtime_gives_the_outputs_the_native_runtime_gives_for_a_payload() -> TestResult {
+    scenarios_match_native("wasm-payload", false)
+}
+
+/// The module of the runtime for WebAssembly and a directory, with the payloads that `payload` writes.
+struct Clock {
+    wasm: PathBuf,
+    directory: Directory,
+}
+
+impl Clock {
+    fn new(name: &str) -> Result<Self, Box<dyn std::error::Error>> {
+        Ok(Self {
+            wasm: runtime_module()?,
+            directory: Directory::new(name)?,
+        })
+    }
+
+    /// The payload of a workbook whose `S!A1` is the formula `body`, compiled with the `now` of its manifest.
+    fn payload(
+        &self,
+        name: &str,
+        body: &str,
+        now: &str,
+    ) -> Result<String, Box<dyn std::error::Error>> {
+        let mut workbook = Workbook::new();
+        let mut sheet = workbook.sheet_builder("S");
+        sheet.set(
+            at("A1")?,
+            &Cell {
+                value: Value::Number(0.0),
+                formula: Some(Formula::Text(body.to_owned())),
+                stale: true,
+            },
+        )?;
+        sheet.finish();
+        let manifest = sheetrs_compile::Manifest::from_json(
+            format!(r#"{{"version": 2, "outputs": [{{"ref": "S!A1"}}], "now": "{now}"}}"#)
+                .as_bytes(),
+        )?;
+        let compiled = compile(&mut workbook, Some(&manifest), None)?;
+        let file = format!("{name}.shrc");
+        std::fs::write(self.directory.join(&file), compiled.payload.to_bytes()?)?;
+        Ok(file)
+    }
+
+    /// The run of the payload `file` under WebAssembly, with `now` when it is given.
+    fn attempt(
+        &self,
+        file: &str,
+        now: Option<&str>,
+    ) -> Result<std::process::Output, Box<dyn std::error::Error>> {
+        let mut command = host(&self.directory, &self.wasm)?;
         command.args(["--payload", file]);
         if let Some(now) = now {
             command.args(["--now", now]);
         }
         Ok(command.output()?)
-    };
-    let warns = |output: &std::process::Output| {
-        String::from_utf8_lossy(&output.stderr)
-            .contains("warning: the platform has no local time zone")
-    };
-    let local = payload("local", "NOW()", "local")?;
-    let output = attempt(&local, None)?;
+    }
+}
+
+fn warns(output: &std::process::Output) -> bool {
+    String::from_utf8_lossy(&output.stderr).contains("warning: the platform has no local time zone")
+}
+
+/// The local clock reads UTC under WebAssembly, which has no time zone to read, and the runtime says so on the standard
+/// error when a formula reads the clock.
+#[test]
+#[ignore = "needs wasmtime and the wasm32-wasip1 target"]
+fn wasm_warns_that_the_local_clock_reads_utc() -> TestResult {
+    let clock = Clock::new("wasm-clock-local")?;
+    let local = clock.payload("local", "NOW()", "local")?;
+    let output = clock.attempt(&local, None)?;
     assert!(output.status.success());
     assert!(
         warns(&output),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let utc = payload("utc", "NOW()", "utc")?;
-    let output = attempt(&utc, None)?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs wasmtime and the wasm32-wasip1 target"]
+fn wasm_gives_no_warning_for_a_workbook_compiled_with_the_utc_clock() -> TestResult {
+    let clock = Clock::new("wasm-clock-utc")?;
+    let utc = clock.payload("utc", "NOW()", "utc")?;
+    let output = clock.attempt(&utc, None)?;
     assert!(output.status.success() && !warns(&output));
-    let output = attempt(&local, Some("utc"))?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs wasmtime and the wasm32-wasip1 target"]
+fn wasm_gives_no_warning_when_the_run_sets_the_utc_clock() -> TestResult {
+    let clock = Clock::new("wasm-clock-run-utc")?;
+    let local = clock.payload("local", "NOW()", "local")?;
+    let output = clock.attempt(&local, Some("utc"))?;
     assert!(output.status.success() && !warns(&output));
-    let output = attempt(&local, Some("45000.5"))?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs wasmtime and the wasm32-wasip1 target"]
+fn wasm_gives_no_warning_when_the_run_sets_a_serial_date() -> TestResult {
+    let clock = Clock::new("wasm-clock-run-serial")?;
+    let local = clock.payload("local", "NOW()", "local")?;
+    let output = clock.attempt(&local, Some("45000.5"))?;
     assert!(output.status.success() && !warns(&output));
-    let reads_no_clock = payload("none", "1+1", "local")?;
-    let output = attempt(&reads_no_clock, None)?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs wasmtime and the wasm32-wasip1 target"]
+fn wasm_gives_no_warning_for_a_workbook_that_reads_no_clock() -> TestResult {
+    let clock = Clock::new("wasm-clock-none")?;
+    let reads_no_clock = clock.payload("none", "1+1", "local")?;
+    let output = clock.attempt(&reads_no_clock, None)?;
     assert!(output.status.success() && !warns(&output));
     Ok(())
 }
