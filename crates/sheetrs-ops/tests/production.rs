@@ -118,7 +118,12 @@ fn a_missing_header_stops_the_flow() -> TestResult {
         operations(&workbook()?, &missing),
         Err(FlowError::Header(_))
     ));
-    // The headers are looked for in the row given: row 0 holds none of them.
+    Ok(())
+}
+
+/// The headers are looked for in the row given: row 0 holds none of them.
+#[test]
+fn headers_absent_from_the_row_given_stop_the_flow() -> TestResult {
     let mut wrong_row = flow();
     wrong_row.header_row = 0;
     assert!(matches!(
