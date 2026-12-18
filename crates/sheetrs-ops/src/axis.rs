@@ -132,10 +132,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn deleting_twice_removes_originals() {
+    fn deleting_twice_gives_the_originals_of_each_deletion() {
         let mut map = AxisMap::new();
         assert_eq!(map.delete((2, 1)), vec![(2, 1)]);
         assert_eq!(map.delete((2, 1)), vec![(3, 1)]);
+    }
+
+    #[test]
+    fn deleting_twice_removes_originals() {
+        let mut map = AxisMap::new();
+        map.delete((2, 1));
+        map.delete((2, 1));
         assert_eq!(map.originals((0, 4)), Some(vec![(0, 2), (4, 2)]));
     }
 

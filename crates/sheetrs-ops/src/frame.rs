@@ -336,12 +336,17 @@ mod tests {
     }
 
     #[test]
-    fn merged_cells_move_shrink_and_go_with_the_lines() {
+    fn merged_cells_move_shrink_and_go_with_the_rows() {
         let text = r#"<mergeCells count="3"><mergeCell ref="A1:C1"/><mergeCell ref="B2:B3"/><mergeCell ref="D4:E4"/></mergeCells>"#;
         assert_eq!(
             rows(text, 1, 2),
             r#"<mergeCells count="2"><mergeCell ref="A1:C1"/><mergeCell ref="D2:E2"/></mergeCells>"#
         );
+    }
+
+    #[test]
+    fn merged_cells_move_shrink_and_go_with_the_columns() {
+        let text = r#"<mergeCells count="3"><mergeCell ref="A1:C1"/><mergeCell ref="B2:B3"/><mergeCell ref="D4:E4"/></mergeCells>"#;
         assert_eq!(
             columns(text, 1, 1),
             r#"<mergeCells count="2"><mergeCell ref="A1:B1"/><mergeCell ref="C4:D4"/></mergeCells>"#
@@ -421,6 +426,10 @@ mod tests {
             renamed,
             r"<x><formula>S2!A1&gt;0</formula><formula1>1</formula1><formula2/><other>S1</other></x>"
         );
+    }
+
+    #[test]
+    fn the_text_of_a_defined_name_is_rewritten() {
         let element = r#"<definedName name="n" hidden="1">S1!$A$1&amp;"&lt;"</definedName>"#;
         assert_eq!(
             super::rewrite_element_text(element, &|formula| formula.replace("S1", "S2")),

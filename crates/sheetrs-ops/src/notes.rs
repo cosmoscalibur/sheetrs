@@ -319,11 +319,22 @@ mod tests {
     }
 
     #[test]
-    fn a_shape_of_a_note_moves_its_row_column_and_anchor() {
+    fn a_shape_of_a_note_moves_its_row_and_column() {
         let shape = "<v:shape id=\"s\"><x:ClientData ObjectType=\"Note\"><x:Anchor>2, 15, 3, 2, 4, 15, 7, 4</x:Anchor><x:Row>4</x:Row><x:Column>1</x:Column></x:ClientData></v:shape>";
         let moved = adjust_shape(shape, Axis::Rows, &[(true, 0, 2)]).unwrap_or_default();
         assert!(moved.contains("<x:Row>6</x:Row>") && moved.contains("<x:Column>1</x:Column>"));
+    }
+
+    #[test]
+    fn the_anchor_of_a_shape_of_a_note_moves() {
+        let shape = "<v:shape id=\"s\"><x:ClientData ObjectType=\"Note\"><x:Anchor>2, 15, 3, 2, 4, 15, 7, 4</x:Anchor><x:Row>4</x:Row><x:Column>1</x:Column></x:ClientData></v:shape>";
+        let moved = adjust_shape(shape, Axis::Rows, &[(true, 0, 2)]).unwrap_or_default();
         assert!(moved.contains("<x:Anchor>2, 15, 5, 2, 4, 15, 9, 4</x:Anchor>"));
+    }
+
+    #[test]
+    fn a_shape_of_a_note_whose_row_is_deleted_goes() {
+        let shape = "<v:shape id=\"s\"><x:ClientData ObjectType=\"Note\"><x:Anchor>2, 15, 3, 2, 4, 15, 7, 4</x:Anchor><x:Row>4</x:Row><x:Column>1</x:Column></x:ClientData></v:shape>";
         assert_eq!(adjust_shape(shape, Axis::Rows, &[(false, 4, 1)]), None);
     }
 

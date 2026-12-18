@@ -427,6 +427,10 @@ mod tests {
             adjust_table(prefixed, Axis::Rows, &[(false, 0, 10)]),
             Table::Kept(prefixed.to_owned())
         );
+    }
+
+    #[test]
+    fn a_table_that_loses_all_its_rows_is_dropped() {
         let table = "<table ref=\"B2:E7\"></table>";
         assert_eq!(
             adjust_table(table, Axis::Rows, &[(false, 0, 10)]),
