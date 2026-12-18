@@ -92,8 +92,7 @@ fn calculate(workbook: &mut Workbook, all: bool) -> TestResult {
     Ok(())
 }
 
-#[test]
-fn deletion_flags_readers_of_removed_cells() -> TestResult {
+fn deleted_column_book() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = book(
         Some("Microsoft Excel"),
         &[
@@ -111,6 +110,12 @@ fn deletion_flags_readers_of_removed_cells() -> TestResult {
         &[],
     )?;
     apply(&mut workbook, &Operation::delete_columns("S1", 2, 1))?;
+    Ok(workbook)
+}
+
+#[test]
+fn deletion_flags_readers_of_removed_cells() -> TestResult {
+    let workbook = deleted_column_book()?;
     // Column K is column J now.
     for (address, expected) in [
         ("J1", true),
@@ -125,6 +130,12 @@ fn deletion_flags_readers_of_removed_cells() -> TestResult {
     ] {
         assert_eq!(stale(&workbook, "S1", address)?, expected, "{address}");
     }
+    Ok(())
+}
+
+#[test]
+fn deletion_flags_the_readers_of_removed_cells_on_other_sheets() -> TestResult {
+    let workbook = deleted_column_book()?;
     assert!(stale(&workbook, "S2", "A1")?);
     assert!(!stale(&workbook, "S2", "A2")?);
     Ok(())
@@ -161,8 +172,7 @@ fn insertion_flags_ranges_that_grow() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn moved_position_readers_flagged() -> TestResult {
+fn moved_position_book() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = book(
         Some("Microsoft Excel"),
         &[
@@ -175,11 +185,27 @@ fn moved_position_readers_flagged() -> TestResult {
         &[],
     )?;
     apply(&mut workbook, &Operation::delete_columns("S1", 2, 1))?;
+    Ok(workbook)
+}
+
+#[test]
+fn moved_position_readers_flagged() -> TestResult {
+    let workbook = moved_position_book()?;
     assert!(stale(&workbook, "S1", "J1")?);
     assert!(stale(&workbook, "S1", "J2")?);
-    assert!(!stale(&workbook, "S1", "J3")?);
-    // A formula to the left of the deleted column does not move.
-    assert!(!stale(&workbook, "S1", "A10")?);
+    Ok(())
+}
+
+#[test]
+fn a_moved_reader_of_a_size_is_not_flagged() -> TestResult {
+    assert!(!stale(&moved_position_book()?, "S1", "J3")?);
+    Ok(())
+}
+
+/// A formula to the left of the deleted column does not move.
+#[test]
+fn a_formula_that_does_not_move_is_not_flagged() -> TestResult {
+    assert!(!stale(&moved_position_book()?, "S1", "A10")?);
     Ok(())
 }
 
@@ -264,8 +290,7 @@ fn sheet_changes_flag_every_formula_or_none() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn flagged_formula_readers_calculate_after_deletion() -> TestResult {
+fn calculated_after_deletion() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = book(
         Some("Microsoft Excel"),
         &[],
@@ -279,6 +304,12 @@ fn flagged_formula_readers_calculate_after_deletion() -> TestResult {
     )?;
     apply(&mut workbook, &Operation::delete_columns("S1", 1, 1))?;
     calculate(&mut workbook, false)?;
+    Ok(workbook)
+}
+
+#[test]
+fn flagged_formula_readers_calculate_after_deletion() -> TestResult {
+    let workbook = calculated_after_deletion()?;
     for address in ["A1", "A2", "A3"] {
         assert_eq!(
             value(&workbook, "S2", address)?,
@@ -286,16 +317,21 @@ fn flagged_formula_readers_calculate_after_deletion() -> TestResult {
             "{address}"
         );
     }
-    // What does not read a removed cell keeps the result that the file held.
+    Ok(())
+}
+
+/// What does not read a removed cell keeps the result that the file held.
+#[test]
+fn a_formula_that_reads_no_removed_cell_keeps_its_result() -> TestResult {
+    let workbook = calculated_after_deletion()?;
     assert_eq!(value(&workbook, "S2", "A4")?, Value::Number(CACHED_NUMBER));
     Ok(())
 }
 
-#[test]
-fn loaded_stale_formula_keeps_number_readers() -> TestResult {
-    // A text that a program `LibreOffice` does not know cached is calculated again on load, and the
-    // formula that reads it keeps the number the file held; the readers of a volatile formula are
-    // calculated, through others too.
+/// A text that a program `LibreOffice` does not know cached is calculated again on load, and the
+/// formula that reads it keeps the number the file held; the readers of a volatile formula are
+/// calculated, through others too.
+fn loaded_book() -> Result<Workbook, Box<dyn std::error::Error>> {
     let bytes = package(&Book {
         generator: None,
         sheets: &[(
@@ -310,11 +346,35 @@ fn loaded_stale_formula_keeps_number_readers() -> TestResult {
         )],
         names: &[],
     })?;
-    let mut workbook = sheetrs_xlsx::read(Cursor::new(bytes))?;
-    assert!(stale(&workbook, "S1", "C1")?);
+    Ok(sheetrs_xlsx::read(Cursor::new(bytes))?)
+}
+
+#[test]
+fn a_text_cached_by_an_unknown_program_is_stale_on_load() -> TestResult {
+    assert!(stale(&loaded_book()?, "S1", "C1")?);
+    Ok(())
+}
+
+#[test]
+fn a_text_cached_by_an_unknown_program_is_calculated_again() -> TestResult {
+    let mut workbook = loaded_book()?;
     calculate(&mut workbook, false)?;
     assert_eq!(value(&workbook, "S1", "C1")?, Value::Text("xy".into()));
+    Ok(())
+}
+
+#[test]
+fn the_reader_of_a_text_cached_by_an_unknown_program_keeps_the_number_of_the_file() -> TestResult {
+    let mut workbook = loaded_book()?;
+    calculate(&mut workbook, false)?;
     assert_eq!(value(&workbook, "S1", "D1")?, Value::Number(CACHED_NUMBER));
+    Ok(())
+}
+
+#[test]
+fn the_readers_of_a_volatile_formula_are_calculated() -> TestResult {
+    let mut workbook = loaded_book()?;
+    calculate(&mut workbook, false)?;
     for address in ["A1", "A2", "B1"] {
         assert!(
             matches!(value(&workbook, "S1", address)?, Value::Number(n) if n != CACHED_NUMBER),
@@ -347,10 +407,9 @@ fn day_name_book() -> Result<Workbook, Box<dyn std::error::Error>> {
     Ok(workbook)
 }
 
+/// An operation that reads none of the cells leaves the text as the file held it.
 #[test]
-fn text_cached_in_other_locale_kept_until_forced() -> TestResult {
-    // An operation that reads none of the cells leaves the text as the file held it, calculated
-    // again only by a forced calculation, which gives the day name of the locale in use.
+fn text_cached_in_other_locale_is_kept_by_a_calculation() -> TestResult {
     let mut workbook = day_name_book()?;
     apply(&mut workbook, &Operation::delete_columns("S1", 3, 1))?;
     calculate(&mut workbook, false)?;
@@ -358,27 +417,56 @@ fn text_cached_in_other_locale_kept_until_forced() -> TestResult {
         value(&workbook, "S1", "C1")?,
         Value::Text("miércoles".into())
     );
+    Ok(())
+}
+
+/// A forced calculation gives the day name of the locale in use.
+#[test]
+fn text_cached_in_other_locale_is_calculated_again_by_a_forced_calculation() -> TestResult {
+    let mut workbook = day_name_book()?;
+    apply(&mut workbook, &Operation::delete_columns("S1", 3, 1))?;
     calculate(&mut workbook, true)?;
     assert_eq!(
         value(&workbook, "S1", "C1")?,
         Value::Text("Wednesday".into())
     );
+    Ok(())
+}
 
+fn es_co_book() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = day_name_book()?;
     workbook.set_overrides(Overrides {
         locale: Some(Locale::from_tag("es_CO")?),
         ..Overrides::default()
     });
+    Ok(workbook)
+}
+
+#[test]
+fn text_cached_in_the_locale_in_use_is_kept_by_a_calculation() -> TestResult {
+    let mut workbook = es_co_book()?;
     calculate(&mut workbook, false)?;
     assert_eq!(
         value(&workbook, "S1", "C1")?,
         Value::Text("miércoles".into())
     );
+    Ok(())
+}
+
+#[test]
+fn a_forced_calculation_in_the_locale_of_the_cache_gives_the_same_text() -> TestResult {
+    let mut workbook = es_co_book()?;
     calculate(&mut workbook, true)?;
     assert_eq!(
         value(&workbook, "S1", "C1")?,
         Value::Text("miércoles".into())
     );
+    Ok(())
+}
+
+#[test]
+fn a_forced_calculation_after_a_change_of_locale_gives_its_day_name() -> TestResult {
+    let mut workbook = es_co_book()?;
     workbook.set_overrides(Overrides {
         locale: Some(Locale::from_tag("en_US")?),
         ..Overrides::default()
@@ -391,8 +479,7 @@ fn text_cached_in_other_locale_kept_until_forced() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn conversion_flags_readers_of_converted() -> TestResult {
+fn converted_book() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = book(
         Some("Microsoft Excel"),
         &[
@@ -411,6 +498,12 @@ fn conversion_flags_readers_of_converted() -> TestResult {
         &mut workbook,
         &Operation::to_values("S1", CellPos { row: 0, col: 1 }, CellPos { row: 1, col: 1 }),
     )?;
+    Ok(workbook)
+}
+
+#[test]
+fn conversion_flags_readers_of_converted() -> TestResult {
+    let workbook = converted_book()?;
     for (sheet, address, expected) in [
         ("S1", "C1", true),
         ("S1", "C2", true),
@@ -425,11 +518,24 @@ fn conversion_flags_readers_of_converted() -> TestResult {
             "{sheet}!{address}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn a_flagged_reader_of_a_converted_cell_is_calculated() -> TestResult {
+    let mut workbook = converted_book()?;
     calculate(&mut workbook, false)?;
     assert_eq!(
         value(&workbook, "S1", "D1")?,
         Value::Number(CACHED_NUMBER + 2.0)
     );
+    Ok(())
+}
+
+#[test]
+fn a_formula_that_reads_no_converted_cell_keeps_its_result() -> TestResult {
+    let mut workbook = converted_book()?;
+    calculate(&mut workbook, false)?;
     assert_eq!(value(&workbook, "S1", "F1")?, Value::Number(CACHED_NUMBER));
     Ok(())
 }
