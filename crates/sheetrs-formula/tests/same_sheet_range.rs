@@ -17,31 +17,34 @@ fn range_to_same_sheet_collapses() {
     }
 }
 
+/// A range to the same sheet, the dialect it is written in, and what `OpenFormula` writes for it.
+const SAME_SHEET_RANGES: [(&str, Dialect, &str); 5] = [
+    (
+        "Sheet1!A1:Sheet1!B2",
+        Dialect::Ooxml,
+        "[$Sheet1.A1:$Sheet1.B2]",
+    ),
+    (
+        "Sheet1!A1:Sheet1!A1",
+        Dialect::Ooxml,
+        "[$Sheet1.A1:$Sheet1.A1]",
+    ),
+    (
+        "[$Sheet1.A1:$Sheet1.B2]",
+        Dialect::OpenFormula,
+        "[$Sheet1.A1:$Sheet1.B2]",
+    ),
+    ("Sheet1!A1:B2", Dialect::Ooxml, "[$Sheet1.A1:.B2]"),
+    (
+        "Sheet1!A1:sheet1!B2",
+        Dialect::Ooxml,
+        "[$Sheet1.A1:$Sheet1.B2]",
+    ),
+];
+
 #[test]
-fn range_to_same_sheet_is_one_sheet_that_ods_names_twice() {
-    for (input, dialect, ods) in [
-        (
-            "Sheet1!A1:Sheet1!B2",
-            Dialect::Ooxml,
-            "[$Sheet1.A1:$Sheet1.B2]",
-        ),
-        (
-            "Sheet1!A1:Sheet1!A1",
-            Dialect::Ooxml,
-            "[$Sheet1.A1:$Sheet1.A1]",
-        ),
-        (
-            "[$Sheet1.A1:$Sheet1.B2]",
-            Dialect::OpenFormula,
-            "[$Sheet1.A1:$Sheet1.B2]",
-        ),
-        ("Sheet1!A1:B2", Dialect::Ooxml, "[$Sheet1.A1:.B2]"),
-        (
-            "Sheet1!A1:sheet1!B2",
-            Dialect::Ooxml,
-            "[$Sheet1.A1:$Sheet1.B2]",
-        ),
-    ] {
+fn range_to_same_sheet_is_one_sheet() {
+    for (input, dialect, _) in SAME_SHEET_RANGES {
         let expression = parse(input, dialect, Context::default()).expect("a formula");
         let Kind::Reference(reference) = &expression.kind else {
             panic!("{input} is not a reference");
@@ -52,12 +55,19 @@ fn range_to_same_sheet_is_one_sheet_that_ods_names_twice() {
             ("Sheet1", None),
             "{input}"
         );
+    }
+}
+
+#[test]
+fn range_to_same_sheet_is_written_by_ods_with_the_sheet_twice() {
+    for (input, dialect, ods) in SAME_SHEET_RANGES {
+        let expression = parse(input, dialect, Context::default()).expect("a formula");
         assert_eq!(print(&expression, Dialect::OpenFormula), ods, "{input}");
     }
 }
 
 #[test]
-fn range_to_same_sheet_follows_the_cells_it_covers() {
+fn range_to_same_sheet_follows_the_cells_it_covers_in_xlsx() {
     let expression =
         parse("SUM(Data!A1:Data!B2)", Dialect::Ooxml, Context::default()).expect("a formula");
     let moved = Relocation {
@@ -70,6 +80,21 @@ fn range_to_same_sheet_follows_the_cells_it_covers() {
     };
     let after = relocate(&expression, &["Data", "Other"], 1, 1, moved);
     assert_eq!(print(&after, Dialect::Ooxml), "SUM(Data!D3:E4)");
+}
+
+#[test]
+fn range_to_same_sheet_follows_the_cells_it_covers_in_ods() {
+    let expression =
+        parse("SUM(Data!A1:Data!B2)", Dialect::Ooxml, Context::default()).expect("a formula");
+    let moved = Relocation {
+        from_sheet: 0,
+        rows: (0, 1),
+        columns: (0, 1),
+        to_sheet: 0,
+        down: 2,
+        right: 3,
+    };
+    let after = relocate(&expression, &["Data", "Other"], 1, 1, moved);
     assert_eq!(
         print(&after, Dialect::OpenFormula),
         "SUM([$Data.D3:$Data.E4])"

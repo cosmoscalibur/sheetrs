@@ -237,6 +237,10 @@ mod tests {
             unreadable_error("SUM(A20;A21)", Dialect::Ooxml),
             Some("Err:508")
         );
+    }
+
+    #[test]
+    fn an_array_left_open_by_a_separator_is_511() {
         assert_eq!(
             unreadable_error("SUM({1;2},", Dialect::Ooxml),
             Some("Err:511")
@@ -252,6 +256,10 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    #[test]
+    fn an_operator_of_ods_without_a_second_operand_is_520() {
         assert_eq!(
             unreadable_error("[.A20] +", Dialect::OpenFormula),
             Some("Err:520")

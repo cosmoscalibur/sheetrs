@@ -42,15 +42,13 @@ fn calculate(book: &Workbook, input: &str) -> Result<Value, Box<dyn StdError>> {
     Ok(evaluate(&expression, &site))
 }
 
-#[test]
-fn a_pattern_with_many_stars_over_a_long_text_is_matched_in_bounded_time()
--> Result<(), Box<dyn StdError>> {
+/// The calls over texts of `a` with no `b` that a pattern of `*a` repeated and then `b` cannot match: a count of 0, a
+/// search that is not found, and a lookup that gives `#N/A`. `check` receives the call, what it gave and what it should
+/// give.
+fn over_long_texts(check: impl Fn(&str, &Value, &Value)) -> Result<(), Box<dyn StdError>> {
     let pattern = format!("{}b", "*a".repeat(40));
-    let started = Instant::now();
     for text in ["a".repeat(20_000), "aß".repeat(10_000)] {
         let book = workbook(&text)?;
-        // The text has no `b`, so no call finds it: a count of 0, a search that is not found, and a
-        // lookup that gives `#N/A`.
         for (input, expected) in [
             (format!(r#"COUNTIF(A1,"{pattern}")"#), Value::Number(0.0)),
             (
@@ -66,9 +64,23 @@ fn a_pattern_with_many_stars_over_a_long_text_is_matched_in_bounded_time()
                 Value::Error(ErrorKind::Na),
             ),
         ] {
-            assert_eq!(calculate(&book, &input)?, expected, "{input}");
+            check(&input, &calculate(&book, &input)?, &expected);
         }
     }
+    Ok(())
+}
+
+#[test]
+fn a_pattern_with_many_stars_finds_no_match_in_a_long_text_without_one()
+-> Result<(), Box<dyn StdError>> {
+    over_long_texts(|input, got, expected| assert_eq!(got, expected, "{input}"))
+}
+
+#[test]
+fn a_pattern_with_many_stars_over_a_long_text_is_matched_in_bounded_time()
+-> Result<(), Box<dyn StdError>> {
+    let started = Instant::now();
+    over_long_texts(|_, _, _| {})?;
     // A matcher that backtracks over the stars takes longer than the age of the universe on this
     // text, so the bound only has to tell a linear run from that one.
     assert!(started.elapsed() < Duration::from_secs(60));

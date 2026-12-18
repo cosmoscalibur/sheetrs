@@ -94,6 +94,17 @@ mod tests {
             print(&renamed, Dialect::Ooxml),
             "SUM(Copy!A1:A3,'Copy:S2'!B1)+A1+Other!C1"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_sheet_renamed_with_an_apostrophe_is_written_quoted_and_doubled() -> Result<(), crate::Error>
+    {
+        let expression = parse(
+            "SUM(S1!A1:A3,S1:S2!B1)+A1+Other!C1",
+            Dialect::Ooxml,
+            Context::default(),
+        )?;
         let apostrophe = map_sheets(&expression, &mut |sheet| {
             if sheet == "S1" {
                 "O'Brien".to_owned()

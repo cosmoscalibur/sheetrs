@@ -233,10 +233,19 @@ fn dollar_writes_the_symbol_of_the_currency_set_apart_from_the_locale()
         Locale::en_us().with_currency_symbol("EUR"),
         &["DOLLAR(1234.5)", "DOLLAR(-1234.5)"],
     )?;
-    assert!(
-        euro[0].contains("EUR") && euro[1].contains("EUR"),
-        "{euro:?}"
-    );
+    assert!(euro[0].contains("EUR"), "{euro:?}");
+    assert!(euro[1].contains("EUR"), "{euro:?}");
+    Ok(())
+}
+
+/// The symbol of the locale is not written when the currency is set apart.
+#[test]
+fn dollar_does_not_write_the_symbol_of_the_locale_when_the_currency_is_set_apart()
+-> Result<(), Box<dyn StdError>> {
+    let euro = results(
+        Locale::en_us().with_currency_symbol("EUR"),
+        &["DOLLAR(1234.5)"],
+    )?;
     assert!(!euro[0].contains('$'), "{euro:?}");
     Ok(())
 }

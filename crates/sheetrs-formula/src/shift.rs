@@ -121,6 +121,11 @@ mod tests {
     #[test]
     fn relative_references_move_and_absolute_ones_stay() -> Result<(), crate::Error> {
         assert_eq!(moved("SUM($A1:B$2)+C3", 1, 2)?, "SUM($A2:D$2)+E4");
+        Ok(())
+    }
+
+    #[test]
+    fn whole_column_and_row_references_move_with_their_axis() -> Result<(), crate::Error> {
         assert_eq!(moved("A:B+1:2", 1, 1)?, "B:C+2:3");
         Ok(())
     }

@@ -300,9 +300,14 @@ mod tests {
     }
 
     #[test]
-    fn a_reference_that_follows_a_move_to_another_sheet_names_that_sheet()
+    fn a_reference_that_follows_a_move_to_another_sheet_is_moved_with_it()
     -> Result<(), crate::Error> {
         assert_eq!(after("A1+S1!B2", 1, 1, OTHER_SHEET)?, "A1+'S2'!C6");
+        Ok(())
+    }
+
+    #[test]
+    fn a_reference_inside_the_move_names_the_sheet_it_moves_to() -> Result<(), crate::Error> {
         assert_eq!(after("A1+S1!B2", 0, 0, OTHER_SHEET)?, "'S2'!B5+'S2'!C6");
         Ok(())
     }

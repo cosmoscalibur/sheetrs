@@ -119,9 +119,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_function_added_after_the_format_is_written_with_a_prefix_in_xlsx_and_ods() {
+    fn a_function_added_after_the_format_is_read_with_its_prefix_in_xlsx() {
         assert_eq!(from_xlsx("_xlfn.concat"), Some("CONCAT"));
+    }
+
+    #[test]
+    fn a_function_added_after_the_format_is_written_with_its_prefix_in_ods() {
         assert_eq!(to_ods("CONCAT"), Some("COM.MICROSOFT.CONCAT"));
+    }
+
+    #[test]
+    fn a_function_added_after_the_format_is_read_with_its_prefix_in_ods() {
         assert_eq!(from_ods("COM.MICROSOFT.CONCAT"), Some("CONCAT"));
     }
 

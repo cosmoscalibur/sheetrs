@@ -435,10 +435,14 @@ mod tests {
     }
 
     #[test]
-    fn a_text_left_open_after_an_operator_is_not_read() {
+    fn a_text_left_open_after_an_operator_inside_a_call_is_not_read() {
         let context = Context::default();
         assert!(parse_as_loaded("ROUND(A1+", Dialect::Ooxml, context).is_err());
-        assert!(parse_as_loaded("A1+", Dialect::Ooxml, context).is_err());
+    }
+
+    #[test]
+    fn a_text_ending_with_an_operator_is_not_read() {
+        assert!(parse_as_loaded("A1+", Dialect::Ooxml, Context::default()).is_err());
     }
 
     #[test]

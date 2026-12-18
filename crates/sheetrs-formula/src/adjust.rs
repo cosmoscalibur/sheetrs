@@ -564,9 +564,15 @@ mod tests {
     }
 
     #[test]
-    fn a_deletion_moves_the_later_references_and_turns_the_deleted_ones_into_errors()
+    fn a_deletion_of_rows_moves_the_later_references_and_turns_the_deleted_ones_into_errors()
     -> Result<(), crate::Error> {
         assert_eq!(after("A1+A2+A3+A4", Axis::Rows, 1, 2)?, "A1+#REF!+#REF!+A2");
+        Ok(())
+    }
+
+    #[test]
+    fn a_deletion_of_columns_moves_the_later_references_and_turns_the_deleted_ones_into_errors()
+    -> Result<(), crate::Error> {
         assert_eq!(after("$B$1+C1+D1", Axis::Columns, 1, 1)?, "#REF!+B1+C1");
         Ok(())
     }
@@ -812,11 +818,16 @@ mod tests {
     }
 
     #[test]
-    fn insertion_moves_later_references() -> Result<(), crate::Error> {
+    fn insertion_of_rows_moves_later_references() -> Result<(), crate::Error> {
         assert_eq!(
             after_insertion("A1+A2+$A$3+A4", Axis::Rows, 2, 2)?,
             "A1+A2+$A$5+A6"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn insertion_of_columns_moves_later_references() -> Result<(), crate::Error> {
         assert_eq!(
             after_insertion("A1+B1+C1", Axis::Columns, 1, 1)?,
             "A1+C1+D1"
@@ -870,11 +881,17 @@ mod tests {
     }
 
     #[test]
-    fn whole_row_and_column_ranges_follow_the_axis_of_the_insertion() -> Result<(), crate::Error> {
+    fn whole_row_ranges_follow_the_axis_of_the_insertion_of_rows() -> Result<(), crate::Error> {
         assert_eq!(
             after_insertion("SUM(A:A)+SUM(3:3)+SUM(2:4)", Axis::Rows, 1, 1)?,
             "SUM(A:A)+SUM(4:4)+SUM(3:5)"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn whole_column_ranges_follow_the_axis_of_the_insertion_of_columns() -> Result<(), crate::Error>
+    {
         assert_eq!(
             after_insertion("SUM(B:C)+SUM(3:3)", Axis::Columns, 1, 1)?,
             "SUM(C:D)+SUM(3:3)"

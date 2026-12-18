@@ -480,21 +480,22 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_formula_depends_on_filtered_rows_through_its_subtotals_and_names() {
+    fn depends_on_filtered_rows(text: &str) -> bool {
         let defined = [Defined {
             name: "Visible".to_owned(),
             scope: None,
             expression: read("SUBTOTAL(9,A1:A3)"),
         }];
-        let depends = |text: &str| {
-            let context = Context {
-                names: &["Visible"],
-                sheets: None,
-            };
-            let expression = parse(text, Dialect::Ooxml, context).expect("a formula");
-            reads(&expression, &["S1"], 0, &defined).filtered
+        let context = Context {
+            names: &["Visible"],
+            sheets: None,
         };
+        let expression = parse(text, Dialect::Ooxml, context).expect("a formula");
+        reads(&expression, &["S1"], 0, &defined).filtered
+    }
+
+    #[test]
+    fn a_formula_depends_on_filtered_rows_through_its_subtotals_and_names() {
         for text in [
             "SUBTOTAL(1,A1:A3)",
             "SUBTOTAL(9,A1:A3)",
@@ -505,8 +506,12 @@ mod tests {
             "_xlfn.AGGREGATE(9,B1,A1:A3)",
             "Visible+1",
         ] {
-            assert!(depends(text), "{text}");
+            assert!(depends_on_filtered_rows(text), "{text}");
         }
+    }
+
+    #[test]
+    fn a_formula_that_does_not_skip_the_filtered_rows_does_not_depend_on_them() {
         for text in [
             "SUBTOTAL(0,A1:A3)",
             "SUBTOTAL(12,A1:A3)",
@@ -516,7 +521,7 @@ mod tests {
             "_xlfn.AGGREGATE(9,6,A1:A3)",
             "SUM(A1:A3)",
         ] {
-            assert!(!depends(text), "{text}");
+            assert!(!depends_on_filtered_rows(text), "{text}");
         }
     }
 

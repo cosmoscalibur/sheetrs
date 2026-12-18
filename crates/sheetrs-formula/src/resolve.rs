@@ -90,8 +90,14 @@ mod tests {
     fn the_corners_of_a_reference_are_put_in_order() {
         let sheets = ["S1", "Hoja 2", "S3"];
         let found = resolve(&reference("B3:A1"), &sheets, 1).expect("in the workbook");
-        assert_eq!(found.sheets, (1, 1));
         assert_eq!((found.rows, found.columns), ((0, 2), (0, 1)));
+    }
+
+    #[test]
+    fn a_reference_without_a_sheet_resolves_to_the_sheet_of_its_formula() {
+        let sheets = ["S1", "Hoja 2", "S3"];
+        let found = resolve(&reference("B3:A1"), &sheets, 1).expect("in the workbook");
+        assert_eq!(found.sheets, (1, 1));
     }
 
     #[test]
@@ -99,6 +105,12 @@ mod tests {
         let sheets = ["S1", "Hoja 2", "S3"];
         let found = resolve(&reference("S3:'hoja 2'!A1:C3"), &sheets, 0).expect("in the workbook");
         assert_eq!(found.sheets, (1, 2));
+    }
+
+    #[test]
+    fn a_range_of_sheets_resolves_its_cells_whatever_the_case_of_its_ends() {
+        let sheets = ["S1", "Hoja 2", "S3"];
+        let found = resolve(&reference("S3:'hoja 2'!A1:C3"), &sheets, 0).expect("in the workbook");
         assert_eq!(found.rows, (0, 2));
     }
 
@@ -106,8 +118,14 @@ mod tests {
     fn a_reference_to_a_column_resolves_to_all_its_rows() {
         let sheets = ["S1", "Hoja 2", "S3"];
         let found = resolve(&reference("'hoja 2'!A:A"), &sheets, 0).expect("in the workbook");
-        assert_eq!(found.sheets, (1, 1));
         assert_eq!(found.rows, (0, MAX_ROWS - 1));
+    }
+
+    #[test]
+    fn a_reference_to_a_column_of_a_sheet_resolves_to_that_sheet() {
+        let sheets = ["S1", "Hoja 2", "S3"];
+        let found = resolve(&reference("'hoja 2'!A:A"), &sheets, 0).expect("in the workbook");
+        assert_eq!(found.sheets, (1, 1));
     }
 
     #[test]
@@ -120,7 +138,17 @@ mod tests {
     fn a_name_of_the_sheet_beats_a_name_of_the_workbook() {
         let defined = [("Total", None), ("TOTAL", Some(1)), ("Other", Some(2))];
         assert_eq!(find_name("total", 1, &defined), Some(1));
+    }
+
+    #[test]
+    fn a_name_of_the_workbook_is_found_from_a_sheet_that_has_none_of_its_own() {
+        let defined = [("Total", None), ("TOTAL", Some(1)), ("Other", Some(2))];
         assert_eq!(find_name("total", 0, &defined), Some(0));
+    }
+
+    #[test]
+    fn a_name_of_another_sheet_is_not_found() {
+        let defined = [("Total", None), ("TOTAL", Some(1)), ("Other", Some(2))];
         assert_eq!(find_name("other", 0, &defined), None);
     }
 }

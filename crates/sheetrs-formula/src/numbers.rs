@@ -58,6 +58,10 @@ mod tests {
     #[test]
     fn a_number_beyond_the_precision_of_a_double_keeps_its_value() {
         assert_eq!(whole(4_294_967_296.0), Some(4_294_967_296));
+    }
+
+    #[test]
+    fn a_negative_number_beyond_the_precision_of_a_double_keeps_its_value() {
         assert_eq!(
             whole(-9_007_199_254_740_993.0),
             Some(-9_007_199_254_740_992)

@@ -155,7 +155,7 @@ mod tests {
     }
 
     #[test]
-    fn the_walk_offers_each_leaf_in_the_order_of_the_formula() -> Result<(), crate::Error> {
+    fn a_walk_that_replaces_no_leaf_gives_the_same_formula() -> Result<(), crate::Error> {
         let expression = formula()?;
         let mut seen = Vec::new();
         let same: Result<_, ()> = map_leaves(&expression, &mut |leaf| {
@@ -163,6 +163,17 @@ mod tests {
             Ok(None)
         });
         assert_eq!(same, Ok(expression.clone()));
+        Ok(())
+    }
+
+    #[test]
+    fn the_walk_offers_the_leaves_in_the_order_of_the_formula() -> Result<(), crate::Error> {
+        let expression = formula()?;
+        let mut seen = Vec::new();
+        let _: Result<_, ()> = map_leaves(&expression, &mut |leaf| {
+            seen.push(matches!(leaf, Kind::Name { .. }));
+            Ok(None)
+        });
         assert_eq!(seen, [false, true, false]);
         Ok(())
     }

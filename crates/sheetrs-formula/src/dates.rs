@@ -106,17 +106,25 @@ mod tests {
     }
 
     #[test]
-    fn the_calendar_changes_from_the_julian_to_the_gregorian_at_the_switch() {
+    fn the_switch_is_the_first_day_of_the_gregorian_calendar() {
         // 1582-10-04 of the Julian calendar is followed by 1582-10-15 of the Gregorian.
         let switch = days_from_civil(1582, 10, 15);
         assert_eq!(calendar_from_days(switch), (1582, 10, 15));
+    }
+
+    #[test]
+    fn the_day_before_the_switch_is_of_the_julian_calendar() {
+        let switch = days_from_civil(1582, 10, 15);
         assert_eq!(calendar_from_days(switch - 1), (1582, 10, 4));
     }
 
-    /// The year 1 of the Julian calendar begins on its 1 January, and the year 0 comes before it.
     #[test]
     fn the_year_1_of_the_julian_calendar_begins_on_its_1_january() {
         assert_eq!(calendar_from_days(-719_164), (1, 1, 1));
+    }
+
+    #[test]
+    fn the_year_0_comes_before_the_year_1_of_the_julian_calendar() {
         assert_eq!(calendar_from_days(-719_165), (0, 12, 31));
     }
 }
