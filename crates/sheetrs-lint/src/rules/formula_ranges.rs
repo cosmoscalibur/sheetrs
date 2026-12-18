@@ -839,10 +839,17 @@ mod tests {
     }
 
     #[test]
-    fn a_running_total_reads_its_whole_column_together_and_a_window_is_not_looked_at() {
+    fn a_running_total_reads_its_whole_column_together() {
         let rule = "perfectxl/longer-cell-reference-expected";
         let mut cells: Vec<Placed> = (0..10).map(|row| number(row, 1)).collect();
         cells.extend((0..10).map(|row| formula(row, 2, format!("SUM($B$1:B{})", row + 1))));
+        assert_eq!(found(&cells, &[rule]), []);
+    }
+
+    #[test]
+    fn a_window_is_not_looked_at() {
+        let rule = "perfectxl/longer-cell-reference-expected";
+        let mut cells: Vec<Placed> = (0..10).map(|row| number(row, 1)).collect();
         cells.extend(
             (0..8).map(|row| formula(row, 3, format!("AVERAGE(B{}:B{})", row + 1, row + 2))),
         );
