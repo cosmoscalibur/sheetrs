@@ -97,8 +97,7 @@ fn a_formula_that_reads_only_constants_keeps_its_value() -> Result<(), Box<dyn S
 
 /// `E1` is volatile and the formulas that read it, directly or through others, are calculated in turn, in the
 /// reverse order of the columns.
-#[test]
-fn the_readers_of_a_volatile_cell_are_calculated_again() -> Result<(), Box<dyn StdError>> {
+fn after_a_volatile_cell() -> Result<(Workbook, sheetrs_calc::Report), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     put(&mut sheet, 0, 4, Value::Number(-5.0), Some("NOW()"), false)?;
@@ -106,9 +105,28 @@ fn the_readers_of_a_volatile_cell_are_calculated_again() -> Result<(), Box<dyn S
     put(&mut sheet, 0, 6, Value::Number(-7.0), Some("F1+100"), false)?;
     sheet.finish();
     let report = recalculate(&mut workbook, OPTIONS)?;
+    Ok((workbook, report))
+}
+
+#[test]
+fn a_volatile_cell_is_calculated_again() -> Result<(), Box<dyn StdError>> {
+    let (workbook, _) = after_a_volatile_cell()?;
     assert_eq!(value_of(&workbook, 0, 4)?, Value::Number(46_000.5));
+    Ok(())
+}
+
+#[test]
+fn the_readers_of_a_volatile_cell_are_calculated_again() -> Result<(), Box<dyn StdError>> {
+    let (workbook, _) = after_a_volatile_cell()?;
     assert_eq!(value_of(&workbook, 0, 5)?, Value::Number(46_001.5));
     assert_eq!(value_of(&workbook, 0, 6)?, Value::Number(46_101.5));
+    Ok(())
+}
+
+#[test]
+fn the_report_counts_a_volatile_cell_and_its_readers_as_calculated() -> Result<(), Box<dyn StdError>>
+{
+    let (_, report) = after_a_volatile_cell()?;
     assert_eq!(
         (report.formulas, report.stale, report.calculated),
         (3, 0, 3)
@@ -116,9 +134,7 @@ fn the_readers_of_a_volatile_cell_are_calculated_again() -> Result<(), Box<dyn S
     Ok(())
 }
 
-#[test]
-fn the_readers_of_a_flagged_cell_are_calculated_again_and_the_others_keep_their_values()
--> Result<(), Box<dyn StdError>> {
+fn after_a_flagged_cell() -> Result<(Workbook, sheetrs_calc::Report), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     put(&mut sheet, 0, 0, Value::Number(1.0), None, false)?;
@@ -130,10 +146,29 @@ fn the_readers_of_a_flagged_cell_are_calculated_again_and_the_others_keep_their_
     put(&mut sheet, 0, 4, Value::Number(-4.0), Some("A1+10"), false)?;
     sheet.finish();
     let report = recalculate(&mut workbook, OPTIONS)?;
+    Ok((workbook, report))
+}
+
+#[test]
+fn the_readers_of_a_flagged_cell_are_calculated_again() -> Result<(), Box<dyn StdError>> {
+    let (workbook, _) = after_a_flagged_cell()?;
     assert_eq!(value_of(&workbook, 0, 1)?, Value::Number(2.0));
     assert_eq!(value_of(&workbook, 0, 2)?, Value::Number(4.0));
     assert_eq!(value_of(&workbook, 0, 3)?, Value::Number(5.0));
+    Ok(())
+}
+
+#[test]
+fn a_formula_that_reads_nothing_flagged_keeps_its_value() -> Result<(), Box<dyn StdError>> {
+    let (workbook, _) = after_a_flagged_cell()?;
     assert_eq!(value_of(&workbook, 0, 4)?, Value::Number(-4.0));
+    Ok(())
+}
+
+#[test]
+fn the_report_counts_a_flagged_cell_and_its_readers_as_calculated() -> Result<(), Box<dyn StdError>>
+{
+    let (_, report) = after_a_flagged_cell()?;
     assert_eq!(report.calculated, 3);
     Ok(())
 }
@@ -153,8 +188,7 @@ fn a_range_is_read_after_the_formulas_of_its_cells() -> Result<(), Box<dyn StdEr
     Ok(())
 }
 
-#[test]
-fn formulas_that_read_each_other_give_err_522() -> Result<(), Box<dyn StdError>> {
+fn after_circular_formulas() -> Result<(Workbook, sheetrs_calc::Report), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     put(&mut sheet, 0, 0, Value::Empty, Some("B1+1"), true)?;
@@ -164,13 +198,40 @@ fn formulas_that_read_each_other_give_err_522() -> Result<(), Box<dyn StdError>>
     put(&mut sheet, 0, 4, Value::Empty, Some("1+1"), true)?;
     sheet.finish();
     let report = recalculate(&mut workbook, OPTIONS)?;
+    Ok((workbook, report))
+}
+
+#[test]
+fn formulas_that_read_each_other_give_err_522() -> Result<(), Box<dyn StdError>> {
+    let (workbook, _) = after_circular_formulas()?;
     let circular = Value::Error(ErrorKind::Other("Err:522".into()));
     for col in 0..3 {
         assert_eq!(value_of(&workbook, 0, col)?, circular);
     }
-    // What reads a circular reference is the error, and what does not is a number.
-    assert_eq!(value_of(&workbook, 0, 3)?, circular);
+    Ok(())
+}
+
+#[test]
+fn a_formula_that_reads_a_circular_reference_gives_err_522() -> Result<(), Box<dyn StdError>> {
+    let (workbook, _) = after_circular_formulas()?;
+    assert_eq!(
+        value_of(&workbook, 0, 3)?,
+        Value::Error(ErrorKind::Other("Err:522".into()))
+    );
+    Ok(())
+}
+
+#[test]
+fn a_formula_that_reads_no_circular_reference_gives_a_number() -> Result<(), Box<dyn StdError>> {
+    let (workbook, _) = after_circular_formulas()?;
     assert_eq!(value_of(&workbook, 0, 4)?, Value::Number(2.0));
+    Ok(())
+}
+
+#[test]
+fn the_report_counts_the_formulas_that_read_each_other_as_circular() -> Result<(), Box<dyn StdError>>
+{
+    let (_, report) = after_circular_formulas()?;
     assert_eq!(report.circular, 3);
     Ok(())
 }
@@ -256,9 +317,7 @@ fn formulas_that_read_each_other_are_calculated_again_when_stale() -> Result<(),
     Ok(())
 }
 
-#[test]
-fn the_readers_of_a_stale_cell_loaded_from_a_file_keep_their_text_and_number()
--> Result<(), Box<dyn StdError>> {
+fn after_a_stale_cell_loaded() -> Result<Workbook, Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     put(&mut sheet, 0, 0, Value::Number(1.0), None, false)?;
@@ -295,12 +354,42 @@ fn the_readers_of_a_stale_cell_loaded_from_a_file_keep_their_text_and_number()
     )?;
     sheet.finish();
     recalculate(&mut workbook, OPTIONS)?;
-    assert_eq!(value_of(&workbook, 0, 1)?, Value::Number(2.0));
+    Ok(workbook)
+}
+
+#[test]
+fn a_stale_cell_loaded_from_a_file_is_calculated() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(
+        value_of(&after_a_stale_cell_loaded()?, 0, 1)?,
+        Value::Number(2.0)
+    );
+    Ok(())
+}
+
+#[test]
+fn the_number_readers_of_a_stale_cell_loaded_from_a_file_keep_their_value()
+-> Result<(), Box<dyn StdError>> {
+    let workbook = after_a_stale_cell_loaded()?;
     assert_eq!(value_of(&workbook, 0, 2)?, Value::Number(-2.0));
-    assert_eq!(value_of(&workbook, 0, 3)?, Value::Text("old".into()));
     assert_eq!(value_of(&workbook, 0, 4)?, Value::Number(99.0));
-    assert_eq!(value_of(&workbook, 0, 5)?, Value::Text("old".into()));
+    Ok(())
+}
+
+#[test]
+fn the_text_readers_of_a_stale_cell_loaded_from_a_file_keep_their_text()
+-> Result<(), Box<dyn StdError>> {
+    let workbook = after_a_stale_cell_loaded()?;
+    assert_eq!(value_of(&workbook, 0, 3)?, Value::Text("old".into()));
     assert_eq!(value_of(&workbook, 0, 6)?, Value::Text("old".into()));
+    Ok(())
+}
+
+#[test]
+fn a_text_that_reads_no_stale_formula_keeps_its_text() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(
+        value_of(&after_a_stale_cell_loaded()?, 0, 5)?,
+        Value::Text("old".into())
+    );
     Ok(())
 }
 
@@ -679,19 +768,36 @@ fn a_cell_that_reads_an_empty_cell_is_zero() -> Result<(), Box<dyn StdError>> {
     Ok(())
 }
 
+fn after_reading_an_empty_cell_with(text: &str) -> Result<Workbook, Box<dyn StdError>> {
+    after_reading_an_empty_cell(&[text.to_owned()])
+}
+
 #[test]
-fn the_tests_that_tell_empty_from_text_take_what_an_empty_cell_gave_as_a_value()
+fn an_empty_cell_compares_as_not_different_from_an_empty_text_after_it_gave_a_value()
 -> Result<(), Box<dyn StdError>> {
-    let workbook = after_reading_an_empty_cell(&[
-        "B1<>\"\"".to_owned(),
-        "ISNUMBER(B1)".to_owned(),
-        "B1&\"x\"".to_owned(),
-        "LEN(B1)".to_owned(),
-    ])?;
+    let workbook = after_reading_an_empty_cell_with("B1<>\"\"")?;
     assert_eq!(value_of(&workbook, 0, 2)?, Value::Bool(false));
-    assert_eq!(value_of(&workbook, 0, 3)?, Value::Bool(false));
-    assert_eq!(value_of(&workbook, 0, 4)?, Value::Text("0x".into()));
-    assert_eq!(value_of(&workbook, 0, 5)?, Value::Number(1.0));
+    Ok(())
+}
+
+#[test]
+fn an_empty_cell_is_not_a_number_after_it_gave_a_value() -> Result<(), Box<dyn StdError>> {
+    let workbook = after_reading_an_empty_cell_with("ISNUMBER(B1)")?;
+    assert_eq!(value_of(&workbook, 0, 2)?, Value::Bool(false));
+    Ok(())
+}
+
+#[test]
+fn an_empty_cell_joins_a_text_as_a_zero_after_it_gave_a_value() -> Result<(), Box<dyn StdError>> {
+    let workbook = after_reading_an_empty_cell_with("B1&\"x\"")?;
+    assert_eq!(value_of(&workbook, 0, 2)?, Value::Text("0x".into()));
+    Ok(())
+}
+
+#[test]
+fn an_empty_cell_has_the_length_of_a_zero_after_it_gave_a_value() -> Result<(), Box<dyn StdError>> {
+    let workbook = after_reading_an_empty_cell_with("LEN(B1)")?;
+    assert_eq!(value_of(&workbook, 0, 2)?, Value::Number(1.0));
     Ok(())
 }
 
@@ -709,9 +815,8 @@ fn a_criterion_of_countif_takes_what_an_empty_cell_gave_as_a_value() -> Result<(
     Ok(())
 }
 
-#[test]
-fn a_lookup_that_finds_its_value_does_not_read_the_cells_after_it() -> Result<(), Box<dyn StdError>>
-{
+fn after_lookups_that_find_their_value()
+-> Result<(Workbook, sheetrs_calc::Report), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     // `A1` looks in the row `A2:C2` for a value that is found in `A2`, and `C2` reads `A1`.
@@ -739,8 +844,22 @@ fn a_lookup_that_finds_its_value_does_not_read_the_cells_after_it() -> Result<()
     put(&mut sheet, 3, 3, Value::Empty, Some("A4+1"), true)?;
     sheet.finish();
     let report = recalculate(&mut workbook, OPTIONS)?;
+    Ok((workbook, report))
+}
+
+#[test]
+fn a_lookup_that_finds_its_value_does_not_read_the_cells_after_it() -> Result<(), Box<dyn StdError>>
+{
+    let (workbook, _) = after_lookups_that_find_their_value()?;
     assert_eq!(value_of(&workbook, 0, 0)?, Value::Number(1.0));
     assert_eq!(value_of(&workbook, 1, 2)?, Value::Number(2.0));
+    Ok(())
+}
+
+#[test]
+fn a_lookup_that_finds_its_value_before_the_cell_that_reads_it_is_no_circular_reference()
+-> Result<(), Box<dyn StdError>> {
+    let (workbook, report) = after_lookups_that_find_their_value()?;
     assert_eq!(value_of(&workbook, 3, 0)?, Value::Number(1.0));
     assert_eq!(report.circular, 0);
     Ok(())
