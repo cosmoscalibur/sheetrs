@@ -270,10 +270,7 @@ fn steps(item: &Item, key: &str, mut steps: Steps) -> Result<Steps, String> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_file_selects_rules_by_name_and_by_namespace_and_sets_parameters() {
-        let settings = Settings::from_toml(
-            r#"
+    const SELECTION: &str = r#"
 select = ["perfectxl/", "sheetrs/nested-if"]
 ignore = ["perfectxl/hidden-rows", "perfectxl/double-count"]
 severity = "weakness"
@@ -283,10 +280,17 @@ max_sheets = 60
 nested_calls = { risk = 9 }
 avoid_sheet_names = ["hoja"]
 excelint_share = 1
-"#,
-        )
-        .expect("settings");
+"#;
+
+    #[test]
+    fn a_file_sets_the_severity() {
+        let settings = Settings::from_toml(SELECTION).expect("settings");
         assert_eq!(settings.severity, Severity::Weakness);
+    }
+
+    #[test]
+    fn a_file_sets_the_parameters() {
+        let settings = Settings::from_toml(SELECTION).expect("settings");
         assert_eq!(settings.config.max_sheets, 60);
         assert_eq!(
             settings.config.nested_calls,
@@ -297,11 +301,34 @@ excelint_share = 1
         );
         assert_eq!(settings.config.avoid_sheet_names, ["hoja"]);
         assert!((settings.config.excelint_share - 1.0).abs() < f64::EPSILON);
-        let selected = settings.selected().expect("selection");
+    }
+
+    #[test]
+    fn a_file_selects_the_rules_of_a_namespace_and_a_rule_by_name() {
+        let selected = Settings::from_toml(SELECTION)
+            .expect("settings")
+            .selected()
+            .expect("selection");
         assert!(selected.contains("perfectxl/hidden-columns"));
         assert!(selected.contains("sheetrs/nested-if"));
+    }
+
+    #[test]
+    fn a_file_ignores_the_rules_it_names() {
+        let selected = Settings::from_toml(SELECTION)
+            .expect("settings")
+            .selected()
+            .expect("selection");
         assert!(!selected.contains("perfectxl/hidden-rows"));
         assert!(!selected.contains("perfectxl/double-count"));
+    }
+
+    #[test]
+    fn a_file_leaves_out_the_rules_that_it_does_not_select() {
+        let selected = Settings::from_toml(SELECTION)
+            .expect("settings")
+            .selected()
+            .expect("selection");
         assert!(!selected.contains("sheetrs/many-sheets"));
         assert!(!selected.contains("excelint/inconsistent-reference"));
     }
