@@ -30,8 +30,17 @@ fn defined(count: usize) -> Vec<String> {
     (0..count).map(|index| format!("Nm_{index}")).collect()
 }
 
-#[test]
-fn defined_names_are_written_as_the_oracle_saved_them() -> Result<(), Box<dyn StdError>> {
+/// The differences between the rows of the table and what `written` gives for each input, the text that the oracle
+/// saved in XLSX and the one it saved in ODS; `written` gives the text to compare and a label, or `None` when it is no
+/// concern of the row.
+fn differences_of(
+    written: impl Fn(
+        &str,
+        &str,
+        &str,
+        Context<'_>,
+    ) -> Result<Option<(String, String)>, Box<dyn StdError>>,
+) -> Result<Vec<String>, Box<dyn StdError>> {
     let rows = rows()?;
     let names = defined(rows.len());
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -42,20 +51,43 @@ fn defined_names_are_written_as_the_oracle_saved_them() -> Result<(), Box<dyn St
     let mut differences = Vec::new();
     for (input, xlsx, ods) in &rows {
         let loaded = sheetrs_formula::loaded_ooxml(input);
-        let input = &*loaded;
+        if let Some((found, expected)) = written(&loaded, xlsx, ods, context)?
+            && found != expected
+        {
+            differences.push(format!("{input:?}: oracle {expected:?}, written {found:?}"));
+        }
+    }
+    Ok(differences)
+}
+
+fn assert_no_differences(differences: &[String]) {
+    assert!(differences.is_empty(), "\n{}", differences.join("\n"));
+}
+
+#[test]
+fn defined_names_are_translated_to_xlsx_as_the_oracle_saved_them() -> Result<(), Box<dyn StdError>>
+{
+    assert_no_differences(&differences_of(|input, xlsx, _, context| {
         let to_xlsx = translate_name(input, Dialect::Ooxml, Dialect::Ooxml, context);
-        if to_xlsx.text != *xlsx {
-            differences.push(format!(
-                "xlsx {input:?}: oracle {xlsx:?}, written {:?}",
-                to_xlsx.text
-            ));
-        }
-        let saved = sheetrs_formula::saved_ooxml_name(input, context);
-        if saved != *xlsx {
-            differences.push(format!(
-                "saved {input:?}: oracle {xlsx:?}, written {saved:?}"
-            ));
-        }
+        Ok(Some((to_xlsx.text, xlsx.to_owned())))
+    })?);
+    Ok(())
+}
+
+#[test]
+fn defined_names_are_saved_as_xlsx_as_the_oracle_saved_them() -> Result<(), Box<dyn StdError>> {
+    assert_no_differences(&differences_of(|input, xlsx, _, context| {
+        Ok(Some((
+            sheetrs_formula::saved_ooxml_name(input, context).into_owned(),
+            xlsx.to_owned(),
+        )))
+    })?);
+    Ok(())
+}
+
+#[test]
+fn defined_names_are_translated_to_ods_as_the_oracle_saved_them() -> Result<(), Box<dyn StdError>> {
+    assert_no_differences(&differences_of(|input, _, ods, context| {
         let to_ods = translate_name(input, Dialect::Ooxml, Dialect::OpenFormula, context);
         let written = format!(
             "{}:{}",
@@ -66,22 +98,20 @@ fn defined_names_are_written_as_the_oracle_saved_them() -> Result<(), Box<dyn St
             },
             to_ods.text
         );
-        if written != *ods {
-            differences.push(format!(
-                "ods  {input:?}: oracle {ods:?}, written {written:?}"
-            ));
-        }
-        // And back from what ODS saved.
+        Ok(Some((written, ods.to_owned())))
+    })?);
+    Ok(())
+}
+
+/// And back from what ODS saved.
+#[test]
+fn defined_names_saved_in_ods_are_translated_back_to_what_xlsx_saved()
+-> Result<(), Box<dyn StdError>> {
+    assert_no_differences(&differences_of(|_, xlsx, ods, context| {
         let (_, saved) = ods.split_once(':').ok_or("not a name of ODS")?;
         let back = translate_name(saved, Dialect::OpenFormula, Dialect::Ooxml, context);
-        if back.text != *xlsx {
-            differences.push(format!(
-                "from ods {ods:?}: oracle {xlsx:?}, written {:?}",
-                back.text
-            ));
-        }
-    }
-    assert!(differences.is_empty(), "\n{}", differences.join("\n"));
+        Ok(Some((back.text, xlsx.to_owned())))
+    })?);
     Ok(())
 }
 
@@ -91,7 +121,6 @@ fn saved_names_quote_sheets_and_write_one_cell_ranges_as_cells() {
         ("S1!$A$1:$A$1", "'S1'!$A$1"),
         ("SUM(S1!$A$1:$A$1)", "SUM('S1'!$A$1)"),
         ("S1!$A$1:A1", "'S1'!$A$1:A1"),
-        ("SUM(", "SUM("),
     ] {
         assert_eq!(
             sheetrs_formula::saved_ooxml_name(text, Context::default()),
@@ -102,20 +131,40 @@ fn saved_names_quote_sheets_and_write_one_cell_ranges_as_cells() {
 }
 
 #[test]
+fn a_saved_name_that_is_not_read_is_written_as_it_is() {
+    assert_eq!(
+        sheetrs_formula::saved_ooxml_name("SUM(", Context::default()),
+        "SUM("
+    );
+}
+
+#[test]
 fn saved_formulas_write_one_cell_ranges_as_cells() {
     for (text, saved) in [
         ("SUM(A1:A1)", "SUM(A1)"),
         ("SUM(a1:A1)", "SUM(A1)"),
         ("SUM($A$1:$A$1,A2:A2)", "SUM($A$1,A2)"),
         ("SUM(S1!A1:A1)", "SUM('S1'!A1)"),
-        ("SUM($A$1:A1)", "SUM($A$1:A1)"),
-        ("SUM(A:A)+SUM(1:1)", "SUM(A:A)+SUM(1:1)"),
-        ("\"A1:A1\"&S1!B2", "\"A1:A1\"&S1!B2"),
-        ("SUM(A1:A10)", "SUM(A1:A10)"),
     ] {
         assert_eq!(
             sheetrs_formula::saved_ooxml(text, Context::default()),
             saved,
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn saved_formulas_leave_the_ranges_of_more_than_one_cell_as_they_are() {
+    for text in [
+        "SUM($A$1:A1)",
+        "SUM(A:A)+SUM(1:1)",
+        "\"A1:A1\"&S1!B2",
+        "SUM(A1:A10)",
+    ] {
+        assert_eq!(
+            sheetrs_formula::saved_ooxml(text, Context::default()),
+            text,
             "{text}"
         );
     }
