@@ -83,18 +83,17 @@ fn differences(tag: &str) -> Result<Vec<String>, Box<dyn StdError>> {
     Ok(found)
 }
 
-/// The codes with spaces, escapes and spaces that begin a section, in every locale of the table: each line
-/// of `format_spaces_observations.tsv` is the result of a row of `format_spaces_inputs.txt` for the group of
-/// locales that gave the same results (`observe_locales.py`).
-#[test]
-fn spaces_and_escapes_are_read_as_the_oracle_reads_them() -> Result<(), Box<dyn StdError>> {
+/// Each line of `format_spaces_observations.tsv` is the result of a row of `format_spaces_inputs.txt` for the group of
+/// locales that gave the same results (`observe_locales.py`): the inputs and, for each locale of a group, the row's
+/// input and what the oracle gave for it.
+fn spaces_observations() -> Result<(Vec<String>, Vec<(String, String, String)>), Box<dyn StdError>>
+{
     let inputs: Vec<String> = fs::read_to_string(format!("{DATA}/format_spaces_inputs.txt"))?
         .lines()
         .map(str::to_owned)
         .collect();
     let observed = fs::read_to_string(format!("{DATA}/format_spaces_observations.tsv"))?;
-    let mut found = Vec::new();
-    let mut checked = 0;
+    let mut rows = Vec::new();
     for line in observed.lines() {
         let mut fields = line.splitn(3, '\t');
         let (Some(tags), Some(row), Some(seen)) = (fields.next(), fields.next(), fields.next())
@@ -104,24 +103,41 @@ fn spaces_and_escapes_are_read_as_the_oracle_reads_them() -> Result<(), Box<dyn 
         let input = inputs.get(row.parse::<usize>()?).ok_or("row")?;
         let seen = seen.strip_prefix("s:").ok_or("observation")?;
         for tag in tags.split(',') {
-            checked += 1;
-            let value = calculate(&book(tag)?, input)?;
-            let differs = !matches!(&value, Value::Text(text) if **text == *seen);
-            let listed = open_defects_in("format_spaces", tag)?
-                .iter()
-                .any(|known| known == input);
-            if differs != listed {
-                found.push(format!(
-                    "{tag} {input}: oracle {seen:?}, calculated {value:?}, listed as an open defect: {listed}"
-                ));
-            }
+            rows.push((tag.to_owned(), input.clone(), seen.to_owned()));
         }
     }
+    Ok((inputs, rows))
+}
+
+#[test]
+fn the_observations_of_spaces_and_escapes_cover_every_input_in_every_locale()
+-> Result<(), Box<dyn StdError>> {
+    let (inputs, rows) = spaces_observations()?;
     assert_eq!(
-        checked,
+        rows.len(),
         inputs.len() * Locale::supported().count(),
         "every input in every locale"
     );
+    Ok(())
+}
+
+/// The codes with spaces, escapes and spaces that begin a section, in every locale of the table.
+#[test]
+fn spaces_and_escapes_are_read_as_the_oracle_reads_them() -> Result<(), Box<dyn StdError>> {
+    let (_, rows) = spaces_observations()?;
+    let mut found = Vec::new();
+    for (tag, input, seen) in &rows {
+        let value = calculate(&book(tag)?, input)?;
+        let differs = !matches!(&value, Value::Text(text) if **text == **seen);
+        let listed = open_defects_in("format_spaces", tag)?
+            .iter()
+            .any(|known| known == input);
+        if differs != listed {
+            found.push(format!(
+                "{tag} {input}: oracle {seen:?}, calculated {value:?}, listed as an open defect: {listed}"
+            ));
+        }
+    }
     assert!(
         found.is_empty(),
         "{} differences\n{}",
