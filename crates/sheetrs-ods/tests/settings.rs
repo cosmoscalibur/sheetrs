@@ -318,10 +318,11 @@ fn entry(bytes: &[u8], name: &str) -> Result<Vec<u8>, Box<dyn StdError>> {
     Ok(out)
 }
 
-#[test]
-fn settings_without_a_view_change_only_when_the_active_sheet_does() -> Result<(), Box<dyn StdError>>
-{
-    let settings = r#"<?xml version="1.0" encoding="UTF-8"?><office:document-settings xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:config="urn:oasis:names:tc:opendocument:xmlns:config:1.0" xmlns:ooo="http://openoffice.org/2004/office" office:version="1.4"><office:settings><config:config-item-set config:name="ooo:configuration-settings"><config:config-item config:name="AutoCalculate" config:type="boolean">true</config:config-item></config:config-item-set></office:settings></office:document-settings>"#;
+const SETTINGS_WITHOUT_A_VIEW: &str = r#"<?xml version="1.0" encoding="UTF-8"?><office:document-settings xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:config="urn:oasis:names:tc:opendocument:xmlns:config:1.0" xmlns:ooo="http://openoffice.org/2004/office" office:version="1.4"><office:settings><config:config-item-set config:name="ooo:configuration-settings"><config:config-item config:name="AutoCalculate" config:type="boolean">true</config:config-item></config:config-item-set></office:settings></office:document-settings>"#;
+
+/// A package of two sheets whose settings hold no view.
+fn workbook_with_settings_without_a_view() -> Result<sheetrs_core::Workbook, Box<dyn StdError>> {
+    let settings = SETTINGS_WITHOUT_A_VIEW;
     let content = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?><office:document-content {NAMESPACES} office:version="1.3"><office:body><office:spreadsheet><table:table table:name="A"/><table:table table:name="B"/></office:spreadsheet></office:body></office:document-content>"#
     );
@@ -336,19 +337,43 @@ fn settings_without_a_view_change_only_when_the_active_sheet_does() -> Result<()
         writer.start_file(name, options)?;
         std::io::Write::write_all(&mut writer, text.as_bytes())?;
     }
-    let mut workbook = read(Cursor::new(writer.finish()?.into_inner()))?;
+    Ok(read(Cursor::new(writer.finish()?.into_inner()))?)
+}
+
+#[test]
+fn settings_without_a_view_are_written_as_they_were_when_the_active_sheet_is_the_same()
+-> Result<(), Box<dyn StdError>> {
+    let workbook = workbook_with_settings_without_a_view()?;
     assert_eq!(workbook.active_sheet(), 0);
     let mut unchanged = Cursor::new(Vec::new());
     write(&workbook, &mut unchanged)?;
     assert_eq!(
         entry(unchanged.get_ref(), "settings.xml")?,
-        settings.as_bytes()
+        SETTINGS_WITHOUT_A_VIEW.as_bytes()
     );
+    Ok(())
+}
+
+fn written_with_the_second_sheet_active() -> Result<Vec<u8>, Box<dyn StdError>> {
+    let mut workbook = workbook_with_settings_without_a_view()?;
     workbook.set_active_sheet(1)?;
     let mut changed = Cursor::new(Vec::new());
     write(&workbook, &mut changed)?;
-    let changed = changed.into_inner();
-    assert_eq!(read(Cursor::new(changed.clone()))?.active_sheet(), 1);
+    Ok(changed.into_inner())
+}
+
+#[test]
+fn settings_without_a_view_give_the_active_sheet_when_it_changes() -> Result<(), Box<dyn StdError>>
+{
+    let changed = written_with_the_second_sheet_active()?;
+    assert_eq!(read(Cursor::new(changed))?.active_sheet(), 1);
+    Ok(())
+}
+
+#[test]
+fn settings_without_a_view_keep_their_items_when_the_active_sheet_changes()
+-> Result<(), Box<dyn StdError>> {
+    let changed = written_with_the_second_sheet_active()?;
     let text = String::from_utf8(entry(&changed, "settings.xml")?)?;
     assert!(text.contains("AutoCalculate"), "{text}");
     Ok(())

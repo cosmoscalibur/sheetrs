@@ -2450,35 +2450,87 @@ fn the_oracle_loads_written_matrices_and_odd_texts_as_the_reader_reads_them()
     )
 }
 
+fn written_matrix_content() -> Result<String, Box<dyn StdError>> {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    sheetrs_ods::write(&matrix_workbook()?, &mut bytes)?;
+    stored_content(bytes.into_inner())
+}
+
 /// A matrix is written as one formula that spans its area, and the characters that XML does not
 /// allow are left out.
 #[test]
-fn a_matrix_is_written_as_one_formula_and_the_characters_xml_refuses_are_left_out()
--> Result<(), Box<dyn StdError>> {
-    let mut bytes = std::io::Cursor::new(Vec::new());
-    sheetrs_ods::write(&matrix_workbook()?, &mut bytes)?;
-    let content = stored_content(bytes.into_inner())?;
+fn a_matrix_is_written_as_one_formula() -> Result<(), Box<dyn StdError>> {
+    let content = written_matrix_content()?;
     assert_eq!(content.matches("table:formula=").count(), 1, "{content}");
+    Ok(())
+}
+
+/// A matrix is written as one formula that spans its area, and the characters that XML does not
+/// allow are left out.
+#[test]
+fn a_matrix_is_written_with_its_span() -> Result<(), Box<dyn StdError>> {
+    let content = written_matrix_content()?;
     assert!(content.contains(
         r#"table:number-matrix-columns-spanned="2" table:number-matrix-rows-spanned="2""#
     ));
+    Ok(())
+}
+
+/// A matrix is written as one formula that spans its area, and the characters that XML does not
+/// allow are left out.
+#[test]
+fn a_matrix_is_written_with_its_other_cells_covered() -> Result<(), Box<dyn StdError>> {
+    let content = written_matrix_content()?;
     assert_eq!(
         content.matches("<table:covered-table-cell").count(),
         3,
         "{content}"
     );
-    let again = {
-        let mut bytes = std::io::Cursor::new(Vec::new());
-        sheetrs_ods::write(&matrix_workbook()?, &mut bytes)?;
-        sheetrs_ods::read(std::io::Cursor::new(bytes.into_inner()))?
-    };
+    Ok(())
+}
+
+/// A matrix is written as one formula that spans its area, and the characters that XML does not
+/// allow are left out.
+#[test]
+fn a_written_matrix_is_read_as_one_array_area() -> Result<(), Box<dyn StdError>> {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    sheetrs_ods::write(&matrix_workbook()?, &mut bytes)?;
+    let again = sheetrs_ods::read(std::io::Cursor::new(bytes.into_inner()))?;
     let sheet = again.sheet("S1").ok_or("sheet")?;
     assert_eq!(sheet.array_areas(), [(at(0, 0), at(1, 1))]);
+    Ok(())
+}
+
+fn written_odd_text() -> Result<String, Box<dyn StdError>> {
     let mut bytes = std::io::Cursor::new(Vec::new());
     sheetrs_ods::write(&odd_text_workbook()?, &mut bytes)?;
-    let content = stored_content(bytes.into_inner())?;
+    stored_content(bytes.into_inner())
+}
+
+/// A matrix is written as one formula that spans its area, and the characters that XML does not
+/// allow are left out.
+#[test]
+fn the_characters_xml_refuses_are_left_out_of_a_text() -> Result<(), Box<dyn StdError>> {
+    let content = written_odd_text()?;
     assert!(content.contains("<text:p>ab</text:p>"), "{content}");
+    Ok(())
+}
+
+/// A matrix is written as one formula that spans its area, and the characters that XML does not
+/// allow are left out.
+#[test]
+fn the_characters_xml_refuses_are_left_out_of_a_text_with_other_characters()
+-> Result<(), Box<dyn StdError>> {
+    let content = written_odd_text()?;
     assert!(content.contains("<text:p>abc</text:p>"), "{content}");
+    Ok(())
+}
+
+/// A matrix is written as one formula that spans its area, and the characters that XML does not
+/// allow are left out.
+#[test]
+fn the_characters_xml_refuses_are_left_out_of_an_error_text() -> Result<(), Box<dyn StdError>> {
+    let content = written_odd_text()?;
     assert!(content.contains("<text:p>#VALUE!</text:p>"), "{content}");
     Ok(())
 }
@@ -2688,6 +2740,25 @@ fn a_written_package_loads_with_the_formula_it_was_given() -> Result<(), Box<dyn
     Ok(())
 }
 
+fn saved_package_and_baseline() -> Result<(Vec<u8>, String, Loaded), Box<dyn StdError>> {
+    let original = format!("{DIR}/rewrite_original.ods");
+    saved_by_office(&original)?;
+    let saved = std::fs::read(&original)?;
+    let baseline = loaded_by_office(&[&original])?.remove(0);
+    Ok((saved, original, baseline))
+}
+
+/// What the oracle loads from the package of `saved` with its manifest at `version`, after a
+/// sheet is added.
+fn loaded_after_adding_a_sheet(saved: &[u8], version: &str) -> Result<Loaded, Box<dyn StdError>> {
+    let mut workbook =
+        sheetrs_ods::read(std::io::Cursor::new(with_manifest_version(saved, version)?))?;
+    workbook.add_sheet("Third", 2);
+    let added = format!("{DIR}/rewrite_added_{version}.ods");
+    sheetrs_ods::write(&workbook, File::create(&added)?)?;
+    Ok(loaded_by_office(&[&added])?.remove(0))
+}
+
 /// A package that `LibreOffice` saved loads, after it is read and written, as it did: with the
 /// workbook as it was read, and with a sheet added so that `content.xml` is written from the
 /// model. `content.xml` states the version that the manifest declares, whichever it is.
@@ -2695,25 +2766,55 @@ fn a_written_package_loads_with_the_formula_it_was_given() -> Result<(), Box<dyn
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
 fn a_package_the_oracle_saved_loads_as_it_did_after_being_read_and_written()
 -> Result<(), Box<dyn StdError>> {
-    let original = format!("{DIR}/rewrite_original.ods");
-    saved_by_office(&original)?;
-    let saved = std::fs::read(&original)?;
-    let baseline = loaded_by_office(&[&original])?.remove(0);
+    let (_, original, baseline) = saved_package_and_baseline()?;
     let unchanged = format!("{DIR}/rewrite_unchanged.ods");
     let workbook = sheetrs_ods::read(File::open(&original)?)?;
     sheetrs_ods::write(&workbook, File::create(&unchanged)?)?;
     assert_eq!(loaded_by_office(&[&unchanged])?.remove(0), baseline);
-    // A manifest that declares another version is what a package of another producer has.
+    Ok(())
+}
+
+/// A manifest that declares another version is what a package of another producer has.
+/// A package that `LibreOffice` saved loads, after it is read and written, as it did: with the
+/// workbook as it was read, and with a sheet added so that `content.xml` is written from the
+/// model. `content.xml` states the version that the manifest declares, whichever it is.
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn the_reads_of_a_package_with_a_sheet_added_are_those_of_the_oracle()
+-> Result<(), Box<dyn StdError>> {
+    let (saved, _, baseline) = saved_package_and_baseline()?;
     for version in ["1.2", "1.3", "1.4"] {
-        let mut workbook = sheetrs_ods::read(std::io::Cursor::new(with_manifest_version(
-            &saved, version,
-        )?))?;
-        workbook.add_sheet("Third", 2);
-        let added = format!("{DIR}/rewrite_added_{version}.ods");
-        sheetrs_ods::write(&workbook, File::create(&added)?)?;
-        let loaded = loaded_by_office(&[&added])?.remove(0);
+        let loaded = loaded_after_adding_a_sheet(&saved, version)?;
         assert_eq!(loaded.reads, baseline.reads, "manifest {version}");
+    }
+    Ok(())
+}
+
+/// A package that `LibreOffice` saved loads, after it is read and written, as it did: with the
+/// workbook as it was read, and with a sheet added so that `content.xml` is written from the
+/// model. `content.xml` states the version that the manifest declares, whichever it is.
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn the_names_of_a_package_with_a_sheet_added_are_those_of_the_oracle()
+-> Result<(), Box<dyn StdError>> {
+    let (saved, _, baseline) = saved_package_and_baseline()?;
+    for version in ["1.2", "1.3", "1.4"] {
+        let loaded = loaded_after_adding_a_sheet(&saved, version)?;
         assert_eq!(loaded.names, baseline.names, "manifest {version}");
+    }
+    Ok(())
+}
+
+/// A package that `LibreOffice` saved loads, after it is read and written, as it did: with the
+/// workbook as it was read, and with a sheet added so that `content.xml` is written from the
+/// model. `content.xml` states the version that the manifest declares, whichever it is.
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn the_sheets_of_a_package_with_a_sheet_added_are_those_of_the_oracle()
+-> Result<(), Box<dyn StdError>> {
+    let (saved, _, _) = saved_package_and_baseline()?;
+    for version in ["1.2", "1.3", "1.4"] {
+        let loaded = loaded_after_adding_a_sheet(&saved, version)?;
         assert_eq!(
             loaded.sheets,
             ["First", "Second", "Third"],

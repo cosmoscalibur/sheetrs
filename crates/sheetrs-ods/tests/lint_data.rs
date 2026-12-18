@@ -414,11 +414,26 @@ fn the_creation_date_is_read_from_the_metadata() -> Result<(), Box<dyn StdError>
     let created = 43_528.0 + 5.0 / 24.0 + 6.0 / 1440.0 + 7.0 / 86_400.0;
     let found = read("created")?.file_properties().created.ok_or("a date")?;
     assert!((found - created).abs() < 1e-9, "{found}");
+    Ok(())
+}
+
+#[test]
+fn the_creation_date_of_a_day_is_read_from_the_metadata() -> Result<(), Box<dyn StdError>> {
     assert_eq!(
         read("created_day")?.file_properties().created,
         Some(43_528.0)
     );
+    Ok(())
+}
+
+#[test]
+fn a_creation_date_that_is_not_one_is_not_read() -> Result<(), Box<dyn StdError>> {
     assert_eq!(read("created_garbage")?.file_properties().created, None);
+    Ok(())
+}
+
+#[test]
+fn a_document_without_a_creation_date_has_none() -> Result<(), Box<dyn StdError>> {
     assert_eq!(read("plain")?.file_properties().created, None);
     Ok(())
 }
@@ -482,28 +497,59 @@ fn spanned_cells_are_merged_areas() -> Result<(), Box<dyn StdError>> {
     Ok(())
 }
 
+fn objects_formats() -> Result<Workbook, Box<dyn StdError>> {
+    read("objects")
+}
+
+/// A format without entries stays, and a condition that the office does not write is an
+/// equality without a formula.
 #[test]
-fn conditional_formats_are_read_as_the_office_writes_them() -> Result<(), Box<dyn StdError>> {
-    let workbook = read("objects")?;
+fn conditional_formats_keep_the_entries_that_the_office_writes() -> Result<(), Box<dyn StdError>> {
+    let workbook = objects_formats()?;
     let sheet = workbook.sheets().next().ok_or("a sheet")?;
-    let formats = sheet.conditional_formats();
-    let counts: Vec<usize> = formats.iter().map(|format| format.entries.len()).collect();
-    // A format without entries stays, and a condition that the office does not write is an
-    // equality without a formula.
+    let counts: Vec<usize> = sheet
+        .conditional_formats()
+        .iter()
+        .map(|format| format.entries.len())
+        .collect();
     assert_eq!(counts, [2, 1, 1, 1, 1, 4, 4, 5, 6, 0, 1, 4]);
+    Ok(())
+}
+
+#[test]
+fn a_conditional_format_reads_its_areas() -> Result<(), Box<dyn StdError>> {
+    let workbook = objects_formats()?;
+    let sheet = workbook.sheets().next().ok_or("a sheet")?;
     assert_eq!(
-        formats[0].areas,
+        sheet.conditional_formats()[0].areas,
         [(at(0, 0), at(4, 0)), (at(0, 2), at(0, 2))]
     );
+    Ok(())
+}
+
+#[test]
+fn an_expression_condition_reads_its_formula() -> Result<(), Box<dyn StdError>> {
+    let workbook = objects_formats()?;
+    let sheet = workbook.sheets().next().ok_or("a sheet")?;
     assert_eq!(
-        formats[0].entries[1],
+        sheet.conditional_formats()[0].entries[1],
         ConditionalEntry::Condition {
             operator: ConditionOperator::Expression,
             first: "ISERROR([.A1])".to_owned(),
             second: String::new(),
         }
     );
-    assert_eq!(formats[7].entries[2], ConditionalEntry::Date);
+    Ok(())
+}
+
+#[test]
+fn a_date_condition_is_a_date_entry() -> Result<(), Box<dyn StdError>> {
+    let workbook = objects_formats()?;
+    let sheet = workbook.sheets().next().ok_or("a sheet")?;
+    assert_eq!(
+        sheet.conditional_formats()[7].entries[2],
+        ConditionalEntry::Date
+    );
     Ok(())
 }
 
@@ -614,45 +660,98 @@ fn cell_colors(workbook: &Workbook, index: u32) -> (Option<u32>, Option<u32>) {
 }
 
 #[test]
-fn the_colors_of_the_cell_styles_are_read() -> Result<(), Box<dyn StdError>> {
-    let workbook = read("colors")?;
-    assert_eq!(cell_colors(&workbook, 1), (Some(0xFF_0000), None));
-    assert_eq!(cell_colors(&workbook, 2), (None, Some(0x00_FF00)));
+fn a_font_color_alone_is_read() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(cell_colors(&read("colors")?, 1), (Some(0xFF_0000), None));
+    Ok(())
+}
+
+#[test]
+fn a_background_color_alone_is_read() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(cell_colors(&read("colors")?, 2), (None, Some(0x00_FF00)));
+    Ok(())
+}
+
+#[test]
+fn a_font_color_and_a_background_color_are_read_together() -> Result<(), Box<dyn StdError>> {
     assert_eq!(
-        cell_colors(&workbook, 4),
+        cell_colors(&read("colors")?, 4),
         (Some(0x00_00FF), Some(0xFF_FF00))
     );
+    Ok(())
+}
+
+#[test]
+fn a_style_takes_the_colors_of_its_parent() -> Result<(), Box<dyn StdError>> {
     assert_eq!(
-        cell_colors(&workbook, 5),
+        cell_colors(&read("colors")?, 5),
         (Some(0x00_FF00), Some(0xFF_FF00))
     );
     Ok(())
 }
 
 #[test]
-fn the_automatic_color_wins_over_a_color_and_a_transparent_background_over_the_parents()
--> Result<(), Box<dyn StdError>> {
-    let workbook = read("colors")?;
-    assert_eq!(cell_colors(&workbook, 6), (None, None));
-    assert_eq!(cell_colors(&workbook, 8), (Some(0x00_00FF), None));
-    assert_eq!(cell_colors(&workbook, 9), (None, None));
+fn the_automatic_color_wins_over_a_color() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(cell_colors(&read("colors")?, 6), (None, None));
+    Ok(())
+}
+
+#[test]
+fn a_transparent_background_wins_over_the_parents() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(cell_colors(&read("colors")?, 8), (Some(0x00_00FF), None));
+    Ok(())
+}
+
+#[test]
+fn an_automatic_color_and_a_transparent_background_leave_no_color() -> Result<(), Box<dyn StdError>>
+{
+    assert_eq!(cell_colors(&read("colors")?, 9), (None, None));
+    Ok(())
+}
+
+#[test]
+fn a_style_below_the_parents_takes_both_colors_of_its_own() -> Result<(), Box<dyn StdError>> {
     assert_eq!(
-        cell_colors(&workbook, 14),
+        cell_colors(&read("colors")?, 14),
         (Some(0x00_00FF), Some(0xFF_FF00))
     );
     Ok(())
 }
 
 #[test]
-fn the_style_default_gives_its_colors_to_the_styles_that_do_not_say_theirs_and_to_cells_without_a_style()
+fn the_style_default_gives_its_colors_to_the_styles_that_do_not_say_theirs()
 -> Result<(), Box<dyn StdError>> {
     let workbook = read("colors_of_default")?;
     assert_eq!(
         cell_colors(&workbook, 2),
         (Some(0x12_3456), Some(0x00_FF00))
     );
-    assert_eq!(cell_colors(&workbook, 3), (Some(0x12_3456), None));
-    assert_eq!(cell_colors(&workbook, 6), (None, Some(0x65_4321)));
+    Ok(())
+}
+
+#[test]
+fn the_style_default_gives_its_font_color_to_a_style_with_no_color() -> Result<(), Box<dyn StdError>>
+{
+    assert_eq!(
+        cell_colors(&read("colors_of_default")?, 3),
+        (Some(0x12_3456), None)
+    );
+    Ok(())
+}
+
+#[test]
+fn the_style_default_gives_its_background_color_to_a_style_with_no_background()
+-> Result<(), Box<dyn StdError>> {
+    assert_eq!(
+        cell_colors(&read("colors_of_default")?, 6),
+        (None, Some(0x65_4321))
+    );
+    Ok(())
+}
+
+#[test]
+fn the_style_default_gives_its_font_color_to_cells_without_a_style() -> Result<(), Box<dyn StdError>>
+{
+    let workbook = read("colors_of_default")?;
     assert_eq!(
         workbook.font_color_of(0, at(1, 0)).map(|color| color.0),
         Some(0x12_3456)

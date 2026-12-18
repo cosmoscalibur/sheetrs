@@ -53,14 +53,31 @@ fn length_read(styles: Option<&str>) -> Result<Value, Box<dyn StdError>> {
     Ok(evaluate(&expression, &site))
 }
 
+const WRAPS: &str = r#"<style:table-cell-properties fo:wrap-option="wrap"/>"#;
+
 #[test]
 fn line_breaks_are_lost_when_the_default_style_wraps() -> Result<(), Box<dyn StdError>> {
-    let wraps = r#"<style:table-cell-properties fo:wrap-option="wrap"/>"#;
+    assert_eq!(length_read(Some(WRAPS))?, Value::Number(2.0));
+    Ok(())
+}
+
+#[test]
+fn line_breaks_are_kept_when_the_default_style_does_not_wrap() -> Result<(), Box<dyn StdError>> {
     let no_wrap = r#"<style:table-cell-properties fo:wrap-option="no-wrap"/>"#;
-    let silent = r#"<style:text-properties fo:font-size="10pt"/>"#;
-    assert_eq!(length_read(Some(wraps))?, Value::Number(2.0));
     assert_eq!(length_read(Some(no_wrap))?, Value::Number(3.0));
+    Ok(())
+}
+
+#[test]
+fn line_breaks_are_kept_when_the_default_style_says_nothing_of_wrapping()
+-> Result<(), Box<dyn StdError>> {
+    let silent = r#"<style:text-properties fo:font-size="10pt"/>"#;
     assert_eq!(length_read(Some(silent))?, Value::Number(3.0));
+    Ok(())
+}
+
+#[test]
+fn line_breaks_are_kept_without_a_default_style() -> Result<(), Box<dyn StdError>> {
     assert_eq!(length_read(None)?, Value::Number(3.0));
     Ok(())
 }

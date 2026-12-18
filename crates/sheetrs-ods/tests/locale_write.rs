@@ -100,13 +100,29 @@ fn rewritten_in(
     Ok((part, manifest, read(Cursor::new(bytes))?))
 }
 
+fn part_with_the_locale_changed() -> Result<String, Box<dyn StdError>> {
+    let (part, _) = rewritten(Some(&styles(SPANISH)), "en-US")?;
+    Ok(part.ok_or("the package lost its styles.xml")?)
+}
+
 #[test]
-fn a_changed_locale_replaces_the_language_and_keeps_the_rest_of_the_part() -> TestResult {
-    let (part, again) = rewritten(Some(&styles(SPANISH)), "en-US")?;
-    let part = part.ok_or("the package lost its styles.xml")?;
+fn a_changed_locale_writes_its_language_and_country() -> TestResult {
+    let part = part_with_the_locale_changed()?;
     assert!(part.contains(r#"fo:language="en""#) && part.contains(r#"fo:country="US""#));
+    Ok(())
+}
+
+#[test]
+fn a_changed_locale_removes_the_language_it_replaces() -> TestResult {
+    let part = part_with_the_locale_changed()?;
     assert!(!part.contains(r#"fo:language="es""#));
-    // The fonts, the tab stops, the other language attributes and the other styles stay.
+    Ok(())
+}
+
+/// The fonts, the tab stops, the other language attributes and the other styles stay.
+#[test]
+fn a_changed_locale_keeps_the_rest_of_the_part() -> TestResult {
+    let part = part_with_the_locale_changed()?;
     for kept in [
         r#"svg:font-family="Liberation Sans""#,
         r#"style:tab-stop-distance="1.25cm""#,
@@ -116,6 +132,12 @@ fn a_changed_locale_replaces_the_language_and_keeps_the_rest_of_the_part() -> Te
     ] {
         assert!(part.contains(kept), "{kept} is not in {part}");
     }
+    Ok(())
+}
+
+#[test]
+fn a_changed_locale_is_read_back() -> TestResult {
+    let (_, again) = rewritten(Some(&styles(SPANISH)), "en-US")?;
     assert_eq!(locale_tag(&again), "en-US");
     Ok(())
 }

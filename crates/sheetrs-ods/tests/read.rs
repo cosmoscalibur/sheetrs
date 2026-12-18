@@ -191,16 +191,31 @@ fn the_cached_number_of_a_cell_without_a_style_is_calculated_again() -> TestResu
 }
 
 #[test]
-fn the_cached_boolean_or_date_or_an_absent_result_is_calculated_again() -> TestResult {
+fn a_cached_boolean_is_calculated_again() -> TestResult {
     assert!(is_stale(
         STYLED,
         r#"office:value-type="boolean" office:boolean-value="true""#
     )?);
+    Ok(())
+}
+
+#[test]
+fn a_cached_date_is_calculated_again() -> TestResult {
     assert!(is_stale(
         STYLED,
         r#"office:value-type="date" office:date-value="2020-01-01""#
     )?);
+    Ok(())
+}
+
+#[test]
+fn a_cached_float_without_a_value_is_calculated_again() -> TestResult {
     assert!(is_stale(STYLED, r#"office:value-type="float""#)?);
+    Ok(())
+}
+
+#[test]
+fn an_absent_cached_result_is_calculated_again() -> TestResult {
     assert!(is_stale(STYLED, "")?);
     Ok(())
 }
