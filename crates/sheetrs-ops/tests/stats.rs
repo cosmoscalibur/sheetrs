@@ -92,6 +92,11 @@ fn a_formula_that_reads_itself_is_counted_as_circular() -> TestResult {
     workbook.mark_formulas_stale();
     let stats = execute_in(&mut workbook, &[], NOW, &Clipboard::new())?;
     assert_eq!((stats.calculated, stats.circular), (3, 1));
+    Ok(())
+}
+
+#[test]
+fn formulas_that_do_not_read_themselves_are_not_counted_as_circular() -> TestResult {
     let mut workbook = book(false)?;
     workbook.mark_formulas_stale();
     let stats = execute_in(&mut workbook, &[], NOW, &Clipboard::new())?;
