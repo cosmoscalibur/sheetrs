@@ -84,7 +84,7 @@ sheetrs counts are the members of array formulas, which `LibreOffice` writes in 
 
 The parser and the printer of `sheetrs-formula` write every row of the table as the oracle saved
 it, in XLSX and in ODS, and read what the oracle saved in ODS: `formulas_written`
-and `ods_formulas_both_grammars` in `sheetrs-formula`. Through the
+and `ods_formulas_are_read_and_written_in_both_grammars` in `sheetrs-formula`. Through the
 readers and the writers, the formulas of a workbook go from one format to the other as the oracle
 saves them (`sheetrs-xlsx/tests/convert.rs`).
 

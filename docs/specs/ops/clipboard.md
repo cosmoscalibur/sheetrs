@@ -31,7 +31,7 @@ replaced, any other change of that structure between the `Cut` and the `Paste`) 
 block with the styles, formatted texts and arrays it had, the references that cover only cells of
 the block following them and every other reference reading what it read, and rewrites no formula of
 the workbook. It never fails for a reference or a name (tests:
-`cut_after_rows_change_arrives_intact`,
+`a_cut_is_still_followed_after_lines_are_inserted_or_deleted`,
 `a_cut_keeps_the_sheet_that_a_formula_reads_after_an_insertion`, `a_cut_keeps_its_styles_after_an_insertion`, `a_cut_keeps_its_formatted_text_after_an_insertion`,
 `cut_keeps_reading_outside_after_change` and
 `plan_cut_follows_after_calculation`, `plan_cut_follows_after_find`).
