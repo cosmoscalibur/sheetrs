@@ -137,56 +137,106 @@ fn text_of(book: &Workbook, formula: &str) -> Result<String, Box<dyn StdError>> 
     })
 }
 
-/// The separators and the symbol of the currency set apart from the locale are what the functions
-/// that write and read numbers use: with no locale of the tables that has them, the oracle has no
-/// observation, so the cases are the ones of `en_US` and `es_CO` that they stand for.
-#[test]
-fn separators_and_currency_set_apart_from_the_locale_are_used_by_number_functions()
--> Result<(), Box<dyn StdError>> {
+/// The values of `formulas` under the locale `locale`, in a workbook with no other setting.
+fn results(locale: Locale, formulas: &[&str]) -> Result<Vec<String>, Box<dyn StdError>> {
     let mut book = Workbook::new();
     book.sheet_builder("S1").finish();
     book.set_settings(Settings::xlsx_absent());
-    let formulas = [
-        "FIXED(1234.5,2)",
-        "FIXED(1234.5,2,TRUE)",
-        "DOLLAR(1234.5)",
-        "DOLLAR(-1234.5)",
-        "1.5&\"\"",
-        "VALUE(\"1.234,5\")",
-        "VALUE(\"1,5\")",
-        "_xlfn.NUMBERVALUE(\"1.234,5\",\",\",\".\")",
-        "TEXT(0.5,\"0%\")",
-    ];
-    let results = |locale: Locale| -> Result<Vec<String>, Box<dyn StdError>> {
-        let mut book = book.clone();
-        book.set_overrides(Overrides {
-            locale: Some(locale),
-            ..Overrides::default()
-        });
-        formulas
-            .iter()
-            .map(|formula| text_of(&book, formula))
-            .collect()
-    };
-    // `en_US` with the separators of `es_CO` gives the numbers of `es_CO`.
+    book.set_overrides(Overrides {
+        locale: Some(locale),
+        ..Overrides::default()
+    });
+    formulas
+        .iter()
+        .map(|formula| text_of(&book, formula))
+        .collect()
+}
+
+/// `en_US` with the decimal and group separators of `es_CO`, which no table of the oracle has.
+fn en_us_with_spanish_separators() -> Result<Locale, Box<dyn StdError>> {
     let spanish = Locale::from_tag("es-CO")?;
-    let set_apart = Locale::en_us()
+    Ok(Locale::en_us()
         .with_decimal(spanish.decimal())
-        .with_group(spanish.group());
-    let (a, b) = (results(spanish)?, results(set_apart)?);
-    assert_eq!(a[0], b[0]);
-    assert_eq!(a[1], b[1]);
-    assert_eq!(a[4], b[4]);
-    assert_eq!(a[5], b[5]);
-    assert_eq!(a[6], b[6]);
-    assert_eq!(a[7], b[7]);
-    assert_eq!(a[8], b[8]);
-    // The symbol of the currency set apart is the one written.
-    let euro = results(Locale::en_us().with_currency_symbol("EUR"))?;
+        .with_group(spanish.group()))
+}
+
+/// The separators set apart from the locale are what `FIXED` writes: the decimal one and the group one.
+#[test]
+fn fixed_writes_the_separators_set_apart_from_the_locale() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(
+        results(en_us_with_spanish_separators()?, &["FIXED(1234.5,2)"])?,
+        ["1.234,50"]
+    );
+    Ok(())
+}
+
+#[test]
+fn fixed_without_the_group_separator_writes_the_decimal_one_set_apart_from_the_locale()
+-> Result<(), Box<dyn StdError>> {
+    assert_eq!(
+        results(en_us_with_spanish_separators()?, &["FIXED(1234.5,2,TRUE)"])?,
+        ["1234,50"]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_number_joined_to_a_text_is_written_with_the_decimal_separator_set_apart_from_the_locale()
+-> Result<(), Box<dyn StdError>> {
+    assert_eq!(
+        results(en_us_with_spanish_separators()?, &["1.5&\"\""])?,
+        ["1,5"]
+    );
+    Ok(())
+}
+
+#[test]
+fn value_reads_the_separators_set_apart_from_the_locale() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(
+        results(
+            en_us_with_spanish_separators()?,
+            &["VALUE(\"1.234,5\")", "VALUE(\"1,5\")"]
+        )?,
+        ["n:1234.5", "n:1.5"]
+    );
+    Ok(())
+}
+
+#[test]
+fn numbervalue_reads_the_separators_it_is_given_under_a_locale_with_others()
+-> Result<(), Box<dyn StdError>> {
+    assert_eq!(
+        results(
+            en_us_with_spanish_separators()?,
+            &["_xlfn.NUMBERVALUE(\"1.234,5\",\",\",\".\")"]
+        )?,
+        ["n:1234.5"]
+    );
+    Ok(())
+}
+
+#[test]
+fn text_writes_a_percent_under_the_separators_set_apart_from_the_locale()
+-> Result<(), Box<dyn StdError>> {
+    assert_eq!(
+        results(en_us_with_spanish_separators()?, &["TEXT(0.5,\"0%\")"])?,
+        ["50%"]
+    );
+    Ok(())
+}
+
+/// The symbol of the currency set apart is the one that `DOLLAR` writes, for a positive and a negative amount.
+#[test]
+fn dollar_writes_the_symbol_of_the_currency_set_apart_from_the_locale()
+-> Result<(), Box<dyn StdError>> {
+    let euro = results(
+        Locale::en_us().with_currency_symbol("EUR"),
+        &["DOLLAR(1234.5)", "DOLLAR(-1234.5)"],
+    )?;
     assert!(
-        euro[2].contains("EUR") && euro[3].contains("EUR"),
+        euro[0].contains("EUR") && euro[1].contains("EUR"),
         "{euro:?}"
     );
-    assert!(!euro[2].contains('$'), "{euro:?}");
+    assert!(!euro[0].contains('$'), "{euro:?}");
     Ok(())
 }
