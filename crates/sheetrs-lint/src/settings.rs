@@ -289,9 +289,14 @@ excelint_share = 1
     }
 
     #[test]
-    fn a_file_sets_the_parameters() {
+    fn a_file_sets_the_limit_of_sheets() {
         let settings = Settings::from_toml(SELECTION).expect("settings");
         assert_eq!(settings.config.max_sheets, 60);
+    }
+
+    #[test]
+    fn a_file_sets_the_steps_it_names_and_leaves_the_others() {
+        let settings = Settings::from_toml(SELECTION).expect("settings");
         assert_eq!(
             settings.config.nested_calls,
             Steps {
@@ -299,17 +304,35 @@ excelint_share = 1
                 risk: 9
             }
         );
+    }
+
+    #[test]
+    fn a_file_sets_the_names_of_sheets_to_avoid() {
+        let settings = Settings::from_toml(SELECTION).expect("settings");
         assert_eq!(settings.config.avoid_sheet_names, ["hoja"]);
+    }
+
+    #[test]
+    fn a_file_sets_the_share_of_the_excelint_rules() {
+        let settings = Settings::from_toml(SELECTION).expect("settings");
         assert!((settings.config.excelint_share - 1.0).abs() < f64::EPSILON);
     }
 
     #[test]
-    fn a_file_selects_the_rules_of_a_namespace_and_a_rule_by_name() {
+    fn a_file_selects_the_rules_of_a_namespace() {
         let selected = Settings::from_toml(SELECTION)
             .expect("settings")
             .selected()
             .expect("selection");
         assert!(selected.contains("perfectxl/hidden-columns"));
+    }
+
+    #[test]
+    fn a_file_selects_a_rule_by_name() {
+        let selected = Settings::from_toml(SELECTION)
+            .expect("settings")
+            .selected()
+            .expect("selection");
         assert!(selected.contains("sheetrs/nested-if"));
     }
 
@@ -334,9 +357,14 @@ excelint_share = 1
     }
 
     #[test]
-    fn an_empty_file_is_every_rule_with_the_defaults() {
+    fn an_empty_file_is_the_default_settings() {
         let settings = Settings::from_toml("").expect("settings");
         assert_eq!(settings, Settings::default());
+    }
+
+    #[test]
+    fn an_empty_file_selects_every_rule() {
+        let settings = Settings::from_toml("").expect("settings");
         assert_eq!(
             settings.selected().expect("selection").len(),
             rules::ids().len()

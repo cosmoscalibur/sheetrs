@@ -123,9 +123,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_double_minus_is_a_risk_and_the_other_pairs_a_weakness() {
-        let severities = |text: &str| {
+    /// The severities of the findings of the double operator in a sheet whose only formula is `text`.
+    fn severities(text: &str) -> Vec<Severity> {
+        {
             let mut workbook = Workbook::new();
             let mut sheet = workbook.sheet_builder("Data");
             sheet
@@ -146,8 +146,16 @@ mod tests {
                 .filter(|violation| violation.rule == "perfectxl/double-operator")
                 .map(|violation| violation.severity)
                 .collect::<Vec<_>>()
-        };
+        }
+    }
+
+    #[test]
+    fn a_double_minus_is_a_risk() {
         assert_eq!(severities("--A1"), [Severity::Risk]);
+    }
+
+    #[test]
+    fn the_other_pairs_of_operators_are_a_weakness() {
         assert_eq!(severities("A1+-B1"), [Severity::Weakness]);
     }
 

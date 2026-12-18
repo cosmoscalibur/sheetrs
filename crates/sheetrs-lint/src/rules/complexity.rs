@@ -336,6 +336,10 @@ mod tests {
     #[test]
     fn the_end_of_another_function_is_not_an_if() {
         assert_eq!(if_nesting("=SUMIF(A1:A3,\">0\")"), 0);
+    }
+
+    #[test]
+    fn the_end_of_another_function_inside_an_if_does_not_count_as_an_if() {
         assert_eq!(if_nesting("=IF(SUMIF(A1:A3,1)>0,IF(A1,1,2),3)"), 2);
     }
 
@@ -411,13 +415,18 @@ mod tests {
     }
 
     #[test]
-    fn a_long_formula_is_reported_only_when_no_other_rule_fires() {
-        let config = Config::default();
+    fn a_long_formula_is_reported_when_no_other_rule_fires() {
         let long = format!("A1{}", "+1".repeat(100));
         assert_eq!(
-            found(&long, config.clone()),
+            found(&long, Config::default()),
             [("perfectxl/long-formula", Severity::Weakness)]
         );
+    }
+
+    #[test]
+    fn a_long_formula_is_not_reported_when_another_rule_fires() {
+        let config = Config::default();
+        let long = format!("A1{}", "+1".repeat(100));
         let also_many = format!("{long}+{}", ["B1"; 10].join("+"));
         assert_eq!(
             found(&also_many, config),
@@ -426,11 +435,15 @@ mod tests {
     }
 
     #[test]
-    fn the_length_counts_characters_without_the_namespace() {
+    fn the_length_does_not_count_the_namespace() {
         assert_eq!(
             visible_length("=_xlfn.CONCAT(A1)"),
             "=CONCAT(A1)".chars().count()
         );
+    }
+
+    #[test]
+    fn the_length_counts_a_character_of_several_bytes_once() {
         assert_eq!(visible_length("=\"ñ\""), 4);
     }
 }

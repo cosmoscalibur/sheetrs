@@ -100,10 +100,14 @@ mod tests {
     }
 
     #[test]
-    fn every_identifier_belongs_to_one_rule_and_leads_its_own() {
+    fn every_identifier_belongs_to_one_rule() {
         let all_ids = ids();
         let distinct: HashSet<_> = all_ids.iter().collect();
         assert_eq!(distinct.len(), all_ids.len());
+    }
+
+    #[test]
+    fn every_rule_leads_its_own_identifiers() {
         for rule in all() {
             assert_eq!(rule.ids()[0], rule.id());
         }

@@ -388,10 +388,16 @@ sheet My Sheet
     }
 
     #[test]
-    fn the_sarif_log_names_the_tool_and_lists_its_rules_by_id_and_name() {
+    fn the_sarif_log_names_the_tool() {
         let log = sarif();
         let driver = &log["runs"][0]["tool"]["driver"];
         assert_eq!(driver["name"], "sheetrs");
+    }
+
+    #[test]
+    fn the_sarif_log_lists_its_rules_by_id_and_name() {
+        let log = sarif();
+        let driver = &log["runs"][0]["tool"]["driver"];
         assert_eq!(
             driver["rules"][0],
             json!({"id": "perfectxl/excel-error", "name": "ExcelError"})
@@ -439,8 +445,12 @@ sheet My Sheet
     fn a_sarif_result_of_a_finding_without_a_place_has_no_logical_location() {
         let log = sarif();
         let result = &log["runs"][0]["results"][1];
-        assert_eq!(result["level"], "warning");
         assert!(result["locations"][0].get("logicalLocations").is_none());
+    }
+
+    #[test]
+    fn a_sarif_result_of_a_finding_without_a_place_has_its_level() {
+        assert_eq!(sarif()["runs"][0]["results"][1]["level"], "warning");
     }
 
     #[test]
@@ -452,14 +462,22 @@ sheet My Sheet
     }
 
     #[test]
-    fn every_sarif_result_points_to_its_rule_and_has_a_level_of_the_standard() {
+    fn every_sarif_result_points_to_its_rule() {
         let log = sarif();
         for result in log["runs"][0]["results"].as_array().expect("results") {
             let index =
                 usize::try_from(result["ruleIndex"].as_u64().expect("index")).expect("index");
             assert_eq!(result["ruleId"], SARIF_RULES[index]);
+        }
+    }
+
+    #[test]
+    fn every_sarif_result_has_a_level_of_the_standard() {
+        let log = sarif();
+        for result in log["runs"][0]["results"].as_array().expect("results") {
             assert!(
-                ["error", "warning", "note"].contains(&result["level"].as_str().expect("level"))
+                ["error", "warning", "note"].contains(&result["level"].as_str().expect("level")),
+                "{result}"
             );
         }
     }
@@ -486,6 +504,10 @@ sheet My Sheet
     fn an_absolute_path_is_a_file_uri() {
         assert_eq!(uri_of("/books/a b.xlsx"), "file:///books/a%20b.xlsx");
         assert_eq!(uri_of("C:\\books\\a.xlsx"), "file:///C:/books/a.xlsx");
+    }
+
+    #[test]
+    fn a_relative_path_is_kept_as_it_is() {
         assert_eq!(uri_of("books/a.xlsx"), "books/a.xlsx");
     }
 }

@@ -143,7 +143,7 @@ mod tests {
     use crate::Linter;
 
     #[test]
-    fn a_name_with_a_lost_reference_is_an_error_in_the_order_of_the_names() {
+    fn a_name_with_a_lost_reference_is_reported_in_the_order_of_the_names() {
         let mut workbook = Workbook::new();
         workbook.sheet_builder("Sheet1").finish();
         for (name, expression) in [
@@ -171,6 +171,31 @@ mod tests {
                 "Named range 'Zeta' has broken reference: Sheet1!#REF!",
             ]
         );
+    }
+
+    #[test]
+    fn a_name_with_a_lost_reference_is_a_risk() {
+        let mut workbook = Workbook::new();
+        workbook.sheet_builder("Sheet1").finish();
+        for (name, expression) in [
+            ("Zeta", "Sheet1!#REF!"),
+            ("Valid", "Sheet1!$A$1:$B$2"),
+            ("Alpha", "SUM(Sheet1!A1,#REF!)"),
+        ] {
+            workbook.define_name(NamedExpression {
+                name: name.to_owned(),
+                scope: None,
+                expression: expression.to_owned(),
+                hidden: false,
+            });
+        }
+        let report = Linter::default().lint(&workbook);
+        let found: Vec<_> = report
+            .violations()
+            .iter()
+            .filter(|violation| violation.rule == "sheetrs/name-with-lost-reference")
+            .collect();
+        assert_eq!(found.len(), 2);
         assert!(found.iter().all(|v| v.severity == Severity::Risk));
     }
 

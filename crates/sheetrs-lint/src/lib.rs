@@ -262,8 +262,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn an_identifier_left_out_of_a_rule_and_a_severity_under_the_floor_are_not_reported() {
+    /// The identifiers that `linter` reports for a workbook of the 1904 system whose only formula is `NOW()+1.5`.
+    fn ids_of_the_volatile_book(linter: &mut Linter) -> Vec<RuleId> {
         let mut workbook = Workbook::new();
         let mut sheet = workbook.sheet_builder("Sheet1");
         sheet
@@ -278,14 +278,17 @@ mod tests {
             .expect("cell");
         sheet.finish();
         workbook.set_date_system(DateSystem::Date1904);
-        let ids = |linter: &mut Linter| -> Vec<RuleId> {
-            linter
-                .lint(&workbook)
-                .violations()
-                .iter()
-                .map(|violation| violation.rule)
-                .collect()
-        };
+        linter
+            .lint(&workbook)
+            .violations()
+            .iter()
+            .map(|violation| violation.rule)
+            .collect()
+    }
+
+    #[test]
+    fn the_identifiers_selected_by_name_are_reported() {
+        let ids = ids_of_the_volatile_book;
         assert_eq!(
             ids(&mut configured(
                 r#"select = ["perfectxl/hardcoded-number-in-formula", "perfectxl/volatile-function", "perfectxl/date-1904-system-enabled"]"#
@@ -296,6 +299,36 @@ mod tests {
                 "perfectxl/date-1904-system-enabled"
             ]
         );
+    }
+
+    #[test]
+    fn an_identifier_left_out_of_a_rule_is_not_reported() {
+        let ids = ids_of_the_volatile_book;
+        assert_eq!(
+            ids(&mut configured(
+                "select = [\"perfectxl\"]\nignore = [\"perfectxl/date-1904-system-enabled\"]"
+            )),
+            [
+                "perfectxl/hardcoded-number-in-formula",
+                "perfectxl/volatile-function"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_severity_under_the_floor_is_not_reported() {
+        let ids = ids_of_the_volatile_book;
+        assert_eq!(
+            ids(&mut configured(
+                "select = [\"perfectxl\"]\nseverity = \"risk\""
+            )),
+            ["perfectxl/hardcoded-number-in-formula"]
+        );
+    }
+
+    #[test]
+    fn an_identifier_left_out_of_a_rule_and_a_severity_floor_apply_together() {
+        let ids = ids_of_the_volatile_book;
         assert_eq!(
             ids(&mut configured(
                 "select = [\"perfectxl\"]\nignore = [\"perfectxl/date-1904-system-enabled\"]\nseverity = \"risk\""

@@ -198,7 +198,7 @@ mod tests {
     }
 
     #[test]
-    fn too_many_sheets_are_reported_past_the_limit_only() {
+    fn sheets_at_the_limit_are_not_reported() {
         let workbook = book(&["Alpha", "Beta", "Gamma"]);
         let at_limit = Config {
             max_sheets: 3,
@@ -208,6 +208,11 @@ mod tests {
             messages(&workbook, at_limit, "sheetrs/many-sheets"),
             Vec::<String>::new()
         );
+    }
+
+    #[test]
+    fn too_many_sheets_are_reported_past_the_limit() {
+        let workbook = book(&["Alpha", "Beta", "Gamma"]);
         let below = Config {
             max_sheets: 2,
             ..Config::default()
@@ -246,16 +251,34 @@ mod tests {
     }
 
     #[test]
-    fn parts_are_trimmed_and_an_empty_one_is_ignored() {
+    fn parts_are_trimmed() {
         let workbook = book(&["Draft plan", "Analysis"]);
         let config = Config {
-            avoid_sheet_names: vec![" DRAFT ".to_owned(), String::new()],
+            avoid_sheet_names: vec![" DRAFT ".to_owned()],
             ..Config::default()
         };
         assert_eq!(
             messages(&workbook, config, "sheetrs/non-descriptive-sheet-name"),
             ["Non-descriptive sheet name 'Draft plan'"]
         );
+    }
+
+    #[test]
+    fn an_empty_part_is_ignored() {
+        let workbook = book(&["Draft plan", "Analysis"]);
+        let config = Config {
+            avoid_sheet_names: vec![String::new()],
+            ..Config::default()
+        };
+        assert_eq!(
+            messages(&workbook, config, "sheetrs/non-descriptive-sheet-name"),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn no_parts_report_no_name() {
+        let workbook = book(&["Draft plan", "Analysis"]);
         let none = Config {
             avoid_sheet_names: Vec::new(),
             ..Config::default()
@@ -267,7 +290,7 @@ mod tests {
     }
 
     #[test]
-    fn hidden_and_very_hidden_sheets_are_told_apart() {
+    fn a_hidden_sheet_is_told_apart_from_a_very_hidden_one() {
         let mut workbook = book(&["Shown", "Away", "Gone"]);
         workbook
             .set_sheet_visibility(1, Visibility::Hidden)
@@ -279,6 +302,17 @@ mod tests {
             messages(&workbook, Config::default(), "perfectxl/hidden-worksheet"),
             ["Hidden sheet: Away"]
         );
+    }
+
+    #[test]
+    fn a_very_hidden_sheet_is_told_apart_from_a_hidden_one() {
+        let mut workbook = book(&["Shown", "Away", "Gone"]);
+        workbook
+            .set_sheet_visibility(1, Visibility::Hidden)
+            .expect("sheet");
+        workbook
+            .set_sheet_visibility(2, Visibility::VeryHidden)
+            .expect("sheet");
         assert_eq!(
             messages(
                 &workbook,

@@ -65,10 +65,16 @@ mod tests {
     }
 
     #[test]
-    fn the_1904_system_is_reported_once() {
+    fn the_1904_system_is_not_reported_when_it_is_not_enabled() {
         let mut workbook = Workbook::new();
         workbook.sheet_builder("Data").finish();
         assert!(!ids(&workbook).contains(&"perfectxl/date-1904-system-enabled"));
+    }
+
+    #[test]
+    fn the_1904_system_is_reported_once() {
+        let mut workbook = Workbook::new();
+        workbook.sheet_builder("Data").finish();
         workbook.set_date_system(DateSystem::Date1904);
         assert_eq!(
             ids(&workbook)
@@ -88,10 +94,16 @@ mod tests {
     }
 
     #[test]
-    fn macros_are_reported_once_however_many_modules() {
+    fn macros_are_not_reported_without_modules() {
         let mut workbook = Workbook::new();
         workbook.sheet_builder("Data").finish();
         assert!(!ids(&workbook).contains(&"sheetrs/macros-present"));
+    }
+
+    #[test]
+    fn macros_are_reported_once_however_many_modules() {
+        let mut workbook = Workbook::new();
+        workbook.sheet_builder("Data").finish();
         for name in ["One", "Two"] {
             workbook.add_macro_module(MacroModule {
                 kind: MacroKind::Vba,

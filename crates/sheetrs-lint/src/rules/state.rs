@@ -343,7 +343,7 @@ mod tests {
     const OLD: (RuleId, Severity) = ("perfectxl/old-spreadsheet", Severity::Weakness);
 
     #[test]
-    fn the_file_is_graded_by_its_type_and_size() {
+    fn a_large_file_of_an_old_type_is_graded_by_its_type_and_by_its_size() {
         let all = found(&file_of(None, 30 * MEBIBYTE, "XLS"), Config::default());
         assert_eq!(
             all,
@@ -352,14 +352,23 @@ mod tests {
                 ("perfectxl/large-file-size", Severity::Risk),
             ]
         );
+    }
+
+    #[test]
+    fn a_file_of_a_medium_size_is_graded_a_weakness() {
         let all = found(&file_of(None, 12 * MEBIBYTE, "xlsx"), Config::default());
         assert_eq!(all, [("perfectxl/large-file-size", Severity::Weakness)]);
     }
 
     #[test]
-    fn a_workbook_created_five_years_before_the_clock_is_old() {
+    fn a_workbook_created_more_than_five_years_before_the_clock_is_old() {
         let workbook = file_of(Some(40_000.0), MEBIBYTE, "xlsx");
         assert_eq!(found(&workbook, at(40_000.0 + 6.0 * 365.25)), [OLD]);
+    }
+
+    #[test]
+    fn a_workbook_created_less_than_five_years_before_the_clock_is_not_old() {
+        let workbook = file_of(Some(40_000.0), MEBIBYTE, "xlsx");
         assert_eq!(found(&workbook, at(40_000.0 + 4.0 * 365.25)), []);
     }
 
@@ -367,6 +376,11 @@ mod tests {
     fn the_age_threshold_is_1826_25_days_inclusive() {
         let workbook = file_of(Some(40_000.0), MEBIBYTE, "xlsx");
         assert_eq!(found(&workbook, at(40_000.0 + 1826.25)), [OLD]);
+    }
+
+    #[test]
+    fn a_workbook_a_day_short_of_the_age_threshold_is_not_old() {
+        let workbook = file_of(Some(40_000.0), MEBIBYTE, "xlsx");
         assert_eq!(found(&workbook, at(40_000.0 + 1825.25)), []);
     }
 
@@ -410,6 +424,10 @@ mod tests {
                 Severity::Weakness
             )]
         );
+    }
+
+    #[test]
+    fn a_sheet_with_more_than_25_conditional_rules_says_how_many() {
         let violations = Linter::default().lint(&with_conditional_rules(26));
         assert_eq!(
             violations
@@ -432,44 +450,51 @@ mod tests {
         assert_eq!(found(&empty(), Config::default()), []);
     }
 
-    #[test]
-    fn unlocked_and_hidden_formulas_are_graded_by_the_protection_of_the_sheet() {
-        for protected in [false, true] {
-            let mut workbook = Workbook::new();
-            let style = workbook.style_for(CellStyle {
-                protection: CellProtection {
-                    locked: false,
-                    formula_hidden: true,
+    /// The findings for a workbook whose formula is unlocked and hidden in a sheet that is `protected` or not.
+    fn found_with_an_unlocked_and_hidden_formula(protected: bool) -> Vec<(RuleId, Severity)> {
+        let mut workbook = Workbook::new();
+        let style = workbook.style_for(CellStyle {
+            protection: CellProtection {
+                locked: false,
+                formula_hidden: true,
+            },
+            ..CellStyle::default()
+        });
+        let mut sheet = workbook.sheet_builder("Data");
+        sheet.set_protected(protected);
+        let pos = CellPos { row: 0, col: 0 };
+        sheet
+            .set(
+                pos,
+                &Cell {
+                    value: Value::Number(0.0),
+                    formula: Some(Formula::Text("1+1".to_owned())),
+                    stale: false,
                 },
-                ..CellStyle::default()
-            });
-            let mut sheet = workbook.sheet_builder("Data");
-            sheet.set_protected(protected);
-            let pos = CellPos { row: 0, col: 0 };
-            sheet
-                .set(
-                    pos,
-                    &Cell {
-                        value: Value::Number(0.0),
-                        formula: Some(Formula::Text("1+1".to_owned())),
-                        stale: false,
-                    },
-                )
-                .expect("cell");
-            sheet.set_cell_style(pos, style);
-            sheet.finish();
-            let (unlocked, hidden) = if protected {
-                (Severity::Risk, Severity::Weakness)
-            } else {
-                (Severity::Weakness, Severity::Observation)
-            };
-            let all = found(&workbook, Config::default());
+            )
+            .expect("cell");
+        sheet.set_cell_style(pos, style);
+        sheet.finish();
+        found(&workbook, Config::default())
+    }
+
+    #[test]
+    fn an_unlocked_formula_is_graded_by_the_protection_of_the_sheet() {
+        for (protected, unlocked) in [(false, Severity::Weakness), (true, Severity::Risk)] {
             assert!(
-                all.contains(&("perfectxl/unprotected-formula", unlocked)),
+                found_with_an_unlocked_and_hidden_formula(protected)
+                    .contains(&("perfectxl/unprotected-formula", unlocked)),
                 "{protected}"
             );
+        }
+    }
+
+    #[test]
+    fn a_hidden_formula_is_graded_by_the_protection_of_the_sheet() {
+        for (protected, hidden) in [(false, Severity::Observation), (true, Severity::Weakness)] {
             assert!(
-                all.contains(&("perfectxl/hidden-formula", hidden)),
+                found_with_an_unlocked_and_hidden_formula(protected)
+                    .contains(&("perfectxl/hidden-formula", hidden)),
                 "{protected}"
             );
         }

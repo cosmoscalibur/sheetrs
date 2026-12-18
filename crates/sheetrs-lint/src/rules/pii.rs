@@ -378,7 +378,7 @@ mod tests {
     }
 
     #[test]
-    fn an_identity_number_needs_a_header_that_says_so() {
+    fn an_identity_number_under_a_header_that_says_so_is_reported() {
         let with_header = found(&[
             (0, 0, text("Cédula")),
             (1, 0, Value::Number(1_023_456_789.0)),
@@ -397,6 +397,10 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn an_identity_number_without_a_header_that_says_so_is_not_reported() {
         let without = found(&[
             (0, 0, text("Monto")),
             (1, 0, Value::Number(1_023_456_789.0)),

@@ -287,6 +287,13 @@ mod tests {
         let small = "Sub B()\nx = 1\nEnd Sub\n".to_owned();
         let result = found(&[("Module1", big), ("Module2", small)]);
         assert!(result.contains(&("perfectxl/non-modular-code-base", Severity::Risk)));
+    }
+
+    #[test]
+    fn the_module_with_most_of_the_code_has_a_long_procedure() {
+        let big = format!("Sub A()\nOn Error GoTo 0\n{}End Sub\n", body(120));
+        let small = "Sub B()\nx = 1\nEnd Sub\n".to_owned();
+        let result = found(&[("Module1", big), ("Module2", small)]);
         assert!(result.contains(&("perfectxl/long-sub-or-function", Severity::Risk)));
     }
 }

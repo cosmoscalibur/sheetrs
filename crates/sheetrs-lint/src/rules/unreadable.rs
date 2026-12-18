@@ -163,8 +163,19 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_shared_formula_is_restored_at_each_cell_and_an_ods_one_in_the_grammar_of_xlsx() {
+    /// The messages of the rule of the unreadable formula for `workbook`.
+    fn unreadable_messages(workbook: &Workbook) -> Vec<String> {
+        Linter::new(Config::default())
+            .lint(workbook)
+            .violations()
+            .iter()
+            .filter(|violation| violation.rule == "sheetrs/unreadable-formula")
+            .map(|violation| violation.message.clone())
+            .collect()
+    }
+
+    /// A sheet whose cells B1 and B2 are an anchor `SUM(A20:A22` and a shared member of it.
+    fn shared_workbook() -> Workbook {
         let mut workbook = Workbook::new();
         let mut sheet = workbook.sheet_builder("S1");
         let anchor = CellPos { row: 0, col: 1 };
@@ -187,22 +198,12 @@ mod tests {
                 .expect("cell");
         }
         sheet.finish();
-        let messages = |workbook: &Workbook| -> Vec<String> {
-            Linter::new(Config::default())
-                .lint(workbook)
-                .violations()
-                .iter()
-                .filter(|violation| violation.rule == "sheetrs/unreadable-formula")
-                .map(|violation| violation.message.clone())
-                .collect()
-        };
-        assert_eq!(
-            messages(&workbook),
-            [
-                "The formula =SUM(A20:A22 cannot be read; LibreOffice reads it as =SUM(A20:A22).",
-                "The formula =SUM(A20:A22 cannot be read; LibreOffice reads it as =SUM(A21:A23).",
-            ]
-        );
+        workbook
+    }
+
+    /// A workbook of the grammar of ODS whose cell B1 is `SUM([.A20:.A22];[$S1.A1]`.
+    fn open_formula_workbook() -> Workbook {
+        let anchor = CellPos { row: 0, col: 1 };
         let mut ods = Workbook::new();
         ods.set_formula_grammar(FormulaGrammar::OpenFormula);
         let mut sheet = ods.sheet_builder("S1");
@@ -217,8 +218,24 @@ mod tests {
             )
             .expect("cell");
         sheet.finish();
+        ods
+    }
+
+    #[test]
+    fn a_shared_formula_is_restored_at_each_cell() {
         assert_eq!(
-            messages(&ods),
+            unreadable_messages(&shared_workbook()),
+            [
+                "The formula =SUM(A20:A22 cannot be read; LibreOffice reads it as =SUM(A20:A22).",
+                "The formula =SUM(A20:A22 cannot be read; LibreOffice reads it as =SUM(A21:A23).",
+            ]
+        );
+    }
+
+    #[test]
+    fn an_ods_formula_is_restored_in_the_grammar_of_xlsx() {
+        assert_eq!(
+            unreadable_messages(&open_formula_workbook()),
             [
                 "The formula =SUM([.A20:.A22];[$S1.A1] cannot be read; LibreOffice reads it as =SUM(A20:A22,'S1'!A1)."
             ]

@@ -742,11 +742,8 @@ mod tests {
     }
 
     #[test]
-    fn a_tiny_number_is_not_the_zero_of_the_list_and_false_with_parentheses_is_not_exact() {
-        let workbook = book(&[
-            (0, 0, "B1*3E-20+B2*4E-20"),
-            (1, 0, "VLOOKUP(B1,D1:E9,2,FALSE())"),
-        ]);
+    fn a_tiny_number_is_not_the_zero_of_the_list() {
+        let workbook = book(&[(0, 0, "B1*3E-20+B2*4E-20")]);
         assert_eq!(
             messages(
                 &workbook,
@@ -755,6 +752,11 @@ mod tests {
             ),
             ["Hardcoded values found in formula: 0.00000000000000000003, 0.00000000000000000004"]
         );
+    }
+
+    #[test]
+    fn false_with_parentheses_is_not_exact() {
+        let workbook = book(&[(1, 0, "VLOOKUP(B1,D1:E9,2,FALSE())")]);
         assert_eq!(
             messages(&workbook, Config::default(), "perfectxl/approximate-lookup"),
             [

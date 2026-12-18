@@ -379,6 +379,11 @@ mod tests {
     fn a_uniform_block_is_one_region() {
         let found = regions(&grid(&[&[3, 3], &[3, 3]]));
         assert_eq!(found.len(), 1);
+    }
+
+    #[test]
+    fn a_uniform_block_is_one_region_of_all_its_cells() {
+        let found = regions(&grid(&[&[3, 3], &[3, 3]]));
         assert_eq!(found[0].size(), 4);
     }
 
@@ -389,22 +394,35 @@ mod tests {
     }
 
     #[test]
-    fn the_odd_cell_is_proposed_to_take_the_fingerprint_of_its_neighbours() {
+    fn the_odd_cell_is_proposed_as_the_source_of_a_fix() {
         let odd = grid(&[&[1], &[1], &[1], &[1], &[2], &[1], &[1], &[1], &[1]]);
         let found = regions(&odd);
         let proposed = fixes(&odd, &found, &|_| true, &|_| false, &|_, _| 1.0);
         let best = proposed.first().expect("a fix");
         assert_eq!(best.source.id, 2);
         assert_eq!((best.source.top, best.source.bottom), (4, 4));
-        assert_eq!(best.target.id, 1);
     }
 
     #[test]
-    fn aggregates_and_non_formulas_are_not_sources_and_non_formulas_are_not_targets() {
+    fn the_fingerprint_that_the_odd_cell_is_proposed_to_take_is_the_one_of_its_neighbours() {
+        let odd = grid(&[&[1], &[1], &[1], &[1], &[2], &[1], &[1], &[1], &[1]]);
+        let found = regions(&odd);
+        let proposed = fixes(&odd, &found, &|_| true, &|_| false, &|_, _| 1.0);
+        assert_eq!(proposed.first().expect("a fix").target.id, 1);
+    }
+
+    #[test]
+    fn aggregates_are_not_sources() {
         let column = grid(&[&[1], &[1], &[1], &[1], &[2]]);
         let found = regions(&column);
         let proposed = fixes(&column, &found, &|_| true, &|id| id == 2, &|_, _| 1.0);
         assert!(proposed.iter().all(|fix| fix.source.id != 2));
+    }
+
+    #[test]
+    fn non_formulas_are_not_targets() {
+        let column = grid(&[&[1], &[1], &[1], &[1], &[2]]);
+        let found = regions(&column);
         let proposed = fixes(&column, &found, &|id| id != 2, &|_| false, &|_, _| 1.0);
         assert_eq!(proposed.len(), 0);
     }

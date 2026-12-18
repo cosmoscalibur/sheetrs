@@ -240,6 +240,10 @@ mod tests {
         ] {
             assert!(tests_empty(&text.to_ascii_uppercase()), "{text}");
         }
+    }
+
+    #[test]
+    fn what_is_no_empty_text_test_is_not_found() {
         for text in [
             "IF(ISBLANK(A2),1,0)",
             "IF(\"\"=A2,1,0)",

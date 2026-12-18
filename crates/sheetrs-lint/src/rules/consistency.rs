@@ -471,9 +471,22 @@ mod tests {
             .collect();
         let found = messages(&borrowed);
         assert_eq!(found.len(), 1);
+    }
+
+    #[test]
+    fn a_formula_that_reads_another_row_is_pointed_at_by_its_range() {
+        let mut rows: Vec<(u32, String)> = (0..12)
+            .map(|row| (row, format!("A{}*2", row + 1)))
+            .collect();
+        rows[6].1 = "A1*2".to_owned();
+        let borrowed: Vec<(u32, &str)> = rows
+            .iter()
+            .map(|(row, text)| (*row, text.as_str()))
+            .collect();
+        let found = messages(&borrowed);
         assert!(
-            found[0]
-                .starts_with("Formulas in range B7 read other cells than the ones next to them;"),
+            found.first().is_some_and(|message| message
+                .starts_with("Formulas in range B7 read other cells than the ones next to them;")),
             "{found:?}"
         );
     }
