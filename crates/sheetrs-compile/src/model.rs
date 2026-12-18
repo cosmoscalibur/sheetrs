@@ -1002,20 +1002,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn numbers_are_decoded_as_they_were_encoded() {
+    fn unsigned_numbers_are_decoded_as_they_were_encoded() {
         for number in [0_u64, 1, 127, 128, 300, u64::from(u32::MAX), u64::MAX] {
             let mut out = Vec::new();
             put(&mut out, number);
             let mut reader = Reader { bytes: &out, at: 0 };
             assert_eq!(reader.number().ok(), Some(number));
         }
+    }
+
+    #[test]
+    fn signed_numbers_are_decoded_as_they_were_encoded() {
         for number in [0_i64, 1, -1, 2, -2, i64::MAX, i64::MIN] {
             assert_eq!(unzigzag(zigzag(number)), number);
         }
     }
 
-    #[test]
-    fn column_widths_and_the_digit_width_survive_encoding() -> Result<(), Error> {
+    /// A workbook of the Arial font of 12 points with hidden, sized and default-sized columns, and the one that
+    /// decoding its encoding gives.
+    fn encoded_widths() -> Result<(Workbook, Workbook), Error> {
         let mut workbook = Workbook::new();
         workbook.set_default_font("Arial", 12.0);
         workbook.set_cell_style_digit_twips(111.0);
@@ -1037,11 +1042,29 @@ mod tests {
         sheet.finish();
         let (bytes, _) = encode(&workbook, None)?;
         let decoded = decode(&bytes)?;
+        Ok((workbook, decoded))
+    }
+
+    #[test]
+    fn the_digit_width_of_the_font_survives_encoding() -> Result<(), Error> {
+        let (_, decoded) = encoded_widths()?;
         assert_eq!(decoded.digit_twips().to_bits(), 133.0_f64.to_bits());
+        Ok(())
+    }
+
+    #[test]
+    fn the_digit_width_of_the_cell_style_survives_encoding() -> Result<(), Error> {
+        let (_, decoded) = encoded_widths()?;
         assert_eq!(
             decoded.cell_style_digit_twips().to_bits(),
             111.0_f64.to_bits()
         );
+        Ok(())
+    }
+
+    #[test]
+    fn column_widths_survive_encoding() -> Result<(), Error> {
+        let (workbook, decoded) = encoded_widths()?;
         let columns = |workbook: &Workbook| -> Vec<(u32, u32, LineAttrs)> {
             workbook
                 .sheets()
@@ -1053,6 +1076,12 @@ mod tests {
                 .collect()
         };
         assert_eq!(columns(&decoded), columns(&workbook));
+        Ok(())
+    }
+
+    #[test]
+    fn default_column_widths_survive_encoding() -> Result<(), Error> {
+        let (workbook, decoded) = encoded_widths()?;
         let defaults = |workbook: &Workbook| -> Vec<Option<Size>> {
             workbook
                 .sheets()
@@ -1066,6 +1095,10 @@ mod tests {
     #[test]
     fn a_model_cut_short_is_corrupt() {
         assert!(matches!(decode(&[VERSION, 0]), Err(Error::Corrupt(_))));
+    }
+
+    #[test]
+    fn an_empty_model_is_corrupt() {
         assert!(matches!(decode(&[]), Err(Error::Corrupt(_))));
     }
 }
