@@ -424,32 +424,49 @@ mod tests {
         assert_eq!(found[0].rows, (0, 0));
     }
 
-    #[test]
-    fn a_formula_depends_on_hidden_rows_through_its_subtotals_and_names() {
+    fn depends_on_hand_hidden_rows(text: &str) -> bool {
         let defined = [Defined {
             name: "Visible".to_owned(),
             scope: None,
             expression: read("SUBTOTAL(109,A1:A3)"),
         }];
-        let depends = |text: &str| {
-            let context = Context {
-                names: &["Visible"],
-                sheets: None,
-            };
-            let expression = parse(text, Dialect::Ooxml, context).expect("a formula");
-            reads(&expression, &["S1"], 0, &defined).hand_hidden
+        let context = Context {
+            names: &["Visible"],
+            sheets: None,
         };
+        let expression = parse(text, Dialect::Ooxml, context).expect("a formula");
+        reads(&expression, &["S1"], 0, &defined).hand_hidden
+    }
+
+    #[test]
+    fn a_formula_depends_on_hidden_rows_through_its_subtotals_that_skip_them() {
         for text in [
             "SUBTOTAL(101,A1:A3)",
             "1+SUBTOTAL(111.9,A1:A3)",
             "SUBTOTAL(B1,A1:A3)",
+        ] {
+            assert!(depends_on_hand_hidden_rows(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_formula_depends_on_hidden_rows_through_the_aggregates_that_skip_them() {
+        for text in [
             "_xlfn.AGGREGATE(9,1,A1:A3)",
             "_xlfn.AGGREGATE(9,7,A1:A3)",
             "_xlfn.AGGREGATE(9,B1,A1:A3)",
-            "Visible+1",
         ] {
-            assert!(depends(text), "{text}");
+            assert!(depends_on_hand_hidden_rows(text), "{text}");
         }
+    }
+
+    #[test]
+    fn a_formula_depends_on_hidden_rows_through_a_name_that_skips_them() {
+        assert!(depends_on_hand_hidden_rows("Visible+1"));
+    }
+
+    #[test]
+    fn a_formula_that_keeps_the_hidden_rows_does_not_depend_on_them() {
         for text in [
             "SUBTOTAL(9,A1:A3)",
             "SUBTOTAL(100,A1:A3)",
@@ -459,7 +476,7 @@ mod tests {
             "_xlfn.AGGREGATE(9,6,A1:A3)",
             "SUM(A1:A3)",
         ] {
-            assert!(!depends(text), "{text}");
+            assert!(!depends_on_hand_hidden_rows(text), "{text}");
         }
     }
 
@@ -503,35 +520,44 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_formula_is_volatile_through_its_calls_and_names() {
+    fn is_volatile(text: &str) -> bool {
         let defined = [Defined {
             name: "Range".to_owned(),
             scope: None,
             expression: read("OFFSET(A1,0,0,3,1)"),
         }];
-        let volatile = |text: &str| {
-            let context = Context {
-                names: &["Range"],
-                sheets: None,
-            };
-            let expression = parse(text, Dialect::Ooxml, context).expect("a formula");
-            reads(&expression, &["S1"], 0, &defined).volatile
+        let context = Context {
+            names: &["Range"],
+            sheets: None,
         };
+        let expression = parse(text, Dialect::Ooxml, context).expect("a formula");
+        reads(&expression, &["S1"], 0, &defined).volatile
+    }
+
+    #[test]
+    fn a_formula_is_volatile_through_a_call_of_a_volatile_function() {
         for text in [
             "NOW()",
             "IF(A1,1,(TODAY()))",
             "{1,RAND()}",
             "-INDIRECT(\"A1\")",
-            "SUM(Range)",
             "CELL(\"width\",A1)",
             "CELL(\"address\")",
             "INFO(\"system\")",
         ] {
-            assert!(volatile(text), "{text}");
+            assert!(is_volatile(text), "{text}");
         }
+    }
+
+    #[test]
+    fn a_formula_is_volatile_through_a_name_that_is_volatile() {
+        assert!(is_volatile("SUM(Range)"));
+    }
+
+    #[test]
+    fn a_formula_without_a_volatile_call_is_not_volatile() {
         for text in ["SUM(A1:A3)", "IF(A1,1,2)", "_xludf.NOW()"] {
-            assert!(!volatile(text), "{text}");
+            assert!(!is_volatile(text), "{text}");
         }
     }
 }
