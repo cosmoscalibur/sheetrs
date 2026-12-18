@@ -91,11 +91,11 @@ fn numbers(workbook: &Workbook, cases: &[(&str, f64)]) -> Result<(), Box<dyn Std
     Ok(())
 }
 
+/// The codes 1 to 9 take the rows that are hidden by hand.
 #[test]
-fn subtotal_codes_101_111_skip_hidden() -> Result<(), Box<dyn StdError>> {
-    let workbook = workbook()?;
+fn subtotal_codes_1_to_9_count_the_rows_hidden_by_hand() -> Result<(), Box<dyn StdError>> {
     numbers(
-        &workbook,
+        &workbook()?,
         &[
             ("SUBTOTAL(1,A2:A11)", 1023.0 / 10.0),
             ("SUBTOTAL(2,A2:A11)", 10.0),
@@ -104,6 +104,16 @@ fn subtotal_codes_101_111_skip_hidden() -> Result<(), Box<dyn StdError>> {
             ("SUBTOTAL(5,A2:A11)", 1.0),
             ("SUBTOTAL(6,A2:A11)", 35_184_372_088_832.0),
             ("SUBTOTAL(9,A2:A11)", 1023.0),
+        ],
+    )
+}
+
+/// The codes 101 to 111 skip the rows that are hidden by hand.
+#[test]
+fn subtotal_codes_101_to_111_skip_the_rows_hidden_by_hand() -> Result<(), Box<dyn StdError>> {
+    numbers(
+        &workbook()?,
+        &[
             ("SUBTOTAL(101,A2:A11)", 1011.0 / 8.0),
             ("SUBTOTAL(102,A2:A11)", 8.0),
             ("SUBTOTAL(103,A2:A11)", 8.0),
@@ -111,9 +121,13 @@ fn subtotal_codes_101_111_skip_hidden() -> Result<(), Box<dyn StdError>> {
             ("SUBTOTAL(105,A2:A11)", 1.0),
             ("SUBTOTAL(106,A2:A11)", 1_099_511_627_776.0),
             ("SUBTOTAL(109,A2:A11)", 1011.0),
-            ("SUBTOTAL(109.9,A2:A11)", 1011.0),
         ],
     )
+}
+
+#[test]
+fn subtotal_takes_the_code_without_its_decimals() -> Result<(), Box<dyn StdError>> {
+    numbers(&workbook()?, &[("SUBTOTAL(109.9,A2:A11)", 1011.0)])
 }
 
 /// The workbook of [`workbook`] with the rows 7 and 8 (32 and 64) of `S1` hidden by a filter.
@@ -128,62 +142,118 @@ fn filtered_workbook() -> Result<Workbook, Box<dyn StdError>> {
 }
 
 #[test]
-fn filter_hides_subtotal_codes() -> Result<(), Box<dyn StdError>> {
-    let workbook = filtered_workbook()?;
+fn a_filter_hides_rows_from_every_subtotal_code_that_skips_hidden_rows()
+-> Result<(), Box<dyn StdError>> {
     numbers(
-        &workbook,
+        &filtered_workbook()?,
         &[
             ("SUBTOTAL(2,A2:A11)", 8.0),
             ("SUBTOTAL(9,A2:A11)", 927.0),
             ("SUBTOTAL(9,A2:A5,A7:A11)", 911.0),
             ("SUBTOTAL(102,A2:A11)", 6.0),
             ("SUBTOTAL(109,A2:A11)", 915.0),
-            ("SUBTOTAL(109,A7)", 0.0),
-            ("SUBTOTAL(9,A7)", 0.0),
-            ("SUBTOTAL(9,A4)", 4.0),
-            ("SUBTOTAL(9,S2!A2:A11)", 1023.0),
         ],
     )
 }
 
 #[test]
-fn filter_hides_aggregate_options() -> Result<(), Box<dyn StdError>> {
-    let workbook = filtered_workbook()?;
+fn a_filter_hides_a_single_cell_from_subtotal() -> Result<(), Box<dyn StdError>> {
     numbers(
-        &workbook,
+        &filtered_workbook()?,
+        &[("SUBTOTAL(109,A7)", 0.0), ("SUBTOTAL(9,A7)", 0.0)],
+    )
+}
+
+#[test]
+fn a_single_cell_hidden_by_hand_counts_for_subtotal_9() -> Result<(), Box<dyn StdError>> {
+    numbers(&filtered_workbook()?, &[("SUBTOTAL(9,A4)", 4.0)])
+}
+
+#[test]
+fn a_filter_hides_no_row_of_another_sheet() -> Result<(), Box<dyn StdError>> {
+    numbers(&filtered_workbook()?, &[("SUBTOTAL(9,S2!A2:A11)", 1023.0)])
+}
+
+/// The options that keep the hidden rows count the rows that a filter hides.
+#[test]
+fn aggregate_options_that_keep_hidden_rows_count_the_rows_a_filter_hides()
+-> Result<(), Box<dyn StdError>> {
+    numbers(
+        &filtered_workbook()?,
         &[
             ("_xlfn.AGGREGATE(9,0,A2:A11)", 1023.0),
             ("_xlfn.AGGREGATE(9,2,A2:A11)", 1023.0),
             ("_xlfn.AGGREGATE(9,4,A2:A11)", 1023.0),
             ("_xlfn.AGGREGATE(9,6,A2:A11)", 1023.0),
+            ("_xlfn.AGGREGATE(15,4,A2:A11,3)", 4.0),
+        ],
+    )
+}
+
+/// The options that ignore the hidden rows skip the rows that a filter hides.
+#[test]
+fn aggregate_options_that_ignore_hidden_rows_skip_the_rows_a_filter_hides()
+-> Result<(), Box<dyn StdError>> {
+    numbers(
+        &filtered_workbook()?,
+        &[
             ("_xlfn.AGGREGATE(9,1,A2:A11)", 915.0),
             ("_xlfn.AGGREGATE(9,3,A2:A11)", 915.0),
             ("_xlfn.AGGREGATE(9,5,A2:A11)", 915.0),
             ("_xlfn.AGGREGATE(9,7,A2:A11)", 915.0),
-            ("_xlfn.AGGREGATE(15,4,A2:A11,3)", 4.0),
             ("_xlfn.AGGREGATE(15,5,A2:A11,3)", 16.0),
         ],
     )
 }
 
+/// The rows between the pieces are not in the reference.
 #[test]
-fn pieces_leave_out_hidden_rows_per_sheet() -> Result<(), Box<dyn StdError>> {
-    let mut workbook = workbook()?;
+fn the_pieces_of_a_subtotal_leave_out_the_rows_between_them() -> Result<(), Box<dyn StdError>> {
     numbers(
-        &workbook,
+        &workbook()?,
         &[
-            // The rows between the pieces are not in the reference.
             ("SUBTOTAL(109,A2:A5,A7:A11)", 995.0),
             ("SUBTOTAL(9,A2:A5,A7:A11)", 1007.0),
+        ],
+    )
+}
+
+#[test]
+fn a_subtotal_over_sheets_leaves_out_the_hidden_rows_of_each_sheet() -> Result<(), Box<dyn StdError>>
+{
+    numbers(
+        &workbook()?,
+        &[
             ("SUBTOTAL(109,S1:S2!A2:A11)", 2034.0),
             ("SUBTOTAL(109,S2!A2:A11)", 1023.0),
-            ("SUBTOTAL(109,1000,A2:A11)", 2011.0),
-            // A cell that is hidden, and one that is not.
-            ("SUBTOTAL(109,A4)", 0.0),
-            ("SUBTOTAL(109,A3)", 2.0),
-            ("SUBTOTAL(109,A3:C3)", 2.0),
         ],
-    )?;
+    )
+}
+
+#[test]
+fn a_number_given_with_a_range_to_subtotal_is_added() -> Result<(), Box<dyn StdError>> {
+    numbers(&workbook()?, &[("SUBTOTAL(109,1000,A2:A11)", 2011.0)])
+}
+
+/// A cell that is hidden is left out.
+#[test]
+fn a_single_cell_hidden_by_hand_is_left_out_of_subtotal_109() -> Result<(), Box<dyn StdError>> {
+    numbers(&workbook()?, &[("SUBTOTAL(109,A4)", 0.0)])
+}
+
+/// A cell that is not hidden, and the row that holds it, are counted.
+#[test]
+fn a_single_cell_that_is_not_hidden_is_counted_by_subtotal_109() -> Result<(), Box<dyn StdError>> {
+    numbers(
+        &workbook()?,
+        &[("SUBTOTAL(109,A3)", 2.0), ("SUBTOTAL(109,A3:C3)", 2.0)],
+    )
+}
+
+#[test]
+fn rows_hidden_in_another_sheet_are_left_out_of_a_reference_to_it() -> Result<(), Box<dyn StdError>>
+{
+    let mut workbook = workbook()?;
     hide(&mut workbook, 1, 1, 2)?;
     numbers(
         &workbook,
@@ -224,9 +294,8 @@ fn aggregate_options_1_3_5_7_leave_out_hidden() -> Result<(), Box<dyn StdError>>
     Ok(())
 }
 
-#[test]
-fn hidden_rows_that_hold_errors_and_texts_are_left_out_without_reading_them()
--> Result<(), Box<dyn StdError>> {
+/// The workbook with `1`, a `#DIV/0!`, `4`, `8` and a text in `A1:A5`, and the error row hidden when `hidden`.
+fn workbook_with_an_error_row(hidden: bool) -> Result<Workbook, Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     sheet.set(CellPos { row: 0, col: 0 }, &number(1.0))?;
@@ -249,23 +318,67 @@ fn hidden_rows_that_hold_errors_and_texts_are_left_out_without_reading_them()
         },
     )?;
     sheet.finish();
+    if hidden {
+        hide(&mut workbook, 0, 1, 1)?;
+    }
+    Ok(workbook)
+}
+
+#[test]
+fn subtotal_counts_the_errors_and_the_texts_of_the_rows_that_are_shown()
+-> Result<(), Box<dyn StdError>> {
     numbers(
-        &workbook,
+        &workbook_with_an_error_row(false)?,
         &[("SUBTOTAL(103,A1:A5)", 5.0), ("SUBTOTAL(102,A1:A5)", 3.0)],
-    )?;
-    hide(&mut workbook, 0, 1, 1)?;
+    )
+}
+
+#[test]
+fn a_hidden_row_that_holds_an_error_is_left_out_of_subtotal_109_without_reading_it()
+-> Result<(), Box<dyn StdError>> {
     numbers(
-        &workbook,
+        &workbook_with_an_error_row(true)?,
+        &[("SUBTOTAL(109,A1:A5)", 13.0)],
+    )
+}
+
+#[test]
+fn a_hidden_row_that_holds_an_error_is_left_out_of_the_aggregate_options_that_ignore_hidden_rows()
+-> Result<(), Box<dyn StdError>> {
+    numbers(
+        &workbook_with_an_error_row(true)?,
         &[
-            ("SUBTOTAL(109,A1:A5)", 13.0),
             ("_xlfn.AGGREGATE(9,5,A1:A5)", 13.0),
+            ("_xlfn.AGGREGATE(14,5,A1:A5,1)", 8.0),
+        ],
+    )
+}
+
+#[test]
+fn the_aggregate_options_that_ignore_errors_leave_out_a_hidden_row_that_holds_one()
+-> Result<(), Box<dyn StdError>> {
+    numbers(
+        &workbook_with_an_error_row(true)?,
+        &[
             ("_xlfn.AGGREGATE(9,6,A1:A5)", 13.0),
             ("_xlfn.AGGREGATE(9,7,A1:A5)", 13.0),
-            ("_xlfn.AGGREGATE(14,5,A1:A5,1)", 8.0),
-            ("SUBTOTAL(103,A1:A5)", 4.0),
         ],
-    )?;
-    // The error of a row that is shown, or of an option that keeps the hidden rows, stays.
+    )
+}
+
+#[test]
+fn a_hidden_row_that_holds_an_error_is_left_out_of_the_count() -> Result<(), Box<dyn StdError>> {
+    numbers(
+        &workbook_with_an_error_row(true)?,
+        &[("SUBTOTAL(103,A1:A5)", 4.0)],
+    )
+}
+
+/// The error of a row that is shown, or of an option that keeps the hidden rows, stays.
+#[test]
+fn the_error_of_a_row_that_is_shown_or_of_an_option_that_keeps_hidden_rows_stays()
+-> Result<(), Box<dyn StdError>> {
+    let workbook = workbook_with_an_error_row(true)?;
     for text in ["SUBTOTAL(9,A1:A5)", "_xlfn.AGGREGATE(9,4,A1:A5)"] {
         assert_eq!(
             value(&workbook, text)?,
@@ -276,8 +389,9 @@ fn hidden_rows_that_hold_errors_and_texts_are_left_out_without_reading_them()
     Ok(())
 }
 
-#[test]
-fn nested_subtotals_left_out() -> Result<(), Box<dyn StdError>> {
+/// The workbook of [`workbook`] with a sheet `S3` of cells that read `S1`, a call to `SUBTOTAL` and one to
+/// `AGGREGATE` among them.
+fn workbook_with_nested_subtotals() -> Result<Workbook, Box<dyn StdError>> {
     let mut workbook = workbook()?;
     let mut sheet = workbook.sheet_builder("S3");
     sheet.set(CellPos { row: 1, col: 0 }, &number(1000.0))?;
@@ -293,24 +407,62 @@ fn nested_subtotals_left_out() -> Result<(), Box<dyn StdError>> {
         sheet.set(CellPos { row, col: 0 }, &formula(text, value))?;
     }
     sheet.finish();
+    Ok(workbook)
+}
+
+#[test]
+fn subtotal_leaves_out_the_cells_that_are_a_subtotal_or_an_aggregate()
+-> Result<(), Box<dyn StdError>> {
     numbers(
-        &workbook,
+        &workbook_with_nested_subtotals()?,
         &[
             ("SUBTOTAL(9,S3!A2:A8)", 1010.0),
             ("SUBTOTAL(2,S3!A2:A8)", 4.0),
             ("SUBTOTAL(3,S3!A2:A8)", 4.0),
+        ],
+    )
+}
+
+#[test]
+fn aggregate_options_0_to_3_leave_out_the_cells_that_are_a_subtotal_or_an_aggregate()
+-> Result<(), Box<dyn StdError>> {
+    numbers(
+        &workbook_with_nested_subtotals()?,
+        &[
             ("_xlfn.AGGREGATE(9,0,S3!A2:A8)", 1010.0),
             ("_xlfn.AGGREGATE(9,1,S3!A2:A8)", 1010.0),
             ("_xlfn.AGGREGATE(9,2,S3!A2:A8)", 1010.0),
             ("_xlfn.AGGREGATE(9,3,S3!A2:A8)", 1010.0),
+        ],
+    )
+}
+
+#[test]
+fn aggregate_options_4_to_7_keep_the_cells_that_are_a_subtotal_or_an_aggregate()
+-> Result<(), Box<dyn StdError>> {
+    numbers(
+        &workbook_with_nested_subtotals()?,
+        &[
             ("_xlfn.AGGREGATE(9,4,S3!A2:A8)", 1020.0),
             ("_xlfn.AGGREGATE(9,5,S3!A2:A8)", 1020.0),
             ("_xlfn.AGGREGATE(9,6,S3!A2:A8)", 1020.0),
             ("_xlfn.AGGREGATE(9,7,S3!A2:A8)", 1020.0),
-            ("SUM(S3!A2:A8)", 1020.0),
         ],
-    )?;
-    // The two cells that are hidden are a `SUM` and a `SUBTOTAL`.
+    )
+}
+
+#[test]
+fn sum_keeps_the_cells_that_are_a_subtotal_or_an_aggregate() -> Result<(), Box<dyn StdError>> {
+    numbers(
+        &workbook_with_nested_subtotals()?,
+        &[("SUM(S3!A2:A8)", 1020.0)],
+    )
+}
+
+/// The two cells that are hidden are a `SUM` and a `SUBTOTAL`.
+#[test]
+fn hidden_rows_and_nested_subtotals_are_both_left_out() -> Result<(), Box<dyn StdError>> {
+    let mut workbook = workbook_with_nested_subtotals()?;
     hide(&mut workbook, 2, 3, 4)?;
     numbers(
         &workbook,
