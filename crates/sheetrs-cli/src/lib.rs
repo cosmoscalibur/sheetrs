@@ -88,6 +88,28 @@ impl RunArgs {
     }
 }
 
+/// Whether the file at `path` is a payload or carries one at its end, which only its first eight and last sixteen bytes
+/// tell.
+///
+/// # Errors
+///
+/// The error of reading the file.
+pub fn carries_payload(path: &Path) -> Result<bool, Failure> {
+    let mut file = File::open(path)?;
+    let size = file.metadata()?.len();
+    let mut head = [0_u8; 8];
+    if file.read_exact(&mut head).is_ok() && &head == b"SHRSCOMP" {
+        return Ok(true);
+    }
+    if size < 16 {
+        return Ok(false);
+    }
+    file.seek(SeekFrom::End(-16))?;
+    let mut tail = [0_u8; 16];
+    file.read_exact(&mut tail)?;
+    Ok(locate(&tail, size).is_some())
+}
+
 /// The payload at the end of the file at `path`, or the whole file when it is a payload.
 ///
 /// # Errors
@@ -229,18 +251,22 @@ pub fn execute_workbook(
     let (workbook, report) =
         sheetrs_compile::run_workbook(&manifest, workbook, &read_input(args)?, &args.options())?;
     report_calculation(&report, args);
-    if let Some(path) = &args.output_book {
-        let format = path
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .and_then(BookFormat::of_extension)
-            .unwrap_or(format);
-        sheetrs_compile::write_book(&workbook, format, path)?;
-        if args.output.is_none() {
-            return Ok(());
-        }
+    // The outputs are read before the book is written, so that an output that is not a place of the workbook leaves no
+    // file behind.
+    let outputs = sheetrs_compile::read_outputs(&manifest, &workbook)?;
+    let Some(path) = &args.output_book else {
+        return write_outputs(args, &outputs);
+    };
+    let format = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .and_then(BookFormat::of_extension)
+        .unwrap_or(format);
+    sheetrs_compile::write_book(&workbook, format, path)?;
+    if args.output.is_some() {
+        write_outputs(args, &outputs)?;
     }
-    write_outputs(args, &sheetrs_compile::read_outputs(&manifest, &workbook)?)
+    Ok(())
 }
 
 /// The line of the macro warning: a workbook with macros that are not run, which the cells that

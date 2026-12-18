@@ -8,7 +8,7 @@ use sheetrs_core::{DateSystem, Workbook};
 use sheetrs_lint::output::{Format, write_json, write_sarif, write_text};
 use sheetrs_lint::{Linter, Settings, Severity};
 
-use crate::{Failure, RunArgs, execute_workbook, payload_in, read_book_file};
+use crate::{Failure, RunArgs, carries_payload, execute_workbook, read_book_file};
 
 const USAGE: &str = "usage:
   sheetrs manifest <book> [-o manifest.json|-]
@@ -203,7 +203,7 @@ fn run_command(arguments: Vec<String>) -> Result<(), Failure> {
         }
     }
     let source = source.ok_or(USAGE)?;
-    if payload_in(&source)?.is_some() {
+    if carries_payload(&source)? {
         return Err(format!(
             "{} is an artifact or a payload, and `sheetrs run` executes a book (XLSX, ODS or CSV): \
              an artifact runs itself and a payload runs with `sheetrs-runtime --payload FILE`",

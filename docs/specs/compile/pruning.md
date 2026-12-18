@@ -59,4 +59,4 @@ A formula that mentions neither `SHEETS` nor `INFO` is not read again by the com
 | The hidden rows of each sheet that stays stay, because `SUBTOTAL` and `AGGREGATE` skip them. | `hidden_rows_are_kept_by_compilation` in `sheetrs-compile` |
 | The pruned workbook gives what the same workbook gives without compiling it, for each synthetic workbook with its detected outputs and with only its first output. | `equiv_finance`, `equiv_lookups`, `equiv_text_dates`, `equiv_math_arrays` and `equiv_chain_names_hidden` in `sheetrs-compile` |
 | A formula that the parser does not read is an error value that does not keep every cell, and the compiler warns that cells that stay hold an error value; with none there is no warning. | `unreadable_formula_is_an_error_value_that_is_warned` and `no_error_values_no_warning` in `sheetrs-compile` |
-| `sheetrs compile` prunes with no flag, and the flag `--prune` is no longer an option. | `compile_prunes_no_prune_flag` in `sheetrs-cli` |
+| `sheetrs compile` prunes with no flag, and `--prune` is refused. | `compile_refuses_the_prune_flag` in `sheetrs-cli` |

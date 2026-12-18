@@ -84,6 +84,25 @@ fn compile_prunes_what_no_formula_reads() -> TestResult {
     Ok(())
 }
 
+#[test]
+fn compile_refuses_the_prune_flag() -> TestResult {
+    let dir = directory("prune-flag")?;
+    let (xlsx, out) = (dir.join("model.xlsx"), dir.join("out.bin"));
+    book(&xlsx)?;
+    let refused = sheetrs(&[
+        "compile",
+        xlsx.to_str().expect("path"),
+        "--prune",
+        "--payload-only",
+        "-o",
+        out.to_str().expect("path"),
+    ])?;
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("--prune is not an option"));
+    assert!(!out.exists());
+    Ok(())
+}
+
 /// A workbook whose only formula is `TODAY()`.
 fn today_book(path: &Path) -> TestResult {
     today_book_of(path, sheetrs_core::DateSystem::Date1900)
@@ -658,49 +677,226 @@ fn a_declared_manifest_gives_the_inputs_and_outputs_of_a_run() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn run_writes_the_book_it_calculated() -> TestResult {
-    let dir = directory("run-output-book")?;
+/// `run` of `model.xlsx` with the inputs `A1:A2` = 5, 7 and `--output-book` at `book`, and `--output` at `outputs` when
+/// it is given.
+fn run_with_book(
+    dir: &Directory,
+    book_name: &str,
+    outputs: Option<&Path>,
+) -> Result<Output, Box<dyn std::error::Error>> {
     let xlsx = dir.join("model.xlsx");
     book(&xlsx)?;
-    let xlsx_arg = xlsx.to_str().expect("path");
     let input = dir.join("in.json");
     std::fs::write(&input, r#"{"Model!A1:A2": [5, 7]}"#)?;
-    let (written, outputs) = (dir.join("written.xlsx"), dir.join("written.json"));
-    ok(&sheetrs(&[
+    let written = dir.join(book_name);
+    let mut arguments = vec![
         "run",
-        xlsx_arg,
+        xlsx.to_str().expect("path"),
         "--input",
         input.to_str().expect("path"),
         "--output-book",
         written.to_str().expect("path"),
-        "--output",
-        outputs.to_str().expect("path"),
-    ])?);
+    ];
+    if let Some(outputs) = outputs {
+        arguments.extend(["--output", outputs.to_str().expect("path")]);
+    }
+    sheetrs(&arguments)
+}
+
+/// The value at (`row`, `col`) of `Model` in the XLSX file at `path`.
+fn model_value(
+    path: &Path,
+    row: u32,
+    col: u32,
+) -> Result<Option<Value>, Box<dyn std::error::Error>> {
+    let back = sheetrs_xlsx::read(std::fs::File::open(path)?)?;
+    Ok(back
+        .sheet("Model")
+        .and_then(|model| model.get(CellPos { row, col }))
+        .map(|cell| cell.to_cell().value))
+}
+
+#[test]
+fn the_book_that_run_writes_has_the_calculated_values_and_the_whole_workbook() -> TestResult {
+    let dir = directory("run-output-book")?;
+    ok(&run_with_book(&dir, "written.xlsx", None)?);
+    let written = dir.join("written.xlsx");
+    assert_eq!(model_value(&written, 0, 1)?, Some(Value::Number(35.0)));
+    assert_eq!(model_value(&written, 0, 0)?, Some(Value::Number(5.0)));
+    // The label that no formula reads is in the book, which is not pruned.
+    assert_eq!(
+        model_value(&written, 5, 5)?,
+        Some(Value::Text("label".into()))
+    );
+    Ok(())
+}
+
+#[test]
+fn the_data_output_of_a_run_that_writes_a_book_is_the_one_of_the_book() -> TestResult {
+    let dir = directory("run-book-and-outputs")?;
+    let outputs = dir.join("written.json");
+    ok(&run_with_book(&dir, "written.xlsx", Some(&outputs))?);
     assert_eq!(
         std::fs::read_to_string(&outputs)?,
         "{\"version\":1,\"outputs\":{\"Model!B1\":35.0}}\n"
     );
-    let back = sheetrs_xlsx::read(std::fs::File::open(&written)?)?;
-    let model = back.sheet("Model").expect("sheet");
-    let value = |row, col| {
-        model
-            .get(CellPos { row, col })
-            .map(|cell| cell.to_cell().value)
-    };
-    assert_eq!(value(0, 1), Some(Value::Number(35.0)));
-    assert_eq!(value(0, 0), Some(Value::Number(5.0)));
-    // The label that no formula reads is in the book, which is not pruned.
-    assert_eq!(value(5, 5), Some(Value::Text("label".into())));
-    // Without `--output` the data output is not written.
-    let quiet = sheetrs(&[
+    assert_eq!(
+        model_value(&dir.join("written.xlsx"), 0, 1)?,
+        Some(Value::Number(35.0))
+    );
+    Ok(())
+}
+
+#[test]
+fn run_with_only_an_output_book_prints_no_data() -> TestResult {
+    let dir = directory("run-only-book")?;
+    let run = run_with_book(&dir, "written.xlsx", None)?;
+    assert_eq!(ok(&run), "");
+    assert!(dir.join("written.xlsx").is_file());
+    Ok(())
+}
+
+#[test]
+fn an_output_book_with_an_extension_that_is_no_format_has_the_format_of_the_book() -> TestResult {
+    let dir = directory("run-book-format")?;
+    ok(&run_with_book(&dir, "written.dat", None)?);
+    assert_eq!(
+        model_value(&dir.join("written.dat"), 0, 1)?,
+        Some(Value::Number(35.0))
+    );
+    Ok(())
+}
+
+#[test]
+fn an_output_that_is_no_place_of_the_book_fails_and_writes_no_book() -> TestResult {
+    let dir = directory("run-bad-output")?;
+    let (xlsx, manifest, written) = (
+        dir.join("model.xlsx"),
+        dir.join("m.json"),
+        dir.join("written.xlsx"),
+    );
+    book(&xlsx)?;
+    std::fs::write(
+        &manifest,
+        r#"{"version": 2, "outputs": [{"ref": "Nowhere!A1"}]}"#,
+    )?;
+    let refused = sheetrs(&[
         "run",
-        xlsx_arg,
+        xlsx.to_str().expect("path"),
+        "--manifest",
+        manifest.to_str().expect("path"),
         "--output-book",
-        dir.join("quiet.ods").to_str().expect("path"),
+        written.to_str().expect("path"),
     ])?;
-    assert_eq!(ok(&quiet), "");
-    assert!(dir.join("quiet.ods").is_file());
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("Nowhere"),
+        "{}",
+        String::from_utf8_lossy(&refused.stderr)
+    );
+    assert!(!written.exists());
+    Ok(())
+}
+
+#[test]
+fn run_reads_a_csv_book() -> TestResult {
+    let dir = directory("run-csv")?;
+    let (csv, manifest, input) = (
+        dir.join("model.csv"),
+        dir.join("m.json"),
+        dir.join("in.json"),
+    );
+    std::fs::write(&csv, "2,3\n")?;
+    std::fs::write(
+        &manifest,
+        r#"{"version": 2, "inputs": [{"ref": "model!A1"}], "outputs": [{"ref": "model!A1"}, {"ref": "model!B1"}]}"#,
+    )?;
+    std::fs::write(&input, r#"{"model!A1": 10}"#)?;
+    assert_eq!(
+        ok(&sheetrs(&[
+            "run",
+            csv.to_str().expect("path"),
+            "--manifest",
+            manifest.to_str().expect("path"),
+            "--input",
+            input.to_str().expect("path"),
+        ])?),
+        "{\"version\":1,\"outputs\":{\"model!A1\":10.0,\"model!B1\":3.0}}\n"
+    );
+    Ok(())
+}
+
+/// A workbook whose `S!A1` is `body`, a formula.
+fn formula_book(path: &Path, body: &str) -> TestResult {
+    let mut workbook = Workbook::new();
+    let mut builder = workbook.sheet_builder("S");
+    builder.set(
+        CellPos { row: 0, col: 0 },
+        &Cell {
+            value: Value::Number(0.0),
+            formula: Some(Formula::Text(body.to_owned())),
+            stale: true,
+        },
+    )?;
+    builder.finish();
+    sheetrs_xlsx::write(&workbook, std::fs::File::create(path)?)?;
+    Ok(())
+}
+
+/// The text that `run` prints for `S!A1` of a book whose formula is `body`, with `extra` options.
+fn run_formula(body: &str, extra: &[&str]) -> Result<String, Box<dyn std::error::Error>> {
+    let dir = directory("run-formula")?;
+    let xlsx = dir.join("f.xlsx");
+    formula_book(&xlsx, body)?;
+    let mut arguments = vec!["run", xlsx.to_str().expect("path")];
+    arguments.extend(extra);
+    Ok(ok(&sheetrs(&arguments)?))
+}
+
+#[test]
+fn the_seed_fixes_the_result_of_rand() -> TestResult {
+    let seven = run_formula("RAND()", &["--seed", "7"])?;
+    assert_eq!(seven, run_formula("RAND()", &["--seed", "7"])?);
+    assert_ne!(seven, run_formula("RAND()", &["--seed", "8"])?);
+    assert_eq!(
+        seven,
+        "{\"version\":1,\"outputs\":{\"S!A1\":0.3898297483912715}}\n"
+    );
+    Ok(())
+}
+
+#[test]
+fn an_artifact_writes_the_book_and_the_outputs_of_one_run() -> TestResult {
+    let dir = directory("artifact-book-and-outputs")?;
+    let (xlsx, program) = (dir.join("model.xlsx"), dir.join("program"));
+    book(&xlsx)?;
+    ok(&sheetrs(&[
+        "compile",
+        xlsx.to_str().expect("path"),
+        "--embed-book",
+        "--runtime",
+        env!("CARGO_BIN_EXE_sheetrs-runtime"),
+        "-o",
+        program.to_str().expect("path"),
+    ])?);
+    let input = dir.join("in.json");
+    std::fs::write(&input, r#"{"Model!A1:A2": [5, 7]}"#)?;
+    let (written, outputs) = (dir.join("written.xlsx"), dir.join("written.json"));
+    ok(&Command::new(&program)
+        .args([
+            "--input",
+            input.to_str().expect("path"),
+            "--output-book",
+            written.to_str().expect("path"),
+            "--output",
+            outputs.to_str().expect("path"),
+        ])
+        .output()?);
+    assert_eq!(
+        std::fs::read_to_string(&outputs)?,
+        "{\"version\":1,\"outputs\":{\"Model!B1\":35.0}}\n"
+    );
+    assert_eq!(model_value(&written, 0, 1)?, Some(Value::Number(35.0)));
     Ok(())
 }
 
@@ -884,5 +1080,54 @@ fn a_locale_given_to_compile_is_fixed_in_the_artifact() -> TestResult {
         "en-US",
     ])?);
     assert_eq!(joined_text(&mut Command::new(&program))?, "1.5");
+    Ok(())
+}
+
+#[test]
+fn all_calculates_the_formulas_whose_cached_value_the_file_is_trusted_for() -> TestResult {
+    let dir = directory("run-all")?;
+    let xlsx = dir.join("cached.xlsx");
+    let mut workbook = Workbook::new();
+    let mut builder = workbook.sheet_builder("S");
+    builder.set(
+        CellPos { row: 0, col: 0 },
+        &Cell {
+            value: Value::Number(99.0),
+            formula: Some(Formula::Text("1+1".into())),
+            stale: false,
+        },
+    )?;
+    builder.finish();
+    sheetrs_xlsx::write(&workbook, std::fs::File::create(&xlsx)?)?;
+    let path = xlsx.to_str().expect("path");
+    assert_eq!(
+        ok(&sheetrs(&["run", path])?),
+        "{\"version\":1,\"outputs\":{\"S!A1\":99.0}}\n"
+    );
+    assert_eq!(
+        ok(&sheetrs(&["run", path, "--all"])?),
+        "{\"version\":1,\"outputs\":{\"S!A1\":2.0}}\n"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_locale_option_wins_over_the_locale_of_the_manifest_of_a_run() -> TestResult {
+    let dir = directory("run-locale-manifest")?;
+    let (xlsx, manifest) = (dir.join("plain.xlsx"), dir.join("manifest.json"));
+    locale_book(&xlsx, None)?;
+    let xlsx_arg = xlsx.to_str().expect("path");
+    let detected = sheetrs(&["manifest", xlsx_arg])?;
+    let text = String::from_utf8(detected.stdout)?.replacen('{', "{\"locale\": \"es-CO\",", 1);
+    std::fs::write(&manifest, text)?;
+    let manifest_arg = manifest.to_str().expect("path");
+    let run = |extra: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_sheetrs"));
+        command.args(["run", xlsx_arg, "--manifest", manifest_arg]);
+        command.args(extra);
+        joined_text(&mut command)
+    };
+    assert_eq!(run(&[])?, "1,5");
+    assert_eq!(run(&["--locale", "en-US"])?, "1.5");
     Ok(())
 }
