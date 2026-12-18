@@ -34,7 +34,7 @@ changed by them.
   XLSX `allowBlank` absent is false; the empty cells do not matter to a validation of any value.
 - XLSX `extLst`: the `x14:dataValidations` of `ext` (the form for lists that refer to other sheets,
   with the formulas in `xm:f` and the areas in the `xm:sqref` element) are read like the ones of the
-  sheet, in the order they come; the oracle reads them too (`ext_validations_cover_the_cells_the_oracle_reads`).
+  sheet, in the order they come; the oracle reads them too (`ext_validations_cover_the_cells_the_oracle_reads`, `ext_validations_have_the_kind_the_oracle_reads`).
 - Writing ODS: every validation is written in `table:content-validations` as `val1`, `val2`... with the
   condition in `of:`, `table:allow-empty-cell`, the arrow (`no`, `sort-ascending`, or `unsorted` for a
   list), the base cell (the top-left cell of its areas) and its messages, and each cell it covers names it,
