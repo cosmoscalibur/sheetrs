@@ -2684,10 +2684,15 @@ mod tests {
         assert_eq!(read.array_extents, graph.array_extents);
     }
 
-    #[test]
-    fn shared_groups_beyond_the_kept_ones_read_as_the_first() {
-        // Past the groups a reader keeps, so that it empties its cache at least once.
-        let groups = u32::try_from(GROUPS_KEPT).expect("a small number") + 76;
+    /// A count of shared groups past the ones a reader keeps, so that it empties its cache at least once.
+    fn shared_groups() -> u32 {
+        u32::try_from(GROUPS_KEPT).expect("a small number") + 76
+    }
+
+    /// A sheet of `shared_groups()` groups, each an anchor that reads the cell below it and a member that
+    /// reads the cell below its own.
+    fn workbook_of_shared_groups() -> Workbook {
+        let groups = shared_groups();
         let mut workbook = Workbook::new();
         let mut builder = workbook.sheet_builder("S");
         for group in 0..groups {
@@ -2726,8 +2731,14 @@ mod tests {
                 .expect("the member fits");
         }
         builder.finish_loaded();
+        workbook
+    }
+
+    #[test]
+    fn a_shared_member_reads_the_cell_below_its_anchors() {
+        let workbook = workbook_of_shared_groups();
         let graph = Graph::of(&workbook);
-        for group in 0..groups {
+        for group in 0..shared_groups() {
             let row = 2 * group + 1;
             assert_eq!(
                 graph.readers_of(0, (row, row), (1, 1)),
@@ -2735,6 +2746,11 @@ mod tests {
                 "the member of group {group} reads the cell below its anchor's"
             );
         }
+    }
+
+    #[test]
+    fn a_reader_keeps_no_more_groups_than_its_limit_and_reads_every_member() {
+        let workbook = workbook_of_shared_groups();
         let view = workbook.sheet("S").expect("the sheet");
         let mut reader = Reader::new(
             &workbook,
@@ -2743,7 +2759,7 @@ mod tests {
                 sheets: Some(&["S"]),
             },
         );
-        for group in 0..groups {
+        for group in 0..shared_groups() {
             let member = CellPos {
                 row: 2 * group + 1,
                 col: 0,
