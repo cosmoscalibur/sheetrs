@@ -177,8 +177,17 @@ mod tests {
             let target = Target::parse(text).expect("parses");
             assert_eq!(target.to_string(), text);
         }
+    }
+
+    #[test]
+    fn a_range_written_backwards_is_displayed_from_its_first_corner() {
         let backwards = Target::parse("S!B3:A1").expect("parses");
         assert_eq!(backwards.to_string(), "S!A1:B3");
+    }
+
+    #[test]
+    fn a_range_written_backwards_has_the_rows_and_columns_between_its_corners() {
+        let backwards = Target::parse("S!B3:A1").expect("parses");
         assert_eq!((backwards.rows(), backwards.columns()), (3, 2));
     }
 
