@@ -70,6 +70,17 @@ fn ok(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
+/// Runs `command` with `input` on its standard input.
+fn with_stdin(command: &mut Command, input: &[u8]) -> Result<Output, Box<dyn std::error::Error>> {
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    std::io::Write::write_all(&mut child.stdin.take().expect("stdin"), input)?;
+    Ok(child.wait_with_output()?)
+}
+
 #[test]
 fn compile_prunes_what_no_formula_reads() -> TestResult {
     let dir = directory("prune")?;
@@ -84,9 +95,10 @@ fn compile_prunes_what_no_formula_reads() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn compile_refuses_the_prune_flag() -> TestResult {
-    let dir = directory("prune-flag")?;
+/// `compile` with the flag `--prune` of the model in `dir`, and the path where it would write the payload.
+fn compile_with_prune(
+    dir: &Directory,
+) -> Result<(Output, std::path::PathBuf), Box<dyn std::error::Error>> {
     let (xlsx, out) = (dir.join("model.xlsx"), dir.join("out.bin"));
     book(&xlsx)?;
     let refused = sheetrs(&[
@@ -97,8 +109,29 @@ fn compile_refuses_the_prune_flag() -> TestResult {
         "-o",
         out.to_str().expect("path"),
     ])?;
+    Ok((refused, out))
+}
+
+#[test]
+fn compile_refuses_the_prune_flag() -> TestResult {
+    let dir = directory("prune-flag")?;
+    let (refused, _) = compile_with_prune(&dir)?;
     assert_eq!(refused.status.code(), Some(1));
+    Ok(())
+}
+
+#[test]
+fn compile_says_that_the_prune_flag_is_not_an_option() -> TestResult {
+    let dir = directory("prune-flag-message")?;
+    let (refused, _) = compile_with_prune(&dir)?;
     assert!(String::from_utf8_lossy(&refused.stderr).contains("--prune is not an option"));
+    Ok(())
+}
+
+#[test]
+fn compile_writes_no_payload_when_it_refuses_the_prune_flag() -> TestResult {
+    let dir = directory("prune-flag-output")?;
+    let (_, out) = compile_with_prune(&dir)?;
     assert!(!out.exists());
     Ok(())
 }
@@ -380,10 +413,17 @@ fn the_manifest_of_a_payload_states_the_now_it_was_compiled_with() -> TestResult
             &["--payload", &payload, "--manifest"],
         )?))
     };
-    assert!(manifest("utc")?.contains(r#""now": "utc""#));
-    assert!(manifest("+05:30")?.contains(r#""now": "+05:30""#));
-    assert!(manifest("2023-03-15T23:00:00-05:00")?.contains(r#""now": "2023-03-15T23:00:00""#));
-    assert!(manifest("50000.5")?.contains(r#""now": 50000.5"#));
+    for (given, stated) in [
+        ("utc", r#""now": "utc""#),
+        ("+05:30", r#""now": "+05:30""#),
+        (
+            "2023-03-15T23:00:00-05:00",
+            r#""now": "2023-03-15T23:00:00""#,
+        ),
+        ("50000.5", r#""now": 50000.5"#),
+    ] {
+        assert!(manifest(given)?.contains(stated), "{given}");
+    }
     Ok(())
 }
 
@@ -397,14 +437,12 @@ fn the_manifest_of_a_payload_compiled_without_now_states_none() -> TestResult {
     Ok(())
 }
 
-/// A compilation for WebAssembly takes any `--now`, the local clock included.
-#[test]
-fn compile_for_webassembly_takes_the_local_clock() -> TestResult {
-    let dir = directory("now-wasm-target")?;
+/// The arguments of a compilation of the `TODAY()` book in `dir` for WebAssembly.
+fn compile_for_webassembly(dir: &Directory) -> Result<Vec<String>, Box<dyn std::error::Error>> {
     let book = dir.join("today.xlsx");
     today_book(&book)?;
     let payload = dir.join("wasm.payload");
-    let base = [
+    Ok([
         "compile",
         book.to_str().expect("path"),
         "--payload-only",
@@ -412,9 +450,30 @@ fn compile_for_webassembly_takes_the_local_clock() -> TestResult {
         "wasm32-wasip1",
         "-o",
         payload.to_str().expect("path"),
-    ];
-    ok(&sheetrs(&base)?);
-    ok(&sheetrs(&[&base[..], &["--now", "local"]].concat())?);
+    ]
+    .map(str::to_owned)
+    .to_vec())
+}
+
+#[test]
+fn compile_for_webassembly_takes_no_now() -> TestResult {
+    let dir = directory("now-wasm-target")?;
+    let base = compile_for_webassembly(&dir)?;
+    ok(&sheetrs(
+        &base.iter().map(String::as_str).collect::<Vec<_>>(),
+    )?);
+    Ok(())
+}
+
+/// A compilation for WebAssembly takes any `--now`, the local clock included.
+#[test]
+fn compile_for_webassembly_takes_the_local_clock() -> TestResult {
+    let dir = directory("now-wasm-target-local")?;
+    let mut arguments = compile_for_webassembly(&dir)?;
+    arguments.extend(["--now".to_owned(), "local".to_owned()]);
+    ok(&sheetrs(
+        &arguments.iter().map(String::as_str).collect::<Vec<_>>(),
+    )?);
     Ok(())
 }
 
@@ -573,21 +632,27 @@ fn an_artifact_reads_its_inputs_from_a_file_and_prints_its_outputs() -> TestResu
 }
 
 #[test]
-fn an_artifact_reads_its_inputs_from_the_standard_input_and_writes_its_outputs_to_a_file()
--> TestResult {
+fn an_artifact_reads_its_inputs_from_the_standard_input() -> TestResult {
     let dir = directory("artifact-stdin")?;
     let program = compile_artifact(&dir, true)?;
-    let out = dir.join("out.json");
-    let mut child = Command::new(&program)
-        .args(["--input", "-", "--output", out.to_str().expect("path")])
-        .stdin(Stdio::piped())
-        .spawn()?;
-    std::io::Write::write_all(
-        &mut child.stdin.take().expect("stdin"),
+    let output = with_stdin(
+        Command::new(&program).args(["--input", "-"]),
         br#"{"Model!A1:A2": [1, 1]}"#,
     )?;
-    assert!(child.wait()?.success());
-    assert!(std::fs::read_to_string(&out)?.contains(r#""Model!B1":1.0"#));
+    assert!(ok(&output).contains(r#""Model!B1":1.0"#));
+    Ok(())
+}
+
+#[test]
+fn an_artifact_writes_its_outputs_to_a_file() -> TestResult {
+    let dir = directory("artifact-output-file")?;
+    let program = compile_artifact(&dir, true)?;
+    let input = inputs_in(&dir)?;
+    let out = dir.join("out.json");
+    ok(&Command::new(&program)
+        .args(["--input", &input, "--output", out.to_str().expect("path")])
+        .output()?);
+    assert!(std::fs::read_to_string(&out)?.contains(r#""Model!B1":35.0"#));
     Ok(())
 }
 
@@ -616,6 +681,17 @@ fn an_artifact_without_the_book_refuses_to_write_one() -> TestResult {
         .arg(&whole)
         .output()?;
     assert!(!refused.status.success());
+    Ok(())
+}
+
+#[test]
+fn an_artifact_without_the_book_says_which_option_embeds_it() -> TestResult {
+    let dir = directory("artifact-bare-message")?;
+    let bare = compile_artifact(&dir, false)?;
+    let refused = Command::new(&bare)
+        .arg("--output-book")
+        .arg(dir.join("whole.xlsx"))
+        .output()?;
     assert!(String::from_utf8_lossy(&refused.stderr).contains("--embed-book"));
     Ok(())
 }
@@ -642,7 +718,7 @@ fn the_manifest_prints_to_the_standard_output_without_an_output_option() -> Test
     Ok(())
 }
 
-/// `-o -` prints to the standard output, as the outputs of a run do, and writes no file.
+/// `-o -` prints to the standard output, as the outputs of a run do.
 #[test]
 fn the_manifest_with_a_dash_as_output_prints_to_the_standard_output() -> TestResult {
     let dir = directory("manifest-dash")?;
@@ -653,6 +729,17 @@ fn the_manifest_with_a_dash_as_output_prints_to_the_standard_output() -> TestRes
         .current_dir(&*dir)
         .output()?;
     assert_eq!(ok(&dash), printed);
+    Ok(())
+}
+
+#[test]
+fn the_manifest_with_a_dash_as_output_writes_no_file() -> TestResult {
+    let dir = directory("manifest-dash-file")?;
+    let xlsx = model_in(&dir)?;
+    ok(&Command::new(env!("CARGO_BIN_EXE_sheetrs"))
+        .args(["manifest", &xlsx, "-o", "-"])
+        .current_dir(&*dir)
+        .output()?);
     assert!(!dir.join("-").exists(), "a file named - was written");
     Ok(())
 }
@@ -680,6 +767,12 @@ fn payload_file_runs_under_runtime() -> TestResult {
 fn a_runtime_without_a_payload_fails() -> TestResult {
     let output = Command::new(env!("CARGO_BIN_EXE_sheetrs-runtime")).output()?;
     assert!(!output.status.success());
+    Ok(())
+}
+
+#[test]
+fn a_runtime_without_a_payload_says_that_it_has_no_compiled_workbook() -> TestResult {
+    let output = Command::new(env!("CARGO_BIN_EXE_sheetrs-runtime")).output()?;
     assert!(String::from_utf8_lossy(&output.stderr).contains("no compiled workbook"));
     Ok(())
 }
@@ -769,7 +862,8 @@ fn compile_warns_when_a_cell_that_stays_uses_a_macro() -> TestResult {
         "-o",
         payload.to_str().expect("path"),
     ])?;
-    assert!(output.status.success() && warned(&output));
+    ok(&output);
+    assert!(warned(&output));
     Ok(())
 }
 
@@ -785,7 +879,8 @@ fn compile_does_not_warn_when_no_cell_uses_a_macro() -> TestResult {
         "-o",
         payload.to_str().expect("path"),
     ])?;
-    assert!(output.status.success() && !warned(&output));
+    ok(&output);
+    assert!(!warned(&output));
     Ok(())
 }
 
@@ -821,7 +916,8 @@ fn the_runtime_of_a_payload_warns_when_a_cell_uses_a_macro() -> TestResult {
     let output = Command::new(env!("CARGO_BIN_EXE_sheetrs-runtime"))
         .args(["--payload", payload_arg])
         .output()?;
-    assert!(output.status.success() && warned(&output));
+    ok(&output);
+    assert!(warned(&output));
     Ok(())
 }
 
@@ -848,7 +944,18 @@ fn an_artifact_and_a_run_of_its_book_give_the_same_outputs() -> TestResult {
         .output()?);
     let run = ok(&sheetrs(&["run", xlsx_arg, "--input", input_arg])?);
     assert_eq!(artifact, run);
-    assert_eq!(run, "{\"version\":1,\"outputs\":{\"Model!B1\":35.0}}\n");
+    Ok(())
+}
+
+#[test]
+fn run_gives_the_outputs_of_the_inputs_it_is_given() -> TestResult {
+    let dir = directory("run-inputs")?;
+    let xlsx = model_in(&dir)?;
+    let input = inputs_in(&dir)?;
+    assert_eq!(
+        ok(&sheetrs(&["run", &xlsx, "--input", &input])?),
+        "{\"version\":1,\"outputs\":{\"Model!B1\":35.0}}\n"
+    );
     Ok(())
 }
 
@@ -864,25 +971,38 @@ fn run_calculates_a_book_with_the_detected_manifest() -> TestResult {
     Ok(())
 }
 
-/// The input comes from the standard input and the outputs go to a file.
 #[test]
-fn run_reads_the_inputs_from_the_standard_input_and_writes_the_outputs_to_a_file() -> TestResult {
+fn run_reads_the_inputs_from_the_standard_input() -> TestResult {
     let dir = directory("run-stdin")?;
     let xlsx = model_in(&dir)?;
-    let out = dir.join("out.json");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_sheetrs"))
-        .args(["run", &xlsx, "--input", "-", "--output"])
-        .arg(&out)
-        .stdin(Stdio::piped())
-        .spawn()?;
-    std::io::Write::write_all(
-        &mut child.stdin.take().expect("stdin"),
+    let output = with_stdin(
+        Command::new(env!("CARGO_BIN_EXE_sheetrs")).args(["run", &xlsx, "--input", "-"]),
         br#"{"Model!A1:A2": [4, 4]}"#,
     )?;
-    assert!(child.wait()?.success());
+    assert_eq!(
+        ok(&output),
+        "{\"version\":1,\"outputs\":{\"Model!B1\":16.0}}\n"
+    );
+    Ok(())
+}
+
+#[test]
+fn run_writes_the_outputs_to_a_file() -> TestResult {
+    let dir = directory("run-output-file")?;
+    let xlsx = model_in(&dir)?;
+    let input = inputs_in(&dir)?;
+    let out = dir.join("out.json");
+    ok(&sheetrs(&[
+        "run",
+        &xlsx,
+        "--input",
+        &input,
+        "--output",
+        out.to_str().expect("path"),
+    ])?);
     assert_eq!(
         std::fs::read_to_string(&out)?,
-        "{\"version\":1,\"outputs\":{\"Model!B1\":16.0}}\n"
+        "{\"version\":1,\"outputs\":{\"Model!B1\":35.0}}\n"
     );
     Ok(())
 }
@@ -955,22 +1075,41 @@ fn model_value(
 }
 
 #[test]
-fn the_book_that_run_writes_has_the_calculated_values_and_the_whole_workbook() -> TestResult {
+fn the_book_that_run_writes_has_the_calculated_values() -> TestResult {
     let dir = directory("run-output-book")?;
     ok(&run_with_book(&dir, "written.xlsx", None)?);
-    let written = dir.join("written.xlsx");
-    assert_eq!(model_value(&written, 0, 1)?, Some(Value::Number(35.0)));
-    assert_eq!(model_value(&written, 0, 0)?, Some(Value::Number(5.0)));
-    // The label that no formula reads is in the book, which is not pruned.
     assert_eq!(
-        model_value(&written, 5, 5)?,
+        model_value(&dir.join("written.xlsx"), 0, 1)?,
+        Some(Value::Number(35.0))
+    );
+    Ok(())
+}
+
+#[test]
+fn the_book_that_run_writes_has_the_inputs_applied() -> TestResult {
+    let dir = directory("run-output-book-inputs")?;
+    ok(&run_with_book(&dir, "written.xlsx", None)?);
+    assert_eq!(
+        model_value(&dir.join("written.xlsx"), 0, 0)?,
+        Some(Value::Number(5.0))
+    );
+    Ok(())
+}
+
+/// The label that no formula reads is in the book, which is not pruned.
+#[test]
+fn the_book_that_run_writes_is_the_whole_workbook() -> TestResult {
+    let dir = directory("run-output-book-whole")?;
+    ok(&run_with_book(&dir, "written.xlsx", None)?);
+    assert_eq!(
+        model_value(&dir.join("written.xlsx"), 5, 5)?,
         Some(Value::Text("label".into()))
     );
     Ok(())
 }
 
 #[test]
-fn the_data_output_of_a_run_that_writes_a_book_is_the_one_of_the_book() -> TestResult {
+fn the_data_output_of_a_run_that_writes_a_book_is_the_one_of_the_calculation() -> TestResult {
     let dir = directory("run-book-and-outputs")?;
     let outputs = dir.join("written.json");
     ok(&run_with_book(&dir, "written.xlsx", Some(&outputs))?);
@@ -978,6 +1117,14 @@ fn the_data_output_of_a_run_that_writes_a_book_is_the_one_of_the_book() -> TestR
         std::fs::read_to_string(&outputs)?,
         "{\"version\":1,\"outputs\":{\"Model!B1\":35.0}}\n"
     );
+    Ok(())
+}
+
+#[test]
+fn the_book_of_a_run_that_writes_a_data_output_has_the_value_of_that_output() -> TestResult {
+    let dir = directory("run-book-and-outputs-book")?;
+    let outputs = dir.join("written.json");
+    ok(&run_with_book(&dir, "written.xlsx", Some(&outputs))?);
     assert_eq!(
         model_value(&dir.join("written.xlsx"), 0, 1)?,
         Some(Value::Number(35.0))
@@ -990,6 +1137,13 @@ fn run_with_only_an_output_book_prints_no_data() -> TestResult {
     let dir = directory("run-only-book")?;
     let run = run_with_book(&dir, "written.xlsx", None)?;
     assert_eq!(ok(&run), "");
+    Ok(())
+}
+
+#[test]
+fn run_with_only_an_output_book_writes_the_book() -> TestResult {
+    let dir = directory("run-only-book-file")?;
+    ok(&run_with_book(&dir, "written.xlsx", None)?);
     assert!(dir.join("written.xlsx").is_file());
     Ok(())
 }
@@ -1005,9 +1159,11 @@ fn an_output_book_with_an_extension_that_is_no_format_has_the_format_of_the_book
     Ok(())
 }
 
-#[test]
-fn an_output_that_is_no_place_of_the_book_fails_and_writes_no_book() -> TestResult {
-    let dir = directory("run-bad-output")?;
+/// `run` of the model in `dir` with a manifest whose output is no place of the book, and the path where it would write the
+/// book.
+fn run_with_an_output_out_of_the_book(
+    dir: &Directory,
+) -> Result<(Output, std::path::PathBuf), Box<dyn std::error::Error>> {
     let (xlsx, manifest, written) = (
         dir.join("model.xlsx"),
         dir.join("m.json"),
@@ -1026,12 +1182,33 @@ fn an_output_that_is_no_place_of_the_book_fails_and_writes_no_book() -> TestResu
         "--output-book",
         written.to_str().expect("path"),
     ])?;
+    Ok((refused, written))
+}
+
+#[test]
+fn an_output_that_is_no_place_of_the_book_fails() -> TestResult {
+    let dir = directory("run-bad-output")?;
+    let (refused, _) = run_with_an_output_out_of_the_book(&dir)?;
     assert_eq!(refused.status.code(), Some(1));
+    Ok(())
+}
+
+#[test]
+fn an_output_that_is_no_place_of_the_book_is_named_in_the_error() -> TestResult {
+    let dir = directory("run-bad-output-message")?;
+    let (refused, _) = run_with_an_output_out_of_the_book(&dir)?;
     assert!(
         String::from_utf8_lossy(&refused.stderr).contains("Nowhere"),
         "{}",
         String::from_utf8_lossy(&refused.stderr)
     );
+    Ok(())
+}
+
+#[test]
+fn an_output_that_is_no_place_of_the_book_writes_no_book() -> TestResult {
+    let dir = directory("run-bad-output-book")?;
+    let (_, written) = run_with_an_output_out_of_the_book(&dir)?;
     assert!(!written.exists());
     Ok(())
 }
@@ -1118,9 +1295,10 @@ fn the_seed_seven_gives_the_result_of_rand_of_its_sequence() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn an_artifact_writes_the_book_and_the_outputs_of_one_run() -> TestResult {
-    let dir = directory("artifact-book-and-outputs")?;
+/// A run of an artifact with the book embedded that writes the book and the outputs, and their paths.
+fn artifact_run_writing_both(
+    dir: &Directory,
+) -> Result<(std::path::PathBuf, std::path::PathBuf), Box<dyn std::error::Error>> {
     let (xlsx, program) = (dir.join("model.xlsx"), dir.join("program"));
     book(&xlsx)?;
     ok(&sheetrs(&[
@@ -1145,39 +1323,34 @@ fn an_artifact_writes_the_book_and_the_outputs_of_one_run() -> TestResult {
             outputs.to_str().expect("path"),
         ])
         .output()?);
+    Ok((written, outputs))
+}
+
+#[test]
+fn an_artifact_writes_the_outputs_of_a_run_that_writes_the_book() -> TestResult {
+    let dir = directory("artifact-book-and-outputs")?;
+    let (_, outputs) = artifact_run_writing_both(&dir)?;
     assert_eq!(
         std::fs::read_to_string(&outputs)?,
         "{\"version\":1,\"outputs\":{\"Model!B1\":35.0}}\n"
     );
+    Ok(())
+}
+
+#[test]
+fn an_artifact_writes_the_book_of_a_run_that_writes_the_outputs() -> TestResult {
+    let dir = directory("artifact-book-and-outputs-book")?;
+    let (written, _) = artifact_run_writing_both(&dir)?;
     assert_eq!(model_value(&written, 0, 1)?, Some(Value::Number(35.0)));
     Ok(())
 }
 
-/// `sheetrs run` refuses `file`, an artifact or a payload, and says how each of them runs.
-fn run_refuses_with_how_they_run(file: &Path) -> TestResult {
-    let refused = sheetrs(&["run", file.to_str().expect("path")])?;
-    assert!(!refused.status.success(), "{}", file.display());
-    let text = String::from_utf8_lossy(&refused.stderr);
-    assert!(
-        text.contains("`sheetrs run` executes a book")
-            && text.contains("an artifact runs itself")
-            && text.contains("sheetrs-runtime --payload FILE"),
-        "{text}"
-    );
-    Ok(())
-}
-
-#[test]
-fn run_refuses_an_artifact_and_says_how_it_runs() -> TestResult {
-    let dir = directory("run-refuses-artifact")?;
-    let artifact = compile_artifact(&dir, false)?;
-    run_refuses_with_how_they_run(&artifact)
-}
-
-#[test]
-fn run_refuses_a_payload_and_says_how_it_runs() -> TestResult {
-    let dir = directory("run-refuses-payload")?;
-    let xlsx = model_in(&dir)?;
+/// The artifact and the payload in `dir` that `sheetrs run` refuses.
+fn artifact_and_payload(
+    dir: &Directory,
+) -> Result<[std::path::PathBuf; 2], Box<dyn std::error::Error>> {
+    let artifact = compile_artifact(dir, false)?;
+    let xlsx = model_in(dir)?;
     let payload = dir.join("model.shrc");
     ok(&sheetrs(&[
         "compile",
@@ -1186,7 +1359,75 @@ fn run_refuses_a_payload_and_says_how_it_runs() -> TestResult {
         "-o",
         payload.to_str().expect("path"),
     ])?);
-    run_refuses_with_how_they_run(&payload)
+    Ok([artifact, payload])
+}
+
+/// What `sheetrs run` writes on the standard error when it refuses `file`.
+fn refusal_of_run(file: &Path) -> Result<String, Box<dyn std::error::Error>> {
+    let refused = sheetrs(&["run", file.to_str().expect("path")])?;
+    assert!(!refused.status.success(), "{}", file.display());
+    Ok(String::from_utf8_lossy(&refused.stderr).into_owned())
+}
+
+#[test]
+fn run_refuses_an_artifact() -> TestResult {
+    let dir = directory("run-refuses-artifact")?;
+    let [artifact, _] = artifact_and_payload(&dir)?;
+    let refused = sheetrs(&["run", artifact.to_str().expect("path")])?;
+    assert!(!refused.status.success());
+    Ok(())
+}
+
+#[test]
+fn run_refuses_a_payload() -> TestResult {
+    let dir = directory("run-refuses-payload")?;
+    let [_, payload] = artifact_and_payload(&dir)?;
+    let refused = sheetrs(&["run", payload.to_str().expect("path")])?;
+    assert!(!refused.status.success());
+    Ok(())
+}
+
+#[test]
+fn run_says_that_it_executes_a_book_when_it_refuses_an_artifact_or_a_payload() -> TestResult {
+    let dir = directory("run-refusal-book")?;
+    for file in artifact_and_payload(&dir)? {
+        let text = refusal_of_run(&file)?;
+        assert!(
+            text.contains("`sheetrs run` executes a book"),
+            "{}: {text}",
+            file.display()
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn run_says_that_an_artifact_runs_itself_when_it_refuses_an_artifact_or_a_payload() -> TestResult {
+    let dir = directory("run-refusal-artifact")?;
+    for file in artifact_and_payload(&dir)? {
+        let text = refusal_of_run(&file)?;
+        assert!(
+            text.contains("an artifact runs itself"),
+            "{}: {text}",
+            file.display()
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn run_says_how_the_runtime_runs_a_payload_when_it_refuses_an_artifact_or_a_payload() -> TestResult
+{
+    let dir = directory("run-refusal-payload")?;
+    for file in artifact_and_payload(&dir)? {
+        let text = refusal_of_run(&file)?;
+        assert!(
+            text.contains("sheetrs-runtime --payload FILE"),
+            "{}: {text}",
+            file.display()
+        );
+    }
+    Ok(())
 }
 
 #[test]

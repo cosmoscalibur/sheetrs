@@ -67,30 +67,57 @@ fn a_lint_with_findings_exits_with_one() -> TestResult {
 }
 
 #[test]
-fn the_text_report_lists_each_finding_under_its_sheet_and_rule() -> TestResult {
+fn the_text_report_lists_a_finding_under_its_sheet() -> TestResult {
     let dir = directory_with_the_book("format_text")?;
     let text = sheetrs(&dir, &["lint", "book.xlsx"])?;
     let shown = stdout(&text);
     assert!(shown.contains("sheet Model\n"), "{shown}");
+    Ok(())
+}
+
+#[test]
+fn the_text_report_lists_a_finding_under_its_rule() -> TestResult {
+    let dir = directory_with_the_book("format_text_rule")?;
+    let text = sheetrs(&dir, &["lint", "book.xlsx"])?;
+    let shown = stdout(&text);
     assert!(shown.contains(
         "  sheetrs/unreadable-formula\n    risk        B2  The formula =SUM(A20:A22 cannot be read; LibreOffice reads it as =SUM(A20:A22).\n"
     ), "{shown}");
     Ok(())
 }
 
-#[test]
-fn the_json_report_gives_the_severity_scope_and_place_of_a_finding() -> TestResult {
-    let dir = directory_with_the_book("format_json")?;
+/// The finding of the volatile function in the JSON report of the book of `name`.
+fn volatile_finding(name: &str) -> Result<Json, Box<dyn std::error::Error>> {
+    let dir = directory_with_the_book(name)?;
     let json = sheetrs(&dir, &["lint", "book.xlsx", "--format", "json"])?;
     let findings: Json = serde_json::from_str(&stdout(&json))?;
-    let volatile = findings
+    Ok(findings
         .as_array()
         .ok_or("a list")?
         .iter()
         .find(|finding| finding["rule"] == "perfectxl/volatile-function")
-        .ok_or("the volatile function")?;
-    assert_eq!(volatile["severity"], "observation");
-    assert_eq!(volatile["scope"], "range");
+        .ok_or("the volatile function")?
+        .clone())
+}
+
+#[test]
+fn the_json_report_gives_the_severity_of_a_finding() -> TestResult {
+    assert_eq!(
+        volatile_finding("format_json_severity")?["severity"],
+        "observation"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_json_report_gives_the_scope_of_a_finding() -> TestResult {
+    assert_eq!(volatile_finding("format_json_scope")?["scope"], "range");
+    Ok(())
+}
+
+#[test]
+fn the_json_report_gives_the_place_of_a_finding() -> TestResult {
+    let volatile = volatile_finding("format_json_place")?;
     assert_eq!(volatile["sheet"], "Model");
     assert_eq!(volatile["range"], "B1");
     Ok(())
@@ -375,14 +402,20 @@ fn is_old_at(name: &str, now: &str) -> Result<bool, Box<dyn std::error::Error>> 
 
 #[test]
 fn a_workbook_is_old_when_now_is_beyond_the_age_limit() -> TestResult {
-    assert!(is_old_at("old-date", "2025-01-02")?);
-    assert!(is_old_at("old-timestamp", "2030-06-15T12:00:00")?);
+    assert!(is_old_at("old-date", "2025-01-02")?, "a date");
+    assert!(
+        is_old_at("old-timestamp", "2030-06-15T12:00:00")?,
+        "a timestamp"
+    );
     Ok(())
 }
 
 #[test]
 fn a_workbook_is_not_old_when_now_is_within_the_age_limit() -> TestResult {
-    assert!(!is_old_at("young-date", "2024-12-30")?);
-    assert!(!is_old_at("young-timestamp", "2021-06-15T12:00:00")?);
+    assert!(!is_old_at("young-date", "2024-12-30")?, "a date");
+    assert!(
+        !is_old_at("young-timestamp", "2021-06-15T12:00:00")?,
+        "a timestamp"
+    );
     Ok(())
 }

@@ -320,7 +320,8 @@ fn wasm_gives_no_warning_for_a_workbook_compiled_with_the_utc_clock() -> TestRes
     let clock = Clock::new("wasm-clock-utc")?;
     let utc = clock.payload("utc", "NOW()", "utc")?;
     let output = clock.attempt(&utc, None)?;
-    assert!(output.status.success() && !warns(&output));
+    assert!(output.status.success());
+    assert!(!warns(&output));
     Ok(())
 }
 
@@ -330,7 +331,8 @@ fn wasm_gives_no_warning_when_the_run_sets_the_utc_clock() -> TestResult {
     let clock = Clock::new("wasm-clock-run-utc")?;
     let local = clock.payload("local", "NOW()", "local")?;
     let output = clock.attempt(&local, Some("utc"))?;
-    assert!(output.status.success() && !warns(&output));
+    assert!(output.status.success());
+    assert!(!warns(&output));
     Ok(())
 }
 
@@ -340,7 +342,8 @@ fn wasm_gives_no_warning_when_the_run_sets_a_serial_date() -> TestResult {
     let clock = Clock::new("wasm-clock-run-serial")?;
     let local = clock.payload("local", "NOW()", "local")?;
     let output = clock.attempt(&local, Some("45000.5"))?;
-    assert!(output.status.success() && !warns(&output));
+    assert!(output.status.success());
+    assert!(!warns(&output));
     Ok(())
 }
 
@@ -350,6 +353,7 @@ fn wasm_gives_no_warning_for_a_workbook_that_reads_no_clock() -> TestResult {
     let clock = Clock::new("wasm-clock-none")?;
     let reads_no_clock = clock.payload("none", "1+1", "local")?;
     let output = clock.attempt(&reads_no_clock, None)?;
-    assert!(output.status.success() && !warns(&output));
+    assert!(output.status.success());
+    assert!(!warns(&output));
     Ok(())
 }
