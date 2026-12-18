@@ -119,11 +119,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn names_translate_between_grammars() {
+    fn a_function_added_after_the_format_is_written_with_a_prefix_in_xlsx_and_ods() {
         assert_eq!(from_xlsx("_xlfn.concat"), Some("CONCAT"));
         assert_eq!(to_ods("CONCAT"), Some("COM.MICROSOFT.CONCAT"));
         assert_eq!(from_ods("COM.MICROSOFT.CONCAT"), Some("CONCAT"));
+    }
+
+    #[test]
+    fn a_function_of_the_first_version_is_written_as_it_is_in_xlsx() {
         assert_eq!(from_xlsx("SUM"), Some("SUM"));
+    }
+
+    #[test]
+    fn a_name_that_is_no_function_has_no_translation() {
         assert_eq!(from_xlsx("NOSUCH"), None);
         assert_eq!(from_xlsx("COL"), None);
     }
