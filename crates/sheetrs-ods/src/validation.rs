@@ -722,7 +722,7 @@ mod tests {
     }
 
     #[test]
-    fn validation_conditions_are_read_as_the_office_writes_them() {
+    fn a_whole_number_between_condition_is_read_with_its_kind_operator_and_limits() {
         let between = parsed("of:cell-content-is-whole-number() and cell-content-is-between(1,10)")
             .expect("known");
         assert_eq!(
@@ -739,18 +739,34 @@ mod tests {
                 "10"
             )
         );
+    }
+
+    #[test]
+    fn a_list_condition_is_read_with_its_items() {
         let list = parsed("of:cell-content-is-in-list(\"a\";\"b and c\";\"d;e\")").expect("known");
         assert_eq!(list.items, ["a", "b and c", "d;e"]);
+    }
+
+    #[test]
+    fn a_list_condition_over_a_range_is_read_as_its_reference() {
         let range = parsed("of:cell-content-is-in-list([.$D$1:.$D$3])").expect("known");
         assert_eq!(
             (range.items.len(), range.first.as_str()),
             (0, "[.$D$1:.$D$3]")
         );
+    }
+
+    #[test]
+    fn a_custom_condition_is_read_with_its_formula() {
         let custom = parsed("of:is-true-formula([.A7]>5)").expect("known");
         assert_eq!(
             (custom.kind, custom.first.as_str()),
             (ValidationKind::Custom, "[.A7]>5")
         );
+    }
+
+    #[test]
+    fn a_text_length_condition_is_read_with_its_operator() {
         let length = parsed("of:cell-content-text-length()>=2").expect("known");
         assert_eq!(
             (length.kind, length.operator, length.first.as_str()),
@@ -760,6 +776,10 @@ mod tests {
                 "2"
             )
         );
+    }
+
+    #[test]
+    fn a_decimal_condition_that_differs_from_a_cell_is_read_with_its_operator() {
         let not =
             parsed("of:cell-content-is-decimal-number() and cell-content()!=[.B1]").expect("known");
         assert_eq!(
