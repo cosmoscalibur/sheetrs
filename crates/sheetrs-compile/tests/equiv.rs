@@ -1070,9 +1070,11 @@ fn chains_ods_file_compiled_run_matches_the_workbook() -> TestResult {
     )
 }
 
+/// A workbook of the tests, the manifest that declares its outputs when it has one, and its label.
+type Case = (Spec, Option<Manifest>, &'static str);
+
 /// The workbooks of the tests that the engine builds, with their labels and the manifest that each one declares.
-fn built_cases() -> Result<Vec<(Spec, Option<Manifest>, &'static str)>, Box<dyn std::error::Error>>
-{
+fn built_cases() -> Result<Vec<Case>, Box<dyn std::error::Error>> {
     let (probe_book, probe_manifest) = probes()?;
     Ok(vec![
         (finance(), None, "finance"),
