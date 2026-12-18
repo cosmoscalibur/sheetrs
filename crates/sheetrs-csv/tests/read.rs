@@ -31,28 +31,41 @@ fn the_sheet_takes_the_name_the_caller_gives() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn a_formula_field_is_a_formula_only_when_the_option_asks() -> TestResult {
-    let text = "=1+1\n";
-    assert_eq!(
-        cell(text, &Options::comma_separated(), 0, 0)?,
-        Some(Value::Text("=1+1".into()))
-    );
+fn evaluated_formula_cell() -> Result<sheetrs_core::Cell, Box<dyn std::error::Error>> {
     let options = Options {
         formula_fields: FormulaFields::Evaluated,
         ..Options::comma_separated()
     };
-    let workbook = read(text.as_bytes(), "data", &options)?;
-    let cell = workbook
+    let workbook = read("=1+1\n".as_bytes(), "data", &options)?;
+    Ok(workbook
         .sheet("data")
         .and_then(|sheet| sheet.get(CellPos { row: 0, col: 0 }))
         .map(|view| view.to_cell())
-        .ok_or("cell")?;
+        .ok_or("cell")?)
+}
+
+#[test]
+fn a_formula_field_is_a_text_by_default() -> TestResult {
+    assert_eq!(
+        cell("=1+1\n", &Options::comma_separated(), 0, 0)?,
+        Some(Value::Text("=1+1".into()))
+    );
+    Ok(())
+}
+
+#[test]
+fn a_formula_field_is_a_formula_when_the_option_asks() -> TestResult {
+    let cell = evaluated_formula_cell()?;
     assert_eq!(
         cell.formula,
         Some(sheetrs_core::Formula::Text("=1+1".to_owned()))
     );
-    assert!(cell.stale);
+    Ok(())
+}
+
+#[test]
+fn a_formula_field_that_the_option_asks_for_is_calculated_again() -> TestResult {
+    assert!(evaluated_formula_cell()?.stale);
     Ok(())
 }
 
