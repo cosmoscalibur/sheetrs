@@ -59,10 +59,17 @@ fn directory_with_the_book(name: &str) -> Result<Directory, Box<dyn std::error::
 }
 
 #[test]
-fn the_text_report_lists_each_finding_under_its_sheet_and_rule_and_exits_with_one() -> TestResult {
-    let dir = directory_with_the_book("format_text")?;
+fn a_lint_with_findings_exits_with_one() -> TestResult {
+    let dir = directory_with_the_book("exit_findings")?;
     let text = sheetrs(&dir, &["lint", "book.xlsx"])?;
     assert_eq!(text.status.code(), Some(1), "{}", stderr(&text));
+    Ok(())
+}
+
+#[test]
+fn the_text_report_lists_each_finding_under_its_sheet_and_rule() -> TestResult {
+    let dir = directory_with_the_book("format_text")?;
+    let text = sheetrs(&dir, &["lint", "book.xlsx"])?;
     let shown = stdout(&text);
     assert!(shown.contains("sheet Model\n"), "{shown}");
     assert!(shown.contains(
@@ -72,11 +79,9 @@ fn the_text_report_lists_each_finding_under_its_sheet_and_rule_and_exits_with_on
 }
 
 #[test]
-fn the_json_report_gives_the_severity_scope_and_place_of_a_finding_and_exits_with_one() -> TestResult
-{
+fn the_json_report_gives_the_severity_scope_and_place_of_a_finding() -> TestResult {
     let dir = directory_with_the_book("format_json")?;
     let json = sheetrs(&dir, &["lint", "book.xlsx", "--format", "json"])?;
-    assert_eq!(json.status.code(), Some(1));
     let findings: Json = serde_json::from_str(&stdout(&json))?;
     let volatile = findings
         .as_array()
@@ -92,12 +97,19 @@ fn the_json_report_gives_the_severity_scope_and_place_of_a_finding_and_exits_wit
 }
 
 #[test]
-fn the_sarif_report_names_the_file_and_exits_with_one() -> TestResult {
-    let dir = directory_with_the_book("format_sarif")?;
+fn the_sarif_report_is_of_the_version_2_1_0() -> TestResult {
+    let dir = directory_with_the_book("format_sarif_version")?;
     let sarif = sheetrs(&dir, &["lint", "book.xlsx", "--format", "sarif"])?;
-    assert_eq!(sarif.status.code(), Some(1));
     let log: Json = serde_json::from_str(&stdout(&sarif))?;
     assert_eq!(log["version"], "2.1.0");
+    Ok(())
+}
+
+#[test]
+fn the_sarif_report_names_the_file() -> TestResult {
+    let dir = directory_with_the_book("format_sarif")?;
+    let sarif = sheetrs(&dir, &["lint", "book.xlsx", "--format", "sarif"])?;
+    let log: Json = serde_json::from_str(&stdout(&sarif))?;
     assert_eq!(
         log["runs"][0]["artifacts"][0]["location"]["uri"],
         "book.xlsx"
@@ -151,24 +163,31 @@ fn the_selection_and_the_severity_narrow_the_findings() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn the_settings_come_from_the_current_directory_or_from_config_and_the_flags_win() -> TestResult {
-    let dir = directory("settings")?;
-    // The text of the formula that cannot be read is written closed in an ODS, which reads it.
-    sheetrs_xlsx::write(&workbook()?, std::fs::File::create(dir.join("book.xlsx"))?)?;
+/// The directory of the book `book.xlsx` with the config `sheetrs-lint.toml` that selects only the volatile function.
+fn directory_with_the_config(name: &str) -> Result<Directory, Box<dyn std::error::Error>> {
+    let dir = directory_with_the_book(name)?;
     std::fs::write(
         dir.join("sheetrs-lint.toml"),
         "select = [\"perfectxl/volatile-function\"]\n",
     )?;
-    let rules = |output: &Output| -> Result<Vec<String>, Box<dyn std::error::Error>> {
-        let findings: Json = serde_json::from_str(&stdout(output))?;
-        Ok(findings
-            .as_array()
-            .ok_or("a list")?
-            .iter()
-            .filter_map(|finding| finding["rule"].as_str().map(str::to_owned))
-            .collect())
-    };
+    Ok(dir)
+}
+
+/// The rules of the findings that a json report lists.
+fn rules(output: &Output) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let findings: Json = serde_json::from_str(&stdout(output))?;
+    Ok(findings
+        .as_array()
+        .ok_or("a list")?
+        .iter()
+        .filter_map(|finding| finding["rule"].as_str().map(str::to_owned))
+        .collect())
+}
+
+/// The config of the current directory sets the settings.
+#[test]
+fn the_settings_come_from_the_config_of_the_current_directory() -> TestResult {
+    let dir = directory_with_the_config("settings_current")?;
     let found = sheetrs(&dir, &["lint", "book.xlsx", "--format", "json"])?;
     assert_eq!(
         rules(&found)?,
@@ -176,12 +195,28 @@ fn the_settings_come_from_the_current_directory_or_from_config_and_the_flags_win
         "{}",
         stderr(&found)
     );
+    Ok(())
+}
+
+#[test]
+fn the_settings_come_from_the_file_that_config_names() -> TestResult {
+    let dir = directory_with_the_config("settings_config")?;
     std::fs::write(
         dir.join("other.toml"),
         "select = [\"sheetrs\"]\nignore = [\"sheetrs/unreadable-formula\"]\n",
     )?;
     let other = sheetrs(&dir, &["lint", "book.xlsx", "--config", "other.toml"])?;
     assert_eq!(other.status.code(), Some(0), "{}", stdout(&other));
+    Ok(())
+}
+
+#[test]
+fn the_flags_win_over_the_config() -> TestResult {
+    let dir = directory_with_the_config("settings_flags")?;
+    std::fs::write(
+        dir.join("other.toml"),
+        "select = [\"sheetrs\"]\nignore = [\"sheetrs/unreadable-formula\"]\n",
+    )?;
     let flags = sheetrs(
         &dir,
         &[
@@ -206,52 +241,95 @@ fn the_settings_come_from_the_current_directory_or_from_config_and_the_flags_win
     Ok(())
 }
 
-#[test]
-fn what_cannot_be_read_is_an_error_of_use() -> TestResult {
-    let dir = directory("errors")?;
-    sheetrs_xlsx::write(&workbook()?, std::fs::File::create(dir.join("book.xlsx"))?)?;
+/// A lint with `arguments` in a directory with the book `book.xlsx` and the config `bad.toml` exits with the code of
+/// an error of use and writes `message` on the standard error.
+fn is_an_error_of_use(name: &str, arguments: &[&str], message: &str) -> TestResult {
+    let dir = directory_with_the_book(name)?;
     std::fs::write(
         dir.join("bad.toml"),
         "select = []\n[parameters]\nmax_sheet = 3\n",
     )?;
-    for (arguments, message) in [
-        (
-            &["lint", "book.xlsx", "--config", "bad.toml"][..],
-            "bad.toml: line 3: max_sheet is not a parameter",
-        ),
-        (
-            &["lint", "book.xlsx", "--select", "perfectxl/nothing"],
-            "perfectxl/nothing in select names no rule",
-        ),
-        (
-            &["lint", "book.xlsx", "--format", "xml"],
-            "--format is one of text, json or sarif",
-        ),
-        (
-            &["lint", "book.xlsx", "--severity", "high"],
-            "--severity is one of",
-        ),
-        (
-            &["lint", "book.xlsx", "--now", "not-a-moment"],
-            "\"not-a-moment\" is not a moment: use local, utc, an offset such as +05:30, a timestamp such as 2026-11-27T14:30:00 or a serial date",
-        ),
-        (&["lint", "missing.xlsx"], "No such file"),
-        (&["lint"], "usage"),
-        (&["lint", "book.xlsx", "other.xlsx"], "lint takes one book"),
-        (
-            &["lint", "book.xlsx", "--config", "absent.toml"],
-            "absent.toml",
-        ),
-    ] {
-        let output = sheetrs(&dir, arguments)?;
-        assert_eq!(output.status.code(), Some(2), "{arguments:?}");
-        assert!(
-            stderr(&output).contains(message),
-            "{arguments:?}: {}",
-            stderr(&output)
-        );
-    }
+    let output = sheetrs(&dir, arguments)?;
+    assert_eq!(output.status.code(), Some(2), "{arguments:?}");
+    assert!(
+        stderr(&output).contains(message),
+        "{arguments:?}: {}",
+        stderr(&output)
+    );
     Ok(())
+}
+
+#[test]
+fn a_config_with_an_unknown_parameter_is_an_error_of_use() -> TestResult {
+    is_an_error_of_use(
+        "error_parameter",
+        &["lint", "book.xlsx", "--config", "bad.toml"],
+        "bad.toml: line 3: max_sheet is not a parameter",
+    )
+}
+
+#[test]
+fn a_selection_that_names_no_rule_is_an_error_of_use() -> TestResult {
+    is_an_error_of_use(
+        "error_select",
+        &["lint", "book.xlsx", "--select", "perfectxl/nothing"],
+        "perfectxl/nothing in select names no rule",
+    )
+}
+
+#[test]
+fn an_unknown_format_is_an_error_of_use() -> TestResult {
+    is_an_error_of_use(
+        "error_format",
+        &["lint", "book.xlsx", "--format", "xml"],
+        "--format is one of text, json or sarif",
+    )
+}
+
+#[test]
+fn an_unknown_severity_is_an_error_of_use() -> TestResult {
+    is_an_error_of_use(
+        "error_severity",
+        &["lint", "book.xlsx", "--severity", "high"],
+        "--severity is one of",
+    )
+}
+
+#[test]
+fn a_now_that_is_no_moment_is_an_error_of_use() -> TestResult {
+    is_an_error_of_use(
+        "error_now",
+        &["lint", "book.xlsx", "--now", "not-a-moment"],
+        "\"not-a-moment\" is not a moment: use local, utc, an offset such as +05:30, a timestamp such as 2026-11-27T14:30:00 or a serial date",
+    )
+}
+
+#[test]
+fn a_missing_book_is_an_error_of_use() -> TestResult {
+    is_an_error_of_use("error_missing", &["lint", "missing.xlsx"], "No such file")
+}
+
+#[test]
+fn a_lint_without_a_book_is_an_error_of_use() -> TestResult {
+    is_an_error_of_use("error_no_book", &["lint"], "usage")
+}
+
+#[test]
+fn a_lint_of_two_books_is_an_error_of_use() -> TestResult {
+    is_an_error_of_use(
+        "error_two_books",
+        &["lint", "book.xlsx", "other.xlsx"],
+        "lint takes one book",
+    )
+}
+
+#[test]
+fn a_missing_config_is_an_error_of_use() -> TestResult {
+    is_an_error_of_use(
+        "error_config",
+        &["lint", "book.xlsx", "--config", "absent.toml"],
+        "absent.toml",
+    )
 }
 
 /// Writes `workbook` as an XLSX whose core properties say it was created at `created`.
@@ -274,30 +352,37 @@ fn book_created(path: &Path, created: &str) -> TestResult {
     Ok(())
 }
 
-#[test]
-fn the_age_of_a_workbook_is_measured_to_the_moment_of_now() -> TestResult {
-    let dir = directory("old-spreadsheet")?;
+/// Whether a lint at the moment `now` of the book created in 2020 reports it as an old spreadsheet.
+fn is_old_at(name: &str, now: &str) -> Result<bool, Box<dyn std::error::Error>> {
+    let dir = directory(name)?;
     book_created(&dir.join("book.xlsx"), "2020-01-01T00:00:00Z")?;
-    let old = |now: &str| -> Result<bool, Box<dyn std::error::Error>> {
-        let output = sheetrs(
-            &dir,
-            &[
-                "lint",
-                "book.xlsx",
-                "--now",
-                now,
-                "--select",
-                "perfectxl/old-spreadsheet",
-                "--format",
-                "json",
-            ],
-        )?;
-        let findings: Json = serde_json::from_str(&stdout(&output))?;
-        Ok(!findings.as_array().ok_or("a list")?.is_empty())
-    };
-    assert!(old("2025-01-02")?);
-    assert!(!old("2024-12-30")?);
-    assert!(old("2030-06-15T12:00:00")?);
-    assert!(!old("2021-06-15T12:00:00")?);
+    let output = sheetrs(
+        &dir,
+        &[
+            "lint",
+            "book.xlsx",
+            "--now",
+            now,
+            "--select",
+            "perfectxl/old-spreadsheet",
+            "--format",
+            "json",
+        ],
+    )?;
+    let findings: Json = serde_json::from_str(&stdout(&output))?;
+    Ok(!findings.as_array().ok_or("a list")?.is_empty())
+}
+
+#[test]
+fn a_workbook_is_old_when_now_is_beyond_the_age_limit() -> TestResult {
+    assert!(is_old_at("old-date", "2025-01-02")?);
+    assert!(is_old_at("old-timestamp", "2030-06-15T12:00:00")?);
+    Ok(())
+}
+
+#[test]
+fn a_workbook_is_not_old_when_now_is_within_the_age_limit() -> TestResult {
+    assert!(!is_old_at("young-date", "2024-12-30")?);
+    assert!(!is_old_at("young-timestamp", "2021-06-15T12:00:00")?);
     Ok(())
 }

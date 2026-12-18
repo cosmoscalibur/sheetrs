@@ -385,24 +385,38 @@ mod tests {
 
     use super::read_lint_arguments;
 
+    /// The moment that `lint` reads from `book.xlsx` with the `extra` arguments.
+    fn moment(extra: &[&str]) -> Now {
+        read_lint_arguments(
+            ["book.xlsx"]
+                .into_iter()
+                .chain(extra.iter().copied())
+                .map(str::to_owned)
+                .collect(),
+        )
+        .expect("arguments")
+        .now
+    }
+
     #[test]
-    fn the_moment_of_a_lint_is_the_local_clock_unless_now_gives_another() {
-        let arguments = |extra: &[&str]| {
-            read_lint_arguments(
-                ["book.xlsx"]
-                    .into_iter()
-                    .chain(extra.iter().copied())
-                    .map(str::to_owned)
-                    .collect(),
-            )
-            .expect("arguments")
-            .now
-        };
-        assert_eq!(arguments(&[]), Now::Local);
-        assert_eq!(arguments(&["--now", "utc"]), Now::Utc);
-        assert_eq!(arguments(&["--now", "46360.5"]), Now::Serial(46_360.5));
+    fn the_moment_of_a_lint_is_the_local_clock_without_now() {
+        assert_eq!(moment(&[]), Now::Local);
+    }
+
+    #[test]
+    fn now_utc_is_the_utc_clock_of_a_lint() {
+        assert_eq!(moment(&["--now", "utc"]), Now::Utc);
+    }
+
+    #[test]
+    fn now_with_a_serial_is_that_serial_of_a_lint() {
+        assert_eq!(moment(&["--now", "46360.5"]), Now::Serial(46_360.5));
+    }
+
+    #[test]
+    fn now_with_a_timestamp_is_that_timestamp_of_a_lint() {
         assert_eq!(
-            arguments(&["--now", "2026-12-04T10:00:00"]),
+            moment(&["--now", "2026-12-04T10:00:00"]),
             "2026-12-04T10:00:00".parse().expect("timestamp")
         );
     }
