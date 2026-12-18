@@ -612,6 +612,15 @@ fn example(name: &str) -> Result<(Workbook, Vec<Operation>), Box<dyn std::error:
                 rows("Ñandú", 1, 1),
             ],
         ),
+        other => return example_found_by_search(other),
+    })
+}
+
+/// The examples of hiding and showing, of the search and of the conversions.
+fn example_found_by_search(
+    name: &str,
+) -> Result<(Workbook, Vec<Operation>), Box<dyn std::error::Error>> {
+    Ok(match name {
         // Found by the random search. In this workbook some formulas depend on the hidden rows and
         // the caches are not the calculated ones, so hiding and showing rows that were shown marks
         // formulas stale, which showing alone would not.
@@ -751,8 +760,9 @@ fn runs_of_deletions_in_any_order_that_overlap_or_are_empty_give_their_union() -
     Ok(())
 }
 
-fn run_past_the_lines()
--> Result<(Workbook, Workbook, Result<Stats, sheetrs_ops::Error>), Box<dyn std::error::Error>> {
+type RunPastTheLines = (Workbook, Workbook, Result<Stats, sheetrs_ops::Error>);
+
+fn run_past_the_lines() -> Result<RunPastTheLines, Box<dyn std::error::Error>> {
     let base = fresh()?;
     let mut book = base.clone();
     let result = execute_in(
