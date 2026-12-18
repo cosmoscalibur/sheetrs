@@ -106,6 +106,10 @@ mod tests {
     fn bytes_that_a_code_page_leaves_undefined_are_replaced() {
         assert_eq!(decode(&[0x98, b'a'], 1251).as_deref(), Some("\u{FFFD}a"));
         assert_eq!(decode(&[0x93], 932).as_deref(), Some("\u{FFFD}"));
+    }
+
+    #[test]
+    fn a_code_page_without_a_table_gives_no_text() {
         assert_eq!(decode(&[0x80], 1252), None);
     }
 }

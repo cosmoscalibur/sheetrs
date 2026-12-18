@@ -124,7 +124,27 @@ mod tests {
     }
 
     #[test]
-    fn builtin_names_change_their_prefix_and_not_their_filter() -> Result<(), Error> {
+    fn builtin_names_change_their_prefix() -> Result<(), Error> {
+        let mut book = workbook();
+        load_names(
+            &mut book,
+            &[
+                entry("_xlnm.Print_Area", Some("0"), "S1!$A$1"),
+                entry("_xlnm.Print_Titles", None, "S1!$1:$1"),
+                entry("_xlnm._FilterDatabase", Some("0"), "S1!$A$1:$B$2"),
+            ],
+            &[],
+        )?;
+        let names: Vec<_> = book.names().iter().map(|name| name.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["Excel_BuiltIn_Print_Area", "Excel_BuiltIn_Print_Titles"]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_builtin_filter_database_keeps_its_name_unread() -> Result<(), Error> {
         let mut book = workbook();
         let unread = load_names(
             &mut book,
@@ -136,11 +156,6 @@ mod tests {
             &[],
         )?;
         assert_eq!(unread.len(), 1);
-        let names: Vec<_> = book.names().iter().map(|name| name.name.as_str()).collect();
-        assert_eq!(
-            names,
-            ["Excel_BuiltIn_Print_Area", "Excel_BuiltIn_Print_Titles"]
-        );
         Ok(())
     }
 

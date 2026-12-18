@@ -727,7 +727,10 @@ mod default_font_tests {
     fn only_the_first_font_is_read() {
         let first = r#"<fonts count="2"><font><sz val="12"/><name val="Arial"/></font><font><sz val="30"/><name val="Calibri"/></font></fonts>"#;
         assert_eq!(font(first), Ok(Some(("Arial".to_owned(), 12.0))));
-        // A differential style has fonts too, which are not the default font.
+    }
+
+    #[test]
+    fn the_fonts_of_a_differential_style_are_not_the_default_font() {
         for empty in [
             r#"<fonts count="0"></fonts><dxfs><dxf><font><sz val="20"/><name val="Arial"/></font></dxf></dxfs>"#,
             r#"<fonts count="0"/><dxfs><dxf><font><sz val="20"/><name val="Arial"/></font></dxf></dxfs>"#,
@@ -735,6 +738,10 @@ mod default_font_tests {
         ] {
             assert_eq!(font(empty), Ok(None), "{empty}");
         }
+    }
+
+    #[test]
+    fn a_font_without_a_name_and_a_size_is_not_the_default_font() {
         assert_eq!(font(r"<fonts><font/></fonts>"), Ok(None));
     }
 }

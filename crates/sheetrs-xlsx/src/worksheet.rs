@@ -951,11 +951,15 @@ mod tests {
     }
 
     #[test]
-    fn a_prefix_is_part_of_the_name_of_an_attribute() {
+    fn the_same_name_with_the_same_prefix_is_a_repeated_attribute() {
         assert!(matches!(
             ensure_well_formed(&element(r#"x:a="1" x:a="2""#), "sheet"),
             Err(Error::Xml { .. })
         ));
+    }
+
+    #[test]
+    fn a_prefix_is_part_of_the_name_of_an_attribute() {
         assert!(ensure_well_formed(&element(r#"x:a="1" y:a="2""#), "sheet").is_ok());
     }
 

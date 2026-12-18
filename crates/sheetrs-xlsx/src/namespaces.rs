@@ -321,11 +321,18 @@ mod tests {
     }
 
     #[test]
-    fn prefixed_elements_lose_their_prefix() {
+    fn the_root_of_prefixed_elements_declares_the_default_namespace_beside_the_prefix() {
         let text = rewritten(&format!(
             r#"<x:worksheet xmlns:x="{MAIN}"><x:sheetData><x:row r="1"><x:c r="A1"><x:v>5</x:v></x:c></x:row></x:sheetData></x:worksheet>"#
         ));
         assert!(text.starts_with(&format!(r#"<worksheet xmlns="{MAIN}" xmlns:x="{MAIN}">"#)));
+    }
+
+    #[test]
+    fn prefixed_elements_lose_their_prefix() {
+        let text = rewritten(&format!(
+            r#"<x:worksheet xmlns:x="{MAIN}"><x:sheetData><x:row r="1"><x:c r="A1"><x:v>5</x:v></x:c></x:row></x:sheetData></x:worksheet>"#
+        ));
         assert!(text.contains(
             "<sheetData><row r=\"1\"><c r=\"A1\"><v>5</v></c></row></sheetData></worksheet>"
         ));
@@ -340,7 +347,13 @@ mod tests {
             text.contains(r#"<c xmlns="urn:other" r="B1"><v>9</v></c>"#),
             "{text}"
         );
-        // The default namespace is the one of spreadsheets again once the foreign cell is closed.
+    }
+
+    #[test]
+    fn the_default_namespace_is_the_one_of_spreadsheets_again_once_a_foreign_cell_is_closed() {
+        let text = rewritten(&format!(
+            r#"<worksheet xmlns="{MAIN}" xmlns:x="{MAIN}"><x:sheetData><x:row r="1"><c xmlns="urn:other" r="B1"><v>9</v></c><x:c r="C1"/></x:row></x:sheetData></worksheet>"#
+        ));
         assert!(text.contains(r#"<c r="C1"/>"#), "{text}");
     }
 }

@@ -427,6 +427,10 @@ mod tests {
     fn the_prefix_of_the_relationships_follows_the_part() {
         let head = format!(r#"<workbook xmlns:rel="{RELATIONSHIPS_NAMESPACE}">"#);
         assert_eq!(relationship_prefix(&head), "rel");
+    }
+
+    #[test]
+    fn the_prefix_of_the_relationships_is_r_when_the_part_declares_none() {
         assert_eq!(relationship_prefix("<workbook>"), "r");
     }
 }

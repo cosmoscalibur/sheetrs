@@ -736,12 +736,16 @@ mod tests {
     use super::{resolve_target, without_calc_chain};
 
     #[test]
-    fn a_dropped_calculation_chain_is_named_nowhere() {
+    fn a_dropped_calculation_chain_is_not_named_in_the_content_types() {
         let types = br#"<Types><Override PartName="/xl/calcChain.xml" ContentType="x"/><Override PartName="/xl/styles.xml" ContentType="y"/></Types>"#;
         assert_eq!(
             String::from_utf8_lossy(&without_calc_chain(types)),
             r#"<Types><Override PartName="/xl/styles.xml" ContentType="y"/></Types>"#
         );
+    }
+
+    #[test]
+    fn a_dropped_calculation_chain_is_not_named_in_the_relationships() {
         let rels = br#"<Relationships><Relationship Id="a" Type="http://x/calcChain" Target="calcChain.xml"/><Relationship Id="b" Type="http://x/styles" Target="styles.xml"/></Relationships>"#;
         assert_eq!(
             String::from_utf8_lossy(&without_calc_chain(rels)),

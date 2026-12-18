@@ -383,8 +383,8 @@ mod tests {
     }
 
     #[test]
-    fn attributes_come_in_the_order_asked_and_the_first_of_a_name_counts() {
-        let start = element(r#"s="2" x:r="1" r="9""#);
+    fn attributes_come_in_the_order_asked() {
+        let start = element(r#"s="2" r="1""#);
         let [r, t, s] = read_attributes(&start, ["r", "t", "s"], "sheet").expect("well formed");
         assert_eq!(
             resolve_attribute_value(r.as_ref(), "sheet").expect("a value"),
@@ -394,6 +394,16 @@ mod tests {
         assert_eq!(
             resolve_attribute_value(s.as_ref(), "sheet").expect("a value"),
             Some("2".to_owned())
+        );
+    }
+
+    #[test]
+    fn the_first_attribute_of_a_name_counts() {
+        let start = element(r#"s="2" x:r="1" r="9""#);
+        let [r] = read_attributes(&start, ["r"], "sheet").expect("well formed");
+        assert_eq!(
+            resolve_attribute_value(r.as_ref(), "sheet").expect("a value"),
+            Some("1".to_owned())
         );
     }
 

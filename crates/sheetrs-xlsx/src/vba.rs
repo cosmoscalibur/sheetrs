@@ -499,8 +499,12 @@ mod tests {
     }
 
     #[test]
-    fn non_container_text_has_no_records() {
+    fn text_that_is_not_compressed_has_no_records() {
         assert_eq!(decompress(b"abc"), None);
+    }
+
+    #[test]
+    fn text_that_is_not_a_container_has_no_project() {
         assert_eq!(project(b"not a compound file"), None);
     }
 }

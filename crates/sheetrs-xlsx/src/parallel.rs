@@ -370,11 +370,18 @@ mod tests {
         ] {
             assert!(!plain_block(odd.as_bytes(), 1), "{odd}");
         }
-        // The first block opens the root, with its namespaces.
+    }
+
+    #[test]
+    fn the_first_block_opens_the_root_with_its_namespaces_and_is_plain() {
         assert!(plain_block(
             br#"<worksheet xmlns="urn:main" xmlns:x="u"><sheetData><row r="1"/>"#,
             0
         ));
+    }
+
+    #[test]
+    fn a_block_of_rows_without_a_prefix_or_a_declaration_is_plain() {
         assert!(plain_block(ROW.as_bytes(), 1));
     }
 
@@ -384,6 +391,10 @@ mod tests {
             r#"{ROW}</sheetData><extLst><ext xmlns:x14="urn:x"><x14:id>1</x14:id></ext></extLst></worksheet>"#
         );
         assert!(plain_block(tail.as_bytes(), 3));
+    }
+
+    #[test]
+    fn a_foreign_element_before_the_end_of_sheet_data_is_not_plain() {
         let before = format!("{ROW}<mc:AlternateContent/></sheetData>");
         assert!(!plain_block(before.as_bytes(), 3));
     }
@@ -439,6 +450,10 @@ mod tests {
         ] {
             assert!(!rows_addressed(odd.as_bytes()), "{odd}");
         }
+    }
+
+    #[test]
+    fn rows_with_their_place_or_without_a_row_are_addressed() {
         for fine in [
             r#"<row r="5">"#,
             r"<row r='5'>",
