@@ -985,8 +985,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_written_workbook_reads_back_the_same() -> Result<(), Box<dyn std::error::Error>> {
+    fn written_and_read_back() -> Result<Workbook, Box<dyn std::error::Error>> {
         let mut workbook = Workbook::new();
         let mut sheet = workbook.sheet_builder("Datos & más");
         sheet.set(pos(0, 0), &constant(Value::Number(0.1 + 0.2)))?;
@@ -1005,23 +1004,65 @@ mod tests {
         let mut package = Cursor::new(Vec::new());
         write(&workbook, &mut package)?;
         package.set_position(0);
-        let read = crate::read(package)?;
+        Ok(crate::read(package)?)
+    }
+
+    #[test]
+    fn a_written_sheet_reads_back_with_its_name() -> Result<(), Box<dyn std::error::Error>> {
+        let read = written_and_read_back()?;
         let sheet = read.sheets().next().ok_or("no sheet")?;
         assert_eq!(sheet.name(), "Datos & más");
-        let number = sheet.get(pos(0, 0)).ok_or("A1")?.value;
-        assert_eq!(number, ValueRef::Number(0.3));
+        Ok(())
+    }
+
+    #[test]
+    fn a_written_number_reads_back_with_fifteen_digits() -> Result<(), Box<dyn std::error::Error>> {
+        let read = written_and_read_back()?;
+        let sheet = read.sheets().next().ok_or("no sheet")?;
+        assert_eq!(
+            sheet.get(pos(0, 0)).ok_or("A1")?.value,
+            ValueRef::Number(0.3)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_written_text_reads_back_with_its_escapes() -> Result<(), Box<dyn std::error::Error>> {
+        let read = written_and_read_back()?;
+        let sheet = read.sheets().next().ok_or("no sheet")?;
         assert_eq!(
             sheet.get(pos(0, 1)).ok_or("B1")?.value,
             ValueRef::Text("a_x0041_\u{1}b")
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_written_boolean_reads_back() -> Result<(), Box<dyn std::error::Error>> {
+        let read = written_and_read_back()?;
+        let sheet = read.sheets().next().ok_or("no sheet")?;
         assert_eq!(
             sheet.get(pos(1, 0)).ok_or("A2")?.value,
             ValueRef::Bool(true)
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_written_error_reads_back() -> Result<(), Box<dyn std::error::Error>> {
+        let read = written_and_read_back()?;
+        let sheet = read.sheets().next().ok_or("no sheet")?;
         assert_eq!(
             sheet.get(pos(1, 1)).ok_or("B2")?.value,
             ValueRef::Error(ErrorKind::Na)
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_written_formula_reads_back_with_its_text() -> Result<(), Box<dyn std::error::Error>> {
+        let read = written_and_read_back()?;
+        let sheet = read.sheets().next().ok_or("no sheet")?;
         let formula = sheet.get(pos(2, 0)).ok_or("A3")?;
         assert_eq!(formula.formula, Some(FormulaRef::Text("SUM(A1:A2)")));
         Ok(())

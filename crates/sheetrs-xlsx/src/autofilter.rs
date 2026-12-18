@@ -384,15 +384,50 @@ mod tests {
             rows(r#"<autoFilter ref="A3:B10"><filterColumn colId="0"/></autoFilter></worksheet>"#),
             Some((2, 9))
         );
+    }
+
+    #[test]
+    fn rows_follow_a_reference_with_absolute_marks() {
+        let rows = |tail: &str| covered_rows(tail.as_bytes(), "p").expect("well formed");
         assert_eq!(rows(r#"<autoFilter ref="$C$2:$D$4"/>"#), Some((1, 3)));
+    }
+
+    #[test]
+    fn rows_follow_a_reference_of_one_cell() {
+        let rows = |tail: &str| covered_rows(tail.as_bytes(), "p").expect("well formed");
         assert_eq!(rows(r#"<autoFilter ref="B7"/>"#), Some((6, 6)));
+    }
+
+    #[test]
+    fn a_reference_that_goes_backwards_covers_no_rows() {
+        let rows = |tail: &str| covered_rows(tail.as_bytes(), "p").expect("well formed");
         assert_eq!(rows(r#"<autoFilter ref="B7:B3"/>"#), None);
+    }
+
+    #[test]
+    fn a_reference_that_starts_at_row_zero_covers_no_rows() {
+        let rows = |tail: &str| covered_rows(tail.as_bytes(), "p").expect("well formed");
         assert_eq!(rows(r#"<autoFilter ref="B0:B3"/>"#), None);
+    }
+
+    #[test]
+    fn a_filter_without_a_reference_covers_no_rows() {
+        let rows = |tail: &str| covered_rows(tail.as_bytes(), "p").expect("well formed");
         assert_eq!(rows(r"<autoFilter/>"), None);
+    }
+
+    #[test]
+    fn a_filter_inside_an_extension_covers_no_rows() {
+        let rows = |tail: &str| covered_rows(tail.as_bytes(), "p").expect("well formed");
         assert_eq!(
             rows(r#"<extLst><ext><autoFilter ref="A1:A9"/></ext></extLst></worksheet>"#),
             None
         );
+    }
+
+    #[test]
+    fn a_part_without_a_filter_covers_no_rows() {
+        let rows = |tail: &str| covered_rows(tail.as_bytes(), "p").expect("well formed");
         assert_eq!(rows("</worksheet>"), None);
     }
 }

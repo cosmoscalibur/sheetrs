@@ -960,28 +960,60 @@ mod tests {
     }
 
     #[test]
-    fn a_formula_kind_follows_its_type_and_group() {
+    fn a_formula_without_a_type_is_plain() {
         assert_eq!(formula_kind(None, None), FormulaKind::Plain);
+    }
+
+    #[test]
+    fn a_normal_formula_is_plain() {
         assert_eq!(formula_kind(Some("normal"), None), FormulaKind::Plain);
+    }
+
+    #[test]
+    fn a_shared_formula_without_a_group_is_plain() {
         assert_eq!(formula_kind(Some("shared"), None), FormulaKind::Plain);
+    }
+
+    #[test]
+    fn a_shared_formula_with_a_group_is_shared() {
         assert_eq!(
             formula_kind(Some("shared"), Some("4")),
             FormulaKind::Shared(4)
         );
+    }
+
+    #[test]
+    fn a_shared_formula_with_a_negative_group_is_ignored() {
         assert_eq!(
             formula_kind(Some("shared"), Some("-1")),
             FormulaKind::Ignored
         );
-        // A group beyond 32 bits reads as zero, as `integer_prefix` gives it.
+    }
+
+    #[test]
+    fn a_group_beyond_32_bits_reads_as_zero() {
+        // As `integer_prefix` gives it.
         assert_eq!(
             formula_kind(Some("shared"), Some("4294967296")),
             FormulaKind::Shared(0)
         );
+    }
+
+    #[test]
+    fn an_array_formula_is_an_array() {
         assert_eq!(formula_kind(Some("array"), None), FormulaKind::Array);
+    }
+
+    #[test]
+    fn a_data_table_formula_is_a_data_table() {
         assert_eq!(
             formula_kind(Some("dataTable"), None),
             FormulaKind::DataTable
         );
+    }
+
+    #[test]
+    fn a_formula_of_another_type_is_ignored() {
         assert_eq!(formula_kind(Some("other"), None), FormulaKind::Ignored);
     }
 
