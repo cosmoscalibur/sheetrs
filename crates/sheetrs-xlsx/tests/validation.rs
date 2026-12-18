@@ -188,30 +188,58 @@ fn validations_of(workbook: &Workbook) -> Vec<Validation> {
         .unwrap_or_default()
 }
 
-#[test]
-fn validations_read_as_oracle() -> Result<(), Box<dyn StdError>> {
+fn is_any_without_a_prompt(reported: &[(String, String)]) -> bool {
+    reported
+        .iter()
+        .any(|(key, value)| key == "type" && value == "ANY")
+        && !reported
+            .iter()
+            .any(|(key, value)| key == "show_input" && value == "True")
+}
+
+fn validations_of_the_sheet() -> Result<Vec<Validation>, Box<dyn StdError>> {
     let fragment = fs::read_to_string(format!("{DATA}/validation_sheet.xml"))?;
     let workbook = sheetrs_xlsx::read(xlsx(&fragment)?)?;
-    let validations = validations_of(&workbook);
-    let mut checked = 0;
+    Ok(validations_of(&workbook))
+}
+
+#[test]
+fn a_validation_of_any_value_without_a_prompt_is_not_kept() -> Result<(), Box<dyn StdError>> {
+    let validations = validations_of_the_sheet()?;
     for (cell, reported) in observations()? {
-        let pos = at(&cell);
-        let covering = validations.iter().find(|validation| validation.covers(pos));
-        if reported
-            .iter()
-            .any(|(key, value)| key == "type" && value == "ANY")
-            && !reported
+        if is_any_without_a_prompt(&reported) {
+            let covering = validations
                 .iter()
-                .any(|(key, value)| key == "show_input" && value == "True")
-        {
+                .find(|validation| validation.covers(at(&cell)));
             assert!(covering.is_none(), "{cell}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn the_validations_are_read_as_the_oracle_reads_them() -> Result<(), Box<dyn StdError>> {
+    let validations = validations_of_the_sheet()?;
+    for (cell, reported) in observations()? {
+        if is_any_without_a_prompt(&reported) {
             continue;
         }
+        let covering = validations
+            .iter()
+            .find(|validation| validation.covers(at(&cell)));
         let found = covering.unwrap_or_else(|| panic!("{cell} has no validation"));
         let differences = agree(&as_reported(found), &reported);
         assert!(differences.is_empty(), "{cell}: {differences:?}");
-        checked += 1;
     }
+    Ok(())
+}
+
+#[test]
+fn the_observations_check_at_least_twenty_validations() -> Result<(), Box<dyn StdError>> {
+    let checked = observations()?
+        .iter()
+        .filter(|(_, reported)| !is_any_without_a_prompt(reported))
+        .count();
     assert!(checked >= 20, "{checked}");
     Ok(())
 }
@@ -346,26 +374,41 @@ fn normalized(validation: &Validation) -> Validation {
     }
 }
 
-#[test]
-fn ods_validations_equal_xlsx_ones() -> Result<(), Box<dyn StdError>> {
+fn xlsx_and_ods_validations() -> Result<(Vec<Validation>, Vec<Validation>), Box<dyn StdError>> {
     let fragment = fs::read_to_string(format!("{DATA}/validation_sheet.xml"))?;
     let from_xlsx = validations_of(&sheetrs_xlsx::read(xlsx(&fragment)?)?);
     let from_ods = validations_of(&sheetrs_ods::read(Cursor::new(
         ods(&saved_definitions()?)?,
     ))?);
+    Ok((from_xlsx, from_ods))
+}
+
+#[test]
+fn the_xlsx_validations_are_at_least_twenty() -> Result<(), Box<dyn StdError>> {
+    let (from_xlsx, _) = xlsx_and_ods_validations()?;
     assert!(from_xlsx.len() >= 20, "{}", from_xlsx.len());
+    Ok(())
+}
+
+#[test]
+fn the_ods_file_has_as_many_validations_as_the_xlsx_one() -> Result<(), Box<dyn StdError>> {
+    let (from_xlsx, from_ods) = xlsx_and_ods_validations()?;
     assert_eq!(from_ods.len(), from_xlsx.len());
+    Ok(())
+}
+
+#[test]
+fn ods_validations_equal_xlsx_ones() -> Result<(), Box<dyn StdError>> {
     // The limits are in the grammar of each file: `ods_validations_written_to_xlsx` compares them.
+    let (from_xlsx, from_ods) = xlsx_and_ods_validations()?;
     for (ods, xlsx) in from_ods.iter().zip(&from_xlsx) {
         assert_eq!(normalized(ods), normalized(xlsx), "{:?}", xlsx.areas);
     }
     Ok(())
 }
 
-/// What the writer of ODS makes of the validations of a workbook read from XLSX is what the office
-/// saved in ODS for the same validations, limits included: both are read by the reader of ODS.
-#[test]
-fn written_ods_reads_as_the_ods_that_the_office_saved() -> Result<(), Box<dyn StdError>> {
+fn written_and_saved_validations() -> Result<(Vec<Validation>, Vec<Validation>), Box<dyn StdError>>
+{
     let fragment = fs::read_to_string(format!("{DATA}/validation_sheet.xml"))?;
     let workbook = sheetrs_xlsx::read(xlsx(&fragment)?)?;
     let mut bytes = Cursor::new(Vec::new());
@@ -374,8 +417,30 @@ fn written_ods_reads_as_the_ods_that_the_office_saved() -> Result<(), Box<dyn St
     let saved = validations_of(&sheetrs_ods::read(Cursor::new(
         ods(&saved_definitions()?)?,
     ))?);
+    Ok((written, saved))
+}
+
+/// What the writer of ODS makes of the validations of a workbook read from XLSX is what the office
+/// saved in ODS for the same validations, limits included: both are read by the reader of ODS.
+#[test]
+fn the_ods_that_the_office_saved_holds_at_least_twenty_validations() -> Result<(), Box<dyn StdError>>
+{
+    let (_, saved) = written_and_saved_validations()?;
     assert!(saved.len() >= 20, "{}", saved.len());
+    Ok(())
+}
+
+#[test]
+fn the_written_ods_holds_as_many_validations_as_the_one_the_office_saved()
+-> Result<(), Box<dyn StdError>> {
+    let (written, saved) = written_and_saved_validations()?;
     assert_eq!(written.len(), saved.len());
+    Ok(())
+}
+
+#[test]
+fn written_ods_reads_as_the_ods_that_the_office_saved() -> Result<(), Box<dyn StdError>> {
+    let (written, saved) = written_and_saved_validations()?;
     // A validation of any value has no use for the empty cells, which its default differs on.
     let blank = |validation: &Validation| Validation {
         allow_blank: validation.allow_blank || validation.kind == ValidationKind::Any,
@@ -434,16 +499,31 @@ fn ext_list_holds_the_validations_of_other_sheets() -> Result<(), Box<dyn StdErr
     Ok(())
 }
 
-#[test]
-fn an_ext_list_list_validation_is_read() -> Result<(), Box<dyn StdError>> {
+fn the_ext_list_validation() -> Result<Validation, Box<dyn StdError>> {
     let ext = fs::read_to_string(format!("{DATA}/validation_ext.xml"))?;
-    let validations = validations_of(&sheetrs_xlsx::read(xlsx(&ext)?)?);
-    let list = &validations[0];
+    Ok(validations_of(&sheetrs_xlsx::read(xlsx(&ext)?)?).remove(0))
+}
+
+#[test]
+fn an_ext_list_validation_is_a_list_with_its_range_and_blanks() -> Result<(), Box<dyn StdError>> {
+    let list = the_ext_list_validation()?;
     assert_eq!(
         (list.kind, list.first.as_str(), list.allow_blank),
         (ValidationKind::List, "S2!$A$1:$A$3", true)
     );
+    Ok(())
+}
+
+#[test]
+fn an_ext_list_validation_reads_its_areas() -> Result<(), Box<dyn StdError>> {
+    let list = the_ext_list_validation()?;
     assert_eq!(list.areas, vec![(at("A3"), at("A3")), (at("B3"), at("B4"))]);
+    Ok(())
+}
+
+#[test]
+fn an_ext_list_validation_shows_its_input_and_error_messages() -> Result<(), Box<dyn StdError>> {
+    let list = the_ext_list_validation()?;
     assert!(list.input.shown && list.error.shown);
     Ok(())
 }

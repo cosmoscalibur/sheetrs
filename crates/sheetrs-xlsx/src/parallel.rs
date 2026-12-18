@@ -389,14 +389,26 @@ mod tests {
     }
 
     #[test]
-    fn a_data_start_and_a_nesting_make_a_block_not_plain() {
+    fn a_block_that_holds_the_start_of_the_data_is_not_plain() {
         assert!(!plain_block(format!("<sheetData>{ROW}").as_bytes(), 1));
+    }
+
+    #[test]
+    fn a_block_that_closes_the_data_and_opens_it_again_is_not_plain() {
         // Opened again in the same block that closes it.
         assert!(!plain_block(
             format!("{ROW}</sheetData><sheetData>{ROW}").as_bytes(),
             1
         ));
+    }
+
+    #[test]
+    fn a_first_block_that_holds_the_start_of_the_data_is_plain() {
         assert!(plain_block(format!("<sheetData>{ROW}").as_bytes(), 0));
+    }
+
+    #[test]
+    fn a_block_with_nested_or_unclosed_rows_is_not_plain() {
         for nested in [
             r#"<row r="2"><c r="A2"><v>1</v></c><row r="3"/></row>"#,
             r#"<row r="2"><row r="3"><c r="A3"/></row ></row >"#,
@@ -404,6 +416,10 @@ mod tests {
         ] {
             assert!(!plain_block(nested.as_bytes(), 1), "{nested}");
         }
+    }
+
+    #[test]
+    fn a_block_of_closed_rows_is_plain() {
         assert!(plain_block(
             br#"<row r="2"><c r="A2"/></row ><row r="3"/>"#,
             1

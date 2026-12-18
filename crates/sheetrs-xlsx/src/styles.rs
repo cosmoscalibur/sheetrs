@@ -69,16 +69,38 @@ pub(crate) fn part(styles: &[CellStyle]) -> String {
 mod tests {
     use super::*;
 
-    #[test]
-    fn formats_become_style_ids() {
+    fn part_of_the_formats() -> String {
         let formats: Vec<CellStyle> = ["General", "0.00", "yyyy\"x\"", "yyyy\"x\"", "0.0"]
             .into_iter()
             .map(CellStyle::with_format)
             .collect();
-        let text = part(&formats);
+        part(&formats)
+    }
+
+    #[test]
+    fn formats_that_repeat_are_numbered_once() {
+        let text = part_of_the_formats();
         assert!(text.contains(r#"<numFmts count="2">"#), "{text}");
-        assert!(text.contains(r#"numFmtId="164" formatCode="yyyy&quot;x&quot;""#));
-        assert!(text.contains(r#"<cellXfs count="5">"#));
-        assert!(text.contains(r#"<xf numFmtId="2" "#));
+    }
+
+    #[test]
+    fn a_custom_format_is_numbered_from_164() {
+        let text = part_of_the_formats();
+        assert!(
+            text.contains(r#"numFmtId="164" formatCode="yyyy&quot;x&quot;""#),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn each_style_has_an_xf() {
+        let text = part_of_the_formats();
+        assert!(text.contains(r#"<cellXfs count="5">"#), "{text}");
+    }
+
+    #[test]
+    fn a_builtin_format_keeps_its_own_id() {
+        let text = part_of_the_formats();
+        assert!(text.contains(r#"<xf numFmtId="2" "#), "{text}");
     }
 }

@@ -429,11 +429,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_plain_references_to_another_workbook_are_external() {
+    fn a_reference_to_a_cell_of_another_workbook_is_external() {
         assert!(is_external_reference("[1]S1!$A$1"));
+    }
+
+    #[test]
+    fn a_reference_to_a_range_of_a_sheet_with_a_space_of_another_workbook_is_external() {
         assert!(is_external_reference("[2]Sheet 1!A1:$B$2"));
+    }
+
+    #[test]
+    fn a_reference_inside_a_formula_is_not_a_plain_external_reference() {
         assert!(!is_external_reference("SUM([1]S1!$A$1,1)"));
+    }
+
+    #[test]
+    fn a_reference_without_a_workbook_is_not_external() {
         assert!(!is_external_reference("S1!$A$1"));
+    }
+
+    #[test]
+    fn a_workbook_that_is_not_a_number_is_not_external() {
         assert!(!is_external_reference("[x]S1!A1"));
     }
 }

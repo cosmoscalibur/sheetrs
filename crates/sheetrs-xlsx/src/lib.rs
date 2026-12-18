@@ -750,19 +750,31 @@ mod tests {
     }
 
     #[test]
-    fn targets_are_resolved_from_the_directory_of_the_workbook() {
+    fn a_relative_target_is_resolved_from_the_directory_of_the_workbook() {
         assert_eq!(
             resolve_target("worksheets/sheet1.xml"),
             "xl/worksheets/sheet1.xml"
         );
+    }
+
+    #[test]
+    fn an_absolute_target_is_resolved_from_the_root() {
         assert_eq!(
             resolve_target("/xl/worksheets/sheet2.xml"),
             "xl/worksheets/sheet2.xml"
         );
+    }
+
+    #[test]
+    fn a_target_with_a_parent_directory_leaves_the_directory_of_the_workbook() {
         assert_eq!(
             resolve_target("../customXml/item1.xml"),
             "customXml/item1.xml"
         );
+    }
+
+    #[test]
+    fn a_target_with_a_current_directory_and_an_empty_segment_is_normalized() {
         assert_eq!(
             resolve_target("./worksheets//sheet3.xml"),
             "xl/worksheets/sheet3.xml"

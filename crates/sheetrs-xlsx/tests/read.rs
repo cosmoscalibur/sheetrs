@@ -113,14 +113,28 @@ fn cells_of_every_type() -> Result<Workbook, Box<dyn StdError>> {
 }
 
 #[test]
-fn a_number_a_shared_string_and_an_inline_string_are_read() -> TestResult {
+fn a_number_is_read() -> TestResult {
     let workbook = cells_of_every_type()?;
     let sheet = sheet_of(&workbook)?;
     assert_eq!(
         cell_at(&sheet, at(0, 0)),
         Some(constant(Value::Number(1.5)))
     );
+    Ok(())
+}
+
+#[test]
+fn a_shared_string_is_read() -> TestResult {
+    let workbook = cells_of_every_type()?;
+    let sheet = sheet_of(&workbook)?;
     assert_eq!(cell_at(&sheet, at(0, 1)), Some(constant(text("hello"))));
+    Ok(())
+}
+
+#[test]
+fn an_inline_string_is_read() -> TestResult {
+    let workbook = cells_of_every_type()?;
+    let sheet = sheet_of(&workbook)?;
     assert_eq!(cell_at(&sheet, at(0, 4)), Some(constant(text("inline"))));
     Ok(())
 }
@@ -210,21 +224,39 @@ fn shared_strings_join_rich_skip_phonetic() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn a_shared_formula_records_its_anchor() -> TestResult {
-    let workbook = single_sheet(
+fn sheet_with_a_shared_formula() -> Result<Workbook, Box<dyn StdError>> {
+    single_sheet(
         r#"<row r="1"><c r="A1"><f t="shared" ref="A1:A2" si="0">B1+1</f><v>2</v></c></row><row r="2"><c r="A2"><f t="shared" si="0"/><v>3</v></c></row>"#,
         None,
-    )?;
+    )
+}
+
+#[test]
+fn the_anchor_of_a_shared_formula_keeps_its_text() -> TestResult {
+    let workbook = sheet_with_a_shared_formula()?;
     let sheet = sheet_of(&workbook)?;
     assert_eq!(
         cell_at(&sheet, at(0, 0)).and_then(|cell| cell.formula.clone()),
         Some(Formula::Text("B1+1".to_owned()))
     );
+    Ok(())
+}
+
+#[test]
+fn a_cell_of_a_shared_formula_records_its_group() -> TestResult {
+    let workbook = sheet_with_a_shared_formula()?;
+    let sheet = sheet_of(&workbook)?;
     assert_eq!(
         cell_at(&sheet, at(1, 0)).and_then(|cell| cell.formula.clone()),
         Some(Formula::Shared { index: 0 })
     );
+    Ok(())
+}
+
+#[test]
+fn a_shared_formula_records_its_anchor() -> TestResult {
+    let workbook = sheet_with_a_shared_formula()?;
+    let sheet = sheet_of(&workbook)?;
     assert_eq!(sheet.shared_anchor(0), Some(at(0, 0)));
     Ok(())
 }
@@ -310,17 +342,27 @@ fn empty_inline_string_holds_nothing() -> TestResult {
 }
 
 #[test]
-fn escapes_decode_shared_inline_only() -> TestResult {
+fn escapes_decode_in_a_shared_string() -> TestResult {
     let shared = only_cell(
         &cell_xml(r#" t="s""#, "<v>0</v>"),
         Some("<si><t>a_x000D_b_x005F_x</t></si>"),
     )?;
     assert_eq!(shared, Some(constant(text("a\rb_x"))));
+    Ok(())
+}
+
+#[test]
+fn escapes_decode_in_an_inline_string() -> TestResult {
     let inline = only_cell(
         &cell_xml(r#" t="inlineStr""#, "<is><t>_x0041__x0042_</t></is>"),
         None,
     )?;
     assert_eq!(inline, Some(constant(text("AB"))));
+    Ok(())
+}
+
+#[test]
+fn escapes_do_not_decode_in_the_text_of_a_result() -> TestResult {
     let result = only_cell(&cell_xml(r#" t="str""#, "<v>x_x000A_y</v>"), None)?;
     assert_eq!(result, Some(constant(text("x_x000A_y"))));
     Ok(())
@@ -560,21 +602,39 @@ fn empty_workbook_root_has_the_default_sheet() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn row_minus_one_has_no_number() -> TestResult {
-    let workbook = single_sheet(
+fn sheet_with_rows_without_a_number() -> Result<Workbook, Box<dyn StdError>> {
+    single_sheet(
         r#"<row r="3x"><c><v>1</v></c></row><row r="-1"><c><v>2</v></c></row><row><c><v>3</v></c></row>"#,
         None,
-    )?;
+    )
+}
+
+#[test]
+fn a_row_with_a_number_that_is_not_one_takes_the_next_row() -> TestResult {
+    let workbook = sheet_with_rows_without_a_number()?;
     let sheet = sheet_of(&workbook)?;
     assert_eq!(
         cell_at(&sheet, at(2, 0)),
         Some(constant(Value::Number(1.0)))
     );
+    Ok(())
+}
+
+#[test]
+fn a_row_minus_one_takes_the_row_after_the_last() -> TestResult {
+    let workbook = sheet_with_rows_without_a_number()?;
+    let sheet = sheet_of(&workbook)?;
     assert_eq!(
         cell_at(&sheet, at(3, 0)),
         Some(constant(Value::Number(2.0)))
     );
+    Ok(())
+}
+
+#[test]
+fn a_row_without_a_number_takes_the_row_after_the_last() -> TestResult {
+    let workbook = sheet_with_rows_without_a_number()?;
+    let sheet = sheet_of(&workbook)?;
     assert_eq!(
         cell_at(&sheet, at(4, 0)),
         Some(constant(Value::Number(3.0)))
@@ -586,19 +646,37 @@ fn formula_text_at(sheet: &SheetView<'_>, row: u32, col: u32) -> Option<Formula>
     cell_at(sheet, at(row, col)).and_then(|cell| cell.formula)
 }
 
-#[test]
-fn array_formula_fills_area_replaces_cache() -> TestResult {
-    let workbook = single_sheet(
+fn sheet_with_an_array_over_a_formula() -> Result<Workbook, Box<dyn StdError>> {
+    single_sheet(
         r#"<row r="1"><c r="A1"><f t="array" ref="A1:B2">1+1</f><v>7</v></c><c r="B1"><v>5</v></c></row><row r="2"><c r="A2"><f>3+3</f><v>6</v></c></row>"#,
         None,
-    )?;
+    )
+}
+
+#[test]
+fn an_array_formula_fills_its_area() -> TestResult {
+    let workbook = sheet_with_an_array_over_a_formula()?;
     let sheet = sheet_of(&workbook)?;
     assert_eq!(sheet.len(), 4);
+    Ok(())
+}
+
+#[test]
+fn an_array_formula_gives_its_text_to_the_cells_of_its_area() -> TestResult {
+    let workbook = sheet_with_an_array_over_a_formula()?;
+    let sheet = sheet_of(&workbook)?;
     let array = Some(Formula::Text("1+1".to_owned()));
     for (row, col) in [(0, 0), (0, 1), (1, 1)] {
         assert_eq!(formula_text_at(&sheet, row, col), array);
     }
-    // A cell that holds a formula is replaced by another formula, never by a constant.
+    Ok(())
+}
+
+#[test]
+fn a_cell_that_holds_a_formula_is_replaced_by_the_array_formula_never_by_a_constant() -> TestResult
+{
+    let workbook = sheet_with_an_array_over_a_formula()?;
+    let sheet = sheet_of(&workbook)?;
     assert_eq!(
         formula_text_at(&sheet, 1, 0),
         Some(Formula::Text("3+3".to_owned()))
@@ -618,17 +696,40 @@ fn array_foreign_ref_start_dropped() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn open_ended_array_fills_first_row() -> TestResult {
-    let workbook = single_sheet(
+fn sheet_with_an_open_ended_array() -> Result<Workbook, Box<dyn StdError>> {
+    single_sheet(
         r#"<row r="1"><c r="A1"><f t="array" ref="A1:B">1+1</f><v>7</v></c></row>"#,
         None,
-    )?;
+    )
+}
+
+#[test]
+fn an_open_ended_array_fills_only_its_first_row() -> TestResult {
+    let workbook = sheet_with_an_open_ended_array()?;
     let sheet = sheet_of(&workbook)?;
     assert_eq!(sheet.len(), 2);
-    let array = Some(Formula::Text("1+1".to_owned()));
-    assert_eq!(formula_text_at(&sheet, 0, 0), array);
-    assert_eq!(formula_text_at(&sheet, 0, 1), array);
+    Ok(())
+}
+
+#[test]
+fn an_open_ended_array_gives_its_text_to_the_first_cell() -> TestResult {
+    let workbook = sheet_with_an_open_ended_array()?;
+    let sheet = sheet_of(&workbook)?;
+    assert_eq!(
+        formula_text_at(&sheet, 0, 0),
+        Some(Formula::Text("1+1".to_owned()))
+    );
+    Ok(())
+}
+
+#[test]
+fn an_open_ended_array_gives_its_text_to_the_second_cell() -> TestResult {
+    let workbook = sheet_with_an_open_ended_array()?;
+    let sheet = sheet_of(&workbook)?;
+    assert_eq!(
+        formula_text_at(&sheet, 0, 1),
+        Some(Formula::Text("1+1".to_owned()))
+    );
     Ok(())
 }
 
@@ -831,19 +932,35 @@ fn workbook_with_sheets(
     ])
 }
 
-#[test]
-fn sheet_without_relationship_empty() -> TestResult {
+fn workbook_with_a_sheet_without_a_relationship() -> Result<Workbook, Box<dyn StdError>> {
     let source = workbook_with_sheets(
         r#"<sheet name="A" sheetId="1" r:id="rId1"/><sheet name="B" sheetId="2" r:id="rId9"/>"#,
         r#"<Relationship Id="rId1" Type="worksheet" Target="worksheets/sheet1.xml"/>"#,
     )?;
-    let workbook = read(source)?;
+    Ok(read(source)?)
+}
+
+#[test]
+fn a_sheet_without_a_relationship_is_listed() -> TestResult {
+    let workbook = workbook_with_a_sheet_without_a_relationship()?;
     let names: Vec<_> = workbook
         .sheets()
         .map(|view| view.name().to_owned())
         .collect();
     assert_eq!(names, ["A", "B"]);
+    Ok(())
+}
+
+#[test]
+fn a_sheet_without_a_relationship_is_empty() -> TestResult {
+    let workbook = workbook_with_a_sheet_without_a_relationship()?;
     assert_eq!(workbook.sheets().nth(1).map(|view| view.len()), Some(0));
+    Ok(())
+}
+
+#[test]
+fn a_sheet_with_a_relationship_is_read() -> TestResult {
+    let workbook = workbook_with_a_sheet_without_a_relationship()?;
     assert_eq!(workbook.sheets().next().map(|view| view.len()), Some(1));
     Ok(())
 }
@@ -876,44 +993,68 @@ fn workbook_part_unknown_entity_refused() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn malformed_part_keeps_cells_before() -> TestResult {
-    // `LibreOffice` reads up to the first thing that is not well-formed XML and keeps the cells
-    // that were complete before it (`worksheet_part_variants_are_read_as_the_oracle_reads_them` measures it).
+/// `LibreOffice` reads up to the first thing that is not well-formed XML and keeps the cells that
+/// were complete before it (`worksheet_part_variants_are_read_as_the_oracle_reads_them` measures it).
+const MALFORMED_ROWS: [(&str, &str); 5] = [
+    (
+        "forbidden character",
+        "<row r=\"2\"><c r=\"A2\" t=\"inlineStr\"><is><t>a\u{b}b</t></is></c><c r=\"B2\"><v>5</v></c></row>",
+    ),
+    (
+        "forbidden reference",
+        r#"<row r="2"><c r="A2" t="str"><v>a&#1;b</v></c><c r="B2"><v>5</v></c></row>"#,
+    ),
+    (
+        "unknown entity",
+        r#"<row r="2"><c r="A2" t="str"><v>a&foo;b</v></c><c r="B2"><v>5</v></c></row>"#,
+    ),
+    (
+        "crossed end tag",
+        r#"<row r="2"><c r="A2"><v>1</v></row></c><c r="B2"><v>5</v>"#,
+    ),
+    (
+        "repeated attribute",
+        r#"<row r="2"><c r="A2" r="B2"><v>1</v></c><c r="B2"><v>5</v></c></row>"#,
+    ),
+];
+
+fn sheet_with_a_malformed_row(bad: &str) -> Result<Workbook, Box<dyn StdError>> {
     let main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
     let first = r#"<row r="1"><c r="A1"><v>1</v></c></row>"#;
-    for (name, bad) in [
-        (
-            "forbidden character",
-            "<row r=\"2\"><c r=\"A2\" t=\"inlineStr\"><is><t>a\u{b}b</t></is></c><c r=\"B2\"><v>5</v></c></row>",
-        ),
-        (
-            "forbidden reference",
-            r#"<row r="2"><c r="A2" t="str"><v>a&#1;b</v></c><c r="B2"><v>5</v></c></row>"#,
-        ),
-        (
-            "unknown entity",
-            r#"<row r="2"><c r="A2" t="str"><v>a&foo;b</v></c><c r="B2"><v>5</v></c></row>"#,
-        ),
-        (
-            "crossed end tag",
-            r#"<row r="2"><c r="A2"><v>1</v></row></c><c r="B2"><v>5</v>"#,
-        ),
-        (
-            "repeated attribute",
-            r#"<row r="2"><c r="A2" r="B2"><v>1</v></c><c r="B2"><v>5</v></c></row>"#,
-        ),
-    ] {
-        let part =
-            format!(r#"<worksheet xmlns="{main}"><sheetData>{first}{bad}</sheetData></worksheet>"#);
-        let workbook = read(truncated_worksheet(&part)?)?;
+    let part =
+        format!(r#"<worksheet xmlns="{main}"><sheetData>{first}{bad}</sheetData></worksheet>"#);
+    Ok(read(truncated_worksheet(&part)?)?)
+}
+
+#[test]
+fn a_malformed_part_keeps_the_cells_before_it() -> TestResult {
+    for (name, bad) in MALFORMED_ROWS {
+        let workbook = sheet_with_a_malformed_row(bad)?;
         let sheet = sheet_of(&workbook)?;
         assert_eq!(
             cell_at(&sheet, at(0, 0)),
             Some(constant(Value::Number(1.0))),
             "{name}"
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_malformed_part_drops_the_cell_that_is_malformed() -> TestResult {
+    for (name, bad) in MALFORMED_ROWS {
+        let workbook = sheet_with_a_malformed_row(bad)?;
+        let sheet = sheet_of(&workbook)?;
         assert_eq!(cell_at(&sheet, at(1, 0)), None, "{name}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_malformed_part_drops_the_cells_after_the_malformed_one() -> TestResult {
+    for (name, bad) in MALFORMED_ROWS {
+        let workbook = sheet_with_a_malformed_row(bad)?;
+        let sheet = sheet_of(&workbook)?;
         assert_eq!(cell_at(&sheet, at(1, 1)), None, "{name}");
     }
     Ok(())
