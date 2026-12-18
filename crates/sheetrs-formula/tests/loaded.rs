@@ -39,18 +39,30 @@ fn formula_texts_keep_or_lose_their_cached_result_as_the_office_decides() {
 }
 
 #[test]
-fn undeclared_prefix_stays_text() {
+fn a_formula_with_a_declared_prefix_keeps_its_cached_result() {
     let of = [("of", Grammar::OpenFormula)];
     assert!(keeps_cached_result("of:=1+1", &of));
+}
+
+#[test]
+fn a_formula_with_an_undeclared_prefix_is_text_and_loses_its_cached_result() {
     assert!(!keeps_cached_result("of:=1+1", &[]));
-    assert!(keeps_cached_result("foo:1+1", &[]));
     assert!(!keeps_cached_result("foo:=1+1", &[]));
+}
+
+#[test]
+fn a_text_with_an_undeclared_prefix_that_is_no_formula_keeps_its_cached_result() {
+    assert!(keeps_cached_result("foo:1+1", &[]));
 }
 
 #[test]
 fn the_prefix_of_a_text_is_read_as_the_name_of_a_namespace() {
     assert_eq!(grammar_prefix("of:=1"), Some("of"));
     assert_eq!(grammar_prefix("a.b-c_1:x"), Some("a.b-c_1"));
+}
+
+#[test]
+fn a_text_that_does_not_begin_with_the_name_of_a_namespace_has_no_prefix() {
     assert_eq!(grammar_prefix("1a:x"), None);
     assert_eq!(grammar_prefix(":x"), None);
     assert_eq!(grammar_prefix("a b:x"), None);
@@ -63,14 +75,23 @@ fn a_closing_bracket_without_an_opening_one_loses_the_cached_result_in_the_calc_
     let calc = [("oooc", Grammar::Calc), ("msoxl", Grammar::Excel)];
     assert!(!keeps_cached_result("oooc:=]", &calc));
     assert!(!keeps_cached_result("msoxl:=1+]", &calc));
+}
+
+#[test]
+fn a_closing_bracket_without_an_opening_one_keeps_the_cached_result_in_the_open_formula_grammar() {
     assert!(keeps_cached_result(
         "of:=]",
         &[("of", Grammar::OpenFormula)]
     ));
 }
 
-#[test]
-fn the_arities_of_the_functions_match_the_catalog() {
+/// The functions of the catalog with a name in ODS and their arguments, and the arities measured, by name.
+type Arities = (
+    Vec<(&'static str, usize)>,
+    Vec<(&'static str, usize, usize)>,
+);
+
+fn catalog_and_arities() -> Arities {
     // The fifth field of the catalog is the name in ODS, `-` for a function that has none.
     let catalog: Vec<(&str, usize)> = CATALOG
         .lines()
@@ -96,10 +117,21 @@ fn the_arities_of_the_functions_match_the_catalog() {
             )
         })
         .collect();
+    (catalog, arities)
+}
+
+#[test]
+fn the_functions_of_the_catalog_are_the_ones_with_a_measured_arity() {
+    let (catalog, arities) = catalog_and_arities();
     assert_eq!(
         catalog.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
         arities.iter().map(|(name, _, _)| *name).collect::<Vec<_>>(),
     );
+}
+
+#[test]
+fn the_arities_of_the_functions_match_the_catalog() {
+    let (catalog, arities) = catalog_and_arities();
     for ((name, count), (_, fewest, most)) in catalog.iter().zip(&arities) {
         assert!(
             fewest <= count && count <= most,
