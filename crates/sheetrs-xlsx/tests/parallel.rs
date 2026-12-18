@@ -52,14 +52,31 @@ fn a_plain_worksheet_is_read_in_blocks() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn the_parallel_reader_reads_what_the_sequential_one_reads() -> Result<(), Box<dyn StdError>> {
+fn the_parallel_reader_reads_the_sheets_the_sequential_one_reads() -> Result<(), Box<dyn StdError>>
+{
     let package = single_sheet_package_with(&large_rows(80_000), None, "")?.into_inner();
     let sequential = read(Cursor::new(package.clone()))?;
     for workers in WORKER_COUNTS {
         let (parallel, _) = read_counted(&package, workers)?;
-        assert_eq!(parallel.sheets().len(), sequential.sheets().len());
+        assert_eq!(
+            parallel.sheets().len(),
+            sequential.sheets().len(),
+            "{workers} workers"
+        );
         for (left, right) in parallel.sheets().zip(sequential.sheets()) {
-            assert_eq!(left.name(), right.name());
+            assert_eq!(left.name(), right.name(), "{workers} workers");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn the_parallel_reader_reads_the_cells_the_sequential_one_reads() -> Result<(), Box<dyn StdError>> {
+    let package = single_sheet_package_with(&large_rows(80_000), None, "")?.into_inner();
+    let sequential = read(Cursor::new(package.clone()))?;
+    for workers in WORKER_COUNTS {
+        let (parallel, _) = read_counted(&package, workers)?;
+        for (left, right) in parallel.sheets().zip(sequential.sheets()) {
             assert_eq!(left.len(), 240_000, "{workers} workers");
             assert!(left.cells().eq(right.cells()), "{workers} workers");
         }
@@ -84,19 +101,34 @@ fn same_cells(left: &sheetrs_core::Workbook, right: &sheetrs_core::Workbook) -> 
             .all(|(a, b)| a.len() == b.len() && a.cells().eq(b.cells()))
 }
 
+/// A package whose first column has a shared group of formulas over `anchor_ref`.
+fn package_with_a_shared_group(anchor_ref: &str) -> Result<Vec<u8>, Box<dyn StdError>> {
+    let rows: String = (1..=80_000).map(|n| row_in_group(n, anchor_ref)).collect();
+    Ok(single_sheet_package_with(&rows, None, "")?.into_inner())
+}
+
+#[test]
+fn a_shared_group_that_spans_blocks_is_read_in_blocks() -> Result<(), Box<dyn StdError>> {
+    for anchor_ref in ["B1:B80000", "zz"] {
+        let package = package_with_a_shared_group(anchor_ref)?;
+        for workers in [2, 8] {
+            let (_, in_blocks) = read_counted(&package, workers)?;
+            assert_eq!(
+                in_blocks, READ_IN_BLOCKS,
+                "a shared group that spans blocks is read in blocks, {anchor_ref} {workers} workers"
+            );
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn shared_group_spanning_blocks_whole() -> Result<(), Box<dyn StdError>> {
     for anchor_ref in ["B1:B80000", "zz"] {
-        let rows: String = (1..=80_000).map(|n| row_in_group(n, anchor_ref)).collect();
-        let package = single_sheet_package_with(&rows, None, "")?.into_inner();
+        let package = package_with_a_shared_group(anchor_ref)?;
         let sequential = read(Cursor::new(package.clone()))?;
         for workers in [2, 8] {
-            let (parallel, in_blocks) = read_counted(&package, workers)?;
-            assert_eq!(
-                in_blocks, READ_IN_BLOCKS,
-                "a shared group that spans blocks is read in blocks, {workers} workers"
-            );
-
+            let (parallel, _) = read_counted(&package, workers)?;
             assert!(same_cells(&sequential, &parallel), "{anchor_ref} {workers}");
         }
         let cells = sequential.sheets().next().map_or(0, |sheet| sheet.len());
@@ -105,43 +137,70 @@ fn shared_group_spanning_blocks_whole() -> Result<(), Box<dyn StdError>> {
     Ok(())
 }
 
-#[test]
-fn a_repeated_address_across_blocks_is_read_sequentially() -> Result<(), Box<dyn StdError>> {
+/// The rows of `large_rows` followed by a cell at the address of one of them.
+fn package_with_a_repeated_address() -> Result<Vec<u8>, Box<dyn StdError>> {
     let rows = format!(
         "{}{}",
         large_rows(80_000),
         r#"<row r="3"><c r="A3"><f>1+1</f><v>2</v></c></row>"#
     );
-    let package = single_sheet_package_with(&rows, None, "")?.into_inner();
-    let sequential = read(Cursor::new(package.clone()))?;
+    Ok(single_sheet_package_with(&rows, None, "")?.into_inner())
+}
+
+#[test]
+fn a_repeated_address_across_blocks_is_read_sequentially() -> Result<(), Box<dyn StdError>> {
+    let package = package_with_a_repeated_address()?;
     for workers in [2, 8] {
-        let (parallel, in_blocks) = read_counted(&package, workers)?;
+        let (_, in_blocks) = read_counted(&package, workers)?;
         assert_eq!(
             in_blocks, 0,
             "a cell at an address of an earlier block is read in one piece, {workers} workers"
         );
+    }
+    Ok(())
+}
 
+#[test]
+fn a_repeated_address_across_blocks_gives_the_cells_of_the_sequential_reader()
+-> Result<(), Box<dyn StdError>> {
+    let package = package_with_a_repeated_address()?;
+    let sequential = read(Cursor::new(package.clone()))?;
+    for workers in [2, 8] {
+        let (parallel, _) = read_counted(&package, workers)?;
         assert!(same_cells(&sequential, &parallel), "{workers} workers");
+    }
+    Ok(())
+}
+
+/// A package whose first row holds an array formula over the rows that follow.
+fn package_with_an_array_over_blocks() -> Result<Vec<u8>, Box<dyn StdError>> {
+    let rows = format!(
+        "{}{}",
+        r#"<row r="1"><c r="D1"><f t="array" ref="D1:D80000">1+1</f></c></row>"#,
+        (2..=80_000).map(row).collect::<String>()
+    );
+    Ok(single_sheet_package_with(&rows, None, "")?.into_inner())
+}
+
+#[test]
+fn an_array_formula_that_spans_blocks_is_read_in_blocks() -> Result<(), Box<dyn StdError>> {
+    let package = package_with_an_array_over_blocks()?;
+    for workers in [2, 8] {
+        let (_, in_blocks) = read_counted(&package, workers)?;
+        assert_eq!(
+            in_blocks, READ_IN_BLOCKS,
+            "an array formula that spans blocks is read in blocks, {workers} workers"
+        );
     }
     Ok(())
 }
 
 #[test]
 fn array_formula_across_blocks_matches_sequential() -> Result<(), Box<dyn StdError>> {
-    let rows = format!(
-        "{}{}",
-        r#"<row r="1"><c r="D1"><f t="array" ref="D1:D80000">1+1</f></c></row>"#,
-        (2..=80_000).map(row).collect::<String>()
-    );
-    let package = single_sheet_package_with(&rows, None, "")?.into_inner();
+    let package = package_with_an_array_over_blocks()?;
     let sequential = read(Cursor::new(package.clone()))?;
     for workers in [2, 8] {
-        let (parallel, in_blocks) = read_counted(&package, workers)?;
-        assert_eq!(
-            in_blocks, READ_IN_BLOCKS,
-            "an array formula that spans blocks is read in blocks, {workers} workers"
-        );
-
+        let (parallel, _) = read_counted(&package, workers)?;
         assert!(same_cells(&sequential, &parallel), "{workers} workers");
     }
     assert_eq!(
@@ -151,8 +210,8 @@ fn array_formula_across_blocks_matches_sequential() -> Result<(), Box<dyn StdErr
     Ok(())
 }
 
-#[test]
-fn unaddressed_rows_are_read_sequentially() -> Result<(), Box<dyn StdError>> {
+/// A package whose rows and cells have no address.
+fn package_with_unaddressed_rows() -> Result<Vec<u8>, Box<dyn StdError>> {
     let mut rows = String::new();
     for n in 1..=40_000 {
         write!(
@@ -160,19 +219,32 @@ fn unaddressed_rows_are_read_sequentially() -> Result<(), Box<dyn StdError>> {
             r#"<row><c t="inlineStr"><is><t>t{n}</t></is></c><c><v>{n}</v></c></row>"#
         )?;
     }
-    let package = single_sheet_package_with(&rows, None, "")?.into_inner();
+    Ok(single_sheet_package_with(&rows, None, "")?.into_inner())
+}
+
+#[test]
+fn unaddressed_rows_are_read_sequentially() -> Result<(), Box<dyn StdError>> {
+    let package = package_with_unaddressed_rows()?;
+    for workers in [2, 8] {
+        let (_, in_blocks) = read_counted(&package, workers)?;
+        assert_eq!(
+            in_blocks, 0,
+            "rows without an address are read in one piece, {workers} workers"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn unaddressed_rows_give_the_cells_of_the_sequential_reader() -> Result<(), Box<dyn StdError>> {
+    let package = package_with_unaddressed_rows()?;
     let sequential = read(Cursor::new(package.clone()))?;
     assert_eq!(
         sequential.sheets().next().map_or(0, |sheet| sheet.len()),
         80_000
     );
     for workers in [2, 8] {
-        let (parallel, in_blocks) = read_counted(&package, workers)?;
-        assert_eq!(
-            in_blocks, 0,
-            "rows without an address are read in one piece, {workers} workers"
-        );
-
+        let (parallel, _) = read_counted(&package, workers)?;
         assert!(same_cells(&sequential, &parallel), "{workers} workers");
     }
     Ok(())

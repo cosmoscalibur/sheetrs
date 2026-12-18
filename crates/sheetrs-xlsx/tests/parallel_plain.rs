@@ -268,8 +268,9 @@ fn a_part_cut_in_blocks_is_read_as_one_piece() -> Result<(), Box<dyn StdError>> 
     assert_same(cases)
 }
 
-#[test]
-fn the_end_of_the_data_in_blocks_is_read_as_one_piece() -> Result<(), Box<dyn StdError>> {
+/// The cases whose `sheetData` ends early or is opened again, as (name, what precedes the rows, the
+/// rows).
+fn ends_of_the_data() -> Vec<(&'static str, String, String)> {
     let plain = format!(r#"<worksheet xmlns="{MAIN}"><sheetData>"#);
     // `sheetData` ends and only rows follow, which are not inside it; and a second one starts.
     let early_end = format!(
@@ -282,12 +283,30 @@ fn the_end_of_the_data_in_blocks_is_read_as_one_piece() -> Result<(), Box<dyn St
         (1..=13_000).map(row).collect::<String>(),
         (13_001..=26_000).map(row).collect::<String>()
     );
-    for (name, inner) in [
-        ("sheet_data_closed_only_rows_follow", early_end),
-        ("sheet_data_reopened", reopened),
-    ] {
-        let (single, blocks, in_blocks) = same(&part_package(&plain, &inner)?);
+    vec![
+        (
+            "sheet_data_closed_only_rows_follow",
+            plain.clone(),
+            early_end,
+        ),
+        ("sheet_data_reopened", plain, reopened),
+    ]
+}
+
+#[test]
+fn the_end_of_the_data_in_blocks_is_read_as_the_single_piece_reads_it()
+-> Result<(), Box<dyn StdError>> {
+    for (name, plain, inner) in ends_of_the_data() {
+        let (single, blocks, _) = same(&part_package(&plain, &inner)?);
         assert_eq!(single, blocks, "{name}");
+    }
+    Ok(())
+}
+
+#[test]
+fn the_end_of_the_data_in_blocks_is_read_as_one_piece() -> Result<(), Box<dyn StdError>> {
+    for (name, plain, inner) in ends_of_the_data() {
+        let (_, _, in_blocks) = same(&part_package(&plain, &inner)?);
         assert_eq!(in_blocks, 0, "{name} is read in one piece");
     }
     Ok(())

@@ -634,8 +634,16 @@ fn a_fill_of_a_color_that_is_not_known_is_white() -> Result<(), Box<dyn StdError
 fn a_palette_of_the_file_replaces_the_indexed_colors_it_defines() -> Result<(), Box<dyn StdError>> {
     let first_indexed = font_index(r#"<color indexed="0"/>"#);
     let workbook = read("palette")?;
-    assert_eq!(colors(&workbook, first_indexed + 10).0, None);
     assert_eq!(colors(&workbook, first_indexed + 64).0, Some(0x00_0000));
+    Ok(())
+}
+
+#[test]
+fn a_palette_of_the_file_gives_no_color_to_the_indexed_colors_it_does_not_define()
+-> Result<(), Box<dyn StdError>> {
+    let first_indexed = font_index(r#"<color indexed="0"/>"#);
+    let workbook = read("palette")?;
+    assert_eq!(colors(&workbook, first_indexed + 10).0, None);
     Ok(())
 }
 
@@ -717,6 +725,13 @@ fn the_font_and_fill_of_the_default_style_give_no_color_even_red_and_yellow()
 -> Result<(), Box<dyn StdError>> {
     let workbook = read("bases")?;
     assert_eq!(colors(&workbook, 0), (None, None));
+    Ok(())
+}
+
+#[test]
+fn a_font_that_is_red_or_blue_gives_its_color_when_it_is_not_the_one_of_the_default_style()
+-> Result<(), Box<dyn StdError>> {
+    let workbook = read("bases")?;
     assert_eq!(colors(&workbook, 1).0, Some(0xFF_0000));
     assert_eq!(colors(&workbook, 2).0, Some(0x00_00FF));
     Ok(())
@@ -739,12 +754,21 @@ fn the_first_fill_that_is_not_the_one_of_the_base_is_yellow() -> Result<(), Box<
 }
 
 #[test]
-fn a_cell_without_a_style_has_no_color_whatever_the_first_xf_says() -> Result<(), Box<dyn StdError>>
-{
+fn a_cell_without_a_style_has_no_font_color_whatever_the_first_xf_says()
+-> Result<(), Box<dyn StdError>> {
     let workbook = read("first_xf_colored")?;
     assert_eq!(colors(&workbook, 0), (Some(0x00_00FF), Some(0x00_FF00)));
     let unstyled = CellPos { row: 29, col: 11 };
     assert_eq!(workbook.font_color_of(0, unstyled), None);
+    Ok(())
+}
+
+#[test]
+fn a_cell_without_a_style_has_no_background_whatever_the_first_xf_says()
+-> Result<(), Box<dyn StdError>> {
+    let workbook = read("first_xf_colored")?;
+    assert_eq!(colors(&workbook, 0), (Some(0x00_00FF), Some(0x00_FF00)));
+    let unstyled = CellPos { row: 29, col: 11 };
     assert_eq!(workbook.background_of(0, unstyled), None);
     Ok(())
 }
