@@ -47,11 +47,11 @@ The expression of a name is written like a formula. In ODS a name that is a refe
 else is saved as a range, with its address without brackets and its sheet quoted only when it
 has to be; any other is saved as an expression with the text of a formula; the base cell of
 either is `A1` of the first sheet. The table is `name_observations.tsv`, and the contract is
-`defined_names_are_written_as_the_oracle_saved_them` in `sheetrs-formula`.
+`defined_names_are_translated_to_xlsx_as_the_oracle_saved_them`, `defined_names_are_saved_as_xlsx_as_the_oracle_saved_them`, `defined_names_are_translated_to_ods_as_the_oracle_saved_them`, `defined_names_saved_in_ods_are_translated_back_to_what_xlsx_saved` in `sheetrs-formula`.
 
 The parts of an expression of a name may be separated by the separator of arguments outside any
 parentheses (`S1!A1,S1!B1` is saved `'S1'!A1,'S1'!B1`, in ODS `[$'S1'.A1];[$'S1'.B1]`); a union in parentheses
-is `~` in ODS. The text is `defined_names_are_written_as_the_oracle_saved_them` in `sheetrs-formula`. The
+is `~` in ODS. The text is `defined_names_are_translated_to_xlsx_as_the_oracle_saved_them`, `defined_names_are_saved_as_xlsx_as_the_oracle_saved_them`, `defined_names_are_translated_to_ods_as_the_oracle_saved_them`, `defined_names_saved_in_ods_are_translated_back_to_what_xlsx_saved` in `sheetrs-formula`. The
 sheet of a reference written without one is added when the oracle saves the name (`(A1,B1)` is saved
 `('S1'!A1,'S1'!B1)`, `A1+1` is saved `DB!A1+1` and `A1` alone `DB!A1`, with `DB` the sheet of the cell that the
 oracle takes as the base): that is the open defect of the relative references of a name.

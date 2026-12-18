@@ -19,8 +19,8 @@ work in two modes.
 | Behaviour | Test |
 | --- | --- |
 | The oracle gives the types and ranges of `replicate`. | `replicated_volatile_functions_give_the_type_and_the_range_of_the_oracle` in `sheetrs-formula` |
-| With a seed, a cell gives the same numbers each time, another cell and another seed give others, `RANDBETWEEN` stays between its limits and `RANDARRAY` fills its size. | `an_injected_seed_repeats_the_random_results` in `sheetrs-formula` |
-| `INFO` and `CELL("filename")` give what the workbook says. | `injected_system_values_are_what_the_system_functions_give` in `sheetrs-formula` |
+| With a seed, a cell gives the same numbers each time, another cell and another seed give others, `RANDBETWEEN` stays between its limits and `RANDARRAY` fills its size. | `an_injected_seed_repeats_the_random_result_of_a_cell`, `an_injected_seed_gives_another_random_result_in_another_cell`, `another_injected_seed_gives_another_random_result`, `two_calls_of_rand_in_one_cell_are_two_numbers`, `two_calls_of_rand_in_one_cell_are_the_same_two_each_time`, `rand_gives_a_number_from_zero_up_to_one`, `randbetween_gives_a_whole_number_between_its_ends`, `randarray_gives_numbers_between_its_ends` in `sheetrs-formula` |
+| `INFO` and `CELL("filename")` give what the workbook says. | `the_injected_system_is_what_info_system_gives`, `the_injected_version_is_what_info_osversion_gives`, `the_injected_release_is_what_info_release_gives`, `the_injected_directory_is_what_info_directory_gives`, `the_injected_document_is_what_cell_filename_gives` in `sheetrs-formula` |
 
 ## Open defects
 
@@ -55,7 +55,7 @@ calculation that the office leaves at the old width.
 | Type | Calculated again by the oracle | Calculated again by the model | Test |
 | --- | --- | --- | --- |
 | `CELL` `"width"`, `"format"`, `"color"`, `"parentheses"`, `"prefix"`, `"protect"` | at the load of XLSX and by `calculateAll()`; not after an edit or `calculate()` | at every calculation | `cell_recalc_observations.tsv`; `a_formula_is_volatile_through_its_calls_and_names` |
-| `CELL` `"filename"` | the same; its text is the location of the document once it is saved or loaded (`''#$Sheet1` in a new one) | at every calculation; `''#$Sheet1` until the caller gives the location (open defect above) | the same, and `injected_system_values_are_what_the_system_functions_give` |
+| `CELL` `"filename"` | the same; its text is the location of the document once it is saved or loaded (`''#$Sheet1` in a new one) | at every calculation; `''#$Sheet1` until the caller gives the location (open defect above) | the same, and `the_injected_system_is_what_info_system_gives`, `the_injected_version_is_what_info_osversion_gives`, `the_injected_release_is_what_info_release_gives`, `the_injected_directory_is_what_info_directory_gives`, `the_injected_document_is_what_cell_filename_gives` |
 | `CELL` `"address"`, `"col"`, `"row"`, `"sheet"`, `"type"`, `"contents"` | the same; the result follows the references, which an edit of the cells read makes due anyway | at every calculation | the same |
 | `INFO` (the types of `observe_cell_recalc.py`) | the same; `"system"` `LINUX`, `"osversion"` the kernel, `"release"` the build, `"numfile"` 1, `"recalc"` `Automatic`, the others `#N/A` | at every calculation | the same, and `workbook_euro_and_color_functions_give_the_values_of_the_oracle` in `sheetrs-formula` |
 
