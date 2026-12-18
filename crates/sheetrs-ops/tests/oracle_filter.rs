@@ -328,9 +328,10 @@ fn case(name: &str, ops: Vec<Op>, reads: Vec<Read>) -> Case {
     }
 }
 
-#[test]
-#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn filtered_rows_leave_subtotal_aggregate() -> TestResult {
+/// The scenarios run in the oracle and in the model, which are then compared by `compare`.
+fn compare_scenarios(
+    compare: impl Fn(&Observed, &Workbook, &[Step], u32) -> Vec<String>,
+) -> TestResult {
     let scenarios = scenarios();
     let rows = 20;
     let cases: Vec<Case> = scenarios
@@ -349,22 +350,41 @@ fn filtered_rows_leave_subtotal_aggregate() -> TestResult {
             model_step(&mut workbook, *step)?;
         }
         recalculate(&mut workbook, true)?;
-        let theirs = office_rows(observed)?;
-        let ours = model_rows(&workbook, theirs.used);
-        if (theirs.by_hand.clone(), theirs.by_filter.clone()) != ours {
-            found.push(format!(
-                "[{}] hidden by hand / filtered: oracle {:?} / {:?}, model {ours:?}",
-                label(steps),
-                theirs.by_hand,
-                theirs.by_filter
-            ));
-        }
-        for difference in differing_results(observed, &workbook, rows) {
-            found.push(format!("[{}] {difference}", label(steps)));
-        }
+        found.extend(compare(observed, &workbook, steps, rows));
     }
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn rows_hidden_by_hand_and_filtered_are_told_apart_as_the_oracle_does() -> TestResult {
+    compare_scenarios(|observed, workbook, steps, _| {
+        let Ok(theirs) = office_rows(observed) else {
+            return vec![format!("[{}] no rows observed", label(steps))];
+        };
+        let ours = model_rows(workbook, theirs.used);
+        if (theirs.by_hand.clone(), theirs.by_filter.clone()) == ours {
+            return Vec::new();
+        }
+        vec![format!(
+            "[{}] hidden by hand / filtered: oracle {:?} / {:?}, model {ours:?}",
+            label(steps),
+            theirs.by_hand,
+            theirs.by_filter
+        )]
+    })
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn filtered_rows_leave_subtotal_aggregate() -> TestResult {
+    compare_scenarios(|observed, workbook, steps, rows| {
+        differing_results(observed, workbook, rows)
+            .into_iter()
+            .map(|difference| format!("[{}] {difference}", label(steps)))
+            .collect()
+    })
 }
 
 #[test]
@@ -496,17 +516,18 @@ fn the_filtered_rows_of_saved_files_are_as_the_oracle_reads_them() -> TestResult
     Ok(())
 }
 
+const WRITTEN_SCENARIOS: [&[Step]; 3] = [
+    &[Step::Filter],
+    &[Step::Filter, Step::Hide("8"), Step::Hide("4:7")],
+    &[Step::Filter, Step::Show("3")],
+];
+
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
 fn the_filtered_rows_of_written_files_are_as_the_oracle_reads_them() -> TestResult {
-    let scenarios: [&[Step]; 3] = [
-        &[Step::Filter],
-        &[Step::Filter, Step::Hide("8"), Step::Hide("4:7")],
-        &[Step::Filter, Step::Show("3")],
-    ];
     let mut paths = Vec::new();
     let mut read = Vec::new();
-    for (number, steps) in scenarios.iter().enumerate() {
+    for (number, steps) in WRITTEN_SCENARIOS.iter().enumerate() {
         let mut workbook = workbook()?;
         for step in *steps {
             model_step(&mut workbook, *step)?;
@@ -521,14 +542,42 @@ fn the_filtered_rows_of_written_files_are_as_the_oracle_reads_them() -> TestResu
     }
     let found = opened_differences(&paths, &read)?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
-    // Written to ODS the rows are filtered as in the model; written to a package that has no
-    // automatic filter they are hidden by hand, which is how the oracle opens them.
-    for ((path, format), workbook) in paths.iter().zip(&read) {
-        let (by_hand, by_filter) = model_rows(workbook, 12);
-        match format {
-            Format::Ods => assert!(!by_filter.is_empty(), "{path}"),
-            _ => assert!(by_filter.is_empty() && !by_hand.is_empty(), "{path}"),
+    Ok(())
+}
+
+/// The workbooks of the written scenarios, read back from the files in `format`.
+fn written_and_read(format: Format) -> Result<Vec<Workbook>, Box<dyn std::error::Error>> {
+    let mut read = Vec::new();
+    for steps in WRITTEN_SCENARIOS {
+        let mut workbook = workbook()?;
+        for step in steps {
+            model_step(&mut workbook, *step)?;
         }
+        read.push(read_bytes(write_bytes(&workbook, format)?, format)?);
+    }
+    Ok(read)
+}
+
+/// Written to ODS the rows are filtered as in the model.
+#[test]
+fn rows_written_to_ods_are_filtered() -> TestResult {
+    for (number, workbook) in written_and_read(Format::Ods)?.iter().enumerate() {
+        let (_, by_filter) = model_rows(workbook, 12);
+        assert!(!by_filter.is_empty(), "scenario {number}");
+    }
+    Ok(())
+}
+
+/// Written to a package that has no automatic filter they are hidden by hand, which is how the
+/// oracle opens them.
+#[test]
+fn rows_written_to_xlsx_are_hidden_by_hand() -> TestResult {
+    for (number, workbook) in written_and_read(Format::Xlsx)?.iter().enumerate() {
+        let (by_hand, by_filter) = model_rows(workbook, 12);
+        assert!(
+            by_filter.is_empty() && !by_hand.is_empty(),
+            "scenario {number}"
+        );
     }
     Ok(())
 }
