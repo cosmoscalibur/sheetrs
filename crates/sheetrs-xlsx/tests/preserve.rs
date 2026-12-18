@@ -439,7 +439,7 @@ fn written_without_the_chain() -> Result<Parts, Box<dyn StdError>> {
     ];
     let workbook = sheetrs_xlsx::read(package(&parts)?)?;
     parts.clear();
-    Ok(written(&workbook)?)
+    written(&workbook)
 }
 
 #[test]
