@@ -87,17 +87,32 @@ mod tests {
     }
 
     #[test]
-    fn a_reference_resolves_to_positions_whatever_its_spelling() {
+    fn the_corners_of_a_reference_are_put_in_order() {
         let sheets = ["S1", "Hoja 2", "S3"];
         let found = resolve(&reference("B3:A1"), &sheets, 1).expect("in the workbook");
         assert_eq!(found.sheets, (1, 1));
         assert_eq!((found.rows, found.columns), ((0, 2), (0, 1)));
+    }
+
+    #[test]
+    fn a_range_of_sheets_resolves_its_ends_whatever_their_case() {
+        let sheets = ["S1", "Hoja 2", "S3"];
         let found = resolve(&reference("S3:'hoja 2'!A1:C3"), &sheets, 0).expect("in the workbook");
         assert_eq!(found.sheets, (1, 2));
         assert_eq!(found.rows, (0, 2));
+    }
+
+    #[test]
+    fn a_reference_to_a_column_resolves_to_all_its_rows() {
+        let sheets = ["S1", "Hoja 2", "S3"];
         let found = resolve(&reference("'hoja 2'!A:A"), &sheets, 0).expect("in the workbook");
         assert_eq!(found.sheets, (1, 1));
         assert_eq!(found.rows, (0, MAX_ROWS - 1));
+    }
+
+    #[test]
+    fn a_reference_to_a_sheet_that_does_not_exist_does_not_resolve() {
+        let sheets = ["S1", "Hoja 2", "S3"];
         assert_eq!(resolve(&reference("Nope!A1"), &sheets, 0), None);
     }
 
