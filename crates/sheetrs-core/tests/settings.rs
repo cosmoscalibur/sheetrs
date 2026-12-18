@@ -55,8 +55,16 @@ fn the_text_of_the_minimum_change_reads_its_numeric_prefix() {
     ] {
         assert_eq!(Iteration::change_from_text(text), change, "{text:?}");
     }
+}
+
+#[test]
+fn the_text_of_the_minimum_change_reads_nan() {
     assert!(Iteration::change_from_text("NaN").is_nan());
     assert!(Iteration::change_from_text("NaNx").is_nan());
+}
+
+#[test]
+fn the_text_of_the_minimum_change_reads_negative_nan_as_negative_zero() {
     assert!(Iteration::change_from_text("-NaN").is_sign_negative());
     assert_eq!(Iteration::change_from_text("-NaN"), 0.0);
 }
@@ -68,9 +76,13 @@ fn a_locale_without_region_takes_the_default_region() -> Result<(), Box<dyn std:
     assert_eq!(Locale::from_tag("es.UTF-8")?.tag(), "es-ES");
     assert_eq!(Locale::from_tag("")?.tag(), "en-US");
     assert_eq!(Locale::from_tag("C")?.tag(), "en-US");
+    Ok(())
+}
+
+#[test]
+fn an_unknown_locale_is_refused() {
     assert!(Locale::from_tag("xx-YY").is_err());
     assert!(Locale::from_tag("de").is_err());
-    Ok(())
 }
 
 #[test]
@@ -91,6 +103,12 @@ fn layered_leaves_the_language_of_the_document() -> Result<(), Box<dyn std::erro
 
 /// An override and the change that it makes to the settings.
 type Case = (Overrides, Box<dyn Fn(&mut Settings)>);
+
+#[test]
+fn layered_without_overrides_is_the_base() {
+    let base = Settings::default();
+    assert_eq!(base.layered(&Overrides::default()), base);
+}
 
 #[test]
 fn layered_applies_each_override_and_only_it() {
@@ -153,7 +171,6 @@ fn layered_applies_each_override_and_only_it() {
             Box::new(|settings| settings.iteration.minimum_change += 0.5),
         ),
     ];
-    assert_eq!(base.layered(&Overrides::default()), base);
     for (index, (overrides, change)) in cases.iter().enumerate() {
         let mut expected = base.clone();
         change(&mut expected);
@@ -179,8 +196,16 @@ fn fingerprint_follows_the_settings_that_a_formula_reads() {
 }
 
 #[test]
-fn the_room_for_formulas_is_refused_past_the_32_bit_tables()
+fn the_room_for_formulas_is_given_within_the_32_bit_tables()
 -> Result<(), Box<dyn std::error::Error>> {
+    let workbook = workbook_with_one_formula()?;
+    workbook.check_formula_room(10, 1000)?;
+    Ok(())
+}
+
+// The tables count in 32 bits, which is all of `usize` on a 32-bit target, so the request is
+// the largest that fits 32 bits and one formula is already stored.
+fn workbook_with_one_formula() -> Result<sheetrs_core::Workbook, Box<dyn std::error::Error>> {
     let mut workbook = sheetrs_core::Workbook::new();
     let mut builder = workbook.sheet_builder("S1");
     builder.set(
@@ -192,12 +217,30 @@ fn the_room_for_formulas_is_refused_past_the_32_bit_tables()
         },
     )?;
     builder.finish();
-    workbook.check_formula_room(10, 1000)?;
-    // The tables count in 32 bits, which is all of `usize` on a 32-bit target, so the request is
-    // the largest that fits 32 bits and one formula is already stored.
-    let largest = usize::try_from(u32::MAX)?;
-    assert!(workbook.check_formula_room(1, largest).is_err());
-    assert!(workbook.check_formula_room(largest, 1).is_err());
+    Ok(workbook)
+}
+
+#[test]
+fn the_room_for_formula_bytes_is_refused_past_the_32_bit_tables()
+-> Result<(), Box<dyn std::error::Error>> {
+    let workbook = workbook_with_one_formula()?;
+    assert!(
+        workbook
+            .check_formula_room(1, usize::try_from(u32::MAX)?)
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn the_room_for_formula_texts_is_refused_past_the_32_bit_tables()
+-> Result<(), Box<dyn std::error::Error>> {
+    let workbook = workbook_with_one_formula()?;
+    assert!(
+        workbook
+            .check_formula_room(usize::try_from(u32::MAX)?, 1)
+            .is_err()
+    );
     Ok(())
 }
 
@@ -210,6 +253,12 @@ fn the_language_of_the_document_is_not_the_locale_of_the_calculation()
         ..Settings::default()
     });
     assert_eq!(workbook.locale().tag(), "en-US");
+    Ok(())
+}
+
+#[test]
+fn the_override_sets_the_locale_of_the_calculation() -> Result<(), Box<dyn std::error::Error>> {
+    let mut workbook = sheetrs_core::Workbook::new();
     workbook.set_overrides(Overrides {
         locale: Some(Locale::from_tag("es-CO")?),
         ..Overrides::default()
