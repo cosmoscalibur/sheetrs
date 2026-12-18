@@ -366,35 +366,62 @@ sheet My Sheet
         );
     }
 
+    const SARIF_RULES: [&str; 3] = [
+        "perfectxl/excel-error",
+        "perfectxl/date-1904-system-enabled",
+        "sheetrs/empty-sheet",
+    ];
+
+    fn sarif() -> Value {
+        serde_json::from_str(&write_sarif(
+            &report(),
+            &book(),
+            &SARIF_RULES,
+            "books/año 1.xlsx",
+        ))
+        .expect("json")
+    }
+
     #[test]
-    fn the_sarif_log_has_the_structure_that_the_standard_requires() {
-        let rules = [
-            "perfectxl/excel-error",
-            "perfectxl/date-1904-system-enabled",
-            "sheetrs/empty-sheet",
-        ];
-        let log: Value =
-            serde_json::from_str(&write_sarif(&report(), &book(), &rules, "books/año 1.xlsx"))
-                .expect("json");
-        assert_eq!(log["version"], "2.1.0");
-        let run = &log["runs"][0];
-        assert_eq!(run["tool"]["driver"]["name"], "sheetrs");
+    fn the_sarif_log_states_its_version() {
+        assert_eq!(sarif()["version"], "2.1.0");
+    }
+
+    #[test]
+    fn the_sarif_log_names_the_tool_and_lists_its_rules_by_id_and_name() {
+        let log = sarif();
+        let driver = &log["runs"][0]["tool"]["driver"];
+        assert_eq!(driver["name"], "sheetrs");
         assert_eq!(
-            run["tool"]["driver"]["rules"][0],
+            driver["rules"][0],
             json!({"id": "perfectxl/excel-error", "name": "ExcelError"})
         );
+        assert_eq!(driver["rules"][1]["name"], "Date1904SystemEnabled");
+    }
+
+    #[test]
+    fn the_sarif_log_writes_the_uri_of_the_book_escaped() {
         assert_eq!(
-            run["tool"]["driver"]["rules"][1]["name"],
-            "Date1904SystemEnabled"
-        );
-        assert_eq!(
-            run["artifacts"][0]["location"]["uri"],
+            sarif()["runs"][0]["artifacts"][0]["location"]["uri"],
             "books/a%C3%B1o%201.xlsx"
         );
-        let results = run["results"].as_array().expect("results");
-        assert_eq!(results.len(), 4);
+    }
+
+    #[test]
+    fn the_sarif_log_has_a_result_for_each_finding() {
         assert_eq!(
-            results[0],
+            sarif()["runs"][0]["results"]
+                .as_array()
+                .expect("results")
+                .len(),
+            4
+        );
+    }
+
+    #[test]
+    fn a_sarif_result_gives_its_rule_level_message_and_locations() {
+        assert_eq!(
+            sarif()["runs"][0]["results"][0],
             json!({
                 "ruleId": "perfectxl/excel-error",
                 "ruleIndex": 0,
@@ -406,16 +433,31 @@ sheet My Sheet
                 }],
             })
         );
-        assert_eq!(results[1]["level"], "warning");
-        assert!(results[1]["locations"][0].get("logicalLocations").is_none());
+    }
+
+    #[test]
+    fn a_sarif_result_of_a_finding_without_a_place_has_no_logical_location() {
+        let log = sarif();
+        let result = &log["runs"][0]["results"][1];
+        assert_eq!(result["level"], "warning");
+        assert!(result["locations"][0].get("logicalLocations").is_none());
+    }
+
+    #[test]
+    fn a_sarif_result_of_a_finding_in_a_sheet_names_the_sheet() {
         assert_eq!(
-            results[2]["locations"][0]["logicalLocations"][0]["fullyQualifiedName"],
+            sarif()["runs"][0]["results"][2]["locations"][0]["logicalLocations"][0]["fullyQualifiedName"],
             "Data"
         );
-        for result in results {
+    }
+
+    #[test]
+    fn every_sarif_result_points_to_its_rule_and_has_a_level_of_the_standard() {
+        let log = sarif();
+        for result in log["runs"][0]["results"].as_array().expect("results") {
             let index =
                 usize::try_from(result["ruleIndex"].as_u64().expect("index")).expect("index");
-            assert_eq!(result["ruleId"], rules[index]);
+            assert_eq!(result["ruleId"], SARIF_RULES[index]);
             assert!(
                 ["error", "warning", "note"].contains(&result["level"].as_str().expect("level"))
             );
