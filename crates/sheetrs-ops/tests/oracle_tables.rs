@@ -220,9 +220,15 @@ fn table_edits() -> Vec<(&'static str, Op, Operation)> {
         .collect()
 }
 
-#[test]
-#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn tables_follow_the_lines_as_the_office_saves_them() -> TestResult {
+/// Runs each edit of the tables in the oracle, which saves its package as `table_oracle_<n>.xlsx`,
+/// and returns the source package, the edits and what the oracle's package of each says of its table.
+type Saved = (
+    String,
+    Vec<(&'static str, Op, Operation)>,
+    Vec<Option<String>>,
+);
+
+fn saved_by_the_oracle() -> Result<Saved, Box<dyn std::error::Error>> {
     let source = format!("{DIR}/table_source.xlsx");
     std::fs::write(&source, package()?)?;
     let edits = table_edits();
@@ -251,21 +257,42 @@ fn tables_follow_the_lines_as_the_office_saves_them() -> TestResult {
         })
         .collect();
     oracle::run(&cases)?.into_observed()?;
+    let mut tables = Vec::new();
+    for index in 0..edits.len() {
+        tables.push(table_of(&std::fs::read(format!(
+            "{DIR}/table_oracle_{index}.xlsx"
+        ))?)?);
+    }
+    Ok((source, edits, tables))
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn tables_follow_the_lines_as_the_office_saves_them() -> TestResult {
+    let (source, edits, tables) = saved_by_the_oracle()?;
     let mut found = Vec::new();
-    let mut observed = String::new();
-    for (index, (name, _, operation)) in edits.iter().enumerate() {
-        let theirs = table_of(&std::fs::read(format!("{DIR}/table_oracle_{index}.xlsx"))?)?;
-        writeln!(observed, "{name}\t{}", theirs.as_deref().unwrap_or("none"))?;
+    for ((name, _, operation), theirs) in edits.iter().zip(&tables) {
         let mut workbook = sheetrs_xlsx::read(Cursor::new(std::fs::read(&source)?))?;
         apply(&mut workbook, operation)?;
         let mut written = Cursor::new(Vec::new());
         sheetrs_xlsx::write(&workbook, &mut written)?;
         let ours = table_of(written.get_ref())?;
-        if ours != theirs {
+        if ours != *theirs {
             found.push(format!("{name}: oracle {theirs:?}, ours {ours:?}"));
         }
     }
     assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn the_stored_table_observations_are_what_the_office_saves() -> TestResult {
+    let (_, edits, tables) = saved_by_the_oracle()?;
+    let mut observed = String::new();
+    for ((name, ..), theirs) in edits.iter().zip(&tables) {
+        writeln!(observed, "{name}\t{}", theirs.as_deref().unwrap_or("none"))?;
+    }
     assert_eq!(
         observed, OBSERVATIONS,
         "table_edit_observations.tsv is not what the oracle saves"
@@ -302,14 +329,23 @@ fn tables_follow_the_lines_as_the_stored_office_data_says() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn a_table_left_without_rows_goes_with_what_names_it() -> TestResult {
+fn written_without_rows() -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let mut workbook = sheetrs_xlsx::read(Cursor::new(package()?))?;
     apply(&mut workbook, &Operation::delete_rows("S1", 2, 5))?;
     let mut written = Cursor::new(Vec::new());
     sheetrs_xlsx::write(&workbook, &mut written)?;
-    assert_eq!(table_of(written.get_ref())?, None);
-    let mut archive = zip::ZipArchive::new(Cursor::new(written.into_inner()))?;
+    Ok(written.into_inner())
+}
+
+#[test]
+fn a_table_left_without_rows_is_not_written() -> TestResult {
+    assert_eq!(table_of(&written_without_rows()?)?, None);
+    Ok(())
+}
+
+#[test]
+fn a_table_left_without_rows_goes_with_what_names_it() -> TestResult {
+    let mut archive = zip::ZipArchive::new(Cursor::new(written_without_rows()?))?;
     for (part, absent) in [
         ("xl/worksheets/sheet1.xml", "tablePart"),
         ("xl/worksheets/_rels/sheet1.xml.rels", "table1.xml"),
