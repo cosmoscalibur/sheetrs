@@ -83,11 +83,13 @@ fn differences(tag: &str) -> Result<Vec<String>, Box<dyn StdError>> {
     Ok(found)
 }
 
+/// The inputs, and the locale, the input and what the oracle gave for each row of the observations.
+type Observations = (Vec<String>, Vec<(String, String, String)>);
+
 /// Each line of `format_spaces_observations.tsv` is the result of a row of `format_spaces_inputs.txt` for the group of
 /// locales that gave the same results (`observe_locales.py`): the inputs and, for each locale of a group, the row's
 /// input and what the oracle gave for it.
-fn spaces_observations() -> Result<(Vec<String>, Vec<(String, String, String)>), Box<dyn StdError>>
-{
+fn spaces_observations() -> Result<Observations, Box<dyn StdError>> {
     let inputs: Vec<String> = fs::read_to_string(format!("{DATA}/format_spaces_inputs.txt"))?
         .lines()
         .map(str::to_owned)
