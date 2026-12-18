@@ -199,22 +199,40 @@ fn a_calc_with_an_end_tag_leaves_no_end_tag() -> Result<(), Box<dyn StdError>> {
     Ok(())
 }
 
+const MARKUP: &str = r#"<calcPr foo="a&amp;b&quot;c&lt;"/>"#;
+
 #[test]
-fn calc_attribute_with_markup_written_back() -> Result<(), Box<dyn StdError>> {
-    let mut workbook = workbook_with(r#"<calcPr foo="a&amp;b&quot;c&lt;"/>"#)?;
+fn calc_attribute_with_markup_is_read_unescaped() -> Result<(), Box<dyn StdError>> {
+    let workbook = workbook_with(MARKUP)?;
     assert_eq!(
         workbook.settings().opaque_value("calcPr@foo"),
         Some("a&b\"c<")
     );
+    Ok(())
+}
+
+/// The workbook of `MARKUP` with an iteration of nine steps, written and read again.
+fn marked_up_and_changed() -> Result<Workbook, Box<dyn StdError>> {
+    let mut workbook = workbook_with(MARKUP)?;
     let mut settings = workbook.settings().clone();
     settings.iteration.steps = 9;
     workbook.set_settings(settings);
-    let again = read(Cursor::new({
-        let mut bytes = Cursor::new(Vec::new());
-        write(&workbook, &mut bytes)?;
-        bytes.into_inner()
-    }))?;
+    let mut bytes = Cursor::new(Vec::new());
+    write(&workbook, &mut bytes)?;
+    Ok(read(Cursor::new(bytes.into_inner()))?)
+}
+
+#[test]
+fn calc_attribute_with_markup_written_back() -> Result<(), Box<dyn StdError>> {
+    let again = marked_up_and_changed()?;
     assert_eq!(again.settings().opaque_value("calcPr@foo"), Some("a&b\"c<"));
+    Ok(())
+}
+
+#[test]
+fn a_changed_iteration_is_written_beside_a_calc_attribute_with_markup()
+-> Result<(), Box<dyn StdError>> {
+    let again = marked_up_and_changed()?;
     assert_eq!(again.settings().iteration.steps, 9);
     Ok(())
 }

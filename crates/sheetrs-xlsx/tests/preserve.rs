@@ -81,19 +81,31 @@ fn unmodelled_parts_are_written_back_as_they_were() -> Result<(), Box<dyn StdErr
     Ok(())
 }
 
+fn written_workbook_part() -> Result<String, Box<dyn StdError>> {
+    let (mut parts, _) = written_and_original()?;
+    Ok(parts.remove("xl/workbook.xml").ok_or("workbook part")?)
+}
+
 #[test]
-fn the_workbook_part_keeps_its_names_its_sheet_ids_and_its_calculation_properties()
--> Result<(), Box<dyn StdError>> {
-    let (parts, _) = written_and_original()?;
-    let workbook_part = parts.get("xl/workbook.xml").ok_or("workbook part")?;
-    assert!(workbook_part.contains(r#"<definedName name="N">S1!$A$1</definedName>"#));
-    assert!(workbook_part.contains(r#"<sheet name="S1" sheetId="7" r:id="rId1"/>"#));
-    assert!(workbook_part.contains(r#"<calcPr calcId="1"/>"#));
+fn the_workbook_part_keeps_its_names() -> Result<(), Box<dyn StdError>> {
+    assert!(written_workbook_part()?.contains(r#"<definedName name="N">S1!$A$1</definedName>"#));
     Ok(())
 }
 
 #[test]
-fn the_sheet_part_keeps_what_surrounds_the_cells_and_gives_the_width_in_digits_of_the_default_font()
+fn the_workbook_part_keeps_its_sheet_ids() -> Result<(), Box<dyn StdError>> {
+    assert!(written_workbook_part()?.contains(r#"<sheet name="S1" sheetId="7" r:id="rId1"/>"#));
+    Ok(())
+}
+
+#[test]
+fn the_workbook_part_keeps_its_calculation_properties() -> Result<(), Box<dyn StdError>> {
+    assert!(written_workbook_part()?.contains(r#"<calcPr calcId="1"/>"#));
+    Ok(())
+}
+
+#[test]
+fn the_head_of_the_sheet_part_gives_the_width_in_digits_of_the_default_font()
 -> Result<(), Box<dyn StdError>> {
     let (parts, _) = written_and_original()?;
     let sheet = parts.get("xl/worksheets/sheet1.xml").ok_or("sheet part")?;
@@ -106,6 +118,13 @@ fn the_sheet_part_keeps_what_surrounds_the_cells_and_gives_the_width_in_digits_o
                 .replace(r#"width="20""#, r#"width="20.43""#)
         )
     );
+    Ok(())
+}
+
+#[test]
+fn the_sheet_part_keeps_what_follows_the_cells() -> Result<(), Box<dyn StdError>> {
+    let (parts, _) = written_and_original()?;
+    let sheet = parts.get("xl/worksheets/sheet1.xml").ok_or("sheet part")?;
     assert!(sheet.ends_with(TAIL));
     Ok(())
 }
@@ -401,8 +420,8 @@ fn a_prefixed_name_is_written_and_read_again() -> Result<(), Box<dyn StdError>> 
     Ok(())
 }
 
-#[test]
-fn calculation_chain_dropped_any_spelling() -> Result<(), Box<dyn StdError>> {
+/// The parts of a package with a calculation chain, spelled in several ways, as they are written.
+fn written_without_the_chain() -> Result<Parts, Box<dyn StdError>> {
     let sheet = format!(r#"<worksheet xmlns="{MAIN}"><sheetData/></worksheet>"#);
     let types = "<Types><Override\n PartName=\"/xl/calcChain.xml\" ContentType=\"x\"/><Default Extension=\"xml\" ContentType=\"y\"/></Types>";
     let mut parts = vec![
@@ -420,9 +439,18 @@ fn calculation_chain_dropped_any_spelling() -> Result<(), Box<dyn StdError>> {
     ];
     let workbook = sheetrs_xlsx::read(package(&parts)?)?;
     parts.clear();
-    let written = written(&workbook)?;
-    assert!(!written.contains_key("xl/calcChain.xml"));
-    for text in written.values() {
+    Ok(written(&workbook)?)
+}
+
+#[test]
+fn the_calculation_chain_part_is_dropped() -> Result<(), Box<dyn StdError>> {
+    assert!(!written_without_the_chain()?.contains_key("xl/calcChain.xml"));
+    Ok(())
+}
+
+#[test]
+fn calculation_chain_dropped_any_spelling() -> Result<(), Box<dyn StdError>> {
+    for text in written_without_the_chain()?.values() {
         assert!(!text.contains("calcChain"), "{text}");
     }
     Ok(())

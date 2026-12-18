@@ -168,10 +168,15 @@ fn the_content_type_of_an_added_sheet_names_the_part_of_its_place() -> Result<()
 }
 
 #[test]
-fn an_added_sheet_has_no_values_and_the_sheet_that_moves_keeps_its_parts()
--> Result<(), Box<dyn StdError>> {
+fn an_added_sheet_has_no_values() -> Result<(), Box<dyn StdError>> {
     let (_, parts) = two_sheets_with_an_added_one()?;
     assert_eq!(parts["xl/worksheets/sheet2.xml"].matches("<v>").count(), 0);
+    Ok(())
+}
+
+#[test]
+fn the_sheet_that_moves_keeps_its_parts() -> Result<(), Box<dyn StdError>> {
+    let (_, parts) = two_sheets_with_an_added_one()?;
     assert!(parts["xl/worksheets/sheet3.xml"].contains("<v>2</v>"));
     assert!(parts["xl/worksheets/_rels/sheet1.xml.rels"].contains("../x.xml"));
     Ok(())
@@ -189,18 +194,30 @@ fn an_added_sheet_is_read_back_in_its_place() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn sheet_copy_keeps_cells_row_attributes() -> Result<(), Box<dyn StdError>> {
-    let mut workbook = sheetrs_xlsx::read(two_sheets()?)?;
-    workbook.duplicate_sheet(0, "C", 2)?;
-    let mut bytes = Cursor::new(Vec::new());
-    sheetrs_xlsx::write(&workbook, &mut bytes)?;
-    let again = sheetrs_xlsx::read(Cursor::new(bytes.into_inner()))?;
+fn sheet_copy_keeps_cells() -> Result<(), Box<dyn StdError>> {
+    let again = first_sheet_copied_and_read_again()?;
     let copy = again.sheet("C").ok_or("no copy")?;
     assert_eq!(
         copy.get(CellPos { row: 0, col: 0 })
             .map(|cell| cell.to_cell().value),
         Some(Value::Number(1.0))
     );
+    Ok(())
+}
+
+/// The workbook of `two_sheets` with a copy of its first sheet, written and read again.
+fn first_sheet_copied_and_read_again() -> Result<Workbook, Box<dyn StdError>> {
+    let mut workbook = sheetrs_xlsx::read(two_sheets()?)?;
+    workbook.duplicate_sheet(0, "C", 2)?;
+    let mut bytes = Cursor::new(Vec::new());
+    sheetrs_xlsx::write(&workbook, &mut bytes)?;
+    Ok(sheetrs_xlsx::read(Cursor::new(bytes.into_inner()))?)
+}
+
+#[test]
+fn sheet_copy_keeps_row_attributes() -> Result<(), Box<dyn StdError>> {
+    let again = first_sheet_copied_and_read_again()?;
+    let copy = again.sheet("C").ok_or("no copy")?;
     let rows: Vec<_> = copy
         .row_attrs()
         .map(|(first, _, attrs)| (first, attrs.visibility))
@@ -252,8 +269,9 @@ fn the_scope_of_a_name_follows_a_sheet_that_has_one_added_before() -> Result<(),
     Ok(())
 }
 
-#[test]
-fn line_attributes_are_written_to_any_package() -> Result<(), Box<dyn StdError>> {
+/// The part of the sheet that a new workbook with the cell `A1`, a row with attributes and a column
+/// with attributes is written as.
+fn sheet_part_with_line_attributes() -> Result<String, Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("S1");
     builder.set(
@@ -286,12 +304,22 @@ fn line_attributes_are_written_to_any_package() -> Result<(), Box<dyn StdError>>
         },
     );
     builder.finish();
-    let parts = written(&workbook)?;
-    let sheet = &parts["xl/worksheets/sheet1.xml"];
+    Ok(written(&workbook)?["xl/worksheets/sheet1.xml"].clone())
+}
+
+#[test]
+fn column_attributes_are_written_to_any_package() -> Result<(), Box<dyn StdError>> {
+    let sheet = sheet_part_with_line_attributes()?;
     assert!(
         sheet.contains(r#"<cols><col min="2" max="3" width="12.5" hidden="1" customWidth="1"/></cols><sheetData>"#),
         "{sheet}"
     );
+    Ok(())
+}
+
+#[test]
+fn row_attributes_are_written_to_any_package() -> Result<(), Box<dyn StdError>> {
+    let sheet = sheet_part_with_line_attributes()?;
     assert!(
         sheet.contains(r#"<row r="3" ht="30" customHeight="1" hidden="1"></row>"#),
         "{sheet}"
@@ -299,13 +327,14 @@ fn line_attributes_are_written_to_any_package() -> Result<(), Box<dyn StdError>>
     Ok(())
 }
 
-#[test]
-fn columns_keep_other_attributes() -> Result<(), Box<dyn StdError>> {
+/// A package whose sheet has columns that carry other attributes, one span that is not valid and a
+/// default width.
+fn package_with_columns() -> Result<Cursor<Vec<u8>>, Box<dyn StdError>> {
     let cols = r#"<sheetFormatPr defaultColWidth="11"/><cols><col min="1" max="4" width="20" customWidth="1" style="2"/><col min="9" max="9" width="5"/><col min="0" max="2"/></cols>"#;
     let part = format!(
         r#"<worksheet xmlns="{MAIN}">{cols}<sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData></worksheet>"#
     );
-    let source = package_with_styles(&[
+    package_with_styles(&[
         ("[Content_Types].xml", "<Types/>".to_owned()),
         ("_rels/.rels", "<Relationships/>".to_owned()),
         (
@@ -317,8 +346,13 @@ fn columns_keep_other_attributes() -> Result<(), Box<dyn StdError>> {
             r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="x/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#.to_owned(),
         ),
         ("xl/worksheets/sheet1.xml", part),
-    ])?;
-    let mut workbook = sheetrs_xlsx::read(source)?;
+    ])
+}
+
+#[test]
+fn columns_are_read_with_their_attributes_and_an_element_that_is_not_a_span_is_dropped()
+-> Result<(), Box<dyn StdError>> {
+    let workbook = sheetrs_xlsx::read(package_with_columns()?)?;
     let view = workbook.sheet("S1").ok_or("no sheet")?;
     let columns: Vec<_> = view
         .column_attrs()
@@ -332,6 +366,12 @@ fn columns_keep_other_attributes() -> Result<(), Box<dyn StdError>> {
         ],
         "an element that is not a span of columns of the sheet is dropped"
     );
+    Ok(())
+}
+
+#[test]
+fn columns_keep_other_attributes() -> Result<(), Box<dyn StdError>> {
+    let mut workbook = sheetrs_xlsx::read(package_with_columns()?)?;
     // A hidden column with no width of its own is written with the default width of the part, which
     // it has in the model.
     workbook.replace_column_attrs(
@@ -561,12 +601,21 @@ fn the_sheets_that_remain_are_read_back_in_their_place() -> Result<(), Box<dyn S
 }
 
 #[test]
-fn deleted_sheet_names_tab_stay() -> Result<(), Box<dyn StdError>> {
+fn deleted_sheet_names_stay_out() -> Result<(), Box<dyn StdError>> {
     let mut workbook = sheetrs_xlsx::read(two_sheets()?)?;
     workbook.remove_sheet(1)?;
     let parts = written(&workbook)?;
     let book = &parts["xl/workbook.xml"];
     assert!(!book.contains("_FilterDatabase"), "{book}");
+    Ok(())
+}
+
+#[test]
+fn deleted_sheet_tab_stays() -> Result<(), Box<dyn StdError>> {
+    let mut workbook = sheetrs_xlsx::read(two_sheets()?)?;
+    workbook.remove_sheet(1)?;
+    let parts = written(&workbook)?;
+    let book = &parts["xl/workbook.xml"];
     assert!(book.contains(r#"<workbookView activeTab="0"/>"#), "{book}");
     Ok(())
 }
@@ -600,6 +649,23 @@ fn negative_zero_width_equals_zero() -> Result<(), Box<dyn StdError>> {
 
 #[test]
 fn deleted_sheet_relationship_goes_any_spelling() -> Result<(), Box<dyn StdError>> {
+    let parts = written_without_the_second_sheet()?;
+    let rels = &parts["xl/_rels/workbook.xml.rels"];
+    assert!(!rels.contains("sheet2.xml"), "{rels}");
+    assert!(rels.contains("sheet1.xml"), "{rels}");
+    Ok(())
+}
+
+#[test]
+fn deleted_sheet_content_type_goes_any_spelling() -> Result<(), Box<dyn StdError>> {
+    let parts = written_without_the_second_sheet()?;
+    assert!(!parts["[Content_Types].xml"].contains("sheet2.xml"));
+    Ok(())
+}
+
+/// The parts written after the second sheet of a package whose relationships are spelled in two
+/// ways is deleted.
+fn written_without_the_second_sheet() -> Result<BTreeMap<String, String>, Box<dyn StdError>> {
     let relationships = concat!(
         r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
         r#"<Relationship Id="rId1" Type="x/worksheet" Target="worksheets/sheet1.xml"/>"#,
@@ -608,12 +674,7 @@ fn deleted_sheet_relationship_goes_any_spelling() -> Result<(), Box<dyn StdError
     );
     let mut workbook = sheetrs_xlsx::read(two_sheets_with(relationships)?)?;
     workbook.remove_sheet(1)?;
-    let parts = written(&workbook)?;
-    let rels = &parts["xl/_rels/workbook.xml.rels"];
-    assert!(!rels.contains("sheet2.xml"), "{rels}");
-    assert!(rels.contains("sheet1.xml"), "{rels}");
-    assert!(!parts["[Content_Types].xml"].contains("sheet2.xml"));
-    Ok(())
+    written(&workbook)
 }
 
 #[test]
@@ -770,9 +831,9 @@ fn styles_relationship_with_smaller_id_read() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn width_follows_default_font_digit() -> Result<(), Box<dyn StdError>> {
+fn width_follows_default_font_digit_in_the_ods() -> Result<(), Box<dyn StdError>> {
     let workbook = with_font(r#"<font><sz val="12"/><name val="Arial"/></font>"#)?;
-    // 10 characters of a digit of 133 twips are 66.5 points, in the ODS and in the package.
+    // 10 characters of a digit of 133 twips are 66.5 points.
     let mut ods = Cursor::new(Vec::new());
     sheetrs_ods::write(&workbook, &mut ods)?;
     let again = sheetrs_ods::read(Cursor::new(ods.into_inner()))?;
@@ -783,6 +844,12 @@ fn width_follows_default_font_digit() -> Result<(), Box<dyn StdError>> {
         .and_then(|(_, _, attrs)| attrs.size);
     let points = size.map(Size::in_points).ok_or("no size")?;
     assert!((points - 66.5).abs() < 0.01, "{points}");
+    Ok(())
+}
+
+#[test]
+fn width_follows_default_font_digit_in_the_package() -> Result<(), Box<dyn StdError>> {
+    let workbook = with_font(r#"<font><sz val="12"/><name val="Arial"/></font>"#)?;
     let sheet = &written(&workbook)?["xl/worksheets/sheet1.xml"].clone();
     assert!(
         sheet.contains(r#"<col min="1" max="1" width="10" customWidth="1"/>"#),
@@ -1015,15 +1082,27 @@ fn unmeasured_font_refuses_conversion_of_widths() -> Result<(), Box<dyn StdError
     // A size that was not measured leaves the digit unapplied; the widths in digits would be
     // converted with another one, so the writer that converts them refuses instead.
     let workbook = with_font(r#"<font><sz val="10.25"/><name val="Arial"/></font>"#)?;
-    assert_eq!(
-        workbook.default_font_issue(),
-        Some("the digit of Arial at 10.25 points is not measured")
-    );
     let mut ods = Cursor::new(Vec::new());
     assert!(matches!(
         sheetrs_ods::write(&workbook, &mut ods),
         Err(sheetrs_ods::Error::Unsupported(_))
     ));
+    Ok(())
+}
+
+#[test]
+fn unmeasured_font_is_reported_as_an_issue() -> Result<(), Box<dyn StdError>> {
+    let workbook = with_font(r#"<font><sz val="10.25"/><name val="Arial"/></font>"#)?;
+    assert_eq!(
+        workbook.default_font_issue(),
+        Some("the digit of Arial at 10.25 points is not measured")
+    );
+    Ok(())
+}
+
+#[test]
+fn unmeasured_font_keeps_the_widths_in_digits_of_the_package() -> Result<(), Box<dyn StdError>> {
+    let workbook = with_font(r#"<font><sz val="10.25"/><name val="Arial"/></font>"#)?;
     // The package written in its own format keeps the widths in digits as they were.
     assert!(written(&workbook)?["xl/worksheets/sheet1.xml"].contains(r#"width="10""#));
     Ok(())
@@ -1045,7 +1124,16 @@ fn unmeasured_font_refuses_xlsx_sizes_in_points() -> Result<(), Box<dyn StdError
         sheetrs_xlsx::write(&unmeasured, &mut bytes),
         Err(sheetrs_xlsx::Error::Unsupported(_))
     ));
-    // The same sizes with a font that was measured are written.
+    Ok(())
+}
+
+#[test]
+fn measured_font_writes_xlsx_sizes_in_points() -> Result<(), Box<dyn StdError>> {
+    let points = LineAttrs {
+        size: Some(Size::Points(40.0)),
+        custom: true,
+        ..LineAttrs::default()
+    };
     let mut measured = with_font(r#"<font><sz val="12"/><name val="Arial"/></font>"#)?;
     measured.replace_column_attrs(0, 0, 0, &points)?;
     assert!(written(&measured)?["xl/worksheets/sheet1.xml"].contains("<col "));
