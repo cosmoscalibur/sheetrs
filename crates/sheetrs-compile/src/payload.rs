@@ -433,6 +433,10 @@ mod tests {
         let file = artifact(b"\x7fELFcode", &payload);
         assert!(file.starts_with(b"\x7fELFcode"));
         assert_eq!(payload_of(&file), Some(payload.as_slice()));
+    }
+
+    #[test]
+    fn a_runtime_without_a_payload_has_none() {
         assert_eq!(payload_of(b"\x7fELFcode"), None);
     }
 
