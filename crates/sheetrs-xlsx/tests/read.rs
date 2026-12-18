@@ -395,12 +395,27 @@ fn invalid_address_acts_unaddressed() -> TestResult {
 }
 
 #[test]
-fn outside_sheet_row_drops_unaddressed() -> TestResult {
+fn a_row_past_the_end_of_the_sheet_is_dropped() -> TestResult {
     let past_the_end = single_sheet(
         r#"<row r="1"><c><v>1</v></c></row><row r="1048577"><c><v>2</v></c></row><row><c><v>3</v></c></row>"#,
         None,
     )?;
     assert_eq!(sheet_of(&past_the_end)?.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_row_zero_is_dropped() -> TestResult {
+    let row_zero = single_sheet(
+        r#"<row r="2"><c><v>1</v></c></row><row r="0"><c><v>2</v></c></row><row><c><v>3</v></c></row>"#,
+        None,
+    )?;
+    assert_eq!(sheet_of(&row_zero)?.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn the_row_before_a_row_zero_keeps_its_place() -> TestResult {
     let row_zero = single_sheet(
         r#"<row r="2"><c><v>1</v></c></row><row r="0"><c><v>2</v></c></row><row><c><v>3</v></c></row>"#,
         None,
@@ -410,11 +425,20 @@ fn outside_sheet_row_drops_unaddressed() -> TestResult {
         cell_at(&sheet, at(1, 0)),
         Some(constant(Value::Number(1.0)))
     );
+    Ok(())
+}
+
+#[test]
+fn a_row_without_an_address_takes_the_first_free_row() -> TestResult {
+    let row_zero = single_sheet(
+        r#"<row r="2"><c><v>1</v></c></row><row r="0"><c><v>2</v></c></row><row><c><v>3</v></c></row>"#,
+        None,
+    )?;
+    let sheet = sheet_of(&row_zero)?;
     assert_eq!(
         cell_at(&sheet, at(0, 0)),
         Some(constant(Value::Number(3.0)))
     );
-    assert_eq!(sheet.len(), 2);
     Ok(())
 }
 
@@ -447,14 +471,32 @@ fn empty_value_holds_nothing_any_type() -> TestResult {
 }
 
 #[test]
-fn inline_content_counts_inline_cells_only() -> TestResult {
+fn an_inline_string_in_a_numeric_cell_is_not_read() -> TestResult {
     let shared = Some("<si><t>a</t></si>");
     let numeric = only_cell(&cell_xml(r#" t="n""#, "<is><t>x</t></is>"), shared)?;
     assert_eq!(numeric, None);
+    Ok(())
+}
+
+#[test]
+fn an_inline_string_in_an_untyped_cell_is_not_read() -> TestResult {
+    let shared = Some("<si><t>a</t></si>");
     let untyped = only_cell(&cell_xml("", "<is><t>x</t></is>"), shared)?;
     assert_eq!(untyped, None);
+    Ok(())
+}
+
+#[test]
+fn an_inline_string_in_a_shared_string_cell_is_not_read() -> TestResult {
+    let shared = Some("<si><t>a</t></si>");
     let shared_cell = only_cell(&cell_xml(r#" t="s""#, "<v>0</v><is><t>x</t></is>"), shared)?;
     assert_eq!(shared_cell, Some(constant(text("a"))));
+    Ok(())
+}
+
+#[test]
+fn an_empty_inline_string_is_not_a_cell() -> TestResult {
+    let shared = Some("<si><t>a</t></si>");
     let empty_inline = only_cell(&cell_xml(r#" t="inlineStr""#, "<is></is>"), shared)?;
     assert_eq!(empty_inline, None);
     Ok(())
@@ -631,33 +673,65 @@ fn boolean_error_cells_carry_formula() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn zero_only_caches_make_every_formula_stale() -> TestResult {
-    let zero = r#"<c r="A1"><f>1+1</f><v>0</v></c>"#;
-    let number = r#"<c r="B1"><f>1+1</f><v>7</v></c>"#;
-    let text = r#"<c r="B1" t="str"><f>"a"</f><v>kept</v></c>"#;
-    let distrusted = |cells: &str, application: Option<&str>| -> Result<bool, Box<dyn StdError>> {
-        let rows = format!(r#"<row r="1">{cells}</row>"#);
-        let workbook = match application {
-            Some(name) => read(package_of_one_sheet(&rows, None, "", Some(name), "")?)?,
-            None => single_sheet(&rows, None)?,
-        };
-        let sheet = sheet_of(&workbook)?;
-        let formula_cell = [0, 1]
-            .into_iter()
-            .find_map(|col| sheet.get(CellPos { row: 0, col }))
-            .ok_or("no cell")?;
-        Ok(formula_cell.stale)
+const ZERO_CACHE: &str = r#"<c r="A1"><f>1+1</f><v>0</v></c>"#;
+const NUMBER_CACHE: &str = r#"<c r="B1"><f>1+1</f><v>7</v></c>"#;
+const TEXT_CACHE: &str = r#"<c r="B1" t="str"><f>"a"</f><v>kept</v></c>"#;
+
+/// Whether the first formula cell of a row that holds `cells` is stale, for a file written by
+/// `application`.
+fn distrusted(cells: &str, application: Option<&str>) -> Result<bool, Box<dyn StdError>> {
+    let rows = format!(r#"<row r="1">{cells}</row>"#);
+    let workbook = match application {
+        Some(name) => read(package_of_one_sheet(&rows, None, "", Some(name), "")?)?,
+        None => single_sheet(&rows, None)?,
     };
-    assert!(distrusted(zero, None)?);
-    assert!(!distrusted(&format!("{zero}{number}"), None)?);
-    assert!(distrusted(&format!("{zero}{text}"), None)?);
+    let sheet = sheet_of(&workbook)?;
+    let formula_cell = [0, 1]
+        .into_iter()
+        .find_map(|col| sheet.get(CellPos { row: 0, col }))
+        .ok_or("no cell")?;
+    Ok(formula_cell.stale)
+}
+
+#[test]
+fn a_zero_cache_alone_is_stale() -> TestResult {
+    assert!(distrusted(ZERO_CACHE, None)?);
+    Ok(())
+}
+
+#[test]
+fn a_zero_cache_beside_a_number_is_not_stale() -> TestResult {
+    assert!(!distrusted(&format!("{ZERO_CACHE}{NUMBER_CACHE}"), None)?);
+    Ok(())
+}
+
+#[test]
+fn a_zero_cache_beside_a_text_is_stale() -> TestResult {
+    assert!(distrusted(&format!("{ZERO_CACHE}{TEXT_CACHE}"), None)?);
+    Ok(())
+}
+
+#[test]
+fn a_zero_cache_beside_a_text_of_excel_is_not_stale() -> TestResult {
     assert!(!distrusted(
-        &format!("{zero}{text}"),
+        &format!("{ZERO_CACHE}{TEXT_CACHE}"),
         Some("Microsoft Excel")
     )?);
-    assert!(!distrusted(text, Some("Microsoft Excel"))?);
-    let with_number = single_sheet(&format!(r#"<row r="1">{zero}{number}</row>"#), None)?;
+    Ok(())
+}
+
+#[test]
+fn a_text_cache_of_excel_is_not_stale() -> TestResult {
+    assert!(!distrusted(TEXT_CACHE, Some("Microsoft Excel"))?);
+    Ok(())
+}
+
+#[test]
+fn the_zero_cache_beside_a_number_is_the_first_cell_and_is_not_stale() -> TestResult {
+    let with_number = single_sheet(
+        &format!(r#"<row r="1">{ZERO_CACHE}{NUMBER_CACHE}</row>"#),
+        None,
+    )?;
     let first = sheet_of(&with_number)?
         .get(CellPos { row: 0, col: 0 })
         .ok_or("A1 is missing")?;
@@ -665,23 +739,41 @@ fn zero_only_caches_make_every_formula_stale() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn text_cache_trusted_known_apps_only() -> TestResult {
+fn text_cache_is_stale(application: Option<&str>) -> Result<bool, Box<dyn StdError>> {
     let rows = r#"<row r="1"><c r="A1" t="str"><f>"a"</f><v>kept</v></c><c r="B1"><f>1+1</f><v>7</v></c></row>"#;
-    let text_is_stale = |application: Option<&str>| -> Result<bool, Box<dyn StdError>> {
-        let workbook = match application {
-            Some(name) => read(package_of_one_sheet(rows, None, "", Some(name), "")?)?,
-            None => single_sheet(rows, None)?,
-        };
-        Ok(sheet_of(&workbook)?
-            .get(CellPos { row: 0, col: 0 })
-            .ok_or("A1 is missing")?
-            .stale)
+    let workbook = match application {
+        Some(name) => read(package_of_one_sheet(rows, None, "", Some(name), "")?)?,
+        None => single_sheet(rows, None)?,
     };
-    assert!(text_is_stale(None)?);
-    assert!(text_is_stale(Some("Other"))?);
-    assert!(!text_is_stale(Some("Microsoft Excel"))?);
-    assert!(!text_is_stale(Some("LibreOffice/26.2.5.2$Linux_X86_64"))?);
+    Ok(sheet_of(&workbook)?
+        .get(CellPos { row: 0, col: 0 })
+        .ok_or("A1 is missing")?
+        .stale)
+}
+
+#[test]
+fn a_text_cache_of_no_application_is_stale() -> TestResult {
+    assert!(text_cache_is_stale(None)?);
+    Ok(())
+}
+
+#[test]
+fn a_text_cache_of_an_unknown_application_is_stale() -> TestResult {
+    assert!(text_cache_is_stale(Some("Other"))?);
+    Ok(())
+}
+
+#[test]
+fn a_text_cache_of_excel_is_trusted() -> TestResult {
+    assert!(!text_cache_is_stale(Some("Microsoft Excel"))?);
+    Ok(())
+}
+
+#[test]
+fn a_text_cache_of_the_office_is_trusted() -> TestResult {
+    assert!(!text_cache_is_stale(Some(
+        "LibreOffice/26.2.5.2$Linux_X86_64"
+    ))?);
     Ok(())
 }
 
@@ -827,23 +919,47 @@ fn malformed_part_keeps_cells_before() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn children_of_foreign_element_ignored() -> TestResult {
-    // As the oracle reads them (`worksheet_part_variants_are_read_as_the_oracle_reads_them`): an element of another namespace is not
-    // read, nor is anything inside it, whichever namespace the inside has.
+/// As the oracle reads them (`worksheet_part_variants_are_read_as_the_oracle_reads_them`): an element
+/// of another namespace is not read, nor is anything inside it, whichever namespace the inside has.
+fn sheet_with_foreign_elements() -> Result<sheetrs_core::Workbook, Box<dyn StdError>> {
     let main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
     let part = format!(
         r#"<worksheet xmlns="{main}"><sheetData><row r="1"><c r="A1"><x:ext xmlns:x="urn:other"><v>9</v></x:ext></c><c r="B1"><x:ext xmlns:x="urn:other"><v>9</v></x:ext><v>1</v></c><c r="C1" t="inlineStr"><is><x:t xmlns:x="urn:other">a</x:t><t>b</t></is></c><c r="D1" t="inlineStr"><is><x:r xmlns:x="urn:other"><t>c</t></x:r></is></c></row></sheetData></worksheet>"#
     );
-    let workbook = read(truncated_worksheet(&part)?)?;
-    let sheet = sheet_of(&workbook)?;
-    assert_eq!(cell_at(&sheet, at(0, 0)), None);
+    Ok(read(truncated_worksheet(&part)?)?)
+}
+
+#[test]
+fn a_value_inside_a_foreign_element_is_not_read() -> TestResult {
+    let workbook = sheet_with_foreign_elements()?;
+    assert_eq!(cell_at(&sheet_of(&workbook)?, at(0, 0)), None);
+    Ok(())
+}
+
+#[test]
+fn a_value_beside_a_foreign_element_is_read() -> TestResult {
+    let workbook = sheet_with_foreign_elements()?;
     assert_eq!(
-        cell_at(&sheet, at(0, 1)),
+        cell_at(&sheet_of(&workbook)?, at(0, 1)),
         Some(constant(Value::Number(1.0)))
     );
-    assert_eq!(cell_at(&sheet, at(0, 2)), Some(constant(text("b"))));
-    assert_eq!(cell_at(&sheet, at(0, 3)), None);
+    Ok(())
+}
+
+#[test]
+fn an_inline_text_beside_a_foreign_text_is_read() -> TestResult {
+    let workbook = sheet_with_foreign_elements()?;
+    assert_eq!(
+        cell_at(&sheet_of(&workbook)?, at(0, 2)),
+        Some(constant(text("b")))
+    );
+    Ok(())
+}
+
+#[test]
+fn an_inline_run_of_a_foreign_namespace_is_not_read() -> TestResult {
+    let workbook = sheet_with_foreign_elements()?;
+    assert_eq!(cell_at(&sheet_of(&workbook)?, at(0, 3)), None);
     Ok(())
 }
 

@@ -124,8 +124,12 @@ fn written_otherwise_in_ods() -> Vec<&'static str> {
     .concat()
 }
 
-#[test]
-fn xlsx_formulas_are_written_to_ods_as_the_oracle_writes_them() -> Result<(), Box<dyn StdError>> {
+type OdsRows = Vec<(String, String, String)>;
+
+/// The rows of the table of the oracle, and the formulas that the ODS writer saves for the same
+/// inputs. The workbook of the oracle has an error in `G1` and a boolean in `F3`, which the writer
+/// saves as formulas after those of the first three rows, so they are taken out.
+fn rows_and_saved_formulas() -> Result<(OdsRows, Vec<String>), Box<dyn StdError>> {
     let rows = rows()?;
     let inputs: Vec<String> = rows.iter().map(|(input, ..)| input.clone()).collect();
     let workbook = sheetrs_xlsx::read(Cursor::new(sheetrs_testkit::formulas::package(
@@ -141,12 +145,16 @@ fn xlsx_formulas_are_written_to_ods_as_the_oracle_writes_them() -> Result<(), Bo
         .filter_map(|rest| rest.split('"').next())
         .map(unescape)
         .collect();
-    // The workbook of the oracle has an error in `G1` and a boolean in `F3`, which the writer
-    // saves as formulas after those of the first three rows.
     assert_eq!(saved.get(1).map(String::as_str), Some("of:=#DIV/0!"));
     saved.remove(1);
     assert_eq!(saved.get(3).map(String::as_str), Some("of:=TRUE()"));
     saved.remove(3);
+    Ok((rows, saved))
+}
+
+#[test]
+fn xlsx_formulas_are_written_to_ods_as_the_oracle_writes_them() -> Result<(), Box<dyn StdError>> {
+    let (rows, saved) = rows_and_saved_formulas()?;
     let differences: Vec<String> = rows
         .iter()
         .zip(&saved)
@@ -156,9 +164,20 @@ fn xlsx_formulas_are_written_to_ods_as_the_oracle_writes_them() -> Result<(), Bo
         .map(|((input, _, ods), written)| format!("{input:?}: oracle {ods:?}, written {written:?}"))
         .collect();
     assert!(differences.is_empty(), "\n{}", differences.join("\n"));
+    Ok(())
+}
+
+#[test]
+fn every_input_of_the_table_is_written_as_a_formula_to_ods() -> Result<(), Box<dyn StdError>> {
+    let (rows, saved) = rows_and_saved_formulas()?;
     assert_eq!(saved.len(), rows.len());
-    // An input that is held out of the comparison is one that is still written otherwise than the
-    // oracle writes it: the list leaves only the open defects.
+    Ok(())
+}
+
+#[test]
+fn an_input_held_out_of_the_comparison_is_still_written_otherwise_than_the_oracle_writes_it()
+-> Result<(), Box<dyn StdError>> {
+    let (rows, saved) = rows_and_saved_formulas()?;
     let fixed: Vec<&str> = rows
         .iter()
         .zip(&saved)

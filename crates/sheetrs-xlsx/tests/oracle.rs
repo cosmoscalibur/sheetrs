@@ -1122,10 +1122,10 @@ fn formula(text: &str) -> CellInput {
     CellInput::Text(text.to_owned())
 }
 
-/// The reader returns the values `LibreOffice` loads from an XLSX file it saved.
-#[test]
-#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn saved_workbook_reads_back() -> Result<(), Box<dyn StdError>> {
+/// What the oracle reads back from the XLSX file it saves, and what the reader reads from that
+/// file.
+fn saved_and_read()
+-> Result<(sheetrs_testkit::case::Observed, sheetrs_core::Workbook), Box<dyn StdError>> {
     let case = Case {
         name: "xlsx_read_back".to_owned(),
         sheets: vec![
@@ -1171,23 +1171,49 @@ fn saved_workbook_reads_back() -> Result<(), Box<dyn StdError>> {
     let mut observed = oracle::run(&[case])?.into_observed()?;
     let observed = observed.remove(0);
 
-    let workbook = sheetrs_xlsx::read(File::open(OUTPUT)?)?;
+    Ok((observed, sheetrs_xlsx::read(File::open(OUTPUT)?)?))
+}
+
+/// The reader returns the values `LibreOffice` loads from an XLSX file it saved.
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn the_sheets_of_a_saved_workbook_read_back_by_name() -> Result<(), Box<dyn StdError>> {
+    let (_, workbook) = saved_and_read()?;
     let names: Vec<&str> = workbook.sheets().map(|sheet| sheet.name()).collect();
     assert_eq!(names, vec!["S1", "S2"]);
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn the_sheets_of_a_saved_workbook_read_back_visible() -> Result<(), Box<dyn StdError>> {
+    let (_, workbook) = saved_and_read()?;
     assert!(
         workbook
             .sheets()
             .all(|sheet| sheet.visibility() == Visibility::Visible)
     );
+    Ok(())
+}
 
-    // LibreOffice stores formula results in XLSX with 15 significant digits, so
-    // 0.1+0.2 reads back as 0.3 although it is 0.30000000000000004 in memory.
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_formula_result_of_a_saved_workbook_reads_back_with_fifteen_digits()
+-> Result<(), Box<dyn StdError>> {
+    let (_, workbook) = saved_and_read()?;
     let stored = workbook
         .sheet("S1")
         .and_then(|sheet| sheet.get(CellPos { row: 0, col: 2 }))
         .map(|cell| cell.to_cell().value);
     assert_eq!(stored, Some(Value::Number(0.3)));
+    Ok(())
+}
 
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn the_cells_of_a_saved_workbook_read_back_as_the_oracle_reads_them()
+-> Result<(), Box<dyn StdError>> {
+    let (observed, workbook) = saved_and_read()?;
     for read in &observed.reads {
         let sheet = workbook
             .sheet(&read.sheet)

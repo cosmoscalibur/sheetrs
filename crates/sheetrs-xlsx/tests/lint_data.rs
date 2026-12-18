@@ -396,20 +396,48 @@ fn sheet_protection_is_read() -> Result<(), Box<dyn StdError>> {
     Ok(())
 }
 
-#[test]
-fn cell_protection_is_read_from_the_style() -> Result<(), Box<dyn StdError>> {
-    let workbook = read("protect_0")?;
-    let protection = |locked, formula_hidden| CellProtection {
+fn protection(locked: bool, formula_hidden: bool) -> CellProtection {
+    CellProtection {
         locked,
         formula_hidden,
-    };
+    }
+}
+
+#[test]
+fn a_cell_with_the_default_style_is_locked_and_shows_its_formula() -> Result<(), Box<dyn StdError>>
+{
+    let workbook = read("protect_0")?;
     assert_eq!(workbook.protection_of(0, at(0, 0)), protection(true, false));
+    Ok(())
+}
+
+#[test]
+fn a_cell_unlocked_and_hidden_is_read_as_such() -> Result<(), Box<dyn StdError>> {
+    let workbook = read("protect_0")?;
     assert_eq!(workbook.protection_of(0, at(0, 1)), protection(false, true));
+    Ok(())
+}
+
+#[test]
+fn a_cell_unlocked_with_its_formula_shown_is_read_as_such() -> Result<(), Box<dyn StdError>> {
+    let workbook = read("protect_0")?;
     assert_eq!(
         workbook.protection_of(0, at(1, 0)),
         protection(false, false)
     );
+    Ok(())
+}
+
+#[test]
+fn a_cell_locked_and_hidden_is_read_as_such() -> Result<(), Box<dyn StdError>> {
+    let workbook = read("protect_0")?;
     assert_eq!(workbook.protection_of(0, at(1, 1)), protection(true, true));
+    Ok(())
+}
+
+#[test]
+fn a_cell_past_the_used_area_is_locked_and_shows_its_formula() -> Result<(), Box<dyn StdError>> {
+    let workbook = read("protect_0")?;
     assert_eq!(workbook.protection_of(0, at(9, 9)), protection(true, false));
     Ok(())
 }

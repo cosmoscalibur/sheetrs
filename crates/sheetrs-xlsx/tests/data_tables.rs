@@ -163,41 +163,55 @@ fn data_tables_become_table_formulas() -> Result<(), Box<dyn StdError>> {
     Ok(())
 }
 
-/// No input cell, an input that is not a cell and a deleted input: the first cell is empty and the
-/// others stay constants.
-#[test]
-fn data_tables_without_input_make_no_formula() -> Result<(), Box<dyn StdError>> {
-    for (name, attributes) in [
-        ("no_inputs", r#"ref="B2:B3""#),
-        ("bad_input", r#"ref="B2:B3" r1="ZZZZ99999""#),
-        (
-            "deleted_input",
-            r#"ref="B2:B3" dt2D="0" dtr="0" r1="A1" del1="1""#,
-        ),
-    ] {
-        let rows = format!(
-            r#"<row r="1">{}</row><row r="2">{}</row><row r="3">{}</row>"#,
-            number("A1", 10.0),
-            table("B2", attributes),
-            number("B3", 8.0)
-        );
-        let workbook = read(&rows)?;
-        let view = workbook.sheet("S1").ok_or("a sheet")?;
-        let lines = observed(name)?;
-        assert_eq!(lines.len(), 2, "{name}");
-        for (address, kind, text) in lines {
-            let cell = view.get(position(&address)?).map(|cell| cell.to_cell());
-            if kind == "EMPTY" {
-                assert!(
-                    cell.is_none_or(|cell| cell.formula.is_none()),
-                    "{name} {address}"
-                );
-            } else {
-                let cell = cell.ok_or("a cell")?;
-                assert_eq!(cell.formula, None, "{name} {address}");
-                assert_eq!(cell.value, Value::Number(text.parse()?), "{name} {address}");
-            }
+/// A data table over `A1:B3` whose attributes are `attributes` makes no formula in its cells, which
+/// the oracle observes as `name`.
+fn assert_data_table_makes_no_formula(
+    name: &str,
+    attributes: &str,
+) -> Result<(), Box<dyn StdError>> {
+    let rows = format!(
+        r#"<row r="1">{}</row><row r="2">{}</row><row r="3">{}</row>"#,
+        number("A1", 10.0),
+        table("B2", attributes),
+        number("B3", 8.0)
+    );
+    let workbook = read(&rows)?;
+    let view = workbook.sheet("S1").ok_or("a sheet")?;
+    let lines = observed(name)?;
+    assert_eq!(lines.len(), 2, "{name}");
+    for (address, kind, text) in lines {
+        let cell = view.get(position(&address)?).map(|cell| cell.to_cell());
+        if kind == "EMPTY" {
+            assert!(
+                cell.is_none_or(|cell| cell.formula.is_none()),
+                "{name} {address}"
+            );
+        } else {
+            let cell = cell.ok_or("a cell")?;
+            assert_eq!(cell.formula, None, "{name} {address}");
+            assert_eq!(cell.value, Value::Number(text.parse()?), "{name} {address}");
         }
     }
     Ok(())
+}
+
+/// No input cell, an input that is not a cell and a deleted input: the first cell is empty and the
+/// others stay constants.
+#[test]
+fn a_data_table_without_inputs_makes_no_formula() -> Result<(), Box<dyn StdError>> {
+    assert_data_table_makes_no_formula("no_inputs", r#"ref="B2:B3""#)
+}
+
+#[test]
+fn a_data_table_with_an_input_that_is_not_an_address_makes_no_formula()
+-> Result<(), Box<dyn StdError>> {
+    assert_data_table_makes_no_formula("bad_input", r#"ref="B2:B3" r1="ZZZZ99999""#)
+}
+
+#[test]
+fn a_data_table_with_a_deleted_input_makes_no_formula() -> Result<(), Box<dyn StdError>> {
+    assert_data_table_makes_no_formula(
+        "deleted_input",
+        r#"ref="B2:B3" dt2D="0" dtr="0" r1="A1" del1="1""#,
+    )
 }

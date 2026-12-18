@@ -72,8 +72,7 @@ fn values_come_back() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn formulas_and_arrays_come_back() -> TestResult {
+fn formulas_and_arrays_written_and_read() -> Result<Workbook, Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     sheet.set(at(0, 0), &constant(Value::Number(4.0)))?;
@@ -87,13 +86,47 @@ fn formulas_and_arrays_come_back() -> TestResult {
     )?;
     sheet.fill_array(at(0, 2), at(1, 3), "1+1")?;
     sheet.finish();
-    let again = written_and_read(&workbook)?;
-    let sheet = again.sheet("S1").ok_or("sheet")?;
-    let formula = |pos| sheet.get(pos).and_then(|view| view.to_cell().formula);
-    assert_eq!(formula(at(1, 0)), Some(Formula::Text("A1*2".to_owned())));
+    written_and_read(&workbook)
+}
+
+fn formula_at(book: &Workbook, pos: CellPos) -> Option<Formula> {
+    book.sheet("S1")
+        .and_then(|sheet| sheet.get(pos))
+        .and_then(|view| view.to_cell().formula)
+}
+
+#[test]
+fn a_formula_comes_back_with_its_text() -> TestResult {
+    let again = formulas_and_arrays_written_and_read()?;
+    assert_eq!(
+        formula_at(&again, at(1, 0)),
+        Some(Formula::Text("A1*2".to_owned()))
+    );
+    Ok(())
+}
+
+#[test]
+fn a_formula_comes_back_with_its_result() -> TestResult {
+    let again = formulas_and_arrays_written_and_read()?;
     assert_eq!(value_at(&again, "S1", 1, 0), Some(Value::Number(8.0)));
+    Ok(())
+}
+
+#[test]
+fn an_array_comes_back_with_its_area() -> TestResult {
+    let again = formulas_and_arrays_written_and_read()?;
+    let sheet = again.sheet("S1").ok_or("sheet")?;
     assert_eq!(sheet.array_areas(), [(at(0, 2), at(1, 3))]);
-    assert_eq!(formula(at(0, 2)), Some(Formula::Text("1+1".to_owned())));
+    Ok(())
+}
+
+#[test]
+fn an_array_comes_back_with_its_formula() -> TestResult {
+    let again = formulas_and_arrays_written_and_read()?;
+    assert_eq!(
+        formula_at(&again, at(0, 2)),
+        Some(Formula::Text("1+1".to_owned()))
+    );
     Ok(())
 }
 

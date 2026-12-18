@@ -111,38 +111,77 @@ fn the_sheet_part_keeps_what_surrounds_the_cells_and_gives_the_width_in_digits_o
 }
 
 #[test]
-fn the_sheet_part_keeps_the_rows_and_the_styles_of_the_cells() -> Result<(), Box<dyn StdError>> {
+fn the_sheet_part_keeps_the_attributes_of_a_row() -> Result<(), Box<dyn StdError>> {
     let (parts, _) = written_and_original()?;
     let sheet = parts.get("xl/worksheets/sheet1.xml").ok_or("sheet part")?;
     assert!(sheet.contains(r#"<row r="1" ht="30" customHeight="1" x14ac:dyDescent="0.25">"#));
-    assert!(sheet.contains(r#"<row r="2" hidden="1"></row>"#));
-    assert!(sheet.contains(r#"<c r="A1" s="3" t="s"><v>0</v></c><c r="B1" s="4"><v>2</v></c>"#));
-    assert!(sheet.contains(r#"<c r="A3" s="5"/>"#));
     Ok(())
 }
 
 #[test]
-fn changed_cell_keeps_style() -> Result<(), Box<dyn StdError>> {
+fn the_sheet_part_keeps_a_hidden_row() -> Result<(), Box<dyn StdError>> {
+    let (parts, _) = written_and_original()?;
+    let sheet = parts.get("xl/worksheets/sheet1.xml").ok_or("sheet part")?;
+    assert!(sheet.contains(r#"<row r="2" hidden="1"></row>"#));
+    Ok(())
+}
+
+#[test]
+fn the_sheet_part_keeps_the_styles_of_the_cells_with_a_value() -> Result<(), Box<dyn StdError>> {
+    let (parts, _) = written_and_original()?;
+    let sheet = parts.get("xl/worksheets/sheet1.xml").ok_or("sheet part")?;
+    assert!(sheet.contains(r#"<c r="A1" s="3" t="s"><v>0</v></c><c r="B1" s="4"><v>2</v></c>"#));
+    Ok(())
+}
+
+#[test]
+fn the_sheet_part_keeps_the_style_of_an_empty_cell() -> Result<(), Box<dyn StdError>> {
+    let (parts, _) = written_and_original()?;
+    let sheet = parts.get("xl/worksheets/sheet1.xml").ok_or("sheet part")?;
+    assert!(sheet.contains(r#"<c r="A3" s="5"/>"#));
+    Ok(())
+}
+
+fn sheet_part_after_setting_b1() -> Result<String, Box<dyn StdError>> {
     let mut workbook = sheetrs_xlsx::read(archive()?)?;
     assert!(workbook.set_result(0, CellPos { row: 0, col: 1 }, &Value::Number(9.0))?);
     let mut written = Cursor::new(Vec::new());
     sheetrs_xlsx::write(&workbook, &mut written)?;
     let parts = entries(written.into_inner())?;
-    let sheet = parts.get("xl/worksheets/sheet1.xml").ok_or("sheet part")?;
-    // The new number is in the cell, and the cell and its neighbours keep their styles.
+    Ok(parts
+        .get("xl/worksheets/sheet1.xml")
+        .ok_or("sheet part")?
+        .clone())
+}
+
+#[test]
+fn a_changed_cell_has_the_new_number_and_keeps_its_style() -> Result<(), Box<dyn StdError>> {
+    let sheet = sheet_part_after_setting_b1()?;
     assert!(sheet.contains(r#"<c r="B1" s="4"><v>9</v></c>"#), "{sheet}");
+    Ok(())
+}
+
+#[test]
+fn a_changed_cell_leaves_the_style_of_its_neighbour_with_a_value() -> Result<(), Box<dyn StdError>>
+{
+    let sheet = sheet_part_after_setting_b1()?;
     assert!(
         sheet.contains(r#"<c r="A1" s="3" t="s"><v>0</v></c>"#),
         "{sheet}"
     );
+    Ok(())
+}
+
+#[test]
+fn a_changed_cell_leaves_the_style_of_an_empty_neighbour() -> Result<(), Box<dyn StdError>> {
+    let sheet = sheet_part_after_setting_b1()?;
     assert!(sheet.contains(r#"<c r="A3" s="5"/>"#), "{sheet}");
     Ok(())
 }
 
 const RICH: &str = "<si><r><rPr><b/></rPr><t>ho</t></r><r><t>la</t></r></si>";
 
-#[test]
-fn formatted_text_keeps_formatting() -> Result<(), Box<dyn StdError>> {
+fn rich_and_plain_book() -> Result<sheetrs_core::Workbook, Box<dyn StdError>> {
     let source = package(&[
         ("[Content_Types].xml", "<Types/>".to_owned()),
         ("_rels/.rels", "<Relationships/>".to_owned()),
@@ -163,20 +202,47 @@ fn formatted_text_keeps_formatting() -> Result<(), Box<dyn StdError>> {
             r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row><row r="2"><c r="A2" t="s"><v>1</v></c></row></sheetData></worksheet>"#.to_owned(),
         ),
     ])?;
-    let workbook = sheetrs_xlsx::read(source)?;
-    let sheet = workbook.sheet("S1").ok_or("sheet")?;
-    let text = |row| {
-        sheet
-            .get(CellPos { row, col: 0 })
-            .map(|cell| cell.to_cell().value)
-    };
-    assert_eq!(text(0), Some(Value::Text("hola".into())));
-    assert_eq!(text(1), Some(Value::Text("hola".into())));
+    Ok(sheetrs_xlsx::read(source)?)
+}
+
+fn strings_part_of_the_rich_book() -> Result<String, Box<dyn StdError>> {
+    let workbook = rich_and_plain_book()?;
     let mut written = Cursor::new(Vec::new());
     sheetrs_xlsx::write(&workbook, &mut written)?;
     let parts = entries(written.into_inner())?;
-    let strings = parts.get("xl/sharedStrings.xml").ok_or("strings")?;
+    Ok(parts.get("xl/sharedStrings.xml").ok_or("strings")?.clone())
+}
+
+fn text_of_the_rich_book(row: u32) -> Result<Option<Value>, Box<dyn StdError>> {
+    let workbook = rich_and_plain_book()?;
+    let sheet = workbook.sheet("S1").ok_or("sheet")?;
+    Ok(sheet
+        .get(CellPos { row, col: 0 })
+        .map(|cell| cell.to_cell().value))
+}
+
+#[test]
+fn a_formatted_text_is_read_as_its_plain_text() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(text_of_the_rich_book(0)?, Some(Value::Text("hola".into())));
+    Ok(())
+}
+
+#[test]
+fn a_plain_text_is_read_as_its_text() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(text_of_the_rich_book(1)?, Some(Value::Text("hola".into())));
+    Ok(())
+}
+
+#[test]
+fn a_formatted_text_is_written_with_its_formatting() -> Result<(), Box<dyn StdError>> {
+    let strings = strings_part_of_the_rich_book()?;
     assert!(strings.contains(RICH), "{strings}");
+    Ok(())
+}
+
+#[test]
+fn a_plain_text_is_written_with_its_spaces_preserved() -> Result<(), Box<dyn StdError>> {
+    let strings = strings_part_of_the_rich_book()?;
     assert!(
         strings.contains(r#"<si><t xml:space="preserve">hola</t></si>"#),
         "{strings}"
@@ -273,28 +339,65 @@ fn names_in_the_ods_grammar_are_translated() -> Result<(), Box<dyn StdError>> {
     Ok(())
 }
 
-#[test]
-fn prefixed_package_is_carried_and_written() -> Result<(), Box<dyn StdError>> {
+fn prefixed_book() -> Result<sheetrs_core::Workbook, Box<dyn StdError>> {
     let workbook_part = format!(
         r#"<x:workbook xmlns:x="{MAIN}" xmlns:r="{RELS}"><x:sheets><x:sheet name="S1" sheetId="1" r:id="rId1"/></x:sheets><x:definedNames><x:definedName name="N">S1!$A$1</x:definedName></x:definedNames></x:workbook>"#
     );
     let sheet = format!(
         r#"<x:worksheet xmlns:x="{MAIN}"><x:sheetData><x:row r="1"><x:c r="A1"><x:v>3</x:v></x:c><x:c r="B1" t="inlineStr"><x:is><x:t>a</x:t></x:is></x:c></x:row></x:sheetData><x:extLst><x:ext uri="u"/></x:extLst></x:worksheet>"#
     );
-    let workbook = sheetrs_xlsx::read(small_package(&workbook_part, &sheet, &[])?)?;
-    assert_eq!(workbook.uncarried(), None);
+    Ok(sheetrs_xlsx::read(small_package(
+        &workbook_part,
+        &sheet,
+        &[],
+    )?)?)
+}
+
+fn prefixed_book_written_and_read() -> Result<sheetrs_core::Workbook, Box<dyn StdError>> {
     let mut bytes = Cursor::new(Vec::new());
-    sheetrs_xlsx::write(&workbook, &mut bytes)?;
-    let again = sheetrs_xlsx::read(Cursor::new(bytes.into_inner()))?;
-    let cell = |book: &sheetrs_core::Workbook, col| {
-        book.sheet("S1")
-            .and_then(|sheet| sheet.get(CellPos { row: 0, col }))
-            .map(|cell| cell.to_cell().value)
-    };
-    assert_eq!(cell(&workbook, 0), Some(Value::Number(3.0)));
-    assert_eq!(cell(&again, 0), Some(Value::Number(3.0)));
-    assert_eq!(cell(&again, 1), Some(Value::Text("a".into())));
-    assert_eq!(again.names().len(), 1);
+    sheetrs_xlsx::write(&prefixed_book()?, &mut bytes)?;
+    Ok(sheetrs_xlsx::read(Cursor::new(bytes.into_inner()))?)
+}
+
+fn value_at_s1(book: &sheetrs_core::Workbook, col: u32) -> Option<Value> {
+    book.sheet("S1")
+        .and_then(|sheet| sheet.get(CellPos { row: 0, col }))
+        .map(|cell| cell.to_cell().value)
+}
+
+#[test]
+fn a_prefixed_package_leaves_no_part_uncarried() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(prefixed_book()?.uncarried(), None);
+    Ok(())
+}
+
+#[test]
+fn a_prefixed_number_is_read() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(value_at_s1(&prefixed_book()?, 0), Some(Value::Number(3.0)));
+    Ok(())
+}
+
+#[test]
+fn a_prefixed_number_is_written_and_read_again() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(
+        value_at_s1(&prefixed_book_written_and_read()?, 0),
+        Some(Value::Number(3.0))
+    );
+    Ok(())
+}
+
+#[test]
+fn a_prefixed_inline_text_is_written_and_read_again() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(
+        value_at_s1(&prefixed_book_written_and_read()?, 1),
+        Some(Value::Text("a".into()))
+    );
+    Ok(())
+}
+
+#[test]
+fn a_prefixed_name_is_written_and_read_again() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(prefixed_book_written_and_read()?.names().len(), 1);
     Ok(())
 }
 

@@ -491,11 +491,29 @@ fn a_font_color_reads_its_rgb_without_its_alpha() -> Result<(), Box<dyn StdError
 }
 
 #[test]
-fn a_font_color_reads_its_theme_with_its_tint() -> Result<(), Box<dyn StdError>> {
+fn a_font_color_of_a_theme_color_without_the_tint_is_not_read() -> Result<(), Box<dyn StdError>> {
     let workbook = read("theme")?;
     assert_eq!(theme_font(&workbook, 5), None);
+    Ok(())
+}
+
+#[test]
+fn a_font_color_of_another_theme_color_is_not_read() -> Result<(), Box<dyn StdError>> {
+    let workbook = read("theme")?;
     assert_eq!(theme_font(&workbook, 6), None);
+    Ok(())
+}
+
+#[test]
+fn a_font_color_reads_its_theme_with_a_positive_tint() -> Result<(), Box<dyn StdError>> {
+    let workbook = read("theme")?;
     assert_eq!(theme_font(&workbook, 7), Some(0x8F_AADC));
+    Ok(())
+}
+
+#[test]
+fn a_font_color_reads_its_theme_with_a_negative_tint() -> Result<(), Box<dyn StdError>> {
+    let workbook = read("theme")?;
     assert_eq!(theme_font(&workbook, 9), Some(0x7F_7F7F));
     Ok(())
 }
@@ -511,14 +529,41 @@ fn a_font_color_takes_theme_over_rgb_and_rgb_over_indexed_and_any_over_auto()
 }
 
 #[test]
-fn the_first_two_colors_of_a_theme_are_the_light_and_dark_system_ones()
--> Result<(), Box<dyn StdError>> {
+fn the_first_color_of_a_theme_is_the_light_system_one() -> Result<(), Box<dyn StdError>> {
     let workbook = read("theme")?;
     let first_theme = font_index(r#"<color theme="0"/>"#);
     assert_eq!(theme_font(&workbook, first_theme), Some(0xFF_FFFF));
+    Ok(())
+}
+
+#[test]
+fn the_second_color_of_a_theme_is_the_dark_system_one() -> Result<(), Box<dyn StdError>> {
+    let workbook = read("theme")?;
+    let first_theme = font_index(r#"<color theme="0"/>"#);
     assert_eq!(theme_font(&workbook, first_theme + 1), Some(0x00_0000));
+    Ok(())
+}
+
+#[test]
+fn the_third_color_of_a_theme_is_the_second_light_one() -> Result<(), Box<dyn StdError>> {
+    let workbook = read("theme")?;
+    let first_theme = font_index(r#"<color theme="0"/>"#);
     assert_eq!(theme_font(&workbook, first_theme + 2), Some(0xE7_E6E6));
+    Ok(())
+}
+
+#[test]
+fn the_fourth_color_of_a_theme_is_the_second_dark_one() -> Result<(), Box<dyn StdError>> {
+    let workbook = read("theme")?;
+    let first_theme = font_index(r#"<color theme="0"/>"#);
     assert_eq!(theme_font(&workbook, first_theme + 3), Some(0x44_546A));
+    Ok(())
+}
+
+#[test]
+fn a_theme_color_past_the_theme_is_not_read() -> Result<(), Box<dyn StdError>> {
+    let workbook = read("theme")?;
+    let first_theme = font_index(r#"<color theme="0"/>"#);
     assert_eq!(theme_font(&workbook, first_theme + 12), None);
     Ok(())
 }
@@ -528,9 +573,38 @@ fn an_indexed_font_color_reads_the_palette_of_the_office() -> Result<(), Box<dyn
     let workbook = read("theme")?;
     let first_indexed = font_index(r#"<color indexed="0"/>"#);
     assert_eq!(theme_font(&workbook, first_indexed + 10), Some(0xFF_0000));
+    Ok(())
+}
+
+#[test]
+fn the_last_indexed_font_color_of_the_palette_is_read() -> Result<(), Box<dyn StdError>> {
+    let workbook = read("theme")?;
+    let first_indexed = font_index(r#"<color indexed="0"/>"#);
     assert_eq!(theme_font(&workbook, first_indexed + 63), Some(0x33_3333));
+    Ok(())
+}
+
+#[test]
+fn the_first_indexed_font_color_past_the_palette_is_the_system_text()
+-> Result<(), Box<dyn StdError>> {
+    let workbook = read("theme")?;
+    let first_indexed = font_index(r#"<color indexed="0"/>"#);
     assert_eq!(theme_font(&workbook, first_indexed + 64), Some(0x00_0000));
+    Ok(())
+}
+
+#[test]
+fn an_indexed_font_color_between_the_system_ones_is_not_read() -> Result<(), Box<dyn StdError>> {
+    let workbook = read("theme")?;
+    let first_indexed = font_index(r#"<color indexed="0"/>"#);
     assert_eq!(theme_font(&workbook, first_indexed + 66), None);
+    Ok(())
+}
+
+#[test]
+fn the_indexed_font_color_of_the_tooltip_is_read() -> Result<(), Box<dyn StdError>> {
+    let workbook = read("theme")?;
+    let first_indexed = font_index(r#"<color indexed="0"/>"#);
     assert_eq!(theme_font(&workbook, first_indexed + 80), Some(0xFF_FFE1));
     Ok(())
 }
@@ -566,29 +640,69 @@ fn a_palette_of_the_file_replaces_the_indexed_colors_it_defines() -> Result<(), 
 }
 
 #[test]
-fn patterns_mix_their_colors() -> Result<(), Box<dyn StdError>> {
+fn the_pattern_none_has_no_background() -> Result<(), Box<dyn StdError>> {
     let workbook = read("theme")?;
     let fonts = font_colors().len();
     let fill = |fill: &str| colors(&workbook, fonts - 1 + fill_index(fill)).1;
     assert_eq!(fill(r#"<patternFill patternType="none"/>"#), None);
+    Ok(())
+}
+
+#[test]
+fn the_pattern_gray125_mixes_to_light_gray() -> Result<(), Box<dyn StdError>> {
+    let workbook = read("theme")?;
+    let fonts = font_colors().len();
+    let fill = |fill: &str| colors(&workbook, fonts - 1 + fill_index(fill)).1;
     assert_eq!(
         fill(r#"<patternFill patternType="gray125"/>"#),
         Some(0xE0_E0E0)
     );
+    Ok(())
+}
+
+#[test]
+fn a_dark_gray_pattern_mixes_its_two_colors() -> Result<(), Box<dyn StdError>> {
+    let workbook = read("theme")?;
+    let fonts = font_colors().len();
+    let fill = |fill: &str| colors(&workbook, fonts - 1 + fill_index(fill)).1;
     assert_eq!(
         fill(
             r#"<patternFill patternType="darkGray"><fgColor rgb="FFFF0000"/><bgColor rgb="FF0000FF"/></patternFill>"#
         ),
         Some(0xBF_0040)
     );
+    Ok(())
+}
+
+#[test]
+fn an_unknown_pattern_is_black() -> Result<(), Box<dyn StdError>> {
+    let workbook = read("theme")?;
+    let fonts = font_colors().len();
+    let fill = |fill: &str| colors(&workbook, fonts - 1 + fill_index(fill)).1;
     assert_eq!(
         fill(r#"<patternFill patternType="bogus"/>"#),
         Some(0x00_0000)
     );
+    Ok(())
+}
+
+#[test]
+fn a_pattern_without_a_type_has_no_background() -> Result<(), Box<dyn StdError>> {
+    let workbook = read("theme")?;
+    let fonts = font_colors().len();
+    let fill = |fill: &str| colors(&workbook, fonts - 1 + fill_index(fill)).1;
     assert_eq!(
         fill(r#"<patternFill><fgColor rgb="FFFF0000"/></patternFill>"#),
         None
     );
+    Ok(())
+}
+
+#[test]
+fn a_gradient_mixes_the_colors_of_its_stops() -> Result<(), Box<dyn StdError>> {
+    let workbook = read("theme")?;
+    let fonts = font_colors().len();
+    let fill = |fill: &str| colors(&workbook, fonts - 1 + fill_index(fill)).1;
     assert_eq!(
         fill(
             r#"<gradientFill type="path"><stop position="0"><color rgb="FFFF0000"/></stop><stop position="1"><color rgb="FF0000FF"/></stop></gradientFill>"#

@@ -158,21 +158,43 @@ fn written_part(workbook: &Workbook) -> Result<String, Box<dyn StdError>> {
     Ok(text)
 }
 
-#[test]
-fn calc_with_end_tag_replaced_alone() -> Result<(), Box<dyn StdError>> {
+fn calc_part_with_an_end_tag_replaced() -> Result<String, Box<dyn StdError>> {
     let mut workbook = workbook_with(
         r#"<calcPr iterate="1"></calcPr><extLst><ext uri="u"><x14:id xmlns:x14="y"/></ext></extLst>"#,
     )?;
     let mut settings = workbook.settings().clone();
     settings.iteration.steps = 9;
     workbook.set_settings(settings);
-    let part = written_part(&workbook)?;
+    written_part(&workbook)
+}
+
+#[test]
+fn a_calc_with_an_end_tag_is_written_once() -> Result<(), Box<dyn StdError>> {
+    let part = calc_part_with_an_end_tag_replaced()?;
     assert_eq!(part.matches("<calcPr").count(), 1, "{part}");
+    Ok(())
+}
+
+#[test]
+fn a_calc_with_an_end_tag_has_the_new_iteration_count() -> Result<(), Box<dyn StdError>> {
+    let part = calc_part_with_an_end_tag_replaced()?;
     assert!(part.contains(r#"iterateCount="9""#), "{part}");
+    Ok(())
+}
+
+#[test]
+fn a_calc_with_an_end_tag_leaves_the_extension_list() -> Result<(), Box<dyn StdError>> {
+    let part = calc_part_with_an_end_tag_replaced()?;
     assert!(
         part.contains(r#"<extLst><ext uri="u"><x14:id xmlns:x14="y"/></ext></extLst>"#),
         "{part}"
     );
+    Ok(())
+}
+
+#[test]
+fn a_calc_with_an_end_tag_leaves_no_end_tag() -> Result<(), Box<dyn StdError>> {
+    let part = calc_part_with_an_end_tag_replaced()?;
     assert!(!part.contains("</calcPr>"), "{part}");
     Ok(())
 }

@@ -122,24 +122,45 @@ fn an_added_sheet_is_listed_in_its_place_with_a_new_sheet_id() -> Result<(), Box
     Ok(())
 }
 
+/// `N` is the second and `S2` moves to the third part.
 #[test]
-fn the_sheets_are_numbered_by_their_place_as_the_oracle_saves_them() -> Result<(), Box<dyn StdError>>
-{
-    // `N` is the second and `S2` moves to the third part.
+fn the_relationship_of_a_sheet_that_moves_names_its_new_part() -> Result<(), Box<dyn StdError>> {
     let (_, parts) = two_sheets_with_an_added_one()?;
     let rels = &parts["xl/_rels/workbook.xml.rels"];
     assert!(
         rels.contains(r#"Id="rId2" Type="x/worksheet" Target="worksheets/sheet3.xml""#),
         "{rels}"
     );
+    Ok(())
+}
+
+#[test]
+fn the_relationship_of_an_added_sheet_names_the_part_of_its_place() -> Result<(), Box<dyn StdError>>
+{
+    let (_, parts) = two_sheets_with_an_added_one()?;
+    let rels = &parts["xl/_rels/workbook.xml.rels"];
     assert!(rels.contains(
         r#"<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/></Relationships>"#
     ));
+    Ok(())
+}
+
+#[test]
+fn the_content_type_of_a_sheet_that_moves_names_its_new_part() -> Result<(), Box<dyn StdError>> {
+    let (_, parts) = two_sheets_with_an_added_one()?;
     let types = &parts["[Content_Types].xml"];
     assert!(
         types.contains(r#"<Override PartName="/xl/worksheets/sheet3.xml" ContentType="w"/>"#),
         "{types}"
     );
+    Ok(())
+}
+
+#[test]
+fn the_content_type_of_an_added_sheet_names_the_part_of_its_place() -> Result<(), Box<dyn StdError>>
+{
+    let (_, parts) = two_sheets_with_an_added_one()?;
+    let types = &parts["[Content_Types].xml"];
     assert!(types.contains(
         r#"<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>"#
     ));
@@ -189,17 +210,44 @@ fn sheet_copy_keeps_cells_row_attributes() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn names_and_the_active_tab_follow_a_sheet() -> Result<(), Box<dyn StdError>> {
+fn the_active_tab_follows_a_sheet_that_moves() -> Result<(), Box<dyn StdError>> {
     let mut workbook = sheetrs_xlsx::read(two_sheets()?)?;
     workbook.move_sheet(1, 0)?;
     let parts = written(&workbook)?;
     let book = &parts["xl/workbook.xml"];
     assert!(book.contains(r#"<workbookView activeTab="0"/>"#), "{book}");
+    Ok(())
+}
+
+#[test]
+fn the_scope_of_a_name_follows_a_sheet_that_moves() -> Result<(), Box<dyn StdError>> {
+    let mut workbook = sheetrs_xlsx::read(two_sheets()?)?;
+    workbook.move_sheet(1, 0)?;
+    let parts = written(&workbook)?;
+    let book = &parts["xl/workbook.xml"];
     assert!(book.contains(r#"localSheetId="0""#), "{book}");
+    Ok(())
+}
+
+#[test]
+fn the_active_tab_follows_a_sheet_that_has_one_added_before() -> Result<(), Box<dyn StdError>> {
+    let mut workbook = sheetrs_xlsx::read(two_sheets()?)?;
+    workbook.move_sheet(1, 0)?;
     workbook.add_sheet("N", 0);
     let parts = written(&workbook)?;
     let book = &parts["xl/workbook.xml"];
     assert!(book.contains(r#"<workbookView activeTab="1"/>"#), "{book}");
+    Ok(())
+}
+
+#[test]
+fn the_scope_of_a_name_follows_a_sheet_that_has_one_added_before() -> Result<(), Box<dyn StdError>>
+{
+    let mut workbook = sheetrs_xlsx::read(two_sheets()?)?;
+    workbook.move_sheet(1, 0)?;
+    workbook.add_sheet("N", 0);
+    let parts = written(&workbook)?;
+    let book = &parts["xl/workbook.xml"];
     assert!(book.contains(r#"localSheetId="1""#), "{book}");
     Ok(())
 }
@@ -353,39 +401,72 @@ fn visibilities(workbook: &Workbook) -> Stretches {
         .collect())
 }
 
-#[test]
-fn filtered_rows_round_trip() -> Result<(), Box<dyn StdError>> {
-    use LineVisibility::{Filtered, Hidden};
-    // The filter covers the rows 2 to 8. The stretch of rows 7 to 10 starts inside them, so
-    // it is filtered up to the row 8 where the filter ends; the row 1 is outside; the stretch of
-    // rows 3 and 4 is inside.
+/// The filter covers the rows 2 to 8. The stretch of rows 7 to 10 starts inside them, so it is
+/// filtered up to the row 8 where the filter ends; the row 1 is outside; the stretch of rows 3 and
+/// 4 is inside.
+fn filtered_package() -> Result<sheetrs_core::Workbook, Box<dyn StdError>> {
     let filter = r#"<autoFilter ref="A2:B8"><filterColumn colId="0"/></autoFilter>"#;
-    let mut workbook =
-        sheetrs_xlsx::read(package_with_hidden_rows(&[1, 3, 4, 7, 8, 9, 10], filter)?)?;
-    let expected = [
-        (0, 0, Hidden),
-        (2, 3, Filtered),
-        (6, 7, Filtered),
-        (8, 9, Hidden),
-    ];
-    assert_eq!(visibilities(&workbook)?, expected);
+    Ok(sheetrs_xlsx::read(package_with_hidden_rows(
+        &[1, 3, 4, 7, 8, 9, 10],
+        filter,
+    )?)?)
+}
+
+const FILTERED_VISIBILITIES: [(u32, u32, LineVisibility); 4] = [
+    (0, 0, LineVisibility::Hidden),
+    (2, 3, LineVisibility::Filtered),
+    (6, 7, LineVisibility::Filtered),
+    (8, 9, LineVisibility::Hidden),
+];
+
+fn written_sheet_part(workbook: &sheetrs_core::Workbook) -> Result<String, Box<dyn StdError>> {
     let mut bytes = Cursor::new(Vec::new());
-    sheetrs_xlsx::write(&workbook, &mut bytes)?;
+    sheetrs_xlsx::write(workbook, &mut bytes)?;
     let parts = entries(bytes.into_inner())?;
-    let sheet = &parts["xl/worksheets/sheet1.xml"];
+    Ok(parts["xl/worksheets/sheet1.xml"].clone())
+}
+
+fn written_and_read_again(
+    workbook: &sheetrs_core::Workbook,
+) -> Result<sheetrs_core::Workbook, Box<dyn StdError>> {
+    let mut bytes = Cursor::new(Vec::new());
+    sheetrs_xlsx::write(workbook, &mut bytes)?;
+    Ok(sheetrs_xlsx::read(Cursor::new(bytes.into_inner()))?)
+}
+
+#[test]
+fn hidden_rows_inside_a_filter_are_read_as_filtered() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(visibilities(&filtered_package()?)?, FILTERED_VISIBILITIES);
+    Ok(())
+}
+
+#[test]
+fn the_autofilter_of_a_package_is_written_back() -> Result<(), Box<dyn StdError>> {
+    let sheet = written_sheet_part(&filtered_package()?)?;
     assert!(sheet.contains(r#"<autoFilter ref="A2:B8">"#), "{sheet}");
+    Ok(())
+}
+
+#[test]
+fn filtered_rows_are_written_hidden() -> Result<(), Box<dyn StdError>> {
+    let sheet = written_sheet_part(&filtered_package()?)?;
     assert_eq!(sheet.matches(r#" hidden="1""#).count(), 7, "{sheet}");
-    let mut bytes = Cursor::new(Vec::new());
-    sheetrs_xlsx::write(&workbook, &mut bytes)?;
-    assert_eq!(
-        visibilities(&sheetrs_xlsx::read(Cursor::new(bytes.into_inner()))?)?,
-        expected
-    );
-    // A change of the model reaches the file: a filtered row that is shown is no longer hidden.
+    Ok(())
+}
+
+#[test]
+fn filtered_rows_are_read_again_as_they_were() -> Result<(), Box<dyn StdError>> {
+    let reread = written_and_read_again(&filtered_package()?)?;
+    assert_eq!(visibilities(&reread)?, FILTERED_VISIBILITIES);
+    Ok(())
+}
+
+#[test]
+fn a_filtered_row_that_is_shown_is_no_longer_hidden_in_the_file() -> Result<(), Box<dyn StdError>> {
+    use LineVisibility::{Filtered, Hidden};
+    let mut workbook = filtered_package()?;
     workbook.replace_row_attrs(0, 2, 2, &LineAttrs::default())?;
-    let mut bytes = Cursor::new(Vec::new());
-    sheetrs_xlsx::write(&workbook, &mut bytes)?;
-    let reread = sheetrs_xlsx::read(Cursor::new(bytes.into_inner()))?;
+    let reread = written_and_read_again(&workbook)?;
     assert_eq!(
         visibilities(&reread)?,
         [
@@ -597,41 +678,65 @@ fn with_font(font: &str) -> Result<Workbook, Box<dyn StdError>> {
     Ok(sheetrs_xlsx::read(source)?)
 }
 
+const DEFAULT_FONTS: [(&str, f64); 5] = [
+    (r#"<font><sz val="12"/><name val="Arial"/></font>"#, 133.0),
+    (r#"<font><name val="Calibri"/><sz val="14"/></font>"#, 142.0),
+    // A font with no size is 11 points.
+    (r#"<font><name val="Arial"/></font>"#, 122.0),
+    // A font with no name leaves the digit of Arial 10 and Calibri 11.
+    (r#"<font><sz val="20"/></font>"#, 111.0),
+    // An empty first font names none.
+    (r"<font/>", 111.0),
+];
+
+/// A size that was not measured, or is not a number, and a part that is not well-formed.
+const UNREADABLE_FONTS: [(&str, &str); 4] = [
+    (
+        r#"<font><sz val="1e308"/><name val="Arial"/></font>"#,
+        "points is not measured",
+    ),
+    (
+        r#"<font><sz val="10.25"/><name val="Arial"/></font>"#,
+        "the digit of Arial at 10.25 points is not measured",
+    ),
+    (
+        r#"<font><sz val="x"/><name val="Arial"/></font>"#,
+        "xl/styles.xml: the size of the first font is not a number",
+    ),
+    (r#"<font><name val="Arial"></sz></font>"#, "xl/styles.xml: "),
+];
+
 #[test]
 fn the_default_font_gives_the_digit_width() -> Result<(), Box<dyn StdError>> {
-    for (font, digit) in [
-        (r#"<font><sz val="12"/><name val="Arial"/></font>"#, 133.0),
-        (r#"<font><name val="Calibri"/><sz val="14"/></font>"#, 142.0),
-        // A font with no size is 11 points.
-        (r#"<font><name val="Arial"/></font>"#, 122.0),
-        // A font with no name leaves the digit of Arial 10 and Calibri 11.
-        (r#"<font><sz val="20"/></font>"#, 111.0),
-        // An empty first font names none.
-        (r"<font/>", 111.0),
-    ] {
+    for (font, digit) in DEFAULT_FONTS {
         let workbook = with_font(font)?;
         assert_eq!(workbook.digit_twips(), digit, "{font}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_default_font_that_is_read_has_no_issue() -> Result<(), Box<dyn StdError>> {
+    for (font, _) in DEFAULT_FONTS {
+        let workbook = with_font(font)?;
         assert_eq!(workbook.default_font_issue(), None, "{font}");
     }
-    // A size that was not measured, or is not a number, and a part that is not well-formed leave
-    // the digit as it was and say why.
-    for (font, reason) in [
-        (
-            r#"<font><sz val="1e308"/><name val="Arial"/></font>"#,
-            "points is not measured",
-        ),
-        (
-            r#"<font><sz val="10.25"/><name val="Arial"/></font>"#,
-            "the digit of Arial at 10.25 points is not measured",
-        ),
-        (
-            r#"<font><sz val="x"/><name val="Arial"/></font>"#,
-            "xl/styles.xml: the size of the first font is not a number",
-        ),
-        (r#"<font><name val="Arial"></sz></font>"#, "xl/styles.xml: "),
-    ] {
+    Ok(())
+}
+
+#[test]
+fn an_unreadable_default_font_leaves_the_digit_as_it_was() -> Result<(), Box<dyn StdError>> {
+    for (font, _) in UNREADABLE_FONTS {
         let workbook = with_font(font)?;
         assert_eq!(workbook.digit_twips(), 111.0, "{font}");
+    }
+    Ok(())
+}
+
+#[test]
+fn an_unreadable_default_font_says_why() -> Result<(), Box<dyn StdError>> {
+    for (font, reason) in UNREADABLE_FONTS {
+        let workbook = with_font(font)?;
         let issue = workbook.default_font_issue().ok_or(font)?;
         assert!(issue.contains(reason), "{font}: {issue}");
     }
@@ -686,20 +791,55 @@ fn width_follows_default_font_digit() -> Result<(), Box<dyn StdError>> {
     Ok(())
 }
 
+/// `S1`, which had the first part and the relationships of its own, is the second sheet now.
 #[test]
-fn sheet_relationships_follow_part() -> Result<(), Box<dyn StdError>> {
+fn the_part_of_a_sheet_follows_it_when_one_is_added_before() -> Result<(), Box<dyn StdError>> {
     let mut workbook = sheetrs_xlsx::read(two_sheets()?)?;
     workbook.add_sheet("N", 0);
     let parts = written(&workbook)?;
-    // `S1`, which had the first part and the relationships of its own, is the second sheet now.
     assert!(parts["xl/worksheets/sheet2.xml"].contains("<v>1</v>"));
+    Ok(())
+}
+
+#[test]
+fn the_relationships_of_a_sheet_follow_its_part() -> Result<(), Box<dyn StdError>> {
+    let mut workbook = sheetrs_xlsx::read(two_sheets()?)?;
+    workbook.add_sheet("N", 0);
+    let parts = written(&workbook)?;
     assert!(parts["xl/worksheets/_rels/sheet2.xml.rels"].contains("../x.xml"));
+    Ok(())
+}
+
+#[test]
+fn the_old_part_name_of_a_sheet_that_moved_has_no_relationships() -> Result<(), Box<dyn StdError>> {
+    let mut workbook = sheetrs_xlsx::read(two_sheets()?)?;
+    workbook.add_sheet("N", 0);
+    let parts = written(&workbook)?;
     assert!(!parts.contains_key("xl/worksheets/_rels/sheet1.xml.rels"));
+    Ok(())
+}
+
+#[test]
+fn the_workbook_relationship_of_the_first_sheet_names_its_new_part() -> Result<(), Box<dyn StdError>>
+{
+    let mut workbook = sheetrs_xlsx::read(two_sheets()?)?;
+    workbook.add_sheet("N", 0);
+    let parts = written(&workbook)?;
     let rels = &parts["xl/_rels/workbook.xml.rels"];
     assert!(
         rels.contains(r#"Id="rId1" Type="x/worksheet" Target="worksheets/sheet2.xml""#),
         "{rels}"
     );
+    Ok(())
+}
+
+#[test]
+fn the_workbook_relationship_of_the_second_sheet_names_its_new_part()
+-> Result<(), Box<dyn StdError>> {
+    let mut workbook = sheetrs_xlsx::read(two_sheets()?)?;
+    workbook.add_sheet("N", 0);
+    let parts = written(&workbook)?;
+    let rels = &parts["xl/_rels/workbook.xml.rels"];
     assert!(
         rels.contains(r#"Id="rId2" Type="x/worksheet" Target="worksheets/sheet3.xml""#),
         "{rels}"
@@ -738,23 +878,40 @@ fn column_runs(cols: &str) -> Result<Runs, Box<dyn StdError>> {
         .collect())
 }
 
+/// As the oracle reads them (`columns_observations.tsv`): every `<cols>` of the part counts, and a
+/// `max` past the last column stops at it; the first element keeps the columns where they overlap.
+const DROPPED_COLS: [&str; 5] = [
+    r#"<cols><col min="16385" max="16390" width="20" customWidth="1"/></cols>"#,
+    r#"<cols><col width="20" customWidth="1"/></cols>"#,
+    r#"<cols><col min="2" width="20" customWidth="1"/></cols>"#,
+    r#"<cols><col min="0" max="2" width="20" customWidth="1"/></cols>"#,
+    r#"<cols><col min="3" max="1" width="20" customWidth="1"/></cols>"#,
+];
+
 #[test]
-fn the_max_of_every_cols_element_is_clamped() -> Result<(), Box<dyn StdError>> {
-    // As the oracle reads them (`columns_observations.tsv`): every `<cols>` of the part counts, and a
-    // `max` past the last column stops at it; the first element keeps the columns where they overlap.
+fn every_cols_element_of_the_part_counts() -> Result<(), Box<dyn StdError>> {
     let two = r#"<cols><col min="1" max="1" width="20" customWidth="1"/></cols><cols><col min="2" max="2" width="30" customWidth="1"/></cols>"#;
     assert_eq!(column_runs(two)?, [(0, 0, 20.0), (1, 1, 30.0)]);
+    Ok(())
+}
+
+#[test]
+fn the_max_of_a_cols_element_stops_at_the_last_column() -> Result<(), Box<dyn StdError>> {
     let past = r#"<cols><col min="5" max="99999" width="20" customWidth="1"/></cols>"#;
     assert_eq!(column_runs(past)?, [(4, 16_383, 20.0)]);
+    Ok(())
+}
+
+#[test]
+fn the_first_cols_element_keeps_the_columns_where_they_overlap() -> Result<(), Box<dyn StdError>> {
     let overlap = r#"<cols><col min="1" max="3" width="20" customWidth="1"/><col min="2" max="4" width="40" customWidth="1"/></cols>"#;
     assert_eq!(column_runs(overlap)?, [(0, 2, 20.0), (3, 3, 40.0)]);
-    for dropped in [
-        r#"<cols><col min="16385" max="16390" width="20" customWidth="1"/></cols>"#,
-        r#"<cols><col width="20" customWidth="1"/></cols>"#,
-        r#"<cols><col min="2" width="20" customWidth="1"/></cols>"#,
-        r#"<cols><col min="0" max="2" width="20" customWidth="1"/></cols>"#,
-        r#"<cols><col min="3" max="1" width="20" customWidth="1"/></cols>"#,
-    ] {
+    Ok(())
+}
+
+#[test]
+fn a_cols_element_without_a_valid_range_is_dropped() -> Result<(), Box<dyn StdError>> {
+    for dropped in DROPPED_COLS {
         assert!(column_runs(dropped)?.is_empty(), "{dropped}");
     }
     Ok(())

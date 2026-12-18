@@ -39,17 +39,24 @@ fn large_rows(count: u32) -> String {
     (1..=count).map(row).collect()
 }
 
+const WORKER_COUNTS: [usize; 3] = [2, 3, 8];
+
 #[test]
-fn parallel_reader_matches_sequential() -> Result<(), Box<dyn StdError>> {
+fn a_plain_worksheet_is_read_in_blocks() -> Result<(), Box<dyn StdError>> {
+    let package = single_sheet_package_with(&large_rows(80_000), None, "")?.into_inner();
+    for workers in WORKER_COUNTS {
+        let (_, in_blocks) = read_counted(&package, workers)?;
+        assert_eq!(in_blocks, READ_IN_BLOCKS, "{workers} workers");
+    }
+    Ok(())
+}
+
+#[test]
+fn the_parallel_reader_reads_what_the_sequential_one_reads() -> Result<(), Box<dyn StdError>> {
     let package = single_sheet_package_with(&large_rows(80_000), None, "")?.into_inner();
     let sequential = read(Cursor::new(package.clone()))?;
-    for workers in [2, 3, 8] {
-        let (parallel, in_blocks) = read_counted(&package, workers)?;
-        assert_eq!(
-            in_blocks, READ_IN_BLOCKS,
-            "a plain worksheet is read in blocks, {workers} workers"
-        );
-
+    for workers in WORKER_COUNTS {
+        let (parallel, _) = read_counted(&package, workers)?;
         assert_eq!(parallel.sheets().len(), sequential.sheets().len());
         for (left, right) in parallel.sheets().zip(sequential.sheets()) {
             assert_eq!(left.name(), right.name());
