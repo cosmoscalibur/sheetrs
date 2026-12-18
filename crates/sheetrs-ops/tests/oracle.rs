@@ -2185,25 +2185,56 @@ fn unnamed_copy_takes_first_free_number() -> TestResult {
     Ok(())
 }
 
+/// The copies of a sheet that are attempted, as the sheet, the name of the copy and what the copy
+/// gives: that it exists, that it is invalid, that the sheet is missing, or that it is accepted.
+const COPY_ATTEMPTS: [(&str, &str, &str); 10] = [
+    ("S1", "S2", "exists"),
+    ("S1", "s2", "exists"),
+    ("S1", "S1", "exists"),
+    ("S1", "", "invalid"),
+    ("S1", "a/b", "invalid"),
+    ("S1", "'q", "invalid"),
+    ("S1", "q'", "invalid"),
+    ("S1", "a]b", "invalid"),
+    ("Missing", "Z", "missing"),
+    ("S1", "a'q", "accepted"),
+];
+
+fn two_sheets() -> Vec<SheetSpec> {
+    vec![sheet("S1", &[]), sheet("S2", &[])]
+}
+
+fn duplicated(
+    source: &str,
+    name: &str,
+) -> Result<(Workbook, Result<(), Error>), Box<dyn std::error::Error>> {
+    let mut workbook = workbook_of(
+        &Case {
+            name: String::new(),
+            sheets: two_sheets(),
+            ops: vec![],
+            reads: vec![],
+        },
+        &[],
+    )?;
+    let result = apply(
+        &mut workbook,
+        &Operation::DuplicateSheet {
+            sheet: source.to_owned(),
+            name: Some(name.to_owned()),
+            position: 0,
+        },
+    );
+    Ok((workbook, result))
+}
+
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn refused_copy_gives_cause_error() -> TestResult {
-    for (source, name, expected) in [
-        ("S1", "S2", "exists"),
-        ("S1", "s2", "exists"),
-        ("S1", "S1", "exists"),
-        ("S1", "", "invalid"),
-        ("S1", "a/b", "invalid"),
-        ("S1", "'q", "invalid"),
-        ("S1", "q'", "invalid"),
-        ("S1", "a]b", "invalid"),
-        ("Missing", "Z", "missing"),
-        ("S1", "a'q", "accepted"),
-    ] {
-        let sheets = || vec![sheet("S1", &[]), sheet("S2", &[])];
+fn the_oracle_refuses_the_copies_that_the_model_refuses() -> TestResult {
+    for (source, name, expected) in COPY_ATTEMPTS {
         let case = Case {
             name: "duplicate_sheet_errors".to_owned(),
-            sheets: sheets(),
+            sheets: two_sheets(),
             ops: vec![Op::DuplicateSheet {
                 sheet: source.to_owned(),
                 name: Some(name.to_owned()),
@@ -2212,23 +2243,15 @@ fn refused_copy_gives_cause_error() -> TestResult {
             reads: vec![],
         };
         let accepted_by_oracle = oracle::run(&[case])?.into_observed().is_ok();
-        let mut workbook = workbook_of(
-            &Case {
-                name: String::new(),
-                sheets: sheets(),
-                ops: vec![],
-                reads: vec![],
-            },
-            &[],
-        )?;
-        let result = apply(
-            &mut workbook,
-            &Operation::DuplicateSheet {
-                sheet: source.to_owned(),
-                name: Some(name.to_owned()),
-                position: 0,
-            },
-        );
+        assert_eq!(accepted_by_oracle, expected == "accepted", "{name:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_refused_copy_gives_the_error_of_its_cause() -> TestResult {
+    for (source, name, expected) in COPY_ATTEMPTS {
+        let (_, result) = duplicated(source, name)?;
         match expected {
             "exists" => assert!(matches!(result, Err(Error::SheetExists(_))), "{name:?}"),
             "invalid" => assert!(
@@ -2238,10 +2261,18 @@ fn refused_copy_gives_cause_error() -> TestResult {
             "missing" => assert!(matches!(result, Err(Error::NoSuchSheet(_))), "{name:?}"),
             _ => assert!(result.is_ok(), "{name:?}"),
         }
-        assert_eq!(accepted_by_oracle, expected == "accepted", "{name:?}");
-        if expected != "accepted" {
-            assert_eq!(sheet_names_of(&workbook), ["S1", "S2"], "{name:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_refused_copy_changes_nothing() -> TestResult {
+    for (source, name, expected) in COPY_ATTEMPTS {
+        if expected == "accepted" {
+            continue;
         }
+        let (workbook, _) = duplicated(source, name)?;
+        assert_eq!(sheet_names_of(&workbook), ["S1", "S2"], "{name:?}");
     }
     Ok(())
 }
@@ -4264,14 +4295,15 @@ fn model_of_three_empty_sheets() -> Result<Workbook, Box<dyn std::error::Error>>
     )
 }
 
+/// The names that the oracle leaves alone when a sheet is renamed to them.
+const REFUSED_RENAMES: [&str; 11] = [
+    "", "s2", "a/b", "a[b", "a]b", "a:b", "a?b", "a*b", "a\\b", "'q", "q'",
+];
+
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn a_sheet_rename_that_the_oracle_leaves_alone_is_refused_by_the_model_and_changes_nothing()
--> TestResult {
-    let attempts = [
-        "", "s2", "a/b", "a[b", "a]b", "a:b", "a?b", "a*b", "a\\b", "'q", "q'",
-    ];
-    let cases: Vec<Case> = attempts
+fn a_sheet_rename_that_the_model_refuses_is_left_alone_by_the_oracle() -> TestResult {
+    let cases: Vec<Case> = REFUSED_RENAMES
         .iter()
         .map(|name| Case {
             name: format!("refused {name:?}"),
@@ -4281,17 +4313,23 @@ fn a_sheet_rename_that_the_oracle_leaves_alone_is_refused_by_the_model_and_chang
         })
         .collect();
     let observed = oracle::run(&cases)?.into_observed()?;
-    for (name, case) in attempts.iter().zip(&observed) {
+    for (name, case) in REFUSED_RENAMES.iter().zip(&observed) {
         let kept: Vec<&str> = case
             .sheets
             .iter()
             .map(|state| state.name.as_str())
             .collect();
         assert_eq!(kept, ["S1", "S2", "S3"], "{name:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_sheet_rename_that_the_oracle_leaves_alone_is_refused_by_the_model() -> TestResult {
+    for name in REFUSED_RENAMES {
         let mut workbook = model_of_three_empty_sheets()?;
-        let before = workbook.fingerprint();
         let result = apply(&mut workbook, &rename_sheet_operation("S1", name));
-        if *name == "s2" {
+        if name == "s2" {
             assert!(
                 matches!(result, Err(Error::SheetExists(_))),
                 "{name:?}: {result:?}"
@@ -4302,6 +4340,16 @@ fn a_sheet_rename_that_the_oracle_leaves_alone_is_refused_by_the_model_and_chang
                 "{name:?}: {result:?}"
             );
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_refused_sheet_rename_changes_nothing() -> TestResult {
+    for name in REFUSED_RENAMES {
+        let mut workbook = model_of_three_empty_sheets()?;
+        let before = workbook.fingerprint();
+        let _ = apply(&mut workbook, &rename_sheet_operation("S1", name));
         assert_eq!(workbook.fingerprint(), before, "{name:?}");
     }
     Ok(())
@@ -4320,17 +4368,19 @@ fn renaming_a_sheet_that_is_not_there_is_an_error_in_the_oracle() -> TestResult 
     Ok(())
 }
 
+/// The names that the oracle accepts when a sheet is renamed to them.
+const ACCEPTED_RENAMES: [&str; 5] = [
+    "s1",
+    "O'Brien",
+    " x ",
+    "a#b",
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+];
+
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn a_sheet_rename_that_the_oracle_accepts_is_accepted_by_the_model() -> TestResult {
-    let accepted = [
-        "s1",
-        "O'Brien",
-        " x ",
-        "a#b",
-        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
-    ];
-    let cases: Vec<Case> = accepted
+fn a_sheet_rename_that_the_model_accepts_is_accepted_by_the_oracle() -> TestResult {
+    let cases: Vec<Case> = ACCEPTED_RENAMES
         .iter()
         .map(|name| Case {
             name: format!("accepted {name:?}"),
@@ -4339,11 +4389,21 @@ fn a_sheet_rename_that_the_oracle_accepts_is_accepted_by_the_model() -> TestResu
             reads: Vec::new(),
         })
         .collect();
-    for (name, case) in accepted.iter().zip(oracle::run(&cases)?.into_observed()?) {
+    for (name, case) in ACCEPTED_RENAMES
+        .iter()
+        .zip(oracle::run(&cases)?.into_observed()?)
+    {
         assert_eq!(case.sheets[0].name, *name);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_sheet_rename_that_the_oracle_accepts_is_accepted_by_the_model() -> TestResult {
+    for name in ACCEPTED_RENAMES {
         let mut workbook = model_of_three_empty_sheets()?;
         apply(&mut workbook, &rename_sheet_operation("S1", name))?;
-        assert_eq!(sheet_names_of(&workbook)[0], *name);
+        assert_eq!(sheet_names_of(&workbook)[0], name);
     }
     Ok(())
 }
