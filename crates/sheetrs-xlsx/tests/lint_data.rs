@@ -286,7 +286,7 @@ fn the_calculation_mode_is_read_from_calc_pr() -> Result<(), Box<dyn StdError>> 
 }
 
 #[test]
-fn the_calculation_mode_is_written_back() -> Result<(), Box<dyn StdError>> {
+fn the_calculation_mode_is_written_back_to_the_package() -> Result<(), Box<dyn StdError>> {
     let mut workbook = read("calc_manual")?;
     let mut settings = workbook.settings().clone();
     settings.calculation = CalculationMode::AutomaticExceptTables;
@@ -299,7 +299,12 @@ fn the_calculation_mode_is_written_back() -> Result<(), Box<dyn StdError>> {
         again.settings().calculation,
         CalculationMode::AutomaticExceptTables
     );
-    // A workbook without a package writes the mode in the `calcPr` it builds.
+    Ok(())
+}
+
+/// A workbook without a package writes the mode in the `calcPr` it builds.
+#[test]
+fn the_calculation_mode_is_written_to_a_built_workbook() -> Result<(), Box<dyn StdError>> {
     let mut built = Workbook::new();
     built.sheet_builder("S1").finish();
     let mut settings = built.settings().clone();
@@ -362,12 +367,20 @@ fn size_is_the_length_of_the_stream() -> Result<(), Box<dyn StdError>> {
     let length = u64::try_from(bytes.len())?;
     let workbook = sheetrs_xlsx::read(Cursor::new(bytes))?;
     assert_eq!(workbook.file_properties().size, Some(length));
+    Ok(())
+}
+
+#[test]
+fn a_stream_has_no_extension() -> Result<(), Box<dyn StdError>> {
+    let bytes = single_sheet_package_with(r#"<row r="1"><c r="A1"><v>1</v></c></row>"#, None, "")?
+        .into_inner();
+    let workbook = sheetrs_xlsx::read(Cursor::new(bytes))?;
     assert_eq!(workbook.file_properties().extension, None);
     Ok(())
 }
 
 #[test]
-fn sheet_and_cell_protection_are_read() -> Result<(), Box<dyn StdError>> {
+fn sheet_protection_is_read() -> Result<(), Box<dyn StdError>> {
     for (name, protected) in [
         ("protect_0", true),
         ("protect_1", false),
@@ -380,6 +393,11 @@ fn sheet_and_cell_protection_are_read() -> Result<(), Box<dyn StdError>> {
         let sheet = workbook.sheets().next().ok_or("a sheet")?;
         assert_eq!(sheet.is_protected(), protected, "{name}");
     }
+    Ok(())
+}
+
+#[test]
+fn cell_protection_is_read_from_the_style() -> Result<(), Box<dyn StdError>> {
     let workbook = read("protect_0")?;
     let protection = |locked, formula_hidden| CellProtection {
         locked,
@@ -397,49 +415,94 @@ fn sheet_and_cell_protection_are_read() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn merged_areas_keep_the_first_of_overlapping_ones() -> Result<(), Box<dyn StdError>> {
+fn merged_areas_are_read_and_the_one_of_a_single_cell_is_dropped() -> Result<(), Box<dyn StdError>>
+{
     let workbook = read("objects")?;
     let sheet = workbook.sheets().next().ok_or("a sheet")?;
     assert_eq!(
         sheet.merged_areas(),
         [(at(2, 2), at(3, 3)), (at(1, 5), at(5, 5))]
     );
+    Ok(())
+}
+
+#[test]
+fn merged_areas_keep_the_first_of_overlapping_ones() -> Result<(), Box<dyn StdError>> {
     let workbook = read("overlap")?;
     let sheet = workbook.sheets().next().ok_or("a sheet")?;
     assert_eq!(sheet.merged_areas(), [(at(0, 0), at(1, 1))]);
     Ok(())
 }
 
-#[test]
-fn conditional_formats_as_the_office_loads_them() -> Result<(), Box<dyn StdError>> {
+fn objects_formats() -> Result<Vec<sheetrs_core::ConditionalFormat>, Box<dyn StdError>> {
     let workbook = read("objects")?;
     let sheet = workbook.sheets().next().ok_or("a sheet")?;
-    let formats = sheet.conditional_formats();
-    let counts: Vec<usize> = formats.iter().map(|format| format.entries.len()).collect();
+    Ok(sheet.conditional_formats().to_vec())
+}
+
+#[test]
+fn conditional_formats_keep_the_rules_the_office_loads() -> Result<(), Box<dyn StdError>> {
+    let counts: Vec<usize> = objects_formats()?
+        .iter()
+        .map(|format| format.entries.len())
+        .collect();
     assert_eq!(counts, [2, 1, 1, 1, 1, 4, 4, 6, 6, 1, 4]);
+    Ok(())
+}
+
+#[test]
+fn a_conditional_format_reads_its_areas() -> Result<(), Box<dyn StdError>> {
     assert_eq!(
-        formats[0].areas,
+        objects_formats()?[0].areas,
         [(at(0, 0), at(4, 0)), (at(0, 2), at(0, 2))]
     );
+    Ok(())
+}
+
+#[test]
+fn a_conditional_format_without_areas_has_none() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(objects_formats()?[9].areas, []);
+    Ok(())
+}
+
+#[test]
+fn a_cell_is_rule_reads_its_operator_and_operands() -> Result<(), Box<dyn StdError>> {
     assert_eq!(
-        formats[0].entries[0],
+        objects_formats()?[0].entries[0],
         ConditionalEntry::Condition {
             operator: ConditionOperator::Between,
             first: "1".to_owned(),
             second: "10".to_owned(),
         }
     );
-    assert_eq!(formats[2].entries, [ConditionalEntry::ColorScale]);
+    Ok(())
+}
+
+#[test]
+fn a_color_scale_rule_is_a_color_scale_entry() -> Result<(), Box<dyn StdError>> {
     assert_eq!(
-        formats[6].entries[0],
+        objects_formats()?[2].entries,
+        [ConditionalEntry::ColorScale]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_contains_text_rule_is_a_contains_condition() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(
+        objects_formats()?[6].entries[0],
         ConditionalEntry::Condition {
             operator: ConditionOperator::Contains,
             first: "\"ab\"".to_owned(),
             second: String::new(),
         }
     );
-    assert_eq!(formats[7].entries[3], ConditionalEntry::Date);
-    assert_eq!(formats[9].areas, []);
+    Ok(())
+}
+
+#[test]
+fn a_time_period_rule_is_a_date_entry() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(objects_formats()?[7].entries[3], ConditionalEntry::Date);
     Ok(())
 }
 
@@ -454,6 +517,11 @@ fn used_area_leaves_out_cells_with_only_a_style() -> Result<(), Box<dyn StdError
         let sheet = workbook.sheets().next().ok_or("a sheet")?;
         assert_eq!(sheet.used_area(), Some(used), "{name}");
     }
+    Ok(())
+}
+
+#[test]
+fn extent_keeps_the_cells_with_only_a_style() -> Result<(), Box<dyn StdError>> {
     let workbook = read("used_styled")?;
     let sheet = workbook.sheets().next().ok_or("a sheet")?;
     assert_eq!(sheet.extent(), Some((at(0, 0), at(6, 9))));
