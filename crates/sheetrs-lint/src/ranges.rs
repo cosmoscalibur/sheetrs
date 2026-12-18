@@ -484,11 +484,23 @@ mod tests {
     }
 
     #[test]
-    fn a_formula_filled_down_keeps_its_key_and_an_absolute_end_does_not_move() {
+    fn a_formula_filled_down_keeps_its_key() {
         assert_eq!(key("A1*2", at(0, 1)), key("A2*2", at(1, 1)));
-        assert_eq!(key("A1 * 2", at(0, 1)), key("A1*2", at(0, 1)));
         assert_eq!(key("$A$1*B1", at(0, 2)), key("$A$1*B2", at(1, 2)));
+    }
+
+    #[test]
+    fn the_spaces_of_a_formula_do_not_change_its_key() {
+        assert_eq!(key("A1 * 2", at(0, 1)), key("A1*2", at(0, 1)));
+    }
+
+    #[test]
+    fn an_absolute_end_that_does_not_move_changes_the_key() {
         assert_ne!(key("$A$1*2", at(0, 1)), key("$A$2*2", at(1, 1)));
+    }
+
+    #[test]
+    fn another_constant_changes_the_key() {
         assert_ne!(key("A1*2", at(0, 1)), key("A1*3", at(1, 1)));
     }
 
