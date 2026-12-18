@@ -171,114 +171,229 @@ fn is_today(
     Ok(())
 }
 
-/// A timestamp given to `--now` is a day of the date system of the workbook: the same moment is 1462 days earlier in a
-/// workbook of the 1904 system, and a serial is the one that the workbook has.
-#[test]
-fn a_timestamp_of_now_is_a_serial_of_the_date_system_of_the_workbook() -> TestResult {
-    let dir = directory("now-1904")?;
+/// A system 14 hours east of UTC, as a POSIX `TZ` rule.
+const EAST: &str = "XXX-14";
+/// A system 12 hours west of UTC, as a POSIX `TZ` rule.
+const WEST: &str = "XXX12";
+
+/// The path, in `dir`, of a workbook of the 1904 date system whose only formula is `TODAY()`.
+fn today_book_1904(dir: &Directory) -> Result<String, Box<dyn std::error::Error>> {
     let book = dir.join("today-1904.xlsx");
     today_book_of(&book, sheetrs_core::DateSystem::Date1904)?;
-    let book_arg = book.to_str().expect("path");
+    Ok(book.to_str().expect("path").to_owned())
+}
+
+/// The path, in `dir`, of a workbook whose only formula is `TODAY()`.
+fn today_book_in(dir: &Directory) -> Result<String, Box<dyn std::error::Error>> {
+    let book = dir.join("today.xlsx");
+    today_book(&book)?;
+    Ok(book.to_str().expect("path").to_owned())
+}
+
+/// Compiles `book` to a payload named `name` in `dir` on a system of the zone `EAST`, with `now` when it is given, and
+/// returns the path of the payload.
+fn compile_today(
+    dir: &Directory,
+    book: &str,
+    name: &str,
+    now: Option<&str>,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let payload = dir.join(format!("{name}.payload"));
+    let payload_arg = payload.to_str().expect("path").to_owned();
+    let mut arguments = vec!["compile", book, "--payload-only", "-o", &payload_arg];
+    if let Some(now) = now {
+        arguments.extend(["--now", now]);
+    }
+    ok(&sheetrs_in(EAST, &arguments)?);
+    Ok(payload_arg)
+}
+
+/// The value of `T!A1` that `sheetrs run` prints for `book` in `zone`, with `now` when it is given.
+fn run_today_now(
+    zone: &str,
+    book: &str,
+    now: Option<&str>,
+) -> Result<f64, Box<dyn std::error::Error>> {
+    let mut arguments = vec!["run", book];
+    if let Some(now) = now {
+        arguments.extend(["--now", now]);
+    }
+    run_today(zone, &arguments)
+}
+
+/// A timestamp given to `run --now` is a day of the date system of the workbook: the same moment is 1462 days earlier
+/// in a workbook of the 1904 system.
+#[test]
+fn a_timestamp_given_to_run_is_a_day_of_the_date_system_of_the_workbook() -> TestResult {
+    let dir = directory("now-1904-timestamp")?;
+    let book = today_book_1904(&dir)?;
     for now in ["2023-03-15T12:00", "2023-03-15T23:00:00-05:00"] {
         assert_eq!(
-            run_today("XXX0", &["run", book_arg, "--now", now])?,
+            run_today_now("XXX0", &book, Some(now))?,
             45_000.0 - 1462.0,
             "{now}"
         );
     }
+    Ok(())
+}
+
+/// A serial given to `run --now` is the serial that the workbook has, in whichever date system it is.
+#[test]
+fn a_serial_given_to_run_is_the_serial_of_the_workbook() -> TestResult {
+    let dir = directory("now-1904-serial")?;
+    let book = today_book_1904(&dir)?;
+    assert_eq!(run_today_now("XXX0", &book, Some("43538.5"))?, 43_538.0);
+    Ok(())
+}
+
+#[test]
+fn a_timestamp_given_to_compile_is_a_day_of_the_date_system_of_the_workbook() -> TestResult {
+    let dir = directory("now-1904-compile")?;
+    let book = today_book_1904(&dir)?;
+    let payload = compile_today(&dir, &book, "today-1904", Some("2023-03-15T12:00"))?;
+    assert_eq!(payload_today("XXX0", &payload, &[])?, 45_000.0 - 1462.0);
+    Ok(())
+}
+
+#[test]
+fn a_timestamp_given_to_a_payload_run_is_a_day_of_the_date_system_of_the_workbook() -> TestResult {
+    let dir = directory("now-1904-payload")?;
+    let book = today_book_1904(&dir)?;
+    let payload = compile_today(&dir, &book, "today-1904", None)?;
     assert_eq!(
-        run_today("XXX0", &["run", book_arg, "--now", "43538.5"])?,
-        43_538.0
-    );
-    // The compilation takes the moment in the same system.
-    let payload = dir.join("today-1904.payload");
-    let payload_arg = payload.to_str().expect("path");
-    ok(&sheetrs(&[
-        "compile",
-        book_arg,
-        "--payload-only",
-        "--now",
-        "2023-03-15T12:00",
-        "-o",
-        payload_arg,
-    ])?);
-    assert_eq!(payload_today("XXX0", payload_arg, &[])?, 45_000.0 - 1462.0);
-    assert_eq!(
-        payload_today("XXX0", payload_arg, &["--now", "2023-03-16"])?,
+        payload_today("XXX0", &payload, &["--now", "2023-03-16"])?,
         45_001.0 - 1462.0
     );
     Ok(())
 }
 
-/// With no `--now` the clock is the local one of the system that runs, with each of the forms of `--now` that are a
-/// clock, and a timestamp is the date and the time that it writes, whatever its offset and the zone of the system.
+/// With no `--now` the clock is the local one of the system that runs.
 #[test]
-fn now_is_the_local_clock_unless_it_says_otherwise() -> TestResult {
-    let dir = directory("now-forms")?;
-    let book = dir.join("today.xlsx");
-    today_book(&book)?;
-    let book_arg = book.to_str().expect("path");
-    let (east, west) = ("XXX-14", "XXX12");
-    let run = |zone: &str, now: Option<&str>| {
-        let mut arguments = vec!["run", book_arg];
-        if let Some(now) = now {
-            arguments.extend(["--now", now]);
-        }
-        run_today(zone, &arguments)
-    };
-    is_today(840, || run(east, None))?;
-    is_today(-720, || run(west, None))?;
-    is_today(840, || run(east, Some("local")))?;
-    is_today(0, || run(east, Some("utc")))?;
-    is_today(0, || run(west, Some("utc")))?;
-    is_today(330, || run(west, Some("+05:30")))?;
-    is_today(-180, || run(east, Some("-03:00")))?;
+fn run_without_now_reads_the_local_clock_of_the_system() -> TestResult {
+    let dir = directory("now-default")?;
+    let book = today_book_in(&dir)?;
+    is_today(840, || run_today_now(EAST, &book, None))?;
+    is_today(-720, || run_today_now(WEST, &book, None))
+}
+
+#[test]
+fn now_local_reads_the_local_clock_of_the_system() -> TestResult {
+    let dir = directory("now-local")?;
+    let book = today_book_in(&dir)?;
+    is_today(840, || run_today_now(EAST, &book, Some("local")))
+}
+
+#[test]
+fn now_utc_reads_the_clock_of_utc_whatever_the_zone_of_the_system() -> TestResult {
+    let dir = directory("now-utc")?;
+    let book = today_book_in(&dir)?;
+    is_today(0, || run_today_now(EAST, &book, Some("utc")))?;
+    is_today(0, || run_today_now(WEST, &book, Some("utc")))
+}
+
+#[test]
+fn now_with_an_offset_reads_the_clock_of_that_offset_whatever_the_zone_of_the_system() -> TestResult
+{
+    let dir = directory("now-offset")?;
+    let book = today_book_in(&dir)?;
+    is_today(330, || run_today_now(WEST, &book, Some("+05:30")))?;
+    is_today(-180, || run_today_now(EAST, &book, Some("-03:00")))
+}
+
+/// A timestamp is the date and the time that it writes, whatever its offset and the zone of the system, and a serial
+/// is its day.
+#[test]
+fn now_with_a_timestamp_or_a_serial_is_that_moment_whatever_the_zone_of_the_system() -> TestResult {
+    let dir = directory("now-moment")?;
+    let book = today_book_in(&dir)?;
     for now in ["45000.5", "2023-03-15T12:00", "2023-03-15T23:00:00-05:00"] {
-        assert_eq!(run(east, Some(now))?, 45_000.0, "{now}");
+        assert_eq!(run_today_now(EAST, &book, Some(now))?, 45_000.0, "{now}");
     }
     Ok(())
 }
 
-/// A compiled workbook keeps the `--now` it was compiled with unresolved: a clock is read again in each run, in the
-/// zone where it runs, and a timestamp or a serial date is the moment of every run. The `--now` of a run wins.
+/// A clock compiled in is read again in each run, in the zone where it runs: the local one in that zone.
 #[test]
-fn a_compiled_workbook_keeps_the_now_it_was_compiled_with() -> TestResult {
-    let dir = directory("now-compiled")?;
-    let book = dir.join("today.xlsx");
-    today_book(&book)?;
-    let book_arg = book.to_str().expect("path");
-    let (east, west) = ("XXX-14", "XXX12");
-    let compile = |name: &str, now: Option<&str>| -> Result<String, Box<dyn std::error::Error>> {
-        let payload = dir.join(format!("{name}.payload"));
-        let payload_arg = payload.to_str().expect("path").to_owned();
-        let mut arguments = vec!["compile", book_arg, "--payload-only", "-o", &payload_arg];
-        if let Some(now) = now {
-            arguments.extend(["--now", now]);
-        }
-        ok(&sheetrs_in(east, &arguments)?);
-        Ok(payload_arg)
+fn a_compiled_local_clock_is_read_in_the_zone_of_each_run() -> TestResult {
+    let dir = directory("now-compiled-local")?;
+    let book = today_book_in(&dir)?;
+    let local = compile_today(&dir, &book, "local", None)?;
+    is_today(-720, || payload_today(WEST, &local, &[]))
+}
+
+#[test]
+fn a_compiled_utc_clock_is_read_in_utc_in_each_run() -> TestResult {
+    let dir = directory("now-compiled-utc")?;
+    let book = today_book_in(&dir)?;
+    let utc = compile_today(&dir, &book, "utc", Some("utc"))?;
+    is_today(0, || payload_today(WEST, &utc, &[]))
+}
+
+#[test]
+fn a_compiled_offset_is_read_with_that_offset_in_each_run() -> TestResult {
+    let dir = directory("now-compiled-offset")?;
+    let book = today_book_in(&dir)?;
+    let offset = compile_today(&dir, &book, "offset", Some("+05:30"))?;
+    is_today(330, || payload_today(WEST, &offset, &[]))
+}
+
+#[test]
+fn a_compiled_timestamp_is_the_moment_of_every_run() -> TestResult {
+    let dir = directory("now-compiled-stamp")?;
+    let book = today_book_in(&dir)?;
+    let stamp = compile_today(&dir, &book, "stamp", Some("2023-03-15T23:00:00-05:00"))?;
+    assert_eq!(payload_today(WEST, &stamp, &[])?, 45_000.0);
+    Ok(())
+}
+
+#[test]
+fn a_compiled_serial_date_is_the_moment_of_every_run() -> TestResult {
+    let dir = directory("now-compiled-serial")?;
+    let book = today_book_in(&dir)?;
+    let serial = compile_today(&dir, &book, "serial", Some("50000.5"))?;
+    assert_eq!(payload_today(WEST, &serial, &[])?, 50_000.0);
+    Ok(())
+}
+
+/// The `--now` of a run wins over the one that the payload was compiled with.
+#[test]
+fn the_now_of_a_run_wins_over_the_compiled_one() -> TestResult {
+    let dir = directory("now-compiled-override")?;
+    let book = today_book_in(&dir)?;
+    let local = compile_today(&dir, &book, "local", None)?;
+    let utc = compile_today(&dir, &book, "utc", Some("utc"))?;
+    is_today(-720, || payload_today(WEST, &utc, &["--now", "local"]))?;
+    is_today(0, || payload_today(WEST, &local, &["--now", "utc"]))?;
+    assert_eq!(payload_today(WEST, &utc, &["--now", "50000.5"])?, 50_000.0);
+    Ok(())
+}
+
+/// The manifest of a payload states the `--now` that was given to compile it.
+#[test]
+fn the_manifest_of_a_payload_states_the_now_it_was_compiled_with() -> TestResult {
+    let dir = directory("now-compiled-manifest")?;
+    let book = today_book_in(&dir)?;
+    let manifest = |now: &str| -> Result<String, Box<dyn std::error::Error>> {
+        let payload = compile_today(&dir, &book, "stated", Some(now))?;
+        Ok(ok(&runtime_in(
+            WEST,
+            &["--payload", &payload, "--manifest"],
+        )?))
     };
-    let local = compile("local", None)?;
-    let utc = compile("utc", Some("utc"))?;
-    let offset = compile("offset", Some("+05:30"))?;
-    let stamp = compile("stamp", Some("2023-03-15T23:00:00-05:00"))?;
-    let serial = compile("serial", Some("50000.5"))?;
-    is_today(-720, || payload_today(west, &local, &[]))?;
-    is_today(0, || payload_today(west, &utc, &[]))?;
-    is_today(330, || payload_today(west, &offset, &[]))?;
-    assert_eq!(payload_today(west, &stamp, &[])?, 45_000.0);
-    assert_eq!(payload_today(west, &serial, &[])?, 50_000.0);
-    is_today(-720, || payload_today(west, &utc, &["--now", "local"]))?;
-    is_today(0, || payload_today(west, &local, &["--now", "utc"]))?;
-    assert_eq!(payload_today(west, &utc, &["--now", "50000.5"])?, 50_000.0);
-    // The payload states what was given, and nothing when nothing was.
-    let manifest =
-        |payload: &str| ok(&runtime_in(west, &["--payload", payload, "--manifest"]).expect("runs"));
-    assert!(manifest(&utc).contains(r#""now": "utc""#));
-    assert!(manifest(&offset).contains(r#""now": "+05:30""#));
-    assert!(manifest(&stamp).contains(r#""now": "2023-03-15T23:00:00""#));
-    assert!(manifest(&serial).contains(r#""now": 50000.5"#));
-    assert!(!manifest(&local).contains("now"));
+    assert!(manifest("utc")?.contains(r#""now": "utc""#));
+    assert!(manifest("+05:30")?.contains(r#""now": "+05:30""#));
+    assert!(manifest("2023-03-15T23:00:00-05:00")?.contains(r#""now": "2023-03-15T23:00:00""#));
+    assert!(manifest("50000.5")?.contains(r#""now": 50000.5"#));
+    Ok(())
+}
+
+#[test]
+fn the_manifest_of_a_payload_compiled_without_now_states_none() -> TestResult {
+    let dir = directory("now-compiled-no-manifest")?;
+    let book = today_book_in(&dir)?;
+    let local = compile_today(&dir, &book, "local", None)?;
+    let manifest = ok(&runtime_in(WEST, &["--payload", &local, "--manifest"])?);
+    assert!(!manifest.contains("now"), "{manifest}");
     Ok(())
 }
 
@@ -303,28 +418,42 @@ fn compile_for_webassembly_takes_the_local_clock() -> TestResult {
     Ok(())
 }
 
-/// `--local` is not an option, and a `--now` that is not a clock, an offset, a timestamp or a serial date is refused.
+/// `--local` is not an option of `run` or of `compile`.
 #[test]
-fn an_option_that_does_not_exist_or_a_now_that_does_not_read_is_refused() -> TestResult {
-    let dir = directory("now-refused")?;
-    let book = dir.join("today.xlsx");
-    today_book(&book)?;
-    let book_arg = book.to_str().expect("path");
+fn local_is_not_an_option() -> TestResult {
+    let dir = directory("now-no-local")?;
+    let book = today_book_in(&dir)?;
     for arguments in [
-        vec!["run", book_arg, "--local"],
-        vec!["compile", book_arg, "--local", "-o", "unused"],
-        vec!["run", book_arg, "--now", "x"],
-        vec!["run", book_arg, "--now", "Local"],
-        vec!["run", book_arg, "--now", "+25:00"],
-        vec!["run", book_arg, "--now", "2023-13-45"],
-        vec!["compile", book_arg, "--now", "x", "-o", "unused"],
+        vec!["run", &book, "--local"],
+        vec!["compile", &book, "--local", "-o", "unused"],
     ] {
         assert!(!sheetrs(&arguments)?.status.success(), "{arguments:?}");
     }
     Ok(())
 }
 
-/// The help of the command names the forms of `--now`.
+/// A `--now` that is not a clock, an offset, a timestamp or a serial date is refused by `run`.
+#[test]
+fn run_refuses_a_now_that_does_not_read() -> TestResult {
+    let dir = directory("now-refused-run")?;
+    let book = today_book_in(&dir)?;
+    for now in ["x", "Local", "+25:00", "2023-13-45"] {
+        let refused = sheetrs(&["run", &book, "--now", now])?;
+        assert!(!refused.status.success(), "{now}");
+    }
+    Ok(())
+}
+
+#[test]
+fn compile_refuses_a_now_that_does_not_read() -> TestResult {
+    let dir = directory("now-refused-compile")?;
+    let book = today_book_in(&dir)?;
+    let refused = sheetrs(&["compile", &book, "--now", "x", "-o", "unused"])?;
+    assert!(!refused.status.success());
+    Ok(())
+}
+
+/// The help of the command names each form of `--now`.
 #[test]
 fn help_names_the_forms_of_now() -> TestResult {
     let help = ok(&sheetrs(&["--help"])?);
@@ -338,6 +467,12 @@ fn help_names_the_forms_of_now() -> TestResult {
     ] {
         assert!(help.contains(word), "{word}");
     }
+    Ok(())
+}
+
+#[test]
+fn help_does_not_name_a_local_option() -> TestResult {
+    let help = ok(&sheetrs(&["--help"])?);
     assert!(
         !help
             .split_whitespace()
@@ -346,19 +481,50 @@ fn help_names_the_forms_of_now() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn a_manifest_and_a_compile_make_an_artifact_that_runs() -> TestResult {
-    let dir = directory("flow")?;
-    let (xlsx, manifest, program) = (
-        dir.join("model.xlsx"),
-        dir.join("m.json"),
-        dir.join("program"),
-    );
+/// The path of `model.xlsx` in `dir`, written from `book`.
+fn model_in(dir: &Directory) -> Result<String, Box<dyn std::error::Error>> {
+    let xlsx = dir.join("model.xlsx");
     book(&xlsx)?;
-    let xlsx_arg = xlsx.to_str().expect("path");
+    Ok(xlsx.to_str().expect("path").to_owned())
+}
+
+/// Compiles `model.xlsx` in `dir` to the artifact `program`, with the workbook embedded when `embed_book`, and
+/// returns its path.
+fn compile_artifact(
+    dir: &Directory,
+    embed_book: bool,
+) -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
+    let xlsx = model_in(dir)?;
+    let program = dir.join("program");
+    let mut arguments = vec!["compile", &xlsx];
+    if embed_book {
+        arguments.push("--embed-book");
+    }
+    arguments.extend([
+        "--runtime",
+        env!("CARGO_BIN_EXE_sheetrs-runtime"),
+        "-o",
+        program.to_str().expect("path"),
+    ]);
+    ok(&sheetrs(&arguments)?);
+    Ok(program)
+}
+
+/// The path of `in.json` in `dir`, which sets the inputs `Model!A1:A2` to 5 and 7.
+fn inputs_in(dir: &Directory) -> Result<String, Box<dyn std::error::Error>> {
+    let input = dir.join("in.json");
+    std::fs::write(&input, r#"{"Model!A1:A2": [5, 7]}"#)?;
+    Ok(input.to_str().expect("path").to_owned())
+}
+
+#[test]
+fn manifest_detects_the_formula_as_output_and_the_constants_it_reads_as_inputs() -> TestResult {
+    let dir = directory("manifest-detected")?;
+    let xlsx = model_in(&dir)?;
+    let manifest = dir.join("m.json");
     ok(&sheetrs(&[
         "manifest",
-        xlsx_arg,
+        &xlsx,
         "-o",
         manifest.to_str().expect("path"),
     ])?);
@@ -367,29 +533,50 @@ fn a_manifest_and_a_compile_make_an_artifact_that_runs() -> TestResult {
         detected.contains("Model!B1") && detected.contains("Model!A1:A2"),
         "{detected}"
     );
+    Ok(())
+}
 
-    let runtime = env!("CARGO_BIN_EXE_sheetrs-runtime");
+#[test]
+fn an_artifact_compiled_with_a_manifest_file_carries_that_manifest() -> TestResult {
+    let dir = directory("artifact-manifest")?;
+    let xlsx = model_in(&dir)?;
+    let (manifest, program) = (dir.join("m.json"), dir.join("program"));
+    ok(&sheetrs(&[
+        "manifest",
+        &xlsx,
+        "-o",
+        manifest.to_str().expect("path"),
+    ])?);
     ok(&sheetrs(&[
         "compile",
-        xlsx_arg,
+        &xlsx,
         "--manifest",
         manifest.to_str().expect("path"),
-        "--embed-book",
         "--runtime",
-        runtime,
+        env!("CARGO_BIN_EXE_sheetrs-runtime"),
         "-o",
         program.to_str().expect("path"),
     ])?);
+    assert!(ok(&Command::new(&program).arg("--manifest").output()?).contains("Model!B1"));
+    Ok(())
+}
 
-    // The artifact runs by itself: inputs from a file, outputs on the standard output.
-    let input = dir.join("in.json");
-    std::fs::write(&input, r#"{"Model!A1:A2": [5, 7]}"#)?;
-    let output = Command::new(&program)
-        .args(["--input", input.to_str().expect("path")])
-        .output()?;
+/// The artifact runs by itself: inputs from a file, outputs on the standard output.
+#[test]
+fn an_artifact_reads_its_inputs_from_a_file_and_prints_its_outputs() -> TestResult {
+    let dir = directory("artifact-file-input")?;
+    let program = compile_artifact(&dir, true)?;
+    let input = inputs_in(&dir)?;
+    let output = Command::new(&program).args(["--input", &input]).output()?;
     assert!(ok(&output).contains(r#""Model!B1":35.0"#));
+    Ok(())
+}
 
-    // Inputs on the standard input, outputs in a file.
+#[test]
+fn an_artifact_reads_its_inputs_from_the_standard_input_and_writes_its_outputs_to_a_file()
+-> TestResult {
+    let dir = directory("artifact-stdin")?;
+    let program = compile_artifact(&dir, true)?;
     let out = dir.join("out.json");
     let mut child = Command::new(&program)
         .args(["--input", "-", "--output", out.to_str().expect("path")])
@@ -401,63 +588,68 @@ fn a_manifest_and_a_compile_make_an_artifact_that_runs() -> TestResult {
     )?;
     assert!(child.wait()?.success());
     assert!(std::fs::read_to_string(&out)?.contains(r#""Model!B1":1.0"#));
+    Ok(())
+}
 
-    // A whole workbook with the inputs applied and calculated again.
+/// An artifact with the workbook embedded writes a whole workbook with the inputs applied and calculated again.
+#[test]
+fn an_artifact_with_the_book_writes_the_workbook_with_the_inputs_calculated() -> TestResult {
+    let dir = directory("artifact-output-book")?;
+    let program = compile_artifact(&dir, true)?;
+    let input = inputs_in(&dir)?;
     let whole = dir.join("whole.xlsx");
     ok(&Command::new(&program)
-        .args([
-            "--input",
-            input.to_str().expect("path"),
-            "--output-book",
-            whole.to_str().expect("path"),
-        ])
+        .args(["--input", &input, "--output-book"])
+        .arg(&whole)
         .output()?);
-    let back = sheetrs_xlsx::read(std::fs::File::open(&whole)?)?;
-    let cell = back
-        .sheet("Model")
-        .and_then(|s| s.get(CellPos { row: 0, col: 1 }))
-        .map(|c| c.to_cell().value);
-    assert_eq!(cell, Some(Value::Number(35.0)));
+    assert_eq!(model_value(&whole, 0, 1)?, Some(Value::Number(35.0)));
+    Ok(())
+}
 
-    // Without the embedded workbook there is no book to write.
-    let bare = dir.join("bare");
-    ok(&sheetrs(&[
-        "compile",
-        xlsx_arg,
-        "--runtime",
-        runtime,
-        "-o",
-        bare.to_str().expect("path"),
-    ])?);
+#[test]
+fn an_artifact_without_the_book_refuses_to_write_one() -> TestResult {
+    let dir = directory("artifact-bare")?;
+    let bare = compile_artifact(&dir, false)?;
+    let whole = dir.join("whole.xlsx");
     let refused = Command::new(&bare)
-        .args(["--output-book", whole.to_str().expect("path")])
+        .arg("--output-book")
+        .arg(&whole)
         .output()?;
     assert!(!refused.status.success());
     assert!(String::from_utf8_lossy(&refused.stderr).contains("--embed-book"));
+    Ok(())
+}
 
-    // The values of the inputs, as input data.
+/// The values of the inputs, as input data.
+#[test]
+fn an_artifact_prints_the_values_of_its_inputs_as_a_template() -> TestResult {
+    let dir = directory("artifact-template")?;
+    let program = compile_artifact(&dir, true)?;
     let template = ok(&Command::new(&program).arg("--template").output()?);
     assert!(
         template.contains(r#""Model!A1:A2":[[2.0],[3.0]]"#),
         "{template}"
     );
-    // The manifest is part of the program.
-    assert!(ok(&Command::new(&program).arg("--manifest").output()?).contains("Model!B1"));
     Ok(())
 }
 
-/// The manifest goes to the standard output without `-o` and with `-o -`, as the outputs of a run do,
-/// and to the file that `-o` names.
 #[test]
-fn manifest_goes_to_stdout_unless_a_file_is_named() -> TestResult {
-    let dir = directory("manifest-output")?;
-    let xlsx = dir.join("model.xlsx");
-    book(&xlsx)?;
-    let xlsx_arg = xlsx.to_str().expect("path");
-    let printed = ok(&sheetrs(&["manifest", xlsx_arg])?);
+fn the_manifest_prints_to_the_standard_output_without_an_output_option() -> TestResult {
+    let dir = directory("manifest-stdout")?;
+    let xlsx = model_in(&dir)?;
+    let printed = ok(&sheetrs(&["manifest", &xlsx])?);
     assert!(printed.contains("Model!B1"), "{printed}");
+    Ok(())
+}
+
+/// `-o -` prints to the standard output, as the outputs of a run do, and writes no file.
+#[test]
+fn the_manifest_with_a_dash_as_output_prints_to_the_standard_output() -> TestResult {
+    let dir = directory("manifest-dash")?;
+    let xlsx = model_in(&dir)?;
+    let printed = ok(&sheetrs(&["manifest", &xlsx])?);
     let dash = Command::new(env!("CARGO_BIN_EXE_sheetrs"))
-        .args(["manifest", xlsx_arg, "-o", "-"])
+        .args(["manifest", &xlsx, "-o", "-"])
         .current_dir(&*dir)
         .output()?;
     assert_eq!(ok(&dash), printed);
@@ -485,11 +677,21 @@ fn payload_file_runs_under_runtime() -> TestResult {
 }
 
 #[test]
-fn a_runtime_without_payload_and_bad_arguments_fail() -> TestResult {
+fn a_runtime_without_a_payload_fails() -> TestResult {
     let output = Command::new(env!("CARGO_BIN_EXE_sheetrs-runtime")).output()?;
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("no compiled workbook"));
+    Ok(())
+}
+
+#[test]
+fn an_unknown_command_exits_with_a_usage_code() -> TestResult {
     assert_eq!(sheetrs(&["nothing"])?.status.code(), Some(2));
+    Ok(())
+}
+
+#[test]
+fn compile_of_a_missing_book_fails() -> TestResult {
     assert!(
         !sheetrs(&["compile", "missing.xlsx", "-o", "x"])?
             .status
@@ -540,53 +742,84 @@ End Sub
     Ok(())
 }
 
-#[test]
-fn macro_warning_on_stderr_when_a_cell_uses_a_macro() -> TestResult {
-    let dir = directory("macro-warning")?;
-    let (used, plain, payload) = (
-        dir.join("used.ods"),
-        dir.join("plain.ods"),
-        dir.join("used.shrc"),
-    );
-    macro_book(&used, "MYMACRO([.B1])")?;
-    macro_book(&plain, "[.B1]*2")?;
-    let warned = |output: &Output| {
-        String::from_utf8_lossy(&output.stderr).contains(
-            "warning: Macros disabled: Macros are disabled due to the Macro Security settings.",
-        )
-    };
-    let path = |path: &Path| path.to_str().expect("path").to_owned();
+/// The text that a macro warning writes on the standard error.
+fn warned(output: &Output) -> bool {
+    String::from_utf8_lossy(&output.stderr).contains(
+        "warning: Macros disabled: Macros are disabled due to the Macro Security settings.",
+    )
+}
 
-    // Compiling gives the warning when a cell that stays uses a macro, and not otherwise.
+/// The path of an ODS package in `dir` whose cell `A1` is the `formula`: a macro call for `used`, and a plain
+/// formula otherwise.
+fn macro_book_in(dir: &Directory, used: bool) -> Result<String, Box<dyn std::error::Error>> {
+    let path = dir.join("book.ods");
+    macro_book(&path, if used { "MYMACRO([.B1])" } else { "[.B1]*2" })?;
+    Ok(path.to_str().expect("path").to_owned())
+}
+
+#[test]
+fn compile_warns_when_a_cell_that_stays_uses_a_macro() -> TestResult {
+    let dir = directory("macro-compile-used")?;
+    let book = macro_book_in(&dir, true)?;
+    let payload = dir.join("used.shrc");
     let output = sheetrs(&[
         "compile",
-        &path(&used),
+        &book,
         "--payload-only",
         "-o",
-        &path(&payload),
+        payload.to_str().expect("path"),
     ])?;
     assert!(output.status.success() && warned(&output));
+    Ok(())
+}
+
+#[test]
+fn compile_does_not_warn_when_no_cell_uses_a_macro() -> TestResult {
+    let dir = directory("macro-compile-plain")?;
+    let book = macro_book_in(&dir, false)?;
+    let payload = dir.join("plain.shrc");
     let output = sheetrs(&[
         "compile",
-        &path(&plain),
+        &book,
         "--payload-only",
         "-o",
-        &path(&payload),
+        payload.to_str().expect("path"),
     ])?;
     assert!(output.status.success() && !warned(&output));
+    Ok(())
+}
 
-    // Running gives it too, from a book and from a payload.
-    assert!(warned(&sheetrs(&["run", &path(&used)])?));
-    assert!(!warned(&sheetrs(&["run", &path(&plain)])?));
-    sheetrs(&[
+#[test]
+fn run_of_a_book_warns_when_a_cell_uses_a_macro() -> TestResult {
+    let dir = directory("macro-run-used")?;
+    let book = macro_book_in(&dir, true)?;
+    assert!(warned(&sheetrs(&["run", &book])?));
+    Ok(())
+}
+
+#[test]
+fn run_of_a_book_does_not_warn_when_no_cell_uses_a_macro() -> TestResult {
+    let dir = directory("macro-run-plain")?;
+    let book = macro_book_in(&dir, false)?;
+    assert!(!warned(&sheetrs(&["run", &book])?));
+    Ok(())
+}
+
+#[test]
+fn the_runtime_of_a_payload_warns_when_a_cell_uses_a_macro() -> TestResult {
+    let dir = directory("macro-runtime-used")?;
+    let book = macro_book_in(&dir, true)?;
+    let payload = dir.join("used.shrc");
+    let payload_arg = payload.to_str().expect("path");
+    ok(&sheetrs(&[
         "compile",
-        &path(&used),
+        &book,
         "--payload-only",
         "-o",
-        &path(&payload),
-    ])?;
+        payload_arg,
+    ])?);
     let output = Command::new(env!("CARGO_BIN_EXE_sheetrs-runtime"))
-        .args(["--payload", &path(&payload)])
+        .args(["--payload", payload_arg])
         .output()?;
     assert!(output.status.success() && warned(&output));
     Ok(())
@@ -620,20 +853,25 @@ fn an_artifact_and_a_run_of_its_book_give_the_same_outputs() -> TestResult {
 }
 
 #[test]
-fn run_calculates_a_book_with_the_inputs_it_is_given() -> TestResult {
+fn run_calculates_a_book_with_the_detected_manifest() -> TestResult {
     let dir = directory("run-book")?;
-    let xlsx = dir.join("model.xlsx");
-    book(&xlsx)?;
-    let xlsx_arg = xlsx.to_str().expect("path");
+    let xlsx = model_in(&dir)?;
     // The detected manifest has the formula as its output and the constants that it reads as its inputs.
     assert_eq!(
-        ok(&sheetrs(&["run", xlsx_arg])?),
+        ok(&sheetrs(&["run", &xlsx])?),
         "{\"version\":1,\"outputs\":{\"Model!B1\":6.0}}\n"
     );
-    // The input comes from the standard input and the outputs go to a file.
+    Ok(())
+}
+
+/// The input comes from the standard input and the outputs go to a file.
+#[test]
+fn run_reads_the_inputs_from_the_standard_input_and_writes_the_outputs_to_a_file() -> TestResult {
+    let dir = directory("run-stdin")?;
+    let xlsx = model_in(&dir)?;
     let out = dir.join("out.json");
     let mut child = Command::new(env!("CARGO_BIN_EXE_sheetrs"))
-        .args(["run", xlsx_arg, "--input", "-", "--output"])
+        .args(["run", &xlsx, "--input", "-", "--output"])
         .arg(&out)
         .stdin(Stdio::piped())
         .spawn()?;
@@ -854,12 +1092,27 @@ fn run_formula(body: &str, extra: &[&str]) -> Result<String, Box<dyn std::error:
 }
 
 #[test]
-fn the_seed_fixes_the_result_of_rand() -> TestResult {
-    let seven = run_formula("RAND()", &["--seed", "7"])?;
-    assert_eq!(seven, run_formula("RAND()", &["--seed", "7"])?);
-    assert_ne!(seven, run_formula("RAND()", &["--seed", "8"])?);
+fn the_same_seed_repeats_the_result_of_rand() -> TestResult {
     assert_eq!(
-        seven,
+        run_formula("RAND()", &["--seed", "7"])?,
+        run_formula("RAND()", &["--seed", "7"])?
+    );
+    Ok(())
+}
+
+#[test]
+fn another_seed_changes_the_result_of_rand() -> TestResult {
+    assert_ne!(
+        run_formula("RAND()", &["--seed", "7"])?,
+        run_formula("RAND()", &["--seed", "8"])?
+    );
+    Ok(())
+}
+
+#[test]
+fn the_seed_seven_gives_the_result_of_rand_of_its_sequence() -> TestResult {
+    assert_eq!(
+        run_formula("RAND()", &["--seed", "7"])?,
         "{\"version\":1,\"outputs\":{\"S!A1\":0.3898297483912715}}\n"
     );
     Ok(())
@@ -900,56 +1153,59 @@ fn an_artifact_writes_the_book_and_the_outputs_of_one_run() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn run_refuses_an_artifact_and_a_payload_and_says_how_they_run() -> TestResult {
-    let dir = directory("run-refuses")?;
-    let (xlsx, artifact, payload) = (
-        dir.join("model.xlsx"),
-        dir.join("program"),
-        dir.join("model.shrc"),
+/// `sheetrs run` refuses `file`, an artifact or a payload, and says how each of them runs.
+fn run_refuses_with_how_they_run(file: &Path) -> TestResult {
+    let refused = sheetrs(&["run", file.to_str().expect("path")])?;
+    assert!(!refused.status.success(), "{}", file.display());
+    let text = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        text.contains("`sheetrs run` executes a book")
+            && text.contains("an artifact runs itself")
+            && text.contains("sheetrs-runtime --payload FILE"),
+        "{text}"
     );
-    book(&xlsx)?;
-    let xlsx_arg = xlsx.to_str().expect("path");
-    ok(&sheetrs(&[
-        "compile",
-        xlsx_arg,
-        "--runtime",
-        env!("CARGO_BIN_EXE_sheetrs-runtime"),
-        "-o",
-        artifact.to_str().expect("path"),
-    ])?);
-    ok(&sheetrs(&[
-        "compile",
-        xlsx_arg,
-        "--payload-only",
-        "-o",
-        payload.to_str().expect("path"),
-    ])?);
-    for file in [&artifact, &payload] {
-        let refused = sheetrs(&["run", file.to_str().expect("path")])?;
-        assert!(!refused.status.success(), "{}", file.display());
-        let text = String::from_utf8_lossy(&refused.stderr);
-        assert!(
-            text.contains("`sheetrs run` executes a book")
-                && text.contains("an artifact runs itself")
-                && text.contains("sheetrs-runtime --payload FILE"),
-            "{text}"
-        );
-    }
     Ok(())
 }
 
 #[test]
-fn the_options_of_an_artifact_are_not_options_of_run() -> TestResult {
-    let dir = directory("run-options")?;
-    let xlsx = dir.join("model.xlsx");
-    book(&xlsx)?;
-    let xlsx_arg = xlsx.to_str().expect("path");
-    for extra in [vec!["--template"], vec!["--payload", "p.shrc"]] {
-        let mut arguments = vec!["run", xlsx_arg];
-        arguments.extend(&extra);
-        assert!(!sheetrs(&arguments)?.status.success(), "{extra:?}");
-    }
+fn run_refuses_an_artifact_and_says_how_it_runs() -> TestResult {
+    let dir = directory("run-refuses-artifact")?;
+    let artifact = compile_artifact(&dir, false)?;
+    run_refuses_with_how_they_run(&artifact)
+}
+
+#[test]
+fn run_refuses_a_payload_and_says_how_it_runs() -> TestResult {
+    let dir = directory("run-refuses-payload")?;
+    let xlsx = model_in(&dir)?;
+    let payload = dir.join("model.shrc");
+    ok(&sheetrs(&[
+        "compile",
+        &xlsx,
+        "--payload-only",
+        "-o",
+        payload.to_str().expect("path"),
+    ])?);
+    run_refuses_with_how_they_run(&payload)
+}
+
+#[test]
+fn the_template_option_of_an_artifact_is_not_an_option_of_run() -> TestResult {
+    let dir = directory("run-option-template")?;
+    let xlsx = model_in(&dir)?;
+    assert!(!sheetrs(&["run", &xlsx, "--template"])?.status.success());
+    Ok(())
+}
+
+#[test]
+fn the_payload_option_of_the_runtime_is_not_an_option_of_run() -> TestResult {
+    let dir = directory("run-option-payload")?;
+    let xlsx = model_in(&dir)?;
+    assert!(
+        !sheetrs(&["run", &xlsx, "--payload", "p.shrc"])?
+            .status
+            .success()
+    );
     Ok(())
 }
 
@@ -1004,36 +1260,71 @@ fn joined_text(command: &mut Command) -> Result<String, Box<dyn std::error::Erro
         .to_owned())
 }
 
+/// The text of `L!B1` that `sheetrs` prints with `arguments`, under an environment that says `es_CO`.
+fn joined_by_sheetrs(arguments: &[&str]) -> Result<String, Box<dyn std::error::Error>> {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_sheetrs"));
+    command.args(arguments);
+    joined_text(&mut command)
+}
+
+/// The path of the book in `dir` that `locale_book` writes, an XLSX one without a locale or an ODS one that says
+/// `es-CO`.
+fn locale_book_in(dir: &Directory, ods: bool) -> Result<String, Box<dyn std::error::Error>> {
+    let path = dir.join(if ods { "es.ods" } else { "plain.xlsx" });
+    locale_book(&path, ods.then_some("es-CO"))?;
+    Ok(path.to_str().expect("path").to_owned())
+}
+
+/// Without an option, the locale is `en_US`, whatever the environment says.
 #[test]
-fn the_locale_comes_from_the_option_and_never_from_the_book_or_the_environment() -> TestResult {
-    let dir = directory("locale")?;
-    let (xlsx, ods, program) = (
-        dir.join("plain.xlsx"),
-        dir.join("es.ods"),
-        dir.join("program"),
-    );
-    locale_book(&xlsx, None)?;
-    locale_book(&ods, Some("es-CO"))?;
-    let (xlsx_arg, ods_arg) = (xlsx.to_str().expect("path"), ods.to_str().expect("path"));
-    let run = |arguments: &[&str]| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_sheetrs"));
-        command.args(arguments);
-        joined_text(&mut command)
-    };
-    // Without an option, `en_US`, whatever the environment says. A locale
-    // given to a run calculates again only what is pending, so the runs with one calculate all.
-    assert_eq!(run(&["run", xlsx_arg])?, "1.5");
+fn a_run_without_a_locale_option_calculates_in_en_us_whatever_the_environment() -> TestResult {
+    let dir = directory("locale-default")?;
+    let xlsx = locale_book_in(&dir, false)?;
+    assert_eq!(joined_by_sheetrs(&["run", &xlsx])?, "1.5");
+    Ok(())
+}
+
+/// A locale given to a run calculates again only what is pending, so the runs with one calculate all.
+#[test]
+fn the_locale_option_sets_the_locale_of_a_run() -> TestResult {
+    let dir = directory("locale-option")?;
+    let xlsx = locale_book_in(&dir, false)?;
     assert_eq!(
-        run(&["run", xlsx_arg, "--locale", "es-CO", "--all"])?,
+        joined_by_sheetrs(&["run", &xlsx, "--locale", "es-CO", "--all"])?,
         "1,5"
     );
-    // The language of the text that an ODS book names is not a locale of the calculation.
-    assert_eq!(run(&["run", ods_arg])?, "1.5");
-    assert_eq!(run(&["run", ods_arg, "--locale", "es-CO", "--all"])?, "1,5");
-    // An artifact under the same environment.
+    Ok(())
+}
+
+/// The language of the text that an ODS book names is not a locale of the calculation.
+#[test]
+fn the_language_that_an_ods_book_names_is_not_the_locale_of_a_run() -> TestResult {
+    let dir = directory("locale-ods")?;
+    let ods = locale_book_in(&dir, true)?;
+    assert_eq!(joined_by_sheetrs(&["run", &ods])?, "1.5");
+    Ok(())
+}
+
+#[test]
+fn the_locale_option_sets_the_locale_of_a_run_of_an_ods_book() -> TestResult {
+    let dir = directory("locale-ods-option")?;
+    let ods = locale_book_in(&dir, true)?;
+    assert_eq!(
+        joined_by_sheetrs(&["run", &ods, "--locale", "es-CO", "--all"])?,
+        "1,5"
+    );
+    Ok(())
+}
+
+#[test]
+fn an_artifact_compiled_without_a_locale_calculates_in_en_us_whatever_the_environment() -> TestResult
+{
+    let dir = directory("locale-artifact")?;
+    let xlsx = locale_book_in(&dir, false)?;
+    let program = dir.join("program");
     ok(&sheetrs(&[
         "compile",
-        xlsx_arg,
+        &xlsx,
         "--runtime",
         env!("CARGO_BIN_EXE_sheetrs-runtime"),
         "-o",
@@ -1043,49 +1334,75 @@ fn the_locale_comes_from_the_option_and_never_from_the_book_or_the_environment()
     Ok(())
 }
 
+/// Compiles the book at `xlsx` to `program` with the `extra` options.
+fn compile_locale(
+    xlsx: &str,
+    program: &Path,
+    extra: &[&str],
+) -> Result<Output, Box<dyn std::error::Error>> {
+    let mut arguments = vec![
+        "compile",
+        xlsx,
+        "--runtime",
+        env!("CARGO_BIN_EXE_sheetrs-runtime"),
+        "-o",
+        program.to_str().expect("path"),
+    ];
+    arguments.extend_from_slice(extra);
+    sheetrs(&arguments)
+}
+
+/// The path of a manifest in `dir` that detects what `xlsx` has and says the locale `es-CO`.
+fn manifest_with_locale(dir: &Directory, xlsx: &str) -> Result<String, Box<dyn std::error::Error>> {
+    let declared = sheetrs(&["manifest", xlsx])?;
+    let text = String::from_utf8(declared.stdout)?.replacen('{', "{\"locale\": \"es-CO\",", 1);
+    let manifest = dir.join("manifest.json");
+    std::fs::write(&manifest, text)?;
+    Ok(manifest.to_str().expect("path").to_owned())
+}
+
 #[test]
 fn a_locale_given_to_compile_is_fixed_in_the_artifact() -> TestResult {
-    let dir = directory("locale_compiled")?;
-    let (xlsx, program, manifest) = (
-        dir.join("plain.xlsx"),
-        dir.join("program"),
-        dir.join("manifest.json"),
-    );
-    locale_book(&xlsx, None)?;
-    let xlsx_arg = xlsx.to_str().expect("path");
-    let compile = |extra: &[&str]| {
-        let mut arguments = vec![
-            "compile",
-            xlsx_arg,
-            "--runtime",
-            env!("CARGO_BIN_EXE_sheetrs-runtime"),
-            "-o",
-            program.to_str().expect("path"),
-        ];
-        arguments.extend_from_slice(extra);
-        sheetrs(&arguments)
-    };
-    ok(&compile(&["--locale", "es-CO"])?);
+    let dir = directory("locale-compiled")?;
+    let xlsx = locale_book_in(&dir, false)?;
+    let program = dir.join("program");
+    ok(&compile_locale(&xlsx, &program, &["--locale", "es-CO"])?);
     assert_eq!(joined_text(&mut Command::new(&program))?, "1,5");
-    // The manifest says it too, and the option wins over it.
-    let declared = sheetrs(&["manifest", xlsx_arg])?;
-    let text = String::from_utf8(declared.stdout)?.replacen('{', "{\"locale\": \"es-CO\",", 1);
-    std::fs::write(&manifest, text)?;
-    ok(&compile(&["--manifest", manifest.to_str().expect("path")])?);
-    assert_eq!(joined_text(&mut Command::new(&program))?, "1,5");
-    ok(&compile(&[
-        "--manifest",
-        manifest.to_str().expect("path"),
-        "--locale",
-        "en-US",
-    ])?);
-    assert_eq!(joined_text(&mut Command::new(&program))?, "1.5");
     Ok(())
 }
 
 #[test]
-fn all_calculates_the_formulas_whose_cached_value_the_file_is_trusted_for() -> TestResult {
-    let dir = directory("run-all")?;
+fn the_locale_of_the_manifest_is_fixed_in_the_artifact() -> TestResult {
+    let dir = directory("locale-compiled-manifest")?;
+    let xlsx = locale_book_in(&dir, false)?;
+    let manifest = manifest_with_locale(&dir, &xlsx)?;
+    let program = dir.join("program");
+    ok(&compile_locale(
+        &xlsx,
+        &program,
+        &["--manifest", &manifest],
+    )?);
+    assert_eq!(joined_text(&mut Command::new(&program))?, "1,5");
+    Ok(())
+}
+
+#[test]
+fn the_locale_option_of_compile_wins_over_the_locale_of_the_manifest() -> TestResult {
+    let dir = directory("locale-compiled-wins")?;
+    let xlsx = locale_book_in(&dir, false)?;
+    let manifest = manifest_with_locale(&dir, &xlsx)?;
+    let program = dir.join("program");
+    ok(&compile_locale(
+        &xlsx,
+        &program,
+        &["--manifest", &manifest, "--locale", "en-US"],
+    )?);
+    assert_eq!(joined_text(&mut Command::new(&program))?, "1.5");
+    Ok(())
+}
+
+/// A workbook of `S!A1` = `1+1` whose cached value, 99, is trusted unless `--all` says otherwise.
+fn cached_book_in(dir: &Directory) -> Result<String, Box<dyn std::error::Error>> {
     let xlsx = dir.join("cached.xlsx");
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("S");
@@ -1099,35 +1416,49 @@ fn all_calculates_the_formulas_whose_cached_value_the_file_is_trusted_for() -> T
     )?;
     builder.finish();
     sheetrs_xlsx::write(&workbook, std::fs::File::create(&xlsx)?)?;
-    let path = xlsx.to_str().expect("path");
+    Ok(xlsx.to_str().expect("path").to_owned())
+}
+
+#[test]
+fn run_trusts_the_cached_value_of_a_formula_the_file_is_trusted_for() -> TestResult {
+    let dir = directory("run-cached")?;
+    let path = cached_book_in(&dir)?;
     assert_eq!(
-        ok(&sheetrs(&["run", path])?),
+        ok(&sheetrs(&["run", &path])?),
         "{\"version\":1,\"outputs\":{\"S!A1\":99.0}}\n"
-    );
-    assert_eq!(
-        ok(&sheetrs(&["run", path, "--all"])?),
-        "{\"version\":1,\"outputs\":{\"S!A1\":2.0}}\n"
     );
     Ok(())
 }
 
 #[test]
-fn the_locale_option_wins_over_the_locale_of_the_manifest_of_a_run() -> TestResult {
+fn all_calculates_the_formulas_whose_cached_value_the_file_is_trusted_for() -> TestResult {
+    let dir = directory("run-all")?;
+    let path = cached_book_in(&dir)?;
+    assert_eq!(
+        ok(&sheetrs(&["run", &path, "--all"])?),
+        "{\"version\":1,\"outputs\":{\"S!A1\":2.0}}\n"
+    );
+    Ok(())
+}
+
+/// The text of `L!B1` of a run of a book with a manifest that says the locale `es-CO`, with the `extra` options.
+fn run_with_locale_manifest(extra: &[&str]) -> Result<String, Box<dyn std::error::Error>> {
     let dir = directory("run-locale-manifest")?;
-    let (xlsx, manifest) = (dir.join("plain.xlsx"), dir.join("manifest.json"));
-    locale_book(&xlsx, None)?;
-    let xlsx_arg = xlsx.to_str().expect("path");
-    let detected = sheetrs(&["manifest", xlsx_arg])?;
-    let text = String::from_utf8(detected.stdout)?.replacen('{', "{\"locale\": \"es-CO\",", 1);
-    std::fs::write(&manifest, text)?;
-    let manifest_arg = manifest.to_str().expect("path");
-    let run = |extra: &[&str]| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_sheetrs"));
-        command.args(["run", xlsx_arg, "--manifest", manifest_arg]);
-        command.args(extra);
-        joined_text(&mut command)
-    };
-    assert_eq!(run(&[])?, "1,5");
-    assert_eq!(run(&["--locale", "en-US"])?, "1.5");
+    let xlsx = locale_book_in(&dir, false)?;
+    let manifest = manifest_with_locale(&dir, &xlsx)?;
+    let mut arguments = vec!["run", &xlsx, "--manifest", &manifest];
+    arguments.extend_from_slice(extra);
+    joined_by_sheetrs(&arguments)
+}
+
+#[test]
+fn the_locale_of_the_manifest_of_a_run_is_the_one_of_the_calculation() -> TestResult {
+    assert_eq!(run_with_locale_manifest(&[])?, "1,5");
+    Ok(())
+}
+
+#[test]
+fn the_locale_option_wins_over_the_locale_of_the_manifest_of_a_run() -> TestResult {
+    assert_eq!(run_with_locale_manifest(&["--locale", "en-US"])?, "1.5");
     Ok(())
 }
