@@ -559,6 +559,13 @@ fn the_modules_of_the_project_are_listed_with_its_name() -> Result<(), Box<dyn S
             (MacroKind::Vba, "VBAProject", "Module2"),
         ]
     );
+    Ok(())
+}
+
+#[test]
+fn a_workbook_with_a_vba_project_gives_the_macro_warning() -> Result<(), Box<dyn StdError>> {
+    let project = Spec::of("VBAProject", &["Module1", "Module2"]).build();
+    let workbook = sheetrs_xlsx::read(macro_package(&project)?)?;
     assert_eq!(
         workbook.security_warning(),
         Some(sheetrs_core::MACRO_WARNING)
@@ -566,9 +573,11 @@ fn the_modules_of_the_project_are_listed_with_its_name() -> Result<(), Box<dyn S
     Ok(())
 }
 
+const STORED_SOURCE: &str =
+    "Attribute VB_Name = \"Module1\"\r\nSub Run()\r\n    ' Acci\u{f3}n\r\nEnd Sub\r\n";
+
 #[test]
-fn the_code_of_the_modules_is_read() -> Result<(), Box<dyn StdError>> {
-    let source = "Attribute VB_Name = \"Module1\"\r\nSub Run()\r\n    ' Acci\u{f3}n\r\nEnd Sub\r\n";
+fn the_stored_code_of_the_modules_is_read() -> Result<(), Box<dyn StdError>> {
     for cache in [0, 700] {
         let project = Spec {
             cache,
@@ -576,7 +585,29 @@ fn the_code_of_the_modules_is_read() -> Result<(), Box<dyn StdError>> {
         }
         .build();
         let workbook = sheetrs_xlsx::read(macro_package(&project)?)?;
-        assert_eq!(workbook.macro_stored_code(0), Some(source), "{cache}");
+        assert_eq!(
+            workbook.macro_stored_code(0),
+            Some(STORED_SOURCE),
+            "{cache}"
+        );
+        assert_eq!(
+            workbook.macro_stored_code(1),
+            Some(STORED_SOURCE.replace("Module1", "Module2").as_str()),
+            "{cache}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn the_code_of_a_module_is_the_text_the_office_shows() -> Result<(), Box<dyn StdError>> {
+    for cache in [0, 700] {
+        let project = Spec {
+            cache,
+            ..Spec::of("VBAProject", &["Module1", "Module2"])
+        }
+        .build();
+        let workbook = sheetrs_xlsx::read(macro_package(&project)?)?;
         assert_eq!(
             workbook.macro_code(0).as_deref(),
             Some(
@@ -584,22 +615,37 @@ fn the_code_of_the_modules_is_read() -> Result<(), Box<dyn StdError>> {
             ),
             "{cache}"
         );
-        assert_eq!(
-            workbook.macro_stored_code(1),
-            Some(source.replace("Module1", "Module2").as_str())
-        );
     }
-    // A module without its stream is listed with no code, as the office has it.
+    Ok(())
+}
+
+fn without_stream() -> Result<sheetrs_core::Workbook, Box<dyn StdError>> {
     let project = Spec {
         streams: &["Module1"],
         ..Spec::of("VBAProject", &["Module1", "Module2"])
     }
     .build();
-    let workbook = sheetrs_xlsx::read(macro_package(&project)?)?;
-    assert_eq!(workbook.macro_modules().len(), 2);
-    assert_eq!(workbook.macro_stored_code(1), Some(""));
+    Ok(sheetrs_xlsx::read(macro_package(&project)?)?)
+}
+
+#[test]
+fn a_module_without_its_stream_is_listed() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(without_stream()?.macro_modules().len(), 2);
+    Ok(())
+}
+
+/// A module without its stream is listed with no code, as the office has it.
+#[test]
+fn a_module_without_its_stream_has_no_stored_code() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(without_stream()?.macro_stored_code(1), Some(""));
+    Ok(())
+}
+
+#[test]
+fn a_module_without_its_stream_has_only_the_header_of_the_office_text()
+-> Result<(), Box<dyn StdError>> {
     assert_eq!(
-        workbook.macro_code(1).as_deref(),
+        without_stream()?.macro_code(1).as_deref(),
         Some("Rem Attribute VBA_ModuleType=VBAModule\nOption VBASupport 1\n")
     );
     Ok(())
@@ -672,6 +718,16 @@ fn a_package_without_a_vba_project_has_no_modules() -> Result<(), Box<dyn StdErr
         "",
     )?)?;
     assert_eq!(workbook.macro_modules(), []);
+    Ok(())
+}
+
+#[test]
+fn a_package_without_a_vba_project_gives_no_security_warning() -> Result<(), Box<dyn StdError>> {
+    let workbook = sheetrs_xlsx::read(single_sheet_package_with(
+        r#"<row r="1"><c r="A1"><v>1</v></c></row>"#,
+        None,
+        "",
+    )?)?;
     assert_eq!(workbook.security_warning(), None);
     Ok(())
 }
