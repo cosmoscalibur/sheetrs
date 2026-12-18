@@ -16,30 +16,31 @@ fn formula(text: &str) -> Cell {
     }
 }
 
-#[test]
-fn unreadable_texts_calculate_to_their_error() -> TestResult {
-    let texts = [
-        ("A1+", Some("Err:520")),
-        ("SUM(A1:A2)+", Some("Err:520")),
-        ("A1:", Some("Err:520")),
-        ("Table1[Col]", Some("Err:509")),
-        ("SUM(Table1[Col])", Some("Err:508")),
-        ("*1", Some("Err:510")),
-        ("1+*2", Some("Err:510")),
-        ("SUM(1,*2)", Some("Err:510")),
-        ("(1+)", Some("Err:511")),
-        ("SUM(1+,2)", Some("Err:511")),
-        ("(-)", Some("Err:511")),
-        ("ROUND(1+", Some("Err:511")),
-        ("SUM(1,2))", Some("Err:508")),
-        ("[1]Ext!A1", None),
-        // No external link has the number 2.
-        ("[2]Ext!A1", Some("#NAME?")),
-    ];
+const TEXTS: [(&str, Option<&str>); 15] = [
+    ("A1+", Some("Err:520")),
+    ("SUM(A1:A2)+", Some("Err:520")),
+    ("A1:", Some("Err:520")),
+    ("Table1[Col]", Some("Err:509")),
+    ("SUM(Table1[Col])", Some("Err:508")),
+    ("*1", Some("Err:510")),
+    ("1+*2", Some("Err:510")),
+    ("SUM(1,*2)", Some("Err:510")),
+    ("(1+)", Some("Err:511")),
+    ("SUM(1+,2)", Some("Err:511")),
+    ("(-)", Some("Err:511")),
+    ("ROUND(1+", Some("Err:511")),
+    ("SUM(1,2))", Some("Err:508")),
+    ("[1]Ext!A1", None),
+    // No external link has the number 2.
+    ("[2]Ext!A1", Some("#NAME?")),
+];
+
+/// The workbook with each text of `TEXTS` as the formula of a cell of the column B, calculated.
+fn calculated_texts() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = Workbook::new();
     workbook.add_numbered_external_link(1, "ext.xlsx");
     let mut builder = workbook.sheet_builder("S");
-    for (row, (text, _)) in texts.iter().enumerate() {
+    for (row, (text, _)) in TEXTS.iter().enumerate() {
         builder.set(
             CellPos {
                 row: u32::try_from(row)?,
@@ -56,8 +57,14 @@ fn unreadable_texts_calculate_to_their_error() -> TestResult {
             all: true,
         },
     )?;
+    Ok(workbook)
+}
+
+#[test]
+fn unreadable_texts_calculate_to_their_error() -> TestResult {
+    let workbook = calculated_texts()?;
     let view = workbook.sheet("S").expect("sheet");
-    for (row, (text, error)) in texts.iter().enumerate() {
+    for (row, (text, error)) in TEXTS.iter().enumerate() {
         let cell = view
             .get(CellPos {
                 row: u32::try_from(row)?,
@@ -72,7 +79,22 @@ fn unreadable_texts_calculate_to_their_error() -> TestResult {
             ),
             None => assert_eq!(cell.to_cell().value, Value::Number(42.0), "{text}"),
         }
-        // The text is kept as it was, not repaired.
+    }
+    Ok(())
+}
+
+/// The text is kept as it was, not repaired.
+#[test]
+fn an_unreadable_text_is_kept_as_it_was_written() -> TestResult {
+    let workbook = calculated_texts()?;
+    let view = workbook.sheet("S").expect("sheet");
+    for (row, (text, _)) in TEXTS.iter().enumerate() {
+        let cell = view
+            .get(CellPos {
+                row: u32::try_from(row)?,
+                col: 1,
+            })
+            .expect("cell");
         assert_eq!(
             cell.to_cell().formula,
             Some(Formula::Text((*text).to_owned())),
