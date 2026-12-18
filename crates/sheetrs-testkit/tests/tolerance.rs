@@ -4,9 +4,7 @@ use std::fs;
 
 use sheetrs_testkit::tolerance::{self, EXCEPTION_LIMIT, Standing, rows};
 
-#[test]
-fn every_tolerance_case_is_a_formula_input_of_the_oracle_data()
--> Result<(), Box<dyn std::error::Error>> {
+fn inputs() -> Result<Vec<String>, Box<dyn std::error::Error>> {
     let mut inputs = Vec::new();
     for entry in fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/data"))? {
         let path = entry?.path();
@@ -18,6 +16,13 @@ fn every_tolerance_case_is_a_formula_input_of_the_oracle_data()
             inputs.extend(fs::read_to_string(path)?.lines().map(str::to_owned));
         }
     }
+    Ok(inputs)
+}
+
+#[test]
+fn every_tolerance_case_is_a_formula_input_of_the_oracle_data()
+-> Result<(), Box<dyn std::error::Error>> {
+    let inputs = inputs()?;
     for row in rows() {
         assert!(
             inputs.contains(&row.case),
@@ -25,21 +30,46 @@ fn every_tolerance_case_is_a_formula_input_of_the_oracle_data()
             row.function,
             row.case
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_tolerance_row_is_of_at_least_one_unit() {
+    for row in rows() {
         assert!(
             row.ulps > 0,
             "{}: a row of 0 units is no exception",
             row.function
         );
+    }
+}
+
+#[test]
+fn the_cap_of_the_case_is_the_one_of_its_row() {
+    for row in rows() {
         assert!(
             tolerance::allowed(&row.case) == row.ulps || row.kind == Standing::Approved,
             "{}: the cap of the case is not the one of its row",
             row.function
         );
+    }
+}
+
+#[test]
+fn the_case_of_an_approved_tolerance_calls_its_function() {
+    for row in rows() {
         assert!(
             row.kind != Standing::Approved || tolerance::allowed(&row.case) >= row.ulps,
             "{}: the case does not call the function",
             row.function
         );
+    }
+}
+
+#[test]
+fn an_approved_exception_is_from_two_units_to_under_the_limit() {
+    for row in rows() {
         assert!(
             row.kind != Standing::Exception || (2..EXCEPTION_LIMIT).contains(&row.ulps),
             "{}: an exception is from 2 units to under {EXCEPTION_LIMIT}, and the case {:?} has {}",
@@ -47,6 +77,12 @@ fn every_tolerance_case_is_a_formula_input_of_the_oracle_data()
             row.case,
             row.ulps
         );
+    }
+}
+
+#[test]
+fn an_approved_case_is_of_one_unit() {
+    for row in rows() {
         assert!(
             row.kind != Standing::Case || row.ulps == 1,
             "{}: an approved case is of one unit, and the case {:?} has {}",
@@ -55,11 +91,10 @@ fn every_tolerance_case_is_a_formula_input_of_the_oracle_data()
             row.ulps
         );
     }
-    Ok(())
 }
 
 #[test]
-fn tolerance_applies_to_root_call_only() {
+fn tolerance_applies_to_root_call() {
     // The function that is the formula, through parentheses, a sign and the `INDEX` that picks an item.
     assert_eq!(tolerance::allowed("EXP(1)"), 1);
     assert_eq!(tolerance::allowed("-EXP(1)"), 1);
@@ -68,7 +103,11 @@ fn tolerance_applies_to_root_call_only() {
     assert_eq!(tolerance::allowed("EXP(A1+B1*2)"), 1);
     assert_eq!(tolerance::allowed("INDEX(GROWTH({2,4,6},{1,2,3}),1,3)"), 1);
     assert_eq!(tolerance::allowed("(-0.001)^(1/3)"), 1);
-    // A longer expression, a call among the arguments and text that looks like a call do not.
+}
+
+/// A longer expression, a call among the arguments and text that looks like a call do not.
+#[test]
+fn tolerance_does_not_apply_to_a_call_that_is_not_the_root() {
     assert_eq!(tolerance::allowed("A1+B1+EXP(1)"), 0);
     assert_eq!(tolerance::allowed("EXP(1)+A1"), 0);
     assert_eq!(tolerance::allowed("EXP(EXP(1))"), 0);
