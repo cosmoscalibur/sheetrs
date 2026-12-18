@@ -213,7 +213,14 @@ fn validations_read_as_oracle() -> Result<(), Box<dyn StdError>> {
         checked += 1;
     }
     assert!(checked >= 20, "{checked}");
-    // One of the validations covers three cells in two areas.
+    Ok(())
+}
+
+/// One of the validations covers three cells in two areas.
+#[test]
+fn a_validation_reads_all_its_areas() -> Result<(), Box<dyn StdError>> {
+    let fragment = fs::read_to_string(format!("{DATA}/validation_sheet.xml"))?;
+    let validations = validations_of(&sheetrs_xlsx::read(xlsx(&fragment)?)?);
     let wide = validations
         .iter()
         .find(|validation| validation.covers(at("C12")))
@@ -234,7 +241,16 @@ fn validations_survive_writing_the_package() -> Result<(), Box<dyn StdError>> {
     written.set_position(0);
     let again = sheetrs_xlsx::read(written.clone())?;
     assert_eq!(validations_of(&again), validations_of(&workbook));
-    // The text of the package carries them once.
+    Ok(())
+}
+
+#[test]
+fn the_written_package_carries_the_validations_once() -> Result<(), Box<dyn StdError>> {
+    let fragment = fs::read_to_string(format!("{DATA}/validation_sheet.xml"))?;
+    let workbook = sheetrs_xlsx::read(xlsx(&fragment)?)?;
+    let mut written = Cursor::new(Vec::new());
+    sheetrs_xlsx::write(&workbook, &mut written)?;
+    written.set_position(0);
     let mut archive = zip::ZipArchive::new(written)?;
     let mut sheet = String::new();
     std::io::Read::read_to_string(
@@ -411,11 +427,17 @@ fn package_without_validations_has_none() -> Result<(), Box<dyn StdError>> {
 /// The validations of `extLst`, which Excel writes for the ones that refer to other sheets, and
 /// that the oracle reads (`validation_ext.xml`).
 #[test]
-fn ext_list_validations_are_read() -> Result<(), Box<dyn StdError>> {
+fn ext_list_holds_the_validations_of_other_sheets() -> Result<(), Box<dyn StdError>> {
     let ext = fs::read_to_string(format!("{DATA}/validation_ext.xml"))?;
     let workbook = sheetrs_xlsx::read(xlsx(&ext)?)?;
-    let validations = validations_of(&workbook);
-    assert_eq!(validations.len(), 2);
+    assert_eq!(validations_of(&workbook).len(), 2);
+    Ok(())
+}
+
+#[test]
+fn an_ext_list_list_validation_is_read() -> Result<(), Box<dyn StdError>> {
+    let ext = fs::read_to_string(format!("{DATA}/validation_ext.xml"))?;
+    let validations = validations_of(&sheetrs_xlsx::read(xlsx(&ext)?)?);
     let list = &validations[0];
     assert_eq!(
         (list.kind, list.first.as_str(), list.allow_blank),
@@ -423,6 +445,13 @@ fn ext_list_validations_are_read() -> Result<(), Box<dyn StdError>> {
     );
     assert_eq!(list.areas, vec![(at("A3"), at("A3")), (at("B3"), at("B4"))]);
     assert!(list.input.shown && list.error.shown);
+    Ok(())
+}
+
+#[test]
+fn an_ext_list_whole_number_validation_is_read() -> Result<(), Box<dyn StdError>> {
+    let ext = fs::read_to_string(format!("{DATA}/validation_ext.xml"))?;
+    let validations = validations_of(&sheetrs_xlsx::read(xlsx(&ext)?)?);
     let whole = &validations[1];
     assert_eq!(
         (
