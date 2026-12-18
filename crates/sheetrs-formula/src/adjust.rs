@@ -572,11 +572,26 @@ mod tests {
     }
 
     #[test]
-    fn deletion_shrinks_ranges() -> Result<(), crate::Error> {
+    fn deletion_inside_a_range_shrinks_it() -> Result<(), crate::Error> {
         assert_eq!(after("SUM(A1:A5)", Axis::Rows, 1, 2)?, "SUM(A1:A3)");
         assert_eq!(after("SUM(A1:A3)", Axis::Rows, 2, 3)?, "SUM(A1:A2)");
+        Ok(())
+    }
+
+    #[test]
+    fn deletion_of_all_but_one_row_of_a_range_leaves_a_cell() -> Result<(), crate::Error> {
         assert_eq!(after("SUM(A3:A5)", Axis::Rows, 0, 4)?, "SUM(A1)");
+        Ok(())
+    }
+
+    #[test]
+    fn deletion_of_a_whole_range_leaves_a_reference_error() -> Result<(), crate::Error> {
         assert_eq!(after("SUM(A2:A3)", Axis::Rows, 1, 2)?, "SUM(#REF!)");
+        Ok(())
+    }
+
+    #[test]
+    fn deletion_of_columns_shrinks_a_range_of_columns() -> Result<(), crate::Error> {
         assert_eq!(after("SUM(B1:D1)", Axis::Columns, 0, 2)?, "SUM(A1:B1)");
         Ok(())
     }
@@ -587,28 +602,60 @@ mod tests {
         Ok(())
     }
 
+    const SHEETS: [&str; 4] = ["S1", "S2", "S3", "S4"];
+
+    fn rewritten(text: &str, sheet: usize) -> Result<String, crate::Error> {
+        let expression = parse(text, Dialect::Ooxml, Context::default())?;
+        let edit = Edit::delete(sheet, Axis::Rows, 1, 1);
+        Ok(print(
+            &super::adjust_span(&expression, &SHEETS, 3, edit),
+            Dialect::Ooxml,
+        ))
+    }
+
+    fn changed_by_the_deletion(text: &str) -> Result<bool, crate::Error> {
+        let expression = parse(text, Dialect::Ooxml, Context::default())?;
+        let edit = Edit::delete(1, Axis::Rows, 1, 1);
+        Ok(reads_changed_cells(&expression, &SHEETS, 3, edit))
+    }
+
     #[test]
-    fn deletion_in_a_sheet_of_a_range_rewrites_what_it_overlaps() -> Result<(), crate::Error> {
-        let sheets = ["S1", "S2", "S3", "S4"];
-        let rewritten = |text: &str, sheet: usize| -> Result<String, crate::Error> {
-            let expression = parse(text, Dialect::Ooxml, Context::default())?;
-            let edit = Edit::delete(sheet, Axis::Rows, 1, 1);
-            Ok(print(
-                &super::adjust_span(&expression, &sheets, 3, edit),
-                Dialect::Ooxml,
-            ))
-        };
+    fn deletion_in_a_sheet_of_a_range_of_sheets_shrinks_the_range() -> Result<(), crate::Error> {
         assert_eq!(rewritten("SUM(S1:S3!A1:A5)", 1)?, "SUM('S1:S3'!A1:A4)");
+        Ok(())
+    }
+
+    #[test]
+    fn deletion_in_a_sheet_of_a_range_of_sheets_leaves_the_rows_above_the_deleted_one()
+    -> Result<(), crate::Error> {
         assert_eq!(rewritten("SUM(S1:S3!A3:A5)", 1)?, "SUM('S1:S3'!A3:A5)");
+        Ok(())
+    }
+
+    #[test]
+    fn deletion_of_the_cell_of_a_range_of_sheets_leaves_a_reference_error()
+    -> Result<(), crate::Error> {
         assert_eq!(rewritten("SUM(S1:S3!B2)", 2)?, "SUM(#REF!)");
+        Ok(())
+    }
+
+    #[test]
+    fn deletion_in_a_sheet_outside_a_range_of_sheets_leaves_it() -> Result<(), crate::Error> {
         assert_eq!(rewritten("SUM(S1:S2!A1:A5)", 2)?, "SUM('S1:S2'!A1:A5)");
-        let changes = |text: &str| -> Result<bool, crate::Error> {
-            let expression = parse(text, Dialect::Ooxml, Context::default())?;
-            let edit = Edit::delete(1, Axis::Rows, 1, 1);
-            Ok(reads_changed_cells(&expression, &sheets, 3, edit))
-        };
-        assert!(changes("SUM(S1:S3!A6:A8)")?);
-        assert!(!changes("SUM(S1:S3!A1)")?);
+        Ok(())
+    }
+
+    #[test]
+    fn a_range_of_sheets_that_holds_cells_below_the_deletion_reads_changed_cells()
+    -> Result<(), crate::Error> {
+        assert!(changed_by_the_deletion("SUM(S1:S3!A6:A8)")?);
+        Ok(())
+    }
+
+    #[test]
+    fn a_range_of_sheets_that_holds_cells_above_the_deletion_reads_no_changed_cell()
+    -> Result<(), crate::Error> {
+        assert!(!changed_by_the_deletion("SUM(S1:S3!A1)")?);
         Ok(())
     }
 
@@ -689,19 +736,52 @@ mod tests {
     }
 
     #[test]
-    fn the_readers_of_their_own_position_and_of_names_are_found() -> Result<(), crate::Error> {
+    fn a_formula_that_calls_row_or_column_reads_its_own_position() -> Result<(), crate::Error> {
+        let read = |text| parse(text, Dialect::Ooxml, Context::default());
+        assert!(reads_own_position(&read("1+ROW(A1)")?));
+        assert!(reads_own_position(&read("COLUMN()")?));
+        Ok(())
+    }
+
+    #[test]
+    fn a_formula_that_counts_rows_reads_no_own_position() -> Result<(), crate::Error> {
+        let read = |text| parse(text, Dialect::Ooxml, Context::default());
+        assert!(!reads_own_position(&read("ROWS(A1:A2)+SUM(A1)")?));
+        Ok(())
+    }
+
+    #[test]
+    fn a_formula_that_writes_a_name_uses_it() -> Result<(), crate::Error> {
         let context = Context {
             names: &["Total"],
             sheets: None,
         };
-        let read = |text| parse(text, Dialect::Ooxml, context);
-        assert!(reads_own_position(&read("1+ROW(A1)")?));
-        assert!(reads_own_position(&read("COLUMN()")?));
-        assert!(!reads_own_position(&read("ROWS(A1:A2)+SUM(A1)")?));
         let names = vec![sheetrs_core::uppercase_name("total")];
-        assert!(uses_name(&read("SUM(total)")?, &names));
-        assert!(!uses_name(&read("SUM(A1)")?, &names));
-        // A name that the office takes for another is used by a formula that writes the other.
+        assert!(uses_name(
+            &parse("SUM(total)", Dialect::Ooxml, context)?,
+            &names
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn a_formula_that_writes_no_name_uses_none() -> Result<(), crate::Error> {
+        let context = Context {
+            names: &["Total"],
+            sheets: None,
+        };
+        let names = vec![sheetrs_core::uppercase_name("total")];
+        assert!(!uses_name(
+            &parse("SUM(A1)", Dialect::Ooxml, context)?,
+            &names
+        ));
+        Ok(())
+    }
+
+    /// A name that the office takes for another is used by a formula that writes the other.
+    #[test]
+    fn a_formula_that_writes_a_name_the_office_takes_for_another_uses_it()
+    -> Result<(), crate::Error> {
         let context = Context {
             names: &["Σ"],
             sheets: None,
@@ -754,10 +834,20 @@ mod tests {
             after_insertion("SUM(A1:A5)", Axis::Rows, 1, 3)?,
             "SUM(A1:A8)"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_range_does_not_grow_with_an_insertion_after_it() -> Result<(), crate::Error> {
         assert_eq!(
             after_insertion("SUM(A1:A5)", Axis::Rows, 5, 1)?,
             "SUM(A1:A5)"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_range_moves_with_an_insertion_before_it() -> Result<(), crate::Error> {
         assert_eq!(
             after_insertion("SUM(A3:A5)", Axis::Rows, 2, 1)?,
             "SUM(A4:A6)"
@@ -766,6 +856,12 @@ mod tests {
             after_insertion("SUM(A3:A5)", Axis::Rows, 0, 1)?,
             "SUM(A4:A6)"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_range_of_columns_grows_with_an_insertion_of_columns_inside_it() -> Result<(), crate::Error>
+    {
         assert_eq!(
             after_insertion("SUM(B1:D1)", Axis::Columns, 2, 2)?,
             "SUM(B1:F1)"
