@@ -476,45 +476,251 @@ fn simple() -> Result<Workbook, Box<dyn std::error::Error>> {
     Ok(workbook)
 }
 
+fn hide_s1(first: u32, count: u32) -> Operation {
+    Operation::hide_rows("S1", &[(first, count)])
+}
+
+fn show_s1(first: u32, count: u32) -> Operation {
+    Operation::show_rows("S1", &[(first, count)])
+}
+
+fn hide_columns_s1(first: u32, count: u32) -> Operation {
+    Operation::hide_columns("S1", &[(first, count)])
+}
+
+fn show_columns_s1(first: u32, count: u32) -> Operation {
+    Operation::show_columns("S1", &[(first, count)])
+}
+
+/// A selection of a sheet is an operation whose references come from reading the workbook.
+fn select_s3() -> Operation {
+    Operation::Clear {
+        target: Refs::find(
+            SheetRef {
+                sheet: "S3".to_owned(),
+            },
+            search(),
+        ),
+    }
+}
+
+fn clear_cell(sheet: &str, row: u32) -> Operation {
+    Operation::Clear {
+        target: (Reference::Cells(CellsRef {
+            sheet: sheet.to_owned(),
+            first: CellPos { row, col: 0 },
+            last: CellPos { row, col: 0 },
+        }))
+        .into(),
+    }
+}
+
+fn unicode_sheet() -> Result<Workbook, Box<dyn std::error::Error>> {
+    let mut base = Workbook::new();
+    let mut sheet = base.sheet_builder("Ñandú");
+    for row in 0..6 {
+        sheet.set(
+            CellPos { row, col: 0 },
+            &cell(Value::Number(f64::from(row)), None, false),
+        )?;
+    }
+    sheet.finish();
+    Ok(base)
+}
+
+/// The workbooks and plans whose planned run is checked for its shape and for what it leaves.
+const EXAMPLES: [&str; 22] = [
+    "same_sheet_deletes",
+    "deletions_of_two_sheets",
+    "deletes_past_other_sheet",
+    "disjoint_deletes",
+    "hidden_rows",
+    "hidden_columns",
+    "column_insertions",
+    "calculations",
+    "selection_between_deletions",
+    "unicode_same_case",
+    "unicode_other_case",
+    "hiding_by_dependents",
+    "hiding_past_other_sheet_deletion",
+    "find_past_read_sheet_delete",
+    "find_past_hiding_it_reads",
+    "find_between_deletes",
+    "find_between_hidings",
+    "conversions",
+    "conversions_apart",
+    "conversion_of_a_reader",
+    "deletes_beside_an_array",
+    "delete_covering_an_array",
+];
+
+fn example(name: &str) -> Result<(Workbook, Vec<Operation>), Box<dyn std::error::Error>> {
+    let calculate = Operation::Calculate { now: NOW };
+    Ok(match name {
+        "same_sheet_deletes" => (fresh()?, vec![rows("S1", 3, 1), rows("S1", 3, 1)]),
+        "deletions_of_two_sheets" => (
+            fresh()?,
+            vec![rows("S3", 2, 1), rows("S1", 0, 1), rows("S3", 1, 1)],
+        ),
+        "deletes_past_other_sheet" => (
+            fresh()?,
+            vec![rows("S1", 3, 1), columns("S2", 0, 1), rows("S1", 3, 1)],
+        ),
+        "disjoint_deletes" => (fresh()?, vec![rows("S1", 5, 1), rows("S1", 0, 1)]),
+        "hidden_rows" => (fresh()?, vec![hide_s1(1, 2), hide_s1(3, 1), show_s1(2, 1)]),
+        "hidden_columns" => (
+            fresh()?,
+            vec![
+                hide_columns_s1(1, 2),
+                hide_columns_s1(3, 1),
+                show_columns_s1(2, 1),
+            ],
+        ),
+        "column_insertions" => (
+            fresh()?,
+            vec![
+                Operation::add_columns("S1", 1, 1),
+                Operation::add_columns("S1", 1, 2),
+            ],
+        ),
+        "calculations" => (
+            fresh()?,
+            vec![
+                calculate.clone(),
+                calculate.clone(),
+                rows("S1", 0, 1),
+                calculate,
+            ],
+        ),
+        "selection_between_deletions" => (
+            fresh()?,
+            vec![rows("S1", 3, 1), select_s3(), rows("S1", 3, 1)],
+        ),
+        "unicode_same_case" => (
+            unicode_sheet()?,
+            vec![
+                rows("Ñandú", 1, 1),
+                clear_cell("Ñandú", 4),
+                rows("Ñandú", 1, 1),
+            ],
+        ),
+        "unicode_other_case" => (
+            unicode_sheet()?,
+            vec![
+                rows("Ñandú", 1, 1),
+                clear_cell("ñandú", 4),
+                rows("Ñandú", 1, 1),
+            ],
+        ),
+        // Found by the random search. In this workbook some formulas depend on the hidden rows and
+        // the caches are not the calculated ones, so hiding and showing rows that were shown marks
+        // formulas stale, which showing alone would not.
+        "hiding_by_dependents" => (
+            workbook(70484)?,
+            vec![
+                Operation::hide_rows("S3", &[(5, 2), (5, 1)]),
+                Operation::show_rows("S3", &[(6, 2), (4, 2)]),
+            ],
+        ),
+        // Past a deletion of another sheet the formulas that depend on hidden rows are found in a
+        // different workbook.
+        "hiding_past_other_sheet_deletion" => (
+            workbook(18535)?,
+            vec![
+                Operation::hide_rows("S1", &[(5, 2)]),
+                rows("S3", 0, 2),
+                Operation::show_rows("S1", &[(5, 2), (8, 1)]),
+            ],
+        ),
+        // The formula of `S1` adds up cells of `S2`: the search sees it after the first deletion
+        // only, which the second deletion would change if it went before the search.
+        "find_past_read_sheet_delete" => (
+            text_result("SUM(S2!B2:B5)>6")?,
+            vec![rows("S2", 1, 1), find_in("S1"), rows("S2", 1, 1)],
+        ),
+        "find_past_hiding_it_reads" => (
+            text_result("SUBTOTAL(103,B1:B4)>2")?,
+            vec![hide_s1(0, 1), find_in("S1"), hide_s1(1, 1)],
+        ),
+        // No formula of `S1` reads `S2`, but a selection is a boundary of the plan, so no deletion
+        // crosses the search.
+        "find_between_deletes" => (
+            text_result("SUM(B1:B4)>3")?,
+            vec![rows("S2", 1, 1), find_in("S1"), rows("S2", 1, 1)],
+        ),
+        "find_between_hidings" => (
+            text_result("SUM(B1:B4)>3")?,
+            vec![hide_s1(0, 1), find_in("S1"), hide_s1(1, 1)],
+        ),
+        // The formulas of D5:D8 read the cells of their own rows in A and B, which D1:D4 does not hold.
+        "conversions" => (
+            simple()?,
+            vec![convert("S1", (0, 3), (3, 3)), convert("S1", (4, 3), (7, 3))],
+        ),
+        "conversions_apart" => (
+            simple()?,
+            vec![convert("S1", (2, 3), (3, 3)), convert("S1", (6, 4), (7, 4))],
+        ),
+        // E1:E4 read D1:D4: the calculation between the two conversions gives them what D holds
+        // once converted.
+        "conversion_of_a_reader" => (
+            simple()?,
+            vec![convert("S1", (0, 3), (3, 3)), convert("S1", (0, 4), (3, 4))],
+        ),
+        "deletes_beside_an_array" => (
+            array_sheet()?,
+            vec![rows("S1", 6, 1), rows("S1", 6, 1), rows("S1", 6, 1)],
+        ),
+        "delete_covering_an_array" => (array_sheet()?, vec![rows("S1", 6, 1), rows("S1", 0, 3)]),
+        other => return Err(format!("no example {other}").into()),
+    })
+}
+
+/// The plan of the example `name`.
+fn plan_of_example(
+    name: &str,
+) -> Result<(Vec<Operation>, Vec<Operation>), Box<dyn std::error::Error>> {
+    let (base, operations) = example(name)?;
+    Ok((planned(&base, &operations), operations))
+}
+
+#[test]
+fn every_planned_example_gives_what_the_operations_in_order_give() -> TestResult {
+    for name in EXAMPLES {
+        let (base, operations) = example(name)?;
+        assert!(agrees(&base, &operations), "{name}");
+    }
+    Ok(())
+}
+
 #[test]
 fn same_sheet_deletes_fuse() -> TestResult {
-    let base = fresh()?;
-    let operations = [rows("S1", 3, 1), rows("S1", 3, 1)];
-    assert_eq!(planned(&base, &operations), vec![rows("S1", 3, 2)]);
-    assert!(agrees(&base, &operations));
+    let (plan, _) = plan_of_example("same_sheet_deletes")?;
+    assert_eq!(plan, vec![rows("S1", 3, 2)]);
     Ok(())
 }
 
 #[test]
 fn deletions_of_two_sheets_keep_their_order_when_a_range_of_sheets_is_read() -> TestResult {
-    let base = fresh()?;
-    let operations = [rows("S3", 2, 1), rows("S1", 0, 1), rows("S3", 1, 1)];
-    assert_eq!(planned(&base, &operations), operations.to_vec());
-    assert!(agrees(&base, &operations));
+    let (plan, operations) = plan_of_example("deletions_of_two_sheets")?;
+    assert_eq!(plan, operations);
     Ok(())
 }
 
 #[test]
 fn deletes_fuse_past_other_sheet() -> TestResult {
-    let base = fresh()?;
-    let operations = [rows("S1", 3, 1), columns("S2", 0, 1), rows("S1", 3, 1)];
-    assert_eq!(
-        planned(&base, &operations),
-        vec![rows("S1", 3, 2), columns("S2", 0, 1)]
-    );
-    assert!(agrees(&base, &operations));
+    let (plan, _) = plan_of_example("deletes_past_other_sheet")?;
+    assert_eq!(plan, vec![rows("S1", 3, 2), columns("S2", 0, 1)]);
     Ok(())
 }
 
 #[test]
 fn disjoint_deletes_make_runs() -> TestResult {
-    let base = fresh()?;
-    let operations = [rows("S1", 5, 1), rows("S1", 0, 1)];
+    let (plan, _) = plan_of_example("disjoint_deletes")?;
     assert_eq!(
-        planned(&base, &operations),
+        plan,
         vec![Operation::delete_row_runs("S1", &[(0, 1), (5, 1)])]
     );
-    assert!(agrees(&base, &operations));
     Ok(())
 }
 
@@ -545,8 +751,8 @@ fn runs_of_deletions_in_any_order_that_overlap_or_are_empty_give_their_union() -
     Ok(())
 }
 
-#[test]
-fn runs_past_the_lines_change_nothing() -> TestResult {
+fn run_past_the_lines()
+-> Result<(Workbook, Workbook, Result<Stats, sheetrs_ops::Error>), Box<dyn std::error::Error>> {
     let base = fresh()?;
     let mut book = base.clone();
     let result = execute_in(
@@ -555,10 +761,22 @@ fn runs_past_the_lines_change_nothing() -> TestResult {
         NOW,
         &Clipboard::new(),
     );
+    Ok((base, book, result))
+}
+
+#[test]
+fn runs_past_the_lines_are_refused() -> TestResult {
+    let (_, _, result) = run_past_the_lines()?;
     assert!(
         matches!(&result, Err(sheetrs_ops::Error::Operation(0, cause)) if matches!(**cause, sheetrs_ops::Error::SpanBeyondSheet)),
         "{result:?}"
     );
+    Ok(())
+}
+
+#[test]
+fn runs_past_the_lines_change_nothing() -> TestResult {
+    let (base, book, _) = run_past_the_lines()?;
     assert_eq!(book.fingerprint(), base.fingerprint());
     Ok(())
 }
@@ -574,111 +792,66 @@ fn insertion_stops_fusion() -> TestResult {
 
 #[test]
 fn hidden_runs_fuse() -> TestResult {
-    let base = fresh()?;
-    let hide = |first, count| Operation::hide_rows("S1", &[(first, count)]);
-    let show = |first, count| Operation::show_rows("S1", &[(first, count)]);
-    let operations = [hide(1, 2), hide(3, 1), show(2, 1)];
-    assert_eq!(planned(&base, &operations), vec![hide(1, 3), show(2, 1)]);
-    assert!(agrees(&base, &operations));
+    let (plan, _) = plan_of_example("hidden_rows")?;
+    assert_eq!(plan, vec![hide_s1(1, 3), show_s1(2, 1)]);
     Ok(())
 }
 
 #[test]
 fn hidden_columns_fuse() -> TestResult {
-    let base = fresh()?;
-    let hide = |first, count| Operation::hide_columns("S1", &[(first, count)]);
-    let show = |first, count| Operation::show_columns("S1", &[(first, count)]);
-    let operations = [hide(1, 2), hide(3, 1), show(2, 1)];
+    let (plan, _) = plan_of_example("hidden_columns")?;
     // What is left is the last state of each column: column 2 shown, columns 1 and 3 hidden.
     assert_eq!(
-        planned(&base, &operations),
-        vec![show(2, 1), Operation::hide_columns("S1", &[(1, 1), (3, 1)])]
+        plan,
+        vec![
+            show_columns_s1(2, 1),
+            Operation::hide_columns("S1", &[(1, 1), (3, 1)])
+        ]
     );
-    assert!(agrees(&base, &operations));
     Ok(())
 }
 
 #[test]
 fn consecutive_column_insertions_keep_their_order() -> TestResult {
-    let base = fresh()?;
-    let operations = [
-        Operation::add_columns("S1", 1, 1),
-        Operation::add_columns("S1", 1, 2),
-    ];
-    assert_eq!(planned(&base, &operations), operations.to_vec());
-    assert!(agrees(&base, &operations));
+    let (plan, operations) = plan_of_example("column_insertions")?;
+    assert_eq!(plan, operations);
     Ok(())
 }
 
 #[test]
 fn calculations_fuse() -> TestResult {
-    let base = fresh()?;
-    let calculate = Operation::Calculate { now: NOW };
-    let operations = [
-        calculate.clone(),
-        calculate.clone(),
-        rows("S1", 0, 1),
-        calculate,
-    ];
+    let (plan, _) = plan_of_example("calculations")?;
     // The one that ends the plan stays: it carries its own clock, which can differ from the one
     // the final calculation of the run uses.
     assert_eq!(
-        planned(&base, &operations),
+        plan,
         vec![
             Operation::Calculate { now: NOW },
             rows("S1", 0, 1),
             Operation::Calculate { now: NOW }
         ]
     );
-    assert!(agrees(&base, &operations));
     Ok(())
 }
 
 #[test]
 fn a_selection_blocks_the_moving_of_deletions() -> TestResult {
-    let base = fresh()?;
-    let select = Operation::Clear {
-        target: Refs::find(
-            SheetRef {
-                sheet: "S3".to_owned(),
-            },
-            search(),
-        ),
-    };
-    let operations = [rows("S1", 3, 1), select, rows("S1", 3, 1)];
-    assert_eq!(planned(&base, &operations), operations.to_vec());
-    assert!(agrees(&base, &operations));
+    let (plan, operations) = plan_of_example("selection_between_deletions")?;
+    assert_eq!(plan, operations);
     Ok(())
 }
 
 #[test]
-fn unicode_sheet_names_keep_order() -> TestResult {
-    let mut base = Workbook::new();
-    let mut sheet = base.sheet_builder("Ñandú");
-    for row in 0..6 {
-        sheet.set(
-            CellPos { row, col: 0 },
-            &cell(Value::Number(f64::from(row)), None, false),
-        )?;
-    }
-    sheet.finish();
-    for cleared in ["Ñandú", "ñandú"] {
-        let clear = Operation::Clear {
-            target: (Reference::Cells(CellsRef {
-                sheet: cleared.to_owned(),
-                first: CellPos { row: 4, col: 0 },
-                last: CellPos { row: 4, col: 0 },
-            }))
-            .into(),
-        };
-        let operations = [rows("Ñandú", 1, 1), clear, rows("Ñandú", 1, 1)];
-        assert_eq!(
-            planned(&base, &operations),
-            operations.to_vec(),
-            "{cleared}"
-        );
-        assert!(agrees(&base, &operations));
-    }
+fn a_clear_of_the_same_unicode_sheet_name_keeps_order() -> TestResult {
+    let (plan, operations) = plan_of_example("unicode_same_case")?;
+    assert_eq!(plan, operations);
+    Ok(())
+}
+
+#[test]
+fn a_clear_of_a_unicode_sheet_name_in_another_case_keeps_order() -> TestResult {
+    let (plan, operations) = plan_of_example("unicode_other_case")?;
+    assert_eq!(plan, operations);
     Ok(())
 }
 
@@ -743,45 +916,29 @@ fn find_in(sheet: &str) -> Operation {
 
 #[test]
 fn hiding_keeps_order_when_formulas_read_it() -> TestResult {
-    // Found by the random search. In this workbook some formulas depend on the hidden rows and
-    // the caches are not the calculated ones, so hiding and showing rows that were shown marks
-    // formulas stale, which showing alone would not.
-    let base = workbook(70484)?;
-    let hide = Operation::hide_rows("S3", &[(5, 2), (5, 1)]);
-    let show = Operation::show_rows("S3", &[(6, 2), (4, 2)]);
-    let operations = [hide, show];
-    assert_eq!(planned(&base, &operations), operations.to_vec());
-    assert!(agrees(&base, &operations));
-    // Past a deletion of another sheet the formulas that depend on hidden rows are found in a
-    // different workbook, so the order is kept too.
-    let operations = [
-        Operation::hide_rows("S1", &[(5, 2)]),
-        rows("S3", 0, 2),
-        Operation::show_rows("S1", &[(5, 2), (8, 1)]),
-    ];
-    assert_eq!(planned(&workbook(18535)?, &operations), operations.to_vec());
-    assert!(agrees(&workbook(18535)?, &operations));
+    let (plan, operations) = plan_of_example("hiding_by_dependents")?;
+    assert_eq!(plan, operations);
+    Ok(())
+}
+
+#[test]
+fn hiding_keeps_order_past_a_deletion_of_another_sheet() -> TestResult {
+    let (plan, operations) = plan_of_example("hiding_past_other_sheet_deletion")?;
+    assert_eq!(plan, operations);
     Ok(())
 }
 
 #[test]
 fn find_keeps_order_past_read_sheet_delete() -> TestResult {
-    // The formula of `S1` adds up cells of `S2`: the search sees it after the first deletion
-    // only, which the second deletion would change if it went before the search.
-    let base = text_result("SUM(S2!B2:B5)>6")?;
-    let operations = [rows("S2", 1, 1), find_in("S1"), rows("S2", 1, 1)];
-    assert_eq!(planned(&base, &operations), operations.to_vec());
-    assert!(agrees(&base, &operations));
+    let (plan, operations) = plan_of_example("find_past_read_sheet_delete")?;
+    assert_eq!(plan, operations);
     Ok(())
 }
 
 #[test]
 fn find_keeps_order_past_hiding_it_reads() -> TestResult {
-    let base = text_result("SUBTOTAL(103,B1:B4)>2")?;
-    let hide = |first| Operation::hide_rows("S1", &[(first, 1)]);
-    let operations = [hide(0), find_in("S1"), hide(1)];
-    assert_eq!(planned(&base, &operations), operations.to_vec());
-    assert!(agrees(&base, &operations));
+    let (plan, operations) = plan_of_example("find_past_hiding_it_reads")?;
+    assert_eq!(plan, operations);
     Ok(())
 }
 
@@ -796,22 +953,15 @@ fn find_keeps_order_past_hiding_through_indirect() -> TestResult {
 
 #[test]
 fn find_blocks_delete_moves() -> TestResult {
-    // No formula of `S1` reads `S2`, but a selection is a boundary of the plan, so no deletion
-    // crosses the search.
-    let base = text_result("SUM(B1:B4)>3")?;
-    let operations = [rows("S2", 1, 1), find_in("S1"), rows("S2", 1, 1)];
-    assert_eq!(planned(&base, &operations), operations.to_vec());
-    assert!(agrees(&base, &operations));
+    let (plan, operations) = plan_of_example("find_between_deletes")?;
+    assert_eq!(plan, operations);
     Ok(())
 }
 
 #[test]
 fn find_blocks_hiding_moves() -> TestResult {
-    let base = text_result("SUM(B1:B4)>3")?;
-    let hide = |first| Operation::hide_rows("S1", &[(first, 1)]);
-    let operations = [hide(0), find_in("S1"), hide(1)];
-    assert_eq!(planned(&base, &operations), operations.to_vec());
-    assert!(agrees(&base, &operations));
+    let (plan, operations) = plan_of_example("find_between_hidings")?;
+    assert_eq!(plan, operations);
     Ok(())
 }
 
@@ -848,11 +998,9 @@ fn a_failure_names_the_operation_in_the_order_it_was_written() -> TestResult {
 
 #[test]
 fn conversions_fuse_into_one_operation() -> TestResult {
-    let base = simple()?;
-    // The formulas of D5:D8 read the cells of their own rows in A and B, which D1:D4 does not hold.
-    let operations = [convert("S1", (0, 3), (3, 3)), convert("S1", (4, 3), (7, 3))];
+    let (plan, _) = plan_of_example("conversions")?;
     assert_eq!(
-        planned(&base, &operations),
+        plan,
         vec![Operation::to_values_ranges(
             "S1",
             &[
@@ -861,16 +1009,14 @@ fn conversions_fuse_into_one_operation() -> TestResult {
             ]
         )]
     );
-    assert!(agrees(&base, &operations));
     Ok(())
 }
 
 #[test]
 fn conversions_apart_fuse_too() -> TestResult {
-    let base = simple()?;
-    let operations = [convert("S1", (2, 3), (3, 3)), convert("S1", (6, 4), (7, 4))];
+    let (plan, _) = plan_of_example("conversions_apart")?;
     assert_eq!(
-        planned(&base, &operations),
+        plan,
         vec![Operation::to_values_ranges(
             "S1",
             &[
@@ -879,18 +1025,13 @@ fn conversions_apart_fuse_too() -> TestResult {
             ]
         )]
     );
-    assert!(agrees(&base, &operations));
     Ok(())
 }
 
 #[test]
 fn conversion_of_a_reader_keeps_order() -> TestResult {
-    let base = simple()?;
-    // E1:E4 read D1:D4: the calculation between the two conversions gives them what D holds
-    // once converted.
-    let operations = [convert("S1", (0, 3), (3, 3)), convert("S1", (0, 4), (3, 4))];
-    assert_eq!(planned(&base, &operations), operations.to_vec());
-    assert!(agrees(&base, &operations));
+    let (plan, operations) = plan_of_example("conversion_of_a_reader")?;
+    assert_eq!(plan, operations);
     Ok(())
 }
 
@@ -926,10 +1067,8 @@ fn array_sheet() -> Result<Workbook, Box<dyn std::error::Error>> {
 
 #[test]
 fn deletes_fuse_beside_an_array_formula() -> TestResult {
-    let base = array_sheet()?;
-    let operations = [rows("S1", 6, 1), rows("S1", 6, 1), rows("S1", 6, 1)];
-    assert_eq!(planned(&base, &operations), vec![rows("S1", 6, 3)]);
-    assert!(agrees(&base, &operations));
+    let (plan, _) = plan_of_example("deletes_beside_an_array")?;
+    assert_eq!(plan, vec![rows("S1", 6, 3)]);
     Ok(())
 }
 
@@ -939,14 +1078,24 @@ fn deletes_cutting_an_array_formula_keep_order() -> TestResult {
     // Neither deletion covers the array formula alone, and together they would.
     let operations = [rows("S1", 0, 1), rows("S1", 0, 2)];
     assert_eq!(planned(&base, &operations), operations.to_vec());
+    Ok(())
+}
+
+#[test]
+fn deletes_cutting_an_array_formula_give_what_the_operations_in_order_give() -> TestResult {
+    let base = array_sheet()?;
+    let operations = [rows("S1", 0, 1), rows("S1", 0, 2)];
     assert!(agrees(&base, &operations));
-    // A deletion that covers it whole fuses with one beside it.
-    let operations = [rows("S1", 6, 1), rows("S1", 0, 3)];
+    Ok(())
+}
+
+#[test]
+fn a_deletion_that_covers_an_array_formula_whole_fuses_with_one_beside_it() -> TestResult {
+    let (plan, _) = plan_of_example("delete_covering_an_array")?;
     assert_eq!(
-        planned(&base, &operations),
+        plan,
         vec![Operation::delete_row_runs("S1", &[(0, 3), (6, 1)])]
     );
-    assert!(agrees(&base, &operations));
     Ok(())
 }
 
