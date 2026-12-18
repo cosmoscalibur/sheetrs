@@ -127,22 +127,38 @@ mod tests {
         CellPos { row, col }
     }
 
-    #[test]
-    fn rectangles_added_to_a_set_are_merged_into_their_union() {
+    /// The set of the rectangles of the test, merged: rows 0 to 4 of the columns 1 and 2 and rows 5 to 9 of the
+    /// column 1 in the sheet 0, and the columns 0 to 200 of the row 0 in the sheet 1.
+    fn merged() -> CellSet {
         let mut set = CellSet::new();
         set.add((0, 0), (0, 4), (1, 2));
         set.add((0, 0), (5, 9), (1, 1));
         set.add((1, 1), (0, 0), (0, 200));
         set.seal();
+        set
+    }
+
+    #[test]
+    fn rectangles_added_to_a_set_are_merged_into_their_union() {
+        let set = merged();
         assert!(set.contains(0, at(7, 1)));
         assert!(!set.contains(0, at(7, 2)));
         assert!(set.contains(0, at(3, 2)));
         assert!(!set.contains(0, at(10, 1)));
         assert!(set.contains(1, at(0, 150)));
         assert!(!set.contains(1, at(1, 150)));
+    }
+
+    #[test]
+    fn a_range_touches_a_set_that_has_a_cell_in_it() {
+        let set = merged();
         assert!(set.touches(0, at(8, 0), at(20, 1)));
         assert!(!set.touches(0, at(8, 2), at(20, 3)));
         assert!(set.touches(1, at(0, 100), at(5, 300)));
-        assert!(!set.contains(2, at(0, 0)));
+    }
+
+    #[test]
+    fn a_sheet_without_rectangles_has_no_cell_in_the_set() {
+        assert!(!merged().contains(2, at(0, 0)));
     }
 }
