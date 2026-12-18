@@ -329,19 +329,25 @@ mod tests {
     }
 
     #[test]
-    fn a_chain_of_calls_is_graded_by_its_length() {
-        let config = Config::default();
-        assert_eq!(found(&nested(4), config.clone()), []);
+    fn a_chain_of_four_calls_is_not_reported() {
+        assert_eq!(found(&nested(4), Config::default()), []);
+    }
+
+    #[test]
+    fn a_chain_of_five_or_six_calls_is_a_weakness() {
+        for length in [5, 6] {
+            assert_eq!(
+                found(&nested(length), Config::default()),
+                [("perfectxl/many-nested-functions", Severity::Weakness)],
+                "{length}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_chain_of_seven_calls_is_a_risk() {
         assert_eq!(
-            found(&nested(5), config.clone()),
-            [("perfectxl/many-nested-functions", Severity::Weakness)]
-        );
-        assert_eq!(
-            found(&nested(6), config.clone()),
-            [("perfectxl/many-nested-functions", Severity::Weakness)]
-        );
-        assert_eq!(
-            found(&nested(7), config),
+            found(&nested(7), Config::default()),
             [("perfectxl/many-nested-functions", Severity::Risk)]
         );
     }
