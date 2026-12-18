@@ -17,9 +17,9 @@ fn value_of(text: &str, now: f64) -> Value {
     evaluate(&expression, &site)
 }
 
+/// 2025-01-01 is the serial 45658 and 2026-01-01 the 46023.
 #[test]
 fn short_date_takes_year_of_now() {
-    // 2025-01-01 is the serial 45658 and 2026-01-01 the 46023.
     assert_eq!(
         value_of("DATEVALUE(\"1/2\")", 46_000.5),
         Value::Number(45_659.0)
@@ -28,10 +28,19 @@ fn short_date_takes_year_of_now() {
         value_of("DATEVALUE(\"1/2\")", 46_100.5),
         Value::Number(46_024.0)
     );
+}
+
+#[test]
+fn short_date_of_the_last_day_of_the_year_takes_year_of_now() {
     assert_eq!(
         value_of("DATEVALUE(\"12/31\")", 46_100.5),
         Value::Number(46_387.0)
     );
+}
+
+/// 2026 is not a leap year.
+#[test]
+fn short_date_that_does_not_exist_in_the_year_of_now_is_an_error() {
     assert_eq!(
         value_of("VALUE(\"2/29\")", 46_100.5),
         Value::Error(sheetrs_core::ErrorKind::Other("Err:502".into()))
