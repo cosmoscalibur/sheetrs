@@ -379,24 +379,35 @@ fn label(edits: &[Edit]) -> String {
         .join(", ")
 }
 
-/// Compares the sheet `S1` of `reopened` with that of `expected`: the hidden lines and the size of
-/// every line, set or not.
-fn state_differences(expected: &Observed, reopened: &Observed) -> Vec<String> {
+/// What of the state of a sheet a comparison looks at.
+#[derive(Clone, Copy)]
+enum Aspect {
+    /// The hidden rows and columns.
+    HiddenLines,
+    /// The size of every line, set or not.
+    Sizes,
+}
+
+/// Compares the sheet `S1` of `reopened` with that of `expected` in what `aspect` says.
+fn state_differences(expected: &Observed, reopened: &Observed, aspect: Aspect) -> Vec<String> {
     let (Some(want), Some(got)) = (expected.sheets.first(), reopened.sheets.first()) else {
         return vec!["a sheet is missing".to_owned()];
     };
     let mut found = Vec::new();
-    if want.hidden_rows != got.hidden_rows {
-        found.push(format!(
-            "hidden rows: oracle {:?}, reopened {:?}",
-            want.hidden_rows, got.hidden_rows
-        ));
-    }
-    if want.hidden_columns != got.hidden_columns {
-        found.push(format!(
-            "hidden columns: oracle {:?}, reopened {:?}",
-            want.hidden_columns, got.hidden_columns
-        ));
+    if matches!(aspect, Aspect::HiddenLines) {
+        if want.hidden_rows != got.hidden_rows {
+            found.push(format!(
+                "hidden rows: oracle {:?}, reopened {:?}",
+                want.hidden_rows, got.hidden_rows
+            ));
+        }
+        if want.hidden_columns != got.hidden_columns {
+            found.push(format!(
+                "hidden columns: oracle {:?}, reopened {:?}",
+                want.hidden_columns, got.hidden_columns
+            ));
+        }
+        return found;
     }
     for (kind, want, got) in [
         ("row", &want.row_heights, &got.row_heights),
@@ -413,9 +424,9 @@ fn state_differences(expected: &Observed, reopened: &Observed) -> Vec<String> {
     found
 }
 
-#[test]
-#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn hidden_lines_and_sizes_after_operations_are_those_of_the_oracle() -> TestResult {
+/// The state that the files reopened in the oracle have after the scenarios, compared in `aspect`
+/// with what the oracle has after the same operations.
+fn reopened_differences(aspect: Aspect) -> TestResult {
     let scenarios = scenarios();
     let mut cases: Vec<Case> = scenarios
         .iter()
@@ -501,7 +512,7 @@ fn hidden_lines_and_sizes_after_operations_are_those_of_the_oracle() -> TestResu
             _ => 1,
         };
         let reference = &references[opened.number * formats.len() + format_index];
-        for difference in state_differences(reference, observed) {
+        for difference in state_differences(reference, observed, aspect) {
             found.push(format!(
                 "[{}] from {:?} as {}: {difference}",
                 label(&scenarios[opened.number]),
@@ -512,6 +523,18 @@ fn hidden_lines_and_sizes_after_operations_are_those_of_the_oracle() -> TestResu
     }
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn hidden_lines_after_operations_are_those_of_the_oracle() -> TestResult {
+    reopened_differences(Aspect::HiddenLines)
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn line_sizes_after_operations_are_those_of_the_oracle() -> TestResult {
+    reopened_differences(Aspect::Sizes)
 }
 
 /// The sheets of a package of three sheets, `B` being the one that the workbook shows.
@@ -611,9 +634,32 @@ fn sheet_states(observed: &Observed) -> Vec<(String, bool, Vec<u32>)> {
         .collect()
 }
 
-#[test]
-#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn a_package_with_sheets_added_copied_and_moved_opens_as_in_the_oracle() -> TestResult {
+/// What of the sheets of a workbook a comparison looks at.
+#[derive(Clone, Copy)]
+enum SheetAspect {
+    /// The name, visibility and hidden rows of each sheet.
+    States,
+    /// The sheet the workbook shows.
+    Active,
+}
+
+/// The differences between the observations of the oracle and those of a file reopened, in `aspect`.
+fn sheet_differences(want: &Observed, got: &Observed, aspect: SheetAspect) -> Option<String> {
+    match aspect {
+        SheetAspect::States if sheet_states(want) != sheet_states(got) => Some(format!(
+            "sheets: oracle {:?}, reopened {:?}",
+            sheet_states(want),
+            sheet_states(got)
+        )),
+        SheetAspect::Active if want.active_sheet != got.active_sheet => Some(format!(
+            "active sheet: oracle {:?}, reopened {:?}",
+            want.active_sheet, got.active_sheet
+        )),
+        _ => None,
+    }
+}
+
+fn package_with_sheets_differences(aspect: SheetAspect) -> TestResult {
     let steps = package_steps();
     // The input package is written by the first case, and the others start from the same sheets.
     oracle::run(&[package_of_three()])?.into_observed()?;
@@ -647,18 +693,8 @@ fn a_package_with_sheets_added_copied_and_moved_opens_as_in_the_oracle() -> Test
     let reopened = oracle::run(&opens)?.into_observed()?;
     let mut found = Vec::new();
     for (number, (want, got)) in references.iter().zip(&reopened).enumerate() {
-        if sheet_states(want) != sheet_states(got) {
-            found.push(format!(
-                "step {number}: sheets: oracle {:?}, reopened {:?}",
-                sheet_states(want),
-                sheet_states(got)
-            ));
-        }
-        if want.active_sheet != got.active_sheet {
-            found.push(format!(
-                "step {number}: active sheet: oracle {:?}, reopened {:?}",
-                want.active_sheet, got.active_sheet
-            ));
+        if let Some(difference) = sheet_differences(want, got, aspect) {
+            found.push(format!("step {number}: {difference}"));
         }
     }
     assert!(found.is_empty(), "\n{}", found.join("\n"));
@@ -667,7 +703,21 @@ fn a_package_with_sheets_added_copied_and_moved_opens_as_in_the_oracle() -> Test
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn the_lines_and_sizes_of_saved_files_are_as_the_oracle_reads_them() -> TestResult {
+fn the_sheets_of_a_package_with_sheets_added_copied_and_moved_are_those_of_the_oracle() -> TestResult
+{
+    package_with_sheets_differences(SheetAspect::States)
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn the_active_sheet_of_a_package_with_sheets_added_copied_and_moved_is_the_one_of_the_oracle()
+-> TestResult {
+    package_with_sheets_differences(SheetAspect::Active)
+}
+
+/// What the model reads from the files that the oracle saves, compared in `aspect` with what the
+/// oracle itself reads from them.
+fn saved_files_differences(aspect: Aspect) -> TestResult {
     let mut ops = starting_ops();
     for edit in [
         Edit::HideRows("2:3"),
@@ -710,17 +760,20 @@ fn the_lines_and_sizes_of_saved_files_are_as_the_oracle_reads_them() -> TestResu
         };
         let rows = hidden(&mut view.row_attrs(), state.row_heights.len());
         let columns = hidden(&mut view.column_attrs(), state.column_widths.len());
-        if rows != state.hidden_rows {
-            found.push(format!(
-                "{format:?}: hidden rows: oracle {:?}, read {rows:?}",
-                state.hidden_rows
-            ));
-        }
-        if columns != state.hidden_columns {
-            found.push(format!(
-                "{format:?}: hidden columns: oracle {:?}, read {columns:?}",
-                state.hidden_columns
-            ));
+        if matches!(aspect, Aspect::HiddenLines) {
+            if rows != state.hidden_rows {
+                found.push(format!(
+                    "{format:?}: hidden rows: oracle {:?}, read {rows:?}",
+                    state.hidden_rows
+                ));
+            }
+            if columns != state.hidden_columns {
+                found.push(format!(
+                    "{format:?}: hidden columns: oracle {:?}, read {columns:?}",
+                    state.hidden_columns
+                ));
+            }
+            continue;
         }
         let (sized_rows, sized_columns) = sized_lines(&workbook);
         for (kind, lines, runs, want) in [
@@ -756,6 +809,18 @@ fn the_lines_and_sizes_of_saved_files_are_as_the_oracle_reads_them() -> TestResu
     }
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn the_hidden_lines_of_saved_files_are_as_the_oracle_reads_them() -> TestResult {
+    saved_files_differences(Aspect::HiddenLines)
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn the_line_sizes_of_saved_files_are_as_the_oracle_reads_them() -> TestResult {
+    saved_files_differences(Aspect::Sizes)
 }
 
 /// A package of four sheets with `active` shown, a sheet added at `position` and then a sheet
@@ -875,9 +940,7 @@ fn reference_cases(removals: &[Removal]) -> Vec<Case> {
         .collect()
 }
 
-#[test]
-#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn the_active_tab_after_adding_and_deleting_sheets_is_the_one_of_the_oracle() -> TestResult {
+fn removal_differences(aspect: SheetAspect) -> TestResult {
     let removals = removals();
     oracle::run(&prepared_cases(&removals))?.into_observed()?;
     let references = oracle::run(&reference_cases(&removals))?.into_observed()?;
@@ -906,21 +969,27 @@ fn the_active_tab_after_adding_and_deleting_sheets_is_the_one_of_the_oracle() ->
     let reopened = oracle::run(&opens)?.into_observed()?;
     let mut found = Vec::new();
     for ((want, got), removal) in references.iter().zip(&reopened).zip(&removals) {
-        if want.active_sheet != got.active_sheet || sheet_states(want) != sheet_states(got) {
+        if let Some(difference) = sheet_differences(want, got, aspect) {
             found.push(format!(
-                "active {}, add {:?}, delete {}: oracle {:?} {:?}, reopened {:?} {:?}",
-                removal.active,
-                removal.add_at,
-                removal.delete,
-                want.active_sheet,
-                sheet_states(want),
-                got.active_sheet,
-                sheet_states(got)
+                "active {}, add {:?}, delete {}: {difference}",
+                removal.active, removal.add_at, removal.delete
             ));
         }
     }
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn the_active_tab_after_adding_and_deleting_sheets_is_the_one_of_the_oracle() -> TestResult {
+    removal_differences(SheetAspect::Active)
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn the_sheets_after_adding_and_deleting_sheets_are_those_of_the_oracle() -> TestResult {
+    removal_differences(SheetAspect::States)
 }
 
 /// A step on the sheets of a workbook, done in the oracle and in the model.
@@ -1045,25 +1114,55 @@ fn active_name(workbook: &Workbook) -> Option<String> {
         .map(|view| view.name().to_owned())
 }
 
-#[test]
-#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn active_sheet_follows_sheet_steps() -> TestResult {
-    let scenarios = sheet_step_scenarios();
-    let ops_of = |steps: &[SheetStep]| -> Vec<Op> {
-        steps.iter().map(|step| sheet_step_sides(step).0).collect()
-    };
+fn sheet_step_ops(steps: &[SheetStep]) -> Vec<Op> {
+    steps.iter().map(|step| sheet_step_sides(step).0).collect()
+}
+
+/// What the oracle observes after each scenario of steps.
+fn observed_after_sheet_steps(
+    scenarios: &[Vec<SheetStep>],
+) -> Result<Vec<Observed>, Box<dyn std::error::Error>> {
     let cases: Vec<Case> = scenarios
         .iter()
         .map(|steps| Case {
             name: "steps".to_owned(),
             sheets: four(),
-            ops: ops_of(steps),
+            ops: sheet_step_ops(steps),
             reads: vec![],
         })
         .collect();
-    let observed = oracle::run(&cases)?.into_observed()?;
-    // The steps start from the package of the four sheets that the oracle saves too; the oracle
-    // keeps no active sheet in the ODS packages it saves without a view.
+    Ok(oracle::run(&cases)?.into_observed()?)
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn active_sheet_follows_sheet_steps() -> TestResult {
+    let scenarios = sheet_step_scenarios();
+    let observed = observed_after_sheet_steps(&scenarios)?;
+    let mut found = Vec::new();
+    for (steps, want) in scenarios.iter().zip(&observed) {
+        let mut workbook = workbook_of(&["A", "B", "C", "D"])?;
+        do_sheet_steps(&mut workbook, steps)?;
+        if want.active_sheet != active_name(&workbook) {
+            found.push(format!(
+                "{:?}: oracle {:?}, model {:?}",
+                sheet_step_ops(steps),
+                want.active_sheet,
+                active_name(&workbook)
+            ));
+        }
+    }
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+/// The files that the model writes after the scenarios of steps, reopened in the oracle, compared
+/// in `aspect` with what the oracle has after the same steps. The steps start from the package of
+/// the four sheets that the oracle saves too; the oracle keeps no active sheet in the ODS packages
+/// it saves without a view.
+fn reopened_sheet_steps_differences(aspect: SheetAspect) -> TestResult {
+    let scenarios = sheet_step_scenarios();
+    let observed = observed_after_sheet_steps(&scenarios)?;
     let formats = [Format::Xlsx, Format::Ods];
     let prepared: Vec<Case> = formats
         .iter()
@@ -1082,18 +1181,6 @@ fn active_sheet_follows_sheet_steps() -> TestResult {
     let mut found = Vec::new();
     let mut opens = Vec::new();
     let mut labels = Vec::new();
-    for (steps, want) in scenarios.iter().zip(&observed) {
-        let mut workbook = workbook_of(&["A", "B", "C", "D"])?;
-        do_sheet_steps(&mut workbook, steps)?;
-        if want.active_sheet != active_name(&workbook) {
-            found.push(format!(
-                "{:?}: oracle {:?}, model {:?}",
-                ops_of(steps),
-                want.active_sheet,
-                active_name(&workbook)
-            ));
-        }
-    }
     for format in formats {
         for (number, steps) in scenarios.iter().enumerate() {
             let source = format!("{DIR}/active_four.{}", extension(format));
@@ -1112,19 +1199,27 @@ fn active_sheet_follows_sheet_steps() -> TestResult {
     let reopened = oracle::run(&opens)?.into_observed()?;
     for ((number, label), got) in labels.iter().zip(&reopened) {
         let want = &observed[*number];
-        if want.active_sheet != got.active_sheet || sheet_states(want) != sheet_states(got) {
+        if let Some(difference) = sheet_differences(want, got, aspect) {
             found.push(format!(
-                "{label} {:?}: oracle {:?} {:?}, reopened {:?} {:?}",
-                ops_of(&scenarios[*number]),
-                want.active_sheet,
-                sheet_states(want),
-                got.active_sheet,
-                sheet_states(got)
+                "{label} {:?}: {difference}",
+                sheet_step_ops(&scenarios[*number])
             ));
         }
     }
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn the_active_sheet_of_files_written_after_sheet_steps_is_the_one_of_the_oracle() -> TestResult {
+    reopened_sheet_steps_differences(SheetAspect::Active)
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn the_sheets_of_files_written_after_sheet_steps_are_those_of_the_oracle() -> TestResult {
+    reopened_sheet_steps_differences(SheetAspect::States)
 }
 
 /// A package of four sheets, one active, some hidden, and the sheet deleted from it.
@@ -1173,9 +1268,7 @@ fn state_ops(deletion: &Deletion) -> Vec<Op> {
     ops
 }
 
-#[test]
-#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn the_shown_sheet_after_a_deletion_is_the_one_of_the_oracle() -> TestResult {
+fn deletion_differences(aspect: SheetAspect) -> TestResult {
     let deletions = deletions();
     let prepared: Vec<Case> = deletions
         .iter()
@@ -1224,21 +1317,27 @@ fn the_shown_sheet_after_a_deletion_is_the_one_of_the_oracle() -> TestResult {
     let reopened = oracle::run(&opens)?.into_observed()?;
     let mut found = Vec::new();
     for ((want, got), deletion) in references.iter().zip(&reopened).zip(&deletions) {
-        if want.active_sheet != got.active_sheet || sheet_states(want) != sheet_states(got) {
+        if let Some(difference) = sheet_differences(want, got, aspect) {
             found.push(format!(
-                "active {}, hidden {:?}, delete {}: oracle {:?} {:?}, reopened {:?} {:?}",
-                deletion.active,
-                deletion.hidden,
-                deletion.delete,
-                want.active_sheet,
-                sheet_states(want),
-                got.active_sheet,
-                sheet_states(got)
+                "active {}, hidden {:?}, delete {}: {difference}",
+                deletion.active, deletion.hidden, deletion.delete
             ));
         }
     }
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn the_shown_sheet_after_a_deletion_is_the_one_of_the_oracle() -> TestResult {
+    deletion_differences(SheetAspect::Active)
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn the_sheets_after_a_deletion_are_those_of_the_oracle() -> TestResult {
+    deletion_differences(SheetAspect::States)
 }
 
 /// Four sheets that read each other with single references, runs of sheets and names.
@@ -1362,12 +1461,39 @@ fn reading_case(
     }
 }
 
-#[test]
-#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn a_package_with_a_deleted_sheet_opens_in_the_oracle() -> TestResult {
-    let found = package_deletion_differences(Format::Xlsx)?;
+/// What of a workbook after a deleted sheet a comparison looks at.
+#[derive(Clone, Copy)]
+enum Deleted {
+    /// The sheets and the one that the workbook shows.
+    Sheets,
+    /// The names.
+    Names,
+    /// The cells that the sheets that remain read.
+    Cells,
+}
+
+fn package_deletion(aspect: Deleted) -> TestResult {
+    let found = package_deletion_differences(Format::Xlsx, aspect)?;
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn the_sheets_of_a_package_with_a_deleted_sheet_are_those_of_the_oracle() -> TestResult {
+    package_deletion(Deleted::Sheets)
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn the_names_of_a_package_with_a_deleted_sheet_are_those_of_the_oracle() -> TestResult {
+    package_deletion(Deleted::Names)
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn the_results_of_a_package_with_a_deleted_sheet_are_those_of_the_oracle() -> TestResult {
+    package_deletion(Deleted::Cells)
 }
 
 /// The formulas of the cells and the names of a workbook, written in the grammar of the workbook
@@ -1417,10 +1543,8 @@ fn formulas_and_names(workbook: &Workbook) -> Vec<String> {
 }
 
 /// The ODS file that the oracle saves after deleting a sheet is read by the model, and its
-/// formulas and names are those that the model has after deleting the same sheet.
-#[test]
-#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn ods_formulas_and_names_after_a_deletion_are_those_of_the_oracle() -> TestResult {
+/// formulas, or its names when `names`, are those that the model has after deleting the same sheet.
+fn ods_deletion_differences(names: bool) -> TestResult {
     let input = format!("{DIR}/deletion_in.ods");
     let mut ops = reading_names();
     ops.push(Op::SaveAs {
@@ -1462,6 +1586,9 @@ fn ods_formulas_and_names_after_a_deletion_are_those_of_the_oracle() -> TestResu
             theirs.len() > 4,
             "the file of the oracle has formulas and names"
         );
+        let wanted = |line: &String| line.starts_with("name ") == names;
+        let ours: Vec<String> = ours.into_iter().filter(wanted).collect();
+        let theirs: Vec<String> = theirs.into_iter().filter(wanted).collect();
         if ours != theirs {
             found.push(format!(
                 "delete {deleted}:\n  oracle {theirs:#?}\n  ours   {ours:#?}"
@@ -1472,9 +1599,25 @@ fn ods_formulas_and_names_after_a_deletion_are_those_of_the_oracle() -> TestResu
     Ok(())
 }
 
-/// What differs between the file that the model writes after deleting each sheet of a file the
-/// oracle saved, and the file that the oracle saves after deleting the same sheet from it.
-fn package_deletion_differences(format: Format) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn ods_formulas_after_a_deletion_are_those_of_the_oracle() -> TestResult {
+    ods_deletion_differences(false)
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn ods_names_after_a_deletion_are_those_of_the_oracle() -> TestResult {
+    ods_deletion_differences(true)
+}
+
+/// What differs, in what `aspect` says, between the file that the model writes after deleting each
+/// sheet of a file the oracle saved, and the file that the oracle saves after deleting the same
+/// sheet from it.
+fn package_deletion_differences(
+    format: Format,
+    aspect: Deleted,
+) -> Result<Vec<String>, Box<dyn std::error::Error>> {
     let extension = extension(format);
     let input = format!("{DIR}/deletion_in.{extension}");
     let mut ops = reading_names();
@@ -1526,7 +1669,9 @@ fn package_deletion_differences(format: Format) -> Result<Vec<String>, Box<dyn s
     );
     let mut found = Vec::new();
     for ((want, got), deleted) in references.iter().zip(&reopened).zip(sheets) {
-        if want.active_sheet != got.active_sheet || sheet_states(want) != sheet_states(got) {
+        if matches!(aspect, Deleted::Sheets)
+            && (want.active_sheet != got.active_sheet || sheet_states(want) != sheet_states(got))
+        {
             found.push(format!(
                 "delete {deleted}: sheets: oracle {:?} {:?}, reopened {:?} {:?}",
                 want.active_sheet,
@@ -1535,19 +1680,21 @@ fn package_deletion_differences(format: Format) -> Result<Vec<String>, Box<dyn s
                 sheet_states(got)
             ));
         }
-        if want.named_ranges != got.named_ranges {
+        if matches!(aspect, Deleted::Names) && want.named_ranges != got.named_ranges {
             found.push(format!(
                 "delete {deleted}: names: oracle {:?}, reopened {:?}",
                 want.named_ranges, got.named_ranges
             ));
         }
-        for (want_read, got_read) in want.reads.iter().zip(&got.reads) {
-            for (row, (a, b)) in want_read.cells.iter().zip(&got_read.cells).enumerate() {
-                if a != b {
-                    found.push(format!(
-                        "delete {deleted}: {} row {row}: oracle {a:?}, reopened {b:?}",
-                        want_read.sheet
-                    ));
+        if matches!(aspect, Deleted::Cells) {
+            for (want_read, got_read) in want.reads.iter().zip(&got.reads) {
+                for (row, (a, b)) in want_read.cells.iter().zip(&got_read.cells).enumerate() {
+                    if a != b {
+                        found.push(format!(
+                            "delete {deleted}: {} row {row}: oracle {a:?}, reopened {b:?}",
+                            want_read.sheet
+                        ));
+                    }
                 }
             }
         }
