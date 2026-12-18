@@ -172,8 +172,7 @@ mod tests {
             .collect()
     }
 
-    #[test]
-    fn text_that_is_a_number_is_reported_by_ranges_and_only_when_stored() {
+    fn numbers_as_text() -> Vec<String> {
         let workbook = book(&[
             (0, 0, text_cell("007", false)),
             (1, 0, text_cell(" 12.5 ", false)),
@@ -184,12 +183,17 @@ mod tests {
             (6, 0, text_cell("inf", false)),
             (7, 0, text_cell("NaN", false)),
         ]);
+        messages(
+            &workbook,
+            Config::default(),
+            "sheetrs/number-stored-as-text",
+        )
+    }
+
+    #[test]
+    fn text_that_is_a_number_is_reported_by_ranges() {
         assert_eq!(
-            messages(
-                &workbook,
-                Config::default(),
-                "sheetrs/number-stored-as-text"
-            ),
+            numbers_as_text(),
             [
                 "Numeric data stored as text in range: A1:A2",
                 "Numeric data stored as text in range: D1",
