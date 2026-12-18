@@ -36,10 +36,10 @@ excelint_share = 0.1
 
 | Behaviour | Test |
 | --- | --- |
-| A file selects rules by identifier and by namespace, ignores some and sets the severity and the parameters; an empty file is the defaults. | `a_file_selects_rules_by_name_and_by_namespace_and_sets_parameters`, `an_empty_file_is_every_rule_with_the_defaults` in `sheetrs-lint` |
+| A file selects rules by identifier and by namespace, ignores some and sets the severity and the parameters; an empty file is the defaults. | `a_file_sets_the_severity`, `a_file_sets_the_parameters`, `a_file_selects_the_rules_of_a_namespace_and_a_rule_by_name`, `a_file_ignores_the_rules_it_names`, `a_file_leaves_out_the_rules_that_it_does_not_select`, `an_empty_file_is_every_rule_with_the_defaults` in `sheetrs-lint` |
 | Unknown keys and parameters, values of the wrong type or out of range, selectors that name no rule and text that is not TOML are refused with their line. | `what_is_not_a_setting_is_refused_with_its_line` |
 | Each rule selected alone reports what it reports in a whole run, so the rules that read formulas say so; a rule that reports under an identifier that it does not declare fails a debug run. | `each_rule_selected_alone_reports_what_it_reports_in_a_whole_run` |
-| A rule that is not selected does not run, and the formulas are walked only when a rule that runs reads them. | `a_rule_that_is_not_selected_does_not_run_and_the_formulas_are_walked_only_for_a_rule_that_reads_them` |
+| A rule that is not selected does not run, and the formulas are walked only when a rule that runs reads them. | `only_the_selected_rules_run`, `the_formulas_are_not_walked_for_rules_that_do_not_read_them`, `the_formulas_are_walked_for_a_rule_that_reads_them` |
 | An identifier left out of a rule that reports several, and a severity under the floor, are not reported. | `an_identifier_left_out_of_a_rule_and_a_severity_under_the_floor_are_not_reported` |
 
 ## Open defects
