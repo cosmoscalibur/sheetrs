@@ -310,16 +310,27 @@ mod tests {
     }
 
     #[test]
-    fn deep_if_nesting_is_reported_besides_the_chain() {
-        let config = Config::default();
+    fn five_nested_ifs_are_not_reported_as_nested_if() {
         assert!(
-            !found(&ifs(5), config.clone())
+            !found(&ifs(5), Config::default())
                 .iter()
                 .any(|(rule, _)| *rule == "sheetrs/nested-if")
         );
-        let six = found(&ifs(6), config);
-        assert!(six.contains(&("sheetrs/nested-if", Severity::Weakness)));
-        assert!(six.contains(&("perfectxl/many-nested-functions", Severity::Weakness)));
+    }
+
+    #[test]
+    fn six_nested_ifs_are_reported_as_nested_if() {
+        assert!(
+            found(&ifs(6), Config::default()).contains(&("sheetrs/nested-if", Severity::Weakness))
+        );
+    }
+
+    #[test]
+    fn six_nested_ifs_are_reported_as_a_chain_of_calls_besides() {
+        assert!(
+            found(&ifs(6), Config::default())
+                .contains(&("perfectxl/many-nested-functions", Severity::Weakness))
+        );
     }
 
     #[test]
@@ -352,38 +363,51 @@ mod tests {
         );
     }
 
+    /// Many repeats of one operator are one operation.
     #[test]
-    fn operations_count_distinct_functions_and_operators() {
-        let config = Config::default();
-        // Many repeats of one operator are one operation.
-        assert_eq!(found("A1+A2+A3+A4+A5+A6+A7+A8+A9", config.clone()), []);
-        // Eight distinct ones.
+    fn repeats_of_one_operator_are_one_operation() {
+        assert_eq!(found("A1+A2+A3+A4+A5+A6+A7+A8+A9", Config::default()), []);
+    }
+
+    #[test]
+    fn eight_distinct_functions_and_operators_are_a_weakness() {
         let eight = "SUM(A1)+ABS(A1)-MAX(A1)*MIN(A1)/AVERAGE(A1)";
         assert_eq!(
-            found(eight, config.clone()),
+            found(eight, Config::default()),
             [("perfectxl/many-operations", Severity::Weakness)]
         );
+    }
+
+    #[test]
+    fn ten_distinct_functions_and_operators_are_a_risk() {
         let ten = "SUM(A1)+ABS(A1)-MAX(A1)*MIN(A1)/AVERAGE(A1)^COUNT(A1)&LEN(A1)";
         assert_eq!(
-            found(ten, config),
+            found(ten, Config::default()),
             [("perfectxl/many-operations", Severity::Risk)]
         );
     }
 
     #[test]
-    fn references_are_graded_and_a_range_is_one() {
-        let config = Config::default();
+    fn ten_references_are_a_weakness() {
         let ten = format!("SUM({})", ["A1"; 10].join(","));
         assert_eq!(
-            found(&ten, config.clone()),
+            found(&ten, Config::default()),
             [("perfectxl/many-references", Severity::Weakness)]
         );
+    }
+
+    #[test]
+    fn twenty_references_are_a_risk() {
         let twenty = format!("SUM({})", ["A1"; 20].join(","));
         assert_eq!(
-            found(&twenty, config.clone()),
+            found(&twenty, Config::default()),
             [("perfectxl/many-references", Severity::Risk)]
         );
-        assert_eq!(found("SUM(A1:B9999)", config), []);
+    }
+
+    #[test]
+    fn a_range_is_one_reference() {
+        assert_eq!(found("SUM(A1:B9999)", Config::default()), []);
     }
 
     #[test]

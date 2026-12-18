@@ -256,15 +256,25 @@ mod tests {
         );
     }
 
+    fn procedure(lines: usize) -> String {
+        format!("Sub Work()\nOn Error Resume Next\n{}End Sub\n", body(lines))
+    }
+
     #[test]
-    fn a_procedure_is_graded_by_its_lines_of_code() {
-        let procedure =
-            |lines| format!("Sub Work()\nOn Error Resume Next\n{}End Sub\n", body(lines));
+    fn a_procedure_of_47_lines_is_not_reported() {
         assert_eq!(found(&[("A", procedure(47))]), []);
+    }
+
+    #[test]
+    fn a_procedure_of_49_lines_is_a_weakness() {
         assert_eq!(
             found(&[("A", procedure(49))]),
             [("perfectxl/long-sub-or-function", Severity::Weakness)]
         );
+    }
+
+    #[test]
+    fn a_procedure_of_79_lines_is_a_risk() {
         assert_eq!(
             found(&[("A", procedure(79))]),
             [("perfectxl/long-sub-or-function", Severity::Risk)]
