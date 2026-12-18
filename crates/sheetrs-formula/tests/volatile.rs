@@ -111,40 +111,98 @@ fn replicated_volatile_functions_give_the_type_and_the_range_of_the_oracle()
     Ok(())
 }
 
+/// The workbook that injects the seed `seed`.
+fn book_with_seed(seed: u64) -> Result<Workbook, Box<dyn StdError>> {
+    let mut book = book()?;
+    book.set_environment(Environment {
+        seed: Some(seed),
+        ..Environment::default()
+    });
+    Ok(book)
+}
+
+/// The number that the formula `input` gives in the cell (`row`, 7) of `book`.
+fn number_at(book: &Workbook, input: &str, row: u32) -> Result<f64, Box<dyn StdError>> {
+    match value_at(book, input, row, 7)? {
+        Value::Number(number) => Ok(number),
+        other => Err(format!("{input}: {other:?}").into()),
+    }
+}
+
 #[test]
-fn an_injected_seed_repeats_the_random_results() -> Result<(), Box<dyn StdError>> {
-    let mut first = book()?;
-    first.set_environment(Environment {
-        seed: Some(42),
-        ..Environment::default()
-    });
-    let mut other = book()?;
-    other.set_environment(Environment {
-        seed: Some(43),
-        ..Environment::default()
-    });
-    let once = value_at(&first, "RAND()", 0, 7)?;
-    assert_eq!(once, value_at(&first, "RAND()", 0, 7)?);
-    assert_ne!(once, value_at(&first, "RAND()", 1, 7)?);
-    assert_ne!(once, value_at(&other, "RAND()", 0, 7)?);
-    // Two calls in one cell are two numbers, the same two each time.
-    let pair = value_at(&first, "RAND()=RAND()", 0, 7)?;
-    assert_eq!(pair, Value::Bool(false));
-    let sum = value_at(&first, "RAND()+RAND()", 0, 7)?;
-    assert_eq!(sum, value_at(&first, "RAND()+RAND()", 0, 7)?);
+fn an_injected_seed_repeats_the_random_result_of_a_cell() -> Result<(), Box<dyn StdError>> {
+    let first = book_with_seed(42)?;
+    assert_eq!(
+        value_at(&first, "RAND()", 0, 7)?,
+        value_at(&first, "RAND()", 0, 7)?
+    );
+    Ok(())
+}
+
+#[test]
+fn an_injected_seed_gives_another_random_result_in_another_cell() -> Result<(), Box<dyn StdError>> {
+    let first = book_with_seed(42)?;
+    assert_ne!(
+        value_at(&first, "RAND()", 0, 7)?,
+        value_at(&first, "RAND()", 1, 7)?
+    );
+    Ok(())
+}
+
+#[test]
+fn another_injected_seed_gives_another_random_result() -> Result<(), Box<dyn StdError>> {
+    assert_ne!(
+        value_at(&book_with_seed(42)?, "RAND()", 0, 7)?,
+        value_at(&book_with_seed(43)?, "RAND()", 0, 7)?
+    );
+    Ok(())
+}
+
+/// Two calls in one cell are two numbers.
+#[test]
+fn two_calls_of_rand_in_one_cell_are_two_numbers() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(
+        value_at(&book_with_seed(42)?, "RAND()=RAND()", 0, 7)?,
+        Value::Bool(false)
+    );
+    Ok(())
+}
+
+/// The same two numbers each time.
+#[test]
+fn two_calls_of_rand_in_one_cell_are_the_same_two_each_time() -> Result<(), Box<dyn StdError>> {
+    let first = book_with_seed(42)?;
+    assert_eq!(
+        value_at(&first, "RAND()+RAND()", 0, 7)?,
+        value_at(&first, "RAND()+RAND()", 0, 7)?
+    );
+    Ok(())
+}
+
+#[test]
+fn rand_gives_a_number_from_zero_up_to_one() -> Result<(), Box<dyn StdError>> {
+    let first = book_with_seed(42)?;
     for row in 0..200 {
-        let Value::Number(n) = value_at(&first, "RAND()", row, 7)? else {
-            return Err("a number".into());
-        };
-        assert!((0.0..1.0).contains(&n));
-        let Value::Number(whole) = value_at(&first, "RANDBETWEEN(3,5)", row, 7)? else {
-            return Err("a number".into());
-        };
+        assert!((0.0..1.0).contains(&number_at(&first, "RAND()", row)?));
+    }
+    Ok(())
+}
+
+#[test]
+fn randbetween_gives_a_whole_number_between_its_ends() -> Result<(), Box<dyn StdError>> {
+    let first = book_with_seed(42)?;
+    for row in 0..200 {
+        let whole = number_at(&first, "RANDBETWEEN(3,5)", row)?;
         assert!((3.0..=5.0).contains(&whole) && whole.fract() == 0.0);
     }
+    Ok(())
+}
+
+#[test]
+fn randarray_gives_numbers_between_its_ends() -> Result<(), Box<dyn StdError>> {
     assert_eq!(
         value_at(
-            &first,
+            &book_with_seed(42)?,
             "SUMPRODUCT(--(_xlfn.RANDARRAY(5,5,10,20,TRUE)>=10))",
             0,
             7
@@ -154,8 +212,8 @@ fn an_injected_seed_repeats_the_random_results() -> Result<(), Box<dyn StdError>
     Ok(())
 }
 
-#[test]
-fn injected_system_values_are_what_the_system_functions_give() -> Result<(), Box<dyn StdError>> {
+/// The workbook that injects the system values of a `LINUX` machine, the directory of the user and a document.
+fn book_with_system() -> Result<Workbook, Box<dyn StdError>> {
     let mut book = book()?;
     book.set_environment(Environment {
         system: Some("LINUX".to_owned()),
@@ -165,20 +223,48 @@ fn injected_system_values_are_what_the_system_functions_give() -> Result<(), Box
         document_url: Some("file:///work/book.xlsx".to_owned()),
         ..Environment::default()
     });
-    let text = |input: &str| -> Result<Value, Box<dyn StdError>> { value_at(&book, input, 0, 7) };
-    assert_eq!(text("INFO(\"system\")")?, Value::Text("LINUX".into()));
+    Ok(book)
+}
+
+fn injected(input: &str) -> Result<Value, Box<dyn StdError>> {
+    value_at(&book_with_system()?, input, 0, 7)
+}
+
+#[test]
+fn the_injected_system_is_what_info_system_gives() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(injected("INFO(\"system\")")?, Value::Text("LINUX".into()));
+    Ok(())
+}
+
+#[test]
+fn the_injected_version_is_what_info_osversion_gives() -> Result<(), Box<dyn StdError>> {
     assert_eq!(
-        text("INFO(\"osversion\")")?,
+        injected("INFO(\"osversion\")")?,
         Value::Text("Linux 6.1".into())
     );
-    assert_eq!(text("INFO(\"release\")")?, Value::Text("26.8.0".into()));
+    Ok(())
+}
+
+#[test]
+fn the_injected_release_is_what_info_release_gives() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(injected("INFO(\"release\")")?, Value::Text("26.8.0".into()));
+    Ok(())
+}
+
+#[test]
+fn the_injected_directory_is_what_info_directory_gives() -> Result<(), Box<dyn StdError>> {
     assert_eq!(
-        text("INFO(\"directory\")")?,
+        injected("INFO(\"directory\")")?,
         Value::Text("/home/user/".into())
     );
-    // The oracle writes the location of the document between quotes, and the sheet after `#$`.
+    Ok(())
+}
+
+/// The oracle writes the location of the document between quotes, and the sheet after `#$`.
+#[test]
+fn the_injected_document_is_what_cell_filename_gives() -> Result<(), Box<dyn StdError>> {
     assert_eq!(
-        text("CELL(\"filename\")")?,
+        injected("CELL(\"filename\")")?,
         Value::Text("'file:///work/book.xlsx'#$S1".into())
     );
     Ok(())
