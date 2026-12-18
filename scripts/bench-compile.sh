@@ -91,7 +91,7 @@ PY
       inside python3 "$oracle/compile_perturb.py" "$work/$slug.template.json" "$seed" 0 "$work/$slug.many.inputs.json" \
         | sed "s/^/$label\tperturb_many\t/" >>"$work/results.tsv"
       # Both paths on each set of inputs: the compiled program, and the flow of a runtime that opens the book
-      # (`sheetrs run --uncompiled`: the book is read, the inputs go in and what is pending is calculated). Their outputs must be the same bytes.
+      # (`sheetrs run`: the book is read, the inputs go in and what is pending is calculated). Their outputs must be the same bytes.
       for scenario in base few many all; do
         args=()
         case "$scenario" in
@@ -100,7 +100,7 @@ PY
           *) args=(--input "$work/$slug.$scenario.inputs.json") ;;
         esac
         measured "$label" "compiled_$scenario" "$work/$slug.bin" --now "$now" --seed "$seed" --report "${args[@]}" --output "$work/$slug.$scenario.json"
-        measured "$label" "runtime_$scenario" "$sheetrs" run "$path" --uncompiled --manifest-file "$work/$slug.manifest.json" --now "$now" --seed "$seed" --report "${args[@]}" --output "$work/$slug.$scenario.runtime.json"
+        measured "$label" "runtime_$scenario" "$sheetrs" run "$path" --manifest "$work/$slug.manifest.json" --now "$now" --seed "$seed" --report "${args[@]}" --output "$work/$slug.$scenario.runtime.json"
         if [ -z "${NO_UNO:-}" ]; then
           uno_args=()
           case "$scenario" in

@@ -1,15 +1,15 @@
 //! The command line of sheetrs and the runtime of a compiled artifact.
 //!
-//! `sheetrs manifest`, `sheetrs compile`, `sheetrs run` and `sheetrs lint` are in [`cli`]. An artifact is the
-//! `sheetrs-runtime` program followed by a payload, and [`runtime`] is what that program does.
+//! `sheetrs manifest`, `sheetrs compile`, `sheetrs run` and `sheetrs lint` are in [`cli`]; `sheetrs run` is the engine
+//! that executes a book. An artifact is the `sheetrs-runtime` program followed by a payload, and [`runtime`] is what
+//! that program does.
 
 use std::fs::File;
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use sheetrs_compile::{
-    Book, BookFormat, Document, Manifest, Now, Program, RunOptions, Values, locate, payload_of,
-    reference_run,
+    Book, BookFormat, Document, Manifest, Now, RunOptions, Values, locate, payload_of,
 };
 use sheetrs_core::Workbook;
 
@@ -19,33 +19,27 @@ pub mod runtime;
 /// What a command can fail with, as the text it prints.
 pub type Failure = Box<dyn std::error::Error>;
 
-/// The arguments that a run takes, which the runtime and `sheetrs run` share.
+/// The arguments that an execution takes, which the runtime and `sheetrs run` share.
 #[derive(Debug, Default)]
 pub struct RunArgs {
     /// Where the input data is: a path, or `-` for the standard input.
     pub input: Option<String>,
     /// Where the output data goes: a path, or `-` or nothing for the standard output.
     pub output: Option<String>,
-    /// Where the whole workbook goes, which needs the original workbook in the artifact.
+    /// Where the whole workbook goes after the calculation; an artifact needs the original workbook in it.
     pub output_book: Option<PathBuf>,
-    /// The moment of the calculation (see [`Now`]); the one that the workbook was compiled with, or the local
-    /// clock, when it is not given.
+    /// The moment of the calculation (see [`Now`]); the local clock when it is not given, or the moment that the
+    /// artifact was compiled with.
     pub now: Option<Now>,
     /// The seed of the random functions.
     pub seed: Option<u64>,
-    /// A payload, or an artifact that carries one, in place of the one at the end of the program.
-    pub payload: Option<PathBuf>,
-    /// Whether to print the manifest and nothing else.
-    pub print_manifest: bool,
-    /// Whether to print the input data with the values the inputs have, and nothing else.
-    pub print_template: bool,
     /// Whether to print what the run calculated to the standard error.
     pub report: bool,
     /// What the run calculates.
     pub calculation: Calculation,
 }
 
-/// What a run calculates once the inputs are in.
+/// What an execution calculates once the inputs are in.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum Calculation {
     /// The formulas that the inputs change, the volatile ones and those that read them.
@@ -56,7 +50,7 @@ pub enum Calculation {
 }
 
 impl RunArgs {
-    /// Reads one flag of a run; `false` when it is not one.
+    /// Reads one flag of an execution; `false` when it is not one.
     ///
     /// # Errors
     ///
@@ -78,9 +72,6 @@ impl RunArgs {
                 self.now = Some(moment);
             }
             "--seed" => self.seed = Some(value(name)?.parse().map_err(|_| "--seed is a number")?),
-            "--payload" => self.payload = Some(PathBuf::from(value(name)?)),
-            "--manifest" => self.print_manifest = true,
-            "--template" => self.print_template = true,
             "--report" => self.report = true,
             "--all" => self.calculation = Calculation::Everything,
             _ => return Ok(false),
@@ -88,7 +79,7 @@ impl RunArgs {
         Ok(true)
     }
 
-    fn options(&self) -> RunOptions {
+    pub(crate) fn options(&self) -> RunOptions {
         RunOptions {
             now: self.now,
             seed: self.seed,
@@ -202,7 +193,7 @@ pub fn read_book_file(path: &Path) -> Result<(Workbook, Book), Failure> {
     Ok((workbook, book))
 }
 
-fn read_input(args: &RunArgs) -> Result<Values, Failure> {
+pub(crate) fn read_input(args: &RunArgs) -> Result<Values, Failure> {
     let Some(source) = &args.input else {
         return Ok(Values::default());
     };
@@ -215,60 +206,16 @@ fn read_input(args: &RunArgs) -> Result<Values, Failure> {
     Ok(Values::from_json(&bytes)?)
 }
 
-/// Runs the program of `payload` as `args` say.
+/// Executes the workbook as a runtime that opens it does: the inputs go in, what is pending is calculated and the
+/// outputs of `manifest` are read (the detected one when it is not given). The whole workbook is written to
+/// `--output-book` in the format of its extension, else in the one that `format` is.
 ///
 /// # Errors
 ///
 /// What the input, the calculation or the output fail with.
-pub fn execute(payload: Vec<u8>, args: &RunArgs) -> Result<(), Failure> {
-    let mut program = Program::load_bytes(&payload, args.output_book.is_some())?;
-    // The bytes of the file are not needed once the program is loaded.
-    drop(payload);
-    if args.print_manifest {
-        print!("{}", program.manifest().to_json()?);
-        return Ok(());
-    }
-    if args.print_template {
-        println!("{}", serde_json::to_string(&program.inputs())?);
-        return Ok(());
-    }
-    if let Some(warning) = program.security_warning() {
-        eprintln!("{}", warning_line(warning));
-    }
-    let inputs = read_input(args)?;
-    let options = args.options();
-    if let Some(path) = &args.output_book {
-        let book = program
-            .book()
-            .ok_or("the artifact carries no workbook: compile it with --embed-book")?;
-        let format = path
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .and_then(BookFormat::of_extension)
-            .unwrap_or(book.format);
-        let workbook = program.run_book(&inputs, &options)?;
-        sheetrs_compile::write_book(&workbook, format, path)?;
-        if args.output.is_none() {
-            return Ok(());
-        }
-    } else {
-        program.run(&inputs, &options)?;
-    }
-    if let Some(report) = program.report() {
-        report_calculation(report, args);
-    }
-    write_outputs(args, &program.outputs())
-}
-
-/// Runs the workbook as a runtime that opens it does, and not through the compiled form: the
-/// inputs go in, what is pending is calculated and the outputs of `manifest` are read (the
-/// detected one when it is not given).
-///
-/// # Errors
-///
-/// What the input, the calculation or the output fail with.
-pub fn execute_uncompiled(
+pub fn execute_workbook(
     workbook: Workbook,
+    format: BookFormat,
     manifest: Option<Manifest>,
     args: &RunArgs,
 ) -> Result<(), Failure> {
@@ -276,15 +223,24 @@ pub fn execute_uncompiled(
         Some(declared) => declared,
         None => sheetrs_compile::detect(&workbook)?,
     };
-    let options = args.options();
-    let (outputs, report) = reference_run(
-        manifest.to_json()?.as_bytes(),
-        workbook,
-        &read_input(args)?,
-        &options,
-    )?;
+    if let Some(warning) = sheetrs_compile::macro_warning(&workbook) {
+        eprintln!("{}", warning_line(warning));
+    }
+    let (workbook, report) =
+        sheetrs_compile::run_workbook(&manifest, workbook, &read_input(args)?, &args.options())?;
     report_calculation(&report, args);
-    write_outputs(args, &outputs)
+    if let Some(path) = &args.output_book {
+        let format = path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .and_then(BookFormat::of_extension)
+            .unwrap_or(format);
+        sheetrs_compile::write_book(&workbook, format, path)?;
+        if args.output.is_none() {
+            return Ok(());
+        }
+    }
+    write_outputs(args, &sheetrs_compile::read_outputs(&manifest, &workbook)?)
 }
 
 /// The line of the macro warning: a workbook with macros that are not run, which the cells that
@@ -295,7 +251,7 @@ pub fn warning_line(warning: sheetrs_compile::SecurityWarning) -> String {
 }
 
 /// What a run tells on the standard error: the warnings of the calculation, and its counts when `--report` is given.
-fn report_calculation(report: &sheetrs_compile::Calculation, args: &RunArgs) {
+pub(crate) fn report_calculation(report: &sheetrs_compile::Calculation, args: &RunArgs) {
     for warning in &report.warnings {
         eprintln!("warning: {warning}");
     }
@@ -312,7 +268,7 @@ fn report_line(report: &sheetrs_compile::Calculation) -> String {
     )
 }
 
-fn write_outputs(args: &RunArgs, outputs: &Values) -> Result<(), Failure> {
+pub(crate) fn write_outputs(args: &RunArgs, outputs: &Values) -> Result<(), Failure> {
     let document = Document(outputs);
     match args.output.as_deref() {
         None | Some("-") => {

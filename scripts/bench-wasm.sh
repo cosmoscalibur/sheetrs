@@ -73,9 +73,9 @@ PY
         esac
         common=(--now "$now" --seed 7 --report)
         measured "$label" "compiled_native_$scenario" "$work/$slug.native.bin" "${common[@]}" "${args_native[@]}" --output "$work/$slug.$scenario.cn.json"
-        measured "$label" "runtime_native_$scenario" "$native/sheetrs" run "$path" --uncompiled --manifest-file "$work/$slug.manifest.json" "${common[@]}" "${args_native[@]}" --output "$work/$slug.$scenario.rn.json"
+        measured "$label" "runtime_native_$scenario" "$native/sheetrs" run "$path" --manifest "$work/$slug.manifest.json" "${common[@]}" "${args_native[@]}" --output "$work/$slug.$scenario.rn.json"
         measured "$label" "compiled_wasm_$scenario" "${host[@]}" "$work/$slug.wasm" "${common[@]}" "${args_wasm[@]}" --output "$slug.$scenario.cw.json"
-        measured "$label" "runtime_wasm_$scenario" "${host[@]}" "$wasm/sheetrs.wasm" run "$path" --uncompiled --manifest-file "$slug.manifest.json" "${common[@]}" "${args_wasm[@]}" --output "$slug.$scenario.rw.json"
+        measured "$label" "runtime_wasm_$scenario" "${host[@]}" "$wasm/sheetrs.wasm" run "$path" --manifest "$slug.manifest.json" "${common[@]}" "${args_wasm[@]}" --output "$slug.$scenario.rw.json"
         if cmp -s "$work/$slug.$scenario.cn.json" "$work/$slug.$scenario.rn.json" \
           && cmp -s "$work/$slug.$scenario.cn.json" "$work/$slug.$scenario.cw.json" \
           && cmp -s "$work/$slug.$scenario.cn.json" "$work/$slug.$scenario.rw.json"; then

@@ -451,11 +451,7 @@ impl Program {
     /// warning is given when a formula that survived the pruning calls a macro.
     #[must_use]
     pub fn security_warning(&self) -> Option<sheetrs_core::SecurityWarning> {
-        if crate::plan::uses_macro(&self.workbook, None) {
-            self.workbook.security_warning()
-        } else {
-            None
-        }
+        macro_warning(&self.workbook)
     }
 
     /// What the last [`Program::run`] calculated.
@@ -547,7 +543,25 @@ fn lay_values(template: &mut Workbook, state: &Workbook) -> Result<(), Error> {
     Ok(())
 }
 
-fn evaluate(
+/// The macro warning of `workbook`: given when a formula or a defined name calls a macro, which the engine never runs,
+/// in a workbook that holds macro modules.
+#[must_use]
+pub fn macro_warning(workbook: &Workbook) -> Option<sheetrs_core::SecurityWarning> {
+    if crate::plan::uses_macro(workbook, None) {
+        workbook.security_warning()
+    } else {
+        None
+    }
+}
+
+/// Runs the flow of a runtime that opens a workbook: the workbook, which the caller has read, gets the inputs and what
+/// is pending is calculated. The outputs of `manifest` are read from the workbook that it gives back, with
+/// [`read_outputs`].
+///
+/// # Errors
+///
+/// [`Error::Manifest`] when an input does not name a place of the workbook, and the errors of the calculation.
+pub fn run_workbook(
     manifest: &Manifest,
     mut workbook: Workbook,
     inputs: &Values,
@@ -559,9 +573,23 @@ fn evaluate(
     Ok((workbook, report))
 }
 
-/// Runs the flow of a runtime that opens a workbook: the workbook, which the caller has read, gets
-/// the inputs, what is pending is calculated and the outputs of `manifest` are read. It is the
-/// reference that a compiled run is the same as.
+/// The values of the outputs of `manifest` in `workbook`.
+///
+/// # Errors
+///
+/// [`Error::Manifest`] when an output does not name a place of the workbook.
+pub fn read_outputs(manifest: &Manifest, workbook: &Workbook) -> Result<Values, Error> {
+    let outputs = places_of_outputs(manifest, workbook)?;
+    Ok(Values(
+        outputs
+            .iter()
+            .map(|place| (place.key.clone(), read(workbook, place)))
+            .collect(),
+    ))
+}
+
+/// What a compiled run is the same as: [`run_workbook`] and [`read_outputs`] on the workbook as it was read, with the
+/// manifest as its JSON.
 ///
 /// # Errors
 ///
@@ -573,17 +601,8 @@ pub fn reference_run(
     options: &RunOptions,
 ) -> Result<(Values, sheetrs_calc::Report), Error> {
     let manifest = Manifest::from_json(manifest)?;
-    let (workbook, report) = evaluate(&manifest, workbook, inputs, options)?;
-    let outputs = places_of_outputs(&manifest, &workbook)?;
-    Ok((
-        Values(
-            outputs
-                .iter()
-                .map(|place| (place.key.clone(), read(&workbook, place)))
-                .collect(),
-        ),
-        report,
-    ))
+    let (workbook, report) = run_workbook(&manifest, workbook, inputs, options)?;
+    Ok((read_outputs(&manifest, &workbook)?, report))
 }
 
 fn read(workbook: &Workbook, place: &Place) -> Data {

@@ -41,7 +41,7 @@ foreach ($scenario in 'base', 'many', 'all') {
     if ($scenario -eq 'all') { $extra = @('--all') }
     $common = @('--now', $now, '--seed', '7') + $extra
     Measure-Step "compiled_$scenario" $artifact ($common + @('--output', "$work\$scenario.compiled.json"))
-    Measure-Step "runtime_$scenario" $sheetrs (@('run', $book, '--uncompiled', '--manifest-file', "$work\sintetico.manifest.json") + $common + @('--output', "$work\$scenario.runtime.json"))
+    Measure-Step "runtime_$scenario" $sheetrs (@('run', $book, '--manifest', "$work\sintetico.manifest.json") + $common + @('--output', "$work\$scenario.runtime.json"))
     $same = (Get-FileHash "$work\$scenario.compiled.json").Hash -eq (Get-FileHash "$work\$scenario.runtime.json").Hash
     "same_$scenario`t$same"
 }

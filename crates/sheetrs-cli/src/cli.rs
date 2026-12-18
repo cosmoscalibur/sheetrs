@@ -3,26 +3,28 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use sheetrs_compile::{Clock, Manifest, Now, artifact, compile, compile_at, detect};
+use sheetrs_compile::{Clock, Manifest, Now, artifact, compile_at, detect};
 use sheetrs_core::{DateSystem, Workbook};
 use sheetrs_lint::output::{Format, write_json, write_sarif, write_text};
 use sheetrs_lint::{Linter, Settings, Severity};
 
-use crate::{Failure, RunArgs, execute, execute_uncompiled, payload_in, read_book_file};
+use crate::{Failure, RunArgs, execute_workbook, payload_in, read_book_file};
 
 const USAGE: &str = "usage:
   sheetrs manifest <book> [-o manifest.json|-]
   sheetrs compile <book> -o <artifact> [--manifest m.json] [--embed-book]
                   [--target <triple>] [--runtime <path>] [--payload-only] [--now MOMENT] [--locale TAG]
-  sheetrs run <artifact|payload|book> [--input FILE|-] [--output FILE|-]
-              [--output-book FILE.xlsx|.ods|.csv] [--now MOMENT]
-              [--seed N] [--manifest] [--template] [--uncompiled [--manifest-file FILE]] [--locale TAG] [--report] [--all]
+  sheetrs run <book> [--manifest m.json] [--input FILE|-] [--output FILE|-] [--output-book FILE.xlsx|.ods|.csv]
+              [--now MOMENT] [--seed N] [--locale TAG] [--report] [--all]
   sheetrs lint <book> [--config FILE] [--format text|json|sarif] [--select RULES] [--ignore RULES]
                [--severity risk|weakness|observation] [--now MOMENT]
 
 MOMENT is what TODAY and NOW give (and the moment that `lint` takes as the present): local (the default), utc, an
 offset from UTC such as +05:30, a timestamp such as 2026-11-27T14:30:00 (its offset, if any, is ignored) or a serial
-date. A clock is read in each call; a timestamp or a serial date gives that moment in every call.";
+date. A clock is read in each call; a timestamp or a serial date gives that moment in every call.
+
+`run` executes a book. An artifact runs itself (`./artifact [--input FILE|-] ...`) and a payload runs with
+`sheetrs-runtime --payload FILE`.";
 
 /// The file of settings of the linter that `sheetrs lint` reads from the current directory when `--config` is not
 /// given.
@@ -180,86 +182,53 @@ fn compile_command(arguments: Vec<String>) -> Result<(), Failure> {
     Ok(())
 }
 
+/// `sheetrs run`: the engine that executes a book.
 fn run_command(arguments: Vec<String>) -> Result<(), Failure> {
     let mut source = None;
-    let mut uncompiled = false;
     let mut declared = None;
     let mut locale: Option<String> = None;
     let mut args = RunArgs::default();
     let mut values = arguments.into_iter();
     while let Some(name) = values.next() {
-        if name == "--uncompiled" {
-            uncompiled = true;
-            continue;
-        }
-        if name == "--manifest-file" {
-            declared = Some(PathBuf::from(
-                values.next().ok_or("--manifest-file needs a value")?,
-            ));
-            continue;
-        }
-        if name == "--locale" {
-            locale = Some(values.next().ok_or("--locale needs a value")?);
-            continue;
-        }
-        if args.flag(&name, &mut values)? {
-            continue;
-        }
-        if source.is_none() && !name.starts_with('-') {
-            source = Some(PathBuf::from(name));
-        } else {
-            return Err(format!("{name} is not an option\n{USAGE}").into());
+        match name.as_str() {
+            "--manifest" => {
+                declared = Some(PathBuf::from(
+                    values.next().ok_or("--manifest needs a value")?,
+                ));
+            }
+            "--locale" => locale = Some(values.next().ok_or("--locale needs a value")?),
+            _ if args.flag(&name, &mut values)? => {}
+            _ if source.is_none() && !name.starts_with('-') => source = Some(PathBuf::from(name)),
+            _ => return Err(format!("{name} is not an option\n{USAGE}").into()),
         }
     }
     let source = source.ok_or(USAGE)?;
-    if declared.is_some() && !uncompiled {
-        return Err("--manifest-file goes with --uncompiled".into());
+    if payload_in(&source)?.is_some() {
+        return Err(format!(
+            "{} is an artifact or a payload, and `sheetrs run` executes a book (XLSX, ODS or CSV): \
+             an artifact runs itself and a payload runs with `sheetrs-runtime --payload FILE`",
+            source.display()
+        )
+        .into());
     }
-    if uncompiled {
-        if args.output_book.is_some()
-            || args.print_manifest
-            || args.print_template
-            || args.payload.is_some()
-        {
-            return Err(
-                "--output-book, --manifest, --template and --payload are not part of --uncompiled"
-                    .into(),
-            );
-        }
-        let (mut workbook, _) = read_book_file(&source)?;
-        let manifest = match &declared {
-            Some(path) => Some(Manifest::from_json(&std::fs::read(path)?)?),
-            None => None,
-        };
-        let manifest = choose(&workbook, manifest, locale)?;
-        let tag = manifest
-            .as_ref()
-            .and_then(|declared| declared.locale.clone());
-        if let Some(tag) = tag {
-            let locale = sheetrs_core::Locale::from_tag(&tag).map_err(|error| error.to_string())?;
-            workbook.set_overrides(sheetrs_core::Overrides {
-                locale: Some(locale),
-                ..sheetrs_core::Overrides::default()
-            });
-            args.calculation = crate::Calculation::Everything;
-        }
-        return execute_uncompiled(workbook, manifest, &args);
-    }
-    // An artifact or a payload runs as it is; a book is compiled in memory with its detected
-    // inputs and outputs, and carries itself so that it can be written.
-    let payload = if let Some(payload) = payload_in(&source)? {
-        if locale.is_some() {
-            return Err("--locale is chosen when the workbook is compiled".into());
-        }
-        payload
-    } else {
-        let (mut workbook, original) = read_book_file(&source)?;
-        let declared = choose(&workbook, None, locale)?;
-        compile(&mut workbook, declared.as_ref(), Some(original))?
-            .payload
-            .to_bytes()?
+    let (mut workbook, book) = read_book_file(&source)?;
+    let manifest = match &declared {
+        Some(path) => Some(Manifest::from_json(&std::fs::read(path)?)?),
+        None => None,
     };
-    execute(payload, &args)
+    let manifest = choose(&workbook, manifest, locale)?;
+    let tag = manifest
+        .as_ref()
+        .and_then(|declared| declared.locale.clone());
+    if let Some(tag) = tag {
+        let locale = sheetrs_core::Locale::from_tag(&tag).map_err(|error| error.to_string())?;
+        workbook.set_overrides(sheetrs_core::Overrides {
+            locale: Some(locale),
+            ..sheetrs_core::Overrides::default()
+        });
+        args.calculation = crate::Calculation::Everything;
+    }
+    execute_workbook(workbook, book.format, manifest, &args)
 }
 
 /// What `sheetrs lint` reports and how.

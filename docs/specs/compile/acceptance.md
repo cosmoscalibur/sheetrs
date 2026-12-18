@@ -1,7 +1,7 @@
 # Acceptance
 
 A compiled workbook has to give what the same workbook gives without compiling it: the workbook read, the inputs put in and
-what is pending calculated, which is the flow of a runtime that opens the file. The reference is `SheetRS` without the
+what is pending calculated, which is what `sheetrs run` does with a book (the flow of a runtime that opens the file). The reference is `SheetRS` without the
 compiler, not `LibreOffice`. Two comparisons hold the compiler.
 
 - **Synthetic workbooks against the workbook without compiling.** The tests of `sheetrs-compile` build workbooks that cover
@@ -13,7 +13,7 @@ compiler, not `LibreOffice`. Two comparisons hold the compiler.
 - **The private books of production.** `scripts/bench-compile.sh measure <round>` compiles the two books of `dump` and seven
   of `motor usuario` (seed 7) with the detected manifest, runs them with the inputs of the book itself, with five numeric inputs
   moved by 1 % (picked with the seed) and with every numeric input moved by 1 %, and compares the output of each run with the
-  one of the flow that opens the book (`sheetrs run --uncompiled`), byte by byte. Only counts are written.
+  one of `sheetrs run` on the book, byte by byte. Only counts are written.
 
 ## Observations
 

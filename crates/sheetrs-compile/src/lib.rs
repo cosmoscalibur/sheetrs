@@ -32,7 +32,10 @@ pub use payload::{
     payload_of, trailer,
 };
 pub use plan::detect;
-pub use run::{Program, RunOptions, read_book, reference_run, write_book};
+pub use run::{
+    Program, RunOptions, macro_warning, read_book, read_outputs, reference_run, run_workbook,
+    write_book,
+};
 pub use sheetrs_calc::Report as Calculation;
 pub use sheetrs_calc::{Clock, Offset};
 pub use sheetrs_core::SecurityWarning;

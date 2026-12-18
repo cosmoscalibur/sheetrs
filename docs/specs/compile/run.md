@@ -23,8 +23,7 @@ run puts the inputs in, calculates what depends on the inputs that changed, and 
   error `{"error": "#DIV/0!"}`, a boolean `true` or `false`. Numbers are written with the shortest text that reads back as the
   same bits.
 - **`--all`** calculates every formula, as a forced calculation does, and not only what the inputs change, the volatile
-  formulas and those that read them; the compiled form and the flow of a runtime that opens the book (`sheetrs run --uncompiled`) give the
-  same bytes in both modes.
+  formulas and those that read them; the compiled form and `sheetrs run` on the book give the same bytes in both modes.
 - **`--template`** prints the input data with the values the inputs have now, and **`--report`** prints how many formulas the
   run calculated, to the standard error.
 - **The embedded workbook.** Only the compiler reads a book. With `--embed-book` the artifact carries the original file as
@@ -52,5 +51,6 @@ run puts the inputs in, calculates what depends on the inputs that changed, and 
 | JSON goes in and out of a run. | `json_in_out` in `sheetrs-compile` |
 | The embedded workbook is written, in XLSX and as delimited text, with the inputs applied; an artifact without it refuses. | `an_embedded_book_is_written_with_the_inputs_given` and `a_payload_without_an_embedded_book_refuses_to_write_one` in `sheetrs-compile` |
 | The book written holds every formula calculated, also those that no declared output reads, and an input given empty is empty in it. | `book_written_has_every_formula_calculated` and `input_given_empty_is_empty_in_the_book_written` in `sheetrs-compile` |
-| The flow without compiling is `sheetrs run --uncompiled` (with the manifest of the artifact when given), and the book and the data output of an artifact run come from one run. | `uncompiled_flow_is_a_run_of_sheetrs` in `sheetrs-cli` |
+| An artifact and `sheetrs run` of the book it was compiled from give the same data output. | `an_artifact_and_a_run_of_its_book_give_the_same_outputs` in `sheetrs-cli` |
+| The book and the data output of an artifact run come from one run. | `a_manifest_and_a_compile_make_an_artifact_that_runs` in `sheetrs-cli` |
 | The outputs of a compiled run and of the whole workbook written from the embedded one are the bytes that the workbook gives without compiling it, for the same inputs, for workbooks built by the engine and for XLSX and ODS files it wrote. | `equiv_finance`, `equiv_lookups`, `equiv_text_dates`, `equiv_math_arrays`, `equiv_chain_names_hidden` and the `file_*` tests in `sheetrs-compile` |
