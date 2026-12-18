@@ -106,8 +106,19 @@ fn a_formula_that_reads_only_constants_keeps_its_value() -> Result<(), Box<dyn S
     // `D1` reads only the constant, and is trusted.
     put(&mut sheet, 0, 3, Value::Number(-4.0), Some("A1+10"), false)?;
     sheet.finish();
-    let report = recalculate(&mut workbook, OPTIONS)?;
+    recalculate(&mut workbook, OPTIONS)?;
     assert_eq!(value_of(&workbook, 0, 3)?, Value::Number(-4.0));
+    Ok(())
+}
+
+#[test]
+fn a_formula_that_reads_only_constants_is_not_calculated_again() -> Result<(), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    put(&mut sheet, 0, 0, Value::Number(1.0), None, false)?;
+    put(&mut sheet, 0, 3, Value::Number(-4.0), Some("A1+10"), false)?;
+    sheet.finish();
+    let report = recalculate(&mut workbook, OPTIONS)?;
     assert_eq!(report.calculated, 0);
     Ok(())
 }
@@ -169,9 +180,23 @@ fn after_a_flagged_cell() -> Result<(Workbook, sheetrs_calc::Report), Box<dyn St
 #[test]
 fn the_readers_of_a_flagged_cell_are_calculated_again() -> Result<(), Box<dyn StdError>> {
     let (workbook, _) = after_a_flagged_cell()?;
+    assert_eq!(
+        value_of(&workbook, 0, 2)?,
+        Value::Number(4.0),
+        "a direct reader"
+    );
+    assert_eq!(
+        value_of(&workbook, 0, 3)?,
+        Value::Number(5.0),
+        "a reader of a reader"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_flagged_cell_is_calculated_again() -> Result<(), Box<dyn StdError>> {
+    let (workbook, _) = after_a_flagged_cell()?;
     assert_eq!(value_of(&workbook, 0, 1)?, Value::Number(2.0));
-    assert_eq!(value_of(&workbook, 0, 2)?, Value::Number(4.0));
-    assert_eq!(value_of(&workbook, 0, 3)?, Value::Number(5.0));
     Ok(())
 }
 
@@ -267,8 +292,26 @@ fn a_text_that_cannot_be_read_keeps_its_cached_value() -> Result<(), Box<dyn Std
         true,
     )?;
     sheet.finish();
-    let report = recalculate(&mut workbook, OPTIONS)?;
+    recalculate(&mut workbook, OPTIONS)?;
     assert_eq!(value_of(&workbook, 0, 0)?, Value::Number(5.0));
+    Ok(())
+}
+
+#[test]
+fn a_text_that_cannot_be_read_is_counted_as_unread() -> Result<(), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    workbook.add_numbered_external_link(1, "ext.xlsx");
+    let mut sheet = workbook.sheet_builder("S1");
+    put(
+        &mut sheet,
+        0,
+        0,
+        Value::Number(5.0),
+        Some("[1]Ext!A1"),
+        true,
+    )?;
+    sheet.finish();
+    let report = recalculate(&mut workbook, OPTIONS)?;
     assert_eq!(report.unread, 1);
     Ok(())
 }
@@ -313,6 +356,12 @@ fn a_branch_that_reads_its_own_cell_and_is_not_taken_gives_the_branch_that_is()
 -> Result<(), Box<dyn StdError>> {
     let (workbook, _) = after_a_branch_not_taken()?;
     assert_eq!(value_of(&workbook, 0, 0)?, Value::Number(5.0));
+    Ok(())
+}
+
+#[test]
+fn a_reader_of_a_branch_that_is_taken_reads_its_value() -> Result<(), Box<dyn StdError>> {
+    let (workbook, _) = after_a_branch_not_taken()?;
     assert_eq!(value_of(&workbook, 0, 1)?, Value::Number(6.0));
     Ok(())
 }
@@ -443,22 +492,32 @@ fn the_readers_of_a_loop_are_calculated_again() -> Result<(), Box<dyn StdError>>
 }
 
 #[test]
-fn a_volatile_cell_that_reads_itself_reaches_its_readers() -> Result<(), Box<dyn StdError>> {
+fn a_volatile_cell_reaches_the_readers_of_the_stale_cell_that_reads_it()
+-> Result<(), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
-    // `A1` reads itself, `B1` reads it; `C1` is stale and reads `NOW()` in `D1`, `E1` reads `C1`.
-    put(&mut sheet, 0, 0, Value::Number(5.0), Some("A1"), false)?;
-    put(&mut sheet, 0, 1, Value::Number(-1.0), Some("A1+1"), false)?;
+    // `C1` is stale and reads `NOW()` in `D1`, `E1` reads `C1`.
     put(&mut sheet, 0, 2, Value::Number(-1.0), Some("D1+1"), true)?;
     put(&mut sheet, 0, 3, Value::Number(-1.0), Some("NOW()"), false)?;
     put(&mut sheet, 0, 4, Value::Number(-1.0), Some("C1+1"), false)?;
+    sheet.finish();
+    recalculate(&mut workbook, OPTIONS)?;
+    assert_eq!(value_of(&workbook, 0, 4)?, Value::Number(46_002.5));
+    Ok(())
+}
+
+#[test]
+fn the_reader_of_a_cell_that_reads_itself_is_a_circular_error() -> Result<(), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    put(&mut sheet, 0, 0, Value::Number(5.0), Some("A1"), false)?;
+    put(&mut sheet, 0, 1, Value::Number(-1.0), Some("A1+1"), false)?;
     sheet.finish();
     recalculate(&mut workbook, OPTIONS)?;
     assert_eq!(
         value_of(&workbook, 0, 1)?,
         Value::Error(ErrorKind::Other("Err:522".into()))
     );
-    assert_eq!(value_of(&workbook, 0, 4)?, Value::Number(46_002.5));
     Ok(())
 }
 
@@ -815,6 +874,19 @@ fn concatenate_maps_over_a_range_where_an_array_is_calculated() -> Result<(), Bo
         CellPos { row: 0, col: 4 },
         "OR(CONCATENATE(A1:A3)<>\"\")",
     )?;
+    sheet.finish();
+    recalculate(&mut workbook, OPTIONS)?;
+    assert_eq!(value_of(&workbook, 0, 4)?, Value::Bool(true));
+    Ok(())
+}
+
+#[test]
+fn concatenate_maps_over_a_range_where_a_sumproduct_is_calculated() -> Result<(), Box<dyn StdError>>
+{
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    put(&mut sheet, 0, 0, Value::Text("x".into()), None, false)?;
+    put(&mut sheet, 2, 0, Value::Text("y".into()), None, false)?;
     put(
         &mut sheet,
         0,
@@ -825,7 +897,6 @@ fn concatenate_maps_over_a_range_where_an_array_is_calculated() -> Result<(), Bo
     )?;
     sheet.finish();
     recalculate(&mut workbook, OPTIONS)?;
-    assert_eq!(value_of(&workbook, 0, 4)?, Value::Bool(true));
     assert_eq!(value_of(&workbook, 0, 6)?, Value::Number(2.0));
     Ok(())
 }
@@ -934,15 +1005,28 @@ fn a_lookup_that_finds_its_value_does_not_read_the_cells_after_it() -> Result<()
 {
     let (workbook, _) = after_lookups_that_find_their_value()?;
     assert_eq!(value_of(&workbook, 0, 0)?, Value::Number(1.0));
+    Ok(())
+}
+
+#[test]
+fn a_cell_after_the_value_that_a_lookup_finds_reads_the_lookup() -> Result<(), Box<dyn StdError>> {
+    let (workbook, _) = after_lookups_that_find_their_value()?;
     assert_eq!(value_of(&workbook, 1, 2)?, Value::Number(2.0));
+    Ok(())
+}
+
+#[test]
+fn a_lookup_that_finds_its_value_before_the_cell_that_reads_it_gives_its_position()
+-> Result<(), Box<dyn StdError>> {
+    let (workbook, _) = after_lookups_that_find_their_value()?;
+    assert_eq!(value_of(&workbook, 3, 0)?, Value::Number(1.0));
     Ok(())
 }
 
 #[test]
 fn a_lookup_that_finds_its_value_before_the_cell_that_reads_it_is_no_circular_reference()
 -> Result<(), Box<dyn StdError>> {
-    let (workbook, report) = after_lookups_that_find_their_value()?;
-    assert_eq!(value_of(&workbook, 3, 0)?, Value::Number(1.0));
+    let (_, report) = after_lookups_that_find_their_value()?;
     assert_eq!(report.circular, 0);
     Ok(())
 }
@@ -1192,6 +1276,10 @@ fn an_offset_is_under_a_day() {
             Some(minutes)
         );
     }
+}
+
+#[test]
+fn an_offset_of_a_day_or_more_is_refused() {
     for minutes in [1_440, -1_440, i16::MAX, i16::MIN] {
         assert_eq!(Offset::from_minutes(minutes), None, "{minutes}");
     }
@@ -1222,8 +1310,20 @@ fn local_clock_reads_utc_on_webassembly() -> Result<(), Box<dyn StdError>> {
 fn local_clock_warns_once_on_webassembly() -> Result<(), Box<dyn StdError>> {
     let report = report_at_clock(Clock::Local, "NOW()+TODAY()")?;
     assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
+    Ok(())
+}
+
+/// The warning of the local clock names it.
+#[cfg(target_family = "wasm")]
+#[test]
+fn the_warning_of_the_local_clock_on_webassembly_names_the_local_clock()
+-> Result<(), Box<dyn StdError>> {
+    let report = report_at_clock(Clock::Local, "NOW()+TODAY()")?;
     assert!(
-        report.warnings[0].contains("local"),
+        report
+            .warnings
+            .first()
+            .is_some_and(|warning| warning.contains("local")),
         "{:?}",
         report.warnings
     );

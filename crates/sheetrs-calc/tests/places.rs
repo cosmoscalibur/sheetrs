@@ -37,22 +37,46 @@ fn book() -> Result<Workbook, Box<dyn std::error::Error>> {
 }
 
 #[test]
-fn a_reference_that_gives_its_place_is_a_place_of_the_cone_and_not_an_area() -> TestResult {
+fn a_reference_that_gives_its_place_is_a_place_of_the_cone() -> TestResult {
     let workbook = book()?;
     let dependencies = Dependencies::of(&workbook);
     let cone = dependencies.cone(&workbook, 0, at(0, 0), at(0, 0));
-    assert_eq!(cone.areas.len(), 0);
     assert_eq!(cone.places, vec![one(4, 0), one(4, 1)]);
     Ok(())
 }
 
 #[test]
-fn a_cone_lists_apart_the_areas_and_the_places_that_a_cell_is_read_by() -> TestResult {
+fn a_reference_that_gives_its_place_is_no_area_of_the_cone() -> TestResult {
+    let workbook = book()?;
+    let dependencies = Dependencies::of(&workbook);
+    let cone = dependencies.cone(&workbook, 0, at(0, 0), at(0, 0));
+    assert_eq!(cone.areas.len(), 0);
+    Ok(())
+}
+
+#[test]
+fn a_cone_lists_the_areas_that_a_cell_is_read_by() -> TestResult {
     let workbook = book()?;
     let dependencies = Dependencies::of(&workbook);
     let cone = dependencies.cone(&workbook, 0, at(1, 0), at(1, 0));
     assert_eq!(cone.areas, vec![one(0, 2)]);
+    Ok(())
+}
+
+#[test]
+fn a_cone_lists_the_places_that_a_cell_is_read_by() -> TestResult {
+    let workbook = book()?;
+    let dependencies = Dependencies::of(&workbook);
+    let cone = dependencies.cone(&workbook, 0, at(1, 0), at(1, 0));
     assert_eq!(cone.places, vec![one(0, 3)]);
+    Ok(())
+}
+
+#[test]
+fn the_areas_of_the_cone_are_reached_through_formulas() -> TestResult {
+    let workbook = book()?;
+    let cone = Dependencies::of(&workbook).cone(&workbook, 0, at(2, 0), at(2, 0));
+    assert_eq!(cone.areas, vec![one(0, 0)]);
     Ok(())
 }
 
@@ -60,7 +84,6 @@ fn a_cone_lists_apart_the_areas_and_the_places_that_a_cell_is_read_by() -> TestR
 fn the_places_of_the_cone_are_reached_through_formulas() -> TestResult {
     let workbook = book()?;
     let cone = Dependencies::of(&workbook).cone(&workbook, 0, at(2, 0), at(2, 0));
-    assert_eq!(cone.areas, vec![one(0, 0)]);
     assert_eq!(cone.places, vec![one(4, 0), one(4, 1)]);
     Ok(())
 }
@@ -117,9 +140,13 @@ fn a_changed_cell_calculates_the_three_position_readers() -> TestResult {
 #[test]
 fn a_changed_cell_gives_the_position_readers_their_values() -> TestResult {
     let (workbook, _) = after_a_change_of_a5()?;
-    assert_eq!(number_at(&workbook, at(0, 1))?, Value::Number(5.0));
-    assert_eq!(number_at(&workbook, at(1, 1))?, Value::Bool(true));
-    assert_eq!(number_at(&workbook, at(2, 1))?, Value::Number(3.0));
+    for (row, want, reader) in [
+        (0, Value::Number(5.0), "ROW"),
+        (1, Value::Bool(true), "ISFORMULA"),
+        (2, Value::Number(3.0), "COLUMNS"),
+    ] {
+        assert_eq!(number_at(&workbook, at(row, 1))?, want, "{reader}");
+    }
     Ok(())
 }
 

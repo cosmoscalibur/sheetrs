@@ -2749,7 +2749,7 @@ mod tests {
     }
 
     #[test]
-    fn a_reader_keeps_no_more_groups_than_its_limit_and_reads_every_member() {
+    fn a_reader_reads_every_member_of_more_groups_than_its_limit() {
         let workbook = workbook_of_shared_groups();
         let view = workbook.sheet("S").expect("the sheet");
         let mut reader = Reader::new(
@@ -2767,9 +2767,30 @@ mod tests {
             assert!(
                 reader
                     .read(&view, 0, member, FormulaRef::Shared { index: group })
-                    .is_some()
+                    .is_some(),
+                "group {group}"
             );
-            assert!(reader.groups.len() <= GROUPS_KEPT);
+        }
+    }
+
+    #[test]
+    fn a_reader_keeps_no_more_groups_than_its_limit() {
+        let workbook = workbook_of_shared_groups();
+        let view = workbook.sheet("S").expect("the sheet");
+        let mut reader = Reader::new(
+            &workbook,
+            Context {
+                names: &[],
+                sheets: Some(&["S"]),
+            },
+        );
+        for group in 0..shared_groups() {
+            let member = CellPos {
+                row: 2 * group + 1,
+                col: 0,
+            };
+            let _ = reader.read(&view, 0, member, FormulaRef::Shared { index: group });
+            assert!(reader.groups.len() <= GROUPS_KEPT, "group {group}");
         }
     }
 
@@ -2857,10 +2878,17 @@ mod tests {
     }
 
     #[test]
-    fn a_refresh_of_a_graph_that_has_not_changed_keeps_every_formula() {
+    fn a_refresh_of_a_graph_that_has_not_changed_is_a_success() {
         let workbook = workbook();
         let mut graph = Graph::of(&workbook);
         assert!(graph.refresh(&workbook));
+    }
+
+    #[test]
+    fn a_refresh_of_a_graph_that_has_not_changed_keeps_every_formula_live() {
+        let workbook = workbook();
+        let mut graph = Graph::of(&workbook);
+        let _ = graph.refresh(&workbook);
         assert_eq!(
             graph.entries.iter().filter(|entry| entry.live()).count(),
             11
@@ -3125,16 +3153,37 @@ mod tests {
     fn the_threads_that_read_the_formulas_do_not_change_the_areas() {
         let (one, two) = graphs_of_one_and_of_two_threads();
         assert_eq!(one.areas, two.areas);
+    }
+
+    // A target without threads cannot start the second one.
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn the_threads_that_read_the_formulas_do_not_change_the_ids_of_the_areas() {
+        let (one, two) = graphs_of_one_and_of_two_threads();
         assert_eq!(one.area_ids, two.area_ids);
+    }
+
+    // A target without threads cannot start the second one.
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn the_threads_that_read_the_formulas_do_not_change_the_index() {
+        let (one, two) = graphs_of_one_and_of_two_threads();
         assert_eq!(one.index, two.index);
     }
 
     // A target without threads cannot start the second one.
     #[cfg(not(target_family = "wasm"))]
     #[test]
-    fn the_threads_that_read_the_formulas_do_not_change_the_places_or_the_unreadable_texts() {
+    fn the_threads_that_read_the_formulas_do_not_change_the_places() {
         let (one, two) = graphs_of_one_and_of_two_threads();
         assert_eq!(one.places, two.places);
+    }
+
+    // A target without threads cannot start the second one.
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn the_threads_that_read_the_formulas_do_not_change_the_unreadable_texts() {
+        let (one, two) = graphs_of_one_and_of_two_threads();
         assert_eq!(one.unreadable, two.unreadable);
     }
 
