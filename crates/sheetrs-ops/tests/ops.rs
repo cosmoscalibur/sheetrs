@@ -214,16 +214,16 @@ fn array_probes() -> Vec<ArrayProbe> {
     .collect()
 }
 
-/// An operation that reaches part of an array formula, or inserts a line where the array starts, is refused as the office
-/// refuses it, and one that moves it whole, removes it whole or leaves it alone is not.
-#[test]
-fn array_formula_edits_are_refused_as_the_office_refuses_them() -> TestResult {
+/// The probes of the table that the office refused (`refused`) or did not, each applied over its
+/// array, and the name of those whose result is not the expected one.
+fn array_probes_of_the_office(refused: bool) -> Result<(), Box<dyn std::error::Error>> {
     let table = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../sheetrs-testkit/data/array_edit_observations.tsv"
     ));
     let probes = array_probes();
     let mut seen = 0;
+    let mut found = Vec::new();
     for line in table.lines() {
         let fields: Vec<&str> = line.split('\t').collect();
         let Some((name, first, last, operation)) = probes
@@ -232,21 +232,56 @@ fn array_formula_edits_are_refused_as_the_office_refuses_them() -> TestResult {
         else {
             continue;
         };
-        let refused = fields[1] != "ok";
+        if (fields[1] != "ok") != refused {
+            continue;
+        }
         let mut workbook = make_workbook_with_lone_array(*first, *last)?;
         let result = apply(&mut workbook, operation);
-        if refused {
-            assert!(
-                matches!(result, Err(Error::ArrayFormula)),
-                "{name}: {result:?}"
-            );
+        let as_expected = if refused {
+            matches!(result, Err(Error::ArrayFormula))
         } else {
-            assert!(result.is_ok(), "{name}: {result:?}");
+            result.is_ok()
+        };
+        if !as_expected {
+            found.push(format!("{name}: {result:?}"));
         }
         seen += 1;
     }
-    assert_eq!(seen, probes.len(), "a probe of the table is missing");
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    assert!(
+        seen > 0,
+        "the table has probes that the office refused: {refused}"
+    );
     Ok(())
+}
+
+/// An operation that reaches part of an array formula, or inserts a line where the array starts, is refused as the office
+/// refuses it.
+#[test]
+fn array_formula_edits_are_refused_as_the_office_refuses_them() -> TestResult {
+    array_probes_of_the_office(true)
+}
+
+/// An operation that moves an array formula whole, removes it whole or leaves it alone is not refused.
+#[test]
+fn array_formula_edits_that_the_office_accepts_are_accepted() -> TestResult {
+    array_probes_of_the_office(false)
+}
+
+#[test]
+fn every_array_probe_is_in_the_table_of_the_office() {
+    let table = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../sheetrs-testkit/data/array_edit_observations.tsv"
+    ));
+    for (name, ..) in array_probes() {
+        assert!(
+            table
+                .lines()
+                .any(|line| line.split('\t').next() == Some(name)),
+            "{name} is not in the table"
+        );
+    }
 }
 
 /// A workbook whose sheet `S1` holds `SHEET()` in `A1` and `SHEETS()` in `A2`, copied to `Copy` right after it, and
@@ -938,9 +973,9 @@ fn noted_cells(workbook: &Workbook) -> (Vec<String>, Vec<String>) {
 }
 
 /// What the office was observed to leave of four notes when rows or columns are inserted or deleted
-/// (`note_observations.tsv`): they move with their cells and the one of a deleted line goes.
-#[test]
-fn notes_follow_the_lines_that_are_inserted_or_deleted_as_the_office_has_them() -> TestResult {
+/// (`note_observations.tsv`): they move with their cells and the one of a deleted line goes. The
+/// notes that `drawing` says are those whose drawing is placed, and otherwise those whose text is kept.
+fn notes_after_the_edits(drawing: bool) -> TestResult {
     let table = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../sheetrs-testkit/data/note_observations.tsv"
@@ -1000,14 +1035,29 @@ fn notes_follow_the_lines_that_are_inserted_or_deleted_as_the_office_has_them() 
             cells
         };
         let (comments, placed) = (sorted(comments), sorted(placed));
-        if comments != expected || placed != expected {
-            found.push(format!(
-                "{name}: office {expected:?}, texts {comments:?}, drawing {placed:?}"
-            ));
+        let (kind, got) = if drawing {
+            ("drawing", placed)
+        } else {
+            ("texts", comments)
+        };
+        if got != expected {
+            found.push(format!("{name}: office {expected:?}, {kind} {got:?}"));
         }
     }
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
+}
+
+#[test]
+fn the_texts_of_notes_follow_the_lines_that_are_inserted_or_deleted_as_the_office_has_them()
+-> TestResult {
+    notes_after_the_edits(false)
+}
+
+#[test]
+fn the_drawings_of_notes_follow_the_lines_that_are_inserted_or_deleted_as_the_office_has_them()
+-> TestResult {
+    notes_after_the_edits(true)
 }
 
 #[test]
@@ -4315,8 +4365,11 @@ fn the_shared_formula_of_a_copy_reads_as_the_one_of_the_sheet() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn sheet_copy_takes_sheet_names() -> TestResult {
+type ScopedName = (String, String, String);
+
+/// The names of a workbook of three sheets after `B` is copied to `X`, as (scope, name, expression)
+/// sorted, and the names that the workbook had.
+fn names_after_copying_b() -> Result<Vec<ScopedName>, Box<dyn std::error::Error>> {
     let mut workbook = workbook_of_three()?;
     named(&mut workbook, "own", Some(1), "B!$A$1");
     named(&mut workbook, "other", Some(1), "C!$A$1");
@@ -4326,9 +4379,8 @@ fn sheet_copy_takes_sheet_names() -> TestResult {
     named(&mut workbook, "shadowed", None, "B!$A$4");
     named(&mut workbook, "of_c", Some(2), "B!$A$1");
     apply(&mut workbook, &duplicate("B", Some("X"), 1))?;
-    assert_eq!(sheet_names(&workbook), ["A", "X", "B", "C"]);
     let sheets = sheet_names(&workbook);
-    let mut found: Vec<(String, String, String)> = workbook
+    let mut found: Vec<ScopedName> = workbook
         .names()
         .iter()
         .map(|name| {
@@ -4340,28 +4392,91 @@ fn sheet_copy_takes_sheet_names() -> TestResult {
         })
         .collect();
     found.sort();
-    let expected: Vec<(String, String, String)> = [
-        ("", "both", "B!$A$2"),
-        ("", "elsewhere", "A!$A$1"),
-        ("", "shadowed", "B!$A$4"),
-        ("B", "other", "C!$A$1"),
-        ("B", "own", "B!$A$1"),
-        ("B", "shadowed", "B!$A$3"),
-        ("C", "of_c", "B!$A$1"),
-        ("X", "both", "X!$A$2"),
-        // C was at the place that is now B's.
-        ("X", "other", "B!$A$1"),
-        ("X", "own", "X!$A$1"),
-        ("X", "shadowed", "X!$A$3"),
-    ]
-    .map(|(scope, name, expression)| (scope.to_owned(), name.to_owned(), expression.to_owned()))
-    .into();
-    assert_eq!(found, expected);
+    Ok(found)
+}
+
+fn scoped(scope: &str, name: &str, expression: &str) -> ScopedName {
+    (scope.to_owned(), name.to_owned(), expression.to_owned())
+}
+
+#[test]
+fn sheet_copy_places_the_copy_at_its_position() -> TestResult {
+    let mut workbook = workbook_of_three()?;
+    apply(&mut workbook, &duplicate("B", Some("X"), 1))?;
+    assert_eq!(sheet_names(&workbook), ["A", "X", "B", "C"]);
     Ok(())
 }
 
 #[test]
-fn sheet_copy_takes_the_names_that_cover_the_sheet_and_the_names_that_read_them() -> TestResult {
+fn sheet_copy_leaves_the_names_that_were_there() -> TestResult {
+    let before: Vec<ScopedName> = names_after_copying_b()?
+        .into_iter()
+        .filter(|(scope, ..)| scope != "X")
+        .collect();
+    let expected: Vec<ScopedName> = vec![
+        scoped("", "both", "B!$A$2"),
+        scoped("", "elsewhere", "A!$A$1"),
+        scoped("", "shadowed", "B!$A$4"),
+        scoped("B", "other", "C!$A$1"),
+        scoped("B", "own", "B!$A$1"),
+        scoped("B", "shadowed", "B!$A$3"),
+        scoped("C", "of_c", "B!$A$1"),
+    ];
+    assert_eq!(before, expected);
+    Ok(())
+}
+
+#[test]
+fn sheet_copy_takes_the_names_of_the_sheet_with_its_own_references_on_the_copy() -> TestResult {
+    let copied: Vec<ScopedName> = names_after_copying_b()?
+        .into_iter()
+        .filter(|(scope, name, _)| scope == "X" && matches!(name.as_str(), "own" | "shadowed"))
+        .collect();
+    assert_eq!(
+        copied,
+        [
+            scoped("X", "own", "X!$A$1"),
+            scoped("X", "shadowed", "X!$A$3")
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn sheet_copy_takes_the_global_names_that_read_the_sheet_as_names_of_the_copy() -> TestResult {
+    let copied: Vec<ScopedName> = names_after_copying_b()?
+        .into_iter()
+        .filter(|(scope, name, _)| scope == "X" && name == "both")
+        .collect();
+    assert_eq!(copied, [scoped("X", "both", "X!$A$2")]);
+    Ok(())
+}
+
+/// The name of the sheet reads another sheet by its place: `C` was at the place that is now `B`'s.
+#[test]
+fn a_copied_name_that_reads_another_sheet_reads_the_place_that_sheet_had() -> TestResult {
+    let copied: Vec<ScopedName> = names_after_copying_b()?
+        .into_iter()
+        .filter(|(scope, name, _)| scope == "X" && name == "other")
+        .collect();
+    assert_eq!(copied, [scoped("X", "other", "B!$A$1")]);
+    Ok(())
+}
+
+#[test]
+fn sheet_copy_does_not_take_a_global_name_that_does_not_read_the_sheet() -> TestResult {
+    let copied: Vec<String> = names_after_copying_b()?
+        .into_iter()
+        .filter(|(scope, ..)| scope == "X")
+        .map(|(_, name, _)| name)
+        .collect();
+    assert_eq!(copied, ["both", "other", "own", "shadowed"]);
+    Ok(())
+}
+
+/// The names of the copy `X` of `B`, as (name, expression) sorted, in a workbook whose names cover
+/// `B` and read each other.
+fn names_of_the_copy_of_b() -> Result<Vec<(String, String)>, Box<dyn std::error::Error>> {
     let mut workbook = workbook_of_three()?;
     named(&mut workbook, "base", None, "B!$A$1");
     named(&mut workbook, "chain", None, "base");
@@ -4378,15 +4493,40 @@ fn sheet_copy_takes_the_names_that_cover_the_sheet_and_the_names_that_read_them(
         .map(|name| (name.name.clone(), name.expression.replace('\'', "")))
         .collect();
     copies.sort();
-    let expected: Vec<(String, String)> = [
-        ("base", "X!$A$1"),
-        ("cellname", "X!$A$2"),
-        ("chain", "base"),
-        ("mid", "A:C!$A$1"),
-    ]
-    .map(|(name, expression)| (name.to_owned(), expression.to_owned()))
-    .into();
-    assert_eq!(copies, expected);
+    Ok(copies)
+}
+
+fn pair(name: &str, expression: &str) -> (String, String) {
+    (name.to_owned(), expression.to_owned())
+}
+
+#[test]
+fn sheet_copy_takes_the_names_that_cover_the_sheet_with_the_copy_in_their_cells() -> TestResult {
+    let copies: Vec<(String, String)> = names_of_the_copy_of_b()?
+        .into_iter()
+        .filter(|(name, _)| matches!(name.as_str(), "base" | "cellname"))
+        .collect();
+    assert_eq!(copies, [pair("base", "X!$A$1"), pair("cellname", "X!$A$2")]);
+    Ok(())
+}
+
+#[test]
+fn sheet_copy_takes_the_names_that_read_them_as_they_are_written() -> TestResult {
+    let copies: Vec<(String, String)> = names_of_the_copy_of_b()?
+        .into_iter()
+        .filter(|(name, _)| matches!(name.as_str(), "chain" | "mid"))
+        .collect();
+    assert_eq!(copies, [pair("chain", "base"), pair("mid", "A:C!$A$1")]);
+    Ok(())
+}
+
+#[test]
+fn sheet_copy_takes_no_other_name() -> TestResult {
+    let names: Vec<String> = names_of_the_copy_of_b()?
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(names, ["base", "cellname", "chain", "mid"]);
     Ok(())
 }
 
@@ -6710,78 +6850,119 @@ fn name_probes() -> Vec<(&'static str, &'static str, &'static str, bool)> {
         .collect()
 }
 
-/// A sheet is found by the name that the office takes for its own, and a second sheet cannot take it.
+/// A sheet is found by the name that the office takes for its own.
 #[test]
 fn a_sheet_is_found_as_the_office_finds_it() {
     for (kind, name, other, yes) in name_probes() {
+        if kind != "match" {
+            continue;
+        }
         let mut workbook = Workbook::new();
         workbook.sheet_builder(name).finish();
-        if kind == "match" {
-            let result = apply(&mut workbook, &rename_sheet(other, "Zz"));
-            assert_eq!(
-                result.is_ok(),
-                yes,
-                "{name:?} found by {other:?}: {result:?}"
-            );
-            if !yes {
-                assert!(matches!(result, Err(Error::NoSuchSheet(_))), "{result:?}");
-            }
-        } else {
-            workbook.sheet_builder("Second").finish();
-            let result = apply(&mut workbook, &rename_sheet("Second", other));
-            assert_eq!(
-                result.is_ok(),
-                yes,
-                "{name:?} taken by {other:?}: {result:?}"
-            );
-            if !yes {
-                assert!(matches!(result, Err(Error::SheetExists(_))), "{result:?}");
-            }
+        let result = apply(&mut workbook, &rename_sheet(other, "Zz"));
+        assert_eq!(
+            result.is_ok(),
+            yes,
+            "{name:?} found by {other:?}: {result:?}"
+        );
+        if !yes {
+            assert!(matches!(result, Err(Error::NoSuchSheet(_))), "{result:?}");
         }
     }
 }
 
-/// A defined name is found, to rename and to delete, by the name that the office takes for its own, and a second one
-/// cannot take it.
+/// A second sheet cannot take the name that the office takes for the one that is there.
 #[test]
-fn a_defined_name_is_found_as_the_office_finds_it() -> TestResult {
-    let target = |name: &str| sheetrs_ops::NameRef {
-        name: name.to_owned(),
-        sheet: None,
-    };
+fn a_second_sheet_cannot_take_a_name_that_the_office_takes_for_the_first() {
     for (kind, name, other, yes) in name_probes() {
+        if kind != "rename" {
+            continue;
+        }
         let mut workbook = Workbook::new();
-        put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
-        workbook.define_name(name_of(name, None));
-        if kind == "match" {
-            let mut renaming = workbook.clone();
-            let renamed = apply(&mut renaming, &rename_name(other, None, "Zz"));
-            assert_eq!(
-                renamed.is_ok(),
-                yes,
-                "{name:?} found by {other:?}: {renamed:?}"
-            );
-            let deleted = apply(&mut workbook, &Operation::delete_name(target(other)));
-            assert_eq!(
-                deleted.is_ok(),
-                yes,
-                "{name:?} found by {other:?}: {deleted:?}"
-            );
-        } else {
-            workbook.define_name(name_of("Second", None));
-            let result = apply(&mut workbook, &rename_name("Second", None, other));
-            // A character that a defined name cannot hold is refused before the names are compared.
-            if matches!(result, Err(Error::InvalidName { .. })) {
-                continue;
-            }
-            assert_eq!(
-                result.is_ok(),
-                yes,
-                "{name:?} taken by {other:?}: {result:?}"
-            );
-            if !yes {
-                assert!(matches!(result, Err(Error::NameExists(_))), "{result:?}");
-            }
+        workbook.sheet_builder(name).finish();
+        workbook.sheet_builder("Second").finish();
+        let result = apply(&mut workbook, &rename_sheet("Second", other));
+        assert_eq!(
+            result.is_ok(),
+            yes,
+            "{name:?} taken by {other:?}: {result:?}"
+        );
+        if !yes {
+            assert!(matches!(result, Err(Error::SheetExists(_))), "{result:?}");
+        }
+    }
+}
+
+fn workbook_with_the_name(name: &str) -> Result<Workbook, Box<dyn std::error::Error>> {
+    let mut workbook = Workbook::new();
+    put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
+    workbook.define_name(name_of(name, None));
+    Ok(workbook)
+}
+
+/// A defined name is found, to rename, by the name that the office takes for its own.
+#[test]
+fn a_defined_name_is_found_to_rename_as_the_office_finds_it() -> TestResult {
+    for (kind, name, other, yes) in name_probes() {
+        if kind != "match" {
+            continue;
+        }
+        let mut workbook = workbook_with_the_name(name)?;
+        let renamed = apply(&mut workbook, &rename_name(other, None, "Zz"));
+        assert_eq!(
+            renamed.is_ok(),
+            yes,
+            "{name:?} found by {other:?}: {renamed:?}"
+        );
+    }
+    Ok(())
+}
+
+/// A defined name is found, to delete, by the name that the office takes for its own.
+#[test]
+fn a_defined_name_is_found_to_delete_as_the_office_finds_it() -> TestResult {
+    for (kind, name, other, yes) in name_probes() {
+        if kind != "match" {
+            continue;
+        }
+        let mut workbook = workbook_with_the_name(name)?;
+        let deleted = apply(
+            &mut workbook,
+            &Operation::delete_name(sheetrs_ops::NameRef {
+                name: other.to_owned(),
+                sheet: None,
+            }),
+        );
+        assert_eq!(
+            deleted.is_ok(),
+            yes,
+            "{name:?} found by {other:?}: {deleted:?}"
+        );
+    }
+    Ok(())
+}
+
+/// A second defined name cannot take the name that the office takes for the one that is there.
+#[test]
+fn a_second_defined_name_cannot_take_a_name_that_the_office_takes_for_the_first() -> TestResult {
+    for (kind, name, other, yes) in name_probes() {
+        if kind != "rename" {
+            continue;
+        }
+        let mut workbook = workbook_with_the_name(name)?;
+        workbook.define_name(name_of("Second", None));
+        let result = apply(&mut workbook, &rename_name("Second", None, other));
+        // A character that a defined name cannot hold is refused before the names are compared.
+        if matches!(result, Err(Error::InvalidName { .. })) {
+            continue;
+        }
+        assert_eq!(
+            result.is_ok(),
+            yes,
+            "{name:?} taken by {other:?}: {result:?}"
+        );
+        if !yes {
+            assert!(matches!(result, Err(Error::NameExists(_))), "{result:?}");
         }
     }
     Ok(())
@@ -8167,8 +8348,7 @@ fn build_sheet_range_workbook(
 /// one sheet of a workbook of four (`sheet_range_deletion_observations.tsv`, by
 /// `observe_sheet_range_deletion.py`): the text of each formula and its result once the formulas
 /// that the deletion flags are calculated again.
-#[test]
-fn deletion_into_a_sheet_of_a_range_rewrites_as_the_office_does() -> TestResult {
+fn deletion_into_a_sheet_of_a_range(text_only: bool) -> TestResult {
     let table = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../sheetrs-testkit/data/sheet_range_deletion_observations.tsv"
@@ -8225,7 +8405,12 @@ fn deletion_into_a_sheet_of_a_range_rewrites_as_the_office_does() -> TestResult 
             } else {
                 Value::Number(formula.shown.parse()?)
             };
-            if text != normalized(&formula.after)? || cell.value != shown {
+            let differs = if text_only {
+                text != normalized(&formula.after)?
+            } else {
+                cell.value != shown
+            };
+            if differs {
                 found.push(format!(
                     "{edit} in {place}: {} is {text} = {:?}, the office {} = {}",
                     formula.before, cell.value, formula.after, formula.shown
@@ -8235,4 +8420,14 @@ fn deletion_into_a_sheet_of_a_range_rewrites_as_the_office_does() -> TestResult 
     }
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
+}
+
+#[test]
+fn deletion_into_a_sheet_of_a_range_rewrites_as_the_office_does() -> TestResult {
+    deletion_into_a_sheet_of_a_range(true)
+}
+
+#[test]
+fn deletion_into_a_sheet_of_a_range_calculates_as_the_office_does() -> TestResult {
+    deletion_into_a_sheet_of_a_range(false)
 }
