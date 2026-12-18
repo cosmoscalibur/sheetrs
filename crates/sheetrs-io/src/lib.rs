@@ -775,26 +775,47 @@ mod tests {
         assert_eq!(serial("1900-01-01"), Some(-1_460.0));
     }
 
+    fn digits(negative: bool, digits: &str, exponent: i32) -> FifteenDigits {
+        FifteenDigits {
+            negative,
+            digits: digits.to_owned(),
+            exponent,
+        }
+    }
+
     #[test]
-    fn fifteen_digits_drop_trailing_zeros() {
-        let digits = |negative: bool, digits: &str, exponent| {
-            Some(FifteenDigits {
-                negative,
-                digits: digits.to_owned(),
-                exponent,
-            })
-        };
-        assert_eq!(fifteen_digits(0.1 + 0.2), digits(false, "3", -1));
-        assert_eq!(fifteen_digits(-1234.5), digits(true, "12345", 3));
+    fn fifteen_digits_drop_the_error_of_a_sum() {
+        assert_eq!(fifteen_digits(0.1 + 0.2), Some(digits(false, "3", -1)));
+    }
+
+    #[test]
+    fn fifteen_digits_keep_the_sign() {
+        assert_eq!(fifteen_digits(-1234.5), Some(digits(true, "12345", 3)));
+    }
+
+    #[test]
+    fn fifteen_digits_round_the_fifteenth_digit_and_drop_its_zeros() {
         assert_eq!(
             fifteen_digits(3_395.843_825_702_095),
-            digits(false, "33958438257021", 3)
+            Some(digits(false, "33958438257021", 3))
         );
+    }
+
+    #[test]
+    fn fifteen_digits_carry_into_the_exponent() {
         assert_eq!(
             fifteen_digits(9.999_999_999_999_999_5),
-            digits(false, "1", 1)
+            Some(digits(false, "1", 1))
         );
+    }
+
+    #[test]
+    fn zero_has_no_fifteen_digits() {
         assert_eq!(fifteen_digits(0.0), None);
+    }
+
+    #[test]
+    fn nan_has_no_fifteen_digits() {
         assert_eq!(fifteen_digits(f64::NAN), None);
     }
 }
