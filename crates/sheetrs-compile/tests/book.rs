@@ -183,13 +183,27 @@ fn ods_book_written_holds_the_inputs_put_in_and_the_formulas_calculated() -> Tes
     assert_written_book_holds_the_inputs_and_their_formulas(BookFormat::Ods)
 }
 
-/// What the compiled form leaves out is in the book that the artifact writes: the styles, the
-/// validations and the parts of the package that no calculation reads, as the file held them.
-#[test]
-fn xlsx_book_written_carries_what_the_compiled_form_leaves_out() -> TestResult {
+/// The book of `styled`, compiled with its file embedded, and the file.
+fn compiled_with_the_file() -> Result<(Book, sheetrs_compile::Compiled), Box<dyn std::error::Error>>
+{
     let book = file_of(&styled()?, BookFormat::Xlsx)?;
     let compiled = compile(&mut read_book(&book)?, None, Some(book.clone()))?;
-    // The compiled form holds no styles, validations or notes.
+    Ok((book, compiled))
+}
+
+/// The XLSX file that the artifact of `compiled_with_the_file` writes with the input `S!A1` put in.
+fn written_with_the_file() -> Result<(Book, Vec<u8>), Box<dyn std::error::Error>> {
+    let (book, compiled) = compiled_with_the_file()?;
+    let mut program = Program::load(&compiled.payload)?;
+    let inputs = Values::from_json(br#"{"S!A1": 0.5}"#)?;
+    let out = written(&program.run_book(&inputs, &options())?, BookFormat::Xlsx)?;
+    Ok((book, out))
+}
+
+/// The compiled form holds no validations or parts of the package.
+#[test]
+fn the_compiled_form_holds_no_validations_or_parts_of_the_package() -> TestResult {
+    let (_, compiled) = compiled_with_the_file()?;
     let pruned = sheetrs_compile::workbook_of(&compiled.payload)?;
     assert_eq!(pruned.sheet("S").expect("sheet").validations(), []);
     assert!(
@@ -197,9 +211,14 @@ fn xlsx_book_written_carries_what_the_compiled_form_leaves_out() -> TestResult {
             .opaque()
             .is_none_or(|package| package.parts.is_empty())
     );
-    let mut program = Program::load(&compiled.payload)?;
-    let inputs = Values::from_json(br#"{"S!A1": 0.5}"#)?;
-    let out = written(&program.run_book(&inputs, &options())?, BookFormat::Xlsx)?;
+    Ok(())
+}
+
+/// The parts of the package that no calculation reads, and the styles, are in the book that the artifact writes as the
+/// file held them.
+#[test]
+fn xlsx_book_written_carries_the_parts_of_the_package_as_the_file_held_them() -> TestResult {
+    let (book, out) = written_with_the_file()?;
     for name in [
         "xl/comments1.xml",
         "xl/drawings/vmlDrawing1.vml",
@@ -212,12 +231,29 @@ fn xlsx_book_written_carries_what_the_compiled_form_leaves_out() -> TestResult {
         );
         assert!(part(&out, name)?.is_some(), "{name} is missing");
     }
+    Ok(())
+}
+
+#[test]
+fn xlsx_book_written_carries_the_number_formats_of_the_file() -> TestResult {
+    let (_, out) = written_with_the_file()?;
     let back = read_book(&Book {
         format: BookFormat::Xlsx,
         sheet: String::new(),
         bytes: out,
     })?;
     assert_eq!(back.number_format_of(0, at("A1")?), "0.00%");
+    Ok(())
+}
+
+#[test]
+fn xlsx_book_written_carries_the_validations_of_the_file() -> TestResult {
+    let (_, out) = written_with_the_file()?;
+    let back = read_book(&Book {
+        format: BookFormat::Xlsx,
+        sheet: String::new(),
+        bytes: out,
+    })?;
     assert_eq!(back.sheet("S").expect("sheet").validations().len(), 1);
     Ok(())
 }

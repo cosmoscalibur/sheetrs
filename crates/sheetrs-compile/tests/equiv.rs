@@ -246,13 +246,25 @@ fn save(book: &Spec, label: &str, format: BookFormat) -> Result<Book, Box<dyn st
     })
 }
 
+/// What a comparison of the compiled workbook with the workbook checks.
+#[derive(Clone, Copy, PartialEq)]
+enum Check {
+    /// The outputs of each scenario, with the formulas that are pending calculated.
+    Run,
+    /// The outputs of each scenario, with every formula calculated.
+    Everything,
+    /// The whole workbook that the compiled form writes holds the outputs that it gives.
+    WholeBook,
+}
+
 /// Puts each scenario in the compiled workbook and in the workbook as it was before compiling it,
-/// and compares what both give for every output, byte by byte.
+/// and compares, byte by byte, what both give for every output in the way that `check` says.
 fn assert_compiled_matches_the_workbook(
     book: &Spec,
     manifest: Option<&Manifest>,
     label: &str,
     source: Source,
+    check: Check,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (mut workbook, embedded) = match source {
         Source::Built => (book.workbook()?, None),
@@ -278,55 +290,64 @@ fn assert_compiled_matches_the_workbook(
             Some(file) => read_book(file)?,
             None => book.workbook()?,
         };
-        let (want, _) = reference_run(&compiled.payload.manifest, original, &inputs, &options())?;
-        let want = serde_json::to_string(&want)?;
-        let got = serde_json::to_string(&program.run(&inputs, &options())?)?;
-        assert_eq!(got, want, "{label} scenario {index}");
-        assert!(!got.contains("#NAME?"), "{label} scenario {index}: {got}");
-        // Calculating every formula gives the same bytes in both.
-        let everything = RunOptions {
-            all: true,
-            ..options()
-        };
-        let original = match &embedded {
-            Some(file) => read_book(file)?,
-            None => book.workbook()?,
-        };
-        let (want_all, _) =
-            reference_run(&compiled.payload.manifest, original, &inputs, &everything)?;
-        let got_all = Program::load(&compiled.payload)?.run(&inputs, &everything)?;
-        assert_eq!(
-            serde_json::to_string(&got_all)?,
-            serde_json::to_string(&want_all)?,
-            "{label} scenario {index}: calculating everything"
-        );
-        if embedded.is_some() {
-            // The whole workbook that is written holds what the compiled form gives.
-            let whole = program.run_book(&inputs, &options())?;
-            let written: Vec<Vec<Vec<Scalar>>> = targets
-                .iter()
-                .map(|target| rows_of_workbook(&whole, target))
-                .collect();
-            let given: Vec<Vec<Vec<Scalar>>> = program
-                .run(&inputs, &options())?
-                .0
-                .iter()
-                .map(|(_, data)| rows_of_data(data))
-                .collect();
-            assert_eq!(written, given, "{label} scenario {index}: whole workbook");
-        }
-        // A scenario that changes no output proves nothing.
-        match &base {
-            None => base = Some(got),
-            Some(first) => assert_ne!(&got, first, "{label} scenario {index}: no output changes"),
+        match check {
+            Check::Run => {
+                let (want, _) =
+                    reference_run(&compiled.payload.manifest, original, &inputs, &options())?;
+                let want = serde_json::to_string(&want)?;
+                let got = serde_json::to_string(&program.run(&inputs, &options())?)?;
+                assert_eq!(got, want, "{label} scenario {index}");
+                assert!(!got.contains("#NAME?"), "{label} scenario {index}: {got}");
+                // A scenario that changes no output proves nothing.
+                match &base {
+                    None => base = Some(got),
+                    Some(first) => {
+                        assert_ne!(&got, first, "{label} scenario {index}: no output changes");
+                    }
+                }
+            }
+            Check::Everything => {
+                let everything = RunOptions {
+                    all: true,
+                    ..options()
+                };
+                let (want, _) =
+                    reference_run(&compiled.payload.manifest, original, &inputs, &everything)?;
+                let got = Program::load(&compiled.payload)?.run(&inputs, &everything)?;
+                assert_eq!(
+                    serde_json::to_string(&got)?,
+                    serde_json::to_string(&want)?,
+                    "{label} scenario {index}"
+                );
+            }
+            Check::WholeBook => {
+                assert!(embedded.is_some(), "{label} has no file to write");
+                let whole = program.run_book(&inputs, &options())?;
+                let written: Vec<Vec<Vec<Scalar>>> = targets
+                    .iter()
+                    .map(|target| rows_of_workbook(&whole, target))
+                    .collect();
+                let given: Vec<Vec<Vec<Scalar>>> = program
+                    .run(&inputs, &options())?
+                    .0
+                    .iter()
+                    .map(|(_, data)| rows_of_data(data))
+                    .collect();
+                assert_eq!(written, given, "{label} scenario {index}");
+            }
         }
     }
     Ok(())
 }
 
-/// Every output of the detected manifest, and then only the first one.
+/// The workbook built by the engine, compiled with the manifest that it detects, gives what the workbook gives.
 fn assert_compiled_matches_the_workbook_built(book: &Spec, label: &str) -> TestResult {
-    assert_compiled_matches_the_workbook(book, None, label, Source::Built)?;
+    assert_compiled_matches_the_workbook(book, None, label, Source::Built, Check::Run)
+}
+
+/// The workbook built by the engine, compiled with only the first output of the manifest that it detects, gives what
+/// the workbook gives.
+fn assert_compiled_first_output_matches_the_workbook(book: &Spec, label: &str) -> TestResult {
     let mut declared = detect(&book.workbook()?)?;
     declared.outputs.truncate(1);
     assert_compiled_matches_the_workbook(
@@ -334,6 +355,7 @@ fn assert_compiled_matches_the_workbook_built(book: &Spec, label: &str) -> TestR
         Some(&declared),
         &format!("{label}_first"),
         Source::Built,
+        Check::Run,
     )
 }
 
@@ -348,6 +370,7 @@ fn assert_compiled_matches_the_workbook_saved(
         None,
         &format!("{label}_{}", format.extension()),
         Source::Saved(format),
+        Check::Run,
     )
 }
 
@@ -644,12 +667,32 @@ fn close(found: &Scalar, expected: f64) -> bool {
     matches!(found, Scalar::Number(number) if (number - expected).abs() < 1e-9)
 }
 
+/// The formula of each cell of `column` and the value that it defines; a failure names the formula.
+fn assert_defined(column: &[Scalar], formulas: &[&str], defined: &[Scalar]) {
+    assert_eq!(column.len(), defined.len());
+    for ((found, expected), formula) in column.iter().zip(defined).zip(formulas) {
+        assert_eq!(found, expected, "{formula}");
+    }
+}
+
 /// Equivalence with the workbook does not tell a result that both get wrong: the lookups give the
 /// values that their formulas define.
 fn assert_lookups_are_defined(column: &[Scalar]) {
-    assert_eq!(
+    assert_defined(
         column,
-        [
+        &[
+            "VLOOKUP of a key that is there",
+            "MATCH of a text",
+            "INDEX with MATCH",
+            "SUMIF with a text criterion",
+            "COUNTIF with a text criterion",
+            "SUMPRODUCT",
+            "VLOOKUP of a key that is not there",
+            "IFERROR of the lookup that fails",
+            "ISNA of the lookup that fails",
+            "a lookup joined to a text",
+        ],
+        &[
             number(30.0),
             number(2.0),
             number(2.5),
@@ -660,16 +703,31 @@ fn assert_lookups_are_defined(column: &[Scalar]) {
             string("none"),
             Scalar::Bool(true),
             string("30-beta"),
-        ]
+        ],
     );
 }
 
 /// The texts and the dates of the workbook give the values that their formulas define: 29 February
 /// 2024 is the serial 45351 of the date system of 1899-12-30 and a Thursday.
 fn assert_texts_and_dates_are_defined(column: &[Scalar]) {
-    assert_eq!(
+    assert_defined(
         column,
-        [
+        &[
+            "CONCATENATE",
+            "LEFT",
+            "LEN of a join",
+            "UPPER",
+            "DATE",
+            "YEAR",
+            "EDATE",
+            "TEXT with a number format",
+            "TEXT with a date format",
+            "ROUND",
+            "WEEKDAY",
+            "VALUE added to a number",
+            "a text added to a number",
+        ],
+        &[
             string("Hello World"),
             string("Hel"),
             number(10.0),
@@ -683,7 +741,7 @@ fn assert_texts_and_dates_are_defined(column: &[Scalar]) {
             number(5.0),
             number(14.0),
             error("#VALUE!"),
-        ]
+        ],
     );
 }
 
@@ -748,11 +806,15 @@ fn compiled_texts_and_dates_of_an_ods_file_give_the_defined_values() -> TestResu
     Ok(())
 }
 
-/// The mathematical functions give the values of their definitions, and the array formula of the
-/// workbook sums to the double of the inputs it reads.
+/// The column of the mathematical functions of the workbook.
+fn math_column() -> Result<Vec<Scalar>, Box<dyn std::error::Error>> {
+    output_column(&math_and_arrays(), "Out!A1:A13", Source::Built, "")
+}
+
+/// The mathematical functions give the values of their definitions.
 #[test]
 fn compiled_math_gives_the_defined_values() -> TestResult {
-    let column = output_column(&math_and_arrays(), "Out!A1:A13", Source::Built, "")?;
+    let column = math_column()?;
     assert_eq!(column[0], number(8.0));
     assert_eq!(column[1], error("Err:502"));
     assert_eq!(column[2], number(2.0));
@@ -770,18 +832,39 @@ fn compiled_math_gives_the_defined_values() -> TestResult {
     }
     assert_eq!(column[7], number(2.0));
     assert_eq!(column[11], number(7.0));
-    assert_eq!(column[12], number(2.0));
     Ok(())
 }
 
-/// A hidden row is out of `SUBTOTAL(109)` and in `SUBTOTAL(9)`, and the chain of sheets calculates
-/// from there: 1 + 8 + 16 + 32 without the rows 2 and 3, and the sum of all six.
+/// The array formula of the workbook sums to the double of the inputs it reads.
+#[test]
+fn compiled_array_formula_gives_the_defined_values() -> TestResult {
+    assert_eq!(math_column()?[12], number(2.0));
+    Ok(())
+}
+
+/// A hidden row is out of `SUBTOTAL(109)` and in `SUBTOTAL(9)`: 1 + 8 + 16 + 32 without the rows 2 and 3, and the sum
+/// of all six.
+#[test]
+fn compiled_subtotal_leaves_out_a_row_hidden_by_hand_only_with_109() -> TestResult {
+    assert_eq!(
+        output_column(
+            &sheets_names_and_hidden_rows(),
+            "S2!B1:B3",
+            Source::Built,
+            ""
+        )?[..2],
+        [number(57.0), number(63.0)]
+    );
+    Ok(())
+}
+
+/// The chain of sheets and a name calculates from the subtotals.
 #[test]
 fn compiled_chain_gives_the_defined_values() -> TestResult {
     let book = sheets_names_and_hidden_rows();
     assert_eq!(
-        output_column(&book, "S2!B1:B3", Source::Built, "")?,
-        [number(57.0), number(63.0), number(171.0)]
+        output_column(&book, "S2!B1:B3", Source::Built, "")?[2],
+        number(171.0)
     );
     assert_eq!(
         output_column(&book, "S3!A1:A2", Source::Built, "")?,
@@ -790,51 +873,126 @@ fn compiled_chain_gives_the_defined_values() -> TestResult {
     Ok(())
 }
 
-/// The cells that a formula only probes give what the probe defines.
-#[test]
-fn compiled_probes_give_the_defined_values() -> TestResult {
+/// The cells that a formula only probes, in the order of the formulas.
+fn probe_column() -> Result<Vec<Scalar>, Box<dyn std::error::Error>> {
     let (book, manifest) = probes()?;
     let mut workbook = book.workbook()?;
     let compiled = compile(&mut workbook, Some(&manifest), None)?;
     let values = Program::load(&compiled.payload)?.run(&Values::default(), &options())?;
-    let column: Vec<Scalar> = values
+    Ok(values
         .0
         .iter()
         .flat_map(|(_, data)| rows_of_data(data))
         .map(|row| row[0].clone())
-        .collect();
-    assert_eq!(column[0], number(5.0));
-    assert_eq!(column[1], Scalar::Bool(true));
-    assert_eq!(column[2], Scalar::Bool(false));
-    assert_eq!(column[3], number(10.0));
+        .collect())
+}
+
+#[test]
+fn compiled_probe_of_a_formula_in_a_condition_gives_the_branch_it_defines() -> TestResult {
+    assert_eq!(probe_column()?[0], number(5.0));
+    Ok(())
+}
+
+#[test]
+fn compiled_isformula_of_a_formula_is_true() -> TestResult {
+    assert_eq!(probe_column()?[1], Scalar::Bool(true));
+    Ok(())
+}
+
+#[test]
+fn compiled_isformula_of_a_constant_is_false() -> TestResult {
+    assert_eq!(probe_column()?[2], Scalar::Bool(false));
+    Ok(())
+}
+
+#[test]
+fn compiled_row_of_an_empty_cell_gives_its_row() -> TestResult {
+    assert_eq!(probe_column()?[3], number(10.0));
+    Ok(())
+}
+
+#[test]
+fn compiled_formulatext_gives_the_text_of_the_formula() -> TestResult {
+    let column = probe_column()?;
     assert!(
         matches!(&column[4], Scalar::Text(text) if text.starts_with('=') && text.ends_with("A1+1")),
         "{:?}",
         column[4]
     );
-    assert_eq!(column[5], number(15.0));
     Ok(())
 }
 
-/// The financial functions of the workbook give the annuity, the net present value and the future
-/// value of their definitions (to the 9th decimal, the same on every platform).
 #[test]
-fn compiled_finance_gives_the_defined_values() -> TestResult {
-    let column = output_column(&finance(), "Calc!B1:B9", Source::Built, "")?;
-    // 1000 over 120 months at 5 % a year, 1000 compounded 10 years with 100 paid in each year, the
-    // net present value of 100 to 500 at 5 %, the sum of them times 5 %, and the same value rounded.
+fn compiled_rows_of_a_range_only_probed_gives_its_rows() -> TestResult {
+    assert_eq!(probe_column()?[5], number(15.0));
+    Ok(())
+}
+
+/// The column of the financial formulas of the workbook: 1000 over 120 months at 5 % a year, 1000 compounded 10 years
+/// with 100 paid in each year, the net present value of 100 to 500 at 5 %, the sum of them times 5 %, and the same value
+/// rounded.
+fn finance_column() -> Result<Vec<Scalar>, Box<dyn std::error::Error>> {
+    output_column(&finance(), "Calc!B1:B9", Source::Built, "")
+}
+
+#[test]
+fn compiled_pmt_gives_the_defined_annuity() -> TestResult {
+    let column = finance_column()?;
     assert!(close(&column[0], 10.606_551_523_907_555), "{:?}", column[0]);
+    Ok(())
+}
+
+#[test]
+fn compiled_fv_gives_the_defined_future_value() -> TestResult {
+    let column = finance_column()?;
     assert!(close(&column[1], 2_886.683_880_332_326), "{:?}", column[1]);
+    Ok(())
+}
+
+#[test]
+fn compiled_npv_gives_the_defined_net_present_value() -> TestResult {
+    let column = finance_column()?;
     assert!(
         close(&column[2], 1_256.639_343_640_130_2),
         "{:?}",
         column[2]
     );
-    assert_eq!(column[3], number(75.0));
-    assert_eq!(column[4], string("rich"));
-    assert_eq!(column[5], error("#DIV/0!"));
-    assert_eq!(column[6], number(-1.0));
-    assert_eq!(column[7], number(1_256.64));
+    Ok(())
+}
+
+#[test]
+fn compiled_sum_times_a_name_gives_the_defined_value() -> TestResult {
+    assert_eq!(finance_column()?[3], number(75.0));
+    Ok(())
+}
+
+#[test]
+fn compiled_if_gives_the_branch_that_the_condition_picks() -> TestResult {
+    assert_eq!(finance_column()?[4], string("rich"));
+    Ok(())
+}
+
+#[test]
+fn compiled_division_by_zero_gives_the_error() -> TestResult {
+    assert_eq!(finance_column()?[5], error("#DIV/0!"));
+    Ok(())
+}
+
+#[test]
+fn compiled_iferror_replaces_the_error_of_a_formula() -> TestResult {
+    assert_eq!(finance_column()?[6], number(-1.0));
+    Ok(())
+}
+
+#[test]
+fn compiled_round_gives_the_defined_value() -> TestResult {
+    assert_eq!(finance_column()?[7], number(1_256.64));
+    Ok(())
+}
+
+#[test]
+fn compiled_sum_of_a_rounded_value_and_a_sum_gives_the_defined_value() -> TestResult {
+    let column = finance_column()?;
     assert!(close(&column[8], 1_331.64), "{:?}", column[8]);
     Ok(())
 }
@@ -912,6 +1070,74 @@ fn chains_ods_file_compiled_run_matches_the_workbook() -> TestResult {
     )
 }
 
+/// The workbooks of the tests that the engine builds, with their labels and the manifest that each one declares.
+fn built_cases() -> Result<Vec<(Spec, Option<Manifest>, &'static str)>, Box<dyn std::error::Error>>
+{
+    let (probe_book, probe_manifest) = probes()?;
+    Ok(vec![
+        (finance(), None, "finance"),
+        (lookups(), None, "lookups"),
+        (text_and_dates(), None, "text_dates"),
+        (math_and_arrays(), None, "math_arrays"),
+        (sheets_names_and_hidden_rows(), None, "chain"),
+        (probe_book, Some(probe_manifest), "probes"),
+    ])
+}
+
+/// A compiled workbook that declares only its first output gives what the workbook gives.
+#[test]
+fn compiled_run_with_only_the_first_output_matches_the_workbook() -> TestResult {
+    for (book, manifest, label) in built_cases()? {
+        if manifest.is_none() {
+            assert_compiled_first_output_matches_the_workbook(&book, label)?;
+        }
+    }
+    Ok(())
+}
+
+/// Calculating every formula in the compiled run gives the same bytes as in the workbook, whatever the source of the
+/// workbook.
+#[test]
+fn calculating_everything_in_the_compiled_run_matches_the_workbook() -> TestResult {
+    for (book, manifest, label) in built_cases()? {
+        for source in [
+            Source::Built,
+            Source::Saved(BookFormat::Xlsx),
+            Source::Saved(BookFormat::Ods),
+        ] {
+            let label = match source {
+                Source::Built => format!("{label}_everything"),
+                Source::Saved(format) => format!("{label}_everything_{}", format.extension()),
+            };
+            assert_compiled_matches_the_workbook(
+                &book,
+                manifest.as_ref(),
+                &label,
+                source,
+                Check::Everything,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// The whole workbook that the compiled form writes out of a file holds what the compiled run gives.
+#[test]
+fn the_whole_workbook_written_holds_what_the_compiled_run_gives() -> TestResult {
+    for (book, manifest, label) in built_cases()? {
+        for format in [BookFormat::Xlsx, BookFormat::Ods] {
+            assert_compiled_matches_the_workbook(
+                &book,
+                manifest.as_ref(),
+                &format!("{label}_whole_{}", format.extension()),
+                Source::Saved(format),
+                Check::WholeBook,
+            )?;
+        }
+    }
+    Ok(())
+}
+
 /// Formulas that look at other cells for their place or their formula (`ISFORMULA`, `FORMULATEXT`,
 /// `ROW`, `ROWS`), with the outputs declared so that nothing but those formulas names the cells they
 /// probe: `Calc!B1` is probed and read by no output, and `Aux` is named only by `ROWS`.
@@ -947,7 +1173,13 @@ fn probes() -> Result<(Spec, Manifest), Box<dyn std::error::Error>> {
 #[test]
 fn formula_probes_compiled_run_matches_the_workbook() -> TestResult {
     let (book, manifest) = probes()?;
-    assert_compiled_matches_the_workbook(&book, Some(&manifest), "probes", Source::Built)
+    assert_compiled_matches_the_workbook(
+        &book,
+        Some(&manifest),
+        "probes",
+        Source::Built,
+        Check::Run,
+    )
 }
 
 #[test]
@@ -958,6 +1190,7 @@ fn formula_probes_xlsx_file_compiled_run_matches_the_workbook() -> TestResult {
         Some(&manifest),
         "probes_xlsx",
         Source::Saved(BookFormat::Xlsx),
+        Check::Run,
     )
 }
 
@@ -969,5 +1202,6 @@ fn formula_probes_ods_file_compiled_run_matches_the_workbook() -> TestResult {
         Some(&manifest),
         "probes_ods",
         Source::Saved(BookFormat::Ods),
+        Check::Run,
     )
 }
