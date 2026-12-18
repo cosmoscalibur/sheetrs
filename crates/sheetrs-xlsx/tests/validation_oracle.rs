@@ -314,10 +314,12 @@ fn display_list_values_read_as_the_oracle() -> Result<(), Box<dyn StdError>> {
     Ok(())
 }
 
-#[test]
-#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn ext_validations_cover_the_cells_the_oracle_reads() -> Result<(), Box<dyn StdError>> {
-    let dir = directory("validation_oracle_ext")?;
+/// The cells that the validations of `validation_ext.xml` cover, each with its kind, as the reader
+/// has them and as the oracle has them.
+type Covered = Vec<((u32, u32, u32), String)>;
+
+fn ext_validations_covered(name: &str) -> Result<(Covered, Covered), Box<dyn StdError>> {
+    let dir = directory(name)?;
     let source = dir.join("ext.xlsx");
     let ext = fs::read_to_string(format!("{DATA}/validation_ext.xml"))?;
     fs::write(&source, xlsx_with(&ext)?.into_inner())?;
@@ -334,21 +336,36 @@ fn ext_validations_cover_the_cells_the_oracle_reads() -> Result<(), Box<dyn StdE
                     ValidationKind::Whole => "type=WHOLE",
                     _ => "other",
                 };
-                cells.push(((0, row, col), kind));
+                cells.push(((0, row, col), kind.to_owned()));
             }
         }
     }
-    let seen: Vec<_> = oracle
+    let seen = oracle
         .iter()
-        .map(|(key, line)| (*key, line.split('\t').next().unwrap_or_default()))
+        .map(|(key, line)| (*key, line.split('\t').next().unwrap_or_default().to_owned()))
         .collect();
+    Ok((cells, seen))
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn ext_validations_cover_the_cells_the_oracle_reads() -> Result<(), Box<dyn StdError>> {
+    let (cells, seen) = ext_validations_covered("validation_oracle_ext")?;
     assert_eq!(
         cells.iter().map(|(key, _)| *key).collect::<Vec<_>>(),
         seen.iter().map(|(key, _)| *key).collect::<Vec<_>>()
     );
-    for ((_, ours), (_, theirs)) in cells.iter().zip(&seen) {
-        assert_eq!(ours, theirs);
-    }
     assert_eq!(cells.len(), 4);
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn ext_validations_have_the_kind_the_oracle_reads() -> Result<(), Box<dyn StdError>> {
+    let (cells, seen) = ext_validations_covered("validation_oracle_ext_kinds")?;
+    assert_eq!(cells.len(), seen.len());
+    for ((key, ours), (_, theirs)) in cells.iter().zip(&seen) {
+        assert_eq!(ours, theirs, "{key:?}");
+    }
     Ok(())
 }

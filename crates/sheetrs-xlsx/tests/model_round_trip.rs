@@ -150,8 +150,8 @@ fn number_formats_come_back() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn sizes_and_hidden_lines_come_back() -> TestResult {
+/// A workbook with columns and rows that are sized, hidden or both, written and read again.
+fn lines_written_and_read() -> Result<Workbook, Box<dyn StdError>> {
     let line = |visibility, size, custom| LineAttrs {
         visibility,
         size,
@@ -173,7 +173,12 @@ fn sizes_and_hidden_lines_come_back() -> TestResult {
     );
     sheet.set_row_attrs(5, &line(LineVisibility::Hidden, None, false));
     sheet.finish();
-    let again = written_and_read(&workbook)?;
+    written_and_read(&workbook)
+}
+
+#[test]
+fn hidden_and_custom_columns_come_back() -> TestResult {
+    let again = lines_written_and_read()?;
     let sheet = again.sheet("S1").ok_or("sheet")?;
     let columns: Vec<_> = sheet
         .column_attrs()
@@ -186,8 +191,22 @@ fn sizes_and_hidden_lines_come_back() -> TestResult {
             (3, 4, LineVisibility::Hidden, false),
         ]
     );
+    Ok(())
+}
+
+#[test]
+fn the_width_of_a_column_comes_back_in_points() -> TestResult {
+    let again = lines_written_and_read()?;
+    let sheet = again.sheet("S1").ok_or("sheet")?;
     let width = sheet.column_width_at(1).in_points();
     assert!((width - 72.0).abs() < 0.5, "{width}");
+    Ok(())
+}
+
+#[test]
+fn sizes_and_hidden_rows_come_back() -> TestResult {
+    let again = lines_written_and_read()?;
+    let sheet = again.sheet("S1").ok_or("sheet")?;
     let rows: Vec<_> = sheet
         .row_attrs()
         .map(|(first, last, attrs)| (first, last, attrs.visibility, attrs.size, attrs.custom))
@@ -202,8 +221,9 @@ fn sizes_and_hidden_lines_come_back() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn names_and_sheet_visibility_come_back() -> TestResult {
+/// A workbook of three sheets, the second hidden and the third very hidden, with names of the
+/// workbook and of a sheet, written and read again.
+fn names_and_sheets_written_and_read() -> Result<Workbook, Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     for (name, visibility) in [
         ("S1", Visibility::Visible),
@@ -227,13 +247,24 @@ fn names_and_sheet_visibility_come_back() -> TestResult {
             hidden: false,
         });
     }
-    let again = written_and_read(&workbook)?;
+    written_and_read(&workbook)
+}
+
+#[test]
+fn sheet_visibility_comes_back() -> TestResult {
+    let again = names_and_sheets_written_and_read()?;
     let states: Vec<_> = again.sheets().map(|sheet| sheet.visibility()).collect();
     // The office writes a sheet that is very hidden as hidden.
     assert_eq!(
         states,
         [Visibility::Visible, Visibility::Hidden, Visibility::Hidden]
     );
+    Ok(())
+}
+
+#[test]
+fn names_come_back() -> TestResult {
+    let again = names_and_sheets_written_and_read()?;
     let mut names: Vec<_> = again
         .names()
         .iter()

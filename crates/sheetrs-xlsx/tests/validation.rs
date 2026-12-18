@@ -549,6 +549,14 @@ fn an_ext_list_whole_number_validation_is_read() -> Result<(), Box<dyn StdError>
             AlertStyle::Warning
         )
     );
+    Ok(())
+}
+
+#[test]
+fn an_ext_list_whole_number_validation_covers_its_cell() -> Result<(), Box<dyn StdError>> {
+    let ext = fs::read_to_string(format!("{DATA}/validation_ext.xml"))?;
+    let validations = validations_of(&sheetrs_xlsx::read(xlsx(&ext)?)?);
+    let whole = &validations[1];
     assert_eq!(whole.areas, vec![(at("A5"), at("A5"))]);
     Ok(())
 }

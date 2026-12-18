@@ -309,24 +309,26 @@ fn xlsx_names_are_written_to_ods_as_the_oracle_writes_them() -> Result<(), Box<d
     Ok(())
 }
 
-#[test]
-fn reference_errors_read_and_written_as_libreoffice() -> Result<(), Box<dyn StdError>> {
-    // A `#REF!` that no sheet goes before is a name that is not found when it is read, the error
-    // of a reference that `LibreOffice` writes without the sheet is read with it, and a text or a
-    // sheet name with the same letters is left as it is.
-    let cells = [
-        ("#REF!", "#ref!", "#ref!"),
-        ("S1!#REF!+1", "S1!#REF!+1", "#REF!+1"),
-        ("S1!#ref!", "S1!#ref!", "#REF!"),
-        (
-            "IF(1,\"#REF!\",#REF!)",
-            "IF(1,\"#REF!\",#ref!)",
-            "IF(1,\"#REF!\",#ref!)",
-        ),
-        ("#Ref!&\"x\"", "#Ref!&\"x\"", "#Ref!&\"x\""),
-    ];
+/// A `#REF!` that no sheet goes before is a name that is not found when it is read, the error
+/// of a reference that `LibreOffice` writes without the sheet is read with it, and a text or a
+/// sheet name with the same letters is left as it is. Each case is the formula of the file, the
+/// formula that is read and the formula that is written.
+const REFERENCE_ERRORS: [(&str, &str, &str); 5] = [
+    ("#REF!", "#ref!", "#ref!"),
+    ("S1!#REF!+1", "S1!#REF!+1", "#REF!+1"),
+    ("S1!#ref!", "S1!#ref!", "#REF!"),
+    (
+        "IF(1,\"#REF!\",#REF!)",
+        "IF(1,\"#REF!\",#ref!)",
+        "IF(1,\"#REF!\",#ref!)",
+    ),
+    ("#Ref!&\"x\"", "#Ref!&\"x\"", "#Ref!&\"x\""),
+];
+
+/// The workbook that is read from a column with the formulas of `REFERENCE_ERRORS`.
+fn read_reference_errors() -> Result<sheetrs_core::Workbook, Box<dyn StdError>> {
     let mut rows = String::new();
-    for (index, (input, _, _)) in cells.iter().enumerate() {
+    for (index, (input, _, _)) in REFERENCE_ERRORS.iter().enumerate() {
         let row = index + 1;
         let input = input.replace('&', "&amp;").replace('"', "&quot;");
         write!(
@@ -334,18 +336,34 @@ fn reference_errors_read_and_written_as_libreoffice() -> Result<(), Box<dyn StdE
             r#"<row r="{row}"><c r="A{row}"><f>{input}</f></c></row>"#
         )?;
     }
-    let workbook = sheetrs_xlsx::read(common::single_sheet_package_with(&rows, None, "")?)?;
+    Ok(sheetrs_xlsx::read(common::single_sheet_package_with(
+        &rows, None, "",
+    )?)?)
+}
+
+#[test]
+fn reference_errors_are_read_as_libreoffice_reads_them() -> Result<(), Box<dyn StdError>> {
+    let workbook = read_reference_errors()?;
     let sheet = workbook.sheet("S1").ok_or("no sheet")?;
     let mut loaded = Vec::new();
-    for row in 0..u32::try_from(cells.len())? {
+    for row in 0..u32::try_from(REFERENCE_ERRORS.len())? {
         let cell = sheet.get(sheetrs_core::CellPos { row, col: 0 });
         loaded.push(match cell.and_then(|cell| cell.formula) {
             Some(sheetrs_core::FormulaRef::Text(text)) => text.to_owned(),
             _ => String::new(),
         });
     }
-    let expected: Vec<&str> = cells.iter().map(|(_, loaded, _)| *loaded).collect();
+    let expected: Vec<&str> = REFERENCE_ERRORS
+        .iter()
+        .map(|(_, loaded, _)| *loaded)
+        .collect();
     assert_eq!(loaded, expected);
+    Ok(())
+}
+
+#[test]
+fn reference_errors_are_written_as_libreoffice_writes_them() -> Result<(), Box<dyn StdError>> {
+    let workbook = read_reference_errors()?;
     let mut written = Cursor::new(Vec::new());
     sheetrs_xlsx::write(&workbook, &mut written)?;
     let sheet = part(written.into_inner(), "xl/worksheets/sheet1.xml")?;
@@ -355,7 +373,10 @@ fn reference_errors_read_and_written_as_libreoffice() -> Result<(), Box<dyn StdE
         .filter_map(|rest| rest.split("</f>").next())
         .map(unescape)
         .collect();
-    let expected: Vec<&str> = cells.iter().map(|(_, _, saved)| *saved).collect();
+    let expected: Vec<&str> = REFERENCE_ERRORS
+        .iter()
+        .map(|(_, _, saved)| *saved)
+        .collect();
     assert_eq!(saved, expected);
     Ok(())
 }

@@ -177,10 +177,11 @@ fn digit_codes_of_the_sweep_have_the_kind_of_the_oracle_in_ods() -> Result<(), B
     Ok(())
 }
 
-/// What the oracle shows for the formats of a written package is what the reader gives.
-#[test]
-#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn formats_read_as_the_oracle() -> Result<(), Box<dyn StdError>> {
+/// The differences between what the oracle shows for the formats of a written package and what the
+/// reader gives: of the format shown, and of the kind of the format.
+fn differences_with_the_oracle(
+    name: &str,
+) -> Result<(Vec<String>, Vec<String>), Box<dyn StdError>> {
     assert_eq!(
         std::env::var("SHEETRS_ORACLE_RUNNER").as_deref(),
         Ok("local")
@@ -208,7 +209,7 @@ fn formats_read_as_the_oracle() -> Result<(), Box<dyn StdError>> {
         .map(String::from),
     );
     let bytes = package(&codes)?;
-    let path = Path::new(DIR).join("number_formats.xlsx");
+    let path = Path::new(DIR).join(format!("{name}.xlsx"));
     fs::write(&path, &bytes)?;
     let output = path.with_extension("tsv");
     let result = Command::new("python3")
@@ -223,7 +224,8 @@ fn formats_read_as_the_oracle() -> Result<(), Box<dyn StdError>> {
         String::from_utf8_lossy(&result.stderr)
     );
     let workbook = sheetrs_xlsx::read(Cursor::new(bytes))?;
-    let mut differences = Vec::new();
+    let mut shown_differences = Vec::new();
+    let mut kind_differences = Vec::new();
     for (row, line) in fs::read_to_string(&output)?.lines().enumerate() {
         let fields: Vec<&str> = line.split('\t').collect();
         let shown = fields.get(2).copied().unwrap_or_default();
@@ -244,21 +246,40 @@ fn formats_read_as_the_oracle() -> Result<(), Box<dyn StdError>> {
             codes[row - 50].clone()
         };
         if found != shown {
-            differences.push(format!("{source:?}: reader {found:?}, oracle {shown:?}"));
+            shown_differences.push(format!("{source:?}: reader {found:?}, oracle {shown:?}"));
         }
         let ours = sheetrs_io::number_format_kind(found).code();
         if ours != (kind & !1) {
-            differences.push(format!(
+            kind_differences.push(format!(
                 "{source:?}: kind reader {ours}, oracle {}",
                 kind & !1
             ));
         }
     }
+    Ok((shown_differences, kind_differences))
+}
+
+fn assert_none(differences: &[String]) {
     assert!(
         differences.is_empty(),
         "{} differences:\n{}",
         differences.len(),
         differences.join("\n")
     );
+}
+
+/// What the oracle shows for the formats of a written package is what the reader gives.
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn formats_read_as_the_oracle() -> Result<(), Box<dyn StdError>> {
+    assert_none(&differences_with_the_oracle("number_formats")?.0);
+    Ok(())
+}
+
+/// The kind that the oracle gives to the formats of a written package is the one of the reader.
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn format_kinds_read_as_the_oracle() -> Result<(), Box<dyn StdError>> {
+    assert_none(&differences_with_the_oracle("number_format_kinds")?.1);
     Ok(())
 }

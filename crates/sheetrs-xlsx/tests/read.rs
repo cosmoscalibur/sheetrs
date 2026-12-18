@@ -60,7 +60,32 @@ fn text(content: &str) -> Value {
 }
 
 #[test]
-fn sheets_keep_order_names_visibility_system() -> TestResult {
+fn sheets_keep_order_names_visibility() -> TestResult {
+    let workbook = three_sheets_of_the_1904_system()?;
+    let summary: Vec<(&str, Visibility)> = workbook
+        .sheets()
+        .map(|sheet| (sheet.name(), sheet.visibility()))
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            ("S1", Visibility::Visible),
+            ("S2", Visibility::Hidden),
+            ("S3", Visibility::VeryHidden),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn the_date_system_of_the_workbook_is_read() -> TestResult {
+    let workbook = three_sheets_of_the_1904_system()?;
+    assert_eq!(workbook.date_system(), DateSystem::Date1904);
+    Ok(())
+}
+
+/// A workbook of three sheets, the last two hidden, whose dates count from 1904.
+fn three_sheets_of_the_1904_system() -> Result<Workbook, Box<dyn StdError>> {
     let empty_sheet = worksheet_xml("");
     let source = package(&[
         (
@@ -80,21 +105,7 @@ fn sheets_keep_order_names_visibility_system() -> TestResult {
         ("xl/worksheets/sheet2.xml", empty_sheet.clone()),
         ("xl/worksheets/sheet3.xml", empty_sheet),
     ])?;
-    let workbook = read(source)?;
-    let summary: Vec<(&str, Visibility)> = workbook
-        .sheets()
-        .map(|sheet| (sheet.name(), sheet.visibility()))
-        .collect();
-    assert_eq!(
-        summary,
-        vec![
-            ("S1", Visibility::Visible),
-            ("S2", Visibility::Hidden),
-            ("S3", Visibility::VeryHidden),
-        ]
-    );
-    assert_eq!(workbook.date_system(), DateSystem::Date1904);
-    Ok(())
+    Ok(read(source)?)
 }
 
 #[test]
@@ -155,7 +166,7 @@ fn a_boolean_and_an_error_are_read_with_the_formula_that_gives_them() -> TestRes
 }
 
 #[test]
-fn a_formula_is_read_with_its_cached_result() -> TestResult {
+fn a_formula_with_a_text_result_is_read_with_its_cached_text() -> TestResult {
     let workbook = cells_of_every_type()?;
     let sheet = sheet_of(&workbook)?;
     assert_eq!(
@@ -166,6 +177,13 @@ fn a_formula_is_read_with_its_cached_result() -> TestResult {
             stale: true,
         })
     );
+    Ok(())
+}
+
+#[test]
+fn a_formula_with_a_number_result_is_read_with_its_cached_number() -> TestResult {
+    let workbook = cells_of_every_type()?;
+    let sheet = sheet_of(&workbook)?;
     assert_eq!(
         cell_at(&sheet, at(1, 1)),
         Some(Cell {
@@ -379,9 +397,14 @@ fn escape_lookalike_text_kept() -> TestResult {
 }
 
 #[test]
-fn date_typed_cells_become_serials_or_text() -> TestResult {
+fn date_typed_cells_become_serials() -> TestResult {
     let date = only_cell(&cell_xml(r#" t="d""#, "<v>2020-01-02</v>"), None)?;
     assert_eq!(date, Some(constant(Value::Number(43_832.0))));
+    Ok(())
+}
+
+#[test]
+fn date_typed_cells_that_are_not_dates_become_text() -> TestResult {
     let not_a_date = only_cell(&cell_xml(r#" t="d""#, "<v>abc</v>"), None)?;
     assert_eq!(not_a_date, Some(constant(text("abc"))));
     Ok(())
@@ -567,7 +590,7 @@ fn surrogate_pairs_combine_lone_one_ends_text() -> TestResult {
 }
 
 #[test]
-fn leading_whitespace_skips_except_nbsp() -> TestResult {
+fn leading_whitespace_skips() -> TestResult {
     let spaced = only_cell(
         &cell_xml(
             "",
@@ -577,6 +600,11 @@ fn leading_whitespace_skips_except_nbsp() -> TestResult {
         None,
     )?;
     assert_eq!(spaced, Some(constant(Value::Number(1.0))));
+    Ok(())
+}
+
+#[test]
+fn a_leading_nbsp_is_not_skipped() -> TestResult {
     let non_breaking = only_cell(&cell_xml("", "<v>&#160;1</v>"), None)?;
     assert_eq!(non_breaking, Some(constant(Value::Number(0.0))));
     Ok(())
@@ -746,19 +774,7 @@ fn oversized_array_formula_refused() -> TestResult {
 
 #[test]
 fn boolean_error_cells_carry_formula() -> TestResult {
-    for (kind, stored, formula) in [
-        ("b", "1", Some("TRUE()")),
-        ("b", "0", Some("FALSE()")),
-        ("e", "#N/A", Some("#N/A")),
-        ("e", " #div/0! ", Some("#DIV/0!")),
-        ("e", "#SPILL!", Some("#SPILL!")),
-        ("e", "x", Some("x")),
-        ("e", "#GETTING_DATA", Some("#GETTING_DATA")),
-        ("e", "#N/A!", Some("#N/A!")),
-        ("e", "=1", Some("1")),
-        ("e", "=", Some("")),
-        ("e", " ", Some("")),
-    ] {
+    for (kind, stored, formula) in BOOLEAN_AND_ERROR_CELLS {
         let cell = only_cell(
             &cell_xml(&format!(r#" t="{kind}""#), &format!("<v>{stored}</v>")),
             None,
@@ -769,10 +785,37 @@ fn boolean_error_cells_carry_formula() -> TestResult {
             formula.map(|text| Formula::Text(text.to_owned())),
             "{kind} {stored}"
         );
-        assert_eq!(cell.stale, formula.is_some());
     }
     Ok(())
 }
+
+#[test]
+fn boolean_error_cells_are_calculated_again_when_they_carry_a_formula() -> TestResult {
+    for (kind, stored, formula) in BOOLEAN_AND_ERROR_CELLS {
+        let cell = only_cell(
+            &cell_xml(&format!(r#" t="{kind}""#), &format!("<v>{stored}</v>")),
+            None,
+        )?
+        .ok_or("cell")?;
+        assert_eq!(cell.stale, formula.is_some(), "{kind} {stored}");
+    }
+    Ok(())
+}
+
+/// The type of a cell, what it stores, and the formula that the reader gives it.
+const BOOLEAN_AND_ERROR_CELLS: [(&str, &str, Option<&str>); 11] = [
+    ("b", "1", Some("TRUE()")),
+    ("b", "0", Some("FALSE()")),
+    ("e", "#N/A", Some("#N/A")),
+    ("e", " #div/0! ", Some("#DIV/0!")),
+    ("e", "#SPILL!", Some("#SPILL!")),
+    ("e", "x", Some("x")),
+    ("e", "#GETTING_DATA", Some("#GETTING_DATA")),
+    ("e", "#N/A!", Some("#N/A!")),
+    ("e", "=1", Some("1")),
+    ("e", "=", Some("")),
+    ("e", " ", Some("")),
+];
 
 const ZERO_CACHE: &str = r#"<c r="A1"><f>1+1</f><v>0</v></c>"#;
 const NUMBER_CACHE: &str = r#"<c r="B1"><f>1+1</f><v>7</v></c>"#;
@@ -901,6 +944,31 @@ fn shared_formula_text_cache_trusted() -> TestResult {
             .stale)
     };
     assert!(!stale(0, 0)? && !stale(1, 0)?);
+    Ok(())
+}
+
+#[test]
+fn shared_formula_number_cache_is_calculated_again() -> TestResult {
+    let rows = concat!(
+        r#"<row r="1"><c r="A1" t="str"><f t="shared" ref="A1:A2" si="0">"a"</f><v>kept</v></c>"#,
+        r#"<c r="B1"><f t="shared" ref="B1:B2" si="1">1+1</f><v>7</v></c></row>"#,
+        r#"<row r="2"><c r="A2" t="str"><f t="shared" si="0"/><v>kept</v></c>"#,
+        r#"<c r="B2"><f t="shared" si="1"/><v>7</v></c></row>"#
+    );
+    let workbook = read(package_of_one_sheet(
+        rows,
+        None,
+        "",
+        Some("Microsoft Excel"),
+        "",
+    )?)?;
+    let sheet = sheet_of(&workbook)?;
+    let stale = |row: u32, col: u32| -> Result<bool, Box<dyn StdError>> {
+        Ok(sheet
+            .get(CellPos { row, col })
+            .ok_or("a cell is missing")?
+            .stale)
+    };
     assert!(stale(0, 1)? && stale(1, 1)?);
     Ok(())
 }
@@ -910,8 +978,17 @@ fn one_cell_array_cm_does_not_spill() -> TestResult {
     let rows = r#"<row r="1"><c r="A1" cm="1"><f t="array" ref="A1">B1:B3</f><v>0</v></c><c r="C1"><f t="array" ref="C1">B1:B3</f><v>0</v></c></row>"#;
     let workbook = single_sheet(rows, None)?;
     let sheet = sheet_of(&workbook)?;
-    // The office gives the first item only (`cm` is not a spill), and the file still says that the array is dynamic.
+    // The office gives the first item only (`cm` is not a spill).
     assert_eq!(sheet.dynamic_arrays(), []);
+    Ok(())
+}
+
+#[test]
+fn one_cell_array_cm_is_declared_dynamic() -> TestResult {
+    let rows = r#"<row r="1"><c r="A1" cm="1"><f t="array" ref="A1">B1:B3</f><v>0</v></c><c r="C1"><f t="array" ref="C1">B1:B3</f><v>0</v></c></row>"#;
+    let workbook = single_sheet(rows, None)?;
+    let sheet = sheet_of(&workbook)?;
+    // The file still says that the array is dynamic.
     assert_eq!(
         sheet.declared_dynamic_arrays(),
         [CellPos { row: 0, col: 0 }]
