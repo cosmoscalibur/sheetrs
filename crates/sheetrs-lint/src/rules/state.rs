@@ -255,35 +255,71 @@ mod tests {
         workbook
     }
 
-    #[test]
-    fn the_settings_of_calculation_and_links_are_graded() {
+    fn with_settings(
+        iteration: bool,
+        calculation: CalculationMode,
+        link_update: LinkUpdate,
+    ) -> Vec<(RuleId, Severity)> {
         let mut workbook = empty();
         let mut settings = Settings::default();
-        settings.iteration.enabled = true;
-        settings.calculation = CalculationMode::Manual;
-        settings.link_update = LinkUpdate::Always;
-        workbook.set_settings(settings.clone());
-        let all = found(&workbook, Config::default());
-        for expected in [
-            ("perfectxl/iterative-calculation-enabled", Severity::Risk),
-            ("perfectxl/calculation-set-to-manual", Severity::Risk),
-            (
-                "perfectxl/external-references-updated-without-warning",
-                Severity::Risk,
-            ),
-        ] {
-            assert!(all.contains(&expected), "{expected:?}");
-        }
-        settings.iteration.enabled = false;
-        settings.calculation = CalculationMode::AutomaticExceptTables;
-        settings.link_update = LinkUpdate::Never;
+        settings.iteration.enabled = iteration;
+        settings.calculation = calculation;
+        settings.link_update = link_update;
         workbook.set_settings(settings);
-        let all = found(&workbook, Config::default());
+        found(&workbook, Config::default())
+    }
+
+    #[test]
+    fn iterative_calculation_is_a_risk() {
+        let all = with_settings(true, CalculationMode::Manual, LinkUpdate::Always);
+        assert!(all.contains(&("perfectxl/iterative-calculation-enabled", Severity::Risk)));
+    }
+
+    #[test]
+    fn manual_calculation_is_a_risk() {
+        let all = with_settings(true, CalculationMode::Manual, LinkUpdate::Always);
+        assert!(all.contains(&("perfectxl/calculation-set-to-manual", Severity::Risk)));
+    }
+
+    #[test]
+    fn updating_external_references_without_a_warning_is_a_risk() {
+        let all = with_settings(true, CalculationMode::Manual, LinkUpdate::Always);
+        assert!(all.contains(&(
+            "perfectxl/external-references-updated-without-warning",
+            Severity::Risk
+        )));
+    }
+
+    #[test]
+    fn automatic_calculation_except_tables_is_a_weakness() {
+        let all = with_settings(
+            false,
+            CalculationMode::AutomaticExceptTables,
+            LinkUpdate::Never,
+        );
         assert!(all.contains(&("perfectxl/calculation-set-to-manual", Severity::Weakness)));
+    }
+
+    #[test]
+    fn never_updating_external_references_automatically_is_a_risk() {
+        let all = with_settings(
+            false,
+            CalculationMode::AutomaticExceptTables,
+            LinkUpdate::Never,
+        );
         assert!(all.contains(&(
             "perfectxl/external-references-never-updated-automatically",
             Severity::Risk
         )));
+    }
+
+    #[test]
+    fn iterative_calculation_disabled_is_not_reported() {
+        let all = with_settings(
+            false,
+            CalculationMode::AutomaticExceptTables,
+            LinkUpdate::Never,
+        );
         assert!(!all.iter().any(|(id, _)| id.contains("iterative")));
     }
 
