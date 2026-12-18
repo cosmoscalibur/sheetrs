@@ -94,30 +94,93 @@ fn an_approved_case_is_of_one_unit() {
 }
 
 #[test]
-fn tolerance_applies_to_root_call() {
-    // The function that is the formula, through parentheses, a sign and the `INDEX` that picks an item.
+fn the_function_that_is_the_formula_has_the_tolerance() {
     assert_eq!(tolerance::allowed("EXP(1)"), 1);
+}
+
+#[test]
+fn a_negated_function_has_the_tolerance() {
     assert_eq!(tolerance::allowed("-EXP(1)"), 1);
+}
+
+#[test]
+fn a_function_in_parentheses_has_the_tolerance() {
     assert_eq!(tolerance::allowed("(EXP(1))"), 1);
+}
+
+#[test]
+fn a_function_with_the_prefix_of_the_file_has_the_tolerance() {
     assert_eq!(tolerance::allowed("_xlfn.ACOTH(2)"), 1);
+}
+
+#[test]
+fn a_function_of_an_expression_has_the_tolerance() {
     assert_eq!(tolerance::allowed("EXP(A1+B1*2)"), 1);
+}
+
+#[test]
+fn the_function_that_an_index_picks_has_the_tolerance() {
     assert_eq!(tolerance::allowed("INDEX(GROWTH({2,4,6},{1,2,3}),1,3)"), 1);
+}
+
+#[test]
+fn a_power_of_a_negative_number_has_the_tolerance() {
     assert_eq!(tolerance::allowed("(-0.001)^(1/3)"), 1);
 }
 
 /// A longer expression, a call among the arguments and text that looks like a call do not.
 #[test]
-fn tolerance_does_not_apply_to_a_call_that_is_not_the_root() {
+fn a_call_after_a_sum_has_no_tolerance() {
     assert_eq!(tolerance::allowed("A1+B1+EXP(1)"), 0);
+}
+
+#[test]
+fn a_call_before_a_sum_has_no_tolerance() {
     assert_eq!(tolerance::allowed("EXP(1)+A1"), 0);
+}
+
+#[test]
+fn a_call_inside_a_call_has_no_tolerance() {
     assert_eq!(tolerance::allowed("EXP(EXP(1))"), 0);
+}
+
+#[test]
+fn a_call_of_a_range_function_has_no_tolerance() {
     assert_eq!(tolerance::allowed("EXP(SUM(A1:B2))"), 0);
+}
+
+#[test]
+fn a_power_of_a_call_has_no_tolerance() {
     assert_eq!(tolerance::allowed("SUM(A1:B2)^2"), 0);
+}
+
+#[test]
+fn a_call_in_a_chain_of_powers_has_no_tolerance() {
     assert_eq!(tolerance::allowed("A1^B1^EXP(1)"), 0);
+}
+
+#[test]
+fn a_power_sign_inside_a_text_has_no_tolerance() {
     assert_eq!(tolerance::allowed(r#""a^b""#), 0);
+}
+
+#[test]
+fn a_call_inside_a_text_has_no_tolerance() {
     assert_eq!(tolerance::allowed(r#"LEN("EXP(1)")"#), 0);
+}
+
+#[test]
+fn a_call_joined_to_a_text_has_no_tolerance() {
     assert_eq!(tolerance::allowed(r#"EXP(1)&"x""#), 0);
+}
+
+#[test]
+fn a_call_inside_a_conditional_has_no_tolerance() {
     assert_eq!(tolerance::allowed("IF(TRUE,EXP(1),0)"), 0);
+}
+
+#[test]
+fn a_call_inside_the_index_of_an_index_has_no_tolerance() {
     assert_eq!(
         tolerance::allowed("INDEX(GROWTH({2,4,6},{1,2,3}),EXP(1),3)"),
         0
