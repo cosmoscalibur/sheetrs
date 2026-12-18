@@ -758,12 +758,17 @@ mod tests {
     }
 
     #[test]
-    fn ods_dates_keep_the_fraction_of_a_second_and_have_no_year_zero() {
+    fn ods_dates_keep_the_fraction_of_a_second() {
         let serial = |text| iso_date(text, DateSystem::Date1900, DateRules::ODS);
         assert_eq!(
             serial("2020-01-02T12:00:00.5"),
             Some(43_832.500_005_787_035)
         );
+    }
+
+    #[test]
+    fn ods_dates_have_no_year_zero() {
+        let serial = |text| iso_date(text, DateSystem::Date1900, DateRules::ODS);
         assert_eq!(serial("-0001-01-01"), Some(-693_959.0));
     }
 

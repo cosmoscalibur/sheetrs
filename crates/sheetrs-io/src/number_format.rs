@@ -531,19 +531,24 @@ mod tests {
         );
     }
 
-    #[test]
-    fn number_formats_are_shown_and_typed_as_the_office_does() {
+    fn office_observations() -> Vec<serde_json::Value> {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../sheetrs-testkit/data/number_format_observations.jsonl"
         );
-        let text = std::fs::read_to_string(path).expect("the observations");
-        let mut checked = 0;
+        std::fs::read_to_string(path)
+            .expect("the observations")
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("json"))
+            .collect()
+    }
+
+    #[test]
+    fn number_formats_are_shown_as_the_office_shows_them() {
+        let observations = office_observations();
         let mut failures = Vec::new();
-        for line in text.lines() {
-            let value: serde_json::Value = serde_json::from_str(line).expect("json");
+        for value in &observations {
             let shown = value["fmt"].as_str().expect("fmt");
-            let kind = value["type"].as_u64().expect("type") & !1;
             let code = match value["kind"].as_str() {
                 Some("b") => built_in_number_format(
                     u32::try_from(value["src"].as_u64().expect("id")).expect("id"),
@@ -555,15 +560,31 @@ mod tests {
             if code != shown {
                 failures.push(format!("code {:?}: {code:?} but {shown:?}", value["src"]));
             }
+        }
+        assert!(observations.len() >= 140, "{}", observations.len());
+        assert!(
+            failures.is_empty(),
+            "{} differences:\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
+    }
+
+    #[test]
+    fn number_formats_are_typed_as_the_office_types_them() {
+        let observations = office_observations();
+        let mut failures = Vec::new();
+        for value in &observations {
+            let shown = value["fmt"].as_str().expect("fmt");
+            let kind = value["type"].as_u64().expect("type") & !1;
             if number_format_kind(shown).code() != u16::try_from(kind).expect("kind") {
                 failures.push(format!(
                     "kind of {shown:?}: {:?} but {kind}",
                     number_format_kind(shown)
                 ));
             }
-            checked += 1;
         }
-        assert!(checked >= 140, "{checked}");
+        assert!(observations.len() >= 140, "{}", observations.len());
         assert!(
             failures.is_empty(),
             "{} differences:\n{}",
