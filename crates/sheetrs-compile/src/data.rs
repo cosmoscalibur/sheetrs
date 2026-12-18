@@ -184,33 +184,63 @@ impl Serialize for Document<'_> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn input_json_reads_cells_ranges_and_tables_of_every_scalar() {
-        let values = Values::from_json(
+    /// The data that the input `name` has in `values`.
+    fn get(values: &Values, name: &str) -> Option<Data> {
+        values
+            .0
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, data)| data.clone())
+    }
+
+    fn read_inputs() -> Values {
+        Values::from_json(
             br##"{"S!A1": 1.5, "S!A2": "x", "S!A3": true, "S!A4": null, "S!A5": {"error": "#N/A"},
                   "S!B1:B2": [1, 2], "S!C1:D2": [[1, 2], [3, 4]]}"##,
         )
-        .expect("reads");
-        let get = |name: &str| {
-            values
-                .0
-                .iter()
-                .find(|(key, _)| key == name)
-                .map(|(_, data)| data.clone())
-        };
-        assert_eq!(get("S!A1"), Some(Data::Cell(Scalar::Number(1.5))));
-        assert_eq!(get("S!A4"), Some(Data::Cell(Scalar::Empty)));
+        .expect("reads")
+    }
+
+    #[test]
+    fn input_json_reads_a_cell_of_each_scalar() {
+        let values = read_inputs();
+        assert_eq!(get(&values, "S!A1"), Some(Data::Cell(Scalar::Number(1.5))));
         assert_eq!(
-            get("S!A5"),
+            get(&values, "S!A2"),
+            Some(Data::Cell(Scalar::Text("x".to_owned())))
+        );
+        assert_eq!(get(&values, "S!A3"), Some(Data::Cell(Scalar::Bool(true))));
+        assert_eq!(get(&values, "S!A4"), Some(Data::Cell(Scalar::Empty)));
+        assert_eq!(
+            get(&values, "S!A5"),
             Some(Data::Cell(Scalar::Error("#N/A".to_owned())))
         );
+    }
+
+    #[test]
+    fn input_json_reads_a_list_as_a_row_of_a_range() {
         assert_eq!(
-            get("S!B1:B2"),
+            get(&read_inputs(), "S!B1:B2"),
             Some(Data::Table(vec![vec![
                 Scalar::Number(1.0),
                 Scalar::Number(2.0)
             ]]))
         );
+    }
+
+    #[test]
+    fn input_json_reads_a_list_of_lists_as_the_rows_of_a_range() {
+        assert_eq!(
+            get(&read_inputs(), "S!C1:D2"),
+            Some(Data::Table(vec![
+                vec![Scalar::Number(1.0), Scalar::Number(2.0)],
+                vec![Scalar::Number(3.0), Scalar::Number(4.0)]
+            ]))
+        );
+    }
+
+    #[test]
+    fn input_json_reads_the_inputs_wrapped_in_an_object() {
         let wrapped = Values::from_json(br#"{"inputs": {"S!A1": 2}}"#).expect("reads");
         assert_eq!(wrapped.0.len(), 1);
     }
