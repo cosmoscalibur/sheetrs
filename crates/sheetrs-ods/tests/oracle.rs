@@ -2146,9 +2146,11 @@ fn the_oracle_loads_the_workbooks_the_writer_writes_as_the_reader_reads_them()
     )
 }
 
-/// What the writer writes the reader reads back, cell by cell.
-#[test]
-fn the_reader_reads_back_the_workbooks_the_writer_writes() -> Result<(), Box<dyn StdError>> {
+/// The workbooks that the writer makes, each with the workbook that the reader gets back from them.
+type Written<K> = Vec<(K, sheetrs_core::Workbook, sheetrs_core::Workbook)>;
+
+fn written_and_read_again() -> Result<Written<&'static str>, Box<dyn StdError>> {
+    let mut pairs = Vec::new();
     for (name, workbook) in [
         ("numbers", number_workbook()?),
         ("texts", text_workbook()?),
@@ -2157,34 +2159,50 @@ fn the_reader_reads_back_the_workbooks_the_writer_writes() -> Result<(), Box<dyn
         let mut bytes = std::io::Cursor::new(Vec::new());
         sheetrs_ods::write(&workbook, &mut bytes)?;
         let again = sheetrs_ods::read(std::io::Cursor::new(bytes.into_inner()))?;
+        pairs.push((name, workbook, again));
+    }
+    Ok(pairs)
+}
+
+fn is_error(cell: &sheetrs_core::CellView<'_>) -> bool {
+    matches!(cell.value, sheetrs_core::ValueRef::Error(_))
+}
+
+/// What the writer writes the reader reads back, cell by cell.
+#[test]
+fn the_reader_reads_back_the_values_the_writer_writes() -> Result<(), Box<dyn StdError>> {
+    for (name, workbook, again) in written_and_read_again()? {
         let before = workbook.sheet("S1").ok_or("sheet")?;
         let after = again.sheet("S1").ok_or("sheet")?;
-        // An error is the result of a formula that the reader leaves to be calculated again, so
-        // it comes back as the text of the cached result.
-        let cells = |sheet: sheetrs_core::SheetView<'_>| {
-            sheet
-                .cells()
-                .filter(|(_, cell)| !matches!(cell.value, sheetrs_core::ValueRef::Error(_)))
-                .map(|(pos, cell)| (pos, cell.to_cell().value))
-                .collect::<Vec<_>>()
-        };
-        let errors = before
-            .cells()
-            .filter(|(_, cell)| matches!(cell.value, sheetrs_core::ValueRef::Error(_)))
-            .all(|(pos, _)| after.get(pos).is_some_and(|cell| cell.stale));
-        assert!(errors, "{name}");
         let skipped: Vec<_> = before
             .cells()
-            .filter(|(_, cell)| matches!(cell.value, sheetrs_core::ValueRef::Error(_)))
+            .filter(|(_, cell)| is_error(cell))
             .map(|(pos, _)| pos)
             .collect();
         let without_errors = |sheet: sheetrs_core::SheetView<'_>| {
-            cells(sheet)
-                .into_iter()
+            sheet
+                .cells()
                 .filter(|(pos, _)| !skipped.contains(pos))
+                .map(|(pos, cell)| (pos, cell.to_cell().value))
                 .collect::<Vec<_>>()
         };
         assert_eq!(without_errors(before), without_errors(after), "{name}");
+    }
+    Ok(())
+}
+
+// An error is the result of a formula that the reader leaves to be calculated again.
+#[test]
+fn the_errors_the_writer_writes_are_read_back_to_be_calculated_again()
+-> Result<(), Box<dyn StdError>> {
+    for (name, workbook, again) in written_and_read_again()? {
+        let before = workbook.sheet("S1").ok_or("sheet")?;
+        let after = again.sheet("S1").ok_or("sheet")?;
+        let errors = before
+            .cells()
+            .filter(|(_, cell)| is_error(cell))
+            .all(|(pos, _)| after.get(pos).is_some_and(|cell| cell.stale));
+        assert!(errors, "{name}");
     }
     Ok(())
 }
@@ -2375,10 +2393,10 @@ fn the_oracle_loads_the_names_tables_and_date_system_of_a_written_package_as_the
 }
 
 /// What the writer writes the reader reads back: names, tables and the date system.
-#[test]
-fn the_reader_reads_back_the_names_tables_and_date_system_the_writer_writes()
--> Result<(), Box<dyn StdError>> {
+/// The workbook of `named_workbook` for each date system, with the one the reader gets back.
+fn named_and_read_again() -> Result<Written<sheetrs_core::DateSystem>, Box<dyn StdError>> {
     use sheetrs_core::{DateSystem, Visibility};
+    let mut pairs = Vec::new();
     for system in [
         DateSystem::Date1900,
         DateSystem::Date1904,
@@ -2388,15 +2406,43 @@ fn the_reader_reads_back_the_names_tables_and_date_system_the_writer_writes()
         let mut bytes = std::io::Cursor::new(Vec::new());
         sheetrs_ods::write(&workbook, &mut bytes)?;
         let again = sheetrs_ods::read(std::io::Cursor::new(bytes.into_inner()))?;
-        let sorted = |workbook: &sheetrs_core::Workbook| {
-            let mut names = workbook.names().to_vec();
-            names.sort_by(|a, b| (a.scope, &a.name).cmp(&(b.scope, &b.name)));
-            names
-        };
-        assert_eq!(sorted(&again), sorted(&workbook));
+        pairs.push((system, workbook, again));
+    }
+    Ok(pairs)
+}
+
+#[test]
+fn the_reader_reads_back_the_names_the_writer_writes() -> Result<(), Box<dyn StdError>> {
+    let sorted = |workbook: &sheetrs_core::Workbook| {
+        let mut names = workbook.names().to_vec();
+        names.sort_by(|a, b| (a.scope, &a.name).cmp(&(b.scope, &b.name)));
+        names
+    };
+    for (system, workbook, again) in named_and_read_again()? {
+        assert_eq!(sorted(&again), sorted(&workbook), "{system:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn the_reader_reads_back_the_date_system_the_writer_writes() -> Result<(), Box<dyn StdError>> {
+    for (system, _, again) in named_and_read_again()? {
         assert_eq!(again.date_system(), system);
+    }
+    Ok(())
+}
+
+#[test]
+fn the_reader_reads_back_the_visibility_of_the_tables_the_writer_writes()
+-> Result<(), Box<dyn StdError>> {
+    use sheetrs_core::Visibility;
+    for (system, _, again) in named_and_read_again()? {
         let states: Vec<_> = again.sheets().map(|sheet| sheet.visibility()).collect();
-        assert_eq!(states, [Visibility::Visible, Visibility::Hidden]);
+        assert_eq!(
+            states,
+            [Visibility::Visible, Visibility::Hidden],
+            "{system:?}"
+        );
     }
     Ok(())
 }

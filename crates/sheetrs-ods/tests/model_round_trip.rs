@@ -26,14 +26,17 @@ fn written_and_read(workbook: &Workbook) -> Result<Workbook, Box<dyn StdError>> 
     Ok(sheetrs_ods::read(Cursor::new(bytes.into_inner()))?)
 }
 
-#[test]
-fn sizes_and_hidden_lines_come_back() -> TestResult {
-    let line = |visibility, size, custom| LineAttrs {
+fn line(visibility: LineVisibility, size: Option<Size>, custom: bool) -> LineAttrs {
+    LineAttrs {
         visibility,
         size,
         custom,
         ..LineAttrs::default()
-    };
+    }
+}
+
+#[test]
+fn sizes_and_hidden_columns_come_back() -> TestResult {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     sheet.set(at(0, 0), &number(1.0))?;
@@ -43,12 +46,6 @@ fn sizes_and_hidden_lines_come_back() -> TestResult {
         &line(LineVisibility::Shown, Some(Size::Points(72.0)), true),
     );
     sheet.set_column_attrs(3, 4, &line(LineVisibility::Hidden, None, false));
-    sheet.set_row_attrs(
-        2,
-        &line(LineVisibility::Shown, Some(Size::Points(36.0)), true),
-    );
-    sheet.set_row_attrs(5, &line(LineVisibility::Hidden, None, false));
-    sheet.set_row_attrs(6, &line(LineVisibility::Filtered, None, false));
     sheet.finish();
     let again = written_and_read(&workbook)?;
     let sheet = again.sheet("S1").ok_or("sheet")?;
@@ -63,6 +60,23 @@ fn sizes_and_hidden_lines_come_back() -> TestResult {
             (3, 4, LineVisibility::Hidden, None, false),
         ]
     );
+    Ok(())
+}
+
+#[test]
+fn sizes_and_hidden_rows_come_back() -> TestResult {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    sheet.set(at(0, 0), &number(1.0))?;
+    sheet.set_row_attrs(
+        2,
+        &line(LineVisibility::Shown, Some(Size::Points(36.0)), true),
+    );
+    sheet.set_row_attrs(5, &line(LineVisibility::Hidden, None, false));
+    sheet.set_row_attrs(6, &line(LineVisibility::Filtered, None, false));
+    sheet.finish();
+    let again = written_and_read(&workbook)?;
+    let sheet = again.sheet("S1").ok_or("sheet")?;
     let rows: Vec<_> = sheet
         .row_attrs()
         .map(|(first, last, attrs)| (first, last, attrs.visibility, attrs.size, attrs.custom))

@@ -73,11 +73,23 @@ fn a_formula_cell_keeps_the_text_of_its_attribute() -> TestResult {
         .and_then(|sheet| sheet.get(at(0, 0)))
         .map(|view| view.to_cell())
         .ok_or("cell")?;
-    assert_eq!(cell.value, Value::Number(5.0));
     assert_eq!(
         cell.formula,
         Some(sheetrs_core::Formula::Text("of:=SUM([.B1];2)".to_owned()))
     );
+    Ok(())
+}
+
+#[test]
+fn a_formula_cell_keeps_its_cached_result_and_is_not_calculated_again() -> TestResult {
+    let rows = r#"<table:table-row><table:table-cell table:style-name="ce1" table:formula="of:=SUM([.B1];2)" office:value-type="float" office:value="5"/></table:table-row>"#;
+    let workbook = read(package_with(&content_xml(rows, "", ""), &[])?)?;
+    let cell = workbook
+        .sheet("S1")
+        .and_then(|sheet| sheet.get(at(0, 0)))
+        .map(|view| view.to_cell())
+        .ok_or("cell")?;
+    assert_eq!(cell.value, Value::Number(5.0));
     assert!(!cell.stale);
     Ok(())
 }
@@ -126,9 +138,13 @@ fn a_prefix_is_a_grammar_when_the_document_declares_it_for_one_by_its_namespace(
 }
 
 #[test]
-fn a_closing_bracket_that_closes_none_is_an_operand_in_open_formula_and_an_error_in_the_office()
--> TestResult {
+fn a_closing_bracket_that_closes_none_is_an_operand_in_open_formula() -> TestResult {
     assert_eq!(read_formula_cell("of:=]", "")?, Some((true, false)));
+    Ok(())
+}
+
+#[test]
+fn a_closing_bracket_that_closes_none_is_an_error_in_the_office_grammar() -> TestResult {
     assert_eq!(read_formula_cell("oooc:=]", GRAMMARS)?, Some((true, true)));
     Ok(())
 }
@@ -243,19 +259,20 @@ fn paragraph_cell(inner: &str) -> String {
     )
 }
 
+/// A document whose `depth` paragraphs are nested, well formed: every element is closed, so only
+/// the depth can stop the reader.
+fn read_nested(depth: usize) -> Result<sheetrs_core::Workbook, Box<dyn StdError>> {
+    let nested = format!("{}x{}", "<text:x>".repeat(depth), "</text:x>".repeat(depth));
+    read(package_with(
+        &content_xml(&paragraph_cell(&nested), "", ""),
+        &[],
+    )?)
+    .map_err(Box::<dyn StdError>::from)
+}
+
 #[test]
-fn unbounded_nesting_refused() -> TestResult {
-    // Well-formed: every element is closed, so only the depth can stop the reader.
-    let nested =
-        |depth: usize| format!("{}x{}", "<text:x>".repeat(depth), "</text:x>".repeat(depth));
-    let read_depth = |depth| {
-        read(package_with(
-            &content_xml(&paragraph_cell(&nested(depth)), "", ""),
-            &[],
-        )?)
-        .map_err(Box::<dyn StdError>::from)
-    };
-    let workbook = read_depth(200)?;
+fn a_document_nested_within_the_limit_is_read() -> TestResult {
+    let workbook = read_nested(200)?;
     assert_eq!(
         workbook
             .sheet("S1")
@@ -263,7 +280,12 @@ fn unbounded_nesting_refused() -> TestResult {
             .map(|view| view.to_cell().value),
         Some(Value::Text("x".into()))
     );
-    let Err(refused) = read_depth(100_000) else {
+    Ok(())
+}
+
+#[test]
+fn unbounded_nesting_refused() -> TestResult {
+    let Err(refused) = read_nested(100_000) else {
         return Err("a document nested 100000 deep was read".into());
     };
     assert!(
@@ -317,8 +339,8 @@ fn a_blocked_spill_of_one_cell_is_a_dynamic_array() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn lines_keep_their_visibility_and_sizes() -> TestResult {
+/// The workbook of a table with lines of each visibility, size and repetition.
+fn workbook_of_lines() -> Result<sheetrs_core::Workbook, Box<dyn StdError>> {
     let styles = concat!(
         r#"<style:style style:name="co1" style:family="table-column"><style:table-column-properties style:column-width="2.5cm" style:use-optimal-column-width="false"/></style:style>"#,
         r#"<style:style style:name="co2" style:family="table-column"><style:table-column-properties style:column-width="2.258cm" style:use-optimal-column-width="true"/></style:style>"#,
@@ -336,7 +358,12 @@ fn lines_keep_their_visibility_and_sizes() -> TestResult {
         r#"<table:table-row table:visibility="filter"><table:table-cell/></table:table-row>"#,
         r#"</table:table>"#,
     );
-    let workbook = read(package_with(&document(styles, tables), &[])?)?;
+    Ok(read(package_with(&document(styles, tables), &[])?)?)
+}
+
+#[test]
+fn columns_keep_their_visibility_and_sizes() -> TestResult {
+    let workbook = workbook_of_lines()?;
     let sheet = workbook.sheet("S1").ok_or("no sheet")?;
     let columns: Vec<_> = sheet
         .column_attrs()
@@ -355,6 +382,13 @@ fn lines_keep_their_visibility_and_sizes() -> TestResult {
             (3, 4, LineVisibility::Hidden, None, false),
         ]
     );
+    Ok(())
+}
+
+#[test]
+fn rows_keep_their_visibility_and_sizes() -> TestResult {
+    let workbook = workbook_of_lines()?;
+    let sheet = workbook.sheet("S1").ok_or("no sheet")?;
     let rows: Vec<_> = sheet
         .row_attrs()
         .map(|(first, last, attrs)| (first, last, attrs.visibility, attrs.size.is_some()))

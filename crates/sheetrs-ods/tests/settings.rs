@@ -140,7 +140,24 @@ fn the_settings_of_the_document_survive_writing_and_reading_again() -> Result<()
 
 #[test]
 fn locale_of_document_is_written_and_read() -> Result<(), Box<dyn StdError>> {
-    // A workbook that is not carried from a package gets the styles that hold its locale.
+    let again = written_with_locale_and_read()?;
+    assert_eq!(
+        again.settings().locale,
+        Some(sheetrs_core::Locale::from_tag("es-CO")?)
+    );
+    Ok(())
+}
+
+#[test]
+fn the_locale_of_a_written_document_is_not_the_one_of_the_calculation()
+-> Result<(), Box<dyn StdError>> {
+    assert_eq!(written_with_locale_and_read()?.locale().tag(), "en-US");
+    Ok(())
+}
+
+/// A workbook that is not carried from a package gets the styles that hold its locale; this is the
+/// workbook that is read back from them.
+fn written_with_locale_and_read() -> Result<Workbook, Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     workbook.sheet_builder("S1").finish();
     assert_eq!(workbook.settings().locale, None);
@@ -149,14 +166,11 @@ fn locale_of_document_is_written_and_read() -> Result<(), Box<dyn StdError>> {
     workbook.set_settings(settings);
     let mut bytes = Cursor::new(Vec::new());
     write(&workbook, &mut bytes)?;
-    let again = read(Cursor::new(bytes.into_inner()))?;
-    assert_eq!(again.settings().locale, workbook.settings().locale);
-    assert_eq!(again.locale().tag(), "en-US");
-    Ok(())
+    Ok(read(Cursor::new(bytes.into_inner()))?)
 }
 
-#[test]
-fn locale_of_default_style_is_read() -> Result<(), Box<dyn StdError>> {
+/// The package of a document whose default style of cells has the locale `es-CO`, read.
+fn read_with_a_default_style_of_es_co() -> Result<Workbook, Box<dyn StdError>> {
     // The default style of cells as the oracle writes it when its system locale is `es-CO`.
     let styles = r#"<?xml version="1.0" encoding="UTF-8"?><office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:version="1.3"><office:styles><style:default-style style:family="table-cell"><style:paragraph-properties style:tab-stop-distance="1.25cm"/><style:text-properties style:font-name="Liberation Sans" fo:language="es" fo:country="CO"/></style:default-style></office:styles></office:document-styles>"#;
     let mut writer = zip::write::ZipWriter::new(Cursor::new(Vec::new()));
@@ -174,14 +188,27 @@ fn locale_of_default_style_is_read() -> Result<(), Box<dyn StdError>> {
     }
     writer.start_file("styles.xml", options)?;
     std::io::Write::write_all(&mut writer, styles.as_bytes())?;
-    let workbook = read(Cursor::new(writer.finish()?.into_inner()))?;
-    // The language of the text is kept as a property of the document; the calculation reads `en_US`
-    // because the office takes no locale from the file.
+    Ok(read(Cursor::new(writer.finish()?.into_inner()))?)
+}
+
+#[test]
+fn locale_of_default_style_is_read() -> Result<(), Box<dyn StdError>> {
+    let workbook = read_with_a_default_style_of_es_co()?;
     assert_eq!(
         workbook.settings().locale,
         Some(sheetrs_core::Locale::from_tag("es-CO")?)
     );
-    assert_eq!(workbook.locale().tag(), "en-US");
+    Ok(())
+}
+
+// The office takes no locale from the file, so the calculation reads `en_US`.
+#[test]
+fn the_locale_of_the_default_style_is_not_the_one_of_the_calculation()
+-> Result<(), Box<dyn StdError>> {
+    assert_eq!(
+        read_with_a_default_style_of_es_co()?.locale().tag(),
+        "en-US"
+    );
     Ok(())
 }
 
@@ -257,10 +284,17 @@ fn a_default_style_without_a_size_is_10_points() -> Result<(), Box<dyn StdError>
 }
 
 #[test]
-fn a_unit_that_is_not_a_length_of_print_leaves_the_digit_of_arial_10_and_says_why()
+fn a_unit_that_is_not_a_length_of_print_leaves_the_digit_of_arial_10()
 -> Result<(), Box<dyn StdError>> {
     let odd = with_styles(&default_font_styles("Arial", r#" fo:font-size="150%""#))?;
     assert_eq!(odd.digit_twips(), 111.0);
+    Ok(())
+}
+
+#[test]
+fn a_unit_that_is_not_a_length_of_print_gives_an_issue_for_the_default_font()
+-> Result<(), Box<dyn StdError>> {
+    let odd = with_styles(&default_font_styles("Arial", r#" fo:font-size="150%""#))?;
     assert!(odd.default_font_issue().is_some());
     Ok(())
 }
@@ -269,6 +303,13 @@ fn a_unit_that_is_not_a_length_of_print_leaves_the_digit_of_arial_10_and_says_wh
 fn a_size_that_was_not_measured_is_not_extrapolated() -> Result<(), Box<dyn StdError>> {
     let large = with_styles(&default_font_styles("Arial", r#" fo:font-size="1000pt""#))?;
     assert_eq!(large.digit_twips(), 111.0);
+    Ok(())
+}
+
+#[test]
+fn a_size_that_was_not_measured_gives_an_issue_for_the_default_font()
+-> Result<(), Box<dyn StdError>> {
+    let large = with_styles(&default_font_styles("Arial", r#" fo:font-size="1000pt""#))?;
     assert!(large.default_font_issue().is_some());
     Ok(())
 }
@@ -284,9 +325,14 @@ fn the_family_can_be_the_attribute_of_the_style_with_no_face() -> Result<(), Box
 }
 
 #[test]
-fn a_document_without_styles_has_the_digit_of_arial_10_and_no_issue()
--> Result<(), Box<dyn StdError>> {
+fn a_document_without_styles_has_the_digit_of_arial_10() -> Result<(), Box<dyn StdError>> {
     assert_eq!(read(package("")?)?.digit_twips(), 111.0);
+    Ok(())
+}
+
+#[test]
+fn a_document_without_styles_gives_no_issue_for_the_default_font() -> Result<(), Box<dyn StdError>>
+{
     assert_eq!(read(package("")?)?.default_font_issue(), None);
     Ok(())
 }
@@ -300,8 +346,22 @@ fn active_sheet_is_written_and_read() -> Result<(), Box<dyn StdError>> {
     workbook.set_active_sheet(1)?;
     let mut bytes = Cursor::new(Vec::new());
     write(&workbook, &mut bytes)?;
-    let mut read_back = read(Cursor::new(bytes.into_inner()))?;
+    let read_back = read(Cursor::new(bytes.into_inner()))?;
     assert_eq!(read_back.active_sheet(), 1);
+    Ok(())
+}
+
+#[test]
+fn the_active_sheet_replaces_the_one_of_the_settings_of_a_package_that_was_read()
+-> Result<(), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    for name in ["A", "B&<C>", "D"] {
+        workbook.sheet_builder(name).finish();
+    }
+    workbook.set_active_sheet(1)?;
+    let mut bytes = Cursor::new(Vec::new());
+    write(&workbook, &mut bytes)?;
+    let mut read_back = read(Cursor::new(bytes.into_inner()))?;
     // The package that was read carries its settings, whose view now shows another sheet.
     read_back.set_active_sheet(2)?;
     let mut bytes = Cursor::new(Vec::new());

@@ -975,7 +975,15 @@ mod tests {
     #[test]
     fn a_cell_style_takes_the_number_style_of_its_parent() {
         assert_eq!(styles(SHEET).format_of("ce3").as_deref(), Some("#,##0.00"));
+    }
+
+    #[test]
+    fn a_cell_style_without_a_number_style_has_no_format_code() {
         assert_eq!(styles(SHEET).format_of("ce5"), None);
+    }
+
+    #[test]
+    fn a_missing_cell_style_has_no_format_code() {
         assert_eq!(styles(SHEET).format_of("missing"), None);
     }
 

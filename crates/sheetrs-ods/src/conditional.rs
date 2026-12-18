@@ -235,6 +235,10 @@ mod tests {
                 "{value}"
             );
         }
+    }
+
+    #[test]
+    fn an_unknown_condition_is_an_equality_without_operands() {
         assert_eq!(
             parse_condition("something(1)"),
             ConditionalEntry::Condition {
@@ -252,6 +256,10 @@ mod tests {
             parse_areas("'S 1'.A1:'S 1'.A5 'S 1'.C1"),
             vec![(at(0, 0), at(4, 0)), (at(0, 2), at(0, 2))]
         );
+    }
+
+    #[test]
+    fn an_empty_text_has_no_areas() {
         assert_eq!(parse_areas(""), []);
     }
 }

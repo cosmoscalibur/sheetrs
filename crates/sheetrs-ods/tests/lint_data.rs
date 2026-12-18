@@ -413,28 +413,38 @@ fn the_lint_data_of_the_cases_is_read_as_the_oracle_reads_it() -> Result<(), Box
     Ok(())
 }
 
+/// The documents of the configuration with the calculation mode and the link update that each gives.
+const CONFIGURATIONS: [(&str, CalculationMode, LinkUpdate); 6] = [
+    ("manual", CalculationMode::Manual, LinkUpdate::OnRequest),
+    ("automatic", CalculationMode::Automatic, LinkUpdate::Never),
+    (
+        "links_always",
+        CalculationMode::Automatic,
+        LinkUpdate::Always,
+    ),
+    ("plain", CalculationMode::Automatic, LinkUpdate::Global),
+    // The name of the set is a qualified name: its prefix has to be declared.
+    (
+        "undeclared_prefix",
+        CalculationMode::Automatic,
+        LinkUpdate::Global,
+    ),
+    ("other_prefix", CalculationMode::Manual, LinkUpdate::Global),
+];
+
 #[test]
-fn the_calculation_and_link_settings_are_read_from_the_configuration()
--> Result<(), Box<dyn StdError>> {
-    for (name, calculation, links) in [
-        ("manual", CalculationMode::Manual, LinkUpdate::OnRequest),
-        ("automatic", CalculationMode::Automatic, LinkUpdate::Never),
-        (
-            "links_always",
-            CalculationMode::Automatic,
-            LinkUpdate::Always,
-        ),
-        ("plain", CalculationMode::Automatic, LinkUpdate::Global),
-        // The name of the set is a qualified name: its prefix has to be declared.
-        (
-            "undeclared_prefix",
-            CalculationMode::Automatic,
-            LinkUpdate::Global,
-        ),
-        ("other_prefix", CalculationMode::Manual, LinkUpdate::Global),
-    ] {
+fn the_calculation_mode_is_read_from_the_configuration() -> Result<(), Box<dyn StdError>> {
+    for (name, calculation, _) in CONFIGURATIONS {
         let workbook = read(name)?;
         assert_eq!(workbook.settings().calculation, calculation, "{name}");
+    }
+    Ok(())
+}
+
+#[test]
+fn the_link_update_is_read_from_the_configuration() -> Result<(), Box<dyn StdError>> {
+    for (name, _, links) in CONFIGURATIONS {
+        let workbook = read(name)?;
         assert_eq!(workbook.settings().link_update, links, "{name}");
     }
     Ok(())
@@ -681,7 +691,12 @@ fn conditional_styles_alone_are_conditional_formats() -> Result<(), Box<dyn StdE
             ),
         ]
     );
-    // With the `calcext:conditional-formats` the office writes beside them, those are read alone.
+    Ok(())
+}
+
+#[test]
+fn the_conditional_formats_the_office_writes_beside_the_styles_are_read_alone()
+-> Result<(), Box<dyn StdError>> {
     let both = content_xml(&format!("{MAPPED_ROWS}{FORMATS}"), "", "")
         .replace("<office:body>", &format!("{MAPPED_STYLES}<office:body>"));
     let workbook = sheetrs_ods::read(package_with(&both, &[])?)?;
@@ -873,12 +888,35 @@ fn the_style_default_gives_its_font_color_to_cells_without_a_style() -> Result<(
 fn the_default_style_of_cells_gives_no_colors() -> Result<(), Box<dyn StdError>> {
     let workbook = read("colors_of_default_style")?;
     assert_eq!(cell_colors(&workbook, 2), (None, Some(0x00_FF00)));
+    Ok(())
+}
+
+#[test]
+fn the_default_style_of_cells_gives_no_background_to_an_empty_cell() -> Result<(), Box<dyn StdError>>
+{
+    let workbook = read("colors_of_default_style")?;
     assert_eq!(workbook.background_of(0, at(1, 0)), None);
     Ok(())
 }
 
 #[test]
 fn the_table_opened_on_is_the_first_shown_one() -> Result<(), Box<dyn StdError>> {
+    for (name, active) in [
+        ("first_hidden", 1),
+        ("active_hidden", 0),
+        ("active_missing", 1),
+        // With every table hidden the first one is opened on, and shown.
+        ("every_table_hidden", 0),
+        ("every_table_hidden_without_settings", 0),
+    ] {
+        assert_eq!(read(name)?.active_sheet(), active, "{name}");
+    }
+    Ok(())
+}
+
+#[test]
+fn the_tables_shown_are_the_ones_not_hidden_or_the_first_when_all_are_hidden()
+-> Result<(), Box<dyn StdError>> {
     let shown = |workbook: &Workbook| -> Vec<usize> {
         workbook
             .sheets()
@@ -887,17 +925,15 @@ fn the_table_opened_on_is_the_first_shown_one() -> Result<(), Box<dyn StdError>>
             .map(|(index, _)| index)
             .collect()
     };
-    for (name, active, visible) in [
-        ("first_hidden", 1, vec![1, 2]),
-        ("active_hidden", 0, vec![0, 2]),
-        ("active_missing", 1, vec![1, 2]),
+    for (name, visible) in [
+        ("first_hidden", vec![1, 2]),
+        ("active_hidden", vec![0, 2]),
+        ("active_missing", vec![1, 2]),
         // With every table hidden the first one is opened on, and shown.
-        ("every_table_hidden", 0, vec![0]),
-        ("every_table_hidden_without_settings", 0, vec![0]),
+        ("every_table_hidden", vec![0]),
+        ("every_table_hidden_without_settings", vec![0]),
     ] {
-        let workbook = read(name)?;
-        assert_eq!(workbook.active_sheet(), active, "{name}");
-        assert_eq!(shown(&workbook), visible, "{name}");
+        assert_eq!(shown(&read(name)?), visible, "{name}");
     }
     Ok(())
 }
@@ -917,7 +953,12 @@ fn a_package_without_settings_is_written_with_the_table_opened_on() -> Result<()
 {
     let written = sheetrs_ods::read(Cursor::new(written_on_the_last_table()?))?;
     assert_eq!(written.active_sheet(), 2);
-    // A package that opens on its first shown table stays without settings.
+    Ok(())
+}
+
+#[test]
+fn a_package_that_opens_on_its_first_shown_table_stays_without_settings()
+-> Result<(), Box<dyn StdError>> {
     let mut bytes = Cursor::new(Vec::new());
     sheetrs_ods::write(&read("first_hidden")?, &mut bytes)?;
     let archive = zip::ZipArchive::new(Cursor::new(bytes.into_inner()))?;

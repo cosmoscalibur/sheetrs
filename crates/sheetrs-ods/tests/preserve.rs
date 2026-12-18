@@ -51,6 +51,15 @@ fn unchanged_workbook_writes_identically() -> Result<(), Box<dyn StdError>> {
     let written = written.into_inner();
     let (before, after) = (entries(archive()?)?, entries(written.clone())?);
     assert_eq!(before, after);
+    Ok(())
+}
+
+#[test]
+fn the_mimetype_stays_the_first_entry_of_the_package_written() -> Result<(), Box<dyn StdError>> {
+    let workbook = sheetrs_ods::read(Cursor::new(archive()?))?;
+    let mut written = Cursor::new(Vec::new());
+    sheetrs_ods::write(&workbook, &mut written)?;
+    let written = written.into_inner();
     let first = ZipArchive::new(Cursor::new(written))?
         .by_index(0)?
         .name()?
