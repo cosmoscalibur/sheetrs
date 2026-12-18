@@ -377,20 +377,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn several_runs_move_a_span_as_one_after_the_other() {
+    fn two_deleted_rows_inside_a_span_shrink_it_as_one_after_the_other() {
         // Rows 5 and 3 (from zero: 4 and 2) deleted from the last, as a deletion of runs gives them.
         assert_eq!(
             move_span(1, 6, MAX_ROWS, &[(false, 4, 1), (false, 2, 1)]),
             Some((1, 4))
         );
+    }
+
+    #[test]
+    fn a_span_deleted_by_two_runs_is_gone() {
         assert_eq!(
             move_span(3, 3, MAX_ROWS, &[(false, 4, 1), (false, 3, 1)]),
             None
         );
+    }
+
+    #[test]
+    fn two_insertions_move_a_span_as_one_after_the_other() {
         assert_eq!(
             move_span(1, 6, MAX_ROWS, &[(true, 0, 2), (true, 5, 1)]),
             Some((3, 9))
         );
+    }
+
+    #[test]
+    fn an_insertion_moves_a_span_that_reaches_the_last_row() {
         assert_eq!(
             move_span(1, MAX_ROWS - 2, MAX_ROWS, &[(true, 0, 5)]),
             Some((6, MAX_ROWS - 1))

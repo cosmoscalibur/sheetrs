@@ -366,21 +366,38 @@ mod tests {
         })
     }
 
+    const MERGES: &str = r#"<mergeCells count="2"><mergeCell ref="E10:F11"/><mergeCell ref="E14:F14"/></mergeCells>"#;
+
     #[test]
-    fn a_merge_grows_with_an_insertion_inside_it_and_moves_with_one_before_it() {
-        let text = r#"<mergeCells count="2"><mergeCell ref="E10:F11"/><mergeCell ref="E14:F14"/></mergeCells>"#;
+    fn a_merge_grows_with_an_insertion_inside_it() {
+        let text = MERGES;
         assert_eq!(
             inserted(text, Axis::Rows, 10, 1),
             r#"<mergeCells count="2"><mergeCell ref="E10:F12"/><mergeCell ref="E15:F15"/></mergeCells>"#
         );
+    }
+
+    #[test]
+    fn a_merge_moves_with_an_insertion_before_it() {
+        let text = MERGES;
         assert_eq!(
             inserted(text, Axis::Rows, 9, 1),
             r#"<mergeCells count="2"><mergeCell ref="E11:F12"/><mergeCell ref="E15:F15"/></mergeCells>"#
         );
+    }
+
+    #[test]
+    fn a_merge_stays_with_an_insertion_after_its_last_row() {
+        let text = MERGES;
         assert_eq!(
             inserted(text, Axis::Rows, 11, 1),
             r#"<mergeCells count="2"><mergeCell ref="E10:F11"/><mergeCell ref="E15:F15"/></mergeCells>"#
         );
+    }
+
+    #[test]
+    fn a_merge_grows_with_an_insertion_of_a_column_inside_it() {
+        let text = MERGES;
         assert_eq!(
             inserted(text, Axis::Columns, 5, 1),
             r#"<mergeCells count="2"><mergeCell ref="E10:G11"/><mergeCell ref="E14:G14"/></mergeCells>"#

@@ -287,19 +287,31 @@ mod tests {
     }
 
     #[test]
-    fn notes_move_with_their_cells_and_go_with_a_deleted_line() {
+    fn the_note_of_a_deleted_row_goes() {
         assert_eq!(
             refs(&adjust_comments(COMMENTS, Axis::Rows, &[(false, 1, 1)])),
             ["A1", "C2"]
         );
+    }
+
+    #[test]
+    fn the_notes_move_down_with_an_insertion_of_rows() {
         assert_eq!(
             refs(&adjust_comments(COMMENTS, Axis::Rows, &[(true, 0, 2)])),
             ["A3", "B4", "C5"]
         );
+    }
+
+    #[test]
+    fn the_notes_of_deleted_columns_go() {
         assert_eq!(
             refs(&adjust_comments(COMMENTS, Axis::Columns, &[(false, 0, 2)])),
             ["A3"]
         );
+    }
+
+    #[test]
+    fn the_notes_move_right_with_an_insertion_of_a_column() {
         assert_eq!(
             refs(&adjust_comments(COMMENTS, Axis::Columns, &[(true, 2, 1)])),
             ["A1", "B2", "D3"]

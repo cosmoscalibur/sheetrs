@@ -262,24 +262,73 @@ fn areas_of_two_sheets_are_refused() -> TestResult {
 }
 
 #[test]
-fn several_areas_are_copied_and_not_cut() -> TestResult {
+fn cutting_several_areas_is_refused_as_a_cut() -> TestResult {
+    let mut book = workbook()?;
+    let result = apply_in(
+        &mut book,
+        &Operation::Cut {
+            target: areas(vec![area("S1", (0, 0), (2, 0)), area("S1", (0, 2), (2, 2))]),
+        },
+        &Clipboard::new(),
+    );
+    assert!(
+        matches!(result, Err(Error::ClipboardAreas(AreasFault::Cut))),
+        "{result:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_refused_cut_of_several_areas_changes_nothing() -> TestResult {
+    let mut book = workbook()?;
+    let before = book.fingerprint();
+    let _ = apply_in(
+        &mut book,
+        &Operation::Cut {
+            target: areas(vec![area("S1", (0, 0), (2, 0)), area("S1", (0, 2), (2, 2))]),
+        },
+        &Clipboard::new(),
+    );
+    assert_eq!(book.fingerprint(), before);
+    Ok(())
+}
+
+#[test]
+fn a_refused_cut_of_several_areas_leaves_the_clipboard_empty() -> TestResult {
     let mut book = workbook()?;
     let clipboard = Clipboard::new();
-    let before = book.fingerprint();
-    let result = apply_in(
+    let _ = apply_in(
         &mut book,
         &Operation::Cut {
             target: areas(vec![area("S1", (0, 0), (2, 0)), area("S1", (0, 2), (2, 2))]),
         },
         &clipboard,
     );
-    assert!(
-        matches!(result, Err(Error::ClipboardAreas(AreasFault::Cut))),
-        "{result:?}"
-    );
-    assert_eq!(book.fingerprint(), before);
     assert!(clipboard.is_empty());
-    // References that touch are one area, and one area is cut.
+    Ok(())
+}
+
+#[test]
+fn references_that_touch_are_one_area_and_one_area_is_cut() -> TestResult {
+    let mut book = workbook()?;
+    apply_in(
+        &mut book,
+        &Operation::Cut {
+            target: areas(vec![area("S1", (0, 0), (1, 0)), area("S1", (0, 1), (1, 1))]),
+        },
+        &Clipboard::new(),
+    )?;
+    assert_eq!(
+        held(&book, "S1", 0, 0).map(|cell| cell.value),
+        Some(Value::Empty)
+    );
+    Ok(())
+}
+
+#[test]
+fn the_area_that_was_cut_from_touching_references_is_pasted() -> TestResult {
+    let mut book = workbook()?;
+    let clipboard = Clipboard::new();
     apply_in(
         &mut book,
         &Operation::Cut {
@@ -287,10 +336,6 @@ fn several_areas_are_copied_and_not_cut() -> TestResult {
         },
         &clipboard,
     )?;
-    assert_eq!(
-        held(&book, "S1", 0, 0).map(|cell| cell.value),
-        Some(Value::Empty)
-    );
     apply_in(&mut book, &paste_at("S1", 11, 0), &clipboard)?;
     assert_eq!(number(&book, 11, 1), Some(2.0));
     Ok(())

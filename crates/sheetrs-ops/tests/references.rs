@@ -809,28 +809,66 @@ fn a_search_is_a_boundary_of_the_plan() -> TestResult {
 }
 
 #[test]
-fn select_takes_the_line_at_an_end() -> TestResult {
+fn select_takes_the_first_column_of_a_block() -> TestResult {
     let book = workbook()?;
     let block = cells("S1", (2, 1), (4, 3));
     assert_eq!(
         select(&book, &block, Part::FirstColumn)?,
         columns("S1", 1, 1)
     );
+    Ok(())
+}
+
+#[test]
+fn select_takes_the_last_column_of_a_block() -> TestResult {
+    let book = workbook()?;
+    let block = cells("S1", (2, 1), (4, 3));
     assert_eq!(
         select(&book, &block, Part::LastColumn)?,
         columns("S1", 3, 1)
     );
+    Ok(())
+}
+
+#[test]
+fn select_takes_the_first_row_of_a_block() -> TestResult {
+    let book = workbook()?;
+    let block = cells("S1", (2, 1), (4, 3));
     assert_eq!(select(&book, &block, Part::FirstRow)?, rows("S1", 2, 1));
+    Ok(())
+}
+
+#[test]
+fn select_takes_the_last_row_of_a_block() -> TestResult {
+    let book = workbook()?;
+    let block = cells("S1", (2, 1), (4, 3));
     assert_eq!(select(&book, &block, Part::LastRow)?, rows("S1", 4, 1));
-    // Columns span all the rows, and a sheet spans all of both.
+    Ok(())
+}
+
+#[test]
+fn select_takes_the_last_column_of_columns() -> TestResult {
+    let book = workbook()?;
     assert_eq!(
         select(&book, &columns("S1", 2, 3), Part::LastColumn)?,
         columns("S1", 4, 1)
     );
+    Ok(())
+}
+
+#[test]
+fn select_takes_the_last_row_of_columns_as_the_last_row_of_the_sheet() -> TestResult {
+    let book = workbook()?;
     assert_eq!(
         select(&book, &columns("S1", 2, 3), Part::LastRow)?,
         rows("S1", sheetrs_core::MAX_ROWS - 1, 1)
     );
+    Ok(())
+}
+
+#[test]
+fn select_takes_the_last_column_of_a_sheet_as_the_last_column_of_the_sheet() -> TestResult {
+    let book = workbook()?;
     assert_eq!(
         select(&book, &sheet("S1"), Part::LastColumn)?,
         columns("S1", sheetrs_core::MAX_COLS - 1, 1)
@@ -862,21 +900,38 @@ fn the_used_range_is_where_the_sheet_holds_something() -> TestResult {
 }
 
 #[test]
-fn a_span_reaches_from_the_start_of_one_to_the_end_of_the_other() -> TestResult {
+fn a_span_of_columns_reaches_from_the_start_of_one_to_the_end_of_the_other() -> TestResult {
     let book = workbook()?;
     assert_eq!(
         span(&book, &columns("S1", 1, 1), &columns("S1", 3, 2))?,
         columns("S1", 1, 4)
     );
-    // Whichever comes first.
+    Ok(())
+}
+
+#[test]
+fn a_span_of_columns_is_the_same_whichever_comes_first() -> TestResult {
+    let book = workbook()?;
     assert_eq!(
         span(&book, &columns("S1", 3, 2), &columns("S1", 1, 1))?,
         columns("S1", 1, 4)
     );
+    Ok(())
+}
+
+#[test]
+fn a_span_of_rows_reaches_from_the_start_of_one_to_the_end_of_the_other() -> TestResult {
+    let book = workbook()?;
     assert_eq!(
         span(&book, &rows("S1", 5, 1), &rows("S1", 2, 1))?,
         rows("S1", 2, 4)
     );
+    Ok(())
+}
+
+#[test]
+fn a_span_of_cells_is_the_block_that_holds_both() -> TestResult {
+    let book = workbook()?;
     assert_eq!(
         span(
             &book,
@@ -885,6 +940,12 @@ fn a_span_reaches_from_the_start_of_one_to_the_end_of_the_other() -> TestResult 
         )?,
         cells("S1", (1, 0), (4, 3))
     );
+    Ok(())
+}
+
+#[test]
+fn a_span_of_references_of_other_kinds_is_unsupported() -> TestResult {
+    let book = workbook()?;
     for (from, to) in [
         (columns("S1", 0, 1), rows("S1", 0, 1)),
         (sheet("S1"), sheet("S1")),
@@ -901,6 +962,12 @@ fn a_span_reaches_from_the_start_of_one_to_the_end_of_the_other() -> TestResult 
             "{joined:?}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn a_span_across_sheets_is_refused() -> TestResult {
+    let book = workbook()?;
     let across = span(&book, &columns("S1", 0, 1), &columns("S2", 0, 1));
     assert!(
         matches!(&across, Err(Error::SpanAcrossSheets)),
@@ -937,8 +1004,7 @@ fn a_span_composes_with_offset_and_the_used_range() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn find_looks_at_the_text_of_the_edit_line() -> TestResult {
+fn book_for_the_edit_line() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut book = Workbook::new();
     let two_decimals = book.style_for_format("0.00");
     let percent = book.style_for_format("0%");
@@ -951,7 +1017,11 @@ fn find_looks_at_the_text_of_the_edit_line() -> TestResult {
     table.set_cell_style(CellPos { row: 3, col: 0 }, two_decimals);
     table.set_cell_style(CellPos { row: 4, col: 0 }, percent);
     table.finish();
-    let whole = |text: &str| Search {
+    Ok(book)
+}
+
+fn whole(text: &str) -> Search {
+    Search {
         text: text.to_owned(),
         matching: Matching::Whole,
         case_sensitive: false,
@@ -959,9 +1029,12 @@ fn find_looks_at_the_text_of_the_edit_line() -> TestResult {
         syntax: sheetrs_ops::Syntax::Text,
         look_in: sheetrs_ops::SearchIn::Values,
         filtered_rows: false,
-    };
-    // A number and a text that read the same are found alike, and a format that writes `1.00`
-    // does not change what the edit line shows.
+    }
+}
+
+#[test]
+fn find_reads_a_number_and_a_text_alike_and_ignores_a_format_that_writes_decimals() -> TestResult {
+    let book = book_for_the_edit_line()?;
     let found = find(&book, &[sheet("S1")], &whole("1"))?;
     let found: Vec<Reference> = found.into_iter().map(Reference::from).collect();
     assert_eq!(
@@ -972,20 +1045,47 @@ fn find_looks_at_the_text_of_the_edit_line() -> TestResult {
             cells("S1", (3, 0), (3, 0))
         ]
     );
-    // A percentage shows its hundredths with the sign.
+    Ok(())
+}
+
+#[test]
+fn find_reads_a_percentage_with_its_sign() -> TestResult {
+    let book = book_for_the_edit_line()?;
     let found = find(&book, &[sheet("S1")], &whole("50%"))?;
     assert_eq!(
         found.into_iter().map(Reference::from).collect::<Vec<_>>(),
         [cells("S1", (4, 0), (4, 0))]
     );
+    Ok(())
+}
+
+#[test]
+fn find_does_not_read_the_decimals_that_a_format_shows() -> TestResult {
+    let book = book_for_the_edit_line()?;
     assert_eq!(find(&book, &[sheet("S1")], &whole("1.00"))?, []);
-    // The rows of the matches, as an expression.
+    Ok(())
+}
+
+#[test]
+fn the_rows_of_the_matches_of_a_find_are_an_expression_that_finds() {
     let rows_of = Refs::select(Part::Rows, Refs::find(columns("S1", 0, 1), whole("1")));
     assert!(rows_of.finds());
+}
+
+#[test]
+fn the_rows_of_the_matches_of_a_find_resolve_to_the_rows_that_match() -> TestResult {
+    let book = book_for_the_edit_line()?;
+    let rows_of = Refs::select(Part::Rows, Refs::find(columns("S1", 0, 1), whole("1")));
     assert_eq!(
         rows_of.resolve(&book)?,
         [rows("S1", 0, 1), rows("S1", 1, 1), rows("S1", 3, 1)]
     );
+    Ok(())
+}
+
+#[test]
+fn find_in_a_missing_sheet_is_refused() -> TestResult {
+    let book = book_for_the_edit_line()?;
     assert!(matches!(
         find(&book, &[sheet("Nope")], &whole("1")),
         Err(Error::NoSuchSheet(name)) if name == "Nope"

@@ -1112,9 +1112,13 @@ fn cut_and_other_workbooks_refuse_new_options() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn another_workbook_takes_the_kinds_of_cells_that_are_asked_for_and_skips_the_empty_ones()
--> TestResult {
+/// Cells A1:D1 of a source that holds a number, a text, a formula and an empty cell are copied, and
+/// `what` is pasted over A5:D5 of a workbook that holds a number, a text and a number in the
+/// cells A5, B5 and D5.
+fn pasted_over_a_filled_row(
+    what: PasteWhat,
+    skip_empty: bool,
+) -> Result<Workbook, Box<dyn std::error::Error>> {
     let clipboard = Clipboard::new();
     let mut source = workbook_of(&[num("A1", 1.0), text("B1", "x"), form("C1", n(2.0), "A1+1")])?;
     execute_with(
@@ -1125,50 +1129,88 @@ fn another_workbook_takes_the_kinds_of_cells_that_are_asked_for_and_skips_the_em
         Clock::Fixed(45_000.5),
         &clipboard,
     )?;
-    let paste = |what: PasteWhat, skip_empty: bool| Operation::PasteSpecial {
-        target: cells((4, 0), (4, 0)).into(),
-        what,
-        skip_empty,
-        operation: None,
-        transpose: false,
-        shift: None,
-    };
-    let prefilled = || workbook_of(&[num("A5", 9.0), text("B5", "y"), num("D5", 7.0)]);
-    // Numbers only: the text stays, the formula arrives as the number it shows, and the empty cell of the source
-    // empties the one it covers.
-    let mut other = prefilled()?;
+    let mut other = workbook_of(&[num("A5", 9.0), text("B5", "y"), num("D5", 7.0)])?;
     execute_with(
         &mut other,
-        &[paste(PasteWhat::NUMBERS, false)],
+        &[Operation::PasteSpecial {
+            target: cells((4, 0), (4, 0)).into(),
+            what,
+            skip_empty,
+            operation: None,
+            transpose: false,
+            shift: None,
+        }],
         Clock::Fixed(45_000.5),
         &clipboard,
     )?;
+    Ok(other)
+}
+
+fn numbers_only() -> Result<Workbook, Box<dyn std::error::Error>> {
+    pasted_over_a_filled_row(PasteWhat::NUMBERS, false)
+}
+
+fn everything_but_the_empty_cells() -> Result<Workbook, Box<dyn std::error::Error>> {
+    pasted_over_a_filled_row(
+        PasteWhat::NUMBERS | PasteWhat::STRINGS | PasteWhat::FORMULAS,
+        true,
+    )
+}
+
+#[test]
+fn pasting_numbers_only_puts_the_number() -> TestResult {
+    let other = numbers_only()?;
     assert_eq!(observed(&other, 4, 0), (Held::Number(1.0), String::new()));
+    Ok(())
+}
+
+#[test]
+fn pasting_numbers_only_leaves_the_text() -> TestResult {
+    let other = numbers_only()?;
     assert_eq!(
         observed(&other, 4, 1),
         (Held::Text("y".to_owned()), String::new())
     );
+    Ok(())
+}
+
+#[test]
+fn pasting_numbers_only_brings_a_formula_as_the_number_it_shows() -> TestResult {
+    let other = numbers_only()?;
     assert_eq!(observed(&other, 4, 2), (Held::Number(2.0), String::new()));
+    Ok(())
+}
+
+#[test]
+fn pasting_numbers_only_empties_the_cell_that_the_empty_cell_covers() -> TestResult {
+    let other = numbers_only()?;
     assert_eq!(observed(&other, 4, 3), (Held::Empty, String::new()));
-    // Everything but the empty cells: what the empty cell would empty stays.
-    let mut other = prefilled()?;
-    execute_with(
-        &mut other,
-        &[paste(
-            PasteWhat::NUMBERS | PasteWhat::STRINGS | PasteWhat::FORMULAS,
-            true,
-        )],
-        Clock::Fixed(45_000.5),
-        &clipboard,
-    )?;
+    Ok(())
+}
+
+#[test]
+fn pasting_without_the_empty_cells_brings_the_text() -> TestResult {
+    let other = everything_but_the_empty_cells()?;
     assert_eq!(
         observed(&other, 4, 1),
         (Held::Text("x".to_owned()), String::new())
     );
+    Ok(())
+}
+
+#[test]
+fn pasting_without_the_empty_cells_brings_the_formula() -> TestResult {
+    let other = everything_but_the_empty_cells()?;
     assert_eq!(
         observed(&other, 4, 2),
         (Held::Number(2.0), "=A5+1".to_owned())
     );
+    Ok(())
+}
+
+#[test]
+fn pasting_without_the_empty_cells_keeps_what_the_empty_cell_would_empty() -> TestResult {
+    let other = everything_but_the_empty_cells()?;
     assert_eq!(observed(&other, 4, 3), (Held::Number(7.0), String::new()));
     Ok(())
 }

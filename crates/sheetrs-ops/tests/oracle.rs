@@ -2141,7 +2141,7 @@ fn the_oracle_gives_one_error_for_the_copy_of_a_missing_sheet_whatever_the_name(
 }
 
 #[test]
-fn the_copy_of_a_missing_sheet_is_refused_as_a_missing_sheet_whatever_the_name() -> TestResult {
+fn the_copy_of_a_missing_sheet_is_refused_as_a_missing_sheet_whatever_the_name() {
     for name in MISSING_COPY_NAMES {
         let mut workbook = Workbook::new();
         workbook.sheet_builder("S1").finish();
@@ -2156,7 +2156,6 @@ fn the_copy_of_a_missing_sheet_is_refused_as_a_missing_sheet_whatever_the_name()
         );
         assert!(matches!(result, Err(Error::NoSuchSheet(_))), "{name}");
     }
-    Ok(())
 }
 
 #[test]
@@ -6129,7 +6128,7 @@ fn names_refused_as_a_range() -> Vec<(&'static str, Vec<DefinedName>, sheetrs_op
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn the_oracle_refuses_to_clear_a_name_that_is_not_a_range() -> TestResult {
+fn the_oracle_refuses_to_clear_a_name_that_is_not_a_range() {
     for (label, defined, target, _) in names_refused_as_a_range() {
         let case = name_case(&defined, clear_named(&target));
         assert!(
@@ -6139,7 +6138,6 @@ fn the_oracle_refuses_to_clear_a_name_that_is_not_a_range() -> TestResult {
             "{label}: the oracle clears"
         );
     }
-    Ok(())
 }
 
 #[test]
