@@ -62,8 +62,7 @@ fn value_of(workbook: &Workbook, row: u32, col: u32) -> Result<Value, Box<dyn St
     })
 }
 
-#[test]
-fn the_readers_of_a_stale_cell_are_calculated_again() -> Result<(), Box<dyn StdError>> {
+fn after_a_stale_cell() -> Result<(Workbook, sheetrs_calc::Report), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     put(&mut sheet, 0, 0, Value::Number(1.0), None, false)?;
@@ -72,8 +71,26 @@ fn the_readers_of_a_stale_cell_are_calculated_again() -> Result<(), Box<dyn StdE
     put(&mut sheet, 0, 2, Value::Number(-2.0), Some("B1*2"), false)?;
     sheet.finish();
     let report = recalculate(&mut workbook, OPTIONS)?;
+    Ok((workbook, report))
+}
+
+#[test]
+fn a_stale_cell_is_calculated() -> Result<(), Box<dyn StdError>> {
+    let (workbook, _) = after_a_stale_cell()?;
     assert_eq!(value_of(&workbook, 0, 1)?, Value::Number(2.0));
+    Ok(())
+}
+
+#[test]
+fn the_reader_of_a_stale_cell_keeps_the_value_it_holds() -> Result<(), Box<dyn StdError>> {
+    let (workbook, _) = after_a_stale_cell()?;
     assert_eq!(value_of(&workbook, 0, 2)?, Value::Number(-2.0));
+    Ok(())
+}
+
+#[test]
+fn the_report_counts_a_stale_cell_as_the_only_one_calculated() -> Result<(), Box<dyn StdError>> {
+    let (_, report) = after_a_stale_cell()?;
     assert_eq!(
         (report.formulas, report.stale, report.calculated),
         (2, 1, 1)
@@ -281,17 +298,29 @@ fn a_chain_of_a_hundred_thousand_formulas_calculates() -> Result<(), Box<dyn Std
     Ok(())
 }
 
-#[test]
-fn a_branch_that_reads_its_own_cell_and_is_not_taken_is_not_circular()
--> Result<(), Box<dyn StdError>> {
+fn after_a_branch_not_taken() -> Result<(Workbook, sheetrs_calc::Report), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     put(&mut sheet, 0, 0, Value::Empty, Some("IF(1,5,B1)"), true)?;
     put(&mut sheet, 0, 1, Value::Empty, Some("A1+1"), true)?;
     sheet.finish();
     let report = recalculate(&mut workbook, OPTIONS)?;
+    Ok((workbook, report))
+}
+
+#[test]
+fn a_branch_that_reads_its_own_cell_and_is_not_taken_gives_the_branch_that_is()
+-> Result<(), Box<dyn StdError>> {
+    let (workbook, _) = after_a_branch_not_taken()?;
     assert_eq!(value_of(&workbook, 0, 0)?, Value::Number(5.0));
     assert_eq!(value_of(&workbook, 0, 1)?, Value::Number(6.0));
+    Ok(())
+}
+
+#[test]
+fn a_branch_that_reads_its_own_cell_and_is_not_taken_is_not_circular()
+-> Result<(), Box<dyn StdError>> {
+    let (_, report) = after_a_branch_not_taken()?;
     assert_eq!(report.circular, 0);
     Ok(())
 }
@@ -474,8 +503,7 @@ fn a_range_of_sheets_is_read_after_the_formulas_of_its_cells() -> Result<(), Box
     Ok(())
 }
 
-#[test]
-fn an_array_formula_fills_each_cell_of_its_area() -> Result<(), Box<dyn StdError>> {
+fn after_array_formulas() -> Result<Workbook, Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     for (row, number) in [1.0, 2.0, 3.0].into_iter().enumerate() {
@@ -496,6 +524,12 @@ fn an_array_formula_fills_each_cell_of_its_area() -> Result<(), Box<dyn StdError
     sheet.fill_array(CellPos { row: 0, col: 4 }, CellPos { row: 1, col: 4 }, "7")?;
     sheet.finish();
     recalculate(&mut workbook, OPTIONS)?;
+    Ok(workbook)
+}
+
+#[test]
+fn an_array_formula_fills_each_cell_of_its_area() -> Result<(), Box<dyn StdError>> {
+    let workbook = after_array_formulas()?;
     for (row, expected) in [
         (0, Value::Number(2.0)),
         (1, Value::Number(4.0)),
@@ -503,14 +537,29 @@ fn an_array_formula_fills_each_cell_of_its_area() -> Result<(), Box<dyn StdError
     ] {
         assert_eq!(value_of(&workbook, row, 2)?, expected);
     }
-    // A result smaller than the array leaves `#N/A`, and a single value is in every cell.
-    assert_eq!(value_of(&workbook, 3, 2)?, Value::Error(ErrorKind::Na));
-    assert_eq!(value_of(&workbook, 1, 4)?, Value::Number(7.0));
     Ok(())
 }
 
 #[test]
-fn a_cell_of_an_array_formula_reads_its_formula_in_braces() -> Result<(), Box<dyn StdError>> {
+fn an_array_formula_with_a_result_smaller_than_its_area_leaves_na() -> Result<(), Box<dyn StdError>>
+{
+    assert_eq!(
+        value_of(&after_array_formulas()?, 3, 2)?,
+        Value::Error(ErrorKind::Na)
+    );
+    Ok(())
+}
+
+#[test]
+fn an_array_formula_with_a_single_value_puts_it_in_every_cell() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(
+        value_of(&after_array_formulas()?, 1, 4)?,
+        Value::Number(7.0)
+    );
+    Ok(())
+}
+
+fn formula_texts_of_an_array() -> Result<Workbook, Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     put(&mut sheet, 0, 0, Value::Number(1.0), None, false)?;
@@ -520,40 +569,50 @@ fn a_cell_of_an_array_formula_reads_its_formula_in_braces() -> Result<(), Box<dy
         "A1*2",
     )?;
     put(&mut sheet, 0, 4, Value::Empty, Some("A1+1"), true)?;
-    put(
-        &mut sheet,
-        0,
-        5,
-        Value::Empty,
-        Some("_xlfn.FORMULATEXT(C1)"),
-        true,
-    )?;
-    put(
-        &mut sheet,
-        1,
-        5,
-        Value::Empty,
-        Some("_xlfn.FORMULATEXT(C2)"),
-        true,
-    )?;
-    put(
-        &mut sheet,
-        2,
-        5,
-        Value::Empty,
-        Some("_xlfn.FORMULATEXT(E1)"),
-        true,
-    )?;
+    for (row, text) in [
+        (0, "_xlfn.FORMULATEXT(C1)"),
+        (1, "_xlfn.FORMULATEXT(C2)"),
+        (2, "_xlfn.FORMULATEXT(E1)"),
+    ] {
+        put(&mut sheet, row, 5, Value::Empty, Some(text), true)?;
+    }
     sheet.finish();
     recalculate(&mut workbook, OPTIONS)?;
-    assert_eq!(value_of(&workbook, 0, 5)?, Value::Text("{=A1*2}".into()));
-    assert_eq!(value_of(&workbook, 1, 5)?, Value::Text("{=A1*2}".into()));
-    assert_eq!(value_of(&workbook, 2, 5)?, Value::Text("=A1+1".into()));
+    Ok(workbook)
+}
+
+#[test]
+fn the_first_cell_of_an_array_formula_reads_its_formula_in_braces() -> Result<(), Box<dyn StdError>>
+{
+    assert_eq!(
+        value_of(&formula_texts_of_an_array()?, 0, 5)?,
+        Value::Text("{=A1*2}".into())
+    );
     Ok(())
 }
 
 #[test]
-fn a_blocked_spill_is_an_error_only_for_a_dynamic_array() -> Result<(), Box<dyn StdError>> {
+fn another_cell_of_an_array_formula_reads_its_formula_in_braces() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(
+        value_of(&formula_texts_of_an_array()?, 1, 5)?,
+        Value::Text("{=A1*2}".into())
+    );
+    Ok(())
+}
+
+#[test]
+fn a_cell_that_is_no_array_formula_reads_its_formula_without_braces()
+-> Result<(), Box<dyn StdError>> {
+    assert_eq!(
+        value_of(&formula_texts_of_an_array()?, 2, 5)?,
+        Value::Text("=A1+1".into())
+    );
+    Ok(())
+}
+
+/// The arrays `A1:A3*2` in C1, E1 and G1: the first and the second are dynamic, and a constant is in the cell
+/// below the first and the third.
+fn after_blocked_spills() -> Result<Workbook, Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     for (row, number) in [1.0, 2.0, 3.0].into_iter().enumerate() {
@@ -566,8 +625,6 @@ fn a_blocked_spill_is_an_error_only_for_a_dynamic_array() -> Result<(), Box<dyn 
             false,
         )?;
     }
-    // The first array is dynamic and a constant is in the cell below it; the second one is
-    // dynamic and nothing is next to it; the third one has the constant but is not dynamic.
     for column in [2_u32, 4, 6] {
         let anchor = CellPos {
             row: 0,
@@ -581,10 +638,35 @@ fn a_blocked_spill_is_an_error_only_for_a_dynamic_array() -> Result<(), Box<dyn 
     put(&mut sheet, 1, 6, Value::Number(5.0), None, false)?;
     sheet.finish();
     recalculate(&mut workbook, OPTIONS)?;
-    let spill = Value::Error(ErrorKind::Other("#SPILL!".into()));
-    assert_eq!(value_of(&workbook, 0, 2)?, spill);
-    assert_eq!(value_of(&workbook, 0, 4)?, Value::Number(2.0));
-    assert_eq!(value_of(&workbook, 0, 6)?, Value::Number(2.0));
+    Ok(workbook)
+}
+
+#[test]
+fn a_dynamic_array_with_a_constant_below_it_is_a_blocked_spill() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(
+        value_of(&after_blocked_spills()?, 0, 2)?,
+        Value::Error(ErrorKind::Other("#SPILL!".into()))
+    );
+    Ok(())
+}
+
+#[test]
+fn a_dynamic_array_with_nothing_next_to_it_gives_its_first_value() -> Result<(), Box<dyn StdError>>
+{
+    assert_eq!(
+        value_of(&after_blocked_spills()?, 0, 4)?,
+        Value::Number(2.0)
+    );
+    Ok(())
+}
+
+#[test]
+fn an_array_that_is_not_dynamic_with_a_constant_below_it_gives_its_first_value()
+-> Result<(), Box<dyn StdError>> {
+    assert_eq!(
+        value_of(&after_blocked_spills()?, 0, 6)?,
+        Value::Number(2.0)
+    );
     Ok(())
 }
 
@@ -865,8 +947,7 @@ fn a_lookup_that_finds_its_value_before_the_cell_that_reads_it_is_no_circular_re
     Ok(())
 }
 
-#[test]
-fn a_conditional_sum_reads_only_the_cells_it_picks() -> Result<(), Box<dyn StdError>> {
+fn after_a_conditional_sum() -> Result<(Workbook, sheetrs_calc::Report), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     // `C1` sums the cells of `B1:B3` where `A1:A3` is 1, and `B3`, which is not picked, reads `C1`.
@@ -893,8 +974,28 @@ fn a_conditional_sum_reads_only_the_cells_it_picks() -> Result<(), Box<dyn StdEr
     put(&mut sheet, 2, 1, Value::Empty, Some("C1+1"), true)?;
     sheet.finish();
     let report = recalculate(&mut workbook, OPTIONS)?;
+    Ok((workbook, report))
+}
+
+#[test]
+fn a_conditional_sum_gives_the_cells_it_picks() -> Result<(), Box<dyn StdError>> {
+    let (workbook, _) = after_a_conditional_sum()?;
     assert_eq!(value_of(&workbook, 0, 2)?, Value::Number(10.0));
+    Ok(())
+}
+
+#[test]
+fn a_cell_that_reads_a_conditional_sum_and_is_not_picked_is_calculated()
+-> Result<(), Box<dyn StdError>> {
+    let (workbook, _) = after_a_conditional_sum()?;
     assert_eq!(value_of(&workbook, 2, 1)?, Value::Number(11.0));
+    Ok(())
+}
+
+#[test]
+fn a_conditional_sum_that_does_not_pick_a_cell_that_reads_it_is_not_circular()
+-> Result<(), Box<dyn StdError>> {
+    let (_, report) = after_a_conditional_sum()?;
     assert_eq!(report.circular, 0);
     Ok(())
 }
