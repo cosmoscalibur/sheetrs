@@ -6,7 +6,7 @@
 | --- | --- |
 | The libraries of the package are those `Basic/script-lc.xml` lists, and the modules of each are those its `Basic/<library>/script-lb.xml` lists. A library holds no module when one of its modules has no file; a name listed twice, as a library or as a module, leaves the package without any library; names that differ only in case make the package unreadable. A listing that is not well-formed XML lists nothing, and the package loads without it; the other libraries stay. | `basic_libraries_are_read_as_the_oracle_reads_them` in `sheetrs-ods` |
 | The libraries that `LibreOffice` saves in a document are the ones it holds when it loads it again. | `the_basic_libraries_the_oracle_saves_are_the_ones_it_loads_again` in `sheetrs-ods` |
-| The code of a module is the text of the `script:module` element of `Basic/<library>/<module>.xml`, with its entities and character references resolved and its tabs and line ends as they are; the office gives the same text. | `the_code_of_basic_modules_is_read` and `lint_data_is_read_as_the_oracle_reads_it` (oracle) in `sheetrs-ods` |
+| The code of a module is the text of the `script:module` element of `Basic/<library>/<module>.xml`, with its entities and character references resolved and its tabs and line ends as they are; the office gives the same text. | `a_basic_library_lists_its_module`, `the_code_of_a_basic_module_is_read`, `a_document_without_basic_has_no_code` and `lint_data_is_read_as_the_oracle_reads_it` (oracle) in `sheetrs-ods` |
 
 ## Decision: the inventory of scripts
 
