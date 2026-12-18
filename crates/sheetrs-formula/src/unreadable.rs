@@ -313,15 +313,23 @@ mod tests {
     }
 
     #[test]
-    fn tables_without_a_table() {
+    fn a_table_reference_without_a_table_is_err_509() {
         assert_eq!(
             unreadable_error("Table1[Col]", Dialect::Ooxml),
             Some("Err:509")
         );
+    }
+
+    #[test]
+    fn a_table_reference_inside_a_call_without_a_table_is_err_508() {
         assert_eq!(
             unreadable_error("SUM(Table1[Col])", Dialect::Ooxml),
             Some("Err:508")
         );
+    }
+
+    #[test]
+    fn a_table_reference_to_this_row_without_a_table_is_err_507() {
         assert_eq!(
             unreadable_error("Table1[[#This Row],[Col]]", Dialect::Ooxml),
             Some("Err:507")
