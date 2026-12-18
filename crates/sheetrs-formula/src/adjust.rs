@@ -883,16 +883,27 @@ mod tests {
     }
 
     #[test]
-    fn ranges_that_cover_a_whole_axis_become_whole_ranges_after_an_insertion()
+    fn a_range_that_covers_a_whole_axis_becomes_a_whole_range_after_an_insertion()
     -> Result<(), crate::Error> {
         assert_eq!(
             after_insertion("SUM(A1:A1048576)", Axis::Rows, 0, 1)?,
             "SUM(A:A)"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_range_that_does_not_start_at_the_first_row_stays_a_range_to_the_last_after_an_insertion()
+    -> Result<(), crate::Error> {
         assert_eq!(
             after_insertion("SUM(A2:A1048576)", Axis::Rows, 0, 1)?,
             "SUM(A3:A1048576)"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_range_of_sheets_grows_with_an_insertion_in_one_of_them() -> Result<(), crate::Error> {
         let expression = parse("SUM(S1:S2!A1:A5)", Dialect::Ooxml, Context::default())?;
         let sheets = ["S0", "S1", "S2", "S3"];
         let insertion = Insertion {
@@ -921,13 +932,22 @@ mod tests {
     }
 
     #[test]
-    fn a_reference_pushed_out_of_the_sheet_is_an_error_and_a_range_to_the_edge_stays()
-    -> Result<(), crate::Error> {
+    fn a_reference_pushed_out_of_the_sheet_is_an_error() -> Result<(), crate::Error> {
         assert_eq!(after_insertion("A1048576", Axis::Rows, 0, 1)?, "#REF!");
+        Ok(())
+    }
+
+    #[test]
+    fn a_range_to_the_last_row_stays_a_range_to_the_last_row() -> Result<(), crate::Error> {
         assert_eq!(
             after_insertion("SUM(A2:A1048576)", Axis::Rows, 0, 1)?,
             "SUM(A3:A1048576)"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_whole_column_moves_with_an_insertion_of_columns() -> Result<(), crate::Error> {
         assert_eq!(
             after_insertion("SUM(A:A)", Axis::Columns, 0, 1)?,
             "SUM(B:B)"
