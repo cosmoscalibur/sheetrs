@@ -529,13 +529,23 @@ mod tests {
     }
 
     #[test]
-    fn open_text_filter_serializes_options() -> Result<(), serde_json::Error> {
+    fn open_text_filter_serializes_the_separator() -> Result<(), serde_json::Error> {
         let op = Op::Open {
             path: "/tmp/book.csv".to_owned(),
             filter: Some(TextFilter::comma_separated()),
         };
         let value = serde_json::to_value(&op)?;
         assert_eq!(value["filter"]["separator"], 44);
+        Ok(())
+    }
+
+    #[test]
+    fn open_text_filter_serializes_the_special_numbers() -> Result<(), serde_json::Error> {
+        let op = Op::Open {
+            path: "/tmp/book.csv".to_owned(),
+            filter: Some(TextFilter::comma_separated()),
+        };
+        let value = serde_json::to_value(&op)?;
         assert_eq!(value["filter"]["special_numbers"], "text");
         Ok(())
     }
@@ -560,6 +570,11 @@ mod tests {
             json!({"name": "S1", "visible": true, "hidden_rows": [1, 2, 7], "filtered_rows": [1, 2]}),
         )?;
         assert_eq!(state.filtered_rows, [1, 2]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_state_without_filtered_rows_has_none() -> Result<(), serde_json::Error> {
         let older: SheetState = serde_json::from_value(json!({"name": "S1", "visible": true}))?;
         assert_eq!(older.filtered_rows, Vec::<u32>::new());
         Ok(())

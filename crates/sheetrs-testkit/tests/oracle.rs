@@ -117,7 +117,7 @@ fn non_line_spans_fail_case() -> Result<(), oracle::Error> {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn malformed_row_span_fails_only_case() -> Result<(), oracle::Error> {
+fn malformed_row_span_fails_its_case() -> Result<(), oracle::Error> {
     let broken = Case {
         name: "reversed_row_span".to_owned(),
         sheets: vec![sheet("S1", &[("A1", CellInput::Number(1.0))])],
@@ -142,6 +142,28 @@ fn malformed_row_span_fails_only_case() -> Result<(), oracle::Error> {
         "{:?}",
         report.results[0]
     );
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn malformed_row_span_leaves_the_other_cases_observed() -> Result<(), oracle::Error> {
+    let broken = Case {
+        name: "reversed_row_span".to_owned(),
+        sheets: vec![sheet("S1", &[("A1", CellInput::Number(1.0))])],
+        ops: vec![Op::DeleteRows {
+            sheet: "S1".to_owned(),
+            rows: "3:2".to_owned(),
+        }],
+        reads: vec![read("S1", "A1")],
+    };
+    let healthy = Case {
+        name: "healthy".to_owned(),
+        sheets: vec![sheet("S1", &[("A1", CellInput::Number(1.0))])],
+        ops: vec![],
+        reads: vec![read("S1", "A1")],
+    };
+    let report = oracle::run(&[broken, healthy])?;
     assert!(matches!(report.results[1], oracle::Outcome::Observed(_)));
     Ok(())
 }

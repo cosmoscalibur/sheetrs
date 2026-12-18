@@ -185,8 +185,12 @@ mod tests {
     }
 
     #[test]
-    fn only_expected_office_version_accepted() {
+    fn the_expected_office_version_is_accepted() {
         assert!(ensure_version("26.8.0.3").is_ok());
+    }
+
+    #[test]
+    fn another_office_version_is_refused() {
         assert!(matches!(
             ensure_version("25.2.1.2"),
             Err(Error::Version { .. })
@@ -194,8 +198,12 @@ mod tests {
     }
 
     #[test]
-    fn non_finite_numbers_rejected() {
+    fn finite_numbers_are_accepted() {
         assert!(ensure_finite(&[case_with(CellInput::Number(1.5))]).is_ok());
+    }
+
+    #[test]
+    fn non_finite_numbers_rejected() {
         for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             assert!(
                 matches!(

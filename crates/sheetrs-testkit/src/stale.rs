@@ -254,7 +254,14 @@ mod tests {
         let a1 = xml.find(r#"r="A1""#).ok_or("no A1")?;
         let a2 = xml.find(r#"r="A2""#).ok_or("no A2")?;
         let b2 = xml.find(r#"r="B2""#).ok_or("no B2")?;
-        assert!(a1 < a2 && a2 < b2);
+        assert!(a1 < a2);
+        assert!(a2 < b2);
+        Ok(())
+    }
+
+    #[test]
+    fn the_text_of_a_formula_is_escaped() -> Result<(), Box<dyn StdError>> {
+        let xml = sheet_xml(&[("A1", Content::TextFormula("\"x\"&B2"))])?;
         assert!(xml.contains("&quot;x&quot;&amp;B2"));
         Ok(())
     }
