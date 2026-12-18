@@ -4006,7 +4006,7 @@ fn a_reference_to_another_sheet_is_a_reference_to_a_document_without_a_name() ->
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn a_name_that_the_other_document_lacks_is_made_there_over_the_cells_of_the_block() -> TestResult {
+fn a_formula_that_reads_a_name_that_the_other_document_lacks_keeps_the_name() -> TestResult {
     let (source, other) = books_for_another_document(
         &[("A1", number(1.0)), ("B1", formula("=Total+1"))],
         &[("Total", "$S1.$A$1")],
@@ -4018,6 +4018,23 @@ fn a_name_that_the_other_document_lacks_is_made_there_over_the_cells_of_the_bloc
         copy_and_paste_refused_by_the_office("A1:B1")?,
     ))?;
     assert_eq!(formula_in(&missing, "B10").as_deref(), Some("=Total+1"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_name_that_the_other_document_lacks_is_defined_there_over_the_cells_of_the_block() -> TestResult
+{
+    let (source, other) = books_for_another_document(
+        &[("A1", number(1.0)), ("B1", formula("=Total+1"))],
+        &[("Total", "$S1.$A$1")],
+    );
+    let missing = observed_other(Pair::new(
+        "a_name_that_the_other_document_lacks_defined",
+        source,
+        other,
+        copy_and_paste_refused_by_the_office("A1:B1")?,
+    ))?;
     assert_eq!(
         missing
             .named_ranges
@@ -4070,6 +4087,12 @@ fn styles_are_carried_to_another_document_as_the_oracle_carries_them() -> TestRe
             color: 255,
         }]
     );
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn the_model_does_not_carry_the_style_to_another_document() -> TestResult {
     // The model does not write the style in the other document (an open defect of `docs/specs/ops/clipboard.md`): this
     // fails when it does, which is when the defect is closed and the oracle's background is the one to compare with.
     let mut source = Workbook::new();
@@ -6729,14 +6752,17 @@ fn subtotal_aggregate_skip_hidden_rows() -> TestResult {
     Ok(())
 }
 
-#[test]
-#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn hiding_rows_recalculates_same_formulas() -> TestResult {
-    let (hides, hide_operations) = hide_rows_in_the_sheets();
+/// The cells that the oracle calculates after the rows are hidden, and then after `more` is done, against the ones
+/// that the model calculates.
+fn differences_in_hidden_rows(
+    more: Vec<Op>,
+    more_operations: Vec<Operation>,
+) -> Result<Vec<String>, Box<dyn std::error::Error>> {
     // The oracle calculates only what it marked, as `calculate` does; the model, only what the
     // operations marked.
-    let (mut ops, operations) = (hides.clone(), hide_operations.clone());
-    ops.push(Op::Recalculate);
+    let (mut ops, mut operations) = hide_rows_in_the_sheets();
+    ops.extend(more);
+    operations.extend(more_operations);
     let (case, _) = hidden_rows_case(ops)?;
     let (found, _, _) = compare(
         case,
@@ -6746,25 +6772,30 @@ fn hiding_rows_recalculates_same_formulas() -> TestResult {
         &[],
         true,
     )?;
+    Ok(found)
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn hiding_rows_recalculates_same_formulas() -> TestResult {
+    let found = differences_in_hidden_rows(vec![Op::Recalculate], Vec::new())?;
     assert!(found.is_empty(), "after hiding:\n{}", found.join("\n"));
-    let (mut ops, mut operations) = (hides, hide_operations);
-    ops.extend([
-        Op::Recalculate,
-        Op::ShowRows {
-            sheet: "S1".to_owned(),
-            rows: "5".to_owned(),
-        },
-        Op::Recalculate,
-    ]);
-    operations.push(Operation::show_rows("S1", &[(4, 1)]));
-    let (case, _) = hidden_rows_case(ops)?;
-    let (found, _, _) = compare(
-        case,
-        calculated_for_hidden_rows,
-        &operations,
-        |workbook| recalculated_in(workbook, false),
-        &[],
-        true,
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn showing_a_row_again_recalculates_same_formulas() -> TestResult {
+    let found = differences_in_hidden_rows(
+        vec![
+            Op::Recalculate,
+            Op::ShowRows {
+                sheet: "S1".to_owned(),
+                rows: "5".to_owned(),
+            },
+            Op::Recalculate,
+        ],
+        vec![Operation::show_rows("S1", &[(4, 1)])],
     )?;
     assert!(found.is_empty(), "after showing:\n{}", found.join("\n"));
     Ok(())

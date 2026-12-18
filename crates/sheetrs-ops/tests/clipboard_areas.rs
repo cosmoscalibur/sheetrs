@@ -133,11 +133,17 @@ fn areas_that_cover_the_same_rows_go_side_by_side_as_values() -> TestResult {
 }
 
 #[test]
-fn the_formula_of_an_area_is_pasted_as_its_value_and_the_error_stays_an_error() -> TestResult {
+fn the_formula_of_an_area_is_pasted_as_its_value() -> TestResult {
     let book = areas_of_the_same_rows_pasted()?;
     let formula = held(&book, "S1", 11, 1).ok_or("no cell")?;
     assert_eq!(formula.value, Value::Number(11.0));
     assert_eq!(formula.formula, None);
+    Ok(())
+}
+
+#[test]
+fn the_error_of_an_area_is_pasted_as_an_error() -> TestResult {
+    let book = areas_of_the_same_rows_pasted()?;
     let error = held(&book, "S1", 12, 1).ok_or("no cell")?;
     assert_eq!(error.value, Value::Error(ErrorKind::DivZero));
     assert_eq!(error.formula, None);

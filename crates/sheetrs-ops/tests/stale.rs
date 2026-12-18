@@ -137,6 +137,12 @@ fn deletion_flags_readers_of_removed_cells() -> TestResult {
 fn deletion_flags_the_readers_of_removed_cells_on_other_sheets() -> TestResult {
     let workbook = deleted_column_book()?;
     assert!(stale(&workbook, "S2", "A1")?);
+    Ok(())
+}
+
+#[test]
+fn deletion_leaves_the_readers_of_other_cells_on_other_sheets_unflagged() -> TestResult {
+    let workbook = deleted_column_book()?;
     assert!(!stale(&workbook, "S2", "A2")?);
     Ok(())
 }

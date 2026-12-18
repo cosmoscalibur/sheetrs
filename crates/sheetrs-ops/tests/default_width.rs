@@ -258,30 +258,45 @@ fn width_of(workbook: &Workbook, col: u32) -> TestResult<f64> {
     Ok((twips * 2540.0 / 1440.0).round())
 }
 
+const WRITTEN_CASES: [&str; 3] = [
+    "default_15",
+    "base_10_liberation12_normal",
+    "none_calibri11",
+];
+
+fn read_through_ods(name: &str) -> Result<(Workbook, Workbook), Box<dyn std::error::Error>> {
+    let workbook = read_case(name)?;
+    let mut ods = Cursor::new(Vec::new());
+    sheetrs_ods::write(&workbook, &mut ods)?;
+    Ok((workbook, sheetrs_ods::read(Cursor::new(ods.into_inner()))?))
+}
+
 #[test]
-fn the_default_width_is_written_by_both_writers() -> TestResult {
-    for name in [
-        "default_15",
-        "base_10_liberation12_normal",
-        "none_calibri11",
-    ] {
-        let workbook = read_case(name)?;
-        let mut ods = Cursor::new(Vec::new());
-        sheetrs_ods::write(&workbook, &mut ods)?;
-        let from_ods = sheetrs_ods::read(Cursor::new(ods.into_inner()))?;
+fn the_default_width_is_written_by_the_ods_writer() -> TestResult {
+    for name in WRITTEN_CASES {
+        let (workbook, from_ods) = read_through_ods(name)?;
+        for col in [3, 100, 16_383] {
+            assert_eq!(
+                width_of(&from_ods, col)?,
+                width_of(&workbook, col)?,
+                "{name} in ODS, column {col}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn the_default_width_is_written_by_the_xlsx_writer() -> TestResult {
+    for name in WRITTEN_CASES {
+        let (workbook, from_ods) = read_through_ods(name)?;
         let mut xlsx = Cursor::new(Vec::new());
         sheetrs_xlsx::write(&from_ods, &mut xlsx)?;
         let from_xlsx = sheetrs_xlsx::read(Cursor::new(xlsx.into_inner()))?;
         for col in [3, 100, 16_383] {
-            let width = width_of(&workbook, col)?;
-            assert_eq!(
-                width_of(&from_ods, col)?,
-                width,
-                "{name} in ODS, column {col}"
-            );
             assert_eq!(
                 width_of(&from_xlsx, col)?,
-                width,
+                width_of(&workbook, col)?,
                 "{name} in ODS, then XLSX, column {col}"
             );
         }

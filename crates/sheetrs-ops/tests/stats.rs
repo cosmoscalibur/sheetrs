@@ -78,6 +78,18 @@ fn only_the_formulas_that_the_operations_marked_are_calculated() -> TestResult {
     )?;
     // `B1` reads the deleted row; `C1` reads nothing.
     assert_eq!(stats.calculated, 1);
+    Ok(())
+}
+
+#[test]
+fn the_formula_that_the_operations_marked_gets_its_new_value() -> TestResult {
+    let mut workbook = book(false)?;
+    execute_in(
+        &mut workbook,
+        &[Operation::delete_rows("S1", 1, 1)],
+        NOW,
+        &Clipboard::new(),
+    )?;
     let sum = workbook
         .sheet("S1")
         .and_then(|view| view.get(CellPos { row: 0, col: 1 }))

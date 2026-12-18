@@ -1054,33 +1054,35 @@ fn shift_past_sheet_refused() -> TestResult {
 }
 
 #[test]
-fn cut_and_other_workbooks_refuse_new_options() -> TestResult {
-    let cut_then = |transpose: bool| -> Result<Error, Box<dyn std::error::Error>> {
-        let mut workbook = workbook_of(&probe())?;
-        let result = execute_with(
-            &mut workbook,
-            &[
-                Operation::Cut {
-                    target: (cells((0, 0), (2, 2))).into(),
-                },
-                Operation::PasteSpecial {
-                    target: (cells((5, 0), (5, 0))).into(),
-                    what: PasteWhat::ALL,
-                    skip_empty: false,
-                    operation: None,
-                    transpose,
-                    shift: None,
-                },
-            ],
-            Clock::Fixed(45_000.5),
-            &Clipboard::new(),
-        );
-        match result {
-            Err(Error::Operation(1, cause)) => Ok(*cause),
-            other => Err(format!("{other:?}").into()),
-        }
-    };
-    assert!(matches!(cut_then(true)?, Error::UnsupportedPaste));
+fn a_cut_refuses_to_be_pasted_transposed() -> TestResult {
+    let mut workbook = workbook_of(&probe())?;
+    let result = execute_with(
+        &mut workbook,
+        &[
+            Operation::Cut {
+                target: (cells((0, 0), (2, 2))).into(),
+            },
+            Operation::PasteSpecial {
+                target: (cells((5, 0), (5, 0))).into(),
+                what: PasteWhat::ALL,
+                skip_empty: false,
+                operation: None,
+                transpose: true,
+                shift: None,
+            },
+        ],
+        Clock::Fixed(45_000.5),
+        &Clipboard::new(),
+    );
+    assert!(
+        matches!(&result, Err(Error::Operation(1, cause)) if matches!(**cause, Error::UnsupportedPaste)),
+        "{result:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn another_workbook_refuses_an_operation_over_what_is_pasted() -> TestResult {
     let clipboard = Clipboard::new();
     let mut source = workbook_of(&probe())?;
     execute_with(

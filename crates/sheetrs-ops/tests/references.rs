@@ -112,9 +112,15 @@ fn select_gives_the_part_of_a_reference() -> TestResult {
     assert_eq!(select(&book, &block, Part::Sheet)?, sheet("S1"));
     assert_eq!(select(&book, &block, Part::Columns)?, columns("S1", 1, 3));
     assert_eq!(select(&book, &block, Part::Rows)?, rows("S1", 2, 3));
-    // Corners in either order cover the same lines.
+    Ok(())
+}
+
+#[test]
+fn the_corners_of_a_block_in_either_order_cover_the_same_lines() -> TestResult {
+    let book = workbook()?;
     let swapped = cells("S1", (4, 3), (2, 1));
     assert_eq!(select(&book, &swapped, Part::Columns)?, columns("S1", 1, 3));
+    assert_eq!(select(&book, &swapped, Part::Rows)?, rows("S1", 2, 3));
     Ok(())
 }
 
@@ -254,35 +260,59 @@ fn several_references_of_a_sheet_delete_as_one() -> TestResult {
 type Hidden = (Vec<u32>, Vec<u32>, bool);
 
 #[test]
-fn hide_and_show_take_rows_columns_and_sheets() -> TestResult {
+fn hide_takes_rows_columns_and_sheets() -> TestResult {
     let mut book = workbook()?;
-    let target = || {
-        Refs::Many(vec![
-            rows("S1", 1, 2).into(),
-            columns("S1", 0, 1).into(),
-            sheet("S2").into(),
-        ])
-    };
-    let hidden = |book: &Workbook| -> Option<Hidden> {
-        let view = book.sheet("S1")?;
-        let lines = |attrs: Vec<(u32, u32, &sheetrs_core::LineAttrs)>| -> Vec<u32> {
-            attrs
-                .into_iter()
-                .filter(|(_, _, attrs)| attrs.visibility.is_hidden())
-                .flat_map(|(first, last, _)| first..=last)
-                .collect()
-        };
-        Some((
-            lines(view.row_attrs().collect()),
-            lines(view.column_attrs().collect()),
-            book.sheet("S2")?.visibility() != sheetrs_core::Visibility::Visible,
-        ))
-    };
-    run(&mut book, &Operation::Hide { target: target() })?;
+    run(
+        &mut book,
+        &Operation::Hide {
+            target: hide_target(),
+        },
+    )?;
     assert_eq!(hidden(&book), Some((vec![1, 2], vec![0], true)));
-    run(&mut book, &Operation::Show { target: target() })?;
+    Ok(())
+}
+
+#[test]
+fn show_takes_rows_columns_and_sheets() -> TestResult {
+    let mut book = workbook()?;
+    run(
+        &mut book,
+        &Operation::Hide {
+            target: hide_target(),
+        },
+    )?;
+    run(
+        &mut book,
+        &Operation::Show {
+            target: hide_target(),
+        },
+    )?;
     assert_eq!(hidden(&book), Some((vec![], vec![], false)));
     Ok(())
+}
+
+fn hide_target() -> Refs {
+    Refs::Many(vec![
+        rows("S1", 1, 2).into(),
+        columns("S1", 0, 1).into(),
+        sheet("S2").into(),
+    ])
+}
+
+fn hidden(book: &Workbook) -> Option<Hidden> {
+    let view = book.sheet("S1")?;
+    let lines = |attrs: Vec<(u32, u32, &sheetrs_core::LineAttrs)>| -> Vec<u32> {
+        attrs
+            .into_iter()
+            .filter(|(_, _, attrs)| attrs.visibility.is_hidden())
+            .flat_map(|(first, last, _)| first..=last)
+            .collect()
+    };
+    Some((
+        lines(view.row_attrs().collect()),
+        lines(view.column_attrs().collect()),
+        book.sheet("S2")?.visibility() != sheetrs_core::Visibility::Visible,
+    ))
 }
 
 #[test]
@@ -469,6 +499,24 @@ fn delete_takes_a_defined_name() -> TestResult {
     // The name is gone and the cells it pointed at stay.
     assert_eq!(book.names().len(), 0);
     assert_eq!(value(&book, 3, 1), Some(Value::Number(13.0)));
+    Ok(())
+}
+
+#[test]
+fn a_defined_name_deleted_is_not_found_to_delete_again() -> TestResult {
+    let mut book = workbook()?;
+    let name = NameRef {
+        name: "block".to_owned(),
+        sheet: None,
+    };
+    run(
+        &mut book,
+        &Operation::AddName {
+            target: name.clone(),
+            expression: "S1!$B$3:$C$5".to_owned(),
+        },
+    )?;
+    run(&mut book, &Operation::delete_name(name.clone()))?;
     let again = run(&mut book, &Operation::delete_name(name));
     assert!(matches!(again, Err(Error::NoSuchName(_))), "{again:?}");
     Ok(())
@@ -732,11 +780,16 @@ fn offset_of_a_search() -> Refs {
 }
 
 #[test]
-fn offset_follows_a_search_in_an_expression() -> TestResult {
-    let book = workbook()?;
+fn an_offset_of_a_search_needs_the_workbook_and_is_a_search() {
     let expression = offset_of_a_search();
     assert!(expression.finds());
     assert_eq!(expression.literal(), None);
+}
+
+#[test]
+fn an_offset_of_a_search_resolves_to_the_cells_moved() -> TestResult {
+    let book = workbook()?;
+    let expression = offset_of_a_search();
     assert_eq!(
         expression.resolve(&book)?,
         [cells("S1", (2, 2), (2, 2)), cells("S1", (3, 3), (3, 3))]
@@ -1046,10 +1099,27 @@ fn the_used_range_is_where_the_sheet_holds_something() -> TestResult {
             last: CellPos { row: 8, col: 3 }
         })
     );
-    // An empty sheet has none, and the last column of a used range is the end of the data.
+    Ok(())
+}
+
+#[test]
+fn an_empty_sheet_has_no_used_range() -> TestResult {
+    let book = workbook()?;
     assert_eq!(used_range(&book, &sheet("S2"))?, None);
+    Ok(())
+}
+
+#[test]
+fn the_last_column_of_a_used_range_is_the_end_of_the_data() -> TestResult {
+    let book = workbook()?;
     let end = Refs::select(Part::LastColumn, Refs::used(sheet("S1")));
     assert_eq!(end.resolve(&book)?, [columns("S1", 3, 1)]);
+    Ok(())
+}
+
+#[test]
+fn the_used_range_of_a_missing_sheet_is_an_error() -> TestResult {
+    let book = workbook()?;
     assert!(matches!(
         used_range(&book, &sheet("Nope")),
         Err(Error::NoSuchSheet(_))
