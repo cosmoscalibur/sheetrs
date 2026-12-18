@@ -52,13 +52,25 @@ mod tests {
         assert_eq!(whole(-2.9), Some(-2));
         assert_eq!(whole(-0.5), Some(0));
         assert_eq!(whole(0.0), Some(0));
+        assert_eq!(whole(1e-320), Some(0));
+    }
+
+    #[test]
+    fn a_number_beyond_the_precision_of_a_double_keeps_its_value() {
         assert_eq!(whole(4_294_967_296.0), Some(4_294_967_296));
         assert_eq!(
             whole(-9_007_199_254_740_993.0),
             Some(-9_007_199_254_740_992)
         );
+    }
+
+    #[test]
+    fn a_number_out_of_the_range_of_integers_has_no_whole_part() {
         assert_eq!(whole(1e19), None);
+    }
+
+    #[test]
+    fn nan_has_no_whole_part() {
         assert_eq!(whole(f64::NAN), None);
-        assert_eq!(whole(1e-320), Some(0));
     }
 }
