@@ -348,18 +348,37 @@ mod tests {
             ("IF(\"A20\"=A20,", "IF(\"A20\"=A19,"),
             ("'S 1'!A2+", "'S 1'!A1+"),
         ] {
-            let expected = (moved != text).then(|| moved.to_owned());
-            assert_eq!(moved_up(text, Dialect::Ooxml), expected, "{text}");
+            assert_eq!(
+                moved_up(text, Dialect::Ooxml).as_deref(),
+                Some(moved),
+                "{text}"
+            );
         }
+    }
+
+    #[test]
+    fn references_of_an_unreadable_text_in_open_formula_move() {
         assert_eq!(
             moved_up("SUM([.A20:.A22])+", Dialect::OpenFormula).as_deref(),
             Some("SUM([.A19:.A21])+")
         );
+    }
+
+    #[test]
+    fn a_table_reference_of_an_unreadable_text_does_not_move() {
         assert_eq!(moved_up("Table1[Col]+", Dialect::Ooxml), None);
+    }
+
+    #[test]
+    fn a_quote_inside_a_table_reference_does_not_hide_the_references_after_it() {
         assert_eq!(
             moved_up("Table1[Don't]+A20+", Dialect::Ooxml).as_deref(),
             Some("Table1[Don't]+A19+")
         );
+    }
+
+    #[test]
+    fn a_text_that_cannot_be_completed_does_not_move() {
         assert_eq!(moved_up("SUM(+", Dialect::Ooxml), None);
     }
 
