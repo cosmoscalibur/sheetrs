@@ -351,9 +351,10 @@ fn show_formula(formula: &str) -> String {
     formula.replace("[.", "").replace(']', "")
 }
 
-#[test]
-#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn lint_data_is_read_as_the_oracle_reads_it() -> Result<(), Box<dyn StdError>> {
+/// What the model reads and what the oracle dumps, for each case that the tests write.
+type LintCase = (String, Vec<String>, Vec<String>);
+
+fn models_and_dumps() -> Result<Vec<LintCase>, Box<dyn StdError>> {
     let directory = PathBuf::from(WORK).join("lint_data");
     std::fs::create_dir_all(&directory)?;
     let mut paths = Vec::new();
@@ -369,14 +370,44 @@ fn lint_data_is_read_as_the_oracle_reads_it() -> Result<(), Box<dyn StdError>> {
         ));
     }
     let dumps = sheetrs_testkit::lint_data::dump(&paths)?;
-    for ((name, model), oracle) in models.iter().zip(&dumps) {
+    Ok(models
+        .into_iter()
+        .zip(dumps)
+        .map(|((name, model), oracle)| (name.clone(), model, oracle))
+        .collect())
+}
+
+fn without_links(line: &str) -> String {
+    line.split("\tlinks=").next().unwrap_or_default().to_owned()
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn the_oracle_gives_the_update_of_links_of_its_settings_after_a_load()
+-> Result<(), Box<dyn StdError>> {
+    for (name, _, oracle) in models_and_dumps()? {
         // The API of the office gives the update of links of its settings after a load, whatever
         // `LinkUpdateMode` the document holds.
         let calc = oracle.first().ok_or("an empty dump")?;
         assert!(calc.ends_with("\tlinks=3"), "{name}: {calc}");
-        let without_links =
-            |line: &String| line.split("\tlinks=").next().unwrap_or_default().to_owned();
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn the_calculation_settings_are_read_as_the_oracle_reads_them() -> Result<(), Box<dyn StdError>> {
+    for (name, model, oracle) in models_and_dumps()? {
+        let calc = oracle.first().ok_or("an empty dump")?;
         assert_eq!(without_links(&model[0]), without_links(calc), "{name}");
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn the_lint_data_of_the_cases_is_read_as_the_oracle_reads_it() -> Result<(), Box<dyn StdError>> {
+    for (name, model, oracle) in models_and_dumps()? {
         assert_eq!(&model[1..], &oracle[1..], "{name}");
     }
     Ok(())
@@ -447,10 +478,22 @@ fn size_is_the_length_of_the_stream() -> Result<(), Box<dyn StdError>> {
     Ok(())
 }
 
+fn protection(locked: bool, formula_hidden: bool) -> CellProtection {
+    CellProtection {
+        locked,
+        formula_hidden,
+    }
+}
+
 #[test]
-fn table_and_cell_protection_are_read() -> Result<(), Box<dyn StdError>> {
+fn a_protected_table_is_read_as_protected() -> Result<(), Box<dyn StdError>> {
     let workbook = read("objects")?;
     assert!(workbook.sheets().next().ok_or("a sheet")?.is_protected());
+    Ok(())
+}
+
+#[test]
+fn a_table_without_protection_is_read_as_unprotected() -> Result<(), Box<dyn StdError>> {
     assert!(
         !read("plain")?
             .sheets()
@@ -458,20 +501,52 @@ fn table_and_cell_protection_are_read() -> Result<(), Box<dyn StdError>> {
             .ok_or("a sheet")?
             .is_protected()
     );
-    let protection = |locked, formula_hidden| CellProtection {
-        locked,
-        formula_hidden,
-    };
-    for (col, expected) in [
-        (0, protection(false, false)),
-        (1, protection(false, true)),
-        (2, protection(true, true)),
-        (3, protection(true, true)),
-        (4, protection(true, false)),
-        (5, protection(true, false)),
-    ] {
-        assert_eq!(workbook.protection_of(0, at(0, col)), expected, "{col}");
-    }
+    Ok(())
+}
+
+#[test]
+fn a_cell_unlocked_with_its_formula_shown_is_read() -> Result<(), Box<dyn StdError>> {
+    let workbook = read("objects")?;
+    assert_eq!(
+        workbook.protection_of(0, at(0, 0)),
+        protection(false, false)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_cell_unlocked_and_hidden_is_read() -> Result<(), Box<dyn StdError>> {
+    let workbook = read("objects")?;
+    assert_eq!(workbook.protection_of(0, at(0, 1)), protection(false, true));
+    Ok(())
+}
+
+#[test]
+fn a_cell_locked_and_hidden_is_read() -> Result<(), Box<dyn StdError>> {
+    let workbook = read("objects")?;
+    assert_eq!(workbook.protection_of(0, at(0, 2)), protection(true, true));
+    Ok(())
+}
+
+#[test]
+fn a_cell_of_the_fourth_column_locked_and_hidden_is_read() -> Result<(), Box<dyn StdError>> {
+    let workbook = read("objects")?;
+    assert_eq!(workbook.protection_of(0, at(0, 3)), protection(true, true));
+    Ok(())
+}
+
+#[test]
+fn a_cell_locked_with_its_formula_shown_is_read() -> Result<(), Box<dyn StdError>> {
+    let workbook = read("objects")?;
+    assert_eq!(workbook.protection_of(0, at(0, 4)), protection(true, false));
+    Ok(())
+}
+
+#[test]
+fn a_cell_of_the_sixth_column_locked_with_its_formula_shown_is_read()
+-> Result<(), Box<dyn StdError>> {
+    let workbook = read("objects")?;
+    assert_eq!(workbook.protection_of(0, at(0, 5)), protection(true, false));
     Ok(())
 }
 
@@ -615,29 +690,64 @@ fn conditional_styles_alone_are_conditional_formats() -> Result<(), Box<dyn StdE
     Ok(())
 }
 
-#[test]
-fn a_table_without_settings_parts_is_read() -> Result<(), Box<dyn StdError>> {
+fn workbook_without_settings_parts() -> Result<Workbook, Box<dyn StdError>> {
     let content = content_xml(
         r#"<table:table-row><table:table-cell office:value-type="float" office:value="1"/></table:table-row>"#,
         "",
         "",
     );
-    let workbook = sheetrs_ods::read(package_with(&content, &[])?)?;
+    Ok(sheetrs_ods::read(package_with(&content, &[])?)?)
+}
+
+#[test]
+fn a_table_without_settings_parts_calculates_automatically() -> Result<(), Box<dyn StdError>> {
+    let workbook = workbook_without_settings_parts()?;
     assert_eq!(workbook.settings().calculation, CalculationMode::Automatic);
-    assert_eq!(workbook.settings().link_update, LinkUpdate::Global);
-    let sheet = workbook.sheets().next().ok_or("a sheet")?;
-    assert!(sheet.merged_areas().is_empty() && sheet.conditional_formats().is_empty());
     Ok(())
 }
 
 #[test]
-fn the_code_of_basic_modules_is_read() -> Result<(), Box<dyn StdError>> {
+fn a_table_without_settings_parts_updates_links_globally() -> Result<(), Box<dyn StdError>> {
+    let workbook = workbook_without_settings_parts()?;
+    assert_eq!(workbook.settings().link_update, LinkUpdate::Global);
+    Ok(())
+}
+
+#[test]
+fn a_table_without_settings_parts_has_no_merged_areas() -> Result<(), Box<dyn StdError>> {
+    let workbook = workbook_without_settings_parts()?;
+    let sheet = workbook.sheets().next().ok_or("a sheet")?;
+    assert_eq!(sheet.merged_areas(), []);
+    Ok(())
+}
+
+#[test]
+fn a_table_without_settings_parts_has_no_conditional_formats() -> Result<(), Box<dyn StdError>> {
+    let workbook = workbook_without_settings_parts()?;
+    let sheet = workbook.sheets().next().ok_or("a sheet")?;
+    assert_eq!(sheet.conditional_formats(), []);
+    Ok(())
+}
+
+#[test]
+fn a_basic_library_lists_its_module() -> Result<(), Box<dyn StdError>> {
     let workbook = read("basic")?;
     assert_eq!(workbook.macro_modules().len(), 1);
+    Ok(())
+}
+
+#[test]
+fn the_code_of_a_basic_module_is_read() -> Result<(), Box<dyn StdError>> {
+    let workbook = read("basic")?;
     assert_eq!(
         workbook.macro_code(0).as_deref(),
         Some("Sub Main\n\tx = \"a&b\"\nREM \\\nEnd Sub\n")
     );
+    Ok(())
+}
+
+#[test]
+fn a_document_without_basic_has_no_code() -> Result<(), Box<dyn StdError>> {
     assert_eq!(read("plain")?.macro_code(0), None);
     Ok(())
 }
@@ -830,7 +940,7 @@ fn the_office_opens_a_written_package_on_its_table() -> Result<(), Box<dyn StdEr
 }
 
 #[test]
-fn formulas_name_their_documents_by_address() -> Result<(), Box<dyn StdError>> {
+fn the_links_of_a_document_are_listed_by_address() -> Result<(), Box<dyn StdError>> {
     let workbook = read("links")?;
     let targets: Vec<&str> = workbook
         .external_links()
@@ -838,12 +948,24 @@ fn formulas_name_their_documents_by_address() -> Result<(), Box<dyn StdError>> {
         .map(|link| link.target.as_str())
         .collect();
     assert_eq!(targets, ["file:///tmp/b.ods", "file:///tmp/a.ods"]);
+    Ok(())
+}
+
+#[test]
+fn a_formula_names_the_links_it_reads_by_address() -> Result<(), Box<dyn StdError>> {
+    let workbook = read("links")?;
     assert_eq!(
         workbook.external_links_in(
             "of:=['file:///tmp/a.ods'#$Sheet1.A1]+['file:///tmp/b.ods'#$Sheet1.A1]+['file:///tmp/a.ods'#$Sheet1.B1]"
         ),
         [1, 0]
     );
+    Ok(())
+}
+
+#[test]
+fn a_text_that_looks_like_a_link_is_not_one() -> Result<(), Box<dyn StdError>> {
+    let workbook = read("links")?;
     assert_eq!(
         workbook.external_links_in(r#"of:=LEN("'file:///tmp/b.ods'#")"#),
         Vec::<usize>::new()

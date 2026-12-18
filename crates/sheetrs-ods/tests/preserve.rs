@@ -59,9 +59,8 @@ fn unchanged_workbook_writes_identically() -> Result<(), Box<dyn StdError>> {
     Ok(())
 }
 
-#[test]
-fn changed_workbook_keeps_other_parts() -> Result<(), Box<dyn StdError>> {
-    let mut workbook = sheetrs_ods::read(Cursor::new(archive()?))?;
+fn written_with_a_new_cell() -> Result<Vec<u8>, Box<dyn StdError>> {
+    let workbook = sheetrs_ods::read(Cursor::new(archive()?))?;
     let sheet = workbook.sheet("S1").ok_or("sheet")?;
     let mut replacement = sheetrs_core::Workbook::new();
     let mut builder = replacement.sheet_builder("S1");
@@ -78,24 +77,55 @@ fn changed_workbook_keeps_other_parts() -> Result<(), Box<dyn StdError>> {
     // The package is read again with the new cell in a workbook that has the same package.
     let package = workbook.opaque().cloned().ok_or("package")?;
     replacement.set_opaque(package);
-    workbook = replacement;
     let mut written = Cursor::new(Vec::new());
-    sheetrs_ods::write(&workbook, &mut written)?;
-    let written = written.into_inner();
-    let (before, after) = (entries(archive()?)?, entries(written.clone())?);
-    for name in ["styles.xml", "Pictures/logo.bin", "META-INF/manifest.xml"] {
-        assert_eq!(before.get(name), after.get(name), "{name}");
-    }
-    // The content is the new one: the cell added to the sheet is there, beside the one it had.
-    let reread = sheetrs_ods::read(Cursor::new(written))?;
+    sheetrs_ods::write(&replacement, &mut written)?;
+    Ok(written.into_inner())
+}
+
+fn value_after_the_new_cell(row: u32) -> Result<Option<Value>, Box<dyn StdError>> {
+    let reread = sheetrs_ods::read(Cursor::new(written_with_a_new_cell()?))?;
     let sheet = reread.sheet("S1").ok_or("sheet")?;
-    let value = |row| {
-        sheet
-            .get(CellPos { row, col: 0 })
-            .map(|view| view.to_cell().value)
-    };
-    assert_eq!(value(0), Some(Value::Number(1.0)));
-    assert_eq!(value(4), Some(Value::Number(9.0)));
+    Ok(sheet
+        .get(CellPos { row, col: 0 })
+        .map(|view| view.to_cell().value))
+}
+
+#[test]
+fn the_styles_part_is_kept_when_the_workbook_changes() -> Result<(), Box<dyn StdError>> {
+    let (before, after) = (entries(archive()?)?, entries(written_with_a_new_cell()?)?);
+    assert_eq!(before.get("styles.xml"), after.get("styles.xml"));
+    Ok(())
+}
+
+#[test]
+fn the_picture_part_is_kept_when_the_workbook_changes() -> Result<(), Box<dyn StdError>> {
+    let (before, after) = (entries(archive()?)?, entries(written_with_a_new_cell()?)?);
+    assert_eq!(
+        before.get("Pictures/logo.bin"),
+        after.get("Pictures/logo.bin")
+    );
+    Ok(())
+}
+
+#[test]
+fn the_manifest_part_is_kept_when_the_workbook_changes() -> Result<(), Box<dyn StdError>> {
+    let (before, after) = (entries(archive()?)?, entries(written_with_a_new_cell()?)?);
+    assert_eq!(
+        before.get("META-INF/manifest.xml"),
+        after.get("META-INF/manifest.xml")
+    );
+    Ok(())
+}
+
+#[test]
+fn a_changed_workbook_keeps_the_cell_it_had() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(value_after_the_new_cell(0)?, Some(Value::Number(1.0)));
+    Ok(())
+}
+
+#[test]
+fn a_changed_workbook_has_the_cell_added_to_the_sheet() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(value_after_the_new_cell(4)?, Some(Value::Number(9.0)));
     Ok(())
 }
 
@@ -128,10 +158,22 @@ fn content_states_the_version_that_the_manifest_declares() -> Result<(), Box<dyn
 }
 
 #[test]
-fn content_states_the_version_of_the_writer_when_there_is_no_manifest()
+fn the_version_of_the_writer_is_stated_for_a_manifest_without_version()
 -> Result<(), Box<dyn StdError>> {
     assert_eq!(written_version("<manifest:manifest/>")?, "1.4");
+    Ok(())
+}
+
+#[test]
+fn the_version_of_the_writer_is_stated_for_a_manifest_that_is_not_xml()
+-> Result<(), Box<dyn StdError>> {
     assert_eq!(written_version("not xml")?, "1.4");
+    Ok(())
+}
+
+#[test]
+fn the_version_of_the_writer_is_stated_for_a_manifest_with_a_version_that_is_not_one()
+-> Result<(), Box<dyn StdError>> {
     for version in ["", ".", "1", "1.", ".3", "1.x", "1.3.1"] {
         let manifest = format!(
             r#"<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="{version}"/>"#

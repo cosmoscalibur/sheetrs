@@ -151,34 +151,65 @@ fn the_same_locale_leaves_the_part_as_it_was() -> TestResult {
     Ok(())
 }
 
+const DEFAULT_STYLES_WITHOUT_LANGUAGE: [&str; 4] = [
+    r#"<style:default-style style:family="table-cell"/>"#,
+    r#"<style:default-style style:family="table-cell"><style:paragraph-properties style:tab-stop-distance="1cm"/></style:default-style>"#,
+    r#"<style:default-style style:family="table-cell"><style:text-properties style:font-name="Liberation Sans"/></style:default-style>"#,
+    "",
+];
+
 #[test]
 fn a_default_style_without_language_gets_it() -> TestResult {
-    for default_style in [
-        r#"<style:default-style style:family="table-cell"/>"#,
-        r#"<style:default-style style:family="table-cell"><style:paragraph-properties style:tab-stop-distance="1cm"/></style:default-style>"#,
-        r#"<style:default-style style:family="table-cell"><style:text-properties style:font-name="Liberation Sans"/></style:default-style>"#,
-        "",
-    ] {
-        let (part, again) = rewritten(Some(&styles(default_style)), "es-MX")?;
+    for default_style in DEFAULT_STYLES_WITHOUT_LANGUAGE {
+        let (part, _) = rewritten(Some(&styles(default_style)), "es-MX")?;
         let part = part.ok_or("the package lost its styles.xml")?;
         assert!(
             part.contains(r#"fo:language="es""#),
             "{default_style}: {part}"
         );
-        assert_eq!(locale_tag(&again), "es-MX", "{default_style}");
-        assert!(part.contains(r#"style:name="Heading""#));
     }
     Ok(())
 }
 
 #[test]
-fn a_package_without_styles_gets_the_part_and_its_manifest_entry() -> TestResult {
-    let (part, manifest, again) = rewritten_in(package(None)?, "es-CO")?;
+fn a_default_style_without_language_gives_the_locale_back() -> TestResult {
+    for default_style in DEFAULT_STYLES_WITHOUT_LANGUAGE {
+        let (_, again) = rewritten(Some(&styles(default_style)), "es-MX")?;
+        assert_eq!(locale_tag(&again), "es-MX", "{default_style}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_default_style_without_language_keeps_the_other_styles() -> TestResult {
+    for default_style in DEFAULT_STYLES_WITHOUT_LANGUAGE {
+        let (part, _) = rewritten(Some(&styles(default_style)), "es-MX")?;
+        let part = part.ok_or("the package lost its styles.xml")?;
+        assert!(part.contains(r#"style:name="Heading""#), "{default_style}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_package_without_styles_gets_the_part() -> TestResult {
+    let (part, _, _) = rewritten_in(package(None)?, "es-CO")?;
     assert!(part.is_some_and(|text| text.contains(r#"fo:country="CO""#)));
+    Ok(())
+}
+
+#[test]
+fn a_package_without_styles_gets_the_manifest_entry() -> TestResult {
+    let (_, manifest, _) = rewritten_in(package(None)?, "es-CO")?;
     assert!(
         manifest.contains(r#"manifest:full-path="styles.xml""#),
         "{manifest}"
     );
+    Ok(())
+}
+
+#[test]
+fn a_package_without_styles_gives_the_locale_back() -> TestResult {
+    let (_, _, again) = rewritten_in(package(None)?, "es-CO")?;
     assert_eq!(locale_tag(&again), "es-CO");
     Ok(())
 }
@@ -214,29 +245,72 @@ fn the_attributes_of_the_text_properties_are_copied_as_they_are() -> TestResult 
     Ok(())
 }
 
+const PREFIXED_MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8"?><m:manifest xmlns:m="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" m:version="1.3"><m:file-entry m:full-path="/" m:media-type="application/vnd.oasis.opendocument.spreadsheet"/><m:file-entry m:full-path="content.xml" m:media-type="text/xml"/></m:manifest>"#;
+
+#[test]
+fn a_prefixed_manifest_gets_the_styles_part() -> TestResult {
+    let (part, manifest, again) = rewritten_in(
+        package_with_manifest(None, Some(PREFIXED_MANIFEST))?,
+        "es-CO",
+    )?;
+    let _ = (manifest, again);
+    assert!(part.is_some());
+    Ok(())
+}
+
 #[test]
 fn the_manifest_is_extended_with_its_own_prefix() -> TestResult {
-    let prefixed = r#"<?xml version="1.0" encoding="UTF-8"?><m:manifest xmlns:m="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" m:version="1.3"><m:file-entry m:full-path="/" m:media-type="application/vnd.oasis.opendocument.spreadsheet"/><m:file-entry m:full-path="content.xml" m:media-type="text/xml"/></m:manifest>"#;
-    let (part, manifest, again) =
-        rewritten_in(package_with_manifest(None, Some(prefixed))?, "es-CO")?;
-    assert!(part.is_some());
+    let (part, manifest, again) = rewritten_in(
+        package_with_manifest(None, Some(PREFIXED_MANIFEST))?,
+        "es-CO",
+    )?;
+    let _ = (part, again);
     assert!(
         manifest.contains(r#"<m:file-entry m:full-path="styles.xml" m:media-type="text/xml"/>"#),
         "{manifest}"
     );
+    Ok(())
+}
+
+#[test]
+fn a_prefixed_manifest_gives_the_locale_back() -> TestResult {
+    let (part, manifest, again) = rewritten_in(
+        package_with_manifest(None, Some(PREFIXED_MANIFEST))?,
+        "es-CO",
+    )?;
+    let _ = (part, manifest);
     assert_eq!(locale_tag(&again), "es-CO");
+    Ok(())
+}
+
+const EMPTY_MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"/>"#;
+
+#[test]
+fn an_empty_manifest_element_gets_the_styles_part() -> TestResult {
+    let (part, manifest, again) =
+        rewritten_in(package_with_manifest(None, Some(EMPTY_MANIFEST))?, "es-CO")?;
+    let _ = (manifest, again);
+    assert!(part.is_some());
     Ok(())
 }
 
 #[test]
 fn an_empty_manifest_element_gets_the_entry_of_the_styles() -> TestResult {
-    let empty = r#"<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"/>"#;
-    let (part, manifest, again) = rewritten_in(package_with_manifest(None, Some(empty))?, "es-CO")?;
-    assert!(part.is_some());
+    let (part, manifest, again) =
+        rewritten_in(package_with_manifest(None, Some(EMPTY_MANIFEST))?, "es-CO")?;
+    let _ = (part, again);
     assert!(
         manifest.contains(r#"manifest:full-path="styles.xml""#),
         "{manifest}"
     );
+    Ok(())
+}
+
+#[test]
+fn an_empty_manifest_element_gives_the_locale_back() -> TestResult {
+    let (part, manifest, again) =
+        rewritten_in(package_with_manifest(None, Some(EMPTY_MANIFEST))?, "es-CO")?;
+    let _ = (part, manifest);
     assert_eq!(locale_tag(&again), "es-CO");
     Ok(())
 }
