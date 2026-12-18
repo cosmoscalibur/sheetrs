@@ -48,13 +48,13 @@ the reference, an edit of an unrelated cell, a new number format of the referenc
 
 So the office calculates `CELL` and `INFO` again when it loads a file and when every formula is calculated, and not at
 each calculation, as it does `NOW` or `RAND`. The model has one kind of volatile function (`VOLATILE` of
-`sheetrs-formula/src/deps.rs`): `CELL` and `INFO` are due at every calculation, as `NOW` is (`a_formula_is_volatile_through_its_calls_and_names` in
+`sheetrs-formula/src/deps.rs`): `CELL` and `INFO` are due at every calculation, as `NOW` is (`a_formula_is_volatile_through_a_call_of_a_volatile_function`, `a_formula_is_volatile_through_a_name_that_is_volatile`, `a_formula_without_a_volatile_call_is_not_volatile` in
 `sheetrs-formula`), so after an operation that hides a column the model gives `CELL("width")` of that column as 0 in a
 calculation that the office leaves at the old width.
 
 | Type | Calculated again by the oracle | Calculated again by the model | Test |
 | --- | --- | --- | --- |
-| `CELL` `"width"`, `"format"`, `"color"`, `"parentheses"`, `"prefix"`, `"protect"` | at the load of XLSX and by `calculateAll()`; not after an edit or `calculate()` | at every calculation | `cell_recalc_observations.tsv`; `a_formula_is_volatile_through_its_calls_and_names` |
+| `CELL` `"width"`, `"format"`, `"color"`, `"parentheses"`, `"prefix"`, `"protect"` | at the load of XLSX and by `calculateAll()`; not after an edit or `calculate()` | at every calculation | `cell_recalc_observations.tsv`; `a_formula_is_volatile_through_a_call_of_a_volatile_function`, `a_formula_is_volatile_through_a_name_that_is_volatile`, `a_formula_without_a_volatile_call_is_not_volatile` |
 | `CELL` `"filename"` | the same; its text is the location of the document once it is saved or loaded (`''#$Sheet1` in a new one) | at every calculation; `''#$Sheet1` until the caller gives the location (open defect above) | the same, and `the_injected_system_is_what_info_system_gives`, `the_injected_version_is_what_info_osversion_gives`, `the_injected_release_is_what_info_release_gives`, `the_injected_directory_is_what_info_directory_gives`, `the_injected_document_is_what_cell_filename_gives` |
 | `CELL` `"address"`, `"col"`, `"row"`, `"sheet"`, `"type"`, `"contents"` | the same; the result follows the references, which an edit of the cells read makes due anyway | at every calculation | the same |
 | `INFO` (the types of `observe_cell_recalc.py`) | the same; `"system"` `LINUX`, `"osversion"` the kernel, `"release"` the build, `"numfile"` 1, `"recalc"` `Automatic`, the others `#N/A` | at every calculation | the same, and `workbook_euro_and_color_functions_give_the_values_of_the_oracle` in `sheetrs-formula` |
