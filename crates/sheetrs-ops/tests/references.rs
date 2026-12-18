@@ -299,8 +299,7 @@ fn insert_takes_the_lines_it_covers() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn clear_and_to_values_act_on_every_reference() -> TestResult {
+fn cleared_by_a_cell_and_a_search() -> Result<(Workbook, u64), Box<dyn std::error::Error>> {
     let mut book = workbook()?;
     let before = book.fingerprint();
     run(
@@ -312,10 +311,40 @@ fn clear_and_to_values_act_on_every_reference() -> TestResult {
             ]),
         },
     )?;
+    Ok((book, before))
+}
+
+#[test]
+fn clear_empties_the_cell_of_the_first_reference() -> TestResult {
+    let (book, _) = cleared_by_a_cell_and_a_search()?;
     assert_eq!(value(&book, 0, 0), Some(Value::Empty));
+    Ok(())
+}
+
+#[test]
+fn clear_empties_the_first_cell_that_the_search_finds() -> TestResult {
+    let (book, _) = cleared_by_a_cell_and_a_search()?;
     assert_eq!(value(&book, 1, 1), Some(Value::Empty));
+    Ok(())
+}
+
+#[test]
+fn clear_empties_the_last_cell_that_the_search_finds() -> TestResult {
+    let (book, _) = cleared_by_a_cell_and_a_search()?;
     assert_eq!(value(&book, 2, 2), Some(Value::Empty));
+    Ok(())
+}
+
+#[test]
+fn clear_leaves_a_cell_that_the_search_does_not_find() -> TestResult {
+    let (book, _) = cleared_by_a_cell_and_a_search()?;
     assert_eq!(value(&book, 3, 0), Some(Value::Number(12.0)));
+    Ok(())
+}
+
+#[test]
+fn clear_changes_the_workbook() -> TestResult {
+    let (book, before) = cleared_by_a_cell_and_a_search()?;
     assert_ne!(book.fingerprint(), before);
     Ok(())
 }
@@ -461,8 +490,8 @@ fn value_of(book: &Workbook, sheet: &str, row: u32, col: u32) -> Option<Value> {
     )
 }
 
-#[test]
-fn the_clipboard_takes_a_sheet_and_a_name() -> TestResult {
+/// A workbook whose names `block` and `destination` point at ranges of `S1` and `S2`.
+fn book_with_the_names_of_the_clipboard() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut book = workbook()?;
     for (target, expression) in [("block", "S1!$B$3:$C$5"), ("destination", "S2!$C$3:$D$4")] {
         run(
@@ -473,8 +502,12 @@ fn the_clipboard_takes_a_sheet_and_a_name() -> TestResult {
             },
         )?;
     }
+    Ok(book)
+}
+
+fn sheet_copied_and_pasted() -> Result<Workbook, Box<dyn std::error::Error>> {
+    let mut book = book_with_the_names_of_the_clipboard()?;
     let clipboard = Clipboard::new();
-    // A sheet copied is every cell of it, and a sheet pasted into starts at its first cell.
     apply_in(
         &mut book,
         &Operation::Copy {
@@ -489,10 +522,12 @@ fn the_clipboard_takes_a_sheet_and_a_name() -> TestResult {
         },
         &clipboard,
     )?;
-    assert_eq!(value_of(&book, "S2", 0, 0), Some(Value::Number(0.0)));
-    assert_eq!(value_of(&book, "S2", 8, 3), Some(Value::Number(35.0)));
-    // A name copied is every cell of its range, and a name pasted into starts at the first cell
-    // of its range.
+    Ok(book)
+}
+
+fn name_copied_and_pasted() -> Result<Workbook, Box<dyn std::error::Error>> {
+    let mut book = book_with_the_names_of_the_clipboard()?;
+    let clipboard = Clipboard::new();
     apply_in(
         &mut book,
         &Operation::Copy {
@@ -507,10 +542,41 @@ fn the_clipboard_takes_a_sheet_and_a_name() -> TestResult {
         },
         &clipboard,
     )?;
+    Ok(book)
+}
+
+#[test]
+fn a_sheet_pasted_into_a_sheet_starts_at_its_first_cell() -> TestResult {
+    let book = sheet_copied_and_pasted()?;
+    assert_eq!(value_of(&book, "S2", 0, 0), Some(Value::Number(0.0)));
+    Ok(())
+}
+
+#[test]
+fn a_sheet_copied_is_every_cell_of_it() -> TestResult {
+    let book = sheet_copied_and_pasted()?;
+    assert_eq!(value_of(&book, "S2", 8, 3), Some(Value::Number(35.0)));
+    Ok(())
+}
+
+#[test]
+fn a_name_pasted_into_a_name_starts_at_the_first_cell_of_its_range() -> TestResult {
+    let book = name_copied_and_pasted()?;
     assert_eq!(value_of(&book, "S2", 2, 2), Some(Value::Number(9.0)));
+    Ok(())
+}
+
+#[test]
+fn a_name_copied_is_every_cell_of_its_range() -> TestResult {
+    let book = name_copied_and_pasted()?;
     assert_eq!(value_of(&book, "S2", 4, 3), Some(Value::Number(18.0)));
-    // A name is not cut: the cells that it points at move through the range it names.
-    let before = book.fingerprint();
+    Ok(())
+}
+
+#[test]
+fn a_name_is_not_cut() -> TestResult {
+    let mut book = book_with_the_names_of_the_clipboard()?;
+    let clipboard = Clipboard::new();
     let result = apply_in(
         &mut book,
         &Operation::Cut {
@@ -525,12 +591,27 @@ fn the_clipboard_takes_a_sheet_and_a_name() -> TestResult {
         ),
         "{result:?}"
     );
-    assert_eq!(book.fingerprint(), before);
     Ok(())
 }
 
 #[test]
-fn offset_moves_a_reference_without_changing_its_size() -> TestResult {
+fn a_refused_cut_of_a_name_changes_nothing() -> TestResult {
+    let mut book = book_with_the_names_of_the_clipboard()?;
+    let before = book.fingerprint();
+    let clipboard = Clipboard::new();
+    let result = apply_in(
+        &mut book,
+        &Operation::Cut {
+            target: Reference::from(name("block")).into(),
+        },
+        &clipboard,
+    );
+    let _ = result;
+    assert_eq!(book.fingerprint(), before);
+    Ok(())
+}
+
+fn book_with_the_name_block() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut book = workbook()?;
     run(
         &mut book,
@@ -539,15 +620,45 @@ fn offset_moves_a_reference_without_changing_its_size() -> TestResult {
             expression: "S1!$B$3:$C$5".to_owned(),
         },
     )?;
+    Ok(book)
+}
+
+#[test]
+fn offset_moves_cells_down_and_right() -> TestResult {
+    let book = book_with_the_name_block()?;
     let block = cells("S1", (2, 1), (4, 2));
     assert_eq!(offset(&book, &block, 1, 2)?, cells("S1", (3, 3), (5, 4)));
+    Ok(())
+}
+
+#[test]
+fn offset_moves_cells_up_and_left() -> TestResult {
+    let book = book_with_the_name_block()?;
+    let block = cells("S1", (2, 1), (4, 2));
     assert_eq!(offset(&book, &block, -2, -1)?, cells("S1", (0, 0), (2, 1)));
+    Ok(())
+}
+
+#[test]
+fn offset_moves_columns() -> TestResult {
+    let book = book_with_the_name_block()?;
     assert_eq!(
         offset(&book, &columns("S1", 1, 2), 0, 3)?,
         columns("S1", 4, 2)
     );
+    Ok(())
+}
+
+#[test]
+fn offset_moves_rows() -> TestResult {
+    let book = book_with_the_name_block()?;
     assert_eq!(offset(&book, &rows("S1", 4, 2), -1, 0)?, rows("S1", 3, 2));
-    // A name moves the range it points at, and what comes back is a reference to cells.
+    Ok(())
+}
+
+#[test]
+fn offset_moves_the_range_that_a_name_points_at_and_gives_cells() -> TestResult {
+    let book = book_with_the_name_block()?;
     assert_eq!(
         offset(&book, &name("block").into(), 0, 1)?,
         cells("S1", (2, 2), (4, 3))
@@ -556,7 +667,7 @@ fn offset_moves_a_reference_without_changing_its_size() -> TestResult {
 }
 
 #[test]
-fn offset_refuses_what_cannot_move() -> TestResult {
+fn offset_refuses_a_sheet() -> TestResult {
     let book = workbook()?;
     let sheet_moved = offset(&book, &sheet("S1"), 1, 0);
     assert!(
@@ -566,6 +677,12 @@ fn offset_refuses_what_cannot_move() -> TestResult {
         ),
         "{sheet_moved:?}"
     );
+    Ok(())
+}
+
+#[test]
+fn offset_refuses_to_leave_the_sheet() -> TestResult {
+    let book = workbook()?;
     for (reference, rows_by, columns_by) in [
         (cells("S1", (0, 0), (0, 0)), -1, 0),
         (cells("S1", (0, 0), (0, 0)), 0, -1),
@@ -585,14 +702,24 @@ fn offset_refuses_what_cannot_move() -> TestResult {
         let moved = offset(&book, &reference, rows_by, columns_by);
         assert!(matches!(&moved, Err(Error::OffsetOutOfRange)), "{moved:?}");
     }
-    // An offset beyond what a row or column number holds is out of range, not an overflow.
+    Ok(())
+}
+
+#[test]
+fn an_offset_beyond_what_a_number_holds_is_out_of_range_not_an_overflow() -> TestResult {
+    let book = workbook()?;
     for extreme in [i64::MAX, i64::MIN] {
         for (rows_by, columns_by) in [(extreme, 0), (0, extreme)] {
             let moved = offset(&book, &cells("S1", (1, 1), (1, 1)), rows_by, columns_by);
             assert!(matches!(&moved, Err(Error::OffsetOutOfRange)), "{moved:?}");
         }
     }
-    // A name that is not defined, or does not point at a range, cannot move.
+    Ok(())
+}
+
+#[test]
+fn offset_refuses_a_name_that_is_not_defined() -> TestResult {
+    let book = workbook()?;
     let missing = offset(&book, &name("missing").into(), 0, 1);
     assert!(matches!(&missing, Err(Error::NoSuchName(_))), "{missing:?}");
     Ok(())
@@ -704,38 +831,69 @@ fn a_failed_show_leaves_the_hidden_rows_hidden() -> TestResult {
     Ok(())
 }
 
+fn paste_operations_over(found: u32) -> Vec<Operation> {
+    let target = Refs::Many(
+        (0..found)
+            .map(|row| cells("S1", (row, 0), (row, 0)).into())
+            .collect(),
+    );
+    vec![
+        Operation::Paste {
+            target: target.clone(),
+        },
+        Operation::PasteSpecial {
+            target,
+            what: sheetrs_ops::PasteWhat::ALL,
+            skip_empty: false,
+            operation: None,
+            transpose: false,
+            shift: None,
+        },
+    ]
+}
+
 #[test]
-fn paste_takes_one_reference() -> TestResult {
+fn a_paste_over_no_reference_is_refused() -> TestResult {
+    let mut book = workbook()?;
+    for operation in paste_operations_over(0) {
+        let result = run(&mut book, &operation);
+        assert!(
+            matches!(result, Err(Error::NotOneReference { found: n, .. }) if n == 0),
+            "{result:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_paste_over_two_references_is_refused() -> TestResult {
+    let mut book = workbook()?;
+    for operation in paste_operations_over(2) {
+        let result = run(&mut book, &operation);
+        assert!(
+            matches!(result, Err(Error::NotOneReference { found: n, .. }) if n == 2),
+            "{result:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_refused_paste_changes_nothing() -> TestResult {
     let mut book = workbook()?;
     let before = book.fingerprint();
     for found in [0, 2] {
-        let target = Refs::Many(
-            (0..found)
-                .map(|row| cells("S1", (row, 0), (row, 0)).into())
-                .collect(),
-        );
-        for operation in [
-            Operation::Paste {
-                target: target.clone(),
-            },
-            Operation::PasteSpecial {
-                target,
-                what: sheetrs_ops::PasteWhat::ALL,
-                skip_empty: false,
-                operation: None,
-                transpose: false,
-                shift: None,
-            },
-        ] {
-            let result = run(&mut book, &operation);
-            assert!(
-                matches!(result, Err(Error::NotOneReference { found: n, .. }) if n == found as usize),
-                "{result:?}"
-            );
+        for operation in paste_operations_over(found) {
+            let _ = run(&mut book, &operation);
         }
     }
     assert_eq!(book.fingerprint(), before);
-    // A search that finds one cell gives the one reference.
+    Ok(())
+}
+
+#[test]
+fn a_search_that_finds_one_cell_gives_the_one_reference_to_paste_into() -> TestResult {
+    let mut book = workbook()?;
     let clipboard = Clipboard::new();
     apply_in(
         &mut book,
@@ -977,16 +1135,29 @@ fn a_span_across_sheets_is_refused() -> TestResult {
 }
 
 #[test]
-fn a_span_composes_with_offset_and_the_used_range() -> TestResult {
+fn a_span_from_an_offset_to_the_used_range_resolves_to_the_columns_between() -> TestResult {
     let book = workbook()?;
     // From the column after column B to the end of the data.
     let expression = Refs::span(
         Refs::offset(0, 1, columns("S1", 1, 1)),
         Refs::select(Part::LastColumn, Refs::used(sheet("S1"))),
     );
-    assert!(!expression.finds());
     assert_eq!(expression.resolve(&book)?, [columns("S1", 2, 2)]);
-    // Each side has to give one reference.
+    Ok(())
+}
+
+#[test]
+fn a_span_from_an_offset_to_the_used_range_does_not_search() {
+    let expression = Refs::span(
+        Refs::offset(0, 1, columns("S1", 1, 1)),
+        Refs::select(Part::LastColumn, Refs::used(sheet("S1"))),
+    );
+    assert!(!expression.finds());
+}
+
+#[test]
+fn each_side_of_a_span_has_to_give_one_reference() -> TestResult {
+    let book = workbook()?;
     let two = Refs::span(
         Refs::Many(vec![columns("S1", 0, 1).into(), columns("S1", 1, 1).into()]),
         columns("S1", 3, 1),
@@ -998,10 +1169,13 @@ fn a_span_composes_with_offset_and_the_used_range() -> TestResult {
             found: 2
         })
     ));
-    // A literal span needs nothing of the workbook.
+    Ok(())
+}
+
+#[test]
+fn a_literal_span_needs_nothing_of_the_workbook() {
     let literal = Refs::span(columns("S1", 1, 1), columns("S1", 3, 1));
     assert_eq!(literal.literal(), Some(vec![columns("S1", 1, 3)]));
-    Ok(())
 }
 
 fn book_for_the_edit_line() -> Result<Workbook, Box<dyn std::error::Error>> {

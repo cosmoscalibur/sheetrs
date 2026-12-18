@@ -154,8 +154,7 @@ fn the_styles_of_the_cells_of_areas_go_to_the_place_of_each_cell_in_the_block() 
     Ok(())
 }
 
-#[test]
-fn areas_that_cover_the_same_columns_go_one_under_the_other() -> TestResult {
+fn rows_one_under_the_other() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut book = workbook()?;
     let clipboard = Clipboard::new();
     apply_in(
@@ -164,10 +163,40 @@ fn areas_that_cover_the_same_columns_go_one_under_the_other() -> TestResult {
         &clipboard,
     )?;
     apply_in(&mut book, &paste_at("S1", 11, 0), &clipboard)?;
+    Ok(book)
+}
+
+#[test]
+fn the_first_area_by_position_goes_first_whichever_was_copied_first() -> TestResult {
+    let book = rows_one_under_the_other()?;
     assert_eq!(number(&book, 11, 0), Some(1.0));
+    Ok(())
+}
+
+#[test]
+fn the_first_area_goes_in_its_columns() -> TestResult {
+    let book = rows_one_under_the_other()?;
     assert_eq!(number(&book, 11, 1), Some(2.0));
+    Ok(())
+}
+
+#[test]
+fn the_other_area_goes_under_the_first() -> TestResult {
+    let book = rows_one_under_the_other()?;
     assert_eq!(number(&book, 12, 0), Some(21.0));
+    Ok(())
+}
+
+#[test]
+fn the_other_area_goes_in_its_columns() -> TestResult {
+    let book = rows_one_under_the_other()?;
     assert_eq!(number(&book, 12, 2), Some(23.0));
+    Ok(())
+}
+
+#[test]
+fn no_row_is_pasted_under_the_last_area() -> TestResult {
+    let book = rows_one_under_the_other()?;
     assert_eq!(held(&book, "S1", 13, 0), None);
     Ok(())
 }
@@ -191,8 +220,7 @@ fn references_that_touch_or_overlap_are_one_area_that_keeps_its_formulas() -> Te
     Ok(())
 }
 
-#[test]
-fn whole_columns_that_are_apart_go_side_by_side() -> TestResult {
+fn columns_that_are_apart_pasted() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut book = workbook()?;
     let clipboard = Clipboard::new();
     let columns = |first| -> Reference {
@@ -205,11 +233,46 @@ fn whole_columns_that_are_apart_go_side_by_side() -> TestResult {
     };
     apply_in(&mut book, &copy(vec![columns(0), columns(3)]), &clipboard)?;
     apply_in(&mut book, &paste_at("S2", 0, 2), &clipboard)?;
-    let at = |row, col| -> Option<Value> { Some(held(&book, "S2", row, col)?.value) };
-    assert_eq!(at(0, 2), Some(Value::Number(1.0)));
-    assert_eq!(at(3, 2), Some(Value::Number(31.0)));
-    assert_eq!(at(0, 3), Some(Value::Number(4.0)));
-    assert_eq!(at(3, 3), Some(Value::Number(34.0)));
+    Ok(book)
+}
+
+#[test]
+fn the_first_whole_column_goes_first_at_its_top() -> TestResult {
+    let book = columns_that_are_apart_pasted()?;
+    assert_eq!(
+        held(&book, "S2", 0, 2).map(|cell| cell.value),
+        Some(Value::Number(1.0))
+    );
+    Ok(())
+}
+
+#[test]
+fn the_first_whole_column_goes_first_at_its_fourth_row() -> TestResult {
+    let book = columns_that_are_apart_pasted()?;
+    assert_eq!(
+        held(&book, "S2", 3, 2).map(|cell| cell.value),
+        Some(Value::Number(31.0))
+    );
+    Ok(())
+}
+
+#[test]
+fn the_other_whole_column_goes_beside_it_at_its_top() -> TestResult {
+    let book = columns_that_are_apart_pasted()?;
+    assert_eq!(
+        held(&book, "S2", 0, 3).map(|cell| cell.value),
+        Some(Value::Number(4.0))
+    );
+    Ok(())
+}
+
+#[test]
+fn the_other_whole_column_goes_beside_it_at_its_fourth_row() -> TestResult {
+    let book = columns_that_are_apart_pasted()?;
+    assert_eq!(
+        held(&book, "S2", 3, 3).map(|cell| cell.value),
+        Some(Value::Number(34.0))
+    );
     Ok(())
 }
 
@@ -389,10 +452,12 @@ fn a_formula_without_a_result_cannot_be_copied_with_other_areas() -> TestResult 
     Ok(())
 }
 
-#[test]
-fn the_block_of_several_areas_is_pasted_special_as_one_block() -> TestResult {
-    let areas_two = || copy(vec![area("S1", (0, 0), (2, 0)), area("S1", (0, 3), (2, 3))]);
-    // Transposed: the block of three rows and two columns becomes two rows and three columns.
+fn areas_two() -> Operation {
+    copy(vec![area("S1", (0, 0), (2, 0)), area("S1", (0, 3), (2, 3))])
+}
+
+/// The block of three rows and two columns becomes two rows and three columns.
+fn pasted_transposed() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut book = workbook()?;
     let clipboard = Clipboard::new();
     apply_in(&mut book, &areas_two(), &clipboard)?;
@@ -405,10 +470,11 @@ fn the_block_of_several_areas_is_pasted_special_as_one_block() -> TestResult {
         }),
         &clipboard,
     )?;
-    assert_eq!(number(&book, 11, 1), Some(11.0));
-    assert_eq!(number(&book, 12, 0), Some(4.0));
-    assert_eq!(number(&book, 12, 2), Some(24.0));
-    // An operation combines the block with the cells it covers.
+    Ok(book)
+}
+
+/// An operation combines the block with the cells it covers.
+fn pasted_adding() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut book = workbook()?;
     let clipboard = Clipboard::new();
     apply_in(&mut book, &areas_two(), &clipboard)?;
@@ -421,7 +487,40 @@ fn the_block_of_several_areas_is_pasted_special_as_one_block() -> TestResult {
         }),
         &clipboard,
     )?;
+    Ok(book)
+}
+
+#[test]
+fn a_block_of_several_areas_is_transposed_in_its_first_row() -> TestResult {
+    let book = pasted_transposed()?;
+    assert_eq!(number(&book, 11, 1), Some(11.0));
+    Ok(())
+}
+
+#[test]
+fn a_block_of_several_areas_is_transposed_in_its_second_row_first_column() -> TestResult {
+    let book = pasted_transposed()?;
+    assert_eq!(number(&book, 12, 0), Some(4.0));
+    Ok(())
+}
+
+#[test]
+fn a_block_of_several_areas_is_transposed_in_its_last_cell() -> TestResult {
+    let book = pasted_transposed()?;
+    assert_eq!(number(&book, 12, 2), Some(24.0));
+    Ok(())
+}
+
+#[test]
+fn a_block_of_several_areas_is_added_to_the_cells_it_covers() -> TestResult {
+    let book = pasted_adding()?;
     assert_eq!(number(&book, 1, 3), Some(15.0));
+    Ok(())
+}
+
+#[test]
+fn a_block_of_several_areas_is_added_in_its_second_column() -> TestResult {
+    let book = pasted_adding()?;
     assert_eq!(number(&book, 3, 4), Some(59.0));
     Ok(())
 }
