@@ -43,7 +43,7 @@ the reference, an edit of an unrelated cell, a new number format of the referenc
   `1+1` too.
 - After the load, in both formats, no step but `calculateAll()` changed a result: `CELL("width";B2)` stayed 11 after the
   new width, the unrelated edits and `calculate()`, and was 25 after `calculateAll()`; `CELL("format";B2)` stayed `F0`
-  after the format `0.00%` and was `P2` after `calculateAll()`. `hiding_column_dirties_no_formula` in `sheetrs-ops`
+  after the format `0.00%` and was `P2` after `calculateAll()`. `the_width_of_a_shown_column_is_not_zero`, `the_oracle_keeps_the_width_of_a_hidden_column_until_a_hard_calculation`, `the_oracle_gives_zero_as_the_width_of_a_hidden_column_after_a_hard_calculation`, `the_sum_over_a_hidden_column_is_the_same_after_a_calculation`, `the_sum_over_a_hidden_column_is_the_same_after_a_hard_calculation`, `hiding_a_column_leaves_the_formulas_as_they_were` in `sheetrs-ops`
   shows the same for a hidden column (a calculation keeps the width, a forced one gives 0).
 
 So the office calculates `CELL` and `INFO` again when it loads a file and when every formula is calculated, and not at
