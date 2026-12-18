@@ -120,16 +120,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_numbers_of_external_links_are_read_between_brackets() {
+    fn the_numbers_of_links_between_brackets_are_read_in_a_formula() {
         assert_eq!(
             external_numbers("SUM([1]S1!A1,[12]S!B2)+'[3]x'"),
             vec![1, 12]
         );
+    }
+
+    #[test]
+    fn the_numbers_of_links_before_a_quoted_sheet_are_read() {
         assert_eq!(
             external_numbers("'[3]My Sheet'!A1+'[4]a''b'!B1"),
             vec![3, 4]
         );
+    }
+
+    #[test]
+    fn a_reference_without_a_link_has_no_numbers() {
         assert_eq!(external_numbers("S1!A1"), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn brackets_inside_a_text_are_not_a_link() {
         assert_eq!(
             external_numbers(r#"CONCATENATE("[1]S!A1")+[2]S!A1"#),
             vec![2]

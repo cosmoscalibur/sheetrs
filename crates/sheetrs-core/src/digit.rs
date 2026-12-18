@@ -72,11 +72,18 @@ mod tests {
     }
 
     #[test]
-    fn unmeasured_size_is_absent() {
-        // Not a half point, past what fits the office, not a size.
+    fn a_size_that_is_not_a_half_point_is_not_measured() {
         assert_eq!(digit_twips("Arial", 10.25), None);
+    }
+
+    #[test]
+    fn a_size_past_what_fits_the_office_is_not_measured() {
         assert_eq!(digit_twips("Arial", 1000.0), None);
         assert_eq!(digit_twips("Arial", 1e308), None);
+    }
+
+    #[test]
+    fn a_size_of_zero_or_nan_is_not_a_size() {
         assert_eq!(digit_twips("Foo", 0.0), None);
         assert_eq!(digit_twips("Foo", f64::NAN), None);
     }

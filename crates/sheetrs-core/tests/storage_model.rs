@@ -260,12 +260,12 @@ fn absorbing_a_foreign_sheet_takes_its_shared_anchors() {
     assert_eq!(sheet.shared_anchor(7), Some(CellPos { row: 1, col: 0 }));
 }
 
-#[test]
-fn descending_rows_are_stored_in_row_order() {
-    let rows = 300_000_u32;
+const DESCENDING_ROWS: u32 = 300_000;
+
+fn sheet_of_descending_rows() -> Workbook {
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("S1");
-    for row in (0..rows).rev() {
+    for row in (0..DESCENDING_ROWS).rev() {
         builder
             .set(CellPos { row, col: 0 }, &number(f64::from(row)))
             .expect("within limits");
@@ -274,10 +274,31 @@ fn descending_rows_are_stored_in_row_order() {
         .set(CellPos { row: 7, col: 0 }, &number(-1.0))
         .expect("within limits");
     builder.finish();
+    workbook
+}
+
+#[test]
+fn descending_rows_are_all_stored() {
+    let workbook = sheet_of_descending_rows();
     let sheet = workbook.sheet("S1").expect("the sheet was added");
-    assert_eq!(sheet.len(), usize::try_from(rows).expect("small"));
+    assert_eq!(
+        sheet.len(),
+        usize::try_from(DESCENDING_ROWS).expect("small")
+    );
+}
+
+#[test]
+fn descending_rows_are_read_in_row_order() {
+    let workbook = sheet_of_descending_rows();
+    let sheet = workbook.sheet("S1").expect("the sheet was added");
     let rows_read: Vec<u32> = sheet.cells().map(|(pos, _)| pos.row).collect();
-    assert!(rows_read.iter().copied().eq(0..rows));
+    assert!(rows_read.iter().copied().eq(0..DESCENDING_ROWS));
+}
+
+#[test]
+fn a_cell_written_again_in_descending_rows_has_the_last_value() {
+    let workbook = sheet_of_descending_rows();
+    let sheet = workbook.sheet("S1").expect("the sheet was added");
     assert_eq!(
         sheet
             .get(CellPos { row: 7, col: 0 })
@@ -715,8 +736,19 @@ fn absorbed_blocks_decide_like_one_sheet() {
     let whole = finish_loaded_sheet(&[&writes]);
     let (head, tail) = writes.split_at(1);
     assert_eq!(finish_loaded_sheet(&[head, tail]), whole);
+}
+
+#[test]
+fn the_contested_writes_keep_the_second_one() {
+    let writes = contested_writes();
+    let whole = finish_loaded_sheet(&[&writes]);
     assert!(whole.iter().any(|cell| cell.contains("second")));
-    // The constant after a kept dependent is blocked by its formula.
+}
+
+#[test]
+fn the_constant_after_a_kept_dependent_is_blocked_by_its_formula() {
+    let writes = contested_writes();
+    let whole = finish_loaded_sheet(&[&writes]);
     assert!(
         whole
             .iter()
@@ -728,8 +760,7 @@ fn pos(row: u32, col: u32) -> CellPos {
     CellPos { row, col }
 }
 
-#[test]
-fn array_fill_keeps_formulas_replaces_constants() {
+fn sheet_with_an_array_over_cells() -> Workbook {
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("S1");
     builder
@@ -749,8 +780,20 @@ fn array_fill_keeps_formulas_replaces_constants() {
         .load_view(pos(3, 0), &ValueRef::Number(8.0), None, false, None)
         .unwrap();
     builder.finish();
+    workbook
+}
+
+#[test]
+fn an_array_fill_covers_its_area() {
+    let workbook = sheet_with_an_array_over_cells();
     let sheet = workbook.sheet("S1").unwrap();
     assert_eq!(sheet.len(), 4);
+}
+
+#[test]
+fn an_array_fill_gives_its_formula_to_every_cell_of_its_area() {
+    let workbook = sheet_with_an_array_over_cells();
+    let sheet = workbook.sheet("S1").unwrap();
     for row in 0..4 {
         let cell = sheet.get(pos(row, 0)).unwrap().to_cell();
         assert_eq!(
@@ -758,7 +801,15 @@ fn array_fill_keeps_formulas_replaces_constants() {
             Some(Formula::Text("1+1".to_owned())),
             "row {row}"
         );
-        assert!(cell.stale);
+    }
+}
+
+#[test]
+fn an_array_fill_marks_every_cell_of_its_area_stale() {
+    let workbook = sheet_with_an_array_over_cells();
+    let sheet = workbook.sheet("S1").unwrap();
+    for row in 0..4 {
+        assert!(sheet.get(pos(row, 0)).unwrap().to_cell().stale, "row {row}");
     }
 }
 
@@ -818,20 +869,43 @@ fn formula_text(workbook: &Workbook, pos: CellPos) -> Option<String> {
     }
 }
 
-#[test]
-fn block_over_dependent_keeps_group() {
+fn grouped_sheet_with_the_dependent_replaced() -> Workbook {
     let mut workbook = grouped_sheet();
     workbook
         .write_block(0, at(1, 0), at(1, 0), &number_block(1, 0))
         .expect("dependent replaced");
+    workbook
+}
+
+#[test]
+fn a_block_over_a_dependent_writes_its_value() {
+    let workbook = grouped_sheet_with_the_dependent_replaced();
     let sheet = workbook.sheet("S1").expect("sheet");
     assert_eq!(
         sheet.get(at(1, 0)).map(|c| c.to_cell().value),
         Some(Value::Number(5.0))
     );
+}
+
+#[test]
+fn a_block_over_a_dependent_removes_its_formula() {
+    let workbook = grouped_sheet_with_the_dependent_replaced();
+    let sheet = workbook.sheet("S1").expect("sheet");
     assert_eq!(sheet.get(at(1, 0)).and_then(|c| c.formula), None);
-    // The anchor is untouched.
+}
+
+#[test]
+fn a_block_over_a_dependent_leaves_the_anchor_formula() {
+    let workbook = grouped_sheet_with_the_dependent_replaced();
+    let sheet = workbook.sheet("S1").expect("sheet");
+    let _ = sheet;
     assert_eq!(formula_text(&workbook, at(0, 0)).as_deref(), Some("1+1"));
+}
+
+#[test]
+fn a_block_over_a_dependent_keeps_the_anchor_of_the_group() {
+    let workbook = grouped_sheet_with_the_dependent_replaced();
+    let sheet = workbook.sheet("S1").expect("sheet");
     assert_eq!(sheet.shared_anchor(0), Some(at(0, 0)));
 }
 

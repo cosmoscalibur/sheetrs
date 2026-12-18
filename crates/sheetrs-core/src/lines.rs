@@ -267,11 +267,27 @@ mod tests {
     }
 
     #[test]
-    fn sizes_that_are_equal_hash_alike() {
+    fn negative_zero_and_zero_points_are_equal() {
         assert_eq!(Size::Points(-0.0), Size::Points(0.0));
+    }
+
+    #[test]
+    fn negative_zero_and_zero_points_hash_alike() {
         assert_eq!(hashed(Size::Points(-0.0)), hashed(Size::Points(0.0)));
+    }
+
+    #[test]
+    fn points_and_characters_of_zero_are_different() {
         assert_ne!(Size::Points(0.0), Size::Characters(0.0));
+    }
+
+    #[test]
+    fn a_size_of_nan_is_equal_to_itself() {
         assert_eq!(Size::Points(f64::NAN), Size::Points(f64::NAN));
+    }
+
+    #[test]
+    fn a_size_of_nan_hashes_alike() {
         assert_eq!(
             hashed(Size::Characters(f64::NAN)),
             hashed(Size::Characters(f64::NAN))

@@ -240,9 +240,19 @@ mod tests {
     }
 
     #[test]
-    fn a1_parses_relative_absolute_axes() -> Result<(), RefError> {
+    fn a1_parses_a_relative_cell() -> Result<(), RefError> {
         assert_eq!(CellRef::from_a1("A1")?, rel(0, 0));
+        Ok(())
+    }
+
+    #[test]
+    fn a1_parses_a_relative_cell_with_two_letters() -> Result<(), RefError> {
         assert_eq!(CellRef::from_a1("AA10")?, rel(9, 26));
+        Ok(())
+    }
+
+    #[test]
+    fn a1_parses_an_absolute_column_and_a_relative_row() -> Result<(), RefError> {
         let mixed = CellRef::from_a1("$B2")?;
         assert_eq!(
             mixed.col,
@@ -258,6 +268,11 @@ mod tests {
                 absolute: false
             }
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a1_parses_an_absolute_cell() -> Result<(), RefError> {
         let both = CellRef::from_a1("$B$2")?;
         assert!(both.col.absolute && both.row.absolute);
         Ok(())
