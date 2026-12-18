@@ -70,25 +70,52 @@ mod tests {
     use super::*;
 
     #[test]
-    fn serials_count_late_1899() {
+    fn the_serial_zero_of_the_1900_system_is_the_30th_of_december_of_1899() {
+        assert_eq!(
+            civil_from_days(zero_of(DateSystem::Date1900)),
+            (1899, 12, 30)
+        );
+    }
+
+    #[test]
+    fn serials_count_the_days_since_the_zero_of_the_1900_system() {
         let zero = zero_of(DateSystem::Date1900);
-        assert_eq!(civil_from_days(zero), (1899, 12, 30));
         assert_eq!(civil_from_days(zero + 43_831), (2020, 1, 1));
         assert_eq!(days_from_civil(2020, 1, 1) - zero, 43_831);
         assert_eq!(civil_from_days(zero - 693_593), (1, 1, 1));
+    }
+
+    #[test]
+    fn the_serial_zero_of_the_1904_system_is_the_1st_of_january_of_1904() {
         assert_eq!(zero_of(DateSystem::Date1904), days_from_civil(1904, 1, 1));
+    }
+
+    #[test]
+    fn the_29th_of_february_of_a_leap_year_is_the_last_day_of_february() {
         assert!(is_last_day_of_february(2020, 29));
+    }
+
+    #[test]
+    fn the_28th_of_february_of_a_leap_year_is_not_the_last_day_of_february() {
         assert!(!is_last_day_of_february(2020, 28));
+    }
+
+    #[test]
+    fn the_28th_of_february_of_a_common_year_is_the_last_day_of_february() {
         assert!(is_last_day_of_february(2019, 28));
     }
 
     #[test]
-    fn calendar_changes_at_the_switch() {
+    fn the_calendar_changes_from_the_julian_to_the_gregorian_at_the_switch() {
         // 1582-10-04 of the Julian calendar is followed by 1582-10-15 of the Gregorian.
         let switch = days_from_civil(1582, 10, 15);
         assert_eq!(calendar_from_days(switch), (1582, 10, 15));
         assert_eq!(calendar_from_days(switch - 1), (1582, 10, 4));
-        // The year 1 of the Julian calendar begins on its 1 January, and the year 0 comes before it.
+    }
+
+    /// The year 1 of the Julian calendar begins on its 1 January, and the year 0 comes before it.
+    #[test]
+    fn the_year_1_of_the_julian_calendar_begins_on_its_1_january() {
         assert_eq!(calendar_from_days(-719_164), (1, 1, 1));
         assert_eq!(calendar_from_days(-719_165), (0, 12, 31));
     }
