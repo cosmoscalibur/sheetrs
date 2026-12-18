@@ -402,16 +402,27 @@ mod tests {
     }
 
     #[test]
-    fn unlinked_external_operands_are_names_not_found() {
+    fn an_operand_of_an_unlinked_external_book_is_a_name_not_found() {
         let unlinked = |number: usize| number != 1;
         assert_eq!(
             replace_external_operands("[0]!Name+[2]X!A1", &unlinked).as_deref(),
             Some("[0]!Name+#NAME?")
         );
+    }
+
+    #[test]
+    fn the_operands_of_an_unlinked_external_book_inside_a_call_or_with_a_quoted_sheet_are_names_not_found()
+     {
+        let unlinked = |number: usize| number != 1;
         assert_eq!(
             replace_external_operands("IF(1,1,[2]Ext!A20)+'[2]My Sheet'!A1", &unlinked).as_deref(),
             Some("IF(1,1,#NAME?)+#NAME?")
         );
+    }
+
+    #[test]
+    fn a_text_that_looks_like_an_external_operand_is_not_replaced() {
+        let unlinked = |number: usize| number != 1;
         assert_eq!(
             replace_external_operands("[1]Ext!A20+\"[2]\"", &unlinked),
             None
@@ -419,9 +430,13 @@ mod tests {
     }
 
     #[test]
-    fn a_text_left_open_is_read_closed() {
+    fn a_text_left_open_after_an_argument_is_read_closed() {
+        assert!(parse_as_loaded("SUM(A1:A3", Dialect::Ooxml, Context::default()).is_ok());
+    }
+
+    #[test]
+    fn a_text_left_open_after_an_operator_is_not_read() {
         let context = Context::default();
-        assert!(parse_as_loaded("SUM(A1:A3", Dialect::Ooxml, context).is_ok());
         assert!(parse_as_loaded("ROUND(A1+", Dialect::Ooxml, context).is_err());
         assert!(parse_as_loaded("A1+", Dialect::Ooxml, context).is_err());
     }
