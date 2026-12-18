@@ -106,8 +106,8 @@ mod tests {
         CellPos { row, col }
     }
 
-    #[test]
-    fn a_cell_is_spilled_by_the_array_that_holds_it_and_not_by_the_first_cell() {
+    /// `SEQUENCE(3)` filled in A1:A3, A6:B6 and D2.
+    fn spilling() -> Workbook {
         let mut workbook = Workbook::new();
         let mut sheet = workbook.sheet_builder("S1");
         for (first, last) in [
@@ -119,16 +119,51 @@ mod tests {
             sheet.mark_dynamic_array(first);
         }
         sheet.finish();
+        workbook
+    }
+
+    #[test]
+    fn only_the_first_cell_of_a_dynamic_array_is_dynamic() {
+        let workbook = spilling();
+        let index = SpillIndex::of(&workbook.sheets().next().expect("one sheet"));
+        assert!(index.is_dynamic(at(0, 0)));
+        assert!(!index.is_dynamic(at(1, 0)));
+    }
+
+    #[test]
+    fn the_last_cell_of_a_dynamic_array_is_the_one_of_its_extent() {
+        let workbook = spilling();
+        let index = SpillIndex::of(&workbook.sheets().next().expect("one sheet"));
+        assert_eq!(index.last_of(at(5, 0)), Some(at(5, 1)));
+    }
+
+    #[test]
+    fn the_cells_after_the_first_one_of_a_dynamic_array_are_spilled() {
+        let workbook = spilling();
         let view = workbook.sheets().next().expect("one sheet");
         let index = SpillIndex::of(&view);
         let formula = |pos| view.get(pos).and_then(|cell| cell.formula).expect("filled");
-        assert!(index.is_dynamic(at(0, 0)) && !index.is_dynamic(at(1, 0)));
-        assert_eq!(index.last_of(at(5, 0)), Some(at(5, 1)));
         assert!(index.is_spilled(at(1, 0), formula(at(1, 0))));
         assert!(index.is_spilled(at(2, 0), formula(at(2, 0))));
         assert!(index.is_spilled(at(5, 1), formula(at(5, 1))));
+    }
+
+    #[test]
+    fn the_first_cell_of_a_dynamic_array_is_not_spilled() {
+        let workbook = spilling();
+        let view = workbook.sheets().next().expect("one sheet");
+        let index = SpillIndex::of(&view);
+        let formula = |pos| view.get(pos).and_then(|cell| cell.formula).expect("filled");
         assert!(!index.is_spilled(at(0, 0), formula(at(0, 0))));
         assert!(!index.is_spilled(at(1, 3), formula(at(1, 3))));
+    }
+
+    #[test]
+    fn a_cell_with_the_formula_of_another_array_is_not_spilled_by_it() {
+        let workbook = spilling();
+        let view = workbook.sheets().next().expect("one sheet");
+        let index = SpillIndex::of(&view);
+        let formula = |pos| view.get(pos).and_then(|cell| cell.formula).expect("filled");
         assert!(!index.is_spilled(at(3, 0), formula(at(0, 0))));
     }
 }
