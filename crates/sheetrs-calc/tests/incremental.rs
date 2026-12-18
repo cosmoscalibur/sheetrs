@@ -177,10 +177,12 @@ fn array_book(input: f64) -> Result<Workbook, Box<dyn std::error::Error>> {
     Ok(workbook)
 }
 
+/// The workbook after the change, the bytes of the dependencies and the bytes they write when read back.
+type FromTheBytes = (Workbook, Vec<u8>, Vec<u8>);
+
 /// The workbook of `array_book(3.0)` calculated, its dependencies written and read back, and the workbook after
 /// the input `E1` is typed over with 5 and calculated again from them.
-fn after_the_input_changes_from_the_bytes()
--> Result<(Workbook, Vec<u8>, Vec<u8>), Box<dyn std::error::Error>> {
+fn after_the_input_changes_from_the_bytes() -> Result<FromTheBytes, Box<dyn std::error::Error>> {
     let mut workbook = array_book(3.0)?;
     recalculate(&mut workbook, options())?;
     let frozen = Dependencies::of(&workbook).to_bytes();
