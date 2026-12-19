@@ -124,7 +124,7 @@ fn compile_refuses_the_prune_flag() -> TestResult {
 fn compile_says_that_the_prune_flag_is_not_an_option() -> TestResult {
     let dir = directory("prune-flag-message")?;
     let (refused, _) = compile_with_prune(&dir)?;
-    assert!(String::from_utf8_lossy(&refused.stderr).contains("--prune is not an option"));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("unexpected argument '--prune'"));
     Ok(())
 }
 
@@ -500,26 +500,28 @@ fn compile_refuses_a_now_that_does_not_read() -> TestResult {
     Ok(())
 }
 
-/// The help of the command names each form of `--now`.
+/// The help of each command that takes `--now` names each form of it.
 #[test]
 fn help_names_the_forms_of_now() -> TestResult {
-    let help = ok(&sheetrs(&["--help"])?);
-    for word in [
-        "--now MOMENT",
-        "local",
-        "utc",
-        "+05:30",
-        "2026-11-27T14:30:00",
-        "serial",
-    ] {
-        assert!(help.contains(word), "{word}");
+    for command in ["run", "compile", "lint"] {
+        let help = ok(&sheetrs(&[command, "--help"])?);
+        for word in [
+            "--now <MOMENT>",
+            "local",
+            "utc",
+            "+05:30",
+            "2026-11-27T14:30:00",
+            "serial",
+        ] {
+            assert!(help.contains(word), "{command}: {word}");
+        }
     }
     Ok(())
 }
 
 #[test]
 fn help_does_not_name_a_local_option() -> TestResult {
-    let help = ok(&sheetrs(&["--help"])?);
+    let help = ok(&sheetrs(&["run", "--help"])?);
     assert!(
         !help
             .split_whitespace()
@@ -842,13 +844,16 @@ fn a_failure_that_is_not_of_use_keeps_exit_code_one() -> TestResult {
 }
 
 #[test]
-fn a_value_of_lint_that_does_not_read_shows_the_usage_of_lint() -> TestResult {
+fn a_value_of_lint_that_does_not_read_is_an_error_of_use_that_names_the_option() -> TestResult {
     let dir = directory("use-lint-value")?;
     let book = model_in(&dir)?;
-    for arguments in [["--format", "bad"], ["--severity", "bad"], ["--now", "bad"]] {
-        let mut command = vec!["lint", book.as_str()];
-        command.extend(arguments);
-        assert!(refusal(&command)?.contains("sheetrs lint"), "{arguments:?}");
+    for (option, value) in [("--format", "bad"), ("--severity", "bad"), ("--now", "bad")] {
+        let refused = sheetrs(&["lint", &book, option, value])?;
+        assert_eq!(refused.status.code(), Some(2), "{option}");
+        assert!(
+            String::from_utf8_lossy(&refused.stderr).contains(option),
+            "{option}"
+        );
     }
     Ok(())
 }

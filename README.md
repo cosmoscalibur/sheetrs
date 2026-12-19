@@ -47,6 +47,8 @@ there, and the local clock reads UTC with a warning in the report of the calcula
 only time library of the compiler, which reads `now` with it on every target (its `std` feature alone on WebAssembly).
 Linking it costs 204 674 bytes (3.5 %) in the release `sheetrs-runtime.wasm` and 204 657 (2.8 %) in `sheetrs.wasm`.
 
+The command line of `sheetrs` is read with [`clap`](https://crates.io/crates/clap) (MIT or Apache-2.0) with its default features off.
+
 ## License
 
 MIT, see [LICENSE](LICENSE).

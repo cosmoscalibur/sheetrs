@@ -309,7 +309,7 @@ fn an_unknown_format_is_an_error_of_use() -> TestResult {
     is_an_error_of_use(
         "error_format",
         &["lint", "book.xlsx", "--format", "xml"],
-        "--format is one of text, json or sarif",
+        "invalid value 'xml' for '--format <FORMAT>': it is one of text, json or sarif",
     )
 }
 
@@ -318,7 +318,7 @@ fn an_unknown_severity_is_an_error_of_use() -> TestResult {
     is_an_error_of_use(
         "error_severity",
         &["lint", "book.xlsx", "--severity", "high"],
-        "--severity is one of",
+        "invalid value 'high' for '--severity <SEVERITY>': it is one of risk, weakness or observation",
     )
 }
 
@@ -338,7 +338,11 @@ fn a_missing_book_is_an_error_of_use() -> TestResult {
 
 #[test]
 fn a_lint_without_a_book_is_an_error_of_use() -> TestResult {
-    is_an_error_of_use("error_no_book", &["lint"], "usage")
+    is_an_error_of_use(
+        "error_no_book",
+        &["lint"],
+        "required arguments were not provided",
+    )
 }
 
 #[test]
@@ -346,7 +350,7 @@ fn a_lint_of_two_books_is_an_error_of_use() -> TestResult {
     is_an_error_of_use(
         "error_two_books",
         &["lint", "book.xlsx", "other.xlsx"],
-        "lint takes one book",
+        "unexpected argument 'other.xlsx'",
     )
 }
 

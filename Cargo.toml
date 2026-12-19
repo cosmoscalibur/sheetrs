@@ -21,6 +21,7 @@ sheetrs-lint = { path = "crates/sheetrs-lint" }
 sheetrs-ods = { path = "crates/sheetrs-ods" }
 sheetrs-xlsx = { path = "crates/sheetrs-xlsx" }
 sheetrs-testkit = { path = "crates/sheetrs-testkit" }
+clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
 dhat = "0.3"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 jiff = { version = "1.0", default-features = false, features = ["std"] }
