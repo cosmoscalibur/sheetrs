@@ -77,15 +77,18 @@ PY
       slug="${label// /_}"
       size=$(inside stat -c %s "$path")
       echo "$label	book	-	$size	-" >>"$work/results.tsv"
-      measured "$label" compile "$sheetrs" compile "$path" --now "$now" -o "$work/$slug.bin"
+      measured "$label" compile "$sheetrs" compile "$path" --now "$now" --seed "$seed" -o "$work/$slug.bin"
       if [ -z "${PATHS_ONLY:-}" ]; then
         measured "$label" compile_embedded "$sheetrs" compile "$path" --now "$now" --embed-book -o "$work/$slug.embedded.bin"
         for variant in bin embedded.bin; do
           echo "$label	artifact_$variant	-	$(stat -c %s "$work/$slug.$variant")	-" >>"$work/results.tsv"
         done
       fi
-      inside "$work/$slug.bin" --template >"$work/$slug.template.json"
+      # The artifact of the full calculation is another compilation: what an artifact calculates is fixed when it is compiled.
+      inside "$sheetrs" compile "$path" --now "$now" --seed "$seed" --all -o "$work/$slug.all.bin"
       inside "$work/$slug.bin" --manifest >"$work/$slug.manifest.json"
+      inside python3 "$oracle/compile_template_manifest.py" "$work/$slug.manifest.json" "$work/$slug.template.manifest.json"
+      inside "$sheetrs" run "$path" --manifest "$work/$slug.template.manifest.json" --now "$now" >"$work/$slug.template.json"
       inside python3 "$oracle/compile_perturb.py" "$work/$slug.template.json" "$seed" 5 "$work/$slug.few.inputs.json" \
         | sed "s/^/$label\tperturb_few\t/" >>"$work/results.tsv"
       inside python3 "$oracle/compile_perturb.py" "$work/$slug.template.json" "$seed" 0 "$work/$slug.many.inputs.json" \
@@ -94,13 +97,17 @@ PY
       # (`sheetrs run`: the book is read, the inputs go in and what is pending is calculated). Their outputs must be the same bytes.
       for scenario in base few many all; do
         args=()
+        program="$work/$slug.bin"
         case "$scenario" in
           base) ;;
-          all) args=(--all) ;;
+          all) args=(--all); program="$work/$slug.all.bin" ;;
           *) args=(--input "$work/$slug.$scenario.inputs.json") ;;
         esac
-        measured "$label" "compiled_$scenario" "$work/$slug.bin" --now "$now" --seed "$seed" "${args[@]}" --output "$work/$slug.$scenario.json"
-        measured "$label" "runtime_$scenario" "$sheetrs" run "$path" --manifest "$work/$slug.manifest.json" --now "$now" --seed "$seed" "${args[@]}" --output "$work/$slug.$scenario.runtime.json"
+        # The program of the artifact has its moment, seed and calculation fixed; `run` takes them as options.
+        run_args=("${args[@]}")
+        [ "$scenario" = all ] && args=()
+        measured "$label" "compiled_$scenario" "$program" "${args[@]}" --output "$work/$slug.$scenario.json"
+        measured "$label" "runtime_$scenario" "$sheetrs" run "$path" --manifest "$work/$slug.manifest.json" --now "$now" --seed "$seed" "${run_args[@]}" --output "$work/$slug.$scenario.runtime.json"
         if [ -z "${NO_UNO:-}" ]; then
           uno_args=()
           case "$scenario" in
@@ -116,7 +123,7 @@ PY
           echo "$label	same_as_runtime_$scenario	-	NO	-" >>"$work/results.tsv"
         fi
       done
-      rm -f "$work/$slug".*.tsv "$work/$slug".*.json "$work/$slug".bin "$work/$slug".embedded.bin
+      rm -f "$work/$slug".*.tsv "$work/$slug".*.json "$work/$slug".bin "$work/$slug".all.bin "$work/$slug".embedded.bin
       echo "done $label" >&2
     done 3<"$work/books.tsv"
     ;;

@@ -57,25 +57,34 @@ PY
     while IFS=$'\t' read -r -u 3 label path; do
       slug="${label// /_}"
       echo "$label	book	-	$(inside stat -c %s "$path")	-" >>"$work/results.tsv"
-      measured "$label" compile_native "$native/sheetrs" compile "$path" --now "$now" -o "$work/$slug.native.bin"
-      measured "$label" compile_wasm "${host[@]}" "$wasm/sheetrs.wasm" compile "$path" --now "$now" --runtime "$wasm/sheetrs-runtime.wasm" -o "$slug.wasm"
-      inside "$work/$slug.native.bin" --template >"$work/$slug.template.json"
+      measured "$label" compile_native "$native/sheetrs" compile "$path" --now "$now" --seed 7 -o "$work/$slug.native.bin"
+      measured "$label" compile_wasm "${host[@]}" "$wasm/sheetrs.wasm" compile "$path" --now "$now" --seed 7 --runtime "$wasm/sheetrs-runtime.wasm" -o "$slug.wasm"
+      # The artifacts of the full calculation are other compilations: what an artifact calculates is fixed when it is compiled.
+      inside "$native/sheetrs" compile "$path" --now "$now" --seed 7 --all -o "$work/$slug.native.all.bin"
+      inside "${host[@]}" "$wasm/sheetrs.wasm" compile "$path" --now "$now" --seed 7 --all --runtime "$wasm/sheetrs-runtime.wasm" -o "$slug.all.wasm"
       inside "$work/$slug.native.bin" --manifest >"$work/$slug.manifest.json"
+      inside python3 "$oracle/compile_template_manifest.py" "$work/$slug.manifest.json" "$work/$slug.template.manifest.json"
+      inside "$native/sheetrs" run "$path" --manifest "$work/$slug.template.manifest.json" --now "$now" >"$work/$slug.template.json"
       inside python3 "$oracle/compile_perturb.py" "$work/$slug.template.json" 7 0 "$work/$slug.many.inputs.json" >/dev/null
       for scenario in base many all; do
         # The native program gets paths as they are; the module sees the work directory as the working one.
         args_native=()
         args_wasm=()
+        artifact_native="$work/$slug.native.bin"
+        artifact_wasm="$work/$slug.wasm"
+        run_native=()
+        run_wasm=()
         case "$scenario" in
           base) ;;
-          all) args_native=(--all); args_wasm=(--all) ;;
-          *) args_native=(--input "$work/$slug.$scenario.inputs.json"); args_wasm=(--input "$slug.$scenario.inputs.json") ;;
+          all) artifact_native="$work/$slug.native.all.bin"; artifact_wasm="$work/$slug.all.wasm"; run_native=(--all); run_wasm=(--all) ;;
+          *) args_native=(--input "$work/$slug.$scenario.inputs.json"); args_wasm=(--input "$slug.$scenario.inputs.json"); run_native=("${args_native[@]}"); run_wasm=("${args_wasm[@]}") ;;
         esac
+        # The artifacts have their moment, seed and calculation fixed; `run` takes them as options.
         common=(--now "$now" --seed 7)
-        measured "$label" "compiled_native_$scenario" "$work/$slug.native.bin" "${common[@]}" "${args_native[@]}" --output "$work/$slug.$scenario.cn.json"
-        measured "$label" "runtime_native_$scenario" "$native/sheetrs" run "$path" --manifest "$work/$slug.manifest.json" "${common[@]}" "${args_native[@]}" --output "$work/$slug.$scenario.rn.json"
-        measured "$label" "compiled_wasm_$scenario" "${host[@]}" "$work/$slug.wasm" "${common[@]}" "${args_wasm[@]}" --output "$slug.$scenario.cw.json"
-        measured "$label" "runtime_wasm_$scenario" "${host[@]}" "$wasm/sheetrs.wasm" run "$path" --manifest "$slug.manifest.json" "${common[@]}" "${args_wasm[@]}" --output "$slug.$scenario.rw.json"
+        measured "$label" "compiled_native_$scenario" "$artifact_native" "${args_native[@]}" --output "$work/$slug.$scenario.cn.json"
+        measured "$label" "runtime_native_$scenario" "$native/sheetrs" run "$path" --manifest "$work/$slug.manifest.json" "${common[@]}" "${run_native[@]}" --output "$work/$slug.$scenario.rn.json"
+        measured "$label" "compiled_wasm_$scenario" "${host[@]}" "$artifact_wasm" "${args_wasm[@]}" --output "$slug.$scenario.cw.json"
+        measured "$label" "runtime_wasm_$scenario" "${host[@]}" "$wasm/sheetrs.wasm" run "$path" --manifest "$slug.manifest.json" "${common[@]}" "${run_wasm[@]}" --output "$slug.$scenario.rw.json"
         if cmp -s "$work/$slug.$scenario.cn.json" "$work/$slug.$scenario.rn.json" \
           && cmp -s "$work/$slug.$scenario.cn.json" "$work/$slug.$scenario.cw.json" \
           && cmp -s "$work/$slug.$scenario.cn.json" "$work/$slug.$scenario.rw.json"; then
@@ -84,7 +93,7 @@ PY
           echo "$label	same_$scenario	-	NO	-" >>"$work/results.tsv"
         fi
       done
-      rm -f "$work/$slug".*.json "$work/$slug".native.bin "$work/$slug".wasm
+      rm -f "$work/$slug".*.json "$work/$slug".native.bin "$work/$slug".native.all.bin "$work/$slug".wasm "$work/$slug".all.wasm
       echo "done $label" >&2
     done 3<"$work/books.tsv"
     ;;

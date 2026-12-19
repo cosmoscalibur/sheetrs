@@ -2,7 +2,7 @@
 """Picks numeric inputs and moves them by one percent, the same way for the same seed.
 
 `compile_perturb.py <template.json> <seed> <count> <output.json>` reads the input data that
-`<program> --template` prints, picks `count` numeric cells that are not zero with `random.Random(seed)` (all of them when `count` is 0)
+`sheetrs run <book> --manifest <manifest of compile_template_manifest.py>` prints, picks `count` numeric cells that are not zero with `random.Random(seed)` (all of them when `count` is 0)
 and writes the input data that gives each one 1 % more, or 1 % less for every second one. It prints the
 number of numeric inputs it chose among, and no content.
 """
@@ -55,7 +55,7 @@ def quoted(name):
 
 
 def main():
-    template = json.loads(Path(sys.argv[1]).read_text())
+    template = json.loads(Path(sys.argv[1]).read_text())["outputs"]
     seed, count = int(sys.argv[2]), int(sys.argv[3])
     numeric = []
     for reference, value in template.items():
