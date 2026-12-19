@@ -221,7 +221,8 @@ fn compile_command(arguments: Vec<String>) -> Result<(), Failure> {
         use std::os::unix::fs::PermissionsExt;
         let wasm = read_file(&output)?.starts_with(b"\0asm");
         if !wasm {
-            std::fs::set_permissions(&output, std::fs::Permissions::from_mode(0o755))?;
+            std::fs::set_permissions(&output, std::fs::Permissions::from_mode(0o755))
+                .map_err(|error| format!("{}: {error}", output.display()))?;
         }
     }
     let counts = compiled.report.counts;
@@ -330,19 +331,22 @@ fn read_lint_arguments(arguments: Vec<String>) -> Result<LintRun, Failure> {
             "--config" => config = Some(PathBuf::from(value(&name)?)),
             "--format" => {
                 format = Format::of_name(&value(&name)?)
-                    .ok_or("--format is one of text, json or sarif")?;
+                    .ok_or_else(|| fail("lint", "--format is one of text, json or sarif"))?;
             }
             "--select" => select
                 .get_or_insert_with(Vec::new)
                 .extend(list(value(&name)?)),
             "--ignore" => ignore.extend(list(value(&name)?)),
             "--severity" => {
-                severity = Some(
-                    Severity::of_name(&value(&name)?)
-                        .ok_or("--severity is one of risk, weakness or observation")?,
-                );
+                severity = Some(Severity::of_name(&value(&name)?).ok_or_else(|| {
+                    fail("lint", "--severity is one of risk, weakness or observation")
+                })?);
             }
-            "--now" => now = value(&name)?.parse()?,
+            "--now" => {
+                now = value(&name)?
+                    .parse()
+                    .map_err(|error: sheetrs_compile::Error| fail("lint", error))?;
+            }
             _ if book.is_none() && !name.starts_with('-') => book = Some(PathBuf::from(name)),
             _ if !name.starts_with('-') => {
                 return Err(fail("lint", format!("{name}: lint takes one book")));

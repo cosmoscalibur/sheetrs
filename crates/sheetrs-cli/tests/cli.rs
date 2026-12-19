@@ -867,6 +867,18 @@ fn a_failure_that_is_not_of_use_keeps_exit_code_one() -> TestResult {
 }
 
 #[test]
+fn a_value_of_lint_that_does_not_read_shows_the_usage_of_lint() -> TestResult {
+    let dir = directory("use-lint-value")?;
+    let book = model_in(&dir)?;
+    for arguments in [["--format", "bad"], ["--severity", "bad"], ["--now", "bad"]] {
+        let mut command = vec!["lint", book.as_str()];
+        command.extend(arguments);
+        assert!(refusal(&command)?.contains("sheetrs lint"), "{arguments:?}");
+    }
+    Ok(())
+}
+
+#[test]
 fn the_runtime_takes_an_option_that_does_not_exist_as_an_error_of_use() -> TestResult {
     let dir = directory("use-runtime")?;
     let artifact = compile_artifact(&dir, false)?;
