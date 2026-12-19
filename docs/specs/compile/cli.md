@@ -9,7 +9,7 @@ sheetrs lint <book> [--config FILE] [--format text|json|sarif] [--select RULES] 
              [--severity risk|weakness|observation] [--now MOMENT]
 sheetrs manifest <book> [-o manifest.json|-]
 sheetrs compile <book> -o <artifact> [--manifest m.json] [--embed-book] [--now MOMENT] [--seed N] [--locale TAG]
-                [--all] [--target <triple>] [--runtime <path>] [--payload-only]
+                [--all] [--target <triple>] [--runtime <path>] [--payload]
 sheetrs run <book> [--manifest m.json] [--input FILE|-] [--output FILE|-] [--output-book FILE]
             [--now MOMENT] [--seed N] [--locale TAG] [--all]
 
@@ -25,7 +25,10 @@ sheetrs run <book> [--manifest m.json] [--input FILE|-] [--output FILE|-] [--out
   `--target <triple>`, else `sheetrs-runtime` next to `sheetrs`. A target without a runtime is an error that says how to
   build one (`cargo build --release -p sheetrs-cli --bin sheetrs-runtime --target <triple>`). `sheetrs` does not call
   `cargo`. A runtime that starts with `\0asm` is a WebAssembly module and gets the payload as a custom section.
-- `--payload-only` writes the payload alone, which the runtime takes with `--payload`.
+- `--payload` of `compile` writes the payload alone, without a runtime; `--payload FILE` of the runtime runs a payload: the same noun, each in the
+  tool where it means something.
+- `-o` names what each command writes: the manifest in `manifest`, the artifact in `compile` and the output data in `run` and in an
+  artifact.
 - `sheetrs run` is the engine that executes a book: the book is read, the inputs go in, what is pending is calculated and the
   outputs of the manifest are read, the detected one or the one that `--manifest` declares (the same file that `compile
   --manifest` takes). `--output-book` writes the whole workbook as it is after the calculation, in the format of the extension

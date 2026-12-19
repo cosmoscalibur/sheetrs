@@ -8,7 +8,7 @@ An artifact for WebAssembly is the runtime module followed by a custom section n
 the payload, its length and the mark `SHRSTRL1` (see [compiled form](compiled-form.md)): `sheetrs compile --runtime
 sheetrs-runtime.wasm` makes it, and it is a valid module. The module cannot read its own bytes, so the program looks for its
 payload in the files `argv[0]` names, which Wasmtime passes as the path the module was given, and in the file name alone.
-A payload kept apart (`--payload-only`) runs under the runtime module with `--payload`.
+A payload kept apart (`--payload`) runs under the runtime module with `--payload`.
 
 ```bash
 wasmtime run -S inherit-env -W max-memory-size=2147483648 -W max-wasm-stack=268435456 \

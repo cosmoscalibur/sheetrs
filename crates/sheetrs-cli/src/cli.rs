@@ -82,7 +82,7 @@ struct CompileArgs {
     runtime: Option<PathBuf>,
     /// Writes the payload alone, which the runtime takes with `--payload`.
     #[arg(long)]
-    payload_only: bool,
+    payload: bool,
     /// The moment that `TODAY` and `NOW` give; the artifact keeps it as it is given.
     #[arg(long, value_name = "MOMENT", value_parser = moment, allow_hyphen_values = true)]
     now: Option<Now>,
@@ -255,7 +255,7 @@ fn compile_command(args: CompileArgs) -> Result<(), Failure> {
         embed_book: embed,
         target,
         runtime,
-        payload_only,
+        payload,
         now,
         seed,
         locale,
@@ -281,7 +281,7 @@ fn compile_command(args: CompileArgs) -> Result<(), Failure> {
         eprintln!("{}", crate::warning_line(warning));
     }
     let payload = compiled.payload.to_bytes()?;
-    let bytes = if payload_only {
+    let bytes = if payload {
         payload
     } else {
         artifact(
@@ -291,7 +291,7 @@ fn compile_command(args: CompileArgs) -> Result<(), Failure> {
     };
     write_file(&output, bytes)?;
     #[cfg(unix)]
-    if !payload_only {
+    if !payload {
         use std::os::unix::fs::PermissionsExt;
         let wasm = read_file(&output)?.starts_with(b"\0asm");
         if !wasm {

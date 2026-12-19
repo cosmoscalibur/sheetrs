@@ -87,7 +87,7 @@ fn compile_prunes_what_no_formula_reads() -> TestResult {
     let (xlsx, out) = (dir.join("model.xlsx"), dir.join("out.bin"));
     book(&xlsx)?;
     let (xlsx_arg, out_arg) = (xlsx.to_str().expect("path"), out.to_str().expect("path"));
-    let done = sheetrs(&["compile", xlsx_arg, "--payload-only", "-o", out_arg])?;
+    let done = sheetrs(&["compile", xlsx_arg, "--payload", "-o", out_arg])?;
     ok(&done);
     // The label that no formula reads goes: 3 of the 4 cells stay.
     let text = String::from_utf8_lossy(&done.stderr);
@@ -105,7 +105,7 @@ fn compile_with_prune(
         "compile",
         xlsx.to_str().expect("path"),
         "--prune",
-        "--payload-only",
+        "--payload",
         "-o",
         out.to_str().expect("path"),
     ])?;
@@ -233,7 +233,7 @@ fn compile_today(
 ) -> Result<String, Box<dyn std::error::Error>> {
     let payload = dir.join(format!("{name}.payload"));
     let payload_arg = payload.to_str().expect("path").to_owned();
-    let mut arguments = vec!["compile", book, "--payload-only", "-o", &payload_arg];
+    let mut arguments = vec!["compile", book, "--payload", "-o", &payload_arg];
     if let Some(now) = now {
         arguments.extend(["--now", now]);
     }
@@ -433,7 +433,7 @@ fn compile_for_webassembly(dir: &Directory) -> Result<Vec<String>, Box<dyn std::
     Ok([
         "compile",
         book.to_str().expect("path"),
-        "--payload-only",
+        "--payload",
         "--target",
         "wasm32-wasip1",
         "-o",
@@ -732,7 +732,7 @@ fn payload_file_runs_under_runtime() -> TestResult {
     ok(&sheetrs(&[
         "compile",
         xlsx.to_str().expect("path"),
-        "--payload-only",
+        "--payload",
         "-o",
         payload.to_str().expect("path"),
     ])?);
@@ -1001,7 +1001,7 @@ fn compile_warns_when_a_cell_that_stays_uses_a_macro() -> TestResult {
     let output = sheetrs(&[
         "compile",
         &book,
-        "--payload-only",
+        "--payload",
         "-o",
         payload.to_str().expect("path"),
     ])?;
@@ -1018,7 +1018,7 @@ fn compile_does_not_warn_when_no_cell_uses_a_macro() -> TestResult {
     let output = sheetrs(&[
         "compile",
         &book,
-        "--payload-only",
+        "--payload",
         "-o",
         payload.to_str().expect("path"),
     ])?;
@@ -1052,7 +1052,7 @@ fn the_runtime_of_a_payload_warns_when_a_cell_uses_a_macro() -> TestResult {
     ok(&sheetrs(&[
         "compile",
         &book,
-        "--payload-only",
+        "--payload",
         "-o",
         payload_arg,
     ])?);
@@ -1622,7 +1622,7 @@ fn artifact_and_payload(
     ok(&sheetrs(&[
         "compile",
         &xlsx,
-        "--payload-only",
+        "--payload",
         "-o",
         payload.to_str().expect("path"),
     ])?);
