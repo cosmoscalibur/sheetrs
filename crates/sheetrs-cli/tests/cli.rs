@@ -2021,3 +2021,42 @@ fn a_value_that_starts_with_a_hyphen_is_the_value_of_the_option_before_it() -> T
     assert!(written.exists());
     Ok(())
 }
+
+#[test]
+fn an_artifact_names_the_argument_it_refuses_as_it_was_written() -> TestResult {
+    let dir = directory("artifact-names-argument")?;
+    let program = compile_artifact(&dir, false)?;
+    for (argument, named) in [
+        ("--now=1", "--now=1 is not an option"),
+        ("--manifest=x", "--manifest=x is not an option"),
+    ] {
+        let refused = Command::new(&program).arg(argument).output()?;
+        assert_eq!(refused.status.code(), Some(2), "{argument}");
+        assert!(
+            String::from_utf8_lossy(&refused.stderr).contains(named),
+            "{argument}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn an_artifact_takes_the_short_options_with_their_value_attached() -> TestResult {
+    let dir = directory("artifact-short-attached")?;
+    let program = compile_artifact(&dir, false)?;
+    let written = dir.join("short.json");
+    for argument in [
+        format!("-o{}", written.display()),
+        format!("-o={}", written.display()),
+    ] {
+        std::fs::remove_file(&written).ok();
+        let output = Command::new(&program).arg(&argument).output()?;
+        assert!(
+            output.status.success(),
+            "{argument}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(written.exists(), "{argument}");
+    }
+    Ok(())
+}

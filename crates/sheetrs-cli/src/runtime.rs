@@ -15,7 +15,7 @@ const USAGE: &str =
     "usage: <program> [-i|--input FILE|-] [-o|--output FILE|-] [--output-book FILE]
        [--payload FILE] [--manifest]
 
-An option that takes a value also takes it as --option=value.
+An option that takes a value also takes it as --option=value (-ovalue and -o=value for the short ones).
 
 An artifact runs itself; --payload FILE runs a payload (or the artifact that carries it) instead. --manifest prints the
 manifest and nothing else. What the calculation takes (the moment, the seed, the locale, whether everything is
@@ -91,15 +91,31 @@ fn own_payload(paths: &[PathBuf]) -> Option<Vec<u8>> {
         .find_map(|path| payload_in(path).ok().flatten())
 }
 
-/// The arguments with each `--option=value` written as the option and its value.
-fn expand(arguments: Vec<String>) -> Vec<String> {
+/// The arguments with each `--option=value`, `-ovalue` and `-o=value` written as the option and its value, each with the
+/// argument it comes from, which an error names.
+fn expand(arguments: Vec<String>) -> Vec<(String, String)> {
     arguments
         .into_iter()
-        .flat_map(|argument| match argument.split_once('=') {
-            Some((name, value)) if name.starts_with("--") => {
-                vec![name.to_owned(), value.to_owned()]
+        .flat_map(|argument| {
+            let split = if argument.starts_with("--") {
+                argument.split_once('=')
+            } else if argument.len() > 2
+                && (argument.starts_with("-i") || argument.starts_with("-o"))
+            {
+                Some(argument.split_at(2))
+            } else {
+                None
+            };
+            match split {
+                Some((name, value)) => vec![
+                    (name.to_owned(), argument.clone()),
+                    (
+                        value.strip_prefix('=').unwrap_or(value).to_owned(),
+                        argument.clone(),
+                    ),
+                ],
+                None => vec![(argument.clone(), argument)],
             }
-            _ => vec![argument],
         })
         .collect()
 }
@@ -107,8 +123,9 @@ fn expand(arguments: Vec<String>) -> Vec<String> {
 fn run(arguments: Vec<String>) -> Result<(), Failure> {
     let first = arguments.first().cloned();
     let mut args = Arguments::default();
-    let mut values = expand(arguments).into_iter().skip(1);
-    while let Some(name) = values.next() {
+    let mut tokens = expand(arguments).into_iter().skip(1);
+    while let Some((name, original)) = tokens.next() {
+        let mut values = tokens.by_ref().map(|(token, _)| token);
         match name.as_str() {
             "--help" | "-h" => return Err(help_request(USAGE)),
             "--payload" => {
@@ -122,7 +139,7 @@ fn run(arguments: Vec<String>) -> Result<(), Failure> {
                 .run
                 .flag(&name, &mut values)
                 .map_err(|error| usage_error(error, USAGE))? => {}
-            _ => return Err(usage_error(format!("{name} is not an option"), USAGE)),
+            _ => return Err(usage_error(format!("{original} is not an option"), USAGE)),
         }
     }
     let payload = if let Some(path) = &args.payload {
