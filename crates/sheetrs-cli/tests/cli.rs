@@ -1325,6 +1325,41 @@ fn an_artifact_refuses_an_output_book_of_another_format_than_its_book() -> TestR
     Ok(())
 }
 
+#[test]
+fn an_option_of_run_takes_its_value_after_an_equals_sign() -> TestResult {
+    let dir = directory("run-equals")?;
+    let path = cached_book_in(&dir)?;
+    let written = dir.join("out.json");
+    ok(&sheetrs(&[
+        "run",
+        &path,
+        "--locale=es-CO",
+        &format!("--output={}", written.display()),
+    ])?);
+    assert_eq!(
+        std::fs::read_to_string(written)?,
+        "{\"version\":1,\"outputs\":{\"S!A1\":2.0}}\n"
+    );
+    Ok(())
+}
+
+#[test]
+fn an_option_of_an_artifact_takes_its_value_after_an_equals_sign() -> TestResult {
+    let dir = directory("artifact-equals")?;
+    let program = compile_artifact(&dir, true)?;
+    let written = dir.join("written.xlsx");
+    let output = Command::new(&program)
+        .arg(format!("--output-book={}", written.display()))
+        .output()?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(written.exists());
+    Ok(())
+}
+
 /// `run` of the model in `dir` with a manifest whose output is no place of the book, and the path where it would write the
 /// book.
 fn run_with_an_output_out_of_the_book(
