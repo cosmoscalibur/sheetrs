@@ -280,13 +280,13 @@ fn compile_command(args: CompileArgs) -> Result<(), Failure> {
     if let Some(warning) = compiled.report.security_warning {
         eprintln!("{}", crate::warning_line(warning));
     }
-    let payload = compiled.payload.to_bytes()?;
+    let payload_bytes = compiled.payload.to_bytes()?;
     let bytes = if payload {
-        payload
+        payload_bytes
     } else {
         artifact(
             &runtime_for(runtime.as_deref(), target.as_deref())?,
-            &payload,
+            &payload_bytes,
         )
     };
     write_file(&output, bytes)?;
