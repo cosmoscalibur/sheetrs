@@ -2,7 +2,7 @@
 
 The manifest says which cells of a workbook are the inputs of the compiled one and which are its outputs. It is JSON of
 version 2, written by `sheetrs manifest` for the inputs and outputs it detects, and read by `sheetrs compile --manifest`
-once a person has narrowed it. It is also the first part of the payload of an artifact (`<program> --manifest` prints it).
+once a person has narrowed it. The compiler prunes the workbook to it, and the artifact carries a copy in its payload so that `<program> --manifest` prints its inputs and outputs and the runtime knows the cell of each name or reference that `--input` and `--output` use; the artifact does not prune again.
 
 ```json
 {
@@ -26,7 +26,7 @@ ignored, and the date and the time written are the moment, in the date system of
 clock, with or without an offset, is read in each call of `NOW` and `TODAY`; a timestamp or a serial date gives the same moment in
 every call. A `Z` may close a timestamp, a date alone included, and is ignored with any other offset. A day before the zero of the date
 system (1899-12-30 in the 1900 system, 1904-01-01 in the 1904 one) is a negative serial, as `LibreOffice` counts it. `sheetrs compile
---now` wins over it. The compiled form keeps `now` unresolved, in the canonical spelling of its value: a date alone has its time
+--now` wins over it. The compiled form keeps the instruction and not the instant (`local` or an offset are read from the clock in each run; a timestamp or a serial date is the moment of every run), in the canonical spelling of its value: a date alone has its time
 (`2026-11-27` is `2026-11-27T00:00:00`), a timestamp has no offset, an offset is `±hh:mm` (`-00:00` is `+00:00`) and a serial is a
 number. The program of an artifact reads the clock of the machine it runs on unless `now` fixes a moment; the artifact has no
 option of its own for it (see [Running](run.md)).
@@ -58,6 +58,6 @@ but letters, digits and `_` (or one that starts with a digit) is written between
 | The fraction of a second is part of a timestamp, before 1970 as well; leap days count (1900 is not a leap year, 2000 and 2024 are); a day before the zero of the date system is a negative serial. | `a_timestamp_keeps_the_fraction_of_a_second`, `a_timestamp_counts_the_leap_days` and `a_timestamp_before_the_zero_of_the_date_system_is_a_negative_serial` in `sheetrs-compile` | `a_timestamp_is_the_date_and_time_it_writes_whatever_its_offset` in `sheetrs-compile` |
 | A timestamp is a serial of the date system of the workbook (1900 or 1904); a serial is the one the workbook has. | `a_timestamp_is_a_day_of_the_1904_system_in_a_workbook_of_that_system`, `a_timestamp_is_a_day_of_the_1900_system_in_a_workbook_of_that_system`, `a_serial_is_the_same_in_the_1904_system` and `compiled_workbook_of_the_1904_system_takes_a_timestamp_in_its_system` in `sheetrs-compile` |
 | The `now` of a manifest is written as it is read, and a `now` that does not read, or the key `clock`, is refused. | `manifest_now_is_read_from_its_value`, `manifest_now_is_read_back_as_the_same_manifest`, `manifest_now_is_written_with_the_value_it_was_read_from`, `a_manifest_without_now_has_none`, `a_manifest_without_now_writes_none` and `manifest_refuses_a_now_that_does_not_read`, `manifest_refuses_the_clock_key` in `sheetrs-compile` |
-| The payload keeps `now` unresolved, and the one given to the compiler wins. | `payload_keeps_the_now_of_the_manifest`, `the_now_given_to_the_compiler_wins_over_the_one_of_the_manifest` in `sheetrs-compile` |
+| The payload keeps the instruction of `now` and not the instant, and the one given to the compiler wins. | `payload_keeps_the_now_of_the_manifest`, `the_now_given_to_the_compiler_wins_over_the_one_of_the_manifest` in `sheetrs-compile` |
 | A compiled workbook with no `now` reads the local clock in each run, `utc` and an offset are read in each run, a timestamp and a serial date fix the moment, and the moment of a run wins; the test runs in a zone of its own. | `a_compiled_workbook_with_no_moment_reads_the_local_clock`, `a_compiled_workbook_with_the_local_clock_reads_it_in_each_run`, `a_compiled_workbook_with_the_utc_clock_reads_it_in_each_run`, `a_compiled_workbook_with_an_offset_reads_it_in_each_run`, `a_compiled_timestamp_fixes_the_moment_whatever_the_zone_and_the_offset`, `a_compiled_serial_date_fixes_the_moment`, `the_moment_of_a_run_wins_over_the_one_of_the_manifest` in `sheetrs-compile` |
 | An input that holds a formula is refused when the workbook is compiled. | `an_input_that_names_no_sheet_is_refused`, `an_input_of_the_wrong_shape_is_refused`, `an_input_that_is_a_cell_with_a_formula_is_refused` in `sheetrs-compile` |

@@ -5,8 +5,8 @@ and the tests of `sheetrs-compile` run on that target under Wasmtime with those 
 (`scripts/ci-local.sh`). A calculation on a target without threads runs on the stack of the caller.
 
 An artifact for WebAssembly is the runtime module followed by a custom section named `sheetrs.payload` whose body ends with
-the payload, its length and the mark `SHRSTRL1` (see [compiled form](compiled-form.md)): `sheetrs compile --runtime
-sheetrs-runtime.wasm` makes it, and it is a valid module. The module cannot read its own bytes, so the program looks for its
+the payload, its length and the mark `SHRSTRL1` (see [compiled form](compiled-form.md)): `sheetrs compile --target
+wasm32-wasip1` makes it, with the module of the runtime in the directory of runtimes of that target, and it is a valid module. The module cannot read its own bytes, so the program looks for its
 payload in the files `argv[0]` names, which Wasmtime passes as the path the module was given, and in the file name alone.
 A payload kept apart (`--payload`) runs under the runtime module with `--payload`.
 

@@ -9,7 +9,7 @@ sheetrs lint <book> [--config FILE] [--format text|json|sarif] [--select RULES] 
              [--severity risk|weakness|observation] [--now MOMENT]
 sheetrs manifest <book> [-o manifest.json|-]
 sheetrs compile <book> -o <artifact> [--manifest m.json] [--embed-book] [--now MOMENT] [--seed N] [--locale TAG]
-                [--all] [--target <triple>] [--runtime <path>] [--payload]
+                [--all] [--target <triple>] [--payload]
 sheetrs run <book> [--manifest m.json] [--input FILE|-] [--output FILE|-] [--output-book FILE]
             [--now MOMENT] [--seed N] [--locale TAG] [--all]
 
@@ -21,10 +21,12 @@ sheetrs run <book> [--manifest m.json] [--input FILE|-] [--output FILE|-] [--out
   without one it detects the inputs and outputs and prunes to those (see [pruning](pruning.md)). `--now` is the moment at
   which the workbook is calculated when it is compiled, and the one the compiled form keeps (see below). `--embed-book` is the
   only way the artifact carries the original workbook; without it the artifact has none.
-- The runtime of the artifact is `--runtime`, else `$SHEETRS_RUNTIME_DIR/<triple>/sheetrs-runtime[.exe|.wasm]` for
-  `--target <triple>`, else `sheetrs-runtime` next to `sheetrs`. A target without a runtime is an error that says how to
-  build one (`cargo build --release -p sheetrs-cli --bin sheetrs-runtime --target <triple>`). `sheetrs` does not call
-  `cargo`. A runtime that starts with `\0asm` is a WebAssembly module and gets the payload as a custom section.
+- An artifact is the runtime program of its platform followed by the payload. `--target <triple>` names the platform and the
+  runtime is `sheetrs-runtime[.exe|.wasm]` in `$SHEETRS_RUNTIME_DIR/<triple>/`, or in `runtimes/<triple>/` next to `sheetrs` when the
+  variable is not set; without `--target` it is the `sheetrs-runtime` next to `sheetrs`. A target without a runtime is an error that
+  says where to put one and how to build it (`cargo build --release -p sheetrs-cli --bin sheetrs-runtime --target <triple>`).
+  `sheetrs` does not call `cargo`. A runtime that starts with `\0asm` is a WebAssembly module and gets the payload as a custom
+  section.
 - `--payload` of `compile` writes the payload alone, without a runtime; `--payload FILE` of the runtime runs a payload: the same noun, each in the
   tool where it means something.
 - `-o` names what each command writes: the manifest in `manifest`, the artifact in `compile` and the output data in `run` and in an
@@ -45,7 +47,7 @@ sheetrs run <book> [--manifest m.json] [--input FILE|-] [--output FILE|-] [--out
   serial date gives that moment in every call. The offset that a timestamp writes is ignored: the date and the time written are the
   moment, in the date system of the workbook (1900 or 1904). Local time is the time zone that the system where the calculation runs
   has, as its configuration gives it (`TZ` and the zone database of the system, `/etc/localtime`, the settings of Windows), at the
-  instant of each reading. `compile --now` (or `now` in the manifest; the option wins) is kept by the compiled form unresolved (in the canonical spelling of [the manifest](manifest.md)),
+  instant of each reading. `compile --now` (or `now` in the manifest; the option wins) is kept by the compiled form as the instruction it is and not as an instant (in the canonical spelling of [the manifest](manifest.md)),
   so an artifact compiled with no `--now` gives the local time of each machine it runs on, and the artifact has no `--now` of its own. A WebAssembly runtime has no zone to read: `local` reads UTC there and the calculation warns on the standard error (see
   [WebAssembly](wasm.md)). Time zones are only the local one and fixed offsets.
 - `--locale TAG` (`es-CO`, `es_CO.UTF-8`) is the locale of the calculation, and it belongs to the compiler: `compile` takes it (or
@@ -121,6 +123,7 @@ nested_calls = { weakness = 6, risk = 9 }
 | The help names the forms of `--now`. | `help_names_the_forms_of_now` in `sheetrs-cli` |
 | `compile` and the runtime of a payload print the macro warning on the standard error (`warning: Macros disabled: Macros are disabled due to the Macro Security settings.`) when a cell that stays after the pruning calls a macro; with no such cell nothing is printed. `run` of a book prints it when any cell of the book calls a macro. | `compile_warns_when_a_cell_that_stays_uses_a_macro`, `compile_does_not_warn_when_no_cell_uses_a_macro`, `run_of_a_book_warns_when_a_cell_uses_a_macro`, `run_of_a_book_does_not_warn_when_no_cell_uses_a_macro` and `the_runtime_of_a_payload_warns_when_a_cell_uses_a_macro` in `sheetrs-cli` |
 | `--now` takes an offset such as `-05:00`, and any option takes a value that starts with a hyphen. | `now_takes_an_offset_that_starts_with_a_hyphen_in_every_command_that_has_it` and `a_value_that_starts_with_a_hyphen_is_the_value_of_the_option_before_it` in `sheetrs-cli` |
+| The runtime of a target is the one in `$SHEETRS_RUNTIME_DIR/<triple>/` (or `runtimes/<triple>/` next to `sheetrs`); a target without one says where to put it, and `compile` has no `--runtime`. | `the_runtime_of_a_target_is_the_one_in_the_directory_of_runtimes_of_that_triple`, `a_target_without_a_runtime_says_where_to_put_it` and `compile_has_no_runtime_option` in `sheetrs-cli` |
 | An artifact takes `-ovalue` and `-o=value`, and an error of use names the argument as it was written. | `an_artifact_takes_the_short_options_with_their_value_attached` and `an_artifact_names_the_argument_it_refuses_as_it_was_written` in `sheetrs-cli` |
 | An option that takes a value also takes it after an equals sign, in `run` and in an artifact. | `an_option_of_run_takes_its_value_after_an_equals_sign` and `an_option_of_an_artifact_takes_its_value_after_an_equals_sign` in `sheetrs-cli` |
 | A run with `--locale` calculates every formula. | `run_with_a_locale_calculates_every_formula` in `sheetrs-cli` |

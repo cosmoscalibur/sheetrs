@@ -74,12 +74,10 @@ struct CompileArgs {
     /// Carries the original book in the artifact, so that it can write the whole workbook.
     #[arg(long)]
     embed_book: bool,
-    /// The platform of the runtime that the artifact is made of.
+    /// The platform of the artifact: its runtime is the one of that platform in `$SHEETRS_RUNTIME_DIR` or in `runtimes` next
+    /// to `sheetrs`.
     #[arg(long, value_name = "TRIPLE", allow_hyphen_values = true)]
     target: Option<String>,
-    /// The runtime that the artifact is made of.
-    #[arg(long, value_name = "PATH", allow_hyphen_values = true)]
-    runtime: Option<PathBuf>,
     /// Writes the payload alone, which the runtime takes with `--payload`.
     #[arg(long)]
     payload: bool,
@@ -175,11 +173,9 @@ fn write_manifest(args: &ManifestArgs) -> Result<(), Failure> {
     Ok(())
 }
 
-/// The program that an artifact is made of, for the target.
-fn runtime_for(explicit: Option<&Path>, target: Option<&str>) -> Result<Vec<u8>, Failure> {
-    if let Some(path) = explicit {
-        return read_file(path);
-    }
+/// The program that an artifact is made of, for the target: the runtime of that platform in the directory of runtimes
+/// (`$SHEETRS_RUNTIME_DIR`, else `runtimes` next to `sheetrs`), or, with no target, the one next to `sheetrs`.
+fn runtime_for(target: Option<&str>) -> Result<Vec<u8>, Failure> {
     let wasm = target.is_some_and(|triple| triple.starts_with("wasm32"));
     let windows = target.map_or(cfg!(windows), |triple| triple.contains("windows"));
     let file = if wasm {
@@ -189,32 +185,28 @@ fn runtime_for(explicit: Option<&Path>, target: Option<&str>) -> Result<Vec<u8>,
     } else {
         "sheetrs-runtime"
     };
-    let mut places = Vec::new();
-    if let Some(triple) = target
-        && let Some(directory) = std::env::var_os("SHEETRS_RUNTIME_DIR")
-    {
-        places.push(PathBuf::from(directory).join(triple).join(file));
-    }
-    let own_kind = target.is_none_or(|triple| {
-        let (arch, system) = (std::env::consts::ARCH, std::env::consts::OS);
-        triple.starts_with(arch) && triple.contains(system.replace("macos", "darwin").as_str())
-    });
-    if own_kind
-        && let Ok(own) = std::env::current_exe()
-        && let Some(directory) = own.parent()
-    {
-        places.push(directory.join(file));
-    }
-    for place in &places {
-        if place.is_file() {
-            return read_file(place);
-        }
+    let own = std::env::current_exe()
+        .ok()
+        .and_then(|path| path.parent().map(Path::to_path_buf));
+    let place = match target {
+        None => own.map(|directory| directory.join(file)),
+        Some(triple) => std::env::var_os("SHEETRS_RUNTIME_DIR")
+            .map(PathBuf::from)
+            .or_else(|| own.map(|directory| directory.join("runtimes")))
+            .map(|directory| directory.join(triple).join(file)),
+    };
+    if let Some(place) = place.filter(|place| place.is_file()) {
+        return read_file(&place);
     }
     let triple = target.unwrap_or("the machine");
     Err(format!(
         "no runtime for {triple}: build it with `cargo build --release -p sheetrs-cli --bin sheetrs-runtime{}` \
-         and pass it with --runtime (or put it at $SHEETRS_RUNTIME_DIR/<triple>/{file})",
-        target.map_or_else(String::new, |triple| format!(" --target {triple}"))
+         and put it at {}",
+        target.map_or_else(String::new, |triple| format!(" --target {triple}")),
+        target.map_or_else(
+            || format!("next to sheetrs as {file}"),
+            |triple| format!("$SHEETRS_RUNTIME_DIR/{triple}/{file} (by default runtimes/{triple}/{file} next to sheetrs)")
+        )
     )
     .into())
 }
@@ -254,7 +246,6 @@ fn compile_command(args: CompileArgs) -> Result<(), Failure> {
         manifest,
         embed_book: embed,
         target,
-        runtime,
         payload,
         now,
         seed,
@@ -284,10 +275,7 @@ fn compile_command(args: CompileArgs) -> Result<(), Failure> {
     let bytes = if payload {
         payload_bytes
     } else {
-        artifact(
-            &runtime_for(runtime.as_deref(), target.as_deref())?,
-            &payload_bytes,
-        )
+        artifact(&runtime_for(target.as_deref())?, &payload_bytes)
     };
     write_file(&output, bytes)?;
     #[cfg(unix)]

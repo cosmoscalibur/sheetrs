@@ -31,7 +31,7 @@ measured() {
 }
 
 # A module under Wasmtime, with the work directory as the working one and the books where they are.
-host=(wasmtime run -S inherit-env -W max-memory-size=2147483648 -W max-wasm-stack=268435456 --dir "$work::." --dir /books --dir "$wasm" --dir "${XDG_CACHE_HOME:-$HOME/.cache}/sheetrs-work/example")
+host=(wasmtime run --env SHEETRS_RUNTIME_DIR=runtimes -S inherit-env -W max-memory-size=2147483648 -W max-wasm-stack=268435456 --dir "$work::." --dir /books --dir "$wasm" --dir "${XDG_CACHE_HOME:-$HOME/.cache}/sheetrs-work/example")
 
 case "$mode" in
   measure)
@@ -57,11 +57,13 @@ PY
     while IFS=$'\t' read -r -u 3 label path; do
       slug="${label// /_}"
       echo "$label	book	-	$(inside stat -c %s "$path")	-" >>"$work/results.tsv"
+      # The runtime of the target is where `compile --target` looks for it: `$SHEETRS_RUNTIME_DIR/<triple>/`, the work directory for the module.
+      inside bash -c "mkdir -p '$work/runtimes/wasm32-wasip1' && cp '$wasm/sheetrs-runtime.wasm' '$work/runtimes/wasm32-wasip1/'"
       measured "$label" compile_native "$native/sheetrs" compile "$path" --now "$now" --seed 7 -o "$work/$slug.native.bin"
-      measured "$label" compile_wasm "${host[@]}" "$wasm/sheetrs.wasm" compile "$path" --now "$now" --seed 7 --runtime "$wasm/sheetrs-runtime.wasm" -o "$slug.wasm"
+      measured "$label" compile_wasm "${host[@]}" "$wasm/sheetrs.wasm" compile "$path" --now "$now" --seed 7 --target wasm32-wasip1 -o "$slug.wasm"
       # The artifacts of the full calculation are other compilations: what an artifact calculates is fixed when it is compiled.
       inside "$native/sheetrs" compile "$path" --now "$now" --seed 7 --all -o "$work/$slug.native.all.bin"
-      inside "${host[@]}" "$wasm/sheetrs.wasm" compile "$path" --now "$now" --seed 7 --all --runtime "$wasm/sheetrs-runtime.wasm" -o "$slug.all.wasm"
+      inside "${host[@]}" "$wasm/sheetrs.wasm" compile "$path" --now "$now" --seed 7 --all --target wasm32-wasip1 -o "$slug.all.wasm"
       inside "$work/$slug.native.bin" --manifest >"$work/$slug.manifest.json"
       inside python3 "$oracle/compile_template_manifest.py" "$work/$slug.manifest.json" "$work/$slug.template.manifest.json"
       inside "$native/sheetrs" run "$path" --manifest "$work/$slug.template.manifest.json" --now "$now" >"$work/$slug.template.json"

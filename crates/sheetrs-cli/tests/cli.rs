@@ -552,12 +552,7 @@ fn compile_artifact(
     if embed_book {
         arguments.push("--embed-book");
     }
-    arguments.extend([
-        "--runtime",
-        env!("CARGO_BIN_EXE_sheetrs-runtime"),
-        "-o",
-        program.to_str().expect("path"),
-    ]);
+    arguments.extend(["-o", program.to_str().expect("path")]);
     ok(&sheetrs(&arguments)?);
     Ok(program)
 }
@@ -604,8 +599,6 @@ fn an_artifact_compiled_with_a_manifest_file_carries_that_manifest() -> TestResu
         &xlsx,
         "--manifest",
         manifest.to_str().expect("path"),
-        "--runtime",
-        env!("CARGO_BIN_EXE_sheetrs-runtime"),
         "-o",
         program.to_str().expect("path"),
     ])?);
@@ -1074,8 +1067,6 @@ fn an_artifact_and_a_run_of_its_book_give_the_same_outputs() -> TestResult {
     ok(&sheetrs(&[
         "compile",
         xlsx_arg,
-        "--runtime",
-        env!("CARGO_BIN_EXE_sheetrs-runtime"),
         "-o",
         program.to_str().expect("path"),
     ])?);
@@ -1511,8 +1502,6 @@ fn artifact_of_formula(
     let mut arguments = vec![
         "compile",
         xlsx.to_str().expect("path"),
-        "--runtime",
-        env!("CARGO_BIN_EXE_sheetrs-runtime"),
         "-o",
         program.to_str().expect("path"),
     ];
@@ -1550,8 +1539,6 @@ fn all_given_to_compile_calculates_the_formulas_whose_cached_value_the_file_is_t
         "compile",
         &book,
         "--all",
-        "--runtime",
-        env!("CARGO_BIN_EXE_sheetrs-runtime"),
         "-o",
         program.to_str().expect("path"),
     ])?);
@@ -1572,8 +1559,6 @@ fn artifact_run_writing_both(
         "compile",
         xlsx.to_str().expect("path"),
         "--embed-book",
-        "--runtime",
-        env!("CARGO_BIN_EXE_sheetrs-runtime"),
         "-o",
         program.to_str().expect("path"),
     ])?);
@@ -1833,8 +1818,6 @@ fn an_artifact_compiled_without_a_locale_calculates_in_en_us_whatever_the_enviro
     ok(&sheetrs(&[
         "compile",
         &xlsx,
-        "--runtime",
-        env!("CARGO_BIN_EXE_sheetrs-runtime"),
         "-o",
         program.to_str().expect("path"),
     ])?);
@@ -1848,14 +1831,7 @@ fn compile_locale(
     program: &Path,
     extra: &[&str],
 ) -> Result<Output, Box<dyn std::error::Error>> {
-    let mut arguments = vec![
-        "compile",
-        xlsx,
-        "--runtime",
-        env!("CARGO_BIN_EXE_sheetrs-runtime"),
-        "-o",
-        program.to_str().expect("path"),
-    ];
+    let mut arguments = vec!["compile", xlsx, "-o", program.to_str().expect("path")];
     arguments.extend_from_slice(extra);
     sheetrs(&arguments)
 }
@@ -2058,5 +2034,69 @@ fn an_artifact_takes_the_short_options_with_their_value_attached() -> TestResult
         );
         assert!(written.exists(), "{argument}");
     }
+    Ok(())
+}
+
+/// A compilation of the model in `dir` for `target`, with the directory of runtimes `runtimes` in the environment when
+/// it is given.
+fn compile_for(
+    dir: &Directory,
+    target: &str,
+    runtimes: Option<&std::path::Path>,
+) -> Result<Output, Box<dyn std::error::Error>> {
+    let xlsx = model_in(dir)?;
+    let mut command = Command::new(env!("CARGO_BIN_EXE_sheetrs"));
+    command
+        .args(["compile", &xlsx, "--target", target, "-o"])
+        .arg(dir.join("program"));
+    if let Some(runtimes) = runtimes {
+        command.env("SHEETRS_RUNTIME_DIR", runtimes);
+    }
+    Ok(command.output()?)
+}
+
+#[test]
+fn the_runtime_of_a_target_is_the_one_in_the_directory_of_runtimes_of_that_triple() -> TestResult {
+    let dir = directory("runtime-of-target")?;
+    let triple = dir.join("runtimes").join("x86_64-unknown-linux-musl");
+    std::fs::create_dir_all(&triple)?;
+    std::fs::copy(
+        env!("CARGO_BIN_EXE_sheetrs-runtime"),
+        triple.join("sheetrs-runtime"),
+    )?;
+    let output = compile_for(
+        &dir,
+        "x86_64-unknown-linux-musl",
+        Some(&dir.join("runtimes")),
+    )?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(dir.join("program").is_file());
+    Ok(())
+}
+
+#[test]
+fn a_target_without_a_runtime_says_where_to_put_it() -> TestResult {
+    let dir = directory("runtime-missing")?;
+    let output = compile_for(&dir, "aarch64-unknown-linux-gnu", Some(&dir.join("none")))?;
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("no runtime for aarch64-unknown-linux-gnu")
+            && stderr.contains("$SHEETRS_RUNTIME_DIR/aarch64-unknown-linux-gnu/sheetrs-runtime"),
+        "{stderr}"
+    );
+    Ok(())
+}
+
+#[test]
+fn compile_has_no_runtime_option() -> TestResult {
+    let dir = directory("no-runtime-option")?;
+    let xlsx = model_in(&dir)?;
+    let refused = sheetrs(&["compile", &xlsx, "--runtime", "x", "-o", "y"])?;
+    assert_eq!(refused.status.code(), Some(2));
     Ok(())
 }
