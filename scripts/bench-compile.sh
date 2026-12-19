@@ -99,8 +99,8 @@ PY
           all) args=(--all) ;;
           *) args=(--input "$work/$slug.$scenario.inputs.json") ;;
         esac
-        measured "$label" "compiled_$scenario" "$work/$slug.bin" --now "$now" --seed "$seed" --report "${args[@]}" --output "$work/$slug.$scenario.json"
-        measured "$label" "runtime_$scenario" "$sheetrs" run "$path" --manifest "$work/$slug.manifest.json" --now "$now" --seed "$seed" --report "${args[@]}" --output "$work/$slug.$scenario.runtime.json"
+        measured "$label" "compiled_$scenario" "$work/$slug.bin" --now "$now" --seed "$seed" "${args[@]}" --output "$work/$slug.$scenario.json"
+        measured "$label" "runtime_$scenario" "$sheetrs" run "$path" --manifest "$work/$slug.manifest.json" --now "$now" --seed "$seed" "${args[@]}" --output "$work/$slug.$scenario.runtime.json"
         if [ -z "${NO_UNO:-}" ]; then
           uno_args=()
           case "$scenario" in

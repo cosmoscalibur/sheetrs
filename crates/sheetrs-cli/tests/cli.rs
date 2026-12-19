@@ -521,12 +521,15 @@ fn help_names_the_forms_of_now() -> TestResult {
 
 #[test]
 fn help_does_not_name_a_local_option() -> TestResult {
-    let help = ok(&sheetrs(&["run", "--help"])?);
-    assert!(
-        !help
-            .split_whitespace()
-            .any(|word| word.trim_matches(['[', ']']) == "--local")
-    );
+    for command in ["run", "compile", "lint"] {
+        let help = ok(&sheetrs(&[command, "--help"])?);
+        assert!(
+            !help
+                .split_whitespace()
+                .any(|word| word.trim_matches(['[', ']']) == "--local"),
+            "{command}"
+        );
+    }
     Ok(())
 }
 
@@ -1976,5 +1979,45 @@ fn the_locale_of_the_manifest_of_a_run_is_the_one_of_the_calculation() -> TestRe
 #[test]
 fn the_locale_option_wins_over_the_locale_of_the_manifest_of_a_run() -> TestResult {
     assert_eq!(run_with_locale_manifest(&["--locale", "en-US"])?, "1.5");
+    Ok(())
+}
+
+#[test]
+fn now_takes_an_offset_that_starts_with_a_hyphen_in_every_command_that_has_it() -> TestResult {
+    let dir = directory("now-negative-offset")?;
+    let path = cached_book_in(&dir)?;
+    let artifact = dir.join("a.bin");
+    let artifact = artifact.to_str().expect("path");
+    for arguments in [
+        vec!["run", &path, "--now", "-05:00"],
+        vec!["run", &path, "--now=-05:00"],
+        vec!["lint", &path, "--now", "-05:00"],
+        vec!["compile", &path, "-o", artifact, "--now", "-05:00"],
+    ] {
+        let output = sheetrs(&arguments)?;
+        assert!(
+            output.status.success(),
+            "{arguments:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_value_that_starts_with_a_hyphen_is_the_value_of_the_option_before_it() -> TestResult {
+    let dir = directory("hyphen-value")?;
+    let path = cached_book_in(&dir)?;
+    let written = dir.join("-out.json");
+    let output = Command::new(env!("CARGO_BIN_EXE_sheetrs"))
+        .args(["run", &path, "--output", "-out.json"])
+        .current_dir(&*dir)
+        .output()?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(written.exists());
     Ok(())
 }

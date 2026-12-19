@@ -1,3 +1,5 @@
+//! The commands of `sheetrs`.
+
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -55,7 +57,7 @@ struct ManifestArgs {
     /// The book to read.
     book: PathBuf,
     /// Where to write the manifest: a file, or `-` or nothing for the standard output.
-    #[arg(short, long, value_name = "FILE")]
+    #[arg(short, long, value_name = "FILE", allow_hyphen_values = true)]
     output: Option<String>,
 }
 
@@ -64,19 +66,19 @@ struct CompileArgs {
     /// The book to compile.
     book: PathBuf,
     /// The artifact to write.
-    #[arg(short, long, value_name = "ARTIFACT")]
+    #[arg(short, long, value_name = "ARTIFACT", allow_hyphen_values = true)]
     output: PathBuf,
     /// The manifest of the inputs and outputs, in place of the detected one.
-    #[arg(long, value_name = "FILE")]
+    #[arg(long, value_name = "FILE", allow_hyphen_values = true)]
     manifest: Option<PathBuf>,
     /// Carries the original book in the artifact, so that it can write the whole workbook.
     #[arg(long)]
     embed_book: bool,
     /// The platform of the runtime that the artifact is made of.
-    #[arg(long, value_name = "TRIPLE")]
+    #[arg(long, value_name = "TRIPLE", allow_hyphen_values = true)]
     target: Option<String>,
     /// The runtime that the artifact is made of.
-    #[arg(long, value_name = "PATH")]
+    #[arg(long, value_name = "PATH", allow_hyphen_values = true)]
     runtime: Option<PathBuf>,
     /// Writes the payload alone, which the runtime takes with `--payload`.
     #[arg(long)]
@@ -85,10 +87,10 @@ struct CompileArgs {
     #[arg(long, value_name = "MOMENT", value_parser = moment, allow_hyphen_values = true)]
     now: Option<Now>,
     /// The seed of the random functions, in the compilation and in every run of the artifact.
-    #[arg(long, value_name = "N")]
+    #[arg(long, value_name = "N", allow_hyphen_values = true)]
     seed: Option<u64>,
     /// The locale of the calculation (`en_US` when it is not given).
-    #[arg(long, value_name = "TAG")]
+    #[arg(long, value_name = "TAG", allow_hyphen_values = true)]
     locale: Option<String>,
     /// Calculates every formula, in the compilation and in every run of the artifact.
     #[arg(long)]
@@ -100,25 +102,25 @@ struct RunCommand {
     /// The book to execute.
     book: PathBuf,
     /// The manifest of the inputs and outputs, in place of the detected one.
-    #[arg(long, value_name = "FILE")]
+    #[arg(long, value_name = "FILE", allow_hyphen_values = true)]
     manifest: Option<PathBuf>,
     /// The input data: a file, or `-` for the standard input.
-    #[arg(short, long, value_name = "FILE")]
+    #[arg(short, long, value_name = "FILE", allow_hyphen_values = true)]
     input: Option<String>,
     /// Where the output data goes: a file, or `-` or nothing for the standard output.
-    #[arg(short, long, value_name = "FILE")]
+    #[arg(short, long, value_name = "FILE", allow_hyphen_values = true)]
     output: Option<String>,
     /// Writes the whole workbook after the calculation, in the format of the book.
-    #[arg(long, value_name = "FILE")]
+    #[arg(long, value_name = "FILE", allow_hyphen_values = true)]
     output_book: Option<PathBuf>,
     /// The moment that `TODAY` and `NOW` give; the local clock when it is not given.
     #[arg(long, value_name = "MOMENT", value_parser = moment, allow_hyphen_values = true)]
     now: Option<Now>,
     /// The seed of the random functions.
-    #[arg(long, value_name = "N")]
+    #[arg(long, value_name = "N", allow_hyphen_values = true)]
     seed: Option<u64>,
     /// The locale of the calculation (`en_US` when it is not given); every formula is calculated.
-    #[arg(long, value_name = "TAG")]
+    #[arg(long, value_name = "TAG", allow_hyphen_values = true)]
     locale: Option<String>,
     /// Calculates every formula, and not only what the inputs change and what is volatile.
     #[arg(long)]
@@ -140,19 +142,19 @@ struct LintArgs {
     /// The book to lint.
     book: PathBuf,
     /// The file of settings, in place of `sheetrs-lint.toml` of the current directory.
-    #[arg(long, value_name = "FILE")]
+    #[arg(long, value_name = "FILE", allow_hyphen_values = true)]
     config: Option<PathBuf>,
     /// How the report is written.
-    #[arg(long, value_name = "FORMAT", default_value = "text", value_parser = report_format)]
+    #[arg(long, value_name = "FORMAT", default_value = "text", value_parser = report_format, allow_hyphen_values = true)]
     format: Format,
     /// The rules to run, by identifier or prefix, separated by commas.
-    #[arg(long, value_name = "RULES")]
+    #[arg(long, value_name = "RULES", allow_hyphen_values = true)]
     select: Option<Vec<String>>,
     /// The rules not to run, by identifier or prefix, separated by commas.
-    #[arg(long, value_name = "RULES")]
+    #[arg(long, value_name = "RULES", allow_hyphen_values = true)]
     ignore: Vec<String>,
     /// The least serious severity that is reported.
-    #[arg(long, value_name = "SEVERITY", value_parser = severity_level)]
+    #[arg(long, value_name = "SEVERITY", value_parser = severity_level, allow_hyphen_values = true)]
     severity: Option<Severity>,
     /// The moment that the age of the workbook is measured to; the local clock when it is not given.
     #[arg(long, value_name = "MOMENT", value_parser = moment, allow_hyphen_values = true)]
@@ -495,6 +497,7 @@ mod tests {
         };
         read_lint_arguments(args).expect("settings").now
     }
+
     #[test]
     fn the_moment_of_a_lint_is_the_local_clock_without_now() {
         assert_eq!(moment(&[]), Now::Local);

@@ -170,34 +170,6 @@ impl RunArgs {
         Ok(true)
     }
 
-    /// Reads one flag of `sheetrs run`: the shared ones, and those that an artifact has fixed by its compilation.
-    ///
-    /// # Errors
-    ///
-    /// The text to print when a flag lacks its value or the value does not read.
-    pub fn engine_flag(
-        &mut self,
-        name: &str,
-        values: &mut impl Iterator<Item = String>,
-    ) -> Result<bool, String> {
-        if self.flag(name, values)? {
-            return Ok(true);
-        }
-        let mut value = |flag: &str| values.next().ok_or_else(|| format!("{flag} needs a value"));
-        match name {
-            "--now" => {
-                let moment: Now = value(name)?
-                    .parse()
-                    .map_err(|error: sheetrs_compile::Error| error.to_string())?;
-                self.now = Some(moment);
-            }
-            "--seed" => self.seed = Some(value(name)?.parse().map_err(|_| "--seed is a number")?),
-            "--all" => self.calculation = Calculation::Everything,
-            _ => return Ok(false),
-        }
-        Ok(true)
-    }
-
     pub(crate) fn options(&self) -> RunOptions {
         RunOptions {
             now: self.now,

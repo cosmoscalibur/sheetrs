@@ -51,7 +51,7 @@ sheetrs run <book> [--manifest m.json] [--input FILE|-] [--output FILE|-] [--out
   `en_US`, whatever the book says (the office takes none from a file) and whatever the environment (`LC_ALL`, `LANG`) or the
   settings of the system say, which are never read (see [localization](../model/l10n.md)).
 - The commands of `sheetrs` read their command line with [`clap`](https://crates.io/crates/clap): an option that takes a value also
-  takes it as `--option=value`, `-i` and `-o` are the short forms of `--input` and `--output` that every help names, and the
+  takes it as `--option=value`, `-i` (of `run` and the artifact) and `-o` (of `manifest`, `compile`, `run` and the artifact) are the short forms of `--input` and `--output`, and every help names them, and the
   runtime of an artifact reads the same two forms by hand.
 - `sheetrs <command> --help` (or `-h`, or `sheetrs help <command>`) prints the usage of that command alone on the standard output
   with exit code 0; the artifact's own `--help` does the same for the artifact. A command line that cannot be read (an option
@@ -117,6 +117,7 @@ nested_calls = { weakness = 6, risk = 9 }
 | `--local` is not an option, and a `--now` that is none of the forms is refused. | `local_is_not_an_option`, `run_refuses_a_now_that_does_not_read` and `compile_refuses_a_now_that_does_not_read` in `sheetrs-cli` |
 | The help names the forms of `--now`. | `help_names_the_forms_of_now` in `sheetrs-cli` |
 | `compile` and the runtime of a payload print the macro warning on the standard error (`warning: Macros disabled: Macros are disabled due to the Macro Security settings.`) when a cell that stays after the pruning calls a macro; with no such cell nothing is printed. `run` of a book prints it when any cell of the book calls a macro. | `compile_warns_when_a_cell_that_stays_uses_a_macro`, `compile_does_not_warn_when_no_cell_uses_a_macro`, `run_of_a_book_warns_when_a_cell_uses_a_macro`, `run_of_a_book_does_not_warn_when_no_cell_uses_a_macro` and `the_runtime_of_a_payload_warns_when_a_cell_uses_a_macro` in `sheetrs-cli` |
+| `--now` takes an offset such as `-05:00`, and any option takes a value that starts with a hyphen. | `now_takes_an_offset_that_starts_with_a_hyphen_in_every_command_that_has_it` and `a_value_that_starts_with_a_hyphen_is_the_value_of_the_option_before_it` in `sheetrs-cli` |
 | An option that takes a value also takes it after an equals sign, in `run` and in an artifact. | `an_option_of_run_takes_its_value_after_an_equals_sign` and `an_option_of_an_artifact_takes_its_value_after_an_equals_sign` in `sheetrs-cli` |
 | A run with `--locale` calculates every formula. | `run_with_a_locale_calculates_every_formula` in `sheetrs-cli` |
 | `--seed` fixes the result of `RAND` in a run, and `--all` calculates the formulas whose cached value the file is trusted for. | `the_same_seed_repeats_the_result_of_rand`, `another_seed_changes_the_result_of_rand`, `the_seed_seven_gives_the_result_of_rand_of_its_sequence` and `all_calculates_the_formulas_whose_cached_value_the_file_is_trusted_for` in `sheetrs-cli` |

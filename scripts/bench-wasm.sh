@@ -71,7 +71,7 @@ PY
           all) args_native=(--all); args_wasm=(--all) ;;
           *) args_native=(--input "$work/$slug.$scenario.inputs.json"); args_wasm=(--input "$slug.$scenario.inputs.json") ;;
         esac
-        common=(--now "$now" --seed 7 --report)
+        common=(--now "$now" --seed 7)
         measured "$label" "compiled_native_$scenario" "$work/$slug.native.bin" "${common[@]}" "${args_native[@]}" --output "$work/$slug.$scenario.cn.json"
         measured "$label" "runtime_native_$scenario" "$native/sheetrs" run "$path" --manifest "$work/$slug.manifest.json" "${common[@]}" "${args_native[@]}" --output "$work/$slug.$scenario.rn.json"
         measured "$label" "compiled_wasm_$scenario" "${host[@]}" "$work/$slug.wasm" "${common[@]}" "${args_wasm[@]}" --output "$slug.$scenario.cw.json"
