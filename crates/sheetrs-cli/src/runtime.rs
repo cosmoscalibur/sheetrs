@@ -7,7 +7,8 @@ use std::process::ExitCode;
 use sheetrs_compile::{BookFormat, Program};
 
 use crate::{
-    Failure, RunArgs, payload_in, read_input, report_calculation, warning_line, write_outputs,
+    Failure, RunArgs, finish, help_request, payload_in, read_input, report_calculation,
+    usage_error, warning_line, write_outputs,
 };
 
 const USAGE: &str =
@@ -63,7 +64,7 @@ fn execute(payload: Vec<u8>, arguments: &Arguments) -> Result<(), Failure> {
             .and_then(BookFormat::of_extension)
             .unwrap_or(book.format);
         let workbook = program.run_book(&inputs, &options)?;
-        sheetrs_compile::write_book(&workbook, format, path)?;
+        crate::write_book_file(&workbook, format, path)?;
         if args.output.is_none() {
             return Ok(());
         }
@@ -103,19 +104,20 @@ fn run(arguments: Vec<String>) -> Result<(), Failure> {
     let mut values = arguments.into_iter().skip(1);
     while let Some(name) = values.next() {
         match name.as_str() {
-            "--help" | "-h" => {
-                println!("{USAGE}");
-                return Ok(());
-            }
+            "--help" | "-h" => return Err(help_request(USAGE)),
             "--payload" => {
-                args.payload = Some(PathBuf::from(
-                    values.next().ok_or("--payload needs a value")?,
-                ));
+                args.payload =
+                    Some(PathBuf::from(values.next().ok_or_else(|| {
+                        usage_error("--payload needs a value", USAGE)
+                    })?));
             }
             "--manifest" => args.print_manifest = true,
             "--template" => args.print_template = true,
-            _ if args.run.flag(&name, &mut values)? => {}
-            _ => return Err(format!("{name} is not an option\n{USAGE}").into()),
+            _ if args
+                .run
+                .flag(&name, &mut values)
+                .map_err(|error| usage_error(error, USAGE))? => {}
+            _ => return Err(usage_error(format!("{name} is not an option"), USAGE)),
         }
     }
     let payload = if let Some(path) = &args.payload {
@@ -130,11 +132,5 @@ fn run(arguments: Vec<String>) -> Result<(), Failure> {
 /// Runs the artifact with the arguments of the process.
 #[must_use]
 pub fn main() -> ExitCode {
-    match run(std::env::args().collect()) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("error: {error}");
-            ExitCode::FAILURE
-        }
-    }
+    finish(run(std::env::args().collect()))
 }

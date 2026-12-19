@@ -7,6 +7,7 @@
 use std::fs::File;
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
 use sheetrs_compile::{
     Book, BookFormat, Document, Manifest, Now, RunOptions, Values, locate, payload_of,
@@ -18,6 +19,90 @@ pub mod runtime;
 
 /// What a command can fail with, as the text it prints.
 pub type Failure = Box<dyn std::error::Error>;
+
+/// A command line that the command cannot read; its text is the cause and the usage of the command.
+#[derive(Debug)]
+pub(crate) struct UsageError(String);
+
+impl std::fmt::Display for UsageError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for UsageError {}
+
+/// The request for the usage of a command, which is not a failure; its text is the usage.
+#[derive(Debug)]
+pub(crate) struct HelpRequest(String);
+
+impl std::fmt::Display for HelpRequest {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for HelpRequest {}
+
+/// The failure of a command line that says `cause` and shows `usage`.
+pub(crate) fn usage_error(cause: impl std::fmt::Display, usage: &str) -> Failure {
+    Box::new(UsageError(format!("{cause}\n{usage}")))
+}
+
+/// The usage of a command, asked for with `--help`.
+pub(crate) fn help_request(usage: &str) -> Failure {
+    Box::new(HelpRequest(usage.to_owned()))
+}
+
+/// The exit code of a command that ends with `result`: 0 for success and for the usage that was asked for, 2 for a
+/// command line that cannot be read, 1 for anything else. The error goes to the standard error.
+pub(crate) fn finish(result: Result<(), Failure>) -> ExitCode {
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            if let Some(help) = error.downcast_ref::<HelpRequest>() {
+                println!("{help}");
+                return ExitCode::SUCCESS;
+            }
+            eprintln!("error: {error}");
+            if error.is::<UsageError>() {
+                ExitCode::from(2)
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+    }
+}
+
+/// Writes `workbook` to `path` in `format`; its error names the file.
+pub(crate) fn write_book_file(
+    workbook: &Workbook,
+    format: BookFormat,
+    path: &Path,
+) -> Result<(), Failure> {
+    sheetrs_compile::write_book(workbook, format, path)
+        .map_err(|error| format!("{}: {error}", path.display()).into())
+}
+
+/// Opens the file at `path`; its error names the file.
+pub(crate) fn open_file(path: &Path) -> Result<File, Failure> {
+    File::open(path).map_err(|error| format!("{}: {error}", path.display()).into())
+}
+
+/// Creates the file at `path`; its error names the file.
+pub(crate) fn create_file(path: &Path) -> Result<File, Failure> {
+    File::create(path).map_err(|error| format!("{}: {error}", path.display()).into())
+}
+
+/// Reads the whole file at `path`; its error names the file.
+pub(crate) fn read_file(path: &Path) -> Result<Vec<u8>, Failure> {
+    std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()).into())
+}
+
+/// Writes `bytes` to the file at `path`; its error names the file.
+pub(crate) fn write_file(path: &Path, bytes: impl AsRef<[u8]>) -> Result<(), Failure> {
+    std::fs::write(path, bytes).map_err(|error| format!("{}: {error}", path.display()).into())
+}
 
 /// The arguments that an execution takes, which the runtime and `sheetrs run` share.
 #[derive(Debug, Default)]
@@ -95,7 +180,7 @@ impl RunArgs {
 ///
 /// The error of reading the file.
 pub fn carries_payload(path: &Path) -> Result<bool, Failure> {
-    let mut file = File::open(path)?;
+    let mut file = open_file(path)?;
     let size = file.metadata()?.len();
     let mut head = [0_u8; 8];
     if file.read_exact(&mut head).is_ok() && &head == b"SHRSCOMP" {
@@ -116,7 +201,7 @@ pub fn carries_payload(path: &Path) -> Result<bool, Failure> {
 ///
 /// The error of reading the file.
 pub fn payload_in(path: &Path) -> Result<Option<Vec<u8>>, Failure> {
-    let mut file = File::open(path)?;
+    let mut file = open_file(path)?;
     let size = file.metadata()?.len();
     let mut head = [0_u8; 8];
     if file.read_exact(&mut head).is_ok() && &head == b"SHRSCOMP" {
@@ -161,7 +246,7 @@ pub fn read_workbook_path(path: &Path) -> Result<(Workbook, BookFormat), Failure
         .unwrap_or_default();
     let format = BookFormat::of_extension(extension)
         .ok_or_else(|| format!("{} is not an XLSX, ODS or CSV file", path.display()))?;
-    let file = File::open(path)?;
+    let file = open_file(path)?;
     let size = file.metadata()?.len();
     let mut workbook = match format {
         BookFormat::Xlsx => {
@@ -193,7 +278,7 @@ pub fn read_book_file(path: &Path) -> Result<(Workbook, Book), Failure> {
         .unwrap_or_default();
     let format = BookFormat::of_extension(extension)
         .ok_or_else(|| format!("{} is not an XLSX, ODS or CSV file", path.display()))?;
-    let bytes = std::fs::read(path)?;
+    let bytes = read_file(path)?;
     let sheet = path
         .file_stem()
         .and_then(|stem| stem.to_str())
@@ -220,12 +305,14 @@ pub(crate) fn read_input(args: &RunArgs) -> Result<Values, Failure> {
         return Ok(Values::default());
     };
     let mut bytes = Vec::new();
-    if source == "-" {
+    let name = if source == "-" {
         std::io::stdin().read_to_end(&mut bytes)?;
+        "standard input"
     } else {
-        File::open(source)?.read_to_end(&mut bytes)?;
-    }
-    Ok(Values::from_json(&bytes)?)
+        open_file(Path::new(source))?.read_to_end(&mut bytes)?;
+        source
+    };
+    Values::from_json(&bytes).map_err(|error| format!("{name}: {error}").into())
 }
 
 /// Executes the workbook as a runtime that opens it does: the inputs go in, what is pending is calculated and the
@@ -262,7 +349,7 @@ pub fn execute_workbook(
         .and_then(|extension| extension.to_str())
         .and_then(BookFormat::of_extension)
         .unwrap_or(format);
-    sheetrs_compile::write_book(&workbook, format, path)?;
+    write_book_file(&workbook, format, path)?;
     if args.output.is_some() {
         write_outputs(args, &outputs)?;
     }
@@ -304,7 +391,7 @@ pub(crate) fn write_outputs(args: &RunArgs, outputs: &Values) -> Result<(), Fail
             out.flush()?;
         }
         Some(path) => {
-            let mut out = BufWriter::new(File::create(path)?);
+            let mut out = BufWriter::new(create_file(Path::new(path))?);
             serde_json::to_writer(&mut out, &document)?;
             writeln!(out)?;
             out.flush()?;

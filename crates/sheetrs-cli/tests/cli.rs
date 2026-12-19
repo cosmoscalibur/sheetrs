@@ -116,7 +116,7 @@ fn compile_with_prune(
 fn compile_refuses_the_prune_flag() -> TestResult {
     let dir = directory("prune-flag")?;
     let (refused, _) = compile_with_prune(&dir)?;
-    assert_eq!(refused.status.code(), Some(1));
+    assert_eq!(refused.status.code(), Some(2));
     Ok(())
 }
 
@@ -780,6 +780,154 @@ fn a_runtime_without_a_payload_says_that_it_has_no_compiled_workbook() -> TestRe
 #[test]
 fn an_unknown_command_exits_with_a_usage_code() -> TestResult {
     assert_eq!(sheetrs(&["nothing"])?.status.code(), Some(2));
+    Ok(())
+}
+
+/// The command that `--help` of each command gives the usage of, and a word that only another command's usage has.
+const HELP_OF: [(&str, &str); 4] = [
+    ("manifest", "sheetrs run"),
+    ("compile", "sheetrs run"),
+    ("run", "sheetrs compile"),
+    ("lint", "sheetrs compile"),
+];
+
+#[test]
+fn the_help_of_a_command_is_its_usage_alone() -> TestResult {
+    for (command, other) in HELP_OF {
+        let output = sheetrs(&[command, "--help"])?;
+        let help = ok(&output);
+        assert!(help.contains(&format!("sheetrs {command}")), "{command}");
+        assert!(!help.contains(other), "{command}");
+    }
+    Ok(())
+}
+
+#[test]
+fn the_help_of_a_command_is_not_an_error() -> TestResult {
+    for (command, _) in HELP_OF {
+        let output = sheetrs(&[command, "-h"])?;
+        assert!(output.stderr.is_empty(), "{command}");
+    }
+    Ok(())
+}
+
+#[test]
+fn help_followed_by_a_command_gives_the_usage_of_that_command() -> TestResult {
+    let help = ok(&sheetrs(&["help", "run"])?);
+    assert!(help.contains("sheetrs run") && !help.contains("sheetrs compile"));
+    Ok(())
+}
+
+#[test]
+fn an_option_that_does_not_exist_is_an_error_of_use_with_exit_code_two() -> TestResult {
+    let dir = directory("use-unknown-option")?;
+    let book = model_in(&dir)?;
+    for arguments in [
+        vec!["run", &book, "--nothing"],
+        vec!["manifest", &book, "--nothing"],
+        vec!["compile", &book, "--nothing"],
+    ] {
+        assert_eq!(sheetrs(&arguments)?.status.code(), Some(2), "{arguments:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_missing_book_is_an_error_of_use_with_exit_code_two() -> TestResult {
+    for arguments in [vec!["run"], vec!["manifest"], vec!["compile", "-o", "x"]] {
+        assert_eq!(sheetrs(&arguments)?.status.code(), Some(2), "{arguments:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn an_option_without_its_value_is_an_error_of_use_with_exit_code_two() -> TestResult {
+    let dir = directory("use-missing-value")?;
+    let book = model_in(&dir)?;
+    let refused = sheetrs(&["run", &book, "--input"])?;
+    assert_eq!(refused.status.code(), Some(2));
+    Ok(())
+}
+
+#[test]
+fn an_error_of_use_shows_the_usage_of_its_command_alone() -> TestResult {
+    let refused = sheetrs(&["run", "--nothing"])?;
+    let text = String::from_utf8_lossy(&refused.stderr);
+    assert!(text.contains("sheetrs run") && !text.contains("sheetrs compile"));
+    Ok(())
+}
+
+#[test]
+fn a_failure_that_is_not_of_use_keeps_exit_code_one() -> TestResult {
+    let dir = directory("use-exit-one")?;
+    let missing = dir.join("missing.xlsx");
+    let refused = sheetrs(&["run", missing.to_str().expect("path")])?;
+    assert_eq!(refused.status.code(), Some(1));
+    Ok(())
+}
+
+#[test]
+fn the_runtime_takes_an_option_that_does_not_exist_as_an_error_of_use() -> TestResult {
+    let dir = directory("use-runtime")?;
+    let artifact = compile_artifact(&dir, false)?;
+    let refused = Command::new(&artifact).arg("--nothing").output()?;
+    assert_eq!(refused.status.code(), Some(2));
+    Ok(())
+}
+
+#[test]
+fn the_help_of_an_artifact_is_not_an_error() -> TestResult {
+    let dir = directory("use-runtime-help")?;
+    let artifact = compile_artifact(&dir, false)?;
+    ok(&Command::new(&artifact).arg("--help").output()?);
+    Ok(())
+}
+
+/// What `sheetrs` with `arguments` says on the standard error.
+fn refusal(arguments: &[&str]) -> Result<String, Box<dyn std::error::Error>> {
+    let refused = sheetrs(arguments)?;
+    assert!(!refused.status.success(), "{arguments:?}");
+    Ok(String::from_utf8_lossy(&refused.stderr).into_owned())
+}
+
+#[test]
+fn a_book_that_does_not_exist_is_named_by_the_error() -> TestResult {
+    for command in ["run", "manifest", "lint"] {
+        assert!(
+            refusal(&[command, "absent.xlsx"])?.contains("absent.xlsx"),
+            "{command}"
+        );
+    }
+    assert!(refusal(&["compile", "absent.xlsx", "-o", "x"])?.contains("absent.xlsx"));
+    Ok(())
+}
+
+#[test]
+fn a_manifest_that_does_not_exist_is_named_by_the_error() -> TestResult {
+    let dir = directory("named-manifest")?;
+    let book = model_in(&dir)?;
+    assert!(refusal(&["run", &book, "--manifest", "absent.json"])?.contains("absent.json"));
+    Ok(())
+}
+
+#[test]
+fn an_input_file_that_does_not_exist_is_named_by_the_error() -> TestResult {
+    let dir = directory("named-input")?;
+    let book = model_in(&dir)?;
+    assert!(
+        refusal(&["run", &book, "--input", "absent-input.json"])?.contains("absent-input.json")
+    );
+    Ok(())
+}
+
+#[test]
+fn an_output_file_that_cannot_be_created_is_named_by_the_error() -> TestResult {
+    let dir = directory("named-output")?;
+    let book = model_in(&dir)?;
+    assert!(
+        refusal(&["run", &book, "--output", "no-such-dir/out.json"])?
+            .contains("no-such-dir/out.json")
+    );
     Ok(())
 }
 

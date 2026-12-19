@@ -8,23 +8,55 @@ use sheetrs_core::{DateSystem, Workbook};
 use sheetrs_lint::output::{Format, write_json, write_sarif, write_text};
 use sheetrs_lint::{Linter, Settings, Severity};
 
-use crate::{Failure, RunArgs, carries_payload, execute_workbook, read_book_file};
+use crate::{
+    Failure, HelpRequest, RunArgs, carries_payload, execute_workbook, finish, help_request,
+    read_book_file, read_file, usage_error, write_file,
+};
 
-const USAGE: &str = "usage:
-  sheetrs manifest <book> [-o manifest.json|-]
-  sheetrs compile <book> -o <artifact> [--manifest m.json] [--embed-book]
-                  [--target <triple>] [--runtime <path>] [--payload-only] [--now MOMENT] [--locale TAG]
-  sheetrs run <book> [--manifest m.json] [--input FILE|-] [--output FILE|-] [--output-book FILE.xlsx|.ods|.csv]
-              [--now MOMENT] [--seed N] [--locale TAG] [--report] [--all]
-  sheetrs lint <book> [--config FILE] [--format text|json|sarif] [--select RULES] [--ignore RULES]
-               [--severity risk|weakness|observation] [--now MOMENT]
+const MANIFEST_SYNOPSIS: &str = "  sheetrs manifest <book> [-o manifest.json|-]";
+const COMPILE_SYNOPSIS: &str = "  sheetrs compile <book> -o <artifact> [--manifest m.json] [--embed-book]
+                  [--target <triple>] [--runtime <path>] [--payload-only] [--now MOMENT] [--locale TAG]";
+const RUN_SYNOPSIS: &str = "  sheetrs run <book> [--manifest m.json] [--input FILE|-] [--output FILE|-] [--output-book FILE.xlsx|.ods|.csv]
+              [--now MOMENT] [--seed N] [--locale TAG] [--report] [--all]";
+const LINT_SYNOPSIS: &str = "  sheetrs lint <book> [--config FILE] [--format text|json|sarif] [--select RULES] [--ignore RULES]
+               [--severity risk|weakness|observation] [--now MOMENT]";
 
-MOMENT is what TODAY and NOW give (and the moment that `lint` takes as the present): local (the default), utc, an
+const MOMENT_NOTE: &str = "MOMENT is what TODAY and NOW give (and the moment that `lint` takes as the present): local (the default), utc, an
 offset from UTC such as +05:30, a timestamp such as 2026-11-27T14:30:00 (its offset, if any, is ignored) or a serial
-date. A clock is read in each call; a timestamp or a serial date gives that moment in every call.
+date. A clock is read in each call; a timestamp or a serial date gives that moment in every call.";
 
-`run` executes a book. An artifact runs itself (`./artifact [--input FILE|-] ...`) and a payload runs with
+const RUN_NOTE: &str = "`run` executes a book. An artifact runs itself (`./artifact [--input FILE|-] ...`) and a payload runs with
 `sheetrs-runtime --payload FILE`.";
+
+/// The failure of a command line of `command` that says `cause`.
+fn fail(command: &str, cause: impl std::fmt::Display) -> Failure {
+    usage_error(cause, &usage(Some(command)))
+}
+
+/// The usage of `command`, or of the whole program when it is `None`.
+fn usage(command: Option<&str>) -> String {
+    let (synopsis, notes): (String, Vec<&str>) = match command {
+        Some("manifest") => (MANIFEST_SYNOPSIS.to_owned(), vec![]),
+        Some("compile") => (COMPILE_SYNOPSIS.to_owned(), vec![MOMENT_NOTE]),
+        Some("run") => (RUN_SYNOPSIS.to_owned(), vec![MOMENT_NOTE, RUN_NOTE]),
+        Some("lint") => (LINT_SYNOPSIS.to_owned(), vec![MOMENT_NOTE]),
+        _ => (
+            [
+                MANIFEST_SYNOPSIS,
+                COMPILE_SYNOPSIS,
+                RUN_SYNOPSIS,
+                LINT_SYNOPSIS,
+            ]
+            .join("\n"),
+            vec![
+                MOMENT_NOTE,
+                RUN_NOTE,
+                "`sheetrs <command> --help` gives the usage of one command.",
+            ],
+        ),
+    };
+    format!("usage:\n{synopsis}\n\n{}", notes.join("\n\n"))
+}
 
 /// The file of settings of the linter that `sheetrs lint` reads from the current directory when `--config` is not
 /// given.
@@ -35,17 +67,24 @@ fn write_manifest(arguments: Vec<String>) -> Result<(), Failure> {
     let mut values = arguments.into_iter();
     while let Some(name) = values.next() {
         match name.as_str() {
-            "-o" | "--output" => output = Some(values.next().ok_or("-o needs a path")?),
+            "--help" | "-h" => return Err(help_request(&usage(Some("manifest")))),
+            "-o" | "--output" => {
+                output = Some(
+                    values
+                        .next()
+                        .ok_or_else(|| fail("manifest", "-o needs a path"))?,
+                );
+            }
             _ if book.is_none() && !name.starts_with('-') => book = Some(PathBuf::from(name)),
-            _ => return Err(format!("{name} is not an option\n{USAGE}").into()),
+            _ => return Err(fail("manifest", format!("{name} is not an option"))),
         }
     }
-    let book = book.ok_or(USAGE)?;
+    let book = book.ok_or_else(|| fail("manifest", "manifest needs a book"))?;
     let (workbook, _) = read_book_file(&book)?;
     let text = detect(&workbook)?.to_json()?;
     match output.as_deref() {
         None | Some("-") => print!("{text}"),
-        Some(path) => std::fs::write(path, text)?,
+        Some(path) => write_file(Path::new(path), text)?,
     }
     Ok(())
 }
@@ -53,7 +92,7 @@ fn write_manifest(arguments: Vec<String>) -> Result<(), Failure> {
 /// The program that an artifact is made of, for the target.
 fn runtime_for(explicit: Option<&Path>, target: Option<&str>) -> Result<Vec<u8>, Failure> {
     if let Some(path) = explicit {
-        return Ok(std::fs::read(path)?);
+        return read_file(path);
     }
     let wasm = target.is_some_and(|triple| triple.starts_with("wasm32"));
     let windows = target.map_or(cfg!(windows), |triple| triple.contains("windows"));
@@ -82,7 +121,7 @@ fn runtime_for(explicit: Option<&Path>, target: Option<&str>) -> Result<Vec<u8>,
     }
     for place in &places {
         if place.is_file() {
-            return Ok(std::fs::read(place)?);
+            return read_file(place);
         }
     }
     let triple = target.unwrap_or("the machine");
@@ -120,8 +159,13 @@ fn compile_command(arguments: Vec<String>) -> Result<(), Failure> {
     let mut now = None;
     let mut values = arguments.into_iter();
     while let Some(name) = values.next() {
-        let mut value = |flag: &str| values.next().ok_or_else(|| format!("{flag} needs a value"));
+        let mut value = |flag: &str| {
+            values
+                .next()
+                .ok_or_else(|| fail("compile", format!("{flag} needs a value")))
+        };
         match name.as_str() {
+            "--help" | "-h" => return Err(help_request(&usage(Some("compile")))),
             "-o" | "--output" => output = Some(PathBuf::from(value(&name)?)),
             "--manifest" => manifest = Some(PathBuf::from(value(&name)?)),
             "--target" => target = Some(value(&name)?),
@@ -129,18 +173,24 @@ fn compile_command(arguments: Vec<String>) -> Result<(), Failure> {
             "--embed-book" => embed = true,
             "--payload-only" => payload_only = true,
             "--locale" => locale = Some(value(&name)?),
-            "--now" => now = Some(value(&name)?.parse()?),
+            "--now" => {
+                now = Some(
+                    value(&name)?
+                        .parse()
+                        .map_err(|error: sheetrs_compile::Error| fail("compile", error))?,
+                );
+            }
             _ if book.is_none() && !name.starts_with('-') => book = Some(PathBuf::from(name)),
-            _ => return Err(format!("{name} is not an option\n{USAGE}").into()),
+            _ => return Err(fail("compile", format!("{name} is not an option"))),
         }
     }
     let (book, output) = (
-        book.ok_or(USAGE)?,
-        output.ok_or("compile needs -o <artifact>")?,
+        book.ok_or_else(|| fail("compile", "compile needs a book"))?,
+        output.ok_or_else(|| fail("compile", "compile needs -o <artifact>"))?,
     );
     let (mut workbook, original) = read_book_file(&book)?;
     let declared = match &manifest {
-        Some(path) => Some(Manifest::from_json(&std::fs::read(path)?)?),
+        Some(path) => Some(read_manifest(path)?),
         None => None,
     };
     let declared = choose(&workbook, declared, locale)?;
@@ -165,11 +215,11 @@ fn compile_command(arguments: Vec<String>) -> Result<(), Failure> {
             &payload,
         )
     };
-    std::fs::write(&output, bytes)?;
+    write_file(&output, bytes)?;
     #[cfg(unix)]
     if !payload_only {
         use std::os::unix::fs::PermissionsExt;
-        let wasm = std::fs::read(&output)?.starts_with(b"\0asm");
+        let wasm = read_file(&output)?.starts_with(b"\0asm");
         if !wasm {
             std::fs::set_permissions(&output, std::fs::Permissions::from_mode(0o755))?;
         }
@@ -182,6 +232,12 @@ fn compile_command(arguments: Vec<String>) -> Result<(), Failure> {
     Ok(())
 }
 
+/// The manifest in the file at `path`; the error names the file.
+fn read_manifest(path: &Path) -> Result<Manifest, Failure> {
+    Manifest::from_json(&read_file(path)?)
+        .map_err(|error| format!("{}: {error}", path.display()).into())
+}
+
 /// `sheetrs run`: the engine that executes a book.
 fn run_command(arguments: Vec<String>) -> Result<(), Failure> {
     let mut source = None;
@@ -191,18 +247,29 @@ fn run_command(arguments: Vec<String>) -> Result<(), Failure> {
     let mut values = arguments.into_iter();
     while let Some(name) = values.next() {
         match name.as_str() {
+            "--help" | "-h" => return Err(help_request(&usage(Some("run")))),
             "--manifest" => {
                 declared = Some(PathBuf::from(
-                    values.next().ok_or("--manifest needs a value")?,
+                    values
+                        .next()
+                        .ok_or_else(|| fail("run", "--manifest needs a value"))?,
                 ));
             }
-            "--locale" => locale = Some(values.next().ok_or("--locale needs a value")?),
-            _ if args.flag(&name, &mut values)? => {}
+            "--locale" => {
+                locale = Some(
+                    values
+                        .next()
+                        .ok_or_else(|| fail("run", "--locale needs a value"))?,
+                );
+            }
+            _ if args
+                .flag(&name, &mut values)
+                .map_err(|error| fail("run", error))? => {}
             _ if source.is_none() && !name.starts_with('-') => source = Some(PathBuf::from(name)),
-            _ => return Err(format!("{name} is not an option\n{USAGE}").into()),
+            _ => return Err(fail("run", format!("{name} is not an option"))),
         }
     }
-    let source = source.ok_or(USAGE)?;
+    let source = source.ok_or_else(|| fail("run", "run needs a book"))?;
     if carries_payload(&source)? {
         return Err(format!(
             "{} is an artifact or a payload, and `sheetrs run` executes a book (XLSX, ODS or CSV): \
@@ -213,7 +280,7 @@ fn run_command(arguments: Vec<String>) -> Result<(), Failure> {
     }
     let (mut workbook, book) = read_book_file(&source)?;
     let manifest = match &declared {
-        Some(path) => Some(Manifest::from_json(&std::fs::read(path)?)?),
+        Some(path) => Some(read_manifest(path)?),
         None => None,
     };
     let manifest = choose(&workbook, manifest, locale)?;
@@ -253,8 +320,13 @@ fn read_lint_arguments(arguments: Vec<String>) -> Result<LintRun, Failure> {
     };
     let mut values = arguments.into_iter();
     while let Some(name) = values.next() {
-        let mut value = |flag: &str| values.next().ok_or_else(|| format!("{flag} needs a value"));
+        let mut value = |flag: &str| {
+            values
+                .next()
+                .ok_or_else(|| fail("lint", format!("{flag} needs a value")))
+        };
         match name.as_str() {
+            "--help" | "-h" => return Err(help_request(&usage(Some("lint")))),
             "--config" => config = Some(PathBuf::from(value(&name)?)),
             "--format" => {
                 format = Format::of_name(&value(&name)?)
@@ -273,12 +345,12 @@ fn read_lint_arguments(arguments: Vec<String>) -> Result<LintRun, Failure> {
             "--now" => now = value(&name)?.parse()?,
             _ if book.is_none() && !name.starts_with('-') => book = Some(PathBuf::from(name)),
             _ if !name.starts_with('-') => {
-                return Err(format!("{name}: lint takes one book\n{USAGE}").into());
+                return Err(fail("lint", format!("{name}: lint takes one book")));
             }
-            _ => return Err(format!("{name} is not an option\n{USAGE}").into()),
+            _ => return Err(fail("lint", format!("{name} is not an option"))),
         }
     }
-    let book = book.ok_or(USAGE)?;
+    let book = book.ok_or_else(|| fail("lint", "lint needs a book"))?;
     let path = config.or_else(|| Some(PathBuf::from(LINT_SETTINGS)).filter(|path| path.is_file()));
     let mut settings = match &path {
         Some(path) => {
@@ -340,6 +412,7 @@ fn lint_command(arguments: Vec<String>) -> ExitCode {
     match run() {
         Ok(false) => ExitCode::SUCCESS,
         Ok(true) => ExitCode::from(1),
+        Err(error) if error.is::<HelpRequest>() => finish(Err(error)),
         Err(error) => {
             eprintln!("error: {error}");
             ExitCode::from(2)
@@ -352,7 +425,7 @@ fn lint_command(arguments: Vec<String>) -> ExitCode {
 pub fn main() -> ExitCode {
     let mut arguments: Vec<String> = std::env::args().skip(1).collect();
     if arguments.is_empty() {
-        eprintln!("{USAGE}");
+        eprintln!("{}", usage(None));
         return ExitCode::from(2);
     }
     let command = arguments.remove(0);
@@ -362,21 +435,16 @@ pub fn main() -> ExitCode {
         "run" => run_command(arguments),
         "lint" => return lint_command(arguments),
         "--help" | "-h" | "help" => {
-            println!("{USAGE}");
+            let named = arguments.first().map(String::as_str);
+            println!("{}", usage(named));
             Ok(())
         }
-        other => {
-            eprintln!("{other} is not a command\n{USAGE}");
-            return ExitCode::from(2);
-        }
+        other => Err(usage_error(
+            format!("{other} is not a command"),
+            &usage(None),
+        )),
     };
-    match result {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("error: {error}");
-            ExitCode::FAILURE
-        }
-    }
+    finish(result)
 }
 
 #[cfg(test)]
