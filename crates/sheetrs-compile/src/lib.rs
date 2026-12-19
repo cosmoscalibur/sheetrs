@@ -101,19 +101,24 @@ pub fn compile_at(
     book: Option<Book>,
     now: Option<Now>,
 ) -> Result<Compiled, Error> {
+    let mut all = manifest.is_some_and(|declared| declared.all);
+    if let Some(seed) = manifest.and_then(|declared| declared.seed) {
+        workbook.set_environment(sheetrs_core::Environment {
+            seed: Some(seed),
+            ..workbook.environment().clone()
+        });
+    }
     // A locale changes every text and number a formula reads or shows, so the values that the
     // file cached are calculated again.
-    let all = if let Some(tag) = manifest.and_then(|declared| declared.locale.as_deref()) {
+    if let Some(tag) = manifest.and_then(|declared| declared.locale.as_deref()) {
         let locale = sheetrs_core::Locale::from_tag(tag)
             .map_err(|error| Error::Manifest(error.to_string()))?;
         workbook.set_overrides(sheetrs_core::Overrides {
             locale: Some(locale),
             ..workbook.overrides().clone()
         });
-        true
-    } else {
-        false
-    };
+        all = true;
+    }
     let now = now.or_else(|| manifest.and_then(|declared| declared.now));
     let clock = now.unwrap_or(Now::Local).clock(workbook.date_system())?;
     let calculation =

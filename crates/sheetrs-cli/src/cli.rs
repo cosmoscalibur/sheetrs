@@ -15,7 +15,7 @@ use crate::{
 
 const MANIFEST_SYNOPSIS: &str = "  sheetrs manifest <book> [-o manifest.json|-]";
 const COMPILE_SYNOPSIS: &str = "  sheetrs compile <book> -o <artifact> [--manifest m.json] [--embed-book]
-                  [--target <triple>] [--runtime <path>] [--payload-only] [--now MOMENT] [--locale TAG]";
+                  [--target <triple>] [--runtime <path>] [--payload-only] [--now MOMENT] [--seed N] [--locale TAG] [--all]";
 const RUN_SYNOPSIS: &str = "  sheetrs run <book> [--manifest m.json] [--input FILE|-] [--output FILE|-] [--output-book FILE.xlsx|.ods|.csv]
               [--now MOMENT] [--seed N] [--locale TAG] [--report] [--all]";
 const LINT_SYNOPSIS: &str = "  sheetrs lint <book> [--config FILE] [--format text|json|sarif] [--select RULES] [--ignore RULES]
@@ -133,21 +133,31 @@ fn runtime_for(explicit: Option<&Path>, target: Option<&str>) -> Result<Vec<u8>,
     .into())
 }
 
-/// The manifest with the locale of `--locale` laid over it: the one that is read or detected. `None` when no locale is
-/// chosen and nothing is declared.
+/// What the options of `compile` fix in a manifest, over what the manifest says.
+#[derive(Default)]
+struct Fixed {
+    locale: Option<String>,
+    seed: Option<u64>,
+    all: bool,
+}
+
+/// The manifest with what `fixed` says laid over it: the one that is read or detected. `None` when nothing is fixed
+/// and nothing is declared.
 fn choose(
     workbook: &Workbook,
     declared: Option<Manifest>,
-    locale: Option<String>,
+    fixed: Fixed,
 ) -> Result<Option<Manifest>, Failure> {
-    let Some(locale) = locale else {
+    if fixed.locale.is_none() && fixed.seed.is_none() && !fixed.all {
         return Ok(declared);
-    };
+    }
     let mut manifest = match declared {
         Some(manifest) => manifest,
         None => detect(workbook)?,
     };
-    manifest.locale = Some(locale);
+    manifest.locale = fixed.locale.or(manifest.locale);
+    manifest.seed = fixed.seed.or(manifest.seed);
+    manifest.all |= fixed.all;
     Ok(Some(manifest))
 }
 
@@ -156,7 +166,7 @@ fn compile_command(arguments: Vec<String>) -> Result<(), Failure> {
         (None, None, None, None, None);
     let (mut embed, mut payload_only) = (false, false);
     let mut locale: Option<String> = None;
-    let mut now = None;
+    let (mut now, mut seed, mut all) = (None, None, false);
     let mut values = arguments.into_iter();
     while let Some(name) = values.next() {
         let mut value = |flag: &str| {
@@ -173,6 +183,14 @@ fn compile_command(arguments: Vec<String>) -> Result<(), Failure> {
             "--embed-book" => embed = true,
             "--payload-only" => payload_only = true,
             "--locale" => locale = Some(value(&name)?),
+            "--seed" => {
+                seed = Some(
+                    value(&name)?
+                        .parse()
+                        .map_err(|_| fail("compile", "--seed is a number"))?,
+                );
+            }
+            "--all" => all = true,
             "--now" => {
                 now = Some(
                     value(&name)?
@@ -193,7 +211,8 @@ fn compile_command(arguments: Vec<String>) -> Result<(), Failure> {
         Some(path) => Some(read_manifest(path)?),
         None => None,
     };
-    let declared = choose(&workbook, declared, locale)?;
+    let fixed = Fixed { locale, seed, all };
+    let declared = choose(&workbook, declared, fixed)?;
     let compiled = compile_at(
         &mut workbook,
         declared.as_ref(),
@@ -264,7 +283,7 @@ fn run_command(arguments: Vec<String>) -> Result<(), Failure> {
                 );
             }
             _ if args
-                .flag(&name, &mut values)
+                .engine_flag(&name, &mut values)
                 .map_err(|error| fail("run", error))? => {}
             _ if source.is_none() && !name.starts_with('-') => source = Some(PathBuf::from(name)),
             _ => return Err(fail("run", format!("{name} is not an option"))),
@@ -284,7 +303,11 @@ fn run_command(arguments: Vec<String>) -> Result<(), Failure> {
         Some(path) => Some(read_manifest(path)?),
         None => None,
     };
-    let manifest = choose(&workbook, manifest, locale)?;
+    let fixed = Fixed {
+        locale,
+        ..Fixed::default()
+    };
+    let manifest = choose(&workbook, manifest, fixed)?;
     let tag = manifest
         .as_ref()
         .and_then(|declared| declared.locale.clone());

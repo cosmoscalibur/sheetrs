@@ -5,7 +5,8 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use sheetrs_compile::{
-    Book, BookFormat, Document, Now, Program, RunOptions, Values, compile, read_book, write_book,
+    Book, BookFormat, Document, Manifest, Now, Program, RunOptions, Values, compile, detect,
+    read_book, write_book,
 };
 use sheetrs_core::{Cell, CellPos, CellRef, Formula, NamedExpression, Value, Workbook};
 
@@ -123,6 +124,14 @@ fn runtime_module() -> Result<PathBuf, Box<dyn std::error::Error>> {
         .join("sheetrs-runtime.wasm"))
 }
 
+/// The manifest that `workbook` is compiled with, which fixes the moment and the seed that a run takes.
+fn fixed_manifest(workbook: &Workbook) -> Result<Manifest, Box<dyn std::error::Error>> {
+    let mut manifest = detect(workbook)?;
+    manifest.now = Some(Now::Serial(46_000.75));
+    manifest.seed = Some(11);
+    Ok(manifest)
+}
+
 /// The command that runs a module under Wasmtime in `directory`, mapped as the working one.
 fn host(directory: &std::path::Path, module: &std::path::Path) -> Result<Command, std::io::Error> {
     let mut host = Command::new("wasmtime");
@@ -147,7 +156,9 @@ fn wasm_writes_the_book_the_native_runtime_writes() -> TestResult {
         sheet: String::new(),
         bytes: std::fs::read(&original)?,
     };
-    let compiled = compile(&mut read_book(&book)?, None, Some(book))?;
+    let mut original_workbook = read_book(&book)?;
+    let manifest = fixed_manifest(&original_workbook)?;
+    let compiled = compile(&mut original_workbook, Some(&manifest), Some(book))?;
     let artifact = directory.join("book.wasm");
     std::fs::write(
         &artifact,
@@ -155,16 +166,12 @@ fn wasm_writes_the_book_the_native_runtime_writes() -> TestResult {
     )?;
     let scenario = r#"{"Inputs!A1": 0.07, "Inputs!A3": 2500}"#;
     std::fs::write(directory.join("in.json"), scenario)?;
-    let options = RunOptions {
-        now: Some(Now::Serial(46_000.75)),
-        seed: Some(11),
-        all: false,
-    };
-    let whole = Program::load(&compiled.payload)?
-        .run_book(&Values::from_json(scenario.as_bytes())?, &options)?;
+    let whole = Program::load(&compiled.payload)?.run_book(
+        &Values::from_json(scenario.as_bytes())?,
+        &RunOptions::default(),
+    )?;
     write_book(&whole, BookFormat::Xlsx, &directory.join("native.xlsx"))?;
     let mut command = host(&directory, &artifact)?;
-    command.args(["--now", "46000.75", "--seed", "11"]);
     command.args(["--input", "in.json", "--output-book", "wasm.xlsx"]);
     run(&mut command)?;
     assert!(
@@ -181,7 +188,9 @@ fn scenarios_match_native(directory_name: &str, artifact_module: bool) -> TestRe
     let wasm = runtime_module()?;
 
     let directory = Directory::new(directory_name)?;
-    let compiled = compile(&mut synthetic()?, None, None)?;
+    let mut workbook = synthetic()?;
+    let manifest = fixed_manifest(&workbook)?;
+    let compiled = compile(&mut workbook, Some(&manifest), None)?;
     let payload = directory.join("synthetic.shrc");
     std::fs::write(&payload, compiled.payload.to_bytes()?)?;
     let artifact = directory.join("synthetic.wasm");
@@ -193,21 +202,18 @@ fn scenarios_match_native(directory_name: &str, artifact_module: bool) -> TestRe
         r#"{"Inputs!A1": 0.07, "Inputs!A3": 2500, "Inputs!B2": "gamma"}"#,
         r#"{"Inputs!A2": 0, "Inputs!A4": 16, "Inputs!B1": "zeta", "Inputs!A5": -1.5}"#,
     ];
-    let options = RunOptions {
-        now: Some(Now::Serial(46_000.75)),
-        seed: Some(11),
-        all: false,
-    };
     let module = if artifact_module { &artifact } else { &wasm };
     for (index, scenario) in scenarios.iter().enumerate() {
         let input = directory.join(format!("in{index}.json"));
         std::fs::write(&input, scenario)?;
         let mut program = Program::load(&compiled.payload)?;
-        let outputs = program.run(&Values::from_json(scenario.as_bytes())?, &options)?;
+        let outputs = program.run(
+            &Values::from_json(scenario.as_bytes())?,
+            &RunOptions::default(),
+        )?;
         let mut expected = serde_json::to_vec(&Document(&outputs))?;
         expected.push(b'\n');
         let mut command = host(&directory, module)?;
-        command.args(["--now", "46000.75", "--seed", "11"]);
         command.args(["--input", &format!("in{index}.json")]);
         command.args(["--output", &format!("out{index}.json")]);
         if !artifact_module {
@@ -278,17 +284,10 @@ impl Clock {
         Ok(file)
     }
 
-    /// The run of the payload `file` under WebAssembly, with `now` when it is given.
-    fn attempt(
-        &self,
-        file: &str,
-        now: Option<&str>,
-    ) -> Result<std::process::Output, Box<dyn std::error::Error>> {
+    /// The run of the payload `file` under WebAssembly.
+    fn attempt(&self, file: &str) -> Result<std::process::Output, Box<dyn std::error::Error>> {
         let mut command = host(&self.directory, &self.wasm)?;
         command.args(["--payload", file]);
-        if let Some(now) = now {
-            command.args(["--now", now]);
-        }
         Ok(command.output()?)
     }
 }
@@ -304,7 +303,7 @@ fn warns(output: &std::process::Output) -> bool {
 fn wasm_warns_that_the_local_clock_reads_utc() -> TestResult {
     let clock = Clock::new("wasm-clock-local")?;
     let local = clock.payload("local", "NOW()", "local")?;
-    let output = clock.attempt(&local, None)?;
+    let output = clock.attempt(&local)?;
     assert!(output.status.success());
     assert!(
         warns(&output),
@@ -319,7 +318,7 @@ fn wasm_warns_that_the_local_clock_reads_utc() -> TestResult {
 fn wasm_gives_no_warning_for_a_workbook_compiled_with_the_utc_clock() -> TestResult {
     let clock = Clock::new("wasm-clock-utc")?;
     let utc = clock.payload("utc", "NOW()", "utc")?;
-    let output = clock.attempt(&utc, None)?;
+    let output = clock.attempt(&utc)?;
     assert!(output.status.success());
     assert!(!warns(&output));
     Ok(())
@@ -327,21 +326,10 @@ fn wasm_gives_no_warning_for_a_workbook_compiled_with_the_utc_clock() -> TestRes
 
 #[test]
 #[ignore = "needs wasmtime and the wasm32-wasip1 target"]
-fn wasm_gives_no_warning_when_the_run_sets_the_utc_clock() -> TestResult {
-    let clock = Clock::new("wasm-clock-run-utc")?;
-    let local = clock.payload("local", "NOW()", "local")?;
-    let output = clock.attempt(&local, Some("utc"))?;
-    assert!(output.status.success());
-    assert!(!warns(&output));
-    Ok(())
-}
-
-#[test]
-#[ignore = "needs wasmtime and the wasm32-wasip1 target"]
-fn wasm_gives_no_warning_when_the_run_sets_a_serial_date() -> TestResult {
-    let clock = Clock::new("wasm-clock-run-serial")?;
-    let local = clock.payload("local", "NOW()", "local")?;
-    let output = clock.attempt(&local, Some("45000.5"))?;
+fn wasm_gives_no_warning_for_a_workbook_compiled_with_a_serial_date() -> TestResult {
+    let clock = Clock::new("wasm-clock-serial")?;
+    let serial = clock.payload("serial", "NOW()", "45000.5")?;
+    let output = clock.attempt(&serial)?;
     assert!(output.status.success());
     assert!(!warns(&output));
     Ok(())
@@ -352,7 +340,7 @@ fn wasm_gives_no_warning_when_the_run_sets_a_serial_date() -> TestResult {
 fn wasm_gives_no_warning_for_a_workbook_that_reads_no_clock() -> TestResult {
     let clock = Clock::new("wasm-clock-none")?;
     let reads_no_clock = clock.payload("none", "1+1", "local")?;
-    let output = clock.attempt(&reads_no_clock, None)?;
+    let output = clock.attempt(&reads_no_clock)?;
     assert!(output.status.success());
     assert!(!warns(&output));
     Ok(())

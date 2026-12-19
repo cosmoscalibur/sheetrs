@@ -4,24 +4,20 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use sheetrs_compile::{BookFormat, Program};
+use sheetrs_compile::Program;
 
 use crate::{
-    Failure, RunArgs, finish, help_request, payload_in, read_input, report_calculation,
-    usage_error, warning_line, write_outputs,
+    Failure, RunArgs, finish, help_request, output_book_format, payload_in, read_input,
+    report_calculation, usage_error, warning_line, write_outputs,
 };
 
 const USAGE: &str =
     "usage: <program> [--input FILE|-] [--output FILE|-] [--output-book FILE.xlsx|.ods|.csv]
-       [--now MOMENT] [--seed N] [--payload FILE] [--manifest] [--template]
-       [--report] [--all]
+       [--payload FILE] [--manifest] [--report]
 
-An artifact runs itself; --payload FILE runs a payload (or the artifact that carries it) instead. --manifest and
---template print the manifest and the input data with the values of the inputs, and nothing else.
-
-MOMENT is what TODAY and NOW give: local, utc, an offset from UTC such as +05:30, a timestamp such as
-2026-11-27T14:30:00 (its offset, if any, is ignored) or a serial date. The one the workbook was compiled with is the
-default.";
+An artifact runs itself; --payload FILE runs a payload (or the artifact that carries it) instead. --manifest prints the
+manifest and nothing else. What the calculation takes (the moment, the seed, the locale, whether everything is
+calculated) was fixed when the workbook was compiled.";
 
 /// What the arguments of the runtime ask for beyond an execution.
 #[derive(Default)]
@@ -31,8 +27,6 @@ struct Arguments {
     payload: Option<PathBuf>,
     /// Whether to print the manifest and nothing else.
     print_manifest: bool,
-    /// Whether to print the input data with the values the inputs have, and nothing else.
-    print_template: bool,
 }
 
 /// Runs the program of `payload` as `arguments` say.
@@ -45,10 +39,6 @@ fn execute(payload: Vec<u8>, arguments: &Arguments) -> Result<(), Failure> {
         print!("{}", program.manifest().to_json()?);
         return Ok(());
     }
-    if arguments.print_template {
-        println!("{}", serde_json::to_string(&program.inputs())?);
-        return Ok(());
-    }
     if let Some(warning) = program.security_warning() {
         eprintln!("{}", warning_line(warning));
     }
@@ -58,11 +48,7 @@ fn execute(payload: Vec<u8>, arguments: &Arguments) -> Result<(), Failure> {
         let book = program
             .book()
             .ok_or("the artifact carries no workbook: compile it with --embed-book")?;
-        let format = path
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .and_then(BookFormat::of_extension)
-            .unwrap_or(book.format);
+        let format = output_book_format(path, book.format)?;
         let workbook = program.run_book(&inputs, &options)?;
         crate::write_book_file(&workbook, format, path)?;
         if args.output.is_none() {
@@ -112,7 +98,6 @@ fn run(arguments: Vec<String>) -> Result<(), Failure> {
                     })?));
             }
             "--manifest" => args.print_manifest = true,
-            "--template" => args.print_template = true,
             _ if args
                 .run
                 .flag(&name, &mut values)

@@ -1745,6 +1745,13 @@ fn volatile_run(
 }
 
 fn volatile_program() -> Result<Program, Box<dyn std::error::Error>> {
+    volatile_program_fixing(|_| {})
+}
+
+/// The program of [`volatile_program`] compiled with the manifest that `fix` changes.
+fn volatile_program_fixing(
+    fix: impl FnOnce(&mut Manifest),
+) -> Result<Program, Box<dyn std::error::Error>> {
     let mut book = workbook(
         &[(
             "S",
@@ -1757,7 +1764,9 @@ fn volatile_program() -> Result<Program, Box<dyn std::error::Error>> {
         &[],
         &[],
     )?;
-    let compiled = compile(&mut book, None, None)?;
+    let mut manifest = detect(&book)?;
+    fix(&mut manifest);
+    let compiled = compile(&mut book, Some(&manifest), None)?;
     Ok(Program::load(&compiled.payload)?)
 }
 
@@ -1788,6 +1797,96 @@ fn another_seed_gives_another_rand() -> TestResult {
     let mut program = volatile_program()?;
     let first = volatile_run(&mut program, 45_123.25, 9)?;
     assert_ne!(volatile_run(&mut program, 45_123.25, 10)?[1], first[1]);
+    Ok(())
+}
+
+/// The options of a run that gives the moment `now` and no seed.
+fn only_now(now: f64) -> RunOptions {
+    RunOptions {
+        now: Some(Now::Serial(now)),
+        ..RunOptions::default()
+    }
+}
+
+#[test]
+fn the_seed_of_the_manifest_is_the_seed_of_a_run() -> TestResult {
+    let mut fixed = volatile_program_fixing(|manifest| manifest.seed = Some(9))?;
+    let mut given = volatile_program()?;
+    let outputs = |program: &mut Program,
+                   options: &RunOptions|
+     -> Result<Scalar, Box<dyn std::error::Error>> {
+        match program.run(&Values::default(), options)?.0.first() {
+            Some((_, Data::Table(rows))) => Ok(rows[1][0].clone()),
+            _ => Err("no output".into()),
+        }
+    };
+    assert_eq!(
+        outputs(&mut fixed, &only_now(45_123.25))?,
+        volatile_run(&mut given, 45_123.25, 9)?[1]
+    );
+    Ok(())
+}
+
+#[test]
+fn the_seed_given_to_a_run_wins_over_the_one_of_the_manifest() -> TestResult {
+    let mut fixed = volatile_program_fixing(|manifest| manifest.seed = Some(9))?;
+    let mut given = volatile_program()?;
+    assert_eq!(
+        volatile_run(&mut fixed, 45_123.25, 10)?[1],
+        volatile_run(&mut given, 45_123.25, 10)?[1]
+    );
+    Ok(())
+}
+
+#[test]
+fn the_all_of_the_manifest_calculates_every_formula_of_a_run() -> TestResult {
+    let mut program = volatile_program_fixing(|manifest| manifest.all = true)?;
+    program.run(&Values::default(), &only_now(45_123.25))?;
+    let report = program.report().expect("report");
+    assert_eq!(report.calculated, report.formulas);
+    Ok(())
+}
+
+#[test]
+fn the_all_of_the_manifest_calculates_the_formulas_the_file_is_trusted_for_when_it_is_compiled()
+-> TestResult {
+    let cached = |all: bool| -> Result<Scalar, Box<dyn std::error::Error>> {
+        let mut cell = formula("1+1");
+        cell.value = Value::Number(99.0);
+        cell.stale = false;
+        let mut book = workbook(&[("S", vec![("A1", cell)])], &[], &[])?;
+        let mut manifest = detect(&book)?;
+        manifest.all = all;
+        let compiled = compile(&mut book, Some(&manifest), None)?;
+        let outputs = Program::load(&compiled.payload)?.outputs();
+        match outputs.0.first() {
+            Some((_, Data::Cell(scalar))) => Ok(scalar.clone()),
+            _ => Err("no output".into()),
+        }
+    };
+    assert_eq!(cached(true)?, number(2.0));
+    assert_eq!(cached(false)?, number(99.0));
+    Ok(())
+}
+
+#[test]
+fn the_manifest_of_a_compiled_form_states_its_seed_and_all() -> TestResult {
+    let program = volatile_program_fixing(|manifest| {
+        manifest.seed = Some(9);
+        manifest.all = true;
+    })?;
+    let text = program.manifest().to_json()?;
+    assert!(
+        text.contains(r#""seed": 9"#) && text.contains(r#""all": true"#),
+        "{text}"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_manifest_of_a_compiled_form_states_no_seed_and_no_all_unless_they_are_fixed() -> TestResult {
+    let text = volatile_program()?.manifest().to_json()?;
+    assert!(!text.contains("seed") && !text.contains("all"), "{text}");
     Ok(())
 }
 

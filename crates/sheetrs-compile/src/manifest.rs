@@ -55,6 +55,14 @@ pub struct Manifest {
     /// written: a clock is read in each call, and only a timestamp or a serial date fixes a moment.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub now: Option<Now>,
+    /// The seed of `RAND`, `RANDBETWEEN` and `RANDARRAY`, both when the workbook is compiled and in every run of the
+    /// compiled form; the generator of the system when it is not given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seed: Option<u64>,
+    /// Whether every formula is calculated, as a forced calculation does, both when the workbook is compiled and in
+    /// every run of the compiled form, and not only what the inputs change and what is volatile.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub all: bool,
 }
 
 impl Manifest {

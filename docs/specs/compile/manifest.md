@@ -10,7 +10,9 @@ once a person has narrowed it. It is also the first part of the payload of an ar
   "inputs":  [{"name": "rate", "ref": "Data!B1"}],
   "outputs": [{"name": "total", "ref": "Calc!A1:A3"}],
   "locale": "es-CO",
-  "now": "utc"
+  "now": "utc",
+  "seed": 7,
+  "all": true
 }
 ```
 
@@ -26,8 +28,14 @@ every call. A `Z` may close a timestamp, a date alone included, and is ignored w
 system (1899-12-30 in the 1900 system, 1904-01-01 in the 1904 one) is a negative serial, as `LibreOffice` counts it. `sheetrs compile
 --now` wins over it. The compiled form keeps `now` unresolved, in the canonical spelling of its value: a date alone has its time
 (`2026-11-27` is `2026-11-27T00:00:00`), a timestamp has no offset, an offset is `±hh:mm` (`-00:00` is `+00:00`) and a serial is a
-number. The program of an artifact reads the clock of the machine it runs on unless `now` fixes a moment; the `--now` of the program
-wins over it (see [Running](run.md)).
+number. The program of an artifact reads the clock of the machine it runs on unless `now` fixes a moment; the artifact has no
+option of its own for it (see [Running](run.md)).
+
+`seed` is optional: the seed of `RAND`, `RANDBETWEEN` and `RANDARRAY`, both when the workbook is compiled and in every run of the
+compiled form (the generator of the system without it); `sheetrs compile --seed` wins over it. `all` is optional (`false`
+without it): when it is `true` every formula is calculated, as a forced calculation does, both when the workbook is compiled and in
+every run of the compiled form, and not only what the inputs change and what is volatile; `sheetrs compile --all` sets it. Both
+are written back only when they are given.
 
 `name` is optional (the reference names the entry then). An input takes any value, and the workbook is always pruned, so the
 manifest has no type and no pruning flag; a file of version 1 is refused by its version. A reference is `Sheet!A1` or `Sheet!A1:B2`; a sheet name with anything
@@ -44,6 +52,7 @@ but letters, digits and `_` (or one that starts with a digit) is written between
 | Neighbouring cells are one entry: the cells of a column with a formula are a range, and so are the columns that have the same rows. | `detection_takes_formulas_as_outputs`, `detection_takes_the_constants_that_formulas_read_as_inputs` and `detection_leaves_out_the_labels_and_the_cells_nothing_reads` in `sheetrs-compile` |
 | A blank cell that a formula names by itself (`=B1+1` with `B1` empty) is an input; a blank cell inside a range is not. When a formula in the cone reads cells that its text does not name (`INDIRECT`, `OFFSET`), every constant of the workbook is an input. | `detection_takes_a_blank_cell_named_alone_as_input` and `detection_takes_every_constant_as_input_when_the_reads_are_unknown` in `sheetrs-compile` |
 | `now` reads `local`, `utc`, an offset (`+05:30`), a timestamp and a serial date, and refuses what is none of them. | `now_reads_a_clock`, `now_reads_an_offset`, `now_reads_a_serial` and `now_reads_a_timestamp` and `now_refuses_what_is_not_a_clock_an_offset_a_timestamp_or_a_serial` in `sheetrs-compile` |
+| The `seed` and the `all` of a manifest are the seed and the full calculation of a run and of the compilation, the seed given to a run wins over the manifest's, and a manifest writes them back only when they are given. | `the_seed_of_the_manifest_is_the_seed_of_a_run`, `the_seed_given_to_a_run_wins_over_the_one_of_the_manifest`, `the_all_of_the_manifest_calculates_every_formula_of_a_run`, `the_all_of_the_manifest_calculates_the_formulas_the_file_is_trusted_for_when_it_is_compiled`, `the_manifest_of_a_compiled_form_states_its_seed_and_all` and `the_manifest_of_a_compiled_form_states_no_seed_and_no_all_unless_they_are_fixed` in `sheetrs-compile` |
 | A manifest writes `now` back in its canonical spelling. | `manifest_now_is_written_in_its_canonical_spelling` in `sheetrs-compile` |
 | The offset that a timestamp writes is not part of the moment, and a `Z` may close a date alone. | `a_timestamp_may_end_in_z_with_or_without_a_time` in `sheetrs-compile` |
 | The fraction of a second is part of a timestamp, before 1970 as well; leap days count (1900 is not a leap year, 2000 and 2024 are); a day before the zero of the date system is a negative serial. | `a_timestamp_keeps_the_fraction_of_a_second`, `a_timestamp_counts_the_leap_days` and `a_timestamp_before_the_zero_of_the_date_system_is_a_negative_serial` in `sheetrs-compile` | `a_timestamp_is_the_date_and_time_it_writes_whatever_its_offset` in `sheetrs-compile` |

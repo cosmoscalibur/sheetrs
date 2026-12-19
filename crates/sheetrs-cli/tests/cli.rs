@@ -288,18 +288,6 @@ fn a_timestamp_given_to_compile_is_a_day_of_the_date_system_of_the_workbook() ->
     Ok(())
 }
 
-#[test]
-fn a_timestamp_given_to_a_payload_run_is_a_day_of_the_date_system_of_the_workbook() -> TestResult {
-    let dir = directory("now-1904-payload")?;
-    let book = today_book_1904(&dir)?;
-    let payload = compile_today(&dir, &book, "today-1904", None)?;
-    assert_eq!(
-        payload_today("XXX0", &payload, &["--now", "2023-03-16"])?,
-        45_001.0 - 1462.0
-    );
-    Ok(())
-}
-
 /// With no `--now` the clock is the local one of the system that runs.
 #[test]
 fn run_without_now_reads_the_local_clock_of_the_system() -> TestResult {
@@ -388,16 +376,16 @@ fn a_compiled_serial_date_is_the_moment_of_every_run() -> TestResult {
     Ok(())
 }
 
-/// The `--now` of a run wins over the one that the payload was compiled with.
+/// What a payload or an artifact takes is fixed by its compilation: the options of the calculation are not its own.
 #[test]
-fn the_now_of_a_run_wins_over_the_compiled_one() -> TestResult {
-    let dir = directory("now-compiled-override")?;
+fn the_options_that_the_compilation_fixes_are_not_options_of_a_payload() -> TestResult {
+    let dir = directory("payload-fixed-options")?;
     let book = today_book_in(&dir)?;
-    let local = compile_today(&dir, &book, "local", None)?;
-    let utc = compile_today(&dir, &book, "utc", Some("utc"))?;
-    is_today(-720, || payload_today(WEST, &utc, &["--now", "local"]))?;
-    is_today(0, || payload_today(WEST, &local, &["--now", "utc"]))?;
-    assert_eq!(payload_today(WEST, &utc, &["--now", "50000.5"])?, 50_000.0);
+    let payload = compile_today(&dir, &book, "fixed", None)?;
+    for option in ["--now", "--seed", "--all", "--template"] {
+        let refused = runtime_in(WEST, &["--payload", &payload, option])?;
+        assert_eq!(refused.status.code(), Some(2), "{option}");
+    }
     Ok(())
 }
 
@@ -693,19 +681,6 @@ fn an_artifact_without_the_book_says_which_option_embeds_it() -> TestResult {
         .arg(dir.join("whole.xlsx"))
         .output()?;
     assert!(String::from_utf8_lossy(&refused.stderr).contains("--embed-book"));
-    Ok(())
-}
-
-/// The values of the inputs, as input data.
-#[test]
-fn an_artifact_prints_the_values_of_its_inputs_as_a_template() -> TestResult {
-    let dir = directory("artifact-template")?;
-    let program = compile_artifact(&dir, true)?;
-    let template = ok(&Command::new(&program).arg("--template").output()?);
-    assert!(
-        template.contains(r#""Model!A1:A2":[[2.0],[3.0]]"#),
-        "{template}"
-    );
     Ok(())
 }
 
@@ -1309,13 +1284,39 @@ fn run_with_only_an_output_book_writes_the_book() -> TestResult {
 }
 
 #[test]
-fn an_output_book_with_an_extension_that_is_no_format_has_the_format_of_the_book() -> TestResult {
-    let dir = directory("run-book-format")?;
-    ok(&run_with_book(&dir, "written.dat", None)?);
-    assert_eq!(
-        model_value(&dir.join("written.dat"), 0, 1)?,
-        Some(Value::Number(35.0))
+fn an_output_book_of_another_format_than_the_book_is_refused() -> TestResult {
+    let dir = directory("run-book-other-format")?;
+    for name in ["written.ods", "written.csv", "written.dat"] {
+        let refused = run_with_book(&dir, name, None)?;
+        assert!(!refused.status.success(), "{name}");
+        assert!(!dir.join(name).exists(), "{name}");
+    }
+    Ok(())
+}
+
+#[test]
+fn the_error_of_an_output_book_of_another_format_names_the_file_and_the_format_of_the_book()
+-> TestResult {
+    let dir = directory("run-book-other-format-message")?;
+    let refused = run_with_book(&dir, "written.ods", None)?;
+    let text = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        text.contains("written.ods") && text.contains(".xlsx"),
+        "{text}"
     );
+    Ok(())
+}
+
+#[test]
+fn an_artifact_refuses_an_output_book_of_another_format_than_its_book() -> TestResult {
+    let dir = directory("artifact-book-other-format")?;
+    let program = compile_artifact(&dir, true)?;
+    let refused = Command::new(&program)
+        .arg("--output-book")
+        .arg(dir.join("written.ods"))
+        .output()?;
+    assert!(!refused.status.success());
+    assert!(!dir.join("written.ods").exists());
     Ok(())
 }
 
@@ -1451,6 +1452,69 @@ fn the_seed_seven_gives_the_result_of_rand_of_its_sequence() -> TestResult {
     assert_eq!(
         run_formula("RAND()", &["--seed", "7"])?,
         "{\"version\":1,\"outputs\":{\"S!A1\":0.3898297483912715}}\n"
+    );
+    Ok(())
+}
+
+/// The text that the artifact compiled from a book whose formula is `body`, with the `extra` options of `compile`, prints
+/// for `S!A1`.
+fn artifact_of_formula(
+    dir: &Directory,
+    body: &str,
+    extra: &[&str],
+) -> Result<String, Box<dyn std::error::Error>> {
+    let (xlsx, program) = (dir.join("f.xlsx"), dir.join("program"));
+    formula_book(&xlsx, body)?;
+    let mut arguments = vec![
+        "compile",
+        xlsx.to_str().expect("path"),
+        "--runtime",
+        env!("CARGO_BIN_EXE_sheetrs-runtime"),
+        "-o",
+        program.to_str().expect("path"),
+    ];
+    arguments.extend(extra);
+    ok(&sheetrs(&arguments)?);
+    Ok(ok(&Command::new(&program).output()?))
+}
+
+#[test]
+fn a_seed_given_to_compile_is_the_seed_of_every_run_of_the_artifact() -> TestResult {
+    let dir = directory("compile-seed")?;
+    assert_eq!(
+        artifact_of_formula(&dir, "RAND()", &["--seed", "7"])?,
+        "{\"version\":1,\"outputs\":{\"S!A1\":0.3898297483912715}}\n"
+    );
+    Ok(())
+}
+
+#[test]
+fn compile_refuses_a_seed_that_is_no_number() -> TestResult {
+    let dir = directory("compile-seed-refused")?;
+    let book = model_in(&dir)?;
+    let refused = sheetrs(&["compile", &book, "--seed", "x", "-o", "unused"])?;
+    assert_eq!(refused.status.code(), Some(2));
+    Ok(())
+}
+
+#[test]
+fn all_given_to_compile_calculates_the_formulas_whose_cached_value_the_file_is_trusted_for()
+-> TestResult {
+    let dir = directory("compile-all")?;
+    let book = cached_book_in(&dir)?;
+    let program = dir.join("program");
+    ok(&sheetrs(&[
+        "compile",
+        &book,
+        "--all",
+        "--runtime",
+        env!("CARGO_BIN_EXE_sheetrs-runtime"),
+        "-o",
+        program.to_str().expect("path"),
+    ])?);
+    assert_eq!(
+        ok(&Command::new(&program).output()?),
+        "{\"version\":1,\"outputs\":{\"S!A1\":2.0}}\n"
     );
     Ok(())
 }

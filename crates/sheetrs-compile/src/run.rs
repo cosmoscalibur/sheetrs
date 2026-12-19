@@ -14,12 +14,24 @@ use crate::{Error, Now, Target, model};
 pub struct RunOptions {
     /// The moment that `TODAY` and `NOW` give; the one of the manifest, or the local clock, when it is not given.
     pub now: Option<Now>,
-    /// The seed of `RAND`, `RANDBETWEEN` and `RANDARRAY`; the generator of the system when it
-    /// is not given.
+    /// The seed of `RAND`, `RANDBETWEEN` and `RANDARRAY`; the one of the manifest, or the generator of the system, when
+    /// it is not given.
     pub seed: Option<u64>,
     /// Whether every formula is calculated, as a forced calculation does, and not only what the
-    /// inputs change and what is volatile.
+    /// inputs change and what is volatile; the manifest can ask for it too.
     pub all: bool,
+}
+
+impl RunOptions {
+    /// The options with what the manifest fixes for the ones that are not given: the moment, the seed and the full
+    /// calculation.
+    fn within(&self, manifest: &Manifest) -> Self {
+        Self {
+            now: self.now.or(manifest.now),
+            seed: self.seed.or(manifest.seed),
+            all: self.all || manifest.all,
+        }
+    }
 }
 
 /// A cell or a range of the workbook, by the index of its sheet.
@@ -296,6 +308,7 @@ fn calculate_pending(
     manifest: &Manifest,
     options: &RunOptions,
 ) -> Result<sheetrs_calc::Report, Error> {
+    let options = &options.within(manifest);
     configure(workbook, options);
     let mut session = Session::new();
     if !options.all {
@@ -424,6 +437,7 @@ impl Program {
     /// one that does not fit its input and [`Error::Calculation`] when the calculation fails.
     pub fn run(&mut self, inputs: &Values, options: &RunOptions) -> Result<Values, Error> {
         let changed = apply(&mut self.workbook, &self.inputs, inputs)?;
+        let options = &options.within(&self.manifest);
         configure(&mut self.workbook, options);
         let now = choose_clock(&self.manifest, options, &self.workbook)?;
         self.last = Some(if options.all {

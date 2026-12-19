@@ -12,8 +12,10 @@ run puts the inputs in, calculates what depends on the inputs that changed, and 
 - **Clock and seed.** `RunOptions::now` is a `Now` (`local`, `utc`, an offset, a timestamp or a serial date), and without it
   `TODAY` and `NOW` give the `now` that the manifest kept when the workbook was compiled, or the local clock (see
   [the manifest](manifest.md); on WebAssembly the local clock reads UTC and warns, see [WebAssembly](wasm.md)); `seed` is the seed
-  of the random functions, and with both given a run reproduces. `--now` and `--seed` of the program give them. The locale is
-  fixed when the workbook is compiled (see [the command line](cli.md)). With a timestamp or a serial date, every call of `NOW`
+  of the random functions, and with both given a run reproduces. The compiler fixes them (`compile --now` and `compile
+  --seed`, or `now` and `seed` of the manifest), so the artifact and the runtime have no option for them; `sheetrs run` takes
+  `--now` and `--seed`, which win over the manifest. The locale is fixed when the workbook is compiled (see [the command
+  line](cli.md)). With a timestamp or a serial date, every call of `NOW`
   and `TODAY` gives the moment; with a clock, each call reads it.
 - **Input data.** A JSON object from a name or a reference to a value: a number, a boolean, a text, `null` for an empty cell or
   `{"error": "#N/A"}`; a range takes a list of rows (a flat list for one row or one column). A reference inside the rectangle
@@ -22,13 +24,15 @@ run puts the inputs in, calculates what depends on the inputs that changed, and 
 - **Output data.** `{"version": 1, "outputs": {...}}`: a cell is a value, a range a list of rows; an empty cell is `null`, an
   error `{"error": "#DIV/0!"}`, a boolean `true` or `false`. Numbers are written with the shortest text that reads back as the
   same bits.
-- **`--all`** calculates every formula, as a forced calculation does, and not only what the inputs change, the volatile
-  formulas and those that read them; the compiled form and `sheetrs run` on the book give the same bytes in both modes.
-- **`--template`** prints the input data with the values the inputs have now, and **`--report`** prints how many formulas the
-  run calculated, to the standard error.
+- **`--all`** of `compile` and of `sheetrs run` (or `all` in the manifest) calculates every formula, as a forced calculation
+  does, and not only what the inputs change, the volatile formulas and those that read them; the compiled form and
+  `sheetrs run` on the book give the same bytes in both modes. In a compiled form it is fixed by the compilation: every run
+  calculates everything.
+- **`--report`** prints how many formulas the run calculated, to the standard error.
 - **The embedded workbook.** Only the compiler reads a book. With `--embed-book` the artifact carries the original file as
   the template of the book it writes, and nothing is pruned from its compiled form, since every cell of the template takes its
-  value from it. `--output-book FILE.xlsx|.ods|.csv` writes the template with the values of the compiled run laid over it; the
+  value from it. `--output-book FILE` writes the template, in the format of the embedded book (a file of another extension is refused),
+  with the values of the compiled run laid over it; the
   data output (`--output`) and the book come from that one run. Without `--embed-book` the artifact gives data output only
   and refuses `--output-book`. An artifact reads no workbook from a path. A delimited text file holds one sheet, so a workbook
   of several is written as one file for each, named as the office names the files when it exports every sheet

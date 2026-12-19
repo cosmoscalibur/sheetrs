@@ -74,6 +74,23 @@ pub(crate) fn finish(result: Result<(), Failure>) -> ExitCode {
     }
 }
 
+/// The format of the file at `path`, which `--output-book` writes: the one of the book it comes from, `base`.
+pub(crate) fn output_book_format(path: &Path, base: BookFormat) -> Result<BookFormat, Failure> {
+    let given = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .and_then(BookFormat::of_extension);
+    if given == Some(base) {
+        return Ok(base);
+    }
+    Err(format!(
+        "{}: --output-book writes the format of the book it comes from, a .{} file",
+        path.display(),
+        base.extension()
+    )
+    .into())
+}
+
 /// Writes `workbook` to `path` in `format`; its error names the file.
 pub(crate) fn write_book_file(
     workbook: &Workbook,
@@ -135,11 +152,11 @@ pub enum Calculation {
 }
 
 impl RunArgs {
-    /// Reads one flag of an execution; `false` when it is not one.
+    /// Reads one flag that `sheetrs run` and an artifact share; `false` when it is not one.
     ///
     /// # Errors
     ///
-    /// The text to print when a flag lacks its value or the value does not read.
+    /// The text to print when a flag lacks its value.
     pub fn flag(
         &mut self,
         name: &str,
@@ -150,6 +167,27 @@ impl RunArgs {
             "--input" | "-i" => self.input = Some(value(name)?),
             "--output" | "-o" => self.output = Some(value(name)?),
             "--output-book" => self.output_book = Some(PathBuf::from(value(name)?)),
+            "--report" => self.report = true,
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    /// Reads one flag of `sheetrs run`: the shared ones, and those that an artifact has fixed by its compilation.
+    ///
+    /// # Errors
+    ///
+    /// The text to print when a flag lacks its value or the value does not read.
+    pub fn engine_flag(
+        &mut self,
+        name: &str,
+        values: &mut impl Iterator<Item = String>,
+    ) -> Result<bool, String> {
+        if self.flag(name, values)? {
+            return Ok(true);
+        }
+        let mut value = |flag: &str| values.next().ok_or_else(|| format!("{flag} needs a value"));
+        match name {
             "--now" => {
                 let moment: Now = value(name)?
                     .parse()
@@ -157,7 +195,6 @@ impl RunArgs {
                 self.now = Some(moment);
             }
             "--seed" => self.seed = Some(value(name)?.parse().map_err(|_| "--seed is a number")?),
-            "--report" => self.report = true,
             "--all" => self.calculation = Calculation::Everything,
             _ => return Ok(false),
         }
@@ -328,6 +365,9 @@ pub fn execute_workbook(
     manifest: Option<Manifest>,
     args: &RunArgs,
 ) -> Result<(), Failure> {
+    if let Some(path) = &args.output_book {
+        output_book_format(path, format)?;
+    }
     let manifest = match manifest {
         Some(declared) => declared,
         None => sheetrs_compile::detect(&workbook)?,
@@ -344,11 +384,6 @@ pub fn execute_workbook(
     let Some(path) = &args.output_book else {
         return write_outputs(args, &outputs);
     };
-    let format = path
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .and_then(BookFormat::of_extension)
-        .unwrap_or(format);
     write_book_file(&workbook, format, path)?;
     if args.output.is_some() {
         write_outputs(args, &outputs)?;

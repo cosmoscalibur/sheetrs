@@ -157,6 +157,8 @@ pub fn detect(workbook: &Workbook) -> Result<Manifest, Error> {
         outputs,
         locale: None,
         now: None,
+        seed: None,
+        all: false,
     })
 }
 
