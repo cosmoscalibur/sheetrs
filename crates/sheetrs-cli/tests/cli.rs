@@ -1906,32 +1906,13 @@ fn all_calculates_the_formulas_whose_cached_value_the_file_is_trusted_for() -> T
     Ok(())
 }
 
-/// What `run --report` of the book with a formula that the file is trusted for prints on the standard error, with the
-/// `extra` options.
-fn report_of_cached_run(extra: &[&str]) -> Result<String, Box<dyn std::error::Error>> {
-    let dir = directory("run-report")?;
-    let path = cached_book_in(&dir)?;
-    let mut arguments = vec!["run", path.as_str(), "--report"];
-    arguments.extend(extra);
-    let output = sheetrs(&arguments)?;
-    ok(&output);
-    Ok(String::from_utf8_lossy(&output.stderr).into_owned())
-}
-
-#[test]
-fn the_report_of_a_run_counts_the_formulas_of_the_workbook_and_those_it_calculated() -> TestResult {
-    assert_eq!(
-        report_of_cached_run(&[])?,
-        "report\tformulas=1\tcalculated=0\n"
-    );
-    Ok(())
-}
-
 #[test]
 fn run_with_a_locale_calculates_every_formula() -> TestResult {
+    let dir = directory("run-locale-all")?;
+    let path = cached_book_in(&dir)?;
     assert_eq!(
-        report_of_cached_run(&["--locale", "es-CO"])?,
-        "report\tformulas=1\tcalculated=1\n"
+        ok(&sheetrs(&["run", &path, "--locale", "es-CO"])?),
+        "{\"version\":1,\"outputs\":{\"S!A1\":2.0}}\n"
     );
     Ok(())
 }

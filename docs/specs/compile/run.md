@@ -28,7 +28,6 @@ run puts the inputs in, calculates what depends on the inputs that changed, and 
   does, and not only what the inputs change, the volatile formulas and those that read them; the compiled form and
   `sheetrs run` on the book give the same bytes in both modes. In a compiled form it is fixed by the compilation: every run
   calculates everything.
-- **`--report`** prints how many formulas the run calculated, to the standard error.
 - **The embedded workbook.** Only the compiler reads a book. With `--embed-book` the artifact carries the original file as
   the template of the book it writes, and nothing is pruned from its compiled form, since every cell of the template takes its
   value from it. `--output-book FILE` writes the template, in the format of the embedded book (a file of another extension is refused),

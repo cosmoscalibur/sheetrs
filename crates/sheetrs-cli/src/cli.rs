@@ -17,7 +17,7 @@ const MANIFEST_SYNOPSIS: &str = "  sheetrs manifest <book> [-o manifest.json|-]"
 const COMPILE_SYNOPSIS: &str = "  sheetrs compile <book> -o <artifact> [--manifest m.json] [--embed-book]
                   [--target <triple>] [--runtime <path>] [--payload-only] [--now MOMENT] [--seed N] [--locale TAG] [--all]";
 const RUN_SYNOPSIS: &str = "  sheetrs run <book> [--manifest m.json] [--input FILE|-] [--output FILE|-] [--output-book FILE]
-              [--now MOMENT] [--seed N] [--locale TAG] [--report] [--all]";
+              [--now MOMENT] [--seed N] [--locale TAG] [--all]";
 const LINT_SYNOPSIS: &str = "  sheetrs lint <book> [--config FILE] [--format text|json|sarif] [--select RULES] [--ignore RULES]
                [--severity risk|weakness|observation] [--now MOMENT]";
 

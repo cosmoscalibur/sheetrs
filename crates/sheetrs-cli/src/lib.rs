@@ -135,8 +135,6 @@ pub struct RunArgs {
     pub now: Option<Now>,
     /// The seed of the random functions.
     pub seed: Option<u64>,
-    /// Whether to print what the run calculated to the standard error.
-    pub report: bool,
     /// What the run calculates.
     pub calculation: Calculation,
 }
@@ -167,7 +165,6 @@ impl RunArgs {
             "--input" | "-i" => self.input = Some(value(name)?),
             "--output" | "-o" => self.output = Some(value(name)?),
             "--output-book" => self.output_book = Some(PathBuf::from(value(name)?)),
-            "--report" => self.report = true,
             _ => return Ok(false),
         }
         Ok(true)
@@ -377,7 +374,7 @@ pub fn execute_workbook(
     }
     let (workbook, report) =
         sheetrs_compile::run_workbook(&manifest, workbook, &read_input(args)?, &args.options())?;
-    report_calculation(&report, args);
+    warn_of_calculation(&report);
     // The outputs are read before the book is written, so that an output that is not a place of the workbook leaves no
     // file behind.
     let outputs = sheetrs_compile::read_outputs(&manifest, &workbook)?;
@@ -398,22 +395,11 @@ pub fn warning_line(warning: sheetrs_compile::SecurityWarning) -> String {
     format!("warning: {}: {}", warning.title, warning.message)
 }
 
-/// What a run tells on the standard error: the warnings of the calculation, and its counts when `--report` is given.
-pub(crate) fn report_calculation(report: &sheetrs_compile::Calculation, args: &RunArgs) {
+/// What a run tells on the standard error: the warnings of the calculation.
+pub(crate) fn warn_of_calculation(report: &sheetrs_compile::Calculation) {
     for warning in &report.warnings {
         eprintln!("warning: {warning}");
     }
-    if args.report {
-        eprintln!("{}", report_line(report));
-    }
-}
-
-/// What a run calculated, as counts.
-fn report_line(report: &sheetrs_compile::Calculation) -> String {
-    format!(
-        "report\tformulas={}\tcalculated={}",
-        report.formulas, report.calculated
-    )
 }
 
 pub(crate) fn write_outputs(args: &RunArgs, outputs: &Values) -> Result<(), Failure> {

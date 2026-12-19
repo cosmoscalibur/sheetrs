@@ -8,12 +8,12 @@ use sheetrs_compile::Program;
 
 use crate::{
     Failure, RunArgs, finish, help_request, output_book_format, payload_in, read_input,
-    report_calculation, usage_error, warning_line, write_outputs,
+    usage_error, warn_of_calculation, warning_line, write_outputs,
 };
 
 const USAGE: &str =
     "usage: <program> [--input FILE|-] [--output FILE|-] [--output-book FILE]
-       [--payload FILE] [--manifest] [--report]
+       [--payload FILE] [--manifest]
 
 An artifact runs itself; --payload FILE runs a payload (or the artifact that carries it) instead. --manifest prints the
 manifest and nothing else. What the calculation takes (the moment, the seed, the locale, whether everything is
@@ -63,7 +63,7 @@ fn execute(payload: Vec<u8>, arguments: &Arguments) -> Result<(), Failure> {
         program.run(&inputs, &options)?;
     }
     if let Some(report) = program.report() {
-        report_calculation(report, args);
+        warn_of_calculation(report);
     }
     write_outputs(args, &program.outputs())
 }
