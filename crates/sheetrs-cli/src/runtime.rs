@@ -12,7 +12,7 @@ use crate::{
 };
 
 const USAGE: &str =
-    "usage: <program> [--input FILE|-] [--output FILE|-] [--output-book FILE.xlsx|.ods|.csv]
+    "usage: <program> [--input FILE|-] [--output FILE|-] [--output-book FILE]
        [--payload FILE] [--manifest] [--report]
 
 An artifact runs itself; --payload FILE runs a payload (or the artifact that carries it) instead. --manifest prints the
@@ -42,13 +42,18 @@ fn execute(payload: Vec<u8>, arguments: &Arguments) -> Result<(), Failure> {
     if let Some(warning) = program.security_warning() {
         eprintln!("{}", warning_line(warning));
     }
+    let book_format = match &args.output_book {
+        Some(path) => {
+            let book = program
+                .book()
+                .ok_or("the artifact carries no workbook: compile it with --embed-book")?;
+            Some((path, output_book_format(path, book.format)?))
+        }
+        None => None,
+    };
     let inputs = read_input(args)?;
     let options = args.options();
-    if let Some(path) = &args.output_book {
-        let book = program
-            .book()
-            .ok_or("the artifact carries no workbook: compile it with --embed-book")?;
-        let format = output_book_format(path, book.format)?;
+    if let Some((path, format)) = book_format {
         let workbook = program.run_book(&inputs, &options)?;
         crate::write_book_file(&workbook, format, path)?;
         if args.output.is_none() {

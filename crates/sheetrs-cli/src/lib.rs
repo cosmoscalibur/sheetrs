@@ -354,7 +354,7 @@ pub(crate) fn read_input(args: &RunArgs) -> Result<Values, Failure> {
 
 /// Executes the workbook as a runtime that opens it does: the inputs go in, what is pending is calculated and the
 /// outputs of `manifest` are read (the detected one when it is not given). The whole workbook is written to
-/// `--output-book` in the format of its extension, else in the one that `format` is.
+/// `--output-book`, which takes only the extension of the format that `format` is.
 ///
 /// # Errors
 ///

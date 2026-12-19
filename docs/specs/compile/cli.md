@@ -10,7 +10,7 @@ sheetrs lint <book> [--config FILE] [--format text|json|sarif] [--select RULES] 
 sheetrs manifest <book> [-o manifest.json|-]
 sheetrs compile <book> -o <artifact> [--manifest m.json] [--embed-book] [--now MOMENT] [--seed N] [--locale TAG]
                 [--all] [--target <triple>] [--runtime <path>] [--payload-only]
-sheetrs run <book> [--manifest m.json] [--input FILE|-] [--output FILE|-] [--output-book FILE.xlsx|.ods|.csv]
+sheetrs run <book> [--manifest m.json] [--input FILE|-] [--output FILE|-] [--output-book FILE]
             [--now MOMENT] [--seed N] [--locale TAG] [--report] [--all]
 
 <artifact> [--input FILE|-] [--output FILE|-] [--output-book FILE] [--manifest] [--report] [--payload FILE]
@@ -55,6 +55,13 @@ sheetrs run <book> [--manifest m.json] [--input FILE|-] [--output FILE|-] [--out
   that does not exist, an option without its value or with a value that does not read, a missing book, a missing `-o` of `compile`) is an error of use in every
   command and in the artifact: the cause and the usage of the command go to the standard error and the exit code is 2. Any other
   failure exits with 1. An error that comes from a file (a book, a manifest, an input, an output) starts with the path of the file.
+- `--locale` of `sheetrs run` calculates every formula, as `--all` does: the results that a file caches were written in another
+  locale.
+- `--report` (of `run` and of the artifact) prints `report⇥formulas=N⇥calculated=M` to the standard error once the run ends: `N` is
+  the number of formulas of the workbook and `M` the number that this run calculated. In `run`, `M` counts what the file is not
+  trusted for, the volatile formulas and those that read them, and the inputs' dependents; in an artifact the compilation had
+  already calculated the first, so `M` counts only the volatile formulas and the dependents of the inputs. The counts of the two
+  are not comparable.
 - The input comes from `--input` (a file, or `-` for the standard input), the output goes to `--output` (a file, or `-` or
   nothing for the standard output); when only `--output-book` is given the data output is not written.
 
@@ -112,6 +119,7 @@ nested_calls = { weakness = 6, risk = 9 }
 | `--local` is not an option, and a `--now` that is none of the forms is refused. | `local_is_not_an_option`, `run_refuses_a_now_that_does_not_read` and `compile_refuses_a_now_that_does_not_read` in `sheetrs-cli` |
 | The help names the forms of `--now`. | `help_names_the_forms_of_now` in `sheetrs-cli` |
 | `compile` and the runtime of a payload print the macro warning on the standard error (`warning: Macros disabled: Macros are disabled due to the Macro Security settings.`) when a cell that stays after the pruning calls a macro; with no such cell nothing is printed. `run` of a book prints it when any cell of the book calls a macro. | `compile_warns_when_a_cell_that_stays_uses_a_macro`, `compile_does_not_warn_when_no_cell_uses_a_macro`, `run_of_a_book_warns_when_a_cell_uses_a_macro`, `run_of_a_book_does_not_warn_when_no_cell_uses_a_macro` and `the_runtime_of_a_payload_warns_when_a_cell_uses_a_macro` in `sheetrs-cli` |
+| The report of a run says how many formulas the workbook has and how many the run calculated, and a run with `--locale` calculates every formula. | `the_report_of_a_run_counts_the_formulas_of_the_workbook_and_those_it_calculated` and `run_with_a_locale_calculates_every_formula` in `sheetrs-cli` |
 | `--seed` fixes the result of `RAND` in a run, and `--all` calculates the formulas whose cached value the file is trusted for. | `the_same_seed_repeats_the_result_of_rand`, `another_seed_changes_the_result_of_rand`, `the_seed_seven_gives_the_result_of_rand_of_its_sequence` and `all_calculates_the_formulas_whose_cached_value_the_file_is_trusted_for` in `sheetrs-cli` |
 | `compile --seed` is the seed of every run of the artifact, `compile --all` calculates when it compiles the formulas whose cached value the file is trusted for, and a seed that is no number is an error of use. | `a_seed_given_to_compile_is_the_seed_of_every_run_of_the_artifact`, `all_given_to_compile_calculates_the_formulas_whose_cached_value_the_file_is_trusted_for` and `compile_refuses_a_seed_that_is_no_number` in `sheetrs-cli` |
 | `run` reads a CSV book. | `run_reads_a_csv_book` in `sheetrs-cli` |

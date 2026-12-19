@@ -16,7 +16,7 @@ use crate::{
 const MANIFEST_SYNOPSIS: &str = "  sheetrs manifest <book> [-o manifest.json|-]";
 const COMPILE_SYNOPSIS: &str = "  sheetrs compile <book> -o <artifact> [--manifest m.json] [--embed-book]
                   [--target <triple>] [--runtime <path>] [--payload-only] [--now MOMENT] [--seed N] [--locale TAG] [--all]";
-const RUN_SYNOPSIS: &str = "  sheetrs run <book> [--manifest m.json] [--input FILE|-] [--output FILE|-] [--output-book FILE.xlsx|.ods|.csv]
+const RUN_SYNOPSIS: &str = "  sheetrs run <book> [--manifest m.json] [--input FILE|-] [--output FILE|-] [--output-book FILE]
               [--now MOMENT] [--seed N] [--locale TAG] [--report] [--all]";
 const LINT_SYNOPSIS: &str = "  sheetrs lint <book> [--config FILE] [--format text|json|sarif] [--select RULES] [--ignore RULES]
                [--severity risk|weakness|observation] [--now MOMENT]";
@@ -25,7 +25,9 @@ const MOMENT_NOTE: &str = "MOMENT is what TODAY and NOW give (and the moment tha
 offset from UTC such as +05:30, a timestamp such as 2026-11-27T14:30:00 (its offset, if any, is ignored) or a serial
 date. A clock is read in each call; a timestamp or a serial date gives that moment in every call.";
 
-const RUN_NOTE: &str = "`run` executes a book. An artifact runs itself (`./artifact [--input FILE|-] ...`) and a payload runs with
+const RUN_NOTE: &str = "`--output-book` writes the format of the book it comes from and refuses another extension.
+
+`run` executes a book. An artifact runs itself (`./artifact [--input FILE|-] ...`) and a payload runs with
 `sheetrs-runtime --payload FILE`.";
 
 /// The failure of a command line of `command` that says `cause`.
