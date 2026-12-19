@@ -59,8 +59,8 @@ pub struct Manifest {
     /// compiled form; the generator of the system when it is not given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seed: Option<u64>,
-    /// Whether every formula is calculated, as a forced calculation does, both when the workbook is compiled and in
-    /// every run of the compiled form, and not only what the inputs change and what is volatile.
+    /// Whether every formula is calculated, as a forced calculation does, when the workbook is compiled, and not only
+    /// what is pending in it. The compiled form does not keep it: a run calculates what its inputs change.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub all: bool,
 }

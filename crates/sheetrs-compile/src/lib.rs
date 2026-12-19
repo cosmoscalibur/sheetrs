@@ -129,6 +129,8 @@ pub fn compile_at(
         None => detect(workbook)?,
     };
     manifest.now = now;
+    // The full calculation is of the compilation: a run of the compiled form calculates what its inputs change.
+    manifest.all = false;
     manifest.check()?;
     for input in &manifest.inputs {
         let target = Target::parse(&input.reference)?;

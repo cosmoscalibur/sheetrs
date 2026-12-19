@@ -1549,6 +1549,23 @@ fn all_given_to_compile_calculates_the_formulas_whose_cached_value_the_file_is_t
     Ok(())
 }
 
+#[test]
+fn all_given_to_compile_does_not_make_the_artifact_calculate_every_formula() -> TestResult {
+    let dir = directory("compile-all-manifest")?;
+    let book = cached_book_in(&dir)?;
+    let program = dir.join("program");
+    ok(&sheetrs(&[
+        "compile",
+        &book,
+        "--all",
+        "-o",
+        program.to_str().expect("path"),
+    ])?);
+    let manifest = ok(&Command::new(&program).arg("--manifest").output()?);
+    assert!(!manifest.contains("all"), "{manifest}");
+    Ok(())
+}
+
 /// A run of an artifact with the book embedded that writes the book and the outputs, and their paths.
 fn artifact_run_writing_both(
     dir: &Directory,

@@ -18,18 +18,17 @@ pub struct RunOptions {
     /// it is not given.
     pub seed: Option<u64>,
     /// Whether every formula is calculated, as a forced calculation does, and not only what the
-    /// inputs change and what is volatile; the manifest can ask for it too.
+    /// inputs change and what is volatile.
     pub all: bool,
 }
 
 impl RunOptions {
-    /// The options with what the manifest fixes for the ones that are not given: the moment, the seed and the full
-    /// calculation.
+    /// The options with what the manifest fixes for the ones that are not given: the moment and the seed.
     fn within(&self, manifest: &Manifest) -> Self {
         Self {
             now: self.now.or(manifest.now),
             seed: self.seed.or(manifest.seed),
-            all: self.all || manifest.all,
+            all: self.all,
         }
     }
 }

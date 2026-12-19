@@ -14,8 +14,7 @@
 # Per book: the book is compiled with its detected inputs and outputs (and again with the book embedded, for the
 # sizes); the program runs with the inputs of the book itself, with five numeric inputs moved by 1 % (picked with the
 # seed) and with every numeric input moved by 1 % (`few` and `many`); the book without compiling it runs the same
-# inputs and the two outputs are compared byte by byte; the fourth set, `all`, moves nothing and calculates every
-# formula (`--all`, `calculateAll` in LibreOffice), which is what a forced calculation does. The same inputs go through UNO too (`compile_uno.py`: open the
+# inputs and the two outputs are compared byte by byte. The same inputs go through UNO too (`compile_uno.py`: open the
 # book, put the inputs in with the automatic calculation off, calculate once, read the values of every sheet), so each
 # book and set of inputs has three times and three peaks of memory: LibreOffice, the book without compiling it and
 # the compiled program.
@@ -84,8 +83,6 @@ PY
           echo "$label	artifact_$variant	-	$(stat -c %s "$work/$slug.$variant")	-" >>"$work/results.tsv"
         done
       fi
-      # The artifact of the full calculation is another compilation: what an artifact calculates is fixed when it is compiled.
-      inside "$sheetrs" compile "$path" --now "$now" --seed "$seed" --all -o "$work/$slug.all.bin"
       inside "$work/$slug.bin" --manifest >"$work/$slug.manifest.json"
       inside python3 "$oracle/compile_template_manifest.py" "$work/$slug.manifest.json" "$work/$slug.template.manifest.json"
       inside "$sheetrs" run "$path" --manifest "$work/$slug.template.manifest.json" --now "$now" >"$work/$slug.template.json"
@@ -95,24 +92,20 @@ PY
         | sed "s/^/$label\tperturb_many\t/" >>"$work/results.tsv"
       # Both paths on each set of inputs: the compiled program, and the flow of a runtime that opens the book
       # (`sheetrs run`: the book is read, the inputs go in and what is pending is calculated). Their outputs must be the same bytes.
-      for scenario in base few many all; do
+      for scenario in base few many; do
         args=()
         program="$work/$slug.bin"
         case "$scenario" in
           base) ;;
-          all) args=(--all); program="$work/$slug.all.bin" ;;
           *) args=(--input "$work/$slug.$scenario.inputs.json") ;;
         esac
-        # The program of the artifact has its moment, seed and calculation fixed; `run` takes them as options.
-        run_args=("${args[@]}")
-        [ "$scenario" = all ] && args=()
+        # The program of the artifact has its moment and seed fixed; `run` takes them as options.
         measured "$label" "compiled_$scenario" "$program" "${args[@]}" --output "$work/$slug.$scenario.json"
-        measured "$label" "runtime_$scenario" "$sheetrs" run "$path" --manifest "$work/$slug.manifest.json" --now "$now" --seed "$seed" "${run_args[@]}" --output "$work/$slug.$scenario.runtime.json"
+        measured "$label" "runtime_$scenario" "$sheetrs" run "$path" --manifest "$work/$slug.manifest.json" --now "$now" --seed "$seed" "${args[@]}" --output "$work/$slug.$scenario.runtime.json"
         if [ -z "${NO_UNO:-}" ]; then
           uno_args=()
           case "$scenario" in
             base) ;;
-            all) uno_args=(--all) ;;
             *) uno_args=("$work/$slug.$scenario.inputs.json") ;;
           esac
           measured_uno "$label" "uno_$scenario" "$path" "${uno_args[@]}"
@@ -138,7 +131,7 @@ for line in open(sys.argv[1]):
         rows[(parts[0], parts[1])] = parts
 books = sorted({key[0] for key in rows}, key=lambda name: list(dict.fromkeys(k[0] for k in rows)).index(name))
 for book in books:
-    for scenario in ("base", "few", "many", "all"):
+    for scenario in ("base", "few", "many"):
         c, r = rows.get((book, f"compiled_{scenario}")), rows.get((book, f"runtime_{scenario}"))
         u = rows.get((book, f"uno_{scenario}"))
         if c and r:

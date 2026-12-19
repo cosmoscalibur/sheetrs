@@ -90,7 +90,7 @@ struct CompileArgs {
     /// The locale of the calculation (`en_US` when it is not given).
     #[arg(long, value_name = "TAG", allow_hyphen_values = true)]
     locale: Option<String>,
-    /// Calculates every formula, in the compilation and in every run of the artifact.
+    /// Calculates every formula when it compiles; a run of the artifact calculates what its inputs change.
     #[arg(long)]
     all: bool,
 }

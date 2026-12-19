@@ -1839,11 +1839,22 @@ fn the_seed_given_to_a_run_wins_over_the_one_of_the_manifest() -> TestResult {
 }
 
 #[test]
-fn the_all_of_the_manifest_calculates_every_formula_of_a_run() -> TestResult {
-    let mut program = volatile_program_fixing(|manifest| manifest.all = true)?;
+fn the_all_of_the_manifest_does_not_make_a_run_calculate_every_formula() -> TestResult {
+    let mut trusted = formula("1+1");
+    trusted.value = Value::Number(99.0);
+    trusted.stale = false;
+    let mut book = workbook(
+        &[("S", vec![("A1", trusted), ("A2", formula("RAND()"))])],
+        &[],
+        &[],
+    )?;
+    let mut manifest = detect(&book)?;
+    manifest.all = true;
+    let compiled = compile(&mut book, Some(&manifest), None)?;
+    let mut program = Program::load(&compiled.payload)?;
     program.run(&Values::default(), &only_now(45_123.25))?;
     let report = program.report().expect("report");
-    assert_eq!(report.calculated, report.formulas);
+    assert!(report.calculated < report.formulas, "{report:?}");
     Ok(())
 }
 
@@ -1870,21 +1881,22 @@ fn the_all_of_the_manifest_calculates_the_formulas_the_file_is_trusted_for_when_
 }
 
 #[test]
-fn the_manifest_of_a_compiled_form_states_its_seed_and_all() -> TestResult {
+fn the_manifest_of_a_compiled_form_states_its_seed_and_not_the_all_of_the_compilation() -> TestResult
+{
     let program = volatile_program_fixing(|manifest| {
         manifest.seed = Some(9);
         manifest.all = true;
     })?;
     let text = program.manifest().to_json()?;
     assert!(
-        text.contains(r#""seed": 9"#) && text.contains(r#""all": true"#),
+        text.contains(r#""seed": 9"#) && !text.contains("all"),
         "{text}"
     );
     Ok(())
 }
 
 #[test]
-fn the_manifest_of_a_compiled_form_states_no_seed_and_no_all_unless_they_are_fixed() -> TestResult {
+fn the_manifest_of_a_compiled_form_states_no_seed_unless_it_is_fixed() -> TestResult {
     let text = volatile_program()?.manifest().to_json()?;
     assert!(!text.contains("seed") && !text.contains("all"), "{text}");
     Ok(())

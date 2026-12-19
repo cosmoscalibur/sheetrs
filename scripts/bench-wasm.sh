@@ -6,8 +6,8 @@
 #   scripts/bench-wasm.sh summary <round>     times and peak memory of each step, and the ratio of WebAssembly to native
 # Everything lands in ~/.cache/sheetrs-work/m4/<round>; only counts, times, sizes and memory are written to
 # `results.tsv`, and the books never leave the machine. Per book: the compiler runs native and as a module (the artifact
-# of each one holds the runtime of its own target), and each artifact runs three sets of inputs (`base`, `many`: every
-# numeric input moved by 1 %, and `all`: every formula calculated) compiled and without compiling; the outputs of the
+# of each one holds the runtime of its own target), and each artifact runs two sets of inputs (`base` and `many`: every
+# numeric input moved by 1 %) compiled and without compiling; the outputs of the
 # four runs must be the same bytes.
 set -euo pipefail
 
@@ -61,14 +61,11 @@ PY
       inside bash -c "mkdir -p '$work/runtimes/wasm32-wasip1' && cp '$wasm/sheetrs-runtime.wasm' '$work/runtimes/wasm32-wasip1/'"
       measured "$label" compile_native "$native/sheetrs" compile "$path" --now "$now" --seed 7 -o "$work/$slug.native.bin"
       measured "$label" compile_wasm "${host[@]}" "$wasm/sheetrs.wasm" compile "$path" --now "$now" --seed 7 --target wasm32-wasip1 -o "$slug.wasm"
-      # The artifacts of the full calculation are other compilations: what an artifact calculates is fixed when it is compiled.
-      inside "$native/sheetrs" compile "$path" --now "$now" --seed 7 --all -o "$work/$slug.native.all.bin"
-      inside "${host[@]}" "$wasm/sheetrs.wasm" compile "$path" --now "$now" --seed 7 --all --target wasm32-wasip1 -o "$slug.all.wasm"
       inside "$work/$slug.native.bin" --manifest >"$work/$slug.manifest.json"
       inside python3 "$oracle/compile_template_manifest.py" "$work/$slug.manifest.json" "$work/$slug.template.manifest.json"
       inside "$native/sheetrs" run "$path" --manifest "$work/$slug.template.manifest.json" --now "$now" >"$work/$slug.template.json"
       inside python3 "$oracle/compile_perturb.py" "$work/$slug.template.json" 7 0 "$work/$slug.many.inputs.json" >/dev/null
-      for scenario in base many all; do
+      for scenario in base many; do
         # The native program gets paths as they are; the module sees the work directory as the working one.
         args_native=()
         args_wasm=()
@@ -78,10 +75,9 @@ PY
         run_wasm=()
         case "$scenario" in
           base) ;;
-          all) artifact_native="$work/$slug.native.all.bin"; artifact_wasm="$work/$slug.all.wasm"; run_native=(--all); run_wasm=(--all) ;;
           *) args_native=(--input "$work/$slug.$scenario.inputs.json"); args_wasm=(--input "$slug.$scenario.inputs.json"); run_native=("${args_native[@]}"); run_wasm=("${args_wasm[@]}") ;;
         esac
-        # The artifacts have their moment, seed and calculation fixed; `run` takes them as options.
+        # The artifacts have their moment and seed fixed; `run` takes them as options.
         common=(--now "$now" --seed 7)
         measured "$label" "compiled_native_$scenario" "$artifact_native" "${args_native[@]}" --output "$work/$slug.$scenario.cn.json"
         measured "$label" "runtime_native_$scenario" "$native/sheetrs" run "$path" --manifest "$work/$slug.manifest.json" "${common[@]}" "${run_native[@]}" --output "$work/$slug.$scenario.rn.json"
@@ -95,7 +91,7 @@ PY
           echo "$label	same_$scenario	-	NO	-" >>"$work/results.tsv"
         fi
       done
-      rm -f "$work/$slug".*.json "$work/$slug".native.bin "$work/$slug".native.all.bin "$work/$slug".wasm "$work/$slug".all.wasm
+      rm -f "$work/$slug".*.json "$work/$slug".native.bin "$work/$slug".wasm
       echo "done $label" >&2
     done 3<"$work/books.tsv"
     ;;
@@ -116,7 +112,7 @@ for book in order:
     n, w = rows.get((book, "compile_native")), rows.get((book, "compile_wasm"))
     if n and w:
         print(f"{book}\tcompile\tnative {show(n)}\twasm {show(w)}\ttime {int(w[2]) / int(n[2]):.2f}\tmemory {int(w[3]) / int(n[3]):.2f}")
-    for scenario in ("base", "many", "all"):
+    for scenario in ("base", "many"):
         line = [book, scenario]
         for way in ("compiled", "runtime"):
             a, b = rows.get((book, f"{way}_native_{scenario}")), rows.get((book, f"{way}_wasm_{scenario}"))

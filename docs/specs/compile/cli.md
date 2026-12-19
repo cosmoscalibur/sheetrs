@@ -39,8 +39,10 @@ sheetrs run <book> [--manifest m.json] [--input FILE|-] [--output FILE|-] [--out
   book: an artifact executes itself, and a payload kept apart runs with `sheetrs-runtime --payload FILE`. The options that are
   the artifact's own, `--manifest` (which prints the manifest there), `--payload` and an `--output-book` that
   writes the workbook embedded with `--embed-book`, belong to the artifact and the runtime. What the calculation takes is fixed by
-  the compilation: `--now`, `--seed`, `--locale` and `--all` (or `now`, `seed`, `locale` and `all` of the manifest) are options of
-  `compile` (and of `sheetrs run`, which has no compilation); the artifact has none of them. `--output-book` writes the format
+  the compilation: `--now`, `--seed` and `--locale` (or `now`, `seed` and `locale` of the manifest) are options of
+  `compile` (and of `sheetrs run`, which has no compilation); the artifact has none of them. `--all` (or `all` of the manifest) belongs
+  to the compilation alone: it calculates every formula when the workbook is compiled, and a run of the artifact always calculates
+  what the inputs it is given change, whatever the compilation did; `sheetrs run --all` calculates every formula of that run. `--output-book` writes the format
   of the book it comes from (the book of `run`, the embedded one of an artifact) and refuses a file of another extension.
 - `--now MOMENT` is what `TODAY` and `NOW` give: `local` (the default), `utc`, an offset from UTC (`+05:30`, applied on UTC), an
   ISO 8601 timestamp (`2026-11-27T14:30:00`) or a serial date. A clock is read in each call of `NOW` and `TODAY`; a timestamp or a
@@ -128,7 +130,7 @@ nested_calls = { weakness = 6, risk = 9 }
 | An option that takes a value also takes it after an equals sign, in `run` and in an artifact. | `an_option_of_run_takes_its_value_after_an_equals_sign` and `an_option_of_an_artifact_takes_its_value_after_an_equals_sign` in `sheetrs-cli` |
 | A run with `--locale` calculates every formula. | `run_with_a_locale_calculates_every_formula` in `sheetrs-cli` |
 | `--seed` fixes the result of `RAND` in a run, and `--all` calculates the formulas whose cached value the file is trusted for. | `the_same_seed_repeats_the_result_of_rand`, `another_seed_changes_the_result_of_rand`, `the_seed_seven_gives_the_result_of_rand_of_its_sequence` and `all_calculates_the_formulas_whose_cached_value_the_file_is_trusted_for` in `sheetrs-cli` |
-| `compile --seed` is the seed of every run of the artifact, `compile --all` calculates when it compiles the formulas whose cached value the file is trusted for, and a seed that is no number is an error of use. | `a_seed_given_to_compile_is_the_seed_of_every_run_of_the_artifact`, `all_given_to_compile_calculates_the_formulas_whose_cached_value_the_file_is_trusted_for` and `compile_refuses_a_seed_that_is_no_number` in `sheetrs-cli` |
+| `compile --seed` is the seed of every run of the artifact, `compile --all` calculates when it compiles the formulas whose cached value the file is trusted for without making a run of the artifact calculate more than its inputs change, and a seed that is no number is an error of use. | `a_seed_given_to_compile_is_the_seed_of_every_run_of_the_artifact`, `all_given_to_compile_calculates_the_formulas_whose_cached_value_the_file_is_trusted_for`, `all_given_to_compile_does_not_make_the_artifact_calculate_every_formula` and `compile_refuses_a_seed_that_is_no_number` in `sheetrs-cli` |
 | `run` reads a CSV book. | `run_reads_a_csv_book` in `sheetrs-cli` |
 | The `--locale` of `run` wins over the `locale` of its manifest. | `the_locale_option_wins_over_the_locale_of_the_manifest_of_a_run` in `sheetrs-cli` |
 | `--output-book` of `run` writes the calculated values and the whole workbook, and the data output beside it is the one of the same run; with only the book nothing is printed. | `the_book_that_run_writes_has_the_calculated_values`, `the_book_that_run_writes_is_the_whole_workbook`, `the_data_output_of_a_run_that_writes_a_book_is_the_one_of_the_calculation`, and `run_with_only_an_output_book_prints_no_data` in `sheetrs-cli` |

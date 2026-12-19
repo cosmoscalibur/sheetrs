@@ -24,10 +24,9 @@ run puts the inputs in, calculates what depends on the inputs that changed, and 
 - **Output data.** `{"version": 1, "outputs": {...}}`: a cell is a value, a range a list of rows; an empty cell is `null`, an
   error `{"error": "#DIV/0!"}`, a boolean `true` or `false`. Numbers are written with the shortest text that reads back as the
   same bits.
-- **`--all`** of `compile` and of `sheetrs run` (or `all` in the manifest) calculates every formula, as a forced calculation
-  does, and not only what the inputs change, the volatile formulas and those that read them; the compiled form and
-  `sheetrs run` on the book give the same bytes in both modes. In a compiled form it is fixed by the compilation: every run
-  calculates everything.
+- **`--all`** of `sheetrs run` calculates every formula, as a forced calculation does, and not only what the inputs change, the
+  volatile formulas and those that read them. `--all` of `compile` (or `all` in the manifest) calculates every formula when the
+  workbook is compiled and has no effect on the artifact: a run of it calculates what the inputs it is given change.
 - **The embedded workbook.** Only the compiler reads a book. With `--embed-book` the artifact carries the original file as
   the template of the book it writes, and nothing is pruned from its compiled form, since every cell of the template takes its
   value from it. `--output-book FILE` writes the template, in the format of the embedded book (a file of another extension is refused),
