@@ -1609,6 +1609,34 @@ fn run_takes_the_names_that_the_workbook_defines_as_inputs_and_outputs() -> Test
 }
 
 #[test]
+fn run_takes_the_names_that_an_ods_workbook_defines() -> TestResult {
+    let dir = directory("run-defined-names-ods")?;
+    let named = named_book_in(&dir)?;
+    let workbook = sheetrs_xlsx::read(std::fs::File::open(&named)?)?;
+    let ods = dir.join("named.ods");
+    sheetrs_ods::write(&workbook, std::fs::File::create(&ods)?)?;
+    let manifest = dir.join("manifest.json");
+    std::fs::write(
+        &manifest,
+        r#"{"inputs": [{"name": "Entrada"}], "outputs": [{"name": "Resultado"}]}"#,
+    )?;
+    let input = dir.join("in.json");
+    std::fs::write(&input, r#"{"Entrada": 10}"#)?;
+    assert_eq!(
+        ok(&sheetrs(&[
+            "run",
+            ods.to_str().expect("path"),
+            "--manifest",
+            manifest.to_str().expect("path"),
+            "--input",
+            input.to_str().expect("path"),
+        ])?),
+        "{\"version\":1,\"outputs\":{\"Resultado\":30.0}}\n"
+    );
+    Ok(())
+}
+
+#[test]
 fn an_artifact_compiled_with_the_names_of_the_workbook_states_their_references() -> TestResult {
     let dir = directory("compile-defined-names")?;
     let xlsx = named_book_in(&dir)?;

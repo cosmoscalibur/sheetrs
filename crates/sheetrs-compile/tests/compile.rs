@@ -859,6 +859,103 @@ fn an_entry_with_a_reference_keeps_it_and_takes_its_name_as_an_alias() -> TestRe
     Ok(())
 }
 
+fn reference_stated_for(
+    book: &mut Workbook,
+    entry: &str,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let manifest =
+        Manifest::from_json(format!(r#"{{"inputs": [{{"name": "{entry}"}}]}}"#).as_bytes())?;
+    let compiled = compile(book, Some(&manifest), None)?;
+    let stated = Program::load(&compiled.payload)?.manifest().inputs[0]
+        .reference
+        .clone();
+    Ok(stated.expect("a reference"))
+}
+
+#[test]
+fn a_name_that_stands_for_a_range_gives_the_range() -> TestResult {
+    let mut book = workbook(
+        &[("S", vec![("A1", num(1.0)), ("B2", num(2.0))])],
+        &[("Block", "S!$B$2:$A$1")],
+        &[],
+    )?;
+    assert_eq!(reference_stated_for(&mut book, "Block")?, "S!A1:B2");
+    Ok(())
+}
+
+#[test]
+fn a_name_that_stands_for_a_cell_of_a_sheet_with_a_space_gives_the_quoted_sheet() -> TestResult {
+    let mut book = workbook(
+        &[("My Sheet", vec![("A1", num(1.0))])],
+        &[("Quoted", "'My Sheet'!$A$1")],
+        &[],
+    )?;
+    assert_eq!(reference_stated_for(&mut book, "Quoted")?, "'My Sheet'!A1");
+    Ok(())
+}
+
+#[test]
+fn a_name_is_found_without_regard_to_case() -> TestResult {
+    let mut book = book_with_defined_names()?;
+    assert_eq!(reference_stated_for(&mut book, "rate")?, "S!A1");
+    Ok(())
+}
+
+#[test]
+fn a_name_of_a_sheet_does_not_hide_the_name_of_the_workbook() -> TestResult {
+    let mut book = book_with_defined_names()?;
+    book.define_name(sheetrs_core::NamedExpression {
+        name: "Rate".to_owned(),
+        scope: Some(0),
+        expression: "S!$B$1".to_owned(),
+        hidden: false,
+    });
+    assert_eq!(reference_stated_for(&mut book, "Rate")?, "S!A1");
+    Ok(())
+}
+
+#[test]
+fn a_name_that_is_not_one_cell_or_one_range_of_one_sheet_is_refused() -> TestResult {
+    for (name, expression) in [
+        ("Column", "S!$A:$A"),
+        ("Row", "S!$1:$1"),
+        ("Sheets", "S:T!$A$1"),
+        ("Missing", "Nope!$A$1"),
+        ("Alias", "Rate"),
+        ("Number", "5"),
+    ] {
+        let mut book = workbook(
+            &[("S", vec![("A1", num(1.0))]), ("T", vec![("A1", num(2.0))])],
+            &[("Rate", "S!$A$1"), (name, expression)],
+            &[],
+        )?;
+        let manifest =
+            Manifest::from_json(format!(r#"{{"inputs": [{{"name": "{name}"}}]}}"#).as_bytes())?;
+        assert!(
+            matches!(
+                compile(&mut book, Some(&manifest), None),
+                Err(Error::Manifest(ref text)) if text.contains(name)
+            ),
+            "{name}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn the_entry_points_of_a_run_of_a_workbook_resolve_the_names_of_the_manifest() -> TestResult {
+    let manifest =
+        Manifest::from_json(br#"{"inputs": [{"name": "Rate"}], "outputs": [{"name": "Result"}]}"#)?;
+    let inputs = Values(vec![("Rate".to_owned(), Data::Cell(number(5.0)))]);
+    let (book, _) =
+        sheetrs_compile::run_workbook(&manifest, book_with_defined_names()?, &inputs, &clock())?;
+    assert_eq!(
+        sheetrs_compile::read_outputs(&manifest, &book)?.0,
+        vec![("Result".to_owned(), Data::Cell(number(50.0)))]
+    );
+    Ok(())
+}
+
 #[test]
 fn a_name_that_the_workbook_does_not_define_is_refused() -> TestResult {
     let mut book = book_with_defined_names()?;

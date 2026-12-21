@@ -573,13 +573,15 @@ pub fn macro_warning(workbook: &Workbook) -> Option<sheetrs_core::SecurityWarnin
 ///
 /// # Errors
 ///
-/// [`Error::Manifest`] when an input does not name a place of the workbook, and the errors of the calculation.
+/// [`Error::Manifest`] when an input does not name a place of the workbook or names one of the workbook that is not one
+/// (see [`Manifest::resolve`]), and the errors of the calculation.
 pub fn run_workbook(
     manifest: &Manifest,
     mut workbook: Workbook,
     inputs: &Values,
     options: &RunOptions,
 ) -> Result<(Workbook, sheetrs_calc::Report), Error> {
+    let manifest = &manifest.resolve(&workbook)?;
     let places = places_of_inputs(manifest, &workbook)?;
     let changed = apply(&mut workbook, &places, inputs)?;
     let report = calculate_pending(&mut workbook, &changed, manifest, options)?;
@@ -590,9 +592,10 @@ pub fn run_workbook(
 ///
 /// # Errors
 ///
-/// [`Error::Manifest`] when an output does not name a place of the workbook.
+/// [`Error::Manifest`] when an output does not name a place of the workbook or names one of the workbook that is not one
+/// (see [`Manifest::resolve`]).
 pub fn read_outputs(manifest: &Manifest, workbook: &Workbook) -> Result<Values, Error> {
-    let outputs = places_of_outputs(manifest, workbook)?;
+    let outputs = places_of_outputs(&manifest.resolve(workbook)?, workbook)?;
     Ok(Values(
         outputs
             .iter()

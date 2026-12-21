@@ -103,9 +103,10 @@ impl Manifest {
         Ok(manifest)
     }
 
-    /// The manifest with the reference of each entry that has only a name: the cell or the range that the name of the
-    /// workbook of that name stands for. A name of a sheet is not one of the workbook, and an entry that has a reference
-    /// keeps it and takes the name as the alias that the data uses.
+    /// The manifest with the reference of each entry that has only a name: the cell or the range that the defined name
+    /// `name` of the workbook stands for. A name of a sheet is not one of the workbook, a name that stands for another
+    /// name is not a cell or a range, and an entry that has a reference keeps it and takes the name as the alias that the
+    /// data uses.
     ///
     /// # Errors
     ///
@@ -279,7 +280,7 @@ fn defined_target(workbook: &Workbook, name: &str) -> Result<Target, Error> {
         Area::Range(first, last) => (corner(&first), corner(&last)),
         Area::Columns(..) | Area::Rows(..) => return Err(not_a_place()),
     };
-    Ok(Target::of(
+    let target = Target::of(
         sheet,
         CellPos {
             row: first.row.min(last.row),
@@ -289,5 +290,11 @@ fn defined_target(workbook: &Workbook, name: &str) -> Result<Target, Error> {
             row: first.row.max(last.row),
             col: first.col.max(last.col),
         },
-    ))
+    );
+    target.sheet_index(workbook).map_err(|_| {
+        Error::Manifest(format!(
+            "the name {name:?} of the workbook stands for a sheet that the workbook does not have"
+        ))
+    })?;
+    Ok(target)
 }
