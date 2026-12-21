@@ -218,8 +218,8 @@ impl Entries {
             }
             Names::Defined(pairs) => {
                 for (name, reference) in &pairs.0 {
+                    Target::parse(reference)?;
                     keep(name.clone())?;
-                    keep(Target::parse(reference)?.to_string())?;
                 }
             }
         }
@@ -227,8 +227,8 @@ impl Entries {
             keep(Target::parse(reference)?.to_string())?;
         }
         for (name, reference) in &self.aliases.0 {
+            Target::parse(reference)?;
             keep(name.clone())?;
-            keep(Target::parse(reference)?.to_string())?;
         }
         Ok(())
     }
@@ -390,24 +390,19 @@ impl Manifest {
     }
 }
 
-/// The name of the workbook that stands for exactly `target`, when it has one: a cell or a range that the workbook names
-/// is written in the manifest by its name.
-pub(crate) fn name_standing_for(workbook: &Workbook, target: &Target) -> Option<String> {
-    let sheet = target.sheet_index(workbook).ok()?;
+/// The names of the workbook (not hidden, not of a sheet) that stand for a cell or a range of one sheet, each with that
+/// cell or range and the index of its sheet, in the order the workbook defines them.
+pub(crate) fn named_ranges(workbook: &Workbook) -> Vec<(String, Target, usize)> {
     workbook
         .names()
         .iter()
         .filter(|defined| defined.scope.is_none() && !defined.hidden)
-        .find(|defined| {
-            defined_target(workbook, &defined.name).is_ok_and(|found| {
-                found
-                    .sheet_index(workbook)
-                    .is_ok_and(|index| index == sheet)
-                    && found.first == target.first
-                    && found.last == target.last
-            })
+        .filter_map(|defined| {
+            let target = defined_target(workbook, &defined.name).ok()?;
+            let sheet = target.sheet_index(workbook).ok()?;
+            Some((defined.name.clone(), target, sheet))
         })
-        .map(|defined| defined.name.clone())
+        .collect()
 }
 
 /// The cell or the range that the name of the workbook `name` stands for.

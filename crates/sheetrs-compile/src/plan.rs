@@ -9,7 +9,7 @@ use sheetrs_formula::ast::{Function, Kind};
 use sheetrs_formula::{Context, Dialect, parse_as_loaded, parse_name, visit};
 
 use crate::cells::CellSet;
-use crate::manifest::{Entries, Manifest, Names, Pairs, VERSION, name_standing_for};
+use crate::manifest::{Entries, Manifest, Names, Pairs, VERSION, named_ranges};
 use crate::model::dialect_of;
 use crate::{Error, Target};
 
@@ -64,24 +64,41 @@ fn column_runs<L: Ord + Copy>(
     runs
 }
 
-/// The entries for the rectangles `targets`: a rectangle that the workbook names is written by its name, with its
-/// definition, and any other by its reference.
-fn entries_of(workbook: &Workbook, targets: &[Target]) -> Entries {
-    let mut named = Vec::new();
-    let mut refs = Vec::new();
-    for target in targets {
-        match name_standing_for(workbook, target) {
-            Some(name) => named.push((name, target.to_string())),
-            None => refs.push(target.to_string()),
-        }
-    }
+/// The entries for the rectangles `targets`: every rectangle by its reference, and every named range of the workbook that
+/// overlaps one of them by its name with its definition. A named range of the inputs holds no formula, since an input
+/// does not.
+fn entries_of(workbook: &Workbook, targets: &[Target], inputs: bool) -> Entries {
+    let overlaps = |sheet: usize, range: &Target| {
+        targets.iter().any(|target| {
+            target
+                .sheet_index(workbook)
+                .is_ok_and(|index| index == sheet)
+                && target.first.row <= range.last.row
+                && range.first.row <= target.last.row
+                && target.first.col <= range.last.col
+                && range.first.col <= target.last.col
+        })
+    };
+    let holds_formula = |sheet: usize, range: &Target| {
+        workbook.sheets().nth(sheet).is_some_and(|view| {
+            view.cells_in(range.first, range.last)
+                .any(|(_, cell)| cell.formula.is_some())
+        })
+    };
+    let named: Vec<(String, String)> = named_ranges(workbook)
+        .into_iter()
+        .filter(|(_, range, sheet)| {
+            overlaps(*sheet, range) && !(inputs && holds_formula(*sheet, range))
+        })
+        .map(|(name, range, _)| (name, range.to_string()))
+        .collect();
     Entries {
         names: if named.is_empty() {
             Names::default()
         } else {
             Names::Defined(Pairs(named))
         },
-        refs,
+        refs: targets.iter().map(Target::to_string).collect(),
         ..Entries::default()
     }
 }
@@ -169,8 +186,8 @@ pub fn detect(workbook: &Workbook) -> Result<Manifest, Error> {
     }
     Ok(Manifest {
         version: VERSION,
-        inputs: entries_of(workbook, &inputs),
-        outputs: entries_of(workbook, &outputs),
+        inputs: entries_of(workbook, &inputs, true),
+        outputs: entries_of(workbook, &outputs, false),
         locale: None,
         now: None,
         seed: None,

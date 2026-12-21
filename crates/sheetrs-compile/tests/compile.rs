@@ -103,23 +103,49 @@ fn detected_references() -> Result<(Vec<String>, Vec<String>), Box<dyn std::erro
     Ok((targets(manifest.outputs)?, targets(manifest.inputs)?))
 }
 
+fn names_of(entries: &sheetrs_compile::Entries) -> Vec<&str> {
+    match &entries.names {
+        sheetrs_compile::Names::Defined(pairs) => {
+            pairs.0.iter().map(|(name, _)| name.as_str()).collect()
+        }
+        sheetrs_compile::Names::Declared(names) => names.iter().map(String::as_str).collect(),
+    }
+}
+
 #[test]
-fn detection_writes_a_range_that_the_workbook_names_by_its_name() -> TestResult {
-    let manifest = detect(&model()?)?;
-    assert_eq!(
-        manifest.inputs.names,
-        sheetrs_compile::Names::Defined(sheetrs_compile::Pairs(vec![(
-            "Rate".to_owned(),
-            "Data!B1".to_owned()
-        )]))
-    );
-    assert!(
-        !manifest
-            .inputs
-            .refs
-            .iter()
-            .any(|reference| reference == "Data!B1")
-    );
+fn detection_lists_every_named_range_of_each_side_and_every_continuous_range() -> TestResult {
+    let book = workbook(
+        &[(
+            "S",
+            vec![
+                ("A1", num(1.0)),
+                ("A2", num(2.0)),
+                ("A3", num(3.0)),
+                ("B1", formula("A1+A2+A3")),
+            ],
+        )],
+        &[
+            ("First", "S!$A$1"),
+            ("Whole", "S!$A$1:$A$3"),
+            ("Result", "S!$B$1"),
+            ("Both", "S!$A$1:$B$1"),
+            ("Far", "S!$D$9"),
+        ],
+        &[],
+    )?;
+    let manifest = detect(&book)?;
+    assert_eq!(names_of(&manifest.inputs), ["First", "Whole"]);
+    assert_eq!(manifest.inputs.refs, ["S!A1:A3"]);
+    assert_eq!(names_of(&manifest.outputs), ["Result", "Both"]);
+    assert_eq!(manifest.outputs.refs, ["S!B1"]);
+    Ok(())
+}
+
+#[test]
+fn a_detected_manifest_with_names_and_references_of_the_same_range_compiles() -> TestResult {
+    let mut book = model()?;
+    let manifest = detect(&book)?;
+    compile(&mut book, Some(&manifest), None)?;
     Ok(())
 }
 
@@ -1074,13 +1100,17 @@ fn a_name_listed_twice_with_another_case_is_refused() {
 }
 
 #[test]
-fn a_name_and_the_reference_it_stands_for_are_one_entry_once_resolved() -> TestResult {
+fn a_name_and_a_reference_of_the_same_cell_are_both_entries() -> TestResult {
     let manifest =
         Manifest::from_json(br#"{"version": 1, "inputs": {"names": ["Rate"], "refs": ["S!A1"]}}"#)?;
-    assert!(matches!(
-        manifest.resolve(&book_with_defined_names()?),
-        Err(Error::Duplicate(reference)) if reference == "S!A1"
-    ));
+    let resolved = manifest.resolve(&book_with_defined_names()?)?;
+    let keys: Vec<Option<&str>> = resolved
+        .inputs
+        .places()?
+        .iter()
+        .map(|(name, _)| *name)
+        .collect();
+    assert_eq!(keys, vec![Some("Rate"), None]);
     Ok(())
 }
 
@@ -1147,7 +1177,7 @@ fn an_alias_written_twice_is_refused() {
 fn a_reference_that_is_listed_twice_is_refused() {
     for text in [
         r#"{"version": 1, "inputs": {"refs": ["S!A1", "S!A1"]}}"#,
-        r#"{"version": 1, "inputs": {"refs": ["S!A1"], "aliases": {"x": "S!A1"}}}"#,
+        r#"{"version": 1, "inputs": {"names": ["x"], "aliases": {"x": "S!A1"}}}"#,
     ] {
         assert!(matches!(
             Manifest::from_json(text.as_bytes()),
