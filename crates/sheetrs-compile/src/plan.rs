@@ -105,7 +105,7 @@ pub fn detect(workbook: &Workbook) -> Result<Manifest, Error> {
         for (first, last, ()) in rectangles(formulas) {
             outputs.push(Output {
                 name: None,
-                reference: Target::of(view.name(), first, last).to_string(),
+                reference: Some(Target::of(view.name(), first, last).to_string()),
             });
         }
     }
@@ -147,7 +147,7 @@ pub fn detect(workbook: &Workbook) -> Result<Manifest, Error> {
         for (first, last, ()) in rectangles(constants) {
             inputs.push(Input {
                 name: None,
-                reference: Target::of(view.name(), first, last).to_string(),
+                reference: Some(Target::of(view.name(), first, last).to_string()),
             });
         }
     }
@@ -352,7 +352,7 @@ pub(crate) fn keep(workbook: &Workbook, manifest: &Manifest) -> Result<Kept, Err
     let mut set = CellSet::new();
     let mut seeds: Vec<(usize, CellPos, CellPos)> = Vec::new();
     for output in &manifest.outputs {
-        let target = Target::parse(&output.reference)?;
+        let target = output.target()?;
         let sheet = target.sheet_index(workbook)?;
         set.add(
             (sheet, sheet),
@@ -362,7 +362,7 @@ pub(crate) fn keep(workbook: &Workbook, manifest: &Manifest) -> Result<Kept, Err
         seeds.push((sheet, target.first, target.last));
     }
     for input in &manifest.inputs {
-        let target = Target::parse(&input.reference)?;
+        let target = input.target()?;
         let sheet = target.sheet_index(workbook)?;
         set.add(
             (sheet, sheet),

@@ -338,7 +338,7 @@ pub fn execute_workbook(
         output_book_format(path, format)?;
     }
     let manifest = match manifest {
-        Some(declared) => declared,
+        Some(declared) => declared.resolve(&workbook)?,
         None => sheetrs_compile::detect(&workbook)?,
     };
     if let Some(warning) = sheetrs_compile::macro_warning(&workbook) {

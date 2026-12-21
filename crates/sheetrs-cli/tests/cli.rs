@@ -1566,6 +1566,91 @@ fn all_given_to_compile_does_not_make_the_artifact_calculate_every_formula() -> 
     Ok(())
 }
 
+/// `model.xlsx` of [`book`] with the names `Entrada` (`Model!A1`) and `Resultado` (`Model!B1`) defined.
+fn named_book_in(dir: &Directory) -> Result<String, Box<dyn std::error::Error>> {
+    let xlsx = dir.join("named.xlsx");
+    book(&xlsx)?;
+    let mut workbook = sheetrs_xlsx::read(std::fs::File::open(&xlsx)?)?;
+    for (name, expression) in [("Entrada", "Model!$A$1"), ("Resultado", "Model!$B$1")] {
+        workbook.define_name(sheetrs_core::NamedExpression {
+            name: name.to_owned(),
+            scope: None,
+            expression: expression.to_owned(),
+            hidden: false,
+        });
+    }
+    sheetrs_xlsx::write(&workbook, std::fs::File::create(&xlsx)?)?;
+    Ok(xlsx.to_str().expect("path").to_owned())
+}
+
+#[test]
+fn run_takes_the_names_that_the_workbook_defines_as_inputs_and_outputs() -> TestResult {
+    let dir = directory("run-defined-names")?;
+    let xlsx = named_book_in(&dir)?;
+    let manifest = dir.join("manifest.json");
+    std::fs::write(
+        &manifest,
+        r#"{"inputs": [{"name": "Entrada"}], "outputs": [{"name": "Resultado"}]}"#,
+    )?;
+    let input = dir.join("in.json");
+    std::fs::write(&input, r#"{"Entrada": 10}"#)?;
+    assert_eq!(
+        ok(&sheetrs(&[
+            "run",
+            &xlsx,
+            "--manifest",
+            manifest.to_str().expect("path"),
+            "--input",
+            input.to_str().expect("path"),
+        ])?),
+        "{\"version\":1,\"outputs\":{\"Resultado\":30.0}}\n"
+    );
+    Ok(())
+}
+
+#[test]
+fn an_artifact_compiled_with_the_names_of_the_workbook_states_their_references() -> TestResult {
+    let dir = directory("compile-defined-names")?;
+    let xlsx = named_book_in(&dir)?;
+    let manifest = dir.join("manifest.json");
+    std::fs::write(
+        &manifest,
+        r#"{"inputs": [{"name": "Entrada"}], "outputs": [{"name": "Resultado"}]}"#,
+    )?;
+    let program = dir.join("program");
+    ok(&sheetrs(&[
+        "compile",
+        &xlsx,
+        "--manifest",
+        manifest.to_str().expect("path"),
+        "-o",
+        program.to_str().expect("path"),
+    ])?);
+    let stated = ok(&Command::new(&program).arg("--manifest").output()?);
+    assert!(
+        stated.contains(r#""ref": "Model!A1""#) && stated.contains(r#""ref": "Model!B1""#),
+        "{stated}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_name_that_the_workbook_does_not_define_is_an_error_that_names_the_manifest() -> TestResult {
+    let dir = directory("run-undefined-name")?;
+    let xlsx = named_book_in(&dir)?;
+    let manifest = dir.join("manifest.json");
+    std::fs::write(&manifest, r#"{"outputs": [{"name": "Ausente"}]}"#)?;
+    let refused = sheetrs(&["run", &xlsx, "--manifest", manifest.to_str().expect("path")])?;
+    assert_eq!(refused.status.code(), Some(1));
+    let message = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        message.starts_with(&format!("error: {}", manifest.display()))
+            && message.contains("Ausente"),
+        "{message}"
+    );
+    Ok(())
+}
+
 /// A run of an artifact with the book embedded that writes the book and the outputs, and their paths.
 fn artifact_run_writing_both(
     dir: &Directory,

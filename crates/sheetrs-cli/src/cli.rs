@@ -254,7 +254,7 @@ fn compile_command(args: CompileArgs) -> Result<(), Failure> {
     } = args;
     let (mut workbook, original) = read_book_file(&book)?;
     let declared = match &manifest {
-        Some(path) => Some(read_manifest(path)?),
+        Some(path) => Some(read_manifest(path, &workbook)?),
         None => None,
     };
     let fixed = Fixed { locale, seed, all };
@@ -295,9 +295,10 @@ fn compile_command(args: CompileArgs) -> Result<(), Failure> {
     Ok(())
 }
 
-/// The manifest in the file at `path`; the error names the file.
-fn read_manifest(path: &Path) -> Result<Manifest, Failure> {
+/// The manifest in the file at `path`, with the names of the workbook that it uses resolved; the error names the file.
+fn read_manifest(path: &Path, workbook: &Workbook) -> Result<Manifest, Failure> {
     Manifest::from_json(&read_file(path)?)
+        .and_then(|manifest| manifest.resolve(workbook))
         .map_err(|error| format!("{}: {error}", path.display()).into())
 }
 
@@ -336,7 +337,7 @@ fn run_command(command: RunCommand) -> Result<(), Failure> {
     }
     let (mut workbook, book) = read_book_file(&source)?;
     let manifest = match &declared {
-        Some(path) => Some(read_manifest(path)?),
+        Some(path) => Some(read_manifest(path, &workbook)?),
         None => None,
     };
     let fixed = Fixed {

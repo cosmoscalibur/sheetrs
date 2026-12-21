@@ -72,7 +72,7 @@ fn places_of_inputs(manifest: &Manifest, workbook: &Workbook) -> Result<Inputs, 
         .inputs
         .iter()
         .map(|input: &Input| {
-            let target = Target::parse(&input.reference)?;
+            let target = input.target()?;
             Place::of(&target, input.name.as_deref(), workbook)
         })
         .collect::<Result<Vec<_>, Error>>()?;
@@ -84,7 +84,7 @@ fn places_of_outputs(manifest: &Manifest, workbook: &Workbook) -> Result<Vec<Pla
         .outputs
         .iter()
         .map(|output: &Output| {
-            let target = Target::parse(&output.reference)?;
+            let target = output.target()?;
             Place::of(&target, output.name.as_deref(), workbook)
         })
         .collect()

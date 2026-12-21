@@ -93,8 +93,16 @@ fn number(value: f64) -> Scalar {
 fn detected_references() -> Result<(Vec<String>, Vec<String>), Box<dyn std::error::Error>> {
     let manifest = detect(&model()?)?;
     Ok((
-        manifest.outputs.into_iter().map(|o| o.reference).collect(),
-        manifest.inputs.into_iter().map(|i| i.reference).collect(),
+        manifest
+            .outputs
+            .into_iter()
+            .filter_map(|o| o.reference)
+            .collect(),
+        manifest
+            .inputs
+            .into_iter()
+            .filter_map(|i| i.reference)
+            .collect(),
     ))
 }
 
@@ -142,7 +150,7 @@ fn inputs_of(
     Ok(detect(&book)?
         .inputs
         .into_iter()
-        .map(|input| input.reference)
+        .filter_map(|input| input.reference)
         .collect())
 }
 
@@ -791,6 +799,94 @@ fn a_manifest_that_states_no_version_is_of_the_current_one() -> TestResult {
     let manifest = Manifest::from_json(br#"{"outputs": [{"ref": "S!A1"}]}"#)?;
     assert_eq!(manifest.version, sheetrs_compile::MANIFEST_VERSION);
     Ok(())
+}
+
+fn book_with_defined_names() -> Result<Workbook, Box<dyn std::error::Error>> {
+    workbook(
+        &[("S", vec![("A1", num(2.0)), ("B1", formula("A1*10"))])],
+        &[
+            ("Rate", "S!$A$1"),
+            ("Result", "S!$B$1"),
+            ("Twice", "S!$A$1*2"),
+        ],
+        &[],
+    )
+}
+
+fn run_with_the_names_of_the_book(manifest: &[u8]) -> Result<Values, Box<dyn std::error::Error>> {
+    let mut book = book_with_defined_names()?;
+    let compiled = compile(&mut book, Some(&Manifest::from_json(manifest)?), None)?;
+    let mut program = Program::load(&compiled.payload)?;
+    let inputs = Values(vec![("Rate".to_owned(), Data::Cell(number(5.0)))]);
+    Ok(program.run(&inputs, &clock())?)
+}
+
+#[test]
+fn an_input_and_an_output_that_name_the_workbook_take_its_cell() -> TestResult {
+    let outputs = run_with_the_names_of_the_book(
+        br#"{"inputs": [{"name": "Rate"}], "outputs": [{"name": "Result"}]}"#,
+    )?;
+    assert_eq!(
+        outputs.0,
+        vec![("Result".to_owned(), Data::Cell(number(50.0)))]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_name_of_the_workbook_resolves_to_the_reference_that_the_compiled_form_states() -> TestResult {
+    let mut book = book_with_defined_names()?;
+    let manifest =
+        Manifest::from_json(br#"{"inputs": [{"name": "Rate"}], "outputs": [{"name": "Result"}]}"#)?;
+    let compiled = compile(&mut book, Some(&manifest), None)?;
+    let stated = Program::load(&compiled.payload)?.manifest().to_json()?;
+    assert!(
+        stated.contains(r#""ref": "S!A1""#) && stated.contains(r#""ref": "S!B1""#),
+        "{stated}"
+    );
+    Ok(())
+}
+
+#[test]
+fn an_entry_with_a_reference_keeps_it_and_takes_its_name_as_an_alias() -> TestResult {
+    let outputs = run_with_the_names_of_the_book(
+        br#"{"inputs": [{"name": "Rate", "ref": "S!A1"}], "outputs": [{"name": "total", "ref": "S!B1"}]}"#,
+    )?;
+    assert_eq!(
+        outputs.0,
+        vec![("total".to_owned(), Data::Cell(number(50.0)))]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_name_that_the_workbook_does_not_define_is_refused() -> TestResult {
+    let mut book = book_with_defined_names()?;
+    let manifest = Manifest::from_json(br#"{"outputs": [{"name": "Missing"}]}"#)?;
+    assert!(matches!(
+        compile(&mut book, Some(&manifest), None),
+        Err(Error::Manifest(text)) if text.contains("Missing")
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_name_of_the_workbook_that_is_not_a_cell_or_a_range_is_refused() -> TestResult {
+    let mut book = book_with_defined_names()?;
+    let manifest = Manifest::from_json(br#"{"inputs": [{"name": "Twice"}]}"#)?;
+    assert!(matches!(
+        compile(&mut book, Some(&manifest), None),
+        Err(Error::Manifest(text)) if text.contains("Twice")
+    ));
+    Ok(())
+}
+
+#[test]
+fn an_entry_without_a_name_and_without_a_reference_is_refused() {
+    assert!(matches!(
+        Manifest::from_json(br#"{"inputs": [{}]}"#),
+        Err(Error::Manifest(_))
+    ));
 }
 
 #[test]

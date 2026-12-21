@@ -101,6 +101,10 @@ pub fn compile_at(
     book: Option<Book>,
     now: Option<Now>,
 ) -> Result<Compiled, Error> {
+    let resolved = manifest
+        .map(|declared| declared.resolve(workbook))
+        .transpose()?;
+    let manifest = resolved.as_ref();
     let mut all = manifest.is_some_and(|declared| declared.all);
     if let Some(seed) = manifest.and_then(|declared| declared.seed) {
         workbook.set_environment(sheetrs_core::Environment {
@@ -133,7 +137,7 @@ pub fn compile_at(
     manifest.all = false;
     manifest.check()?;
     for input in &manifest.inputs {
-        let target = Target::parse(&input.reference)?;
+        let target = input.target()?;
         let sheet = target.sheet_index(workbook)?;
         let view = workbook.sheets().nth(sheet);
         let holds_formula = view.is_some_and(|view| {
@@ -141,11 +145,11 @@ pub fn compile_at(
                 .any(|(_, cell)| cell.formula.is_some())
         });
         if holds_formula {
-            return Err(Error::InputIsFormula(input.reference.clone()));
+            return Err(Error::InputIsFormula(target.to_string()));
         }
     }
     for output in &manifest.outputs {
-        Target::parse(&output.reference)?.sheet_index(workbook)?;
+        output.target()?.sheet_index(workbook)?;
     }
     // An artifact that carries the file writes the whole workbook, so nothing is pruned from the
     // compiled form: a pruned cell would keep, in the book written, the value it had in the file.

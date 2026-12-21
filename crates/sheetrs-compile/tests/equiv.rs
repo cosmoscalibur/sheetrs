@@ -277,7 +277,7 @@ fn assert_compiled_matches_the_workbook(
     let targets: Vec<Target> = Manifest::from_json(&compiled.payload.manifest)?
         .outputs
         .iter()
-        .map(|output| Target::parse(&output.reference))
+        .map(sheetrs_compile::Output::target)
         .collect::<Result<_, _>>()?;
     let mut scenarios: Vec<&[(&str, &str, CellInput)]> = vec![&[]];
     scenarios.extend(book.scenarios.iter().map(Vec::as_slice));
