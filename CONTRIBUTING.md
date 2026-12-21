@@ -123,6 +123,14 @@ The formula engine is measured on the same books against `calculateAll` of the o
 (`measure <round> [seed] [count]`, `summary <round>`, `clean <round>`); the figures are in
 [the profile of the formulas](docs/specs/formulas/profile.md).
 
+## Security advisories
+
+`scripts/audit.sh` checks `Cargo.lock` against the RustSec advisory database with `cargo-audit` (version pinned in
+the script). It is a development tool for local validation: the first run installs it into the cargo cache of the
+container, and nothing is installed on the machine nor added to the workspace. Run it before merging and after any
+change of `Cargo.lock`; `--deny warnings` also fails on yanked and unmaintained crates. A finding is fixed with
+`scripts/run.sh cargo update -p <crate>`, which keeps the version requirements of `Cargo.toml`.
+
 ## Profiling
 
 `perf`, `cargo flamegraph` and `rustfilt` (versions in `ci/Dockerfile`) are development dependencies
