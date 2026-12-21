@@ -422,7 +422,7 @@ const NOW_SPELLINGS: [&str; 5] = [
 fn manifest_now_is_read_from_its_value() -> TestResult {
     for written in NOW_SPELLINGS {
         let manifest =
-            Manifest::from_json(format!(r#"{{"version": 2, "now": {written}}}"#).as_bytes())?;
+            Manifest::from_json(format!(r#"{{"version": 1, "now": {written}}}"#).as_bytes())?;
         assert!(manifest.now.is_some(), "{written}");
     }
     Ok(())
@@ -433,7 +433,7 @@ fn manifest_now_is_read_from_its_value() -> TestResult {
 fn manifest_now_is_read_back_as_the_same_manifest() -> TestResult {
     for written in NOW_SPELLINGS {
         let manifest =
-            Manifest::from_json(format!(r#"{{"version": 2, "now": {written}}}"#).as_bytes())?;
+            Manifest::from_json(format!(r#"{{"version": 1, "now": {written}}}"#).as_bytes())?;
         let json = manifest.to_json()?;
         assert_eq!(Manifest::from_json(json.as_bytes())?, manifest, "{written}");
     }
@@ -444,7 +444,7 @@ fn manifest_now_is_read_back_as_the_same_manifest() -> TestResult {
 fn manifest_now_is_written_with_the_value_it_was_read_from() -> TestResult {
     for written in NOW_SPELLINGS {
         let manifest =
-            Manifest::from_json(format!(r#"{{"version": 2, "now": {written}}}"#).as_bytes())?;
+            Manifest::from_json(format!(r#"{{"version": 1, "now": {written}}}"#).as_bytes())?;
         let value: serde_json::Value = serde_json::from_str(&manifest.to_json()?)?;
         assert_eq!(
             value["now"],
@@ -457,14 +457,14 @@ fn manifest_now_is_written_with_the_value_it_was_read_from() -> TestResult {
 
 #[test]
 fn a_manifest_without_now_has_none() -> TestResult {
-    assert_eq!(Manifest::from_json(br#"{"version": 2}"#)?.now, None);
+    assert_eq!(Manifest::from_json(br#"{"version": 1}"#)?.now, None);
     Ok(())
 }
 
 #[test]
 fn a_manifest_without_now_writes_none() -> TestResult {
     assert!(
-        !Manifest::from_json(br#"{"version": 2}"#)?
+        !Manifest::from_json(br#"{"version": 1}"#)?
             .to_json()?
             .contains("now")
     );
@@ -483,7 +483,7 @@ fn manifest_now_is_written_in_its_canonical_spelling() -> TestResult {
         ("46000", "46000.0"),
     ] {
         let manifest =
-            Manifest::from_json(format!(r#"{{"version": 2, "now": {read}}}"#).as_bytes())?;
+            Manifest::from_json(format!(r#"{{"version": 1, "now": {read}}}"#).as_bytes())?;
         let value: serde_json::Value = serde_json::from_str(&manifest.to_json()?)?;
         assert_eq!(
             value["now"],
@@ -497,9 +497,9 @@ fn manifest_now_is_written_in_its_canonical_spelling() -> TestResult {
 #[test]
 fn manifest_refuses_a_now_that_does_not_read() {
     for text in [
-        r#"{"version": 2, "now": "noon"}"#,
-        r#"{"version": 2, "now": "+25:00"}"#,
-        r#"{"version": 2, "now": true}"#,
+        r#"{"version": 1, "now": "noon"}"#,
+        r#"{"version": 1, "now": "+25:00"}"#,
+        r#"{"version": 1, "now": true}"#,
     ] {
         assert!(
             matches!(
@@ -514,7 +514,7 @@ fn manifest_refuses_a_now_that_does_not_read() {
 #[test]
 fn manifest_refuses_the_clock_key() {
     assert!(matches!(
-        Manifest::from_json(br#"{"version": 2, "clock": "utc"}"#),
+        Manifest::from_json(br#"{"version": 1, "clock": "utc"}"#),
         Err(Error::Manifest(_))
     ));
 }
@@ -528,7 +528,7 @@ fn compiled_with(
     let mut book = workbook(&[("S", vec![("A1", formula(formula_text))])], &[], &[])?;
     let declared = now.map_or_else(String::new, |now| format!(r#", "now": {now}"#));
     let manifest = Manifest::from_json(
-        format!(r#"{{"version": 2, "outputs": [{{"ref": "S!A1"}}]{declared}}}"#).as_bytes(),
+        format!(r#"{{"version": 1, "outputs": [{{"ref": "S!A1"}}]{declared}}}"#).as_bytes(),
     )?;
     Ok(compile_at(&mut book, Some(&manifest), None, given)?.payload)
 }
@@ -742,7 +742,7 @@ fn compiled_today_of_the_1904_system()
     let mut book = workbook(&[("S", vec![("A1", formula("TODAY()"))])], &[], &[])?;
     book.set_date_system(DateSystem::Date1904);
     let manifest = Manifest::from_json(
-        br#"{"version": 2, "outputs": [{"ref": "S!A1"}], "now": "2023-03-15T12:00"}"#,
+        br#"{"version": 1, "outputs": [{"ref": "S!A1"}], "now": "2023-03-15T12:00"}"#,
     )?;
     Ok(compile(&mut book, Some(&manifest), None)?.payload)
 }
@@ -777,7 +777,7 @@ fn a_run_of_the_1904_system_takes_a_timestamp_in_its_system() -> TestResult {
 /// A version that is not the current one is refused by the version, before the fields.
 #[test]
 fn manifest_refuses_a_version_that_is_not_the_current_one() {
-    for version in [1, 3] {
+    for version in [2, 3] {
         let text = format!(r#"{{"version": {version}}}"#);
         assert!(matches!(
             Manifest::from_json(text.as_bytes()),
@@ -787,9 +787,16 @@ fn manifest_refuses_a_version_that_is_not_the_current_one() {
 }
 
 #[test]
+fn a_manifest_that_states_no_version_is_of_the_current_one() -> TestResult {
+    let manifest = Manifest::from_json(br#"{"outputs": [{"ref": "S!A1"}]}"#)?;
+    assert_eq!(manifest.version, sheetrs_compile::MANIFEST_VERSION);
+    Ok(())
+}
+
+#[test]
 fn manifest_refuses_a_field_it_does_not_define() {
     assert!(matches!(
-        Manifest::from_json(br#"{"version": 2, "extra": 1}"#),
+        Manifest::from_json(br#"{"version": 1, "extra": 1}"#),
         Err(Error::Manifest(_))
     ));
 }
@@ -797,7 +804,7 @@ fn manifest_refuses_a_field_it_does_not_define() {
 #[test]
 fn manifest_refuses_a_reference_without_a_sheet() {
     assert!(matches!(
-        Manifest::from_json(br#"{"version": 2, "inputs": [{"ref": "A1"}]}"#),
+        Manifest::from_json(br#"{"version": 1, "inputs": [{"ref": "A1"}]}"#),
         Err(Error::Reference(_))
     ));
 }
@@ -806,7 +813,7 @@ fn manifest_refuses_a_reference_without_a_sheet() {
 fn manifest_refuses_two_inputs_with_the_same_name() {
     assert!(matches!(
         Manifest::from_json(
-            br#"{"version": 2, "inputs": [{"name": "x", "ref": "S!A1"}, {"name": "x", "ref": "S!A2"}]}"#
+            br#"{"version": 1, "inputs": [{"name": "x", "ref": "S!A1"}, {"name": "x", "ref": "S!A2"}]}"#
         ),
         Err(Error::Duplicate(_))
     ));
@@ -981,7 +988,7 @@ fn a_run_gives_the_cells_of_an_array_formula_as_a_table() -> TestResult {
 fn declared_compilation() -> Result<sheetrs_compile::Compiled, Box<dyn std::error::Error>> {
     let mut original = model()?;
     let manifest = Manifest::from_json(
-        br#"{"version": 2, "inputs": [{"name": "rate", "ref": "Data!B1"},
+        br#"{"version": 1, "inputs": [{"name": "rate", "ref": "Data!B1"},
                                       {"name": "values", "ref": "Data!A1:A3"}],
              "outputs": [{"name": "scaled", "ref": "Calc!A2"}]}"#,
     )?;
@@ -1211,7 +1218,7 @@ fn compiled_range_of_sheets() -> Result<sheetrs_compile::Compiled, Box<dyn std::
         &[],
         &[],
     )?;
-    let manifest = Manifest::from_json(br#"{"version": 2, "outputs": [{"ref": "Res!A1"}]}"#)?;
+    let manifest = Manifest::from_json(br#"{"version": 1, "outputs": [{"ref": "Res!A1"}]}"#)?;
     Ok(compile(&mut book, Some(&manifest), None)?)
 }
 
@@ -1312,7 +1319,7 @@ fn compiled_probes(
     first: &str,
     second: &str,
 ) -> Result<sheetrs_compile::Compiled, Box<dyn std::error::Error>> {
-    let manifest = Manifest::from_json(br#"{"version": 2, "outputs": [{"ref": "S!A1:A2"}]}"#)?;
+    let manifest = Manifest::from_json(br#"{"version": 1, "outputs": [{"ref": "S!A1:A2"}]}"#)?;
     Ok(compile(&mut probes(first, second)?, Some(&manifest), None)?)
 }
 
@@ -1458,7 +1465,7 @@ fn compiled_with_a_probing_name() -> Result<sheetrs_compile::Compiled, Box<dyn s
         &[("Probe", "_xlfn.ISFORMULA(S!$B$1)")],
         &[],
     )?;
-    let manifest = Manifest::from_json(br#"{"version": 2, "outputs": [{"ref": "S!A1"}]}"#)?;
+    let manifest = Manifest::from_json(br#"{"version": 1, "outputs": [{"ref": "S!A1"}]}"#)?;
     Ok(compile(&mut book, Some(&manifest), None)?)
 }
 
@@ -1504,7 +1511,7 @@ fn a_name_that_counts_the_sheets_keeps_them() -> TestResult {
         &[("Count", "_xlfn.SHEETS()")],
         &[],
     )?;
-    let manifest = Manifest::from_json(br#"{"version": 2, "outputs": [{"ref": "S!A1"}]}"#)?;
+    let manifest = Manifest::from_json(br#"{"version": 1, "outputs": [{"ref": "S!A1"}]}"#)?;
     let compiled = compile(&mut book, Some(&manifest), None)?;
     assert_eq!(
         sheetrs_compile::workbook_of(&compiled.payload)?
@@ -1593,7 +1600,7 @@ fn a_call_that_gives_the_position_of_a_sheet_gives_the_place_it_defines() -> Tes
 /// The workbook of [`model`] compiled with the cell `Calc!D2` of its array formula as the only output.
 fn compiled_array_cell() -> Result<sheetrs_compile::Compiled, Box<dyn std::error::Error>> {
     let manifest =
-        Manifest::from_json(br#"{"version": 2, "outputs": [{"ref": "Calc!D2"}], "inputs": []}"#)?;
+        Manifest::from_json(br#"{"version": 1, "outputs": [{"ref": "Calc!D2"}], "inputs": []}"#)?;
     Ok(compile(&mut model()?, Some(&manifest), None)?)
 }
 
@@ -1648,7 +1655,7 @@ fn compiled_with_indirect() -> Result<sheetrs_compile::Compiled, Box<dyn std::er
         &[],
         &[],
     )?;
-    let manifest = Manifest::from_json(br#"{"version": 2, "outputs": [{"ref": "S!B1"}]}"#)?;
+    let manifest = Manifest::from_json(br#"{"version": 1, "outputs": [{"ref": "S!B1"}]}"#)?;
     Ok(compile(&mut book, Some(&manifest), None)?)
 }
 
@@ -1703,7 +1710,7 @@ fn an_input_of_the_wrong_shape_is_refused() {
 
 #[test]
 fn an_input_that_is_a_cell_with_a_formula_is_refused() -> TestResult {
-    let manifest = Manifest::from_json(br#"{"version": 2, "inputs": [{"ref": "Calc!A1"}]}"#)?;
+    let manifest = Manifest::from_json(br#"{"version": 1, "inputs": [{"ref": "Calc!A1"}]}"#)?;
     assert!(matches!(
         compile(&mut model()?, Some(&manifest), None),
         Err(Error::InputIsFormula(_))
@@ -2348,7 +2355,7 @@ fn with_macros(mut book: Workbook) -> Workbook {
 /// The manifest of the workbooks of the macro tests: the input `In!A1` and the output `Out!A1`.
 fn macro_manifest() -> Result<Manifest, Box<dyn std::error::Error>> {
     Ok(Manifest::from_json(
-        br#"{"version": 2,"inputs":[{"ref":"In!A1"}],"outputs":[{"ref":"Out!A1"}]}"#,
+        br#"{"version": 1,"inputs":[{"ref":"In!A1"}],"outputs":[{"ref":"Out!A1"}]}"#,
     )?)
 }
 
@@ -2545,7 +2552,7 @@ fn compiled_unreadable() -> Result<sheetrs_compile::Compiled, Box<dyn std::error
         &[],
     )?;
     let manifest = Manifest::from_json(
-        br#"{"version": 2, "inputs": [{"ref": "S!A1"}], "outputs": [{"ref": "S!B1:C1"}]}"#,
+        br#"{"version": 1, "inputs": [{"ref": "S!A1"}], "outputs": [{"ref": "S!B1:C1"}]}"#,
     )?;
     Ok(compile(&mut original, Some(&manifest), None)?)
 }
@@ -2655,7 +2662,7 @@ fn shown_book() -> Result<Workbook, Box<dyn std::error::Error>> {
 /// The manifest of the workbook of [`shown_book`]: the inputs `S!A1:A2` and the outputs `S!B1:B2` and `S!C1:C2`.
 fn shown_manifest() -> Result<Manifest, Box<dyn std::error::Error>> {
     Ok(Manifest::from_json(
-        br#"{"version": 2, "inputs": [{"ref": "S!A1:A2"}],
+        br#"{"version": 1, "inputs": [{"ref": "S!A1:A2"}],
              "outputs": [{"ref": "S!B1:B2"}, {"ref": "S!C1:C2"}]}"#,
     )?)
 }
@@ -2755,7 +2762,7 @@ fn compiled_with_a_label_name() -> Result<sheetrs_compile::Compiled, Box<dyn std
     }
     sheet.finish();
     let manifest = Manifest::from_json(
-        br#"{"version": 2, "inputs": [{"ref": "S!A2"}], "outputs": [{"ref": "S!D2"}]}"#,
+        br#"{"version": 1, "inputs": [{"ref": "S!A2"}], "outputs": [{"ref": "S!D2"}]}"#,
     )?;
     Ok(compile(&mut book, Some(&manifest), None)?)
 }
@@ -2798,7 +2805,7 @@ fn spill_book() -> Result<Workbook, Box<dyn std::error::Error>> {
 /// The manifest of the workbook of [`spill_book`]: the inputs `S!B1:B3` and the outputs `S!D1:D3`.
 fn spill_manifest() -> Result<Manifest, Box<dyn std::error::Error>> {
     Ok(Manifest::from_json(
-        br#"{"version": 2, "inputs": [{"ref": "S!B1:B3"}], "outputs": [{"ref": "S!D1:D3"}]}"#,
+        br#"{"version": 1, "inputs": [{"ref": "S!B1:B3"}], "outputs": [{"ref": "S!D1:D3"}]}"#,
     )?)
 }
 
@@ -2862,7 +2869,7 @@ fn sized_spill(size: f64) -> Result<Workbook, Box<dyn std::error::Error>> {
 /// the output is empty, as the workbook with the input does.
 fn assert_spill_of_size(size: f64) -> TestResult {
     let manifest = Manifest::from_json(
-        br#"{"version": 2, "inputs": [{"ref": "S!D1"}], "outputs": [{"ref": "S!A1:A5"}]}"#,
+        br#"{"version": 1, "inputs": [{"ref": "S!D1"}], "outputs": [{"ref": "S!A1:A5"}]}"#,
     )?;
     let compiled = compile(&mut sized_spill(3.0)?, Some(&manifest), None)?;
     let inputs = Values(vec![("S!D1".into(), Data::Cell(Scalar::Number(size)))]);
@@ -2906,7 +2913,7 @@ fn length_with(
     breaks: sheetrs_core::CellLineBreaks,
 ) -> Result<Option<Scalar>, Box<dyn std::error::Error>> {
     let manifest = Manifest::from_json(
-        br#"{"version": 2, "inputs": [{"ref": "S!A1"}], "outputs": [{"ref": "S!B1"}]}"#,
+        br#"{"version": 1, "inputs": [{"ref": "S!A1"}], "outputs": [{"ref": "S!B1"}]}"#,
     )?;
     let mut book = workbook(
         &[("S", vec![("A1", text("a")), ("B1", formula("LEN(A1)"))])],
@@ -2953,7 +2960,7 @@ fn warnings_of_compiling(
     now: Now,
 ) -> Result<Vec<String>, Box<dyn std::error::Error>> {
     let mut book = workbook(&[("S", vec![("A1", formula(formula_text))])], &[], &[])?;
-    let manifest = Manifest::from_json(br#"{"version": 2, "outputs": [{"ref": "S!A1"}]}"#)?;
+    let manifest = Manifest::from_json(br#"{"version": 1, "outputs": [{"ref": "S!A1"}]}"#)?;
     Ok(compile_at(&mut book, Some(&manifest), None, Some(now))?
         .report
         .warnings)

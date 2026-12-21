@@ -1,12 +1,12 @@
 # Manifest
 
 The manifest says which cells of a workbook are the inputs of the compiled one and which are its outputs. It is JSON of
-version 2, written by `sheetrs manifest` for the inputs and outputs it detects, and read by `sheetrs compile --manifest`
+version 1 (the `version` field is optional: a manifest that does not state it is of version 1), written by `sheetrs manifest` for the inputs and outputs it detects, and read by `sheetrs compile --manifest`
 once a person has narrowed it. The compiler prunes the workbook to it, and the artifact carries a copy in its payload so that `<program> --manifest` prints its inputs and outputs and the runtime knows the cell of each name or reference that `--input` and `--output` use; the artifact does not prune again.
 
 ```json
 {
-  "version": 2,
+  "version": 1,
   "inputs":  [{"name": "rate", "ref": "Data!B1"}],
   "outputs": [{"name": "total", "ref": "Calc!A1:A3"}],
   "locale": "es-CO",
@@ -38,7 +38,7 @@ only what is pending in it; `sheetrs compile --all` sets it. The compiled form d
 inputs change) and keeps `seed` only when it is given.
 
 `name` is optional (the reference names the entry then). An input takes any value, and the workbook is always pruned, so the
-manifest has no type and no pruning flag; a file of version 1 is refused by its version. A reference is `Sheet!A1` or `Sheet!A1:B2`; a sheet name with anything
+manifest has no type and no pruning flag; a file of another version is refused by its version. A reference is `Sheet!A1` or `Sheet!A1:B2`; a sheet name with anything
 but letters, digits and `_` (or one that starts with a digit) is written between `'`, which a quote inside it doubles.
 
 ## Observations
@@ -46,7 +46,7 @@ but letters, digits and `_` (or one that starts with a digit) is written between
 | Behaviour | Test |
 | --- | --- |
 | The manifest reads back as it was written. | `a_manifest_is_read_from_json_as_it_was_written` in `sheetrs-compile` |
-| A field that is not part of the format (`prune`, `type` and `sheets` among them), a version other than 2, a reference that is not a cell or a range and a name used twice (as a name or as a reference) are refused; a file of version 1 is refused by its version. | `manifest_refuses_a_version_that_is_not_the_current_one`, `manifest_refuses_a_field_it_does_not_define`, `manifest_refuses_a_reference_without_a_sheet`, `manifest_refuses_two_inputs_with_the_same_name` in `sheetrs-compile` |
+| A field that is not part of the format (`prune`, `type` and `sheets` among them), a version other than 1, a reference that is not a cell or a range and a name used twice (as a name or as a reference) are refused. A manifest without a `version` is read as version 1. | `manifest_refuses_a_version_that_is_not_the_current_one`, `a_manifest_that_states_no_version_is_of_the_current_one`, `manifest_refuses_a_field_it_does_not_define`, `manifest_refuses_a_reference_without_a_sheet`, `manifest_refuses_two_inputs_with_the_same_name` in `sheetrs-compile` |
 | A reference prints as it was written, with the corners in order; `A1`, `S!`, `S!A:A` (a whole column or row), `'S!A1` and a cell outside the sheet are refused. | `a_reference_is_displayed_as_it_was_parsed`, `a_range_written_backwards_is_displayed_from_its_first_corner`, `a_range_written_backwards_has_the_rows_and_columns_between_its_corners` and `a_text_that_is_not_a_sheet_and_an_area_is_refused_as_a_reference` in `sheetrs-compile` |
 | Without a declaration, every cell with a formula is an output and every constant that a formula reads, directly or through other formulas, is an input; labels and cells that no formula reads are not. | `detection_takes_formulas_as_outputs`, `detection_takes_the_constants_that_formulas_read_as_inputs` and `detection_leaves_out_the_labels_and_the_cells_nothing_reads` in `sheetrs-compile` |
 | Neighbouring cells are one entry: the cells of a column with a formula are a range, and so are the columns that have the same rows. | `detection_takes_formulas_as_outputs`, `detection_takes_the_constants_that_formulas_read_as_inputs` and `detection_leaves_out_the_labels_and_the_cells_nothing_reads` in `sheetrs-compile` |

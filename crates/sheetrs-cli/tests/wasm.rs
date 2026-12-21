@@ -275,7 +275,7 @@ impl Clock {
         )?;
         sheet.finish();
         let manifest = sheetrs_compile::Manifest::from_json(
-            format!(r#"{{"version": 2, "outputs": [{{"ref": "S!A1"}}], "now": "{now}"}}"#)
+            format!(r#"{{"version": 1, "outputs": [{{"ref": "S!A1"}}], "now": "{now}"}}"#)
                 .as_bytes(),
         )?;
         let compiled = compile(&mut workbook, Some(&manifest), None)?;

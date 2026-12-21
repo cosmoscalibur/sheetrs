@@ -287,7 +287,7 @@ fn csv_book_written_is_the_text_with_the_inputs_put_in() -> TestResult {
         bytes: b"1,2\n3,4\n".to_vec(),
     };
     let manifest = sheetrs_compile::Manifest::from_json(
-        br#"{"version": 2, "inputs": [{"ref": "S!A1"}], "outputs": [{"ref": "S!A2"}]}"#,
+        br#"{"version": 1, "inputs": [{"ref": "S!A1"}], "outputs": [{"ref": "S!A2"}]}"#,
     )?;
     let compiled = compile(&mut read_book(&book)?, Some(&manifest), Some(book.clone()))?;
     let mut program = Program::load(&compiled.payload)?;
@@ -303,7 +303,7 @@ fn csv_book_written_is_the_text_with_the_inputs_put_in() -> TestResult {
 fn book_written_has_every_formula_calculated() -> TestResult {
     let book = file_of(&styled()?, BookFormat::Xlsx)?;
     let manifest = sheetrs_compile::Manifest::from_json(
-        br#"{"version": 2, "inputs": [{"ref": "S!A1"}], "outputs": [{"ref": "S!B1"}]}"#,
+        br#"{"version": 1, "inputs": [{"ref": "S!A1"}], "outputs": [{"ref": "S!B1"}]}"#,
     )?;
     let compiled = compile(&mut read_book(&book)?, Some(&manifest), Some(book.clone()))?;
     let mut program = Program::load(&compiled.payload)?;

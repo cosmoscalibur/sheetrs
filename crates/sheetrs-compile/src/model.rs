@@ -18,7 +18,7 @@ use crate::Error;
 use crate::cells::CellSet;
 
 /// The version of the compiled form that this build writes and reads.
-pub const VERSION: u8 = 8;
+pub const VERSION: u8 = 1;
 
 const NONE: u8 = 0;
 const FLOAT: u8 = 1;

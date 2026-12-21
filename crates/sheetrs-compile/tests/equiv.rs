@@ -1182,7 +1182,7 @@ fn probes() -> Result<(Spec, Manifest), Box<dyn std::error::Error>> {
         scenarios: vec![vec![("Inputs", "A1", n(9.0))]],
     };
     let manifest = Manifest::from_json(
-        br#"{"version": 2, "inputs": [{"ref": "Inputs!A1"}], "outputs": [{"ref": "Out!A1:A6"}]}"#,
+        br#"{"version": 1, "inputs": [{"ref": "Inputs!A1"}], "outputs": [{"ref": "Out!A1:A6"}]}"#,
     )?;
     Ok((book, manifest))
 }

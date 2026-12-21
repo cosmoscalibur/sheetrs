@@ -1150,7 +1150,7 @@ fn a_declared_manifest_gives_the_inputs_and_outputs_of_a_run() -> TestResult {
     // `Model!A1` alone is the input, `Model!A2` stays as the file has it, and the outputs are the formula and an input.
     std::fs::write(
         &manifest,
-        r#"{"version": 2, "inputs": [{"ref": "Model!A1"}], "outputs": [{"ref": "Model!B1"}, {"ref": "Model!A1"}]}"#,
+        r#"{"version": 1, "inputs": [{"ref": "Model!A1"}], "outputs": [{"ref": "Model!B1"}, {"ref": "Model!A1"}]}"#,
     )?;
     let input = dir.join("in.json");
     std::fs::write(&input, r#"{"Model!A1": 10}"#)?;
@@ -1367,7 +1367,7 @@ fn run_with_an_output_out_of_the_book(
     book(&xlsx)?;
     std::fs::write(
         &manifest,
-        r#"{"version": 2, "outputs": [{"ref": "Nowhere!A1"}]}"#,
+        r#"{"version": 1, "outputs": [{"ref": "Nowhere!A1"}]}"#,
     )?;
     let refused = sheetrs(&[
         "run",
@@ -1419,7 +1419,7 @@ fn run_reads_a_csv_book() -> TestResult {
     std::fs::write(&csv, "2,3\n")?;
     std::fs::write(
         &manifest,
-        r#"{"version": 2, "inputs": [{"ref": "model!A1"}], "outputs": [{"ref": "model!A1"}, {"ref": "model!B1"}]}"#,
+        r#"{"version": 1, "inputs": [{"ref": "model!A1"}], "outputs": [{"ref": "model!A1"}, {"ref": "model!B1"}]}"#,
     )?;
     std::fs::write(&input, r#"{"model!A1": 10}"#)?;
     assert_eq!(

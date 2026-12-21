@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::{Error, Now, Target};
 
 /// The version of the manifest that this build writes and reads.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 1;
 
 /// A cell or a range that the compiled workbook takes values for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,7 +38,8 @@ pub struct Output {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
-    /// The version of the format of the manifest.
+    /// The version of the format of the manifest; a file that does not state it is of the current one.
+    #[serde(default = "current_version")]
     pub version: u32,
     /// The inputs.
     #[serde(default)]
@@ -63,6 +64,11 @@ pub struct Manifest {
     /// what is pending in it. The compiled form does not keep it: a run calculates what its inputs change.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub all: bool,
+}
+
+/// The version that a manifest without one has.
+const fn current_version() -> u32 {
+    VERSION
 }
 
 impl Manifest {

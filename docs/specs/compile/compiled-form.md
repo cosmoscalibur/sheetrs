@@ -2,7 +2,7 @@
 
 ## The compiled form
 
-The compiled form is the workbook in bytes, version 8, as it is once opened and calculated: the cells hold the results that the
+The compiled form is the workbook in bytes, version 1, as it is once opened and calculated: the cells hold the results that the
 compiler calculated (see [running](run.md)). All numbers are unsigned LEB128 unless the layout says otherwise.
 
 ```text
