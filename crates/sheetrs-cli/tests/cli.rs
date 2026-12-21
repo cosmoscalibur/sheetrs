@@ -831,6 +831,19 @@ fn an_error_of_use_shows_the_usage_of_its_command_alone() -> TestResult {
 }
 
 #[test]
+fn the_usage_of_a_command_without_its_book_shows_its_options() -> TestResult {
+    for command in ["manifest", "compile", "run", "lint"] {
+        let refused = sheetrs(&[command])?;
+        let text = String::from_utf8_lossy(&refused.stderr);
+        assert!(
+            text.contains(&format!("sheetrs {command} [OPTIONS]")),
+            "{command}: {text}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn a_failure_that_is_not_of_use_keeps_exit_code_one() -> TestResult {
     let dir = directory("use-exit-one")?;
     let missing = dir.join("missing.xlsx");
@@ -1590,7 +1603,7 @@ fn run_takes_the_names_that_the_workbook_defines_as_inputs_and_outputs() -> Test
     let manifest = dir.join("manifest.json");
     std::fs::write(
         &manifest,
-        r#"{"inputs": {"names": ["Entrada"]}, "outputs": {"names": ["Resultado"]}}"#,
+        r#"{"version": 1, "inputs": {"names": ["Entrada"]}, "outputs": {"names": ["Resultado"]}}"#,
     )?;
     let input = dir.join("in.json");
     std::fs::write(&input, r#"{"Entrada": 10}"#)?;
@@ -1618,7 +1631,7 @@ fn run_takes_the_names_that_an_ods_workbook_defines() -> TestResult {
     let manifest = dir.join("manifest.json");
     std::fs::write(
         &manifest,
-        r#"{"inputs": {"names": ["Entrada"]}, "outputs": {"names": ["Resultado"]}}"#,
+        r#"{"version": 1, "inputs": {"names": ["Entrada"]}, "outputs": {"names": ["Resultado"]}}"#,
     )?;
     let input = dir.join("in.json");
     std::fs::write(&input, r#"{"Entrada": 10}"#)?;
@@ -1643,7 +1656,7 @@ fn an_artifact_compiled_with_the_names_of_the_workbook_states_their_references()
     let manifest = dir.join("manifest.json");
     std::fs::write(
         &manifest,
-        r#"{"inputs": {"names": ["Entrada"]}, "outputs": {"names": ["Resultado"]}}"#,
+        r#"{"version": 1, "inputs": {"names": ["Entrada"]}, "outputs": {"names": ["Resultado"]}}"#,
     )?;
     let program = dir.join("program");
     ok(&sheetrs(&[
@@ -1668,7 +1681,10 @@ fn a_name_that_the_workbook_does_not_define_is_an_error_that_names_the_manifest(
     let dir = directory("run-undefined-name")?;
     let xlsx = named_book_in(&dir)?;
     let manifest = dir.join("manifest.json");
-    std::fs::write(&manifest, r#"{"outputs": {"names": ["Ausente"]}}"#)?;
+    std::fs::write(
+        &manifest,
+        r#"{"version": 1, "outputs": {"names": ["Ausente"]}}"#,
+    )?;
     let refused = sheetrs(&["run", &xlsx, "--manifest", manifest.to_str().expect("path")])?;
     assert_eq!(refused.status.code(), Some(1));
     let message = String::from_utf8_lossy(&refused.stderr);

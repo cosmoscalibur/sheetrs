@@ -9,7 +9,7 @@ use sheetrs_formula::ast::{Function, Kind};
 use sheetrs_formula::{Context, Dialect, parse_as_loaded, parse_name, visit};
 
 use crate::cells::CellSet;
-use crate::manifest::{Entries, Manifest, VERSION};
+use crate::manifest::{Entries, Manifest, Names, Pairs, VERSION, name_standing_for};
 use crate::model::dialect_of;
 use crate::{Error, Target};
 
@@ -64,6 +64,28 @@ fn column_runs<L: Ord + Copy>(
     runs
 }
 
+/// The entries for the rectangles `targets`: a rectangle that the workbook names is written by its name, with its
+/// definition, and any other by its reference.
+fn entries_of(workbook: &Workbook, targets: &[Target]) -> Entries {
+    let mut named = Vec::new();
+    let mut refs = Vec::new();
+    for target in targets {
+        match name_standing_for(workbook, target) {
+            Some(name) => named.push((name, target.to_string())),
+            None => refs.push(target.to_string()),
+        }
+    }
+    Entries {
+        names: if named.is_empty() {
+            Names::default()
+        } else {
+            Names::Defined(Pairs(named))
+        },
+        refs,
+        ..Entries::default()
+    }
+}
+
 /// The inputs and the outputs of `workbook` when nothing is declared: every cell with a formula
 /// is an output, and every constant that a formula reads, directly or through other formulas, is
 /// an input, and so is a blank cell that a formula names by itself (`=A1+1` with `A1` empty). When
@@ -103,7 +125,7 @@ pub fn detect(workbook: &Workbook) -> Result<Manifest, Error> {
             }
         }
         for (first, last, ()) in rectangles(formulas) {
-            outputs.push(Target::of(view.name(), first, last).to_string());
+            outputs.push(Target::of(view.name(), first, last));
         }
     }
     reads.seal();
@@ -142,19 +164,13 @@ pub fn detect(workbook: &Workbook) -> Result<Manifest, Error> {
                 .map(|(col, row)| (CellPos { row, col }, ())),
         );
         for (first, last, ()) in rectangles(constants) {
-            inputs.push(Target::of(view.name(), first, last).to_string());
+            inputs.push(Target::of(view.name(), first, last));
         }
     }
     Ok(Manifest {
         version: VERSION,
-        inputs: Entries {
-            refs: inputs,
-            ..Entries::default()
-        },
-        outputs: Entries {
-            refs: outputs,
-            ..Entries::default()
-        },
+        inputs: entries_of(workbook, &inputs),
+        outputs: entries_of(workbook, &outputs),
         locale: None,
         now: None,
         seed: None,

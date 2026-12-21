@@ -286,8 +286,7 @@ impl Entries {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
-    /// The version of the format of the manifest; a file that does not state it is of the current one.
-    #[serde(default = "current_version")]
+    /// The version of the format of the manifest; a file states it.
     pub version: u32,
     /// The inputs.
     #[serde(default, skip_serializing_if = "Entries::is_empty")]
@@ -314,11 +313,6 @@ pub struct Manifest {
     pub all: bool,
 }
 
-/// The version that a manifest without one has.
-const fn current_version() -> u32 {
-    VERSION
-}
-
 impl Manifest {
     /// Reads the manifest from its JSON text.
     ///
@@ -332,15 +326,13 @@ impl Manifest {
         // a generic value, which would sort the keys of an object and drop one that is written twice.
         #[derive(Deserialize)]
         struct Versioned {
-            version: Option<u64>,
+            version: u64,
         }
         let versioned: Versioned =
             serde_json::from_slice(text).map_err(|error| Error::Manifest(error.to_string()))?;
-        if let Some(version) = versioned.version
-            && version != u64::from(VERSION)
-        {
+        if versioned.version != u64::from(VERSION) {
             return Err(Error::ManifestVersion(
-                u32::try_from(version).unwrap_or(u32::MAX),
+                u32::try_from(versioned.version).unwrap_or(u32::MAX),
             ));
         }
         let manifest: Self =
@@ -396,6 +388,26 @@ impl Manifest {
         self.outputs.check()?;
         Ok(())
     }
+}
+
+/// The name of the workbook that stands for exactly `target`, when it has one: a cell or a range that the workbook names
+/// is written in the manifest by its name.
+pub(crate) fn name_standing_for(workbook: &Workbook, target: &Target) -> Option<String> {
+    let sheet = target.sheet_index(workbook).ok()?;
+    workbook
+        .names()
+        .iter()
+        .filter(|defined| defined.scope.is_none() && !defined.hidden)
+        .find(|defined| {
+            defined_target(workbook, &defined.name).is_ok_and(|found| {
+                found
+                    .sheet_index(workbook)
+                    .is_ok_and(|index| index == sheet)
+                    && found.first == target.first
+                    && found.last == target.last
+            })
+        })
+        .map(|defined| defined.name.clone())
 }
 
 /// The cell or the range that the name of the workbook `name` stands for.

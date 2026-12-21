@@ -34,15 +34,19 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Writes the manifest that the compiler detects in a book.
+    #[command(override_usage = "sheetrs manifest [OPTIONS] <BOOK>")]
     Manifest(ManifestArgs),
     /// Compiles a book into an artifact that runs by itself.
-    #[command(after_help = MOMENT_NOTE)]
+    #[command(after_help = MOMENT_NOTE, override_usage = "sheetrs compile [OPTIONS] --output <ARTIFACT> <BOOK>")]
     Compile(CompileArgs),
     /// Executes a book: puts the inputs in, calculates what is pending and gives the outputs.
-    #[command(after_help = format!("{MOMENT_NOTE}\n\n{RUN_NOTE}"))]
+    #[command(
+        after_help = format!("{MOMENT_NOTE}\n\n{RUN_NOTE}"),
+        override_usage = "sheetrs run [OPTIONS] <BOOK>"
+    )]
     Run(RunCommand),
     /// Runs the rules of the linter on a book.
-    #[command(after_help = MOMENT_NOTE)]
+    #[command(after_help = MOMENT_NOTE, override_usage = "sheetrs lint [OPTIONS] <BOOK>")]
     Lint(LintArgs),
 }
 

@@ -92,7 +92,35 @@ fn number(value: f64) -> Scalar {
 /// The references of the outputs and of the inputs that the detection finds in the workbook of [`model`].
 fn detected_references() -> Result<(Vec<String>, Vec<String>), Box<dyn std::error::Error>> {
     let manifest = detect(&model()?)?;
-    Ok((manifest.outputs.refs, manifest.inputs.refs))
+    let targets =
+        |entries: sheetrs_compile::Entries| -> Result<Vec<String>, sheetrs_compile::Error> {
+            Ok(entries
+                .places()?
+                .into_iter()
+                .map(|(_, target)| target.to_string())
+                .collect())
+        };
+    Ok((targets(manifest.outputs)?, targets(manifest.inputs)?))
+}
+
+#[test]
+fn detection_writes_a_range_that_the_workbook_names_by_its_name() -> TestResult {
+    let manifest = detect(&model()?)?;
+    assert_eq!(
+        manifest.inputs.names,
+        sheetrs_compile::Names::Defined(sheetrs_compile::Pairs(vec![(
+            "Rate".to_owned(),
+            "Data!B1".to_owned()
+        )]))
+    );
+    assert!(
+        !manifest
+            .inputs
+            .refs
+            .iter()
+            .any(|reference| reference == "Data!B1")
+    );
+    Ok(())
 }
 
 #[test]
@@ -780,10 +808,11 @@ fn manifest_refuses_a_version_that_is_not_the_current_one() {
 }
 
 #[test]
-fn a_manifest_that_states_no_version_is_of_the_current_one() -> TestResult {
-    let manifest = Manifest::from_json(br#"{"outputs": {"refs": ["S!A1"]}}"#)?;
-    assert_eq!(manifest.version, sheetrs_compile::MANIFEST_VERSION);
-    Ok(())
+fn a_manifest_that_states_no_version_is_refused() {
+    assert!(matches!(
+        Manifest::from_json(br#"{"outputs": {"refs": ["S!A1"]}}"#),
+        Err(Error::Manifest(text)) if text.contains("version")
+    ));
 }
 
 fn book_with_defined_names() -> Result<Workbook, Box<dyn std::error::Error>> {
@@ -809,7 +838,7 @@ fn run_with_the_names_of_the_book(manifest: &[u8]) -> Result<Values, Box<dyn std
 #[test]
 fn an_input_and_an_output_that_name_the_workbook_take_its_cell() -> TestResult {
     let outputs = run_with_the_names_of_the_book(
-        br#"{"inputs": {"names": ["Rate"]}, "outputs": {"names": ["Result"]}}"#,
+        br#"{"version": 1, "inputs": {"names": ["Rate"]}, "outputs": {"names": ["Result"]}}"#,
     )?;
     assert_eq!(
         outputs.0,
@@ -822,7 +851,7 @@ fn an_input_and_an_output_that_name_the_workbook_take_its_cell() -> TestResult {
 fn a_name_of_the_workbook_resolves_to_the_reference_that_the_compiled_form_states() -> TestResult {
     let mut book = book_with_defined_names()?;
     let manifest = Manifest::from_json(
-        br#"{"inputs": {"names": ["Rate"]}, "outputs": {"names": ["Result"]}}"#,
+        br#"{"version": 1, "inputs": {"names": ["Rate"]}, "outputs": {"names": ["Result"]}}"#,
     )?;
     let compiled = compile(&mut book, Some(&manifest), None)?;
     let stated = Program::load(&compiled.payload)?.manifest().to_json()?;
@@ -836,7 +865,7 @@ fn a_name_of_the_workbook_resolves_to_the_reference_that_the_compiled_form_state
 #[test]
 fn an_entry_with_a_reference_keeps_it_and_takes_its_name_as_an_alias() -> TestResult {
     let manifest = Manifest::from_json(
-        br#"{"inputs": {"aliases": {"price": "S!A1"}}, "outputs": {"aliases": {"total": "S!B1"}}}"#,
+        br#"{"version": 1, "inputs": {"aliases": {"price": "S!A1"}}, "outputs": {"aliases": {"total": "S!B1"}}}"#,
     )?;
     let compiled = compile(&mut book_with_defined_names()?, Some(&manifest), None)?;
     let inputs = Values(vec![("price".to_owned(), Data::Cell(number(5.0)))]);
@@ -852,8 +881,9 @@ fn reference_stated_for(
     book: &mut Workbook,
     entry: &str,
 ) -> Result<String, Box<dyn std::error::Error>> {
-    let manifest =
-        Manifest::from_json(format!(r#"{{"inputs": {{"names": ["{entry}"]}}}}"#).as_bytes())?;
+    let manifest = Manifest::from_json(
+        format!(r#"{{"version": 1, "inputs": {{"names": ["{entry}"]}}}}"#).as_bytes(),
+    )?;
     let compiled = compile(book, Some(&manifest), None)?;
     let program = Program::load(&compiled.payload)?;
     let places = program.manifest().inputs.places()?;
@@ -903,6 +933,24 @@ fn a_name_of_a_sheet_does_not_hide_the_name_of_the_workbook() -> TestResult {
 }
 
 #[test]
+fn an_alias_may_be_the_name_of_a_sheet_that_is_not_one_of_the_workbook() -> TestResult {
+    let mut book = book_with_defined_names()?;
+    book.define_name(sheetrs_core::NamedExpression {
+        name: "Local".to_owned(),
+        scope: Some(0),
+        expression: "S!$B$1".to_owned(),
+        hidden: false,
+    });
+    let manifest =
+        Manifest::from_json(br#"{"version": 1, "inputs": {"aliases": {"local": "S!A1"}}}"#)?;
+    let compiled = compile(&mut book, Some(&manifest), None)?;
+    let program = Program::load(&compiled.payload)?;
+    let places = program.manifest().inputs.places()?;
+    assert_eq!(places[0].0, Some("local"));
+    Ok(())
+}
+
+#[test]
 fn a_name_that_is_not_one_cell_or_one_range_of_one_sheet_is_refused() -> TestResult {
     for (name, expression) in [
         ("Column", "S!$A:$A"),
@@ -917,8 +965,9 @@ fn a_name_that_is_not_one_cell_or_one_range_of_one_sheet_is_refused() -> TestRes
             &[("Rate", "S!$A$1"), (name, expression)],
             &[],
         )?;
-        let manifest =
-            Manifest::from_json(format!(r#"{{"inputs": {{"names": ["{name}"]}}}}"#).as_bytes())?;
+        let manifest = Manifest::from_json(
+            format!(r#"{{"version": 1, "inputs": {{"names": ["{name}"]}}}}"#).as_bytes(),
+        )?;
         assert!(
             matches!(
                 compile(&mut book, Some(&manifest), None),
@@ -933,7 +982,7 @@ fn a_name_that_is_not_one_cell_or_one_range_of_one_sheet_is_refused() -> TestRes
 #[test]
 fn the_entry_points_of_a_run_of_a_workbook_resolve_the_names_of_the_manifest() -> TestResult {
     let manifest = Manifest::from_json(
-        br#"{"inputs": {"names": ["Rate"]}, "outputs": {"names": ["Result"]}}"#,
+        br#"{"version": 1, "inputs": {"names": ["Rate"]}, "outputs": {"names": ["Result"]}}"#,
     )?;
     let inputs = Values(vec![("Rate".to_owned(), Data::Cell(number(5.0)))]);
     let (book, _) =
@@ -948,7 +997,7 @@ fn the_entry_points_of_a_run_of_a_workbook_resolve_the_names_of_the_manifest() -
 #[test]
 fn a_name_that_the_workbook_does_not_define_is_refused() -> TestResult {
     let mut book = book_with_defined_names()?;
-    let manifest = Manifest::from_json(br#"{"outputs": {"names": ["Missing"]}}"#)?;
+    let manifest = Manifest::from_json(br#"{"version": 1, "outputs": {"names": ["Missing"]}}"#)?;
     assert!(matches!(
         compile(&mut book, Some(&manifest), None),
         Err(Error::Manifest(text)) if text.contains("Missing")
@@ -959,7 +1008,7 @@ fn a_name_that_the_workbook_does_not_define_is_refused() -> TestResult {
 #[test]
 fn a_name_of_the_workbook_that_is_not_a_cell_or_a_range_is_refused() -> TestResult {
     let mut book = book_with_defined_names()?;
-    let manifest = Manifest::from_json(br#"{"inputs": {"names": ["Twice"]}}"#)?;
+    let manifest = Manifest::from_json(br#"{"version": 1, "inputs": {"names": ["Twice"]}}"#)?;
     assert!(matches!(
         compile(&mut book, Some(&manifest), None),
         Err(Error::Manifest(text)) if text.contains("Twice")
@@ -970,7 +1019,8 @@ fn a_name_of_the_workbook_that_is_not_a_cell_or_a_range_is_refused() -> TestResu
 #[test]
 fn an_alias_that_is_a_name_of_the_workbook_is_refused() -> TestResult {
     let mut book = book_with_defined_names()?;
-    let manifest = Manifest::from_json(br#"{"inputs": {"aliases": {"rate": "S!B1"}}}"#)?;
+    let manifest =
+        Manifest::from_json(br#"{"version": 1, "inputs": {"aliases": {"rate": "S!B1"}}}"#)?;
     assert!(matches!(
         compile(&mut book, Some(&manifest), None),
         Err(Error::Manifest(text)) if text.contains("alias") && text.contains("rate")
@@ -981,7 +1031,7 @@ fn an_alias_that_is_a_name_of_the_workbook_is_refused() -> TestResult {
 #[test]
 fn a_name_states_its_definition_in_the_compiled_form() -> TestResult {
     let mut book = book_with_defined_names()?;
-    let manifest = Manifest::from_json(br#"{"inputs": {"names": ["Rate"]}}"#)?;
+    let manifest = Manifest::from_json(br#"{"version": 1, "inputs": {"names": ["Rate"]}}"#)?;
     let compiled = compile(&mut book, Some(&manifest), None)?;
     let stated = Program::load(&compiled.payload)?.manifest().to_json()?;
     assert!(
@@ -994,7 +1044,7 @@ fn a_name_states_its_definition_in_the_compiled_form() -> TestResult {
 #[test]
 fn the_manifest_that_a_compiled_form_states_is_read_back() -> TestResult {
     let manifest = Manifest::from_json(
-        br#"{"inputs": {"names": ["Rate"]}, "outputs": {"names": ["Result"], "aliases": {"echo": "S!A1"}}}"#,
+        br#"{"version": 1, "inputs": {"names": ["Rate"]}, "outputs": {"names": ["Result"], "aliases": {"echo": "S!A1"}}}"#,
     )?;
     let compiled = compile(&mut book_with_defined_names()?, Some(&manifest), None)?;
     let stated = Program::load(&compiled.payload)?.manifest().clone();
@@ -1006,7 +1056,8 @@ fn the_manifest_that_a_compiled_form_states_is_read_back() -> TestResult {
 #[test]
 fn a_definition_that_is_not_the_one_of_the_workbook_is_refused() -> TestResult {
     let mut book = book_with_defined_names()?;
-    let manifest = Manifest::from_json(br#"{"inputs": {"names": {"Rate": "S!B1"}}}"#)?;
+    let manifest =
+        Manifest::from_json(br#"{"version": 1, "inputs": {"names": {"Rate": "S!B1"}}}"#)?;
     assert!(matches!(
         compile(&mut book, Some(&manifest), None),
         Err(Error::Manifest(text)) if text.contains("Rate") && text.contains("S!B1")
@@ -1017,14 +1068,15 @@ fn a_definition_that_is_not_the_one_of_the_workbook_is_refused() -> TestResult {
 #[test]
 fn a_name_listed_twice_with_another_case_is_refused() {
     assert!(matches!(
-        Manifest::from_json(br#"{"inputs": {"names": ["Rate", "RATE"]}}"#),
+        Manifest::from_json(br#"{"version": 1, "inputs": {"names": ["Rate", "RATE"]}}"#),
         Err(Error::Duplicate(name)) if name == "RATE"
     ));
 }
 
 #[test]
 fn a_name_and_the_reference_it_stands_for_are_one_entry_once_resolved() -> TestResult {
-    let manifest = Manifest::from_json(br#"{"inputs": {"names": ["Rate"], "refs": ["S!A1"]}}"#)?;
+    let manifest =
+        Manifest::from_json(br#"{"version": 1, "inputs": {"names": ["Rate"], "refs": ["S!A1"]}}"#)?;
     assert!(matches!(
         manifest.resolve(&book_with_defined_names()?),
         Err(Error::Duplicate(reference)) if reference == "S!A1"
@@ -1034,7 +1086,7 @@ fn a_name_and_the_reference_it_stands_for_are_one_entry_once_resolved() -> TestR
 
 #[test]
 fn a_name_with_an_empty_object_of_definitions_is_no_name() -> TestResult {
-    let manifest = Manifest::from_json(br#"{"inputs": {"names": {}}}"#)?;
+    let manifest = Manifest::from_json(br#"{"version": 1, "inputs": {"names": {}}}"#)?;
     assert_eq!(manifest.inputs, Entries::default());
     Ok(())
 }
@@ -1042,7 +1094,8 @@ fn a_name_with_an_empty_object_of_definitions_is_no_name() -> TestResult {
 #[test]
 fn a_definition_that_differs_from_the_one_of_the_workbook_only_in_how_it_is_written_is_read()
 -> TestResult {
-    let manifest = Manifest::from_json(br#"{"inputs": {"names": {"Rate": "s!a1"}}}"#)?;
+    let manifest =
+        Manifest::from_json(br#"{"version": 1, "inputs": {"names": {"Rate": "s!a1"}}}"#)?;
     let resolved = manifest.resolve(&book_with_defined_names()?)?;
     assert_eq!(resolved.inputs.places()?[0].1.to_string(), "S!A1");
     Ok(())
@@ -1050,7 +1103,8 @@ fn a_definition_that_differs_from_the_one_of_the_workbook_only_in_how_it_is_writ
 
 #[test]
 fn a_definition_of_a_name_that_the_workbook_does_not_have_is_refused() -> TestResult {
-    let manifest = Manifest::from_json(br#"{"inputs": {"names": {"Gone": "S!A1"}}}"#)?;
+    let manifest =
+        Manifest::from_json(br#"{"version": 1, "inputs": {"names": {"Gone": "S!A1"}}}"#)?;
     assert!(matches!(
         manifest.resolve(&book_with_defined_names()?),
         Err(Error::Manifest(text)) if text.contains("Gone")
@@ -1061,7 +1115,7 @@ fn a_definition_of_a_name_that_the_workbook_does_not_have_is_refused() -> TestRe
 #[test]
 fn the_places_of_a_manifest_are_the_names_then_the_references_then_the_aliases() -> TestResult {
     let manifest = Manifest::from_json(
-        br#"{"inputs": {"aliases": {"z": "S!A3"}, "refs": ["S!A2"], "names": ["Rate"]}}"#,
+        br#"{"version": 1, "inputs": {"aliases": {"z": "S!A3"}, "refs": ["S!A2"], "names": ["Rate"]}}"#,
     )?;
     let resolved = manifest.resolve(&book_with_defined_names()?)?;
     let keys: Vec<Option<&str>> = resolved
@@ -1076,7 +1130,7 @@ fn the_places_of_a_manifest_are_the_names_then_the_references_then_the_aliases()
 
 #[test]
 fn a_manifest_that_lists_a_name_without_the_workbook_has_no_places() -> TestResult {
-    let manifest = Manifest::from_json(br#"{"inputs": {"names": ["Rate"]}}"#)?;
+    let manifest = Manifest::from_json(br#"{"version": 1, "inputs": {"names": ["Rate"]}}"#)?;
     assert!(matches!(manifest.inputs.places(), Err(Error::Manifest(_))));
     Ok(())
 }
@@ -1084,7 +1138,7 @@ fn a_manifest_that_lists_a_name_without_the_workbook_has_no_places() -> TestResu
 #[test]
 fn an_alias_written_twice_is_refused() {
     assert!(matches!(
-        Manifest::from_json(br#"{"inputs": {"aliases": {"x": "S!A1", "x": "S!A2"}}}"#),
+        Manifest::from_json(br#"{"version": 1, "inputs": {"aliases": {"x": "S!A1", "x": "S!A2"}}}"#),
         Err(Error::Manifest(text)) if text.contains("twice")
     ));
 }
@@ -1092,8 +1146,8 @@ fn an_alias_written_twice_is_refused() {
 #[test]
 fn a_reference_that_is_listed_twice_is_refused() {
     for text in [
-        r#"{"inputs": {"refs": ["S!A1", "S!A1"]}}"#,
-        r#"{"inputs": {"refs": ["S!A1"], "aliases": {"x": "S!A1"}}}"#,
+        r#"{"version": 1, "inputs": {"refs": ["S!A1", "S!A1"]}}"#,
+        r#"{"version": 1, "inputs": {"refs": ["S!A1"], "aliases": {"x": "S!A1"}}}"#,
     ] {
         assert!(matches!(
             Manifest::from_json(text.as_bytes()),
