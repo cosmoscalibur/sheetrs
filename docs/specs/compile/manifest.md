@@ -37,7 +37,7 @@ without it): when it is `true` every formula is calculated, as a forced calculat
 only what is pending in it; `sheetrs compile --all` sets it. The compiled form does not keep `all` (a run of it calculates what its
 inputs change) and keeps `seed` only when it is given.
 
-`inputs` and `outputs` are objects with three optional groups, each a list of one kind of entry, so that no list mixes kinds:
+`inputs` and `outputs` are objects with three optional groups, each of one kind of entry, so that no group mixes kinds:
 
 - `names`: names of the workbook (its defined names, the ones of a workbook and not of a sheet). The data uses the name, and the workbook
   says the cell or the range: the name must stand for one cell or one rectangle of one sheet, as `Rate` for `Data!$B$1`. The name is
@@ -51,7 +51,8 @@ inputs change) and keeps `seed` only when it is given.
 The compiled form states each name with its definition, as an object from the name to its reference (`"names": {"Rate": "Data!B1"}`), the
 way an alias is written, so that the artifact does not need the workbook to know the cell of a name. A manifest that states its names
 that way is read back as it is, and the definition it states must be the one that the workbook has. The data lists the entries as the
-manifest does: the names, then the references, then the aliases, each in the order it was written. A name, a reference or an alias is used
+manifest does: the names, then the references, then the aliases, each in the order it was written. The names of `names` are compared without regard to case, the aliases and the references as written; a name and a reference that stand
+for the same cell are found to be the same when the workbook resolves the name. A name, a reference or an alias is used
 once among the inputs, and once among the outputs; a key written twice in an object is refused. An input takes any value, and the workbook
 is always pruned, so the manifest has no type and no pruning flag; a file of another version is refused by its version.
 

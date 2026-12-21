@@ -121,7 +121,12 @@ impl<'de> Deserialize<'de> for Names {
             }
 
             fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Names, A::Error> {
-                Pairs::deserialize(MapAccessDeserializer::new(map)).map(Names::Defined)
+                let pairs = Pairs::deserialize(MapAccessDeserializer::new(map))?;
+                Ok(if pairs.is_empty() {
+                    Names::default()
+                } else {
+                    Names::Defined(pairs)
+                })
             }
         }
         deserializer.deserialize_any(NamesVisitor)
@@ -192,6 +197,19 @@ impl Entries {
                 Err(Error::Duplicate(key))
             }
         };
+        let listed: Vec<&str> = match &self.names {
+            Names::Declared(names) => names.iter().map(String::as_str).collect(),
+            Names::Defined(pairs) => pairs.0.iter().map(|(name, _)| name.as_str()).collect(),
+        };
+        // The names of a workbook are compared without regard to case, as the workbook finds them.
+        for (index, name) in listed.iter().enumerate() {
+            if listed[..index]
+                .iter()
+                .any(|before| is_same_name(before, name))
+            {
+                return Err(Error::Duplicate((*name).to_owned()));
+            }
+        }
         match &self.names {
             Names::Declared(names) => {
                 for name in names {

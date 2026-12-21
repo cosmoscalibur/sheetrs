@@ -6,8 +6,8 @@ mod paths;
 use common::{TestResult, at, formula, num, text, workbook};
 use sheetrs_calc::{Clock, Options, recalculate};
 use sheetrs_compile::{
-    Data, Error, Manifest, Now, Offset, Program, RunOptions, Scalar, Values, artifact, compile,
-    compile_at, decode, detect, encode, payload_of,
+    Data, Entries, Error, Manifest, Now, Offset, Program, RunOptions, Scalar, Values, artifact,
+    compile, compile_at, decode, detect, encode, payload_of,
 };
 use sheetrs_core::{CellPos, DateSystem, Settings, Value, Workbook};
 
@@ -1011,6 +1011,73 @@ fn a_definition_that_is_not_the_one_of_the_workbook_is_refused() -> TestResult {
         compile(&mut book, Some(&manifest), None),
         Err(Error::Manifest(text)) if text.contains("Rate") && text.contains("S!B1")
     ));
+    Ok(())
+}
+
+#[test]
+fn a_name_listed_twice_with_another_case_is_refused() {
+    assert!(matches!(
+        Manifest::from_json(br#"{"inputs": {"names": ["Rate", "RATE"]}}"#),
+        Err(Error::Duplicate(name)) if name == "RATE"
+    ));
+}
+
+#[test]
+fn a_name_and_the_reference_it_stands_for_are_one_entry_once_resolved() -> TestResult {
+    let manifest = Manifest::from_json(br#"{"inputs": {"names": ["Rate"], "refs": ["S!A1"]}}"#)?;
+    assert!(matches!(
+        manifest.resolve(&book_with_defined_names()?),
+        Err(Error::Duplicate(reference)) if reference == "S!A1"
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_name_with_an_empty_object_of_definitions_is_no_name() -> TestResult {
+    let manifest = Manifest::from_json(br#"{"inputs": {"names": {}}}"#)?;
+    assert_eq!(manifest.inputs, Entries::default());
+    Ok(())
+}
+
+#[test]
+fn a_definition_that_differs_from_the_one_of_the_workbook_only_in_how_it_is_written_is_read()
+-> TestResult {
+    let manifest = Manifest::from_json(br#"{"inputs": {"names": {"Rate": "s!a1"}}}"#)?;
+    let resolved = manifest.resolve(&book_with_defined_names()?)?;
+    assert_eq!(resolved.inputs.places()?[0].1.to_string(), "S!A1");
+    Ok(())
+}
+
+#[test]
+fn a_definition_of_a_name_that_the_workbook_does_not_have_is_refused() -> TestResult {
+    let manifest = Manifest::from_json(br#"{"inputs": {"names": {"Gone": "S!A1"}}}"#)?;
+    assert!(matches!(
+        manifest.resolve(&book_with_defined_names()?),
+        Err(Error::Manifest(text)) if text.contains("Gone")
+    ));
+    Ok(())
+}
+
+#[test]
+fn the_places_of_a_manifest_are_the_names_then_the_references_then_the_aliases() -> TestResult {
+    let manifest = Manifest::from_json(
+        br#"{"inputs": {"aliases": {"z": "S!A3"}, "refs": ["S!A2"], "names": ["Rate"]}}"#,
+    )?;
+    let resolved = manifest.resolve(&book_with_defined_names()?)?;
+    let keys: Vec<Option<&str>> = resolved
+        .inputs
+        .places()?
+        .iter()
+        .map(|(name, _)| *name)
+        .collect();
+    assert_eq!(keys, vec![Some("Rate"), None, Some("z")]);
+    Ok(())
+}
+
+#[test]
+fn a_manifest_that_lists_a_name_without_the_workbook_has_no_places() -> TestResult {
+    let manifest = Manifest::from_json(br#"{"inputs": {"names": ["Rate"]}}"#)?;
+    assert!(matches!(manifest.inputs.places(), Err(Error::Manifest(_))));
     Ok(())
 }
 
