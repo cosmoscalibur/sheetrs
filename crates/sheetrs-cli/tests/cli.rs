@@ -1150,7 +1150,7 @@ fn a_declared_manifest_gives_the_inputs_and_outputs_of_a_run() -> TestResult {
     // `Model!A1` alone is the input, `Model!A2` stays as the file has it, and the outputs are the formula and an input.
     std::fs::write(
         &manifest,
-        r#"{"version": 1, "inputs": [{"ref": "Model!A1"}], "outputs": [{"ref": "Model!B1"}, {"ref": "Model!A1"}]}"#,
+        r#"{"version": 1, "inputs": {"refs": ["Model!A1"]}, "outputs": {"refs": ["Model!B1", "Model!A1"]}}"#,
     )?;
     let input = dir.join("in.json");
     std::fs::write(&input, r#"{"Model!A1": 10}"#)?;
@@ -1367,7 +1367,7 @@ fn run_with_an_output_out_of_the_book(
     book(&xlsx)?;
     std::fs::write(
         &manifest,
-        r#"{"version": 1, "outputs": [{"ref": "Nowhere!A1"}]}"#,
+        r#"{"version": 1, "outputs": {"refs": ["Nowhere!A1"]}}"#,
     )?;
     let refused = sheetrs(&[
         "run",
@@ -1419,7 +1419,7 @@ fn run_reads_a_csv_book() -> TestResult {
     std::fs::write(&csv, "2,3\n")?;
     std::fs::write(
         &manifest,
-        r#"{"version": 1, "inputs": [{"ref": "model!A1"}], "outputs": [{"ref": "model!A1"}, {"ref": "model!B1"}]}"#,
+        r#"{"version": 1, "inputs": {"refs": ["model!A1"]}, "outputs": {"refs": ["model!A1", "model!B1"]}}"#,
     )?;
     std::fs::write(&input, r#"{"model!A1": 10}"#)?;
     assert_eq!(
@@ -1590,7 +1590,7 @@ fn run_takes_the_names_that_the_workbook_defines_as_inputs_and_outputs() -> Test
     let manifest = dir.join("manifest.json");
     std::fs::write(
         &manifest,
-        r#"{"inputs": [{"name": "Entrada"}], "outputs": [{"name": "Resultado"}]}"#,
+        r#"{"inputs": {"names": ["Entrada"]}, "outputs": {"names": ["Resultado"]}}"#,
     )?;
     let input = dir.join("in.json");
     std::fs::write(&input, r#"{"Entrada": 10}"#)?;
@@ -1618,7 +1618,7 @@ fn run_takes_the_names_that_an_ods_workbook_defines() -> TestResult {
     let manifest = dir.join("manifest.json");
     std::fs::write(
         &manifest,
-        r#"{"inputs": [{"name": "Entrada"}], "outputs": [{"name": "Resultado"}]}"#,
+        r#"{"inputs": {"names": ["Entrada"]}, "outputs": {"names": ["Resultado"]}}"#,
     )?;
     let input = dir.join("in.json");
     std::fs::write(&input, r#"{"Entrada": 10}"#)?;
@@ -1643,7 +1643,7 @@ fn an_artifact_compiled_with_the_names_of_the_workbook_states_their_references()
     let manifest = dir.join("manifest.json");
     std::fs::write(
         &manifest,
-        r#"{"inputs": [{"name": "Entrada"}], "outputs": [{"name": "Resultado"}]}"#,
+        r#"{"inputs": {"names": ["Entrada"]}, "outputs": {"names": ["Resultado"]}}"#,
     )?;
     let program = dir.join("program");
     ok(&sheetrs(&[
@@ -1656,7 +1656,8 @@ fn an_artifact_compiled_with_the_names_of_the_workbook_states_their_references()
     ])?);
     let stated = ok(&Command::new(&program).arg("--manifest").output()?);
     assert!(
-        stated.contains(r#""ref": "Model!A1""#) && stated.contains(r#""ref": "Model!B1""#),
+        stated.contains(r#""Entrada": "Model!A1""#)
+            && stated.contains(r#""Resultado": "Model!B1""#),
         "{stated}"
     );
     Ok(())
@@ -1667,7 +1668,7 @@ fn a_name_that_the_workbook_does_not_define_is_an_error_that_names_the_manifest(
     let dir = directory("run-undefined-name")?;
     let xlsx = named_book_in(&dir)?;
     let manifest = dir.join("manifest.json");
-    std::fs::write(&manifest, r#"{"outputs": [{"name": "Ausente"}]}"#)?;
+    std::fs::write(&manifest, r#"{"outputs": {"names": ["Ausente"]}}"#)?;
     let refused = sheetrs(&["run", &xlsx, "--manifest", manifest.to_str().expect("path")])?;
     assert_eq!(refused.status.code(), Some(1));
     let message = String::from_utf8_lossy(&refused.stderr);

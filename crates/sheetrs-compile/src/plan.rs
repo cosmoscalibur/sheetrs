@@ -9,7 +9,7 @@ use sheetrs_formula::ast::{Function, Kind};
 use sheetrs_formula::{Context, Dialect, parse_as_loaded, parse_name, visit};
 
 use crate::cells::CellSet;
-use crate::manifest::{Input, Manifest, Output, VERSION};
+use crate::manifest::{Entries, Manifest, VERSION};
 use crate::model::dialect_of;
 use crate::{Error, Target};
 
@@ -103,10 +103,7 @@ pub fn detect(workbook: &Workbook) -> Result<Manifest, Error> {
             }
         }
         for (first, last, ()) in rectangles(formulas) {
-            outputs.push(Output {
-                name: None,
-                reference: Some(Target::of(view.name(), first, last).to_string()),
-            });
+            outputs.push(Target::of(view.name(), first, last).to_string());
         }
     }
     reads.seal();
@@ -145,16 +142,19 @@ pub fn detect(workbook: &Workbook) -> Result<Manifest, Error> {
                 .map(|(col, row)| (CellPos { row, col }, ())),
         );
         for (first, last, ()) in rectangles(constants) {
-            inputs.push(Input {
-                name: None,
-                reference: Some(Target::of(view.name(), first, last).to_string()),
-            });
+            inputs.push(Target::of(view.name(), first, last).to_string());
         }
     }
     Ok(Manifest {
         version: VERSION,
-        inputs,
-        outputs,
+        inputs: Entries {
+            refs: inputs,
+            ..Entries::default()
+        },
+        outputs: Entries {
+            refs: outputs,
+            ..Entries::default()
+        },
         locale: None,
         now: None,
         seed: None,
@@ -351,8 +351,7 @@ pub(crate) fn keep(workbook: &Workbook, manifest: &Manifest) -> Result<Kept, Err
     let dependencies = Dependencies::of(workbook);
     let mut set = CellSet::new();
     let mut seeds: Vec<(usize, CellPos, CellPos)> = Vec::new();
-    for output in &manifest.outputs {
-        let target = output.target()?;
+    for (_, target) in manifest.outputs.places()? {
         let sheet = target.sheet_index(workbook)?;
         set.add(
             (sheet, sheet),
@@ -361,8 +360,7 @@ pub(crate) fn keep(workbook: &Workbook, manifest: &Manifest) -> Result<Kept, Err
         );
         seeds.push((sheet, target.first, target.last));
     }
-    for input in &manifest.inputs {
-        let target = input.target()?;
+    for (_, target) in manifest.inputs.places()? {
         let sheet = target.sheet_index(workbook)?;
         set.add(
             (sheet, sheet),

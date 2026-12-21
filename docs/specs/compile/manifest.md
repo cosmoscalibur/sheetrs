@@ -7,8 +7,8 @@ once a person has narrowed it. The compiler prunes the workbook to it, and the a
 ```json
 {
   "version": 1,
-  "inputs":  [{"name": "rate", "ref": "Data!B1"}],
-  "outputs": [{"name": "total", "ref": "Calc!A1:A3"}],
+  "inputs":  {"names": ["Rate"], "refs": ["Data!A1:A3"]},
+  "outputs": {"refs": ["Calc!B1"], "aliases": {"total": "Calc!A1:A3"}},
   "locale": "es-CO",
   "now": "utc",
   "seed": 7,
@@ -37,23 +37,33 @@ without it): when it is `true` every formula is calculated, as a forced calculat
 only what is pending in it; `sheetrs compile --all` sets it. The compiled form does not keep `all` (a run of it calculates what its
 inputs change) and keeps `seed` only when it is given.
 
-`name` is optional when the entry has a reference (the reference names the entry then). An entry with only a `name` takes the cell or the
-range from the workbook: the name must be a defined name of the workbook (not one of a sheet) that stands for one cell or one
-rectangle of one sheet, as `IVA` for `Parametros!$B$1` (the name is compared without regard to case, and a name that stands for another
-name is not a cell or a range); the compiled form states the reference that the name stood for. A name that
-the workbook does not define, or that stands for a formula, a whole column or row or cells of several sheets, is an error. An entry with
-a `name` and a `ref` keeps the reference and uses the name as the alias of the data. An entry with neither is refused. An input takes any value, and the workbook is always pruned, so the
-manifest has no type and no pruning flag; a file of another version is refused by its version. A reference is `Sheet!A1` or `Sheet!A1:B2`; a sheet name with anything
-but letters, digits and `_` (or one that starts with a digit) is written between `'`, which a quote inside it doubles.
+`inputs` and `outputs` are objects with three optional groups, each a list of one kind of entry, so that no list mixes kinds:
+
+- `names`: names of the workbook (its defined names, the ones of a workbook and not of a sheet). The data uses the name, and the workbook
+  says the cell or the range: the name must stand for one cell or one rectangle of one sheet, as `Rate` for `Data!$B$1`. The name is
+  compared without regard to case, and a name that stands for another name, a formula, a whole column or row, cells of several sheets
+  or a sheet that the workbook does not have is an error, as is a name that the workbook does not define.
+- `refs`: cells and ranges, as `Sheet!A1` or `Sheet!A1:B2` (a sheet name with anything but letters, digits and `_`, or one that starts
+  with a digit, is written between `'`, which a quote inside it doubles). The data uses the reference as written.
+- `aliases`: an object from the name that the data uses to its cell or range. An alias is not a name of the workbook, and an alias that
+  is the name of the workbook (without regard to case) is an error: it is listed under `names`, or it is given another alias.
+
+The compiled form states each name with its definition, as an object from the name to its reference (`"names": {"Rate": "Data!B1"}`), the
+way an alias is written, so that the artifact does not need the workbook to know the cell of a name. A manifest that states its names
+that way is read back as it is, and the definition it states must be the one that the workbook has. The data lists the entries as the
+manifest does: the names, then the references, then the aliases, each in the order it was written. A name, a reference or an alias is used
+once among the inputs, and once among the outputs; a key written twice in an object is refused. An input takes any value, and the workbook
+is always pruned, so the manifest has no type and no pruning flag; a file of another version is refused by its version.
 
 ## Observations
 
 | Behaviour | Test |
 | --- | --- |
 | The manifest reads back as it was written. | `a_manifest_is_read_from_json_as_it_was_written` in `sheetrs-compile` |
-| A field that is not part of the format (`prune`, `type` and `sheets` among them), a version other than 1, a reference that is not a cell or a range and a name used twice (as a name or as a reference) are refused. A manifest without a `version` is read as version 1. | `manifest_refuses_a_version_that_is_not_the_current_one`, `a_manifest_that_states_no_version_is_of_the_current_one`, `manifest_refuses_a_field_it_does_not_define`, `manifest_refuses_a_reference_without_a_sheet`, `manifest_refuses_two_inputs_with_the_same_name` in `sheetrs-compile` |
+| A field that is not part of the format (`prune`, `type` and `sheets` among them), a version other than 1, a reference that is not a cell or a range and a name used twice (as a name, as an alias or as a reference) are refused. A manifest without a `version` is read as version 1. | `manifest_refuses_a_version_that_is_not_the_current_one`, `a_manifest_that_states_no_version_is_of_the_current_one`, `manifest_refuses_a_field_it_does_not_define`, `manifest_refuses_a_reference_without_a_sheet`, `manifest_refuses_two_inputs_with_the_same_name` in `sheetrs-compile` |
 | A reference prints as it was written, with the corners in order; `A1`, `S!`, `S!A:A` (a whole column or row), `'S!A1` and a cell outside the sheet are refused. | `a_reference_is_displayed_as_it_was_parsed`, `a_range_written_backwards_is_displayed_from_its_first_corner`, `a_range_written_backwards_has_the_rows_and_columns_between_its_corners` and `a_text_that_is_not_a_sheet_and_an_area_is_refused_as_a_reference` in `sheetrs-compile` |
-| An entry with only a name takes the cell or the range of the defined name of the workbook, the compiled form states its reference, an entry with a reference keeps it and takes the name as the alias, and a name that the workbook does not define or that is not a cell or a range, or an entry without a name and a reference, is refused. | `an_input_and_an_output_that_name_the_workbook_take_its_cell`, `a_name_of_the_workbook_resolves_to_the_reference_that_the_compiled_form_states`, `an_entry_with_a_reference_keeps_it_and_takes_its_name_as_an_alias`, `a_name_that_the_workbook_does_not_define_is_refused`, `a_name_of_the_workbook_that_is_not_a_cell_or_a_range_is_refused` and `an_entry_without_a_name_and_without_a_reference_is_refused`, `a_name_that_stands_for_a_range_gives_the_range`, `a_name_that_stands_for_a_cell_of_a_sheet_with_a_space_gives_the_quoted_sheet`, `a_name_is_found_without_regard_to_case`, `a_name_of_a_sheet_does_not_hide_the_name_of_the_workbook`, `a_name_that_is_not_one_cell_or_one_range_of_one_sheet_is_refused` and `the_entry_points_of_a_run_of_a_workbook_resolve_the_names_of_the_manifest` in `sheetrs-compile` |
+| A name listed under `names` takes the cell or the range of the defined name of the workbook, an alias keeps its reference, the compiled form states each name with its definition and is read back, and a name that the workbook does not define or that is not a cell or a range, an alias that is a name of the workbook, a stated definition that is not the one of the workbook, a reference or an alias used twice and a key written twice are refused. | `an_input_and_an_output_that_name_the_workbook_take_its_cell`, `a_name_of_the_workbook_resolves_to_the_reference_that_the_compiled_form_states`, `a_name_states_its_definition_in_the_compiled_form`, `the_manifest_that_a_compiled_form_states_is_read_back`, `an_entry_with_a_reference_keeps_it_and_takes_its_name_as_an_alias`, `a_name_that_the_workbook_does_not_define_is_refused`, `a_name_of_the_workbook_that_is_not_a_cell_or_a_range_is_refused`, `an_alias_that_is_a_name_of_the_workbook_is_refused`, `a_definition_that_is_not_the_one_of_the_workbook_is_refused`, `an_alias_written_twice_is_refused` and `a_reference_that_is_listed_twice_is_refused` in `sheetrs-compile` |
+| A name of the workbook is found without regard to case, a name of a sheet does not hide the name of the workbook, a name that stands for a range or for a cell of a sheet with a space gives its reference, and the entry points of a run of a workbook resolve names. | `a_name_that_stands_for_a_range_gives_the_range`, `a_name_that_stands_for_a_cell_of_a_sheet_with_a_space_gives_the_quoted_sheet`, `a_name_is_found_without_regard_to_case`, `a_name_of_a_sheet_does_not_hide_the_name_of_the_workbook`, `a_name_that_is_not_one_cell_or_one_range_of_one_sheet_is_refused` and `the_entry_points_of_a_run_of_a_workbook_resolve_the_names_of_the_manifest` in `sheetrs-compile` |
 | Without a declaration, every cell with a formula is an output and every constant that a formula reads, directly or through other formulas, is an input; labels and cells that no formula reads are not. | `detection_takes_formulas_as_outputs`, `detection_takes_the_constants_that_formulas_read_as_inputs` and `detection_leaves_out_the_labels_and_the_cells_nothing_reads` in `sheetrs-compile` |
 | Neighbouring cells are one entry: the cells of a column with a formula are a range, and so are the columns that have the same rows. | `detection_takes_formulas_as_outputs`, `detection_takes_the_constants_that_formulas_read_as_inputs` and `detection_leaves_out_the_labels_and_the_cells_nothing_reads` in `sheetrs-compile` |
 | A blank cell that a formula names by itself (`=B1+1` with `B1` empty) is an input; a blank cell inside a range is not. When a formula in the cone reads cells that its text does not name (`INDIRECT`, `OFFSET`), every constant of the workbook is an input. | `detection_takes_a_blank_cell_named_alone_as_input` and `detection_takes_every_constant_as_input_when_the_reads_are_unknown` in `sheetrs-compile` |

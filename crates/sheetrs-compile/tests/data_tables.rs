@@ -172,8 +172,8 @@ fn compiled_table() -> Result<sheetrs_compile::Compiled, Box<dyn StdError>> {
     let mut workbook = read(&rows)?;
     let manifest = Manifest::from_json(
         br#"{"version": 1,
-             "inputs": [{"ref": "S1!A3:A5"}, {"ref": "S1!D1"}],
-             "outputs": [{"ref": "S1!B3:B5"}]}"#,
+             "inputs": {"refs": ["S1!A3:A5", "S1!D1"]},
+             "outputs": {"refs": ["S1!B3:B5"]}}"#,
     )?;
     Ok(compile(&mut workbook, Some(&manifest), None)?)
 }

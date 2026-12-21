@@ -5,7 +5,7 @@ use sheetrs_calc::{Clock, Dependencies, Options, Session};
 use sheetrs_core::{Block, Cell, CellPos, Environment, Value, ValueRef, Workbook};
 
 use crate::data::{Data, Scalar, Values};
-use crate::manifest::{Input, Manifest, Output};
+use crate::manifest::{Entries, Manifest};
 use crate::payload::{Book, BookFormat, Payload, Section};
 use crate::{Error, Now, Target, model};
 
@@ -67,27 +67,20 @@ impl Place {
     }
 }
 
+fn places_of(entries: &Entries, workbook: &Workbook) -> Result<Vec<Place>, Error> {
+    entries
+        .places()?
+        .into_iter()
+        .map(|(name, target)| Place::of(&target, name, workbook))
+        .collect()
+}
+
 fn places_of_inputs(manifest: &Manifest, workbook: &Workbook) -> Result<Inputs, Error> {
-    let places = manifest
-        .inputs
-        .iter()
-        .map(|input: &Input| {
-            let target = input.target()?;
-            Place::of(&target, input.name.as_deref(), workbook)
-        })
-        .collect::<Result<Vec<_>, Error>>()?;
-    Ok(Inputs::new(places))
+    Ok(Inputs::new(places_of(&manifest.inputs, workbook)?))
 }
 
 fn places_of_outputs(manifest: &Manifest, workbook: &Workbook) -> Result<Vec<Place>, Error> {
-    manifest
-        .outputs
-        .iter()
-        .map(|output: &Output| {
-            let target = output.target()?;
-            Place::of(&target, output.name.as_deref(), workbook)
-        })
-        .collect()
+    places_of(&manifest.outputs, workbook)
 }
 
 /// The values of an input as the table of the cells of its place, by rows.

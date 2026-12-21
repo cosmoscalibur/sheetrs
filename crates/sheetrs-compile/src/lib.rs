@@ -24,7 +24,7 @@ mod target;
 
 pub use data::{Data, Document, Scalar, Values};
 pub use error::Error;
-pub use manifest::{Input, Manifest, Output, VERSION as MANIFEST_VERSION};
+pub use manifest::{Entries, Manifest, Names, Pairs, VERSION as MANIFEST_VERSION};
 pub use model::{Counts, VERSION as MODEL_VERSION, decode, encode};
 pub use now::Now;
 pub use payload::{
@@ -136,8 +136,7 @@ pub fn compile_at(
     // The full calculation is of the compilation: a run of the compiled form calculates what its inputs change.
     manifest.all = false;
     manifest.check()?;
-    for input in &manifest.inputs {
-        let target = input.target()?;
+    for (_, target) in manifest.inputs.places()? {
         let sheet = target.sheet_index(workbook)?;
         let view = workbook.sheets().nth(sheet);
         let holds_formula = view.is_some_and(|view| {
@@ -148,8 +147,8 @@ pub fn compile_at(
             return Err(Error::InputIsFormula(target.to_string()));
         }
     }
-    for output in &manifest.outputs {
-        output.target()?.sheet_index(workbook)?;
+    for (_, target) in manifest.outputs.places()? {
+        target.sheet_index(workbook)?;
     }
     // An artifact that carries the file writes the whole workbook, so nothing is pruned from the
     // compiled form: a pruned cell would keep, in the book written, the value it had in the file.

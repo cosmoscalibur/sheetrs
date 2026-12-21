@@ -276,9 +276,10 @@ fn assert_compiled_matches_the_workbook(
     let compiled = compile(&mut workbook, manifest, embedded.clone())?;
     let targets: Vec<Target> = Manifest::from_json(&compiled.payload.manifest)?
         .outputs
-        .iter()
-        .map(sheetrs_compile::Output::target)
-        .collect::<Result<_, _>>()?;
+        .places()?
+        .into_iter()
+        .map(|(_, target)| target)
+        .collect();
     let mut scenarios: Vec<&[(&str, &str, CellInput)]> = vec![&[]];
     scenarios.extend(book.scenarios.iter().map(Vec::as_slice));
     let mut base = None;
@@ -349,7 +350,7 @@ fn assert_compiled_matches_the_workbook_built(book: &Spec, label: &str) -> TestR
 /// the workbook gives.
 fn assert_compiled_first_output_matches_the_workbook(book: &Spec, label: &str) -> TestResult {
     let mut declared = detect(&book.workbook()?)?;
-    declared.outputs.truncate(1);
+    declared.outputs.refs.truncate(1);
     assert_compiled_matches_the_workbook(
         book,
         Some(&declared),
@@ -1182,7 +1183,7 @@ fn probes() -> Result<(Spec, Manifest), Box<dyn std::error::Error>> {
         scenarios: vec![vec![("Inputs", "A1", n(9.0))]],
     };
     let manifest = Manifest::from_json(
-        br#"{"version": 1, "inputs": [{"ref": "Inputs!A1"}], "outputs": [{"ref": "Out!A1:A6"}]}"#,
+        br#"{"version": 1, "inputs": {"refs": ["Inputs!A1"]}, "outputs": {"refs": ["Out!A1:A6"]}}"#,
     )?;
     Ok((book, manifest))
 }
