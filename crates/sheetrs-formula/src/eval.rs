@@ -1758,6 +1758,19 @@ fn folds_arrays(name: &str) -> bool {
     )
 }
 
+/// The sheet of the reference to another document that `expression` is, in parentheses or not.
+fn linked_sheet_of(expression: &Expr) -> Option<String> {
+    match &expression.kind {
+        Kind::Group(inner, _) => linked_sheet_of(inner),
+        Kind::Reference(reference) => reference
+            .sheets
+            .as_ref()
+            .filter(|named| crate::linked::is_linked(&named.first))
+            .map(|named| named.first.clone()),
+        _ => None,
+    }
+}
+
 fn call_node(
     function: &Function,
     arguments: &[crate::ast::Argument],
@@ -1783,15 +1796,19 @@ fn call_node(
         return let_node(arguments, sheets, sheet);
     }
     // The oracle gives the type of a number for any reference to another document, whatever it holds.
+    // A number that no link has is an error to it.
     if name == "TYPE"
         && let [argument] = arguments
-        && let Kind::Reference(reference) = &argument.value.kind
-        && reference
-            .sheets
-            .as_ref()
-            .is_some_and(|named| crate::linked::is_linked(&named.first))
+        && let Some(named) = linked_sheet_of(&argument.value)
     {
-        return constant(Operand::Scalar(Value::Number(1.0)));
+        return Box::new(move |site, _| {
+            let listed =
+                crate::linked::link_of(site.workbook, &named).is_some_and(|(number, _)| {
+                    site.workbook.external_link_numbered(number).is_some()
+                        || site.workbook.external_cache(number).is_some()
+                });
+            Operand::Scalar(Value::Number(if listed { 1.0 } else { 16.0 }))
+        });
     }
     // `#REF!` as an operand of an intersection that is the argument of a call is a wrong parameter.
     if arguments.iter().any(|argument| {

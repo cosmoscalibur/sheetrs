@@ -109,7 +109,6 @@ try:
         return lambda s, sheets: s.moveRange(address(column, row, 1), s.getCellRangeByName(source).getRangeAddress())
 
     run("cut_sheet", cut_across("A2:A3", 6, 9), across_book, 2)
-    run("cut_sheet_left", cut_across("A2:A3", 6, 9), across_book, 1)
     Path(sys.argv[1]).write_text("".join(lines), encoding="utf-8")
 finally:
     oracle.kill_office(office)

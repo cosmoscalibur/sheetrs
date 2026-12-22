@@ -569,7 +569,7 @@ fn same_rule(
 
 /// `areas` with the ones that are one above the other over the same columns, or side by side over
 /// the same rows, made one.
-fn coalesced(mut areas: Vec<Rect>) -> Vec<Rect> {
+pub(crate) fn coalesced(mut areas: Vec<Rect>) -> Vec<Rect> {
     let mut columns: Vec<Rect> = Vec::with_capacity(areas.len());
     areas.sort_by_key(|(first, last)| (first.col, last.col, first.row));
     for area in areas {

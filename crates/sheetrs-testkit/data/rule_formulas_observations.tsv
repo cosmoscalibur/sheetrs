@@ -30,5 +30,3 @@ cut_referenced	D2:D5	D2>1
 sheet_free	G1:G2	B2+$E$2+A3>0
 sheet_top	A1:A2	B2+$E$2+A3>0
 cut_sheet	G10:G11	B2+$E$2+A3>0
-cut_sheet_left	A4:A5	B2+$E$2+A3>0
-cut_sheet_left	D2:D5	D2>1

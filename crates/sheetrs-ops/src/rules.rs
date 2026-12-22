@@ -9,7 +9,7 @@ use sheetrs_formula::{Context, Dialect, Relocation, relocate};
 
 use crate::Error;
 use crate::areas::Rectangle;
-use crate::frame_cells::{intersection, without_rect};
+use crate::frame_cells::{coalesced, intersection, without_rect};
 use crate::texts::{rewrite_rules, rewritten};
 
 /// The validations of the sheet at `index` over the cells from `first` to `last`, their areas cut
@@ -45,15 +45,16 @@ pub(crate) fn taken(
 
 /// Puts `rules`, as [`taken`] gives them, at each of `places` of the sheet at `dest`, the repeats
 /// that fill one rectangle, whose cells lose the ones they have. A cut gives in `cut` how it moves
-/// its cells.
+/// its cells, and whether the formulas of the workbook follow them: they do while the workbook is
+/// as the cut left it.
 pub(crate) fn put(
     workbook: &mut Workbook,
     mut rules: Vec<Validation>,
     dest: usize,
     places: &[Rectangle],
-    cut: Option<Relocation>,
+    cut: Option<(Relocation, bool)>,
 ) -> Result<(), Error> {
-    if let Some(moved) = cut {
+    if let Some((moved, follow)) = cut {
         let sheets: Vec<String> = workbook
             .sheets()
             .map(|view| view.name().to_owned())
@@ -69,9 +70,11 @@ pub(crate) fn put(
             names: &names,
             sheets: Some(&sheets),
         };
-        rewrite_rules(workbook, context, &|expression, sheet| {
-            relocate(expression, &sheets, sheet, sheet, moved)
-        })?;
+        if follow {
+            rewrite_rules(workbook, context, &|expression, sheet| {
+                relocate(expression, &sheets, sheet, sheet, moved)
+            })?;
+        }
         if moved.from_sheet == dest {
             let dialect = crate::texts::dialect(workbook);
             rewrite_formulas(&mut rules, dialect, context, &|expression| {
@@ -117,20 +120,23 @@ pub(crate) fn put(
             continue;
         }
         // A rule that the sheet has already covers these cells too.
-        let same = held.iter_mut().find(|other| {
-            **other
-                == Validation {
-                    areas: other.areas.clone(),
-                    ..rule.clone()
-                }
+        let sought = Validation {
+            areas: Vec::new(),
+            ..rule.clone()
+        };
+        let same = held.iter_mut().find_map(|other| {
+            let kept = std::mem::take(&mut other.areas);
+            let found = *other == sought;
+            other.areas = kept;
+            found.then_some(other)
         });
         match same {
             Some(other) => {
                 other.areas.extend(areas);
-                other.areas = joined(std::mem::take(&mut other.areas));
+                other.areas = coalesced(std::mem::take(&mut other.areas));
             }
             None => held.push(Validation {
-                areas: joined(areas),
+                areas: coalesced(areas),
                 ..rule
             }),
         }
@@ -154,31 +160,6 @@ pub(crate) fn rewrite_formulas(
     }
 }
 
-/// `areas`, which do not overlap, joined where they touch with the same rows or columns, in the
-/// order in which the oracle writes them: by the row and then the column of their first cell.
-fn joined(mut areas: Vec<Rectangle>) -> Vec<Rectangle> {
-    areas.sort_unstable_by_key(|(first, last)| (first.col, last.col, first.row));
-    areas.dedup_by(|next, held| {
-        let touches =
-            next.0.col == held.0.col && next.1.col == held.1.col && next.0.row <= held.1.row + 1;
-        if touches {
-            held.1.row = held.1.row.max(next.1.row);
-        }
-        touches
-    });
-    areas.sort_unstable_by_key(|(first, last)| (first.row, last.row, first.col));
-    areas.dedup_by(|next, held| {
-        let touches =
-            next.0.row == held.0.row && next.1.row == held.1.row && next.0.col <= held.1.col + 1;
-        if touches {
-            held.1.col = held.1.col.max(next.1.col);
-        }
-        touches
-    });
-    areas.sort_unstable_by_key(|(first, _)| (first.row, first.col));
-    areas
-}
-
 /// Takes the validations of the sheet at `index` from the cells of `hole`.
 pub(crate) fn remove(workbook: &mut Workbook, index: usize, hole: Rectangle) -> Result<(), Error> {
     let Some(view) = workbook.sheets().nth(index) else {
@@ -200,7 +181,7 @@ pub(crate) fn remove(workbook: &mut Workbook, index: usize, hole: Rectangle) -> 
                 .iter()
                 .flat_map(|area| without_rect(*area, hole))
                 .collect();
-            rule.areas = joined(left);
+            rule.areas = coalesced(left);
         }
     }
     held.retain(|rule| !rule.areas.is_empty());

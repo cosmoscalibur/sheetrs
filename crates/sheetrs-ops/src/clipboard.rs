@@ -1474,12 +1474,14 @@ pub(crate) fn paste(
         Some(held) => tiles_over(workbook, &held, target)?,
         None => None,
     };
+    // Read before the paste writes anything, which changes what it compares.
+    let intact = pending_cut(workbook, clipboard);
     let held = clipboard.held();
     let mut changed = Some(Vec::new());
     let Some(tiles) = tiles else {
         paste_clipped(workbook, clipboard, target, (None, None), &mut changed)?;
         mark_changed(workbook, changed);
-        place_frame(workbook, held.as_deref(), target, &[None])?;
+        place_frame(workbook, held.as_deref(), target, &[None], intact)?;
         return place_notes(workbook, held.as_deref(), &[target], &[None], None);
     };
     // A paste that fails in a tile leaves the tiles before it written, and a cut that the first one
@@ -1503,7 +1505,7 @@ pub(crate) fn paste(
     }
     mark_changed(workbook, changed);
     let corners: Vec<&Reference> = tiles.iter().map(|(corner, _)| corner).collect();
-    place_frames(workbook, held.as_deref(), &corners, &places)?;
+    place_frames(workbook, held.as_deref(), &corners, &places, intact)?;
     place_notes(workbook, held.as_deref(), &corners, &places, None)
 }
 
@@ -1663,8 +1665,9 @@ fn place_frame(
     held: Option<&Held>,
     target: &Reference,
     clips: &[Option<CellPos>],
+    intact: bool,
 ) -> Result<(), Error> {
-    place_frames(workbook, held, &[target], clips)
+    place_frames(workbook, held, &[target], clips, intact)
 }
 
 /// How a cut moves its cells from the sheet at `from_sheet` to `corner` of the sheet at `dest`.
@@ -1684,14 +1687,14 @@ fn relocation(held: &Held, from_sheet: usize, dest: usize, corner: CellPos) -> R
 fn place_rules(
     workbook: &mut Workbook,
     held: &Held,
-    carried: bool,
+    (carried, intact): (bool, bool),
     dest: usize,
     places: &[(CellPos, CellPos)],
 ) -> Result<(), Error> {
     let cut = source_sheet(held, workbook)
         .filter(|_| carried && held.cut)
         .zip(places.first())
-        .map(|(from_sheet, &(corner, _))| relocation(held, from_sheet, dest, corner));
+        .map(|(from_sheet, &(corner, _))| (relocation(held, from_sheet, dest, corner), intact));
     let rules = if carried {
         held.rules.clone()
     } else {
@@ -1709,6 +1712,7 @@ fn place_frames(
     held: Option<&Held>,
     targets: &[&Reference],
     clips: &[Option<CellPos>],
+    intact: bool,
 ) -> Result<(), Error> {
     let Some(held) = held else {
         return Ok(());
@@ -1740,11 +1744,12 @@ fn place_frames(
     let Some(dest) = dest else {
         return Ok(());
     };
-    // A sheet that holds validations of the model and has no part is one that cannot be framed.
+    // Framed before the validations are placed: a sheet without a part that already holds
+    // validations of the model is refused one.
     if carried && !held.frame.is_empty() {
         frame_sheet(workbook, dest)?;
     }
-    place_rules(workbook, held, carried, dest, &places)?;
+    place_rules(workbook, held, (carried, intact), dest, &places)?;
     let Some(tail) = tail_of(workbook, dest) else {
         return Ok(());
     };
@@ -2548,12 +2553,13 @@ pub(crate) fn paste_with(
     {
         return Err(Error::UnsupportedPaste);
     }
+    let intact = pending_cut(workbook, clipboard);
     let mut changed = Some(Vec::new());
     paste_clipped(workbook, clipboard, target, (special, None), &mut changed)?;
     mark_changed(workbook, changed);
     // A special paste carries them only when it pastes everything as it is.
     if special.is_none_or(Special::is_plain) {
-        place_frame(workbook, held.as_deref(), target, &[None])?;
+        place_frame(workbook, held.as_deref(), target, &[None], intact)?;
     }
     // Cells that a shift moves keep their notes where they are, so a shifting paste places none.
     if special.is_none_or(|chosen| chosen.what.contains(PasteWhat::NOTES) && chosen.shift.is_none())
