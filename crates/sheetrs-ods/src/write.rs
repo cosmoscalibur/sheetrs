@@ -13,9 +13,9 @@ use std::iter::Peekable;
 use quick_xml::events::Event;
 use quick_xml::{Reader, XmlVersion};
 use sheetrs_core::{
-    AxisRef, CachedValue, CellPos, CellRef, CellView, DateSystem, ErrorKind, FormulaGrammar,
-    FormulaRef, LineAttrs, LineVisibility, MAX_COLS, MAX_ROWS, NamedExpression, OpaquePackage,
-    PackageFormat, SheetView, Size, ValueRef, Visibility, Workbook,
+    AxisRef, CachedValue, CellPos, CellRef, CellStyle, CellView, DateSystem, ErrorKind,
+    FormulaGrammar, FormulaRef, LineAttrs, LineVisibility, MAX_COLS, MAX_ROWS, NamedExpression,
+    OpaquePackage, PackageFormat, SheetView, Size, ValueRef, Visibility, Workbook,
 };
 use zip::CompressionMethod;
 use zip::ZipArchive;
@@ -144,16 +144,12 @@ impl LineStyles {
     }
 }
 
-/// The number styles of the number formats of the workbook, and the cell style of each, named
-/// `ce` and the number of the style.
+/// The number styles of the number formats of the workbook, and the cell style of each, with its
+/// protection and colors, named `ce` and the number of the style.
 fn cell_styles(workbook: &Workbook) -> String {
     let mut out = String::new();
-    for (index, code) in workbook
-        .cell_styles()
-        .iter()
-        .map(|style| &style.number_format)
-        .enumerate()
-    {
+    for (index, style) in workbook.cell_styles().iter().enumerate() {
+        let code = &style.number_format;
         let data = format!("NF{index}");
         let styled = crate::numwrite::render(&data, code);
         if let Some(elements) = &styled {
@@ -166,7 +162,41 @@ fn cell_styles(workbook: &Workbook) -> String {
         if styled.is_some() {
             let _ = write!(out, r#" style:data-style-name="{data}""#);
         }
-        out.push_str("/>");
+        let properties = cell_properties(style);
+        if properties.is_empty() {
+            out.push_str("/>");
+        } else {
+            let _ = write!(out, ">{properties}</style:style>");
+        }
+    }
+    out
+}
+
+/// The properties of a cell style that are not those of the default one.
+fn cell_properties(style: &CellStyle) -> String {
+    let mut cell = String::new();
+    let protect = match (style.protection.locked, style.protection.formula_hidden) {
+        (true, false) => None,
+        (false, false) => Some("none"),
+        (true, true) => Some("protected formula-hidden"),
+        (false, true) => Some("formula-hidden"),
+    };
+    if let Some(protect) = protect {
+        let _ = write!(cell, r#" style:cell-protect="{protect}""#);
+    }
+    if let Some(color) = style.background {
+        let _ = write!(cell, r##" fo:background-color="#{:06x}""##, color.0);
+    }
+    let mut out = String::new();
+    if !cell.is_empty() {
+        let _ = write!(out, "<style:table-cell-properties{cell}/>");
+    }
+    if let Some(color) = style.font_color {
+        let _ = write!(
+            out,
+            r##"<style:text-properties fo:color="#{:06x}"/>"##,
+            color.0
+        );
     }
     out
 }
@@ -681,6 +711,9 @@ fn write_content<W: Write>(
         out.push('"');
         if sheet.visibility() != Visibility::Visible {
             let _ = write!(out, r#" table:style-name="{HIDDEN_STYLE}""#);
+        }
+        if sheet.is_protected() {
+            out.push_str(r#" table:protected="true""#);
         }
         out.push('>');
         write_columns(&mut out, sheet, &line_styles);

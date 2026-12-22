@@ -700,6 +700,9 @@ fn write_sheet<W: Write>(
             out.push_str(&String::from_utf8_lossy(&opaque.frame.tail));
         }
         _ => {
+            if sheet.is_protected() {
+                out.push_str(r#"<sheetProtection sheet="1" objects="1" scenarios="1"/>"#);
+            }
             if let Some(filter) = sheet.autofilter() {
                 out.push_str(&crate::autofilter::render(filter));
             }

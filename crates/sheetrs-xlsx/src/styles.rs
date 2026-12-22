@@ -1,6 +1,6 @@
-//! The styles part that the writer makes from the number formats of the workbook.
+//! The styles part that the writer makes from the cell styles of the workbook.
 
-use sheetrs_core::CellStyle;
+use sheetrs_core::{CellProtection, CellStyle, Rgb};
 use sheetrs_io::built_in_number_format;
 use std::fmt::Write as _;
 
@@ -21,8 +21,19 @@ fn escape(text: &str) -> String {
         .replace('"', "&quot;")
 }
 
+/// The place of `color` among `colors`, which it joins when it is not there.
+fn place_of(colors: &mut Vec<Rgb>, color: Rgb) -> usize {
+    colors
+        .iter()
+        .position(|known| *known == color)
+        .unwrap_or_else(|| {
+            colors.push(color);
+            colors.len() - 1
+        })
+}
+
 /// The styles part of a package whose cell styles are `styles`, in their order, with their number
-/// formats; the style 0 is `General` whether `styles` says so or not.
+/// formats, protections and colors; the style 0 is `General` whether `styles` says so or not.
 pub(crate) fn part(styles: &[CellStyle]) -> String {
     let mut defined: Vec<&str> = Vec::new();
     let mut xfs = String::new();
@@ -32,7 +43,10 @@ pub(crate) fn part(styles: &[CellStyle]) -> String {
     } else {
         styles
     };
-    for code in list.iter().map(|style| &style.number_format) {
+    let mut fonts: Vec<Rgb> = Vec::new();
+    let mut fills: Vec<Rgb> = Vec::new();
+    for style in list {
+        let code = &style.number_format;
         let id = built_in_id(code).unwrap_or_else(|| {
             let index = defined.iter().position(|known| known == &&**code);
             let index = index.unwrap_or_else(|| {
@@ -41,9 +55,51 @@ pub(crate) fn part(styles: &[CellStyle]) -> String {
             });
             FIRST_CUSTOM_ID + u32::try_from(index).unwrap_or(0)
         });
+        // The font 0 and the fills 0 and 1 are those of a style without colors.
+        let font = style
+            .font_color
+            .map_or(0, |color| 1 + place_of(&mut fonts, color));
+        let fill = style
+            .background
+            .map_or(0, |color| 2 + place_of(&mut fills, color));
         let _ = write!(
             xfs,
-            r#"<xf numFmtId="{id}" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>"#
+            r#"<xf numFmtId="{id}" fontId="{font}" fillId="{fill}" borderId="0" xfId="0" applyNumberFormat="1""#
+        );
+        if font > 0 {
+            xfs.push_str(r#" applyFont="1""#);
+        }
+        if fill > 0 {
+            xfs.push_str(r#" applyFill="1""#);
+        }
+        let protection = style.protection;
+        if protection == CellProtection::default() {
+            xfs.push_str("/>");
+        } else {
+            let _ = write!(
+                xfs,
+                r#" applyProtection="1"><protection locked="{}" hidden="{}"/></xf>"#,
+                u8::from(protection.locked),
+                u8::from(protection.formula_hidden)
+            );
+        }
+    }
+    let mut font_list = String::from(r#"<font><sz val="11"/><name val="Calibri"/></font>"#);
+    for color in &fonts {
+        let _ = write!(
+            font_list,
+            r#"<font><sz val="11"/><color rgb="FF{:06X}"/><name val="Calibri"/></font>"#,
+            color.0
+        );
+    }
+    let mut fill_list = String::from(
+        r#"<fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>"#,
+    );
+    for color in &fills {
+        let _ = write!(
+            fill_list,
+            r#"<fill><patternFill patternType="solid"><fgColor rgb="FF{:06X}"/><bgColor indexed="64"/></patternFill></fill>"#,
+            color.0
         );
     }
     let mut numbers = String::new();
@@ -60,7 +116,9 @@ pub(crate) fn part(styles: &[CellStyle]) -> String {
         numbers.push_str("</numFmts>");
     }
     format!(
-        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">{numbers}<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="{}">{xfs}</cellXfs></styleSheet>"#,
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">{numbers}<fonts count="{}">{font_list}</fonts><fills count="{}">{fill_list}</fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="{}">{xfs}</cellXfs></styleSheet>"#,
+        fonts.len() + 1,
+        fills.len() + 2,
         list.len()
     )
 }

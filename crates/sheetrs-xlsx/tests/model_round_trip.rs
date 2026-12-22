@@ -325,3 +325,49 @@ fn merged_areas_come_back_with_what_their_cells_hold() -> Result<(), Box<dyn std
     }
     Ok(())
 }
+
+#[test]
+fn the_protection_and_colors_of_cells_and_the_protection_of_a_sheet_come_back()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut workbook = sheetrs_core::Workbook::new();
+    let pos = |row| sheetrs_core::CellPos { row, col: 0 };
+    let mut styles = Vec::new();
+    for (locked, formula_hidden, font_color, background) in [
+        (false, false, None, Some(0x00FF_FF00)),
+        (true, true, Some(0x00FF_0000), None),
+        (false, true, Some(0x0000_00FF), Some(0x0000_FF00)),
+    ] {
+        let mut style = sheetrs_core::CellStyle::with_format("0.00");
+        style.protection = sheetrs_core::CellProtection {
+            locked,
+            formula_hidden,
+        };
+        style.font_color = font_color.map(sheetrs_core::Rgb);
+        style.background = background.map(sheetrs_core::Rgb);
+        styles.push(style);
+    }
+    let numbers: Vec<u32> = styles
+        .iter()
+        .map(|style| workbook.add_cell_style(style.clone()))
+        .collect();
+    let mut sheet = workbook.sheet_builder("S1");
+    sheet.set_protected(true);
+    for (row, style) in (0..).zip(&numbers) {
+        let value = sheetrs_core::Value::Number(1.0);
+        let cell = sheetrs_core::Cell {
+            value,
+            formula: None,
+            stale: false,
+        };
+        sheet.set(pos(row), &cell)?;
+        sheet.set_cell_style(pos(row), *style);
+    }
+    sheet.finish();
+    let read = written_and_read(&workbook)?;
+    let found: Vec<_> = (0..3)
+        .map(|row| read.cell_style_of(0, pos(row)).clone())
+        .collect();
+    assert_eq!(found, styles);
+    assert!(read.sheet("S1").ok_or("no sheet")?.is_protected());
+    Ok(())
+}
