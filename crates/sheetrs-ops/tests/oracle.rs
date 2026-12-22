@@ -5749,8 +5749,13 @@ fn searching_values_recalculates_the_readers_cell_by_cell() -> TestResult {
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
 fn a_replacement_is_typed_as_the_office_types_it() -> TestResult {
-    // `=1+1` makes a formula, which the replacement does not (see the open defects).
     let typed = [
+        "=1+1",
+        "=SUM(1;2)",
+        "=SUM($S1.B1;B2)+1",
+        "=B1&\"a.b;c\"",
+        "'=1",
+        " =1",
         "TRUE",
         "true",
         "False",

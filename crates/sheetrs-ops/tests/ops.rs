@@ -9108,3 +9108,46 @@ fn a_cut_of_a_deleted_last_sheet_reads_its_other_references_as_lost() -> TestRes
     );
     Ok(())
 }
+
+fn formula_after_typing(replacement: &str) -> Result<Option<String>, Box<dyn std::error::Error>> {
+    let mut workbook = workbook_with_a_formatted_x("General")?;
+    sheetrs_ops::apply_in(
+        &mut workbook,
+        &Operation::FindReplace {
+            within: sheet_ref().into(),
+            search: search("x", false),
+            replacement: replacement.to_owned(),
+        },
+        &Clipboard::new(),
+    )?;
+    Ok(cell(&workbook, 0, 0)
+        .and_then(|cell| cell.formula)
+        .map(|formula| match formula {
+            Formula::Text(text) => text.clone(),
+            other @ Formula::Shared { .. } => format!("{other:?}"),
+        }))
+}
+
+#[test]
+fn a_typed_formula_reads_the_sheet_before_its_point() -> TestResult {
+    assert_eq!(
+        formula_after_typing("=$S1.B2+S1.$C$3")?.as_deref(),
+        Some("'S1'!B2+'S1'!$C$3")
+    );
+    Ok(())
+}
+
+#[test]
+fn a_typed_formula_takes_semicolons_between_arguments() -> TestResult {
+    assert_eq!(
+        formula_after_typing("=SUM(1.5;B2)&\"a;b.c\"")?.as_deref(),
+        Some("SUM(1.5,B2)&\"a;b.c\"")
+    );
+    Ok(())
+}
+
+#[test]
+fn what_cannot_be_read_as_a_formula_stays_as_text() -> TestResult {
+    assert_eq!(replaced_in("General", "=SUM(")?, text("=SUM("));
+    Ok(())
+}

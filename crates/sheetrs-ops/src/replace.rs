@@ -1,5 +1,6 @@
 //! Replacing a text in the cells that some references cover.
 
+use sheetrs_formula::{Dialect, parse, print};
 use std::collections::HashSet;
 
 use sheetrs_core::{CellPos, Value, Workbook};
@@ -117,6 +118,87 @@ fn apply(
         }
     }
     Ok(changed)
+}
+
+/// The text that a workbook of `dialect` keeps for the formula that is typed as `typed`, after
+/// its `=`, in the syntax that the office shows: a sheet before a point and arguments separated by
+/// `;` or `,`. `None` when it is not read as a formula.
+fn typed_formula(typed: &str, dialect: Dialect, context: Context<'_>) -> Option<String> {
+    let expression = parse(&ooxml_of_typed(typed), Dialect::Ooxml, context).ok()?;
+    Some(match dialect {
+        Dialect::Ooxml => print(&expression, dialect),
+        Dialect::OpenFormula => format!("of:={}", print(&expression, dialect)),
+    })
+}
+
+/// `typed` with its sheets before `!` and its arguments separated by `,`.
+fn ooxml_of_typed(typed: &str) -> String {
+    let is_cell = |rest: &str| {
+        let rest = rest.strip_prefix('$').unwrap_or(rest);
+        let letters = rest.chars().take_while(char::is_ascii_alphabetic).count();
+        let after = &rest[letters..];
+        let after = after.strip_prefix('$').unwrap_or(after);
+        let digits = after.chars().take_while(char::is_ascii_digit).count();
+        (1..=3).contains(&letters)
+            && digits > 0
+            && !after[digits..].starts_with(|c: char| c.is_alphanumeric() || c == '_' || c == '(')
+    };
+    let mut out = String::with_capacity(typed.len());
+    let mut quote = None;
+    // Where the name that may be that of a sheet starts in what was written.
+    let mut name = None;
+    for (at, c) in typed.char_indices() {
+        if let Some(open) = quote {
+            out.push(c);
+            if c == open {
+                quote = None;
+            }
+            continue;
+        }
+        match c {
+            '"' | '\'' => {
+                quote = Some(c);
+                if c == '\'' {
+                    name.get_or_insert(out.len());
+                }
+                out.push(c);
+            }
+            '.' if name.is_some() && is_cell(&typed[at + 1..]) => {
+                out.push('!');
+                name = None;
+            }
+            ';' => {
+                out.push(',');
+                name = None;
+            }
+            '$' if name.is_none() => {
+                // The `$` of an absolute sheet is not written before its name.
+                let sheet = typed[at + 1..].find('.').is_some_and(|end| {
+                    let found = &typed[at + 1..at + 1 + end];
+                    (found.ends_with('\'')
+                        || found.chars().all(|c| c.is_alphanumeric() || c == '_'))
+                        && is_cell(&typed[at + 2 + end..])
+                });
+                if sheet {
+                    name = Some(out.len());
+                } else {
+                    out.push(c);
+                }
+            }
+            c if c.is_alphabetic() || c == '_' => {
+                name.get_or_insert(out.len());
+                out.push(c);
+            }
+            c if c.is_ascii_digit() => out.push(c),
+            c => {
+                if c != '.' {
+                    name = None;
+                }
+                out.push(c);
+            }
+        }
+    }
+    out
 }
 
 /// Whether a replacement of `sheets` changes the result that a formula of the regions shows, so
@@ -322,15 +404,24 @@ fn collect(
             let Some(replaced) = matcher.replace(&text, replacement) else {
                 continue;
             };
+            let text_cell = !replaced.is_empty()
+                && sheetrs_formula::is_text_code(workbook.number_format_of(index, pos));
+            // What starts with `=` typed into a cell is a formula, when it can be read as one.
+            let written = replaced
+                .strip_prefix('=')
+                .filter(|_| !formula_text && !text_cell)
+                .and_then(|inner| typed_formula(inner, dialect, context));
+            if let Some(formula) = written {
+                edits.push((pos, Edit::Formula(formula)));
+                continue;
+            }
             let edit = match (prefix, replaced.strip_prefix('=')) {
                 (Some(prefix), Some(inner)) if formula_text => {
                     Edit::Formula(format!("{prefix}{inner}"))
                 }
                 (None, _) if formula_text => Edit::Formula(replaced),
                 _ => Edit::Constant {
-                    value: if !replaced.is_empty()
-                        && sheetrs_formula::is_text_code(workbook.number_format_of(index, pos))
-                    {
+                    value: if text_cell {
                         Value::Text(replaced.into())
                     } else {
                         typed(&replaced)
