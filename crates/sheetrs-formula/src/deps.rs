@@ -1,7 +1,10 @@
 //! The cells that a formula reads.
 
+use sheetrs_core::CellPos;
+
 use crate::ast::{Expr, Function, Kind};
 use crate::resolve::{Resolved, find_name, resolve};
+use crate::shift;
 
 /// A name that a workbook defines, with its expression read.
 #[derive(Debug, Clone)]
@@ -16,15 +19,17 @@ pub struct Defined {
 
 /// The rectangles of cells that `expression` reads, for a formula in the sheet at `current` of a
 /// workbook whose sheets are called `sheets` and whose names are `names`; a name stands for the
-/// cells its expression reads. The same rectangle may be listed more than once.
+/// cells its expression reads, as the formula of the cell `at` sees them. The same rectangle may
+/// be listed more than once.
 #[must_use]
 pub fn precedents(
     expression: &Expr,
     sheets: &[&str],
     current: usize,
+    at: CellPos,
     names: &[Defined],
 ) -> Vec<Resolved> {
-    reads(expression, sheets, current, names).areas
+    reads(expression, sheets, current, at, names).areas
 }
 
 /// What a formula reads and which of its calls depend on more than the values of the cells.
@@ -54,14 +59,22 @@ pub struct Reads {
 }
 
 /// Everything that [`Reads`] tells about `expression`, for a formula in the sheet at `current` of
-/// a workbook whose sheets are called `sheets` and whose names are `names`, in one walk of it.
+/// a workbook whose sheets are called `sheets` and whose names are `names`, in one walk of it. The
+/// cell `at` of the formula moves the references of the names that are not absolute.
 #[must_use]
-pub fn reads(expression: &Expr, sheets: &[&str], current: usize, names: &[Defined]) -> Reads {
+pub fn reads(
+    expression: &Expr,
+    sheets: &[&str],
+    current: usize,
+    at: CellPos,
+    names: &[Defined],
+) -> Reads {
     let mut found = Vec::new();
     let mut places = Vec::new();
     let mut walk = Walk {
         sheets,
         current,
+        at,
         names,
         expanding: Vec::new(),
         bound: Vec::new(),
@@ -179,6 +192,8 @@ const VOLATILE: [&str; 12] = [
 struct Walk<'a> {
     sheets: &'a [&'a str],
     current: usize,
+    /// The cell of the formula.
+    at: CellPos,
     names: &'a [Defined],
     /// The names being expanded, which stops a name that refers to itself.
     expanding: Vec<usize>,
@@ -297,8 +312,8 @@ impl Walk<'_> {
                 if self.expanding.contains(&found) {
                     return false;
                 }
-                let Kind::Reference(reference) = &strip_groups(&self.names[found].expression).kind
-                else {
+                let body = self.body(found);
+                let Kind::Reference(reference) = &strip_groups(&body).kind else {
                     return false;
                 };
                 if self.expanding.is_empty()
@@ -310,6 +325,15 @@ impl Walk<'_> {
             }
             _ => false,
         }
+    }
+
+    /// The expression of the name at `found`, as the cell of the formula sees it.
+    fn body(&self, found: usize) -> Expr {
+        shift(
+            &self.names[found].expression,
+            i64::from(self.at.row),
+            i64::from(self.at.col),
+        )
     }
 
     fn name(&mut self, text: &str) {
@@ -328,7 +352,7 @@ impl Walk<'_> {
             return;
         }
         self.expanding.push(found);
-        let body = self.names[found].expression.clone();
+        let body = self.body(found);
         let saved = std::mem::take(&mut self.bound);
         self.expression(&body);
         self.bound = saved;
@@ -340,6 +364,8 @@ impl Walk<'_> {
 mod tests {
     use super::*;
     use crate::{Context, Dialect, parse};
+
+    const ORIGIN: CellPos = CellPos { row: 0, col: 0 };
 
     fn read(text: &str) -> Expr {
         parse(text, Dialect::Ooxml, Context::default()).expect("a formula")
@@ -364,7 +390,7 @@ mod tests {
     fn the_cells_of_a_range_are_read_in_the_order_they_are_written() {
         let (names, context) = total();
         let expression = parse("SUM(A1:A2)+Total", Dialect::Ooxml, context).expect("a formula");
-        let found = precedents(&expression, &["S1", "S2"], 0, &names);
+        let found = precedents(&expression, &["S1", "S2"], 0, ORIGIN, &names);
         assert_eq!(found[0].sheets, (0, 0));
         assert_eq!(found[0].rows, (0, 1));
     }
@@ -373,7 +399,7 @@ mod tests {
     fn the_cells_that_a_name_refers_to_are_read_through_the_name() {
         let (names, context) = total();
         let expression = parse("SUM(A1:A2)+Total", Dialect::Ooxml, context).expect("a formula");
-        let found = precedents(&expression, &["S1", "S2"], 0, &names);
+        let found = precedents(&expression, &["S1", "S2"], 0, ORIGIN, &names);
         assert_eq!(found.len(), 2);
         assert_eq!(found[1].sheets, (1, 1));
         assert_eq!(found[1].columns, (1, 1));
@@ -382,7 +408,7 @@ mod tests {
     #[test]
     fn a_function_that_gives_only_a_position_does_not_read_the_cells() {
         let expression = read("ROW(A1:A3)+COLUMN(B2)+SUM(C1)+ROWS(D1:D2)");
-        let found = precedents(&expression, &["S1"], 0, &[]);
+        let found = precedents(&expression, &["S1"], 0, ORIGIN, &[]);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].columns, (2, 2));
     }
@@ -392,7 +418,7 @@ mod tests {
         let (names, context) = total();
         let text = "ROW((A1:A3))+ROWS(Total)+COLUMN(((B2)))+SUM(C1)";
         let expression = parse(text, Dialect::Ooxml, context).expect("a formula");
-        let found = reads(&expression, &["S1", "S2"], 0, &names);
+        let found = reads(&expression, &["S1", "S2"], 0, ORIGIN, &names);
         assert_eq!(found.areas.len(), 1);
         assert_eq!(found.areas[0].columns, (2, 2));
     }
@@ -402,7 +428,7 @@ mod tests {
         let (names, context) = total();
         let text = "ROW((A1:A3))+ROWS(Total)+COLUMN(((B2)))+SUM(C1)";
         let expression = parse(text, Dialect::Ooxml, context).expect("a formula");
-        let found = reads(&expression, &["S1", "S2"], 0, &names);
+        let found = reads(&expression, &["S1", "S2"], 0, ORIGIN, &names);
         assert_eq!(found.places.len(), 3);
         assert_eq!(found.places[1].sheets, (1, 1));
     }
@@ -419,7 +445,7 @@ mod tests {
             sheets: None,
         };
         let expression = parse("_xlfn.LET(x,A1,x+1)", Dialect::Ooxml, context).expect("a formula");
-        let found = precedents(&expression, &["S1"], 0, &names);
+        let found = precedents(&expression, &["S1"], 0, ORIGIN, &names);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].rows, (0, 0));
     }
@@ -435,7 +461,7 @@ mod tests {
             sheets: None,
         };
         let expression = parse(text, Dialect::Ooxml, context).expect("a formula");
-        reads(&expression, &["S1"], 0, &defined).hand_hidden
+        reads(&expression, &["S1"], 0, ORIGIN, &defined).hand_hidden
     }
 
     #[test]
@@ -491,7 +517,7 @@ mod tests {
             sheets: None,
         };
         let expression = parse(text, Dialect::Ooxml, context).expect("a formula");
-        reads(&expression, &["S1"], 0, &defined).filtered
+        reads(&expression, &["S1"], 0, ORIGIN, &defined).filtered
     }
 
     #[test]
@@ -536,7 +562,7 @@ mod tests {
             sheets: None,
         };
         let expression = parse(text, Dialect::Ooxml, context).expect("a formula");
-        reads(&expression, &["S1"], 0, &defined).volatile
+        reads(&expression, &["S1"], 0, ORIGIN, &defined).volatile
     }
 
     #[test]

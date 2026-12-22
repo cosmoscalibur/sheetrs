@@ -399,7 +399,7 @@ pub(crate) fn direct_readers(
             };
             // `LibreOffice` also tells the formulas that only use the place of a reference
             // (`ROW(A1)`, `ROWS(A1:B2)`), whose cells they do not read.
-            let found_reads = reads(&expression, &sheets, sheet, &defined);
+            let found_reads = reads(&expression, &sheets, sheet, pos, &defined);
             let touches = found_reads
                 .areas
                 .iter()
@@ -463,7 +463,7 @@ fn read_chunk(
             .step_by(step)
             .map(|(pos, formula, _, _)| {
                 let expression = reader.read(view, sheet, *pos, *formula)?;
-                let mut found = reads(&expression, sheets, sheet, defined);
+                let mut found = reads(&expression, sheets, sheet, *pos, defined);
                 let labels =
                     sheetrs_formula::find_label_reads(reader.workbook, sheet, *pos, &expression);
                 found.areas.extend(labels.areas);

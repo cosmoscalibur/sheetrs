@@ -1,6 +1,6 @@
 //! The tree interpreter calculates what the oracle calculated for the operators.
 
-use sheetrs_core::{CellPos, FormulaGrammar, NamedExpression, Value, Workbook};
+use sheetrs_core::{Cell, CellPos, FormulaGrammar, NamedExpression, Value, Workbook};
 use std::error::Error as StdError;
 
 mod common;
@@ -138,4 +138,39 @@ fn a_function_that_does_not_exist_is_name_in_the_open_formula_grammar()
         Value::Error(sheetrs_core::ErrorKind::Name)
     );
     Ok(())
+}
+
+#[test]
+fn a_reference_of_a_name_that_is_not_absolute_moves_with_the_cell_that_uses_it() {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    for row in 0..3 {
+        let cell = Cell {
+            value: Value::Number(f64::from(row + 1) * 10.0),
+            formula: None,
+            stale: false,
+        };
+        sheet.set(CellPos { row, col: 0 }, &cell).expect("cell");
+    }
+    sheet.finish();
+    workbook.define_name(NamedExpression {
+        name: "here".to_owned(),
+        scope: None,
+        expression: "S1!$A1".to_owned(),
+        hidden: false,
+    });
+    let names = ["here"];
+    let context = Context {
+        names: &names,
+        sheets: Some(&["S1"]),
+    };
+    let expression = parse("here", Dialect::Ooxml, context).expect("formula");
+    let site = Site {
+        workbook: &workbook,
+        sheet: 0,
+        cell: CellPos { row: 2, col: 4 },
+        now: 0.0,
+        resolver: None,
+    };
+    assert_eq!(evaluate(&expression, &site), Value::Number(30.0));
 }

@@ -144,7 +144,7 @@ fn reads_a_different_cell(
     different: &Different,
 ) -> Option<bool> {
     let expression = expression_at(workbook, at.0, at.1)?;
-    let found = sheetrs_formula::precedents(&expression, sheets, at.0, &[]);
+    let found = sheetrs_formula::precedents(&expression, sheets, at.0, at.1, &[]);
     Some(found.iter().any(|area| different.any_in(area)))
 }
 
@@ -481,11 +481,11 @@ type OracleKinds = std::collections::HashMap<(usize, u32, u32), String>;
 fn reads_of(
     workbook: &Workbook,
     expression: &Expr,
-    at: (usize, &[&str]),
+    at: ((usize, CellPos), &[&str]),
     oracle: &OracleKinds,
 ) -> String {
-    let (sheet, sheets) = at;
-    let areas = sheetrs_formula::precedents(expression, sheets, sheet, &[]);
+    let ((sheet, pos), sheets) = at;
+    let areas = sheetrs_formula::precedents(expression, sheets, sheet, pos, &[]);
     let mut summary: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
     for area in areas
         .iter()
@@ -622,7 +622,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let Some(expression) = expression_at(&workbook, sheet, pos) else {
             continue;
         };
-        let reads = reads_of(&workbook, &expression, (sheet, &sheets), &oracle);
+        let reads = reads_of(&workbook, &expression, ((sheet, pos), &sheets), &oracle);
         let ratio = match (
             our_value(&workbook, sheet, pos),
             oracle.get(&(sheet, pos.row, pos.col)),

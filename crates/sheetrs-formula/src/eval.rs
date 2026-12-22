@@ -416,6 +416,13 @@ pub(crate) fn name(text: &str, site: &Site<'_>, frame: &mut Frame) -> Operand {
     ) else {
         return error(ErrorKind::Name);
     };
+    // A reference of a name that is not absolute is written as the cell `A1` sees it, and moves
+    // with the cell that uses the name.
+    let expression = crate::shift(
+        &expression,
+        i64::from(site.cell.row),
+        i64::from(site.cell.col),
+    );
     let body = node(&expression, &sheets, site.sheet);
     // The body of a name does not see the names that a `LET` of the formula binds.
     let bound = std::mem::take(&mut frame.bindings);
