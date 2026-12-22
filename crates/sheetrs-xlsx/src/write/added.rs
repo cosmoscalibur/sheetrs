@@ -125,7 +125,8 @@ impl<'a> Layout<'a> {
         let mut renames = HashMap::new();
         let mut used: HashSet<String> = package.parts.iter().map(|p| p.name.clone()).collect();
         for (index, sheet) in workbook.sheets().enumerate() {
-            if let Some(opaque) = sheet.opaque() {
+            // A sheet that was added has no entry, though it may hold what is around its cells.
+            if let Some(opaque) = sheet.opaque().filter(|opaque| !opaque.entry.is_empty()) {
                 // A sheet outside `xl/worksheets` keeps its part: its relationships have targets
                 // relative to the directory it is in.
                 let part = if in_worksheets(&opaque.part) {
@@ -150,10 +151,14 @@ impl<'a> Layout<'a> {
                 .expect("there are more numbers than relationships");
             sheet_ids += 1;
             ids.insert(id.clone());
+            let framed = sheet.opaque();
+            if let Some(opaque) = framed {
+                renames.insert(opaque.part.clone(), part.clone());
+            }
             slots.push(Slot {
                 entry: format!(r#"sheetId="{sheet_ids}" {prefix}:id="{id}""#),
                 part: part.clone(),
-                opaque: None,
+                opaque: framed,
             });
             added.push((part, id));
         }

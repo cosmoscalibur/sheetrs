@@ -15,6 +15,7 @@ sheetrs-formula.workspace = true
 fancy-regex.workspace = true
 
 [dev-dependencies]
+quick-xml.workspace = true
 sheetrs-testkit.workspace = true
 proptest.workspace = true
 sheetrs-ods = { path = "../sheetrs-ods" }

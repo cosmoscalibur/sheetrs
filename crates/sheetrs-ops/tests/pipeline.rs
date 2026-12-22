@@ -2,7 +2,7 @@
 
 use sheetrs_core::{Cell, CellPos, LineVisibility, NamedExpression, Value, Workbook};
 use sheetrs_ops::{
-    Book, CellsRef, ColumnsRef, Error, NameRef, Operation, Reference, RowsRef, Search,
+    Book, CellsRef, Clipboard, ColumnsRef, Error, NameRef, Operation, Reference, RowsRef, Search,
     parse_address,
 };
 
@@ -184,5 +184,33 @@ fn the_waiting_operations_are_those_the_chain_asked_for() -> TestResult {
         book.operations(),
         [Operation::Delete { .. }, Operation::ToValues { .. }]
     ));
+    Ok(())
+}
+
+#[test]
+fn lines_of_the_other_kind_are_not_deleted_as_all_lines() -> TestResult {
+    for book in [
+        Book::new(workbook()?).delete_columns("calc!5"),
+        Book::new(workbook()?).insert_rows("calc!H"),
+    ] {
+        assert!(matches!(book.apply(now()), Err(Error::InvalidAddress(_))));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_clipboard_can_be_shared_between_books() -> TestResult {
+    let clipboard = Clipboard::new();
+    Book::new(workbook()?)
+        .with_clipboard(clipboard.clone())
+        .select("inputs")
+        .copy()
+        .apply(now())?;
+    let edited = Book::new(workbook()?)
+        .with_clipboard(clipboard)
+        .select("calc!C1")
+        .paste()
+        .apply(now())?;
+    assert_eq!(value(&edited, 1, 2), Value::Number(2.0));
     Ok(())
 }

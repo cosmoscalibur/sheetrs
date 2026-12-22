@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use sheetrs_core::{
     AxisRef, Block, Cell, CellPos, ErrorKind, Formula, MAX_ARRAY_CELLS, MAX_COLS, MAX_ROWS,
-    NamedExpression, OpaquePart, SheetView, StyleRun, Value, Workbook, is_same_name,
+    NamedExpression, OpaquePart, SheetOpaque, SheetView, StyleRun, Value, Workbook, is_same_name,
     uppercase_name,
 };
 use sheetrs_formula::ast::{self, Area, Expr, Kind, Reference as Cells, Sheets};
@@ -22,6 +22,8 @@ use sheetrs_formula::{
     Context, Dialect, Relocation, find_name, map_leaves, map_sheets, parse, parse_name, print,
     relocate, resolve, shift as shift_formula,
 };
+
+use std::collections::HashSet;
 
 use crate::areas::{Layout, Rectangle, layout};
 use crate::frame;
@@ -133,6 +135,94 @@ fn tail_of(workbook: &Workbook, index: usize) -> Option<String> {
     let view = workbook.sheets().nth(index)?;
     let tail = &view.opaque()?.frame.tail;
     String::from_utf8(tail.clone()).ok()
+}
+
+/// Gives `run` the way to write a formula of the XML around the cells as it reads some rows and
+/// columns away.
+fn with_shift<T>(workbook: &Workbook, run: impl FnOnce(&frame_cells::Shift<'_>) -> T) -> T {
+    let dialect = dialect(workbook);
+    let names = name_texts(workbook);
+    let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let sheet_refs: Vec<&str> = workbook.sheets().map(|view| view.name()).collect();
+    let context = Context {
+        names: &name_refs,
+        sheets: Some(&sheet_refs),
+    };
+    run(&|text, rows, columns| {
+        if rows == 0 && columns == 0 {
+            text.to_owned()
+        } else {
+            shifted_text(dialect, context, text, rows, columns)
+        }
+    })
+}
+
+/// Gives the sheet at `index`, which has no part in the package of the workbook, one that holds
+/// nothing around its cells, so that something can be placed there. Only a sheet without
+/// validations and filter of its own takes one, since the part that is written for it otherwise
+/// is made from them.
+fn frame_sheet(workbook: &mut Workbook, index: usize) -> Result<(), Error> {
+    let Some(view) = workbook.sheets().nth(index) else {
+        return Ok(());
+    };
+    if workbook.opaque().is_none()
+        || view.opaque().is_some()
+        || !view.validations().is_empty()
+        || view.autofilter().is_some()
+    {
+        return Ok(());
+    }
+    let taken: HashSet<&str> = workbook
+        .sheets()
+        .filter_map(|sheet| sheet.opaque().map(|opaque| opaque.part.as_str()))
+        .collect();
+    // There are more numbers than parts taken.
+    let part = (1..=taken.len() + 1)
+        .map(|number| format!("xl/worksheets/frame{number}.xml"))
+        .find(|part| !taken.contains(part.as_str()))
+        .unwrap_or_default();
+    let head = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<worksheet \
+                xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" \
+                xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">";
+    let mut opaque = SheetOpaque {
+        part,
+        ..SheetOpaque::default()
+    };
+    opaque.frame.head = head.as_bytes().to_vec();
+    opaque.frame.tail = b"</worksheet>".to_vec();
+    workbook.frame_sheet(index, opaque)?;
+    Ok(())
+}
+
+/// Declares in the part of the sheet at `index` the namespace of the attributes that name
+/// relationships, when it is not declared.
+fn declare_relationships(workbook: &mut Workbook, index: usize) -> Result<(), Error> {
+    workbook.edit_sheet_opaque(index, |opaque| {
+        let head = String::from_utf8_lossy(&opaque.frame.head);
+        if !head.contains("xmlns:r=")
+            && let Some(at) = head.find("<worksheet").map(|at| at + "<worksheet".len())
+        {
+            let declaration =
+                " xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"";
+            let mut written = head.into_owned();
+            written.insert_str(at, declaration);
+            opaque.frame.head = written.into_bytes();
+        }
+    })?;
+    Ok(())
+}
+
+/// What the XML `tail` after the cells of the sheet at `index` ties to the rectangle `taken`.
+fn captured(
+    workbook: &Workbook,
+    index: usize,
+    tail: &str,
+    taken: (CellPos, CellPos),
+) -> FrameCells {
+    let relationships = relationships_of(workbook, index).unwrap_or_default();
+    with_shift(workbook, |shift| {
+        FrameCells::capture(tail, &relationships, taken, shift)
+    })
 }
 
 /// The path of the part that names what the part of the sheet at `index` relates to.
@@ -323,11 +413,6 @@ fn take(
     let tail = tail_of(workbook, index);
     let (first, last, block, joined, sizes) = match areas {
         Layout::Single((first, last)) => {
-            // A merged area that the cells reach is taken whole.
-            let (first, last) = match &tail {
-                Some(tail) => frame_cells::grown(tail, (first, last)),
-                None => (first, last),
-            };
             // A copy takes the whole of an array whose first cell it holds, and leaves out the
             // cells of an array that it cuts; a cut that cuts an array is refused.
             let (first, last) = if cut {
@@ -354,11 +439,7 @@ fn take(
     };
     let origin = origin_of(workbook, index, names, dialect);
     let frame = match &tail {
-        Some(tail) if !joined => FrameCells::capture(
-            tail,
-            &relationships_of(workbook, index).unwrap_or_default(),
-            (first, last),
-        ),
+        Some(tail) if !joined => captured(workbook, index, tail, (first, last)),
         _ => FrameCells::default(),
     };
     let held = Held {
@@ -511,7 +592,9 @@ pub(crate) fn cut(
     }
     workbook.write_block(index, first, last, &Block::default())?;
     if let Some(tail) = tail_of(workbook, index) {
-        let left = frame_cells::remove(&tail, (first, last));
+        let left = with_shift(workbook, |shift| {
+            frame_cells::remove(&tail, (first, last), shift)
+        });
         set_tail(workbook, index, &tail, left)?;
     }
     mark_readers(workbook, &[(index, first, last)]);
@@ -1249,9 +1332,8 @@ fn place_frames(
     let Some(held) = held else {
         return Ok(());
     };
-    if held.areas || held.origin.workbook != workbook.identity() {
-        return Ok(());
-    }
+    // Cells of several areas or of another workbook carry nothing, but what they cover goes.
+    let carried = !held.areas && held.origin.workbook == workbook.identity();
     let (rows, columns) = (
         held.last.row - held.first.row,
         held.last.col - held.first.col,
@@ -1276,6 +1358,9 @@ fn place_frames(
     let Some(dest) = dest else {
         return Ok(());
     };
+    if carried && !held.frame.is_empty() {
+        frame_sheet(workbook, dest)?;
+    }
     let Some(tail) = tail_of(workbook, dest) else {
         return Ok(());
     };
@@ -1283,14 +1368,11 @@ fn place_frames(
         return Ok(());
     };
     let dialect = dialect(workbook);
-    let names = name_texts(workbook);
-    let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
-    let sheet_refs: Vec<&str> = workbook.sheets().map(|view| view.name()).collect();
-    let context = Context {
-        names: &name_refs,
-        sheets: Some(&sheet_refs),
+    let mut frame = if carried {
+        held.frame.clone()
+    } else {
+        FrameCells::default()
     };
-    let mut frame = held.frame.clone();
     let mut relationships = None;
     if dest != held.origin.sheet {
         let empty = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships \
@@ -1298,9 +1380,17 @@ fn place_frames(
         let held_here = relationships_of(workbook, dest).unwrap_or_else(|| empty.to_owned());
         relationships = frame.relate(&held_here);
     }
-    // A conditional format follows the cells that a cut moves in the same sheet; a validation keeps
-    // its text.
-    if held.cut && dest == held.origin.sheet {
+    // The references of a conditional format or a validation to the cells that a cut moves in the
+    // same sheet go with them, and the others stay.
+    let cut_here = carried && held.cut && dest == held.origin.sheet;
+    if cut_here {
+        let names = name_texts(workbook);
+        let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        let sheet_refs: Vec<&str> = workbook.sheets().map(|view| view.name()).collect();
+        let context = Context {
+            names: &name_refs,
+            sheets: Some(&sheet_refs),
+        };
         let moved = Relocation {
             from_sheet: held.origin.sheet,
             rows: (held.first.row, held.last.row),
@@ -1309,7 +1399,7 @@ fn place_frames(
             down: i64::from(corner.row) - i64::from(held.first.row),
             right: i64::from(corner.col) - i64::from(held.first.col),
         };
-        frame.rewrite_formats(&|text| {
+        frame.rewrite_rules(&|text| {
             parse(text, dialect, context).map_or_else(
                 |_| text.to_owned(),
                 |expression| {
@@ -1323,19 +1413,22 @@ fn place_frames(
             )
         });
     }
-    let shift = |text: &str, rows: i64, columns: i64| {
-        if held.cut {
-            text.to_owned()
-        } else {
-            shifted_text(dialect, context, text, rows, columns)
-        }
-    };
-    let after = frame.place(&tail, held.first, &places, &shift);
+    let after = with_shift(workbook, |shift| {
+        let kept = |text: &str, _: i64, _: i64| text.to_owned();
+        let formats: &frame_cells::Shift<'_> = if cut_here { &kept } else { shift };
+        frame.place(&tail, held.first, &places, (shift, formats))
+    });
     if let Some(relationships) = relationships {
         set_relationships(workbook, dest, relationships);
     }
+    if frame.names_relationships() {
+        declare_relationships(workbook, dest)?;
+    }
     set_tail(workbook, dest, &tail, after)
 }
+
+/// The places that a repeated paste takes: four whole columns of one cell.
+const MAX_PLACES: u64 = 4 * MAX_ROWS as u64;
 
 /// The places where the clipboard is pasted when the target is a range larger than it in a
 /// direction, each as the reference of its first cell and the last cell that it may write: the
@@ -1390,7 +1483,10 @@ fn tiles_over(
     let written = repeats(first.row, last.row, height, taller)
         * repeats(first.col, last.col, width, wider)
         * held.block.cells.len().max(1) as u64;
-    if written > MAX_ARRAY_CELLS {
+    // Each repeat is also a paste of its own, which holds its place until the end.
+    let places =
+        repeats(first.row, last.row, height, taller) * repeats(first.col, last.col, width, wider);
+    if written > MAX_ARRAY_CELLS || places > MAX_PLACES {
         return Err(Error::UnsupportedPaste);
     }
     let starts = |from: u32, to: u32, size: u32, repeated: bool| -> Vec<u32> {

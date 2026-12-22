@@ -124,12 +124,10 @@ impl Matcher {
         let mut out = String::new();
         let mut last = 0;
         let mut found = false;
-        // A match that takes too long to find ends the search, as the oracle's time limit does.
-        for captures in self
-            .program
-            .captures_iter(subject.as_ref())
-            .map_while(Result::ok)
-        {
+        for captures in self.program.captures_iter(subject.as_ref()) {
+            // A text whose matches take too long to find is not found, so that no part of it
+            // is replaced.
+            let captures = captures.ok()?;
             let whole = captures.get(0)?;
             if whole.start() == whole.end() {
                 continue;

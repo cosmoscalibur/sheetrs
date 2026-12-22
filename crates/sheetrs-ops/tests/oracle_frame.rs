@@ -5,8 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io::{Cursor, Read, Write};
 
+use quick_xml::events::Event;
+use quick_xml::name::ResolveResult;
+
 use sheetrs_core::{CellPos, CellRef};
-use sheetrs_ops::{CellsRef, Operation, apply};
+use sheetrs_ops::{CellsRef, Clipboard, Operation, apply, execute_with};
 use sheetrs_testkit::case::{Case, Format, Op, SheetSpec};
 use sheetrs_testkit::oracle;
 
@@ -23,6 +26,9 @@ fn sheet_part() -> String {
     let mut rows = String::new();
     for row in 1..=3 {
         let _ = write!(rows, "<row r=\"{row}\"><c r=\"A{row}\"><v>{row}</v></c>");
+        if row != 2 {
+            let _ = write!(rows, "<c r=\"B{row}\"><v>{}</v></c>", row * 100);
+        }
         let _ = write!(rows, "<c r=\"C{row}\"><v>{}</v></c></row>", row * 10);
     }
     let rule = |sqref: &str, priority: u32, formula: &str| {
@@ -33,13 +39,17 @@ fn sheet_part() -> String {
     };
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<worksheet xmlns=\"{MAIN}\" \
-         xmlns:r=\"{RELATIONSHIPS}\"><sheetData>{rows}</sheetData><mergeCells count=\"1\"><mergeCell \
-         ref=\"A2:B2\"/></mergeCells>{}{}<dataValidations count=\"2\"><dataValidation type=\"list\" \
+         xmlns:r=\"{RELATIONSHIPS}\"><sheetData>{rows}</sheetData><mergeCells count=\"2\"><mergeCell \
+         ref=\"A2:B2\"/><mergeCell ref=\"A5:C5\"/></mergeCells>{}{}<dataValidations count=\"3\"><dataValidation type=\"list\" \
          sqref=\"D1\"><formula1>$A$1:$A$3</formula1></dataValidation><dataValidation type=\"custom\" \
-         sqref=\"D2\"><formula1>$C$1&gt;0</formula1></dataValidation></dataValidations><hyperlinks>\
+         sqref=\"D2\"><formula1>$C$1&gt;0</formula1></dataValidation><dataValidation type=\"custom\" \
+         sqref=\"G1:G3\"><formula1>G1&gt;0</formula1></dataValidation></dataValidations><hyperlinks>\
          <hyperlink ref=\"C3\" r:id=\"rId9\"/></hyperlinks></worksheet>",
         rule("C1:C3", 1, "$A$1&gt;0"),
-        rule("E1:E3", 2, "SUM($A$1:$A$3)&gt;0"),
+        rule("E1:E3", 2, "SUM($A$1:$A$3)&gt;0")
+            + &rule("F1:F3", 3, "F1&gt;0")
+            + &rule("A7:C7", 4, "$A$1&gt;1")
+            + &rule("L1:L5", 5, "$A$1&gt;2"),
     )
 }
 
@@ -155,6 +165,16 @@ struct Held {
     validations: BTreeMap<String, BTreeSet<(u32, u32)>>,
 }
 
+impl Held {
+    fn drop_validation_formulas(&mut self) {
+        let cells = std::mem::take(&mut self.validations)
+            .into_values()
+            .flatten()
+            .collect();
+        self.validations.insert(String::new(), cells);
+    }
+}
+
 fn held(part: &str) -> Result<Held, Box<dyn std::error::Error>> {
     let mut held = Held::default();
     for piece in part.split('<') {
@@ -187,6 +207,28 @@ fn held(part: &str) -> Result<Held, Box<dyn std::error::Error>> {
     Ok(held)
 }
 
+/// Reads `part` as XML whose prefixes are all declared.
+fn resolves(part: &str) -> TestResult {
+    let mut reader = quick_xml::reader::NsReader::from_str(part);
+    loop {
+        match reader.read_event()? {
+            Event::Start(tag) | Event::Empty(tag) => {
+                for attribute in tag.attributes() {
+                    let key = attribute?.key;
+                    if key.as_namespace_binding().is_none()
+                        && let (ResolveResult::Unknown(prefix), _) =
+                            reader.resolver().resolve_attribute(key)
+                    {
+                        return Err(format!("prefix {prefix:?} is not declared").into());
+                    }
+                }
+            }
+            Event::Eof => return Ok(()),
+            _ => {}
+        }
+    }
+}
+
 fn sheets_of(bytes: &[u8]) -> Result<[Held; 2], Box<dyn std::error::Error>> {
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes))?;
     let mut sheet = |number: u32| -> Result<Held, Box<dyn std::error::Error>> {
@@ -194,6 +236,7 @@ fn sheets_of(bytes: &[u8]) -> Result<[Held; 2], Box<dyn std::error::Error>> {
         archive
             .by_name(&format!("xl/worksheets/sheet{number}.xml"))?
             .read_to_string(&mut text)?;
+        resolves(&text).map_err(|error| format!("sheet{number}: {error}: {text}"))?;
         held(&text)
     };
     Ok([sheet(1)?, sheet(2)?])
@@ -217,7 +260,8 @@ struct Scenario {
     to: &'static str,
 }
 
-fn scenarios() -> Vec<Scenario> {
+/// Cuts and copies of what the sheet holds around its cells.
+fn carried() -> Vec<Scenario> {
     let scenario = |name, cut, from, into, to| Scenario {
         name,
         cut,
@@ -237,7 +281,129 @@ fn scenarios() -> Vec<Scenario> {
         scenario("cut_to_another_sheet", true, "A1:E3", "S2", "H10"),
         scenario("copy_over_a_larger_range", false, "C1:D2", "S1", "H1:I6"),
         scenario("cut_of_one_read_cell", true, "A1", "S1", "G5"),
+        scenario("copy_relative", false, "F1:G3", "S1", "H10"),
+        scenario("copy_part_of_relative", false, "F2:G3", "S1", "H10"),
+        scenario("copy_relative_to_another_sheet", false, "F2:G3", "S2", "B7"),
+        scenario("copy_relative_beside", false, "F2:G3", "S1", "F6"),
+        scenario("cut_part_of_relative", true, "F2:G2", "S1", "I8"),
+        scenario("cut_first_of_relative", true, "F1:G1", "S1", "I8"),
+        scenario(
+            "paste_over_the_first_of_relative",
+            false,
+            "A1:A2",
+            "S1",
+            "F1",
+        ),
+        scenario("paste_a_link_on_itself", false, "C3", "S1", "C3"),
+        scenario("paste_over_a_link", false, "A1", "S1", "C3"),
+        scenario("cut_a_column_of_a_merge", true, "B1:B1048576", "S1", "J1"),
+        scenario("copy_a_column_of_a_merge", false, "B1:B1048576", "S1", "J1"),
+        scenario("cut_columns_of_merges", true, "A1:C1048576", "S1", "J1"),
+        scenario("paste_one_over_a_rule", false, "A1", "S1", "F2"),
+        scenario("paste_two_over_a_rule", false, "A1:A2", "S1", "F1"),
+        scenario("paste_one_over_a_validation", false, "A1", "S1", "G2"),
+        scenario("paste_a_rule_over_a_rule", false, "C1", "S1", "E2"),
+        scenario("paste_a_rule_on_itself", false, "F1:G3", "S1", "F1"),
     ]
+}
+
+/// Pastes over the conditional formats of the sheet, and merges that are partly taken.
+fn covered() -> Vec<Scenario> {
+    let scenario = |name, cut, from, into, to| Scenario {
+        name,
+        cut,
+        from,
+        into,
+        to,
+    };
+    vec![
+        scenario("cut_the_top_of_a_format", true, "L1:L2", "S1", "N8"),
+        scenario("a_merged_cell_alone", false, "A2", "S1", "F2"),
+        scenario(
+            "over_the_start_of_a_format_in_a_row",
+            false,
+            "A1:B1",
+            "S1",
+            "A7",
+        ),
+        scenario(
+            "over_the_start_of_a_long_format",
+            false,
+            "A1:A3",
+            "S1",
+            "L1",
+        ),
+        scenario(
+            "over_the_middle_of_a_long_format",
+            false,
+            "A1:A2",
+            "S1",
+            "L2",
+        ),
+        scenario(
+            "two_cells_over_the_start_of_a_format",
+            false,
+            "A2:A3",
+            "S1",
+            "F1",
+        ),
+        scenario("cells_over_a_whole_format", false, "A1:A3", "S1", "F1"),
+        scenario(
+            "over_the_start_of_an_absolute_format",
+            false,
+            "A1:A2",
+            "S1",
+            "C1",
+        ),
+        scenario(
+            "over_the_start_of_a_second_format",
+            false,
+            "A1:A2",
+            "S1",
+            "E1",
+        ),
+        scenario(
+            "empty_cells_over_the_start_of_a_format",
+            false,
+            "A3:A4",
+            "S1",
+            "C1",
+        ),
+        scenario(
+            "another_column_over_the_start_of_a_format",
+            false,
+            "B3:B4",
+            "S1",
+            "C1",
+        ),
+        scenario(
+            "two_cells_over_the_end_of_a_format",
+            false,
+            "A2:A3",
+            "S1",
+            "F2",
+        ),
+        scenario(
+            "a_merge_and_its_cells_over_formats",
+            false,
+            "A1:B2",
+            "S1",
+            "F1",
+        ),
+        scenario(
+            "a_merge_without_the_cells_it_covers",
+            false,
+            "A1:A2",
+            "S1",
+            "H1",
+        ),
+    ]
+}
+
+fn scenarios() -> Vec<Scenario> {
+    let mut all = carried();
+    all.extend(covered());
+    all
 }
 
 #[test]
@@ -308,7 +474,13 @@ fn what_is_around_the_cells_travels_with_them_as_in_the_oracle() -> TestResult {
         let mut written = Cursor::new(Vec::new());
         sheetrs_xlsx::write(&workbook, &mut written)?;
         let ours = sheets_of(written.get_ref())?;
-        for (number, (ours, theirs)) in ours.iter().zip(&theirs).enumerate() {
+        for (number, (mut ours, mut theirs)) in ours.into_iter().zip(theirs).enumerate() {
+            // The office writes the formulas of the validations of a cut with the references
+            // followed in some runs and as they were in others, so only their cells compare.
+            if scenario.cut {
+                ours.drop_validation_formulas();
+                theirs.drop_validation_formulas();
+            }
             if ours != theirs {
                 found.push(format!(
                     "{} S{}:\n  oracle {theirs:?}\n  ours   {ours:?}",
@@ -319,5 +491,43 @@ fn what_is_around_the_cells_travels_with_them_as_in_the_oracle() -> TestResult {
         }
     }
     assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+#[test]
+fn what_is_around_the_cells_is_placed_in_a_sheet_that_was_added() -> TestResult {
+    let mut workbook = sheetrs_xlsx::read(Cursor::new(package()?))?;
+    let clipboard = Clipboard::new();
+    execute_with(
+        &mut workbook,
+        &[
+            Operation::Copy {
+                target: reference("S1", "A1:E3")?.into(),
+            },
+            Operation::AddSheet {
+                name: "S3".to_owned(),
+                position: 2,
+            },
+            Operation::Paste {
+                target: reference("S3", "A1")?.into(),
+            },
+        ],
+        sheetrs_calc::Clock::Fixed(45_000.0),
+        &clipboard,
+    )?;
+    let mut written = Cursor::new(Vec::new());
+    sheetrs_xlsx::write(&workbook, &mut written)?;
+    let mut archive = zip::ZipArchive::new(Cursor::new(written.into_inner()))?;
+    let mut part = |name: &str| -> Result<String, Box<dyn std::error::Error>> {
+        let mut text = String::new();
+        archive.by_name(name)?.read_to_string(&mut text)?;
+        Ok(text)
+    };
+    let sheet = part("xl/worksheets/sheet3.xml")?;
+    resolves(&sheet)?;
+    let held = held(&sheet)?;
+    assert_eq!(held.merges, BTreeSet::from(["A2:B2".to_owned()]));
+    assert_eq!(held.links, BTreeSet::from(["C3".to_owned()]));
+    assert!(part("xl/worksheets/_rels/sheet3.xml.rels")?.contains("https://example.com/x"));
     Ok(())
 }

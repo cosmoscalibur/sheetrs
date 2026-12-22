@@ -1195,6 +1195,10 @@ impl Sheet {
         self.appearance.replace_columns(first, last, attrs);
     }
 
+    pub(crate) fn set_opaque(&mut self, opaque: crate::SheetOpaque) {
+        self.appearance.opaque = Some(opaque);
+    }
+
     pub(crate) fn opaque_mut(&mut self) -> Option<&mut crate::SheetOpaque> {
         self.appearance.opaque.as_mut()
     }

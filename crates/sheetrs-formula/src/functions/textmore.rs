@@ -397,12 +397,10 @@ fn regex(args: &mut Args<'_, '_>) -> Operand {
         let wanted = crate::numbers::whole(occurrence)
             .and_then(|n| usize::try_from(n).ok())
             .unwrap_or(0);
-        return match expression
-            .find_iter(&source)
-            .map_while(Result::ok)
-            .nth(wanted.saturating_sub(1))
-        {
-            Some(found) if wanted > 0 => string(found.as_str().to_owned()),
+        // A search that takes too long is an error, not an absent match.
+        return match expression.find_iter(&source).nth(wanted.saturating_sub(1)) {
+            Some(Ok(found)) if wanted > 0 => string(found.as_str().to_owned()),
+            Some(Err(_)) => invalid(),
             _ => error(ErrorKind::Na),
         };
     };
@@ -414,8 +412,10 @@ fn regex(args: &mut Args<'_, '_>) -> Operand {
     let mut position = 0;
     let mut index = 0;
     while position <= source.len() {
-        let Ok(Some(captures)) = expression.captures_from_pos(source.as_str(), position) else {
-            break;
+        let captures = match expression.captures_from_pos(source.as_str(), position) {
+            Ok(Some(captures)) => captures,
+            Ok(None) => break,
+            Err(_) => return invalid(),
         };
         let Some(whole) = captures.get(0) else {
             break;

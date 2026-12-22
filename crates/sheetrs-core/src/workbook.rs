@@ -1152,6 +1152,23 @@ impl Workbook {
         Ok(())
     }
 
+    /// Sets what the sheet at index `sheet` carries from a package, for a sheet that was added to
+    /// the workbook. A [`SheetOpaque`](crate::SheetOpaque) without an `entry` is that of an added
+    /// sheet: a writer registers its part and keeps what is around its cells.
+    ///
+    /// # Errors
+    ///
+    /// [`EditError::NoSheet`] when there is no sheet at `sheet`.
+    pub fn frame_sheet(
+        &mut self,
+        sheet: usize,
+        opaque: crate::SheetOpaque,
+    ) -> Result<(), EditError> {
+        let found = self.sheets.get_mut(sheet).ok_or(EditError::NoSheet)?;
+        found.set_opaque(opaque);
+        Ok(())
+    }
+
     /// Deletes `count` rows or columns from `first` in the sheet at index `sheet`: the cells
     /// that follow move up or left, with the row attributes, styles and formatted texts.
     ///

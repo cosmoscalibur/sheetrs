@@ -2,12 +2,23 @@
 //! with them when they are copied or cut: the merged cells, the conditional formats, the data
 //! validations and the hyperlinks.
 
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::ops::Range;
 
 use sheetrs_core::{CellPos, MAX_COLS, MAX_ROWS};
 
-use crate::frame::{attribute, element_end, parse_cell, recount, with_attribute, write_cell};
+use crate::frame::{
+    attribute, element_end, parse_cell, recount, rewrite_formulas, with_attribute, write_cell,
+};
+
+/// Writes a formula as it reads so many rows and columns away: its relative references move.
+pub(crate) type Shift<'a> = dyn Fn(&str, i64, i64) -> String + 'a;
+
+/// The [`Shift`] of a validation, which keeps its text wherever it goes.
+fn kept(formula: &str, _: i64, _: i64) -> String {
+    formula.to_owned()
+}
 
 /// A rectangle of cells as its first and last one.
 pub(crate) type Rect = (CellPos, CellPos);
@@ -29,8 +40,8 @@ struct Link {
     relationship: Option<String>,
 }
 
-/// A conditional format or a data validation, with the areas of the rectangle that it covers and
-/// the first cell of its areas, from which its relative references are written.
+/// A conditional format or a data validation, with the areas of the rectangle that it covers, and
+/// the cell that its relative references are written from (see [`origin`]).
 #[derive(Debug, Clone)]
 struct Rule {
     element: String,
@@ -196,15 +207,6 @@ fn with_value(element: &str, name: &str, value: &str) -> String {
     )
 }
 
-/// The element of the relationship called `id` among `relationships`.
-fn relationship(relationships: &str, id: &str) -> Option<String> {
-    elements(relationships, "Relationship")
-        .into_iter()
-        .map(|range| &relationships[range])
-        .find(|element| value_of(element, "Id") == Some(id))
-        .map(str::to_owned)
-}
-
 /// What two rules that do the same share: the element without its areas and its priority.
 fn signature(element: &str) -> String {
     let mut out = with_value(element, "sqref", "");
@@ -220,100 +222,177 @@ fn signature(element: &str) -> String {
     out
 }
 
+/// The top left corner of the rectangle that holds `areas`, from which the relative references of a
+/// conditional format or a validation are written.
+fn origin(areas: &[Rect]) -> Option<CellPos> {
+    Some(CellPos {
+        row: areas.iter().map(|area| area.0.row).min()?,
+        col: areas.iter().map(|area| area.0.col).min()?,
+    })
+}
+
+/// `element` with its formulas, written from `from`, written from `to`.
+fn rebased(element: &str, from: CellPos, to: CellPos, shift: &Shift<'_>) -> String {
+    let rows = i64::from(to.row) - i64::from(from.row);
+    let columns = i64::from(to.col) - i64::from(from.col);
+    rewrite_formulas(element, &|formula| shift(formula, rows, columns))
+}
+
+/// `element` without the identifier that Excel gives it, which no other element may repeat.
+fn anonymous(element: &str) -> String {
+    let mut out = element.to_owned();
+    if let Some(start) = out.find(" xr:uid=\"") {
+        let value = start + " xr:uid=\"".len();
+        if let Some(end) = out[value..].find('"') {
+            out.replace_range(start..=value + end, "");
+        }
+    }
+    out
+}
+
 impl FrameCells {
     /// What the rectangle `taken` of the sheet whose XML after the cells is `tail` carries, with
     /// the relationships that the part of the sheet has, as the XML `relationships`.
-    pub(crate) fn capture(tail: &str, relationships: &str, taken: Rect) -> Self {
+    pub(crate) fn capture(tail: &str, relationships: &str, taken: Rect, shift: &Shift<'_>) -> Self {
         let merges = elements(tail, "mergeCell")
             .into_iter()
             .filter_map(|range| parse_area(value_of(&tail[range], "ref")?))
-            .filter(|area| inside(*area, taken))
+            .filter(|area| intersection((area.0, area.0), taken).is_some())
             .collect();
-        let rules = |name: &str| {
+        let rules = |name: &str, shift: &Shift<'_>| {
             elements(tail, name)
                 .into_iter()
                 .filter_map(|range| {
                     let element = &tail[range];
                     let whole = parse_areas(value_of(element, "sqref")?);
-                    let base = whole.first()?.0;
                     let areas: Vec<Rect> = whole
                         .iter()
                         .filter_map(|area| intersection(*area, taken))
                         .collect();
-                    (!areas.is_empty()).then(|| Rule {
-                        element: element.to_owned(),
+                    let base = origin(&areas)?;
+                    Some(Rule {
+                        element: rebased(&anonymous(element), origin(&whole)?, base, shift),
                         areas,
                         base,
                     })
                 })
                 .collect()
         };
+        let by_id: HashMap<&str, &str> = elements(relationships, "Relationship")
+            .into_iter()
+            .filter_map(|range| {
+                let element = &relationships[range];
+                Some((value_of(element, "Id")?, element))
+            })
+            .collect();
         let links = elements(tail, "hyperlink")
             .into_iter()
             .filter_map(|range| {
                 let element = &tail[range];
                 let area = parse_area(value_of(element, "ref")?)?;
                 inside(area, taken).then(|| Link {
-                    element: element.to_owned(),
+                    element: anonymous(element),
                     area,
                     relationship: value_of(element, "r:id")
-                        .and_then(|id| relationship(relationships, id)),
+                        .and_then(|id| by_id.get(id))
+                        .map(|element| (*element).to_owned()),
                 })
             })
             .collect();
         Self {
             merges,
-            formats: rules("conditionalFormatting"),
-            validations: rules("dataValidation"),
+            formats: rules("conditionalFormatting", shift),
+            validations: rules("dataValidation", &kept),
             links,
         }
     }
 
-    /// Writes the formulas that the conditional formats hold again with `rewrite`.
-    pub(crate) fn rewrite_formats(&mut self, rewrite: &dyn Fn(&str) -> String) {
-        for rule in &mut self.formats {
-            rule.element = crate::frame::rewrite_formulas(&rule.element, rewrite);
+    /// Whether a hyperlink that is carried names a relationship of its part.
+    pub(crate) fn names_relationships(&self) -> bool {
+        self.links.iter().any(|link| link.relationship.is_some())
+    }
+
+    /// Whether there is nothing to place.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.merges.is_empty()
+            && self.formats.is_empty()
+            && self.validations.is_empty()
+            && self.links.is_empty()
+    }
+
+    /// Writes the formulas that the conditional formats and validations hold again with
+    /// `rewrite`.
+    pub(crate) fn rewrite_rules(&mut self, rewrite: &dyn Fn(&str) -> String) {
+        for rule in self.formats.iter_mut().chain(&mut self.validations) {
+            rule.element = rewrite_formulas(&rule.element, rewrite);
         }
     }
 
     /// Names in the XML `relationships` of the part of another sheet the relationships of the
     /// hyperlinks, adding them to it; gives the XML to write when any was added.
     pub(crate) fn relate(&mut self, relationships: &str) -> Option<String> {
-        let mut out = relationships.to_owned();
+        let ids: HashSet<&str> = elements(relationships, "Relationship")
+            .into_iter()
+            .filter_map(|range| value_of(&relationships[range], "Id"))
+            .collect();
+        let mut number = 0_u32;
+        let mut added = String::new();
         for link in &mut self.links {
             let Some(element) = &link.relationship else {
                 continue;
             };
-            let mut number = 1_u32;
-            while relationship(&out, &format!("rId{number}")).is_some() {
+            let id = loop {
                 number += 1;
-            }
-            let id = format!("rId{number}");
-            let added = with_value(element, "Id", &id);
-            let at = out.rfind("</Relationships>").unwrap_or(out.len());
-            out.insert_str(at, &added);
+                let id = format!("rId{number}");
+                if !ids.contains(id.as_str()) {
+                    break id;
+                }
+            };
+            added.push_str(&with_value(element, "Id", &id));
             link.element = with_value(&link.element, "r:id", &id);
         }
-        (out != relationships).then_some(out)
+        if added.is_empty() {
+            return None;
+        }
+        let mut out = relationships.to_owned();
+        let at = out.rfind("</Relationships>").unwrap_or(out.len());
+        out.insert_str(at, &added);
+        Some(out)
     }
 
     /// The XML after the cells of the sheet that is pasted into, with the elements of the
-    /// rectangle taken from `from` placed in each rectangle of `places`: the validations that the
-    /// places had give way to the ones carried, and the conditional formats and the merged cells
-    /// they had stay. A merged area that would overlap another one is left out. A rule that the
-    /// sheet lacks is added, with its formulas written again by `shift`, which is given the rows
-    /// and columns from the first cell of the rule to its new one. A hyperlink that names a
-    /// relationship which its part lacks is left out.
+    /// rectangle taken from `from` placed in each rectangle of `places`, which lie side by side.
+    /// The conditional formats, validations and hyperlinks that the places had give way to the
+    /// ones carried, and the merged cells they had stay. A merged area that would overlap one of
+    /// the sheet is left out. A rule that the sheet lacks is added. The formulas of the
+    /// conditional formats are written by `formats` as they read from their new place. A
+    /// hyperlink that names a relationship which its part lacks is left out.
     pub(crate) fn place(
         &self,
         tail: &str,
         from: CellPos,
         places: &[Rect],
-        shift: &dyn Fn(&str, i64, i64) -> String,
+        (shift, formats): (&Shift<'_>, &Shift<'_>),
     ) -> String {
-        let mut out = tail.to_owned();
-        for place in places {
-            out = remove_validations(&out, *place);
+        let Some(hole) = places.iter().copied().reduce(|a, b| {
+            (
+                CellPos {
+                    row: a.0.row.min(b.0.row),
+                    col: a.0.col.min(b.0.col),
+                },
+                CellPos {
+                    row: a.1.row.max(b.1.row),
+                    col: a.1.col.max(b.1.col),
+                },
+            )
+        }) else {
+            return tail.to_owned();
+        };
+        let out = remove_rules(tail, "conditionalFormatting", hole, shift);
+        let mut out = without_links(&remove_rules(&out, "dataValidation", hole, &kept), hole);
+        out = without_empty_containers(&out);
+        if self.is_empty() {
+            return out;
         }
         let moved = |area: Rect, place: Rect| -> Option<Rect> {
             let cell = |pos: CellPos| {
@@ -326,20 +405,71 @@ impl FrameCells {
             };
             intersection((cell(area.0)?, cell(area.1)?), place)
         };
-        let mut taken: Vec<Rect> = elements(&out, "mergeCell")
+        out = self.place_areas(&out, hole, from, places, &moved);
+        for (rules, container, name, rewrite, shift) in [
+            (&self.formats, None, "conditionalFormatting", formats, shift),
+            (
+                &self.validations,
+                Some("dataValidations"),
+                "dataValidation",
+                &kept as &Shift<'_>,
+                &kept as &Shift<'_>,
+            ),
+        ] {
+            for rule in rules {
+                let areas: Vec<Rect> = places
+                    .iter()
+                    .flat_map(|place| rule.areas.iter().filter_map(|area| moved(*area, *place)))
+                    .collect();
+                let Some(base) = origin(&areas) else {
+                    continue;
+                };
+                let carried = rebased(&rule.element, rule.base, base, rewrite);
+                if let Some((range, whole)) = same_rule(&out, name, &carried, base, shift) {
+                    joined(&mut out, range, &whole, areas, shift);
+                    continue;
+                }
+                let element = with_value(&carried, "sqref", &write_areas(&coalesced(areas)));
+                out = match container {
+                    Some(container) => append_in(&out, container, &element),
+                    None => insert_top(&out, name, &prioritized(&element, next_priority(&out))),
+                };
+            }
+        }
+        recount(&out)
+    }
+
+    /// `tail` with the merged areas and hyperlinks placed in each of `places`, which `hole` holds.
+    fn place_areas(
+        &self,
+        tail: &str,
+        hole: Rect,
+        from: CellPos,
+        places: &[Rect],
+        moved: &dyn Fn(Rect, Rect) -> Option<Rect>,
+    ) -> String {
+        // A merged area goes whole where its first cell goes, so it can reach beyond the places.
+        let extra_rows = self.merges.iter().map(|area| area.1.row - area.0.row).max();
+        let extra_columns = self.merges.iter().map(|area| area.1.col - area.0.col).max();
+        let mut reach = hole;
+        reach.1.row = reach.1.row.saturating_add(extra_rows.unwrap_or(0));
+        reach.1.col = reach.1.col.saturating_add(extra_columns.unwrap_or(0));
+        // The places do not overlap, and neither do the merged areas of the clipboard, so a new
+        // area only has to be checked against the ones that the sheet had.
+        let held: Vec<Rect> = elements(tail, "mergeCell")
             .into_iter()
-            .filter_map(|range| parse_area(value_of(&out[range], "ref")?))
+            .filter_map(|range| parse_area(value_of(&tail[range], "ref")?))
+            .filter(|area| intersection(*area, reach).is_some())
             .collect();
         let mut merges = String::new();
         let mut links = String::new();
         for place in places {
             for merge in &self.merges {
-                if let Some(area) = moved(*merge, *place)
-                    && taken
+                if let Some(area) = moved_merge(*merge, from, *place)
+                    && held
                         .iter()
                         .all(|other| intersection(*other, area).is_none())
                 {
-                    taken.push(area);
                     let _ = write!(merges, "<mergeCell ref=\"{}\"/>", write_area(area));
                 }
             }
@@ -351,63 +481,82 @@ impl FrameCells {
                 }
             }
         }
-        out = append_in(&out, "mergeCells", &merges);
-        out = append_in(&out, "hyperlinks", &links);
-        for (rules, container, name) in [
-            (&self.formats, None, "conditionalFormatting"),
-            (&self.validations, Some("dataValidations"), "dataValidation"),
-        ] {
-            for rule in rules {
-                let areas: Vec<Rect> = places
-                    .iter()
-                    .flat_map(|place| rule.areas.iter().filter_map(|area| moved(*area, *place)))
-                    .collect();
-                let Some(first) = areas.first() else {
-                    continue;
-                };
-                let same = signature(&rule.element);
-                let found = elements(&out, name)
-                    .into_iter()
-                    .find(|range| signature(&out[range.clone()]) == same);
-                if let Some(range) = found {
-                    let element = &out[range.clone()];
-                    let mut held = parse_areas(value_of(element, "sqref").unwrap_or(""));
-                    for area in areas {
-                        if !held.iter().any(|other| inside(area, *other)) {
-                            held.push(area);
-                        }
-                    }
-                    let written = with_value(element, "sqref", &write_areas(&coalesced(held)));
-                    out.replace_range(range, &written);
-                    continue;
-                }
-                let rows = i64::from(first.0.row) - i64::from(rule.base.row);
-                let columns = i64::from(first.0.col) - i64::from(rule.base.col);
-                let element = with_value(&rule.element, "sqref", &write_areas(&coalesced(areas)));
-                let element = if container.is_none() {
-                    let element = prioritized(&element, next_priority(&out));
-                    crate::frame::rewrite_formulas(&element, &|formula| {
-                        shift(formula, rows, columns)
-                    })
-                } else {
-                    element
-                };
-                out = match container {
-                    Some(container) => append_in(&out, container, &element),
-                    None => insert_top(&out, name, &element),
-                };
-            }
-        }
-        recount(&out)
+        let out = append_in(tail, "mergeCells", &merges);
+        append_in(&out, "hyperlinks", &links)
     }
 }
 
-/// `areas` with the ones that are one above the other, over the same columns, made one.
+/// Where the merged area `area` of cells taken from `from` goes when they are placed in `place`:
+/// whole, from where its first cell goes, when that is in the place and the area in the sheet.
+fn moved_merge(area: Rect, from: CellPos, place: Rect) -> Option<Rect> {
+    let cell = |pos: CellPos| {
+        Some(CellPos {
+            row: (pos.row + place.0.row)
+                .checked_sub(from.row)
+                .filter(|row| *row < MAX_ROWS)?,
+            col: (pos.col + place.0.col)
+                .checked_sub(from.col)
+                .filter(|col| *col < MAX_COLS)?,
+        })
+    };
+    let first = cell(area.0)?;
+    intersection((first, first), place)?;
+    Some((first, cell(area.1)?))
+}
+
+/// Adds `areas` to the rule at `range` of `tail`, which covers `whole`.
+fn joined(
+    tail: &mut String,
+    range: Range<usize>,
+    whole: &[Rect],
+    areas: Vec<Rect>,
+    shift: &Shift<'_>,
+) {
+    let mut all = whole.to_vec();
+    all.extend(
+        areas
+            .into_iter()
+            .filter(|area| !whole.iter().any(|other| inside(*area, *other))),
+    );
+    let all = coalesced(all);
+    let (Some(before), Some(after)) = (origin(whole), origin(&all)) else {
+        return;
+    };
+    let written = rebased(&tail[range.clone()], before, after, shift);
+    let written = with_value(&written, "sqref", &write_areas(&all));
+    tail.replace_range(range, &written);
+}
+
+/// The element called `name` of `tail` that does the same as `carried`, written from `base`, as
+/// the range it has and the areas it covers.
+fn same_rule(
+    tail: &str,
+    name: &str,
+    carried: &str,
+    base: CellPos,
+    shift: &Shift<'_>,
+) -> Option<(Range<usize>, Vec<Rect>)> {
+    let wanted = signature(&rebased(carried, base, base, shift));
+    let shape = signature(&rewrite_formulas(carried, &|_| String::new()));
+    elements(tail, name).into_iter().find_map(|range| {
+        let element = &tail[range.clone()];
+        // The formulas are only read where all else is alike.
+        if signature(&rewrite_formulas(element, &|_| String::new())) != shape {
+            return None;
+        }
+        let areas = parse_areas(value_of(element, "sqref")?);
+        let there = rebased(element, origin(&areas)?, base, shift);
+        (signature(&there) == wanted).then_some((range, areas))
+    })
+}
+
+/// `areas` with the ones that are one above the other over the same columns, or side by side over
+/// the same rows, made one.
 fn coalesced(mut areas: Vec<Rect>) -> Vec<Rect> {
-    let mut out: Vec<Rect> = Vec::with_capacity(areas.len());
+    let mut columns: Vec<Rect> = Vec::with_capacity(areas.len());
     areas.sort_by_key(|(first, last)| (first.col, last.col, first.row));
     for area in areas {
-        match out.last_mut() {
+        match columns.last_mut() {
             Some(before)
                 if before.0.col == area.0.col
                     && before.1.col == area.1.col
@@ -415,10 +564,23 @@ fn coalesced(mut areas: Vec<Rect>) -> Vec<Rect> {
             {
                 before.1.row = before.1.row.max(area.1.row);
             }
+            _ => columns.push(area),
+        }
+    }
+    let mut out: Vec<Rect> = Vec::with_capacity(columns.len());
+    columns.sort_by_key(|(first, last)| (first.row, last.row, first.col));
+    for area in columns {
+        match out.last_mut() {
+            Some(before)
+                if before.0.row == area.0.row
+                    && before.1.row == area.1.row
+                    && area.0.col <= before.1.col + 1 =>
+            {
+                before.1.col = before.1.col.max(area.1.col);
+            }
             _ => out.push(area),
         }
     }
-    out.sort_by_key(|(first, _)| (first.row, first.col));
     out
 }
 
@@ -490,29 +652,87 @@ fn append_in(tail: &str, container: &str, children: &str) -> String {
     )
 }
 
-/// `tail` without the parts of the elements called `name` that `hole` covers, in the attribute
-/// `areas`: an element that keeps no area is dropped.
-fn remove_areas(tail: &str, name: &str, areas: &str, hole: Rect) -> String {
-    let mut out = tail.to_owned();
-    for range in elements(tail, name).into_iter().rev() {
+/// The parts of the `area` of a conditional format that stay when the cells of `hole` lose it.
+/// As `LibreOffice` does, a hole over the whole width of the area that starts at its first row
+/// and ends before its last takes that first row alone.
+fn without_formatted(area: Rect, mut hole: Rect) -> Vec<Rect> {
+    if hole.0.row == area.0.row
+        && hole.1.row < area.1.row
+        && hole.0.col <= area.0.col
+        && hole.1.col >= area.1.col
+    {
+        hole.1.row = hole.0.row;
+    }
+    without_rect(area, hole)
+}
+
+/// `tail` without the cells of `hole` in the rules called `name`: a rule that keeps no cell is
+/// dropped, and the formulas of one that keeps some are written from its new first cell.
+fn remove_rules(tail: &str, name: &str, hole: Rect, shift: &Shift<'_>) -> String {
+    let mut pieces = Vec::new();
+    for range in elements(tail, name) {
         let element = &tail[range.clone()];
-        let Some(value) = value_of(element, areas) else {
+        let Some(held) = value_of(element, "sqref").map(parse_areas) else {
             continue;
         };
-        let held = parse_areas(value);
-        let kept: Vec<Rect> = held
+        let left: Vec<Rect> = held
             .iter()
-            .flat_map(|area| without_rect(*area, hole))
+            .flat_map(|area| {
+                if name == "conditionalFormatting" {
+                    without_formatted(*area, hole)
+                } else {
+                    without_rect(*area, hole)
+                }
+            })
             .collect();
-        if kept == held {
+        if left == held {
             continue;
         }
-        if kept.is_empty() {
-            out.replace_range(range, "");
-        } else {
-            out.replace_range(range, &with_value(element, areas, &write_areas(&kept)));
-        }
+        let written = match (origin(&held), origin(&left)) {
+            (Some(before), Some(after)) => with_value(
+                &rebased(element, before, after, shift),
+                "sqref",
+                &write_areas(&left),
+            ),
+            _ => String::new(),
+        };
+        pieces.push((range, written));
     }
+    replaced(tail, pieces)
+}
+
+/// `tail` without the hyperlinks of the cells of `hole`: one that reaches beyond it keeps the
+/// cells that are outside.
+fn without_links(tail: &str, hole: Rect) -> String {
+    let pieces = elements(tail, "hyperlink")
+        .into_iter()
+        .filter_map(|range| {
+            let element = &tail[range.clone()];
+            let area = value_of(element, "ref").and_then(parse_area)?;
+            intersection(area, hole)?;
+            let written = without_rect(area, hole)
+                .into_iter()
+                .map(|part| with_value(element, "ref", &write_area(part)))
+                .collect();
+            Some((range, written))
+        })
+        .collect();
+    replaced(tail, pieces)
+}
+
+/// `text` with each of the ranges of `pieces`, which come in order, replaced by its text.
+fn replaced(text: &str, pieces: Vec<(Range<usize>, String)>) -> String {
+    if pieces.is_empty() {
+        return text.to_owned();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for (range, piece) in pieces {
+        out.push_str(&text[at..range.start]);
+        out.push_str(&piece);
+        at = range.end;
+    }
+    out.push_str(&text[at..]);
     out
 }
 
@@ -533,46 +753,20 @@ fn without_empty_containers(tail: &str) -> String {
     recount(&out)
 }
 
-fn remove_validations(tail: &str, hole: Rect) -> String {
-    without_empty_containers(&remove_areas(tail, "dataValidation", "sqref", hole))
-}
-
 /// `tail` without what the rectangle `cut` carries away: its merged cells and hyperlinks, and the
 /// cells of it that conditional formats and validations cover.
-pub(crate) fn remove(tail: &str, cut: Rect) -> String {
-    let mut out = tail.to_owned();
-    for name in ["mergeCell", "hyperlink"] {
-        for range in elements(&out, name).into_iter().rev() {
-            let area = value_of(&out[range.clone()], "ref").and_then(parse_area);
-            if area.is_some_and(|area| inside(area, cut)) {
-                out.replace_range(range, "");
-            }
-        }
-    }
-    for name in ["conditionalFormatting", "dataValidation"] {
-        out = remove_areas(&out, name, "sqref", cut);
-    }
-    without_empty_containers(&out)
-}
-
-/// The rectangle `taken` grown to hold whole every merged area of `tail` that it reaches.
-pub(crate) fn grown(tail: &str, mut taken: Rect) -> Rect {
-    let merges: Vec<Rect> = elements(tail, "mergeCell")
+pub(crate) fn remove(tail: &str, cut: Rect, shift: &Shift<'_>) -> String {
+    let pieces = elements(tail, "mergeCell")
         .into_iter()
-        .filter_map(|range| parse_area(value_of(&tail[range], "ref")?))
+        .filter(|range| {
+            value_of(&tail[range.clone()], "ref")
+                .and_then(parse_area)
+                .is_some_and(|area| intersection((area.0, area.0), cut).is_some())
+        })
+        .map(|range| (range, String::new()))
         .collect();
-    loop {
-        let before = taken;
-        for merge in &merges {
-            if intersection(*merge, taken).is_some() {
-                taken.0.row = taken.0.row.min(merge.0.row);
-                taken.0.col = taken.0.col.min(merge.0.col);
-                taken.1.row = taken.1.row.max(merge.1.row);
-                taken.1.col = taken.1.col.max(merge.1.col);
-            }
-        }
-        if taken == before {
-            return taken;
-        }
-    }
+    let mut out = without_links(&replaced(tail, pieces), cut);
+    out = remove_rules(&out, "conditionalFormatting", cut, shift);
+    out = remove_rules(&out, "dataValidation", cut, &kept);
+    without_empty_containers(&out)
 }

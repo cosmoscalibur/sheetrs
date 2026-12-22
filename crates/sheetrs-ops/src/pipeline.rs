@@ -275,7 +275,18 @@ impl Book {
         self.select_part(address, Part::Rows).insert()
     }
 
-    fn select_part(self, address: &str, part: Part) -> Selection {
+    /// The columns or rows of `address`. Whole lines of the other kind span every line of the
+    /// kind asked for, so such an address is refused.
+    fn select_part(mut self, address: &str, part: Part) -> Selection {
+        let other = match parse_address(address) {
+            Ok(Reference::Rows(_)) => part == Part::Columns,
+            Ok(Reference::Columns(_)) => part == Part::Rows,
+            _ => false,
+        };
+        if other {
+            self.failed
+                .get_or_insert(Error::InvalidAddress(address.to_owned()));
+        }
         let mut selection = self.select(address);
         selection.target = Refs::select(part, selection.target);
         selection

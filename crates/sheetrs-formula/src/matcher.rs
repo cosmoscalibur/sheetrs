@@ -348,13 +348,16 @@ impl Matcher {
                 whole,
             },
             SearchMode::Regex => {
+                // The pattern is read before it is anchored: a quote that it leaves open
+                // would take the anchor in.
+                let read = engine_pattern(pattern);
                 let anchored = if whole {
-                    format!("^(?:{pattern})$")
+                    format!("^(?:{read})$")
                 } else {
-                    pattern.to_owned()
+                    read.into_owned()
                 };
                 Kind::Regex(
-                    RegexBuilder::new(&engine_pattern(&anchored))
+                    RegexBuilder::new(&anchored)
                         .case_insensitive(true)
                         .delegate_size_limit(REGEX_LIMIT)
                         .build()
