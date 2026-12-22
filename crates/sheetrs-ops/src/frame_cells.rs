@@ -224,7 +224,7 @@ fn signature(element: &str) -> String {
 
 /// The top left corner of the rectangle that holds `areas`, from which the relative references of a
 /// conditional format or a validation are written.
-fn origin(areas: &[Rect]) -> Option<CellPos> {
+pub(crate) fn origin(areas: &[Rect]) -> Option<CellPos> {
     Some(CellPos {
         row: areas.iter().map(|area| area.0.row).min()?,
         col: areas.iter().map(|area| area.0.col).min()?,
@@ -756,7 +756,7 @@ fn append_in(tail: &str, container: &str, children: &str) -> String {
 /// The parts of the `area` of a conditional format that stay when the cells of `hole` lose it.
 /// As `LibreOffice` does, a hole over the whole width of the area that starts at its first row
 /// and ends before its last takes that first row alone.
-fn without_formatted(area: Rect, mut hole: Rect) -> Vec<Rect> {
+pub(crate) fn without_formatted(area: Rect, mut hole: Rect) -> Vec<Rect> {
     if hole.0.row == area.0.row
         && hole.1.row < area.1.row
         && hole.0.col <= area.0.col

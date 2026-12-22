@@ -14,8 +14,8 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use sheetrs_core::{
     AxisRef, Block, Cell, CellPos, ErrorKind, Formula, MAX_ARRAY_CELLS, MAX_COLS, MAX_ROWS,
-    NamedExpression, OpaquePart, SheetOpaque, SheetView, StyleRun, Validation, Value, Workbook,
-    is_same_name, uppercase_name,
+    NamedExpression, OpaquePart, SheetOpaque, SheetView, StyleRun, Value, Workbook, is_same_name,
+    uppercase_name,
 };
 use sheetrs_formula::ast::{self, Area, Expr, Kind, Reference as Cells, Sheets};
 use sheetrs_formula::{
@@ -136,8 +136,8 @@ struct Held {
     frame: FrameCells,
     /// The notes of the cells.
     notes: Vec<Note>,
-    /// The validations of the cells, their areas counted from the first one.
-    rules: Vec<Validation>,
+    /// The validations and conditional formats of the cells.
+    rules: rules::Rules,
     /// The merged areas that start in the cells, counted from the first one.
     merges: Vec<(CellPos, CellPos)>,
 }
@@ -542,7 +542,9 @@ fn take(
         sizes,
         frame,
         notes: taken_notes(workbook, index, &taken, beside),
-        rules: rules::taken(workbook, index, (!joined).then_some((first, last))),
+        rules: with_shift(workbook, |shift| {
+            rules::taken(workbook, index, (!joined).then_some((first, last)), shift)
+        }),
         merges: rules::taken_merges(workbook, index, (!joined).then_some((first, last))),
     };
     Ok(Some((index, held)))
@@ -745,6 +747,13 @@ pub(crate) fn cut(
         (first.row..=last.row).contains(&row) && (first.col..=last.col).contains(&col)
     });
     rules::remove(workbook, index, (first, last))?;
+    let formats = with_shift(workbook, |shift| {
+        let held = workbook.sheets().nth(index)?.conditional_formats();
+        rules::formats_without(held, (first, last), shift)
+    });
+    if let Some(formats) = formats {
+        workbook.set_conditional_formats(index, formats)?;
+    }
     rules::remove_merges(workbook, index, (first, last))?;
     mark_readers(workbook, &[(index, first, last)]);
     held.fingerprint = Some(workbook.structure_fingerprint());
@@ -1704,8 +1713,24 @@ fn place_rules(
         rules::put_merges(workbook, &held.merges, dest, places)?;
         held.rules.clone()
     } else {
-        Vec::new()
+        rules::Rules::default()
     };
+    let formats = with_shift(workbook, |shift| {
+        let held = workbook.sheets().nth(dest)?.conditional_formats();
+        // Those of a cut have followed the cells they name already.
+        let kept = |text: &str, _: i64, _: i64| text.to_owned();
+        let carried: &frame_cells::Shift<'_> = if cut.is_some() { &kept } else { shift };
+        rules::formats_placed(
+            held,
+            &rules,
+            (places, rules::bounds(places)?),
+            shift,
+            carried,
+        )
+    });
+    if let Some(formats) = formats {
+        workbook.set_conditional_formats(dest, formats)?;
+    }
     rules::put(workbook, rules, dest, places, cut)
 }
 
@@ -1873,14 +1898,7 @@ fn tiles_over(
         * (held.block.cells.len()
             + held.notes.len()
             // The XML around the cells and the model tell of the same merged areas and rules.
-            + held.frame.len().max(
-                held.merges.len()
-                    + held
-                        .rules
-                        .iter()
-                        .map(|rule| rule.areas.len())
-                        .sum::<usize>(),
-            ))
+            + held.frame.len().max(held.merges.len() + held.rules.len()))
         .max(1) as u64;
     // Each repeat is also a paste of its own, which holds its place until the end.
     let places =

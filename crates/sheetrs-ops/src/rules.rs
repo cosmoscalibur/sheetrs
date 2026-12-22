@@ -1,55 +1,231 @@
-//! The validations and merged areas of the model that the cells of a paste carry. The cells pasted
-//! over lose their validations and take those of the cells they come from. A copied formula keeps its text, as the oracle writes
-//! it; a cut within a sheet also makes the carried ones follow the cells it moves. The formulas of
-//! the validations and conditional formats of the workbook follow a cut as those of cells do.
+//! The validations, conditional formats and merged areas of the model that the cells of a paste
+//! carry. The cells pasted over lose their validations and formats and take those of the cells they
+//! come from. The formulas of a copied validation keep their text and those of a copied format move
+//! with their cells, as the oracle writes them; a cut within a sheet makes both follow the cells it
+//! moves, as the formulas of the validations and formats of the workbook do.
 
-use sheetrs_core::{CellPos, MAX_COLS, MAX_ROWS, Validation, Workbook};
+use sheetrs_core::{
+    CellPos, ConditionalEntry, ConditionalFormat, MAX_COLS, MAX_ROWS, Validation, Workbook,
+};
 use sheetrs_formula::ast::Expr;
 use sheetrs_formula::{Context, Dialect, Relocation, relocate};
 
 use crate::Error;
 use crate::areas::Rectangle;
-use crate::frame_cells::{coalesced, intersection, without_rect};
+use crate::frame_cells::{Shift, coalesced, intersection, origin, without_formatted, without_rect};
 use crate::texts::{rewrite_rules, rewritten};
 
-/// The validations of the sheet at `index` over the cells from `first` to `last`, their areas cut
-/// to those cells and counted from `first`; none without a block.
+/// What a rectangle of cells carries of the validations and conditional formats of its sheet, the
+/// areas counted from its first cell.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Rules {
+    validations: Vec<Validation>,
+    /// Each format with the cell of its sheet that its relative references are written from.
+    formats: Vec<(ConditionalFormat, CellPos)>,
+}
+
+impl Rules {
+    /// How many areas are carried, which each place of a paste writes again.
+    pub(crate) fn len(&self) -> usize {
+        let formats = self.formats.iter().map(|(format, _)| format.areas.len());
+        self.validations
+            .iter()
+            .map(|rule| rule.areas.len())
+            .chain(formats)
+            .sum()
+    }
+}
+
+/// What the cells from `first` to `last` of the sheet at `index` carry; nothing without a block.
+/// `shift` writes the formulas of a format from the first cell that it keeps.
 pub(crate) fn taken(
     workbook: &Workbook,
     index: usize,
     block: Option<Rectangle>,
-) -> Vec<Validation> {
+    shift: &Shift<'_>,
+) -> Rules {
     let Some((view, block)) = workbook.sheets().nth(index).zip(block) else {
-        return Vec::new();
+        return Rules::default();
     };
-    let from = |pos: CellPos| CellPos {
-        row: pos.row - block.0.row,
-        col: pos.col - block.0.col,
+    let from = |(first, last): Rectangle| {
+        let relative = |pos: CellPos| CellPos {
+            row: pos.row - block.0.row,
+            col: pos.col - block.0.col,
+        };
+        (relative(first), relative(last))
     };
-    view.validations()
+    let within = |areas: &[Rectangle]| -> Vec<Rectangle> {
+        areas
+            .iter()
+            .filter_map(|area| intersection(*area, block))
+            .collect()
+    };
+    let validations = view
+        .validations()
         .iter()
         .filter_map(|rule| {
-            let areas: Vec<Rectangle> = rule
-                .areas
-                .iter()
-                .filter_map(|area| intersection(*area, block))
-                .map(|(first, last)| (from(first), from(last)))
-                .collect();
+            let areas: Vec<Rectangle> = within(&rule.areas).into_iter().map(from).collect();
             (!areas.is_empty()).then(|| Validation {
                 areas,
                 ..rule.clone()
             })
         })
+        .collect();
+    let formats = view
+        .conditional_formats()
+        .iter()
+        .filter_map(|format| {
+            let kept = within(&format.areas);
+            let base = origin(&kept)?;
+            let mut carried = rebased(format, origin(&format.areas)?, base, shift);
+            carried.areas = kept.into_iter().map(from).collect();
+            Some((carried, base))
+        })
+        .collect();
+    Rules {
+        validations,
+        formats,
+    }
+}
+
+/// `format` with its formulas, written from `from`, written from `to`.
+fn rebased(
+    format: &ConditionalFormat,
+    from: CellPos,
+    to: CellPos,
+    shift: &Shift<'_>,
+) -> ConditionalFormat {
+    let rows = i64::from(to.row) - i64::from(from.row);
+    let columns = i64::from(to.col) - i64::from(from.col);
+    let mut moved = format.clone();
+    for entry in &mut moved.entries {
+        if let ConditionalEntry::Condition { first, second, .. } = entry {
+            for formula in [first, second] {
+                if !formula.is_empty() {
+                    *formula = shift(formula, rows, columns);
+                }
+            }
+        }
+    }
+    moved
+}
+
+/// The conditional formats of `held` once the cells of `hole` lose them; `None` when none covers
+/// them.
+pub(crate) fn formats_without(
+    held: &[ConditionalFormat],
+    hole: Rectangle,
+    shift: &Shift<'_>,
+) -> Option<Vec<ConditionalFormat>> {
+    let covered = |format: &ConditionalFormat| {
+        format
+            .areas
+            .iter()
+            .any(|area| intersection(*area, hole).is_some())
+    };
+    if !held.iter().any(covered) {
+        return None;
+    }
+    let left = held.iter().filter_map(|format| {
+        if !covered(format) {
+            return Some(format.clone());
+        }
+        let areas: Vec<Rectangle> = format
+            .areas
+            .iter()
+            .flat_map(|area| without_formatted(*area, hole))
+            .collect();
+        let mut format = rebased(format, origin(&format.areas)?, origin(&areas)?, shift);
+        format.areas = areas;
+        Some(format)
+    });
+    Some(left.collect())
+}
+
+/// The conditional formats that the sheet whose formats are `held` has once those of `rules` are
+/// placed in `places`, whose cells, the rectangle `filled`, lose the ones they have; `None` when
+/// they stay as they are. `shift` moves the formulas of a format with its cells.
+pub(crate) fn formats_placed(
+    held: &[ConditionalFormat],
+    rules: &Rules,
+    (places, filled): (&[Rectangle], Rectangle),
+    shift: &Shift<'_>,
+    carried_shift: &Shift<'_>,
+) -> Option<Vec<ConditionalFormat>> {
+    let cleared = formats_without(held, filled, shift);
+    if rules.formats.is_empty() {
+        return cleared;
+    }
+    let mut out = cleared.unwrap_or_else(|| held.to_vec());
+    for (format, base) in &rules.formats {
+        let areas = placed_areas(&format.areas, places);
+        let Some(to) = origin(&areas) else {
+            continue;
+        };
+        let carried = rebased(format, *base, to, carried_shift);
+        // A format of the sheet that does the same covers these cells too.
+        let same = out.iter_mut().find(|other| {
+            other.entries.len() == carried.entries.len()
+                && origin(&other.areas)
+                    .is_some_and(|from| rebased(other, from, to, shift).entries == carried.entries)
+        });
+        match same {
+            Some(other) => {
+                let mut all = other.areas.clone();
+                all.extend(areas);
+                let all = coalesced(all);
+                if let (Some(before), Some(after)) = (origin(&other.areas), origin(&all)) {
+                    *other = rebased(other, before, after, shift);
+                }
+                other.areas = all;
+            }
+            None => out.push(ConditionalFormat {
+                areas: coalesced(areas),
+                ..carried
+            }),
+        }
+    }
+    Some(out)
+}
+
+/// `areas`, counted from the first cell of a block, in each of `places`, cut to it.
+fn placed_areas(areas: &[Rectangle], places: &[Rectangle]) -> Vec<Rectangle> {
+    places
+        .iter()
+        .flat_map(|&(corner, end)| {
+            let at = move |pos: CellPos| CellPos {
+                row: corner.row + pos.row,
+                col: corner.col + pos.col,
+            };
+            areas.iter().filter_map(move |&(first, last)| {
+                intersection((at(first), at(last)), (corner, end))
+            })
+        })
         .collect()
 }
 
-/// Puts `rules`, as [`taken`] gives them, at each of `places` of the sheet at `dest`, the repeats
+/// The smallest rectangle that holds all of `places`.
+pub(crate) fn bounds(places: &[Rectangle]) -> Option<Rectangle> {
+    places.iter().copied().reduce(|(low, high), (first, last)| {
+        let low = CellPos {
+            row: low.row.min(first.row),
+            col: low.col.min(first.col),
+        };
+        let high = CellPos {
+            row: high.row.max(last.row),
+            col: high.col.max(last.col),
+        };
+        (low, high)
+    })
+}
+
+/// Puts the validations of `rules`, as [`taken`] gives them, at each of `places` of the sheet at `dest`, the repeats
 /// that fill one rectangle, whose cells lose the ones they have. A cut gives in `cut` how it moves
 /// its cells, and whether the formulas of the workbook follow them: they do while the workbook is
 /// as the cut left it.
 pub(crate) fn put(
     workbook: &mut Workbook,
-    mut rules: Vec<Validation>,
+    mut rules: Rules,
     dest: usize,
     places: &[Rectangle],
     cut: Option<(Relocation, bool)>,
@@ -82,40 +258,19 @@ pub(crate) fn put(
             });
         }
     }
-    let Some(filled) = places.iter().copied().reduce(|(low, high), (first, last)| {
-        let low = CellPos {
-            row: low.row.min(first.row),
-            col: low.col.min(first.col),
-        };
-        let high = CellPos {
-            row: high.row.max(last.row),
-            col: high.col.max(last.col),
-        };
-        (low, high)
-    }) else {
+    let Some(filled) = bounds(places) else {
         return Ok(());
     };
     remove(workbook, dest, filled)?;
     let Some(view) = workbook.sheets().nth(dest) else {
         return Ok(());
     };
-    if rules.is_empty() {
+    if rules.validations.is_empty() {
         return Ok(());
     }
     let mut held = view.validations().to_vec();
-    for rule in rules {
-        let areas: Vec<Rectangle> = places
-            .iter()
-            .flat_map(|&(corner, end)| {
-                let at = move |pos: CellPos| CellPos {
-                    row: corner.row + pos.row,
-                    col: corner.col + pos.col,
-                };
-                rule.areas.iter().filter_map(move |&(first, last)| {
-                    intersection((at(first), at(last)), (corner, end))
-                })
-            })
-            .collect();
+    for rule in rules.validations {
+        let areas = placed_areas(&rule.areas, places);
         if areas.is_empty() {
             continue;
         }
@@ -146,16 +301,27 @@ pub(crate) fn put(
 
 /// Writes again, with `change`, the formulas of `rules`.
 pub(crate) fn rewrite_formulas(
-    rules: &mut [Validation],
+    rules: &mut Rules,
     dialect: Dialect,
     context: Context<'_>,
     change: &dyn Fn(&Expr) -> Expr,
 ) {
-    for rule in rules {
-        for formula in [&mut rule.first, &mut rule.second] {
-            if let Some(text) = rewritten(formula, dialect, context, change) {
-                *formula = text;
-            }
+    let validations = rules
+        .validations
+        .iter_mut()
+        .flat_map(|rule| [&mut rule.first, &mut rule.second]);
+    let conditions = rules
+        .formats
+        .iter_mut()
+        .flat_map(|(format, _)| &mut format.entries)
+        .filter_map(|entry| match entry {
+            ConditionalEntry::Condition { first, second, .. } => Some([first, second]),
+            _ => None,
+        })
+        .flatten();
+    for formula in validations.chain(conditions) {
+        if let Some(text) = rewritten(formula, dialect, context, change) {
+            *formula = text;
         }
     }
 }

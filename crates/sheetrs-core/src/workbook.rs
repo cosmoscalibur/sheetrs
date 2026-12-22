@@ -1226,6 +1226,21 @@ impl Workbook {
         Ok(())
     }
 
+    /// Sets the conditional formats of the sheet at index `sheet`.
+    ///
+    /// # Errors
+    ///
+    /// [`EditError::NoSheet`] when there is no sheet at `sheet`.
+    pub fn set_conditional_formats(
+        &mut self,
+        sheet: usize,
+        formats: Vec<crate::ConditionalFormat>,
+    ) -> Result<(), EditError> {
+        let found = self.sheets.get_mut(sheet).ok_or(EditError::NoSheet)?;
+        found.set_conditional_formats(formats);
+        Ok(())
+    }
+
     /// Writes again, with `rewrite`, each formula of the validations and of the conditions of the
     /// conditional formats of the sheet at index `sheet` that `rewrite` gives a text for.
     ///

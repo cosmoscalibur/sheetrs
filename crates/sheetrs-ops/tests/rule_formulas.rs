@@ -301,6 +301,15 @@ fn package() -> Result<Workbook, Box<dyn StdError>> {
             ..Validation::new(vec![area_of(area)?], ValidationKind::Custom)
         });
     }
+    // A conditional format over them, whose formula reads the cell at its side.
+    sheet.add_conditional_format(sheetrs_core::ConditionalFormat {
+        areas: vec![area_of("A2:A5")?],
+        entries: vec![sheetrs_core::ConditionalEntry::Condition {
+            operator: sheetrs_core::ConditionOperator::Greater,
+            first: "B2".to_owned(),
+            second: String::new(),
+        }],
+    });
     // A merged area that starts in the cells that are copied and cut.
     let (first, last) = area_of("A2:B2")?;
     sheet.add_merged_area(first, last);
@@ -378,6 +387,11 @@ fn the_package_of_a_paste_holds_the_validations_and_merged_areas_of_the_model()
         assert_eq!(
             covered(&workbook),
             covered(&read),
+            "{source} to {dest}!{to}, cut {cut}"
+        );
+        assert_eq!(
+            formatted(&workbook),
+            formatted(&read),
             "{source} to {dest}!{to}, cut {cut}"
         );
         assert_eq!(
@@ -473,6 +487,43 @@ fn merges(workbook: &Workbook) -> Vec<(String, u32, u32, u32, u32)> {
                 .map(move |(first, last)| (name.clone(), first.row, first.col, last.row, last.col))
         })
         .collect();
+    found.sort();
+    found
+}
+
+/// Each cell that a conditional format covers, with the formula of its first condition and the cell
+/// it is written from.
+fn formatted(workbook: &Workbook) -> Vec<(String, u32, u32, u32, u32, String)> {
+    let mut found = Vec::new();
+    for sheet in workbook.sheets() {
+        for format in sheet.conditional_formats() {
+            let row = format
+                .areas
+                .iter()
+                .map(|area| area.0.row)
+                .min()
+                .unwrap_or(0);
+            let col = format
+                .areas
+                .iter()
+                .map(|area| area.0.col)
+                .min()
+                .unwrap_or(0);
+            let Some(sheetrs_core::ConditionalEntry::Condition { first, .. }) =
+                format.entries.first()
+            else {
+                continue;
+            };
+            for (from, to) in &format.areas {
+                for at_row in from.row..=to.row {
+                    for at_col in from.col..=to.col {
+                        let name = sheet.name().to_owned();
+                        found.push((name, at_row, at_col, row, col, first.clone()));
+                    }
+                }
+            }
+        }
+    }
     found.sort();
     found
 }

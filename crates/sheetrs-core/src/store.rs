@@ -1072,6 +1072,11 @@ impl Sheet {
         self.validations = validations;
     }
 
+    /// Sets the conditional formats.
+    pub(crate) fn set_conditional_formats(&mut self, formats: Vec<crate::ConditionalFormat>) {
+        self.conditional_formats = formats;
+    }
+
     /// Writes again, with `rewrite`, each formula of the validations and of the conditions of the
     /// conditional formats that `rewrite` gives a text for.
     pub(crate) fn rewrite_rule_formulas(&mut self, rewrite: &dyn Fn(&str) -> Option<String>) {
