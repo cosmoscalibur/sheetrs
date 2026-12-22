@@ -1,12 +1,17 @@
-//! The automatic filter of a sheet: the `table:database-range` that `LibreOffice` makes for it, with
-//! the conditions of its `table:filter`.
+//! The `table:database-range` elements: the one that `LibreOffice` makes for the automatic filter of
+//! a sheet, with the conditions of its `table:filter`, and the named ones, which are tables.
 
 use std::io::BufRead;
 
-use sheetrs_core::{AutoFilter, CellPos, CellRef, FilterCondition, FilterOperator, Workbook};
+use sheetrs_core::{
+    AutoFilter, CellPos, CellRef, FilterCondition, FilterOperator, Table, ValueRef, Workbook,
+};
 
 use crate::Error;
 use crate::tokens::{Attrs, Tag, Token, Tokens};
+
+/// The start of the names that the office gives the database ranges that have none of their own.
+const UNNAMED: &str = "__Anonymous";
 
 /// The name that the office gives the database range of the filter of the sheet that is the `n`th.
 const ANONYMOUS: &str = "__Anonymous_Sheet_DB__";
@@ -68,7 +73,7 @@ pub(crate) fn end_of(text: &str) -> Option<(String, CellPos)> {
 }
 
 /// Reads the `table:database-range` just opened, up to its end, and gives its filter to the sheet
-/// it covers.
+/// it covers, or the table that it names.
 pub(crate) fn read<R: BufRead>(
     tokens: &mut Tokens<R>,
     attrs: &Attrs,
@@ -114,17 +119,18 @@ pub(crate) fn read<R: BufRead>(
     let (Some((sheet, first)), Some((_, last))) = (end_of(first), end_of(last)) else {
         return Ok(());
     };
-    // The filter that the office makes for a sheet; a named range of the database is another thing.
-    if !attrs
-        .name
-        .as_deref()
-        .is_some_and(|name| name.starts_with(ANONYMOUS))
-    {
-        return Ok(());
-    }
     let Some(index) = workbook.sheets().position(|view| view.name() == sheet) else {
         return Ok(());
     };
+    let name = attrs.name.as_deref().unwrap_or_default();
+    // A named range is a table; the filter of a sheet has the name that the office makes.
+    if !name.starts_with(ANONYMOUS) {
+        if !name.is_empty() && !name.starts_with(UNNAMED) {
+            let header = attrs.contains_header.as_deref() != Some("false");
+            add_table(workbook, index, name, (first, last), header);
+        }
+        return Ok(());
+    }
     workbook.set_sheet_autofilter(
         index,
         AutoFilter {
@@ -136,6 +142,47 @@ pub(crate) fn read<R: BufRead>(
         },
     );
     Ok(())
+}
+
+/// Gives the sheet at `index` the table called `name` over `area`, whose columns are called what
+/// the cells of its first row hold when it has a header.
+fn add_table(
+    workbook: &mut Workbook,
+    index: usize,
+    name: &str,
+    area: (CellPos, CellPos),
+    header: bool,
+) {
+    let Some(view) = workbook.sheets().nth(index) else {
+        return;
+    };
+    let columns = if header {
+        (area.0.col..=area.1.col)
+            .map(|col| {
+                let pos = CellPos {
+                    row: area.0.row,
+                    col,
+                };
+                match view.get(pos).map(|cell| cell.value) {
+                    Some(ValueRef::Text(text)) => text.to_owned(),
+                    Some(ValueRef::Number(number)) => number.to_string(),
+                    _ => String::new(),
+                }
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    workbook.add_table(
+        index,
+        Table {
+            name: name.to_owned(),
+            area,
+            header,
+            totals: false,
+            columns,
+        },
+    );
 }
 
 fn push(conditions: &mut Vec<FilterCondition>, attrs: &Attrs, items: Vec<String>) {
@@ -161,11 +208,28 @@ fn escape(text: &str) -> String {
     out
 }
 
-/// The `table:database-ranges` element of the filters of the sheets of `workbook`, empty when no
-/// sheet has one.
+/// The `table:database-ranges` element of the filters and tables of the sheets of `workbook`, empty
+/// when no sheet has either.
 pub(crate) fn render(workbook: &Workbook) -> String {
     use std::fmt::Write as _;
     let mut out = String::new();
+    for sheet in workbook.sheets() {
+        for table in sheet.named_tables() {
+            let name = escape(&sheet.name().replace('\'', "''"));
+            let cell = |pos: CellPos| format!("{}{}", column_letters(pos.col), pos.row + 1);
+            let _ = write!(
+                out,
+                r#"<table:database-range table:name="{}" table:target-range-address="'{name}'.{}:'{name}'.{}""#,
+                escape(&table.name),
+                cell(table.area.0),
+                cell(table.area.1)
+            );
+            if !table.header {
+                out.push_str(r#" table:contains-header="false""#);
+            }
+            out.push_str("/>");
+        }
+    }
     for (index, sheet) in workbook.sheets().enumerate() {
         let Some(filter) = sheet.autofilter() else {
             continue;

@@ -189,6 +189,8 @@ pub(crate) struct Attrs {
     pub target_range: Option<String>,
     /// The `table:display-filter-buttons` of a database range.
     pub filter_buttons: Option<String>,
+    /// The `table:contains-header` of a database range.
+    pub contains_header: Option<String>,
     /// The `table:operator` of a condition of a filter.
     pub operator: Option<String>,
     /// The `table:field-number` of a condition of a filter.
@@ -363,6 +365,7 @@ fn attributes<R: BufRead>(
             (TABLE, "content-validation-name") => &mut attrs.validation_name,
             (TABLE, "target-range-address") => &mut attrs.target_range,
             (TABLE, "display-filter-buttons") => &mut attrs.filter_buttons,
+            (TABLE, "contains-header") => &mut attrs.contains_header,
             (TABLE, "operator") => &mut attrs.operator,
             (TABLE, "field-number") => &mut attrs.field_number,
             (TABLE, "value") => &mut attrs.filter_value,

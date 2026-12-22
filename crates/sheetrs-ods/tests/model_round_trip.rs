@@ -158,3 +158,33 @@ fn a_merged_area_too_large_to_write_cell_by_cell_comes_back() -> TestResult {
     assert_eq!(held, Some(Value::Number(2.0)));
     Ok(())
 }
+
+#[test]
+fn a_table_comes_back_with_the_columns_that_its_header_names() -> TestResult {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S 1");
+    for (row, col, text) in [(0, 0, "Name"), (0, 1, "Val")] {
+        sheet.set(
+            at(row, col),
+            &Cell {
+                value: Value::Text(text.into()),
+                formula: None,
+                stale: false,
+            },
+        )?;
+    }
+    sheet.set(at(1, 1), &number(2.0))?;
+    sheet.finish();
+    let table = sheetrs_core::Table {
+        name: "Sales".to_owned(),
+        area: (at(0, 0), at(1, 1)),
+        header: true,
+        totals: false,
+        columns: vec!["Name".to_owned(), "Val".to_owned()],
+    };
+    workbook.add_table(0, table.clone());
+    let read = written_and_read(&workbook)?;
+    let sheet = read.sheet("S 1").ok_or("no sheet")?;
+    assert_eq!(sheet.named_tables(), [table]);
+    Ok(())
+}
