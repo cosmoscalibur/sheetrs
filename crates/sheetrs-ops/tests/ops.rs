@@ -559,7 +559,8 @@ fn a_paste_that_would_repeat_the_cells_too_many_times_is_refused_and_changes_not
         &clipboard,
         &[
             copy(rect("S1", (0, 0), (0, 0))),
-            paste(rect("S1", (0, 2), (MAX_ROWS - 1, 3))),
+            // 33 whole columns are more cells than the store takes.
+            paste(rect("S1", (0, 2), (MAX_ROWS - 1, 34))),
         ],
     );
     assert!(matches!(result, Err(Error::UnsupportedPaste)));

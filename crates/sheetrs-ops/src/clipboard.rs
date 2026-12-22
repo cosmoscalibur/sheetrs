@@ -13,8 +13,8 @@
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use sheetrs_core::{
-    AxisRef, Block, Cell, CellPos, ErrorKind, Formula, MAX_COLS, MAX_ROWS, NamedExpression,
-    SheetView, StyleRun, Value, Workbook, is_same_name, uppercase_name,
+    AxisRef, Block, Cell, CellPos, ErrorKind, Formula, MAX_ARRAY_CELLS, MAX_COLS, MAX_ROWS,
+    NamedExpression, SheetView, StyleRun, Value, Workbook, is_same_name, uppercase_name,
 };
 use sheetrs_formula::ast::{self, Area, Expr, Kind, Reference as Cells, Sheets};
 use sheetrs_formula::{
@@ -1187,10 +1187,12 @@ fn tiles_over(
             1
         }
     };
-    // Each repeat is a paste of its own, so the repeats stop at those of a whole column.
-    if repeats(first.row, last.row, height, taller) * repeats(first.col, last.col, width, wider)
-        > u64::from(MAX_ROWS)
-    {
+    // Every repeat writes the cells that the clipboard holds, so what the repeats write stops at the
+    // cells that the store takes.
+    let written = repeats(first.row, last.row, height, taller)
+        * repeats(first.col, last.col, width, wider)
+        * held.block.cells.len().max(1) as u64;
+    if written > MAX_ARRAY_CELLS {
         return Err(Error::UnsupportedPaste);
     }
     let starts = |from: u32, to: u32, size: u32, repeated: bool| -> Vec<u32> {

@@ -3168,6 +3168,20 @@ fn cut_and_copy_between_sheets_whose_names_need_quotes() -> TestResult {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_cell_pasted_over_two_whole_columns_fills_them() -> TestResult {
+    let cells = [("A1", number(7.0))];
+    let found = clipboard_differences(vec![Scenario::new(
+        "one_cell_over_two_whole_columns",
+        clip_sheets(&cells),
+        vec![copy_step("S1", "A1")?, paste_step("S1", "C1:D1048576")?],
+        &[("S1", "C1:E2"), ("S1", "C1048575:E1048576")],
+    )])?;
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
 fn a_paste_into_a_range_larger_than_the_clipboard() -> TestResult {
     let cells = [
         ("A1", number(1.0)),
