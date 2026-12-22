@@ -292,7 +292,7 @@ pub(crate) struct Note {
 }
 
 /// The elements of `xml` that start with `<name ` or `<name>`, as their places in it.
-fn spans(xml: &str, name: &str) -> Vec<std::ops::Range<usize>> {
+pub(crate) fn spans(xml: &str, name: &str) -> Vec<std::ops::Range<usize>> {
     let (open, close) = (format!("<{name}"), format!("</{name}>"));
     let mut found = Vec::new();
     let mut at = 0;

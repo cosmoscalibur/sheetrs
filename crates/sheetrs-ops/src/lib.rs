@@ -8,6 +8,7 @@ mod axis;
 mod clear;
 mod clipboard;
 mod columns;
+mod drawings;
 mod execute;
 mod find;
 mod frame;

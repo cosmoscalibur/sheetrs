@@ -115,6 +115,7 @@ fn move_parts(
 ) -> Result<(), Error> {
     if let Some(index) = workbook.find_sheet_position(sheet) {
         crate::notes::after_lines_changed(workbook, index, axis, steps);
+        crate::drawings::after_lines_changed(workbook, index, axis, steps);
         crate::tables::after_lines_changed(workbook, index, axis, steps)?;
     }
     Ok(())
