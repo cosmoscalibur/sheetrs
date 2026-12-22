@@ -79,6 +79,7 @@ mod tests {
             name: "Rate".to_owned(),
             scope: None,
             expression: "[1]Sheet1!$A$1".to_owned(),
+            base: sheetrs_core::CellPos { row: 0, col: 0 },
             hidden: false,
         });
         let mut sheet = workbook.sheet_builder("Data");

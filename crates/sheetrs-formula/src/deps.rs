@@ -15,6 +15,8 @@ pub struct Defined {
     pub scope: Option<usize>,
     /// What the name stands for.
     pub expression: Expr,
+    /// The cell that its relative references are written from.
+    pub base: CellPos,
 }
 
 /// The rectangles of cells that `expression` reads, for a formula in the sheet at `current` of a
@@ -334,8 +336,8 @@ impl Walk<'_> {
     fn body(&self, found: usize) -> Expr {
         shift(
             &self.names[found].expression,
-            i64::from(self.at.row),
-            i64::from(self.at.col),
+            i64::from(self.at.row) - i64::from(self.names[found].base.row),
+            i64::from(self.at.col) - i64::from(self.names[found].base.col),
         )
     }
 
@@ -380,6 +382,7 @@ mod tests {
             [Defined {
                 name: "Total".to_owned(),
                 scope: None,
+                base: CellPos { row: 0, col: 0 },
                 expression: read("S2!$B$1:$B$3"),
             }],
             Context {
@@ -441,6 +444,7 @@ mod tests {
         let names = [Defined {
             name: "x".to_owned(),
             scope: None,
+            base: CellPos { row: 0, col: 0 },
             expression: read("B5"),
         }];
         let context = Context {
@@ -457,6 +461,7 @@ mod tests {
         let defined = [Defined {
             name: "Visible".to_owned(),
             scope: None,
+            base: CellPos { row: 0, col: 0 },
             expression: read("SUBTOTAL(109,A1:A3)"),
         }];
         let context = Context {
@@ -513,6 +518,7 @@ mod tests {
         let defined = [Defined {
             name: "Visible".to_owned(),
             scope: None,
+            base: CellPos { row: 0, col: 0 },
             expression: read("SUBTOTAL(9,A1:A3)"),
         }];
         let context = Context {
@@ -558,6 +564,7 @@ mod tests {
         let defined = [Defined {
             name: "Range".to_owned(),
             scope: None,
+            base: CellPos { row: 0, col: 0 },
             expression: read("OFFSET(A1,0,0,3,1)"),
         }];
         let context = Context {

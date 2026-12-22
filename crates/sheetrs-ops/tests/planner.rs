@@ -99,6 +99,7 @@ fn workbook(seed: u64) -> Result<Workbook, Box<dyn std::error::Error>> {
         name: "tot".to_owned(),
         scope: None,
         expression: "S1!$A$1:$A$4".to_owned(),
+        base: sheetrs_core::CellPos { row: 0, col: 0 },
         hidden: false,
     });
     for (index, name) in SHEETS.iter().enumerate() {
@@ -1227,6 +1228,7 @@ fn moved_name_marks_readers_stale() -> TestResult {
         name: "tot".to_owned(),
         scope: None,
         expression: "S1!$A$1:$A$4".to_owned(),
+        base: sheetrs_core::CellPos { row: 0, col: 0 },
         hidden: false,
     });
     sheetrs_ops::apply(&mut workbook, &rows("S1", 3, 1))?;
@@ -1294,6 +1296,7 @@ fn planned_around(between: Operation, formula: &str) -> usize {
         name: "tot".to_owned(),
         scope: None,
         expression: formula.to_owned(),
+        base: sheetrs_core::CellPos { row: 0, col: 0 },
         hidden: false,
     });
     let plan = [rows("S1", 0, 1), between, rows("S1", 0, 1)];

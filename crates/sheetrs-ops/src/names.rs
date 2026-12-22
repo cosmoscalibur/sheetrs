@@ -50,6 +50,7 @@ pub(crate) fn add_name(
         name: target.name.clone(),
         scope,
         expression: expression.to_owned(),
+        base: sheetrs_core::CellPos { row: 0, col: 0 },
         hidden: false,
     });
     for (sheet, pos) in readers {

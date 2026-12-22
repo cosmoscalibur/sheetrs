@@ -217,6 +217,9 @@ pub struct NamedExpression {
     pub expression: String,
     /// Whether the name is kept out of the lists offered to the user.
     pub hidden: bool,
+    /// The cell that the references of the expression that are not absolute are written from: the
+    /// cell that uses the name reads them moved by its distance to this one.
+    pub base: CellPos,
 }
 
 /// What tells a workbook from every other one of the process, and from its clones.
@@ -1681,6 +1684,7 @@ mod tests {
             name: name.to_owned(),
             scope: None,
             expression: "1".to_owned(),
+            base: crate::CellPos { row: 0, col: 0 },
             hidden: false,
         });
         workbook
@@ -1915,6 +1919,7 @@ mod tests {
                 name: name.to_owned(),
                 scope,
                 expression: "1".to_owned(),
+                base: crate::CellPos { row: 0, col: 0 },
                 hidden: false,
             })
             .to_owned()
@@ -1928,6 +1933,7 @@ mod tests {
                 name: name.to_owned(),
                 scope: None,
                 expression: expression.to_owned(),
+                base: crate::CellPos { row: 0, col: 0 },
                 hidden: false,
             });
         }
@@ -1942,6 +1948,7 @@ mod tests {
                 name: name.to_owned(),
                 scope: None,
                 expression: expression.to_owned(),
+                base: crate::CellPos { row: 0, col: 0 },
                 hidden: false,
             });
         }
@@ -1964,6 +1971,7 @@ mod tests {
             name: name.to_owned(),
             scope: None,
             expression: "1".to_owned(),
+            base: crate::CellPos { row: 0, col: 0 },
             hidden: false,
         });
         workbook

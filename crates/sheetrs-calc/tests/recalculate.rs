@@ -529,6 +529,7 @@ fn a_formula_that_reads_a_name_is_calculated_after_the_cell_the_name_points_at()
         name: "Base".to_owned(),
         scope: None,
         expression: "S1!$A$2".to_owned(),
+        base: sheetrs_core::CellPos { row: 0, col: 0 },
         hidden: false,
     });
     let mut sheet = workbook.sheet_builder("S1");

@@ -4,9 +4,9 @@ use std::collections::{HashMap, HashSet};
 use std::io::BufRead;
 
 use sheetrs_core::{
-    CellNote, CellPos, CellStyle, ConditionalEntry, ConditionalFormat, DateSystem, FormulaRef,
-    LineAttrs, LineVisibility, MAX_COLS, MAX_ROWS, NamedExpression, Settings, SheetBuilder, Size,
-    ValueRef, Visibility, Workbook,
+    CellNote, CellPos, CellRef, CellStyle, ConditionalEntry, ConditionalFormat, DateSystem,
+    FormulaRef, LineAttrs, LineVisibility, MAX_COLS, MAX_ROWS, NamedExpression, Settings,
+    SheetBuilder, Size, ValueRef, Visibility, Workbook,
 };
 use sheetrs_io::{DateRules, integer_prefix, iso_day};
 
@@ -298,11 +298,12 @@ pub(crate) fn parse<R: BufRead>(
                 crate::filter::read(&mut tokens, &attrs, true, workbook)?;
             }
             Token::Start(Tag::NamedExpressions, _) => {
-                for (name, expression) in read_names(&mut tokens)? {
+                for (name, expression, base) in read_names(&mut tokens)? {
                     workbook.define_name_replacing(NamedExpression {
                         name,
                         scope: None,
                         expression,
+                        base,
                         hidden: false,
                     });
                 }
@@ -377,20 +378,25 @@ fn parse_table<R: BufRead>(
     }
     sheet.finish();
     let scope = workbook.sheets().len().checked_sub(1);
-    for (name, expression) in names {
+    for (name, expression, base) in names {
         workbook.define_name_replacing(NamedExpression {
             name,
             scope,
             expression,
+            base,
             hidden: false,
         });
     }
     Ok(())
 }
 
-/// The names of the list just opened, as (name, expression), up to the end of the list: the
-/// address of a range, or the expression of the name.
-fn read_names<R: BufRead>(tokens: &mut Tokens<R>) -> Result<Vec<(String, String)>, Error> {
+/// A name of a list: the name, its expression and the cell that its relative references are
+/// written from.
+type Named = (String, String, CellPos);
+
+/// The names of the list just opened, up to the end of the list: the expression is the address of
+/// a range, or the expression of the name.
+fn read_names<R: BufRead>(tokens: &mut Tokens<R>) -> Result<Vec<Named>, Error> {
     let mut names = Vec::new();
     loop {
         match tokens.next()? {
@@ -408,15 +414,26 @@ fn read_names<R: BufRead>(tokens: &mut Tokens<R>) -> Result<Vec<(String, String)
     }
 }
 
-fn named(tag: Tag, attrs: Attrs) -> (String, String) {
+fn named(tag: Tag, attrs: Attrs) -> Named {
     let expression = if tag == Tag::NamedRange {
         attrs.range_address
     } else {
         attrs.expression
     };
+    // The cell that follows the sheet in `$Sheet1.$B$5`; a name without it is written from `A1`.
+    let base = attrs
+        .base_cell
+        .as_deref()
+        .and_then(|address| address.rsplit_once('.'))
+        .and_then(|(_, cell)| CellRef::from_a1(cell).ok())
+        .map_or(CellPos { row: 0, col: 0 }, |cell| CellPos {
+            row: cell.row.index,
+            col: cell.col.index,
+        });
     (
         attrs.name.unwrap_or_default(),
         expression.unwrap_or_default(),
+        base,
     )
 }
 
@@ -426,7 +443,7 @@ fn parse_rows<R: BufRead>(
     document: &Document,
     sheet: &mut SheetBuilder<'_>,
     links: &mut Links,
-    names: &mut Vec<(String, String)>,
+    names: &mut Vec<Named>,
     marks: &mut TableMarks,
 ) -> Result<(), Error> {
     let mut next_row: u64 = 0;

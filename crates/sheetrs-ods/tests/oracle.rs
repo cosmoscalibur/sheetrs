@@ -2347,6 +2347,7 @@ fn named_workbook(
             name: name.to_owned(),
             scope,
             expression: expression.to_owned(),
+            base: sheetrs_core::CellPos { row: 0, col: 0 },
             hidden: false,
         });
     }
@@ -2600,6 +2601,7 @@ fn names_in_the_xlsx_grammar_are_written_as_the_office_saves_them() -> Result<()
             name: name.to_owned(),
             scope: None,
             expression: expression.to_owned(),
+            base: sheetrs_core::CellPos { row: 0, col: 0 },
             hidden: false,
         });
     }

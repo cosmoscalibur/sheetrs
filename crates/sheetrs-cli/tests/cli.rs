@@ -1589,6 +1589,7 @@ fn named_book_in(dir: &Directory) -> Result<String, Box<dyn std::error::Error>> 
             name: name.to_owned(),
             scope: None,
             expression: expression.to_owned(),
+            base: sheetrs_core::CellPos { row: 0, col: 0 },
             hidden: false,
         });
     }

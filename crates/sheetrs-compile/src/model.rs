@@ -744,6 +744,7 @@ fn get_names(reader: &mut Reader<'_>) -> Result<Vec<NamedExpression>, Error> {
             name,
             scope,
             expression,
+            base: sheetrs_core::CellPos { row: 0, col: 0 },
             hidden,
         });
     }

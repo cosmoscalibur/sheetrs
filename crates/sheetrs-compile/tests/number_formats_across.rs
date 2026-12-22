@@ -111,6 +111,7 @@ fn touched(mut workbook: sheetrs_core::Workbook) -> sheetrs_core::Workbook {
         name: "Probe".to_owned(),
         scope: None,
         expression: "$Sheet1.$A$1".to_owned(),
+        base: sheetrs_core::CellPos { row: 0, col: 0 },
         hidden: false,
     });
     workbook

@@ -11,9 +11,9 @@ use std::io::{Cursor, Seek, Write};
 use quick_xml::events::Event;
 use quick_xml::{Reader, XmlVersion};
 use sheetrs_core::{
-    CellPos, CellView, DateSystem, ErrorKind, FormulaGrammar, FormulaRef, LineAttrs,
-    LineVisibility, MAX_COLS, MAX_ROWS, NamedExpression, OpaquePackage, PackageFormat, SheetView,
-    Size, ValueRef, Visibility, Workbook,
+    AxisRef, CellPos, CellRef, CellView, DateSystem, ErrorKind, FormulaGrammar, FormulaRef,
+    LineAttrs, LineVisibility, MAX_COLS, MAX_ROWS, NamedExpression, OpaquePackage, PackageFormat,
+    SheetView, Size, ValueRef, Visibility, Workbook,
 };
 use zip::CompressionMethod;
 use zip::ZipArchive;
@@ -1298,9 +1298,9 @@ fn names(
     translator: &Translator,
 ) -> String {
     let mut out = String::new();
-    let base = workbook.sheets().next().map_or_else(
-        || "$Sheet1.$A$1".to_owned(),
-        |sheet| format!("${}.$A$1", sheetrs_formula::sheet_name(sheet.name())),
+    let sheet = workbook.sheets().next().map_or_else(
+        || "Sheet1".to_owned(),
+        |sheet| sheetrs_formula::sheet_name(sheet.name()),
     );
     for name in all.iter().filter(|name| name.scope == scope) {
         let mut element = String::new();
@@ -1318,6 +1318,15 @@ fn names(
         let _ = write!(element, r#"<{kind} table:name=""#);
         push_attribute(&mut element, &name.name);
         element.push_str(r#"" table:base-cell-address=""#);
+        let absolute = |index| AxisRef {
+            index,
+            absolute: true,
+        };
+        let cell = CellRef {
+            col: absolute(name.base.col),
+            row: absolute(name.base.row),
+        };
+        let base = format!("${sheet}.{}", cell.to_a1());
         push_attribute(&mut element, &base);
         let _ = write!(element, r#"" {attribute}=""#);
         push_attribute(&mut element, &expression);

@@ -373,6 +373,7 @@ pub(crate) fn direct_readers(
             Some(Defined {
                 name: name.name.clone(),
                 scope: name.scope,
+                base: name.base,
                 expression: parse_name(&name.expression, reader.dialect, reader.context).ok()?,
             })
         })
@@ -652,12 +653,11 @@ impl Graph {
             .filter_map(|name| {
                 let expression =
                     parse_name(&name.expression, reader.dialect, reader.context).ok()?;
-                // A name is read from `A1`, as its relative references are.
-                let origin = CellPos { row: 0, col: 0 };
                 Some(Defined {
                     name: name.name.clone(),
                     scope: name.scope,
-                    expression: sheetrs_formula::expand_tables(workbook, &expression, origin)?,
+                    base: name.base,
+                    expression: sheetrs_formula::expand_tables(workbook, &expression, name.base)?,
                 })
             })
             .collect();
@@ -2852,6 +2852,7 @@ mod tests {
             name: "tot".to_owned(),
             scope: None,
             expression: "S1!$A$1:$A$2".to_owned(),
+            base: sheetrs_core::CellPos { row: 0, col: 0 },
             hidden: false,
         });
         workbook

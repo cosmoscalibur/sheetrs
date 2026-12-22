@@ -634,6 +634,7 @@ fn deleting_name_errors_users() -> TestResult {
         name: "G".to_owned(),
         scope,
         expression: "S1!$A$1".to_owned(),
+        base: sheetrs_core::CellPos { row: 0, col: 0 },
         hidden: false,
     };
     // A name of the workbook and the same name scoped to the sheet.
@@ -693,6 +694,7 @@ fn name_over(name: &str, expression: &str) -> sheetrs_core::NamedExpression {
         name: name.to_owned(),
         scope: None,
         expression: expression.to_owned(),
+        base: sheetrs_core::CellPos { row: 0, col: 0 },
         hidden: false,
     }
 }
@@ -1820,6 +1822,7 @@ fn define(workbook: &mut Workbook, name: &str, scope: Option<usize>, expression:
         name: name.to_owned(),
         scope,
         expression: expression.to_owned(),
+        base: sheetrs_core::CellPos { row: 0, col: 0 },
         hidden: false,
     });
 }
@@ -6022,6 +6025,7 @@ impl DefinedName {
             name: self.name.to_owned(),
             scope,
             expression: self.model.to_owned(),
+            base: sheetrs_core::CellPos { row: 0, col: 0 },
             hidden: false,
         });
     }

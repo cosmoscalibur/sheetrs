@@ -817,6 +817,7 @@ fn a_name_deleted_after_a_copy_is_read_as_an_error_by_the_paste() -> TestResult 
             name: name.to_owned(),
             scope,
             expression: "S1!$A$1".to_owned(),
+            base: sheetrs_core::CellPos { row: 0, col: 0 },
             hidden: false,
         });
     }
@@ -851,6 +852,7 @@ fn a_name_deleted_after_a_copy_stays_in_the_formula_that_was_copied() -> TestRes
         name: "gone".to_owned(),
         scope: None,
         expression: "S1!$A$1".to_owned(),
+        base: sheetrs_core::CellPos { row: 0, col: 0 },
         hidden: false,
     });
     let clipboard = Clipboard::new();
@@ -1740,6 +1742,7 @@ fn named_book(
             name: (*name).to_owned(),
             scope: *scope,
             expression: (*expression).to_owned(),
+            base: sheetrs_core::CellPos { row: 0, col: 0 },
             hidden: false,
         });
     }
@@ -2374,6 +2377,7 @@ fn name_of(name: &str, scope: Option<usize>) -> sheetrs_core::NamedExpression {
         name: name.to_owned(),
         scope,
         expression: "S1!$A$1".to_owned(),
+        base: sheetrs_core::CellPos { row: 0, col: 0 },
         hidden: false,
     }
 }
@@ -3702,6 +3706,7 @@ fn sheets_are_added_at_a_position_and_at_the_end() -> TestResult {
         name: "n".to_owned(),
         scope: Some(1),
         expression: "B!$A$1".to_owned(),
+        base: sheetrs_core::CellPos { row: 0, col: 0 },
         hidden: false,
     });
     apply(&mut workbook, &add_sheet("X", 1))?;
@@ -3717,6 +3722,7 @@ fn names_follow_a_sheet_added_at_a_position() -> TestResult {
         name: "n".to_owned(),
         scope: Some(1),
         expression: "B!$A$1".to_owned(),
+        base: sheetrs_core::CellPos { row: 0, col: 0 },
         hidden: false,
     });
     apply(&mut workbook, &add_sheet("X", 1))?;
@@ -3762,6 +3768,7 @@ fn workbook_of_three_with_a_name_in_each() -> Result<Workbook, Box<dyn std::erro
             name: format!("n{scope}"),
             scope: Some(scope),
             expression: "A!$A$1".to_owned(),
+            base: sheetrs_core::CellPos { row: 0, col: 0 },
             hidden: false,
         });
     }
@@ -4135,6 +4142,7 @@ fn workbook_with_a_row_inserted_in_a_sheet_that_others_read()
         name: "NN".to_owned(),
         scope: None,
         expression: "S1!$A$2:$A$4".to_owned(),
+        base: sheetrs_core::CellPos { row: 0, col: 0 },
         hidden: false,
     });
     apply(&mut workbook, &add_rows(2, 1))?;
@@ -4587,6 +4595,7 @@ fn named(workbook: &mut Workbook, name: &str, scope: Option<usize>, expression: 
         name: name.to_owned(),
         scope,
         expression: expression.to_owned(),
+        base: sheetrs_core::CellPos { row: 0, col: 0 },
         hidden: false,
     });
 }
@@ -5529,6 +5538,7 @@ fn clip_book() -> Result<Workbook, Box<dyn std::error::Error>> {
             name: name.to_owned(),
             scope: None,
             expression: expression.to_owned(),
+            base: sheetrs_core::CellPos { row: 0, col: 0 },
             hidden: false,
         });
     }
@@ -6483,6 +6493,7 @@ fn define(workbook: &mut Workbook, name: &str, expression: &str) {
         name: name.to_owned(),
         scope: None,
         expression: expression.to_owned(),
+        base: sheetrs_core::CellPos { row: 0, col: 0 },
         hidden: false,
     });
 }

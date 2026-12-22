@@ -105,6 +105,7 @@ fn circular_references_are_found_through_names() -> TestResult {
         name: "total".to_owned(),
         scope: None,
         expression: "S1!$A$5".to_owned(),
+        base: sheetrs_core::CellPos { row: 0, col: 0 },
         hidden: false,
     });
     assert_eq!(

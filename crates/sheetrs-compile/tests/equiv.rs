@@ -161,6 +161,7 @@ impl Spec {
                 name: (*name).to_owned(),
                 scope: None,
                 expression: to_xlsx(expression),
+                base: sheetrs_core::CellPos { row: 0, col: 0 },
                 hidden: false,
             });
         }

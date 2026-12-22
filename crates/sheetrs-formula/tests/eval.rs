@@ -32,6 +32,7 @@ fn workbook_with_chained_names() -> Workbook {
             name: name.to_owned(),
             scope: None,
             expression: expression.to_owned(),
+            base: sheetrs_core::CellPos { row: 0, col: 0 },
             hidden: false,
         });
     };
@@ -157,11 +158,47 @@ fn a_reference_of_a_name_that_is_not_absolute_moves_with_the_cell_that_uses_it()
         name: "here".to_owned(),
         scope: None,
         expression: "S1!$A1".to_owned(),
+        base: sheetrs_core::CellPos { row: 0, col: 0 },
         hidden: false,
     });
     let names = ["here"];
     let context = Context {
         names: &names,
+        sheets: Some(&["S1"]),
+    };
+    let expression = parse("here", Dialect::Ooxml, context).expect("formula");
+    let site = Site {
+        workbook: &workbook,
+        sheet: 0,
+        cell: CellPos { row: 2, col: 4 },
+        now: 0.0,
+        resolver: None,
+    };
+    assert_eq!(evaluate(&expression, &site), Value::Number(30.0));
+}
+#[test]
+fn a_relative_reference_of_a_name_is_written_from_its_base_cell() {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    for row in 0..3 {
+        let cell = Cell {
+            value: Value::Number(f64::from(row + 1) * 10.0),
+            formula: None,
+            stale: false,
+        };
+        sheet.set(CellPos { row, col: 0 }, &cell).expect("cell");
+    }
+    sheet.finish();
+    // From `B2` the reference is to the cell of the column `A` of its row.
+    workbook.define_name(NamedExpression {
+        name: "here".to_owned(),
+        scope: None,
+        expression: "S1!$A2".to_owned(),
+        base: CellPos { row: 1, col: 1 },
+        hidden: false,
+    });
+    let context = Context {
+        names: &["here"],
         sheets: Some(&["S1"]),
     };
     let expression = parse("here", Dialect::Ooxml, context).expect("formula");

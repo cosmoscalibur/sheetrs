@@ -244,6 +244,7 @@ fn names_and_sheets_written_and_read() -> Result<Workbook, Box<dyn StdError>> {
             name: name.to_owned(),
             scope,
             expression: expression.to_owned(),
+            base: sheetrs_core::CellPos { row: 0, col: 0 },
             hidden: false,
         });
     }

@@ -90,6 +90,7 @@ pub(crate) fn load_names(
             name,
             scope,
             expression: sheetrs_formula::loaded_ooxml(expression).into_owned(),
+            base: sheetrs_core::CellPos { row: 0, col: 0 },
             hidden: entry.hidden.as_deref().is_some_and(lexical::workbook_flag),
         });
     }
