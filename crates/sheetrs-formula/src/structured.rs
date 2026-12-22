@@ -75,70 +75,43 @@ pub(crate) fn table_range(workbook: &Workbook, name: &str) -> Option<Kind> {
     Some(cells(view.name(), table.area.0, table.area.1, false))
 }
 
-/// The items of a specifier without its outer brackets: the texts of its brackets, or itself when
-/// it has none. A `'` takes the next character as it is.
-fn items(specifier: &str) -> Vec<String> {
-    let inner = specifier
-        .strip_prefix('[')
-        .and_then(|rest| rest.strip_suffix(']'))
-        .unwrap_or(specifier);
-    let mut items = Vec::new();
-    let mut item = String::new();
-    let mut depth = 0_usize;
-    let mut characters = inner.chars();
-    let bracketed = inner.trim_start().starts_with('[');
-    while let Some(character) = characters.next() {
-        match character {
-            '\'' => item.extend(characters.next()),
-            '[' => depth += 1,
-            ']' => {
-                depth = depth.saturating_sub(1);
-                if depth == 0 {
-                    items.push(std::mem::take(&mut item));
-                }
-            }
-            other if depth > 0 || !bracketed => item.push(other),
-            _ => {}
-        }
-    }
-    if !bracketed && !item.is_empty() {
-        items.push(item);
-    }
-    items
-}
-
-/// The column names of a specifier that `rename` gives another name, as each bracket holds it or,
-/// without inner brackets, as the whole specifier does. A new name is written with the `'` that
-/// its special characters take.
-fn renamed_items(specifier: &str, rename: &dyn Fn(&str) -> Option<String>) -> String {
-    let mut items: Vec<(usize, usize, String)> = Vec::new();
-    let (mut depth, mut start, mut name) = (0_usize, 0_usize, String::new());
+/// The items of a specifier, each as the bytes that hold it and its text: what each inner bracket
+/// holds or, without inner brackets, the whole specifier. A `'` takes the next character as it is.
+fn items(specifier: &str) -> Vec<(std::ops::Range<usize>, String)> {
     let nested = specifier
         .strip_prefix('[')
         .is_some_and(|inner| inner.trim_start().starts_with('['));
     let level = if nested { 2 } else { 1 };
+    let mut items = Vec::new();
+    let (mut depth, mut start, mut text) = (0_usize, 0_usize, String::new());
     let mut characters = specifier.char_indices();
     while let Some((at, character)) = characters.next() {
         match character {
-            '\'' => name.extend(characters.next().map(|(_, taken)| taken)),
+            '\'' => text.extend(characters.next().map(|(_, taken)| taken)),
             '[' => {
                 depth += 1;
                 if depth == level {
                     start = at + 1;
-                    name.clear();
+                    text.clear();
                 }
             }
             ']' => {
-                if depth == level {
-                    items.push((start, at, std::mem::take(&mut name)));
+                if depth == level && at > start {
+                    items.push((start..at, std::mem::take(&mut text)));
                 }
                 depth = depth.saturating_sub(1);
             }
-            other => name.push(other),
+            other => text.push(other),
         }
     }
+    items
+}
+
+/// The specifier with each column name that `rename` gives another name, written with the `'`
+/// that its special characters take.
+fn renamed_items(specifier: &str, rename: &dyn Fn(&str) -> Option<String>) -> String {
     let mut out = specifier.to_owned();
-    for (start, end, name) in items.into_iter().rev() {
+    for (bytes, name) in items(specifier).into_iter().rev() {
         if let Some(new) = rename(&name) {
             let mut escaped = String::new();
             for character in new.chars() {
@@ -147,7 +120,7 @@ fn renamed_items(specifier: &str, rename: &dyn Fn(&str) -> Option<String>) -> St
                 }
                 escaped.push(character);
             }
-            out.replace_range(start..end, &escaped);
+            out.replace_range(bytes, &escaped);
         }
     }
     out
@@ -197,7 +170,7 @@ pub(crate) fn expand_table(
     let mut this_row = false;
     let mut part_missing = false;
     let mut column_lost = false;
-    for item in items(specifier) {
+    for (_, item) in items(specifier) {
         let part = match item.to_ascii_lowercase().as_str() {
             "#all" => Some((first.row, last.row)),
             "#data" => {

@@ -480,3 +480,42 @@ fn a_name_that_reads_a_deleted_column_of_a_table_follows_it() -> Result<(), Box<
     assert_eq!(name.expression, "SUM(Table1[B '#1])");
     Ok(())
 }
+
+#[test]
+fn a_header_text_of_a_deleted_column_takes_no_name_from_another() -> Result<(), Box<dyn StdError>> {
+    let at = |row, col| CellPos { row, col };
+    let text = |value: &str| Cell {
+        value: Value::Text(value.into()),
+        formula: None,
+        stale: false,
+    };
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    // The header cells of the first two columns hold each other's name.
+    sheet.set(at(0, 0), &text("Cost"))?;
+    sheet.set(at(0, 1), &text("Price"))?;
+    sheet.set(
+        at(3, 0),
+        &Cell {
+            value: Value::Number(1.0),
+            formula: Some(Formula::Text("SUM(Table1[Price])".to_owned())),
+            stale: false,
+        },
+    )?;
+    sheet.add_table(Table {
+        name: "Table1".to_owned(),
+        area: (at(0, 0), at(2, 2)),
+        header: true,
+        totals: false,
+        columns: ["Price", "Cost", "Qty"].map(str::to_owned).to_vec(),
+    });
+    sheet.finish();
+    apply(&mut workbook, &Operation::delete_columns("S1", 1, 1))?;
+    let found = workbook.sheet("S1").ok_or("no sheet")?;
+    let cell = found.get(at(3, 0)).ok_or("no cell")?.to_cell();
+    assert_eq!(
+        cell.formula,
+        Some(Formula::Text("SUM(Table1[Price])".to_owned()))
+    );
+    Ok(())
+}

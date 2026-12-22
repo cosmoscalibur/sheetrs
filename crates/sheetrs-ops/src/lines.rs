@@ -412,7 +412,7 @@ pub(crate) fn normalized(runs: &[(u32, u32)]) -> Result<Vec<(u32, u32)>, Error> 
 /// it gets: that of the column of its table left where it was in the sheet, or `#REF!` when none
 /// is, as `LibreOffice` has it.
 #[derive(Default)]
-struct LostColumns(Vec<(String, String, String)>);
+struct LostColumns(Vec<(String, String, Option<String>)>);
 
 impl LostColumns {
     fn of(workbook: &Workbook, target: usize, runs: &[(u32, u32)]) -> Self {
@@ -438,25 +438,29 @@ impl LostColumns {
                 .filter(|(col, _)| !deleted(*col))
                 .map(|(col, name)| (moved(col), name))
                 .collect();
-            for (col, name) in (first.col..=last.col).zip(&table.columns) {
-                if !deleted(col) {
-                    continue;
-                }
-                let new = kept
-                    .iter()
-                    .find(|(at, _)| *at == col)
-                    .map_or("#REF!", |(_, name)| name.as_str());
-                let header = view.get(CellPos {
+            let new = |col: u32| {
+                deleted(col).then(|| {
+                    kept.iter()
+                        .find(|(at, _)| *at == col)
+                        .map_or("#REF!", |(_, name)| name.as_str())
+                        .to_owned()
+                })
+            };
+            // A name is the column that the engine reads for it: by the names of the table
+            // first, and then by the texts of the header cells.
+            let names = (first.col..=last.col).zip(table.columns.iter().cloned());
+            let headers = (first.col..=last.col).filter_map(|col| {
+                let cell = view.get(CellPos {
                     row: first.row,
                     col,
-                });
-                let text = header.and_then(|cell| match cell.value {
-                    ValueRef::Text(text) if table.header => Some(text.to_owned()),
+                })?;
+                match cell.value {
+                    ValueRef::Text(text) if table.header => Some((col, text.to_owned())),
                     _ => None,
-                });
-                for alias in std::iter::once(name.clone()).chain(text) {
-                    columns.push((table.name.clone(), alias, new.to_owned()));
                 }
+            });
+            for (col, name) in names.chain(headers) {
+                columns.push((table.name.clone(), name, new(col)));
             }
         }
         Self(columns)
@@ -471,7 +475,7 @@ impl LostColumns {
             self.0
                 .iter()
                 .find(|(of, name, _)| is_same_name(of, table) && is_same_name(name, column))
-                .map(|(_, _, new)| new.clone())
+                .and_then(|(_, _, new)| new.clone())
         })
     }
 }
@@ -729,11 +733,13 @@ fn change_span(
         sheets: Some(&sheet_refs),
     };
     rewrite_rules(workbook, context, &|expression, current| {
-        edits.iter().fold(expression.clone(), |after, edit| {
-            adjust_span(&after, &sheet_refs, current, *edit)
-        })
+        edits
+            .iter()
+            .fold(lost.renamed(expression.clone()), |after, edit| {
+                adjust_span(&after, &sheet_refs, current, *edit)
+            })
     })?;
-    change_elsewhere(workbook, target, edits, &sheet_refs, &name_refs)
+    change_elsewhere(workbook, target, (edits, lost), &sheet_refs, &name_refs)
 }
 
 /// Writes again the formulas that read what the `edits` of the sheet at index `target` move among
@@ -742,7 +748,7 @@ fn change_span(
 fn change_elsewhere(
     workbook: &mut Workbook,
     target: usize,
-    edits: &[Edit],
+    (edits, lost): (&[Edit], &LostColumns),
     sheet_refs: &[&str],
     name_refs: &[&str],
 ) -> Result<(), Error> {
@@ -756,9 +762,11 @@ fn change_elsewhere(
             return formula.to_owned();
         };
         let expression = keep_reference_errors(expression);
-        let after = edits.iter().fold(expression.clone(), |after, edit| {
-            adjust_span(&after, sheet_refs, current, *edit)
-        });
+        let after = edits
+            .iter()
+            .fold(lost.renamed(expression.clone()), |after, edit| {
+                adjust_span(&after, sheet_refs, current, *edit)
+            });
         if after == expression {
             formula.to_owned()
         } else {
