@@ -312,6 +312,11 @@ impl FrameCells {
         self.links.iter().any(|link| link.relationship.is_some())
     }
 
+    /// How many elements are carried, which each place of a paste writes again.
+    pub(crate) fn len(&self) -> usize {
+        self.merges.len() + self.formats.len() + self.validations.len() + self.links.len()
+    }
+
     /// Whether there is nothing to place.
     pub(crate) fn is_empty(&self) -> bool {
         self.merges.is_empty()
@@ -463,13 +468,20 @@ impl FrameCells {
             .collect();
         let mut merges = String::new();
         let mut links = String::new();
+        // The written areas that reach beyond their place, which a later one could overlap.
+        let mut reaching: Vec<Rect> = Vec::new();
         for place in places {
+            reaching.retain(|area| area.1.row >= place.0.row);
             for merge in &self.merges {
                 if let Some(area) = moved_merge(*merge, from, *place)
                     && held
                         .iter()
+                        .chain(&reaching)
                         .all(|other| intersection(*other, area).is_none())
                 {
+                    if !inside(area, *place) {
+                        reaching.push(area);
+                    }
                     let _ = write!(merges, "<mergeCell ref=\"{}\"/>", write_area(area));
                 }
             }
@@ -536,7 +548,12 @@ fn same_rule(
     base: CellPos,
     shift: &Shift<'_>,
 ) -> Option<(Range<usize>, Vec<Rect>)> {
-    let wanted = signature(&rebased(carried, base, base, shift));
+    // References that leave the sheet all read alike, so a rule with one is like no other.
+    let lost = |element: &str| element.contains("#REF!");
+    if lost(carried) {
+        return None;
+    }
+    let wanted = signature(carried);
     let shape = signature(&rewrite_formulas(carried, &|_| String::new()));
     elements(tail, name).into_iter().find_map(|range| {
         let element = &tail[range.clone()];
@@ -546,7 +563,7 @@ fn same_rule(
         }
         let areas = parse_areas(value_of(element, "sqref")?);
         let there = rebased(element, origin(&areas)?, base, shift);
-        (signature(&there) == wanted).then_some((range, areas))
+        (!lost(&there) && signature(&there) == wanted).then_some((range, areas))
     })
 }
 
@@ -712,7 +729,16 @@ fn without_links(tail: &str, hole: Rect) -> String {
             intersection(area, hole)?;
             let written = without_rect(area, hole)
                 .into_iter()
-                .map(|part| with_value(element, "ref", &write_area(part)))
+                .enumerate()
+                .map(|(number, part)| {
+                    let written = with_value(element, "ref", &write_area(part));
+                    // The identifier of the element stays with the first of its pieces.
+                    if number == 0 {
+                        written
+                    } else {
+                        anonymous(&written)
+                    }
+                })
                 .collect();
             Some((range, written))
         })

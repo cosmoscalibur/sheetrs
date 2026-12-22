@@ -104,6 +104,8 @@ struct Origin {
     sheets: Vec<String>,
     /// The place of the sheet of the cells among them.
     sheet: usize,
+    /// The name that sheet has in the workbook now; `None` once it is deleted.
+    source: Option<String>,
     /// The names it defines.
     names: Vec<String>,
     /// The grammar of its formulas.
@@ -165,27 +167,33 @@ fn frame_sheet(workbook: &mut Workbook, index: usize) -> Result<(), Error> {
     let Some(view) = workbook.sheets().nth(index) else {
         return Ok(());
     };
-    if workbook.opaque().is_none()
-        || view.opaque().is_some()
-        || !view.validations().is_empty()
-        || view.autofilter().is_some()
-    {
+    if workbook.opaque().is_none() || view.opaque().is_some() || unframed(workbook, index) {
         return Ok(());
     }
-    let taken: HashSet<&str> = workbook
+    // A part that a deleted sheet had can have left its relationships behind.
+    let left = workbook.opaque().into_iter().flat_map(|package| {
+        package.parts.iter().filter_map(|part| {
+            let file = part.name.strip_prefix("xl/worksheets/_rels/")?;
+            Some(format!("xl/worksheets/{}", file.strip_suffix(".rels")?))
+        })
+    });
+    let taken: HashSet<String> = workbook
         .sheets()
-        .filter_map(|sheet| sheet.opaque().map(|opaque| opaque.part.as_str()))
+        .filter_map(|sheet| sheet.opaque().map(|opaque| opaque.part.clone()))
+        .chain(left)
         .collect();
     // There are more numbers than parts taken.
     let part = (1..=taken.len() + 1)
         .map(|number| format!("xl/worksheets/frame{number}.xml"))
-        .find(|part| !taken.contains(part.as_str()))
+        .find(|part| !taken.contains(part))
         .unwrap_or_default();
     let head = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<worksheet \
                 xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" \
                 xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">";
+    // It was at no place in the list of sheets of the package.
     let mut opaque = SheetOpaque {
         part,
+        position: usize::MAX,
         ..SheetOpaque::default()
     };
     opaque.frame.head = head.as_bytes().to_vec();
@@ -348,6 +356,10 @@ fn origin_of(workbook: &Workbook, index: usize, names: Vec<String>, dialect: Dia
             .map(|view| view.name().to_owned())
             .collect(),
         sheet: index,
+        source: workbook
+            .sheets()
+            .nth(index)
+            .map(|view| view.name().to_owned()),
         names,
         dialect,
     }
@@ -652,7 +664,7 @@ pub(crate) fn after_sheet_rename(
     }
     let folded = uppercase_name(old);
     let mut origin = held.origin.clone();
-    for sheet in &mut origin.sheets {
+    for sheet in origin.sheets.iter_mut().chain(&mut origin.source) {
         *sheet = sheet_after_rename(sheet, &folded, new);
     }
     let names: Vec<&str> = origin.names.iter().map(String::as_str).collect();
@@ -705,6 +717,18 @@ pub(crate) fn after_sheet_deletion(
         return;
     }
     let mut origin = held.origin.clone();
+    if origin.source.as_ref() == Some(&order[deleted]) {
+        origin.source = None;
+    }
+    // The place of the sheet of the cells moves up when a sheet before it goes.
+    if origin
+        .sheets
+        .iter()
+        .position(|sheet| *sheet == order[deleted])
+        .is_some_and(|gone| gone < origin.sheet)
+    {
+        origin.sheet -= 1;
+    }
     origin.sheets.retain(|sheet| *sheet != order[deleted]);
     let names: Vec<&str> = origin.names.iter().map(String::as_str).collect();
     let sheets: Vec<&str> = held.origin.sheets.iter().map(String::as_str).collect();
@@ -1274,6 +1298,15 @@ pub(crate) fn paste(
     clipboard: &Clipboard,
     target: &Reference,
 ) -> Result<(), Error> {
+    if let Some(held) = clipboard.held()
+        && held.cut
+        && held.origin.workbook == workbook.identity()
+        && !held.frame.is_empty()
+        && let Some((sheet, ..)) = located(workbook, target)?
+        && unframed(workbook, index_of(workbook, &sheet)?)
+    {
+        return Err(Error::UnsupportedPaste);
+    }
     let tiles = match clipboard.held() {
         Some(held) => tiles_over(workbook, &held, target)?,
         None => None,
@@ -1309,6 +1342,23 @@ pub(crate) fn paste(
     place_frames(workbook, held.as_deref(), &corners, &places)
 }
 
+/// The index that the sheet the cells were taken from has in `workbook`, the workbook they were
+/// taken from.
+fn source_sheet(held: &Held, workbook: &Workbook) -> Option<usize> {
+    let name = held.origin.source.as_ref()?;
+    workbook.find_sheet_position(name)
+}
+
+/// Whether the sheet at `index` has no part in the package of the workbook and cannot be given
+/// one for what is around the cells (see [`frame_sheet`]).
+fn unframed(workbook: &Workbook, index: usize) -> bool {
+    workbook.opaque().is_some()
+        && workbook.sheets().nth(index).is_some_and(|view| {
+            view.opaque().is_none()
+                && (!view.validations().is_empty() || view.autofilter().is_some())
+        })
+}
+
 /// Places what the XML around the cells ties to the cells of the clipboard where one paste put them.
 fn place_frame(
     workbook: &mut Workbook,
@@ -1338,6 +1388,7 @@ fn place_frames(
         held.last.row - held.first.row,
         held.last.col - held.first.col,
     );
+    let source = source_sheet(held, workbook);
     let mut dest = None;
     let mut places = Vec::with_capacity(targets.len());
     for (target, clip) in targets.iter().zip(clips) {
@@ -1374,7 +1425,7 @@ fn place_frames(
         FrameCells::default()
     };
     let mut relationships = None;
-    if dest != held.origin.sheet {
+    if source != Some(dest) {
         let empty = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships \
                      xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"></Relationships>";
         let held_here = relationships_of(workbook, dest).unwrap_or_else(|| empty.to_owned());
@@ -1382,8 +1433,8 @@ fn place_frames(
     }
     // The references of a conditional format or a validation to the cells that a cut moves in the
     // same sheet go with them, and the others stay.
-    let cut_here = carried && held.cut && dest == held.origin.sheet;
-    if cut_here {
+    let cut_from = source.filter(|source| carried && held.cut && *source == dest);
+    if let Some(from_sheet) = cut_from {
         let names = name_texts(workbook);
         let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
         let sheet_refs: Vec<&str> = workbook.sheets().map(|view| view.name()).collect();
@@ -1392,7 +1443,7 @@ fn place_frames(
             sheets: Some(&sheet_refs),
         };
         let moved = Relocation {
-            from_sheet: held.origin.sheet,
+            from_sheet,
             rows: (held.first.row, held.last.row),
             columns: (held.first.col, held.last.col),
             to_sheet: dest,
@@ -1415,7 +1466,7 @@ fn place_frames(
     }
     let after = with_shift(workbook, |shift| {
         let kept = |text: &str, _: i64, _: i64| text.to_owned();
-        let formats: &frame_cells::Shift<'_> = if cut_here { &kept } else { shift };
+        let formats: &frame_cells::Shift<'_> = if cut_from.is_some() { &kept } else { shift };
         frame.place(&tail, held.first, &places, (shift, formats))
     });
     if let Some(relationships) = relationships {
@@ -1482,7 +1533,7 @@ fn tiles_over(
     // cells that the store takes.
     let written = repeats(first.row, last.row, height, taller)
         * repeats(first.col, last.col, width, wider)
-        * held.block.cells.len().max(1) as u64;
+        * (held.block.cells.len() + held.frame.len()).max(1) as u64;
     // Each repeat is also a paste of its own, which holds its place until the end.
     let places =
         repeats(first.row, last.row, height, taller) * repeats(first.col, last.col, width, wider);
@@ -2173,8 +2224,10 @@ fn paste_clipped(
     // any other paste of a cut, and every paste in another workbook, writes a block that carries
     // what it reads.
     let same_workbook = held.origin.workbook == workbook.identity();
+    // The sheet of the cells has its place now, which sheets added, moved or deleted change.
+    let source = source_sheet(&held, workbook).filter(|_| same_workbook);
     let intact =
-        same_workbook && held.cut && held.fingerprint == Some(workbook.structure_fingerprint());
+        source.is_some() && held.cut && held.fingerprint == Some(workbook.structure_fingerprint());
     refuse_unmeasured_special(&held, special, same_workbook)?;
     let (block, following) = if !same_workbook {
         (
@@ -2188,7 +2241,7 @@ fn paste_clipped(
         )
     } else if held.cut {
         let moved = Relocation {
-            from_sheet: held.origin.sheet,
+            from_sheet: source.unwrap_or(dest),
             rows: (held.first.row, held.last.row),
             columns: (held.first.col, held.last.col),
             to_sheet: dest,
@@ -2343,8 +2396,10 @@ fn write_and_settle(
         *changed = None;
     } else if let Some(rectangles) = changed {
         rectangles.push((dest, corner, written_end));
-        if held.cut && held.origin.workbook == workbook.identity() {
-            rectangles.push((held.origin.sheet, held.first, held.last));
+        if let Some(source) = source_sheet(held, workbook)
+            .filter(|_| held.cut && held.origin.workbook == workbook.identity())
+        {
+            rectangles.push((source, held.first, held.last));
         }
     }
     clipboard.settle(held);

@@ -178,10 +178,22 @@ impl<'a> Layout<'a> {
     /// Whether the package keeps the entry `name`: the relationships of the part of a sheet that
     /// is no longer in the workbook go with it.
     pub(super) fn keeps(&self, name: &str) -> bool {
-        !self.gone.iter().any(|part| {
-            part.rsplit_once('/')
-                .is_some_and(|(directory, file)| name == format!("{directory}/_rels/{file}.rels"))
-        })
+        // The relationships of the part that a sheet was framed with, and that no sheet has any
+        // more, go too.
+        let orphan = name
+            .strip_prefix("xl/worksheets/_rels/frame")
+            .and_then(|file| file.strip_suffix(".rels"))
+            .is_some_and(|file| {
+                !self
+                    .renames
+                    .contains_key(&format!("xl/worksheets/frame{file}"))
+            });
+        !orphan
+            && !self.gone.iter().any(|part| {
+                part.rsplit_once('/').is_some_and(|(directory, file)| {
+                    name == format!("{directory}/_rels/{file}.rels")
+                })
+            })
     }
 
     /// The name `name` has in the package written: the relationships of a sheet go with its part.

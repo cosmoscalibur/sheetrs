@@ -398,11 +398,15 @@ fn regex(args: &mut Args<'_, '_>) -> Operand {
             .and_then(|n| usize::try_from(n).ok())
             .unwrap_or(0);
         // A search that takes too long is an error, not an absent match.
-        return match expression.find_iter(&source).nth(wanted.saturating_sub(1)) {
-            Some(Ok(found)) if wanted > 0 => string(found.as_str().to_owned()),
-            Some(Err(_)) => invalid(),
-            _ => error(ErrorKind::Na),
-        };
+        for (number, found) in expression.find_iter(&source).enumerate() {
+            let Ok(found) = found else {
+                return invalid();
+            };
+            if number + 1 == wanted {
+                return string(found.as_str().to_owned());
+            }
+        }
+        return error(ErrorKind::Na);
     };
     let wanted = crate::numbers::whole(occurrence)
         .and_then(|n| usize::try_from(n).ok())

@@ -9,7 +9,7 @@ use quick_xml::events::Event;
 use quick_xml::name::ResolveResult;
 
 use sheetrs_core::{CellPos, CellRef};
-use sheetrs_ops::{CellsRef, Clipboard, Operation, apply, execute_with};
+use sheetrs_ops::{CellsRef, Clipboard, Operation, SheetRef, apply, execute_with};
 use sheetrs_testkit::case::{Case, Format, Op, SheetSpec};
 use sheetrs_testkit::oracle;
 
@@ -529,5 +529,116 @@ fn what_is_around_the_cells_is_placed_in_a_sheet_that_was_added() -> TestResult 
     assert_eq!(held.merges, BTreeSet::from(["A2:B2".to_owned()]));
     assert_eq!(held.links, BTreeSet::from(["C3".to_owned()]));
     assert!(part("xl/worksheets/_rels/sheet3.xml.rels")?.contains("https://example.com/x"));
+    Ok(())
+}
+
+/// Runs `operations` over [`package`] and gives the parts of the package that is written.
+fn parts_after(
+    operations: &[Operation],
+) -> Result<BTreeMap<String, String>, Box<dyn std::error::Error>> {
+    let mut workbook = sheetrs_xlsx::read(Cursor::new(package()?))?;
+    execute_with(
+        &mut workbook,
+        operations,
+        sheetrs_calc::Clock::Fixed(45_000.0),
+        &Clipboard::new(),
+    )?;
+    let mut written = Cursor::new(Vec::new());
+    sheetrs_xlsx::write(&workbook, &mut written)?;
+    let mut archive = zip::ZipArchive::new(Cursor::new(written.into_inner()))?;
+    let mut parts = BTreeMap::new();
+    for number in 0..archive.len() {
+        let mut part = archive.by_index(number)?;
+        let mut text = String::new();
+        part.read_to_string(&mut text)?;
+        parts.insert(part.name()?.into_owned(), text);
+    }
+    Ok(parts)
+}
+
+fn copy(range: &str) -> Result<Operation, Box<dyn std::error::Error>> {
+    Ok(Operation::Copy {
+        target: reference("S1", range)?.into(),
+    })
+}
+
+fn paste(sheet: &str, range: &str) -> Result<Operation, Box<dyn std::error::Error>> {
+    Ok(Operation::Paste {
+        target: reference(sheet, range)?.into(),
+    })
+}
+
+#[test]
+fn a_merge_larger_than_the_repeated_cells_overlaps_no_other() -> TestResult {
+    let parts = parts_after(&[copy("A2")?, paste("S2", "B1:B5")?])?;
+    let merges = held(&parts["xl/worksheets/sheet2.xml"])?.merges;
+    assert_eq!(
+        merges,
+        BTreeSet::from(["B1:C1", "B2:C2", "B3:C3", "B4:C4", "B5:C5"].map(str::to_owned))
+    );
+    Ok(())
+}
+
+#[test]
+fn a_link_pasted_after_a_sheet_is_added_before_its_own_names_its_relationship() -> TestResult {
+    let parts = parts_after(&[
+        copy("C3")?,
+        Operation::AddSheet {
+            name: "S0".to_owned(),
+            position: 0,
+        },
+        paste("S0", "A1")?,
+    ])?;
+    assert!(parts["xl/worksheets/sheet1.xml"].contains("r:id=\"rId1\""));
+    assert!(parts["xl/worksheets/_rels/sheet1.xml.rels"].contains("https://example.com/x"));
+    Ok(())
+}
+
+#[test]
+fn a_cut_is_pasted_after_the_sheet_before_its_own_is_deleted() -> TestResult {
+    let parts = parts_after(&[
+        Operation::Cut {
+            target: reference("S2", "A1")?.into(),
+        },
+        Operation::Delete {
+            target: SheetRef {
+                sheet: "S1".to_owned(),
+            }
+            .into(),
+        },
+        paste("S2", "B2")?,
+    ])?;
+    assert!(parts.contains_key("xl/worksheets/sheet1.xml"));
+    Ok(())
+}
+
+#[test]
+fn the_relationships_of_a_deleted_added_sheet_are_not_written() -> TestResult {
+    let parts = parts_after(&[
+        copy("C3")?,
+        Operation::AddSheet {
+            name: "S3".to_owned(),
+            position: 2,
+        },
+        paste("S3", "A1")?,
+        Operation::Delete {
+            target: SheetRef {
+                sheet: "S3".to_owned(),
+            }
+            .into(),
+        },
+    ])?;
+    assert!(!parts.keys().any(|name| name.contains("frame")));
+    Ok(())
+}
+
+#[test]
+fn a_rule_whose_references_leave_the_sheet_takes_no_other_rule_with_it() -> TestResult {
+    let parts = parts_after(&[copy("F3")?, paste("S1", "F1")?])?;
+    let formats = held(&parts["xl/worksheets/sheet1.xml"])?.formats;
+    assert!(
+        formats.keys().any(|formula| !formula.contains("#REF!")),
+        "{formats:?}"
+    );
     Ok(())
 }
