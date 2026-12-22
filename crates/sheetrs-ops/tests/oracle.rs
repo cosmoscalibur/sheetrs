@@ -5815,6 +5815,56 @@ fn a_replacement_is_typed_as_the_office_types_it() -> TestResult {
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_replacement_sees_a_reader_through_indirect_and_offset() -> TestResult {
+    let mut all = Vec::new();
+    for (name, reader) in [
+        ("indirect", "=INDIRECT(\"A1\")"),
+        ("offset", "=OFFSET(B1;0;-1)"),
+        ("offset_of_a_range", "=SUM(OFFSET(B1;0;-1))&\"x\""),
+    ] {
+        let case = Case {
+            name: name.to_owned(),
+            sheets: vec![sheet(
+                "S1",
+                &[
+                    ("A1", CellInput::Text("x".to_owned())),
+                    ("B1", formula(reader)),
+                ],
+            )],
+            ops: vec![Op::FindReplace {
+                sheet: "S1".to_owned(),
+                range: "A1:B1".to_owned(),
+                search: "x".to_owned(),
+                replace: "y".to_owned(),
+                case_sensitive: false,
+                whole_cell: false,
+                values: true,
+                options: sheetrs_testkit::case::SearchOptions::default(),
+            }],
+            reads: vec![read("S1", "A1:B1")],
+        };
+        let operation = Operation::FindReplace {
+            within: cells_ref("S1", "A1", "B1")?.into(),
+            search: sheetrs_ops::Search {
+                text: "x".to_owned(),
+                matching: sheetrs_ops::Matching::Contains,
+                case_sensitive: false,
+                by_row: false,
+                syntax: sheetrs_ops::Syntax::Text,
+                look_in: sheetrs_ops::SearchIn::Values,
+                filtered_rows: false,
+            },
+            replacement: "y".to_owned(),
+        };
+        let found = differences_with(case, calculated_all, &[operation], recalculated, &[])?;
+        all.extend(found.iter().map(|line| format!("{name}: {line}")));
+    }
+    assert!(all.is_empty(), "\n{}", all.join("\n"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
 fn a_search_for_an_empty_text_changes_nothing() -> TestResult {
     for values in [false, true] {
         let case = Case {
