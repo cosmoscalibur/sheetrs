@@ -146,7 +146,14 @@ fn a_duplicated_sheet_copies_its_tables_with_the_names_of_the_oracle()
 -> Result<(), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
-    for (col, name) in (0..).zip(["Table1", "Table1_2", "data_7", "n_02", "A1_"]) {
+    let largest = "t_18446744073709551615";
+    let formula = Cell {
+        value: Value::Number(1.0),
+        formula: Some(Formula::Text("ROWS(Table1)".to_owned())),
+        stale: false,
+    };
+    sheet.set(CellPos { row: 3, col: 0 }, &formula)?;
+    for (col, name) in (0..).zip(["Table1", "Table1_2", "data_7", "n_02", "A1_", largest]) {
         sheet.add_table(Table {
             name: name.to_owned(),
             area: (CellPos { row: 0, col }, CellPos { row: 1, col }),
@@ -170,7 +177,16 @@ fn a_duplicated_sheet_copies_its_tables_with_the_names_of_the_oracle()
         .iter()
         .map(|table| &table.name)
         .collect();
-    assert_eq!(names, ["Table1_3", "Table1_4", "data_8", "n_02_2", "A1__2"]);
+    let copied = format!("{largest}_2");
+    assert_eq!(
+        names,
+        ["Table1_3", "Table1_4", "data_8", "n_02_2", "A1__2", &copied]
+    );
+    let read = copy.get(CellPos { row: 3, col: 0 }).ok_or("no cell")?;
+    assert_eq!(
+        read.to_cell().formula,
+        Some(Formula::Text("ROWS(Table1)".to_owned()))
+    );
     Ok(())
 }
 
@@ -246,6 +262,22 @@ fn a_cut_moves_the_tables_that_it_holds_whole_as_the_oracle_does() -> Result<(),
                 sheetrs_xlsx::write(&workbook, &mut written)?;
                 workbook = sheetrs_xlsx::read(Cursor::new(written.into_inner()))?;
             }
+            recalculate(
+                &mut workbook,
+                Options {
+                    now: Clock::Fixed(46_000.5),
+                    all: true,
+                },
+            )?;
+            // The formula keeps naming the table, whose column is empty once only a part moved.
+            let source = workbook.sheet("S1").ok_or("no sheet")?;
+            let sum = source.get(at(0, 6)).ok_or("no cell")?.to_cell();
+            assert_eq!(
+                sum.formula,
+                Some(Formula::Text("SUM(Table1[Val])".to_owned()))
+            );
+            let expected = if first.row == 0 { 3.0 } else { 0.0 };
+            assert_eq!(sum.value, Value::Number(expected), "{to} {corner:?}");
             let found = workbook.sheet(sheet).ok_or("no sheet")?;
             let table = found.named_tables().first().ok_or("no table")?;
             assert_eq!(table.area.0, start, "{to} {corner:?}, framed {framed}");

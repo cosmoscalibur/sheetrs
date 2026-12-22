@@ -264,7 +264,17 @@ pub(crate) fn move_with_cut(
                 .opaque()
                 .is_some_and(|package| !related(package, part, "table").is_empty())
         });
-    if framed.is_some() && from != to {
+    // A part that cannot be written again keeps its table where it is.
+    let unreadable = framed.as_ref().is_some_and(|sheet_part| {
+        workbook.opaque().is_some_and(|package| {
+            let tables = related(package, sheet_part, "table");
+            package.parts.iter().any(|part| {
+                tables.contains(&part.name)
+                    && !String::from_utf8_lossy(&part.bytes).contains("<table ")
+            })
+        })
+    });
+    if unreadable || (framed.is_some() && from != to) {
         return;
     }
     let held = |pos: CellPos| {

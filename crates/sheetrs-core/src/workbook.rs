@@ -895,14 +895,16 @@ impl Workbook {
         order.sort_by_key(|&place| tables[place].name.to_lowercase());
         for place in order {
             let name = &tables[place].name;
+            // A number too large to count on from is part of the name.
             let numbered = name.rsplit_once('_').and_then(|(stem, digits)| {
                 let number: u64 = digits.parse().ok()?;
-                (number.to_string() == digits).then_some((stem, number))
+                (number.to_string() == digits && u32::try_from(number).is_ok())
+                    .then_some((stem, number))
             });
             let (stem, last) = numbered.unwrap_or((name, 1));
             let mut number = last;
             let new = loop {
-                number = number.saturating_add(1);
+                number += 1;
                 let candidate = format!("{stem}_{number}");
                 if taken.insert(candidate.to_lowercase()) {
                     break candidate;

@@ -1789,7 +1789,7 @@ fn place_frames(
         frame_sheet(workbook, dest)?;
     }
     place_rules(workbook, held, (carried, intact), dest, &places)?;
-    if let Some(from) = source.filter(|_| carried && held.cut)
+    if let Some(from) = source.filter(|_| carried && held.cut && intact)
         && let Some(&(corner, _)) = places.first()
     {
         tables::move_with_cut(workbook, (from, (held.first, held.last)), (dest, corner));
