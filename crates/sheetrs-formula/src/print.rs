@@ -229,9 +229,7 @@ impl Printer {
                 // office keeps with the space it was written with.
                 if *operator == Binary::Intersection
                     && self.dialect == Dialect::OpenFormula
-                    && [left, right]
-                        .iter()
-                        .any(|side| matches!(side.kind, Kind::Number(_) | Kind::Error(_)))
+                    && (left.is_number_or_error() || right.is_number_or_error())
                 {
                     self.out.push_str(if operator_before.is_empty() {
                         " "

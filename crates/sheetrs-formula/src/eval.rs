@@ -1453,10 +1453,7 @@ fn node(expression: &Expr, sheets: &[&str], sheet: usize) -> Node {
 /// The node of an operator and its two operands.
 fn binary_node(left: &Expr, operator: Binary, right: &Expr, sheets: &[&str], sheet: usize) -> Node {
     // A number or an error written as an operand of an intersection is a missing operator.
-    if operator == Binary::Intersection
-        && [&left, &right]
-            .iter()
-            .any(|side| matches!(side.kind, Kind::Number(_) | Kind::Error(_)))
+    if operator == Binary::Intersection && (left.is_number_or_error() || right.is_number_or_error())
     {
         return constant(error(ErrorKind::Other("Err:509".into())));
     }
@@ -1550,9 +1547,7 @@ fn has_misplaced_operand(expression: &Expr) -> bool {
             (*operator == Binary::Union
                 && (matches!(left.kind, Kind::Error(_)) || matches!(right.kind, Kind::Error(_))))
                 || (*operator == Binary::Intersection
-                    && [left, right]
-                        .iter()
-                        .any(|side| matches!(side.kind, Kind::Number(_) | Kind::Error(_))))
+                    && (left.is_number_or_error() || right.is_number_or_error()))
                 || has_misplaced_operand(left)
                 || has_misplaced_operand(right)
         }

@@ -177,3 +177,12 @@ pub struct Expr {
     /// What the expression is.
     pub kind: Kind,
 }
+
+impl Expr {
+    /// Whether the expression is a number or an error written as such: an intersection with one is
+    /// a text that the office keeps with its space.
+    #[must_use]
+    pub fn is_number_or_error(&self) -> bool {
+        matches!(self.kind, Kind::Number(_) | Kind::Error(_))
+    }
+}

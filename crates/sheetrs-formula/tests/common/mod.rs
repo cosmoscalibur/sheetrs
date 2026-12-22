@@ -79,7 +79,10 @@ impl Defects {
         Ok(Self {
             differing: defects::rows(data, set)?,
             unparsed,
-            different_in_ods: defects::rows(data, &format!("{set}_ods"))?,
+            different_in_ods: defects::rows_named(
+                data,
+                &format!("{set}_ods_changed_by_the_office_"),
+            )?,
         })
     }
 }
@@ -88,8 +91,9 @@ impl Defects {
 /// of ODS, and lists the inputs whose value is not the observed one. The inputs of the files
 /// `<set>_open_defects_*.tsv` are skipped, and one of them that is calculated as the oracle fails (within
 /// the tolerance of `numeric_tolerances.tsv` for its function). The inputs that the parser does not read
-/// are exactly those of `<set>_unparsed_open_defects_*.tsv`, and those of `<set>_ods_open_defects_*.tsv` are
-/// exactly the ones not read again in ODS.
+/// are exactly those of `<set>_unparsed_open_defects_*.tsv`, and those of
+/// `<set>_ods_changed_by_the_office_*.tsv` are exactly the ones not read again as the same in ODS, where the
+/// office writes and reads them the same way.
 pub fn differences(inputs: &str, table: &str, set: &str) -> Result<Vec<String>, Box<dyn StdError>> {
     differences_in(DateSystem::Date1900, inputs, table, set)
 }

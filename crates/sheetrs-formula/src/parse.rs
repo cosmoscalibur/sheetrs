@@ -184,6 +184,7 @@ impl Parser<'_> {
                     character,
                     '_' | '$' | '\'' | '"' | '(' | '{' | '.' | '#' | '\\'
                 )
+                || (character == '[' && self.dialect == Dialect::OpenFormula)
         })
     }
 
@@ -215,14 +216,16 @@ impl Parser<'_> {
                 };
                 continue;
             }
-            // Two operands with space between them are the intersection of two references.
-            if self.dialect == Dialect::Ooxml
-                && !before.is_empty()
-                && self.starts_operand()
-                && minimum <= 7
-            {
+            // Two operands with space between them are the intersection of two references in XLSX.
+            // ODS writes `!` for that and keeps the space of an intersection with a number or an
+            // error, which is a missing operator.
+            if !before.is_empty() && self.starts_operand() && minimum <= 7 {
                 let right = self.expression(8)?;
-                if !can_intersect(&left) || !can_intersect(&right) {
+                let read = match self.dialect {
+                    Dialect::Ooxml => can_intersect(&left) && can_intersect(&right),
+                    Dialect::OpenFormula => left.is_number_or_error() || right.is_number_or_error(),
+                };
+                if !read {
                     return Err(Error);
                 }
                 left = join(left, Binary::Intersection, before, right);

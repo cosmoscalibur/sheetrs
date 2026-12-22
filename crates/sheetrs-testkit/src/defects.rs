@@ -13,14 +13,22 @@ use std::path::Path;
 ///
 /// Returns an error if the directory or a file cannot be read.
 pub fn rows(data: &Path, set: &str) -> Result<Vec<String>, Box<dyn StdError>> {
-    let prefix = format!("{set}_open_defects_");
+    rows_named(data, &format!("{set}_open_defects_"))
+}
+
+/// The rows of the files of `data` whose name starts with `prefix`, read as [`rows`] reads them.
+///
+/// # Errors
+///
+/// Returns an error if the directory or a file cannot be read.
+pub fn rows_named(data: &Path, prefix: &str) -> Result<Vec<String>, Box<dyn StdError>> {
     let mut files = Vec::new();
     for entry in fs::read_dir(data)? {
         let path = entry?.path();
         let named = path
             .file_name()
             .and_then(|name| name.to_str())
-            .is_some_and(|name| name.starts_with(&prefix));
+            .is_some_and(|name| name.starts_with(prefix));
         if named && path.extension().is_some_and(|extension| extension == "tsv") {
             files.push(path);
         }
