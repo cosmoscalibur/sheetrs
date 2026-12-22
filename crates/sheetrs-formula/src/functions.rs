@@ -3164,30 +3164,36 @@ fn days_of(args: &Args<'_, '_>, serial: f64) -> Option<(i64, i64)> {
     Some((days.checked_add(zero)?, since_first_day))
 }
 
+/// The year, month and day that the office reads of the date of `serial`. The years before the
+/// year 1 are numbered from -1. A year outside the range of 16 bits gives the last day of the
+/// largest year or the first day of the smallest; a serial whose days overflow 32 bits wraps to
+/// the smallest. `None` when the serial is outside the range of 32 bits.
+fn office_date(args: &Args<'_, '_>, serial: f64) -> Option<(i64, i64, i64)> {
+    let (days, since_first_day) = days_of(args, serial)?;
+    let (year, month, day) = crate::dates::civil_from_days(days);
+    let year = if year <= 0 { year - 1 } else { year };
+    Some(
+        if since_first_day > i64::from(i32::MAX) || year < i64::from(i16::MIN) {
+            (i64::from(i16::MIN), 1, 1)
+        } else if year > i64::from(i16::MAX) {
+            (i64::from(i16::MAX), 12, 31)
+        } else {
+            (year, month, day)
+        },
+    )
+}
+
 fn date_part(args: &mut Args<'_, '_>, part: DatePart) -> Operand {
     let serial = match args.number(0) {
         Ok(serial) => serial,
         Err(kind) => return error(kind),
     };
-    let Some((days, since_first_day)) = days_of(args, serial) else {
+    let Some((year, month, _)) = office_date(args, serial) else {
         return invalid();
-    };
-    let (year, month, _) = crate::dates::civil_from_days(days);
-    // The years before the year 1 are numbered from -1. A year outside the range of 16 bits is
-    // the last month of the largest year, or the first month of the smallest; a serial whose
-    // days overflow 32 bits wraps to the smallest.
-    let counted = if year <= 0 { year - 1 } else { year };
-    let (counted, month) = if since_first_day > i64::from(i32::MAX) || counted < i64::from(i16::MIN)
-    {
-        (i64::from(i16::MIN), 1)
-    } else if counted > i64::from(i16::MAX) {
-        (i64::from(i16::MAX), 12)
-    } else {
-        (counted, month)
     };
     let shown = match part {
         DatePart::Month => month,
-        DatePart::Year => counted,
+        DatePart::Year => year,
     };
     number(crate::numbers::float(shown))
 }
@@ -3244,20 +3250,21 @@ fn days360(args: &mut Args<'_, '_>) -> Operand {
     } else {
         false
     };
-    let (Some((start_days, _)), Some((end_days, _))) = (days_of(args, start), days_of(args, end))
+    let (Some((start_year, start_month, mut start_day)), Some((end_year, end_month, mut end_day))) =
+        (office_date(args, start), office_date(args, end))
     else {
         return invalid();
     };
-    let ((start_year, start_month, mut start_day), (end_year, end_month, mut end_day)) = (
-        crate::dates::civil_from_days(start_days),
-        crate::dates::civil_from_days(end_days),
-    );
     if european {
         start_day = start_day.min(30);
         end_day = end_day.min(30);
     } else {
         if start_day == 31
-            || (start_month == 2 && crate::dates::is_last_day_of_february(start_year, start_day))
+            || (start_month == 2
+                && crate::dates::is_last_day_of_february(
+                    start_year + i64::from(start_year < 0),
+                    start_day,
+                ))
         {
             start_day = 30;
         }

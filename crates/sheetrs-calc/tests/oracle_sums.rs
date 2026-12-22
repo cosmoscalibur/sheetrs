@@ -832,6 +832,27 @@ fn the_year_and_the_month_of_a_serial_far_before_the_year_one_match_the_oracle()
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn days_of_far_serials_are_read_as_the_oracle_reads_them() -> TestResult {
+    match_the_oracle(
+        &[
+            "DAY(20000000)",
+            "DAY(-20000000)",
+            "DAYS360(0,11000000)",
+            "DAYS360(0,20000000)",
+            "DAYS360(0,20000000,1)",
+            "DAYS360(20000000,30000000)",
+            "DAYS360(0,-20000000)",
+            "DAYS360(0,2146790052)",
+            "DAYS360(0,2147483647)",
+            "DAYS360(2147483647,1)",
+            "DAYS360(-2147483648,2147483647)",
+        ],
+        &[],
+    )
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
 fn the_case_of_letters_with_their_own_mapping_matches_the_oracle() -> TestResult {
     match_the_oracle(
         &[

@@ -2,7 +2,7 @@
 
 use sheetrs_core::ErrorKind;
 
-use super::{Args, Operand, Run, count_arg, days_of, error, invalid, number, snap};
+use super::{Args, Operand, Run, count_arg, days_of, error, invalid, number, office_date, snap};
 use crate::dates::{civil_from_days, days_from_civil};
 use crate::eval::same;
 
@@ -52,10 +52,9 @@ fn day(args: &mut Args<'_, '_>) -> Operand {
         Ok(serial) => serial,
         Err(kind) => return error(kind),
     };
-    let Some((days, _)) = days_of(args, serial) else {
+    let Some((_, _, day)) = office_date(args, serial) else {
         return invalid();
     };
-    let (_, _, day) = civil_from_days(days);
     number(crate::numbers::float(day))
 }
 
