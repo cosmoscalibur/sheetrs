@@ -1,5 +1,5 @@
-//! The validations of the model that the cells of a paste carry: the cells pasted over lose theirs
-//! and take those of the cells they come from. A copied formula keeps its text, as the oracle writes
+//! The validations and merged areas of the model that the cells of a paste carry. The cells pasted
+//! over lose their validations and take those of the cells they come from. A copied formula keeps its text, as the oracle writes
 //! it; a cut within a sheet also makes the carried ones follow the cells it moves. The formulas of
 //! the validations and conditional formats of the workbook follow a cut as those of cells do.
 
@@ -221,13 +221,16 @@ pub(crate) fn put_merges(
         return Ok(());
     }
     let areas = places.iter().flat_map(|&(corner, end)| {
-        let at = move |pos: CellPos| CellPos {
-            row: (corner.row + pos.row).min(MAX_ROWS - 1),
-            col: (corner.col + pos.col).min(MAX_COLS - 1),
+        // An area whose end would fall outside the sheet is left out, as in the XML.
+        let at = move |pos: CellPos| {
+            Some(CellPos {
+                row: Some(corner.row + pos.row).filter(|row| *row < MAX_ROWS)?,
+                col: Some(corner.col + pos.col).filter(|col| *col < MAX_COLS)?,
+            })
         };
         merges
             .iter()
-            .map(move |&(first, last)| (at(first), at(last)))
+            .filter_map(move |&(first, last)| at(first).zip(at(last)))
             .filter(move |(first, _)| intersection((*first, *first), (corner, end)).is_some())
     });
     Ok(workbook.add_merged_areas(dest, areas)?)

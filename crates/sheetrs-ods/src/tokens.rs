@@ -191,6 +191,8 @@ pub(crate) struct Attrs {
     pub filter_buttons: Option<String>,
     /// The `table:contains-header` of a database range.
     pub contains_header: Option<String>,
+    /// The `calcext:contains-footer` of a database range, which its row of totals sets.
+    pub contains_footer: Option<String>,
     /// The `table:operator` of a condition of a filter.
     pub operator: Option<String>,
     /// The `table:field-number` of a condition of a filter.
@@ -353,6 +355,7 @@ fn attributes<R: BufRead>(
             (TABLE, "date-value") => &mut attrs.null_date,
             (OFFICE, "time-value") => &mut attrs.time_value,
             (CALCEXT, "value-type") => &mut attrs.calcext_type,
+            (CALCEXT, "contains-footer") => &mut attrs.contains_footer,
             (TABLE, "formula") => &mut attrs.formula,
             (TABLE, "cell-range-address") => &mut attrs.range_address,
             (TABLE, "expression") => &mut attrs.expression,

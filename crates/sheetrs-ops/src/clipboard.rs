@@ -1686,8 +1686,9 @@ fn relocation(held: &Held, from_sheet: usize, dest: usize, corner: CellPos) -> R
     }
 }
 
-/// Places the validations of the model that the clipboard holds in `places` of the sheet at
-/// `dest`; only cells of the same workbook carry them, but what they cover loses its own.
+/// Places the validations and merged areas of the model that the clipboard holds in `places` of the
+/// sheet at `dest`. Only cells of the same workbook carry them; what a paste covers loses its
+/// validations in any case.
 fn place_rules(
     workbook: &mut Workbook,
     held: &Held,
@@ -1870,14 +1871,16 @@ fn tiles_over(
     let written = repeats(first.row, last.row, height, taller)
         * repeats(first.col, last.col, width, wider)
         * (held.block.cells.len()
-            + held.frame.len()
             + held.notes.len()
-            + held.merges.len()
-            + held
-                .rules
-                .iter()
-                .map(|rule| rule.areas.len())
-                .sum::<usize>())
+            // The XML around the cells and the model tell of the same merged areas and rules.
+            + held.frame.len().max(
+                held.merges.len()
+                    + held
+                        .rules
+                        .iter()
+                        .map(|rule| rule.areas.len())
+                        .sum::<usize>(),
+            ))
         .max(1) as u64;
     // Each repeat is also a paste of its own, which holds its place until the end.
     let places =

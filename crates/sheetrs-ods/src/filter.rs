@@ -127,7 +127,8 @@ pub(crate) fn read<R: BufRead>(
     if !name.starts_with(ANONYMOUS) {
         if !name.is_empty() && !name.starts_with(UNNAMED) {
             let header = attrs.contains_header.as_deref() != Some("false");
-            add_table(workbook, index, name, (first, last), header);
+            let totals = attrs.contains_footer.as_deref() == Some("true");
+            add_table(workbook, index, name, (first, last), (header, totals));
         }
         return Ok(());
     }
@@ -144,42 +145,39 @@ pub(crate) fn read<R: BufRead>(
     Ok(())
 }
 
-/// Gives the sheet at `index` the table called `name` over `area`, whose columns are called what
-/// the cells of its first row hold when it has a header.
+/// Gives the sheet at `index` the table called `name` over `area`, with or without a header and a
+/// row of totals. Its columns are called what the cells of its first row hold, with a header or
+/// without one, as the office names them.
 fn add_table(
     workbook: &mut Workbook,
     index: usize,
     name: &str,
     area: (CellPos, CellPos),
-    header: bool,
+    (header, totals): (bool, bool),
 ) {
     let Some(view) = workbook.sheets().nth(index) else {
         return;
     };
-    let columns = if header {
-        (area.0.col..=area.1.col)
-            .map(|col| {
-                let pos = CellPos {
-                    row: area.0.row,
-                    col,
-                };
-                match view.get(pos).map(|cell| cell.value) {
-                    Some(ValueRef::Text(text)) => text.to_owned(),
-                    Some(ValueRef::Number(number)) => number.to_string(),
-                    _ => String::new(),
-                }
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let columns = (area.0.col..=area.1.col)
+        .map(|col| {
+            let pos = CellPos {
+                row: area.0.row,
+                col,
+            };
+            match view.get(pos).map(|cell| cell.value) {
+                Some(ValueRef::Text(text)) => text.to_owned(),
+                Some(ValueRef::Number(number)) => number.to_string(),
+                _ => String::new(),
+            }
+        })
+        .collect();
     workbook.add_table(
         index,
         Table {
             name: name.to_owned(),
             area,
             header,
-            totals: false,
+            totals,
             columns,
         },
     );
@@ -226,6 +224,9 @@ pub(crate) fn render(workbook: &Workbook) -> String {
             );
             if !table.header {
                 out.push_str(r#" table:contains-header="false""#);
+            }
+            if table.totals {
+                out.push_str(r#" calcext:contains-footer="true""#);
             }
             out.push_str("/>");
         }

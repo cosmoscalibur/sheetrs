@@ -330,7 +330,8 @@ fn covered(workbook: &Workbook) -> Vec<(String, u32, u32, String)> {
 }
 
 #[test]
-fn the_package_of_a_paste_holds_the_validations_of_the_model() -> Result<(), Box<dyn StdError>> {
+fn the_package_of_a_paste_holds_the_validations_and_merged_areas_of_the_model()
+-> Result<(), Box<dyn StdError>> {
     let changes = [
         ("A2:A5", "S1", "G10", false),
         ("A3:A4", "S1", "G1", false),
@@ -341,6 +342,8 @@ fn the_package_of_a_paste_holds_the_validations_of_the_model() -> Result<(), Box
         ("A2:A5", "S1", "G10", true),
         ("A2:A3", "S1", "G10", true),
         ("A2:A3", "S2", "G10", true),
+        // The merged area would pass the last column.
+        ("A2", "S1", "XFD20", false),
     ];
     for (source, dest, to, cut) in changes {
         let mut workbook = package()?;
