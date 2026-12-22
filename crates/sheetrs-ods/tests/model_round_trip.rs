@@ -111,3 +111,34 @@ fn the_number_format_of_a_cell_comes_back() -> TestResult {
     assert_eq!(formats, ["0.00%", "YYYY-MM-DD", "General"]);
     Ok(())
 }
+
+#[test]
+fn merged_areas_come_back_with_what_their_cells_hold() -> Result<(), Box<dyn std::error::Error>> {
+    let mut workbook = sheetrs_core::Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    let pos = |row, col| sheetrs_core::CellPos { row, col };
+    let areas = [(pos(0, 0), pos(1, 2)), (pos(4, 1), pos(6, 1))];
+    for (first, last) in areas {
+        sheet.add_merged_area(first, last);
+    }
+    let number = |value| sheetrs_core::Cell {
+        value: sheetrs_core::Value::Number(value),
+        formula: None,
+        stale: false,
+    };
+    // The first cell, one under the merge and one after it.
+    for (at, value) in [(pos(0, 0), 1.0), (pos(1, 1), 2.0), (pos(1, 3), 3.0)] {
+        sheet.set(at, &number(value))?;
+    }
+    sheet.finish();
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    sheetrs_ods::write(&workbook, &mut bytes)?;
+    let read = sheetrs_ods::read(std::io::Cursor::new(bytes.into_inner()))?;
+    let sheet = read.sheet("S1").ok_or("no sheet")?;
+    assert_eq!(sheet.merged_areas(), areas);
+    for (at, value) in [(pos(0, 0), 1.0), (pos(1, 1), 2.0), (pos(1, 3), 3.0)] {
+        let held = sheet.get(at).map(|cell| cell.to_cell().value);
+        assert_eq!(held, Some(sheetrs_core::Value::Number(value)), "{at:?}");
+    }
+    Ok(())
+}

@@ -5,9 +5,10 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io::{Cursor, Seek, Write};
+use std::iter::Peekable;
 
 use quick_xml::events::Event;
 use quick_xml::{Reader, XmlVersion};
@@ -1025,8 +1026,9 @@ fn write_rows<W: Write>(
     let mut open_row: Option<u32> = None;
     let mut next_col = 0;
     let mut columns: &[(u32, u32, usize)] = &[];
-    let mut merged = merged(sheet).peekable();
-    while let Some((pos, cell, style)) = merged.next() {
+    let merges = Merges::of(sheet);
+    let mut cells = merged(sheet, &merges.cells).peekable();
+    while let Some((pos, cell, style)) = cells.next() {
         if open_row != Some(pos.row) {
             if open_row.is_some() {
                 write_marked(out, next_col, None, columns, rows.full);
@@ -1049,27 +1051,21 @@ fn write_rows<W: Write>(
         }
         let matrix = areas.get(&pos).copied();
         let validation = validation_at(columns, pos.col);
-        // Blank cells of one style next to each other are written once.
-        let mut repeat = 1;
-        if style.is_some()
-            && is_blank(&cell)
-            && validation.is_none()
-            && matrix.is_none()
-            && sheet.note(pos).is_none()
+        // Blank cells of one style next to each other are written once, as are those under one
+        // merged area.
+        let hidden = merges.covers(pos);
+        let row = RowCells {
+            sheet,
+            members: &members,
+            merges: &merges,
+            columns,
+        };
+        let repeat = if (style.is_some() || hidden) && matrix.is_none() && row.may_join(pos, &cell)
         {
-            while let Some((next, view, next_style)) = merged.peek()
-                && next.row == pos.row
-                && next.col == pos.col + repeat
-                && *next_style == style
-                && is_blank(view)
-                && sheet.note(*next).is_none()
-                && validation_at(columns, next.col).is_none()
-                && !members.contains(next)
-            {
-                repeat += 1;
-                merged.next();
-            }
-        }
+            row.take_run(&mut cells, pos, style)
+        } else {
+            1
+        };
         next_col = pos.col + repeat;
         write_cell(
             out,
@@ -1080,6 +1076,8 @@ fn write_rows<W: Write>(
             Placement {
                 matrix,
                 covered: members.contains(&pos),
+                span: merges.spans.get(&pos).copied(),
+                hidden,
                 validation,
                 style,
                 repeat,
@@ -1106,6 +1104,52 @@ fn write_rows<W: Write>(
     Ok(())
 }
 
+/// What decides whether a cell of a row can be written in one element with others.
+struct RowCells<'a> {
+    sheet: SheetView<'a>,
+    members: &'a HashSet<CellPos>,
+    merges: &'a Merges,
+    columns: &'a [(u32, u32, usize)],
+}
+
+impl RowCells<'_> {
+    /// Whether the cell holds nothing that is its own.
+    fn may_join(&self, pos: CellPos, cell: &CellView<'_>) -> bool {
+        is_blank(cell)
+            && self.sheet.note(pos).is_none()
+            && validation_at(self.columns, pos.col).is_none()
+            && !self.members.contains(&pos)
+            && !self.merges.spans.contains_key(&pos)
+    }
+
+    /// Takes from `cells` those that follow the one at `pos` and are written with it, and gives
+    /// how many cells the element stands for.
+    fn take_run<'a>(
+        &self,
+        cells: &mut Peekable<impl Iterator<Item = (CellPos, CellView<'a>, Option<u32>)>>,
+        pos: CellPos,
+        style: Option<u32>,
+    ) -> u32 {
+        let mut repeat = 1;
+        while cells
+            .next_if(|(next, view, next_style)| {
+                *next
+                    == CellPos {
+                        row: pos.row,
+                        col: pos.col + repeat,
+                    }
+                    && *next_style == style
+                    && self.may_join(*next, view)
+                    && self.merges.covers(*next) == self.merges.covers(pos)
+            })
+            .is_some()
+        {
+            repeat += 1;
+        }
+        repeat
+    }
+}
+
 /// The number of the validation that the cells of column `col` name, among the runs `columns`.
 fn validation_at(columns: &[(u32, u32, usize)], col: u32) -> Option<usize> {
     columns
@@ -1121,6 +1165,10 @@ struct Placement {
     matrix: Option<(u32, u32)>,
     /// Whether the cell is covered by a matrix that starts elsewhere.
     covered: bool,
+    /// The columns and rows of the merged area that the cell starts.
+    span: Option<(u32, u32)>,
+    /// Whether the cell is inside a merged area that starts elsewhere.
+    hidden: bool,
     /// The number of the validation that the cell names.
     validation: Option<usize>,
     /// The cell style of the cell.
@@ -1135,11 +1183,54 @@ fn is_blank(cell: &CellView<'_>) -> bool {
     matches!(cell.value, ValueRef::Empty) && cell.formula.is_none()
 }
 
-/// The cells of a sheet, those that only have a style and those that only have a note, in the
-/// order of the rows.
-fn merged(
-    sheet: SheetView<'_>,
-) -> impl Iterator<Item = (CellPos, CellView<'_>, Option<u32>)> + use<'_> {
+/// The most cells that the merged areas of a sheet are written cell by cell for; over it only
+/// their first cells are written, which carry their size.
+const MAX_MERGED_CELLS: u64 = 1 << 20;
+
+/// What the merged areas of a sheet ask of its cells.
+struct Merges {
+    /// The columns and rows of each area, by its first cell.
+    spans: HashMap<CellPos, (u32, u32)>,
+    /// The cells of the areas, as their rows and columns.
+    cells: BTreeSet<(u32, u32)>,
+}
+
+impl Merges {
+    fn of(sheet: SheetView<'_>) -> Self {
+        let areas = sheet.merged_areas();
+        let size: u64 = areas
+            .iter()
+            .map(|(first, last)| {
+                u64::from(last.row - first.row + 1) * u64::from(last.col - first.col + 1)
+            })
+            .sum();
+        let cells = areas
+            .iter()
+            .flat_map(|&(first, last)| {
+                let last = if size > MAX_MERGED_CELLS { first } else { last };
+                (first.row..=last.row)
+                    .flat_map(move |row| (first.col..=last.col).map(move |col| (row, col)))
+            })
+            .collect();
+        let spans = areas
+            .iter()
+            .map(|(first, last)| (*first, (last.col - first.col + 1, last.row - first.row + 1)))
+            .collect();
+        Self { spans, cells }
+    }
+
+    /// Whether `pos` is inside an area that starts elsewhere.
+    fn covers(&self, pos: CellPos) -> bool {
+        self.cells.contains(&(pos.row, pos.col)) && !self.spans.contains_key(&pos)
+    }
+}
+
+/// The cells of a sheet, those that only have a style and those that only have a note, and the
+/// cells of `merges`, in the order of the rows.
+fn merged<'a>(
+    sheet: SheetView<'a>,
+    merges: &'a BTreeSet<(u32, u32)>,
+) -> impl Iterator<Item = (CellPos, CellView<'a>, Option<u32>)> + use<'a> {
     let blank = || CellView {
         value: ValueRef::Empty,
         formula: None,
@@ -1149,13 +1240,18 @@ fn merged(
     let mut cells = sheet.cells().peekable();
     let mut styled = sheet.styled_cells().peekable();
     let mut noted = sheet.notes().map(|(pos, _)| pos).peekable();
+    let mut under = merges.iter().copied().peekable();
     std::iter::from_fn(move || {
         let key = |pos: CellPos| (pos.row, pos.col);
         let cell = cells.peek().map(|(pos, _)| key(*pos));
         let style = styled.peek().map(|(pos, _)| key(*pos));
         let note = noted.peek().map(|pos| key(*pos));
-        let (row, col) = [cell, style, note].into_iter().flatten().min()?;
+        let merge = under.peek().copied();
+        let (row, col) = [cell, style, note, merge].into_iter().flatten().min()?;
         let at = Some((row, col));
+        if merge == at {
+            under.next();
+        }
         if note == at {
             noted.next();
         }
@@ -1204,6 +1300,8 @@ fn write_cell(
     let Placement {
         matrix,
         covered,
+        span,
+        hidden,
         validation,
         style,
         repeat,
@@ -1230,7 +1328,7 @@ fn write_cell(
     let value = &cell.value;
     let note = annotation(sheet, pos);
     // The formula of a matrix is in its first cell, and the other cells it covers have none.
-    let element = if covered {
+    let element = if covered || hidden {
         "table:covered-table-cell"
     } else {
         "table:table-cell"
@@ -1242,6 +1340,7 @@ fn write_cell(
     if let Some(style) = style.filter(|_| !covered) {
         let _ = write!(out, r#" table:style-name="ce{style}""#);
     }
+    push_span(out, span);
     if covered {
         // Nothing but the value.
     } else if let Some(text) = text {
@@ -1297,6 +1396,16 @@ fn write_cell(
         }
     }
     Ok(())
+}
+
+/// Writes the size of the merged area that a cell starts.
+fn push_span(out: &mut String, span: Option<(u32, u32)>) {
+    if let Some((columns, rows)) = span {
+        let _ = write!(
+            out,
+            r#" table:number-columns-spanned="{columns}" table:number-rows-spanned="{rows}""#
+        );
+    }
 }
 
 /// Ends the start tag of a cell that has no text, with its note inside when it has one.

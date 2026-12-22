@@ -703,6 +703,7 @@ fn write_sheet<W: Write>(
             if let Some(filter) = sheet.autofilter() {
                 out.push_str(&crate::autofilter::render(filter));
             }
+            push_merged_areas(&mut out, sheet.merged_areas());
             out.push_str(&crate::validation::render(sheet.validations(), &|body| {
                 translator.validation_formula(body)
             })?);
@@ -711,6 +712,22 @@ fn write_sheet<W: Write>(
     }
     destination.write_all(out.as_bytes())?;
     Ok(())
+}
+
+fn push_merged_areas(out: &mut String, areas: &[(CellPos, CellPos)]) {
+    if areas.is_empty() {
+        return;
+    }
+    let _ = write!(out, r#"<mergeCells count="{}">"#, areas.len());
+    for &(first, last) in areas {
+        let _ = write!(
+            out,
+            r#"<mergeCell ref="{}:{}"/>"#,
+            address(first),
+            address(last)
+        );
+    }
+    out.push_str("</mergeCells>");
 }
 
 /// The attributes of the rows of a sheet as runs, handed out row by row.

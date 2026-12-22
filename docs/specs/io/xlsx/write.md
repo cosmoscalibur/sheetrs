@@ -7,6 +7,7 @@ How `LibreOffice` 26.8 writes a workbook.
 | Behaviour | Test |
 | --- | --- |
 | XLSX export writes formula results with 15 significant digits: `=0.1+0.2` is stored as `0.3`. | `the_sheets_of_a_saved_workbook_read_back_by_name`, `the_sheets_of_a_saved_workbook_read_back_visible`, `a_formula_result_of_a_saved_workbook_reads_back_with_fifteen_digits`, `the_cells_of_a_saved_workbook_read_back_as_the_oracle_reads_them` in `sheetrs-xlsx` |
+| A sheet without the XML of a package around its cells writes the merged areas of the model in `<mergeCells>`. | `merged_areas_come_back_with_what_their_cells_hold` in `sheetrs-xlsx` |
 | A sheet that is very hidden is written as hidden, by `LibreOffice` as well, in XLSX and in ODS. | `very_hidden_sheets_saved_hidden` in `sheetrs-xlsx` |
 | Only the first cell of an array formula is written as a formula, with the `ref` of its area; the other cells hold no formula of their own. | `an_array_keeps_its_formula_in_the_first_cell_only` in `sheetrs-xlsx` |
 | The formulas of a workbook read from ODS are written as the oracle saves them. | `ods_formulas_are_written_to_xlsx_as_the_oracle_writes_them` in `sheetrs-xlsx` |
