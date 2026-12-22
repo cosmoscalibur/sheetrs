@@ -90,7 +90,11 @@ pub(crate) fn duplicate_sheet(
         None => default_copy_name(workbook, sheet),
     };
     let (copied, dropped) = copied_names(workbook, from, position, &name);
+    let frame = clipboard::copied_frame(workbook, from);
     let index = workbook.duplicate_sheet(from, &name, position)?;
+    if let Some(frame) = frame {
+        clipboard::frame_copy(workbook, index, frame)?;
+    }
     for mut copy in copied {
         copy.scope = Some(index);
         workbook.define_name(copy);

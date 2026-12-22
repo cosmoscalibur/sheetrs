@@ -601,6 +601,53 @@ fn coalesced(mut areas: Vec<Rect>) -> Vec<Rect> {
     out
 }
 
+/// The XML around the cells of a sheet as a copy of the sheet starts with it: without what the
+/// parts of the source that are not copied hold (drawings, notes, tables and printer settings),
+/// without the identifier of the source and not selected.
+pub(crate) fn copied_sheet(head: &str, tail: &str) -> (String, String) {
+    let mut head = anonymous(head);
+    head = head.replace(" tabSelected=\"1\"", "");
+    let mut tail = tail.to_owned();
+    for name in [
+        "drawing",
+        "legacyDrawing",
+        "legacyDrawingHF",
+        "picture",
+        "oleObjects",
+        "controls",
+        "tableParts",
+    ] {
+        for found in elements(&tail, name).into_iter().rev() {
+            tail.replace_range(found, "");
+        }
+    }
+    for found in elements(&tail, "pageSetup").into_iter().rev() {
+        let element = &tail[found.clone()];
+        if let Some(value) = value_of(element, "r:id") {
+            let without = element.replace(&format!(" r:id=\"{value}\""), "");
+            tail.replace_range(found, &without);
+        }
+    }
+    (head, tail)
+}
+
+/// The relationships among `relationships`, the XML of a relationships part, that the hyperlinks
+/// of a sheet name; `None` when it has none.
+pub(crate) fn link_relationships(relationships: &str) -> Option<String> {
+    let mut written = relationships.to_owned();
+    let mut kept = false;
+    for found in elements(relationships, "Relationship").into_iter().rev() {
+        if value_of(&relationships[found.clone()], "Type")
+            .is_some_and(|kind| kind.ends_with("/hyperlink"))
+        {
+            kept = true;
+        } else {
+            written.replace_range(found, "");
+        }
+    }
+    kept.then_some(written)
+}
+
 fn next_priority(tail: &str) -> u32 {
     tail.split(" priority=\"")
         .skip(1)

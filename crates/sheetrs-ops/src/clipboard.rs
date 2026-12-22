@@ -170,6 +170,24 @@ fn frame_sheet(workbook: &mut Workbook, index: usize) -> Result<(), Error> {
     if workbook.opaque().is_none() || view.opaque().is_some() || unframed(workbook, index) {
         return Ok(());
     }
+    let part = free_part(workbook);
+    let head = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<worksheet \
+                xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" \
+                xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">";
+    // It was at no place in the list of sheets of the package.
+    let mut opaque = SheetOpaque {
+        part,
+        position: usize::MAX,
+        ..SheetOpaque::default()
+    };
+    opaque.frame.head = head.as_bytes().to_vec();
+    opaque.frame.tail = b"</worksheet>".to_vec();
+    workbook.frame_sheet(index, opaque)?;
+    Ok(())
+}
+
+/// A path for the part of a sheet that was added, which no part of the package has.
+fn free_part(workbook: &Workbook) -> String {
     // A part that a deleted sheet had can have left its relationships behind.
     let left = workbook.opaque().into_iter().flat_map(|package| {
         package.parts.iter().filter_map(|part| {
@@ -183,22 +201,53 @@ fn frame_sheet(workbook: &mut Workbook, index: usize) -> Result<(), Error> {
         .chain(left)
         .collect();
     // There are more numbers than parts taken.
-    let part = (1..=taken.len() + 1)
+    (1..=taken.len() + 1)
         .map(|number| format!("xl/worksheets/frame{number}.xml"))
         .find(|part| !taken.contains(part))
-        .unwrap_or_default();
-    let head = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<worksheet \
-                xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" \
-                xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">";
-    // It was at no place in the list of sheets of the package.
-    let mut opaque = SheetOpaque {
-        part,
-        position: usize::MAX,
-        ..SheetOpaque::default()
-    };
-    opaque.frame.head = head.as_bytes().to_vec();
-    opaque.frame.tail = b"</worksheet>".to_vec();
+        .unwrap_or_default()
+}
+
+/// What a copy of a sheet takes from the package of the sheet.
+pub(crate) struct CopiedFrame {
+    opaque: SheetOpaque,
+    relationships: Option<String>,
+}
+
+/// What a copy of the sheet at `index` takes from the package; `None` when the sheet has no part
+/// in it.
+pub(crate) fn copied_frame(workbook: &Workbook, index: usize) -> Option<CopiedFrame> {
+    let opaque = workbook.sheets().nth(index)?.opaque()?.clone();
+    let relationships =
+        relationships_of(workbook, index).and_then(|text| frame_cells::link_relationships(&text));
+    Some(CopiedFrame {
+        opaque,
+        relationships,
+    })
+}
+
+/// Gives the sheet at `index`, a copy, the XML around the cells of the sheet it was copied from.
+pub(crate) fn frame_copy(
+    workbook: &mut Workbook,
+    index: usize,
+    copied: CopiedFrame,
+) -> Result<(), Error> {
+    let CopiedFrame {
+        mut opaque,
+        relationships,
+    } = copied;
+    let (head, tail) = frame_cells::copied_sheet(
+        &String::from_utf8_lossy(&opaque.frame.head),
+        &String::from_utf8_lossy(&opaque.frame.tail),
+    );
+    opaque.frame.head = head.into_bytes();
+    opaque.frame.tail = tail.into_bytes();
+    opaque.part = free_part(workbook);
+    opaque.entry = String::new();
+    opaque.position = usize::MAX;
     workbook.frame_sheet(index, opaque)?;
+    if let Some(relationships) = relationships {
+        set_relationships(workbook, index, relationships);
+    }
     Ok(())
 }
 

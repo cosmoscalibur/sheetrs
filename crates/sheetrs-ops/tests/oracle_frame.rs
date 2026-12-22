@@ -642,3 +642,61 @@ fn a_rule_whose_references_leave_the_sheet_takes_no_other_rule_with_it() -> Test
     );
     Ok(())
 }
+
+#[test]
+fn a_duplicated_sheet_keeps_what_is_around_its_cells() -> TestResult {
+    let parts = parts_after(&[Operation::DuplicateSheet {
+        sheet: "S1".to_owned(),
+        name: Some("S3".to_owned()),
+        position: 2,
+    }])?;
+    let source = held(&parts["xl/worksheets/sheet1.xml"])?;
+    assert_eq!(held(&parts["xl/worksheets/sheet3.xml"])?, source);
+    assert!(parts["xl/worksheets/_rels/sheet3.xml.rels"].contains("https://example.com/x"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_duplicated_sheet_holds_around_its_cells_what_that_of_the_oracle_holds() -> TestResult {
+    let source = format!("{DIR}/frame_duplicate_source.xlsx");
+    std::fs::write(&source, package()?)?;
+    let saved = format!("{DIR}/frame_oracle_duplicate.xlsx");
+    oracle::run(&[Case {
+        name: "duplicate".to_owned(),
+        sheets: vec![SheetSpec {
+            name: "S1".to_owned(),
+            cells: BTreeMap::new(),
+        }],
+        ops: vec![
+            Op::Open {
+                path: source,
+                filter: None,
+            },
+            Op::DuplicateSheet {
+                sheet: "S1".to_owned(),
+                name: Some("S3".to_owned()),
+                position: 2,
+            },
+            Op::SaveAs {
+                format: Format::Xlsx,
+                path: saved.clone(),
+                filter_options: None,
+            },
+        ],
+        reads: vec![],
+    }])?
+    .into_observed()?;
+    let mut archive = zip::ZipArchive::new(Cursor::new(std::fs::read(saved)?))?;
+    let mut theirs = String::new();
+    archive
+        .by_name("xl/worksheets/sheet3.xml")?
+        .read_to_string(&mut theirs)?;
+    let parts = parts_after(&[Operation::DuplicateSheet {
+        sheet: "S1".to_owned(),
+        name: Some("S3".to_owned()),
+        position: 2,
+    }])?;
+    assert_eq!(held(&parts["xl/worksheets/sheet3.xml"])?, held(&theirs)?);
+    Ok(())
+}
