@@ -2649,15 +2649,25 @@ fn value_source(args: &mut Args<'_, '_>, at: usize) -> Result<Source, Operand> {
         }),
         Operand::Array(array) => Ok(array_source(array)),
         Operand::Scalar(Value::Error(kind)) => Err(error(kind)),
-        // One value is a range of one cell.
-        Operand::Scalar(value) => Ok(Source {
+        Operand::Scalar(_) | Operand::Areas(_) => Err(parameter_error()),
+    }
+}
+
+/// The values that the functions of several criteria take, which may be one value, a range of one
+/// cell.
+fn values_of_criteria(args: &mut Args<'_, '_>) -> Result<Source, Operand> {
+    if !args.missing[0]
+        && let Operand::Scalar(value) = args.operand(0)
+        && !matches!(value, Value::Error(_))
+    {
+        return Ok(Source {
             area: None,
             rows: 1,
             columns: 1,
             cells: vec![(0, 0, value)],
-        }),
-        Operand::Areas(_) => Err(parameter_error()),
+        });
     }
+    value_source(args, 0)
 }
 
 fn source_of(args: &mut Args<'_, '_>, at: usize) -> Result<Source, Operand> {
@@ -2993,7 +3003,7 @@ fn conditional(args: &mut Args<'_, '_>, kind: Conditional) -> Operand {
     let values = if counting {
         None
     } else {
-        match value_source(args, 0) {
+        match values_of_criteria(args) {
             Ok(source) => Some(source),
             Err(failure) => return failure,
         }

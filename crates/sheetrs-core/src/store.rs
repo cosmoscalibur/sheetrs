@@ -1386,13 +1386,26 @@ impl Sheet {
             .map(|pos| moved(*pos))
             .collect();
         self.frozen_spills = self.frozen_spills.iter().map(|pos| moved(*pos)).collect();
-        self.move_areas(|area| Some((moved(area.0), moved(area.1))));
+        self.move_areas(line, |low, high, limit| {
+            crate::span_after_insertion(low, high, first, count, limit)
+        });
         Ok(())
     }
 
-    /// Moves the areas of the validations, the conditional formats and the merged cells, which
-    /// `moved` gives; an area it gives nothing for is gone, and with its last area the object.
-    fn move_areas(&mut self, moved: impl Fn((CellPos, CellPos)) -> Option<(CellPos, CellPos)>) {
+    /// Moves the areas of the validations, the conditional formats and the merged cells along
+    /// `line`, to the ends that `span` gives for the ones they have and the length of the axis; an
+    /// area it gives nothing for is gone, and with its last area the object.
+    fn move_areas(&mut self, line: Line, span: impl Fn(u32, u32, u32) -> Option<(u32, u32)>) {
+        let moved = |(a, b): (CellPos, CellPos)| match line {
+            Line::Rows => {
+                let (low, high) = span(a.row, b.row, crate::MAX_ROWS)?;
+                Some((CellPos { row: low, ..a }, CellPos { row: high, ..b }))
+            }
+            Line::Columns => {
+                let (low, high) = span(a.col, b.col, crate::MAX_COLS)?;
+                Some((CellPos { col: low, ..a }, CellPos { col: high, ..b }))
+            }
+        };
         let kept = |areas: &mut Vec<(CellPos, CellPos)>| {
             let had = !areas.is_empty();
             *areas = areas.iter().filter_map(|area| moved(*area)).collect();
@@ -1489,18 +1502,8 @@ impl Sheet {
             .filter(|pos| coordinate(**pos) < first || coordinate(**pos) >= end)
             .map(|pos| moved(*pos))
             .collect();
-        // An area loses the lines of the deletion that it covers.
-        self.move_areas(|(a, b)| {
-            if coordinate(a) >= first && coordinate(b) < end {
-                return None;
-            }
-            let at = |pos: CellPos, inside: u32| match line {
-                Line::Rows if (first..end).contains(&pos.row) => CellPos { row: inside, ..pos },
-                Line::Columns if (first..end).contains(&pos.col) => CellPos { col: inside, ..pos },
-                _ => moved(pos),
-            };
-            // A first line inside the deletion takes its place, and a last one the line before.
-            Some((at(a, first), at(b, first.saturating_sub(1))))
+        self.move_areas(line, |low, high, limit| {
+            crate::span_after_deletion(low, high, first, count, limit)
         });
         Ok(())
     }
@@ -2251,14 +2254,15 @@ impl<'a> SheetView<'a> {
         &self.sheet.validations
     }
 
-    /// The conditional formats the file had, in its order, which the operations do not change.
+    /// The conditional formats the file had, in its order. Deleting and inserting lines moves their
+    /// areas.
     #[must_use]
     pub fn conditional_formats(&self) -> &'a [crate::ConditionalFormat] {
         &self.sheet.conditional_formats
     }
 
     /// The merged areas the file had, as their first and last cells, in the order they were
-    /// read; none is a single cell and no two overlap. The operations do not change them.
+    /// read; none is a single cell and no two overlap. Deleting and inserting lines moves them.
     #[must_use]
     pub fn merged_areas(&self) -> &'a [(CellPos, CellPos)] {
         &self.sheet.merged_areas

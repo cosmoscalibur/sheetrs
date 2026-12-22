@@ -10,9 +10,8 @@ literal list, whether empty cells meet it, whether a list shows its arrow, the a
 and text). The formulas of the limits are bodies, without `=` or `of:=`, in the grammar of the
 formulas of the workbook it was read from.
 
-The validation is the one the file had: the operations that move or delete cells do not adjust
-its areas or its references (see [opaque content](opaque.md)), and the list of a sheet is not
-changed by them.
+The validation is the one the file had, with its areas moved by the lines that are deleted and
+inserted; its formulas stay as they were read (see [open defects](#open-defects)).
 
 ## Behaviour of the model
 
@@ -82,5 +81,5 @@ fail their validation builds on them.
 
 | Defect | Stage | Depends on | Why it is open |
 | --- | --- | --- | --- |
-| The formulas of a validation are not adjusted when operations move or delete cells, and its areas do not follow a cut and paste; deleting and inserting lines moves them (`rows_deleted_above_an_area_move_it_up` and the others of `moved_areas` in `sheetrs-core`). In an XLSX package the text of the part is the one the operations adjust. | operations | the references of those objects in the model | The adjustment is the semantics of those operations. |
+| The formulas of a validation are not adjusted when operations move or delete cells, and its areas do not follow a cut and paste; deleting and inserting lines moves them, so a relative reference of a formula, which counts from the first cell of the areas, reads another cell once they move (`rows_deleted_above_an_area_move_it_up` and the others of `moved_areas` in `sheetrs-core`). In an XLSX package the text of the part is the one the operations adjust. | operations | the references of those objects in the model | The adjustment is the semantics of those operations. |
 | A validation of an ODS package that the reader leaves out (a condition that is not one of the forms above) is lost when the workbook is written again after a change. | ODS writer (0.5.0) | a workbook with such a form | The reader models the forms documented above. |

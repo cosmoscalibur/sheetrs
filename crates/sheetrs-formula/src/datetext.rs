@@ -235,6 +235,9 @@ fn parse_date(text: &str) -> Option<f64> {
         // comes right before the year 1.
         let (year, rest) = signed.split_once('-')?;
         let year = full_year(digits(year, 5).filter(|year| year.len() >= 4)?)?;
+        if year == 0 {
+            return None;
+        }
         let (month, day) = rest.split_once('-')?;
         let year = if text.starts_with('-') {
             1 - year

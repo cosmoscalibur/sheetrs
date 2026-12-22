@@ -241,7 +241,7 @@ fn operation() -> impl Strategy<Value = Operation> {
                     col: col + cols,
                 })
         ),
-        1 => reference().prop_map(|target| Operation::Clear { target: target.into(), notes: false }),
+        1 => (reference(), any::<bool>()).prop_map(|(target, notes)| Operation::Clear { target: target.into(), notes }),
         1 => refs().prop_map(|target| Operation::Clear { target, notes: false }),
         1 => refs().prop_map(|target| Operation::ToValues { target }),
         1 => lines().prop_map(|target| Operation::Delete { target }),

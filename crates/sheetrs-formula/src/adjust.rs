@@ -251,60 +251,20 @@ struct Walk<'a> {
     edit: Edit,
 }
 
-/// The two ends of a span of coordinates after the deletion; `None` when all of it is deleted. A
-/// span that reaches the last coordinate of the sheet still reaches it.
+/// The two ends of a span of coordinates after the deletion, as
+/// [`sheetrs_core::span_after_deletion`] gives them.
 #[must_use]
 pub fn span(low: u32, high: u32, deletion: Deletion) -> Option<(u32, u32)> {
     let limit = limit(deletion.axis);
-    let end = deletion.first.saturating_add(deletion.count);
-    let last = |shifted: u32| {
-        if high == limit - 1 {
-            limit - 1
-        } else {
-            shifted
-        }
-    };
-    if high < deletion.first {
-        return Some((low, high));
-    }
-    if low >= end {
-        return Some((low - deletion.count, last(high - deletion.count)));
-    }
-    if low >= deletion.first && high < end {
-        return None;
-    }
-    let new_low = if low < deletion.first {
-        low
-    } else {
-        deletion.first
-    };
-    let new_high = if high >= end {
-        last(high - deletion.count)
-    } else {
-        deletion.first.checked_sub(1)?
-    };
-    Some((new_low, new_high))
+    sheetrs_core::span_after_deletion(low, high, deletion.first, deletion.count, limit)
 }
 
-/// The two ends of a span of coordinates after the insertion; `None` when it is pushed out of the
-/// sheet. A span with the insertion point inside grows, one that ends before it stays, and one
-/// that starts at it or after it moves; a span that reaches the last coordinate of the sheet
-/// still reaches it; a span of the whole axis stays whole.
+/// The two ends of a span of coordinates after the insertion, as
+/// [`sheetrs_core::span_after_insertion`] gives them.
 #[must_use]
 pub fn span_after_insertion(low: u32, high: u32, insertion: Insertion) -> Option<(u32, u32)> {
-    let last = limit(insertion.axis) - 1;
-    if low == 0 && high == last {
-        return Some((low, high));
-    }
-    let shifted = |index: u32| index.saturating_add(insertion.count).min(last);
-    if high < insertion.first {
-        Some((low, high))
-    } else if low >= insertion.first {
-        let moved = low.checked_add(insertion.count).filter(|at| *at <= last)?;
-        Some((moved, shifted(high)))
-    } else {
-        Some((low, shifted(high)))
-    }
+    let limit = limit(insertion.axis);
+    sheetrs_core::span_after_insertion(low, high, insertion.first, insertion.count, limit)
 }
 
 /// The two axes of a range, the lower one first.

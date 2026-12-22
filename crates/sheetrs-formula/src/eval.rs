@@ -946,6 +946,11 @@ fn plain_text_number(text: &str) -> Option<f64> {
     Some(if percent { parsed / 100.0 } else { parsed })
 }
 
+/// `part` without the spaces that a number allows around it.
+fn trim_number(part: &str) -> &str {
+    part.trim_matches(is_number_space)
+}
+
 /// An amount with the symbol of the currency of the locale before or after it: at most one symbol
 /// and one sign, which may follow the symbol or close the text, or parentheses around both; no
 /// percent, exponent, date or time.
@@ -954,9 +959,8 @@ fn currency_amount(text: &str) -> Option<f64> {
     if !text.contains(symbol.as_str()) {
         return None;
     }
-    let trim = |part: &str| -> String { part.trim_matches(is_number_space).to_owned() };
     let parenthesized = text.strip_prefix('(').and_then(|t| t.strip_suffix(')'));
-    let mut rest = trim(parenthesized.unwrap_or(text));
+    let mut rest = trim_number(parenthesized.unwrap_or(text));
     let mut signs = u8::from(parenthesized.is_some());
     let mut negative = parenthesized.is_some();
     let mut take_sign = |sign: char, negative: &mut bool| {
@@ -965,24 +969,24 @@ fn currency_amount(text: &str) -> Option<f64> {
     };
     if let Some(body) = rest.strip_suffix('-') {
         take_sign('-', &mut negative);
-        rest = trim(body);
+        rest = trim_number(body);
     }
     if let Some(sign) = rest.chars().next().filter(|c| matches!(c, '+' | '-')) {
         take_sign(sign, &mut negative);
-        rest = trim(&rest[1..]);
+        rest = trim_number(&rest[1..]);
     }
     let amount = if let Some(after) = rest.strip_prefix(symbol.as_str()) {
-        let mut after = trim(after);
+        let mut after = trim_number(after);
         if let Some(sign) = after.chars().next().filter(|c| matches!(c, '+' | '-')) {
             take_sign(sign, &mut negative);
-            after = trim(&after[1..]);
+            after = trim_number(&after[1..]);
         }
         after
     } else {
-        trim(rest.strip_suffix(symbol.as_str())?)
+        trim_number(rest.strip_suffix(symbol.as_str())?)
     };
     let (decimal, group) = crate::locale_scope::with(|locale| (locale.decimal(), locale.group()));
-    let (whole, fraction) = amount.split_once(decimal).unwrap_or((&amount, ""));
+    let (whole, fraction) = amount.split_once(decimal).unwrap_or((amount, ""));
     let whole = grouped_digits(whole, group)?;
     if signs > 1
         || (whole.is_empty() && fraction.is_empty())
@@ -1741,7 +1745,8 @@ fn call_node(
         "ISEVEN" | "ISODD" | "XMATCH" | "LOOKUP" | "XLOOKUP"
     ) && arguments.iter().enumerate().any(|(at, argument)| {
         // The error `#REF!` as a constant is a `#ref!` that was loaded: a name that is not found.
-        matches!(&argument.value.kind, Kind::Error(text) if text != "#REF!")
+        // `XLOOKUP` takes it as any error.
+        matches!(&argument.value.kind, Kind::Error(text) if text != "#REF!" || name == "XLOOKUP")
             && !(name == "XLOOKUP" && at == 3)
     }) {
         return constant(error(ErrorKind::Other("Err:504".into())));

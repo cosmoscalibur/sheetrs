@@ -222,6 +222,71 @@ fn push_axis_r1c1(text: &mut String, axis: AxisRef, base: u32) {
     }
 }
 
+/// The two ends of a span of rows or columns after `count` of them are deleted from `first`, on an
+/// axis of `limit`; `None` when all of it is deleted. A span that reaches the last coordinate of
+/// the sheet still reaches it.
+#[must_use]
+pub fn span_after_deletion(
+    low: u32,
+    high: u32,
+    first: u32,
+    count: u32,
+    limit: u32,
+) -> Option<(u32, u32)> {
+    let end = first.saturating_add(count);
+    let last = |shifted: u32| {
+        if high == limit - 1 {
+            limit - 1
+        } else {
+            shifted
+        }
+    };
+    if high < first {
+        return Some((low, high));
+    }
+    if low >= end {
+        return Some((low - count, last(high - count)));
+    }
+    if low >= first && high < end {
+        return None;
+    }
+    let new_low = if low < first { low } else { first };
+    let new_high = if high >= end {
+        last(high - count)
+    } else {
+        first.checked_sub(1)?
+    };
+    Some((new_low, new_high))
+}
+
+/// The two ends of a span of rows or columns after `count` of them are inserted before `first`, on
+/// an axis of `limit`; `None` when it is pushed out of the sheet. A span with the insertion point
+/// inside grows, one that ends before it stays, and one that starts at it or after it moves; a span
+/// that reaches the last coordinate of the sheet still reaches it; a span of the whole axis stays
+/// whole.
+#[must_use]
+pub fn span_after_insertion(
+    low: u32,
+    high: u32,
+    first: u32,
+    count: u32,
+    limit: u32,
+) -> Option<(u32, u32)> {
+    let last = limit - 1;
+    if low == 0 && high == last {
+        return Some((low, high));
+    }
+    let shifted = |index: u32| index.saturating_add(count).min(last);
+    if high < first {
+        Some((low, high))
+    } else if low >= first {
+        let moved = low.checked_add(count).filter(|at| *at <= last)?;
+        Some((moved, shifted(high)))
+    } else {
+        Some((low, shifted(high)))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
