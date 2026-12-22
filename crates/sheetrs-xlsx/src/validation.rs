@@ -257,7 +257,7 @@ fn push_escaped(out: &mut String, text: &str) {
     }
 }
 
-fn push_attribute(out: &mut String, name: &str, value: &str) {
+pub(crate) fn push_attribute(out: &mut String, name: &str, value: &str) {
     if !value.is_empty() {
         let _ = write!(out, " {name}=\"");
         // A line break or a tab written as it is in an attribute reads as a space.

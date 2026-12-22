@@ -6,6 +6,7 @@
 
 mod added;
 mod number;
+mod tables;
 mod text;
 
 use std::borrow::Cow;
@@ -138,7 +139,7 @@ pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(),
             &mut archive,
             options,
             "[Content_Types].xml",
-            &content_types(sheets),
+            &content_types(sheets, &tables::content_types(workbook)),
         )?;
         part(&mut archive, options, "_rels/.rels", &root_relationships())?;
         part(
@@ -170,6 +171,7 @@ pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(),
                 workbook.cell_styles().len().max(1),
             )?;
         }
+        tables::write_parts(&mut archive, options, workbook)?;
         part(
             &mut archive,
             options,
@@ -331,7 +333,7 @@ fn part<W: Write + Seek>(
     Ok(())
 }
 
-fn content_types(sheets: usize) -> String {
+fn content_types(sheets: usize, tables: &str) -> String {
     let mut out = String::from(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>"#,
     );
@@ -341,6 +343,7 @@ fn content_types(sheets: usize) -> String {
             r#"<Override PartName="/xl/worksheets/sheet{number}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>"#
         );
     }
+    out.push_str(tables);
     out.push_str("</Types>");
     out
 }
@@ -710,6 +713,10 @@ fn write_sheet<W: Write>(
             out.push_str(&crate::validation::render(sheet.validations(), &|body| {
                 translator.validation_formula(body)
             })?);
+            // A sheet of a package keeps its table parts in the package.
+            if framing.is_none() {
+                out.push_str(&tables::references(sheet.named_tables().len()));
+            }
             out.push_str("</worksheet>");
         }
     }

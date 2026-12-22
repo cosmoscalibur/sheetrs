@@ -372,3 +372,27 @@ fn the_protection_and_colors_of_cells_and_the_protection_of_a_sheet_come_back()
     assert!(read.sheet("S1").ok_or("no sheet")?.is_protected());
     Ok(())
 }
+
+#[test]
+fn a_table_of_the_model_comes_back_in_its_part() -> Result<(), Box<dyn std::error::Error>> {
+    let mut workbook = sheetrs_core::Workbook::new();
+    workbook.sheet_builder("S1").finish();
+    let pos = |row, col| sheetrs_core::CellPos { row, col };
+    let table = |name: &str, area, header, totals| sheetrs_core::Table {
+        name: name.to_owned(),
+        area,
+        header,
+        totals,
+        columns: vec!["A & <b>".to_owned(), "Val".to_owned()],
+    };
+    let tables = [
+        table("Sales", (pos(0, 0), pos(3, 1)), true, true),
+        table("Plain", (pos(5, 0), pos(6, 1)), false, false),
+    ];
+    for table in &tables {
+        workbook.add_table(0, table.clone());
+    }
+    let read = written_and_read(&workbook)?;
+    assert_eq!(read.sheet("S1").ok_or("no sheet")?.named_tables(), tables);
+    Ok(())
+}
