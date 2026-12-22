@@ -100,18 +100,30 @@ fn table_part(table: &Table, number: usize) -> String {
     }
     let width = last.col - first.col + 1;
     let _ = write!(out, r#"><tableColumns count="{width}">"#);
-    let mut taken = HashSet::new();
-    for place in 0..width {
-        let mut name = usize::try_from(place)
-            .ok()
-            .and_then(|place| table.columns.get(place))
-            .cloned()
-            .unwrap_or_default();
-        let mut suffix = place + 1;
-        while name.is_empty() || !taken.insert(name.to_lowercase()) {
-            name = format!("Column{suffix}");
-            suffix += 1;
-        }
+    let names: Vec<&str> = (0..width)
+        .map(|place| {
+            usize::try_from(place)
+                .ok()
+                .and_then(|place| table.columns.get(place))
+                .map_or("", String::as_str)
+        })
+        .collect();
+    // The names that the columns have are theirs before any other is made.
+    let mut taken: HashSet<String> = names.iter().map(|name| name.to_lowercase()).collect();
+    let mut kept = HashSet::new();
+    for (place, own) in (0..).zip(names) {
+        let name = if !own.is_empty() && kept.insert(own.to_lowercase()) {
+            own.to_owned()
+        } else {
+            let mut suffix = place + 1;
+            loop {
+                let made = format!("Column{suffix}");
+                if taken.insert(made.to_lowercase()) {
+                    break made;
+                }
+                suffix += 1;
+            }
+        };
         let _ = write!(out, r#"<tableColumn id="{}""#, place + 1);
         push_attribute(&mut out, "name", &name);
         out.push_str("/>");

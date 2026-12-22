@@ -394,5 +394,13 @@ fn a_table_of_the_model_comes_back_in_its_part() -> Result<(), Box<dyn std::erro
     }
     let read = written_and_read(&workbook)?;
     assert_eq!(read.sheet("S1").ok_or("no sheet")?.named_tables(), tables);
+
+    // A column without a name takes none that another has.
+    let mut unnamed = table("Gaps", (pos(8, 0), pos(9, 2)), true, false);
+    unnamed.columns = vec![String::new(), "Column1".to_owned(), "column1".to_owned()];
+    workbook.add_table(0, unnamed);
+    let read = written_and_read(&workbook)?;
+    let columns = &read.sheet("S1").ok_or("no sheet")?.named_tables()[2].columns;
+    assert_eq!(columns, &["Column2", "Column1", "Column3"]);
     Ok(())
 }
