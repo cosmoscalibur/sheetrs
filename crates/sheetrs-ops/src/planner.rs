@@ -388,7 +388,10 @@ impl<'a> Planner<'a> {
                 .filter(|sheet| self.known(sheet))
                 .map_or(Class::Other, Class::Clear),
             Operation::Calculate { .. } | Operation::CalculateAll { .. } => Class::Calc,
-            Operation::AddSheet { name, .. } => Class::Sheets(Some(name.clone())),
+            // One that fails, as the workbook has the name, keeps its place.
+            Operation::AddSheet { name, .. } if self.sheet_index(name).is_none() => {
+                Class::Sheets(Some(name.clone()))
+            }
             Operation::MoveSheet { .. } => Class::Sheets(None),
             Operation::RenameName { .. } => Class::Renaming,
             _ => Class::Other,
@@ -411,6 +414,19 @@ impl<'a> Planner<'a> {
         if let (Class::Lines(_, first), Class::Lines(_, second)) = (&left, &right)
             && first == second
             && self.ranges_of_sheets_matter()
+        {
+            return false;
+        }
+        // A global name whose references name no sheet is rewritten by the lines of the first
+        // sheet, which adding and moving sheets can change.
+        if matches!(
+            (&left, &right),
+            (Class::Lines(..), Class::Sheets(_)) | (Class::Sheets(_), Class::Lines(..))
+        ) && self
+            .workbook
+            .names()
+            .iter()
+            .any(|name| name.scope.is_none() && !name.expression.contains('!'))
         {
             return false;
         }
@@ -510,6 +526,9 @@ impl<'a> Planner<'a> {
             && self.known(&first.0)
             && first.2.iter().chain(&second.2).all(|(_, count)| *count > 0)
             && self.arrays_allow(&first.0, first.1, &first.2, &second.2, at)
+            && !self
+                .sheet_index(&first.0)
+                .is_some_and(|index| crate::drawings::has_drawings(self.workbook, index))
         {
             return Self::fuse_deletions(&first.0, first.1, &first.2, &second.2);
         }

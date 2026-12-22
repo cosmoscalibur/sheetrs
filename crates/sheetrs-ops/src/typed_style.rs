@@ -2,6 +2,8 @@
 //! it: the one the cell has, with that format. In the package of an XLSX workbook it is added to
 //! the styles part, after the one it is made from.
 
+use std::collections::HashMap;
+
 use sheetrs_core::{CellPos, CellStyle, PackageFormat, Workbook};
 
 use crate::notes::{attribute, spans};
@@ -36,11 +38,16 @@ fn recount(xml: &mut String, name: &str, item: &str) {
 }
 
 /// The number of the format `code` in the styles part `xml`, which is defined when it is not.
+/// The formats of the conditional formats (`<dxfs>`) are of their own and are not looked at.
 fn format_number(xml: &mut String, code: &str) -> Option<u32> {
     let written = escaped(code);
     let mut next = FIRST_DEFINED_FORMAT;
-    for found in spans(xml, "numFmt") {
-        let element = &xml[found];
+    let list = spans(xml, "numFmts").into_iter().next();
+    for found in list
+        .iter()
+        .flat_map(|list| spans(&xml[list.clone()], "numFmt"))
+    {
+        let element = &xml[list.as_ref()?.clone()][found];
         let number = attribute(element, "numFmtId")?.0.parse::<u32>().ok()?;
         if attribute(element, "formatCode").is_some_and(|(held, _)| held == written) {
             return Some(number);
@@ -48,13 +55,19 @@ fn format_number(xml: &mut String, code: &str) -> Option<u32> {
         next = next.max(number + 1);
     }
     let element = format!("<numFmt numFmtId=\"{next}\" formatCode=\"{written}\"/>");
-    if let Some((_, _, close)) = content_of(xml, "numFmts") {
-        xml.insert_str(close, &element);
-        recount(xml, "numFmts", "numFmt");
-    } else {
+    let alone = format!("<numFmts count=\"1\">{element}</numFmts>");
+    match list {
+        Some(list) if xml[list.clone()].ends_with("</numFmts>") => {
+            xml.insert_str(list.end - "</numFmts>".len(), &element);
+            recount(xml, "numFmts", "numFmt");
+        }
+        // An empty list that is one tag.
+        Some(list) => xml.replace_range(list, &alone),
         // The formats go before the fonts, which every styles part that has formats has after them.
-        let at = xml.find("<fonts")?;
-        xml.insert_str(at, &format!("<numFmts count=\"1\">{element}</numFmts>"));
+        None => {
+            let at = xml.find("<fonts")?;
+            xml.insert_str(at, &alone);
+        }
     }
     Some(next)
 }
@@ -87,9 +100,19 @@ fn cell_format(xml: &mut String, base: usize, code: &str) -> Option<usize> {
     Some(added)
 }
 
+/// The styles that the formats of what is typed have given, by the style they were made from and
+/// the format: the package is read and written once for each, not once for each cell.
+pub(crate) type Given = HashMap<(u32, &'static str), Option<u32>>;
+
 /// Gives the cell at `pos` of the sheet at index `sheet` the number format `code` when it has the
 /// General one. A package other than XLSX keeps its styles as they are.
-pub(crate) fn give_format(workbook: &mut Workbook, sheet: usize, pos: CellPos, code: &str) {
+pub(crate) fn give_format(
+    workbook: &mut Workbook,
+    given: &mut Given,
+    sheet: usize,
+    pos: CellPos,
+    code: &'static str,
+) {
     let base = workbook
         .sheets()
         .nth(sheet)
@@ -99,11 +122,25 @@ pub(crate) fn give_format(workbook: &mut Workbook, sheet: usize, pos: CellPos, c
     if held.is_some_and(|style| &*style.number_format != "General") {
         return;
     }
+    let number = *given
+        .entry((base, code))
+        .or_insert_with(|| with_format(workbook, base, code));
+    if let Some(number) = number {
+        workbook.set_cell_style(sheet, pos, number);
+    }
+}
+
+/// The number of the style that is the one numbered `base` with the number format `code`.
+fn with_format(workbook: &mut Workbook, base: u32, code: &str) -> Option<u32> {
     let style = CellStyle {
         number_format: code.into(),
-        ..held.cloned().unwrap_or_default()
+        ..workbook
+            .cell_styles()
+            .get(base as usize)
+            .cloned()
+            .unwrap_or_default()
     };
-    let number = match workbook.opaque() {
+    match workbook.opaque() {
         None => Some(workbook.style_for(style)),
         Some(package) if package.format == PackageFormat::Xlsx => {
             let mut package = package.clone();
@@ -125,8 +162,35 @@ pub(crate) fn give_format(workbook: &mut Workbook, sheet: usize, pos: CellPos, c
             })
         }
         Some(_) => None,
-    };
-    if let Some(number) = number {
-        workbook.set_cell_style(sheet, pos, number);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The styles part with the list of formats `formats` after `0%` is given to its only style.
+    fn given(formats: &str) -> String {
+        let mut xml = format!(
+            "<styleSheet>{formats}<fonts count=\"1\"/><cellXfs count=\"1\"><xf numFmtId=\"0\"/></cellXfs>\
+             <dxfs><dxf><numFmt numFmtId=\"170\" formatCode=\"0.000\"/></dxf></dxfs></styleSheet>"
+        );
+        cell_format(&mut xml, 0, "0.000").expect("a style");
+        xml
+    }
+
+    #[test]
+    fn a_format_of_a_conditional_format_is_not_taken_for_that_of_a_cell() {
+        let xml = given("");
+        assert!(
+            xml.contains("<numFmts count=\"1\"><numFmt numFmtId=\"164\""),
+            "{xml}"
+        );
+    }
+
+    #[test]
+    fn an_empty_list_of_formats_of_one_tag_is_filled() {
+        let xml = given("<numFmts count=\"0\"/>");
+        assert_eq!(xml.matches("<numFmts").count(), 1, "{xml}");
     }
 }

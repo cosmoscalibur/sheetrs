@@ -74,10 +74,23 @@ pub(crate) fn cell_name(row: u32, column: u32) -> String {
 
 /// The value of the attribute `name` of the tag that starts at `tag`, and where its value is.
 pub(crate) fn attribute<'t>(tag: &'t str, name: &str) -> Option<(&'t str, std::ops::Range<usize>)> {
-    let needle = format!(" {name}=\"");
-    let start = tag.find(&needle)? + needle.len();
-    let end = start + tag[start..].find('"')?;
-    Some((&tag[start..end], start..end))
+    let mut at = 0;
+    loop {
+        let found = at + tag[at..].find(name)?;
+        at = found + name.len();
+        if !tag[..found].ends_with(|c: char| c.is_ascii_whitespace()) {
+            continue;
+        }
+        let rest = tag[at..].trim_start();
+        let Some(rest) = rest.strip_prefix('=') else {
+            continue;
+        };
+        let rest = rest.trim_start();
+        let quote = rest.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        let start = tag.len() - rest.len() + 1;
+        let end = start + tag[start..].find(quote)?;
+        return Some((&tag[start..end], start..end));
+    }
 }
 
 /// The part with the texts of the notes, with the notes of `steps` moved and the ones whose cell is
@@ -390,7 +403,7 @@ pub(crate) fn spans(xml: &str, name: &str) -> Vec<std::ops::Range<usize>> {
     while let Some(start) = xml[at..].find(&open).map(|found| at + found) {
         let after = start + open.len();
         at = after;
-        if !xml[after..].starts_with([' ', '>', '/']) {
+        if !xml[after..].starts_with(|c: char| c.is_ascii_whitespace() || matches!(c, '>' | '/')) {
             continue;
         }
         let Some(tag_end) = xml[after..].find('>').map(|end| after + end) else {
@@ -878,6 +891,16 @@ mod tests {
         assert_eq!(
             (model.author.as_str(), model.paragraphs.clone()),
             ("A & B", vec!["x < A".to_owned(), "y".to_owned()])
+        );
+    }
+
+    #[test]
+    fn an_attribute_is_found_whatever_separates_and_quotes_it() {
+        let tag = "<xf\n\tapplyNumberFormat = '1' numFmtId=\"4\">";
+        let value = |name| attribute(tag, name).map(|(value, _)| value);
+        assert_eq!(
+            (value("applyNumberFormat"), value("numFmtId"), value("Id")),
+            (Some("1"), Some("4"), None)
         );
     }
 }

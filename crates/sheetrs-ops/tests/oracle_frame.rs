@@ -1198,6 +1198,8 @@ fn typed_values_take_the_formats_that_the_oracle_gives_them() -> TestResult {
         "12:30",
         "25:00",
         "1/2/2020 10:00",
+        "2020-01-02 10:00",
+        "15-Jan-2023",
         "1e3",
         "$5",
         "1 1/2",
@@ -1245,5 +1247,19 @@ fn typed_values_take_the_formats_that_the_oracle_gives_them() -> TestResult {
         }
     }
     assert!(differences.is_empty(), "{}", differences.join("\n"));
+    Ok(())
+}
+
+#[test]
+fn deletions_of_a_sheet_with_drawings_keep_their_order() -> TestResult {
+    let workbook = sheetrs_xlsx::read(Cursor::new(charted_package()?))?;
+    let plan = [
+        Operation::delete_rows("S2", 0, 1),
+        Operation::delete_rows("S2", 0, 1),
+    ];
+    assert_eq!(
+        sheetrs_ops::optimize(&workbook, &plan).operations().len(),
+        2
+    );
     Ok(())
 }

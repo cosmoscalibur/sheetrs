@@ -1320,3 +1320,12 @@ fn deletions_fuse_past_a_renamed_name() {
 fn deletions_keep_their_order_around_a_new_sheet_when_a_range_of_sheets_is_read() {
     assert_eq!(planned_around(add_sheet(), "SUM(S1:S3!$A$1)"), 3);
 }
+
+#[test]
+fn deletions_keep_their_order_around_a_moved_sheet_when_a_name_reads_the_first_one() {
+    let moved = Operation::MoveSheet {
+        sheet: "S2".to_owned(),
+        position: 0,
+    };
+    assert_eq!(planned_around(moved, "$A$5"), 3);
+}
