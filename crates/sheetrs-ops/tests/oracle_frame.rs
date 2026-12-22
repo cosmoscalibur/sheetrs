@@ -56,8 +56,66 @@ fn sheet_part() -> String {
 /// A package of two sheets whose first one holds merged cells, two conditional formats, two
 /// validations and a hyperlink.
 fn package() -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-    let empty = format!("<worksheet xmlns=\"{MAIN}\"><sheetData/></worksheet>");
-    let parts = [
+    package_with(format!(
+        "<worksheet xmlns=\"{MAIN}\"><sheetData/></worksheet>"
+    ))
+}
+
+/// The package of [`package`] with `second` as the part of its second sheet.
+fn package_with(second: String) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    zipped(&parts_with(second))
+}
+
+/// The package of [`package`] with notes in `A1` and `A2` of its first sheet. It is apart because
+/// the office dies when it closes after it has read them.
+fn noted_package() -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let mut parts = parts_with(format!(
+        "<worksheet xmlns=\"{MAIN}\"><sheetData/></worksheet>"
+    ));
+    for (name, text) in &mut parts {
+        match *name {
+            "[Content_Types].xml" => {
+                *text = text.replace(
+                    "</Types>",
+                    "<Override PartName=\"/xl/comments1.xml\" ContentType=\"application/vnd.\
+                     openxmlformats-officedocument.spreadsheetml.comments+xml\"/></Types>",
+                );
+            }
+            "xl/worksheets/_rels/sheet1.xml.rels" => {
+                *text = text.replace(
+                    "</Relationships>",
+                    &format!(
+                        "<Relationship Id=\"rId10\" Type=\"{RELATIONSHIPS}/comments\" \
+                         Target=\"../comments1.xml\"/></Relationships>"
+                    ),
+                );
+            }
+            _ => {}
+        }
+    }
+    parts.push((
+        "xl/comments1.xml",
+        format!(
+            "<comments xmlns=\"{MAIN}\"><authors><author>a</author></authors><commentList>\
+             <comment ref=\"A1\" authorId=\"0\"><text><t>first</t></text></comment>\
+             <comment ref=\"A2\" authorId=\"0\"><text><t>second</t></text></comment>\
+             </commentList></comments>"
+        ),
+    ));
+    zipped(&parts)
+}
+
+fn zipped(parts: &[(&str, String)]) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, text) in parts {
+        zip.start_file(*name, zip::write::SimpleFileOptions::default())?;
+        zip.write_all(text.as_bytes())?;
+    }
+    Ok(zip.finish()?.into_inner())
+}
+
+fn parts_with(second: String) -> Vec<(&'static str, String)> {
+    Vec::from([
         (
             "[Content_Types].xml",
             format!(
@@ -67,8 +125,6 @@ fn package() -> Result<Vec<u8>, Box<dyn std::error::Error>> {
                  <Override PartName=\"/xl/workbook.xml\" ContentType=\"{TYPES}.sheet.main+xml\"/>\
                  <Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"{TYPES}.worksheet+xml\"/>\
                  <Override PartName=\"/xl/worksheets/sheet2.xml\" ContentType=\"{TYPES}.worksheet+xml\"/>\
-                 <Override PartName=\"/xl/comments1.xml\" ContentType=\"application/vnd.\
-                 openxmlformats-officedocument.spreadsheetml.comments+xml\"/>\
                  <Override PartName=\"/xl/styles.xml\" ContentType=\"{TYPES}.styles+xml\"/></Types>"
             ),
         ),
@@ -110,27 +166,11 @@ fn package() -> Result<Vec<u8>, Box<dyn std::error::Error>> {
             format!(
                 "<Relationships xmlns=\"{PACKAGE}\"><Relationship Id=\"rId9\" \
                  Type=\"{RELATIONSHIPS}/hyperlink\" Target=\"https://example.com/x\" \
-                 TargetMode=\"External\"/><Relationship Id=\"rId10\" \
-                 Type=\"{RELATIONSHIPS}/comments\" Target=\"../comments1.xml\"/></Relationships>"
+                 TargetMode=\"External\"/></Relationships>"
             ),
         ),
-        ("xl/worksheets/sheet2.xml", empty),
-        (
-            "xl/comments1.xml",
-            format!(
-                "<comments xmlns=\"{MAIN}\"><authors><author>a</author></authors><commentList>\
-                 <comment ref=\"A1\" authorId=\"0\"><text><t>first</t></text></comment>\
-                 <comment ref=\"A2\" authorId=\"0\"><text><t>second</t></text></comment>\
-                 </commentList></comments>"
-            ),
-        ),
-    ];
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    for (name, text) in parts {
-        zip.start_file(name, zip::write::SimpleFileOptions::default())?;
-        zip.write_all(text.as_bytes())?;
-    }
-    Ok(zip.finish()?.into_inner())
+        ("xl/worksheets/sheet2.xml", second),
+    ])
 }
 
 /// The cells of an A1 area.
@@ -548,7 +588,15 @@ fn what_is_around_the_cells_is_placed_in_a_sheet_that_was_added() -> TestResult 
 fn parts_after(
     operations: &[Operation],
 ) -> Result<BTreeMap<String, String>, Box<dyn std::error::Error>> {
-    let mut workbook = sheetrs_xlsx::read(Cursor::new(package()?))?;
+    parts_of(package()?, operations)
+}
+
+/// The parts that the workbook of `bytes` is written with after `operations`.
+fn parts_of(
+    bytes: Vec<u8>,
+    operations: &[Operation],
+) -> Result<BTreeMap<String, String>, Box<dyn std::error::Error>> {
+    let mut workbook = sheetrs_xlsx::read(Cursor::new(bytes))?;
     execute_with(
         &mut workbook,
         operations,
@@ -655,6 +703,43 @@ fn a_rule_whose_references_leave_the_sheet_takes_no_other_rule_with_it() -> Test
     Ok(())
 }
 
+/// A sheet with a conditional format and a validation that read cells of the first one.
+fn reading_part() -> String {
+    format!(
+        "<worksheet xmlns=\"{MAIN}\"><sheetData/><conditionalFormatting sqref=\"A1:A3\">\
+         <cfRule type=\"expression\" dxfId=\"0\" priority=\"1\"><formula>S1!$A$5&gt;0</formula>\
+         </cfRule></conditionalFormatting><dataValidations count=\"1\"><dataValidation \
+         type=\"custom\" sqref=\"C1:C3\"><formula1>SUM(S1!$A$4:$A$6)&gt;0</formula1>\
+         </dataValidation></dataValidations></worksheet>"
+    )
+}
+
+#[test]
+fn deleted_rows_move_what_the_rules_of_other_sheets_read() -> TestResult {
+    let mut workbook = sheetrs_xlsx::read(Cursor::new(package_with(reading_part())?))?;
+    sheetrs_ops::apply_in(
+        &mut workbook,
+        &Operation::Delete {
+            target: sheetrs_ops::RowsRef {
+                sheet: "S1".to_owned(),
+                first: 1,
+                count: 1,
+            }
+            .into(),
+        },
+        &sheetrs_ops::Clipboard::new(),
+    )?;
+    let mut written = Cursor::new(Vec::new());
+    sheetrs_xlsx::write(&workbook, &mut written)?;
+    let [_, second] = sheets_of(&written.into_inner())?;
+    assert_eq!(second.formats.keys().collect::<Vec<_>>(), ["S1!$A$4&gt;0"]);
+    assert_eq!(
+        second.validations.keys().collect::<Vec<_>>(),
+        ["SUM(S1!$A$3:$A$5)&gt;0"]
+    );
+    Ok(())
+}
+
 #[test]
 fn a_duplicated_sheet_keeps_what_is_around_its_cells() -> TestResult {
     let parts = parts_after(&[Operation::DuplicateSheet {
@@ -705,7 +790,7 @@ fn noted(cells: &[(&str, &str)]) -> BTreeMap<String, String> {
 
 #[test]
 fn the_notes_of_copied_cells_go_with_them() -> TestResult {
-    let parts = parts_after(&[copy("A1:A3")?, paste("S2", "C1")?])?;
+    let parts = parts_of(noted_package()?, &[copy("A1:A3")?, paste("S2", "C1")?])?;
     assert_eq!(
         notes_of(&parts, 2)?,
         noted(&[("C1", "first"), ("C2", "second")])
@@ -715,19 +800,22 @@ fn the_notes_of_copied_cells_go_with_them() -> TestResult {
 
 #[test]
 fn a_pasted_cell_without_a_note_takes_away_the_one_under_it() -> TestResult {
-    let parts = parts_after(&[copy("B1")?, paste("S1", "A1")?])?;
+    let parts = parts_of(noted_package()?, &[copy("B1")?, paste("S1", "A1")?])?;
     assert_eq!(notes_of(&parts, 1)?, noted(&[("A2", "second")]));
     Ok(())
 }
 
 #[test]
 fn the_notes_of_cut_cells_move_with_them() -> TestResult {
-    let parts = parts_after(&[
-        Operation::Cut {
-            target: reference("S1", "A1:A3")?.into(),
-        },
-        paste("S1", "D1")?,
-    ])?;
+    let parts = parts_of(
+        noted_package()?,
+        &[
+            Operation::Cut {
+                target: reference("S1", "A1:A3")?.into(),
+            },
+            paste("S1", "D1")?,
+        ],
+    )?;
     assert_eq!(
         notes_of(&parts, 1)?,
         noted(&[("D1", "first"), ("D2", "second")])
@@ -737,11 +825,14 @@ fn the_notes_of_cut_cells_move_with_them() -> TestResult {
 
 #[test]
 fn a_duplicated_sheet_has_the_notes_of_its_source() -> TestResult {
-    let parts = parts_after(&[Operation::DuplicateSheet {
-        sheet: "S1".to_owned(),
-        name: Some("S3".to_owned()),
-        position: 2,
-    }])?;
+    let parts = parts_of(
+        noted_package()?,
+        &[Operation::DuplicateSheet {
+            sheet: "S1".to_owned(),
+            name: Some("S3".to_owned()),
+            position: 2,
+        }],
+    )?;
     assert_eq!(notes_of(&parts, 3)?, notes_of(&parts, 1)?);
     Ok(())
 }
@@ -788,5 +879,57 @@ fn a_duplicated_sheet_holds_around_its_cells_what_that_of_the_oracle_holds() -> 
         position: 2,
     }])?;
     assert_eq!(held(&parts["xl/worksheets/sheet3.xml"])?, held(&theirs)?);
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn deleted_rows_leave_the_rules_of_other_sheets_as_in_the_oracle() -> TestResult {
+    let bytes = package_with(reading_part())?;
+    let source = format!("{DIR}/frame_elsewhere_source.xlsx");
+    std::fs::write(&source, &bytes)?;
+    let saved = format!("{DIR}/frame_oracle_elsewhere.xlsx");
+    oracle::run(&[Case {
+        name: "elsewhere".to_owned(),
+        sheets: vec![SheetSpec {
+            name: "S1".to_owned(),
+            cells: BTreeMap::new(),
+        }],
+        ops: vec![
+            Op::Open {
+                path: source,
+                filter: None,
+            },
+            Op::DeleteRows {
+                sheet: "S1".to_owned(),
+                rows: "2".to_owned(),
+            },
+            Op::SaveAs {
+                format: Format::Xlsx,
+                path: saved.clone(),
+                filter_options: None,
+            },
+        ],
+        reads: vec![],
+    }])?
+    .into_observed()?;
+    let [_, theirs] = sheets_of(&std::fs::read(saved)?)?;
+    let mut workbook = sheetrs_xlsx::read(Cursor::new(bytes))?;
+    sheetrs_ops::apply_in(
+        &mut workbook,
+        &Operation::Delete {
+            target: sheetrs_ops::RowsRef {
+                sheet: "S1".to_owned(),
+                first: 1,
+                count: 1,
+            }
+            .into(),
+        },
+        &sheetrs_ops::Clipboard::new(),
+    )?;
+    let mut written = Cursor::new(Vec::new());
+    sheetrs_xlsx::write(&workbook, &mut written)?;
+    let [_, ours] = sheets_of(&written.into_inner())?;
+    assert_eq!(ours, theirs);
     Ok(())
 }

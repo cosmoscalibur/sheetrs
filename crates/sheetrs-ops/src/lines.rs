@@ -627,6 +627,62 @@ fn change_span(workbook: &mut Workbook, target: usize, edits: &[Edit]) -> Result
     for name in renamed {
         workbook.define_name_replacing(name);
     }
+    change_elsewhere(workbook, target, edits, &sheet_refs, &name_refs)
+}
+
+/// Writes again the formulas that read what the `edits` of the sheet at index `target` move among
+/// those that the package keeps as text outside the XML of that sheet: the conditional formats and
+/// validations of the other sheets, and the defined names that the model does not hold.
+fn change_elsewhere(
+    workbook: &mut Workbook,
+    target: usize,
+    edits: &[Edit],
+    sheet_refs: &[&str],
+    name_refs: &[&str],
+) -> Result<(), Error> {
+    // `current` is the sheet of the formula, whose references without one read it.
+    let moved = |formula: &str, current: usize| {
+        let context = Context {
+            names: name_refs,
+            sheets: Some(sheet_refs),
+        };
+        let Ok(expression) = parse(formula, Dialect::Ooxml, context) else {
+            return formula.to_owned();
+        };
+        let expression = keep_reference_errors(expression);
+        let after = edits.iter().fold(expression.clone(), |after, edit| {
+            adjust_span(&after, sheet_refs, current, *edit)
+        });
+        if after == expression {
+            formula.to_owned()
+        } else {
+            print(&after, Dialect::Ooxml)
+        }
+    };
+    for index in (0..sheet_refs.len()).filter(|index| *index != target) {
+        workbook.edit_sheet_opaque(index, |opaque| {
+            let tail = String::from_utf8_lossy(&opaque.frame.tail);
+            let written = frame::rewrite_formulas(&tail, &|formula| moved(formula, index));
+            if written != tail {
+                opaque.frame.tail = written.into_bytes();
+            }
+        })?;
+    }
+    if let Some(package) = workbook.opaque() {
+        // A defined name of the package names its sheets, so it is in none.
+        let names: Vec<String> = package
+            .defined_names
+            .iter()
+            .map(|element| {
+                frame::rewrite_element_text(element, &|formula| moved(formula, usize::MAX))
+            })
+            .collect();
+        if names != package.defined_names {
+            let mut package = package.clone();
+            package.defined_names = names;
+            workbook.set_opaque(package);
+        }
+    }
     Ok(())
 }
 
