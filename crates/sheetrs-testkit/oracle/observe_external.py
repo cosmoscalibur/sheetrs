@@ -49,6 +49,9 @@ FORMULAS = [
     "TYPE([1]Data!A3)",
     "TYPE([1]Data!A9)",
     "COUNTIF([1]Data!A1:A9,\"x\")",
+    "[1]!total",
+    "SUM([1]!both)",
+    "[1]!missing",
 ]
 
 

@@ -303,6 +303,27 @@ impl Parser<'_> {
             self.at += 1;
         }
         let first: String = self.chars[start..self.at].iter().collect();
+        // `[1]!total` is a name of the other document, which nothing defines here.
+        if sheetrs_core::external_sheet(&first).is_some_and(|(_, sheet)| sheet.is_empty())
+            && self.peek() == Some('!')
+        {
+            self.at += 1;
+            let name = self.at;
+            while self
+                .peek()
+                .is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '.'))
+            {
+                self.at += 1;
+            }
+            return if self.at == name {
+                Err(Error)
+            } else {
+                Ok(Kind::Name {
+                    text: self.chars[start..self.at].iter().collect(),
+                    defined: false,
+                })
+            };
+        }
         let plain = sheetrs_core::external_sheet(&first).is_some_and(|(_, sheet)| {
             !sheet.is_empty()
                 && sheet

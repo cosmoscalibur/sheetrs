@@ -288,7 +288,7 @@ fn a_text_that_cannot_be_read_keeps_its_cached_value() -> Result<(), Box<dyn Std
         0,
         0,
         Value::Number(5.0),
-        Some("[1]!total"),
+        Some("[1]Ext!total"),
         true,
     )?;
     sheet.finish();
@@ -307,7 +307,7 @@ fn a_text_that_cannot_be_read_is_counted_as_unread() -> Result<(), Box<dyn StdEr
         0,
         0,
         Value::Number(5.0),
-        Some("[1]!total"),
+        Some("[1]Ext!total"),
         true,
     )?;
     sheet.finish();

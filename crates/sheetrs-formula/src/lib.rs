@@ -109,6 +109,7 @@ fn names_table(expression: &ast::Expr) -> bool {
     visit(expression, &mut |kind| {
         found |= match kind {
             ast::Kind::TableReference { .. } => true,
+            ast::Kind::Name { text, .. } => text.starts_with('['),
             ast::Kind::Reference(reference) => reference
                 .sheets
                 .as_ref()
