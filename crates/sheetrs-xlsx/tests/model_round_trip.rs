@@ -402,5 +402,11 @@ fn a_table_of_the_model_comes_back_in_its_part() -> Result<(), Box<dyn std::erro
     let read = written_and_read(&workbook)?;
     let columns = &read.sheet("S1").ok_or("no sheet")?.named_tables()[2].columns;
     assert_eq!(columns, &["Column2", "Column1", "Column3"]);
+
+    // A table without a row of data has no part.
+    workbook.add_table(0, table("Bare", (pos(11, 0), pos(11, 1)), true, false));
+    workbook.add_table(0, table("Ends", (pos(13, 0), pos(14, 1)), true, true));
+    let read = written_and_read(&workbook)?;
+    assert_eq!(read.sheet("S1").ok_or("no sheet")?.named_tables().len(), 3);
     Ok(())
 }

@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::io::{Seek, Write};
 
-use sheetrs_core::{Table, Workbook};
+use sheetrs_core::{SheetView, Table, Workbook};
 use zip::write::{SimpleFileOptions, ZipWriter};
 
 use super::{RELATIONSHIPS_NAMESPACE, address, part};
@@ -13,8 +13,17 @@ use crate::validation::push_attribute;
 
 const CONTENT_TYPE: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml";
 
-/// The `<tableParts>` of a sheet with `count` tables, whose relationships are numbered from 1.
-pub(super) fn references(count: usize) -> String {
+/// The tables of `sheet` that have a row of data, the ones that `LibreOffice` writes a part for.
+fn written(sheet: SheetView<'_>) -> impl Iterator<Item = &Table> {
+    sheet.named_tables().iter().filter(|table| {
+        let (first, last) = table.area;
+        last.row - first.row >= u32::from(table.header) + u32::from(table.totals)
+    })
+}
+
+/// The `<tableParts>` of `sheet`, whose relationships are numbered from 1.
+pub(super) fn references(sheet: SheetView<'_>) -> String {
+    let count = written(sheet).count();
     if count == 0 {
         return String::new();
     }
@@ -28,10 +37,7 @@ pub(super) fn references(count: usize) -> String {
 
 /// The overrides of the content types of the table parts of `workbook`.
 pub(super) fn content_types(workbook: &Workbook) -> String {
-    let count: usize = workbook
-        .sheets()
-        .map(|sheet| sheet.named_tables().len())
-        .sum();
+    let count: usize = workbook.sheets().map(|sheet| written(sheet).count()).sum();
     let mut out = String::new();
     for number in 1..=count {
         let _ = write!(
@@ -51,13 +57,13 @@ pub(super) fn write_parts<W: Write + Seek>(
 ) -> Result<(), Error> {
     let mut number = 0;
     for (index, sheet) in workbook.sheets().enumerate() {
-        if sheet.named_tables().is_empty() {
+        if written(sheet).next().is_none() {
             continue;
         }
         let mut relationships = String::from(
             r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
         );
-        for (place, table) in sheet.named_tables().iter().enumerate() {
+        for (place, table) in written(sheet).enumerate() {
             number += 1;
             let _ = write!(
                 relationships,

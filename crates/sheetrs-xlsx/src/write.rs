@@ -715,7 +715,7 @@ fn write_sheet<W: Write>(
             })?);
             // A sheet of a package keeps its table parts in the package.
             if framing.is_none() {
-                out.push_str(&tables::references(sheet.named_tables().len()));
+                out.push_str(&tables::references(sheet));
             }
             out.push_str("</worksheet>");
         }
