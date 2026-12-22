@@ -11,6 +11,7 @@ mod columns;
 mod execute;
 mod find;
 mod frame;
+mod frame_cells;
 mod line_sizes;
 mod lines;
 mod matcher;

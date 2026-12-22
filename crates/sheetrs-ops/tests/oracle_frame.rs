@@ -1,0 +1,323 @@
+//! The merged cells, conditional formats, validations and hyperlinks of an XLSX sheet travel with
+//! the cells that are copied or cut as the oracle has them when it saves the package.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::io::{Cursor, Read, Write};
+
+use sheetrs_core::{CellPos, CellRef};
+use sheetrs_ops::{CellsRef, Operation, apply};
+use sheetrs_testkit::case::{Case, Format, Op, SheetSpec};
+use sheetrs_testkit::oracle;
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+const DIR: &str = env!("CARGO_TARGET_TMPDIR");
+
+const MAIN: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+const RELATIONSHIPS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const PACKAGE: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
+const TYPES: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml";
+
+fn sheet_part() -> String {
+    let mut rows = String::new();
+    for row in 1..=3 {
+        let _ = write!(rows, "<row r=\"{row}\"><c r=\"A{row}\"><v>{row}</v></c>");
+        let _ = write!(rows, "<c r=\"C{row}\"><v>{}</v></c></row>", row * 10);
+    }
+    let rule = |sqref: &str, priority: u32, formula: &str| {
+        format!(
+            "<conditionalFormatting sqref=\"{sqref}\"><cfRule type=\"expression\" dxfId=\"0\" \
+             priority=\"{priority}\"><formula>{formula}</formula></cfRule></conditionalFormatting>"
+        )
+    };
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<worksheet xmlns=\"{MAIN}\" \
+         xmlns:r=\"{RELATIONSHIPS}\"><sheetData>{rows}</sheetData><mergeCells count=\"1\"><mergeCell \
+         ref=\"A2:B2\"/></mergeCells>{}{}<dataValidations count=\"2\"><dataValidation type=\"list\" \
+         sqref=\"D1\"><formula1>$A$1:$A$3</formula1></dataValidation><dataValidation type=\"custom\" \
+         sqref=\"D2\"><formula1>$C$1&gt;0</formula1></dataValidation></dataValidations><hyperlinks>\
+         <hyperlink ref=\"C3\" r:id=\"rId9\"/></hyperlinks></worksheet>",
+        rule("C1:C3", 1, "$A$1&gt;0"),
+        rule("E1:E3", 2, "SUM($A$1:$A$3)&gt;0"),
+    )
+}
+
+/// A package of two sheets whose first one holds merged cells, two conditional formats, two
+/// validations and a hyperlink.
+fn package() -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let empty = format!("<worksheet xmlns=\"{MAIN}\"><sheetData/></worksheet>");
+    let parts = [
+        (
+            "[Content_Types].xml",
+            format!(
+                "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\
+                 <Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.\
+                 relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/>\
+                 <Override PartName=\"/xl/workbook.xml\" ContentType=\"{TYPES}.sheet.main+xml\"/>\
+                 <Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"{TYPES}.worksheet+xml\"/>\
+                 <Override PartName=\"/xl/worksheets/sheet2.xml\" ContentType=\"{TYPES}.worksheet+xml\"/>\
+                 <Override PartName=\"/xl/styles.xml\" ContentType=\"{TYPES}.styles+xml\"/></Types>"
+            ),
+        ),
+        (
+            "_rels/.rels",
+            format!(
+                "<Relationships xmlns=\"{PACKAGE}\"><Relationship Id=\"rId1\" \
+                 Type=\"{RELATIONSHIPS}/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>"
+            ),
+        ),
+        (
+            "xl/workbook.xml",
+            format!(
+                "<workbook xmlns=\"{MAIN}\" xmlns:r=\"{RELATIONSHIPS}\"><sheets><sheet name=\"S1\" \
+                 sheetId=\"1\" r:id=\"rId1\"/><sheet name=\"S2\" sheetId=\"2\" r:id=\"rId2\"/></sheets></workbook>"
+            ),
+        ),
+        (
+            "xl/_rels/workbook.xml.rels",
+            format!(
+                "<Relationships xmlns=\"{PACKAGE}\"><Relationship Id=\"rId1\" \
+                 Type=\"{RELATIONSHIPS}/worksheet\" Target=\"worksheets/sheet1.xml\"/><Relationship \
+                 Id=\"rId2\" Type=\"{RELATIONSHIPS}/worksheet\" Target=\"worksheets/sheet2.xml\"/>\
+                 <Relationship Id=\"rId3\" Type=\"{RELATIONSHIPS}/styles\" Target=\"styles.xml\"/></Relationships>"
+            ),
+        ),
+        (
+            "xl/styles.xml",
+            format!(
+                "<styleSheet xmlns=\"{MAIN}\"><fonts count=\"1\"><font/></fonts><fills count=\"1\"><fill/></fills>\
+                 <borders count=\"1\"><border/></borders><cellStyleXfs count=\"1\"><xf/></cellStyleXfs>\
+                 <cellXfs count=\"1\"><xf/></cellXfs><dxfs count=\"1\"><dxf><fill><patternFill><bgColor \
+                 rgb=\"FFFF0000\"/></patternFill></fill></dxf></dxfs></styleSheet>"
+            ),
+        ),
+        ("xl/worksheets/sheet1.xml", sheet_part()),
+        (
+            "xl/worksheets/_rels/sheet1.xml.rels",
+            format!(
+                "<Relationships xmlns=\"{PACKAGE}\"><Relationship Id=\"rId9\" \
+                 Type=\"{RELATIONSHIPS}/hyperlink\" Target=\"https://example.com/x\" \
+                 TargetMode=\"External\"/></Relationships>"
+            ),
+        ),
+        ("xl/worksheets/sheet2.xml", empty),
+    ];
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, text) in parts {
+        zip.start_file(name, zip::write::SimpleFileOptions::default())?;
+        zip.write_all(text.as_bytes())?;
+    }
+    Ok(zip.finish()?.into_inner())
+}
+
+/// The cells of an A1 area.
+fn cells_of(area: &str) -> Result<Vec<(u32, u32)>, Box<dyn std::error::Error>> {
+    let (from, to) = area.split_once(':').unwrap_or((area, area));
+    let (from, to) = (at(from)?, at(to)?);
+    Ok((from.row..=to.row)
+        .flat_map(|row| (from.col..=to.col).map(move |col| (row, col)))
+        .collect())
+}
+
+fn at(address: &str) -> Result<CellPos, Box<dyn std::error::Error>> {
+    let reference = CellRef::from_a1(address)?;
+    Ok(CellPos {
+        row: reference.row.index,
+        col: reference.col.index,
+    })
+}
+
+/// The value of the attribute `name` of a start tag.
+fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let needle = format!(" {name}=\"");
+    let rest = &tag[tag.find(&needle)? + needle.len()..];
+    rest.split('"').next()
+}
+
+/// The text of the first element called `name` in `text`.
+fn content<'a>(text: &'a str, name: &str) -> Option<&'a str> {
+    let rest = &text[text.find(&format!("<{name}>"))? + name.len() + 2..];
+    rest.split("</").next()
+}
+
+fn plain(formula: &str) -> String {
+    formula.replace("&apos;", "").replace('\'', "")
+}
+
+/// What the XML of a sheet holds around its cells, whatever the order it writes it in: the merged
+/// areas and the hyperlinks, and the cells of each rule by its formula.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Held {
+    merges: BTreeSet<String>,
+    links: BTreeSet<String>,
+    formats: BTreeMap<String, BTreeSet<(u32, u32)>>,
+    validations: BTreeMap<String, BTreeSet<(u32, u32)>>,
+}
+
+fn held(part: &str) -> Result<Held, Box<dyn std::error::Error>> {
+    let mut held = Held::default();
+    for piece in part.split('<') {
+        if piece.starts_with("mergeCell ") {
+            held.merges
+                .extend(attribute(piece, "ref").map(str::to_owned));
+        }
+        if piece.starts_with("hyperlink ") {
+            held.links
+                .extend(attribute(piece, "ref").map(str::to_owned));
+        }
+    }
+    for (name, formula, rules) in [
+        ("conditionalFormatting", "formula", &mut held.formats),
+        ("dataValidation", "formula1", &mut held.validations),
+    ] {
+        for piece in part.split(&format!("<{name} ")).skip(1) {
+            let element = piece.split(&format!("</{name}>")).next().unwrap_or("");
+            let start = element.split('>').next().unwrap_or("");
+            let Some(sqref) = attribute(&format!(" {start}"), "sqref").map(str::to_owned) else {
+                continue;
+            };
+            let key = plain(content(element, formula).unwrap_or(""));
+            let cells = rules.entry(key).or_default();
+            for area in sqref.split_whitespace() {
+                cells.extend(cells_of(area)?);
+            }
+        }
+    }
+    Ok(held)
+}
+
+fn sheets_of(bytes: &[u8]) -> Result<[Held; 2], Box<dyn std::error::Error>> {
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes))?;
+    let mut sheet = |number: u32| -> Result<Held, Box<dyn std::error::Error>> {
+        let mut text = String::new();
+        archive
+            .by_name(&format!("xl/worksheets/sheet{number}.xml"))?
+            .read_to_string(&mut text)?;
+        held(&text)
+    };
+    Ok([sheet(1)?, sheet(2)?])
+}
+
+fn reference(sheet: &str, range: &str) -> Result<CellsRef, Box<dyn std::error::Error>> {
+    let (from, to) = range.split_once(':').unwrap_or((range, range));
+    Ok(CellsRef {
+        sheet: sheet.to_owned(),
+        first: at(from)?,
+        last: at(to)?,
+    })
+}
+
+/// A copy or a cut of `from` of S1 pasted at `to` of the sheet `into`.
+struct Scenario {
+    name: &'static str,
+    cut: bool,
+    from: &'static str,
+    into: &'static str,
+    to: &'static str,
+}
+
+fn scenarios() -> Vec<Scenario> {
+    let scenario = |name, cut, from, into, to| Scenario {
+        name,
+        cut,
+        from,
+        into,
+        to,
+    };
+    vec![
+        scenario("cut_all", true, "A1:E3", "S1", "H10"),
+        scenario("copy_all", false, "A1:E3", "S1", "H10"),
+        scenario("copy_part", false, "C1:C2", "S1", "H10"),
+        scenario("cut_part_of_formats", true, "C2:C3", "S1", "H1"),
+        scenario("cut_a_cell_of_a_merge", true, "A2", "S1", "H10"),
+        scenario("copy_cells_of_a_merge", false, "A1:A3", "S1", "H10"),
+        scenario("paste_over_validations", false, "A1:A3", "S1", "D1"),
+        scenario("copy_to_another_sheet", false, "A1:E3", "S2", "H10"),
+        scenario("cut_to_another_sheet", true, "A1:E3", "S2", "H10"),
+        scenario("copy_over_a_larger_range", false, "C1:D2", "S1", "H1:I6"),
+        scenario("cut_of_one_read_cell", true, "A1", "S1", "G5"),
+    ]
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn what_is_around_the_cells_travels_with_them_as_in_the_oracle() -> TestResult {
+    let source = format!("{DIR}/frame_source.xlsx");
+    let bytes = package()?;
+    std::fs::write(&source, &bytes)?;
+    let scenarios = scenarios();
+    let cases: Vec<Case> = scenarios
+        .iter()
+        .map(|scenario| {
+            let (sheet, range) = ("S1".to_owned(), scenario.from.to_owned());
+            let take = if scenario.cut {
+                Op::Cut { sheet, range }
+            } else {
+                Op::Copy { sheet, range }
+            };
+            Case {
+                name: scenario.name.to_owned(),
+                sheets: vec![SheetSpec {
+                    name: "S1".to_owned(),
+                    cells: BTreeMap::new(),
+                }],
+                ops: vec![
+                    Op::Open {
+                        path: source.clone(),
+                        filter: None,
+                    },
+                    take,
+                    Op::Paste {
+                        sheet: scenario.into.to_owned(),
+                        cell: scenario.to.to_owned(),
+                    },
+                    Op::SaveAs {
+                        format: Format::Xlsx,
+                        path: format!("{DIR}/frame_oracle_{}.xlsx", scenario.name),
+                        filter_options: None,
+                    },
+                ],
+                reads: vec![],
+            }
+        })
+        .collect();
+    oracle::run(&cases)?.into_observed()?;
+    let mut found = Vec::new();
+    for scenario in &scenarios {
+        let theirs = sheets_of(&std::fs::read(format!(
+            "{DIR}/frame_oracle_{}.xlsx",
+            scenario.name
+        ))?)?;
+        let mut workbook = sheetrs_xlsx::read(Cursor::new(&bytes))?;
+        let target = reference("S1", scenario.from)?.into();
+        apply(
+            &mut workbook,
+            &if scenario.cut {
+                Operation::Cut { target }
+            } else {
+                Operation::Copy { target }
+            },
+        )?;
+        apply(
+            &mut workbook,
+            &Operation::Paste {
+                target: reference(scenario.into, scenario.to)?.into(),
+            },
+        )?;
+        let mut written = Cursor::new(Vec::new());
+        sheetrs_xlsx::write(&workbook, &mut written)?;
+        let ours = sheets_of(written.get_ref())?;
+        for (number, (ours, theirs)) in ours.iter().zip(&theirs).enumerate() {
+            if ours != theirs {
+                found.push(format!(
+                    "{} S{}:\n  oracle {theirs:?}\n  ours   {ours:?}",
+                    scenario.name,
+                    number + 1
+                ));
+            }
+        }
+    }
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}

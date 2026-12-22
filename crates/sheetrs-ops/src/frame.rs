@@ -5,7 +5,7 @@
 use sheetrs_formula::{Axis, Edit};
 
 /// A position in letters and digits, as `A1` or `$AB$12`, from zero.
-fn parse_cell(text: &str) -> Option<(u32, u32, bool, bool)> {
+pub(crate) fn parse_cell(text: &str) -> Option<(u32, u32, bool, bool)> {
     let bytes = text.as_bytes();
     let mut at = 0;
     let col_absolute = bytes.first() == Some(&b'$');
@@ -53,7 +53,7 @@ fn column_letters(mut col: u32) -> String {
     out.iter().rev().collect()
 }
 
-fn write_cell(col: u32, row: u32, col_absolute: bool, row_absolute: bool) -> String {
+pub(crate) fn write_cell(col: u32, row: u32, col_absolute: bool, row_absolute: bool) -> String {
     format!(
         "{}{}{}{}",
         if col_absolute { "$" } else { "" },
@@ -107,7 +107,7 @@ pub(crate) fn attribute<'a>(tag: &'a str, name: &str) -> Option<(usize, usize, &
     Some((at, end, &tag[at..end]))
 }
 
-fn with_attribute(tag: &str, name: &str, value: &str) -> String {
+pub(crate) fn with_attribute(tag: &str, name: &str, value: &str) -> String {
     match attribute(tag, name) {
         Some((at, end, _)) => format!("{}{}{}", &tag[..at], value, &tag[end..]),
         None => tag.to_owned(),
@@ -115,7 +115,7 @@ fn with_attribute(tag: &str, name: &str, value: &str) -> String {
 }
 
 /// The index of the end of the element that starts at `start`, which is a start tag.
-fn element_end(text: &str, start: usize, name: &str) -> usize {
+pub(crate) fn element_end(text: &str, start: usize, name: &str) -> usize {
     let tag_end = text[start..]
         .find('>')
         .map_or(text.len(), |at| start + at + 1);
@@ -287,7 +287,7 @@ pub(crate) fn rewrite_element_text(element: &str, rewrite: &dyn Fn(&str) -> Stri
 }
 
 /// The `count` of the lists whose elements were dropped.
-fn recount(text: &str) -> String {
+pub(crate) fn recount(text: &str) -> String {
     let mut out = text.to_owned();
     for (list, item) in [
         ("mergeCells", "mergeCell"),

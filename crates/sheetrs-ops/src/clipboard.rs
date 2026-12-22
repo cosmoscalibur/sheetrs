@@ -14,7 +14,8 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use sheetrs_core::{
     AxisRef, Block, Cell, CellPos, ErrorKind, Formula, MAX_ARRAY_CELLS, MAX_COLS, MAX_ROWS,
-    NamedExpression, SheetView, StyleRun, Value, Workbook, is_same_name, uppercase_name,
+    NamedExpression, OpaquePart, SheetView, StyleRun, Value, Workbook, is_same_name,
+    uppercase_name,
 };
 use sheetrs_formula::ast::{self, Area, Expr, Kind, Reference as Cells, Sheets};
 use sheetrs_formula::{
@@ -24,6 +25,7 @@ use sheetrs_formula::{
 
 use crate::areas::{Layout, Rectangle, layout};
 use crate::frame;
+use crate::frame_cells::{self, FrameCells};
 use crate::line_sizes::{self, Sizes};
 use crate::reference::located;
 use crate::sheets::{after_deletion_by_position, sheet_after_rename};
@@ -122,6 +124,63 @@ struct Held {
     areas: bool,
     /// The widths and heights of the whole columns and rows that were taken.
     sizes: Sizes,
+    /// What the XML around the cells ties to them.
+    frame: FrameCells,
+}
+
+/// The XML after the cells of the sheet at `index`, when the package keeps it.
+fn tail_of(workbook: &Workbook, index: usize) -> Option<String> {
+    let view = workbook.sheets().nth(index)?;
+    let tail = &view.opaque()?.frame.tail;
+    String::from_utf8(tail.clone()).ok()
+}
+
+/// The path of the part that names what the part of the sheet at `index` relates to.
+fn relationships_path(workbook: &Workbook, index: usize) -> Option<String> {
+    let part = &workbook.sheets().nth(index)?.opaque()?.part;
+    let (folder, file) = part.rsplit_once('/')?;
+    Some(format!("{folder}/_rels/{file}.rels"))
+}
+
+/// What the part of the sheet at `index` relates to, as XML, when the package keeps it.
+fn relationships_of(workbook: &Workbook, index: usize) -> Option<String> {
+    let path = relationships_path(workbook, index)?;
+    let entry = workbook
+        .opaque()?
+        .parts
+        .iter()
+        .find(|entry| entry.name == path)?;
+    String::from_utf8(entry.bytes.clone()).ok()
+}
+
+/// Sets what the part of the sheet at `index` relates to.
+fn set_relationships(workbook: &mut Workbook, index: usize, text: String) {
+    let (Some(path), Some(package)) = (relationships_path(workbook, index), workbook.opaque())
+    else {
+        return;
+    };
+    let mut package = package.clone();
+    match package.parts.iter_mut().find(|entry| entry.name == path) {
+        Some(entry) => entry.bytes = text.into_bytes(),
+        None => package.parts.push(OpaquePart {
+            name: path,
+            bytes: text.into_bytes(),
+        }),
+    }
+    workbook.set_opaque(package);
+}
+
+/// Sets the XML after the cells of the sheet at `index` when it differs from `before`.
+fn set_tail(
+    workbook: &mut Workbook,
+    index: usize,
+    before: &str,
+    after: String,
+) -> Result<(), Error> {
+    if after != before {
+        workbook.edit_sheet_opaque(index, |opaque| opaque.frame.tail = after.into_bytes())?;
+    }
+    Ok(())
 }
 
 /// The index of the sheet called `name`.
@@ -190,6 +249,20 @@ fn take_block(
     })
 }
 
+/// What a paste reads of the workbook that the cells of the sheet at `index` are taken from.
+fn origin_of(workbook: &Workbook, index: usize, names: Vec<String>, dialect: Dialect) -> Origin {
+    Origin {
+        workbook: workbook.identity(),
+        sheets: workbook
+            .sheets()
+            .map(|view| view.name().to_owned())
+            .collect(),
+        sheet: index,
+        names,
+        dialect,
+    }
+}
+
 /// Takes the cells that `targets` cover together; `None` when they cover no cell. The index of the
 /// sheet comes with them.
 fn take(
@@ -247,8 +320,14 @@ fn take(
             sheets: Some(&sheet_refs),
         },
     );
+    let tail = tail_of(workbook, index);
     let (first, last, block, joined, sizes) = match areas {
         Layout::Single((first, last)) => {
+            // A merged area that the cells reach is taken whole.
+            let (first, last) = match &tail {
+                Some(tail) => frame_cells::grown(tail, (first, last)),
+                None => (first, last),
+            };
             // A copy takes the whole of an array whose first cell it holds, and leaves out the
             // cells of an array that it cuts; a cut that cuts an array is refused.
             let (first, last) = if cut {
@@ -273,15 +352,14 @@ fn take(
             (first, last, block, true, Sizes::default())
         }
     };
-    let origin = Origin {
-        workbook: workbook.identity(),
-        sheets: workbook
-            .sheets()
-            .map(|view| view.name().to_owned())
-            .collect(),
-        sheet: index,
-        names,
-        dialect,
+    let origin = origin_of(workbook, index, names, dialect);
+    let frame = match &tail {
+        Some(tail) if !joined => FrameCells::capture(
+            tail,
+            &relationships_of(workbook, index).unwrap_or_default(),
+            (first, last),
+        ),
+        _ => FrameCells::default(),
     };
     let held = Held {
         origin,
@@ -292,6 +370,7 @@ fn take(
         fingerprint: None,
         areas: joined,
         sizes,
+        frame,
     };
     Ok(Some((index, held)))
 }
@@ -431,6 +510,10 @@ pub(crate) fn cut(
         unshare(workbook, index)?;
     }
     workbook.write_block(index, first, last, &Block::default())?;
+    if let Some(tail) = tail_of(workbook, index) {
+        let left = frame_cells::remove(&tail, (first, last));
+        set_tail(workbook, index, &tail, left)?;
+    }
     mark_readers(workbook, &[(index, first, last)]);
     held.fingerprint = Some(workbook.structure_fingerprint());
     clipboard.put(held);
@@ -1112,31 +1195,146 @@ pub(crate) fn paste(
         Some(held) => tiles_over(workbook, &held, target)?,
         None => None,
     };
+    let held = clipboard.held();
     let mut changed = Some(Vec::new());
     let Some(tiles) = tiles else {
         paste_clipped(workbook, clipboard, target, (None, None), &mut changed)?;
         mark_changed(workbook, changed);
-        return Ok(());
+        return place_frame(workbook, held.as_deref(), target, &[None]);
     };
     // A paste that fails in a tile leaves the tiles before it written, and a cut that the first one
     // made a copy, so the workbook and the clipboard are put back.
     let backup = workbook.clone();
     let before = clipboard.held();
-    for (corner, clip) in tiles {
+    let mut places = Vec::with_capacity(tiles.len());
+    for (corner, clip) in &tiles {
         if let Err(error) = paste_clipped(
             workbook,
             clipboard,
-            &corner,
-            (None, Some(clip)),
+            corner,
+            (None, Some(*clip)),
             &mut changed,
         ) {
             workbook.restore(backup);
             clipboard.reinstate(before);
             return Err(error);
         }
+        places.push(Some(*clip));
     }
     mark_changed(workbook, changed);
-    Ok(())
+    let corners: Vec<&Reference> = tiles.iter().map(|(corner, _)| corner).collect();
+    place_frames(workbook, held.as_deref(), &corners, &places)
+}
+
+/// Places what the XML around the cells ties to the cells of the clipboard where one paste put them.
+fn place_frame(
+    workbook: &mut Workbook,
+    held: Option<&Held>,
+    target: &Reference,
+    clips: &[Option<CellPos>],
+) -> Result<(), Error> {
+    place_frames(workbook, held, &[target], clips)
+}
+
+/// Places what the XML around the cells ties to the cells of the clipboard in each place where they
+/// were pasted: the corner of each target, up to the cell that clips it. Only a paste of one area in
+/// the workbook the cells were taken from carries them, since the styles of conditional formats are
+/// those of that package.
+fn place_frames(
+    workbook: &mut Workbook,
+    held: Option<&Held>,
+    targets: &[&Reference],
+    clips: &[Option<CellPos>],
+) -> Result<(), Error> {
+    let Some(held) = held else {
+        return Ok(());
+    };
+    if held.areas || held.origin.workbook != workbook.identity() {
+        return Ok(());
+    }
+    let (rows, columns) = (
+        held.last.row - held.first.row,
+        held.last.col - held.first.col,
+    );
+    let mut dest = None;
+    let mut places = Vec::with_capacity(targets.len());
+    for (target, clip) in targets.iter().zip(clips) {
+        let Some((sheet, corner, _)) = located(workbook, target)? else {
+            continue;
+        };
+        dest = Some(index_of(workbook, &sheet)?);
+        let mut end = CellPos {
+            row: (corner.row + rows).min(MAX_ROWS - 1),
+            col: (corner.col + columns).min(MAX_COLS - 1),
+        };
+        if let Some(clip) = clip {
+            end.row = end.row.min(clip.row);
+            end.col = end.col.min(clip.col);
+        }
+        places.push((corner, end));
+    }
+    let Some(dest) = dest else {
+        return Ok(());
+    };
+    let Some(tail) = tail_of(workbook, dest) else {
+        return Ok(());
+    };
+    let Some(&(corner, _)) = places.first() else {
+        return Ok(());
+    };
+    let dialect = dialect(workbook);
+    let names = name_texts(workbook);
+    let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let sheet_refs: Vec<&str> = workbook.sheets().map(|view| view.name()).collect();
+    let context = Context {
+        names: &name_refs,
+        sheets: Some(&sheet_refs),
+    };
+    let mut frame = held.frame.clone();
+    let mut relationships = None;
+    if dest != held.origin.sheet {
+        let empty = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships \
+                     xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"></Relationships>";
+        let held_here = relationships_of(workbook, dest).unwrap_or_else(|| empty.to_owned());
+        relationships = frame.relate(&held_here);
+    }
+    // A conditional format follows the cells that a cut moves in the same sheet; a validation keeps
+    // its text.
+    if held.cut && dest == held.origin.sheet {
+        let moved = Relocation {
+            from_sheet: held.origin.sheet,
+            rows: (held.first.row, held.last.row),
+            columns: (held.first.col, held.last.col),
+            to_sheet: dest,
+            down: i64::from(corner.row) - i64::from(held.first.row),
+            right: i64::from(corner.col) - i64::from(held.first.col),
+        };
+        frame.rewrite_formats(&|text| {
+            parse(text, dialect, context).map_or_else(
+                |_| text.to_owned(),
+                |expression| {
+                    let after = relocate(&expression, &sheet_refs, moved.from_sheet, dest, moved);
+                    if after == expression {
+                        text.to_owned()
+                    } else {
+                        print(&after, dialect)
+                    }
+                },
+            )
+        });
+    }
+    let shift = |text: &str, rows: i64, columns: i64| {
+        if held.cut {
+            text.to_owned()
+        } else {
+            shifted_text(dialect, context, text, rows, columns)
+        }
+    };
+    let after = frame.place(&tail, held.first, &places, &shift);
+    if let Some(relationships) = relationships {
+        set_relationships(workbook, dest, relationships);
+    }
+    set_tail(workbook, dest, &tail, after)
 }
 
 /// The places where the clipboard is pasted when the target is a range larger than it in a
@@ -1322,6 +1520,11 @@ pub(crate) struct Special {
 }
 
 impl Special {
+    /// Whether it writes what a paste writes.
+    fn is_plain(self) -> bool {
+        self.what == PasteWhat::ALL && !self.skip_empty && !self.needs_own_copy()
+    }
+
     /// Whether it needs the clipboard to come from a copy in the same workbook: what it does with
     /// the cells that stay, and with the formulas of another place, is measured only for that.
     fn needs_own_copy(self) -> bool {
@@ -1822,9 +2025,14 @@ pub(crate) fn paste_with(
     target: &Reference,
     special: Option<Special>,
 ) -> Result<(), Error> {
+    let held = clipboard.held();
     let mut changed = Some(Vec::new());
     paste_clipped(workbook, clipboard, target, (special, None), &mut changed)?;
     mark_changed(workbook, changed);
+    // A special paste carries them only when it pastes everything as it is.
+    if special.is_none_or(Special::is_plain) {
+        place_frame(workbook, held.as_deref(), target, &[None])?;
+    }
     Ok(())
 }
 
