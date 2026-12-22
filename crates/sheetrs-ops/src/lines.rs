@@ -707,7 +707,8 @@ fn change_span(
                 |_| formula.to_owned(),
                 |expression| {
                     let expression = keep_reference_errors(expression);
-                    let after = adjust_span(&expression, sheet_refs, target, edit);
+                    let renamed = lost.renamed(expression.clone());
+                    let after = adjust_span(&renamed, sheet_refs, target, edit);
                     if after == expression {
                         formula.to_owned()
                     } else {

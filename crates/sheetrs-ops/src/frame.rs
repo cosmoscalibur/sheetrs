@@ -420,7 +420,7 @@ fn rewrite_source(text: &str, source: &MovedSource<'_>) -> String {
 }
 
 /// The elements that the schema of a worksheet puts after its validations.
-const AFTER_VALIDATIONS: [&str; 14] = [
+const AFTER_VALIDATIONS: [&str; 20] = [
     "<hyperlinks",
     "<printOptions",
     "<pageMargins",
@@ -431,8 +431,14 @@ const AFTER_VALIDATIONS: [&str; 14] = [
     "<customProperties",
     "<cellWatches",
     "<ignoredErrors",
+    "<smartTags",
     "<drawing",
     "<legacyDrawing",
+    "<drawingHF",
+    "<picture",
+    "<oleObjects",
+    "<controls",
+    "<webPublishItems",
     "<tableParts",
     "<extLst",
 ];
@@ -454,6 +460,19 @@ pub(crate) fn unfold_validations(workbook: &mut Workbook) -> Result<(), Error> {
     Ok(())
 }
 
+/// The elements before the validations in that schema that may hold others, among them some with
+/// the names of those after.
+const BEFORE_VALIDATIONS: [&str; 8] = [
+    "</protectedRanges>",
+    "</scenarios>",
+    "</autoFilter>",
+    "</sortState>",
+    "</dataConsolidate>",
+    "</customSheetViews>",
+    "</mergeCells>",
+    "</conditionalFormatting>",
+];
+
 /// The tail of a sheet with the validations of its `x14` extension written as the others are, as
 /// `LibreOffice` saves them; `None` when it has none.
 pub(crate) fn standard_validations(tail: &str) -> Option<String> {
@@ -463,12 +482,15 @@ pub(crate) fn standard_validations(tail: &str) -> Option<String> {
         let start = rest[..list].rfind("<ext ")?;
         let end = element_end(&rest, start, "ext");
         let mut at = list;
-        while let Some(found) = rest[at..end]
-            .find("<x14:dataValidation ")
-            .map(|found| at + found)
-        {
-            at = element_end(&rest, found, "x14:dataValidation");
-            converted.push_str(&standard_validation(&rest[found..at])?);
+        let open = "<x14:dataValidation";
+        while let Some(found) = rest[at..end].find(open).map(|found| at + found) {
+            let next = rest[found + open.len()..].chars().next()?;
+            if next.is_whitespace() || next == '>' || next == '/' {
+                at = element_end(&rest, found, "x14:dataValidation");
+                converted.push_str(&standard_validation(&rest[found..at])?);
+            } else {
+                at = found + open.len();
+            }
         }
         rest.replace_range(start..end, "");
     }
@@ -479,10 +501,12 @@ pub(crate) fn standard_validations(tail: &str) -> Option<String> {
     if let Some(close) = rest.find("</dataValidations>") {
         rest.insert_str(close, &converted);
     } else {
-        // The extensions of a conditional format are not those of the sheet.
-        let from = rest
-            .rfind("</conditionalFormatting>")
-            .map_or(0, |found| found + "</conditionalFormatting>".len());
+        // What the elements before hold, as their extensions, is not of the sheet.
+        let from = BEFORE_VALIDATIONS
+            .iter()
+            .filter_map(|close| rest.rfind(close).map(|found| found + close.len()))
+            .max()
+            .unwrap_or(0);
         let place = AFTER_VALIDATIONS
             .iter()
             .filter_map(|name| rest[from..].find(name).map(|found| from + found))
@@ -556,6 +580,11 @@ pub(crate) fn recount(text: &str) -> String {
         let tag_end = out[start..]
             .find('>')
             .map_or(out.len(), |found| start + found + 1);
+        // The schema asks for one element at least.
+        if count == 0 {
+            out.replace_range(start..close + list.len() + "</>".len(), "");
+            continue;
+        }
         let tag = out[start..tag_end].to_owned();
         let fixed = with_attribute(&tag, "count", &count.to_string());
         out.replace_range(start..tag_end, &fixed);
@@ -649,6 +678,21 @@ mod tests {
             r#"<dataValidations count="1"><dataValidation type="list" allowBlank="1" sqref="B2:B5 D2">"#,
             "<formula1>Lists!$A$1:$A$3</formula1></dataValidation></dataValidations>",
             "<pageMargins/></worksheet>"
+        );
+        assert_eq!(standard_validations(text).as_deref(), Some(expected));
+    }
+
+    #[test]
+    fn the_converted_validations_go_after_what_holds_the_views() {
+        let text = concat!(
+            "<customSheetViews><customSheetView><pageMargins/></customSheetView></customSheetViews>",
+            r#"<pageMargins/><extLst><ext uri="v"><x14:dataValidations><x14:dataValidation>"#,
+            "<xm:sqref>B2</xm:sqref></x14:dataValidation></x14:dataValidations></ext></extLst>"
+        );
+        let expected = concat!(
+            "<customSheetViews><customSheetView><pageMargins/></customSheetView></customSheetViews>",
+            r#"<dataValidations count="1"><dataValidation sqref="B2"></dataValidation></dataValidations>"#,
+            "<pageMargins/>"
         );
         assert_eq!(standard_validations(text).as_deref(), Some(expected));
     }

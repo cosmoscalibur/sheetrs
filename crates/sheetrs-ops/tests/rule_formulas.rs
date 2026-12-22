@@ -5,7 +5,7 @@ use std::error::Error as StdError;
 use std::fmt::Write as _;
 use std::io::{Cursor, Read as _, Write as _};
 
-use sheetrs_core::{CellPos, FormulaGrammar, Validation, ValidationKind, Workbook};
+use sheetrs_core::{CellPos, FormulaGrammar, Table, Validation, ValidationKind, Workbook};
 use sheetrs_ops::{CellsRef, Clipboard, NameRef, Operation, apply, apply_in};
 
 /// The first limit of the list validation of `Report` after `operation`, the list being `formula`
@@ -591,21 +591,10 @@ fn formatted(workbook: &Workbook) -> Vec<(String, u32, u32, u32, u32, String)> {
     found
 }
 
-#[test]
-fn a_validation_of_the_extension_moves_with_its_cells() -> Result<(), Box<dyn StdError>> {
-    let mut workbook = Workbook::new();
-    let mut sheet = workbook.sheet_builder("S1");
-    sheet.add_merged_area(CellPos { row: 0, col: 4 }, CellPos { row: 0, col: 5 });
-    sheet.finish();
+/// `workbook` written and read as XLSX, with `tail` at the end of the XML of its first sheet.
+fn with_tail(workbook: &Workbook, tail: &str) -> Result<Workbook, Box<dyn StdError>> {
     let mut written = Cursor::new(Vec::new());
-    sheetrs_xlsx::write(&workbook, &mut written)?;
-    // The form of a list of another sheet, which the writer does not give.
-    let extension = concat!(
-        r#"<extLst><ext uri="{CCE6A557-97BC-4b89-ADB6-D9C93CAAB3DF}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main">"#,
-        r#"<x14:dataValidations count="1" xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main">"#,
-        r#"<x14:dataValidation type="list" allowBlank="1"><x14:formula1><xm:f>S1!$G$1:$G$3</xm:f></x14:formula1>"#,
-        r#"<xm:sqref>B3:B5</xm:sqref></x14:dataValidation></x14:dataValidations></ext></extLst></worksheet>"#
-    );
+    sheetrs_xlsx::write(workbook, &mut written)?;
     let mut source = zip::ZipArchive::new(Cursor::new(written.into_inner()))?;
     let mut target = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for index in 0..source.len() {
@@ -614,22 +603,132 @@ fn a_validation_of_the_extension_moves_with_its_cells() -> Result<(), Box<dyn St
         let mut text = String::new();
         part.read_to_string(&mut text)?;
         if name == "xl/worksheets/sheet1.xml" {
-            text = text.replace("</worksheet>", extension);
+            text = text.replace("</worksheet>", &format!("{tail}</worksheet>"));
         }
         target.start_file(name, zip::write::SimpleFileOptions::default())?;
         target.write_all(text.as_bytes())?;
     }
-    let mut workbook = sheetrs_xlsx::read(Cursor::new(target.finish()?.into_inner()))?;
-    apply(&mut workbook, &Operation::delete_rows("S1", 1, 1))?;
+    Ok(sheetrs_xlsx::read(Cursor::new(
+        target.finish()?.into_inner(),
+    ))?)
+}
+
+/// A sheet with a list of `B3:B5` over `G1:G3` in the form for lists of another sheet, which the
+/// writer does not give.
+fn extension_list() -> Result<Workbook, Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    sheet.add_merged_area(CellPos { row: 0, col: 4 }, CellPos { row: 0, col: 5 });
+    sheet.finish();
+    with_tail(
+        &workbook,
+        concat!(
+            r#"<extLst><ext uri="{CCE6A557-97BC-4b89-ADB6-D9C93CAAB3DF}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main">"#,
+            r#"<x14:dataValidations count="1" xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main">"#,
+            r#"<x14:dataValidation type="list" allowBlank="1"><x14:formula1><xm:f>S1!$G$1:$G$3</xm:f></x14:formula1>"#,
+            r#"<xm:sqref>B3:B5</xm:sqref></x14:dataValidation></x14:dataValidations></ext></extLst>"#
+        ),
+    )
+}
+
+/// The areas and the list of the validations of `S1` after `workbook` is written and read.
+fn lists(workbook: &Workbook) -> Result<Rules, Box<dyn StdError>> {
     let mut written = Cursor::new(Vec::new());
-    sheetrs_xlsx::write(&workbook, &mut written)?;
+    sheetrs_xlsx::write(workbook, &mut written)?;
     let read = sheetrs_xlsx::read(Cursor::new(written.into_inner()))?;
     let sheet = read.sheet("S1").ok_or("no sheet")?;
-    let areas: Vec<_> = sheet
+    Ok(sheet
         .validations()
         .iter()
-        .map(|rule| rule.areas.clone())
+        .map(|rule| (rule.areas.clone(), rule.first.clone()))
+        .collect())
+}
+
+#[test]
+fn a_validation_of_the_extension_moves_with_its_cells() -> Result<(), Box<dyn StdError>> {
+    let mut workbook = extension_list()?;
+    apply(&mut workbook, &Operation::delete_rows("S1", 1, 1))?;
+    let expected = vec![(vec![area_of("B2:B4")?], "$G$1:$G$2".to_owned())];
+    let found: Rules = lists(&workbook)?
+        .into_iter()
+        .map(|(areas, list)| (areas, list.replace("'S1'!", "").replace("S1!", "")))
         .collect();
-    assert_eq!(areas, [vec![area_of("B2:B4")?]]);
+    assert_eq!(found, expected);
+    Ok(())
+}
+
+#[test]
+fn a_validation_of_the_extension_is_pasted_and_followed() -> Result<(), Box<dyn StdError>> {
+    let range = |cells| -> Result<CellsRef, Box<dyn StdError>> {
+        let (first, last) = area_of(cells)?;
+        Ok(CellsRef {
+            sheet: "S1".to_owned(),
+            first,
+            last,
+        })
+    };
+    // What is copied or cut, where it goes and the validation that the package then holds.
+    let cases = [
+        ("B3:B5", "D3", false, vec!["B3:B5", "D3:D5"], "$G$1:$G$3"),
+        ("B3:B5", "D3", true, vec!["D3:D5"], "$G$1:$G$3"),
+        ("G1:G3", "I1", true, vec!["B3:B5"], "$I$1:$I$3"),
+    ];
+    for (source, to, cut, areas, list) in cases {
+        let mut workbook = extension_list()?;
+        let clipboard = Clipboard::new();
+        let target = range(source)?.into();
+        let take = if cut {
+            Operation::Cut { target }
+        } else {
+            Operation::Copy { target }
+        };
+        apply_in(&mut workbook, &take, &clipboard)?;
+        let paste = Operation::Paste {
+            target: range(to)?.into(),
+        };
+        apply_in(&mut workbook, &paste, &clipboard)?;
+        let mut covered = Vec::new();
+        for (held, formula) in lists(&workbook)? {
+            assert_eq!(
+                formula.replace("'S1'!", "").replace("S1!", ""),
+                list,
+                "{source} to {to}"
+            );
+            covered.extend(held);
+        }
+        covered.sort();
+        let expected = areas
+            .into_iter()
+            .map(area_of)
+            .collect::<Result<Vec<_>, _>>()?;
+        assert_eq!(covered, expected, "{source} to {to}, cut {cut}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_deleted_column_of_a_table_is_renamed_in_the_validations_of_a_package()
+-> Result<(), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    sheet.add_table(Table {
+        name: "Table1".to_owned(),
+        area: area_of("A1:B3")?,
+        header: true,
+        totals: false,
+        columns: vec!["A".to_owned(), "B".to_owned()],
+    });
+    sheet.finish();
+    let rule = Validation {
+        first: "SUM(Table1[A])>0".to_owned(),
+        ..Validation::new(vec![area_of("E5")?], ValidationKind::Custom)
+    };
+    workbook.set_validations(0, vec![rule])?;
+    // Read back, so that the validation is in the XML of a package.
+    let mut workbook = with_tail(&workbook, "")?;
+    apply(&mut workbook, &Operation::delete_columns("S1", 0, 1))?;
+    let rules = lists(&workbook)?;
+    let formulas: Vec<_> = rules.iter().map(|(_, formula)| formula.as_str()).collect();
+    assert_eq!(formulas, ["SUM(Table1[B])>0"]);
     Ok(())
 }

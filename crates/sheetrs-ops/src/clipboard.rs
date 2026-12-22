@@ -147,7 +147,9 @@ struct Held {
 fn tail_of(workbook: &Workbook, index: usize) -> Option<String> {
     let view = workbook.sheets().nth(index)?;
     let tail = &view.opaque()?.frame.tail;
-    String::from_utf8(tail.clone()).ok()
+    let tail = String::from_utf8(tail.clone()).ok()?;
+    // The validations of the extension are taken with the others.
+    Some(frame::standard_validations(&tail).unwrap_or(tail))
 }
 
 /// Gives `run` the way to write a formula of the XML around the cells as it reads some rows and
@@ -1200,7 +1202,9 @@ fn follow_frames(
             )
         };
         let [head, tail] = [&opaque.frame.head, &opaque.frame.tail].map(|part| {
-            let text = String::from_utf8_lossy(part);
+            let read = String::from_utf8_lossy(part);
+            // The formulas of the validations of the extension follow with the others.
+            let text = frame::standard_validations(&read).unwrap_or_else(|| read.to_string());
             let rewritten = frame::rewrite_formulas(&text, &rewrite);
             (rewritten != text).then(|| rewritten.into_bytes())
         });
