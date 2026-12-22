@@ -1180,6 +1180,37 @@ impl Workbook {
         Ok(())
     }
 
+    /// Takes from the sheet at index `sheet` the merged areas whose first cell `gone` says.
+    ///
+    /// # Errors
+    ///
+    /// [`EditError::NoSheet`] when there is no sheet at `sheet`.
+    pub fn remove_merged_areas(
+        &mut self,
+        sheet: usize,
+        gone: impl Fn(CellPos) -> bool,
+    ) -> Result<(), EditError> {
+        let found = self.sheets.get_mut(sheet).ok_or(EditError::NoSheet)?;
+        found.remove_merged_areas(gone);
+        Ok(())
+    }
+
+    /// Merges on the sheet at index `sheet` each of `areas` that is more than one cell and
+    /// overlaps no merged area.
+    ///
+    /// # Errors
+    ///
+    /// [`EditError::NoSheet`] when there is no sheet at `sheet`.
+    pub fn add_merged_areas(
+        &mut self,
+        sheet: usize,
+        areas: impl Iterator<Item = (CellPos, CellPos)>,
+    ) -> Result<(), EditError> {
+        let found = self.sheets.get_mut(sheet).ok_or(EditError::NoSheet)?;
+        found.add_merged_areas(areas);
+        Ok(())
+    }
+
     /// Sets the data validations of the sheet at index `sheet`.
     ///
     /// # Errors

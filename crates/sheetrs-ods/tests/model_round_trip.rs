@@ -142,3 +142,19 @@ fn merged_areas_come_back_with_what_their_cells_hold() -> Result<(), Box<dyn std
     }
     Ok(())
 }
+
+#[test]
+fn a_merged_area_too_large_to_write_cell_by_cell_comes_back() -> TestResult {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    let area = (at(0, 0), at(69_999, 0));
+    sheet.add_merged_area(area.0, area.1);
+    sheet.set(at(1, 0), &number(2.0))?;
+    sheet.finish();
+    let read = written_and_read(&workbook)?;
+    let sheet = read.sheet("S1").ok_or("no sheet")?;
+    assert_eq!(sheet.merged_areas(), [area]);
+    let held = sheet.get(at(1, 0)).map(|cell| cell.to_cell().value);
+    assert_eq!(held, Some(Value::Number(2.0)));
+    Ok(())
+}

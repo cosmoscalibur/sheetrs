@@ -3,7 +3,7 @@
 //! it; a cut within a sheet also makes the carried ones follow the cells it moves. The formulas of
 //! the validations and conditional formats of the workbook follow a cut as those of cells do.
 
-use sheetrs_core::{CellPos, Validation, Workbook};
+use sheetrs_core::{CellPos, MAX_COLS, MAX_ROWS, Validation, Workbook};
 use sheetrs_formula::ast::Expr;
 use sheetrs_formula::{Context, Dialect, Relocation, relocate};
 
@@ -186,4 +186,66 @@ pub(crate) fn remove(workbook: &mut Workbook, index: usize, hole: Rectangle) -> 
     }
     held.retain(|rule| !rule.areas.is_empty());
     Ok(workbook.set_validations(index, held)?)
+}
+
+/// The merged areas of the sheet at `index` whose first cell `block` holds, counted from its
+/// first cell; they are not grown to the block.
+pub(crate) fn taken_merges(
+    workbook: &Workbook,
+    index: usize,
+    block: Option<Rectangle>,
+) -> Vec<Rectangle> {
+    let Some((view, block)) = workbook.sheets().nth(index).zip(block) else {
+        return Vec::new();
+    };
+    let from = |pos: CellPos| CellPos {
+        row: pos.row - block.0.row,
+        col: pos.col - block.0.col,
+    };
+    view.merged_areas()
+        .iter()
+        .filter(|(first, _)| intersection((*first, *first), block).is_some())
+        .map(|&(first, last)| (from(first), from(last)))
+        .collect()
+}
+
+/// Puts `merges`, as [`taken_merges`] gives them, at each of `places` of the sheet at `dest`,
+/// where those that the sheet has stay.
+pub(crate) fn put_merges(
+    workbook: &mut Workbook,
+    merges: &[Rectangle],
+    dest: usize,
+    places: &[Rectangle],
+) -> Result<(), Error> {
+    if merges.is_empty() {
+        return Ok(());
+    }
+    let areas = places.iter().flat_map(|&(corner, end)| {
+        let at = move |pos: CellPos| CellPos {
+            row: (corner.row + pos.row).min(MAX_ROWS - 1),
+            col: (corner.col + pos.col).min(MAX_COLS - 1),
+        };
+        merges
+            .iter()
+            .map(move |&(first, last)| (at(first), at(last)))
+            .filter(move |(first, _)| intersection((*first, *first), (corner, end)).is_some())
+    });
+    Ok(workbook.add_merged_areas(dest, areas)?)
+}
+
+/// Takes from the sheet at `index` the merged areas whose first cell `hole` holds.
+pub(crate) fn remove_merges(
+    workbook: &mut Workbook,
+    index: usize,
+    hole: Rectangle,
+) -> Result<(), Error> {
+    let gone = |first: CellPos| intersection((first, first), hole).is_some();
+    let held = workbook
+        .sheets()
+        .nth(index)
+        .is_some_and(|view| view.merged_areas().iter().any(|(first, _)| gone(*first)));
+    if held {
+        workbook.remove_merged_areas(index, gone)?;
+    }
+    Ok(())
 }

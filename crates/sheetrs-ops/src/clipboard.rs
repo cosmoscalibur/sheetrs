@@ -138,6 +138,8 @@ struct Held {
     notes: Vec<Note>,
     /// The validations of the cells, their areas counted from the first one.
     rules: Vec<Validation>,
+    /// The merged areas that start in the cells, counted from the first one.
+    merges: Vec<(CellPos, CellPos)>,
 }
 
 /// The XML after the cells of the sheet at `index`, when the package keeps it.
@@ -541,6 +543,7 @@ fn take(
         frame,
         notes: taken_notes(workbook, index, &taken, beside),
         rules: rules::taken(workbook, index, (!joined).then_some((first, last))),
+        merges: rules::taken_merges(workbook, index, (!joined).then_some((first, last))),
     };
     Ok(Some((index, held)))
 }
@@ -742,6 +745,7 @@ pub(crate) fn cut(
         (first.row..=last.row).contains(&row) && (first.col..=last.col).contains(&col)
     });
     rules::remove(workbook, index, (first, last))?;
+    rules::remove_merges(workbook, index, (first, last))?;
     mark_readers(workbook, &[(index, first, last)]);
     held.fingerprint = Some(workbook.structure_fingerprint());
     clipboard.put(held);
@@ -1696,6 +1700,7 @@ fn place_rules(
         .zip(places.first())
         .map(|(from_sheet, &(corner, _))| (relocation(held, from_sheet, dest, corner), intact));
     let rules = if carried {
+        rules::put_merges(workbook, &held.merges, dest, places)?;
         held.rules.clone()
     } else {
         Vec::new()
@@ -1867,6 +1872,7 @@ fn tiles_over(
         * (held.block.cells.len()
             + held.frame.len()
             + held.notes.len()
+            + held.merges.len()
             + held
                 .rules
                 .iter()

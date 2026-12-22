@@ -1027,7 +1027,7 @@ fn write_rows<W: Write>(
     let mut next_col = 0;
     let mut columns: &[(u32, u32, usize)] = &[];
     let merges = Merges::of(sheet);
-    let mut cells = merged(sheet, &merges.cells).peekable();
+    let mut cells = interleave_cells(sheet, &merges.cells).peekable();
     while let Some((pos, cell, style)) = cells.next() {
         if open_row != Some(pos.row) {
             if open_row.is_some() {
@@ -1185,7 +1185,7 @@ fn is_blank(cell: &CellView<'_>) -> bool {
 
 /// The most cells that the merged areas of a sheet are written cell by cell for; over it only
 /// their first cells are written, which carry their size.
-const MAX_MERGED_CELLS: u64 = 1 << 20;
+const MAX_MERGED_CELLS: u64 = 1 << 16;
 
 /// What the merged areas of a sheet ask of its cells.
 struct Merges {
@@ -1227,7 +1227,7 @@ impl Merges {
 
 /// The cells of a sheet, those that only have a style and those that only have a note, and the
 /// cells of `merges`, in the order of the rows.
-fn merged<'a>(
+fn interleave_cells<'a>(
     sheet: SheetView<'a>,
     merges: &'a BTreeSet<(u32, u32)>,
 ) -> impl Iterator<Item = (CellPos, CellView<'a>, Option<u32>)> + use<'a> {

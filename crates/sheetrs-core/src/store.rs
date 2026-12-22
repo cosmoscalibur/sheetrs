@@ -1053,6 +1053,20 @@ impl Sheet {
         self.appearance.set_style(pos, style);
     }
 
+    /// Takes away the merged areas whose first cell `gone` says.
+    pub(crate) fn remove_merged_areas(&mut self, gone: impl Fn(CellPos) -> bool) {
+        self.merged_areas.retain(|(first, _)| !gone(*first));
+    }
+
+    /// Adds each of `added` that is more than one cell and overlaps no merged area.
+    pub(crate) fn add_merged_areas(&mut self, added: impl Iterator<Item = (CellPos, CellPos)>) {
+        let held = std::mem::take(&mut self.merged_areas);
+        let mut bands = FxHashMap::default();
+        for area in held.into_iter().chain(added) {
+            add_area(&mut self.merged_areas, &mut bands, area);
+        }
+    }
+
     /// Sets the data validations.
     pub(crate) fn set_validations(&mut self, validations: Vec<crate::Validation>) {
         self.validations = validations;
@@ -1606,6 +1620,36 @@ pub struct SheetBuilder<'a> {
 /// The rows of a band of the index of merged areas that a builder keeps.
 const MERGE_BAND_ROWS: u32 = 64;
 
+/// Adds the area from `first` to `last` to `areas`, unless it is a single cell or overlaps one of
+/// them; `bands` numbers, by their rows, the areas that `areas` holds.
+fn add_area(
+    areas: &mut Vec<(CellPos, CellPos)>,
+    bands: &mut FxHashMap<u32, Vec<usize>>,
+    (first, last): (CellPos, CellPos),
+) -> bool {
+    if first == last || first.row > last.row || first.col > last.col {
+        return false;
+    }
+    let overlaps = |index: &usize| {
+        areas.get(*index).is_some_and(|(a, b)| {
+            a.row <= last.row && first.row <= b.row && a.col <= last.col && first.col <= b.col
+        })
+    };
+    let crossed = first.row / MERGE_BAND_ROWS..=last.row / MERGE_BAND_ROWS;
+    if crossed.clone().any(|band| {
+        bands
+            .get(&band)
+            .is_some_and(|found| found.iter().any(overlaps))
+    }) {
+        return false;
+    }
+    for band in crossed {
+        bands.entry(band).or_default().push(areas.len());
+    }
+    areas.push((first, last));
+    true
+}
+
 impl<'a> SheetBuilder<'a> {
     pub(crate) fn new(workbook: &'a mut Workbook, name: String) -> Self {
         let formulas_at_start = (
@@ -1667,31 +1711,11 @@ impl<'a> SheetBuilder<'a> {
     /// Adds a merged area of the sheet, from `first` to `last`, unless it is a single cell or
     /// overlaps an area that the sheet has; returns whether it was added.
     pub fn add_merged_area(&mut self, first: CellPos, last: CellPos) -> bool {
-        if first == last || first.row > last.row || first.col > last.col {
-            return false;
-        }
-        let areas = &self.sheet.merged_areas;
-        let overlaps = |index: &usize| {
-            areas.get(*index).is_some_and(|(a, b)| {
-                a.row <= last.row && first.row <= b.row && a.col <= last.col && first.col <= b.col
-            })
-        };
-        let bands = first.row / MERGE_BAND_ROWS..=last.row / MERGE_BAND_ROWS;
-        if bands.clone().any(|band| {
-            self.merge_bands
-                .get(&band)
-                .is_some_and(|found| found.iter().any(overlaps))
-        }) {
-            return false;
-        }
-        for band in bands {
-            self.merge_bands
-                .entry(band)
-                .or_default()
-                .push(self.sheet.merged_areas.len());
-        }
-        self.sheet.merged_areas.push((first, last));
-        true
+        add_area(
+            &mut self.sheet.merged_areas,
+            &mut self.merge_bands,
+            (first, last),
+        )
     }
 
     /// Sets whether the sheet is protected.

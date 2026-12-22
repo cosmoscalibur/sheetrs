@@ -301,6 +301,9 @@ fn package() -> Result<Workbook, Box<dyn StdError>> {
             ..Validation::new(vec![area_of(area)?], ValidationKind::Custom)
         });
     }
+    // A merged area that starts in the cells that are copied and cut.
+    let (first, last) = area_of("A2:B2")?;
+    sheet.add_merged_area(first, last);
     sheet.finish();
     workbook.sheet_builder("S2").finish();
     let mut written = Cursor::new(Vec::new());
@@ -372,6 +375,11 @@ fn the_package_of_a_paste_holds_the_validations_of_the_model() -> Result<(), Box
         assert_eq!(
             covered(&workbook),
             covered(&read),
+            "{source} to {dest}!{to}, cut {cut}"
+        );
+        assert_eq!(
+            merges(&workbook),
+            merges(&read),
             "{source} to {dest}!{to}, cut {cut}"
         );
     }
@@ -448,4 +456,20 @@ fn a_paste_from_another_workbook_takes_the_validations_it_covers() -> Result<(),
     let sheet = target.sheet("S1").ok_or("no sheet")?;
     assert_eq!(sheet.validations()[0].areas, [area_of("A3")?]);
     Ok(())
+}
+
+/// The merged areas of each sheet, in the order of their cells.
+fn merges(workbook: &Workbook) -> Vec<(String, u32, u32, u32, u32)> {
+    let mut found: Vec<_> = workbook
+        .sheets()
+        .flat_map(|sheet| {
+            let name = sheet.name().to_owned();
+            sheet
+                .merged_areas()
+                .iter()
+                .map(move |(first, last)| (name.clone(), first.row, first.col, last.row, last.col))
+        })
+        .collect();
+    found.sort();
+    found
 }
